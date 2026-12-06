@@ -306,6 +306,15 @@ void vram_track_functions(VmaVulkanFunctions& f) {
 }
 
 // The frame's number, for "made in frame" / "let go n frames ago" (run(), once a frame).
+// Is this buffer (a handle) one that lives? True when the map is off or never saw it: only a buffer known to be
+// let go says no (VIBE_CHECK_TLAS: helpers.cpp).
+bool gpu_map_buffer_live(uint64_t buffer) {
+    std::lock_guard<std::mutex> lk(g_gm_mx);
+    if (g_gm_buf.count(buffer)) return true;
+    for (const GmRes& r : g_gm_freed) if (r.handle == buffer) return false;
+    return true;
+}
+
 void gpu_map_frame(uint64_t frame) { g_gm_frame.store(frame, std::memory_order_relaxed); }
 
 // What the GPU address `addr` (known to `precision` bytes) is in, into the log: a live buffer or

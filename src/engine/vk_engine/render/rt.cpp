@@ -1480,7 +1480,7 @@ void VulkanEngine::rebuild_tlas(VkCommandBuffer cmd) {
             ++reported;
             const char* block = i < static_n ? "static" : i < n_after_veg ? "trees and rocks" : i < n_before_parts ? "dynamic (props, doors, rocket, aa)"
                               : i < n_before_parts + uint32_t(parts_pick.size()) ? "mesh parts" : "after the mesh parts";
-            log::errorf("[rt] TLAS check: instance %u of %u (%s, frame %llu) refers to 0x%llx - no live acceleration structure has it",
+            log::errorf("[rt] TLAS check: instance %u of %u (%s, frame %llu) refers to 0x%llx - no live, built acceleration structure in a live buffer has it",
                         i, n, block, (unsigned long long)frame_number_, (unsigned long long)a);
         }
     }

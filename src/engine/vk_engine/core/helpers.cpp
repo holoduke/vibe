@@ -95,6 +95,13 @@ namespace {
 std::mutex g_as_mx;
 std::unordered_map<uint64_t, VkDeviceAddress> g_as_addr;      // live structure -> its address (once asked)
 std::unordered_set<VkDeviceAddress> g_as_live;
+std::unordered_map<VkDeviceAddress, uint64_t> g_as_buf;      // address -> the buffer its structure lies in
+std::unordered_map<uint64_t, uint64_t> g_as_buf_of;           // structure -> that buffer
+PFN_vkCreateAccelerationStructureKHR g_as_real_create = nullptr;
+PFN_vkCmdBuildAccelerationStructuresKHR g_as_real_build = nullptr;
+PFN_vkCmdCopyAccelerationStructureKHR g_as_real_copy = nullptr;
+std::unordered_set<uint64_t> g_as_built;                      // structures a build was recorded for
+std::unordered_set<VkDeviceAddress> g_as_unbuilt;             // addresses asked for before any build was recorded
 PFN_vkDestroyAccelerationStructureKHR g_as_real_destroy = nullptr;
 PFN_vkGetAccelerationStructureDeviceAddressKHR g_as_real_addr = nullptr;
 std::unordered_map<VkDeviceAddress, uint64_t> g_as_used;     // address -> the last frame a TLAS build referred to it
@@ -110,19 +117,49 @@ VKAPI_ATTR void VKAPI_CALL as_check_destroy(VkDevice d, VkAccelerationStructureK
                                 (unsigned long long)it->second, (unsigned long long)g_as_frame, (unsigned long long)u->second);
                 g_as_used.erase(u);
             }
+            g_as_buf.erase(it->second);
+g_as_unbuilt.erase(it->second);
             g_as_live.erase(it->second); g_as_addr.erase(it);
         }
+        g_as_buf_of.erase(uint64_t(as));
+        g_as_built.erase(uint64_t(as));
     }
     g_as_real_destroy(d, as, a);
+}
+VKAPI_ATTR VkResult VKAPI_CALL as_check_create(VkDevice d, const VkAccelerationStructureCreateInfoKHR* ci, const VkAllocationCallbacks* a, VkAccelerationStructureKHR* out) {
+    const VkResult r = g_as_real_create(d, ci, a, out);
+    if (r == VK_SUCCESS) { std::lock_guard<std::mutex> lk(g_as_mx); g_as_buf_of[uint64_t(*out)] = uint64_t(ci->buffer); }
+    return r;
+}
+VKAPI_ATTR void VKAPI_CALL as_check_build(VkCommandBuffer cmd, uint32_t n, const VkAccelerationStructureBuildGeometryInfoKHR* infos, const VkAccelerationStructureBuildRangeInfoKHR* const* ranges) {
+    {
+        std::lock_guard<std::mutex> lk(g_as_mx);
+        for (uint32_t k = 0; k < n; ++k) {
+            g_as_built.insert(uint64_t(infos[k].dstAccelerationStructure));
+            if (auto it = g_as_addr.find(uint64_t(infos[k].dstAccelerationStructure)); it != g_as_addr.end()) g_as_unbuilt.erase(it->second);
+        }
+    }
+    g_as_real_build(cmd, n, infos, ranges);
+}
+VKAPI_ATTR void VKAPI_CALL as_check_copy(VkCommandBuffer cmd, const VkCopyAccelerationStructureInfoKHR* ci) {
+    {   // (a copy fills its target as a build does)
+        std::lock_guard<std::mutex> lk(g_as_mx);
+        g_as_built.insert(uint64_t(ci->dst));
+        if (auto it = g_as_addr.find(uint64_t(ci->dst)); it != g_as_addr.end()) g_as_unbuilt.erase(it->second);
+    }
+    g_as_real_copy(cmd, ci);
 }
 VKAPI_ATTR VkDeviceAddress VKAPI_CALL as_check_addr(VkDevice d, const VkAccelerationStructureDeviceAddressInfoKHR* i) {
     const VkDeviceAddress r = g_as_real_addr(d, i);
     std::lock_guard<std::mutex> lk(g_as_mx);
     g_as_addr[uint64_t(i->accelerationStructure)] = r;
     g_as_live.insert(r);
+    if (!g_as_built.count(uint64_t(i->accelerationStructure))) g_as_unbuilt.insert(r);
+    if (auto b = g_as_buf_of.find(uint64_t(i->accelerationStructure)); b != g_as_buf_of.end()) g_as_buf[r] = b->second;
     return r;
 }
 }
+bool gpu_map_buffer_live(uint64_t buffer);      // (mem_log.cpp)
 bool as_check_enabled() {
     static const bool on = std::getenv("VIBE_CHECK_TLAS") != nullptr;
     return on;
@@ -135,7 +172,12 @@ bool as_address_live(VkDeviceAddress a, uint64_t frame) {
     std::lock_guard<std::mutex> lk(g_as_mx);
     g_as_frame = frame;
     g_as_used[a] = frame;
-    return g_as_live.count(a) != 0;
+    if (g_as_live.count(a) == 0) return false;
+    // (the structure lives, but does the buffer it lies in? One freed under a live structure is what the
+    //  validation layer calls "an invalid acceleration structure reference" as well - mem_log.cpp's map knows)
+    if (auto b = g_as_buf.find(a); b != g_as_buf.end() && !gpu_map_buffer_live(b->second)) return false;
+    if (g_as_unbuilt.count(a)) return false;      // (no build was ever recorded for it: its memory is not a structure yet)
+    return true;
 }
 
 void load_rt_functions(VkDevice device) {
@@ -155,6 +197,9 @@ void load_rt_functions(VkDevice device) {
         vkGetDeviceProcAddr(device, "vkCmdCopyAccelerationStructureKHR"));
     if (as_check_enabled()) {      // (VIBE_CHECK_TLAS: above)
         g_as_real_destroy = g_rt.destroy_as;   g_rt.destroy_as = &as_check_destroy;
+        g_as_real_create = g_rt.create_as;     g_rt.create_as = &as_check_create;
+        g_as_real_build = g_rt.cmd_build_as;   g_rt.cmd_build_as = &as_check_build;
+        g_as_real_copy = g_rt.cmd_copy_as;     g_rt.cmd_copy_as = &as_check_copy;
         g_as_real_addr = g_rt.get_as_device_addr; g_rt.get_as_device_addr = &as_check_addr;
     }
 }
