@@ -133,7 +133,7 @@ void VulkanEngine::init_descriptors() {
         // +1 (now 11) for the terrain aux bake (curvature + sky-vis)
         // at binding 26 — AAA terrain Phases 4/5.
         { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
-            kTextureCount * 3 + 34 + 4 + 3 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + kSpomMaterialCount },      // (+1: the stop depth, 75 - state/plants_first.h)      // (+1: the soil's tracks in the world, 72 - post_fx.cpp)      // (+1: the equipment kit's atlas, 68 - kit_atlas.cpp)      // (+1: the ground's cached sun visibility, 67 - ground_sun.cpp)      // (+1: the weather's shelter map, 66)      // (+1: the sea's projected grid, 62)     // (+1: the shallow-water solver, 54)      // (+1: the ground effects' capture, 61)      // + the water's cascades and ripple field (51..53, water_sim.cpp), the tracks (55), the fog volumes for the FX (56..58), the terrain's low-resolution march (34), its second low-resolution picture (36, 37)
+            kTextureCount * 3 + 34 + 4 + 3 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + kSpomMaterialCount },      // (+1: the half-size rock kits' bakes, 76 - rock_bake.cpp)      // (+1: the stop depth, 75 - state/plants_first.h)      // (+1: the soil's tracks in the world, 72 - post_fx.cpp)      // (+1: the equipment kit's atlas, 68 - kit_atlas.cpp)      // (+1: the ground's cached sun visibility, 67 - ground_sun.cpp)      // (+1: the weather's shelter map, 66)      // (+1: the sea's projected grid, 62)     // (+1: the shallow-water solver, 54)      // (+1: the ground effects' capture, 61)      // + the water's cascades and ripple field (51..53, water_sim.cpp), the tracks (55), the fog volumes for the FX (56..58), the terrain's low-resolution march (34), its second low-resolution picture (36, 37)
     };
     VkDescriptorPoolCreateInfo pci{
         .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
@@ -510,6 +510,16 @@ void VulkanEngine::init_descriptors() {
     {
         VkDescriptorSetLayoutBinding x{};
         x.binding = 63;
+        x.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+        x.descriptorCount = 1;
+        x.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_COMPUTE_BIT;
+        all_bindings.push_back(x);
+    }
+    // Binding 76 (rock_bake.cpp; shaders/rock_breaker.glsl u_rock_bake_h): the half-size rock kits' bakes, an array
+    // texture of their own (2026-12-06). Written in init_rock_bake.
+    {
+        VkDescriptorSetLayoutBinding x{};
+        x.binding = 76;
         x.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
         x.descriptorCount = 1;
         x.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_COMPUTE_BIT;

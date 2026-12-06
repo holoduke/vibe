@@ -66,6 +66,16 @@ void VulkanEngine::init_rock_bake() {
     // when the shore kit is wanted but its bake is not there, the cliffs' is not taken either
     // (its layers would stand where the shore pieces' belong).
     bool prev_ok = true;
+    // THE HALF-SIZE KITS IN AN ARRAY OF THEIR OWN (2026-12-06): the 512 bakes (shore, cliffs, river: 141 of
+    // 290 layers) were doubled into the 1024 array - four times their bytes, 197 MB of video memory for
+    // what 49 MB holds. They now go as they are into a second array (scene binding 76) whose levels are
+    // the first array's from its second on, so a sample finds the texels it found before; the shader
+    // (rock_breaker.glsl rk_bake) picks the array by the piece's number. Only kits that follow one
+    // another go there (half_first, half_pieces); another half-size kit is doubled as before.
+    // VIBE_ROCK_BAKE_ONE_ARRAY=1: everything doubled into the one array, as before.
+    std::vector<uint8_t> hdata;
+    uint32_t half_first = 0, half_pieces = 0, hsize = 0, hmips = 0;
+    const bool two_arrays = !std::getenv("VIBE_ROCK_BAKE_ONE_ARRAY");   // one array for every kit, the 512 bakes doubled (A/B of the memory round)
     // THE BIG RIVER ROCKS' bake (make_formations.py --set river -> assets/rocks/river_bake.bin, 512) after the
     // cliffs': the fourth kit (rock_formations_gpu.cpp, rock_formations.cpp place_river_big_rocks).
     // THE WATER-WORN ROCKS' bake (make_formations.py --set worn -> assets/rocks/worn_bake.bin) after the
@@ -99,9 +109,22 @@ void VulkanEngine::init_rock_bake() {
                 size_t per = 0;
                 for (uint32_t m = 0; m < hdr[2]; ++m) { const size_t s = hdr[0] >> m; per += (s / 4) * (s / 4) * 16; }
                 const bool half = hs[0] != hdr[0];
+                const bool own = half && two_arrays && hdr[2] >= 2 && hs[2] + 1 >= hdr[2] &&
+                                 (half_pieces == 0 || (half_first + half_pieces == hdr[3] && hs[0] == hsize));
+                if (own) {
+                    if (half_pieces == 0) { half_first = hdr[3]; hsize = hs[0]; hmips = hdr[2] - 1; }
+                    size_t hper = 0;
+                    for (uint32_t m = 0; m < hmips; ++m) { const size_t s2 = hsize >> m; hper += (s2 / 4) * (s2 / 4) * 16; }
+                    for (uint32_t l = 0; l < hs[3] * 3; ++l) hdata.insert(hdata.end(), sdata.begin() + sper * l, sdata.begin() + sper * l + hper);
+                    half_pieces += hs[3];
+                    B.range.insert(B.range.end(), srange.begin(), srange.end());
+                    hdr[3] += hs[3];
+                    log::infof("[rocks] the %s kit's bake: %u pieces (512, in the half-size array)", kk == 2 ? "river rock" : kk ? "cliff" : "shore", hs[3]);
+                    merged = true;
+                } else {
                 std::vector<uint8_t> out;
                 out.reserve(per * (size_t(hdr[1]) + size_t(hs[3]) * 3));
-                out.insert(out.end(), data.begin(), data.begin() + per * size_t(hdr[3]) * 3);   // the rock pieces
+                out.insert(out.end(), data.begin(), data.begin() + per * size_t(hdr[3] - half_pieces) * 3);   // the rock pieces
                 auto bc4_double = [](const uint8_t* src, int qx, int qy, uint8_t* dst) {
                     uint64_t si = 0, di = 0;
                     for (int b = 0; b < 6; ++b) si |= uint64_t(src[2 + b]) << (8 * b);
@@ -134,13 +157,14 @@ void VulkanEngine::init_rock_bake() {
                             }
                     }
                 }
-                out.insert(out.end(), data.begin() + per * size_t(hdr[3]) * 3, data.end());       // the breaker
+                out.insert(out.end(), data.begin() + per * size_t(hdr[3] - half_pieces) * 3, data.end());       // the breaker
                 data.swap(out);
                 B.range.insert(B.range.end(), srange.begin(), srange.end());
                 hdr[3] += hs[3];
                 hdr[1] += hs[3] * 3;
                 log::infof("[rocks] the %s kit's bake: %u pieces%s", kk == 5 ? "sea rock" : kk == 4 ? "sandstone" : kk == 3 ? "water-worn" : kk == 2 ? "river rock" : kk ? "cliff" : "shore", hs[3], half ? " (512, doubled to the rock kit's size)" : "");
                 merged = true;
+                }
             } else {
                 log::warnf("[rocks] %s missing or not understood - those pieces have no bake", bake_path);
             }
@@ -181,10 +205,20 @@ void VulkanEngine::init_rock_bake() {
                 out.insert(out.end(), data.begin() + per * l + top, data.begin() + per * (l + 1));
             data.swap(out);
             hdr[0] >>= 1; hdr[2] -= 1;
+            if (half_pieces && hmips >= 2) {       // (the half-size array the same: it stays the first one's levels from the second on)
+                size_t hper = 0; const size_t htop = (hsize / 4) * (hsize / 4) * 16;
+                for (uint32_t m = 0; m < hmips; ++m) { const size_t s2 = hsize >> m; hper += (s2 / 4) * (s2 / 4) * 16; }
+                std::vector<uint8_t> ho;
+                ho.reserve((hper - htop) * half_pieces * 3);
+                for (uint32_t l = 0; l < half_pieces * 3; ++l) ho.insert(ho.end(), hdata.begin() + hper * l + htop, hdata.begin() + hper * (l + 1));
+                hdata.swap(ho);
+                hsize >>= 1; hmips -= 1;
+            }
             log::infof("[rocks] little video memory: the bake array starts at %u (its largest mip dropped)", hdr[0]);
         }
     }
     B.size = int(hdr[0]); B.layers = int(hdr[1]); B.mips = int(hdr[2]); B.pieces = int(hdr[3]);
+    B.half_first = int(half_first); B.half_pieces = int(half_pieces);
 
     VkImageCreateInfo ici{};
     ici.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
@@ -219,7 +253,22 @@ void VulkanEngine::init_rock_bake() {
     si.maxLod = float(hdr[2] - 1);
     vk_check(vkCreateSampler(device_, &si, nullptr, &B.sampler), "rock bake sampler");
 
+    // The half-size kits' array: the same format and sampler.
+    if (half_pieces) {
+        VkImageCreateInfo hci = ici;
+        hci.extent = { hsize, hsize, 1 };
+        hci.mipLevels = hmips;
+        hci.arrayLayers = half_pieces * 3;
+        vk_check(vmaCreateImage(allocator_, &hci, &aci, &B.half_image, &B.half_alloc, nullptr), "rock bake image (half size)");
+        vmaSetAllocationName(allocator_, B.half_alloc, "rock bake array (half-size kits)");
+        VkImageViewCreateInfo hv = vci;
+        hv.image = B.half_image;
+        hv.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, hmips, 0, half_pieces * 3 };
+        vk_check(vkCreateImageView(device_, &hv, nullptr, &B.half_view), "rock bake view (half size)");
+    }
     // The upload: one staging buffer, a copy per layer and mip (the file's order).
+    auto upload = [&](VkImage image, const std::vector<uint8_t>& data, uint32_t size0, uint32_t mips, uint32_t layers) {
+    const uint32_t hdr[3] = { size0, layers, mips };
     VkBuffer stage = VK_NULL_HANDLE;
     VmaAllocation sa = nullptr;
     {
@@ -254,11 +303,11 @@ void VulkanEngine::init_rock_bake() {
         b.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
         b.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
         b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-        b.image = B.image;
+        b.image = image;
         b.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, hdr[2], 0, hdr[1] };
         b.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
         vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &b);
-        vkCmdCopyBufferToImage(cb, stage, B.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, uint32_t(regs.size()), regs.data());
+        vkCmdCopyBufferToImage(cb, stage, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, uint32_t(regs.size()), regs.data());
         b.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
         b.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
         b.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
@@ -266,6 +315,9 @@ void VulkanEngine::init_rock_bake() {
         vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1, &b);
     });
     vmaDestroyBuffer(allocator_, stage, sa);
+    };
+    upload(B.image, data, hdr[0], hdr[2], hdr[1]);
+    if (half_pieces) upload(B.half_image, hdata, hsize, hmips, half_pieces * 3);
 
     // The tops picture: empty until rockf_tops_poll fills it.
     {
@@ -308,14 +360,20 @@ void VulkanEngine::init_rock_bake() {
     w.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
     w.pImageInfo = &ii;
     vkUpdateDescriptorSets(device_, 1, &w, 0, nullptr);
-    if (ok) log::infof("[rocks] bake: %d pieces + the breaker pattern, %d layers of %d x %d with %d mips (%.1f MB), switches %d",
-                       B.pieces, B.layers, B.size, B.size, B.mips, double(data.size()) / (1024.0 * 1024.0), B.switches);
+    // (binding 76: the half-size kits' array - the first array when there is none, never read then)
+    VkDescriptorImageInfo hi{ B.sampler, B.half_view ? B.half_view : B.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
+    w.dstBinding = 76; w.pImageInfo = &hi;
+    vkUpdateDescriptorSets(device_, 1, &w, 0, nullptr);
+    if (ok) log::infof("[rocks] bake: %d pieces + the breaker pattern, %d layers of %d x %d with %d mips (%.1f MB), %d layers of %u x %u for the half-size kits (%.1f MB), switches %d",
+                       B.pieces, B.layers, B.size, B.size, B.mips, double(data.size()) / (1024.0 * 1024.0), B.half_pieces * 3, hsize, hsize, double(hdata.size()) / (1024.0 * 1024.0), B.switches);
 }
 
 // (x pieces with a bake - 0: none, nothing of it may be read -, y the switches, z the breaker's first layer, w the bake's size)
 glm::vec4 VulkanEngine::rock_bake_block() const {
     if (!rock_bake_) return glm::vec4(0.0f);
-    return glm::vec4(float(rock_bake_->pieces), float(rock_bake_->switches), float(rock_bake_->pieces * 3), float(rock_bake_->size));
+    // (y also carries which pieces lie in the half-size array: the first from bit 4, how many from bit 12 - rock_breaker.glsl rk_bake)
+    const RockBakeState& B = *rock_bake_;
+    return glm::vec4(float(B.pieces), float(B.switches | (B.half_first << 4) | (B.half_pieces << 12)), float((B.pieces - B.half_pieces) * 3), float(B.size));
 }
 
 VkImageView VulkanEngine::rock_tops_view() const { return rock_bake_ ? rock_bake_->tops_view : VK_NULL_HANDLE; }
@@ -364,6 +422,8 @@ void VulkanEngine::destroy_rock_bake() {
     if (B.tops_sampler) vkDestroySampler(device_, B.tops_sampler, nullptr);
     if (B.tops_view) vkDestroyImageView(device_, B.tops_view, nullptr);
     if (B.tops_image) vmaDestroyImage(allocator_, B.tops_image, B.tops_alloc);
+    if (B.half_view) vkDestroyImageView(device_, B.half_view, nullptr);
+    if (B.half_image) vmaDestroyImage(allocator_, B.half_image, B.half_alloc);
     if (B.sampler) vkDestroySampler(device_, B.sampler, nullptr);
     if (B.view) vkDestroyImageView(device_, B.view, nullptr);
     if (B.image) vmaDestroyImage(allocator_, B.image, B.alloc);
