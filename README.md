@@ -11,9 +11,9 @@ Important: This engine was written by AI for humans. No code was (and never will
 
 ## Trailer
 
-[![Vibe - Chapter 1: The Launch: the trailer (click to play the full video)](docs/video/teaser.webp)](docs/video/trailer.mp4)
+[![Vibe - Chapter 1: The Launch: the trailer (click to play the full video)](docs/video/teaser.webp)](https://holoduke.github.io/vibe/video/)
 
-**[Watch the trailer: Vibe - Chapter 1: The Launch](docs/video/trailer.mp4)** (1080p60, about 2 minutes). Every shot is
+**[Watch the trailer: Vibe - Chapter 1: The Launch](https://holoduke.github.io/vibe/video/)** (1080p60, about 2 minutes). Every shot is
 the game itself, recorded with its test hooks (`tools/video/`); the music is original, made for it with a music model.
 
 ![Vibe: the loading screen - the rocket on its launch pad, the forest by the river, a waterfall and the coast highway as drawn panels](docs/screenshots/splash.jpg)
