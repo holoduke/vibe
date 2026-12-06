@@ -1190,6 +1190,16 @@ void main() {
     // (from below the layer too: clouds.comp marches them in front of land that stands above the cloud base)
     if (depth <= 0.9995 || depth >= 0.9999999) discard;
     vec2 cuv = gl_FragCoord.xy * pc.viewport.zw;
+    // From below the layer only land that stands up into it has cloud in front (clouds.comp's own rule).
+    // The layer is half-resolution and read with a filter: without this test the sky's cloud beside a far
+    // tree, post or ridge was laid over that object's edge pixels - a white haze round it against the sky,
+    // a layer texel wide (4 screen pixels in a small window).
+    if (alt_m < u_exposure.misc2.x) {
+        vec3 dir = view_ray(cuv);
+        float t = eye_dist(cuv, depth);
+        float land_alt = alt_m + dir.y * t + t * t * (1.0 - dir.y * dir.y) / (2.0 * 6.36e6);
+        if (land_alt < u_exposure.misc2.x + 20.0) discard;
+    }
     vec4 cl = textureLod(u_clouds, cuv, 0.0);
     if (alt_m > u_exposure.misc.x) {
         // From above the layer its far clouds come out of the march in coarse blocks: a small

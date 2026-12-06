@@ -1374,6 +1374,8 @@ void VulkanEngine::record_lighting_and_upscale(FrameData& frame) {
         op.viewport = glm::vec4(rw, rh, 1.0f / rw, 1.0f / rh);
         op.atmo = glm::vec4(1.0f, std::max(0.0f, rt_.atmosphere_intensity),
                             6360.0f + std::max(current_frame_view_.eye_pos.y, 1.0f) * 0.001f, std::max(0.5f, rt_.aerial_max_km));
+        // (the pixel's height above the ground: the pass leaves land under the cloud base alone)
+        op.inv_view_proj = glm::mat4(glm::inverse(glm::dmat4(current_frame_view_.proj) * glm::dmat4(glm::dmat3(current_frame_view_.view))));
         vkCmdPushConstants(cmd, compose_->pipeline_layout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(op), &op);
         vkCmdDraw(cmd, 3, 1, 0, 0);
         vkCmdEndRendering(cmd);
