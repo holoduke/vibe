@@ -38,6 +38,7 @@ layout(location = 8) out vec3 vObj;            // rock: object-space hull point
 layout(location = 9) flat out vec4 vInst;      // rock: base xyz, scale
 layout(location = 10) flat out vec2 vRotSeed;  // rock: rotY, shape seed
 layout(location = 11) out vec3 vStoneN;        // stone: object-space surface normal
+layout(location = 12) flat out float vDry;     // GPU-placed grass: how dry it is by its altitude (scene_ubo.glsl grass_alt_dry), 0..1
 
 layout(set = 0, binding = 6) uniform sampler2D u_terrain_shadow;
 layout(set = 0, binding = 7) uniform sampler2DShadow u_sun_shadow_map;
@@ -66,6 +67,7 @@ vec3 sl_raft(vec3 lp, vec3 base, float scale, float rot) {
 }
 
 void main() {
+    vDry = 0.0;
     // Leaf blades (part 3) pack sway base + along-leaf coordinate in uv.y.
     float plant_sway = inUv.y;
     // (11 .. 13: the heath - a plume stalk, a heather sprig (woody: it moves half as much), a plume grass's leaf)
@@ -96,6 +98,14 @@ void main() {
         // (blue + 2: the colour is the plant's own - the heath's kinds and the russet grass in it, tuft_place.comp;
         //  it rides on to scatter.frag as dissolve + 2)
         if (placed && tint.b > 1.5) { tint.b -= 2.0; dissolve += 2.0; }
+        // GRASS BY ALTITUDE (2026-12-06; scene_ubo.glsl grass_alt_dry): the placement sends where the snow starts on
+        // the clump's own ground (its slow noise, its aspect) in the green's whole part, in metres over 40 - the
+        // clump is as dry as the ground under it is drawn (getMaterial), one value for all its blades.
+        if (placed) {
+            float lq = floor(tint.g);
+            tint.g = fract(tint.g) / 0.99;
+            if (lq > 0.5) vDry = grass_alt_dry(base.xz, base.y, lq + 40.0);
+        }
     }
 
     // Water lilies (the only plants that float: their base is AT the water level - scatter.cpp,

@@ -19,6 +19,7 @@ layout(location = 8) in vec3 vObj;
 layout(location = 9) flat in vec4 vInst;
 layout(location = 10) flat in vec2 vRotSeed;
 layout(location = 11) in vec3 vStoneN;
+layout(location = 12) flat in float vDry;      // GPU-placed grass: its dryness by altitude (scatter.vert; scene_ubo.glsl grass_alt_dry)
 
 layout(push_constant) uniform PC {
     mat4 mvp;
@@ -356,13 +357,15 @@ void main() {
             if (!own_col) {
             // (a dry area: the blade itself a little yellower too - scene_ubo.glsl meadow_dry_area; the ground's hue below has it as well)
             albedo = meadow_dry_tint(albedo, meadow_dry_area(vWorldPos.xz) * smoothstep(0.5, 6.0, vWorldPos.y - scene.water_params.y));
+            // (GRASS BY ALTITUDE: a little yellower toward the snow line, fresh by the stream - the clump's own number, scatter.vert)
+            albedo = grass_alt_tint(albedo, vDry);
             // One surface with the ground (the reference game's foliage tint, read from its compiled
             // foliage shader pixel shader): the blade takes the HUE of the ground it stands on and
             // keeps its own brightness - albedo -> sqrt(ground * albedo), scaled back to the
             // albedo's luminance. Wholly at the root (where blade and turf meet), partly above.
             {
                 const vec3 kLum = vec3(0.212671, 0.71516, 0.072169);
-                vec3  gcol = meadow_tint(scene.grass_color_ground.rgb, vWorldPos.xz, vWorldPos.y, 1.0);      // (the patch it stands in: dry straw, deep green)
+                vec3  gcol = grass_alt_tint(meadow_tint(scene.grass_color_ground.rgb, vWorldPos.xz, vWorldPos.y, 1.0), vDry);      // (the patch it stands in: dry straw, deep green; drier with height)
                 vec3  g    = sqrt(max(gcol * albedo, vec3(0.0)));
                 vec3  hued = g * (dot(albedo, kLum) / max(dot(g, kLum), 0.001));
                 albedo = mix(albedo, hued, mix(0.9, 0.4, smoothstep(0.0, 0.3, t)));

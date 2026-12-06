@@ -5676,6 +5676,25 @@ race track's dressing stood in it.
 - **Cost** at (1012, 58.8, 158) yaw 0.72, 1280 x 720 at half render scale: `w_g_heath` 0.40 -> 0.30 ms,
   `c_place_heath` 0.05 -> 0.08 ms.
 
+## Grass by altitude: yellower toward the snow, fresh by the stream (2026-12-06)
+
+The owner: "a bit more variation in grass colour depending how high we are. Near the snow border grass should be a
+bit more yellow. But not near rivers."
+- **The rule** (`shaders/scene_ubo.glsl` `snow_line_start` / `grass_alt_dry` / `grass_alt_tint` = `src/engine/grass_colour.h`,
+  KEEP IN STEP; tests `[grasscolour]`, `tests/test_grass_colour.cpp`). Dryness rises over the 32 m of height below a
+  point 4 m under where the snow starts HERE - the ground's own snow line (60 - 80 m by the snow's slow noise, up to
+  16 m lower on a north face and higher on a south face) -, the height shifted +- 7 m by a slow noise so there is no
+  contour line. Within 10 m of the stream's line it is 0 (all of it again from 42 m), and within 1.5 m over the
+  water's level. The tint goes half way at most toward an olive straw of about the same brightness.
+- **Where it is applied.** The ground near, far and baked: `getMaterial` (`terrain_rm_shading_helpers.glsl`; the snow
+  mask now starts at the same `snow_line_start`). Every GPU-placed grass clump: `tuft_place.comp` packs the clump's
+  snow line (metres over 40) into the whole part of the instance's green, `scatter.vert` unpacks it and works out one
+  dryness per clump (`vDry`, location 12), `scatter.frag` tints the blade and the ground colour it blends to at its
+  foot. Debris and the sea's life carry no line (their green is plain). Below `line - 43.5` m the function returns
+  before any noise or stream read.
+- **Cost** at (1012, 58.8, 158) yaw 0.72: the grass passes moved within the run-to-run noise (`w_g_turf` 0.34 before,
+  0.40 - 0.48 after over three samples; the same view read 0.45 earlier the same day). Not separated further.
+
 ## Sparks of a shot, a bomb on a roof, a crater in paving (2026-12-04)
 
 The owner: "sparks of shooting are sometimes too big. make it more realistic" and "a missile can go through the roof in the hangar. also the crater has road texture instead of mud".

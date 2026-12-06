@@ -716,4 +716,52 @@ vec3 meadow_tint(vec3 col, vec2 xz, float y, float ny) {
     return mix(col, col * vec3(0.70, 0.90, 0.80), lushk * 0.55);
 }
 
+// GRASS BY ALTITUDE (2026-12-06, the owner: "a bit more variation in grass colour depending how high we are. Near
+// the snow border grass should be a bit more yellow. But not near rivers."). Grass is lush low down and dries
+// toward the snow: over the 32 m of height below a point 4 m under where the snow starts HERE - the ground's own
+// snow line, snow_line_start: 60 - 80 m by a slow noise, up to 16 m lower on a face turned north and as much
+// higher on one turned south (getMaterial's snow mask starts there; tuft_place.comp's snow rule is the same line) -
+// the height shifted +- 7 m by a slow noise (190 m and 61 m), so the change is no contour line. Within 10 m of the
+// stream's line it stays fresh at any height (all of the dryness again from 42 m), and within 1.5 m over the
+// lakes' and the river's level. The tint: toward an olive straw of nearly the same brightness, half way at the most.
+// ONE rule for the ground near and far and its baked copy (getMaterial) and for every blade the GPU places - turf,
+// far turf, long tufts, the meadow (scatter.vert works the dryness out per clump from the ground's aspect the
+// placement sends; scatter.frag tints the blade and the ground hue it takes). C++ twin: engine/grass_colour.h
+// (tests `[grasscolour]`) - KEEP IN STEP.
+float snow_line_start(float nz, float nor_z) { return 80.0 - 20.0 * nz + clamp(nor_z * 30.0, -16.0, 16.0); }
+// The metres from p to the stream's line (every point of it), `reach` when it is further than that.
+float stream_dist(vec2 p, float reach) {
+    int n = min(int(scene.stream_info.x + 0.5), 128);
+    if (n < 2) return reach;
+    float d2 = reach * reach;
+    for (int b = 0; b * 8 < n - 1; ++b) {
+        vec4 B = scene.stream_box[b];
+        if (p.x < B.x - reach || p.y < B.y - reach || p.x > B.z + reach || p.y > B.w + reach) continue;
+        for (int k = b * 8; k < min(b * 8 + 8, n - 1); ++k) {
+            vec2 a = scene.stream_pts[k].xy, ab = scene.stream_pts[k + 1].xy - a;
+            vec2 dv = p - (a + ab * clamp(dot(p - a, ab) / max(dot(ab, ab), 1e-4), 0.0, 1.0));
+            d2 = min(d2, dot(dv, dv));
+        }
+    }
+    return sqrt(d2);
+}
+float grass_alt_dry_k(float y, float line, float wob, float stream_d, float over_water) {
+    float d = smoothstep(line - 36.0, line - 4.0, y + (wob - 0.5) * 14.0);
+    d *= smoothstep(10.0, 42.0, stream_d);
+    d *= smoothstep(1.5, 7.0, over_water);
+    return d;
+}
+// The dryness 0..1 of grass at (xz), height y, where the snow starts at `line` (snow_line_start there).
+float grass_alt_dry(vec2 xz, float y, float line) {
+    if (y < line - 43.5) return 0.0;                                 // (under the band's foot whatever the noise: most of the land)
+    float wob = tile_noise2(xz, 1.0 / 190.0, vec2(37.0)) * 0.65 + tile_noise2(xz, 1.0 / 61.0, vec2(5.0)) * 0.35;
+    float over = y - scene.water_params.y;
+    if (grass_alt_dry_k(y, line, wob, 1000.0, over) <= 0.002) return 0.0;
+    return grass_alt_dry_k(y, line, wob, stream_dist(xz, 45.0), over);
+}
+vec3 grass_alt_tint(vec3 col, float d) {
+    float gl = dot(col, vec3(0.2126, 0.7152, 0.0722));
+    return mix(col, gl * vec3(1.30, 1.08, 0.50), 0.50 * clamp(d, 0.0, 1.0));
+}
+
 #endif
