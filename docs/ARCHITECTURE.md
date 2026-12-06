@@ -6000,3 +6000,46 @@ waiting for the CPU: not done.
 4. trail_wind 0.25 to 0.3 in every view, also where nothing moves the air or the grass: a skip when no force has been
    near for a while, about 0.2 ms; it needs a "the field is at rest" test, so only with care.
 5. On the upscaler paths the TAA pass still runs for the bloom's input: 0.11 ms, left.
+
+## File sizes and memory, third round (2026-12-06)
+
+The owner: "Do another file sizes round. Optimize where needed." Measured first, then only what clearly helps (agent "sizes").
+
+**What is how big** (the tree at `origin/main`, the 0.11.2 release, a 1280 x 720 run):
+
+| | size | the biggest parts |
+|---|---|---|
+| the tree's tracked files | 2371 MB in 2313 files | jpg 617 MB (8K wall scans 435), png 527, `.mesh` text 470, `.bin` bakes 361, rock kits 101, the trailer 87, wav 72 |
+| the repository's pack | 2.22 GiB | 738 MB of it are earlier versions of files no longer in the tree (characters 203, screenshots 100, an earlier trailer 89, rock bakes 86) |
+| the release, installed | 1424 MB (zip 1130 MB) | `.bin` 361 MB (rock bakes 268, the loader's clips 77), `.vtex` 218, DLLs 192 (the upscalers), png 187, jpg 179 (the ground's scans 152), `.vpk` 94, wav 72, shaders 44 |
+| `cache/tex` in the shared tree | 4.5 GB | 1.4 GB this cook's copies, 3.1 GB copies of cooks 0, 2 and 3 |
+| video memory, the engine's | 3.7 - 4.1 GB | textures 1661 MB, geometry 967, storage images 456, acceleration structures 367, render targets 353, storage buffers 306 (service station) |
+
+**Changed** (each measured; pictures in `build/trshot/sizes_*`):
+
+- **The half-size rock kits in an array of their own** (`nature/rock_bake.cpp`, `state/rock_bake.h`, `shaders/rock_breaker.glsl rk_bake`, scene binding 76): the shore, cliff and river kits are baked at 512 (141 of the bake's 290 layers) and were doubled into the 1024 array - four times their bytes. They now go up as they are into a second array whose levels are the first array's from its second on (the 512's own 32-texel level is not taken), so a sample finds the texels it found before; `rk_bake` picks the array by the piece's number, and the other pieces' and the breaker's layers close up in the first array. Which pieces: `gfx.rock.y` from bit 4 the first, from bit 12 how many (the switches keep bits 0 - 3; no change of the block's layout). Only half-size kits that follow one another go there; any other is doubled as before. **Rock bake 387 MB -> 199 + 47 MB**; start-up no longer copies the growing array once per kit. `VIBE_ROCK_BAKE_ONE_ARRAY=1`: the one array, as before (the A/B of `sizes_rockc_one.png` / `sizes_rockc_two.png`, a river rock from 3 m).
+- **The beach model: small edge breaks only along the long edges** (`tools/beach/beach_lib.py cbox`, `SOFT_R` / `SLAT_R`; `write_mesh` now through `tools/mesh/mesh_parts.py`): a box whose edge break is 6 mm or less (the planks of the deck, the walk, the stairway and the pier, small trim) is written as an eight-sided bar with flat ends - the four long breaks and all normals are the chamfered box's, the breaks round the two small end faces and the eight corner triangles go: 28 triangles for 44. A break of 4 mm or less (the sunbeds' slats, under their mattresses) is not modelled, only shaded: 12 triangles. **357 000 -> 274 000 triangles, the model's text 62.2 -> 47.7 MB** in two parts of 42.9 and 4.8 MB (no file over the host's 50 MB advice; in the pack 5.6 -> 4.6 MB), packed for a release 7.6 -> 6.1 MB. `beach.col` and `beach.nav` came out byte for byte the same. Larger breaks (beams, furniture, the bar) are modelled as they were. Tried first and taken back: no break modelled at all up to 6 mm (234 000 triangles) - the same from standing height, but from half a metre the deck's planks lost their rounded edges (`sizes_deckc_before.png` against `sizes_deckc_after.png` is the pair of what was kept). Not done: one sunbed / parasol / bottle drawn many times - the `.mesh` format has no instances, every copy is its own triangles.
+- **Texture cache: an older cook's copies go after 3 unused days** (`engine/tex_cache.h parse_name / old_cook_copy_goes`, tests `[texformat]`): a cook-version change left every earlier copy in `cache/tex` for the 30 days of the unused-texture rule. A copy whose name carries an older cook's version goes when nobody used it for 72 h (only a build of that cook reads it, and using it renews its time); an unversioned one only when this cook has its own copy or marker of the same pixels (until then it is what the texture is drawn from). The clean-up logs what it freed (`[tex-cache] clean-up`).
+- **A release leaves out Blender scenes** (`tools/release/stage.sh DROP_RE`, `\.blend$`): nothing in `src/` opens one; 0.11.2 shipped `assets/rocket/rocket.blend`, 8.4 MB.
+
+**Before / after** (frame 2400 after `VIBE_TEST_MENU=go:<spot>`, the engine's own video memory; RAM in use moved between 3.5 and 4.4 GB from run to run both ways and says nothing here):
+
+| place | before | after |
+|---|---|---|
+| the chapel | 3698 MB | 3552 MB |
+| the service station | 4111 MB | 3966 MB |
+| the beach (with the 234 000-triangle model that was taken back; the kept one was not measured there) | 3716 MB | 3536 MB |
+| the castle car park | 3730 MB | 3584 MB |
+
+Start to "init done": 13.6 s before, 13.1 s after (one run each).
+
+**Checked and left as it is**: the beach and the pit bring no new texture, the heath cards are part of the plant atlas (cached in its block format), the weapon icons are 1280 x 256; the textures still held as RGBA8 are the ground's scan sets (first proposal below); the ground's scan sets ship only the two maps the game reads (colour, normal); the 270 sounds are mono 16 bit at 44.1 kHz (46 MB) and the five records at 24 kHz (25 MB); shaders are built with `-O` and without debug text; the pipeline cache is not in a release; no shipped file over 0.1 MB is unread except the `.blend` above.
+
+**Proposed, not done** (bytes, and why not):
+- The ground's scan sets' heights out of the normal maps' alpha (12 maps of 21.3 MB in RGBA8 -> BC5 + BC4, about 155 MB of video memory): every read in the terrain and road shaders has to go through `nm_height`; those files were being edited by others during this round.
+- The two R32F height pictures of 4097 x 4097 (66 MB each, bindings 8 and 17): the delta as R16F would save 33 MB; needs a look at precision on the highest ground.
+- `assets/office/tex/screens.png` (4096 x 6144, 40 MB in a release, decoded at every start to find its cached copy) and the ground's 14 normal JPGs (92 MB, 9 - 10 MB each where BC5 with mips is 5.6): shipping packed copies needs the `stbi_load` paths of `world_textures.cpp` to take a `.vtex` - about 75 MB of a release and a shorter start.
+- The sounds as a compressed format (72 MB -> about 10): the engine loops must stay seamless and are read at start; a decoder path and a load-time measurement first.
+- Tracked files nothing reads (the owner's or their makers' to remove; all are left out of a release already): `assets/tex/Bricks067`, `Bricks076A`, `PaintedPlaster017` and `assets/terrain_pbr/PavingStones131` (51 MB, named only in comments), 152 `preview_*.png` model pictures (156 MB), `rocket.blend1` / `graves.blend1` (12 MB), `rocket.blend` (8 MB).
+- `docs/video/trailer.mp4` is 87 MB (over the host's 50 MB advice; another session's file) and the pack still holds 89 MB of its earlier version. Only rewriting the history gives the pack's 738 MB of old versions back - every clone and every open session would have to start again from the new history.
+- Not looked into: the loader's clips (`assets/loader/splash_clips.bin`, 77 MB), `soldier.qanim` (38 MB), the tree impostors' colour (108 MB of video memory), the DLL set (192 MB: which of the frame-generation DLLs a release needs).
