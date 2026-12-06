@@ -1,7 +1,6 @@
 // Scene descriptor set + UBO update. The TLAS / materials / prev_transforms
 // SSBOs and per-texture sampler arrays all live behind one descriptor set
-// (scene_desc_set_ ||
-            all_bindings[i].binding == nheight::kBinding)      // (74 was left out until 2026-12-06: the streamer rewrote it in a set frames in flight had bound - the validation layer's report) bound by every world raster pipeline. Once init_rt()
+// (scene_desc_set_) bound by every world raster pipeline. Once init_rt()
 // produces the TLAS handle, helpers.cpp's write_scene_descriptors_once()
 // fills the bindings; from then on update_scene_ubo() is the only per-frame
 // descriptor work (memcpy into a host-mapped UBO buffer).
@@ -625,7 +624,8 @@ void VulkanEngine::init_descriptors() {
     // across the swap, so a frame in flight may sample either.
     std::vector<VkDescriptorBindingFlags> all_flags(all_bindings.size(), 0);
     for (size_t i = 0; i < all_bindings.size(); ++i)
-        if (all_bindings[i].binding == 3 || all_bindings[i].binding == 4 || all_bindings[i].binding == 12)
+        if (all_bindings[i].binding == 3 || all_bindings[i].binding == 4 || all_bindings[i].binding == 12 ||
+            all_bindings[i].binding == nheight::kBinding)      // (74 was left out until 2026-12-06: the streamer rewrote it in a set frames in flight had bound - the validation layer's report)
             all_flags[i] = VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT | VK_DESCRIPTOR_BINDING_UPDATE_UNUSED_WHILE_PENDING_BIT;
     VkDescriptorSetLayoutBindingFlagsCreateInfo lfi{};
     lfi.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_BINDING_FLAGS_CREATE_INFO;
