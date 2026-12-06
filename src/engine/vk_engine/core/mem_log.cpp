@@ -12,6 +12,7 @@
 #include <vk_mem_alloc.h>
 
 #include <algorithm>
+#include <atomic>
 #include <mutex>
 #include <unordered_map>
 #include <cstdio>
@@ -133,14 +134,261 @@ VKAPI_ATTR void VKAPI_CALL track_destroy_image(VkDevice d, VkImage img, const Vk
     vkDestroyImage(d, img, ac);
 }
 
+// ---- Where a GPU address is (the device-fault dump, vk_engine.cpp dump_device_fault) ----
+// A page fault names an address and nothing else. Every buffer, image and memory block the
+// allocator makes goes through the wrappers below (setup.cpp hands them to vmaCreateAllocator): what
+// is alive is kept, and the last kGmFreed that were destroyed, with the frame. A memory block's
+// address is known from the first buffer in it that has a device address (address - offset), so an
+// image or a plain buffer in the same block is found too. `gpu_map_explain` then says what the
+// address is in - or WAS in, and how many frames ago it was let go.
+// Cost: a lock and a table entry per create / destroy. VIBE_NO_GPU_MAP=1 switches it off.
+struct GmRes {
+    bool image = false;
+    uint64_t handle = 0;
+    VkDeviceMemory mem = VK_NULL_HANDLE;
+    uint64_t off = 0, size = 0, usage = 0, addr = 0, born = 0, died = 0, base = 0;
+    VkFormat fmt = VK_FORMAT_UNDEFINED;
+    VkExtent3D ext{};
+};
+struct GmMem { uint64_t size = 0, base = 0, born = 0, died = 0; uint32_t type = 0; };
+constexpr size_t kGmFreed = 8192, kGmFreedMem = 512;
+std::mutex g_gm_mx;
+std::unordered_map<uint64_t, GmRes> g_gm_buf, g_gm_img;
+std::unordered_map<uint64_t, GmMem> g_gm_mem;
+std::vector<GmRes> g_gm_freed;      // (a ring)
+size_t g_gm_freed_at = 0;
+std::vector<GmMem> g_gm_freed_mem;  // (a ring)
+size_t g_gm_freed_mem_at = 0;
+std::atomic<uint64_t> g_gm_frame{0};
+bool g_gm_vram = false;             // (VIBE_LOG_VRAM's image list is kept too)
+
+void gm_retire(std::unordered_map<uint64_t, GmRes>& m, uint64_t h) {
+    std::lock_guard<std::mutex> lk(g_gm_mx);
+    auto it = m.find(h);
+    if (it == m.end()) return;
+    GmRes r = it->second;
+    m.erase(it);
+    r.died = g_gm_frame.load(std::memory_order_relaxed);
+    if (auto mm = g_gm_mem.find(uint64_t(r.mem)); mm != g_gm_mem.end()) r.base = mm->second.base;
+    if (g_gm_freed.size() < kGmFreed) g_gm_freed.push_back(r);
+    else { g_gm_freed[g_gm_freed_at] = r; g_gm_freed_at = (g_gm_freed_at + 1) % kGmFreed; }
+}
+VKAPI_ATTR VkResult VKAPI_CALL gm_alloc(VkDevice d, const VkMemoryAllocateInfo* ai, const VkAllocationCallbacks* ac, VkDeviceMemory* out) {
+    const VkResult r = vkAllocateMemory(d, ai, ac, out);
+    if (r == VK_SUCCESS) {
+        std::lock_guard<std::mutex> lk(g_gm_mx);
+        g_gm_mem[uint64_t(*out)] = { ai->allocationSize, 0, g_gm_frame.load(std::memory_order_relaxed), 0, ai->memoryTypeIndex };
+    }
+    return r;
+}
+VKAPI_ATTR void VKAPI_CALL gm_free(VkDevice d, VkDeviceMemory m, const VkAllocationCallbacks* ac) {
+    {
+        std::lock_guard<std::mutex> lk(g_gm_mx);
+        if (auto it = g_gm_mem.find(uint64_t(m)); it != g_gm_mem.end()) {
+            GmMem g = it->second;
+            g_gm_mem.erase(it);
+            g.died = g_gm_frame.load(std::memory_order_relaxed);
+            if (g_gm_freed_mem.size() < kGmFreedMem) g_gm_freed_mem.push_back(g);
+            else { g_gm_freed_mem[g_gm_freed_mem_at] = g; g_gm_freed_mem_at = (g_gm_freed_mem_at + 1) % kGmFreedMem; }
+        }
+    }
+    vkFreeMemory(d, m, ac);
+}
+VKAPI_ATTR VkResult VKAPI_CALL gm_create_buffer(VkDevice d, const VkBufferCreateInfo* ci, const VkAllocationCallbacks* ac, VkBuffer* out) {
+    const VkResult r = vkCreateBuffer(d, ci, ac, out);
+    if (r == VK_SUCCESS) {
+        GmRes g;
+        g.handle = uint64_t(*out); g.size = ci->size; g.usage = ci->usage; g.born = g_gm_frame.load(std::memory_order_relaxed);
+        std::lock_guard<std::mutex> lk(g_gm_mx);
+        g_gm_buf[g.handle] = g;
+    }
+    return r;
+}
+VKAPI_ATTR void VKAPI_CALL gm_destroy_buffer(VkDevice d, VkBuffer b, const VkAllocationCallbacks* ac) {
+    gm_retire(g_gm_buf, uint64_t(b));
+    vkDestroyBuffer(d, b, ac);
+}
+void gm_bound_buffer(VkDevice d, VkBuffer b, VkDeviceMemory m, VkDeviceSize off) {
+    uint64_t usage = 0;
+    {
+        std::lock_guard<std::mutex> lk(g_gm_mx);
+        auto it = g_gm_buf.find(uint64_t(b));
+        if (it == g_gm_buf.end()) return;
+        it->second.mem = m; it->second.off = off;
+        usage = it->second.usage;
+    }
+    if (!(usage & VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT)) return;
+    VkBufferDeviceAddressInfo i{ VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO, nullptr, b };
+    const uint64_t a = vkGetBufferDeviceAddress(d, &i);
+    std::lock_guard<std::mutex> lk(g_gm_mx);
+    if (auto it = g_gm_buf.find(uint64_t(b)); it != g_gm_buf.end()) it->second.addr = a;
+    if (auto mm = g_gm_mem.find(uint64_t(m)); mm != g_gm_mem.end() && a >= off) mm->second.base = a - off;
+}
+VKAPI_ATTR VkResult VKAPI_CALL gm_bind_buffer(VkDevice d, VkBuffer b, VkDeviceMemory m, VkDeviceSize off) {
+    const VkResult r = vkBindBufferMemory(d, b, m, off);
+    if (r == VK_SUCCESS) gm_bound_buffer(d, b, m, off);
+    return r;
+}
+VKAPI_ATTR VkResult VKAPI_CALL gm_bind_buffer2(VkDevice d, uint32_t n, const VkBindBufferMemoryInfo* bi) {
+    const VkResult r = vkBindBufferMemory2(d, n, bi);
+    if (r == VK_SUCCESS) for (uint32_t i = 0; i < n; ++i) gm_bound_buffer(d, bi[i].buffer, bi[i].memory, bi[i].memoryOffset);
+    return r;
+}
+VKAPI_ATTR VkResult VKAPI_CALL gm_create_image(VkDevice d, const VkImageCreateInfo* ci, const VkAllocationCallbacks* ac, VkImage* out) {
+    const VkResult r = g_gm_vram ? track_create_image(d, ci, ac, out) : vkCreateImage(d, ci, ac, out);
+    if (r == VK_SUCCESS) {
+        GmRes g;
+        g.image = true; g.handle = uint64_t(*out); g.usage = ci->usage; g.fmt = ci->format; g.ext = ci->extent;
+        g.born = g_gm_frame.load(std::memory_order_relaxed);
+        std::lock_guard<std::mutex> lk(g_gm_mx);
+        g_gm_img[g.handle] = g;
+    }
+    return r;
+}
+VKAPI_ATTR void VKAPI_CALL gm_destroy_image(VkDevice d, VkImage img, const VkAllocationCallbacks* ac) {
+    gm_retire(g_gm_img, uint64_t(img));
+    if (g_gm_vram) track_destroy_image(d, img, ac); else vkDestroyImage(d, img, ac);
+}
+void gm_bound_image(VkDevice d, VkImage img, VkDeviceMemory m, VkDeviceSize off) {
+    VkMemoryRequirements mr{};
+    vkGetImageMemoryRequirements(d, img, &mr);
+    std::lock_guard<std::mutex> lk(g_gm_mx);
+    if (auto it = g_gm_img.find(uint64_t(img)); it != g_gm_img.end()) { it->second.mem = m; it->second.off = off; it->second.size = mr.size; }
+}
+VKAPI_ATTR VkResult VKAPI_CALL gm_bind_image(VkDevice d, VkImage img, VkDeviceMemory m, VkDeviceSize off) {
+    const VkResult r = vkBindImageMemory(d, img, m, off);
+    if (r == VK_SUCCESS) gm_bound_image(d, img, m, off);
+    return r;
+}
+VKAPI_ATTR VkResult VKAPI_CALL gm_bind_image2(VkDevice d, uint32_t n, const VkBindImageMemoryInfo* bi) {
+    const VkResult r = vkBindImageMemory2(d, n, bi);
+    if (r == VK_SUCCESS) for (uint32_t i = 0; i < n; ++i) gm_bound_image(d, bi[i].image, bi[i].memory, bi[i].memoryOffset);
+    return r;
+}
+// One line for a buffer or an image: what it is by size, use and (an image) format and extent.
+std::string gm_text(const GmRes& r) {
+    char b[256];
+    if (r.image)
+        std::snprintf(b, sizeof(b), "image %ux%ux%u format %d usage 0x%llx, %.2f MB, made in frame %llu", r.ext.width, r.ext.height, r.ext.depth,
+                      int(r.fmt), static_cast<unsigned long long>(r.usage), double(r.size) / 1048576.0, static_cast<unsigned long long>(r.born));
+    else
+        std::snprintf(b, sizeof(b), "buffer of %llu bytes (%.2f MB) usage 0x%llx (%s), made in frame %llu", static_cast<unsigned long long>(r.size),
+                      double(r.size) / 1048576.0, static_cast<unsigned long long>(r.usage),
+                      (r.usage & 0x100000u) ? "acceleration structure" : (r.usage & 0x80000u) ? "acceleration structure input: geometry / instances"
+                      : (r.usage & 0xC0u) ? "vertex / index" : (r.usage & 0x100u) ? "indirect draws" : (r.usage & 0x20u) ? "storage" : (r.usage & 0x10u) ? "uniform" : "other",
+                      static_cast<unsigned long long>(r.born));
+    return b;
+}
+
 }  // namespace
 
 // With VIBE_LOG_VRAM: the allocator's image creation goes through a wrapper that remembers each
 // image's size, format and use (setup.cpp passes these to vmaCreateAllocator).
 void vram_track_functions(VmaVulkanFunctions& f) {
-    if (!std::getenv("VIBE_LOG_VRAM")) return;
-    f.vkCreateImage = &track_create_image;
-    f.vkDestroyImage = &track_destroy_image;
+    g_gm_vram = std::getenv("VIBE_LOG_VRAM") != nullptr;
+    if (std::getenv("VIBE_NO_GPU_MAP")) {      // VIBE_NO_GPU_MAP=1: no table of what is where in video memory (the device-fault dump then names nothing)
+        if (!g_gm_vram) return;
+        f.vkCreateImage = &track_create_image;
+        f.vkDestroyImage = &track_destroy_image;
+        return;
+    }
+    // (the map of GPU addresses, above: every buffer, image and block the allocator makes)
+    f.vkAllocateMemory = &gm_alloc;
+    f.vkFreeMemory = &gm_free;
+    f.vkCreateBuffer = &gm_create_buffer;
+    f.vkDestroyBuffer = &gm_destroy_buffer;
+    f.vkBindBufferMemory = &gm_bind_buffer;
+    f.vkBindBufferMemory2KHR = &gm_bind_buffer2;
+    f.vkCreateImage = &gm_create_image;
+    f.vkDestroyImage = &gm_destroy_image;
+    f.vkBindImageMemory = &gm_bind_image;
+    f.vkBindImageMemory2KHR = &gm_bind_image2;
+}
+
+// The frame's number, for "made in frame" / "let go n frames ago" (run(), once a frame).
+void gpu_map_frame(uint64_t frame) { g_gm_frame.store(frame, std::memory_order_relaxed); }
+
+// What the GPU address `addr` (known to `precision` bytes) is in, into the log: a live buffer or
+// image, free room in a live block and what was there before, a block that was given back - or
+// nothing the allocator made (an SDK's or the driver's own memory, or a block without a buffer that
+// has an address). Then what was let go in the last frames, newest first.
+void gpu_map_explain(uint64_t addr, uint64_t precision) {
+    std::lock_guard<std::mutex> lk(g_gm_mx);
+    const uint64_t now = g_gm_frame.load(std::memory_order_relaxed);
+    const uint64_t lo = precision > 1 ? addr & ~(precision - 1) : addr, hi = lo + (precision > 1 ? precision : 1);
+    auto ago = [&](uint64_t f) { return static_cast<unsigned long long>(now >= f ? now - f : 0); };
+    size_t known = 0;
+    uint64_t below = 0, above = ~0ull;
+    bool found = false;
+    auto freed_in = [&](uint64_t base, uint64_t b_lo, uint64_t b_hi, VkDeviceMemory mem, bool any_mem) {
+        // (the newest first: the ring's order is by time)
+        int shown = 0;
+        for (size_t k = 0; k < g_gm_freed.size() && shown < 8; ++k) {
+            const size_t i = (g_gm_freed_at + g_gm_freed.size() - 1 - k) % g_gm_freed.size();
+            const GmRes& r = g_gm_freed[i];
+            if (!r.base || r.base != base || (!any_mem && r.mem != mem)) continue;
+            if (r.off >= b_hi || r.off + r.size <= b_lo) continue;
+            log::errorf("[devfault]     WAS there: %s, at offset 0x%llx, LET GO %llu frames ago (frame %llu)", gm_text(r).c_str(),
+                        static_cast<unsigned long long>(r.off), ago(r.died), static_cast<unsigned long long>(r.died));
+            ++shown;
+        }
+        if (!shown) log::errorf("[devfault]     nothing of the last %zu destroyed buffers and images was there", g_gm_freed.size());
+    };
+    for (const auto& e : g_gm_mem) {
+        const GmMem& m = e.second;
+        if (!m.base) continue;
+        ++known;
+        if (m.base + m.size <= lo) below = (std::max)(below, m.base + m.size);
+        if (m.base >= hi) above = (std::min)(above, m.base);
+        if (hi <= m.base || lo >= m.base + m.size) continue;
+        found = true;
+        const uint64_t o_lo = lo > m.base ? lo - m.base : 0, o_hi = hi - m.base;
+        log::errorf("[devfault]   0x%llx is in a LIVE memory block: base 0x%llx, %.1f MB, memory type %u, made in frame %llu; offset 0x%llx",
+                    static_cast<unsigned long long>(addr), static_cast<unsigned long long>(m.base), double(m.size) / 1048576.0, m.type,
+                    static_cast<unsigned long long>(m.born), static_cast<unsigned long long>(o_lo));
+        int live = 0;
+        for (const auto* tab : { &g_gm_buf, &g_gm_img })
+            for (const auto& re : *tab) {
+                const GmRes& r = re.second;
+                if (uint64_t(r.mem) != e.first || r.off >= o_hi || r.off + r.size <= o_lo) continue;
+                log::errorf("[devfault]     LIVE there: %s, at offset 0x%llx (the address is %lld bytes into it)", gm_text(r).c_str(),
+                            static_cast<unsigned long long>(r.off), static_cast<long long>(addr - m.base) - static_cast<long long>(r.off));
+                ++live;
+            }
+        if (!live) log::errorf("[devfault]     nothing lives there now (free room in the block)");
+        freed_in(m.base, o_lo, o_hi, VkDeviceMemory(e.first), false);
+    }
+    for (const GmMem& m : g_gm_freed_mem) {
+        if (!m.base || hi <= m.base || lo >= m.base + m.size) continue;
+        found = true;
+        log::errorf("[devfault]   0x%llx is in a memory block GIVEN BACK %llu frames ago (frame %llu): base 0x%llx, %.1f MB, memory type %u",
+                    static_cast<unsigned long long>(addr), ago(m.died), static_cast<unsigned long long>(m.died),
+                    static_cast<unsigned long long>(m.base), double(m.size) / 1048576.0, m.type);
+        freed_in(m.base, lo > m.base ? lo - m.base : 0, hi - m.base, VK_NULL_HANDLE, true);
+    }
+    if (!found) {
+        // (a destroyed buffer whose own address is known, in a block that is not)
+        for (const GmRes& r : g_gm_freed)
+            if (r.addr && r.addr < hi && r.addr + r.size > lo) {
+                found = true;
+                log::errorf("[devfault]   0x%llx WAS in: %s, LET GO %llu frames ago", static_cast<unsigned long long>(addr), gm_text(r).c_str(), ago(r.died));
+            }
+    }
+    if (!found) {
+        log::errorf("[devfault]   0x%llx is in nothing the game's allocator made and knows the address of (%zu of %zu live blocks known; the nearest known block ends at 0x%llx below it, the next starts at 0x%llx): an SDK's or the driver's own memory, a block with no addressable buffer in it, or a wild address",
+                    static_cast<unsigned long long>(addr), known, g_gm_mem.size(), static_cast<unsigned long long>(below),
+                    static_cast<unsigned long long>(above == ~0ull ? 0 : above));
+    }
+    // What was let go lately - a page fault is most often a read of one of these.
+    int shown = 0;
+    for (size_t k = 0; k < g_gm_freed.size() && shown < 24; ++k) {
+        const size_t i = (g_gm_freed_at + g_gm_freed.size() - 1 - k) % g_gm_freed.size();
+        const GmRes& r = g_gm_freed[i];
+        if (now > r.died + 600) break;
+        log::errorf("[devfault]   let go %4llu frames ago: %s%s", ago(r.died), gm_text(r).c_str(), r.base ? "" : " (address not known)");
+        ++shown;
+    }
+    if (!shown) log::errorf("[devfault]   no buffer or image was destroyed in the last 600 frames (now frame %llu)", static_cast<unsigned long long>(now));
 }
 
 // The attachments (render targets) alive now, the largest first: extent, format, layers, size.
@@ -308,5 +556,28 @@ void largest_private_rw_mb(double& first, double& second) {
     close();
     first /= 1048576.0; second /= 1048576.0;
 #endif
+}
+}  // namespace vibe
+
+namespace vibe {
+// VIBE_TEST_GPU_MAP=<frame>: the fault dump's lookup tried on two addresses the map must know - the
+// middle of the largest live buffer that has an address, and the newest destroyed one's.
+void gpu_map_selftest() {
+    uint64_t live = 0, dead = 0, best = 0;
+    {
+        std::lock_guard<std::mutex> lk(g_gm_mx);
+        for (const auto& e : g_gm_buf)
+            if (e.second.addr && e.second.size > best) { best = e.second.size; live = e.second.addr + e.second.size / 2; }
+        for (size_t k = 0; k < g_gm_freed.size() && !dead; ++k) {
+            const GmRes& r = g_gm_freed[(g_gm_freed_at + g_gm_freed.size() - 1 - k) % g_gm_freed.size()];
+            if (r.base) dead = r.base + r.off;
+        }
+        size_t known = 0;
+        for (const auto& e : g_gm_mem) known += e.second.base ? 1 : 0;
+        log::infof("[gpu-map] %zu buffers, %zu images, %zu memory blocks (%zu with a known address), %zu destroyed kept",
+                   g_gm_buf.size(), g_gm_img.size(), g_gm_mem.size(), known, g_gm_freed.size());
+    }
+    if (live) gpu_map_explain(live, 0x1000);
+    if (dead) gpu_map_explain(dead, 0x1000);
 }
 }  // namespace vibe
