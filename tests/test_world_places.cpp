@@ -102,6 +102,8 @@ TEST_CASE("places: the grid answers as going through every place does", "[places
 static bool in_shoreside(float x, float z) {
     if (x > 1545.0f - 45.0f && x < 1617.0f + 45.0f && z > 1999.0f - 45.0f && z < 2051.0f + 45.0f) return true;      // (and the road works depot, 2026-12-04: made after the code's lists too)
     if (x > 1356.0f - 45.0f && x < 1440.0f + 45.0f && z > 2215.0f - 45.0f && z < 2300.0f + 45.0f) return true;      // (and the race track's paddock, 2026-12-04)
+    // (and Shoreside's beach, 2026-12-06: its rectangle and the discs that round it out under the water)
+    if (x > 2018.0f - 45.0f && x < 2165.0f + 45.0f && z > 2617.0f - 45.0f && z < 2803.0f + 45.0f) return true;
     return x > 1862.0f - 45.0f && x < 1970.0f + 45.0f && z > 2655.0f - 45.0f && z < 2775.0f + 45.0f;
 }
 
@@ -324,10 +326,17 @@ TEST_CASE("places: home's file gives the airfield the ground the code gave it", 
         REQUIRE(R.ground(50.0f, x, z, roadside, af) == 50.0f);
     }
     // the shader's list holds every shape of home
+    // (2026-12-06: it did not - 57 outlines for a list of 48, and the places farthest from the eye were drawn
+    //  without their ground. Every `ground` and every `woods` line is an entry, each with ALL its place's
+    //  `shape` lines. When this fails: raise kGpuStamps / kGpuShapes in world_places.h AND the stamp_* arrays in
+    //  shaders/scene_ubo.glsl - never leave it failing, never take the line out.)
     GpuStamps g;
+    int seen = 0, outlines = 0;
+    for (const Stamp& st : R.stamps()) { seen += st.unseen ? 0 : 1; outlines += st.unseen ? 0 : int(st.shapes.size()); }
+    INFO("home.places: " << seen << " ground/woods entries of " << kGpuStamps << ", " << outlines << " outlines of " << kGpuShapes);
+    REQUIRE(seen <= kGpuStamps);
+    REQUIRE(outlines <= kGpuShapes);
     REQUIRE(R.fill_gpu(g, glm::vec2(0.0f)) == 0);
-    int seen = 0;
-    for (const Stamp& st : R.stamps()) seen += st.unseen ? 0 : 1;
     REQUIRE(int(g.info.x) == seen);
     REQUIRE(seen < int(R.stamps().size()));         // (the station's ground is walked on, not drawn)
 }

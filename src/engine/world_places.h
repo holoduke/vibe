@@ -99,7 +99,9 @@ struct Stamp {
     glm::vec4 box{0.0f};            // x0, z0, x1, z1: outside it the stamp changes nothing
 };
 // What the shader reads (the scene constants' stamp_* fields; std140: every member a vec4).
-constexpr int kGpuStamps = 24, kGpuShapes = 48;
+// (2026-12-06: 24 / 48 -> 32 / 96. Home's file had grown to 57 outlines - a `woods` line counts its place's outlines
+//  again - and the farthest places were silently not drawn. tests/test_world_places.cpp asks that home's file fits.)
+constexpr int kGpuStamps = 32, kGpuShapes = 96;
 struct GpuStamps {
     glm::vec4 info{0.0f};                    // x: how many
     glm::vec4 hb[kGpuStamps];                // h (Sink: depth), blend, first shape, shapes
