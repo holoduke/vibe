@@ -2180,6 +2180,7 @@ private:
     void      place_houses();                    // (rocket.cpp) the senior officers' houses north of it
     void      place_office();                    // (rocket.cpp) the pavilion by the launch pad
     void      place_gasstation();                // (rocket.cpp) the service station on the coast highway (tools/gasstation)
+    void      place_beach();                     // (places/beach.cpp) Shoreside's beach and its bar (tools/beach)
     void      place_race_track();                // (places/race_track.cpp) the dirt race track's pieces, paddock and ground tiles (assets/world/home.track)
     // Shelters: what has a roof - a box on the ground plan and the roof's height. Rain and snow
     // do not fall inside them (fx.cpp) and nothing in them gets wet or snowed on (the shaders:

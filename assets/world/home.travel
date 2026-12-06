@@ -19,5 +19,6 @@ spot depot     "Works depot"         place works_depot offset 0 12  yaw 0.0   no
 spot paddock   "Race track paddock"  place track_paddock          yaw -1.57  note "The dirt circuit's paddock"
 spot grid      "Race track grid"     place track_grid  offset 6 6 yaw -0.11  note "On the start straight, behind the line"
 spot shoreside "Shoreside"           at 1905 2682      yaw 3.14   note "The residential quarter between the road and the coast"
+spot beach     "The beach"           at 2030 2672      yaw 1.9    note "The bay below Shoreside: sand, the sea and the beach bar"
 spot hospital  "Hospital"            place hospital    offset -45 35  yaw 0.6   note "North of the tower's plot"
 spot tower     "The tower"           place tower       offset -40 40  yaw 0.6   note "3.3 km south of the launch site"

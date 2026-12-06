@@ -586,6 +586,7 @@ void main() {
     // slope test below: only where the meadow may stand too - its steepest is 30 degrees, plant_gpu.cpp kinds.)
     float turf_cut = 0.0;
     if (P_CAP.w > 0.5 && P_CAP.w < 1.5 && P_FIELD(0).z > 0.0) turf_cut = field_w(PB, xz) * smoothstep(6.0, 14.0, d2);
+    if (P_CAP.w < 2.5 && beach_sand(xz) > 0.25) return;                         // (nor on the bay's sand below Shoreside - beach_place.glsl)
     if (P_CAP.w < 2.5 && sand_ground(xz) > 0.0) return;                        // (no grass, turf or flowers on the white sandstone's sand, its soft edge too - sandstone_region.glsl)
     float h  = ground_h(xz);
     const float e = 1.0;

@@ -958,6 +958,11 @@ PersonLook people_look(uint32_t person, uint8_t dress) {
     case npc::Dress::Office: { const int o = r.pick(4); L.outfit = o < 2 ? 5 : o == 2 ? 3 : 2; if (L.outfit == 2) top = kMil[r.pick(3)]; break; }
     case npc::Dress::Medic: L.outfit = kOutfitCivil; L.gear = 0; break;      // (the colours and the bands: below)
     case npc::Dress::Worker: L.outfit = kOutfitCivil; L.gear = 1; break;     // (the quarry's: the helmet coloured as a hard hat, the colours and the bands: below)
+    case npc::Dress::Beach: {        // (the beach: a T-shirt in a summer colour, light trousers - the lightest the men's bodies have)
+        static const glm::vec3 kSummer[8] = { { 0.82f, 0.80f, 0.74f }, { 0.80f, 0.52f, 0.10f }, { 0.12f, 0.50f, 0.62f }, { 0.74f, 0.20f, 0.16f },
+                                              { 0.70f, 0.66f, 0.30f }, { 0.20f, 0.42f, 0.24f }, { 0.78f, 0.44f, 0.50f }, { 0.30f, 0.40f, 0.70f } };
+        L.outfit = kOutfitTee; top = kSummer[r.pick(8)]; bottom = r.chance(0.5f) ? glm::vec3(0.55f, 0.48f, 0.34f) : glm::vec3(0.62f, 0.62f, 0.60f);
+        break; }
     default: L.outfit = r.chance(0.6f) ? 3 : 5; break;
     }
     if (L.outfit == 5) { top = kJacket[r.pick(5)]; bottom = kTrousers[r.pick(4)]; }
@@ -1010,6 +1015,7 @@ PersonLook people_look(uint32_t person, uint8_t dress) {
         case npc::Dress::Office: L.outfit = w.chance(0.68f) ? kOutfitBlouse : kOutfitJeans; break;
         case npc::Dress::Medic: L.outfit = kOutfitJeans; break;
         case npc::Dress::Worker: L.outfit = kOutfitJeans; break;
+        case npc::Dress::Beach: L.outfit = w.chance(0.8f) ? kOutfitShorts : kOutfitBlouse; break;      // (the beach: shorts and a T-shirt, or a summer dress)
         default:{ const float o = w.uni(); L.outfit = o < 0.45f ? kOutfitJeans : o < 0.72f ? kOutfitBlouse : kOutfitShorts; break; }
         }
         if (L.outfit == kOutfitBlouse) { L.row[3] = glm::vec4(kBlouse[w.pick(8)] * w.range(0.9f, 1.1f), 0.0f); L.row[4] = glm::vec4(kSkirt[w.pick(5)] * w.range(0.9f, 1.1f), 0.0f); }

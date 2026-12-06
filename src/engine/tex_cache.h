@@ -21,6 +21,7 @@
 // VIBE_TEX_CACHE_SYNC=1: a missing copy is made right away at upload (start-up slower; to fill the
 // cache in one run).
 #include <cstdint>
+#include <cstdlib>
 #include <string>
 #include <vector>
 
@@ -65,4 +66,43 @@ using FileDecoder = bool (*)(const std::string& path, int want_w, int want_h, st
 void recook_file(const std::string& source, int w, int h, bool srgb, FileDecoder decode);
 // false with VIBE_NO_VTEX_WRITE=1: no <source>.vtex is written, a file's copy is kept in the cache folder.
 bool writes_next_to_source();
+}  // namespace vibe::texcache
+
+namespace vibe::texcache {
+// A cache file's name in parts: "<label>-<16 hex>[-v<cook>].<ext>". cook 0: the unversioned names of
+// before 2026-12-05. False: not a copy's or a marker's name.
+struct NameParts { std::string base; int cook = 0; std::string ext; };
+bool parse_name(const std::string& file_name, NameParts& out);     // (inline below: the unit tests link without tex_cache.cpp)
+// The start-up clean-up's rule for one file (2026-12-06; the 30-day rule beside it is for textures
+// no longer made): a copy of an OLDER cook that nobody used for kOldCookHours goes - at once when its
+// name carries a version (only a build of that cook reads it, and using it renews its time), an
+// unversioned one only when this cook's copy or marker of the same pixels is there (it is what a
+// texture is drawn from while its new copy is being made). Measured in the shared tree: 2.9 GB of
+// 4.3 GB were copies of cooks 0, 2 and 3.
+constexpr int kOldCookHours = 72;
+bool old_cook_copy_goes(const NameParts& n, int current_cook, double hours_unused, bool current_sibling);
+
+inline bool parse_name(const std::string& file_name, NameParts& out) {
+    const size_t dot = file_name.rfind('.');
+    if (dot == std::string::npos) return false;
+    out.ext = file_name.substr(dot + 1);
+    if (out.ext != "vtex" && out.ext != "keep") return false;
+    std::string stem = file_name.substr(0, dot);
+    out.cook = 0;
+    const size_t v = stem.rfind("-v");
+    if (v != std::string::npos && v + 2 < stem.size() && stem.find_first_not_of("0123456789", v + 2) == std::string::npos) {
+        out.cook = std::atoi(stem.c_str() + v + 2);
+        stem.resize(v);
+    }
+    // "<label>-<16 hex>"
+    if (stem.size() < 18 || stem[stem.size() - 17] != '-') return false;
+    if (stem.find_first_not_of("0123456789abcdef", stem.size() - 16) != std::string::npos) return false;
+    out.base = stem;
+    return true;
+}
+
+inline bool old_cook_copy_goes(const NameParts& n, int current_cook, double hours_unused, bool current_sibling) {
+    if (n.cook >= current_cook || hours_unused < double(kOldCookHours)) return false;
+    return n.cook > 0 || current_sibling;
+}
 }  // namespace vibe::texcache

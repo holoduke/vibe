@@ -372,8 +372,9 @@ void World::populate(uint32_t seed, int traffic) {
         // (an airbase - a site with guards - has no visitors: its groups are ground crew who talk)
         const std::vector<int> guard = of_kind(w.spots, "guard");
         const bool base = !guard.empty();
-        for (size_t i = 0; i < group.size(); ++i) if (i / 3 != 2) add(base ? Crew : Visitor, -1, group[i]);
-        for (size_t i = 0; i < watch.size() && i < (watch.size() * 2 + 2) / 3; ++i) add(Visitor, -1, watch[i]);
+        const bool beach = !of_kind(w.seats, "sunbed").empty();      // (THE BEACH, below: its people keep hours - no visitors who are always there)
+        for (size_t i = 0; i < group.size() && !beach; ++i) if (i / 3 != 2) add(base ? Crew : Visitor, -1, group[i]);
+        for (size_t i = 0; i < watch.size() && !beach && i < (watch.size() * 2 + 2) / 3; ++i) add(Visitor, -1, watch[i]);
         for (size_t i = 0; i < edge.size() && i < edge.size() / 2; ++i) add(Visitor, -1, edge[i]);
         for (size_t i = 0; i < tech.size() && i < tech.size() / 2; ++i) add(Crew, -1, tech[i]);
         // the airfield: a guard at each of the gate's posts but one; pilots in a third of the
@@ -384,6 +385,22 @@ void World::populate(uint32_t seed, int traffic) {
         if (base) for (int i = 0; i < 2; ++i) add(Floater, -1, -1);
         // a squad at physical training: one on every "drill" spot
         for (int sp : of_kind(w.spots, "drill")) add(Drill, -1, sp);
+        // THE BEACH (npc/beach_day.h): a site with sunbeds has a bartender, a lifeguard, the day's guests (two in
+        // three with a sunbed of their own) and the bar's evening guests - each there in his own hours.
+        if (const std::vector<int> beds = shuffled(of_kind(w.seats, "sunbed")); !beds.empty()) {
+            const std::vector<int> barman = of_kind(w.spots, "barman"), lifeguard = of_kind(w.spots, "lifeguard"), stools = shuffled(of_kind(w.seats, "stool"));
+            int num = 0;
+            auto bather = [&](beachday::Who who, int seat, int spot) {
+                const size_t n0 = w.agents.size();
+                add(Bather, seat, spot);
+                if (w.agents.size() > n0) { w.agents.back().b_who = uint8_t(who); w.agents.back().b_num = uint16_t(num); }
+                ++num;
+            };
+            if (!barman.empty()) bather(beachday::Barman, -1, barman[0]);
+            if (!lifeguard.empty()) bather(beachday::Lifeguard, -1, lifeguard[0]);
+            for (int i = 0; i < beachday::kDayGuests; ++i) bather(beachday::Day, i < int(beds.size()) && i < beachday::kDayGuests * 2 / 3 ? beds[size_t(i)] : -1, -1);
+            for (int i = 0; i < beachday::kEveningGuests; ++i) bather(beachday::Evening, i < int(stools.size()) ? stools[size_t(i)] : -1, -1);
+        }
     }
     // THE BUS: its stops laid out on the road - at each place one on either side (the point of the
     // course nearest the hint; the kerb 3.4 m right of the lane's middle as that side's bus
@@ -500,6 +517,15 @@ bool World::set_commute(const CommuteSetup& setup, int commuters) {
     return ok;
 }
 void World::set_time_of_day(float hours) { d_->hours = hours; }
+void World::set_fair_weather(float fair) { d_->fair = fair; }
+World::BeachCount World::beach_count() const {
+    BeachCount c;
+    for (const Agent& a : d_->agents) {
+        if (a.kind != Kind::Person || a.role != Bather || a.asleep) continue;
+        if (a.b_away) ++c.away; else if (a.b_leave) ++c.leaving; else { ++c.here; if (a.pose == Pose::Sit) ++c.sitting; }
+    }
+    return c;
+}
 std::string World::commute_log() { return d_->commute ? d_->commute->take_log() : std::string(); }
 std::string World::commute_census() const { return d_->commute ? d_->commute->census() : std::string(); }
 World::CommuteCount World::commute_count() const { return d_->commute ? d_->commute->counts() : CommuteCount{}; }

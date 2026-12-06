@@ -155,6 +155,22 @@ place shoreside_paving
   tag paving
   ground sink 0.40 feather -0.8 -0.3
 
+# SHORESIDE'S BEACH (engine/beach.h - keep kOrigin, kRect and the slope in step; shaders/beach_place.glsl
+# is its sand; its model: tools/beach/make_beach.py): a bay of sand below the bluff east of the quarter,
+# laid from the bluff's foot (23 m) into the sea at 1 in 15 - the waterline (the sea stands at 19.9 m)
+# lies 46 m out, the sand runs on under the water to 17.2 m, where the natural bed takes over.
+place beach
+  shape rect 2018 2625 2072 2795
+  shape disc 2062 2672 45             # ... and rounded out under the water (no straight edge in the sea)
+  shape disc 2062 2710 45
+  shape disc 2062 2748 45
+  clear rocks 12
+  clear props 2
+  clear trees 14
+  at 2018 23 2667
+  ground slope 23 at 2018 2667 to 17.2 at 2104 2667 blend 12
+  woods 6 20
+
 # The road works depot (engine/works_depot.h; tools/works/make_depot.py; the repair teams: npc/works.h):
 # a yard on a terrace in the hollow east of the south highway, 300 m south of the interchange. Its road
 # comes in from the west (highway.cpp), so the terrace gives way sooner there.

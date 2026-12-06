@@ -22,6 +22,10 @@
 #include "rock_structure.glsl"   // the region's bedding (rs_bed_normal): the pattern's beds run along it
 
 layout(set = 0, binding = 63) uniform sampler2DArray u_rock_bake;
+// The kits baked at half the size (shore, cliffs, river) in an array of their own, a quarter of the bytes
+// (rock_bake.cpp, 2026-12-06): its levels are u_rock_bake's from the second on. Which pieces: gfx.rock.y
+// from bit 4 the first, from bit 12 how many. The breaker's and the other pieces' layers close up in u_rock_bake.
+layout(set = 0, binding = 76) uniform sampler2DArray u_rock_bake_h;
 
 const int RK_TOPS = 1, RK_BAKE = 2, RK_BREAKER = 4, RK_ACCUM = 8;       // (rock_bake.cpp: VIBE_NO_ROCK_*)
 #define RK_ON(b) ((int(gfx.rock.y + 0.5) & (b)) != 0)
@@ -112,14 +116,19 @@ RkBake rk_bake(vec2 uv, float piece, mat3 m, vec3 Nv) {
     RkBake b;
     b.n = Nv; b.h = 0.5; b.ao = 1.0; b.w = 0.0; b.k = 0.0;
     if (piece < -0.5 || piece > gfx.rock.x - 0.5) return b;
-    float l = floor(piece + 0.5) * 3.0;
+    float pn = floor(piece + 0.5);
+    int   sw = int(gfx.rock.y + 0.5);
+    float h0 = float((sw >> 4) & 255), hn = float((sw >> 12) & 255);
+    bool  hk = pn >= h0 && pn < h0 + hn;                 // (a half-size kit's piece)
+    float l = (hk ? pn - h0 : (pn < h0 ? pn : pn - hn)) * 3.0;
     vec2 dx = dFdx(uv), dy = dFdy(uv);
-    vec2 c = textureGrad(u_rock_bake, vec3(uv, l + 2.0), dx, dy).rg;
+    vec2 c = hk ? textureGrad(u_rock_bake_h, vec3(uv, l + 2.0), dx, dy).rg : textureGrad(u_rock_bake, vec3(uv, l + 2.0), dx, dy).rg;
     b.ao = c.r; b.w = c.g;
     float fpx = max(length(dx), length(dy)) * gfx.rock.w;
     b.k = 1.0 - smoothstep(5.0, 14.0, fpx);
     if (b.k > 0.01) {
-        vec2 a = textureGrad(u_rock_bake, vec3(uv, l), dx, dy).rg, d = textureGrad(u_rock_bake, vec3(uv, l + 1.0), dx, dy).rg;
+        vec2 a = hk ? textureGrad(u_rock_bake_h, vec3(uv, l), dx, dy).rg : textureGrad(u_rock_bake, vec3(uv, l), dx, dy).rg;
+        vec2 d = hk ? textureGrad(u_rock_bake_h, vec3(uv, l + 1.0), dx, dy).rg : textureGrad(u_rock_bake, vec3(uv, l + 1.0), dx, dy).rg;
         vec3 no = vec3(a.x, d.x, a.y) * 2.0 - 1.0;
         b.n = normalize(mix(Nv, normalize(m * no), b.k));
         b.h = mix(0.5, d.y, b.k);

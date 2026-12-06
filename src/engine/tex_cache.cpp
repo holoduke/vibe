@@ -27,6 +27,8 @@
 #include <filesystem>
 #include <mutex>
 #include <thread>
+#include <unordered_set>
+#include <vector>
 
 namespace vibe::texcache {
 
@@ -150,10 +152,27 @@ void worker() {
     {   // copies not used for 30 days go (their pixels are no longer made: an edited texture)
         std::error_code ec;
         const auto now = std::filesystem::file_time_type::clock::now();
+        std::vector<std::filesystem::path> files;
+        std::unordered_set<std::string> current;      // "<label>-<hash>" of this cook's copies and markers
         for (const auto& e : std::filesystem::directory_iterator(kDir, ec)) {
-            const auto t = std::filesystem::last_write_time(e.path(), ec);
-            if (!ec && now - t > std::chrono::hours(24 * 30)) std::filesystem::remove(e.path(), ec);
+            files.push_back(e.path());
+            NameParts n;
+            if (parse_name(e.path().filename().string(), n) && n.cook == int(texpack::kCookVersion)) current.insert(n.base);
         }
+        uint64_t freed = 0; int gone = 0;
+        for (const auto& p : files) {
+            const auto t = std::filesystem::last_write_time(p, ec);
+            if (ec) continue;
+            const double hours = std::chrono::duration<double, std::ratio<3600>>(now - t).count();
+            NameParts n;
+            bool go = hours > 24.0 * 30.0;
+            // (an older cook's copies: tex_cache.h old_cook_copy_goes)
+            if (!go && parse_name(p.filename().string(), n)) go = old_cook_copy_goes(n, int(texpack::kCookVersion), hours, current.count(n.base) != 0);
+            if (!go) continue;
+            const auto sz = std::filesystem::file_size(p, ec);
+            if (std::filesystem::remove(p, ec)) { freed += ec ? 0 : sz; ++gone; }
+        }
+        if (gone) log::infof("[tex-cache] clean-up: %d old copies gone, %.0f MB", gone, double(freed) / 1e6);
     }
     for (;;) {
         Job j;

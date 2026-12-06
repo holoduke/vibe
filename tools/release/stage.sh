@@ -77,10 +77,12 @@ assets/rocky_terrain/rocky-rugged-terrain-bl/rocky-rugged-terrain_1_height.png
 "
 # What the game does not read (checked against src/ on 2026-12-01; keep it to files proven unused):
 #  - decoded caches (.qtc) and earlier packed copies (made again here), Blender backups, sources;
+#  - Blender scenes (.blend: a model script's by-product for looking at it - nothing in src/ opens one; 0.11.2 shipped
+#    assets/rocket/rocket.blend, 8.4 MB) - 2026-12-06;
 #  - Bricks078 / Tiles130 Displacement: their _SSDM.png replaced them (kWorldSpomPaths);
 #  - Bricks067, Bricks076A, PaintedPlaster017, PavingStones131: named only in comments;
 #  - the texture packs' previews, metallic maps, thumbnails, the rocky ground's AO.
-DROP_RE='(\.qtc$|\.vtex$|\.pmesh$|\.tmp$|\.blend1$|/src/|/preview_|_preview\.|_metallic\.png$|^assets/level1_heights\.bin$|^assets/tex/(Bricks078|Tiles130)/.*_Displacement|^assets/tex/(Bricks067|Bricks076A|PaintedPlaster017)/|^assets/terrain_pbr/PavingStones131/|^assets/terrain_pbr/([A-Za-z0-9]+)/\4\.png$|rocky-rugged-terrain_1_ao\.png$)'
+DROP_RE='(\.qtc$|\.vtex$|\.pmesh$|\.tmp$|\.blend1$|\.blend$|/src/|/preview_|_preview\.|_metallic\.png$|^assets/level1_heights\.bin$|^assets/tex/(Bricks078|Tiles130)/.*_Displacement|^assets/tex/(Bricks067|Bricks076A|PaintedPlaster017)/|^assets/terrain_pbr/PavingStones131/|^assets/terrain_pbr/([A-Za-z0-9]+)/\4\.png$|rocky-rugged-terrain_1_ao\.png$)'
 
 cd "$REPO"
 LIST=$(mktemp)

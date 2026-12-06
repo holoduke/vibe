@@ -8,6 +8,7 @@
 // A function of one line stays here; a new long one: declare it here, write it in the file of its subject.
 #pragma once
 #include "npc/npc.h"
+#include "npc/beach_day.h"
 #include "npc/brain.h"
 #include "npc/car_kinds.h"
 #include "npc/commute.h"
@@ -64,7 +65,9 @@ enum Role : uint8_t { Cashier, Cook, Server, Local, Traveller, Runner,
                       // soldiers at physical training on a site's "drill" spots (2026-11-29)
                       Drill, Hiker, Commuter,
                       // a police car's officer (THE POLICE ON A CALL): in the car, out of sight, until it stands at a scene
-                      Officer };
+                      Officer,
+                      // Shoreside's beach (npc/beach_day.h, THE BEACH): its guests, the bartender, the lifeguard
+                      Bather };
 // What a person of a role wears (npc.h Dress, in bits 4..6 of `look`; the rest of `look` as drawn).
 inline uint8_t dressed(uint8_t look, Role role) {
     const uint32_t h = (uint32_t(look) * 2654435761u) >> 24;          // (0 .. 255, of the person's own byte)
@@ -76,6 +79,7 @@ inline uint8_t dressed(uint8_t look, Role role) {
     case Guard: d = Dress::Soldier; break;
     case Pilot: d = Dress::Garrison; break;
     case Drill: d = Dress::Garrison; break;
+    case Bather: d = Dress::Beach; break;
     case Local: case Traveller: d = h < 50 ? Dress::Garrison : Dress::Civilian; break;
     default: d = Dress::Civilian; break;
     }
@@ -121,6 +125,7 @@ struct Agent {
     float aside = 0.0f; glm::vec2 aside_dir{0.0f}; float aside_go = 0.0f;   // STEPPING ASIDE for a car that waits for him (step_aside): seconds yet, which way, metres still to go
     uint8_t act = 0; float act_t = 0.0f; glm::vec3 aim{0.0f};      // an Act in progress (npc.h)
     glm::vec3 from{0.0f}; float settle = 1.0f;   // sitting down: where it stood, and how far down it is (0..1)
+    uint8_t b_who = 0; uint16_t b_num = 0; bool b_away = false, b_leave = false;      // THE BEACH: who he is there (beachday::Who) and his number; at home; on his way home
     int left_seat = -1; float left_at = -1e9f;   // the seat it last got up from, and when (World clock): not sat on again for kResitGap - ONE COMMITTED STAY
     // ---- a car
     CarState cs = Cruise;
@@ -300,6 +305,7 @@ struct World::Impl {
     std::vector<View> prev, cur;             // the last two states, for views()
     // THE COMMUTERS (npc/commute.h): their own simulation, stepped with this world's; their views after the agents'
     Manoeuvre planner; PlanLand land;                // THE MANOEUVRE PLANNER every vehicle system asks (npc/manoeuvre.h), and the land it plans on
+    float fair = 1.0f;                       // THE BEACH: how fine the day is (set_fair_weather)
     std::unique_ptr<Commute> commute; int n_commuters = 0; float hours = 12.0f; uint32_t commute_seed = 1u;
     std::vector<Commute::Other> c_others;
     bool is_replica = false;
@@ -381,6 +387,14 @@ struct World::Impl {
     // go when the last player is 560 m away - bodies are drawn to 150 m, so nobody sees either).
     // (2026-12-04: the brain's rule - npc/brain.h Kind::Site; the site has a slot there.)
     void wake_zones();
+    // THE BEACH (npc/beach_day.h; a site with "sunbed" seats): its people keep hours. Who is not there is at
+    // home - hidden, at the site's `bch_town` node, where he comes from when his hour comes and where he
+    // walks to when it is over (first ending what he does: a sitter gets up, nobody vanishes on the sand).
+    bool beach_here(const Agent& a) const;
+    int beach_town(uint8_t zone) const;
+    void beach_away(Agent& a);
+    bool beach_step(Agent& a);               // (step_person: true = he is at home, nothing more to do)
+    void think_beach(Agent& a, std::vector<Task>& plan);
     void set_plan(Agent& a, std::vector<Task>& plan);
     bool hold_seat(Agent& a, const char* kind);
     bool hold_spot(Agent& a, const char* kind);

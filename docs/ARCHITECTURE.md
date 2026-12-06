@@ -5916,6 +5916,31 @@ The owner: "Enable auto aim for controller users." On a stick the view turns at 
 - **Hooks**: `VIBE_TEST_AIMASSIST=walk[,<metres>]` - a target of the test's own walks to and fro across the view (1.4 m/s, 5 m each way) that far ahead, drawn as a frame (amber while it is the assist's target); `wall` - it stands 4 m behind the first solid thing along the view; `people` - the NPC people count as hostile. `[pad] aim assist: ...` lines with `VIBE_LOG_PAD=1`, a synthetic controller (`VIBE_TEST_PAD`) or this hook: the target, how far the reticle is off it, the stick's factor, the pull; "none in sight ... the line to it is blocked at N m - no help" for a target behind something.
 - **Not done**: vehicle and aircraft weapons (the flown aircraft's gun is aimed with the whole aircraft: turning it for the pilot is not a small help - a lead mark in its HUD would be the right one, not built; a car has no weapon of the driver's); sharks; in third person the angles are taken from the eye, not the camera over the shoulder (a degree or so of difference at close range). Not verified with a real controller in the hands.
 
+## Shoreside's beach, the beach bar and their people (2026-12-06)
+
+A sandy bay below Shoreside's bluff: world x 2018..2104, z 2625..2795 (place `beach` in `assets/world/home.places`, origin 2018 / 23.0 / 2667; the location menu's "The beach"). Way down: a timber stairway from Shoreside's car park along z = 2667.
+
+| what | where |
+|---|---|
+| the ground | one `ground slope` stamp (23.0 m at x 2018 to 17.2 m at x 2104) - the shader and the CPU read the same line, so the sand is right as drawn and collides; the sea meets it near x 2064 |
+| the sand's look | `shaders/beach_place.glsl` (`beach_sand`: the bay's mask, ragged edge), used by `sandstone_region.glsl`, `terrain_rm_main_ground.glsl`, `terrain_rm_main_light.glsl` (paler dry sand, the damp band) and `tuft_place.comp` (no grass on it); footprints on the sand: `render/environment.cpp` with `engine/beach.h` |
+| numbers shared by C++ | `src/engine/beach.h` (origin, slope, the sand's box; a test holds them against the level file) |
+| the model | `tools/beach/make_beach.py` + `beach_lib.py` (Blender) write `assets/beach/beach.mesh / .col / .nav / .blend`: stairway, boardwalk, the deck and the bar "The Tideline" (thatch roof, counter, stools, back bar with bottles, fridges, taps, menu boards, lamps, string lights, lounge tables, stage, planters), cabins, showers, lifeguard's tower with a flag, volleyball court, pier, sunbeds and parasols, towels, windbreaks, boats, kayaks, surf rack, rocks, dunes with marram, rope fences |
+| the loader | `src/engine/vk_engine/places/beach.cpp` (`place_beach`, called after `place_gasstation`): material table, `d<metres>_` detail zones, `sway_` cloth, colliders, night lamps, the roof's shelter, plants. No new texture slots: 7 rock, 10 sand, 17 weathered timber, 26 oak boards, 29 woven fabric. It streams as every registered place does (state/place_stream.h) |
+| the people | `src/npc/beach_day.h` (the pure rule: who is there at which hour, how weather thins them), `npc.cpp` populate (a site with `sunbed` seats: 1 bartender, 1 lifeguard, 26 day guests, 8 evening guests - role `Bather`, dress `Beach`), `npc_people.cpp` "THE BEACH" (`beach_step`, `think_beach`, `beach_away`) |
+
+Rules:
+- **Hours.** Day guests arrive 8:45 - 12:15 and leave 16:15 - 19:30; evening guests 16:30 - 19:00 until 21:30 - 23:30; the bartender 9:30 - 23:45; the lifeguard 9:00 - 19:00. In rain (`World::set_fair_weather`, from the sky's rain) one day guest in four comes.
+- **Nobody vanishes on the sand.** Who is not there is hidden at the nav's `bch_town` node (the car park). He appears there and walks down; when his hours end he finishes what he does (a sitter gets up as anybody does), walks up the stairs and is hidden there. Only when the site wakes because a player came near is he put where he would be by then.
+- **Node names carry the site's prefix** (`bch_`): a nav node's name is looked up among all sites' nodes.
+- **Generic visitors are not added** to a site with sunbeds (its `group` / `watch` spots are the guests').
+- `npc::kMaxAgents` went from 230 to 270 for them: the commuters' view numbers start there, so two players need the same build.
+- Clips are the existing ones: sitting on sunbeds (no lying clip exists), the bar-stool and table sets, standing talkers, the exercise set on the court, `wk_mix` / `wk_slice` / `till` for the bartender (stand style 12). No swimwear exists: T-shirts in summer colours, shorts for the women.
+
+Hooks: `VIBE_TEST_BEACH=<hour>[,<fair>]`, `VIBE_LOG_BEACH`, `VIBE_NO_BEACH`. Tests: `tests/test_beach.cpp`, tag `[beach]`.
+
+Not there yet: music at the bar (the stage's place is in `beach.col` as `sound`; the station's record player in `station_detail.cpp` is the pattern), lying and swimming, cars for the guests (an added site has no car lanes: they walk to the car park).
+
 ## Render review, round of 2026-12-06 evening
 
 A third look at the frame, the threads and the heaviest shaders, under the rule "only what is measured and clearly
@@ -5975,3 +6000,46 @@ waiting for the CPU: not done.
 4. trail_wind 0.25 to 0.3 in every view, also where nothing moves the air or the grass: a skip when no force has been
    near for a while, about 0.2 ms; it needs a "the field is at rest" test, so only with care.
 5. On the upscaler paths the TAA pass still runs for the bloom's input: 0.11 ms, left.
+
+## File sizes and memory, third round (2026-12-06)
+
+The owner: "Do another file sizes round. Optimize where needed." Measured first, then only what clearly helps (agent "sizes").
+
+**What is how big** (the tree at `origin/main`, the 0.11.2 release, a 1280 x 720 run):
+
+| | size | the biggest parts |
+|---|---|---|
+| the tree's tracked files | 2371 MB in 2313 files | jpg 617 MB (8K wall scans 435), png 527, `.mesh` text 470, `.bin` bakes 361, rock kits 101, the trailer 87, wav 72 |
+| the repository's pack | 2.22 GiB | 738 MB of it are earlier versions of files no longer in the tree (characters 203, screenshots 100, an earlier trailer 89, rock bakes 86) |
+| the release, installed | 1424 MB (zip 1130 MB) | `.bin` 361 MB (rock bakes 268, the loader's clips 77), `.vtex` 218, DLLs 192 (the upscalers), png 187, jpg 179 (the ground's scans 152), `.vpk` 94, wav 72, shaders 44 |
+| `cache/tex` in the shared tree | 4.5 GB | 1.4 GB this cook's copies, 3.1 GB copies of cooks 0, 2 and 3 |
+| video memory, the engine's | 3.7 - 4.1 GB | textures 1661 MB, geometry 967, storage images 456, acceleration structures 367, render targets 353, storage buffers 306 (service station) |
+
+**Changed** (each measured; pictures in `build/trshot/sizes_*`):
+
+- **The half-size rock kits in an array of their own** (`nature/rock_bake.cpp`, `state/rock_bake.h`, `shaders/rock_breaker.glsl rk_bake`, scene binding 76): the shore, cliff and river kits are baked at 512 (141 of the bake's 290 layers) and were doubled into the 1024 array - four times their bytes. They now go up as they are into a second array whose levels are the first array's from its second on (the 512's own 32-texel level is not taken), so a sample finds the texels it found before; `rk_bake` picks the array by the piece's number, and the other pieces' and the breaker's layers close up in the first array. Which pieces: `gfx.rock.y` from bit 4 the first, from bit 12 how many (the switches keep bits 0 - 3; no change of the block's layout). Only half-size kits that follow one another go there; any other is doubled as before. **Rock bake 387 MB -> 199 + 47 MB**; start-up no longer copies the growing array once per kit. `VIBE_ROCK_BAKE_ONE_ARRAY=1`: the one array, as before (the A/B of `sizes_rockc_one.png` / `sizes_rockc_two.png`, a river rock from 3 m).
+- **The beach model: small edge breaks only along the long edges** (`tools/beach/beach_lib.py cbox`, `SOFT_R` / `SLAT_R`; `write_mesh` now through `tools/mesh/mesh_parts.py`): a box whose edge break is 6 mm or less (the planks of the deck, the walk, the stairway and the pier, small trim) is written as an eight-sided bar with flat ends - the four long breaks and all normals are the chamfered box's, the breaks round the two small end faces and the eight corner triangles go: 28 triangles for 44. A break of 4 mm or less (the sunbeds' slats, under their mattresses) is not modelled, only shaded: 12 triangles. **357 000 -> 274 000 triangles, the model's text 62.2 -> 47.7 MB** in two parts of 42.9 and 4.8 MB (no file over the host's 50 MB advice; in the pack 5.6 -> 4.6 MB), packed for a release 7.6 -> 6.1 MB. `beach.col` and `beach.nav` came out byte for byte the same. Larger breaks (beams, furniture, the bar) are modelled as they were. Tried first and taken back: no break modelled at all up to 6 mm (234 000 triangles) - the same from standing height, but from half a metre the deck's planks lost their rounded edges (`sizes_deckc_before.png` against `sizes_deckc_after.png` is the pair of what was kept). Not done: one sunbed / parasol / bottle drawn many times - the `.mesh` format has no instances, every copy is its own triangles.
+- **Texture cache: an older cook's copies go after 3 unused days** (`engine/tex_cache.h parse_name / old_cook_copy_goes`, tests `[texformat]`): a cook-version change left every earlier copy in `cache/tex` for the 30 days of the unused-texture rule. A copy whose name carries an older cook's version goes when nobody used it for 72 h (only a build of that cook reads it, and using it renews its time); an unversioned one only when this cook has its own copy or marker of the same pixels (until then it is what the texture is drawn from). The clean-up logs what it freed (`[tex-cache] clean-up`).
+- **A release leaves out Blender scenes** (`tools/release/stage.sh DROP_RE`, `\.blend$`): nothing in `src/` opens one; 0.11.2 shipped `assets/rocket/rocket.blend`, 8.4 MB.
+
+**Before / after** (frame 2400 after `VIBE_TEST_MENU=go:<spot>`, the engine's own video memory; RAM in use moved between 3.5 and 4.4 GB from run to run both ways and says nothing here):
+
+| place | before | after |
+|---|---|---|
+| the chapel | 3698 MB | 3552 MB |
+| the service station | 4111 MB | 3966 MB |
+| the beach (with the 234 000-triangle model that was taken back; the kept one was not measured there) | 3716 MB | 3536 MB |
+| the castle car park | 3730 MB | 3584 MB |
+
+Start to "init done": 13.6 s before, 13.1 s after (one run each).
+
+**Checked and left as it is**: the beach and the pit bring no new texture, the heath cards are part of the plant atlas (cached in its block format), the weapon icons are 1280 x 256; the textures still held as RGBA8 are the ground's scan sets (first proposal below); the ground's scan sets ship only the two maps the game reads (colour, normal); the 270 sounds are mono 16 bit at 44.1 kHz (46 MB) and the five records at 24 kHz (25 MB); shaders are built with `-O` and without debug text; the pipeline cache is not in a release; no shipped file over 0.1 MB is unread except the `.blend` above.
+
+**Proposed, not done** (bytes, and why not):
+- The ground's scan sets' heights out of the normal maps' alpha (12 maps of 21.3 MB in RGBA8 -> BC5 + BC4, about 155 MB of video memory): every read in the terrain and road shaders has to go through `nm_height`; those files were being edited by others during this round.
+- The two R32F height pictures of 4097 x 4097 (66 MB each, bindings 8 and 17): the delta as R16F would save 33 MB; needs a look at precision on the highest ground.
+- `assets/office/tex/screens.png` (4096 x 6144, 40 MB in a release, decoded at every start to find its cached copy) and the ground's 14 normal JPGs (92 MB, 9 - 10 MB each where BC5 with mips is 5.6): shipping packed copies needs the `stbi_load` paths of `world_textures.cpp` to take a `.vtex` - about 75 MB of a release and a shorter start.
+- The sounds as a compressed format (72 MB -> about 10): the engine loops must stay seamless and are read at start; a decoder path and a load-time measurement first.
+- Tracked files nothing reads (the owner's or their makers' to remove; all are left out of a release already): `assets/tex/Bricks067`, `Bricks076A`, `PaintedPlaster017` and `assets/terrain_pbr/PavingStones131` (51 MB, named only in comments), 152 `preview_*.png` model pictures (156 MB), `rocket.blend1` / `graves.blend1` (12 MB), `rocket.blend` (8 MB).
+- `docs/video/trailer.mp4` is 87 MB (over the host's 50 MB advice; another session's file) and the pack still holds 89 MB of its earlier version. Only rewriting the history gives the pack's 738 MB of old versions back - every clone and every open session would have to start again from the new history.
+- Not looked into: the loader's clips (`assets/loader/splash_clips.bin`, 77 MB), `soldier.qanim` (38 MB), the tree impostors' colour (108 MB of video memory), the DLL set (192 MB: which of the frame-generation DLLs a release needs).

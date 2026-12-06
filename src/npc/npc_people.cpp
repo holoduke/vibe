@@ -38,6 +38,9 @@ void World::Impl::spot_manner(const Place& pl, Task& st, Rng& r) {
     else if (pl.kind == "rake") st.style = 10;
     else if (pl.kind == "marshal") st.style = 11;                               // (hand signals with two wands, at an aircraft's stand)
     else if (pl.kind == "drill") st.style = 8;                                  // (physical training: the renderer's exercise clips)
+    else if (pl.kind == "barman") st.style = 12;                               // (THE BEACH: mixing, slicing, at the till - the renderer's clips)
+    else if (pl.kind == "warmup") st.style = 8;                                // (... warming up on the volleyball court: the exercise clips)
+    else if (pl.kind == "lifeguard") st.style = 4;                             // (... looking out over the water)
     else if (pl.kind == "guard") st.style = r.chance(0.5f) ? 1 : 4;          // (the airfield's gate: arms crossed, or looking down the road)
     else st.style = 7;                                   // (window, terrace, rail, watch, edge: looks at what is there)
     st.aim = pl.aim; st.has_aim = pl.has_aim;
@@ -112,6 +115,7 @@ void World::Impl::think_zone(Agent& a, std::vector<Task>& plan) {
     case Drill:          // (stays on the square: a few minutes on one of its places, then another)
         zone_stand(a, plan, "drill", 120.0f, 300.0f);
         break;
+    case Bather: think_beach(a, plan); break;      // (THE BEACH, below)
     case Guard:          // (the airfield's gate: at the barrier and the road, now and then in the guard house)
         if (r < 0.80f && zone_stand(a, plan, "guard", 40.0f, 120.0f)) break;
         if (r < 0.93f && zone_sit(a, plan, free_in_zone(seats, "guardseat", a.zone), 30.0f, 90.0f)) break;
@@ -136,6 +140,8 @@ void World::Impl::zone_start(Agent& a) {
                : a.role == Desk ? uint8_t(h < 40 ? Item::Clipboard : Item::None)
                : a.role == Pilot ? uint8_t(h < 60 ? Item::Clipboard : h < 100 ? Item::Tablet : Item::None) : uint8_t(Item::None);
     }
+    a.b_away = a.b_leave = false;
+    if (a.role == Bather && !beach_here(a)) { beach_away(a); return; }      // (THE BEACH: not his hours - he is at home)
     if (a.home_seat >= 0 && seats[size_t(a.home_seat)].user < 0) {
         const Place& s = seats[size_t(a.home_seat)];
         seats[size_t(a.home_seat)].user = me; a.seat = a.home_seat;
@@ -157,7 +163,91 @@ void World::Impl::zone_start(Agent& a) {
     }
 }
 
+// ---------------------------------------------------------------------------------------------
+// THE BEACH (2026-12-06; npc/beach_day.h is its rule, tests/test_beach.cpp): Shoreside's beach has people by
+// day, the bar its guests until late, nobody at night. Each has hours of his own (beachday::hours_of) and on a
+// bad day most stay at home (beachday::comes, set_fair_weather).
+//   * Who is not there is AT HOME: hidden, at the site's `bch_town` node (the quarter's car park).
+//   * When his hour comes he is at that node and walks down the stairs to the sand (or, when the site wakes
+//     because a player came near, he is where he would be by then: zone_start).
+//   * When his hours are over he first ENDS WHAT HE DOES - a sitter stays seated a little longer and gets up
+//     as anybody does, somebody standing turns to go - and walks back up to the car park. Nobody vanishes on
+//     the sand; nobody sits down and gets straight up (a seat he has just taken he keeps for 15 - 40 s).
+// The guests' day: the own sunbed most of the time (ONE COMMITTED STAY: stays_on), now and then a stool at the
+// bar, a table on the deck, the water's edge, a group on the wet sand, the court, the pier's rail.
+bool World::Impl::beach_here(const Agent& a) const { return beachday::present(beachday::Who(a.b_who), a.b_num, hours, fair); }
+int World::Impl::beach_town(uint8_t zone) const {
+    for (size_t i = 0; i < nodes.size(); ++i) if (nodes[i].zone == zone && nodes[i].name == "bch_town") return int(i);
+    return -1;
+}
+void World::Impl::beach_away(Agent& a) {
+    release(a);
+    a.tasks.clear(); a.route.clear(); a.act = 0; a.act_t = 0.0f; a.speed = a.walk_v = 0.0f; a.pose = Pose::Stand; a.style = 0;
+    a.hidden = true; a.b_away = true; a.b_leave = false;
+    if (const int town = beach_town(a.zone); town >= 0) { a.at_node = town; a.pos = nodes[size_t(town)].p; }
+}
+bool World::Impl::beach_step(Agent& a) {
+    if (a.b_away) {
+        if (!beach_here(a)) return true;
+        a.b_away = false; a.b_leave = false; a.hidden = false;        // (his hour: he is at the car park, on his way down)
+        a.tasks.clear(); a.route.clear(); a.pose = Pose::Stand; a.left_seat = -1;
+        if (const int town = beach_town(a.zone); town >= 0) { a.at_node = town; a.pos = nodes[size_t(town)].p; }
+        return false;
+    }
+    const bool here = beach_here(a);
+    if (a.b_leave && here) a.b_leave = false;                         // (the weather cleared: he stays after all)
+    if (!a.b_leave && !here) {
+        a.b_leave = true;
+        if (!a.tasks.empty()) {
+            Task cur = a.tasks.back();
+            if (cur.type == Sit) { cur.time = std::min(cur.time, zrng.range(15.0f, 40.0f)); a.tasks.assign(1, cur); }
+            else if (cur.type == Stand) { cur.time = std::min(cur.time, zrng.range(2.0f, 12.0f)); a.tasks.assign(1, cur); }
+            else if (a.act == 0) { a.tasks.clear(); a.route.clear(); }      // (on his way to something: he turns for home at the next node)
+        }
+    }
+    return false;
+}
+void World::Impl::think_beach(Agent& a, std::vector<Task>& plan) {
+    if (a.b_leave || !beach_here(a)) {                 // home: up the stairs to the car park, and gone
+        const int town = beach_town(a.zone);
+        if (town < 0 || a.at_node == town) { beach_away(a); Task st; st.type = Stand; st.p = a.pos; st.yaw = a.yaw; st.time = 1.0f; plan.push_back(st); }
+        else { Task go; go.type = GoNode; go.a = town; plan.push_back(go); }
+        return;
+    }
+    const float r = zrng.uni();
+    auto seat_of = [&](const char* kind) { return free_in_zone(seats, kind, a.zone); };
+    switch (beachday::Who(a.b_who)) {
+    case beachday::Barman:          // behind the counter: from one place of work to the next
+        zone_stand(a, plan, "barman", 18.0f, 50.0f);
+        break;
+    case beachday::Lifeguard:       // on the tower's porch
+        zone_stand(a, plan, "lifeguard", 120.0f, 300.0f);
+        break;
+    case beachday::Evening:         // the bar's guests: a stool, a table, the rail, a group, the music
+        if (r < 0.36f && zone_sit(a, plan, a.home_seat >= 0 && seats[size_t(a.home_seat)].user < 0 ? a.home_seat : seat_of("stool"), 70.0f, 170.0f)) break;
+        if (r < 0.62f && zone_sit(a, plan, seat_of("chair"), 70.0f, 170.0f)) break;
+        if (r < 0.76f && zone_stand(a, plan, "rail", 30.0f, 80.0f)) break;
+        if (r < 0.82f && zone_stand(a, plan, "dj", 40.0f, 90.0f)) break;
+        if (zone_stand(a, plan, "group", 40.0f, 110.0f)) break;
+        zone_sit(a, plan, seat_of("stool"), 70.0f, 170.0f);
+        break;
+    default:                     // the day's guests
+        if (r < 0.42f && zone_sit(a, plan, a.home_seat >= 0 && seats[size_t(a.home_seat)].user < 0 ? a.home_seat : seat_of("sunbed"), 70.0f, 180.0f)) break;
+        if (r < 0.52f && zone_sit(a, plan, seat_of("stool"), 50.0f, 110.0f)) break;
+        if (r < 0.58f && zone_sit(a, plan, seat_of("chair"), 60.0f, 130.0f)) break;
+        if (r < 0.74f && zone_stand(a, plan, "paddle", 25.0f, 70.0f)) break;
+        if (r < 0.84f && zone_stand(a, plan, "group", 30.0f, 90.0f)) break;
+        if (r < 0.90f && zone_stand(a, plan, "warmup", 40.0f, 90.0f)) break;
+        if (r < 0.95f && zone_stand(a, plan, "rail", 20.0f, 60.0f)) break;
+        if (zone_stand(a, plan, "watch", 20.0f, 60.0f)) break;
+        if (zone_sit(a, plan, seat_of("bench"), 40.0f, 100.0f)) break;
+        zone_stand(a, plan, "paddle", 25.0f, 70.0f);
+        break;
+    }
+}
+
 void World::Impl::wake_zones() {
+
     for (size_t z = 0; z < zones.size(); ++z) {
         Zone& zn = zones[z];
         const bool near_ = z < zone_slot.size() && brain.awake(zone_slot[z]);
@@ -208,6 +298,11 @@ bool World::Impl::stays_on(Agent& a, int seat, float& more) {
     if (seat != a.home_seat) return false;
     const uint32_t me = uint32_t(&a - agents.data()), at = uint32_t(steps);
     const float r = crowd::hash01(me * 7919u + 1u, at), r2 = crowd::hash01(me * 7919u + 2u, at);
+    if (a.role == Bather) {          // (THE BEACH: his own sunbed or stool - half the time he stays on; never when it is time to go)
+        if (a.b_leave || !beach_here(a) || r >= 0.5f) return false;
+        more = 40.0f + 90.0f * r2;
+        return true;
+    }
     if (a.zone && (a.role == Desk || a.role == Pilot)) {
         const bool meeting = seats[size_t(seat)].kind == "meet" || seats[size_t(seat)].kind == "brief";
         if (r >= (meeting ? 0.86f : 0.66f)) return false;
@@ -850,6 +945,7 @@ void World::Impl::step_person(Agent& a, float dt) {
         return;
     }
     if (a.role == Runner) { step_runner(a, dt); return; }
+    if (a.role == Bather && !a.asleep && beach_step(a)) return;      // (THE BEACH: at home until his hour comes)
     if (a.hidden) { if (a.car >= 0) { a.pos = agents[size_t(a.car)].pos; a.yaw = agents[size_t(a.car)].yaw; } return; }
     if (a.tasks.empty()) think(a);
     if (a.tasks.empty()) return;

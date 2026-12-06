@@ -22,6 +22,7 @@ float sg_vn(vec2 p) {
     f = f * f * (3.0 - 2.0 * f);
     return mix(mix(sg_h21(i), sg_h21(i + vec2(1.0, 0.0)), f.x), mix(sg_h21(i + vec2(0.0, 1.0)), sg_h21(i + vec2(1.0, 1.0)), f.x), f.y);
 }
+#include "beach_place.glsl"      // (the bay's sand below Shoreside: beach_sand)
 float sand_ground(vec2 p) {
     // (outside the lobe's reach: nothing)
     if (p.x < -780.0 || p.x > -140.0 || p.y < 100.0 || p.y > 740.0) return 0.0;

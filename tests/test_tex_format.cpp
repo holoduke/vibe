@@ -274,3 +274,27 @@ TEST_CASE("texformat: an older cook's packed file is stale next to its source, a
     CHECK(texpack::stale_packed(src).empty());
     std::filesystem::remove(packed);
 }
+
+// The cache's start-up clean-up (2026-12-06): which copies of an older cook go.
+#include "engine/tex_cache.h"
+TEST_CASE("texformat: an older cook's cached copies go, this cook's stay", "[texformat]") {
+    using namespace vibe::texcache;
+    NameParts n;
+    REQUIRE(parse_name("office_normal-1506fc2e5559a753-v5.vtex", n));
+    CHECK(n.base == "office_normal-1506fc2e5559a753"); CHECK(n.cook == 5); CHECK(n.ext == "vtex");
+    REQUIRE(parse_name("office_normal-1506fc2e5559a753.keep", n));
+    CHECK(n.cook == 0); CHECK(n.ext == "keep");
+    REQUIRE(parse_name("a-v2_b.png-0123456789abcdef-v12.vtex", n));      // (a label may hold "-v")
+    CHECK(n.base == "a-v2_b.png-0123456789abcdef"); CHECK(n.cook == 12);
+    CHECK_FALSE(parse_name("office_normal-1506fc2e5559a753-v5.tmp", n));
+    CHECK_FALSE(parse_name("readme.vtex", n));
+    CHECK_FALSE(parse_name("x-1506fc2e5559a75Z.vtex", n));
+
+    NameParts v3{ "t-0123456789abcdef", 3, "vtex" }, v0{ "t-0123456789abcdef", 0, "vtex" }, v5{ "t-0123456789abcdef", 5, "vtex" };
+    CHECK(old_cook_copy_goes(v3, 5, 100.0, false));        // nobody but a cook-3 build reads it, and none did for 3 days
+    CHECK_FALSE(old_cook_copy_goes(v3, 5, 10.0, false));   // a cook-3 build used it today
+    CHECK_FALSE(old_cook_copy_goes(v0, 5, 100.0, false));  // still what the texture is drawn from until this cook's copy is made
+    CHECK(old_cook_copy_goes(v0, 5, 100.0, true));
+    CHECK_FALSE(old_cook_copy_goes(v5, 5, 500.0, true));   // this cook's: the 30-day rule's business
+    CHECK_FALSE(old_cook_copy_goes(NameParts{ "t-0123456789abcdef", 6, "vtex" }, 5, 500.0, true));   // a newer build's
+}

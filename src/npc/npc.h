@@ -133,7 +133,8 @@ inline glm::vec3 desk_aim(glm::vec3 seat, float yaw) { return seat + glm::vec3(s
 // the base, 2 a civilian, 3 a technician, 4 somebody of the office.
 enum class Dress : uint8_t { Soldier = 0, Garrison = 1, Civilian = 2, Technician = 3, Office = 4,
                              Medic = 5,        // (a paramedic of npc/medic.h: a high-vis jacket and green trousers with reflective bands)
-                             Worker = 6 };     // (the quarry's: a high-vis orange jacket with bands, work trousers, a hard hat - a site's "dress worker")
+                             Worker = 6,       // (the quarry's: a high-vis orange jacket with bands, work trousers, a hard hat - a site's "dress worker")
+                             Beach = 7 };      // (Shoreside's beach: the lightest there is - a T-shirt, shorts for the women; no swimwear exists)
 inline Dress dress_of(uint8_t look) { return Dress((look >> 4) & 7); }
 
 struct Road {
@@ -238,6 +239,11 @@ public:
     bool set_commute(const CommuteSetup& setup, int commuters);
     // The hour of the day (0..24): when the commuters go to work and come home.
     void set_time_of_day(float hours);
+    // THE BEACH (engine/beach.h): how fine the day is, 1 = fine .. 0 = rain or a storm - on a bad day few come.
+    void set_fair_weather(float fair);
+    // ... and its census, for a log: who is on the sand or the deck now, who is on the way home, who is at home.
+    struct BeachCount { int here = 0, leaving = 0, away = 0, sitting = 0; };
+    BeachCount beach_count() const;
     // Logs of the commuters (VIBE_LOG_COMMUTE): what has happened since the last call (routes planned,
     // cars stuck), and a census - how many are where, how many wait, the step's cost.
     std::string commute_log();
