@@ -22,6 +22,7 @@
 #include "engine/beach.h"
 #include "engine/world_places.h"
 #include "engine/log.h"
+#include "engine/vk_engine/state/lights.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -76,7 +77,9 @@ const BMat kBMats[] = {
     { "ink_w",    -1, { 0.86f, 0.85f, 0.80f }, 1.0f, { 0.05f, 0.05f, 0.045f }, false },
     { "ink_y",    -1, { 0.90f, 0.66f, 0.16f }, 1.0f, { 0.05f, 0.035f, 0.01f }, false },
     // what glows from dusk: the string lights' bulbs, the lanterns' flames, the fridges, the till
-    { "bulb",     -1, { 1.00f, 0.80f, 0.50f }, 1.0f, { 4.0f, 2.5f, 1.05f }, true },
+    // (pass 2: the bulbs are 4 cm and glow a warm 2.2 - at 4.0 on 6.4 cm they burnt out to white blobs with a wide bloom)
+    { "bulb",     -1, { 1.00f, 0.74f, 0.40f }, 1.0f, { 2.2f, 1.25f, 0.42f }, true },
+    { "fairy",    -1, { 1.00f, 0.70f, 0.34f }, 1.0f, { 1.5f, 0.8f, 0.24f }, true },
     { "lantern",  -1, { 1.00f, 0.72f, 0.36f }, 1.0f, { 4.2f, 2.3f, 0.8f }, true },
     { "fridge_in", -1, { 0.80f, 0.90f, 1.00f }, 1.0f, { 0.55f, 0.68f, 0.8f }, true },
     { "screen",   -1, { 0.20f, 0.60f, 0.70f }, 1.0f, { 0.5f, 1.6f, 1.9f }, true },
@@ -142,6 +145,25 @@ bool b_dress(game::LevelMesh& m, const std::string& group, glm::vec3 base) {
 }
 }  // namespace
 
+// The beach's lamps into this frame's light list (lights.cpp light_list_gather, at night). The kind is the
+// fourth number of a `light` line of beach.col (beach_lib.py LIGHT): 0 a lantern on a post, 1 a hanging lamp under
+// the bar's thatch, 2 the string lights' pool over the deck, 3 a table's lantern (a glow on its table: no shadow).
+static std::vector<glm::vec4> g_lamps;
+void beach_lights_add_(glm::vec3 eye, float night) {
+    for (const glm::vec4& l : g_lamps) {
+        const glm::vec3 p(l);
+        if (glm::distance(p, eye) > 420.0f) continue;
+        const int kind = int(l.w + 0.5f);
+        LightIn L;
+        L.pos = p;
+        if (kind == 3)      { L.reach = 3.0f;  L.falloff = 2.0f;  L.size = 0.03f; L.col = glm::vec3(1.0f, 0.60f, 0.26f) * (0.9f * night); L.flags = kVlSprite; }
+        else if (kind == 2) { L.reach = 10.0f; L.falloff = -2.0f; L.size = 0.06f; L.col = glm::vec3(1.0f, 0.70f, 0.38f) * (4.0f * night); }
+        else if (kind == 1) { L.reach = 9.0f;  L.falloff = -1.8f; L.size = 0.05f; L.col = glm::vec3(1.0f, 0.76f, 0.48f) * (3.0f * night); }
+        else                { L.reach = 10.0f; L.falloff = -1.8f; L.size = 0.08f; L.col = glm::vec3(1.0f, 0.66f, 0.32f) * (3.6f * night); }
+        light_list_add(L);
+    }
+}
+
 void VulkanEngine::place_beach() {
     if (std::getenv("VIBE_NO_BEACH")) return;                           // no beach model and no beach people (the sand stays: it is the ground)
     const bool lg = std::getenv("VIBE_LOG_BEACH") != nullptr;           // what was placed; with the NPC world: who is on the beach and what they do
@@ -163,7 +185,13 @@ void VulkanEngine::place_beach() {
                 world_.aabbs.push_back({ base + glm::min(a, b), base + glm::max(a, b) });
                 ++boxes;
             } else if (std::sscanf(line, "light %f %f %f", &a.x, &a.y, &a.z) == 3) {
-                lamp_lights_.push_back(base + a);
+                // THE BEACH'S LAMPS ARE ITS OWN LIGHTS (pass 2, "a pale halo round the bar's roof and the lamps"): as
+                // lanterns of the old kind (lamp_lights_) each of the twenty shone at a road lantern's 5 out to 34 m,
+                // and the air's share of that (froxel_fog.comp local_lights) was a pale blocky cloud over the whole bar.
+                // Now each is a small warm light of its kind (beach_lights_add below): short reach, a law that falls
+                // off from a metre or two - a pool under each lamp, hardly anything in the air.
+                { int kind = 0; float kx, ky, kz; if (std::sscanf(line, "light %f %f %f %d", &kx, &ky, &kz, &kind) < 4) kind = 0;
+                  g_lamps.push_back(glm::vec4(base + a, float(kind))); }
                 // (the two lamps over the counter burn by day too - a room's lamps, descriptors.cpp: under the deep thatch the bar is in shade at noon)
                 if (a.y > 2.6f && a.y < 2.7f && a.x > 9.0f && a.x < 10.5f) room_lights_.push_back(glm::vec4(base + a, 0.7f));
                 ++lights;
@@ -180,4 +208,10 @@ void VulkanEngine::place_beach() {
                        base.x, base.y, base.z, parts, tris, boxes, lights, roofs, plants, unknown ? " - SOME GROUPS WITHOUT A MATERIAL" : "");
 }
 
+// (the stage's speakers, for the bar's music: beach_music.cpp. False: no beach in this world)
+bool beach_sound_place(glm::vec3& p) { p = g_sound; return g_sound != glm::vec3(0.0f); }
+
 }  // namespace vibe
+
+// (global: lights.cpp declares it inside a function, and the compiler takes that for the global one)
+void beach_lights_add(glm::vec3 eye, float night) { vibe::beach_lights_add_(eye, night); }

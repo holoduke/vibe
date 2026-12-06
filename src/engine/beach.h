@@ -14,9 +14,9 @@ namespace beach {
 // The model's origin (`at` of the place): the foot of the stairway, the top of the sand.
 constexpr float kOriginX = 2018.0f, kOriginY = 23.0f, kOriginZ = 2667.0f;
 // The slope: kOriginY at x = kOriginX down to kSlopeLowY at kSlopeLowX; level along z.
-constexpr float kSlopeLowX = 2104.0f, kSlopeLowY = 17.2f;
+constexpr float kSlopeLowX = 2190.0f, kSlopeLowY = 11.4f;      // (the same 1 in 15 as far as 7 m under the sea: the shelf's end is out of sight)
 constexpr float kRect[4] = { 2018.0f, 2625.0f, 2072.0f, 2795.0f };      // min x, min z, max x, max z (the place's outline on land; three discs round it out under the water)
-constexpr float kSandBox[4] = { 2009.0f, 2616.0f, 2135.0f, 2804.0f };   // shaders/beach_place.glsl kBeachSandBox
+constexpr float kSandBox[4] = { 2009.0f, 2616.0f, 2175.0f, 2804.0f };   // shaders/beach_place.glsl kBeachSandBox
 
 // The sand's height inside the outline (what `ground slope` gives there).
 inline float slope_y(float x) {

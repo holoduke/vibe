@@ -164,11 +164,14 @@ place beach
   shape disc 2062 2672 45             # ... and rounded out under the water (no straight edge in the sea)
   shape disc 2062 2710 45
   shape disc 2062 2748 45
+  shape disc 2110 2672 55             # (2026-12-06: the sand runs on down to 7 m under the sea - where it ended 2.7 m
+  shape disc 2110 2710 55             #  down, the shelf's edge showed from the bluff as a pale arc in the water)
+  shape disc 2110 2748 55
   clear rocks 12
   clear props 2
   clear trees 14
   at 2018 23 2667
-  ground slope 23 at 2018 2667 to 17.2 at 2104 2667 blend 12
+  ground slope 23 at 2018 2667 to 11.4 at 2190 2667 blend 12
   woods 6 20
 
 # The road works depot (engine/works_depot.h; tools/works/make_depot.py; the repair teams: npc/works.h):

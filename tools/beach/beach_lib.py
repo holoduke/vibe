@@ -335,7 +335,9 @@ def BOX(lo, hi):
     BOXES.append((min(c.x for c in cs), min(c.y for c in cs), min(c.z for c in cs), max(c.x for c in cs), max(c.y for c in cs), max(c.z for c in cs)))
 
 
-def LIGHT(p): LIGHTS.append(tuple(W(p)))
+def LIGHT(p, kind=0):
+    """kind: 0 a lantern on a post, 1 a hanging lamp under the roof, 2 the string lights' pool, 3 a table's lantern (places/beach.cpp)."""
+    LIGHTS.append(tuple(W(p)) + (kind,))
 
 
 def _yaw(d):

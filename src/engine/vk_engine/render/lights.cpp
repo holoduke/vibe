@@ -446,6 +446,7 @@ void VulkanEngine::light_list_gather(const SceneUBO& d, glm::vec3 eye) {
                 L.reach = 9.0f; L.falloff = 2.0f; L.size = 0.10f;
                 L.col = glm::vec3(1.0f, 0.97f, 0.88f) * (1.6f * night);
                 L.dir = -f; L.cos_outer = -0.2f; L.cos_inner = 0.4f;
+    { void beach_lights_add(glm::vec3 eye, float night); if (globe::current().home) beach_lights_add(eye, night); }      // (the beach bar's own lamps: places/beach.cpp)
                 light_list_add(L);
             }
         };

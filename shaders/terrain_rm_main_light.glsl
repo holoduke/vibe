@@ -378,6 +378,9 @@
         //  is 0, and its four noises were worked out for every pixel of the wider world)
         // (2026-12-06: the bay below Shoreside - beach_place.glsl - is sand to the bluff's foot, 3 m over the sea)
         float bay_k = (sea_k > 0.0 && pos.y < rm_wl_here + 9.0) ? beach_sand(pos.xz) : 0.0;
+        // (the sand's colour ends where the grass begins - tuft_place.comp grows none where beach_sand > 0.25: with the
+        //  mask's own soft edge a strip of green ground without a blade lay along the bluff's foot)
+        bay_k = smoothstep(0.12, 0.45, bay_k);
         if (sea_k > 0.0 && scene.water_params.x > 0.5 && (pos.y < rm_wl_here + 2.5 || bay_k > 0.0)) {
             float wl = rm_wl_here;
             float edge = wl + 0.5 + 1.0 * tile_noise2(pos.xz, 0.045, vec2(0.0)) + 0.35 * tile_noise2(pos.xz, 0.31, vec2(0.0));
@@ -393,6 +396,12 @@
                 float n1 = tile_noise2(pos.xz, 0.12, vec2(7.0));
                 sandc *= mix(1.0, 1.22, bay_k * smoothstep(0.7, 1.6, up + 0.3 * n1));
                 sandc *= mix(1.0, 0.80, bay_k * (1.0 - smoothstep(0.22, 0.62, up + 0.2 * n1)));
+                // (wind ripples on the dry sand: crests some 11 cm apart, bent and broken by the drifts; within 14 m)
+                if (t < 14.0 && up > 0.9) {
+                    vec2 rp = pos.xz + 0.35 * vec2(tile_noise2(pos.xz, 0.9, vec2(3.0)), tile_noise2(pos.xz, 0.7, vec2(9.0)));
+                    float rip = sin(dot(rp, vec2(52.0, 21.0)));
+                    sandc *= 1.0 + 0.075 * rip * smoothstep(0.35, 0.6, n1) * (1.0 - smoothstep(8.0, 14.0, t)) * bay_k;
+                }
             }
             mate = mix(mate, sandc, sand);
         }

@@ -100,6 +100,7 @@ def stairway():
         # the nav: the car park's edge, the head, the flights, the foot
         NODE('town', (-65.5, 0.0, PROFILE[0][1] + 0.1))
         NODE('head', (x0, 0.0, PROFILE[0][1] + 0.1), 'town')
+        NODE('pk', (-66.2, -10.6, PROFILE[0][1] + 0.1), 'town')      # (the car park's side: the guests' cars - src/npc)
         prev = 'head'
         for j, k in enumerate(range(18, len(tops) - 6, 18)):
             prev_n = NODE('st%d' % j, (tops[k][0] + 0.15, 0.0, tops[k][1]), prev); prev = prev_n
@@ -174,9 +175,31 @@ def bottle(c, kind, g):
              3: [(0.05, 0.0), (0.052, 0.02), (0.04, 0.1), (0.045, 0.13), (0.015, 0.19), (0.015, 0.23), (0.018, 0.235), (0.018, 0.25)] }[kind]  # decanter
     lathe(g, c, prof, 8)
     lathe('p_black' if kind != 2 else 'chrome', c, [(prof[-1][0] + 0.002, prof[-1][1] - 0.012), (prof[-1][0] + 0.002, prof[-1][1] + 0.012)], 8)
-    if kind in (0, 1, 2):       # a paper label
+    if kind in (0, 1, 2):       # a paper label: a band, often a second narrow band or a collar at the neck
         r = prof[2][0] + 0.0015
-        lathe(R.choice(('p_cream', 'p_white', 'p_yellow', 'p_red')), c, [(r, 0.05), (r, 0.12)], 8, False, False)
+        lab = R.choice(('p_cream', 'p_white', 'p_yellow', 'p_red', 'p_navy', 'p_black', 'p_teal', 'p_green'))
+        z0 = R.choice((0.035, 0.05, 0.06)); z1 = z0 + R.choice((0.05, 0.07, 0.085))
+        lathe(lab, c, [(r, z0), (r, z1)], 8, False, False)
+        v = R.random()
+        if v < 0.4: lathe(R.choice(('p_red', 'brass', 'p_black', 'p_white', 'p_orange')), c, [(r + 0.0006, z0 + 0.012), (r + 0.0006, z0 + 0.024)], 8, False, False)
+        elif v < 0.65: lathe(R.choice(('brass', 'p_red', 'p_cream')), c, [(prof[-3][0] + 0.0015, prof[-3][1] - 0.035), (prof[-3][0] + 0.0015, prof[-3][1] - 0.005)], 8, False, False)
+
+
+NAMES = ['TIDE', 'DUNE', 'SALT', 'KELP', 'PIER 9', 'GULL', 'REEF', 'SHOAL', 'BAY', 'MARRAM', 'WRACK', 'SPRAY']
+
+
+def square_bottle(c, turn, g, name):
+    """A square spirit bottle, its label facing +X (turned by `turn`): an invented name on it."""
+    with at(c[0], c[1], c[2], turn):
+        cbox(g, (-0.036, -0.036, 0.0), (0.036, 0.036, 0.17), 0.008, along=(0, 0, 1))
+        lathe(g, (0, 0, 0), [(0.03, 0.17), (0.014, 0.2), (0.013, 0.245)], 8, False, False)
+        lathe(R.choice(('p_black', 'brass', 'p_red')), (0, 0, 0), [(0.016, 0.24), (0.016, 0.27), (0.0, 0.271)], 8, False, True)
+        lab, ink = R.choice((('p_cream', 'p_navy'), ('p_white', 'p_red'), ('p_black', 'brass'), ('p_navy', 'p_cream'), ('p_yellow', 'p_black')))
+        quad(lab, (0.0366, -0.03, 0.035), (0.0366, 0.03, 0.035), (0.0366, 0.03, 0.135), (0.0366, -0.03, 0.135))
+        h = min(0.02, 0.05 / max(1.0, text_width(name)))
+        lay(ink, text(name, 0.0, 0.085, h, 0.5), (0.0372, 0.0, 0.0), (0, 1, 0), (0, 0, 1), 0.0)
+        quad(ink, (0.0372, -0.024, 0.05), (0.0372, 0.024, 0.05), (0.0372, 0.024, 0.054), (0.0372, -0.024, 0.054))
+        quad(ink, (0.0372, -0.024, 0.118), (0.0372, 0.024, 0.118), (0.0372, 0.024, 0.122), (0.0372, -0.024, 0.122))
 
 
 def glass(c, kind=0):
@@ -226,10 +249,15 @@ def bin_(x, y):
         BOX((-0.28, -0.28, -0.2), (0.28, 0.28, 0.85))
 
 
-def towel(x, y, turn, col, stripe=None, things=True):
-    """A towel on the sand, a little rumpled, and what lies on it."""
+def towel(x, y, turn, col, stripe=None, things=True, seat=False):
+    """A towel on the sand, a little rumpled, and what lies on it. seat: a `towel` seat - somebody may lie on
+    it (the hips 10 cm head-ward of its middle, the feet toward +X; 2 m of free towel)."""
     with at(x, y, ground(x) + 0.012, turn):
-        nx, ny, L, Wt = 9, 5, 1.8, 0.85
+        nx, ny, L, Wt = 9, 5, (2.0 if seat else 1.8), 0.85
+        if seat:
+            SEAT('towel', (-0.1, 0.0, 0.022), (1, 0))
+            with zone('d25_beds'):
+                flipflops(0.75, -0.6, 80.0, 'p_coral'); lotion((-0.6, 0.55, 0.0))
         ph = R.uniform(0, 6)
         for stripe_k in range(nx - 1):
             g = stripe if (stripe and stripe_k % 2 == 1) else col
@@ -303,7 +331,65 @@ def sunbed(g_frame=WOOD, cushion='f_white', seat=None, back=32.0):
         for q in (0.3, 0.85):       # (the mattress's seams)
             box('f_seam', (hinge + q, -Wb / 2 + 0.072, H + 0.074), (hinge + q + 0.012, Wb / 2 - 0.072, H + 0.077))
     BOX((-L / 2, -Wb / 2, 0.0), (L / 2, Wb / 2, H + 0.06))
-    if seat: SEAT('sunbed', (0.42, seat * (Wb / 2 - 0.14), 0.45), (0, seat))
+    # A LOUNGER (2026-12-06, pass 2): who uses it lies on it - the hips on the mattress 22 cm foot-ward of the
+    # backrest's hinge, facing the foot end; npc_world.cpp poses the body against the backrest (`back` degrees
+    # from level: 32 everywhere, the pose is made for it) with the legs along the mattress.
+    if seat: SEAT('sunbed', (hinge + 0.22, 0.0, H + 0.075), (1, 0))
+
+
+def book(c, turn=0.0):
+    with at(c[0], c[1], c[2], turn):
+        col = R.choice(('p_red', 'p_teal', 'p_navy', 'p_yellow', 'p_green'))
+        box('p_cream', (-0.07, -0.1, 0.002), (0.066, 0.1, 0.026)); cbox(col, (-0.074, -0.104, 0.0), (0.07, 0.104, 0.003), 0.001)
+        cbox(col, (-0.074, -0.104, 0.026), (0.07, 0.104, 0.029), 0.001); box(col, (-0.076, -0.104, 0.0), (-0.07, 0.104, 0.029))
+        box('p_white', (-0.04, 0.02, 0.029), (0.04, 0.07, 0.0296))          # (a title's block)
+
+
+def lotion(c):
+    lathe(R.choice(('p_orange', 'p_white', 'p_yellow')), c, [(0.022, 0.0), (0.024, 0.01), (0.024, 0.1), (0.012, 0.115)], 7)
+    lathe(R.choice(('p_blue', 'p_navy', 'p_white')), Vector(c) + Vector((0, 0, 0.115)), [(0.012, 0.0), (0.012, 0.025)], 6)
+
+
+def sunglasses(c, turn=0.0):
+    with at(c[0], c[1], c[2], turn):
+        for s in (-0.033, 0.033):
+            box('p_black', (s - 0.026, -0.004, 0.0), (s + 0.026, 0.0, 0.036)); box('p_black', (s * 2.0 - 0.002, 0.0, 0.026), (s * 2.0 + 0.002, 0.12, 0.031))
+        box('p_black', (-0.01, -0.004, 0.024), (0.01, -0.001, 0.03))
+
+
+def flipflops(x, y, turn, col):
+    """A pair left on the sand."""
+    with at(x, y, 0.004, turn):
+        for s, a in ((-0.06, -6.0), (0.07, 9.0)):
+            with at(0.03 * s, s, 0.0, a):
+                cbox(col, (-0.125, -0.045, 0.0), (0.125, 0.045, 0.016), 0.006)
+                for q in (-1, 1): beam('p_white', (0.075, 0.0, 0.016), (-0.01, q * 0.04, 0.03), 0.01, 0.004, 0.001)
+
+
+def beach_bag(x, y, turn, col):
+    with at(x, y, 0.0, turn):
+        cbox(col, (-0.2, -0.09, 0.0), (0.2, 0.09, 0.27), 0.04)
+        box('f_white', (-0.2, -0.092, 0.17), (0.2, 0.092, 0.2))
+        for s in (-0.09, 0.09): rope('rope', [(-0.1, s, 0.27), (-0.07, s, 0.4), (0.07, s, 0.4), (0.1, s, 0.27)], 0.007, 4)
+        sheet(R.choice(('f_yellow', 'f_pink', 'f_white')), [[(-0.12, -0.06, 0.27), (0.1, -0.05, 0.3)], [(-0.1, 0.06, 0.28), (0.12, 0.07, 0.27)]], two_sided=False)      # (a towel pushed in on top)
+
+
+def bed_things(side):
+    """What lies about a sunbed (its local frame; `side` +1 / -1: its outer side): a towel hung over the
+    backrest's top, flip-flops and a bag on the sand - never on the mattress, somebody lies there."""
+    with zone('d25_beds'):
+        if R.random() < 0.55:       # a towel over the head end of the backrest, hanging down behind
+            c = R.choice(('f_yellow', 'f_teal', 'f_pink', 'f_orange', 'f_white', 'f_green'))
+            hinge, back, H = -0.28, math.radians(32.0), 0.36
+            ux, uz, nx_, nz_ = -math.cos(back), math.sin(back), math.sin(back), math.cos(back)      # up the backrest; out of its face
+            w0 = R.uniform(-0.24, -0.1)
+            prof = [(hinge + ux * 0.61 + nx_ * 0.112, H + uz * 0.61 + nz_ * 0.112), (hinge + ux * 0.695 + nx_ * 0.114, H + uz * 0.695 + nz_ * 0.114),
+                    (hinge + ux * 0.71 + nx_ * 0.05, H + uz * 0.71 + nz_ * 0.05)]
+            prof += [(prof[2][0] - 0.012, prof[2][1] - 0.16), (prof[2][0] - 0.018, prof[2][1] - 0.44)]
+            rows = [[(px + 0.004 * math.sin(3.0 * k + j), w0 + 0.4 * k / 3, pz + 0.005 * math.cos(2.0 * k)) for k in range(4)] for j, (px, pz) in enumerate(prof)]
+            sheet(c, rows)
+        if R.random() < 0.6: flipflops(R.uniform(-0.3, 0.5), side * R.uniform(0.5, 0.62), 90.0 + R.uniform(-25, 25), R.choice(('p_blue', 'p_coral', 'p_black', 'p_lime', 'p_pink')))
+        if R.random() < 0.4: beach_bag(-1.25 + R.uniform(-0.1, 0.1), side * R.uniform(-0.1, 0.3), R.uniform(0, 180), R.choice(('f_navy', 'f_sand', 'f_red', 'f_teal')))
 
 
 def parasol(cols, r=1.55, h=2.25, tilt=0.0, valance=True):
@@ -367,8 +453,8 @@ def cluster(cx, cy, cols, kind=0):
     with at(cx, cy, ground(cx), 0.0):
         XF.append(XF[-1] @ Matrix.Rotation(-math.atan(SLOPE), 4, 'Y').inverted())
         cush = cols[0].replace('sway_', '')
-        with at(0.0, 0.95, 0.0, R.uniform(-4, 4)): sunbed(cushion=cush if kind != 2 else None, seat=1, back=R.choice((25.0, 34.0, 42.0)))
-        with at(0.0, -0.95, 0.0, R.uniform(-4, 4)): sunbed(cushion=cush if kind != 2 else None, seat=-1, back=R.choice((25.0, 34.0, 42.0)))
+        with at(0.0, 0.95, 0.0, R.uniform(-4, 4)): sunbed(cushion=cush, seat=1); bed_things(1)
+        with at(0.0, -0.95, 0.0, R.uniform(-4, 4)): sunbed(cushion=cush, seat=-1); bed_things(-1)
         with at(-0.5, 0.0, 0.0, 0.0):
             if kind == 1: palapa()
             else: parasol(cols, tilt=R.uniform(-7, 7))
@@ -377,8 +463,10 @@ def cluster(cx, cy, cols, kind=0):
             for k in range(4): cbox(WOOD, (-0.2 + 0.1 * k, -0.2, 0.3), (-0.2 + 0.1 * k + 0.085, 0.2, 0.32), 0.004, along=(0, 1, 0))
             beam(WOOD, (-0.18, -0.18, -0.05), (0.18, 0.18, 0.3), 0.03, 0.03); beam(WOOD, (0.18, -0.18, -0.05), (-0.18, 0.18, 0.3), 0.03, 0.03)
             with zone('d25_beds'):
-                if R.random() < 0.7: glass((0.05, 0.08, 0.32), 2)
-                if R.random() < 0.5: cbox('p_teal', (-0.15, -0.14, 0.32), (0.02, -0.02, 0.345), 0.004)
+                if R.random() < 0.8: glass((0.05, 0.08, 0.32), 2)
+                if R.random() < 0.6: book((-0.07, -0.08, 0.32), R.uniform(-30, 30))
+                if R.random() < 0.6: lotion((0.12, -0.1, 0.32))
+                if R.random() < 0.3: sunglasses((-0.1, 0.1, 0.32), R.uniform(0, 180))
             BOX((-0.2, -0.2, 0.0), (0.2, 0.2, 0.32))
         XF.pop()
 
@@ -467,7 +555,11 @@ def chair(g=OAK, cush=None):
     cbox(g, (-0.23, -0.23, 0.42), (0.23, 0.23, 0.45), 0.008)
     for z in (0.6, 0.72, 0.84): cbox(g, (-0.215, -0.2, z - 0.035), (-0.195, 0.2, z + 0.035), 0.005)
     for (a, b) in (((-0.2, -0.2), (0.2, -0.2)), ((-0.2, 0.2), (0.2, 0.2)), ((0.2, -0.2), (0.2, 0.2))): box(g, (min(a[0], b[0]) - 0.012, min(a[1], b[1]) - 0.012, 0.2), (max(a[0], b[0]) + 0.012, max(a[1], b[1]) + 0.012, 0.23))
-    if cush: cbox(cush, (-0.2, -0.2, 0.45), (0.2, 0.2, 0.49), 0.015)
+    if cush:
+        cbox(cush, (-0.2, -0.2, 0.45), (0.2, 0.2, 0.49), 0.015)
+        with zone('d12_cush'):
+            for s in (-1, 1): box('f_seam', (-0.19, s * 0.203 - 0.003, 0.466), (0.19, s * 0.203 + 0.003, 0.474)); box('f_seam', (s * 0.203 - 0.003, -0.19, 0.466), (s * 0.203 + 0.003, 0.19, 0.474))
+            lathe('f_seam', (0, 0, 0.4885), [(0.014, 0.0), (0.01, 0.004), (0.0, 0.005)], 6, False, False)       # (a button)
 
 
 def table(x, y, seats=True, node=None):
@@ -477,6 +569,7 @@ def table(x, y, seats=True, node=None):
         lathe(OAK, (0, 0, 0), [(0.42, 0.72), (0.42, 0.75), (0.4, 0.76)], 20, True, True)
         tube('steel_d', (0, 0, 0.02), (0, 0, 0.72), 0.03, 0.03, 8)
         lathe('steel_d', (0, 0, 0), [(0.24, 0.0), (0.24, 0.015), (0.04, 0.04)], 12)
+        LIGHT((0.0, 0.0, 0.93), 3)
         with zone('d30_deck'):
             lantern((0.0, 0.0, 0.76))
             glass((0.2, 0.1, 0.76), 2); glass((-0.18, -0.12, 0.76), 1)
@@ -492,11 +585,16 @@ def stool(x, y):
     with at(x, y, DZ, 0.0):
         for k in range(4):
             a = TAU * (k + 0.5) / 4
-            beam(OAK, (0.2 * math.cos(a), 0.2 * math.sin(a), 0.0), (0.13 * math.cos(a), 0.13 * math.sin(a), 0.72), 0.035, 0.035)
-        lathe('steel_d', (0, 0, 0.26), [(0.19, 0.0), (0.2, 0.01), (0.19, 0.02)], 12)
-        lathe(OAK, (0, 0, 0), [(0.17, 0.72), (0.18, 0.735), (0.18, 0.75), (0.15, 0.76)], 14)
-        BOX((-0.17, -0.17, 0.0), (0.17, 0.17, 0.75))
-        SEAT('stool', (0.0, 0.0, 0.75), (-1, 0), (-0.55, 0.0, 1.12))
+            beam(OAK, (0.2 * math.cos(a), 0.2 * math.sin(a), 0.0), (0.13 * math.cos(a), 0.13 * math.sin(a), 0.74), 0.035, 0.035)
+        lathe('steel_d', (0, 0, 0.24), [(0.19, 0.0), (0.2, 0.01), (0.19, 0.02)], 12)
+        lathe(OAK, (0, 0, 0), [(0.17, 0.72), (0.185, 0.74), (0.19, 0.765), (0.17, 0.78), (0.0, 0.782)], 14)
+        with zone('d30_bar'):       # (a woven seat pad, its edge stitched)
+            lathe('f_sand', (0, 0, 0), [(0.165, 0.781), (0.16, 0.792), (0.0, 0.795)], 12, False, False)
+            lathe('f_seam', (0, 0, 0), [(0.168, 0.7805), (0.166, 0.7845)], 12, False, False)
+        BOX((-0.17, -0.17, 0.0), (0.17, 0.17, 0.78))
+        # THE STATION'S RULE (make_gasstation.py stool(rest=...), npc_world.cpp "AT THE BAR"): the seat 0.78 m
+        # up, the counter's near edge at its top 0.47 m in front of the stool's middle - the forearms rest there
+        SEAT('stool', (0.0, 0.0, 0.78), (-1, 0), (-0.47, 0.0, 1.08))
 
 
 def bar():
@@ -535,6 +633,18 @@ def bar():
             ye, yr = (ey0, ry0) if face == 2 else (ey1, ry1)
             xe = ex0 + (ex1 - ex0) * u
             return Vector((xe, ye, ez)).lerp(Vector((cx, yr, z + RIDGE)), t)
+        # THE STRAW'S FRINGE (pass 2): single stalks hanging from the eave's edge, uneven - seen from the stools
+        fr = random.Random(77)
+        for face in range(4):
+            out = Vector((1 if face == 0 else -1 if face == 1 else 0, -1 if face == 2 else 1 if face == 3 else 0, 0.0))
+            side = Vector((-out.y, out.x, 0.0))
+            n_st = 240 if face < 2 else 150
+            with zone('d22_fringe%d' % face):
+                for i in range(n_st):
+                    e = roof_pt((i + fr.random()) / n_st, 0.0, face) + out * (0.09 + 0.04 * fr.random()) + Vector((0, 0, 0.03))
+                    ln = 0.1 + 0.2 * fr.random() ** 2
+                    tip = e + Vector((0, 0, -ln)) + out * fr.uniform(-0.02, 0.05) + side * fr.uniform(-0.03, 0.03)
+                    tri2('thatch' if i % 3 else 'thatch_d', e - side * 0.007, e + side * 0.007, tip)
         courses = 9
         for face in range(4):
             nseg = 44 if face < 2 else 30
@@ -578,30 +688,80 @@ def bar():
             BOX((x0, y0, z), (x1, y1, z + CH))
         counter_run(CX0, CYa, CX1, CYb)
         counter_run(6.4, CYa, CX0, CYa + 0.6); counter_run(7.1, CYb - 0.6, CX0, CYb)       # (the north return is short: the way in behind the bar)
-        tube('brass', (CX1 + 0.22, CYa, z + 0.2), (CX1 + 0.22, CYb, z + 0.2), 0.02, 0.02, 8)
-        for y in (CYa + 0.4, cy, CYb - 0.4): tube('brass', (CX1, y, z + 0.2), (CX1 + 0.22, y, z + 0.2), 0.012, 0.012, 6)
-        for k in range(7): stool(10.2, CYa + 0.85 + 1.25 * k)
-        # on the counter: two beer taps, a blender, a shaker, fruit, glasses, napkins, a till
+        # (the foot rail: 6 cm inside the counter top's edge, 18 cm up - where the station's is from its stools)
+        tube('brass', (CX1 + 0.10, CYa, z + 0.18), (CX1 + 0.10, CYb, z + 0.18), 0.02, 0.02, 8)
+        for y in (CYa + 0.4, cy, CYb - 0.4): tube('brass', (CX1, y, z + 0.18), (CX1 + 0.10, y, z + 0.18), 0.012, 0.012, 6)
+        for k in range(7): stool(CX1 + 0.16 + 0.47, CYa + 0.85 + 1.25 * k)
+        # ON THE COUNTER (pass 2). The bartender's side (x < 9.05): taps, the blender, bar mats with shakers and a
+        # jigger, a cutting board with fruit, a garnish tray, straws, clean glasses, an ice bucket. The guests' side:
+        # a drink on a coaster to the right of every stool (clear of the elbows: they rest in front of the stool),
+        # napkin holders, menu cards, tea lights. Fine detail: seen within 30 m.
         ct = z + CH
         with zone('d30_bar'):
-            with at(9.1, -19.4, ct, 0.0):       # the taps: a brass column with two handles
+            with at(8.95, -19.4 + 0.62, ct, 0.0):       # the taps: a brass column with two handles
                 lathe('brass', (0, 0, 0), [(0.06, 0.0), (0.045, 0.02), (0.035, 0.3), (0.05, 0.34), (0.05, 0.4), (0.0, 0.42)], 10)
                 for s in (-0.06, 0.06):
                     tube('brass', (0, s, 0.33), (-0.12, s, 0.3), 0.012, 0.01, 6); tube('brass', (-0.12, s, 0.3), (-0.12, s, 0.24), 0.01, 0.008, 6)
                     cbox('p_black' if s < 0 else 'p_cream', (-0.02, s - 0.015, 0.4), (0.02, s + 0.015, 0.56), 0.008, along=(0, 0, 1))
                 cbox('steel', (-0.22, -0.16, 0.0), (-0.04, 0.16, 0.02), 0.005)
-            with at(9.05, -21.3, ct, 0.0):      # the blender: a base, a jug with something pink in it
+            with at(8.9, -21.38, ct, 0.0):      # the blender: a base, a jug with something pink in it
                 cbox('p_black', (-0.08, -0.08, 0.0), (0.08, 0.08, 0.14), 0.02)
                 lathe('glass_c', (0, 0, 0.14), [(0.05, 0.0), (0.075, 0.22), (0.078, 0.23)], 10, True, False)
                 lathe('p_pink', (0, 0, 0.145), [(0.045, 0.0), (0.062, 0.12)], 10)
                 lathe('p_black', (0, 0, 0.37), [(0.08, 0.0), (0.08, 0.02), (0.03, 0.035)], 10)
-            lathe('chrome', (9.0, -22.2, ct), [(0.035, 0.0), (0.045, 0.16), (0.04, 0.165), (0.03, 0.22), (0.02, 0.24), (0.0, 0.245)], 10)      # a shaker
-            fruit_bowl((9.1, -23.4, ct)); fruit_bowl((7.3, CYa + 0.3, ct))
-            for k in range(6): glass((9.25 - 0.09 * (k % 3), -24.6 - 0.1 * (k // 3), ct), 0)
-            for k in range(5): glass((9.3, -18.2 - 0.14 * k, ct), 1)
-            for (gx, gy, kk) in ((9.3, -20.4, 2), (9.35, -22.9, 2), (9.3, -25.6, 2), (9.32, -24.1, 1)): glass((gx, gy, ct), kk)
-            cbox('p_white', (8.95, -25.4, ct), (9.07, -25.28, ct + 0.06), 0.004)                      # napkins
-            for k in range(4): cbox('cork', (9.2, -18.9 - 0.11 * k, ct), (9.29, -18.81 - 0.11 * k, ct + 0.004), 0.001)      # coasters
+            # two rubber bar mats on the inner edge: shakers, a jigger, a strainer on them
+            for (my, things) in ((-22.6, 0), (-24.9, 1)):
+                cbox('p_black', (8.66, my - 0.27, ct), (8.82, my + 0.27, ct + 0.008), 0.003)
+                for k in range(8): box('p_grey', (8.672, my - 0.25 + 0.064 * k, ct + 0.008), (8.808, my - 0.25 + 0.064 * k + 0.012, ct + 0.0095))
+                lathe('chrome', (8.74, my - 0.15, ct + 0.008), [(0.035, 0.0), (0.045, 0.16), (0.04, 0.165), (0.03, 0.22), (0.02, 0.24), (0.0, 0.245)], 10)       # a shaker
+                lathe('chrome', (8.74, my + 0.0, ct + 0.008), [(0.022, 0.0), (0.006, 0.04), (0.027, 0.09)], 8, True, False)                              # a jigger
+                if things: lathe('chrome', (8.74, my + 0.16, ct + 0.008), [(0.038, 0.0), (0.045, 0.15), (0.045, 0.17)], 10, True, False)                # an open tin
+                else:
+                    lathe('chrome', (8.74, my + 0.15, ct + 0.008), [(0.045, 0.0), (0.045, 0.006)], 10); beam('chrome', (8.74, my + 0.19, ct + 0.012), (8.74, my + 0.3, ct + 0.02), 0.014, 0.004, 0.001)     # a strainer
+            # the cutting board: a knife, lime halves, orange slices, a lemon
+            with at(8.8, -23.75, ct, 0.0):
+                cbox('wood_o', (-0.13, -0.2, 0.0), (0.13, 0.2, 0.018), 0.004)
+                beam('steel', (0.07, -0.17, 0.021), (0.09, 0.0, 0.021), 0.022, 0.002, 0.0005); beam('p_black', (0.09, 0.0, 0.024), (0.1, 0.1, 0.024), 0.02, 0.012, 0.003)
+                for (lx, ly) in ((-0.06, -0.12), (-0.02, -0.05), (-0.08, 0.0)):
+                    lathe('p_lime', (lx, ly, 0.018), [(0.027, 0.0), (0.024, 0.014), (0.012, 0.024), (0.0, 0.027)], 7, False, False); lathe('p_cream', (lx, ly, 0.0185), [(0.021, 0.0), (0.0, 0.0)], 7, False, False)
+                for k in range(4): lathe('p_orange', (-0.06 + 0.012 * k, 0.1 + 0.028 * k, 0.018 + 0.001 * k), [(0.036, 0.0), (0.036, 0.005), (0.0, 0.0052)], 9, False, False)
+                ball('p_yellow', (0.02, 0.15, 0.042), 0.026, 7, 4, 1.25)
+            # the garnish tray: four wells - limes, orange, cherries, mint - and a cup of straws beside it
+            with at(8.78, -20.45, ct, 0.0):
+                cbox('p_black', (-0.07, -0.22, 0.0), (0.07, 0.22, 0.06), 0.006)
+                for k, g in enumerate(('p_lime', 'p_orange', 'p_red', 'p_green')):
+                    box(g, (-0.055, -0.205 + 0.105 * k, 0.06), (0.055, -0.205 + 0.105 * k + 0.09, 0.064))
+                    for q in range(3): ball(g, (-0.03 + 0.03 * q, -0.16 + 0.105 * k + 0.012 * (q % 2), 0.068), 0.014, 5, 3)
+                lathe('steel', (0.0, 0.33, 0.0), [(0.035, 0.0), (0.04, 0.11)], 8, True, False)
+                for k in range(9):
+                    a = TAU * k / 9
+                    tube(('p_red', 'p_white', 'p_teal', 'p_yellow')[k % 4], (0.012 * math.cos(a), 0.33 + 0.012 * math.sin(a), 0.005), (0.035 * math.cos(a), 0.33 + 0.035 * math.sin(a), 0.2), 0.003, 0.003, 4, caps=False)
+            # an ice bucket with a bottle in it, tongs beside
+            with at(8.85, -18.35, ct, 0.0):
+                lathe('steel', (0, 0, 0), [(0.085, 0.0), (0.11, 0.19), (0.118, 0.2)], 12, True, False); lathe('steel', (0, 0, 0.001), [(0.118, 0.2), (0.105, 0.185), (0.08, 0.02)], 12, False, False)
+                for k in range(7): cbox('glass_c', (-0.07 + 0.045 * (k % 3), -0.06 + 0.05 * (k // 3), 0.15 + 0.012 * (k % 2)), (-0.04 + 0.045 * (k % 3), -0.03 + 0.05 * (k // 3), 0.182 + 0.012 * (k % 2)), 0.004)
+                lathe('glass_g', (0.03, 0.03, 0.06), [(0.036, 0.0), (0.036, 0.15), (0.013, 0.23), (0.013, 0.29)], 8); lathe('brass', (0.03, 0.03, 0.06), [(0.015, 0.26), (0.015, 0.3), (0.0, 0.301)], 8, False, True)
+                beam('chrome', (-0.05, 0.15, 0.006), (0.1, 0.19, 0.006), 0.012, 0.004, 0.001); beam('chrome', (-0.05, 0.16, 0.012), (0.1, 0.21, 0.02), 0.012, 0.004, 0.001)
+            fruit_bowl((7.3, CYa + 0.3, ct))
+            # clean glasses, upside down on a cloth; cocktail glasses in a row
+            cbox('f_white', (8.66, -26.3, ct), (8.98, -25.75, ct + 0.006), 0.002)
+            for k in range(8): lathe('glass_c', (8.72 + 0.085 * (k % 4), -26.2 + 0.12 * (k // 4) + 0.04 * (k % 2), ct + 0.006), [(0.037, 0.0), (0.03, 0.105), (0.0, 0.107)], 8, False, False)
+            for k in range(4): glass((8.76, -19.55 - 0.13 * k + 0.62 + 0.9, ct), 1)
+            # THE GUESTS' SIDE: a drink on a coaster to the right of each stool
+            for k in range(7):
+                sy = CYa + 0.85 + 1.25 * k
+                gx, gy = 9.27 + 0.03 * ((k * 3) % 2), sy + 0.36
+                lathe('cork' if k % 2 else 'p_white', (gx, gy, ct), [(0.048, 0.0), (0.048, 0.004), (0.0, 0.0042)], 10, False, False)
+                if k != 3: glass((gx, gy, ct + 0.004), (2, 1, 2, 0, 0, 2, 1)[k])
+                if k % 2 == 0:      # a napkin holder: two steel plates, the napkins between
+                    cbox('steel', (9.12, sy - 0.62, ct), (9.24, sy - 0.612, ct + 0.085), 0.002); cbox('steel', (9.12, sy - 0.572, ct), (9.24, sy - 0.564, ct + 0.085), 0.002)
+                    box('p_white', (9.125, sy - 0.612, ct + 0.002), (9.235, sy - 0.572, ct + 0.078))
+                elif k < 6:         # a menu card standing in a block, a tea light
+                    cbox('wood_o', (9.16, sy - 0.66, ct), (9.2, sy - 0.56, ct + 0.02), 0.004)
+                    quad2('p_cream', (9.18, sy - 0.655, ct + 0.02), (9.18, sy - 0.565, ct + 0.02), (9.185, sy - 0.565, ct + 0.15), (9.185, sy - 0.655, ct + 0.15))
+                    lay('p_black', text('TIDELINE', 0.0, 0.125, 0.012, 0.5) + text('today', 0.0, 0.1, 0.008, 0.5), (9.186, sy - 0.61, ct), (0, 1, 0), (0, 0, 1), 0.0)
+                    for q in range(4): quad('p_grey', (9.186, sy - 0.64, ct + 0.04 + 0.014 * q), (9.186, sy - 0.58, ct + 0.04 + 0.014 * q), (9.186, sy - 0.58, ct + 0.044 + 0.014 * q), (9.186, sy - 0.64, ct + 0.044 + 0.014 * q))
+                    lathe('glass_a', (9.3, sy - 0.6, ct), [(0.028, 0.0), (0.03, 0.05)], 8, True, False); lathe('lantern', (9.3, sy - 0.6, ct + 0.004), [(0.02, 0.0), (0.02, 0.02), (0.0, 0.03)], 6, False, False)
             with at(7.9, CYb - 0.3, ct, 0.0):       # the till
                 cbox('p_black', (-0.17, -0.15, 0.0), (0.17, 0.15, 0.09), 0.01)
                 quad('p_grey', (-0.14, -0.12, 0.092), (0.14, -0.12, 0.092), (0.14, 0.02, 0.15), (-0.14, 0.02, 0.15))
@@ -657,6 +817,15 @@ def bar():
             cbox('wood_o', (BX0 + 0.15, cy - 0.3, z + 0.97), (BX0 + 0.5, cy + 0.2, z + 0.99), 0.004)
             for k in range(5): ball('p_lime', (BX0 + 0.22 + 0.06 * k, cy - 0.1 + 0.05 * (k % 2), z + 1.015), 0.027, 7, 4)
             for k in range(6): bottle((BX0 + 0.2, cy + 0.9 + 0.11 * k, z + 0.97), 2, R.choice(('glass_c', 'glass_a', 'glass_b')))
+            for k in range(8): square_bottle((BX0 + 0.42, cy - 2.6 + 0.2 * k + R.uniform(-0.02, 0.02), z + 0.97), R.uniform(-14, 14), R.choice(('glass_c', 'glass_a', 'glass_g', 'glass_b')), NAMES[k])
+            for k in range(4): square_bottle((BX0 + 0.2, BAR_Y0 + 1.2 + 0.19 * k, shelves[1]), R.uniform(-10, 10), R.choice(('glass_a', 'glass_r', 'glass_c')), NAMES[8 + k])
+            # FAIRY LIGHTS: a thin wire of tiny warm lamps looped along the top shelf's edge
+            fy0, fy1, fz = BAR_Y0 + 0.75, BAR_Y1 - 0.75, shelves[2] - 0.035
+            nfl = 64
+            fpts = [(BX0 + 0.305, fy0 + (fy1 - fy0) * k / nfl, fz - 0.035 * abs(math.sin(math.pi * k / 8.0))) for k in range(nfl + 1)]
+            rope('p_black', fpts, 0.0018, 3)
+            for k, fp in enumerate(fpts):
+                if k % 8 != 0: lathe('fairy', (fp[0] + 0.004, fp[1], fp[2] - 0.016), [(0.0, 0.0), (0.006, 0.005), (0.006, 0.011), (0.0, 0.016)], 5, False, False)
             lathe('steel', (BX0 + 0.35, cy - 1.2, z + 0.97), [(0.09, 0.0), (0.11, 0.2), (0.115, 0.21)], 12, True, False)
         # THE MENU: two chalk boards under the eaves' beam, facing the stools
         with zone('d45_bar'):
@@ -684,8 +853,8 @@ def bar():
             tube('p_black', (lx, ly, z + 2.55), (lx, ly, z + 3.6), 0.006, 0.006, 4, caps=False)
             lathe('reed', (lx, ly, z + 2.35), [(0.2, 0.0), (0.17, 0.12), (0.05, 0.22)], 12, False, False)
             lathe('reed', (lx, ly, z + 2.351), [(0.05, 0.22), (0.17, 0.12), (0.2, 0.0)], 12, False, False)
-            ball('bulb', (lx, ly, z + 2.4), 0.05, 8, 5)
-            LIGHT((lx, ly, z + 2.3))
+            ball('bulb', (lx, ly, z + 2.4), 0.035, 8, 5)
+            LIGHT((lx, ly, z + 2.3), 1)
         # the bartender's places behind the counter, and where a guest stands at its end
         SPOT('barman', (8.25, -21.6, z), (1, 0), (9.1, -21.6, z + CH)); SPOT('barman', (8.25, -24.3, z), (1, 0), (9.1, -24.3, z + CH)); SPOT('barman', (5.6, -20.0, z), (-1, 0), (4.6, -20.0, z + 1.0))
         NODE('bar_in', (7.4, -22.0, z)); NODE('bar_n', (5.9, -18.6, z), 'bar_in'); NODE('bar_gate', (5.9, -15.4, z), 'bar_n'); NODE('a1', (12.0, -13.0, z), 'bar_gate', 'dn')
@@ -745,6 +914,7 @@ def lounge():
             for (lx, ly) in ((-0.42, -0.22), (0.42, -0.22), (-0.42, 0.22), (0.42, 0.22)): cbox(OAK, (lx - 0.025, ly - 0.025, 0.0), (lx + 0.025, ly + 0.025, 0.26), 0.005, along=(0, 0, 1))
             with zone('d30_deck'):
                 lantern((0.0, 0.0, 0.3), 0.26); glass((0.3, 0.1, 0.3), 2); glass((-0.28, -0.1, 0.3), 1)
+            LIGHT((0.0, 0.0, 0.5), 3)
             BOX((-0.5, -0.3, 0.0), (0.5, 0.3, 0.3))
         # PLANTERS: timber tubs at the corners and by the steps (the game grows palms in them)
         for (px, py) in ((DX0 + 0.6, DY1 - 0.6), (DX1 - 0.6, DY1 - 0.6), (DX1 - 0.6, DY0 + 0.6), (DX1 - 0.6, -20.2), (DX1 - 0.6, -23.9), (10.3, DY1 - 0.6), (13.7, DY1 - 0.6), (DX0 + 0.6, -29.4)):
@@ -774,10 +944,10 @@ def lounge():
             pts = sag(a, b, 0.045 * L, n)
             rope('p_black', pts, 0.005, 4)
             for p in pts[1:-1]:
-                tube('p_black', p, p - Vector((0, 0, 0.035)), 0.012, 0.012, 5)
-                ball('bulb', p - Vector((0, 0, 0.07)), 0.032, 7, 5, 1.25)
+                tube('p_black', p, p - Vector((0, 0, 0.03)), 0.009, 0.009, 5)
+                ball('bulb', p - Vector((0, 0, 0.055)), 0.021, 6, 4, 1.25)       # (a 4 cm golf-ball lamp: small and crisp at night - 6.4 cm bulbs burnt out to white blobs)
         # real lamps where the bulbs hang thickest (the light list), 30 cm under the lines
-        for (lx, ly) in ((16.0, -14.5), (16.0, -22.0), (16.0, -29.5), (19.6, -18.0), (19.6, -26.0), (8.0, -13.2), (7.0, -32.0), (12.4, -33.0)): LIGHT((lx, ly, z + 2.75))
+        for (lx, ly) in ((16.0, -14.5), (16.0, -22.0), (16.0, -29.5), (19.6, -18.0), (19.6, -26.0), (8.0, -13.2), (7.0, -32.0), (12.4, -33.0)): LIGHT((lx, ly, z + 2.75), 2)
 
 
 # ------------------------------------------------------------------------------------------------ on the sand
@@ -1137,6 +1307,31 @@ def dune(x, y, rx, ry, h, seed):
         BOX((x - rx * 0.5, y - ry * 0.5, ground(x) - 1.0), (x + rx * 0.5, y + ry * 0.5, ground(x) + h * 0.7))
 
 
+def sand_fence(x0, y0, x1, y1, seed):
+    """A sand fence at the dunes' foot: split pales on two twisted wires, leaning, some down, sand drifted
+    against it. Fine parts: within 70 m."""
+    rr = random.Random(seed)
+    L = math.hypot(x1 - x0, y1 - y0); n = int(L / 0.115)
+    def P(s, h): 
+        x = x0 + (x1 - x0) * s + 0.25 * math.sin(s * 7.0 + seed); y = y0 + (y1 - y0) * s
+        return Vector((x, y, ground(x) + h))
+    with zone('d70_fence%d' % seed):
+        for k in range(0, int(L / 2.2) + 1):
+            s = min(1.0, k * 2.2 / L); b = P(s, -0.4)
+            tube(WOOD, b, b + Vector((rr.uniform(-0.05, 0.05), rr.uniform(-0.05, 0.05), 1.55)), 0.035, 0.03, 6)
+        for hw in (0.3, 0.85):
+            rope('steel_d', [P(i / 24.0, hw + 0.02 * math.sin(i * 1.7)) for i in range(25)], 0.004, 3)
+        for i in range(n):
+            if rr.random() < 0.07: continue                                   # (a pale gone)
+            s = (i + 0.5) / n; b = P(s, -0.05 + 0.06 * rr.random())
+            lean = Vector((rr.uniform(-0.06, 0.1), rr.uniform(-0.05, 0.05), rr.uniform(0.95, 1.12)))
+            beam(WOOD if i % 4 else DARK, b, b + lean, 0.042, 0.012, 0.0)
+    with zone('dunes'):       # the drift against it
+        for k in range(3):
+            s = (k + 0.5) / 3; c = P(s, -0.25)
+            blob('sand', (c.x - 0.5, c.y, c.z), 1.3, L / 5.0, 0.5, seed + k, 10, 5, 0.1, bottom=-0.3)
+
+
 def rope_fence(pts):
     """Low posts with a rope between them (the dunes' edge: keep off the marram grass)."""
     with zone('dunes'):
@@ -1220,7 +1415,7 @@ def build():
         for i, (tx, ty) in enumerate(spots):
             c = tcols[i % len(tcols)]
             towel(tx, ty, R.uniform(-25, 25), c[0], c[1])
-            if i % 2 == 0: towel(tx + R.uniform(-0.2, 0.2), ty - 1.15, R.uniform(-25, 25), tcols[(i + 3) % len(tcols)][0], tcols[(i + 3) % len(tcols)][1], things=False)
+            if i % 2 == 0: towel(tx + R.uniform(-0.2, 0.2), ty - 1.15, R.uniform(-25, 25), tcols[(i + 3) % len(tcols)][0], tcols[(i + 3) % len(tcols)][1], things=False, seat=True)
             if i % 3 == 0:
                 with at(tx - 1.3, ty - 0.5, ground(tx - 1.3), 0.0): parasol(palettes[(i + 2) % len(palettes)], tilt=R.uniform(-10, 10))
             if i % 3 == 1: windbreak(tx - 1.6, ty - 0.4, 90.0 + R.uniform(-15, 15), ('f_red', 'f_white', 'f_blue', 'f_white', 'f_yellow') if i % 2 else ('f_teal', 'f_sand', 'f_orange', 'f_sand', 'f_teal'))
@@ -1246,6 +1441,7 @@ def build():
         rx, ry, h = rr.uniform(3.4, 5.2), rr.uniform(5.0, 8.0), rr.uniform(0.7, 1.35)
         if not (-39.5 < y < 16.5): dune(1.6 + rr.uniform(-0.6, 0.8), y, rx, ry, h, rr.randrange(9999))
         y -= ry * 0.8
+    sand_fence(4.6, 20.0, 5.2, 33.0, 1); sand_fence(5.0, -44.0, 4.4, -58.0, 2); sand_fence(4.8, -84.0, 5.4, -97.0, 3)
     rope_fence([(8.0, 14.5 + 3.4 * k) for k in range(8)]); rope_fence([(8.0, -38.5 - 3.4 * k) for k in range(26)])
 
 
@@ -1257,7 +1453,7 @@ with open(os.path.join(OUT, 'beach.col'), 'w', newline='\n') as f:
     f.write('# Shoreside\'s beach: colliders, lamps, the bar\'s roof, plants, where the music plays (tools/beach/make_beach.py; places/beach.cpp).\n')
     f.write('# Game space from the place\'s origin (x east, y up, z south).\n')
     for b in BOXES: f.write('box %.3f %.3f %.3f %.3f %.3f %.3f\n' % (b[0], b[2], -b[4], b[3], b[5], -b[1]))
-    for p in LIGHTS: f.write('light %.3f %.3f %.3f\n' % (p[0], p[2], -p[1]))
+    for p in LIGHTS: f.write('light %.3f %.3f %.3f %d\n' % (p[0], p[2], -p[1], p[3]))
     for s in SHELTERS: f.write('shelter %.3f %.3f %.3f %.3f %.3f\n' % (s[0], -s[3], s[2], -s[1], s[4]))
     for p in SOUND: f.write('sound %.3f %.3f %.3f\n' % (p[0], p[2], -p[1]))
     for l in PLANTS: f.write(l + '\n')
@@ -1268,6 +1464,7 @@ with open(os.path.join(OUT, 'beach.nav'), 'w', newline='\n') as f:
     # (the names carry the site's prefix: a node's name is looked up among ALL sites' nodes)
     for n, p in NODES.items(): f.write('node bch_%s %.3f %.3f %.3f\n' % (n, p[0], p[2], -p[1]))
     for a, b in LINKS: f.write('link bch_%s bch_%s\n' % (a, b))
+    f.write('link bch_pk e0\n')          # (e0: a node of assets/residential/shoreside.nav, read before this file)
     for (kind, p, yaw, aim) in SEATS: f.write('seat %s %.3f %.3f %.3f %.4f%s\n' % (kind, p[0], p[2], -p[1], yaw, (' %.3f %.3f %.3f' % (aim[0], aim[2], -aim[1])) if aim else ''))
     for (kind, p, yaw, aim) in SPOTS: f.write('spot %s %.3f %.3f %.3f %.4f%s\n' % (kind, p[0], p[2], -p[1], yaw, (' %.3f %.3f %.3f' % (aim[0], aim[2], -aim[1])) if aim else ''))
 print('beach.mesh %d triangles, %d groups; %d boxes, %d lamps, %d plants; %d nodes, %d links, %d seats, %d spots' % (tris, len(G), len(BOXES), len(LIGHTS), len(PLANTS), len(NODES), len(LINKS), len(SEATS), len(SPOTS)))

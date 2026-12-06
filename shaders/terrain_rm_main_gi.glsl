@@ -510,6 +510,9 @@
         float wx_pl = wx_roof ? 0.0 : wx_puddle() * (1.0 - wx_cv.x) * (1.0 - 0.8 * wx_cv.y);
         vec3  wx_tilt = vec3(0.0);
         float wx_st = (wx_roof || pd > 200.0) ? 0.0 : wx_streams(pos, nor, scene.water_params.w, pd * 1.2 * scene.viewport.w, wx_tilt);
+        // (the bay's sand below Shoreside - beach_place.glsl - drains: rain darkens it, but no standing water and no
+        //  runnels on it; the whole flat beach was one green-mirrored pond in a shower)
+        { float wx_bs = 1.0 - 0.92 * smoothstep(0.12, 0.45, beach_sand(pos.xz)); wx_pl *= wx_bs; wx_st *= wx_bs; }
         float wet = max(max(wx_rain, wx_st), shore);
         col *= mix(1.0, 0.68, max(wx_rain, wx_st) * (1.0 - shore));     // (soaked soil and stone are darker: was the palette's, descriptors.cpp)
         if ((wet > 0.01 || wx_pl > 0.01) && pd < 400.0) {
