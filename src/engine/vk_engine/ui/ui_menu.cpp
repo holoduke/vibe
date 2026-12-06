@@ -460,7 +460,7 @@ bool VulkanEngine::settings_window_ui(const float rect[4], float font_scale) {
             ImGui::SliderFloat("valley fog up to height (m)", &rt_.terrain_raymarch_fog_y_top, -20.0f, 80.0f, "%.1f");
             ImGui::SliderFloat("valley fog wisps", &rt_.terrain_raymarch_fog_noise, 0.0f, 1.0f, "%.2f");
             ImGui::Checkbox("light shafts in the valley fog", &rt_.terrain_raymarch_fog_godrays);
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip("About 20% slower fog.");
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("About 20%% slower fog.");
             ImGui::SeparatorText("Distance haze");
             ImGui::SliderFloat("haze on the terrain", &rt_.terrain_fog_strength, 0.0f, 1.5f);
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("How strongly far hills and mountains fade into the haze.");
