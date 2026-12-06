@@ -6,7 +6,7 @@ reads (tests, measurements, opt-outs): `VIBE_X=1 build/vibe.exe`, or `VAR=val` a
 file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of them (search the name there).
 `tests/test_hooks.cpp` fails while this table and the code name different hooks.
 
-964 hooks.
+965 hooks.
 
 | Hook | Read in (`src/`) | What the code says | Told in `ARCHITECTURE.md` under |
 |---|---|---|---|
@@ -855,6 +855,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_TEST_NF_REBAKE` | `engine/vk_engine/nature/veg_stream.cpp` | VIBE_TEST_NF_REBAKE=1: bake again every few seconds (the in-frame upload path, without having to move). | Leaving the planet (state: 2026-11-18) |
 | `VIBE_TEST_NO_CLOSE` | `engine/window.cpp` |  | Round 2 (2026-12-03, protocols 27 to 29): seen with two instances, more in the server module, the level in a file |
 | `VIBE_TEST_NO_LAMP_SHADOW` | `engine/vk_engine/render/lights.cpp` | 1: no light of the list casts a shadow ray (to measure what the lamps' shadow rays cost) | The visibility pass (2026-12-05): shadow and occlusion rays before the lighting, by tiles, at the quarter rate |
+| `VIBE_TEST_NO_UPSCALER` | `engine/vk_engine/core/setup.cpp` | VIBE_TEST_NO_UPSCALER=1: as an exe built without any upscaler (the fallback: full size, plain anti-aliasing) | Frame time: how to measure it, and the speed settings (state: 2026-11-21) |
 | `VIBE_TEST_NPC_CAR` | `engine/vk_engine/jeep.cpp` |  | Sound in space (2026-11-25; car sound, fifth pass) |
 | `VIBE_TEST_NPC_KILL` | `engine/vk_engine/npc_world.cpp` |  | Sound in space (2026-11-25; car sound, fifth pass) |
 | `VIBE_TEST_NPC_SHOOT` | `engine/vk_engine/core/game_loop.cpp`, `engine/vk_engine/people/npc_hits.cpp` |  | Ragdolls (`vk_engine/people/ragdoll.cpp`, `PhysicsWorld::add_ragdoll`) |

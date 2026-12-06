@@ -162,10 +162,18 @@ bool allocate_fsr3_output(VmaAllocator allocator, VkDevice device,
 } // namespace
 #endif
 
+bool fsr3_dll_usable() {
+#ifdef VIBE_HAVE_FSR3
+    return ensure_loaded();
+#else
+    return false;
+#endif
+}
+
 void VulkanEngine::init_fsr3() {
 #ifdef VIBE_HAVE_FSR3
     if (fsr3_->context_valid || swapchain_extent_.width == 0) return;
-    if (!ensure_loaded()) return;
+    if (!ensure_loaded()) { fsr3_->fatal = true; return; }   // (once: it was tried, and warned, every frame)
 
     // (Skipped global debug configure — ffxConfigure(nullptr, ...)
     // returns ERROR_PARAMETER even though the header docs say it

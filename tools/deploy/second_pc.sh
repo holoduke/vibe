@@ -33,11 +33,14 @@ cd "$REPO"
 SRC=build; LOCK=build/trshot/.buildlock
 if [ -n "$NAME" ] && [ "$NAME" != build ]; then SRC="build_$NAME"; LOCK="build/trshot/.buildlock_$NAME"; fi
 [ -x "$SRC/vibe.exe" ] || { echo "no $SRC/vibe.exe - build first"; exit 1; }
+# (a build made without the upscaler SDK - a worktree whose external/ submodules are empty - has no FSR at all:
+#  the AMD machine then shows the render-size picture enlarged by plain filtering, "very blocky", 2026-12-06)
+[ -f "$SRC/amd_fidelityfx_loader_vk.dll" ] && [ -f "$SRC/amd_fidelityfx_upscaler_vk.dll" ] || { echo "$SRC has no FSR DLLs: built without external/FidelityFX-SDK (git submodule update --init) - not copied"; exit 1; }
 [ -f "$SRC/shaders/layout_probe.comp.spv" ] || { echo "$SRC/shaders has no layout_probe.comp.spv - build first (bld.sh)"; exit 1; }
 DST="//$HOST/C\$/Users/gillis/dev/quake-like"
 DSTW="\\\\$HOST\\C\$\\Users\\gillis\\dev\\quake-like"
-ping -n 1 -w 1500 "$HOST" 2>/dev/null | grep -q "TTL=" || { echo "$HOST does not answer: the machine is off or asleep"; exit 3; }
-[ -d "$DST" ] || { echo "$DST is not reachable"; exit 3; }
+# (reachable = its share answers. Not ping: that machine drops ICMP while the share works - 2026-12-06.)
+[ -d "$DST" ] || { echo "$DST is not reachable: the machine is off or asleep, or the share is closed"; exit 3; }
 if MSYS_NO_PATHCONV=1 tasklist /S "$HOST" /FI "IMAGENAME eq vibe.exe" 2>/dev/null | grep -qi "vibe.exe"; then
   if [ "$STOP" = 1 ]; then MSYS_NO_PATHCONV=1 taskkill /S "$HOST" /IM vibe.exe /F; ping -n 3 127.0.0.1 > /dev/null
   else echo "the game runs on $HOST - not touched (--stop closes it; ask first)"; exit 4; fi

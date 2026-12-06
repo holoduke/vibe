@@ -37,6 +37,9 @@ TEXPACK="$REPO/$BLD/vibe_texpack.exe"; MESHPACK="$REPO/$BLD/vibe_meshpack.exe"
 [ -x "$TEXPACK" ] || TEXPACK="$REPO/build/vibe_texpack.exe"
 [ -x "$MESHPACK" ] || MESHPACK="$REPO/build/vibe_meshpack.exe"
 for t in "$TEXPACK" "$MESHPACK" "$REPO/$BLD/vibe.exe"; do [ -x "$t" ] || { echo "missing $t - build first"; exit 1; }; done
+# (an exe built where external/FidelityFX-SDK is empty has no FSR in it and no FSR DLLs beside it: on a non-NVIDIA
+#  card it then enlarges a small picture by plain filtering - the AMD test machine, 2026-12-06)
+[ -f "$REPO/$BLD/amd_fidelityfx_loader_vk.dll" ] || { echo "$BLD has no FSR DLLs: built without external/FidelityFX-SDK (git submodule update --init) - not staged"; exit 1; }
 [ -e "$DEST" ] && { echo "$DEST exists - remove it first"; exit 1; }
 if [ -z "$PREV" ]; then   # the newest other staging folder that has a Vibe/build
   PREV=$(ls -d "$ROOT"/v*/Vibe 2>/dev/null | grep -v "/v$VER/" | sort -V | tail -1)

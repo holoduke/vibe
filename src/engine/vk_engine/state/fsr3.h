@@ -9,6 +9,9 @@
 
 namespace vibe {
 
+// FSR 3 can run in this exe: built in, and its loader DLL is next to the exe and loads (fsr3.cpp).
+bool fsr3_dll_usable();
+
 struct VulkanEngine::Fsr3State {
     // --- FSR3 upscaler (FidelityFX SDK 1.1.4 ffx-api, prebuilt DLL) ---
     // Parallel path to FSR2; selected via rt_.fsr_backend (0=FSR2 legacy,
@@ -22,6 +25,9 @@ struct VulkanEngine::Fsr3State {
     // Set when init_fsr3() AVs inside the SDK — sticks for the process
     // lifetime so we never retry. UI auto-reverts to FSR2 backend.
     bool          fatal            = false;
+    // The settings asked for an upscaler and this exe has none it can run (engine/upscale_plan.h,
+    // setup.cpp apply_vendor_upscaler_defaults): the world is drawn at the window's size for this run.
+    bool          no_upscaler      = false;
     VkImage       output_image = VK_NULL_HANDLE;
     VmaAllocation output_alloc = nullptr;
     VkImageView   output_view  = VK_NULL_HANDLE;

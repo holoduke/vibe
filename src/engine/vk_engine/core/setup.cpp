@@ -14,6 +14,7 @@
 #include "engine/vk_engine/state/fsr3.h"
 #include "engine/vk_engine/state/dlss.h"
 #include "engine/vk_pipelines.h"
+#include "engine/upscale_plan.h"
 #include "engine/window.h"
 
 #include <chrono>
@@ -543,12 +544,14 @@ void VulkanEngine::init_swapchain() {
     // 1×1 (sub-pixel scales would produce 0-extent images, which is invalid
     // and would crash the image-create call). Round to nearest int.
     {
-        float sc = std::max(0.1f, rt_.render_scale);
-        // (FSR: never below its own floor - see fsr_min_render_scale)
-        if (rt_.fsr2_enabled && rt_.fsr_backend == 1 && sc < rt_.fsr_min_render_scale) {
-            sc = rt_.fsr_min_render_scale;
-            log::infof("[upscaler] FSR: rendering at %.0f %% of the output size (render_scale %.2f is below the FSR floor)", sc * 100.0f, rt_.render_scale);
-        }
+        // (FSR: never below its own floor - fsr_min_render_scale; an exe that has no upscaler: the
+        //  window's size - engine/upscale_plan.h)
+        const bool none = fsr3_->no_upscaler;
+        const float sc = upscale_plan::render_scale(rt_.render_scale, rt_.fsr2_enabled || none,
+                                                    none ? upscale_plan::kNone : rt_.fsr_backend, rt_.fsr_min_render_scale);
+        if (sc != std::max(0.1f, rt_.render_scale))
+            log::infof("[upscaler] rendering at %.0f %% of the output size (render_scale %.2f; %s)", sc * 100.0f, rt_.render_scale,
+                       none ? "this build has no upscaler" : "the FSR floor");
         uint32_t rw = std::max<uint32_t>(1,
             static_cast<uint32_t>(static_cast<float>(swapchain_extent_.width)  * sc + 0.5f));
         uint32_t rh = std::max<uint32_t>(1,
@@ -1091,20 +1094,42 @@ namespace vibe {
 // Runs after load_settings: the saved choice is overridden per vendor so a
 // config moved between machines still gets the right path.
 void VulkanEngine::apply_vendor_upscaler_defaults() {
-    if (!rt_.upscaler_auto) return;
     const bool nv = gpu_vendor_ == GpuVendor::Nvidia;
-    if (nv && dlss_->supported) {
-        rt_.fsr2_enabled = true;
-        rt_.fsr_backend = 2;          // DLSS (+ RR / DLSS-G as configured)
-        log::info("[upscaler] auto: NVIDIA -> DLSS");
-    } else {
-        rt_.fsr2_enabled = true;
-        rt_.fsr_backend = 1;          // FSR 3.1 (ffx-api)
-        rt_.dlss_rr = false;
-        // Frame generation wish carries over between vendors.
-        if (rt_.dlss_fg > 0) rt_.fg_enabled = true;
-        log::infof("[upscaler] auto: %s -> FSR 3.1%s", nv ? "NVIDIA without DLSS" : "non-NVIDIA",
-                   rt_.fg_enabled ? " + FSR frame generation" : "");
+    if (rt_.upscaler_auto) {
+        if (nv && dlss_->supported) {
+            rt_.fsr2_enabled = true;
+            rt_.fsr_backend = 2;          // DLSS (+ RR / DLSS-G as configured)
+            log::info("[upscaler] auto: NVIDIA -> DLSS");
+        } else {
+            rt_.fsr2_enabled = true;
+            rt_.fsr_backend = 1;          // FSR 3.1 (ffx-api)
+            rt_.dlss_rr = false;
+            // Frame generation wish carries over between vendors.
+            if (rt_.dlss_fg > 0) rt_.fg_enabled = true;
+            log::infof("[upscaler] auto: %s -> FSR 3.1%s", nv ? "NVIDIA without DLSS" : "non-NVIDIA",
+                       rt_.fg_enabled ? " + FSR frame generation" : "");
+        }
+    }
+    // What the settings ask for against what this exe can run (engine/upscale_plan.h): an exe built without
+    // the upscaler SDKs drew a small picture for an upscaler that was not there ("very blocky", 2026-12-06).
+    if (!rt_.fsr2_enabled) return;
+#ifdef VIBE_HAVE_FSR2
+    const bool fsr2_ok = true;
+#else
+    const bool fsr2_ok = false;
+#endif
+    const int asked = rt_.fsr_backend;
+    const bool t_none = std::getenv("VIBE_TEST_NO_UPSCALER") != nullptr;   // VIBE_TEST_NO_UPSCALER=1: as an exe built without any upscaler (the fallback: full size, plain anti-aliasing)
+    const int runs = t_none ? upscale_plan::kNone
+                            : upscale_plan::resolve(asked, fsr3_dll_usable(), fsr2_ok, nv && dlss_->supported);
+    if (runs == upscale_plan::kNone) {
+        fsr3_->no_upscaler = true;
+        rt_.fsr2_enabled = false;     // (for this run: no sub-pixel motion, no texture bias meant for an upscaler)
+        log::warn("[upscaler] THIS BUILD HAS NO UPSCALER (built without external/FidelityFX-SDK, or its DLLs are not next to "
+                  "the exe): the world is drawn at the window's full size without one - slower, and edges show their steps");
+    } else if (asked != 2 && runs != asked) {     // (DLSS that cannot run falls to FSR 2 in frame.cpp, as before)
+        rt_.fsr_backend = runs;
+        log::warnf("[upscaler] FSR %d cannot run in this build - FSR %d instead", asked == 1 ? 3 : 2, runs == 1 ? 3 : 2);
     }
 }
 
