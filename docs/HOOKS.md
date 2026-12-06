@@ -6,7 +6,7 @@ reads (tests, measurements, opt-outs): `VIBE_X=1 build/vibe.exe`, or `VAR=val` a
 file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of them (search the name there).
 `tests/test_hooks.cpp` fails while this table and the code name different hooks.
 
-988 hooks.
+990 hooks.
 
 | Hook | Read in (`src/`) | What the code says | Told in `ARCHITECTURE.md` under |
 |---|---|---|---|
@@ -158,7 +158,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_LOG_AIRFIELD` | `engine/vk_engine/places/airfield.cpp` |  | The airfield: a military airbase in the green valley north of the river (2026-11-27) |
 | `VIBE_LOG_AMBIENT` | `engine/vk_engine/sound_env.cpp` |  | World sound and live engines (2026-11-30) |
 | `VIBE_LOG_AUDIO_COST` | `engine/vk_engine/jeep.cpp` |  | The station's life, round two (2026-11-25, v0.4.0) |
-| `VIBE_LOG_BEACH` | `engine/vk_engine/npc_world.cpp`, `engine/vk_engine/places/beach.cpp`, `engine/vk_engine/places/beach_music.cpp` | what was placed; with the NPC world: who is on the beach and what they do | Second pass (2026-12-06, evening): cars, lying down, music, the night, detail |
+| `VIBE_LOG_BEACH` | `engine/vk_engine/places/beach.cpp`, `engine/vk_engine/npc_world.cpp`, `engine/vk_engine/places/beach_music.cpp` | what was placed; with the NPC world: who is on the beach and what they do | Second pass (2026-12-06, evening): cars, lying down, music, the night, detail |
 | `VIBE_LOG_BIG_ALLOC` | `engine/big_alloc_log.cpp` |  | Video memory and RAM: the report, BC7 at run time, the budget (2026-12-01) |
 | `VIBE_LOG_BLAST` | `engine/vk_engine/terrain/blast_dirt.cpp` |  | World sound and live engines (2026-11-30) |
 | `VIBE_LOG_BLOOD` | `engine/vk_engine/render/blood_fluid_gpu.cpp`, `engine/vk_engine/people/npc_hits.cpp` |  | The station's life, round two (2026-11-25, v0.4.0) |
@@ -350,7 +350,9 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_NO_BANK_STRIP` | `engine/vk_engine/water/water_wet.cpp` | water_bed.glsl: the bank's shingle / gravel / mud strip | Shores: bank strip, shore kit, calm margins; shaded grass; the stream's seam (2026-11-26, night 2) |
 | `VIBE_NO_BEACH` | `engine/vk_engine/npc_world.cpp`, `engine/vk_engine/places/beach.cpp` | The beach's people (tools/beach/make_beach.py writes its nav; npc/beach_day.h: who is there at which hour). VIBE_NO_BEACH=1: none. | Second pass (2026-12-06, evening): cars, lying down, music, the night, detail |
 | `VIBE_NO_BEACH_CARS` | `engine/vk_engine/npc_world.cpp` | VIBE_NO_BEACH_CARS=1: no cars for the beach's guests - everybody comes and goes on foot along the quarter's street | Second pass (2026-12-06, evening): cars, lying down, music, the night, detail |
-| `VIBE_NO_BEACH_MUSIC` | `engine/vk_engine/places/beach_music.cpp` |  | Second pass (2026-12-06, evening): cars, lying down, music, the night, detail |
+| `VIBE_NO_BEACH_DANCE` | `engine/vk_engine/npc_world.cpp` | the beach bar's dancers and its DJ stand still | Third pass (2026-12-06, night): the bar's evening - music, lights, a crowd |
+| `VIBE_NO_BEACH_MUSIC` | `engine/vk_engine/places/beach_music.cpp` | the bar's music is silent (the beat, the lights and the dancers go on) | Second pass (2026-12-06, evening): cars, lying down, music, the night, detail |
+| `VIBE_NO_BEACH_SHOW` | `engine/vk_engine/places/beach.cpp` | the beach bar's rig is dark: no show lights, beams, flames | Third pass (2026-12-06, night): the bar's evening - music, lights, a crowd |
 | `VIBE_NO_BED_RELIEF` | `engine/vk_engine/water/water_wet.cpp` |  | Materials at the water, a wider stream, the sea's projected grid (2026-11-26, night) |
 | `VIBE_NO_BED_SCAN` | `engine/vk_engine/water/water_wet.cpp` | the bed from the scanned sets: shaders/water_bed.glsl | White water as lace, the stream's banks, the bed from scanned sets (2026-11-26, late) |
 | `VIBE_NO_BED_TINT` | `engine/vk_engine/water/water_wet.cpp` |  | Materials at the water, a wider stream, the sea's projected grid (2026-11-26, night) |
