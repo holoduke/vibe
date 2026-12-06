@@ -5733,7 +5733,7 @@ test bench; whether a person at the wheel finds it fair is not measured.
   green ground-hue step.
 - **The grass in it, and from afar.** With the heath in reach (`P_PICK.z`) the turf drops 72 % of its candidates
   inside a drift and turns russet; the far turf drops all. `terrain_rm_main_light.glsl` gives the ground under a
-  drift the heath's colour (dark soil close by, the clumps' mean colour from 75 m), so a purple hillside reads from
+  drift the heath's colour (dark soil close by, from 75 m the colour the planted heath has - "The heath from afar" below), so a purple hillside reads from
   any distance and nothing appears as the clumps (range 110 - 150 m, thinned as the meadow is) come in.
 - **Cost.** Density follows the grass quality's density setting; kinds are not dispatched beyond their range of the
   boxes. Marks `c_place_heath`, `w_g_heath`; `VIBE_LOG_GRASS` counts plume / heather.
@@ -5769,6 +5769,29 @@ race track's dressing stood in it.
   Tests `[heath][track]` hold the table against the file and the cover at 0 on every dressed object.
 - **Cost** at (1012, 58.8, 158) yaw 0.72, 1280 x 720 at half render scale: `w_g_heath` 0.40 -> 0.30 ms,
   `c_place_heath` 0.05 -> 0.08 ms.
+
+### The heath from afar (2026-12-07): the ground has the colour of the planted heath
+
+The owner: "the purple grass - make sure the colour of the ground is the same as where the grass fades with
+distance". The far ground was painted in the clumps' own ALBEDO (`heath_clump_colour` x 0.70). A cushion shades
+itself (its inside, its far side, the gaps between sprays) and flat ground does not, so the ground alone came out a
+quarter brighter and pinker than the heath that stands on it: a pale magenta wash from where the heather thins and
+ends (range 110 m), seen best from a height.
+- **Measured, not guessed.** One view (1012, 99, 158, yaw 0.72, pitch -0.38, noon) drawn twice - with the plants and
+  with species 35 / 36 left out (`VIBE_SKIP_SP=103079215104`) - and the mean colour (gamma removed) of the same heath
+  pixels compared: plants / ground = 0.79, 0.88, 0.75; after a first correction 0.88, 0.97, 0.84. Their product is
+  `kHeathFarLit` (`heath_region.glsl`) = 0.63, 0.82, 0.57, which `terrain_rm_main_light.glsl` THE HEATH multiplies
+  the far colour by. Further out only the plume grass stands (to 150 m) and its pale heads lift the mean over the
+  bare ground by 1.17, 1.40, 1.10: the ground takes that over (`kHeathPlumeLift`) from 118 to 150 m, as the last of
+  them dissolve.
+- **Not a flat sheet.** While a pixel resolves them (to 70 m, gone by 260 m) the ground has a metre's grain of light
+  and dark, mean 1 - the cushions' own contrast - so it does not lie smooth beside the last plants.
+- **What it holds for.** The factor is on the albedo, so the time of day and the weather light both alike; the heath
+  has no seasonal colour of its own (snow ends it, the same rule for plants and ground). Not matched: the plume
+  heads' glow toward a low sun (`scatter.frag`, plants only) - against the evening light the planted heath is
+  paler than the ground beyond it.
+- **RULE**: change a clump's colours, cards, density or shading -> measure again (the two runs above) and set
+  `kHeathFarLit` / `kHeathPlumeLift`. Cost: one more noise read per heath pixel, nothing elsewhere.
 
 ## Grass by altitude: yellower toward the snow, fresh by the stream (2026-12-06)
 

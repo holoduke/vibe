@@ -163,4 +163,14 @@ vec3 heath_clump_colour(int kind, float hue, float pale, float v) {
     }
     return c * (0.82 + 0.36 * v);
 }
+
+// THE HEATH FROM AFAR (2026-12-07): what the far ground's heath colour is multiplied by, so that the ground alone
+// (where the plants have thinned away or ended) has the colour the planted heath has in the picture. A clump's albedo
+// on flat ground is brighter and pinker than the clump: the plant shades itself. Measured, not guessed
+// (terrain_rm_main_light.glsl THE HEATH; docs/ARCHITECTURE.md "The heath from afar"): re-measure when the clumps'
+// colours, cards or shading change.
+const vec3 kHeathFarLit    = vec3(0.63, 0.82, 0.57);
+// ... and what the plume grass's pale heads add to that from 120 - 150 m, where they alone still stand (the ground
+// takes it over as they dissolve at their range's end, engine/heath.h kPlumeRange).
+const vec3 kHeathPlumeLift = vec3(1.17, 1.38, 1.10);
 #endif

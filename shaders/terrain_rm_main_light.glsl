@@ -577,6 +577,18 @@
                 float pn = tile_noise2(pos.xz, 0.11, vec2(3.0)) * 0.6 + tile_noise2(pos.xz, 0.37, vec2(8.0)) * 0.4;
                 heathc = mix(heathc, vec3(0.150, 0.100, 0.040), 0.38 * smoothstep(0.42, 0.75, pn));      // (the russet grass among it)
                 heathc *= 0.90 + 0.20 * tile_noise2(pos.xz, 0.47, vec2(2.0));
+                // AS THE PLANTS LOOK FROM THERE (2026-12-07, the owner: "the ground must have the colour the heath has where it
+                //  fades"). A cushion shades itself - its inside, its far side, the gaps between the sprays - and the flat ground
+                //  does not: painted in the clumps' own albedo it came out a quarter brighter and pinker than the plants that
+                //  stand on it (measured in one view with and without them, noon: plants / ground = 0.79, 0.88, 0.75, and 0.88, 0.97, 0.84 left after a first correction), so the
+                //  heath turned to a pale magenta wash where the plants thin and end. kHeathFarLit takes the ground to what the
+                //  planted heath measures; and while a pixel still resolves them the ground has the cushions' light and dark
+                //  (a metre's grain, mean 1), so it is not a flat sheet beside the last plants.
+                //  The plume grass stands furthest (engine/heath.h kPlumeRange, 150 m) and its pale heads lift the picture's
+                //  mean over the bare ground (measured there: 1.17, 1.40, 1.10): where the last of them dissolve the ground
+                //  takes that lift (kHeathPlumeLift), so nothing dims or shifts where the plants end.
+                heathc *= kHeathFarLit * mix(vec3(1.0), kHeathPlumeLift, smoothstep(118.0, 150.0, t))
+                        * (1.0 + 0.42 * (tile_noise2(pos.xz, 1.1, vec2(6.0)) - 0.5) * (1.0 - smoothstep(70.0, 260.0, t)));
                 float far_k = smoothstep(6.0, 75.0, t);
                 mate = mix(mate, mix(vec3(0.050, 0.036, 0.032), heathc, far_k), heath_ground(hk) * mix(0.55, 0.94, far_k));
             }
