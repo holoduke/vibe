@@ -34,8 +34,11 @@ PersonLook people_soldier_look();
 PersonLook people_look(uint32_t person, uint8_t dress);
 
 // outfits: the soldier's kit, fatigues, tee, civil, work, jacket; the women's blouse (and skirt), jeans, shorts
-constexpr int kPeopleOutfits = 9;
-enum : int { kOutfitKit = 0, kOutfitFatigues, kOutfitTee, kOutfitCivil, kOutfitWork, kOutfitJacket, kOutfitBlouse, kOutfitJeans, kOutfitShorts };
+// the beach's (2026-12-06, make_people.py "THE BEACH"): men's swim shorts bare-chested, the same with a T-shirt, the bartender's shirt and apron;
+// women's bikini and one-piece swimsuit - all barefoot but the bartender
+constexpr int kPeopleOutfits = 14;
+enum : int { kOutfitKit = 0, kOutfitFatigues, kOutfitTee, kOutfitCivil, kOutfitWork, kOutfitJacket, kOutfitBlouse, kOutfitJeans, kOutfitShorts,
+             kOutfitSwim, kOutfitSwimTee, kOutfitBar, kOutfitBikini, kOutfitSwimsuit };
 // builds (make_people.py BUILDS): 0 the soldier, 1 slim, 2 heavy; 3 a woman, 4 slender, 5 curvy
 constexpr int kPeopleBuilds = 7;          // 0 the soldier's, 1 slim, 2 heavy, 3..5 women, 6 an average man
 constexpr int kBuildWoman = 3;

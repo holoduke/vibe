@@ -39,6 +39,9 @@ argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
 ASSETS = os.path.abspath(argv[0])
 OUT = os.path.abspath(argv[1])
 ONLY = argv[2] if len(argv) > 2 else ""          # (tests: "atlas" = the soldier's files only)
+# ("beach": only the beach outfits' files - people_body_{swim,swimtee,bar,bikini,swimsuit}_b<k>* - are written, into
+#  <out>; no other file and no atlas: they use tiles the atlas has. Copy them to assets/character.)
+BEACH_OUTFITS = ("swim", "swimtee", "bar", "bikini", "swimsuit")
 os.makedirs(OUT, exist_ok=True)
 
 if "bl_ext.blender_org.mpfb" not in bpy.context.preferences.addons:
@@ -293,6 +296,8 @@ class Part:
 
 def write_file(fname, parts, neck_cap=False, table=None):
     """table: the bone table written (a build's own joints - BUILDS below); None = the soldier's."""
+    if ONLY == "beach" and not any(("_body_" + w + "_") in fname for w in BEACH_OUTFITS):
+        return 0                      # (the beach outfits only: nothing else is written again)
     out_v, out_i, vmap = [], [], {}
     for part in parts:
         obj = part.obj
@@ -837,6 +842,138 @@ SEEN_SKIRT = HAND_BONES | NECK_B | {i for i, n in enumerate(OUT_NAME) if n.endsw
 SEEN_SHORTS = ARM_BONES | NECK_B | {i for i, n in enumerate(OUT_NAME) if n.endswith(("UpLeg", "Leg"))}
 
 
+# ---- THE BEACH (2026-12-06; Shoreside's beach, npc::Dress::Beach - player_body.cpp people_look) -------------
+# No swimwear exists among the assets, so it is made from what there is, in tiles the atlas already has:
+#   men    swim      bare chest, board shorts (the suit's trousers cut above the knee), barefoot
+#          swimtee   the T-shirt over the same shorts, barefoot
+#          bar       the bartender: shirt and trousers with a short bib apron (the garment's own front faces,
+#                    pushed out, in the gloves' black), shoes
+#   women  bikini    a bandeau (the sports top without sleeves and shoulders) and briefs
+#          swimsuit  one piece
+# Briefs and the one-piece are PAINTED ON: the body's own faces, pushed out 3 mm, coloured as a garment - and
+# the same faces cut from the skin, so nothing can show through in any pose. The skin under the cut garments
+# is a copy of the body with the covered faces cut (MPFB's mask of the whole garment would take the shins).
+BODY_VERTS = 13380            # (MakeHuman's base mesh: the body's own vertices come first, helpers and joints after)
+SPINE_B = {i for i, n in enumerate(OUT_NAME) if n in ("Hips", "Spine", "Spine1", "Spine2")}
+THIGH_B = SPINE_B | {i for i, n in enumerate(OUT_NAME) if n.endswith("UpLeg")}
+
+
+def body_piece(hm, name, pred, keep, push=0.0, hems=()):
+    """A copy of a build's base mesh: only the body's faces for which pred(centre, dominant bones) is true
+    (keep) or all but those (not keep); push: metres along the normals (a painted-on garment); hems: heights at
+    which the piece ends in a level line - the vertices of its edge within 4 cm below one are raised to it (a
+    hem along the faces' own edges is a saw)."""
+    ob = hm.copy(); ob.data = hm.data.copy(); ob.name = hm.name + "." + name
+    bpy.context.scene.collection.objects.link(ob)
+    groups = {g.index: BONE_INDEX[g.name] for g in ob.vertex_groups if g.name in BONE_INDEX}
+    dom = [max(((g.weight, groups[g.group]) for g in v.groups if g.group in groups), default=(0.0, -1))[1] for v in ob.data.vertices]
+    bm = bmesh.new()
+    bm.from_mesh(ob.data)
+    mw = ob.matrix_world
+    kill = []
+    for f in bm.faces:
+        body = all(v.index < BODY_VERTS for v in f.verts)
+        hit = body and bool(pred(mw @ f.calc_center_median(), [dom[v.index] for v in f.verts]))
+        if hit != keep and (body or keep):
+            kill.append(f)
+    bmesh.ops.delete(bm, geom=kill, context="FACES")
+    if hems:
+        inv = mw.inverted()
+        for v in {v for e in bm.edges if len(e.link_faces) == 1 for v in e.verts}:
+            p = mw @ v.co
+            for h in hems:
+                if h - 0.04 < p.z < h + 0.03:
+                    p.z = h
+                    v.co = inv @ p
+    bm.to_mesh(ob.data)
+    bm.free()
+    ob.data.update()
+    if push:
+        for v in ob.data.vertices:
+            v.co = v.co + v.normal * push
+        ob.data.update()
+    log("piece", ob.name, "faces left", len(ob.data.polygons))
+    return ob
+
+
+def piece_part(ob, tile, region, ratio):
+    p = Part(ob, tile, region, lambda dom: not on_head(dom), ratio)
+    p.masks = set()
+    return p
+
+
+def garment_copy(src, name, drop):
+    ob = src.copy(); ob.data = src.data.copy(); ob.name = name
+    bpy.context.scene.collection.objects.link(ob)
+    cut_faces(ob, drop)
+    return ob
+
+
+def level_hem(ob, below, to):
+    """The vertices of a garment's open edge under `below` are put at the height `to`: a straight hem."""
+    bm = bmesh.new()
+    bm.from_mesh(ob.data)
+    mw = ob.matrix_world
+    inv = mw.inverted()
+    for v in {v for e in bm.edges if len(e.link_faces) == 1 for v in e.verts}:
+        p = mw @ v.co
+        if p.z < below:
+            p.z = to
+            v.co = inv @ p
+    bm.to_mesh(ob.data)
+    bm.free()
+    ob.data.update()
+
+
+def beach_men(hm, J, files, suit, tee6_top, tee4, shoes, hips):
+    knee, neck = J["calf_l"].z, J["neck_01"].z
+    shorts = garment_copy(suit, hm.name + ".boardshorts", lambda ps, dom: min(p.z for p in ps) > hips.z + 0.07 or any(d in ARM_BONES for d in dom) or max(p.z for p in ps) < knee + 0.05)
+    under_shorts = lambda c, dom: knee + 0.13 < c.z < hips.z + 0.02 and all(d in THIGH_B for d in dom)
+    under_tee = lambda c, dom: hips.z - 0.02 <= c.z < neck - 0.11 and all(d in SPINE_B for d in dom)
+    # (the T-shirt ends just under the shorts' waistband: hanging over them the two cloths lay in each other, in patches)
+    tee = garment_copy(tee6_top, hm.name + ".beachtee", lambda ps, dom: max(p.z for p in ps) < hips.z + 0.05)
+    level_hem(tee, hips.z + 0.10, hips.z + 0.045)
+    skin_a = body_piece(hm, "skin_swim", under_shorts, False)
+    skin_b = body_piece(hm, "skin_swimtee", lambda c, dom: under_shorts(c, dom) or under_tee(c, dom), False)
+    files("swim", lambda r: [Part(shorts, T_SUITP, R_BOTTOM, ratio=r("suit")), piece_part(skin_a, SKIN_Y, R_SKIN, r("body"))])
+    files("swimtee", lambda r: [Part(tee, T_TEE6, R_TOP, ratio=r("suit")), Part(shorts, T_SUITP, R_BOTTOM, ratio=r("suit")),
+                                piece_part(skin_b, SKIN_Y, R_SKIN, r("body"))])
+    # the bartender's apron: the front of his shirt and trousers from the chest to the top of the thighs
+    cx = hips.x
+
+    def not_apron(ps, dom):
+        c = sum(ps, Vector()) / len(ps)
+        n = (ps[1] - ps[0]).cross(ps[2] - ps[0])
+        if n.length < 1e-9 or n.normalized().y > -0.35 or any(d in ARM_BONES for d in dom):
+            return True
+        half = 0.12 if c.z > hips.z + 0.16 else 0.17
+        return not (hips.z - 0.16 < c.z < neck - 0.24 and abs(c.x - cx) < half)
+    apron = garment_copy(tee4, hm.name + ".apron", not_apron)
+    for v in apron.data.vertices:
+        v.co = v.co + v.normal * 0.007
+    apron.data.update()
+    files("bar", lambda r: [Part(tee4, T_TEE4, by_island, ratio=r("suit")), Part(apron, GLOVE, R_PLAIN, ratio=r("suit")), Part(shoes, T_SHOES, R_SHOE, ratio=r("boots")),
+                            body_skin_part(r("body"), False, False, ("male_casualsuit04", "shoes01"), far(r, SEEN_TEE), human=hm)])
+
+
+def beach_women(hm, J, files, hips):
+    cx, shoulder = hips.x, J["upperarm_l"].z
+    mw = hm.matrix_world
+    mid = [(mw @ v.co).z for v in hm.data.vertices[:BODY_VERTS] if abs((mw @ v.co).x - cx) < 0.012 and (mw @ v.co).z > 0.5 * hips.z]
+    crotch = min(mid)
+    log("beach: crotch %.3f, hips %.3f, shoulder %.3f" % (crotch, hips.z, shoulder))
+    leg_line = lambda c: c.z > crotch - 0.03 + 0.95 * max(0.0, abs(c.x - cx) - 0.035)        # (cut high on the hip)
+    briefs = lambda c, dom: leg_line(c) and c.z < hips.z + 0.045 and not any(d in ARM_BONES for d in dom)
+    one = lambda c, dom: leg_line(c) and c.z < shoulder - 0.095 and not any(d in ARM_BONES for d in dom)
+    sport = add_clothes_on(hm, "clothes", "female_sportsuit01", "female_sportsuit01.mhclo")
+    bandeau = garment_copy(sport, hm.name + ".bandeau", lambda ps, dom: any(d in ARM_BONES for d in dom) or max(p.z for p in ps) > shoulder - 0.075
+                           or sum(1 for d in dom if d in LEG_BONES) * 2 > len(dom) or max(p.z for p in ps) < hips.z + 0.10)
+    g_briefs, s_briefs = body_piece(hm, "briefs", briefs, True, 0.003, (hips.z + 0.045,)), body_piece(hm, "skin_bikini", briefs, False)
+    g_one, s_one = body_piece(hm, "onepiece", one, True, 0.003, (shoulder - 0.095,)), body_piece(hm, "skin_swimsuit", one, False)
+    files("bikini", lambda r: [Part(bandeau, SKIN_FLAT, R_TOP, ratio=r("suit")), piece_part(g_briefs, SKIN_FLAT, R_BOTTOM, r("suit")), piece_part(s_briefs, SKIN_Y, R_SKIN, r("body"))])
+    files("swimsuit", lambda r: [piece_part(g_one, SKIN_FLAT, R_TOP, r("suit")), piece_part(s_one, SKIN_Y, R_SKIN, r("body"))])
+
+
 def add_clothes_on(hm, *parts):
     obj = HumanService.add_mhclo_asset(asset(*parts), hm, asset_type="Clothes", subdiv_levels=0, material_type="GAMEENGINE")
     log("added", parts[-1], "to", hm.name, "->", obj.name if obj else None)
@@ -936,6 +1073,7 @@ def build_outfits(k, female, hm, J, table):
                                   skin(r, ("male_casualsuit04", "shoes01"), SEEN_TEE)])
         files("jacket", lambda r: [Part(suit, T_SUITP, by_island, ratio=r("suit")), Part(shoes, T_SHOES, R_SHOE, ratio=r("boots")),
                                    skin(r, ("male_casualsuit05", "shoes01"), SEEN_SLEEVED)])
+        beach_men(hm, J, files, suit, tee6_top, tee4, shoes, hips)
         return
     # A WOMAN: the soldier's kit on her, and her own clothes - a blouse and a skirt (the offices),
     # a T-shirt and jeans, a T-shirt and shorts (the diner, the road)
@@ -958,6 +1096,7 @@ def build_outfits(k, female, hm, J, table):
                               skin(r, ("female_casualsuit01", "shoes01"), SEEN_TEE)])
     files("shorts", lambda r: [Part(shorts, t_shorts, by_island, ratio=r("suit")), Part(shoes, T_SHOES, R_SHOE, ratio=r("boots")),
                                skin(r, ("female_casualsuit02", "shoes01"), SEEN_SHORTS)])
+    beach_women(hm, J, files, hips)
 
 
 if ONLY != "atlas":
@@ -1227,13 +1366,16 @@ def make_face(i, spec):
     log("face", i, "done: offset to the neck", tuple(round(float(c), 3) for c in off))
 
 
-if ONLY != "atlas":
+if ONLY not in ("atlas", "beach"):
     for i, spec in enumerate(FACES):
         make_face(i + 1, spec)
 
 # =====================================================================================
 # The atlas: colour as JPEG, coverage (hair, brows, iris) as PNG
 # =====================================================================================
+if ONLY == "beach":
+    log("beach outfits: %d files, %.1f MB (no atlas written)" % (sum(1 for v in SIZES.values() if v), sum(SIZES.values()) / 1048576.0))
+    raise SystemExit(0)
 img = bpy.data.images.new("people_atlas", ATLAS, ATLAS_H, alpha=True)
 img.colorspace_settings.name = "Non-Color"
 rgba = np.concatenate([atlas, np.ones((ATLAS_H, ATLAS, 1), np.float32)], axis=2)

@@ -912,7 +912,7 @@ PersonLook people_look(uint32_t person, uint8_t dress) {
     //  every man is who he was. 2026-11-30: more of them where people work at desks and in the
     //  station and the diner - half and more - and fewer under arms.)
     const npc::Dress d = npc::Dress(dress);
-    const uint32_t women_pc = d == npc::Dress::Office ? 58u : d == npc::Dress::Civilian ? 48u : d == npc::Dress::Soldier ? 18u : 28u;
+    const uint32_t women_pc = d == npc::Dress::Office ? 58u : d == npc::Dress::Civilian ? 48u : d == npc::Dress::Soldier ? 18u : d == npc::Dress::Beach ? 50u : 28u;
     L.female = ((person * 2246822519u) >> 13) % 100u < women_pc;
     L.head = r.pick(kPeopleFirstWoman);
     if (L.female) L.head = kPeopleFirstWoman + int(((person * 3266489917u) >> 11) % uint32_t(kPeopleHeads - kPeopleFirstWoman));
@@ -958,10 +958,12 @@ PersonLook people_look(uint32_t person, uint8_t dress) {
     case npc::Dress::Office: { const int o = r.pick(4); L.outfit = o < 2 ? 5 : o == 2 ? 3 : 2; if (L.outfit == 2) top = kMil[r.pick(3)]; break; }
     case npc::Dress::Medic: L.outfit = kOutfitCivil; L.gear = 0; break;      // (the colours and the bands: below)
     case npc::Dress::Worker: L.outfit = kOutfitCivil; L.gear = 1; break;     // (the quarry's: the helmet coloured as a hard hat, the colours and the bands: below)
-    case npc::Dress::Beach: {        // (the beach: a T-shirt in a summer colour, light trousers - the lightest the men's bodies have)
+    case npc::Dress::Beach: {        // (the beach, make_people.py "THE BEACH": swim shorts, bare-chested or with a T-shirt - see BEACH below for the staff)
         static const glm::vec3 kSummer[8] = { { 0.82f, 0.80f, 0.74f }, { 0.80f, 0.52f, 0.10f }, { 0.12f, 0.50f, 0.62f }, { 0.74f, 0.20f, 0.16f },
                                               { 0.70f, 0.66f, 0.30f }, { 0.20f, 0.42f, 0.24f }, { 0.78f, 0.44f, 0.50f }, { 0.30f, 0.40f, 0.70f } };
-        L.outfit = kOutfitTee; top = kSummer[r.pick(8)]; bottom = r.chance(0.5f) ? glm::vec3(0.55f, 0.48f, 0.34f) : glm::vec3(0.62f, 0.62f, 0.60f);
+        static const glm::vec3 kTrunks[8] = { { 0.04f, 0.10f, 0.32f }, { 0.60f, 0.05f, 0.04f }, { 0.03f, 0.30f, 0.34f }, { 0.75f, 0.36f, 0.03f },
+                                              { 0.03f, 0.03f, 0.035f }, { 0.10f, 0.34f, 0.12f }, { 0.55f, 0.50f, 0.36f }, { 0.36f, 0.08f, 0.30f } };
+        L.outfit = r.chance(0.62f) ? kOutfitSwim : kOutfitSwimTee; top = kSummer[r.pick(8)]; bottom = kTrunks[r.pick(8)];
         break; }
     default: L.outfit = r.chance(0.6f) ? 3 : 5; break;
     }
@@ -990,6 +992,7 @@ PersonLook people_look(uint32_t person, uint8_t dress) {
         const uint32_t b = hb % 100u;
         L.build = military ? (b < 12u ? 1 : b < 20u ? 2 : b < 67u ? 6 : 0) : (b < 22u ? 1 : b < 48u ? 2 : b < 94u ? 6 : 0);
         if (L.build == 2) L.width = L.height * r.range(0.99f, 1.04f);         // (the build is broad already)
+        if (d == npc::Dress::Beach && L.build == 0) L.build = 6;              // (the beach outfits are made for the builds 1, 2 and 6)
     }
     if (L.female) {
         // no beard, a full head of hair - and her hair shows whatever she wears, unless it is a
@@ -1015,7 +1018,7 @@ PersonLook people_look(uint32_t person, uint8_t dress) {
         case npc::Dress::Office: L.outfit = w.chance(0.68f) ? kOutfitBlouse : kOutfitJeans; break;
         case npc::Dress::Medic: L.outfit = kOutfitJeans; break;
         case npc::Dress::Worker: L.outfit = kOutfitJeans; break;
-        case npc::Dress::Beach: L.outfit = w.chance(0.8f) ? kOutfitShorts : kOutfitBlouse; break;      // (the beach: shorts and a T-shirt, or a summer dress)
+        case npc::Dress::Beach: { const float o = w.uni(); L.outfit = o < 0.46f ? kOutfitBikini : o < 0.76f ? kOutfitSwimsuit : o < 0.90f ? kOutfitShorts : kOutfitBlouse; break; }      // (the beach: a bikini, a swimsuit, shorts and a T-shirt, a summer dress)
         default:{ const float o = w.uni(); L.outfit = o < 0.45f ? kOutfitJeans : o < 0.72f ? kOutfitBlouse : kOutfitShorts; break; }
         }
         if (L.outfit == kOutfitBlouse) { L.row[3] = glm::vec4(kBlouse[w.pick(8)] * w.range(0.9f, 1.1f), 0.0f); L.row[4] = glm::vec4(kSkirt[w.pick(5)] * w.range(0.9f, 1.1f), 0.0f); }
@@ -1024,6 +1027,22 @@ PersonLook people_look(uint32_t person, uint8_t dress) {
             L.row[4] = glm::vec4(kJeans[w.pick(4)] * w.range(0.85f, 1.15f), 0.0f);
         }
         if (L.outfit == kOutfitBlouse) L.row[5].a = w.chance(0.8f) ? 0.0f : 1.0f;          // (black shoes, now and then brown)
+        if (L.outfit == kOutfitBikini || L.outfit == kOutfitSwimsuit) {         // (swimwear: one bright colour, now and then briefs of another)
+            static const glm::vec3 kSwim[10] = { { 0.70f, 0.04f, 0.05f }, { 0.03f, 0.03f, 0.035f }, { 0.04f, 0.12f, 0.40f }, { 0.02f, 0.38f, 0.40f }, { 0.80f, 0.42f, 0.04f },
+                                                 { 0.75f, 0.74f, 0.70f }, { 0.60f, 0.10f, 0.32f }, { 0.12f, 0.40f, 0.14f }, { 0.78f, 0.62f, 0.08f }, { 0.34f, 0.12f, 0.46f } };
+            const glm::vec3 c = kSwim[w.pick(10)] * w.range(0.9f, 1.1f);
+            L.row[3] = glm::vec4(c, 0.0f); L.row[4] = glm::vec4(w.chance(0.75f) ? c : kSwim[w.pick(10)], 0.0f);
+        }
+    }
+    // BEACH: THE STAFF (npc.cpp populate sets the bits of the look byte, which is the person's low byte: bit 7 = staff,
+    // then bit 3 clear = the lifeguard - a yellow top over red shorts, a red swimsuit - and bit 3 set = the bartender -
+    // a white shirt, dark trousers and a black apron; a white blouse and a black skirt).
+    if (const uint8_t lk = uint8_t((person - 1u) & 0xFFu); d == npc::Dress::Beach && (lk & 0x80u)) {
+        const bool bar = (lk & 0x08u) != 0;
+        L.outfit = bar ? (L.female ? kOutfitBlouse : kOutfitBar) : (L.female ? kOutfitSwimsuit : kOutfitSwimTee);
+        L.row[3] = glm::vec4(bar ? glm::vec3(0.78f, 0.78f, 0.75f) : L.female ? glm::vec3(0.66f, 0.03f, 0.03f) : glm::vec3(0.85f, 0.60f, 0.03f), L.row[3].w);
+        L.row[4] = glm::vec4(bar ? glm::vec3(0.025f, 0.025f, 0.03f) : glm::vec3(0.66f, 0.03f, 0.03f), L.row[4].w);
+        L.row[5].a = 0.0f;
     }
     // A PARAMEDIC (npc/medic.h): a high-vis yellow-green jacket, dark green trousers, black boots, no beard
     // over the collar; row 3's a = -1 tells shaders/people.glsl to lay reflective bands round the jacket
@@ -1101,7 +1120,7 @@ void VulkanEngine::init_people() {
     destroy_people();
     people_ = new PeopleState();
     PeopleState& P = *people_;
-    static const char* kOutfit[kPeopleOutfits] = { "kit", "fatigues", "tee", "civil", "work", "jacket", "blouse", "jeans", "shorts" };
+    static const char* kOutfit[kPeopleOutfits] = { "kit", "fatigues", "tee", "civil", "work", "jacket", "blouse", "jeans", "shorts", "swim", "swimtee", "bar", "bikini", "swimsuit" };
     static const char* kLod[kBodyLods] = { "", "_lod1", "_lod2" };
     int files = 0;
     size_t bytes = 0;
