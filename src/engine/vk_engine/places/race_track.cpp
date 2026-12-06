@@ -343,6 +343,7 @@ void VulkanEngine::place_race_track() {
         { glm::vec2 f; const glm::vec2 p = along_at(s_start, 0.0f, f); const glm::vec2 r(-f.y, f.x); guard(p + r * 9.0f); guard(p - r * 9.0f); }
         if (t_log()) log::infof("[track] tyre walls before %d things beside the track", guarded);
     }
+    minigame_place();      // (the race's start circle and its pit: places/race_game.cpp)
     size_t tris = 0;
     for (Set* S : { &along, &paddock })
         for (auto& [mat, m] : S->by_mat) { tris += m.idx.size() / 3; world_.meshes.push_back(std::move(m)); }
