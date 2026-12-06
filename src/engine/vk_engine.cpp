@@ -98,6 +98,9 @@ extern "C" __declspec(dllimport) int __stdcall TerminateProcess(void*, unsigned 
 namespace vibe {
 void process_memory_mb(double& working, double& committed);      // (mem_log.cpp)
 void vram_report(VmaAllocator allocator, const char* where);       // (mem_log.cpp)
+void gpu_map_frame(uint64_t frame);                                  // (mem_log.cpp: the map of GPU addresses)
+void gpu_map_explain(uint64_t addr, uint64_t precision);
+void gpu_map_selftest();
 void vram_report_targets();                                        // (mem_log.cpp)
 void install_big_alloc_log();                                      // (big_alloc_log.cpp: VIBE_LOG_BIG_ALLOC=<MB>)
 void largest_private_rw_mb(double& first, double& second);        // (mem_log.cpp)
@@ -479,6 +482,7 @@ void VulkanEngine::dump_device_fault() {
                     i, static_cast<int>(a.addressType),
                     static_cast<unsigned long long>(a.reportedAddress),
                     static_cast<unsigned long long>(a.addressPrecision));
+        gpu_map_explain(a.reportedAddress, a.addressPrecision);      // (what that address is, or was, in: mem_log.cpp)
     }
     for (uint32_t i = 0; i < counts.vendorInfoCount; ++i) {
         const VkDeviceFaultVendorInfoEXT& v = vend[i];
@@ -907,6 +911,9 @@ void VulkanEngine::run(const RunOptions& opts) {
             for (int k = 0; k < 6; ++k) hitch_prev_[k] = hz_ms[k];
 
             ++frame_number_;
+            gpu_map_frame(frame_number_);
+            { static const long long gm_at = [] { const char* e = std::getenv("VIBE_TEST_GPU_MAP"); return e ? std::atoll(e) : -1ll; }();      // VIBE_TEST_GPU_MAP=<frame>: the fault dump's address lookup tried on a live and a destroyed buffer (mem_log.cpp)
+              if (gm_at >= 0 && frame_number_ == uint64_t(gm_at)) gpu_map_selftest(); }
             cpuprof::end_frame();
             CPU_SCOPE("loop-tail");       // (what follows belongs to the next frame's time: logs, the quality steps)
             anim_time_ = static_cast<float>(std::fmod(glfwGetTime(), 3600.0));
