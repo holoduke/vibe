@@ -99,3 +99,7 @@ vibe.log.prev*
 
 # a build folder per agent / toolchain (build.ps1 -Name <agent>, -Clang, -Unity)
 build_*/
+
+# render previews the model scripts write, and Blender backup copies: never read by the game
+preview_*.png
+*.blend1
