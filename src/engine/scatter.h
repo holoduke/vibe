@@ -10,6 +10,7 @@
 #include "engine/mesh.h"
 #include "engine/water_course.h"
 #include "engine/airfield.h"
+#include "engine/ground_cover.h"
 
 #include <glm/vec2.hpp>
 #include <glm/vec3.hpp>
@@ -133,6 +134,7 @@ struct ScatterParams {
         for (const auto& r : keep_rects) if (x > r.x && x < r.z && z > r.y && z < r.w) return true;
         if (wc::stream_distance(glm::vec2(x, z), water_level) < 0.8f) return true;      // (the stream's water: engine/water_course.h)
         if (airfield::grass_free(x, z)) return true;                                       // (the airfield's paving and floors: engine/airfield.h)
+        if (vibe::cover::home().covered(x, z)) return true;                                // (a boardwalk, a deck, timber stairs: the footprints the places declared - engine/ground_cover.h)
         if (rockf::sand_ground(x, z) > 0.0f) return true;                                  // (the white sandstone's sand, its soft edge too: no flowers, ferns, tufts)
         return false;
     }

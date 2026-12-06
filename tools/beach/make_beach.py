@@ -2,7 +2,7 @@
 #   blender -b --python tools/beach/make_beach.py
 # Writes assets/beach/beach.mesh (the stairway down the bluff, boardwalks, the beach bar on its deck,
 # sunbeds and parasols, the lifeguard's tower, cabins, showers, the volleyball court, the pier, boats,
-# rocks, dunes and all the small things), beach.col (colliders, lamps, the bar's roof, plants),
+# rocks, dunes and all the small things), beach.col (colliders, the walks' and decks' footprints, lamps, the bar's roof, plants),
 # beach.nav (where its people walk, sit and stand: src/npc) and beach.blend.
 #
 # Blender space: X east (toward the sea), Y north, Z up. Origin: the foot of the stairway at the top
@@ -65,6 +65,7 @@ def stairway():
             cbox(WOOD, (x, -Wd / 2 + R.uniform(-0.012, 0.012), ground(x) + 0.055), (x + w, Wd / 2 + R.uniform(-0.012, 0.012), ground(x) + 0.095), 0.006)
         for s in (-0.6, 0.6): box(DARK, (xa, s - 0.05, PROFILE[0][1] - 0.1), (x0, s + 0.05, PROFILE[0][1] + 0.055))
         BOX((xa, -Wd / 2, PROFILE[0][1] - 0.3), (x0, Wd / 2, PROFILE[0][1] + 0.095))
+        DECK(xa, -Wd / 2, 0.0, Wd / 2)                         # (the path and the stairs down to the sand: no grass through them)
         # the treads: each as low as the ground lets it, never more than 19 cm under the last
         tops, x, top = [], x0, ground(x0) + 0.095
         while x < -0.2:
@@ -120,6 +121,7 @@ def lamp_post(x, y, z0, z1, zone_lamp=True):
 # ------------------------------------------------------------------------------------------------ boardwalk
 def planks(x0, y0, x1, y1, zf, across_x=True, pitch=0.145, g=WOOD, thick=0.04):
     """A walk of planks laid ACROSS its run: across_x - the planks lie along Y, the walk runs along X."""
+    DECK(x0, y0, x1, y1)
     if across_x:
         n = int(round((x1 - x0) / pitch))
         for i in range(n):
@@ -478,6 +480,7 @@ DX0, DX1, DY0, DY1, DZ = 3.0, 21.0, -35.0, -11.0, 0.35         # the deck: its o
 
 def deck():
     with zone('deck'):
+        DECK(DX0, DY0, DX1, DY1)
         # the boards run north-south; joists and beams under them, posts into the sand, bracing where it stands high
         n = int(round((DX1 - DX0) / 0.145))
         for i in range(n):
@@ -537,6 +540,7 @@ def steps_run(p, d, width, z_top, z_bot, side=False):
         cbox(WOOD, lo, hi, 0.008, along=(ox, oy, 0))
         BOX((lo[0], lo[1], z - 0.5), hi)
     run = 0.3 * (n - 1)
+    DECK(p[0], p[1], p[0] + d[0] * run + ox * width, p[1] + d[1] * run + oy * width)
     for s in (0.0, width):
         a = (p[0] + ox * s, p[1] + oy * s)
         beam(DARK, (a[0], a[1], z_top - 0.2), (a[0] + d[0] * run, a[1] + d[1] * run, z_bot - 0.05), 0.05, 0.22)
@@ -1449,6 +1453,7 @@ with open(os.devnull if NAV_ONLY else os.path.join(OUT, 'beach.col'), 'w', newli
     f.write('# Shoreside\'s beach: colliders, lamps, the bar\'s roof, plants, where the music plays (tools/beach/make_beach.py; places/beach.cpp).\n')
     f.write('# Game space from the place\'s origin (x east, y up, z south).\n')
     for b in BOXES: f.write('box %.3f %.3f %.3f %.3f %.3f %.3f\n' % (b[0], b[2], -b[4], b[3], b[5], -b[1]))
+    for d in DECKS: f.write('deck %.3f %.3f %.3f %.3f %.3f\n' % d)      # (footprints: no grass on the walks and decks - src/engine/ground_cover.h)
     for p in LIGHTS: f.write('light %.3f %.3f %.3f %d\n' % (p[0], p[2], -p[1], p[3]))
     for s in SHELTERS: f.write('shelter %.3f %.3f %.3f %.3f %.3f\n' % (s[0], -s[3], s[2], -s[1], s[4]))
     for p in SOUND: f.write('sound %.3f %.3f %.3f\n' % (p[0], p[2], -p[1]))

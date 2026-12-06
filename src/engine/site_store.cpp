@@ -82,6 +82,12 @@ bool SiteStore::parse_site(const std::string& text, SiteData& out) {
             any = true;
             continue;
         }
+        if (kind == "deck") {
+            cover::Strip st;
+            if (cover::parse_line(strip_comment(raw).c_str(), glm::vec3(0.0f), st) && sane(st.a.x) && sane(st.a.y) && sane(st.b.x) && sane(st.b.y) &&
+                st.half <= 500.0f && out.decks.size() < kMaxObjects) { out.decks.push_back(st); any = true; }
+            continue;
+        }
         SiteObject o;
         o.kind = kind;
         if (!(is >> o.x >> o.z) || !sane(o.x) || !sane(o.z)) continue;

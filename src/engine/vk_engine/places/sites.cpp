@@ -25,6 +25,7 @@
 
 #include "engine/vk_engine/internal.h"
 #include "engine/globe.h"
+#include "engine/ground_cover.h"
 #include "engine/road.h"
 #include "engine/terrain.h"
 #include "engine/window.h"
@@ -209,6 +210,12 @@ bool VulkanEngine::load_site(int k) {
         }
         site_road_ = std::move(r);
     }
+    // Footprints (the site file's `deck` lines): no grass on them - engine/ground_cover.h; the bake below reads them.
+    {
+        std::vector<cover::Strip> decks = d.decks;
+        for (cover::Strip& st : decks) { st.a += glm::vec2(c.x, c.z); st.b += glm::vec2(c.x, c.z); }
+        cover::site().set("site", decks);
+    }
     // Onto the GPU: mesh parts and their ray-tracing structures, as home's are made.
     size_t tris = 0;
     site_meshes_.clear();
@@ -254,6 +261,7 @@ void VulkanEngine::unload_site() {
     if (physics_ && !site_phys_xz_.empty()) physics_->static_set_group(PhysicsWorld::kStaticSite, nullptr, 0);
     site_phys_xz_.clear();
     site_cols_.clear();
+    cover::site().remove("site");
     site_shelters_.clear();
     if (site_lamp0_ <= lamp_lights_.size()) lamp_lights_.resize(site_lamp0_);
     lamp_map_slot_ = -1;
