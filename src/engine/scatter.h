@@ -102,9 +102,10 @@ struct ScatterSet {
     static constexpr float kTurfShape[4] = { 0.36f, 32.0f, 0.22f, 0.06f };
     static constexpr float kMeadowShape[4] = { 0.66f, 16.0f, 0.20f, 0.05f };
     // (the heath's two: scatter_plant_meshes.inl build_plume_grass / build_heather)
-    static constexpr float kPlumeShape[4]   = { 0.95f, 18.0f, 0.13f, 0.06f };
-    static constexpr float kHeatherShape[4] = { 0.34f, 28.0f, 0.24f, 0.04f };
+    static constexpr float kPlumeShape[4]   = { 1.15f, 26.0f, 0.15f, 0.06f };
+    static constexpr float kHeatherShape[4] = { 0.40f, 16.0f, 0.22f, 0.04f };
     static constexpr int   kPlumeSpecies = 35, kHeatherSpecies = 36;
+    static constexpr float kPlumeHead = 0.58f;      // a plume grass's stalk carries its seed head from this share of its length on (scatter.frag part 11: KEEP IN STEP)
 };
 
 struct ScatterParams {

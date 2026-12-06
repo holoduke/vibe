@@ -5646,6 +5646,36 @@ The owner: "can you add much more objects to the dirt track. also destructable o
 - **Hooks.** `VIBE_NO_HEATH=1` (none of it; rides to the terrain shader as `flower_field[3].w = -1`),
   `VIBE_PLANT_SKIP` bit 256 (do not draw species 35 / 36).
 
+### The heath, second pass (2026-12-06): cards, a fringe, the race track kept clear
+
+The owner's look at the first pass: close up the heather was a fan of blades, the drifts ended in a line, and the
+race track's dressing stood in it.
+- **Cards.** `assets/foliage/heath_cards.png` (1024 x 512, four 256 x 512 cards: two heather sprays, two plume heads;
+  R = flower, G = leaf, B = brightness, A = cover) is painted by `tools/foliage/make_heath_cards.py` (numpy, run in
+  Blender: `blender -b --python tools/foliage/make_heath_cards.py [-- <preview folder>]`). It also writes
+  `shaders/heath_cards_cut.glsl`: for every mip the cut that leaves as much of the card standing as the full picture
+  cut at one half, so a far spray neither thins away nor closes into a slab; past mip 5 the pixel is kept by the
+  card's mean cover and the per-frame dissolve noise. The plume's edge is always thinned by that noise (hairs).
+  A release must ship the png. No texture slot was free: `world_textures.cpp` makes slot 18 (`kTexPlant`, read only by
+  `scatter.frag`) a 1024 x 1024 atlas - the leaf | petal atlas in the upper half (its reads are scaled by 0.498),
+  the cards in the lower half.
+- **Meshes** (`scatter_plant_meshes.inl`). Heather: 16 sprays as cards whose outline is the spray's (narrow foot), the
+  inner 8 crossed, the middle upright and tallest, the rim shorter and leaning out - a cushion; flowers are on the
+  card's upper half, scale leaves and wood below. Plume grass: 13 stalks 0.9 - 1.25 m with a spindle-shaped head card
+  from `ScatterSet::kPlumeHead` (0.58) up, every other one crossed, 13 leaves; more of them and in tighter groups
+  (`plant_gpu.cpp`). Seen toward a low sun the heads go pale pink-gold (an albedo boost in `scatter.frag`: the
+  G-buffer has no lobe for light coming through).
+- **The fringe** (`heath_thin` / `heath_want` / `heath_size` / `heath_turf_drop` / `heath_ground`, both twins). The
+  drift's band is wider, the cover is thinned by the grass mask averaged over 9 taps within 4 m (no line at a verge),
+  and in the fringe the clumps are fewer and smaller, a tenth of the heather strays out as outliers, the turf stays
+  and the ground keeps its grass colour until the cover is real. `tuft_place.comp` and `terrain_rm_main_light.glsl`
+  use the same functions, so clumps and ground colour end together.
+- **The race track.** `heath_race_clear`: nothing within 21 m of the lap's line (`kHeathRace` = the points of
+  `assets/world/home.track`; all of it from 32 m), nor on the access road, the paddock and the hairpin's infield.
+  Tests `[heath][track]` hold the table against the file and the cover at 0 on every dressed object.
+- **Cost** at (1012, 58.8, 158) yaw 0.72, 1280 x 720 at half render scale: `w_g_heath` 0.40 -> 0.30 ms,
+  `c_place_heath` 0.05 -> 0.08 ms.
+
 ## Sparks of a shot, a bomb on a roof, a crater in paving (2026-12-04)
 
 The owner: "sparks of shooting are sometimes too big. make it more realistic" and "a missile can go through the roof in the hangar. also the crater has road texture instead of mud".

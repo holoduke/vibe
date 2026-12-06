@@ -53,6 +53,7 @@ layout(set = 0, binding = 32) uniform sampler2D u_cloud_shadow;   // sunlight th
 #include "water_course.glsl"   // the stream's surface (wc_stream_surface)
 #include "shore_wet.glsl"      // materials at the water: a stone at the waterline is wet, weed on its top under water
 #include "shore_tidal.glsl"    // the tidal zone on stones by the sea (sw_tidal)
+#include "heath_cards_cut.glsl"   // the heath's cards: the cut that keeps a mip's cover (written by tools/foliage/make_heath_cards.py)
 #include "sea_life.glsl"       // the sea's life (parts 31..35): sl_sea_level
 
 // The baked ground texture (terrain_bake.cpp; ground_paste.glsl gp_bake reads it the same way): streamed
@@ -166,7 +167,7 @@ void main() {
     bool  own_col = false;
     if (part == 8 && dis > 1.5) { own_col = true; dis -= 2.0; }
     float ign = 1.0;       // (this pixel's number for the dissolve - and for the plume's haze)
-    if (part == 8 && (dis < 0.999 || plume)) {
+    if (part == 8 && (dis < 0.999 || plume || sprig)) {
         // Grass tufts at the end of their range dissolve (the reference game's foliage pixel
         // shader: interleaved gradient noise against the instance's fade, a new pattern
         // every frame for the temporal filter to even out).
@@ -334,8 +335,8 @@ void main() {
             // Petal: the photographed petal structure (atlas right half), tinted.
             float pu = clamp((vUv.x - 4.0) / 0.4, -1.0, 1.0);
             float pt = clamp(fract(vUv.y * 32.0) / 0.98, 0.0, 1.0);
-            vec3 pet = texture(u_albedo[18], vec2(0.5 + (pu * 0.5 + 0.5) * 0.5, 1.0 - pt)).rgb;
-            vec3 pm  = textureLod(u_albedo[18], vec2(0.75, 0.5), 8.0).rgb;
+            vec3 pet = texture(u_albedo[18], vec2(0.5 + (pu * 0.5 + 0.5) * 0.5, (1.0 - pt) * 0.498)).rgb;      // (the atlas is the slot's upper half: world_textures.cpp)
+            vec3 pm  = textureLod(u_albedo[18], vec2(0.75, 0.25), 9.0).rgb;
             albedo = vColor * clamp(pet / max(pm, vec3(0.05)), vec3(0.5), vec3(1.4));
             albedo *= mix(0.80, 1.0, smoothstep(0.0, 0.35, pt));      // deeper toward the centre
         }
@@ -367,53 +368,48 @@ void main() {
                 albedo = mix(albedo, hued, mix(0.9, 0.4, smoothstep(0.0, 0.3, t)));
             }
             }
-            // THE HEATH. One strip a stalk / a sprig (scatter_plant_meshes.inl heath_strip): u across it, t along it.
-            float bid = floor(vUv.y * 32.0) + 7.0 * fract(vInst.x * 0.37 + vInst.z * 0.61);      // (this strip of this clump)
-            if (plume) {
-                // PLUME GRASS: a bare stalk to 40 % of its length, then the seed head - hair-fine branches running out
-                // along it, each strung with spikelets, more air than plant. Close by the branches are cut out of the
-                // strip; once they are finer than a pixel the pixel is kept by the head's mean cover, a new pattern
-                // every frame (the dissolve's noise), and the head reads as the haze it is.
-                float sh = (t - 0.40) / 0.60;
-                if (sh <= 0.0) albedo = mix(vec3(0.20, 0.17, 0.08), vColor * 0.6, 0.35) * mix(0.6, 1.0, t / 0.4);
-                else {
-                    float fu   = u * 2.6 + 0.30 * sin(t * 21.0 + bid * 2.4) + 0.5;
-                    float fwd  = fwidth(fu) + 2.0 * fwidth(t) ;
-                    float fid  = floor(fu) + bid * 5.0;
-                    float fh   = fract(sin(fid * 12.9898 + 1.7) * 43758.5453);
-                    float line = abs(fract(fu) - 0.5) * 2.0;                           // 0 on a branch .. 1 between two
-                    float bead = 0.5 + 0.5 * sin(t * 230.0 + fh * 40.0);
-                    float thick = mix(0.12, 0.26, fh) + 0.15 * bead * bead;
-                    float cover = 1.0 - smoothstep(thick, thick + 0.10, line);
-                    float fine  = smoothstep(0.30, 0.95, fwd);                         // 1 = the branches are finer than a pixel
-                    cover = mix(cover, 0.40, fine);
-                    cover *= 1.0 - smoothstep(0.80, 1.0, abs(u)) * (1.0 - fine);
-                    cover *= smoothstep(0.0, 0.10, sh);
-                    if (cover < mix(0.5, ign, max(fine, 0.25))) discard;
-                    albedo = vColor * mix(0.70, 1.18, sh) * (0.82 + 0.36 * fh);
-                    albedo = mix(albedo, vec3(0.50, 0.42, 0.26), step(0.90, fh) * 0.6 * (1.0 - fine));      // (a straw-pale branch here and there)
-                    albedo = mix(albedo, albedo * 1.25 + vec3(0.05, 0.03, 0.04), sh * sh * 0.6);          // paler, pinker tips
-                }
-            }
-            if (sprig) {
-                // HEATHER: a woody foot, then needle leaves and - on its upper two thirds - rows of small bells in the
-                // clump's colour, a few of them leaf-green gaps, the buds at the tip paler; the outline frayed.
-                vec2  cg  = vec2(u * 1.6 + 0.5, t * 26.0 + bid * 0.37);
-                float fwd = max(fwidth(cg.x), fwidth(cg.y));
-                float res = 1.0 - smoothstep(0.35, 1.0, fwd);                          // 1 = a bell is more than a pixel
-                float edge = 0.66 + 0.34 * sin(t * 52.0 + bid * 3.1 + (u > 0.0 ? 1.9 : 0.0));
-                if (res > 0.5 && abs(u) > edge) discard;
-                vec2  ci  = floor(cg);
-                float r1  = fract(sin(dot(ci, vec2(12.9898, 78.233)) + bid * 3.7) * 43758.5453);
-                float r2  = fract(r1 * 57.31 + 0.19);
-                float fl  = smoothstep(0.20, 0.40, t);
-                vec3  wood = vec3(0.085, 0.060, 0.040), leafc = vec3(0.050, 0.075, 0.032);
-                vec3  bell = vColor * (0.72 + 0.56 * r2) * mix(0.78, 1.15, fract(cg.y));      // (each bell shaded toward its foot)
-                bell = mix(bell, bell * 0.6 + vec3(0.16, 0.13, 0.12), smoothstep(0.90, 1.0, t) * 0.7);      // (the tip's buds)
-                vec3  fine_c = mix(leafc, bell, r1 < 0.80 ? 1.0 : 0.0);
-                vec3  mean_c = mix(leafc, vColor * mix(0.9, 1.1, t), 0.80);
-                albedo = mix(mix(wood, leafc, smoothstep(0.08, 0.22, t)), mix(mean_c, fine_c, res), fl);
-                albedo *= mix(0.62, 1.0, smoothstep(0.0, 0.6, t));                     // (the cushion's inside is in its own shade)
+            // THE HEATH (second pass, 2026-12-06). A plume's head and a heather spray are CARDS (scatter_plant_meshes.inl
+            // heath_strip): u across, t along; what they show is cut out of the heath's four pictures in the lower half
+            // of slot 18 (assets/foliage/heath_cards.png, tools/foliage/make_heath_cards.py; world_textures.cpp packs
+            // it): R = flower (the clump's own colour), G = leaf, the rest wood; B = brightness; A = cover.
+            // THE CUT KEEPS ITS COVER AT ANY DISTANCE: a card is cut where its cover passes a level, and the level is
+            // the one at which THIS mip leaves as much of the card standing as the full picture cut at one half
+            // (heath_cards_cut.glsl: a mip's texel is a mean, so cut at one half a far spray thins away or closes
+            // into a slab). The plume's edge is thinned by the dissolve's noise, a new pattern every frame for the
+            // temporal filter: hairs, not a cut-out. Past the last mips of a card the pixel is kept by the card's own
+            // mean cover (the same noise): a far clump is a haze of its colour, not a quad.
+            if (plume || sprig) {
+                float bi  = floor(vUv.y * 32.0);
+                float hsh = fract(sin(bi * 12.9898 + vInst.x * 0.37 + vInst.z * 0.61) * 43758.5453);      // (this card of this clump)
+                float tt  = sprig ? t : (t - 0.58) / 0.42;          // (0.58: ScatterSet::kPlumeHead - the stalk is bare below it)
+                if (tt > 0.0) {
+                    float col = (sprig ? 0.0 : 2.0) + step(0.5, hsh);
+                    float uu  = fract(hsh * 7.31) < 0.5 ? u : -u;
+                    vec2  cuv = vec2((col + 0.5 + 0.47 * uu) * 0.25, 0.5 + 0.5 * clamp(1.0 - tt, 0.004, 0.996));
+                    float lod = max(textureQueryLod(u_albedo[18], cuv).y - 0.5, 0.0);      // (the mip the read below takes)
+                    vec4  card = texture(u_albedo[18], cuv, -0.5);
+                    int   l0  = int(min(lod, 6.0));
+                    float cut = sprig ? mix(kHeathCutHeather[l0], kHeathCutHeather[l0 + 1], clamp(lod - float(l0), 0.0, 1.0))
+                                      : mix(kHeathCutPlume[l0], kHeathCutPlume[l0 + 1], clamp(lod - float(l0), 0.0, 1.0));
+                    float far = smoothstep(5.0, 7.0, lod);                       // (the card is a few texels: a haze by its mean cover)
+                    float soft = sprig ? 0.04 : 0.22;                            // (the plume: an airy edge)
+                    float keep = clamp((card.a - cut) / soft + 0.5, 0.0, 1.0);
+                    keep = mix(keep, clamp(card.a * 1.6, 0.0, 1.0), far);
+                    if (keep <= ign * 0.999) discard;
+                    float lum = 0.40 + 0.95 * card.b;
+                    float woodk = max(1.0 - card.r - card.g, 0.0);
+                    if (sprig) {
+                        // heather: the bells in the clump's colour, scale leaves green (brown-green toward the foot), wood dark
+                        vec3 leafc = mix(vec3(0.062, 0.058, 0.028), vec3(0.046, 0.078, 0.030), smoothstep(0.10, 0.45, t));
+                        albedo = (vColor * 1.18 * card.r + leafc * card.g + vec3(0.085, 0.060, 0.040) * woodk) * lum;
+                        albedo *= mix(0.58, 1.0, smoothstep(0.0, 0.6, t));          // (the cushion's inside is in its own shade)
+                    } else {
+                        // plume: spikelets and awns in the clump's colour, the axis and the branches straw; paler, pinker tips
+                        // (a seed head is silk on straw: the clump's pink only half way)
+                        albedo = (mix(vColor, vec3(0.44, 0.35, 0.26), 0.5) * 1.12 * card.r + vec3(0.30, 0.24, 0.13) * (card.g + woodk)) * lum;
+                        albedo = mix(albedo, albedo * 1.22 + vec3(0.04, 0.022, 0.03), tt * tt * 0.5);
+                    }
+                } else albedo = mix(vec3(0.20, 0.17, 0.08), vColor * 0.6, 0.35) * mix(0.6, 1.0, t / 0.58);      // (the plume's bare stalk)
             }
 
             // (the game brightens the face turned from the camera a little: thin blades let light through)
@@ -454,8 +450,8 @@ void main() {
             albedo = mix(blade, vec3(0.30, 0.42, 0.14), vein);
             // Photographed leaf surface (atlas left half) as the fine structure.
             {
-                vec3 lt = texture(u_albedo[18], vec2((u * 0.5 + 0.5) * 0.5, 1.0 - t)).rgb;
-                vec3 lm = textureLod(u_albedo[18], vec2(0.25, 0.5), 8.0).rgb;
+                vec3 lt = texture(u_albedo[18], vec2((u * 0.5 + 0.5) * 0.5, (1.0 - t) * 0.498)).rgb;
+                vec3 lm = textureLod(u_albedo[18], vec2(0.25, 0.25), 9.0).rgb;
                 albedo *= clamp(lt / max(lm, vec3(0.03)), vec3(0.55), vec3(1.6));
                 if (fern) albedo = albedo * (vColor / vec3(0.085, 0.20, 0.045)) * 0.9;   // ferns keep their own green
                 // Reed blades: grey-green with straw tips, parallel veins only.
@@ -506,7 +502,7 @@ void main() {
             float back = smoothstep(-0.15, 0.85, dot(-Vv, L)) * day;
             if (plume) {
                 N = normalize(mix(N, L, 0.55 * day));
-                albedo = mix(albedo, albedo * vec3(1.85, 1.50, 1.60) + vec3(0.04, 0.015, 0.03), back);
+                albedo = mix(albedo, albedo * vec3(2.10, 1.60, 1.35) + vec3(0.05, 0.022, 0.02), back);
             } else albedo *= 1.0 + 0.30 * back;
         }
     }

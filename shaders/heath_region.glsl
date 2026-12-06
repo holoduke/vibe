@@ -46,6 +46,30 @@ const vec2 kHeathTrack[17] = vec2[17](
     vec2(1134.0, 272.0), vec2(1110.0, 220.0), vec2(1068.0, 179.0), vec2(1012.0, 158.0), vec2(967.0, 125.0), vec2(1000.0, 81.0),
     vec2(1059.0, 81.0), vec2(1100.0, 122.0), vec2(1137.0, 165.0), vec2(1175.0, 129.0), vec2(1149.0, 78.0));
 
+// THE RACE TRACK'S OWN GROUND (second pass, 2026-12-06): the lap's line (assets/world/home.track: its 33 points, a
+// closed loop), the access road and the paddock. No heath on the track, its run-off, the earth banks, the pit or
+// among what stands along the lap (engine/track_dress.h: cones, drums, bales, hoardings, marshals' posts - all
+// within 16 m of the line): 0 within 21 m of the line (the chords here lie up to 3 m off the curve between its
+// points), all of it from 32 m. engine/heath.h race_clear: KEEP IN STEP (tests `[heath]` hold it against the real
+// line and the real list of things).
+const int  kHeathRaceN = 33;
+const vec2 kHeathRace[33] = vec2[33](
+    vec2(1346.0, 2335.0), vec2(1339.0, 2270.0), vec2(1336.0, 2210.0), vec2(1326.0, 2172.0), vec2(1300.0, 2150.0), vec2(1262.0, 2142.0),
+    vec2(1225.0, 2140.0), vec2(1188.0, 2141.0), vec2(1150.0, 2146.0), vec2(1115.0, 2160.0), vec2(1092.0, 2190.0), vec2(1078.0, 2225.0),
+    vec2(1060.0, 2252.0), vec2(1032.0, 2260.0), vec2(1000.0, 2250.0), vec2(974.0, 2266.0), vec2(976.0, 2300.0), vec2(1006.0, 2318.0),
+    vec2(1040.0, 2340.0), vec2(1052.0, 2375.0), vec2(1044.0, 2412.0), vec2(1022.0, 2445.0), vec2(1028.0, 2486.0), vec2(1062.0, 2516.0),
+    vec2(1108.0, 2520.0), vec2(1150.0, 2498.0), vec2(1180.0, 2465.0), vec2(1215.0, 2440.0), vec2(1252.0, 2420.0), vec2(1284.0, 2406.0),
+    vec2(1316.0, 2398.0), vec2(1338.0, 2392.0), vec2(1350.0, 2370.0));
+float heath_race_clear(vec2 p) {
+    float d = 1e9;
+    for (int i = 0; i < kHeathRaceN; ++i) d = min(d, hr_seg(p, kHeathRace[i], kHeathRace[(i + 1) % kHeathRaceN]));
+    float k = smoothstep(21.0, 32.0, d);
+    k *= smoothstep(14.0, 24.0, hr_seg(p, vec2(1346.0, 2258.0), vec2(1556.0, 2262.0)));                  // the access road
+    k *= smoothstep(13.0, 24.0, distance(p, vec2(1013.0, 2286.0)));                                      // the wreck and the drums in the hairpin's infield
+    vec2 q = max(max(vec2(1356.0, 2215.0) - p, p - vec2(1440.0, 2300.0)), vec2(0.0));                    // the paddock
+    return k * smoothstep(12.0, 24.0, length(q));
+}
+
 float heath_open(vec2 p) {
     float o = 0.0;
     if (p.x > 840.0 && p.x < 1260.0 && p.y > -10.0 && p.y < 440.0) {
@@ -65,6 +89,7 @@ float heath_open(vec2 p) {
         float e = 60.0 * (hr_vn(p * (1.0 / 80.0) + vec2(6.1, 3.4)) - 0.5);
         o = 0.78 * hr_blob(p, vec2(1168.0, 2330.0), 140.0 + e, 90.0);
         o = max(o, 0.50 * hr_blob(p, vec2(1168.0, 2330.0), 255.0 + e, 80.0));
+        if (o > 0.004) o *= heath_race_clear(p);
     }
     return o;
 }
@@ -78,7 +103,9 @@ float heath_drift(vec2 p, float open) {
     vec2 qb = vec2(0.866 * q.x + 0.5 * q.y, -0.5 * q.x + 0.866 * q.y) * vec2(1.0 / 44.0, 1.0 / 21.0);
     float n = 0.58 * hr_vn(qb) + 0.28 * hr_vn(q * (1.0 / 13.0) + vec2(5.5, 0.9)) + 0.14 * hr_vn(p * (1.0 / 4.3) + vec2(2.4, 6.6));
     float th = mix(0.80, 0.42, clamp(open, 0.0, 1.0));
-    return smoothstep(th - 0.085, th + 0.085, n) * smoothstep(0.0, 0.12, open);
+    // (second pass: the band was 0.17 of the noise wide; now 0.215, the added part on the outside - the outer two thirds
+    //  of that are the FRINGE, heath_want / heath_size / heath_turf_drop / heath_ground below)
+    return smoothstep(th - 0.13, th + 0.085, n) * smoothstep(0.0, 0.12, open);
 }
 
 // (`open`: heath_open(p), for a caller that has it already)
@@ -93,6 +120,28 @@ float heath_cover_open(vec2 p, float open, float h, vec3 n, float water) {
     return k;
 }
 float heath_cover(vec2 p, float h, vec3 n, float water) { return heath_cover_open(p, heath_open(p), h, n, water); }
+
+// THE FRINGE (second pass, 2026-12-06: "drifts end in a hard line"). A drift thins out over several metres: in its
+// outer part the clumps are fewer and smaller and stand in the ordinary grass, a few outliers beyond them, and the
+// ground's colour follows. One set of rules for the placement, the turf and the ground (engine/heath.h: twins).
+//   heath_thin(k, edge)   the cover next to ground that is cleared (a track's bed, its banks, paving): `edge` is the
+//                         grass mask averaged over 4 m (1 = grass all round, 0.5 = at the mask's edge) - the heath
+//                         frays out toward a verge as it does toward the open grass.
+//   heath_want(kind, k)   the share of a kind's candidates that stand in cover k (kind 1 plume grass, 2 heather, 3 the
+//                         rusty tussocks): heather is the drift's body and a tenth of it strays into the fringe;
+//                         the plume grass reaches further out; the tussocks are the fringe's own plant.
+//   heath_size(k)         a clump's size there (half size at the very edge).
+//   heath_turf_drop(k)    the share of the turf that gives way (none in the outer fringe: grass and heath mix).
+//   heath_ground(k)       how much of the heath's colour the ground has.
+float heath_thin(float k, float edge) { return k * mix(0.15, 1.0, smoothstep(0.50, 0.90, edge)); }
+float heath_want(int kind, float k) {
+    if (kind == 1) return 0.10 * smoothstep(0.02, 0.20, k) + 0.90 * smoothstep(0.18, 0.62, k);
+    if (kind == 2) return 0.10 * smoothstep(0.03, 0.22, k) + 0.90 * smoothstep(0.26, 0.82, k);
+    return 0.25 * k + 0.75 * 4.0 * k * (1.0 - k);
+}
+float heath_size(float k)      { return mix(0.50, 1.0, smoothstep(0.08, 0.78, k)); }
+float heath_turf_drop(float k) { return 0.72 * smoothstep(0.30, 0.86, k); }
+float heath_ground(float k)    { return smoothstep(0.20, 0.82, k); }
 
 // A CLUMP'S COLOUR (linear albedo of what flowers on it). kind: 0 the plume grass's seed heads,
 // 1 heather, 2 the rusty tussocks. `hue` 0..1 runs wine red -> magenta -> violet (the placement

@@ -613,19 +613,27 @@ void main() {
     // russet (the moor's grass among the heather) - a hashed share, the same ones every frame; the far turf all of it,
     // where the ground has the heath's colour (terrain_rm_main_light.glsl). engine/heath.h turf_keep: keep in step.
     float heath_k = 0.0;
-    if (hkind > 0) {
-        heath_k = heath_cover_open(xz, hopen, h, Nn, pc.misc.z);
-        float want = hkind == 1 ? smoothstep(0.02, 0.50, heath_k)                                   // plume grass: out into the fringe
-                   : hkind == 2 ? smoothstep(0.15, 0.75, heath_k)                                   // heather: the drift's body
-                                : 0.25 * heath_k + 0.75 * 4.0 * heath_k * (1.0 - heath_k);          // tussocks: its edges
-        if (heath_k <= 0.02 || cl_hash01(cell_id, 0x70000000u + idx % (N * 5u), kind_k) > want) return;
-    } else if (P_PICK.z > 0.5 && P_CAP.w < 2.5) {
-        float ho = heath_open(xz);
-        if (ho > 0.004) {
-            heath_k = heath_cover_open(xz, ho, h, Nn, pc.misc.z);
-            if (P_CAP.w > 0.5 && cl_hash01(cell_id, 0x58000000u + idx % (N * 5u), kind_k) < (far_ring ? heath_k : 0.72 * heath_k)) return;
+    // THE FRINGE (second pass; heath_region.glsl): a drift thins out over several metres into the grass - and toward
+    // ground that is cleared (a track's bed and banks, paving): the grass mask averaged over 4 m round the place
+    // is 1 in open grass and a half at the mask's edge, and the cover goes down with it (heath_thin).
+    if (hkind > 0 || (P_PICK.z > 0.5 && P_CAP.w < 2.5)) {
+        float ho = hkind > 0 ? hopen : heath_open(xz);
+        if (ho > 0.004) heath_k = heath_cover_open(xz, ho, h, Nn, pc.misc.z);
+        if (heath_k > 0.0) {
+            float e = 0.0;
+            for (int k = 0; k < 9; ++k) {
+                vec2 o = k < 4 ? vec2(k == 0 ? 2.0 : (k == 1 ? -2.0 : 0.0), k == 2 ? 2.0 : (k == 3 ? -2.0 : 0.0))
+                       : k < 8 ? vec2((k & 1) == 0 ? 2.8 : -2.8, k < 6 ? 2.8 : -2.8) : vec2(0.0);
+                e += home ? textureLod(u_lawn, (xz + o) / kSide + 0.5, 0.0).r
+                          : smoothstep(0.25, 0.75, textureLod(u_near, (xz + o - g_nf_org + 0.5) / 512.0, 0.0).a);
+            }
+            heath_k = heath_thin(heath_k, e / 9.0);
         }
     }
+    if (hkind > 0) {
+        if (heath_k <= 0.01 || cl_hash01(cell_id, 0x70000000u + idx % (N * 5u), kind_k) > heath_want(hkind, heath_k)) return;
+    } else if (heath_k > 0.0 && P_CAP.w > 0.5 &&
+               cl_hash01(cell_id, 0x58000000u + idx % (N * 5u), kind_k) < (far_ring ? heath_ground(heath_k) : heath_turf_drop(heath_k))) return;
     vec3  pos = vec3(xz.x, h - 0.02, xz.y);
     if (dkind == 5 && surf_y > -1e8) pos.y = surf_y + 0.005;      // (litter on the car park's slab, not under it)
     float d3 = distance(pos, pc.cam.xyz);
@@ -665,7 +673,7 @@ void main() {
 
     // ---- 5. Transform ----
     float size = mix(P_OBJ2.x, P_OBJ2.y, h_sqrt(f)) * fade * mix(0.45, 1.0, keep);      // (shorter toward the snow)
-    if (hkind > 0) size *= mix(0.72, 1.0, smoothstep(0.10, 0.60, heath_k));      // (smaller plants where a drift frays out)
+    if (hkind > 0) size *= heath_size(heath_k);      // (smaller plants where a drift frays out)
     size *= mix(1.0, 0.30 + 0.06 * h_sqrt(f + 5.0), mown);       // (a mown lawn: the same clumps a third as high, all much alike)
     if (far_ring) size *= P_FAR.x;                                 // (the far ring: the near kind's kept share, grown as it is there)
     if (dkind == 3) size *= 1.9;                                   // (the needle mats: larger, they carpet the floor)
@@ -752,10 +760,10 @@ void main() {
         float hue  = clamp((0.62 * zone + 0.38 * c0 - 0.5) * 2.1 + 0.5, 0.0, 1.0);
         col = heath_clump_colour(hkind - 1, hue, h_sin(f + 8.0), c1);
         col.b += 2.0;
-    } else if (heath_k > 0.25 && dkind < 0) {
+    } else if (heath_k > 0.35 && dkind < 0) {
         float lum = dot(col, vec3(0.2126, 0.7152, 0.0722));
         vec3  russet = mix(vec3(1.75, 0.95, 0.30), vec3(1.55, 1.25, 0.55), c0) * lum;
-        col = mix(col, russet, 0.85 * smoothstep(0.25, 0.70, heath_k));
+        col = mix(col, russet, 0.85 * smoothstep(0.35, 0.85, heath_k));
         col.b += 2.0;
     }
     // (no lift where the ground is cleared: the terrain draws no close relief under paving, so

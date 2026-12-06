@@ -556,7 +556,7 @@ void build_meadow(std::vector<Vertex>& v, std::vector<uint32_t>& ix, int level =
             const float len = 0.05f + 0.38f + 0.30f * rnd();          // (half as long again as at first: 0.43 - 0.73 m)
             const float arch = 0.10f + 0.35f * outer * rnd(), hw = 0.011f + 0.006f * rnd();
             if (level == 2 && (i % 2) == 1) continue;
-            const float wide = level == 2 ? 2.0f : level == 1 ? 1.35f : 1.0f;
+            const float wide = level == 2 ? 1.9f : level == 1 ? 1.3f : 1.0f;
             grass_blade(v, ix, base, lean, len, 0.0050f * wide, arch, 0.0f, i, 10.0f, hw * wide);
             if (level == 0) grass_blade(v, ix, base, lean, len, 0.0050f, arch, 2.2f, i, 10.0f, hw * 0.8f);
         } else {
@@ -600,82 +600,87 @@ void heath_strip(std::vector<Vertex>& v, std::vector<uint32_t>& ix, glm::vec3 ba
     }
 }
 
-// Species 35: PLUME GRASS - a tussock of fine arching leaves (part 13) under a cloud of seed
-// heads: 12 thin stalks, each ending in a long, airy plume (part 11; the stalk is bare to 40 % of
-// its length, the plume widest a third of the way up and drawn out to a point). scatter.frag cuts
-// the plume's hair-fine branches out of the strip and lets the light through it; a stalk is two
-// crossed strips with one number (they turn as one in the wind; the second is the plume alone). Placed by tuft_place.comp where
-// heath_region.glsl has heath. ScatterSet::kPlumeShape: 0.95 m, 18 blades, root radius 0.13 m.
-// `level`: 0 the whole clump; 1 (from 22 m) the stalks alone, one strip each, wider; 2 (from 48 m)
-// every other stalk's plume alone, wider again - the same haze from far off.
+// Species 35: PLUME GRASS (second pass, 2026-12-06: taller, denser, feathery) - a tussock of fine arching leaves
+// (part 13) under a cloud of seed heads: 13 thin stalks, each carrying a nodding plume 40 cm long and a hand wide
+// over the upper two fifths of its length (part 11). The plume is a CARD: scatter.frag cuts the seed head's picture
+// (assets/foliage/heath_cards.png, tools/foliage/make_heath_cards.py - a fine axis, hair-thin branches, spikelets
+// and awns) out of it and lets the light through. The strip is the stalk's width up to kPlumeHead and the plume's
+// from there (two stations 0.005 apart: scatter.frag draws the head from kPlumeHead on). Every other stalk has a
+// second card across the first. Placed by tuft_place.comp where heath_region.glsl has heath.
+// ScatterSet::kPlumeShape: 1.15 m, 26 blades, root radius 0.15 m.
+// `level`: 0 the whole clump; 1 (from 22 m) the stalks alone, one card each; 2 (from 48 m) every other stalk's
+// plume alone, half as wide again - the same haze from far off.
+constexpr float kPlumeHead = ScatterSet::kPlumeHead;
 void build_plume_grass(std::vector<Vertex>& v, std::vector<uint32_t>& ix, int level = 0) {
     uint32_t seed = 0x9E11u;
     auto rnd = [&]() { seed = seed * 1664525u + 1013904223u; return float((seed >> 8) & 0xFFFFu) / 65535.0f; };
-    const int n = 18;
+    const int n = 26;
     int stalk_no = 0;
     for (int i = 0; i < n; ++i) {
-        const glm::vec3 base = tuft_root(i, n, 0.13f, 0.06f);
-        const float outer = glm::length(glm::vec2(base.x, base.z)) / 0.13f;
+        const glm::vec3 base = tuft_root(i, n, 0.15f, 0.06f);
+        const float outer = glm::length(glm::vec2(base.x, base.z)) / 0.15f;
         const float a = std::atan2(base.z, base.x) + (rnd() - 0.5f) * 1.6f;
         const glm::vec3 lean(std::cos(a), 0.0f, std::sin(a));
-        if (i % 3 != 0) {
-            const float len = 0.06f + 0.62f + 0.34f * rnd() - 0.10f * outer;
-            const float arch = 0.16f + 0.50f * outer * rnd() + 0.10f * rnd();
-            const float hw = 0.030f + 0.018f * rnd(), tw = (rnd() - 0.5f) * 1.2f;
-            const bool odd = (stalk_no++ & 1) != 0;
-            if (level == 2 && odd) continue;
-            const float wide = level == 2 ? 2.1f : level == 1 ? 1.4f : 1.0f;
+        if (i % 2 == 0) {
+            const float len = 0.06f + 0.82f + 0.36f * rnd() - 0.14f * outer;
+            const float arch = 0.14f + 0.42f * outer * rnd() + 0.12f * rnd();
+            const float hw = 0.15f * (1.0f - kPlumeHead) * len * (0.95f + 0.25f * rnd()), tw = (rnd() - 0.5f) * 1.2f;
+            const int sn = stalk_no++;
+            if (level == 2 && (sn & 1)) continue;
+            const float wide = level == 2 ? 1.4f : 1.0f;
+            // (the head's outline is the card's: a spindle, widest a third of the way up - the picture fills the card)
             auto width = [&](float t) {
-                const float s = (t - 0.40f) / 0.60f;
-                if (s <= 0.0f) return 0.0016f * wide;
-                return 0.0016f * wide + hw * wide * glm::smoothstep(0.0f, 0.30f, s) * (1.0f - 0.78f * glm::smoothstep(0.38f, 1.0f, s));
+                if (t < kPlumeHead - 0.002f) return 0.0018f * wide;
+                const float sh = (t - kPlumeHead) / (1.0f - kPlumeHead);
+                return hw * wide * (0.30f + 0.70f * std::pow(std::sin(3.14159265f * std::pow(std::min(sh + 0.02f, 1.0f), 0.62f)), 0.85f));
             };
-            static const float t0[7] = { 0.0f, 0.22f, 0.40f, 0.54f, 0.70f, 0.86f, 1.0f };
-            static const float t1[4] = { 0.0f, 0.42f, 0.66f, 1.0f };
-            static const float t2[3] = { 0.42f, 0.64f, 1.0f };
-            static const float th[5] = { 0.40f, 0.54f, 0.70f, 0.86f, 1.0f };
+            static const float t0[9] = { 0.0f, 0.30f, kPlumeHead - 0.005f, kPlumeHead, 0.64f, 0.72f, 0.81f, 0.91f, 1.0f };
+            static const float t1[6] = { 0.0f, kPlumeHead - 0.005f, kPlumeHead, 0.70f, 0.85f, 1.0f };
+            static const float t2[4] = { kPlumeHead, 0.70f, 0.85f, 1.0f };
+            static const float th[6] = { kPlumeHead, 0.64f, 0.72f, 0.81f, 0.91f, 1.0f };
             if (level == 0) {
-                heath_strip(v, ix, base, lean, len, arch, tw, i, 11.0f, t0, 7, width);
-                heath_strip(v, ix, base, lean, len, arch, tw + 1.5708f, i, 11.0f, th, 5, width);
-            } else if (level == 1) heath_strip(v, ix, base, lean, len, arch, tw, i, 11.0f, t1, 4, width);
-            else                   heath_strip(v, ix, base, lean, len, arch, tw, i, 11.0f, t2, 3, width);
+                heath_strip(v, ix, base, lean, len, arch, tw, i, 11.0f, t0, 9, width);
+                if (sn & 1) heath_strip(v, ix, base, lean, len, arch, tw + 1.5708f, i, 11.0f, th, 6, width);
+            } else if (level == 1) heath_strip(v, ix, base, lean, len, arch, tw, i, 11.0f, t1, 6, width);
+            else                   heath_strip(v, ix, base, lean, len, arch, tw, i, 11.0f, t2, 4, width);
         } else if (level == 0) {
-            const float len = 0.05f + 0.30f + 0.22f * rnd();
+            const float len = 0.05f + 0.34f + 0.30f * rnd();
             grass_blade(v, ix, base, lean, len, 0.0045f + 0.0025f * rnd(), 0.45f + 0.75f * outer * rnd(), (rnd() - 0.5f) * 1.6f, i, 13.0f);
         } else { rnd(); rnd(); rnd(); rnd(); }
     }
 }
 
-// Species 36: HEATHER - a low cushion: 28 short woody sprigs from a base half a metre across,
-// upright and longest in the middle, shorter and lying outward at the rim, so the clump is a dome
-// and neighbours close up into a drift. A sprig (part 12) is a strip 2 - 3 cm wide: scatter.frag
-// draws its woody foot, the needle leaves and the rows of small bells on its upper two thirds, and
-// frays its outline. Two crossed strips a sprig close by. ScatterSet::kHeatherShape: 0.34 m,
-// 28 blades, root radius 0.24 m.
-// `level`: 1 (from 22 m) every other sprig, one strip, wider; 2 (from 48 m) every fourth, wider again.
+// Species 36: HEATHER (second pass, 2026-12-06: a cushion of sprays, not a fan of blades) - 16 sprays from a base
+// half a metre across, upright and longest in the middle, shorter and lying outward at the rim: a dome, and
+// neighbours close up into a drift. A spray (part 12) is a CARD half as wide as it is long: scatter.frag cuts
+// the heather's picture out of it (assets/foliage/heath_cards.png, tools/foliage/make_heath_cards.py: a woody
+// stem with erect side shoots, scale leaves low down, bells along the upper half of every shoot). The middle
+// eight have a second card across the first. ScatterSet::kHeatherShape: 0.40 m, 16 blades, root radius 0.22 m.
+// `level`: 1 (from 22 m) every other spray, one card, a third wider; 2 (from 48 m) every fourth, twice as wide.
 void build_heather(std::vector<Vertex>& v, std::vector<uint32_t>& ix, int level = 0) {
     uint32_t seed = 0x4EA7u;
     auto rnd = [&]() { seed = seed * 1664525u + 1013904223u; return float((seed >> 8) & 0xFFFFu) / 65535.0f; };
-    const int n = 28;
+    const int n = 16;
     for (int i = 0; i < n; ++i) {
-        const glm::vec3 base = tuft_root(i, n, 0.24f, 0.04f);
-        const float outer = glm::length(glm::vec2(base.x, base.z)) / 0.24f;
-        const float a = std::atan2(base.z, base.x) + (rnd() - 0.5f) * 1.1f;
+        const glm::vec3 base = tuft_root(i, n, 0.22f, 0.04f);
+        const float outer = glm::length(glm::vec2(base.x, base.z)) / 0.22f;
+        const float a = std::atan2(base.z, base.x) + (rnd() - 0.5f) * 0.9f;
         const glm::vec3 lean(std::cos(a), 0.0f, std::sin(a));
-        const float len = 0.04f + 0.17f + 0.19f * (1.0f - outer * outer) + 0.07f * rnd();
-        const float arch = 0.10f + 1.05f * outer * (0.6f + 0.4f * rnd());
-        const float hw = 0.011f + 0.005f * rnd(), tw = (rnd() - 0.5f) * 1.4f;
+        // (a cushion: the middle stands and is the tallest, the rim is shorter and leans out a little - a dome, no fan)
+        const float len = 0.20f + 0.24f * (1.0f - outer * outer) + 0.05f * rnd();
+        const float arch = 0.05f + 0.50f * outer * (0.6f + 0.4f * rnd());
+        const float hw = 0.23f * len, tw = (rnd() - 0.5f) * 0.9f;
         if ((level == 1 && (i & 1)) || (level == 2 && (i & 3))) continue;
-        const float wide = level == 2 ? 3.0f : level == 1 ? 1.7f : 1.0f;
-        auto width = [&](float t) { return hw * wide * (0.28f + 0.72f * glm::smoothstep(0.05f, 0.30f, t)) * (1.0f - 0.45f * glm::smoothstep(0.80f, 1.0f, t)); };
-        static const float t0[4] = { 0.0f, 0.30f, 0.66f, 1.0f };
-        static const float t1[3] = { 0.0f, 0.45f, 1.0f };
-        static const float t2[2] = { 0.15f, 1.0f };
+        const float wide = level == 2 ? 2.0f : level == 1 ? 1.35f : 1.0f;
+        // (the card's outline is the spray's: narrow at the foot, full from two fifths up - a far cushion is sprays, not quads)
+        auto width = [&](float t) { return hw * wide * (0.40f + 0.60f * glm::smoothstep(0.0f, 0.42f, t)); };
+        static const float t0[4] = { 0.0f, 0.22f, 0.45f, 1.0f };
+        static const float t2[3] = { 0.0f, 0.45f, 1.0f };
         if (level == 0) {
             heath_strip(v, ix, base, lean, len, arch, tw, i, 12.0f, t0, 4, width);
-            heath_strip(v, ix, base, lean, len, arch, tw + 1.5708f, i, 12.0f, t0, 4, width);
-        } else if (level == 1) heath_strip(v, ix, base, lean, len, arch, tw, i, 12.0f, t1, 3, width);
-        else                   heath_strip(v, ix, base, lean, len, arch, tw, i, 12.0f, t2, 2, width);
+            if (i < 8) heath_strip(v, ix, base, lean, len, arch, tw + 1.5708f, i, 12.0f, t0, 4, width);
+        } else if (level == 1) heath_strip(v, ix, base, lean, len, arch, tw, i, 12.0f, t2, 3, width);
+        else                   heath_strip(v, ix, base, lean, len, arch, tw, i, 12.0f, t2, 3, width);
     }
 }
 

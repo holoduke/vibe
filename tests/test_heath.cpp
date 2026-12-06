@@ -1,6 +1,8 @@
 // The heath by the dirt tracks (engine/heath.h, the twin of shaders/heath_region.glsl): where the plume grass, the
 // heather and the rusty tussocks grow, and the colours of their clumps.
 #include "engine/heath.h"
+#include "engine/race_track.h"
+#include "engine/track_dress.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <algorithm>
@@ -114,5 +116,89 @@ TEST_CASE("heath: the turf gives way to it and never vanishes", "[heath]") {
     REQUIRE(hh::turf_keep(0.0f) == 1.0f);
     REQUIRE(hh::turf_keep(1.0f) > 0.2f);
     REQUIRE(hh::turf_keep(1.0f) < 0.4f);
-    for (float k = 0.0f; k < 1.0f; k += 0.05f) REQUIRE(hh::turf_keep(k + 0.05f) < hh::turf_keep(k));
+    for (float k = 0.0f; k < 1.0f; k += 0.05f) REQUIRE(hh::turf_keep(k + 0.05f) <= hh::turf_keep(k));
+    // (second pass) in the outer fringe the grass all stands: heath and grass mix there
+    REQUIRE(hh::turf_keep(0.25f) == 1.0f);
+}
+
+TEST_CASE("heath: a drift thins out over several metres - fewer, smaller clumps, a few outliers", "[heath][fringe]") {
+    // By kind: heather is the body's plant (nearly all candidates stand in full cover, about a tenth in the outer
+    // fringe - the outliers), the plume grass reaches further out, the tussocks are most at half cover.
+    REQUIRE(hh::want(2, 1.0f) > 0.99f);
+    REQUIRE(hh::want(2, 0.24f) > 0.05f);
+    REQUIRE(hh::want(2, 0.24f) < 0.12f);
+    REQUIRE(hh::want(1, 0.40f) > hh::want(2, 0.40f) * 2.0f);
+    REQUIRE(hh::want(3, 0.5f) > hh::want(3, 0.05f));
+    REQUIRE(hh::want(3, 0.5f) > hh::want(3, 1.0f));
+    for (int kind = 1; kind <= 2; ++kind)
+        for (float k = 0.0f; k < 1.0f; k += 0.02f) {
+            REQUIRE(hh::want(kind, k + 0.02f) >= hh::want(kind, k));
+            REQUIRE(hh::want(kind, k + 0.02f) - hh::want(kind, k) < 0.08f);          // no step: a line of clumps would show
+        }
+    REQUIRE(hh::want(1, 0.0f) == 0.0f);
+    REQUIRE(hh::want(2, 0.0f) == 0.0f);
+    // Size: half at the very edge, whole in the body, never a jump.
+    REQUIRE(hh::size_k(0.0f) == 0.5f);
+    REQUIRE(hh::size_k(1.0f) == 1.0f);
+    for (float k = 0.0f; k < 1.0f; k += 0.02f) REQUIRE(hh::size_k(k + 0.02f) >= hh::size_k(k));
+    // The ground's colour follows the plants: none of the heath's where only outliers stand, all of it in the body.
+    REQUIRE(hh::ground_k(0.15f) == 0.0f);
+    REQUIRE(hh::ground_k(0.9f) == 1.0f);
+    // Next to cleared ground (a track's bed): at the mask's edge a seventh of the cover is left, all of it 4 m in.
+    REQUIRE(hh::thin(1.0f, 0.5f) < 0.2f);
+    REQUIRE(hh::thin(1.0f, 1.0f) == 1.0f);
+    REQUIRE(hh::thin(1.0f, 0.75f) > 0.2f);
+    REQUIRE(hh::thin(1.0f, 0.75f) < 0.8f);
+    // HOW WIDE the edge of a drift is on the showpiece hillside: where the cover passes one half along x, the metres
+    // it would take from none to all at that slope (a smoothstep is 1.5 times its mean slope in the middle) -
+    // several metres, not a line.
+    double sum = 0.0; int runs = 0;
+    for (float z = hh::kShowZ - 60.0f; z <= hh::kShowZ + 60.0f; z += 3.0f) {
+        float prev = hh::cover(hh::kShowX - 80.0f, z, 55.0f, 1.0f, 0.0f, 20.0f);
+        for (float x = hh::kShowX - 79.75f; x <= hh::kShowX + 80.0f; x += 0.25f) {
+            const float k = hh::cover(x, z, 55.0f, 1.0f, 0.0f, 20.0f);
+            if ((k - 0.5f) * (prev - 0.5f) < 0.0f) { sum += std::min(1.5 * 0.25 / double(std::fabs(k - prev)), 40.0); ++runs; }
+            prev = k;
+        }
+    }
+    INFO("mean edge width " << sum / runs << " m over " << runs << " edges");
+    REQUIRE(runs > 20);
+    REQUIRE(sum / runs > 6.0);
+    REQUIRE(sum / runs < 20.0);
+}
+
+TEST_CASE("heath: none on the race track, its run-off, the paddock or among what stands along the lap", "[heath][track]") {
+    vibe::race_track::Track T;
+    std::string err;
+    REQUIRE(vibe::race_track::load(VIBE_SOURCE_DIR "/assets/world/home.track", T, &err));
+    // The points heath.h carries are the file's.
+    REQUIRE(int(T.pts.size()) == hh::kRaceN);
+    for (int i = 0; i < hh::kRaceN; ++i) { REQUIRE(T.pts[size_t(i)].x == hh::kRace[i][0]); REQUIRE(T.pts[size_t(i)].z == hh::kRace[i][1]); }
+    auto cover = [](float x, float z) { return hh::cover(x, z, 60.0f, std::cos(0.2f), 0.2f, 20.0f); };      // (a sunny slope: the most heath there can be)
+    // The lap: nothing within 16 m of the driven line (the firm dirt is 5 m either side, the shelf 7.4 m, the banks,
+    // berms and run-off beyond it), anywhere along it.
+    float worst = 0.0f;
+    for (size_t i = 0; i + 1 < T.line.size(); ++i) {
+        const glm::vec3 a = T.line[i], b = T.line[i + 1];
+        glm::vec2 dir = glm::normalize(glm::vec2(b.x - a.x, b.z - a.z));
+        const glm::vec2 nrm(-dir.y, dir.x);
+        for (float d = -16.0f; d <= 16.0f; d += 2.0f) worst = std::max(worst, cover(a.x + nrm.x * d, a.z + nrm.y * d));
+    }
+    REQUIRE(worst == 0.0f);
+    // Everything that stands along the lap (cones, drums, bales, hoardings, marshals' posts, ...) and the paddock's things.
+    const std::vector<vibe::track_dress::Thing> D = vibe::track_dress::make(T);
+    REQUIRE(D.size() > 500);
+    int in_heath = 0;
+    for (const auto& t : D) if (cover(t.p.x, t.p.y) > 0.0f) ++in_heath;
+    REQUIRE(in_heath == 0);
+    for (const auto& p : T.props) { INFO(p.kind << " at " << p.p.x << ", " << p.p.y); REQUIRE(cover(p.p.x, p.p.y) == 0.0f); }
+    for (float z = T.paddock.y; z <= T.paddock.w; z += 4.0f)
+        for (float x = T.paddock.x; x <= T.paddock.z; x += 4.0f) REQUIRE(cover(x, z) == 0.0f);
+    for (const glm::vec3& a : T.access) REQUIRE(cover(a.x, a.z) == 0.0f);
+    // ... and there is still heath at the track: in the infield and outside the lap.
+    int n = 0;
+    for (float z = 2150.0f; z <= 2510.0f; z += 4.0f)
+        for (float x = 980.0f; x <= 1340.0f; x += 4.0f) if (cover(x, z) > 0.5f) ++n;
+    INFO("cells of 16 m2 in heath at the race track: " << n);
+    REQUIRE(n > 400);
 }

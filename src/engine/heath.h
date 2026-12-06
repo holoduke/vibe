@@ -57,6 +57,26 @@ inline float box_distance(float x, float z) {
     return std::fmin(bd(kBoxHill), bd(kBoxRace));
 }
 
+// The race track's own ground (heath_region.glsl kHeathRace / heath_race_clear): 0 on the lap's line, its run-off,
+// the access road and the paddock, 1 away from them.
+constexpr int kRaceN = 33;
+constexpr float kRace[kRaceN][2] = {
+    { 1346.0f, 2335.0f }, { 1339.0f, 2270.0f }, { 1336.0f, 2210.0f }, { 1326.0f, 2172.0f }, { 1300.0f, 2150.0f }, { 1262.0f, 2142.0f },
+    { 1225.0f, 2140.0f }, { 1188.0f, 2141.0f }, { 1150.0f, 2146.0f }, { 1115.0f, 2160.0f }, { 1092.0f, 2190.0f }, { 1078.0f, 2225.0f },
+    { 1060.0f, 2252.0f }, { 1032.0f, 2260.0f }, { 1000.0f, 2250.0f }, { 974.0f, 2266.0f }, { 976.0f, 2300.0f }, { 1006.0f, 2318.0f },
+    { 1040.0f, 2340.0f }, { 1052.0f, 2375.0f }, { 1044.0f, 2412.0f }, { 1022.0f, 2445.0f }, { 1028.0f, 2486.0f }, { 1062.0f, 2516.0f },
+    { 1108.0f, 2520.0f }, { 1150.0f, 2498.0f }, { 1180.0f, 2465.0f }, { 1215.0f, 2440.0f }, { 1252.0f, 2420.0f }, { 1284.0f, 2406.0f },
+    { 1316.0f, 2398.0f }, { 1338.0f, 2392.0f }, { 1350.0f, 2370.0f } };
+inline float race_clear(float x, float z) {
+    float d = 1e9f;
+    for (int i = 0; i < kRaceN; ++i) { const int j = (i + 1) % kRaceN; d = std::fmin(d, seg(x, z, kRace[i][0], kRace[i][1], kRace[j][0], kRace[j][1])); }
+    float k = smoothstep(21.0f, 32.0f, d);
+    k *= smoothstep(14.0f, 24.0f, seg(x, z, 1346.0f, 2258.0f, 1556.0f, 2262.0f));
+    k *= smoothstep(13.0f, 24.0f, std::hypot(x - 1013.0f, z - 2286.0f));
+    const float qx = std::fmax(std::fmax(1356.0f - x, x - 1440.0f), 0.0f), qz = std::fmax(std::fmax(2215.0f - z, z - 2300.0f), 0.0f);
+    return k * smoothstep(12.0f, 24.0f, std::hypot(qx, qz));
+}
+
 // heath_open: 0..1, how much of the land the heath may take at (x, z).
 inline float open(float x, float z) {
     float o = 0.0f;
@@ -72,6 +92,7 @@ inline float open(float x, float z) {
         const float e = 60.0f * (vn(x * (1.0f / 80.0f) + 6.1f, z * (1.0f / 80.0f) + 3.4f) - 0.5f);
         o = 0.78f * blob(x, z, 1168.0f, 2330.0f, 140.0f + e, 90.0f);
         o = std::fmax(o, 0.50f * blob(x, z, 1168.0f, 2330.0f, 255.0f + e, 80.0f));
+        if (o > 0.004f) o *= race_clear(x, z);
     }
     return o;
 }
@@ -86,7 +107,7 @@ inline float drift(float x, float z, float open_k) {
     const float n = 0.58f * vn(bx, bz) + 0.28f * vn(qx * (1.0f / 13.0f) + 5.5f, qz * (1.0f / 13.0f) + 0.9f)
                   + 0.14f * vn(x * (1.0f / 4.3f) + 2.4f, z * (1.0f / 4.3f) + 6.6f);
     const float th = mix(0.80f, 0.42f, saturate(open_k));
-    return smoothstep(th - 0.085f, th + 0.085f, n) * smoothstep(0.0f, 0.12f, open_k);
+    return smoothstep(th - 0.13f, th + 0.085f, n) * smoothstep(0.0f, 0.12f, open_k);
 }
 
 // heath_cover: the heath at (x, z) on ground at height h with normal (nx, ny, nz), the water's level `water`.
@@ -122,14 +143,26 @@ inline Rgb clump_colour(int kind, float hue, float pale, float v) {
     return { c.r * k, c.g * k, c.b * k };
 }
 
+// THE FRINGE (heath_region.glsl heath_thin / heath_want / heath_size / heath_turf_drop / heath_ground): a drift thins
+// out over several metres - fewer and smaller clumps in the ordinary grass, a few outliers, the ground's colour with them.
+inline float thin(float k, float edge) { return k * mix(0.15f, 1.0f, smoothstep(0.50f, 0.90f, edge)); }
+inline float want(int kind, float k) {
+    if (kind == 1) return 0.10f * smoothstep(0.02f, 0.20f, k) + 0.90f * smoothstep(0.18f, 0.62f, k);
+    if (kind == 2) return 0.10f * smoothstep(0.03f, 0.22f, k) + 0.90f * smoothstep(0.26f, 0.82f, k);
+    return 0.25f * k + 0.75f * 4.0f * k * (1.0f - k);
+}
+inline float size_k(float k) { return mix(0.50f, 1.0f, smoothstep(0.08f, 0.78f, k)); }
+inline float turf_drop(float k) { return 0.72f * smoothstep(0.30f, 0.86f, k); }
+inline float ground_k(float k) { return smoothstep(0.20f, 0.82f, k); }
+
 // The kinds' numbers (plant_gpu.cpp's table, scatter.h k*Shape[0]): clump height at size 1 and range (m).
 // (the ground has the heath's colour by 75 m - terrain_rm_main_light.glsl -, so the low cushions need not stand far)
-constexpr float kPlumeHeight = 0.95f, kPlumeRange = 150.0f;
-constexpr float kHeatherHeight = 0.34f, kHeatherRange = 110.0f;
+constexpr float kPlumeHeight = 1.15f, kPlumeRange = 150.0f;
+constexpr float kHeatherHeight = 0.40f, kHeatherRange = 110.0f;
 constexpr float kTussockRange = 120.0f;
 // The share of the turf's candidates left standing in heath of cover k (tuft_place.comp "THE TURF IN THE HEATH"):
-// grass between the cushions, the rest gives way.
-inline float turf_keep(float k) { return 1.0f - 0.72f * saturate(k); }
+// grass between the cushions, the rest gives way; in the outer fringe all of it stands.
+inline float turf_keep(float k) { return 1.0f - turf_drop(saturate(k)); }
 
 inline bool hook_off() { static const bool b = std::getenv("VIBE_NO_HEATH") != nullptr; return b; }      // VIBE_NO_HEATH=1: no heath - no plume grass, heather or tussocks, the turf and the ground as before (A/B, timings)
 
