@@ -20,6 +20,8 @@
 #include "engine/works_depot.h"
 #include "engine/world_places.h"
 #include "engine/residential.h"
+#include "engine/beach.h"
+#include "engine/vk_engine/state/environment.h"
 #include "engine/net/net_anim.h"
 #include "engine/terrain.h"
 #include "engine/log.h"
@@ -814,6 +816,9 @@ void VulkanEngine::npc_tick(float dt) {
             // talking, walking the pavements - there only while a player is near, as every added site's. VIBE_NO_SHORESIDE=1: none.
             if (!std::getenv("VIBE_NO_SHORESIDE") && !npc_->add_site("assets/residential/shoreside.nav", places::home().origin("shoreside", glm::vec3(resi::kOriginX, resi::kOriginY, resi::kOriginZ))))
                 log::warnf("[npc] assets/residential/shoreside.nav missing - nobody in the residential quarter");
+            // The beach's people (tools/beach/make_beach.py writes its nav; npc/beach_day.h: who is there at which hour). VIBE_NO_BEACH=1: none.
+            if (!std::getenv("VIBE_NO_BEACH") && !npc_->add_site("assets/beach/beach.nav", places::home().origin("beach", glm::vec3(beach::kOriginX, beach::kOriginY, beach::kOriginZ))))
+                log::warnf("[npc] assets/beach/beach.nav missing - nobody on the beach");
         }
         // The soldiers' run: from the launch pad along the coast road (on its edge, the side the
         // castle lane leaves it) and up the lane to the castle's car park - and back.
@@ -952,15 +957,24 @@ void VulkanEngine::npc_tick(float dt) {
     // (VIBE_LOG_NPC: what the world's steps and the bodies' poses cost, as a mean over 300 frames)
     static double cost_step = 0.0, cost_pose = 0.0;
     const auto t_step = std::chrono::steady_clock::now();
-    npc_->set_time_of_day(rt_.time_of_day);      // (the commuters' day: npc/commute.h)
+    // VIBE_TEST_BEACH=<hour>[,<fair 0..1>]: the hour the NPC world is told (the beach's people keep hours: npc/beach_day.h) whatever the sky's clock says, and how fine the day is
+    static const char* kBeachTest = std::getenv("VIBE_TEST_BEACH");
+    float npc_hours = rt_.time_of_day, npc_fair = 1.0f - glm::clamp(env_->rain * 1.5f, 0.0f, 1.0f);
+    if (kBeachTest) { float h = 0.0f, fw = 1.0f; const int n = std::sscanf(kBeachTest, "%f,%f", &h, &fw); if (n >= 1) npc_hours = h; if (n >= 2) npc_fair = fw; }
+    npc_->set_fair_weather(npc_fair);            // (few come to the beach in the rain)
+    npc_->set_time_of_day(npc_hours);            // (the commuters' day: npc/commute.h; the beach's: npc/beach_day.h)
+    if (static const bool lg_beach = std::getenv("VIBE_LOG_BEACH") != nullptr; lg_beach && frame_number_ % 300 == 0) {
+        const npc::World::BeachCount bc = npc_->beach_count();
+        log::infof("[beach] %.2f h, fair %.2f: %d on the beach (%d sitting), %d on the way home, %d at home", npc_hours, npc_fair, bc.here, bc.sitting, bc.leaving, bc.away);
+    }
     // (the server module steps it - server::Server::step_npc; a client's only moves its clock)
-    { CPU_SCOPE("+npc-sim"); srv().attach(npc_.get()); srv().set_time_of_day(rt_.time_of_day); srv().step_npc(dt * kFast); }
-    // VIBE_LOG_COMMUTE=1: the commuters' routes as they are planned, cars stuck, and every 600 frames a census
-    if (static const bool lc = std::getenv("VIBE_LOG_COMMUTE") != nullptr; !npc_->replica()) {
-        const std::string cl = npc_->commute_log();       // (taken every frame, logged or not)
     // VIBE_NPC_BRAIN=0: the brain (npc/brain.h) switched off - every agent in full detail every step, as before it
     // (the "before" of a before/after: VIBE_LOG_NPC_COST).
     if (static const bool brain_off = std::getenv("VIBE_NPC_BRAIN") && std::atoi(std::getenv("VIBE_NPC_BRAIN")) == 0; brain_off) npc_->brain().set_on(false);
+    { CPU_SCOPE("+npc-sim"); srv().attach(npc_.get()); srv().set_time_of_day(npc_hours); srv().step_npc(dt * kFast); }
+    // VIBE_LOG_COMMUTE=1: the commuters' routes as they are planned, cars stuck, and every 600 frames a census
+    if (static const bool lc = std::getenv("VIBE_LOG_COMMUTE") != nullptr; !npc_->replica()) {
+        const std::string cl = npc_->commute_log();       // (taken every frame, logged or not)
         if (lc) {
             std::istringstream ls(cl);
             for (std::string line; std::getline(ls, line);) log::infof("%s", line.c_str());
@@ -1468,6 +1482,11 @@ void VulkanEngine::npc_pose(float dt) {
                 if (v.style == 9) loop_nm = have("wk_sweep_b") ? "wk_sweep_b" : nullptr;
                 if (v.style == 10) loop_nm = have("wk_rake") ? "wk_rake" : nullptr;
                 if (v.style == 11) loop_nm = have("st_signals") ? "st_signals" : nullptr;
+                if (v.style == 12) {          // (the beach bar's bartender: mixing, slicing fruit, at the till - by turns)
+                    static const char* kBar12[] = { "wk_mix", "wk_slice", "till", "wk_mix" };
+                    const char* nm = kBar12[uint32_t((life_clock + double(v.id) * 2.9) / 9.0) % 4u];
+                    loop_nm = have(nm) ? nm : nullptr;
+                }
                 if (v.style == 8) {
                     static const char* kDrill[] = { "ex_warmup", "ex_jacks", "ex_stretch", "ex_lift", "st_flex" };
                     const char* nm = kDrill[uint32_t(life_clock / 40.0) % (sizeof(kDrill) / sizeof(kDrill[0]))];

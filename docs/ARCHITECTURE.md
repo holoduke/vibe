@@ -5915,3 +5915,28 @@ The owner: "Enable auto aim for controller users." On a stick the view turns at 
 - **Setting**: Controls > Controller > "Aim assist": Off / Light / Normal / Strong, saved as `pad_aim_assist` (0..3), default Normal.
 - **Hooks**: `VIBE_TEST_AIMASSIST=walk[,<metres>]` - a target of the test's own walks to and fro across the view (1.4 m/s, 5 m each way) that far ahead, drawn as a frame (amber while it is the assist's target); `wall` - it stands 4 m behind the first solid thing along the view; `people` - the NPC people count as hostile. `[pad] aim assist: ...` lines with `VIBE_LOG_PAD=1`, a synthetic controller (`VIBE_TEST_PAD`) or this hook: the target, how far the reticle is off it, the stick's factor, the pull; "none in sight ... the line to it is blocked at N m - no help" for a target behind something.
 - **Not done**: vehicle and aircraft weapons (the flown aircraft's gun is aimed with the whole aircraft: turning it for the pilot is not a small help - a lead mark in its HUD would be the right one, not built; a car has no weapon of the driver's); sharks; in third person the angles are taken from the eye, not the camera over the shoulder (a degree or so of difference at close range). Not verified with a real controller in the hands.
+
+## Shoreside's beach, the beach bar and their people (2026-12-06)
+
+A sandy bay below Shoreside's bluff: world x 2018..2104, z 2625..2795 (place `beach` in `assets/world/home.places`, origin 2018 / 23.0 / 2667; the location menu's "The beach"). Way down: a timber stairway from Shoreside's car park along z = 2667.
+
+| what | where |
+|---|---|
+| the ground | one `ground slope` stamp (23.0 m at x 2018 to 17.2 m at x 2104) - the shader and the CPU read the same line, so the sand is right as drawn and collides; the sea meets it near x 2064 |
+| the sand's look | `shaders/beach_place.glsl` (`beach_sand`: the bay's mask, ragged edge), used by `sandstone_region.glsl`, `terrain_rm_main_ground.glsl`, `terrain_rm_main_light.glsl` (paler dry sand, the damp band) and `tuft_place.comp` (no grass on it); footprints on the sand: `render/environment.cpp` with `engine/beach.h` |
+| numbers shared by C++ | `src/engine/beach.h` (origin, slope, the sand's box; a test holds them against the level file) |
+| the model | `tools/beach/make_beach.py` + `beach_lib.py` (Blender) write `assets/beach/beach.mesh / .col / .nav / .blend`: stairway, boardwalk, the deck and the bar "The Tideline" (thatch roof, counter, stools, back bar with bottles, fridges, taps, menu boards, lamps, string lights, lounge tables, stage, planters), cabins, showers, lifeguard's tower with a flag, volleyball court, pier, sunbeds and parasols, towels, windbreaks, boats, kayaks, surf rack, rocks, dunes with marram, rope fences |
+| the loader | `src/engine/vk_engine/places/beach.cpp` (`place_beach`, called after `place_gasstation`): material table, `d<metres>_` detail zones, `sway_` cloth, colliders, night lamps, the roof's shelter, plants. No new texture slots: 7 rock, 10 sand, 17 weathered timber, 26 oak boards, 29 woven fabric. It streams as every registered place does (state/place_stream.h) |
+| the people | `src/npc/beach_day.h` (the pure rule: who is there at which hour, how weather thins them), `npc.cpp` populate (a site with `sunbed` seats: 1 bartender, 1 lifeguard, 26 day guests, 8 evening guests - role `Bather`, dress `Beach`), `npc_people.cpp` "THE BEACH" (`beach_step`, `think_beach`, `beach_away`) |
+
+Rules:
+- **Hours.** Day guests arrive 8:45 - 12:15 and leave 16:15 - 19:30; evening guests 16:30 - 19:00 until 21:30 - 23:30; the bartender 9:30 - 23:45; the lifeguard 9:00 - 19:00. In rain (`World::set_fair_weather`, from the sky's rain) one day guest in four comes.
+- **Nobody vanishes on the sand.** Who is not there is hidden at the nav's `bch_town` node (the car park). He appears there and walks down; when his hours end he finishes what he does (a sitter gets up as anybody does), walks up the stairs and is hidden there. Only when the site wakes because a player came near is he put where he would be by then.
+- **Node names carry the site's prefix** (`bch_`): a nav node's name is looked up among all sites' nodes.
+- **Generic visitors are not added** to a site with sunbeds (its `group` / `watch` spots are the guests').
+- `npc::kMaxAgents` went from 230 to 270 for them: the commuters' view numbers start there, so two players need the same build.
+- Clips are the existing ones: sitting on sunbeds (no lying clip exists), the bar-stool and table sets, standing talkers, the exercise set on the court, `wk_mix` / `wk_slice` / `till` for the bartender (stand style 12). No swimwear exists: T-shirts in summer colours, shorts for the women.
+
+Hooks: `VIBE_TEST_BEACH=<hour>[,<fair>]`, `VIBE_LOG_BEACH`, `VIBE_NO_BEACH`. Tests: `tests/test_beach.cpp`, tag `[beach]`.
+
+Not there yet: music at the bar (the stage's place is in `beach.col` as `sound`; the station's record player in `station_detail.cpp` is the pattern), lying and swimming, cars for the guests (an added site has no car lanes: they walk to the car park).
