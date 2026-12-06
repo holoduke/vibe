@@ -21,6 +21,7 @@
 #include "engine/world_places.h"
 #include "engine/residential.h"
 #include "engine/beach.h"
+#include "npc/beach_cars.h"
 #include "engine/vk_engine/state/environment.h"
 #include "engine/net/net_anim.h"
 #include "engine/terrain.h"
@@ -52,6 +53,9 @@
 #include <string>
 
 namespace vibe {
+bool beach_sound_place(glm::vec3& p);                                                                    // (places/beach.cpp)
+void beach_music_tick(WorldSound* ws, bool there, glm::vec3 place, glm::vec3 eye, float hours, float dt);   // (places/beach_music.cpp)
+
 
 void road_fit_log(const std::vector<npc::View>& views);      // (medic_world.cpp: VIBE_LOG_ROADFIT)
 
@@ -386,6 +390,69 @@ void npc_commute_set(npc::World& w, float wl) {
     for (std::string line; std::getline(ls, line);) log::infof("%s", line.c_str());
     log::infof("[commute] %s: %d commuters, the graph made in %.1f ms", ok ? "on" : "NOT USABLE", ok ? n : 0,
                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+}
+
+// THE BEACH GUESTS' CARS (npc/beach_cars.h the geometry, npc/npc_beach.cpp the driving; 2026-12-06): the way from the
+// south highway down Shoreside's road (highway.cpp: its line, a lane 1.5 m right of its middle), along the quarter's
+// north street and left into the car park's aisle - and the way out again - and the car park's bays
+// (assets/residential/street.col `bay`; residential.cpp leaves those a car can use free of the quarter's own cars).
+void npc_beach_cars_set(npc::World& w) {
+    // VIBE_NO_BEACH_CARS=1: no cars for the beach's guests - everybody comes and goes on foot along the quarter's street
+    if (std::getenv("VIBE_NO_BEACH") || std::getenv("VIBE_NO_BEACH_CARS") || std::getenv("VIBE_NO_SHORESIDE")) return;
+    const int li = highway::shoreside_road_line();
+    if (li < 0 || highway::line_points(li).size() < 4) return;
+    const std::vector<glm::vec3>& B = highway::line_points(li);        // (from the highway to the quarter's gate)
+    const glm::vec3 o = places::home().origin("shoreside", glm::vec3(resi::kOriginX, resi::kOriginY, resi::kOriginZ));
+    const float y = o.y + resi::kStreetTop, zs = o.z + resi::kNorthStreetZ, ax = o.x + resi::kParkMouthX, zm = o.z + resi::kParkMouthZ;
+    const float lane = 1.5f, R = 4.5f, gx = B.back().x;
+    npc::BeachCarSetup S;
+    S.mouth = glm::vec3(ax, y, zm); S.into = glm::vec2(0.0f, -1.0f); S.length = resi::kParkLength;
+    auto trim = [](std::vector<glm::vec3>& p, float m) {          // (the first metres off: clear of the highway's asphalt)
+        float d = 0.0f; size_t k = 0;
+        while (k + 2 < p.size() && d < m) { d += glm::distance(p[k], p[k + 1]); ++k; }
+        p.erase(p.begin(), p.begin() + long(k));
+    };
+    // in: the road's lane down to the gate, the street's south lane east, a quarter circle left into the aisle
+    S.way_in = cm_lane(B, lane, false, 0.0f);
+    trim(S.way_in, 14.0f);
+    for (float x = gx + 6.0f; x < ax - R - 3.0f; x += 8.0f) S.way_in.push_back(glm::vec3(x, y, zs + lane));
+    S.way_in.push_back(glm::vec3(ax - R - 3.0f, y, zs + lane));
+    for (float a = 0.0f; a <= 90.1f; a += 15.0f) {              // (the circle's middle (ax - R, zs + lane - R): it ends at the mouth, heading in)
+        const float r = glm::radians(a);
+        S.way_in.push_back(glm::vec3(ax - R + R * std::sin(r), y, zs + lane - R + R * std::cos(r)));
+    }
+    // out: from the aisle south, a quarter circle right on to the street's north lane, west to the gate, up the road
+    for (float a = 0.0f; a <= 90.1f; a += 15.0f) {
+        const float r = glm::radians(a);
+        S.way_out.push_back(glm::vec3(ax - R * (1.0f - std::cos(r)), y, (zs - lane - R) + R * std::sin(r)));
+    }
+    for (float x = ax - R - 8.0f; x > gx + 4.0f; x -= 8.0f) S.way_out.push_back(glm::vec3(x, y, zs - lane));
+    {
+        std::vector<glm::vec3> up = cm_lane(B, lane, true, 0.0f);
+        std::reverse(up.begin(), up.end()); trim(up, 14.0f); std::reverse(up.begin(), up.end());
+        S.way_out.insert(S.way_out.end(), up.begin(), up.end());
+    }
+    // who comes on foot: along the road's right edge from the gate, 120 m up it - there they appear and go
+    {
+        const std::vector<glm::vec3> edge = cm_lane(B, 2.75f, true, 0.0f);
+        float d = 0.0f;
+        for (size_t i = 0; i < edge.size() && d < 120.0f; ++i) { if (i > 0) d += glm::distance(edge[i - 1], edge[i]); S.walk.push_back(edge[i]); }
+    }
+    if (FILE* f = std::fopen("assets/residential/street.col", "r")) {
+        char line[256];
+        while (std::fgets(line, sizeof(line), f)) {
+            glm::vec3 p; int t = 0;
+            if (std::sscanf(line, "bay %f %f %f %d", &p.x, &p.y, &p.z, &t) != 4) continue;
+            const glm::vec3 fw = resi::turned(glm::vec3(0.0f, 0.0f, 1.0f), t);
+            S.bays.push_back(glm::vec4(o + p, std::atan2(fw.x, -fw.z)));
+        }
+        std::fclose(f);
+    }
+    int good = 0;
+    for (const glm::vec4& b : S.bays) if (npc::beachcars::usable({ S.mouth, S.into, S.length }, glm::vec3(b))) ++good;
+    log::infof("[beach] the guests' cars: way in %zu points from (%.0f, %.1f, %.0f), way out %zu points to (%.0f, %.1f, %.0f), %zu bays of the car park, %d a car can use", S.way_in.size(),
+               S.way_in.front().x, S.way_in.front().y, S.way_in.front().z, S.way_out.size(), S.way_out.back().x, S.way_out.back().y, S.way_out.back().z, S.bays.size(), good);
+    w.set_beach_cars(S);
 }
 }
 
@@ -849,6 +916,7 @@ void VulkanEngine::npc_tick(float dt) {
         }
         npc_set_ground();          // (the open land, for the hikers: before populate)
         npc_commute_set(*npc_, rt_.water_level);   // (the commuters: before populate - npc/commute.h)
+        npc_beach_cars_set(*npc_);                 // (the beach guests' cars: before populate - npc/beach_cars.h)
         npc_->populate(20261124u);
         if (std::getenv("VIBE_TEST_SIREN")) npc_->set_sirens(true);      // (tests: every police car's siren on, and it stays on)
         // VIBE_NPC_WARM=<seconds>: so much of their life has passed already when the game starts
@@ -892,6 +960,7 @@ void VulkanEngine::npc_tick(float dt) {
         srv_host_gone();           // (what the old host told is forgotten: the next one's packets count anew)
         npc_set_ground();          // (the open land, for the hikers: before populate)
         npc_commute_set(*npc_, rt_.water_level);   // (the commuters: before populate - npc/commute.h)
+        npc_beach_cars_set(*npc_);                 // (the beach guests' cars: before populate - npc/beach_cars.h)
         npc_->populate(20261124u);
         log::infof("[npc] the host is gone: this machine runs the world now");
     } else if (role == net::Role::Host) {
@@ -957,15 +1026,27 @@ void VulkanEngine::npc_tick(float dt) {
     // (VIBE_LOG_NPC: what the world's steps and the bodies' poses cost, as a mean over 300 frames)
     static double cost_step = 0.0, cost_pose = 0.0;
     const auto t_step = std::chrono::steady_clock::now();
-    // VIBE_TEST_BEACH=<hour>[,<fair 0..1>]: the hour the NPC world is told (the beach's people keep hours: npc/beach_day.h) whatever the sky's clock says, and how fine the day is
+    // VIBE_TEST_BEACH=<hour>[,<fair 0..1>[,<hours a minute>]]: the hour the NPC world is told (the beach's people keep hours: npc/beach_day.h) whatever the sky's clock says, how fine the day is, and how fast that hour runs on from there (0: it stands) - a morning's arrivals or an evening's leaving in one test run
     static const char* kBeachTest = std::getenv("VIBE_TEST_BEACH");
     float npc_hours = rt_.time_of_day, npc_fair = 1.0f - glm::clamp(env_->rain * 1.5f, 0.0f, 1.0f);
-    if (kBeachTest) { float h = 0.0f, fw = 1.0f; const int n = std::sscanf(kBeachTest, "%f,%f", &h, &fw); if (n >= 1) npc_hours = h; if (n >= 2) npc_fair = fw; }
+    if (kBeachTest) {
+        static float ran = 0.0f;
+        float h = 0.0f, fw = 1.0f, rate = 0.0f; const int n = std::sscanf(kBeachTest, "%f,%f,%f", &h, &fw, &rate);
+        ran += dt * rate / 60.0f;
+        if (n >= 1) npc_hours = std::fmod(h + ran, 24.0f);
+        if (n >= 2) npc_fair = fw;
+    }
     npc_->set_fair_weather(npc_fair);            // (few come to the beach in the rain)
     npc_->set_time_of_day(npc_hours);            // (the commuters' day: npc/commute.h; the beach's: npc/beach_day.h)
-    if (static const bool lg_beach = std::getenv("VIBE_LOG_BEACH") != nullptr; lg_beach && frame_number_ % 300 == 0) {
+    { glm::vec3 sp(0.0f); const bool there = beach_sound_place(sp) && globe::current().home; beach_music_tick(world_sound_.get(), there, sp, player_.eye_position(), npc_hours, dt); }      // (the bar's music: places/beach_music.cpp)
+    if (static const bool lg_beach = std::getenv("VIBE_LOG_BEACH") != nullptr; lg_beach && frame_number_ % 120 == 0) {
         const npc::World::BeachCount bc = npc_->beach_count();
-        log::infof("[beach] %.2f h, fair %.2f: %d on the beach (%d sitting), %d on the way home, %d at home", npc_hours, npc_fair, bc.here, bc.sitting, bc.leaving, bc.away);
+        log::infof("[beach] %.2f h, fair %.2f: %d on the beach (%d sitting), %d on the way home, %d at home; %d of their cars in the world (%d driving)", npc_hours, npc_fair, bc.here, bc.sitting, bc.leaving, bc.away, bc.cars, bc.cars_driving);
+        // (... and who is on the quarter's terrace - the car park, the street: every person and car there, what it does)
+        const float ty = places::home().origin("shoreside", glm::vec3(resi::kOriginX, resi::kOriginY, resi::kOriginZ)).y;
+        for (const npc::View& v : npc_views_)
+            if (!v.hidden && std::abs(v.pos.y - ty) < 1.5f && v.pos.x > resi::kBox[0] - 20.0f && v.pos.x < resi::kBox[2] && v.pos.z < resi::kBox[1] + 40.0f && (npc::dress_of(v.look) == npc::Dress::Beach || v.kind == npc::Kind::Car))
+                log::infof("[beach]   %s %d at %.1f %.1f: pose %d style %d act %d speed %.1f yaw %.2f", v.kind == npc::Kind::Car ? "car" : "person", int(v.id), v.pos.x, v.pos.z, int(v.pose), int(v.style), int(v.act), v.speed, v.yaw);
     }
     // (the server module steps it - server::Server::step_npc; a client's only moves its clock)
     // VIBE_NPC_BRAIN=0: the brain (npc/brain.h) switched off - every agent in full detail every step, as before it
@@ -1565,6 +1646,7 @@ void VulkanEngine::npc_pose(float dt) {
             // the bar, a head that looks about on a body that walks or stands, and on a plain
             // seat an upper body with a phone or one that sits at ease.
             auto is = [&](const char* nm) { return loop_nm && std::string(loop_nm) == nm; };
+                else if (v.style == 5 || v.style == 6) { fidgets = 0.3f; }      // (lying on a sunbed or a towel: the held pose, no seated clip over it)
             const int turn2 = turn(3, 9.5);
             if (v.pose == npc::Pose::Sit) {
                 fidgets = 1.0f;
@@ -1707,6 +1789,31 @@ void VulkanEngine::npc_pose(float dt) {
             in.seat_desk = true;
             in.seat_typing = desk_type[di];
             in.seat_back = desk_back[di];
+        } else if (v.pose == npc::Pose::Sit && (v.style == 5 || v.style == 6) && !loop_seat) {
+            // ON A SUNBED (style 5) or A TOWEL (6) - THE BEACH, second pass (the owner: "people sit bolt upright on
+            // sunbeds"): a held pose, no clip. The seat pose with the whole body tipped back about the hips and the
+            // trunk leaning further at the spine, so that the back lies along the raised backrest (make_beach.py
+            // sunbed: 32 degrees from level, the seat point on the mattress 0.22 m in front of its hinge) or nearly
+            // flat on a towel; the legs along the mattress, heels on it; the hands on the belly or beside the hips.
+            const bool towel = v.style == 6;
+            const float tip = glm::radians(towel ? 64.0f : 36.0f);
+            const glm::vec3 right(std::cos(v.yaw), 0.0f, std::sin(v.yaw)), up(0.0f, 1.0f, 0.0f);
+            const glm::vec3 y1 = up * std::cos(tip) - fwd * std::sin(tip), z1 = -fwd * std::cos(tip) - up * std::sin(tip);
+            const glm::vec3 at = v.pos + fwd * (towel ? 0.0f : 0.05f) + up * 0.105f;
+            const glm::mat4 hip(glm::vec4(right, 0.0f), glm::vec4(y1, 0.0f), glm::vec4(z1, 0.0f), glm::vec4(at, 1.0f));
+            const bool belly = (v.id % 3u) != 0u;
+            const glm::vec3 hl = belly ? v.pos - right * 0.10f - fwd * 0.10f + up * 0.30f : v.pos - right * 0.27f + fwd * 0.08f + up * 0.07f;
+            const glm::vec3 hr = belly ? v.pos + right * 0.07f - fwd * 0.06f + up * 0.31f : v.pos + right * 0.27f + fwd * 0.10f + up * 0.07f;
+            sit(hip, hl, hr, 1.0f);
+            in.seat_back = towel ? 14.0f : 22.0f;
+            // (the heels on the mattress - one leg a little drawn up on two in three - the toes up)
+            const glm::mat4 inv = glm::inverse(rf.model);
+            const float draw = (v.id % 3u) == 1u ? 0.16f : 0.0f;
+            auto pt = [&](glm::vec3 p) { return glm::vec3(inv * glm::vec4(p, 1.0f)); };
+            const glm::vec3 heel_l = v.pos - right * 0.11f + fwd * 0.88f, heel_r = v.pos + right * 0.12f + fwd * (0.86f - draw);
+            in.seat_feet = true;
+            in.seat_heel_l = pt(heel_l); in.seat_ball_l = pt(heel_l + up * 0.16f + fwd * 0.05f - right * 0.03f);
+            in.seat_heel_r = pt(heel_r); in.seat_ball_r = pt(heel_r + up * 0.16f + fwd * 0.05f + right * 0.03f);
             if (static const bool lg = std::getenv("VIBE_LOG_NPC") != nullptr; lg && frame_number_ % 300 == 0)
                 log::infof("[npc]   at a desk: person %d %s, the keyboard %.2f m in front of the hips, %.2f m to the side", int(v.id),
                            desk_do == 0 ? "types" : desk_do == 1 ? "reads" : desk_do == 2 ? "leans back" : "talks to the neighbour",

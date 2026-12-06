@@ -171,8 +171,12 @@ void World::Impl::link_road() {
 }
 
 int World::Impl::free_place(std::vector<Place>& v, const char* kind, bool random) {
+    // (not a place of THE BEACH - a site with sunbeds: its stools and chairs are its own guests', who take them with
+    //  free_in_zone. Without this the station's locals began the day on the beach bar's stools, 3 km from home.)
+    bool beach[256] = {};
+    for (const Place& s : seats) if (s.zone != 0 && s.kind == "sunbed") beach[s.zone] = true;
     std::vector<int> c;
-    for (size_t i = 0; i < v.size(); ++i) if (v[i].user < 0 && (!kind || v[i].kind == kind)) c.push_back(int(i));
+    for (size_t i = 0; i < v.size(); ++i) if (v[i].user < 0 && !beach[v[i].zone] && (!kind || v[i].kind == kind)) c.push_back(int(i));
     if (c.empty()) return -1;
     return c[size_t(random ? rng.pick(int(c.size())) : 0)];
 }
@@ -390,16 +394,39 @@ void World::populate(uint32_t seed, int traffic) {
         if (const std::vector<int> beds = shuffled(of_kind(w.seats, "sunbed")); !beds.empty()) {
             const std::vector<int> barman = of_kind(w.spots, "barman"), lifeguard = of_kind(w.spots, "lifeguard"), stools = shuffled(of_kind(w.seats, "stool"));
             int num = 0;
-            auto bather = [&](beachday::Who who, int seat, int spot) {
+            // (THE GUESTS' CARS, npc/beach_cars.h: as many as there are bays for, their agents after the site's people)
+            const beachcars::Park park{ w.bcars.mouth, w.bcars.into, w.bcars.length };
+            int n_cars = 0;
+            if (w.bcars.way_in.size() >= 2 && w.bcars.way_out.size() >= 2)
+                for (const glm::vec4& b : w.bcars.bays) if (beachcars::usable(park, glm::vec3(b)) && n_cars < beachday::kCars) ++n_cars;
+            std::vector<std::vector<int>> riders(size_t(std::max(n_cars, 0)));
+            auto bather = [&](beachday::Who who, int seat, int spot, int car = -1) {
                 const size_t n0 = w.agents.size();
                 add(Bather, seat, spot);
-                if (w.agents.size() > n0) { w.agents.back().b_who = uint8_t(who); w.agents.back().b_num = uint16_t(num); }
+                if (w.agents.size() > n0) {
+                    Agent& a = w.agents.back();
+                    a.b_who = uint8_t(who); a.b_num = uint16_t(car >= 0 ? beachday::kCarKey + uint32_t(car) : uint32_t(num));
+                    // (how the renderer tells them apart - npc.h Dress::Beach: bit 7 the staff, bit 3 the bartender)
+                    a.look = uint8_t(who == beachday::Barman ? (a.look | 0x88) : who == beachday::Lifeguard ? ((a.look | 0x80) & ~0x08) : (a.look & 0x7F));
+                    if (car >= 0) riders[size_t(car)].push_back(int(n0));
+                }
                 ++num;
             };
             if (!barman.empty()) bather(beachday::Barman, -1, barman[0]);
             if (!lifeguard.empty()) bather(beachday::Lifeguard, -1, lifeguard[0]);
-            for (int i = 0; i < beachday::kDayGuests; ++i) bather(beachday::Day, i < int(beds.size()) && i < beachday::kDayGuests * 2 / 3 ? beds[size_t(i)] : -1, -1);
-            for (int i = 0; i < beachday::kEveningGuests; ++i) bather(beachday::Evening, i < int(stools.size()) ? stools[size_t(i)] : -1, -1);
+            for (int i = 0; i < beachday::kDayGuests; ++i) bather(beachday::Day, i < int(beds.size()) && i < beachday::kDayGuests * 2 / 3 ? beds[size_t(i)] : -1, -1, beachday::car_of(beachday::Day, i, n_cars));
+            for (int i = 0; i < beachday::kEveningGuests; ++i) bather(beachday::Evening, i < int(stools.size()) ? stools[size_t(i)] : -1, -1, beachday::car_of(beachday::Evening, i, n_cars));
+            for (int k = 0; k < n_cars && int(w.agents.size()) < kMaxAgents; ++k) {
+                if (riders[size_t(k)].empty()) continue;
+                Agent c; c.kind = Kind::Car; c.cs = Parked; c.pose = Pose::Park; c.hidden = true; c.zone = zone;
+                c.b_car = true; c.b_who = uint8_t(beachday::car_who(k)); c.b_num = uint16_t(beachday::kCarKey + uint32_t(k));
+                c.look = uint8_t(w.zrng.pick(256));
+                { int kd = car_kind_pick(float((uint32_t(c.look) * 2654435761u) >> 24 & 255u) / 256.0f); if (!kCarKind[kd].station) kd = kSaloon; c.look = car_look(kd, c.look); }      // (a family's car: nothing too long for a bay)
+                c.pos = w.bcars.way_in.front() - glm::vec3(0.0f, 20000.0f, 0.0f); c.rear = c.pos;
+                const int me = int(w.agents.size());
+                for (size_t r = 0; r < riders[size_t(k)].size() && r < 3; ++r) { c.riders[r] = riders[size_t(k)][r]; w.agents[size_t(c.riders[r])].b_ride = me; w.agents[size_t(c.riders[r])].car_seat = int(r); }
+                w.agents.push_back(c);
+            }
         }
     }
     // THE BUS: its stops laid out on the road - at each place one on either side (the point of the
@@ -518,9 +545,11 @@ bool World::set_commute(const CommuteSetup& setup, int commuters) {
 }
 void World::set_time_of_day(float hours) { d_->hours = hours; }
 void World::set_fair_weather(float fair) { d_->fair = fair; }
+void World::set_beach_cars(const BeachCarSetup& setup) { d_->bcars = setup; }
 World::BeachCount World::beach_count() const {
     BeachCount c;
     for (const Agent& a : d_->agents) {
+        if (a.kind == Kind::Car && a.b_car && !a.hidden && a.gone <= 0.0f) { ++c.cars; if (a.cs == OnPath) ++c.cars_driving; }
         if (a.kind != Kind::Person || a.role != Bather || a.asleep) continue;
         if (a.b_away) ++c.away; else if (a.b_leave) ++c.leaving; else { ++c.here; if (a.pose == Pose::Sit) ++c.sitting; }
     }

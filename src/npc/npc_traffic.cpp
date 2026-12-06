@@ -1312,7 +1312,7 @@ void World::Impl::put_out(Agent& c) {
             const int nd = nodes.empty() ? -1 : nearest_node(p.pos);
             if (nd < 0 || glm::distance(p.pos, nodes[size_t(nd)].p) > 45.0f) p.leave = 40.0f;
         }
-        p.car = -1; p.role = Local; r = -1;
+        p.car = -1; if (p.role != Bather) p.role = Local; r = -1;      // (a beach guest stays one: he walks home - npc_beach.cpp)
     }
     c.out = 0;
 }
@@ -1329,7 +1329,8 @@ void World::Impl::car_leaves(Agent& c, float gone) {
         Agent& p = agents[size_t(r)];
         if (p.car == me) {
             p.car = -1; p.tasks.clear(); p.route.clear(); p.act = 0; p.at_node = -1;
-            if (p.hidden) { p.gone = std::max(gone, 1.0f); p.pos.y -= 20000.0f; } else { p.role = Local; }
+            if (p.role == Bather) { if (p.hidden) beach_away(p); }      // (a beach guest in it is at home; one outside walks - npc_beach.cpp)
+            else if (p.hidden) { p.gone = std::max(gone, 1.0f); p.pos.y -= 20000.0f; } else { p.role = Local; }
         }
         r = -1;
     }

@@ -8,6 +8,7 @@
 // A function of one line stays here; a new long one: declare it here, write it in the file of its subject.
 #pragma once
 #include "npc/npc.h"
+#include "npc/beach_cars.h"
 #include "npc/beach_day.h"
 #include "npc/brain.h"
 #include "npc/car_kinds.h"
@@ -35,6 +36,7 @@ constexpr float kWalk = 1.35f;              // m/s
 constexpr float kLane = 1.9f;               // a lane's middle, from the centre line
 constexpr float kCruise = 21.0f;            // m/s on the open road
 constexpr float kSiteSpeed = 4.2f;          // m/s on the site's ways
+constexpr float kBeachSeen = 45.0f;        // THE BEACH: nobody on foot appears or goes with a player this near (npc_people.cpp, npc_beach.cpp)
 constexpr float kBayRunUp = 8.8f;           // a bay can be turned into from the aisle when it lies this far along it (bay_curve)
 constexpr float kDecide = 90.0f;            // a car makes up its mind this far before the way in
 
@@ -126,6 +128,7 @@ struct Agent {
     uint8_t act = 0; float act_t = 0.0f; glm::vec3 aim{0.0f};      // an Act in progress (npc.h)
     glm::vec3 from{0.0f}; float settle = 1.0f;   // sitting down: where it stood, and how far down it is (0..1)
     uint8_t b_who = 0; uint16_t b_num = 0; bool b_away = false, b_leave = false;      // THE BEACH: who he is there (beachday::Who) and his number; at home; on his way home
+    int b_ride = -1, b_bay = -1; bool b_car = false; uint8_t b_st = 0; float b_f0 = 0.0f, b_f1 = 0.0f;      // ... the car he comes in (an agent; -1 on foot). A CAR of the beach's guests (npc_beach.cpp): its state (BeachCarSt), the stretch of its path it may drive at road speed
     int left_seat = -1; float left_at = -1e9f;   // the seat it last got up from, and when (World clock): not sat on again for kResitGap - ONE COMMITTED STAY
     // ---- a car
     CarState cs = Cruise;
@@ -306,6 +309,7 @@ struct World::Impl {
     // THE COMMUTERS (npc/commute.h): their own simulation, stepped with this world's; their views after the agents'
     Manoeuvre planner; PlanLand land;                // THE MANOEUVRE PLANNER every vehicle system asks (npc/manoeuvre.h), and the land it plans on
     float fair = 1.0f;                       // THE BEACH: how fine the day is (set_fair_weather)
+    BeachCarSetup bcars; std::vector<int> bcar_user;      // ... and the cars its guests come in (set_beach_cars; npc_beach.cpp), who stands in which of their bays
     std::unique_ptr<Commute> commute; int n_commuters = 0; float hours = 12.0f; uint32_t commute_seed = 1u;
     std::vector<Commute::Other> c_others;
     bool is_replica = false;
@@ -395,6 +399,19 @@ struct World::Impl {
     void beach_away(Agent& a);
     bool beach_step(Agent& a);               // (step_person: true = he is at home, nothing more to do)
     void think_beach(Agent& a, std::vector<Task>& plan);
+    // THE BEACH GUESTS' CARS (npc_beach.cpp; npc/beach_cars.h): a guest with a car (Agent::b_ride) is brought by it and
+    // leaves in it; the others walk in from the quarter's street and out again (beach_gate: where nobody sees them
+    // appear or go - never at the car park).
+    int beach_gate(uint8_t zone) const;
+    bool beach_car_ok(const Agent& c) const;                 // (the car is there to be used: not taken, not wrecked)
+    bool beach_car_brings(const Agent& a) const;             // (he is at home and his car will bring him)
+    bool beach_car_takes(Agent& a, std::vector<Task>& plan); // (his hours are over: the way to his car's door and in)
+    bool beach_car_step(Agent& c, float dt);                 // (step_car: true = nothing more to do this step)
+    void beach_car_end(Agent& c);                            // (at the end of its path: in its bay, or up at the highway)
+    void beach_car_home(Agent& c);                           // (out of the world, its people at home)
+    void beach_car_stand(Agent& c, int bay);                 // (in its bay, its people on the beach - the site woke)
+    void beach_cars_wake(uint8_t zone, bool awake);
+    float beach_car_speed(const Agent& c) const;
     void set_plan(Agent& a, std::vector<Task>& plan);
     bool hold_seat(Agent& a, const char* kind);
     bool hold_spot(Agent& a, const char* kind);

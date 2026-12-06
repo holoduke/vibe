@@ -5,6 +5,7 @@ jukebox two_lane_sweetheart.wav Two-Lane Sweetheart
 jukebox blue_plate_moon.wav Blue Plate Moon
 jukebox coast_highway_twist.wav Coast Highway Twist
 radio aisle_five_bossa.wav Aisle Five Bossa
+beachbar low_tide_bossa.wav Low Tide Bossa
 #
 # What each is, measured:
 #   drive_in_boogie: 110.1 s, peak -3.3 dBFS, RMS -16.5 dBFS, energy below 200 Hz 50 %, 200 Hz - 2 kHz 40 %, above 11 %, centre of the spectrum 837 Hz

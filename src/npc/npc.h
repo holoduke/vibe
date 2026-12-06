@@ -134,7 +134,7 @@ inline glm::vec3 desk_aim(glm::vec3 seat, float yaw) { return seat + glm::vec3(s
 enum class Dress : uint8_t { Soldier = 0, Garrison = 1, Civilian = 2, Technician = 3, Office = 4,
                              Medic = 5,        // (a paramedic of npc/medic.h: a high-vis jacket and green trousers with reflective bands)
                              Worker = 6,       // (the quarry's: a high-vis orange jacket with bands, work trousers, a hard hat - a site's "dress worker")
-                             Beach = 7 };      // (Shoreside's beach: the lightest there is - a T-shirt, shorts for the women; no swimwear exists)
+                             Beach = 7 };      // (Shoreside's beach: swimwear, some a shirt or a summer dress. Bit 7 of `look` set: its staff - bit 3 clear the lifeguard, set the bartender; player_body.cpp people_look)
 inline Dress dress_of(uint8_t look) { return Dress((look >> 4) & 7); }
 
 struct Road {
@@ -174,6 +174,14 @@ struct CommuteSetup {
     struct Bay { glm::vec3 p{0.0f}; float yaw = 0.0f; int aisle = -1; };
     std::vector<Bay>       bays;
     std::vector<glm::vec3> walk;
+};
+
+// THE BEACH GUESTS' CARS (World::set_beach_cars; npc/beach_cars.h has the geometry, npc_beach.cpp the driving).
+struct BeachCarSetup {
+    std::vector<glm::vec3> way_in, way_out;      // highway -> the car park's mouth; the mouth -> highway
+    std::vector<glm::vec3> walk;                 // who comes on foot: from the quarter's gate up the road's edge to where they appear and go (out of sight of the quarter)
+    glm::vec3 mouth{0.0f}; glm::vec2 into{0.0f, -1.0f}; float length = 0.0f;      // the car park's aisle (beachcars::Park)
+    std::vector<glm::vec4> bays;                 // x, y, z, yaw: the bays the guests' cars may stand in
 };
 
 class World {
@@ -241,8 +249,12 @@ public:
     void set_time_of_day(float hours);
     // THE BEACH (engine/beach.h): how fine the day is, 1 = fine .. 0 = rain or a storm - on a bad day few come.
     void set_fair_weather(float fair);
+    // ... and the cars some of its guests come in (npc/beach_cars.h; before populate): the way in from the highway to the
+    // car park's mouth and the way out again (points along the lane's middle, as driven), the car park, the bays they may
+    // use. Without it everybody comes on foot.
+    void set_beach_cars(const BeachCarSetup& setup);
     // ... and its census, for a log: who is on the sand or the deck now, who is on the way home, who is at home.
-    struct BeachCount { int here = 0, leaving = 0, away = 0, sitting = 0; };
+    struct BeachCount { int here = 0, leaving = 0, away = 0, sitting = 0; int cars = 0, cars_driving = 0; };
     BeachCount beach_count() const;
     // Logs of the commuters (VIBE_LOG_COMMUTE): what has happened since the last call (routes planned,
     // cars stuck), and a census - how many are where, how many wait, the step's cost.

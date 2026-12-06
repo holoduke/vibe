@@ -350,6 +350,7 @@ add_library(vibe_core STATIC
     src/engine/track_dress.cpp
     src/npc/npc.cpp
     src/npc/npc_people.cpp
+    src/npc/npc_beach.cpp
     src/npc/npc_traffic.cpp
     src/npc/npc_step.cpp
     src/npc/npc_crowd.cpp
@@ -614,6 +615,7 @@ add_library(vibe_engine STATIC
     src/engine/vk_engine/people/vehicle_space_world.cpp
     src/engine/vk_engine/places/quarry.cpp
     src/engine/vk_engine/places/works_depot.cpp
+    src/engine/vk_engine/places/beach_music.cpp
     src/engine/vk_engine/places/beach.cpp
     src/engine/vk_engine/places/race_track.cpp
     src/engine/vk_engine/places/race_game.cpp

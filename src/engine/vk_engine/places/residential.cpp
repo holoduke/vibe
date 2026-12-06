@@ -41,6 +41,7 @@
 #include "engine/mesh_lod.h"
 #include "engine/world_places.h"
 #include "engine/residential.h"
+#include "npc/beach_cars.h"
 #include "engine/vk_engine/road_join_fit.h"
 #include "engine/log.h"
 #include "engine/globe.h"
@@ -587,6 +588,12 @@ void VulkanEngine::resi_init() {
             const uint32_t hsh = (uint32_t(i) + 7u) * 2654435761u;
             const bool drive = int(i) < R.drives;
             if (((hsh >> 9) & 255u) > (drive ? 190u : 120u)) continue;
+            // (the bays the beach's guests park in stay free: npc/beach_cars.h, residential.h THE CAR PARK)
+            // (... and the bays next to them on either side: a car turning into its bay or backing out of it swings its nose over them)
+            if (!drive) {
+                const npc::beachcars::Park park{ b + glm::vec3(resi::kParkMouthX, resi::kStreetTop, resi::kParkMouthZ), glm::vec2(0.0f, -1.0f), resi::kParkLength };
+                if (npc::beachcars::usable(park, glm::vec3(R.bays[i])) || npc::beachcars::usable(park, glm::vec3(R.bays[i]) + glm::vec3(0.0f, 0.0f, resi::kBayPitch)) || npc::beachcars::usable(park, glm::vec3(R.bays[i]) - glm::vec3(0.0f, 0.0f, resi::kBayPitch))) continue;
+            }
             ResiCar c{};
             c.pos = glm::vec3(R.bays[i]); c.yaw = R.bays[i].w;
             c.kind = ((hsh >> 5) & 7u) == 3u ? 5 : int((hsh >> 17) % 5u);      // (5: the muscle car; the others as they stood before it came)

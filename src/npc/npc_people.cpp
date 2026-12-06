@@ -167,12 +167,15 @@ void World::Impl::zone_start(Agent& a) {
 // THE BEACH (2026-12-06; npc/beach_day.h is its rule, tests/test_beach.cpp): Shoreside's beach has people by
 // day, the bar its guests until late, nobody at night. Each has hours of his own (beachday::hours_of) and on a
 // bad day most stay at home (beachday::comes, set_fair_weather).
-//   * Who is not there is AT HOME: hidden, at the site's `bch_town` node (the quarter's car park).
-//   * When his hour comes he is at that node and walks down the stairs to the sand (or, when the site wakes
-//     because a player came near, he is where he would be by then: zone_start).
+//   * Who is not there is AT HOME: hidden, out of the world.
+//   * When his hour comes he COMES: by car with the two he shares it with (THE BEACH GUESTS' CARS, npc_beach.cpp:
+//     down the quarter's road, into a bay, out of the car, to the stairs), or on foot from the quarter's street
+//     (beach_gate: the far end of its north street - and only while no player is within kBeachSeen of it; he
+//     lives there). Or, when the site wakes because a player came near, he is where he would be by then (zone_start).
 //   * When his hours are over he first ENDS WHAT HE DOES - a sitter stays seated a little longer and gets up
-//     as anybody does, somebody standing turns to go - and walks back up to the car park. Nobody vanishes on
-//     the sand; nobody sits down and gets straight up (a seat he has just taken he keeps for 15 - 40 s).
+//     as anybody does, somebody standing turns to go - and goes the way he came: up the stairs, to his car and
+//     off in it, or on along the street until nobody sees him go. Nobody appears or vanishes on the sand or at
+//     the car park; nobody sits down and gets straight up (a seat he has just taken he keeps for 15 - 40 s).
 // The guests' day: the own sunbed most of the time (ONE COMMITTED STAY: stays_on), now and then a stool at the
 // bar, a table on the deck, the water's edge, a group on the wet sand, the court, the pier's rail.
 bool World::Impl::beach_here(const Agent& a) const { return beachday::present(beachday::Who(a.b_who), a.b_num, hours, fair); }
@@ -183,17 +186,24 @@ int World::Impl::beach_town(uint8_t zone) const {
 void World::Impl::beach_away(Agent& a) {
     release(a);
     a.tasks.clear(); a.route.clear(); a.act = 0; a.act_t = 0.0f; a.speed = a.walk_v = 0.0f; a.pose = Pose::Stand; a.style = 0;
-    a.hidden = true; a.b_away = true; a.b_leave = false;
-    if (const int town = beach_town(a.zone); town >= 0) { a.at_node = town; a.pos = nodes[size_t(town)].p; }
+    a.hidden = true; a.b_away = true; a.b_leave = false; a.car = -1; a.b_st = 0;
+    if (const int town = beach_gate(a.zone); town >= 0) { a.at_node = town; a.pos = nodes[size_t(town)].p; }
 }
 bool World::Impl::beach_step(Agent& a) {
     if (a.b_away) {
         if (!beach_here(a)) return true;
-        a.b_away = false; a.b_leave = false; a.hidden = false;        // (his hour: he is at the car park, on his way down)
-        a.tasks.clear(); a.route.clear(); a.pose = Pose::Stand; a.left_seat = -1;
-        if (const int town = beach_town(a.zone); town >= 0) { a.at_node = town; a.pos = nodes[size_t(town)].p; }
+        if (beach_car_brings(a)) return true;                           // (his car brings him: beach_car_step)
+        const int gate = beach_gate(a.zone);
+        // (on foot he comes down the road to the quarter's gate: he appears up the road, out of the quarter's sight - bcars.walk)
+        const bool far = gate >= 0 && bcars.walk.size() >= 2;
+        if (gate >= 0 && watched(far ? bcars.walk.back() : nodes[size_t(gate)].p, kBeachSeen)) return true;      // (not while somebody would see him appear)
+        a.b_away = false; a.b_leave = false; a.hidden = false;        // (his hour: he is in the street, on his way to the stairs)
+        a.tasks.clear(); a.route.clear(); a.pose = Pose::Stand; a.left_seat = -1; a.car = -1;
+        if (gate >= 0) { a.at_node = gate; a.pos = nodes[size_t(gate)].p; }
+        if (far) { a.pos = bcars.walk.back(); a.b_st = 2; }
         return false;
     }
+    if (a.hidden && a.car >= 0) return false;                           // (in his car, coming or going: step_person keeps him with it)
     const bool here = beach_here(a);
     if (a.b_leave && here) a.b_leave = false;                         // (the weather cleared: he stays after all)
     if (!a.b_leave && !here) {
@@ -208,11 +218,35 @@ bool World::Impl::beach_step(Agent& a) {
     return false;
 }
 void World::Impl::think_beach(Agent& a, std::vector<Task>& plan) {
-    if (a.b_leave || !beach_here(a)) {                 // home: up the stairs to the car park, and gone
-        const int town = beach_town(a.zone);
-        if (town < 0 || a.at_node == town) { beach_away(a); Task st; st.type = Stand; st.p = a.pos; st.yaw = a.yaw; st.time = 1.0f; plan.push_back(st); }
-        else { Task go; go.type = GoNode; go.a = town; plan.push_back(go); }
+    // ON THE ROAD beyond the gate (bcars.walk, from the gate up; b_st 1 = he went up it, 2 = he has to come down it):
+    // the points of it from where he is, up or down.
+    auto road = [&](bool up) {
+        const std::vector<glm::vec3>& W = bcars.walk;
+        size_t k = 0; float best = 1e30f;
+        for (size_t i = 0; i < W.size(); ++i) { const float d = glm::distance(W[i], a.pos); if (d < best) { best = d; k = i; } }
+        if (up) for (size_t i = k; i < W.size(); ++i) { Task t; t.type = GoPoint; t.p = W[i]; plan.push_back(t); }
+        else for (size_t i = k + 1; i-- > 0;) { Task t; t.type = GoPoint; t.p = W[i]; plan.push_back(t); }
+    };
+    const bool has_road = bcars.walk.size() >= 2;
+    if (a.b_leave || !beach_here(a)) {                 // home: up the stairs - to his car, or on along the street and up the road until nobody sees him go
+        if (beach_car_takes(a, plan)) return;
+        const int gate = beach_gate(a.zone);
+        Task st; st.type = Stand; st.p = a.pos; st.yaw = a.yaw; st.time = 1.0f;
+        if (gate < 0) { beach_away(a); plan.push_back(st); }
+        else if (a.b_st != 0 && has_road) {
+            if (glm::distance(a.pos, bcars.walk.back()) > 2.5f) { a.b_st = 1; road(true); }
+            else if (watched(a.pos, kBeachSeen)) { st.time = zrng.range(5.0f, 9.0f); st.style = 3; plan.push_back(st); }
+            else { beach_away(a); plan.push_back(st); }
+        }
+        else if (a.at_node != gate) { Task go; go.type = GoNode; go.a = gate; plan.push_back(go); }
+        else if (has_road) { a.b_st = 1; road(true); }
+        else if (watched(a.pos, kBeachSeen)) { st.time = zrng.range(5.0f, 9.0f); st.style = 3; plan.push_back(st); }      // (somebody is near: he stands there with his phone a moment longer)
+        else { beach_away(a); plan.push_back(st); }
         return;
+    }
+    if (a.b_st != 0) {                                 // (up the road: down it to the gate first)
+        a.b_st = 0;
+        if (has_road) { road(false); return; }
     }
     const float r = zrng.uni();
     auto seat_of = [&](const char* kind) { return free_in_zone(seats, kind, a.zone); };
@@ -258,6 +292,7 @@ void World::Impl::wake_zones() {
             if (near_) zone_start(a);
             else { release(a); a.tasks.clear(); a.route.clear(); a.act = 0; a.hidden = true; a.asleep = true; a.speed = a.walk_v = 0.0f; a.pose = Pose::Stand; }
         }
+        beach_cars_wake(uint8_t(z + 1), near_);      // (THE BEACH GUESTS' CARS: in their bays while their people are there - npc_beach.cpp)
     }
 }
 
@@ -996,7 +1031,7 @@ void World::Impl::step_person(Agent& a, float dt) {
         // (how it sits: at the bar on a stool; at a table eating or talking; plain on a bench)
         if (a.pose == Pose::Sit && t.a >= 0) {
             const std::string& k = seats[size_t(t.a)].kind;
-            a.style = k == "stool" ? 1 : (k == "booth" || k == "chair" || k == "picnic") ? uint8_t(2 + ((a.look >> 3) & 1)) : k == "desk" ? 4 : k == "meet" ? 3 : 0;
+            a.style = k == "sunbed" ? 5 : k == "towel" ? 6 : k == "stool" ? 1 :(k == "booth" || k == "chair" || k == "picnic") ? uint8_t(2 + ((a.look >> 3) & 1)) : k == "desk" ? 4 : k == "meet" ? 3 : 0;
             // (at a desk: where its keyboard is - the renderer puts the hands there)
             if (a.act == 0 && seats[size_t(t.a)].has_aim) a.aim = seats[size_t(t.a)].aim;
         }

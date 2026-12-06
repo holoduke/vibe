@@ -295,7 +295,7 @@ class Song:
             sig = string(voice, m, ms, s.vq(vel)) if isinstance(voice, str) else voice(m, ms, s.vq(vel), *kw.get('args', ()))
             s.put(bus, sig, s.T(bar, beat, raw) + i * spread, 1.0, human=0.003)
 
-def master(S, levels, sends, ir, wet=0.22, radio=False, fx=None):
+def master(S, levels, sends, ir, wet=0.22, radio=False, fx=None, bar=False):
     """levels: bus -> dB (its gated RMS against the others); sends: bus -> share sent to the room."""
     mix = np.zeros(S.n); snd = np.zeros(S.n); rep = []
     for b, x in S.bus.items():
@@ -311,6 +311,9 @@ def master(S, levels, sends, ir, wet=0.22, radio=False, fx=None):
     if radio:      # (a small set on a shelf: nothing below 250 Hz, nothing above 3.8 kHz, a little grit)
         y = eq(y, lambda f: 1.0 / np.sqrt(1.0 + (250.0 / f) ** 6) / np.sqrt(1.0 + (f / 3800.0) ** 6) * (1.0 + 0.6 * np.exp(-((np.log2(f / 1400.0)) / 0.8) ** 2)))
         drive = 2.2
+    elif bar:      # (two weatherproof speakers under a thatched roof: clean, no deep bass, a soft top)
+        y = eq(y, lambda f: 1.0 / np.sqrt(1.0 + (85.0 / f) ** 4) / np.sqrt(1.0 + (f / 8000.0) ** 6))
+        drive = 1.2
     else:          # (a jukebox: a 15 inch speaker in a wooden box, a valve amplifier)
         y = eq(y, lambda f: 1.0 / np.sqrt(1.0 + (48.0 / f) ** 4) / np.sqrt(1.0 + (f / 9500.0) ** 6) * (1.0 + 0.22 * np.exp(-((np.log2(f / 120.0)) / 0.7) ** 2))
                             * (1.0 - 0.12 * np.exp(-((np.log2(f / 3200.0)) / 0.6) ** 2)))
@@ -322,7 +325,7 @@ def master(S, levels, sends, ir, wet=0.22, radio=False, fx=None):
     cr = np.zeros(S.n); k = rng.integers(0, S.n, int(S.n / SR * 5.0)); cr[k] = rng.lognormal(0.0, 0.9, len(k)) * rng.choice((-1.0, 1.0), len(k))
     cr = conv(cr, np.exp(-np.arange(40) / 6.0)) * 10.0 ** (-50.0 / 20.0) + bandnoise(S.n, 800.0, 7000.0, 901) * 10.0 ** (-62.0 / 20.0)
     y = y / (gated_rms(y) + 1e-12) * 10.0 ** (-16.5 / 20.0)
-    if not radio: y = y + cr
+    if not radio and not bar: y = y + cr
     pk = float(np.max(np.abs(y)))
     if pk > 0.89: y *= 0.89 / pk
     nf = int(0.25 * SR); y[:nf] *= np.linspace(0.0, 1.0, nf); nt = int(1.2 * SR); y[-nt:] *= np.linspace(1.0, 0.0, nt) ** 2
@@ -681,20 +684,54 @@ def bossa():
     return master(S, {'drums': -16.0, 'perc': -20.0, 'bass': -10.0, 'keys': -11.5, 'vibes': -10.0},
                   {'drums': 0.1, 'perc': 0.2, 'bass': 0.05, 'keys': 0.35, 'vibes': 0.5}, room_ir(1.0, 300.0, 5000.0, seed=12), wet=0.2, radio=True)
 
+# ------------------------------------------------------------------ 6. the beach bar (2026-12-06)
+def beach():
+    """A slow bossa for the bar on Shoreside's beach: a nylon guitar's chords, vibes with the tune, a shaker; it loops."""
+    A_p = [('Dmaj7',), ('Em7', 'A7'), ('Dmaj7',), ('Bm7',), ('Em7',), ('A7',), ('Dmaj7',), ('Em7', 'A7')]
+    B_p = [('Gmaj7',), ('Gm6',), ('F#m7',), ('B7',), ('Em7',), ('E7',), ('Em7',), ('A7',)]
+    A_m = tune('F#5:2 A5:1 F#5:1 | G5:1.5 E5:.5 C#5:2 | r:1 F#5:1 A5:1 C#6:1 | B5:2 F#5:2 | G5:1.5 B5:.5 D6:2 | C#6:1 A5:1 G5:1 E5:1 | F#5:3 r:1 | r:2 E5:1 G5:1')
+    B_m = tune('B5:1.5 D6:.5 B5:2 | Bb5:1.5 D6:.5 G5:2 | A5:2 F#5:1 E5:1 | D#5:1 F#5:1 A5:2 | G5:1.5 E5:.5 B4:2 | G#4:1 B4:1 D5:1 E5:1 | D5:1.5 B4:.5 G4:2 | A4:1 C#5:1 E5:1 G5:1')
+    form = [('intro', A_p[4:], None), ('a', A_p, A_m), ('b', B_p, B_m), ('solo', A_p, None), ('a', A_p, A_m)]
+    S = Song('low_tide_bossa', 'Low Tide Bossa', 102.0, sum(len(f[1]) for f in form), seed=23, lead_in=0.3, tail=0.5)
+    rng = S.rng; bar = 0
+    for si, (sec, prog, mel) in enumerate(form):
+        for b, syms in enumerate(prog):
+            for p in range(8):
+                sym = syms[0] if (len(syms) == 1 or p < 4) else syms[1]
+                bt = p * 0.5
+                R = root_at(sym, 38)
+                if p in (0, 3, 4, 7): S.note('bass', 'bass', R if p in (0, 3) else (R + 7 if R + 7 <= 50 else R - 5), bar, bt, 0.9 if p in (0, 4) else 0.45, 0.8)
+                if p in ((0, 3, 6) if bar % 2 == 0 else (1, 4, 6)): S.strum('gtr', 'agtr', voicing(sym, 52, 4), bar, bt, 1.2, 0.55, spread=0.014)
+                S.hit('perc', shaker(p % 3), bar, bt, 0.85 if p % 2 == 1 else 0.5)
+                if p in ((0, 3, 6) if bar % 2 == 0 else (2, 5)): S.hit('perc', rim(), bar, bt, 0.45)
+                if p in (0, 3, 4, 7): S.hit('drums', kick(1), bar, bt, 0.55 if p in (0, 4) else 0.35)
+                if sec == 'solo' and p in (1, 2, 5, 6) and rng.random() < 0.8:      # (the tine piano wanders over the chords)
+                    v = voicing(sym, 66, 4)
+                    S.note('keys', epiano, v[int(rng.integers(0, 4))] + (12 if rng.random() < 0.2 else 0), bar, bt, 0.9, 0.6)
+            if sec in ('b', 'solo'):
+                for m in voicing(syms[0], 57, 3): S.note('keys', epiano, m, bar, 0, 3.6, 0.4)
+            if mel:
+                for (bt, d, m) in mel[b]:
+                    S.note('vibes', vibes, m, bar, bt + (0.0 if rng.random() < 0.75 else 0.5 if d > 1.0 else 0.0), d, 0.75)
+                    if si >= 3 and d >= 1.5: S.note('vibes', vibes, below(syms[0], m), bar, bt, d, 0.45)
+            bar += 1
+    return master(S, {'drums': -17.0, 'perc': -20.0, 'bass': -10.5, 'gtr': -11.0, 'keys': -14.0, 'vibes': -10.5},
+                  {'drums': 0.1, 'perc': 0.2, 'bass': 0.05, 'gtr': 0.3, 'keys': 0.4, 'vibes': 0.5}, room_ir(0.8, 300.0, 6000.0, seed=24), wet=0.16, bar=True)
+
 only = [a for a in sys.argv[sys.argv.index('--') + 1:]] if '--' in sys.argv else []
-songs = [('jukebox', rock), ('jukebox', country), ('jukebox', ballad), ('jukebox', surf), ('radio', bossa)]
+songs = [('jukebox', rock), ('jukebox', country), ('jukebox', ballad), ('jukebox', surf), ('radio', bossa), ('beachbar', beach)]
 lines = []
 for kind, fn in songs:
     if only and fn.__name__ not in only: continue
     info = fn()
     name = info.split(':')[0]
     title = {'drive_in_boogie': 'Drive-In Boogie', 'two_lane_sweetheart': 'Two-Lane Sweetheart', 'blue_plate_moon': 'Blue Plate Moon',
-             'coast_highway_twist': 'Coast Highway Twist', 'aisle_five_bossa': 'Aisle Five Bossa'}[name]
+             'coast_highway_twist': 'Coast Highway Twist', 'aisle_five_bossa': 'Aisle Five Bossa', 'low_tide_bossa': 'Low Tide Bossa'}[name]
     lines.append((kind, name, title, info))
 if not only:
     with open(os.path.join(OUT, 'playlist.txt'), 'w') as f:
         f.write('# The service station\'s music (tools/music/make_music.py made every note: nothing recorded, nothing copied).\n')
-        f.write('# <where> <file> <title>   - the jukebox plays its lines in turn; the radio loops its one\n')
+        f.write('# <where> <file> <title>   - the jukebox plays its lines in turn; the radio loops its one; beachbar: the bar on Shoreside\'s beach loops its one\n')
         for kind, name, title, info in lines: f.write('%s %s.wav %s\n' % (kind, name, title))
         f.write('#\n# What each is, measured:\n')
         for kind, name, title, info in lines: f.write('#   %s\n' % info)

@@ -149,6 +149,7 @@ void World::Impl::step_car(Agent& c, float dt) {
         return;
     }
     if (dt <= 0.25f) c.far_hold = std::max(0.0f, c.far_hold - dt);
+    if (c.b_car && beach_car_step(c, dt)) return;      // (THE BEACH GUESTS' CARS, npc_beach.cpp: at home, standing in its bay, taken - the driving is OnPath's, below)
     if (c.gone > 0.0f) { c.gone -= dt; if (c.gone <= 0.0f) { respawn(c); c.hidden = c.gone > 0.0f; } return; }
     if (c.spook > 0.0f) { c.spook -= dt; if (c.spook <= 0.0f && c.v_base > 0.0f) { c.v_want = c.v_base; c.v_base = 0.0f; } }      // (THE CROWD: a shot near - for a while faster on the road)
     const int me = int(&c - agents.data());
@@ -314,8 +315,8 @@ void World::Impl::step_car(Agent& c, float dt) {
             c.along = std::min(c.along + 0.2f, c.path_len);
         }
         const float left = c.path_len - c.along;
-        const bool last = c.leaving && c.legs.empty();          // the way out to the road: it does not stop at its end
-        float v = c.reverse ? 1.8f : kSiteSpeed;
+        const bool last = c.leaving && c.legs.empty() && !c.b_car;          // the way out to the road: it does not stop at its end (a beach guest's car does: beach_car_end)
+        float v = c.reverse ? 1.8f : c.b_car ? beach_car_speed(c) : kSiteSpeed;
         if (last) v = std::min(9.0f, kSiteSpeed + std::max(0.0f, 14.0f - left) * 0.35f);
         else v = std::min(v, std::sqrt(2.0f * 1.2f * std::max(left, 0.0f)) + 0.25f);
         if (c.spook > 0.0f && c.v_base <= 0.0f) v = 0.0f;      // (THE CROWD: a shot near - it stops where it is, the driver ducks)
@@ -393,7 +394,8 @@ void World::Impl::step_car(Agent& c, float dt) {
         { glm::vec3 d0; c.pos.y = poly_at(c.path, c.along, d0).y; }
         c.pose = c.driverless ? Pose::Park : Pose::Drive;
         if (!c.driverless && left <= (last ? 0.6f : 0.12f)) {
-            if (!c.leaving) { arrive(c); }
+            if (c.b_car && c.legs.empty()) { beach_car_end(c); }      // (THE BEACH GUESTS' CARS: in its bay, or up at the highway)
+            else if (!c.leaving) { arrive(c); }
             else if (!c.legs.empty()) { begin_leg(c); }
             else {                                   // back on the road
                 c.cs = Cruise; c.s = s_out; c.leaving = false; c.decided = true; c.reverse = false;

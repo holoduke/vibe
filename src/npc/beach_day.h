@@ -13,6 +13,19 @@ enum Who : int { Nobody = 0, Day = 1, Evening = 2, Barman = 3, Lifeguard = 4 };
 constexpr int kDayGuests = 26, kEveningGuests = 8;
 constexpr float kBarOpens = 9.5f, kBarCloses = 23.75f;        // the bartender's hours
 constexpr float kGuardFrom = 9.0f, kGuardTo = 19.0f;          // the lifeguard's
+// THE GUESTS' CARS (npc/beach_cars.h, npc_beach.cpp): the first kDayCars x kCarSeats day guests and the first
+// kEveningCars x kCarSeats evening guests come by car, three to a car; the others live in the quarter and walk.
+// Who shares a car shares its hours: their key (hours_of's k) is kCarKey + the car's number.
+constexpr int kDayCars = 4, kEveningCars = 2, kCars = kDayCars + kEveningCars, kCarSeats = 3;
+constexpr uint32_t kCarKey = 1000u;
+// The car guest number i of his kind comes in (0 .. kCars - 1), -1 = on foot; `cars`: how many cars there are bays for.
+inline int car_of(int who, int i, int cars = kCars) {
+    int c = -1;
+    if (who == 1 && i >= 0 && i < kDayCars * kCarSeats) c = i / kCarSeats;                               // (Day)
+    if (who == 2 && i >= 0 && i < kEveningCars * kCarSeats) c = kDayCars + i / kCarSeats;                // (Evening)
+    return c >= 0 && c < cars ? c : -1;
+}
+inline int car_who(int car) { return car < kDayCars ? 1 : 2; }       // (whose car: the day's guests' or the evening's)
 struct Hours { float from, to; };
 inline float hash01(uint32_t k, uint32_t salt) {
     uint32_t h = (k + 1u) * 2654435761u ^ (salt * 0x9E3779B9u + 0x7F4A7C15u);

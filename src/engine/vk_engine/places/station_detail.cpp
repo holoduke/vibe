@@ -370,7 +370,9 @@ void VulkanEngine::stdet_parts(std::vector<const CastleMeshGpu*>& out) const {
     for (const auto& p : stdet_->parts) if (stdet_->zones[size_t(p.zone)].on) out.push_back(&p.g);
 }
 
+void beach_music_stop(WorldSound* ws);      // (places/beach_music.cpp: the other music stream - stopped here too, before the sound engine goes)
 void VulkanEngine::stdet_destroy() {
+    beach_music_stop(world_sound_.get());
     if (!stdet_) return;
     StationDetailState& D = *stdet_;
     if (world_sound_) {
