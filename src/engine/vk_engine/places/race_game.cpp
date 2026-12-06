@@ -113,7 +113,7 @@ struct RaceCar {
     race::Progress prog;
     int   tune = 0;
     Job   job = Job::None;
-    float job_t = 0.0f, wait_t = 0.0f;
+    float job_t = 0.0f, wait_t = 0.0f, hit_cool = 0.0f;
     race::DriverOut out;               // what its driver wants now
     float s = 0.0f, d = 0.0f; bool on_line = false;
 };
@@ -375,6 +375,7 @@ void VulkanEngine::minigame_drive(float dt) {
         const bool autopilot = player && test_mode() && g.M.phase == mg::Phase::Running && g.hold_t <= 0.0f && !c.prog.finished;
         // (held: the count, or just put back on the track)
         if (player && (g.M.phase == mg::Phase::Countdown || g.hold_t > 0.0f)) { physics_->vehicle_input(0.0f, 0.0f, 1.0f, 1.0f, dt, 0.0f); return; }
+        if (player && test_mode() && c.prog.finished && g.hold_t <= 0.0f) { physics_->vehicle_input(0.0f, 0.0f, 0.8f, 0.0f, dt, 0.0f); return; }      // (a test: over the line, the autopilot stops)
         if (autopilot || (!player && c.who >= 0 && c.who < kPeople && (c.job == Job::Home || c.job == Job::Dock)))
             physics_->vehicle_input(c.out.throttle, c.out.steer, c.out.brake, c.out.hand, dt, std::max(c.out.throttle, 0.0f));
         return;
@@ -579,6 +580,10 @@ void VulkanEngine::minigame_tick(float dt) {
 
     // ---- THE CARS: what each one's driver wants, and the ones with their own physics stepped
     g.order = race::places({ g.car[0].prog, g.car[1].prog, g.car[2].prog, g.car[3].prog }, g.C);
+    if (g.M.phase == mg::Phase::Finished) {        // (the board follows the ones still out)
+        g.result = g.order;
+        for (int i = 0; i < race::kCars; ++i) { const race::Progress& P = g.car[size_t(i)].prog; g.res_fin[size_t(i)] = P.finished; g.res_time[size_t(i)] = P.finish_t; g.res_best[size_t(i)] = P.best_lap; }
+    }
     std::array<race::Solid, race::kCars> solid;
     std::array<race::Other, race::kCars> where;
     for (int i = 0; i < race::kCars; ++i) {
@@ -648,6 +653,13 @@ void VulkanEngine::minigame_tick(float dt) {
         std::vector<race::Solid> walls;
         for (int j = 0; j < race::kCars; ++j) if (j != i) { others.push_back(where[size_t(j)]); walls.push_back(solid[size_t(j)]); }
         const race::DriverIn din = in_of(J);
+        if (g.truck.phase != 0) {        // (the crew's pickup on the track: a car as any other to them)
+            race_track::Near tn;
+            if (race_track::nearest(T, g.truck.pos.x, g.truck.pos.z, 30.0f, tn)) others.push_back({ tn.s, tn.d, g.truck.speed });
+            race::Solid S; S.body = glm::rotate(glm::translate(glm::mat4(1.0f), g.truck.pos), -g.truck.yaw, glm::vec3(0, 1, 0)); S.lo = glm::vec3(-1.0f, 0.2f, -2.7f); S.hi = glm::vec3(1.0f, 1.8f, 2.7f);
+            const glm::vec2 tv = dir_of(g.truck.yaw) * g.truck.speed; S.vel = glm::vec3(tv.x, 0.0f, tv.y); S.key = 9;
+            walls.push_back(S);
+        }
         const float speed = glm::length(glm::vec2(din.vel.x, din.vel.z));
         race::DriverOut o; o.brake = 1.0f; o.hand = 1.0f;
         const bool race_on = racing && g.M.phase != mg::Phase::Countdown && !c.prog.finished && c.job == Job::None;
@@ -731,7 +743,12 @@ void VulkanEngine::minigame_tick(float dt) {
         J.posed = true; J.brake_in = o.brake;
         jeep_place(J, prev, dt);
         // (blows dent it as they dent the player's)
-        if (cdmg_) for (cage_car::Hit& h : c.sim->hits()) { if (h.fresh && h.closing > 3.0f && h.other != 0) cdmg_->hit(J, h.point, h.normal, h.closing, h.slide, "a race car"); h.fresh = false; }
+        // (one crash, one blow: the hardest fresh contact of the frame, and none for half a second after it)
+        c.hit_cool = std::max(0.0f, c.hit_cool - dt);
+        const cage_car::Hit* worst = nullptr;
+        for (cage_car::Hit& h : c.sim->hits()) { if (h.fresh && h.other != 0 && h.closing > 3.5f && (!worst || h.closing > worst->closing)) worst = &h; }
+        if (cdmg_ && worst && c.hit_cool <= 0.0f) { cdmg_->hit(J, worst->point, worst->normal, worst->closing, worst->slide, "a race car"); c.hit_cool = 0.5f; }
+        for (cage_car::Hit& h : c.sim->hits()) h.fresh = false;
     }
 
     // ---- THE CREW: fetch what has no driver, look every car over on its slot
@@ -785,6 +802,7 @@ void VulkanEngine::minigame_tick(float dt) {
             if (c.job_t > (bad ? 5.0f : 1.2f)) {
                 if (bad) { car_damage_reset(J); put_on_track(c, c.on_line ? c.s : g.slot_s[3] - 45.0f, c.on_line ? c.d : 0.0f, "righted and mended by the crew"); --c.prog.resets; }
                 take_wheel(c, who); P.task = -1; c.drv = race::Driver{}; c.slot = -1; c.job = Job::Home;
+                say("a mechanic takes %s's car back to the grid", who_name(i));
             }
         } else if (c.job == Job::Check) {
             if (who < 0) { who = free_crew(); if (who < 0) continue; g.people[size_t(who)].task = i; }
@@ -799,6 +817,8 @@ void VulkanEngine::minigame_tick(float dt) {
             if (c.job_t > need) { car_damage_reset(J); c.job = Job::Done; P.task = -1; P.pose = npc::Pose::Stand; }
         }
     }
+    if (log_on() && resetting && frame_number_ % 300 == 0)
+        for (int i = 0; i < race::kCars; ++i) { const RaceCar& c = g.car[size_t(i)]; if (c.job != Job::Done) say("  %s's car: %s, who %d, at %.0f m of the lap, %.1f m off the line, %.1f m/s, throttle %.1f brake %.1f%s", who_name(i), job_name(c.job), c.who, double(g.C.rel(c.s)), double(c.d), double(glm::length(JS(c).st.velocity)), double(c.out.throttle), double(c.out.brake), c.J == jeep_ ? " (physics)" : ""); }
     // (the mechanics with nothing to do: back to the pit)
     for (int k = kRacers; k < kPeople; ++k) {
         Person& P = g.people[size_t(k)];
@@ -1041,7 +1061,7 @@ void VulkanEngine::minigame_hud() {
             const ImU32 col = me ? white : dim;
             text(f1, 32.0f * s, ImVec2(x + 28.0f * s, ry), k == 0 ? amber : col, race::place_name(k));
             text(f1, 32.0f * s, ImVec2(x + 120.0f * s, ry), col, who_name(i));
-            text(f0, 26.0f * s, ImVec2(x + 300.0f * s, ry + 4.0f * s), col, g.res_fin[size_t(i)] ? race::time_text(g.res_time[size_t(i)]).c_str() : "DNF");
+            text(f0, 26.0f * s, ImVec2(x + 300.0f * s, ry + 4.0f * s), col, g.res_fin[size_t(i)] ? race::time_text(g.res_time[size_t(i)]).c_str() : "STILL OUT");
             text(f0, 26.0f * s, ImVec2(x + 420.0f * s, ry + 4.0f * s), col, race::time_text(g.res_best[size_t(i)]).c_str());
             text(f0, 26.0f * s, ImVec2(x + 540.0f * s, ry + 4.0f * s), k == 0 ? green : col, mg::cash_text(mg::prize_for(g.def, k, g.res_fin[size_t(i)])).c_str());
         }
