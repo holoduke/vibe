@@ -1,0 +1,52 @@
+# The trailer's cut (tools/video/edit.sh): <clip> <from s> <length s> [rev] [x<speed>] [flash] [bright]
+# The music (120 BPM): a bar every 2 s from 0.23 s; the drops at 10.23, 34.23 and 74.23 s; the last boom at ~104 s.
+# ---- the open: the loading screen, then the planet down to the castle
+loader     1.00  6.23
+space      1.00  4.00  x1.5 rev
+# ---- calm (4 s a shot)
+castle     0.50  4.00  flash
+river      0.30  4.00
+bridge     0.50  4.00
+fall       0.20  4.00
+sea        0.50  4.00
+mountain2  0.50  4.00
+# ---- the drop: driving and flying (2 s a shot)
+drive      0.50  2.00  flash
+side       0.50  2.00
+race       0.50  2.00
+race2      0.50  2.00
+jump2      1.60  2.00
+tyres      1.30  2.00
+hill       0.50  2.00
+skid       2.20  2.00
+rainnight  0.50  2.00
+takeoff    1.00  2.00
+plane      1.00  2.00
+jet        1.00  2.00
+bomb2      0.20  2.00
+rocketride 1.00  2.00
+cockpit    0.50  2.00
+flowers2   1.00  2.00
+# ---- the people
+walk       0.50  2.00
+bar        1.00  2.00
+busstop    0.50  2.00
+station    1.50  2.00
+# ---- the world (2 s a shot)
+interchange 0.50 2.00  flash
+shoreside  0.50  2.00
+hospital   0.50  2.00
+airfield   0.50  2.00
+night      0.00  2.00  bright
+tow        6.00  2.00
+repair     1.00  2.00  x2
+seasons    2.60  2.00  x2
+# ---- crashes
+crashwheel 1.40  2.00
+crashroof  1.60  2.00
+crashglass 1.20  2.00
+crashfire  0.20  2.00
+# ---- the launch (into the last boom), the title
+rocketlow  6.40  2.00
+rocketwide 6.80  4.00
+title      5.77

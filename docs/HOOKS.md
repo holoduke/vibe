@@ -6,7 +6,7 @@ reads (tests, measurements, opt-outs): `VIBE_X=1 build/vibe.exe`, or `VAR=val` a
 file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of them (search the name there).
 `tests/test_hooks.cpp` fails while this table and the code name different hooks.
 
-961 hooks.
+964 hooks.
 
 | Hook | Read in (`src/`) | What the code says | Told in `ARCHITECTURE.md` under |
 |---|---|---|---|
@@ -146,6 +146,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_LOADER_FPS` | `engine/vk_engine/loader_screen.cpp` |  | The loading screen (2026-12-03) |
 | `VIBE_LOADER_LINGER` | `engine/vk_engine/loader_screen.cpp` | VIBE_LOADER_LINGER=<seconds>: the loading screen stays that long after the work is done (to watch the clips take turns) | The loading screen (2026-12-03) |
 | `VIBE_LOADER_SEED` | `engine/vk_engine/loader_early.cpp` | VIBE_LOADER_SEED=<n>: the clips in a fixed order (else a new shuffle every start) | The loading screen (2026-12-03) |
+| `VIBE_LOADER_SEQ` | `engine/vk_engine/loader_early.cpp` | VIBE_LOADER_SEQ=<prefix>: every painted picture to <prefix>.NNNNN.ppm, its time (s) on a line of <prefix>.txt (trailer captures) |  |
 | `VIBE_LOADER_SHOT` | `engine/vk_engine/loader_screen.cpp` | VIBE_LOADER_SHOT=<file.ppm>: the loading screen's last picture to a file | The loading screen (2026-12-03) |
 | `VIBE_LOADER_STILL` | `engine/vk_engine/loader_early.cpp` |  | The loading screen (2026-12-03) |
 | `VIBE_LOADER_VULKAN` | `engine/vk_engine/loader_early.cpp` |  | The loading screen (2026-12-03) |
@@ -672,7 +673,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_SCAN_CUTS` | `engine/vk_engine/places/world.cpp` |  | The water reviewed (2026-11-26, late) |
 | `VIBE_SCATTER_HILL_OCCL` | `engine/vk_engine/render/world_render.cpp` | VIBE_SCATTER_HILL_OCCL=1: plant cells behind a hill left out again (the old CPU test) | World sound and live engines (2026-11-30) |
 | `VIBE_SEA_GRID_PX` | `engine/vk_engine/water/water_grid.cpp` | grid cell, pixels (2026-11-28: 8 -> 4, the crests were flat facets, "blocky waves"; 2026-12-01: 4 -> 2 - a steep wave's face seen from the front was still fa... |  |
-| `VIBE_SEA_GRID_STRIP` | `engine/vk_engine/water/water_grid.cpp` |  | The renderer round of 2026-12-04: measured first, then three fixes |
+| `VIBE_SEA_GRID_STRIP` | `engine/vk_engine/water/water_grid.cpp` | VIBE_SEA_GRID_STRIP=0: the list of six vertices a cell, as before 2026-12-05 (strips are the default) | The renderer round of 2026-12-04: measured first, then three fixes |
 | `VIBE_SECURITY_CAM` | `engine/vk_engine/people/security_world.cpp` | VIBE_SECURITY_CAM=1: the eye by the first unit at a scene; =<s1>[,<s2>..]: pictures of its officer that long after | World sound and live engines (2026-11-30) |
 | `VIBE_SERIAL_FRAMES` | `engine/vk_engine/render/frame.cpp` |  |  |
 | `VIBE_SHADER_OVERRIDE_DIR` | `engine/vk_pipelines.cpp` |  | First start: shaders compile while you play |

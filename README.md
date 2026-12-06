@@ -9,6 +9,13 @@ The goal is see how far you can get with AI. Feel free to let your agent work on
 
 Important: This engine was written by AI for humans. No code was (and never will be) seen by humans in development. Same for object, sounds, animations and level design. Everything is done by prompts only
 
+## Trailer
+
+[![Vibe - Chapter 1: The Launch: the trailer (click to play the full video)](docs/video/teaser.webp)](docs/video/trailer.mp4)
+
+**[Watch the trailer: Vibe - Chapter 1: The Launch](docs/video/trailer.mp4)** (1080p60, about 2 minutes). Every shot is
+the game itself, recorded with its test hooks (`tools/video/`); the music is original, made for it with a music model.
+
 ![Vibe: the loading screen - the rocket on its launch pad, the forest by the river, a waterfall and the coast highway as drawn panels](docs/screenshots/splash.jpg)
 
 ![Vibe game engine: soldiers running beside a jeep on the lane along the river (Vulkan, C++)](docs/screenshots/lane_soldiers_jeep.jpg)

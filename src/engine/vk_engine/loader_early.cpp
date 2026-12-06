@@ -824,6 +824,25 @@ void paint_loop() {
                 text(font_small, L.margin + lw + int(float(L.fs_small) * 0.7f), ty, mix(200, 204, 212), sh.tip, false, false);
             }
             BitBlt(dc, 0, y_from, W, H - y_from, back.dc, 0, y_from, SRCCOPY);
+            // VIBE_LOADER_SEQ=<prefix>: every painted picture to <prefix>.NNNNN.ppm, its time (s) on a line of <prefix>.txt (trailer captures)
+            if (static const char* seq = std::getenv("VIBE_LOADER_SEQ"); seq && back.ok()) {
+                static int seq_n = 0;
+                GdiFlush();
+                char fn[512];
+                std::snprintf(fn, sizeof(fn), "%s.%05d.ppm", seq, seq_n++);
+                if (std::FILE* f = std::fopen(fn, "wb")) {
+                    std::fprintf(f, "P6\n%d %d\n255\n", W, H);
+                    std::vector<unsigned char> row(size_t(W) * 3);
+                    for (int y = 0; y < H; ++y) {
+                        const uint32_t* src = back.bits + size_t(y) * size_t(W);
+                        for (int x = 0; x < W; ++x) { row[size_t(x) * 3] = (unsigned char)((src[x] >> 16) & 255); row[size_t(x) * 3 + 1] = (unsigned char)((src[x] >> 8) & 255); row[size_t(x) * 3 + 2] = (unsigned char)(src[x] & 255); }
+                        std::fwrite(row.data(), 1, row.size(), f);
+                    }
+                    std::fclose(f);
+                }
+                std::snprintf(fn, sizeof(fn), "%s.txt", seq);
+                if (std::FILE* f = std::fopen(fn, "a")) { std::fprintf(f, "%.4f\n", t); std::fclose(f); }
+            }
             const double done = seconds_now();
             if (g_early.first_paint.load() < 0.0) g_early.first_paint.store(done);
             if (last_paint >= 0.0 && done - last_paint > g_early.longest_gap.load()) g_early.longest_gap.store(done - last_paint);

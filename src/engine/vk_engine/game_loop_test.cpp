@@ -432,9 +432,9 @@ void VulkanEngine::loop_test_input(InputFrame& in, float frame_dt, bool autodemo
                     player_.yaw = std::atan2(d.x, -d.z);
                     player_.pitch = std::atan2(d.y, glm::length(glm::vec2(d.x, d.z)));
                 };
-                if (!std::strcmp(kind, "orbit") && v.size() >= 9) {
+                if (!std::strcmp(kind, "orbit") && v.size() >= 8) {
                     const glm::vec3 c(v[1], v[2], v[3]);
-                    const float a = glm::radians(v[7] + v[8] * t);
+                    const float a = glm::radians(v[6] + v[7] * t);      // (2026-12-05: the numbers were read one place on: the orbit never moved)
                     player_.position = c + glm::vec3(std::sin(a) * v[4], v[5], std::cos(a) * v[4]);
                     look_at(c);
                 } else if (!std::strcmp(kind, "dolly") && v.size() >= 8) {
@@ -454,7 +454,32 @@ void VulkanEngine::loop_test_input(InputFrame& in, float frame_dt, bool autodemo
                     player_.position = at(k);
                     look_at(at(k + 0.06f) + (player_.eye_position() - player_.position));
                 }
+                // (trailer moves)
+                //   rise,<from>,<seconds>,x0,y0,z0,x1,y1,z1,lx,ly,lz
+                //         a climb even in the logarithm of the height (the ground to space; played backwards:
+                //         space to a close-up), eased at both ends, looking at l
+                //   pathat,<from>,<seconds>,lx,ly,lz,x,y,z,...   (2 .. 12 points)
+                //         through the points like path, looking at l all the way (a drone passing a subject)
+                else if (!std::strcmp(kind, "rise") && v.size() >= 11) {
+                    float k = glm::clamp(t / std::max(v[1], 0.01f), 0.0f, 1.0f);
+                    k = k * k * (3.0f - 2.0f * k);
+                    const float ly0 = std::log(std::max(v[3], 1.0f)), ly1 = std::log(std::max(v[6], 1.0f));
+                    const float y = std::exp(glm::mix(ly0, ly1, k));
+                    const float u = std::abs(ly1 - ly0) > 1e-4f ? (std::log(y) - ly0) / (ly1 - ly0) : k;
+                    player_.position = glm::vec3(glm::mix(v[2], v[5], u), y, glm::mix(v[4], v[7], u));
+                    look_at(glm::vec3(v[8], v[9], v[10]));
+                } else if (!std::strcmp(kind, "pathat") && v.size() >= 11) {
+                    const int n = std::min(int(v.size() - 5) / 3, 12);
+                    auto pt = [&](int i) { i = glm::clamp(i, 0, n - 1); return glm::vec3(v[size_t(5 + i * 3)], v[size_t(6 + i * 3)], v[size_t(7 + i * 3)]); };
+                    const float k = glm::clamp(t / std::max(v[1], 0.01f), 0.0f, 1.0f);
+                    const float x = k * float(n - 1);
+                    const int i = std::min(int(x), n - 2); const float u = x - float(i);
+                    const glm::vec3 p0 = pt(i - 1), p1 = pt(i), p2 = pt(i + 1), p3 = pt(i + 2);
+                    player_.position = 0.5f * ((2.0f * p1) + (p2 - p0) * u + (2.0f * p0 - 5.0f * p1 + 4.0f * p2 - p3) * u * u + (3.0f * p1 - p0 - 3.0f * p2 + p3) * u * u * u);
+                    look_at(glm::vec3(v[2], v[3], v[4]));
+                }
                 hold_pos = player_.position;
+                if (frame_number_ % 120 == 0) log::infof("[shotcam] %s frame %llu t %.2f pos (%.1f %.1f %.1f) yaw %.3f pitch %.3f", kind, (unsigned long long)frame_number_, double(t), double(player_.position.x), double(player_.position.y), double(player_.position.z), double(player_.yaw), double(player_.pitch));
             }
 
             player_.velocity = glm::vec3(0.0f);
