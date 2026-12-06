@@ -52,6 +52,9 @@
 #include "engine/net/join_state.h"
 #include "engine/physics_world.h"
 #include "engine/highway.h"
+#include "engine/region_tile.h"
+#include "engine/jobs.h"
+#include "engine/cpu_prof.h"
 
 #include <algorithm>
 #include <cmath>
@@ -61,6 +64,8 @@
 #include <string>
 #include <chrono>
 #include <thread>
+#include <future>
+#include <tuple>
 
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
@@ -74,7 +79,7 @@ using prop_break::Phase;
 using prop_break::Source;
 
 constexpr float kKeep = 900.0f, kBring = 700.0f;      // a piece is freed beyond kKeep from the eye, brought back within kBring
-constexpr size_t kMaxPieces = 96;
+constexpr size_t kMaxPieces = 256;      // (2026-12-06: 96 before the race track was dressed - a car through a bale wall and a row of cones is thirty pieces)
 
 bool log_on() { static const bool l = std::getenv("VIBE_LOG_BREAK") != nullptr; return l; }      // VIBE_LOG_BREAK=1: every break, the car's loss, the piece's way to rest
 bool off() { static const bool o = std::getenv("VIBE_NO_BREAK") != nullptr; return o; }           // VIBE_NO_BREAK=1: nothing breaks (as before)
@@ -166,7 +171,7 @@ void hole_meshes(const roadside::Item& it, const prop_break::State* st, std::vec
 }
 
 // ---------------------------------------------------------------- THE RACE TRACK'S PIECES
-struct TrackThing { uint32_t id; Kind kind; int kit; glm::vec3 base, ax, az; int cell; int col; };      // (col: its walkers' box in Level::aabbs, -1 none)
+struct TrackThing { uint32_t id; Kind kind; int kit; glm::vec3 base, ax, az; int cell; int col; float lift; };      // (col: its walkers' box in Level::aabbs, -1 none; lift: what of base.y is over the ground)
 struct TrackCell { int cx, cz; std::vector<int> things; };
 std::vector<TrackThing> g_tt;
 std::vector<TrackCell> g_tcells;
@@ -175,12 +180,16 @@ std::vector<std::vector<game::LevelMesh>> g_tkit;
 std::vector<glm::vec3> g_tkit_lo, g_tkit_hi;
 uint32_t g_tcount[3] = {};
 constexpr float kTrackCell = 128.0f;
+// (the track's things put on the ground as drawn: RoadBreakState::track_seat)
+struct TrackSeat { std::vector<float> y; };
+std::future<TrackSeat> g_tseat_job;
+bool g_tseated = false; const void* g_tseat_regions = nullptr;
 
 }  // namespace
 
 namespace roadside {
 
-void track_add(Source src, Kind kind, const std::string& name, const std::vector<game::LevelMesh>& meshes, glm::vec3 base, glm::vec3 ax, glm::vec3 az, int walk_col) {
+void track_add(Source src, Kind kind, const std::string& name, const std::vector<game::LevelMesh>& meshes, glm::vec3 base, glm::vec3 ax, glm::vec3 az, int walk_col, float lift) {
     if (std::getenv("VIBE_NO_BREAK")) return;
     int k;
     if (auto f = g_tkit_by_name.find(name); f != g_tkit_by_name.end()) k = f->second;
@@ -191,7 +200,7 @@ void track_add(Source src, Kind kind, const std::string& name, const std::vector
         g_tkit_lo.push_back(lo); g_tkit_hi.push_back(hi);
     }
     const int si = std::clamp(int(src) - int(Source::TrackPost), 0, 2);
-    TrackThing t{ prop_break::make_id(src, g_tcount[si]++), kind, k, base, ax, az, -1, walk_col };
+    TrackThing t{ prop_break::make_id(src, g_tcount[si]++), kind, k, base, ax, az, -1, walk_col, lift };
     const int cx = int(std::floor(base.x / kTrackCell)), cz = int(std::floor(base.z / kTrackCell));
     for (size_t c = 0; c < g_tcells.size(); ++c) if (g_tcells[c].cx == cx && g_tcells[c].cz == cz) { t.cell = int(c); break; }
     if (t.cell < 0) { t.cell = int(g_tcells.size()); g_tcells.push_back({ cx, cz, {} }); }
@@ -207,8 +216,10 @@ static const TrackThing* track_thing(uint32_t id) {
 static Item track_item_of(const TrackThing& t) {
     Item it; it.id = t.id; it.kind = t.kind; it.o = t.base; it.ax = t.ax; it.az = t.az;
     const glm::vec3 lo = g_tkit_lo[size_t(t.kit)], hi = g_tkit_hi[size_t(t.kit)];
-    if (t.kind == Kind::MarkerPost) {
-        it.posts = 1; it.post_x[0] = 0.5f * (lo.x + hi.x); it.post_r = std::max(0.03f, 0.5f * std::min(hi.x - lo.x, hi.z - lo.z));
+    if (prop_break::is_post(t.kind)) {
+        // (a flag pole's pennant and a light pole's arm are not its post: those two by their kit's numbers)
+        it.posts = 1; it.post_x[0] = t.kind == Kind::MarkerPost ? 0.5f * (lo.x + hi.x) : 0.0f;
+        it.post_r = t.kind == Kind::FlagPole ? 0.03f : t.kind == Kind::LightPole ? 0.09f : std::max(0.03f, 0.5f * std::min(hi.x - lo.x, hi.z - lo.z));
         it.post_y0 = 0.0f; it.post_y1 = hi.y;
     } else {
         it.posts = 0;
@@ -248,14 +259,18 @@ glm::vec3 track_cell_middle(int c) {
 }
 // the pieces of cell c that stand whole, in the world, a mesh a material of the kit (as race_track.cpp's put did)
 void track_cell_meshes(int c, std::vector<game::LevelMesh>& out) {
-    std::map<std::pair<int, size_t>, size_t> slot;
+    // (2026-12-06: one mesh a MATERIAL, not a mesh a kit piece's material - with the dressing a cell holds twenty pieces
+    //  that share a dozen paints: a third of the draws)
+    using MatKey = std::tuple<int, int, int, int, int, int, int>;
+    std::map<MatKey, size_t> slot;
     for (int ti : g_tcells[size_t(c)].things) {
         const TrackThing& t = g_tt[size_t(ti)];
         if (!prop_break::session_read().standing_whole(t.id)) continue;
         const std::vector<game::LevelMesh>& K = g_tkit[size_t(t.kit)];
         for (size_t mi = 0; mi < K.size(); ++mi) {
             const game::LevelMesh& src = K[mi];
-            auto [it, made] = slot.try_emplace({ t.kit, mi }, out.size());
+            const MatKey key{ src.tex_albedo, src.tex_normal, int(src.tint.x * 1000.0f), int(src.tint.y * 1000.0f), int(src.tint.z * 1000.0f), int(src.emissive.x * 100.0f) + (src.full_emissive ? 100000 : 0) + (src.lit_by_day ? 200000 : 0), int(src.relief * 100.0f) };
+            auto [it, made] = slot.try_emplace(key, out.size());
             if (made) {
                 game::LevelMesh dst;
                 dst.tex_albedo = src.tex_albedo; dst.tex_normal = src.tex_normal; dst.tint = src.tint; dst.fallback = src.fallback;
@@ -278,9 +293,13 @@ void track_cell_meshes(int c, std::vector<game::LevelMesh>& out) {
 void track_boxes(glm::vec3 at, float reach, std::vector<PhysicsWorld::OrientedBox>& out) {
     if (!globe::current().home) return;
     for (const TrackThing& t : g_tt) {
-        if (t.kind == Kind::MarkerPost || std::abs(t.base.x - at.x) > reach || std::abs(t.base.z - at.z) > reach) continue;
+        if (t.kind == Kind::MarkerPost || t.kind == Kind::FlagPole || std::abs(t.base.x - at.x) > reach || std::abs(t.base.z - at.z) > reach) continue;
         if (!prop_break::session().solid_for_cars(t.id)) continue;      // (fallen, or a car is about to snap it: rbreak_tick)
         const Item it = track_item_of(t);
+        if (it.posts > 0) {      // (a light pole: as the road's lamps - a square thicker than it is)
+            out.push_back({ t.base + glm::vec3(0.0f, 0.5f * it.post_y1, 0.0f), glm::vec3(kCarLampHalf, 0.5f * it.post_y1, kCarLampHalf), 0.0f });
+            continue;
+        }
         const glm::vec3 c = t.base + t.ax * it.plate_c.x + glm::vec3(0.0f, it.plate_c.y, 0.0f) + t.az * it.plate_c.z;
         out.push_back({ c, it.plate_h, std::atan2(t.az.x, t.az.z) });
     }
@@ -309,6 +328,8 @@ void VulkanEngine::RoadBreakState::piece_mesh(Piece& P, std::vector<game::LevelM
 
 void VulkanEngine::rbreak_destroy() {
     RoadBreakState::tyres_destroy(*this);          // (the race track's tyre walls: tyre_walls.cpp)
+    if (g_tseat_job.valid()) g_tseat_job.wait();   // (its result is let go)
+    g_tseat_job = {};
     if (!rbreak_) return;
     for (auto& P : rbreak_->pieces) {
         if (physics_ && P.body) physics_->remove_body(P.body);
@@ -382,14 +403,38 @@ void VulkanEngine::RoadBreakState::fall(VulkanEngine& E, uint32_t id, glm::vec3 
         net->send_event(e);
     }
     if (log_on()) log::infof("[break] %s %u fell (%s): leaves at %.1f m/s, spin %.1f rad/s", P ? prop_break::spec(P->it.kind).name : "thing", id, what, double(glm::length(v)), double(glm::length(spin)));
+    // WHAT LAY ON IT comes down with it (2026-12-06: a straw bale wall's upper rows, a crate on a stack of pallets): each
+    // machine works this out for itself from the one fall it was told
+    if (roadside::is_track(id)) {
+        std::vector<uint32_t> above;
+        for (const TrackThing& t : g_tt) if (t.id == id) {
+            for (const TrackThing& u : g_tt)
+                if (u.lift > t.lift + 0.05f && u.lift < t.lift + 0.8f && std::abs(u.base.x - t.base.x) < 0.75f && std::abs(u.base.z - t.base.z) < 0.75f && prop_break::session().phase(u.id) != Phase::Fallen) above.push_back(u.id);
+            break;
+        }
+        for (uint32_t a : above) fall(E, a, v * 0.6f + glm::vec3(0.0f, 0.3f, 0.0f), spin * 0.5f, why, false, "what it lay on fell");
+        if (!above.empty()) P = piece_of(R, id, false);      // (the list of pieces grew: its place in it may have moved)
+    }
     if (!P || !phys) return;
     P->fallen = true;
     P->rev = ~0u;           // (its mesh: from the break up)
+    launch(E, *P, v, spin);
+}
+
+// The piece becomes a body of the physics where it is drawn now (a sign that swung: as it leans; one that lay at rest:
+// where it lay - a car knocked it on, 2026-12-06), leaving with `v` and `spin`; the ground under it where the physics
+// has none.
+void VulkanEngine::RoadBreakState::launch(VulkanEngine& E, Piece& Pc, glm::vec3 v, glm::vec3 spin) {
+    Piece* P = &Pc;
+    PhysicsWorld* phys = E.physics_.get();
+    if (!phys) return;
+    auto ground = [&E](float x, float z) { return E.sample_terrain_height(x, z); };
     P->t = 0.0f;
-    // the body: where the piece is drawn now (a sign that swung: as it leans)
+    if (P->body) { phys->remove_body(P->body); P->body = 0; }
+    if (P->ground) { phys->remove_body(P->ground); P->ground = 0; }
     std::vector<game::LevelMesh> lms;
     std::vector<PhysicsWorld::StaticBox> boxes;
-    roadside::piece(id, false, lms, boxes);
+    roadside::piece(P->id, false, lms, boxes);
     if (boxes.empty()) return;
     const glm::vec3 pos(P->xf[3]);
     const glm::quat q = glm::normalize(glm::quat_cast(glm::mat3(P->xf)));
@@ -405,11 +450,62 @@ void VulkanEngine::RoadBreakState::fall(VulkanEngine& E, uint32_t id, glm::vec3 
     }
 }
 
+// THE TRACK'S THINGS ON THE GROUND AS DRAWN (2026-12-06; as the tyre walls' feet, tyre_walls.cpp). race_track.cpp put
+// each on its own idea of the ground at load (the shelf + the track's carving) - not quite what is drawn once the
+// region tiles are in (banks, berms, ramps). Each thing's foot is put on the lowest drawn ground under its footprint
+// (sample_terrain_height: what the eye sees), once and again whenever the region tiles change - worked out on a
+// worker; a thing that moved has its walkers' box moved with it and its cell's mesh made again.
+void VulkanEngine::RoadBreakState::track_seat(VulkanEngine& E) {
+    if (g_tt.empty() || !E.rbreak_) return;
+    if (const void* reg = region::active().get(); (!g_tseated || reg != g_tseat_regions) && !g_tseat_job.valid()) {
+        g_tseated = true; g_tseat_regions = reg;
+        struct Ask { glm::vec2 q[6]; };
+        std::vector<Ask> ask(g_tt.size());
+        for (size_t i = 0; i < g_tt.size(); ++i) {
+            const TrackThing& t = g_tt[i];
+            const glm::vec3 lo = g_tkit_lo[size_t(t.kit)], hi = g_tkit_hi[size_t(t.kit)];
+            int k = 0;
+            for (float gx : { lo.x, 0.5f * (lo.x + hi.x), hi.x }) for (float gz : { lo.z, hi.z }) ask[i].q[k++] = glm::vec2(t.base.x + t.ax.x * gx + t.az.x * gz, t.base.z + t.ax.z * gx + t.az.z * gz);
+        }
+        g_tseat_job = std::async(std::launch::async, [&E, ask = std::move(ask)]() {
+            jobs::Background bg;
+            TrackSeat r; r.y.resize(ask.size());
+            for (size_t i = 0; i < ask.size(); ++i) { float y = 1e9f; for (const glm::vec2& q : ask[i].q) y = std::min(y, E.sample_terrain_height(q.x, q.y)); r.y[i] = y; }
+            return r;
+        });
+    }
+    if (!g_tseat_job.valid() || g_tseat_job.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+    CPU_SCOPE("+track-seat");
+    const TrackSeat r = g_tseat_job.get();
+    if (r.y.size() != g_tt.size()) return;
+    PhysicsWorld* phys = E.physics_.get();
+    std::vector<PhysicsWorld::StaticBox> add;
+    int moved = 0; float worst = 0.0f;
+    for (size_t i = 0; i < g_tt.size(); ++i) {
+        TrackThing& t = g_tt[i];
+        const float y = r.y[i] - 0.05f + t.lift, dy = y - t.base.y;
+        if (std::abs(dy) < 0.01f) continue;
+        t.base.y = y;
+        ++moved; worst = std::max(worst, std::abs(dy));
+        if (t.col >= 0 && size_t(t.col) < E.world_.aabbs.size() && E.world_.aabbs[size_t(t.col)].min.y > -1000.0f) {
+            auto& b = E.world_.aabbs[size_t(t.col)];
+            const bool had = phys && phys->remove_static_box(0.5f * (b.min + b.max), 0.5f * (b.max - b.min));
+            b.min.y += dy; b.max.y += dy;
+            if (had) add.push_back({ 0.5f * (b.min + b.max), 0.5f * (b.max - b.min) });
+        }
+        if (prop_break::session().standing_whole(t.id)) { const int ch = roadside::road_chunk_of(t.id); if (ch >= 0 && std::find(E.rbreak_->remake_slow.begin(), E.rbreak_->remake_slow.end(), ch) == E.rbreak_->remake_slow.end()) E.rbreak_->remake_slow.push_back(ch); }
+    }
+    if (phys && !add.empty()) phys->add_static_boxes(add.data(), add.size());
+    if (moved) for (JeepState* c : E.jeep_all_) if (c) c->obst_sig = ~size_t(0);
+    if (log_on() || moved) log::infof("[break] the race track's things put on the ground as drawn: %d of %zu moved, by up to %.2f m", moved, g_tt.size(), double(worst));
+}
+
 void VulkanEngine::rbreak_tick(float dt) {
     if (off()) return;
     if (!rbreak_) rbreak_ = new RoadBreakState();
     RoadBreakState& R = *rbreak_;
     RoadBreakState::tyres_tick(*this, dt);         // (the race track's tyre walls: tyre_walls.cpp)
+    if (globe::current().home) RoadBreakState::track_seat(*this);
     dt = std::clamp(dt, 0.0f, 0.1f);
     for (auto it = R.retired.begin(); it != R.retired.end();) {
         if (--it->first > 0) { ++it; continue; }
@@ -794,10 +890,18 @@ void VulkanEngine::rbreak_tick(float dt) {
                 if (std::abs(it.o.y - c.y) > 3.5f) continue;
                 // what of it a car meets: its posts - the round that holds the box the car is given (roadside::car_round) -
                 // or a low box (a board, a bale: the round that holds it)
-                glm::vec3 pts[3]; float rad[3]; int np = 0;
+                glm::vec3 pts[8]; float rad[8]; int np = 0;
                 for (int k = 0; k < it.posts; ++k) { pts[np] = it.o + it.ax * it.post_x[k]; rad[np++] = roadside::car_round(it); }
                 if (it.posts == 0 && it.plate_h.x > 0.0f && it.plate_c.y - it.plate_h.y < 1.2f) {
-                    pts[np] = it.o + it.ax * it.plate_c.x + it.az * it.plate_c.z; rad[np++] = glm::length(glm::vec2(it.plate_h.x, it.plate_h.z));
+                    // (2026-12-06: a long thin one - a hoarding 3 m long, a fence panel - is a ROW of rounds along it: its one
+                    //  round, 1.5 m about its middle, broke it for a car that passed a metre in front of its face)
+                    const float hx = it.plate_h.x, hz = std::max(it.plate_h.z, 0.12f);
+                    const int n = hx > 1.6f * hz ? std::min(8, int(std::ceil(hx / (1.2f * hz)))) : 1;
+                    const float half = hx / float(n);
+                    for (int q = 0; q < n; ++q) {
+                        pts[np] = it.o + it.ax * (it.plate_c.x - hx + half * float(2 * q + 1)) + it.az * it.plate_c.z;
+                        rad[np++] = n == 1 ? glm::length(glm::vec2(it.plate_h.x, it.plate_h.z)) : glm::length(glm::vec2(half, hz));
+                    }
                 }
                 const bool cleared = prop_break::session().car_clear(it.id);
                 for (int k = 0; k < np; ++k) {
@@ -811,7 +915,7 @@ void VulkanEngine::rbreak_tick(float dt) {
                     prop_break::Strike s = prop_break::car_strike(it.kind, M, closing);
                     // (the track's boards and bales also stand in the level's boxes for walkers, which the car is given too:
                     //  for them the blow is dealt as soon as they are within reach - both boxes go at once)
-                    if (gap > touch && !roadside::is_track(it.id)) {
+                    if (gap > touch && !(roadside::is_track(it.id) && roadside::track_walk_col(it.id) >= 0)) {
                         // not reached yet: out of the car's way while the car can snap it
                         if (closing >= 0.3f && s.breaks) {
                             R.keep_clear.push_back(it.id);
@@ -840,11 +944,11 @@ void VulkanEngine::rbreak_tick(float dt) {
                     const glm::vec3 spin = glm::cross(n, glm::vec3(0.0f, 1.0f, 0.0f)) * prop_break::strike_spin(it.kind, s.piece_v, it.com_h, hit_h, it.len);
                     // what flies off its foot: earth and splinters
                     if (gpup::on()) {
-                        gpup::Burst b; b.kind = gpup::Debris; b.count = it.kind == Kind::LampPost ? 26u : 12u;
+                        gpup::Burst b; b.kind = gpup::Debris; b.count = it.kind == Kind::LampPost ? 26u : it.kind == Kind::StrawBale ? 36u : 12u;      // (a straw bale bursts a cloud of straw)
                         b.pos = pts[k] + glm::vec3(0.0f, 0.15f, 0.0f); b.pos_jit = glm::vec3(0.12f, 0.08f, 0.12f);
                         b.vel = n * (0.6f * closing) + glm::vec3(0.0f, 2.0f, 0.0f); b.cone = 0.7f; b.speed_jit = 0.6f;
                         b.size = 0.02f; b.size_jit = 0.6f; b.life = 2.0f; b.life_jit = 0.4f;
-                        b.color = it.kind == Kind::Bale ? glm::vec3(0.62f, 0.52f, 0.28f) : glm::vec3(0.30f, 0.26f, 0.20f);
+                        b.color = (it.kind == Kind::Bale || it.kind == Kind::StrawBale) ? glm::vec3(0.62f, 0.52f, 0.28f) : glm::vec3(0.30f, 0.26f, 0.20f);
                         b.floor_y = ground(pts[k].x, pts[k].z) - 0.02f;
                         gpup::emit(b);
                     }
@@ -858,6 +962,45 @@ void VulkanEngine::rbreak_tick(float dt) {
                     changed = true;
                     break;
                 }
+            }
+            // WHAT LIES LOOSE (2026-12-06): a piece that fell - at rest where it came to lie, or still rolling - was drawn
+            // only: the car drove through a bale, a drum, a lamp post lying on the track. The physics' loose bodies are
+            // not the cage's (a moving layer it does not meet), so the blow is dealt here as two bodies' (prop_break::
+            // car_knock): the piece is knocked on from where it lies, the car pays its momentum - nothing for a cone, a
+            // km/h for a drum, a real shove for a quarter-tonne bale.
+            for (auto& P : R.pieces) {
+                if (!P.fallen || P.knock_t > 0.0f || P.parts.empty()) continue;
+                const glm::vec3 wc(P.xf * glm::vec4(0.5f * (P.lo + P.hi), 1.0f));
+                if (std::abs(wc.y - (c.y + 0.3f)) > 1.6f) continue;
+                const float rr = std::min(0.5f * glm::length(P.hi - P.lo), 0.8f);
+                const glm::vec3 d = wc - c;
+                const float lx = glm::dot(d, right), lz = glm::dot(d, fwd);
+                const float qx = glm::clamp(lx, -hx, hx), qz = glm::clamp(lz, -hl, hl);
+                const float gap = glm::length(glm::vec2(lx - qx, lz - qz)) - rr;
+                if (gap > touch) continue;
+                const glm::vec3 n = gap > -0.2f ? flat(right * (lx - qx) + fwd * (lz - qz), flat(cv, fwd)) : flat(cv, fwd);
+                const glm::vec3 pv = (glm::vec3(P.xf[3]) - glm::vec3(P.xf_prev[3])) / std::clamp(dt, 1.0f / 240.0f, 0.1f);
+                const float closing = glm::dot(glm::vec3(cv.x, 0.0f, cv.z) - glm::vec3(pv.x, 0.0f, pv.z), n);
+                if (closing < 0.8f) continue;
+                const prop_break::Strike s = prop_break::car_knock(P.it.kind, M, closing);
+                const glm::vec3 at = c + right * qx + fwd * qz + glm::vec3(0.0f, 0.4f, 0.0f);
+                physics_->vehicle_impulse(-n * (M * (closing - s.car_v)), at);
+                if (cdmg_) {
+                    cdmg_->struck_t = 0.3f;
+                    if (cdmg_->bangs.size() < 32) cdmg_->bangs.push_back({ at, std::min(s.dent_speed + 0.1f * closing, 9.0f), 0.0f });
+                    if (s.dent_speed > 1.5f) cdmg_->hit(J, at, n, s.dent_speed, 0.0f, prop_break::spec(P.it.kind).name);
+                }
+                const glm::vec3 tang = glm::vec3(cv.x, 0.0f, cv.z) - n * glm::dot(glm::vec3(cv.x, 0.0f, cv.z), n);
+                const glm::vec3 v = glm::vec3(pv.x, 0.0f, pv.z) + n * s.piece_v + tang * 0.25f + glm::vec3(0.0f, 0.3f + 0.04f * s.piece_v, 0.0f);
+                const float m_ = prop_break::spec(P.it.kind).mass;
+                const glm::vec3 spin = glm::cross(glm::vec3(0.0f, 1.0f, 0.0f), n) * std::min(0.6f * s.piece_v / std::max(rr, 0.2f), 14.0f) * (m_ < 30.0f ? 1.0f : 0.4f);
+                P.xf[3] += glm::vec4(n * std::max(0.0f, 0.15f - gap) + glm::vec3(0.0f, 0.03f, 0.0f), 0.0f);      // (clear of the car's own boxes, off the ground)
+                RoadBreakState::launch(*this, P, v, spin);
+                P.knock_t = 0.3f; P.moved = true;
+                ++R.n_car;
+                if (log_on()) log::infof("[break] the car (%.0f kg) knocked a lying %s on at %.1f m/s (%.0f km/h): the car keeps %.2f m/s less, the piece leaves at %.1f m/s",
+                                         double(M), prop_break::spec(P.it.kind).name, double(closing), double(closing * 3.6f), double(closing - s.car_v), double(s.piece_v));
+                changed = true;
             }
         }
     }
@@ -875,6 +1018,7 @@ void VulkanEngine::rbreak_tick(float dt) {
         RoadBreakState::Piece& P = R.pieces[i];
         P.xf_prev = P.xf;
         P.moved = false;
+        P.knock_t = std::max(0.0f, P.knock_t - dt);
         prop_break::State& st = prop_break::session().at(P.id);
         if (P.body && physics_) {
             glm::mat4 m;
@@ -959,6 +1103,8 @@ void VulkanEngine::rbreak_tick(float dt) {
             if (RoadBreakState::piece_of(R, id, true)) changed = true;
         });
     }
+    // (a chunk whose things were put on the ground again - the region tiles came in: one a frame, no hitch)
+    if (!R.remake_slow.empty()) { R.remake.push_back(R.remake_slow.back()); R.remake_slow.pop_back(); }
     // ---- the roadside's chunks that lost or got back something
     if (!R.remake.empty()) {
         std::sort(R.remake.begin(), R.remake.end());
@@ -980,7 +1126,9 @@ void VulkanEngine::rbreak_tick(float dt) {
 // glass; signs, boards and lamp poles are steel.
 static impact_sparks::Mat struck_material(Kind k, int part) {
     if (k == Kind::MarkerPost || k == Kind::ReflectorPost) return impact_sparks::Mat::Wood;
-    if (k == Kind::Bale) return impact_sparks::Mat::Earth;
+    if (k == Kind::Bale || k == Kind::StrawBale) return impact_sparks::Mat::Earth;
+    if (k == Kind::Cone || k == Kind::Crate || k == Kind::Pallet || k == Kind::Hoarding || k == Kind::FencePanel || k == Kind::FlagPole) return impact_sparks::Mat::Wood;
+    if (k == Kind::LightPole) return part == 0 ? impact_sparks::Mat::Wood : impact_sparks::Mat::Metal;
     if (k == Kind::LampPost && part == 2) return impact_sparks::Mat::Glass;
     return impact_sparks::Mat::Metal;
 }

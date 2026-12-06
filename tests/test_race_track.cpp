@@ -209,7 +209,7 @@ TEST_CASE("the bench: a car round the lap - its jumps' take-off speeds, flights 
     };
     const float dt = 1.0f / 120.0f;
     float gone = 0.0f, last_s = -1.0f, worst_d = 0.0f, worst_s = 0.0f, top_v = 0.0f, lap_t = 0.0f;
-    bool air = false; int ground_steps = 0;
+    bool air = false; int ground_steps = 0, on_ramp = 0;
     Flight cur; std::vector<Flight> flights;
     std::vector<glm::vec2> speeds;      // (every 5 s: where, how fast)
     for (int step = 0; step < int(240.0f / dt) && gone < T.length + 20.0f; ++step) {
@@ -219,12 +219,24 @@ TEST_CASE("the bench: a car round the lap - its jumps' take-off speeds, flights 
         if (last_s >= 0.0f) { float ds = nr.s - last_s; if (ds < -0.5f * T.length) ds += T.length; if (ds > 0.5f * T.length) ds -= T.length; gone += ds; }
         last_s = nr.s;
         if (std::abs(nr.d) > worst_d) { worst_d = std::abs(nr.d); worst_s = nr.s; }
+        // (the ramps left alone: no wheel on one)
+        for (int w = 0; w < 4; ++w) {
+            const glm::vec3 wp(car.wheel(w).xf[3]);
+            race_track::Near wn;
+            if (!race_track::nearest(T, wp.x, wp.z, 30.0f, wn)) continue;
+            for (const race_track::Ramp& r : race_track::ramps(T)) {
+                float x = wn.s - r.s0; if (x < -0.5f * T.length) x += T.length; if (x > 0.5f * T.length) x -= T.length;
+                if (x > 0.0f && x < r.s1 - r.s0 && wn.d * float(r.side) > race_track::kRampIn) ++on_ramp;
+            }
+        }
         const glm::vec3 v = car.velocity();
         const float speed = glm::length(glm::vec2(v.x, v.z));
         top_v = std::max(top_v, speed);
         // the driver: a point ahead on the line; the speed the bends ahead allow (flat out over a jump's run)
         const float look = std::max(7.0f, 0.55f * speed);
-        glm::vec2 ad; const glm::vec3 tgt = race_track::at(T, nr.s + look, &ad);
+        // (2026-12-06: the way round the half-width ramps - the centre line + race_track::way_round)
+        glm::vec2 ad; glm::vec3 tgt = race_track::at(T, nr.s + look, &ad);
+        { const float wr = race_track::way_round(T, nr.s + look); tgt.x += -ad.y * wr; tgt.z += ad.x * wr; }
         const glm::mat3 R = car.rotation();
         const glm::vec3 fw = -R[2], rt = R[0];
         const glm::vec2 to = glm::normalize(glm::vec2(tgt.x - c.x, tgt.z - c.z));
@@ -266,8 +278,134 @@ TEST_CASE("the bench: a car round the lap - its jumps' take-off speeds, flights 
         std::printf("[track bench] flight from s %.0f: take-off %.1f m/s (%.0f km/h) climbing %.1f deg, %.1f m in %.2f s, landed on a slope of %.1f deg\n",
                     double(f.s0), double(f.v), double(f.v * 3.6f), double(f.lip_angle), double(f.len), double(f.t), double(f.land_slope));
     CHECK(gone > T.length);                      // (round the lap)
+    CHECK(on_ramp == 0);                         // (round every half-width ramp: no wheel on one)
     CHECK(worst_d < hw + 4.0f);                  // (stayed on the track)
     int jumps = 0;
     for (const Flight& f : flights) if (f.len > 12.0f) { ++jumps; CHECK(f.len < 36.0f); CHECK(f.land_slope < -2.0f); }
     CHECK(jumps >= 2);
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// THE HALF-WIDTH RAMPS (2026-12-06): each lies on one side of the centre line; the other half is level (the way
+// round); a car driven straight up one at 55, 80 and 110 km/h flies and lands on its wheels, no harder than the
+// landings the game's landing model takes without damage (docs/ARCHITECTURE.md: 7.9 m/s into the tabletop's ramp
+// nothing, 9.4 m/s down off the kicker a bumper's worth).
+TEST_CASE("the ramps: on one half of the track, level ground round them", "[track][ramp]") {
+    const race_track::Track& T = home_track();
+    const auto R = race_track::ramps(T);
+    REQUIRE(R.size() >= 3);
+    const float hw = race_track::half_width(T);
+    for (const race_track::Ramp& r : R) {
+        INFO("ramp at s " << r.s);
+        CHECK(r.height >= 0.4f); CHECK(r.height <= 1.0f);
+        // at its lip: full height across a car's width and more, about its middle
+        for (float e : { -1.3f, 0.0f, 1.3f }) CHECK(race_track::delta_at(T, r.s, r.mid_d + e) - race_track::delta_at(T, r.s0 - 1.0f, r.mid_d + e) > 0.97f * r.height);
+        CHECK(std::abs(r.mid_d) + 1.3f < hw + 0.5f);
+        // the way round: level - nothing of the ramp under a car there (its wheels 0.9 m either side, 0.6 m to spare), from
+        // before its face to past its landing, and at least a car and a half wide
+        for (float s = r.s0 - 12.0f; s <= r.s1 + 4.0f; s += 0.5f) {
+            const float wr = race_track::way_round(T, s);
+            CHECK(std::abs(wr) > 0.95f * race_track::kRoundD);
+            CHECK(wr * float(r.side) < 0.0f);
+            for (float e : { -1.5f, -0.9f, 0.0f, 0.9f, 1.5f }) {
+                const float here = race_track::delta_at(T, s, wr + e), before = race_track::delta_at(T, r.s0 - 13.0f, wr + e);
+                CHECK(std::abs(here - before) < 0.02f);
+            }
+            CHECK(std::abs(wr) + 1.5f < hw);          // (on the firm dirt)
+        }
+        // away from it the line is the centre line again
+        CHECK(std::abs(race_track::way_round(T, r.s0 - 60.0f)) < 0.01f);
+        CHECK(std::abs(race_track::way_round(T, r.s1 + 40.0f)) < 0.01f);
+    }
+    // THE GROUND AS DRAWN IS THE GROUND AS FELT: both read the region's height tiles, samples 1.2 m apart, by the same
+    // rule. Here: the delta sampled on a 1.2 m lattice and read back between the samples (as a tile is) keeps the way
+    // round level within 3 cm and the ramp's top within 6 cm of its height - the shape survives the tiles.
+    for (const race_track::Ramp& r : R) {
+        glm::vec2 dir; const glm::vec3 c = race_track::at(T, r.s, &dir);
+        const glm::vec2 right(-dir.y, dir.x);
+        auto tile = [&](glm::vec2 p) {
+            constexpr float g = 1.2f;
+            const float fx = std::floor(p.x / g), fz = std::floor(p.y / g), u = p.x / g - fx, v = p.y / g - fz;
+            auto h = [&](float ix, float iz) { return race_track::delta(T, ix * g, iz * g); };
+            return glm::mix(glm::mix(h(fx, fz), h(fx + 1.0f, fz), u), glm::mix(h(fx, fz + 1.0f), h(fx + 1.0f, fz + 1.0f), u), v);
+        };
+        const glm::vec2 lip(c.x, c.z);
+        const float base = race_track::delta_at(T, r.s0 - 13.0f, 0.0f);
+        float round_worst = 0.0f;
+        for (float along = -(r.s - r.s0) - 4.0f; along <= r.s1 - r.s + 2.0f; along += 0.6f)
+            for (float e : { -0.9f, 0.0f, 0.9f }) round_worst = std::max(round_worst, std::abs(tile(lip + dir * along + right * (-float(r.side) * race_track::kRoundD + e)) - base));
+        INFO("ramp at s " << r.s << ": the way round is off level by " << round_worst << " m in the tiles");
+        CHECK(round_worst < 0.03f + std::abs(base) * 0.2f);
+        for (float e : { -0.9f, 0.0f, 0.9f }) CHECK(tile(lip + dir * -0.3f + right * (r.mid_d + e)) - base > 0.75f * r.height);
+    }
+}
+
+TEST_CASE("the bench: a car up each ramp at 55, 80 and 110 km/h flies and lands on its wheels", "[track][ramp][bench]") {
+    const race_track::Track& T = home_track();
+    TrackWorld W(T);
+    const float hw = race_track::half_width(T);
+    const float grip[4] = { 0.86f, 0.86f, 0.86f, 0.86f }, drag[4] = { 0.012f, 0.012f, 0.012f, 0.012f };
+    for (const race_track::Ramp& r : race_track::ramps(T)) {
+        for (float kmh : { 55.0f, 80.0f, 110.0f }) {
+            cage_car::Car car;
+            const float v0 = kmh / 3.6f, s_begin = r.s0 - 26.0f;
+            glm::vec2 dir;
+            glm::vec3 p0 = race_track::at(T, s_begin, &dir);
+            p0 += glm::vec3(-dir.y, 0.0f, dir.x) * r.mid_d;
+            const float yaw = std::atan2(dir.x, -dir.y);
+            p0.y = W.ground(p0.x, p0.z) + 0.25f;
+            car.init(bench_car(), glm::rotate(glm::translate(glm::mat4(1.0f), p0), -yaw, glm::vec3(0, 1, 0)));
+            car.set_surface(grip, drag);
+            const float dt = 1.0f / 120.0f;
+            for (int k = 0; k < 40; ++k) { car.input(0.0f, 0.0f, 0.0f, 0.0f, 0.0f); car.step(dt, W); }      // (settled on its springs)
+            car.impulse(glm::vec3(dir.x, 0.0f, dir.y) * (v0 * 1400.0f), car.com());
+            bool air = false, flew = false, landed = false; int ground_steps = 0;
+            float fly_t = 0.0f, fly_len = 0.0f, land_vn = 0.0f, after = 0.0f, worst_d = 0.0f, up_least = 1.0f, takeoff = 0.0f;
+            glm::vec2 from(0.0f); glm::vec3 v_prev(0.0f);
+            for (int step = 0; step < int(8.0f / dt); ++step) {
+                const glm::vec3 c = car.com();
+                race_track::Near nr;
+                if (!race_track::nearest(T, c.x, c.z, 60.0f, nr)) break;
+                const glm::vec3 v = car.velocity();
+                const float speed = glm::length(glm::vec2(v.x, v.z));
+                // the driver: straight along the ramp's middle to its end, then back to the centre line; holds the speed
+                float x = nr.s - r.s; if (x < -0.5f * T.length) x += T.length; if (x > 0.5f * T.length) x -= T.length;
+                const float look = std::max(7.0f, 0.55f * speed);
+                glm::vec2 ad; glm::vec3 tgt = race_track::at(T, nr.s + look, &ad);
+                const float off = x + look < (r.s1 - r.s) + 6.0f ? r.mid_d : 0.0f;
+                tgt.x += -ad.y * off; tgt.z += ad.x * off;
+                const glm::mat3 Rm = car.rotation();
+                const glm::vec3 fw = -Rm[2], rt = Rm[0];
+                const glm::vec2 to = glm::normalize(glm::vec2(tgt.x - c.x, tgt.z - c.z));
+                const float err = std::atan2(glm::dot(to, glm::vec2(rt.x, rt.z)), glm::dot(to, glm::vec2(fw.x, fw.z)));
+                const float fwd = (!landed && speed < v0) ? 1.0f : 0.0f, brk = landed ? 0.5f : 0.0f;
+                car.input(fwd, air ? 0.0f : std::clamp(err * 2.2f, -1.0f, 1.0f), brk, 0.0f, fwd);
+                v_prev = car.velocity();
+                car.step(dt, W);
+                REQUIRE(car.finite());
+                int touching = 0; for (int w = 0; w < 4; ++w) touching += car.wheel(w).contact ? 1 : 0;
+                if (!air && !flew && touching == 0 && ground_steps > 20 && x > -3.0f) { air = true; from = glm::vec2(c.x, c.z); takeoff = speed; }
+                if (air) {
+                    fly_t += dt;
+                    if (touching > 0) {
+                        air = false; flew = true; landed = true;
+                        fly_len = glm::distance(from, glm::vec2(c.x, c.z));
+                        const glm::vec3 n = W.normal(c.x, c.z);
+                        land_vn = -glm::dot(v_prev, n);
+                    }
+                } else ground_steps = touching > 0 ? ground_steps + 1 : ground_steps;
+                if (landed) { after += dt; worst_d = std::max(worst_d, std::abs(nr.d)); up_least = std::min(up_least, car.rotation()[1].y); if (after > 2.0f) break; }
+            }
+            std::printf("[ramp bench] ramp at s %.0f (%.2f m, %s, %s) at %.0f km/h: off at %.1f m/s, %.1f m in %.2f s, lands at %.1f m/s into the ground; widest %.1f m off the line after, least upright %.2f\n",
+                        double(r.s), double(r.height), r.side < 0 ? "left" : "right", r.table ? "tabletop" : "kicker", double(kmh), double(takeoff), double(fly_len), double(fly_t), double(land_vn), double(worst_d), double(up_least));
+            INFO("ramp at s " << r.s << " at " << kmh << " km/h");
+            if (kmh >= 80.0f) CHECK(flew);                 // (at 55 a low ramp may only unload the springs)
+            if (flew) {
+                CHECK(fly_len < 34.0f);
+                CHECK(land_vn < 8.0f);                     // (the landing model's "nothing" band: 7.9 m/s into a ramp)
+                CHECK(up_least > 0.8f);                    // (on its wheels all the way)
+                CHECK(worst_d < hw + 4.0f);                // (on the track)
+            }
+        }
+    }
 }

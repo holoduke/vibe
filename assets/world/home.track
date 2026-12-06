@@ -63,6 +63,12 @@ berm 30 31 0.8
 # valley (its own landing ramp).
 jump 5 2 1.0 9
 table 23 25 1.5 13 5 18
+# HALF-WIDTH JUMP RAMPS (2026-12-06): each lies on one side of the centre line only - the other half stays level, the
+# way round for a driver who does not want it (race_track.h way_round). A tabletop on the start straight's left, a
+# low kicker on the right of the drop's second step, a step-up on the left of the climb.
+ramp 1 35 1.0 10 4 12 left
+ramp 7 6 0.55 8 0 0 right
+ramp 27 8 0.8 9 3 9 left
 # Spectators' earth banks.
 mound 0 2 left 2.5 21
 mound 14 16 right 2.5 24
@@ -93,3 +99,34 @@ prop light    1300 2410 0
 prop light    1010 2240 0
 prop light    1130 2140 0
 prop flag     1365 2262 0
+
+# THE DRESSING's single things (2026-12-06; the rules for what stands along the lap are engine/track_dress.h). A
+# name of the kit (tools/track/make_track_dress.py) is one piece that stands; pallets / crates / barrels / cones /
+# bales are clusters of loose things that a car scatters.
+# The spectators' stand between the paddock and the start straight, a catch fence before it.
+prop stand    1353 2238 0
+prop catchf   1348.8 2232 0
+prop catchf   1348.8 2235 0
+prop catchf   1348.8 2238 0
+prop catchf   1348.8 2241 0
+prop catchf   1348.8 2244 0
+# The pits: awnings, toilets, the water bowser and the tractor, stacks of pallets, crates and drums, a wreck.
+prop tent     1392 2276 90
+prop tent     1402 2276 90
+prop toilet   1433 2297 0
+prop toilet   1433 2295.4 0
+prop toilet   1433 2293.8 0
+prop bowser   1412 2294 90
+prop tractor  1420 2294 90
+prop pallets  1384 2272 15
+prop crates   1397 2282 0
+prop barrels  1407 2271 0
+prop cones    1375 2268 90
+prop bales    1386 2285 90
+prop wreck    1428 2278 200
+# The valley: two wrecks and drums in the hairpin's infield, a second stand above the tabletop.
+prop wreck    1014 2286 40
+prop wreck    1008 2281 130
+prop barrels  1019 2291 0
+prop stand    1085 2500 270
+prop toilet   1097 2499 270

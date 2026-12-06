@@ -35,6 +35,12 @@
 //                                      on is the line's own: put a jump where the line goes downhill)
 //   table <i> <ahead> <height> <run> <top> <land>
 //                                      a tabletop: up over <run>, a level top of <top> m, a landing ramp of <land> m
+//   ramp <i> <ahead> <height> <run> <top> <land> <left|right>
+//                                      a JUMP RAMP ON ONE HALF of the track (2026-12-06): its lip <ahead> m past point i,
+//                                      up over <run>, a level top of <top> m, a landing ramp of <land> m (0: a kicker -
+//                                      it falls away within kBack m); it lies on that side of the centre line only
+//                                      (from kRampIn m past the line to the firm dirt's edge), the other half stays
+//                                      level: THE WAY ROUND (way_round) for a driver who does not want it
 //   mound <i0> <i1> <left|right> <height> <offset>
 //                                      a spectators' earth bank beside the track, its crest <offset> m from the line
 //   start <i> <ahead>                  the start / finish line, <ahead> m past point i (the gantry stands there)
@@ -60,13 +66,16 @@ namespace vibe::race_track {
 constexpr float kRamp = 14.0f;      // a bank or berm comes in over this many metres along the line
 constexpr float kBack = 2.4f;       // a kicker's back falls away within this
 constexpr float kStep = 1.0f;       // the dense line's spacing (m)
+constexpr float kRampIn = 0.3f;     // a half-width ramp begins this far past the centre line, on its side ...
+constexpr float kRampSide = 1.2f;   // ... and is at its full height this much further out (one sample of the height tiles)
+constexpr float kRoundD = 2.9f;     // the way round a ramp: this far from the centre line on the other side
 
 struct Feature {
-    enum Kind { Bank, Berm, Jump, Table, Mound };
+    enum Kind { Bank, Berm, Jump, Table, Mound, Ramp };
     int   kind = Bank;
     int   i0 = 0, i1 = 0;           // points (Jump, Table: i0 only)
-    float a = 0.0f, b = 0.0f, c = 0.0f, d = 0.0f, e = 0.0f;   // Bank: degrees. Berm: height. Jump: ahead, height, run. Table: ahead, height, run, top, land. Mound: height, offset
-    int   side = 1;                 // Mound: -1 left, +1 right of the way it is driven. Bank, Berm: the bend's outside (make())
+    float a = 0.0f, b = 0.0f, c = 0.0f, d = 0.0f, e = 0.0f;   // Bank: degrees. Berm: height. Jump: ahead, height, run. Table, Ramp: ahead, height, run, top, land. Mound: height, offset
+    int   side = 1;                 // Mound, Ramp: -1 left, +1 right of the way it is driven. Bank, Berm: the bend's outside (make())
 };
 struct Prop { std::string kind; glm::vec2 p{0.0f}; float yaw = 0.0f; };
 struct Slot { glm::vec3 p{0.0f}; float yaw = 0.0f; };     // yaw: radians, forward = (sin yaw, 0, -cos yaw) (the game's)
@@ -128,6 +137,15 @@ float half_width(const Track& t);
 // The jumps' lips: metres along, and their kind (Jump / Table) - the bench and the props (hay bales, boards).
 struct Lip { float s = 0.0f; int kind = Feature::Jump; float height = 0.0f; };
 std::vector<Lip> lips(const Track& t);
+
+// THE HALF-WIDTH RAMPS (2026-12-06): where each is (its lip's metres along, from where its face begins to where its
+// landing ends), its height, its side (-1 left, +1 right), the middle of its level part across (signed, from the line).
+struct Ramp { float s = 0.0f, s0 = 0.0f, s1 = 0.0f, height = 0.0f; int side = 1; float mid_d = 0.0f; bool table = false; };
+std::vector<Ramp> ramps(const Track& t);
+// THE WAY ROUND: the signed distance from the centre line of a line that keeps clear of every half-width ramp - 0 away
+// from them, kRoundD on the other side beside one, eased in over 30 m before it and out over 20 m after. A driver (the
+// bench, an AI) who follows the centre line + this never touches a ramp: a car's width of level dirt lies round it.
+float way_round(const Track& t, float s);
 
 // The home level's track, read once from assets/world/home.track (null when there is none or it does not parse;
 // VIBE_NO_TRACK=1: none).

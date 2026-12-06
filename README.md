@@ -1,21 +1,19 @@
-# Vibe - an open-world Vulkan game engine with ray tracing, written by AI
+# Vibe - a massive open-world Vulkan game engine written by AI
 
-Vibe is a 3D game engine and first- and third-person game in C++20 and Vulkan 1.4 (1.3 at the least), written
-entirely by AI (vibe coding with Claude Code): hardware ray tracing, a ray-marched procedural
-planet, motion-matched characters, cars to drive, a world with its own people and traffic, and
-LAN multiplayer.
+Welcome to the future, where code is no longer visible. Where human editors no longer exist. The future where everything is accomplished through instructions to an AI.
+Everything in this game is done via AI. 3D renderer, meshes, sounds, animations, level design. There is no asset manager, level editor or any other UI. What we have is an environment that works well with AI.
+Pull the source code, attach your agent and instruct it to do something. 
+The goal behind this project is to have a planet sized world with AAA graphics. Realtime raytracing, large render distances, nanite like graphics using raymarching and other displacement tricks.
+how far you can we get with AI? Pretty far. Limitation?. Yes there are. Back in march 2026 we were happy to have a working 3d engine at all. Now we can achieve pretty advanced stuff. Sure that in 6 months from now we can get even further.
+Most of the current state of the game is written with fable 5.2 and opus 5.5. 
 
-The goal is see how far you can get with AI. Feel free to let your agent work on this game. Create pull requests if you want.
-
-Important: This engine was written by AI for humans. No code was (and never will be) seen by humans in development. Same for object, sounds, animations and level design. Everything is done by prompts only
+Important: This engine was written by AI for humans. No code was (and never wll be) seen by humans in development.
 
 ## Trailer
 
 https://github.com/user-attachments/assets/dd05d724-c767-400e-8187-b90fd597ed21
 
-**[Watch it in full quality: Vibe - Chapter 1: The Launch](https://holoduke.github.io/vibe/video/)** (1080p60, about 2 minutes). Every shot is
-the game itself, recorded with its test hooks (`tools/video/`); the music is original, made for it with a music model.
-
+**[Watch it in full quality: Vibe - Chapter 1: The Launch](https://holoduke.github.io/vibe/video/)** (1080p60, about 2 minutes).
 ![Vibe: the loading screen - the rocket on its launch pad, the forest by the river, a waterfall and the coast highway as drawn panels](docs/screenshots/splash.jpg)
 
 ![Vibe game engine: soldiers running beside a jeep on the lane along the river (Vulkan, C++)](docs/screenshots/lane_soldiers_jeep.jpg)

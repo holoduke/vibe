@@ -26,10 +26,12 @@ struct VulkanEngine::RoadBreakState {
         std::vector<PhysicsWorld::StaticBox> boxes;      // own frame
         glm::vec3 lo{0.0f}, hi{0.0f};            // own frame bounds of its meshes
         bool     moved = false;
+        float    knock_t = 0.0f;                 // (a lying piece a car knocked on: not again for this long)
     };
     std::vector<Piece> pieces;
     std::vector<std::pair<int, std::vector<CastleMeshGpu>>> retired;     // frames left, parts waiting to be destroyed
     std::vector<int> remake;                     // roadside chunks to make again (something in them broke)
+    std::vector<int> remake_slow;                // (chunks whose things were put on the ground again: made again one a frame - track_seat)
     std::vector<roadside::Item> scratch;
     std::vector<uint32_t> keep_clear;            // (this frame: what stays out of the car's way - prop_break::Session car_clear, rbreak_tick)
     float scan_t = 0.0f;                         // the session's list is looked through for pieces to bring back twice a second
@@ -41,6 +43,8 @@ struct VulkanEngine::RoadBreakState {
     static Piece* piece_of(RoadBreakState& R, uint32_t id, bool make);
     static void piece_mesh(Piece& P, std::vector<game::LevelMesh>& lms);
     static void fall(VulkanEngine& E, uint32_t id, glm::vec3 v, glm::vec3 spin, uint8_t why, bool tell, const char* what);
+    static void launch(VulkanEngine& E, Piece& P, glm::vec3 v, glm::vec3 spin);      // (its body of the physics, where it is drawn now, and its ground)
+    static void track_seat(VulkanEngine& E);                                         // (the track's things on the ground as drawn)
 
     // THE TYRE WALLS (places/tyre_walls.cpp, engine/tyre_wall.h; their state is that file's): called from the
     // rbreak_* calls of the same names.

@@ -347,6 +347,7 @@ target_link_libraries(imgui PUBLIC Vulkan::Vulkan glfw)
 add_library(vibe_core STATIC
     src/engine/world_places.cpp
     src/engine/race_track.cpp
+    src/engine/track_dress.cpp
     src/npc/npc.cpp
     src/npc/npc_people.cpp
     src/npc/npc_traffic.cpp
