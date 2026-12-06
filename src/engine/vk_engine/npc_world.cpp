@@ -18,6 +18,8 @@
 #include "engine/airfield.h"
 #include "engine/quarry.h"
 #include "engine/works_depot.h"
+#include "engine/power_station.h"
+namespace vibe { glm::vec3 places_origin_power(); }      // (power_station.cpp)
 #include "engine/world_places.h"
 #include "engine/residential.h"
 #include "engine/beach.h"
@@ -889,6 +891,11 @@ void VulkanEngine::npc_tick(float dt) {
             // The beach's people (tools/beach/make_beach.py writes its nav; npc/beach_day.h: who is there at which hour). VIBE_NO_BEACH=1: none.
             if (!std::getenv("VIBE_NO_BEACH") && !npc_->add_site("assets/beach/beach.nav", places::home().origin("beach", glm::vec3(beach::kOriginX, beach::kOriginY, beach::kOriginZ))))
                 log::warnf("[npc] assets/beach/beach.nav missing - nobody on the beach");
+            // The power station's guards and staff (tools/power/make_station.py writes its nav): soldiers at the gate's lock,
+            // under the guard towers and along the ring road inside the fence. VIBE_NO_POWER=1: none.
+            // LAST: a site's people are made in the order the sites are added - everybody else keeps the number he had.
+            if (!std::getenv("VIBE_NO_POWER") && !npc_->add_site("assets/power/station.nav", places_origin_power()))
+                log::warnf("[npc] assets/power/station.nav missing - nobody at the power station");
         }
         // The soldiers' run: from the launch pad along the coast road (on its edge, the side the
         // castle lane leaves it) and up the lane to the castle's car park - and back.

@@ -1,0 +1,56 @@
+# HOME'S POWER LINES (src/engine/power_line.h; docs/ARCHITECTURE.md "The power station and the power lines").
+# A line is a list of way points; the towers between them are stood by rule (even spacing no longer than the
+# class's span, each moved to the highest free ground near its spot, made tall where a span would hang low).
+# Lengths in metres, home coordinates (x east, z south).
+#
+#   substation <id> <x> <z> <quarter turns>   a yard at a line's end (side a looks along its turn: 0 north, 1 east, 2 south, 3 west)
+#   line <id> <trunk|branch>                  trunk: the 46 m double-circuit towers, spans to 340 m; branch: the same at 0.62, spans to 215 m
+#     gantry <x> <z> <yaw>                    it begins on the power station's line gantry (yaw: the way the line leaves, radians)
+#     sub <id> <a|b>                          it begins / ends on that side of a substation
+#     p <x> <z>                               a way point: an angle (tension) tower
+#     cable                                   the leg from the last point to the next is a buried cable
+#     balls / plain                           aerial marker balls on the earth wire of the legs from the last point on / no longer
+#
+# The towers' solid boxes and the yards' are made at start-up from this file: keep lines out of the home tile
+# (|x|, |z| < 1020: its ground is a stored grid the placing does not read).
+
+# The airfield's yard stands on the bench beside the coast road, 175 m north of the runway's line and below its
+# level; it is fed by cable from the trunk's last tower (nothing overhead that near the approach).
+substation airfield 1585 -505 0
+# The launch site's yard stands on the west rim of its terrace; Shoreside's on a small terrace of its own north of
+# the quarter's road (home.places power_sub_*: the two yards whose ground is not level by itself).
+substation launch 1385 745 0
+substation shoreside 1805 2505 0
+
+# THE NORTH TRUNK: from the station's switchyard west over the fences, up onto the hills west of the shore road and
+# south along them, over that road, then down the strip between the road loop and the sea to its last tower north
+# of the airfield - from there a buried cable runs to the airfield's yard and on under the runway's approach.
+line north_trunk trunk
+  gantry 1589 -3546 -1.5708
+  p 1505 -3546
+  p 1330 -3400
+  p 1345 -2620
+  p 1400 -1420
+  balls
+  p 1472 -1000
+  p 1555 -720
+
+# THE RIVER CROSSING: the cable runs on under the airfield's approach and along the coast road (the hills beside
+# that road are no ground for towers) and comes up on the river's north bank; from there two spans over the river
+# and the castle lane to the launch site's yard. THE SHORESIDE BRANCH: on from that yard round the launch site's
+# west side, over the interchange's west arm and the south highway, and down the land between that highway and
+# the sea to Shoreside's yard.
+line river_crossing branch
+  p 1345 470
+  p 1340 600
+  sub launch a
+line shoreside_branch branch
+  sub launch b
+  p 1352 915
+  p 1284 1062
+  p 1250 1400
+  p 1250 1780
+  p 1420 1960
+  p 1680 1960
+  p 1770 2390
+  sub shoreside a

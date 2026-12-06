@@ -194,6 +194,43 @@ place works_depot_paving
   tag paving
   ground sink 0.40 feather -0.8 -0.3
 
+# THE NUCLEAR POWER STATION (2026-12-06; engine/power_station.h - keep kOrigin and the plot in step; its model:
+# tools/power/make_station.py; its lines: home.powerlines): on the coast 3.5 km north-north-east of the airfield, a
+# terrace at 30 m cut into the seaward slope (the hill behind it gives way over 70 m); its east edge is a sea wall.
+place power_station
+  shape rect 1565 -4060 1845 -3460
+  clear rocks 14
+  clear props 4
+  clear trees 10
+  at 1705 30 -3760
+  ground flat 30 blend 70 east 12
+  woods 10 60
+
+# ... and under its paving the ground lies 40 cm lower (the plot is paved from fence to fence: nothing of the
+# ground's relief or its plants comes up through it).
+place power_station_paving
+  shape rect 1565.4 -4059.6 1844.6 -3460.4
+  tag roadside
+  tag paving
+  ground sink 0.40 feather -0.8 -0.3
+
+# ... and the yards at its lines' ends that do not stand on level ground by themselves (home.powerlines `substation`:
+# the yard is 36 m x 32 m with its raft; its height is the terrace's).
+place power_sub_airfield
+  shape rect 1565 -523 1605 -487
+  clear rocks 4
+  clear props 2
+  clear trees 5
+  ground flat 56 blend 14
+  woods 3 14
+place power_sub_shoreside
+  shape rect 1785 2487 1825 2523
+  clear rocks 4
+  clear props 2
+  clear trees 5
+  ground flat 57.5 blend 12
+  woods 3 12
+
 # THE DIRT RACE TRACK (2026-12-04; engine/race_track.h - the track itself is assets/world/home.track: its loop and
 # access road are dirt lines of the road system, its banks, berms and jumps height tiles made from that file). Its
 # ground is the road system's; these places are what stands round it and where the race cars go.

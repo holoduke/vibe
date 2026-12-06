@@ -615,6 +615,8 @@ add_library(vibe_engine STATIC
     src/engine/vk_engine/people/vehicle_space_world.cpp
     src/engine/vk_engine/places/quarry.cpp
     src/engine/vk_engine/places/works_depot.cpp
+    src/engine/vk_engine/places/power_station.cpp
+    src/engine/vk_engine/places/power_lines.cpp
     src/engine/vk_engine/places/beach_music.cpp
     src/engine/vk_engine/places/beach.cpp
     src/engine/vk_engine/places/race_track.cpp

@@ -6,7 +6,7 @@ reads (tests, measurements, opt-outs): `VIBE_X=1 build/vibe.exe`, or `VAR=val` a
 file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of them (search the name there).
 `tests/test_hooks.cpp` fails while this table and the code name different hooks.
 
-995 hooks.
+1001 hooks.
 
 | Hook | Read in (`src/`) | What the code says | Told in `ARCHITECTURE.md` under |
 |---|---|---|---|
@@ -87,7 +87,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_DUMP_HEIGHTS` | `engine/vk_engine/game_loop_test.cpp` |  | Leaving the planet (state: 2026-11-18) |
 | `VIBE_DUMP_IMPOSTORS` | `engine/vk_engine/places/world_textures.cpp` | test hook: the colour atlas as a raw RGBA file |  |
 | `VIBE_DUMP_LEVEL` | `engine/vk_engine/net/net_audit.cpp` |  | Round 2 (2026-12-03, protocols 27 to 29): seen with two instances, more in the server module, the level in a file |
-| `VIBE_DUMP_MAP` | `engine/vk_engine/places/world.cpp` |  | The castle lane: one lane of asphalt along the river, its bridge, rocks and car park (2026-11-25) |
+| `VIBE_DUMP_MAP` | `engine/vk_engine/places/power_lines.cpp`, `engine/vk_engine/places/world.cpp` |  | The castle lane: one lane of asphalt along the river, its bridge, rocks and car park (2026-11-25) |
 | `VIBE_DUMP_PLAN` | `npc/commute.cpp` |  | Roads, second look: turning round, police on every road, people hit, aircraft are solid (2026-12-03) |
 | `VIBE_DUSK_SKY` | `engine/vk_engine/render/environment.cpp` | 2 - 5 degrees under, gone at 9 (where the night's own sky takes over). VIBE_DUSK_SKY=<x>. | World sound and live engines (2026-11-30) |
 | `VIBE_DUST_SPRITES` | `engine/vk_engine/car_smoke.cpp` | VIBE_DUST_SPRITES=1: every wheel's dust as GPU particles (the way before 2026-12-04), not into the volume | The station's life, round two (2026-11-25, v0.4.0) |
@@ -253,6 +253,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_LOG_PILOT` | `engine/vk_engine/vehicles/pilot.cpp` |  | World sound and live engines (2026-11-30) |
 | `VIBE_LOG_PLACES` | `engine/vk_engine/places/castle_mesh.cpp` |  | Places stream (2026-12-04, second round of the start-up work) |
 | `VIBE_LOG_PLAN` | `engine/vk_engine/people/security_world.cpp` |  | Roads, second look: turning round, police on every road, people hit, aircraft are solid (2026-12-03) |
+| `VIBE_LOG_POWER` | `engine/vk_engine/places/power_lines.cpp`, `engine/vk_engine/places/power_station.cpp` | VIBE_LOG_POWER=1: the station's streaming, the lines' towers and spans, what the wires cost a frame | The power station and the power lines (2026-12-06) |
 | `VIBE_LOG_PRIMS` | `engine/vk_engine/core/prim_stats.cpp` |  | World sound and live engines (2026-11-30) |
 | `VIBE_LOG_QUARRY` | `engine/vk_engine/places/quarry.cpp` |  | The hospital and the ambulances (2026-12-01) |
 | `VIBE_LOG_RACE` | `engine/vk_engine/places/race_game.cpp` | VIBE_LOG_RACE=1: the mini game's phases, every lap, a car put back, the crew's steps, the results | Mini games: the start circle, and the dirt track's race with its pit and crew (2026-12-06) |
@@ -481,6 +482,9 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_NO_PLANT_OCCL` | `engine/vk_engine/nature/plant_gpu.cpp` |  | Cluster LOD (Nanite-style) - rocks |
 | `VIBE_NO_PLAN_TURN` | `npc/npc_traffic.cpp` | the drill for traffic and police only; commuters still plan | Roads, second look: turning round, police on every road, people hit, aircraft are solid (2026-12-03) |
 | `VIBE_NO_POS_FETCH` | `engine/vk_engine/core/setup.cpp` |  | Lighting ports: techniques of the reference game's lighting (2026-11-26) |
+| `VIBE_NO_POWER` | `engine/highway.cpp`, `engine/vk_engine/npc_world.cpp`, `engine/vk_engine/places/gates.cpp` +1 | VIBE_NO_POWER=1: no power station, no road to it, no power lines (the terrace stays) | The power station and the power lines (2026-12-06) |
+| `VIBE_NO_POWER_STEAM` | `engine/vk_engine/places/power_station.cpp` | VIBE_NO_POWER_STEAM=1: no steam over the power station's cooling towers | The power station and the power lines (2026-12-06) |
+| `VIBE_NO_POWER_WIRES` | `engine/vk_engine/places/power_lines.cpp` | VIBE_NO_POWER_WIRES=1: the power lines' wires are not drawn (what they cost: a before / after) | The power station and the power lines (2026-12-06) |
 | `VIBE_NO_PUDDLE_HOLLOWS` | `engine/vk_engine/water/water_wet.cpp` |  | Materials at the water, a wider stream, the sea's projected grid (2026-11-26, night) |
 | `VIBE_NO_QUARRY` | `engine/vk_engine/npc_world.cpp`, `engine/vk_engine/places/quarry.cpp` |  | The sandstone quarry and its lorries (2026-12-01) |
 | `VIBE_NO_QUARRY_ROAD` | `engine/highway.cpp` |  | The sandstone quarry and its lorries (2026-12-01) |
@@ -658,6 +662,8 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_PLACE_OUT` | `engine/vk_engine/places/castle_mesh.cpp` |  | Places stream (2026-12-04, second round of the start-up work) |
 | `VIBE_PLANTS_FIRST` | `engine/vk_engine/render/frame.cpp` | VIBE_PLANTS_FIRST=0/1: the small plants drawn after the ground as before (0) / before it (1), whatever the setting | Woods, third round (2026-12-06, "forest3"): the frame at render scale 0.5; the small plants go first; pixels that are not the ground's |
 | `VIBE_PLANT_SKIP` | `engine/veg_lod.h` |  | Levels of detail and shader builds |
+| `VIBE_POWER_FAR_ONLY` | `engine/vk_engine/places/power_station.cpp` | VIBE_POWER_FAR_ONLY=1: the power station's far version also from close by (to look at it) | The power station and the power lines (2026-12-06) |
+| `VIBE_POWER_WIRES_THIN` | `engine/vk_engine/places/power_lines.cpp` | VIBE_POWER_WIRES_THIN=1: the wires at their true width at every distance, opaque (the crawl the ribbons' rule takes away) | The power station and the power lines (2026-12-06) |
 | `VIBE_PRESENT_IMMEDIATE` | `engine/vk_engine/core/setup.cpp` |  |  |
 | `VIBE_PROF_ALWAYS` | `engine/vk_engine/core/gfx_quality.cpp` | VIBE_PROF_ALWAYS=1: the GPU pass times once a second in every state (the menu too). | Levels of detail and shader builds |
 | `VIBE_PROF_SWEEP` | `engine/vk_engine/core/gfx_quality.cpp` |  | Levels of detail and shader builds |

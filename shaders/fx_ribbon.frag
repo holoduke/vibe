@@ -114,6 +114,21 @@ void main() {
         float core = exp(-r2 * 12.0);
         vec3  c = vTint * body + mix(vTint, vec3(length(vTint)) * vec3(1.0, 0.94, 0.86), 0.5) * core * 0.6;
         outColor = vec4(min(c * inten, vec3(3.0)), 0.0);
+    } else if (kind == 16) {
+        // A POWER LINE'S WIRE (places/power_lines.cpp power_lines_fx): a ribbon along the catenary, turned to the
+        // eye, never narrower than a pixel and a quarter. vUv.x: the wire's true width over the ribbon's - what
+        // of the pixels it covers is wire. Weathered aluminium in the sun and the sky's light; the haze of its own
+        // distance. So a wire far off is a faint, even line and not a row of dots that crawl.
+        vec3  sun = scene.sun_color.rgb * scene.sun_color.a;
+        float fvis; vec3 flocal;
+        fxf_light(vWorld, normalize(vWorld - scene.camera_pos.xyz), fvis, flocal);
+        float rnd = 0.62 + 0.38 * (1.0 - vUv.y * vUv.y);          // (a round wire: darker toward its edges)
+        vec3  lit = vTint * rnd * (sun * (0.42 * fvis) + scene.sky_color.rgb * 0.50 + flocal * 0.5 + 0.012);
+        // (a ribbon wider than the wire: a tent across it - no hard edge for the raster to break into dots -,
+        //  twice as dense in the middle so that the whole carries what vUv.x says; a wire as wide as its ribbon: solid)
+        float k = clamp(vUv.x, 0.0, 1.0);
+        float a = min(1.0, k * mix(2.0 * (1.0 - abs(vUv.y)), 1.0, smoothstep(0.6, 1.0, k))) * inten;
+        outColor = vec4(fxf_fog(lit * a, a, distance(vWorld, scene.camera_pos.xyz)), a);
     } else if (kind == 15) {
         // A BEAM OF LIGHT IN THE AIR (places/beach.cpp beach_party_fx: the beach bar's moving heads and washes):
         // a card along the lamp's cone, turned to the eye, additive. Soft across (no core line: it is lit haze,

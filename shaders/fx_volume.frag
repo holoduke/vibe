@@ -154,9 +154,10 @@ void main() {
     // shade of a building or a wood the smoke goes dark) and the lamps' light (fx_fog.glsl).
     float fvis; vec3 flocal;
     fxf_light(ro + rd * (0.5 * (t0 + t1)), rd, fvis, flocal);
-    sun *= fvis;
+    if (g_kind != 3) sun *= fvis;      // (steam over the cooling towers stands 150 m up and kilometres off: outside the fog volume, where its light is not known)
     vec3  sky  = scene.sky_color.rgb;
-    vec3  albedo = (g_kind == 2) ? vec3(0.55, 0.47, 0.36)       // dust
+    vec3  albedo = (g_kind == 3) ? vec3(0.93, 0.94, 0.95)       // steam (the power station's cooling towers: places/power_station.cpp)
+                 : (g_kind == 2) ? vec3(0.55, 0.47, 0.36)       // dust
                  : (g_kind == 1) ? vec3(0.24, 0.225, 0.21)       // soot smoke
                  :                 vec3(0.22, 0.18, 0.16);      // fireball soot
     // Forward-scattering phase (Henyey-Greenstein g = 0.35): smoke glows
@@ -189,6 +190,7 @@ void main() {
             // creases); "powder" darkens thin sunward edges (Schneider 2015).
             float rs = density(u + Lu * 0.16, 2) + density(u + Lu * 0.42, 2);
             float sh = exp(-rs * 2.4);
+            if (g_kind == 3) sh = 0.5 + 0.5 * sh;      // (steam: white water drops scatter the light on through it - its shaded side is pale grey, not soot)
             float powder = 1.0 - exp(-rho * 5.0);
             float skyw = 0.28 + 0.4 * clamp(u.y * 0.5 + 0.5, 0.0, 1.0);
             vec3 lit = albedo * (sun * (sh * mix(0.55, 1.0, powder) * (0.7 + hg * 2.0)) +

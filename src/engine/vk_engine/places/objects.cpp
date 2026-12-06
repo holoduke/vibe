@@ -354,6 +354,7 @@ void VulkanEngine::objects_poll() {
         const ObjectsState::Kind& K = O.kinds[c.I->kind];
         const glm::mat4 xf = inst_matrix(*c.I);
         for (size_t p = 0; p < K.parts.size(); ++p) {
+            if (K.parts[p].show_m < 0.0f) continue;       // (a far shape is not what casts the shadow near)
             ObjDraw d;
             d.proto = &K.parts[p];
             d.consts = nullptr;
@@ -420,6 +421,10 @@ const std::vector<VulkanEngine::ObjDraw>& VulkanEngine::objects_visible(float lo
                     const ObjectsState::Part& P = K.info[p];
                     const float diag0 = glm::length(P.hi - P.lo);
                     for (const Vis& v : vis) {
+                        // (a part's own distances, 2026-12-06: show_m > 0 = fine detail, drawn only within it; < 0 = a far
+                        //  shape - a lattice tower's silhouette -, drawn only beyond it. Times the object's size.)
+                        if (g.show_m > 0.0f && v.d > g.show_m * v.I->scale) continue;
+                        if (g.show_m < 0.0f && v.d <= -g.show_m * v.I->scale) continue;
                         ObjDraw d;
                         d.proto = &g;
                         d.consts = P.consts;

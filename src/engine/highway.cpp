@@ -9,6 +9,7 @@
 #include "engine/race_track.h"    // (the dirt race track's loop and access road - build_tracks)
 #include "engine/cut_track.h"     // (the hill track: its plan, heights and cross-section - build_hill_track, ground_but)
 #include "engine/residential.h"   // (Shoreside's road: where it leaves, its way down, its gate)
+#include "engine/power_station.h" // (the power station's road: where it leaves the course, its way round the bay, its gate - build_power_road)
 #include "engine/works_depot.h"   // (the road works depot's road: where it leaves, its gate)
 #include "engine/log.h"
 
@@ -505,6 +506,7 @@ int g_shoreside_road = -1;           // the side road down to Shoreside, the res
 int g_depot_road = -1;               // the side road to the road works depot (depot_road_line)
 void build_interchange(size_t ji, glm::vec2 w, float wl);
 void build_quarry_road(float wl);
+void build_power_road(float wl);
 
 constexpr glm::vec2 kSouthJ{ 1394.9f, 1480.7f };       // where it leaves the course (the nearest point of the course is taken)
 constexpr float kSouthS0 = 40000.0f;                    // its metres start here; the side road's at 60000
@@ -922,6 +924,122 @@ void build_quarry_road(float wl) {
     g_quarry_road = int(g_lines.size());
     g_lines.push_back(std::move(S));
     g_quarry_T = glm::vec3(la.p.x, la.h, la.p.y); g_quarry_out = out;
+}
+
+// THE POWER STATION'S ROAD (2026-12-06; engine/power_station.h): two narrow lanes of asphalt (6 m, as the side
+// roads) from the course's north side - its point nearest power_station::kRoadFrom, a T (a kSideMouth record) -
+// north through the hills, round the west side of the bay that lies between, and along the bay's north shore to
+// the plot's south edge, which it meets square at the plot's level (the plot's own paving runs on to the gate). Its plan is found leg by leg between the way points of power_station::kRoadVia as the quarry's
+// haul road's is (a least-cost way, 40 m stations free to lie 150 m either side, dear where it climbs and in the
+// water); its surface is the land's own height smoothed and held to 9 %, 3.5 m clear of the water.
+// VIBE_NO_POWER=1: none.
+constexpr float kPowerS0 = 150000.0f;
+int g_power_road = -1;
+void build_power_road(float wl) {
+    g_power_road = -1;
+    if (std::getenv("VIBE_NO_POWER") || g_lines.empty()) return;
+    const Line* course = &g_lines[0];
+    if (course->p.size() < 40) return;
+    auto Hn = [&](glm::vec2 p) { return world_ground_height_natural(p.x, p.y, wl, 9); };
+    const glm::vec2 from(power_station::kRoadFrom[0], power_station::kRoadFrom[1]);
+    const glm::vec2 end(power_station::kRoadX, power_station::kEdgeZ);
+    size_t bi = 0; float bd = 1e30f;
+    for (size_t i = 0; i < course->p.size(); ++i) {
+        const float d = glm::distance(glm::vec2(course->p[i].x, course->p[i].z), from);
+        if (d < bd) { bd = d; bi = i; }
+    }
+    if (bd > 600.0f) { log::warnf("[power] the course does not pass within 600 m of (%.0f, %.0f): no road to the power station", double(from.x), double(from.y)); return; }
+    const LineAt la = line_at(*course, course->s[bi]);
+    glm::vec2 out(-la.t.y, la.t.x);
+    if (glm::dot(out, end - la.p) < 0.0f) out = -out;
+    const glm::vec2 a0 = la.p + out * 7.0f, a1 = la.p + out * 45.0f;       // (beside the course's asphalt; square off it for its first metres)
+    std::vector<glm::vec2> anchors{ a1 };
+    for (const auto& v : power_station::kRoadVia) anchors.push_back(glm::vec2(v[0], v[1]));
+    std::vector<glm::vec2> way{ a0, a1 };
+    for (size_t leg = 0; leg + 1 < anchors.size(); ++leg) {
+        const glm::vec2 a = anchors[leg], b = anchors[leg + 1];
+        const float len = glm::distance(a, b);
+        const int n = std::max(2, int(len / 40.0f));
+        const glm::vec2 u = (b - a) / len, sd(-u.y, u.x);
+        constexpr int K = 21, M = K / 2;                        // offsets: (j - 10) x 15 m
+        std::vector<float> cost(size_t(n + 1) * K, 1e18f), hh(size_t(n + 1) * K);
+        std::vector<int> from_j(size_t(n + 1) * K, -1);
+        auto at = [&](int i, int j) { return a + u * (len * float(i) / float(n)) + sd * (float(j - M) * 15.0f); };
+        for (int i = 0; i <= n; ++i) for (int j = 0; j < K; ++j) hh[size_t(i * K + j)] = Hn(at(i, j));
+        cost[M] = 0.0f;
+        for (int i = 1; i <= n; ++i)
+            for (int j = 0; j < K; ++j) {
+                if (i == n && j != M) continue;
+                const glm::vec2 p = at(i, j);
+                const float h = hh[size_t(i * K + j)];
+                float own = 0.0f;
+                if (h < wl + 2.0f) own += 6000.0f;                                                 // (the bay: gone round)
+                else if (h < wl + 5.0f) own += 300.0f;                                             // (and not along its very edge)
+                for (int k = std::max(0, j - 3); k <= std::min(K - 1, j + 3); ++k) {
+                    const float c0 = cost[size_t((i - 1) * K + k)];
+                    if (c0 > 1e17f) continue;
+                    const float d = glm::distance(p, at(i - 1, k));
+                    const float g = std::abs(h - hh[size_t((i - 1) * K + k)]) / d;
+                    const float c = c0 + own + d * (1.0f + 1.5f * (g / 0.05f) * (g / 0.05f)) + 0.6f * float((j - k) * (j - k)) * 15.0f;
+                    if (c < cost[size_t(i * K + j)]) { cost[size_t(i * K + j)] = c; from_j[size_t(i * K + j)] = k; }
+                }
+            }
+        std::vector<glm::vec2> rev;
+        for (int i = n, j = M; i >= 1; --i) { rev.push_back(at(i, j)); j = from_j[size_t(i * K + j)]; if (j < 0) j = M; }
+        for (size_t i = rev.size(); i-- > 0;) way.push_back(rev[i]);
+    }
+    way.push_back(end);
+    std::vector<glm::vec2> pts = resample(way, 8.0f);
+    if (pts.size() < 12) return;
+    {   // (bends: a running mean, the first 30 m and the last 40 m kept straight)
+        std::vector<glm::vec2> sm = pts;
+        smooth(sm, 7, 5);
+        for (size_t i = 0; i < pts.size(); ++i)
+            pts[i] = glm::mix(pts[i], sm[i], sstep(30.0f, 60.0f, glm::distance(pts[i], a0)) * sstep(40.0f, 80.0f, glm::distance(pts[i], end)));
+    }
+    const size_t m = pts.size();
+    const float y0 = la.h - cross_fall(7.0f), y1 = power_station::kOriginY + power_station::kSlabTop + 0.03f;
+    std::vector<float> hs(m), sa(m, 0.0f);
+    for (size_t i = 0; i < m; ++i) hs[i] = std::max(Hn(pts[i]), wl + 3.5f);
+    for (size_t i = 1; i < m; ++i) sa[i] = sa[i - 1] + glm::distance(pts[i], pts[i - 1]);
+    smooth(hs, 5, 3);
+    const float g = 0.09f;
+    {   // nowhere steeper than 9 %: the mean of the land's lower and upper envelopes - cuts through the crests, fill across the hollows
+        std::vector<float> lo2 = hs, hi2 = hs;
+        for (size_t i = 1; i < m; ++i) { const float ds = sa[i] - sa[i - 1]; lo2[i] = std::min(lo2[i], lo2[i - 1] + g * ds); hi2[i] = std::max(hi2[i], hi2[i - 1] - g * ds); }
+        for (size_t i = m - 1; i-- > 0;) { const float ds = sa[i + 1] - sa[i]; lo2[i] = std::min(lo2[i], lo2[i + 1] + g * ds); hi2[i] = std::max(hi2[i], hi2[i + 1] - g * ds); }
+        for (size_t i = 0; i < m; ++i) hs[i] = 0.5f * (lo2[i] + hi2[i]);
+    }
+    {   // the two fixed heights as hard limits: cones on them
+        std::vector<float> lo(m, -1e9f), hi(m, 1e9f);
+        for (size_t i = 0; i < m; ++i) {
+            if (sa[i] < 12.0f) lo[i] = hi[i] = y0;
+            else if (glm::distance(pts[i], end) < 30.0f) lo[i] = hi[i] = y1;
+        }
+        for (size_t i = 1; i < m; ++i) { lo[i] = std::max(lo[i], lo[i - 1] - g * (sa[i] - sa[i - 1])); hi[i] = std::min(hi[i], hi[i - 1] + g * (sa[i] - sa[i - 1])); }
+        for (size_t i = m - 1; i-- > 0;) { lo[i] = std::max(lo[i], lo[i + 1] - g * (sa[i + 1] - sa[i])); hi[i] = std::min(hi[i], hi[i + 1] + g * (sa[i + 1] - sa[i])); }
+        for (size_t i = 0; i < m; ++i) hs[i] = lo[i] <= hi[i] ? std::clamp(hs[i], lo[i], hi[i]) : 0.5f * (lo[i] + hi[i]);
+        smooth(hs, 2, 1);
+        for (size_t i = 0; i < m; ++i) { if (sa[i] < 12.0f) hs[i] = y0; else if (glm::distance(pts[i], end) < 30.0f) hs[i] = y1; }
+    }
+    Line S;
+    S.k = 3.0f / kPaved;                                       // 6 m of asphalt: two narrow lanes
+    auto P3 = [&](long i) { const size_t k = size_t(std::clamp(i, 0L, long(m) - 1)); return glm::vec3(pts[k].x, hs[k], pts[k].y); };
+    for (long i = 0; i + 1 < long(m); ++i) {
+        const glm::vec3 p0 = P3(i - 1), p1 = P3(i), p2 = P3(i + 1), p3 = P3(i + 2);
+        for (int k = 0; k < 2; ++k) {
+            const float tt = float(k) / 2.0f, t2 = tt * tt, t3 = t2 * tt;
+            S.p.push_back(0.5f * ((2.0f * p1) + (-p0 + p2) * tt + (2.0f * p0 - 5.0f * p1 + 4.0f * p2 - p3) * t2 + (-p0 + 3.0f * p1 - 3.0f * p2 + p3) * t3));
+        }
+    }
+    S.p.push_back(P3(long(m) - 1));
+    finish_line(S, kPowerS0);
+    float steep = 0.0f; int wet = 0;
+    for (size_t i = 1; i < S.p.size(); ++i) { steep = std::max(steep, std::abs(S.p[i].y - S.p[i - 1].y) / std::max(S.s[i] - S.s[i - 1], 0.5f)); wet += Hn(glm::vec2(S.p[i].x, S.p[i].z)) < wl ? 1 : 0; }
+    log::infof("[power] the station's road: from the course at (%.1f, %.1f, %.1f) to the plot's edge (%.1f, %.1f, %.1f), %.0f m, steepest %.1f %%, %d points over water",
+               S.p.front().x, S.p.front().y, S.p.front().z, S.p.back().x, S.p.back().y, S.p.back().z, double(S.s.back() - kPowerS0), double(steep * 100.0f), wet);
+    g_power_road = int(g_lines.size());
+    g_lines.push_back(std::move(S));
 }
 
 // THE DIRT RACE TRACK (2026-12-04; engine/race_track.h, assets/world/home.track; docs/ARCHITECTURE.md "The dirt race
@@ -1529,6 +1647,7 @@ void build(float water_level) {
     build_castle_lane(water_level);
     build_south_highway(water_level);
     build_quarry_road(water_level);
+    build_power_road(water_level);      // (the power station's road off the course's north side: before the tracks, as every road)
     build_hill_track(water_level);       // (the dirt track up from the castle lane: a road like the others - before the race track's lines)
     build_tracks();                     // (the race track's lines: after every road - line_count)
     // The junctions (highway.h Junction): the castle lane's, then the airfield's mouth - its access
@@ -1754,6 +1873,23 @@ void build(float water_level) {
             g_jns.push_back(J);
         } else log::warnf("[track] no junction record left (kJnMax %d): the access road's mouth is the field's alone", kJnMax);
     }
+    // ... and the power station's road: a kSideMouth where it leaves the course. LAST:
+    // if the records have run out, nobody else's junction is the one that goes without.
+    if (g_power_road >= 0 && !std::getenv("VIBE_NO_JUNCTION")) {
+        const Line& S = g_lines[size_t(g_power_road)];
+        if (S.p.size() > 3 && int(g_jns.size()) < kJnMax && !std::getenv("VIBE_NO_SIDE_MOUTH")) {
+            const glm::vec2 p0(S.p[0].x, S.p[0].z), p1(S.p[1].x, S.p[1].z);
+            Junction J;
+            J.on = true; J.kind = Junction::kSideMouth; J.line = g_power_road;
+            J.w = glm::normalize(p1 - p0); J.j = p0 - J.w * 7.0f;
+            J.k = S.k; J.s0 = S.s[0] - 7.0f;
+            for (float& h : J.hs) h = S.p[0].y;
+            g_jns.push_back(J);
+        } else log::warnf("[power] no junction record left (kJnMax %d): the station road's mouth is the field's alone", kJnMax);
+        // (no kEnd record at the plot: its paving is the model's own material, not asphalt of the road system - the
+        //  rule a kEnd record switches off does not reach it; and this mouth takes the sixteenth and last record)
+    }
+    log::infof("[highway] %zu of %d junction records in use", g_jns.size(), kJnMax);
     for (uint32_t li = 0; li < g_lines.size(); ++li) index_line(li);
     // Bridges: where the line runs well above the natural ground AND that ground is under
     // water somewhere in the run - a river's mouth, a cove. (A dry dip stays an embankment.)
@@ -2299,6 +2435,7 @@ bool tower_road_under_gate() { return ready() && g_tower_road >= 0 && g_tower_ga
 int hospital_road_line() { return ready() ? g_hospital_road : -1; }
 int shoreside_road_line() { return ready() ? g_shoreside_road : -1; }
 int depot_road_line() { return ready() ? g_depot_road : -1; }
+int power_road_line() { return ready() ? g_power_road : -1; }
 int quarry_road_line() { return ready() ? g_quarry_road : -1; }
 int hill_track_line() { return ready() ? g_hill_track : -1; }
 bool hill_pullout(glm::vec2& centre, glm::vec2& along, glm::vec2& out) { centre = g_pull_c; along = g_pull_along; out = g_pull_out; return ready() && g_pull_on; }

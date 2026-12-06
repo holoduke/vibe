@@ -702,6 +702,11 @@ void VulkanEngine::render_fx(VkCommandBuffer cmd) {
 
     // ---- Build ribbons, grouped by kind ----
     // Builders persist across frames (capacity reused, no per-frame heap churn).
+    // (the power station's steam and the power lines' wires: filled by power_fx below)
+    struct PSteam { glm::vec3 c; float r, squash, age, seed, dens, fade, scroll; };
+    static std::vector<PSteam> psteam;
+    static RibbonBuilder pwire;
+    psteam.clear(); pwire.v.clear(); pwire.eye = eye;
     static RibbonBuilder lbeam;      // (the beach bar's show: light beams in the air - kind 15 in fx_ribbon.frag; places/beach.cpp beach_party_fx)
     lbeam.v.clear(); lbeam.eye = eye;
     static RibbonBuilder smoke, glow, flash, flame, jflame;      // (flame: the aircraft's afterburners - kind 9 in fx_ribbon.frag; jflame: their puffs, kind 13)
@@ -817,6 +822,12 @@ void VulkanEngine::render_fx(VkCommandBuffer cmd) {
     // The beach bar's evening (places/beach.cpp "THE EVENING"): beams of its lamps, flames, glints
     beach_party_fx(eye, [&](glm::vec3 a, glm::vec3 b, float w0, float w1, float k0, float k1, glm::vec3 tint) { lbeam.strip({ a, b }, { w0, w1 }, { k0, k1 }, tint); },
                    [&](glm::vec3 c, float r, glm::vec3 tint) { jflame.billboard(c, r, cam_right, cam_up, tint); });
+    // The power station's steam and aviation lights, the power lines' wires (places/power_station.cpp power_fx,
+    // power_lines.cpp): the wires are ribbons of kind 16 in fx_ribbon.frag, the steam volumes of kind 3 in fx_volume.frag
+    power_fx(eye, env_->night >= 0.0f ? env_->night : 1.0f - glm::smoothstep(-2.0f, 14.0f, rt_.sun_pitch_deg), now, px_ang,
+             [&](glm::vec3 p, float rw, float px, float far_m, glm::vec3 tint) { point_glow(p, rw, px, far_m, tint); },
+             [&](const std::vector<glm::vec3>& p, const std::vector<float>& w, const std::vector<float>& a, glm::vec3 tint) { pwire.strip(p, w, a, tint); },
+             [&](glm::vec3 c, float r, float squash, float age, float seed, float dens, float fade, float scroll) { psteam.push_back({ c, r, squash, age, seed, dens, fade, scroll }); });
     // The flown aircraft's gun (tracers, the muzzle), its flares' smoke, the smoke of its damage (vehicles/air_combat.cpp)
     air_fx([&](glm::vec3 a, glm::vec3 b, float w, float px, float alpha, glm::vec3 tint, int kind) {
         (kind == 1 ? glow : kind == 2 ? flame : smoke).segment(a, b, min_w(a, w, px), alpha, tint);
@@ -1486,6 +1497,11 @@ void VulkanEngine::render_fx(VkCommandBuffer cmd) {
         }
     }
     });
+    for (const PSteam& s : psteam) {       // (the cooling towers' steam: kind 3)
+        Vol v{};
+        v.c = s.c; v.r = s.r; v.squash = s.squash; v.age = s.age; v.kind = 3.0f; v.seed = s.seed; v.dens = s.dens; v.heat = 0.0f; v.fade = s.fade; v.scroll = s.scroll;
+        vols.push_back(v);
+    }
     for (auto& v : vols) v.dist = glm::distance(v.c, eye);
     std::sort(vols.begin(), vols.end(), [](const Vol& a, const Vol& b) { return a.dist > b.dist; });
 
@@ -1505,7 +1521,7 @@ void VulkanEngine::render_fx(VkCommandBuffer cmd) {
 
     const size_t n_smoke = smoke.v.size(), n_glow = glow.v.size(), n_flash = flash.v.size();
     if (vols.empty() && decals_.empty() && !any_glass && !water_solver_drawing() && !gpu_particles_drawing() && !blood_fluid_drawing() &&
-        n_smoke + n_glow + n_flash + cloth.v.size() + spray.v.size() + mist.v.size() + blood.v.size() + wmist.v.size() + curtain.v.size() == 0) return;
+        n_smoke + n_glow + n_flash + pwire.v.size() + cloth.v.size() + spray.v.size() + mist.v.size() + blood.v.size() + wmist.v.size() + curtain.v.size() == 0) return;
 
     // Upload ribbon vertices.
     const uint32_t slot = static_cast<uint32_t>(frame_number_ & 1);
@@ -1524,6 +1540,7 @@ void VulkanEngine::render_fx(VkCommandBuffer cmd) {
     auto r_flame = put(flame.v);
     auto r_jflame = put(jflame.v);
     auto r_lbeam = put(lbeam.v);
+    auto r_pwire = put(pwire.v);
     auto r_cloth = put(cloth.v);
     auto r_mist  = put(mist.v);
     auto r_spray = put(spray.v);
@@ -1723,6 +1740,7 @@ void VulkanEngine::render_fx(VkCommandBuffer cmd) {
             draw_refl(r_flash, 2.0f);
             vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, fx_->ribbon_pipeline);
         }
+        draw(r_pwire, 16.0f, 1.0f);       // (the power lines' wires: under the smoke and the glows)
         draw(r_marks, 6.0f, 1.0f);
         draw(r_smoke, 0.0f, 1.0f);
         draw(r_mist,  5.0f, 1.0f);

@@ -20,6 +20,7 @@
 #include "engine/vk_engine/internal.h"
 #include "engine/vk_engine/server_world.h"
 #include "engine/highway.h"
+#include "engine/power_station.h"
 #include "engine/log.h"
 #include "npc/gate.h"
 #include "npc/npc.h"
@@ -38,6 +39,8 @@ namespace vibe {
 
 void dress_group(game::LevelMesh& m, const std::string& name);       // rocket.cpp: a model part's material
 
+glm::vec3 places_origin_power();      // (npc_world.cpp: where the power station's model stands - the level's file)
+
 namespace {
 struct Bar {
     npc::GateBarrier g;
@@ -50,7 +53,7 @@ struct Bar {
 };
 struct Scan { int first = -1, second = -1; glm::mat4 at{1.0f}; size_t parts = 0; };      // parts: ring, red, green
 struct Gates {
-    bool tower = false, site = false, field = false;
+    bool tower = false, site = false, field = false, power = false;
     std::vector<Bar> bars;       // bar k's parts: gate_parts_[3k] the boom, [3k+1] the red lamp, [3k+2] the green one
     std::vector<Scan> scans;
 };
@@ -62,7 +65,7 @@ uint32_t gbar_key(size_t k) { return npc::vs_key(npc::VSys::None, 0xFFE000u + ui
 // Once the places stand: their barriers. (Called every step until all three are there.)
 void VulkanEngine::gates_setup() {
     Gates& G = GS();
-    if (gates_off() || (G.tower && G.site && G.field) || !globe::current().home) return;
+    if (gates_off() || (G.tower && G.site && G.field && G.power) || !globe::current().home) return;
     auto load = [&](const char* file) {
         std::vector<CastleMeshGpu> out;
         for (auto& g : game::load_mesh_groups(file)) {
@@ -115,6 +118,17 @@ void VulkanEngine::gates_setup() {
     if (!G.site && launch_gate_ != glm::vec3(0.0f)) {
         G.site = true;
         pair("the launch site, in", "the launch site, out", launch_gate_, glm::vec2(1.0f, 0.0f), 3.0f, false);
+    }
+    if (!G.power) {
+        // THE POWER STATION (tools/power/make_station.py gate_complex: the lock between its two fences; engine/
+        // power_station.h): a boom each way on the inner fence's line, under the canopy by the gatehouse. Its
+        // guards look every vehicle over - five seconds - and nobody follows another through.
+        G.power = true;
+        if (highway::power_road_line() >= 0 && !std::getenv("VIBE_NO_POWER")) {
+            const glm::vec3 base = places_origin_power();
+            const float gx = power_station::kRoadX, gz = power_station::kGateZ - 3.9f;
+            pair("the power station, in", "the power station, out", glm::vec3(gx, base.y + power_station::kSlabTop + 0.03f, gz), glm::vec2(0.0f, 1.0f), 5.0f, false);
+        }
     }
     if (!G.field) {
         bool mouth = false;

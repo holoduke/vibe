@@ -101,7 +101,10 @@ TEST_CASE("places: the grid answers as going through every place does", "[places
 // woods 30).
 static bool in_shoreside(float x, float z) {
     if (x > 1545.0f - 45.0f && x < 1617.0f + 45.0f && z > 1999.0f - 45.0f && z < 2051.0f + 45.0f) return true;      // (and the road works depot, 2026-12-04: made after the code's lists too)
-    if (x > 1356.0f - 45.0f && x < 1440.0f + 45.0f && z > 2215.0f - 45.0f && z < 2300.0f + 45.0f) return true;      // (and the race track's paddock, 2026-12-04)
+    if (x > 1356.0f - 45.0f && x < 1440.0f + 45.0f && z > 2215.0f - 45.0f && z < 2300.0f + 45.0f) return true;
+    if (x > 1565.0f - 75.0f && x < 1845.0f + 75.0f && z > -4060.0f - 75.0f && z < -3460.0f + 75.0f) return true;
+    if (x > 1565.0f - 20.0f && x < 1605.0f + 20.0f && z > -523.0f - 20.0f && z < -487.0f + 20.0f) return true;          // (and the airfield's power yard: blend 14, rocks 4 + 12)
+    if (x > 1785.0f - 20.0f && x < 1825.0f + 20.0f && z > 2487.0f - 20.0f && z < 2523.0f + 20.0f) return true;          // (and Shoreside's)      // (and the power station, 2026-12-06: ground blend 70, woods 60, rocks 14 + 12)      // (and the race track's paddock, 2026-12-04)
     // (and Shoreside's beach, 2026-12-06: its rectangle and the discs that round it out under the water)
     if (x > 2018.0f - 45.0f && x < 2165.0f + 45.0f && z > 2617.0f - 45.0f && z < 2803.0f + 45.0f) return true;
     return x > 1862.0f - 45.0f && x < 1970.0f + 45.0f && z > 2655.0f - 45.0f && z < 2775.0f + 45.0f;

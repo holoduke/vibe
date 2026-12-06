@@ -2589,6 +2589,24 @@ private:
     void      works_destroy();
     const std::vector<collision::AABB>& works_colliders() const;
     void      works_lamps_near(glm::vec3 eye, float reach, std::vector<glm::vec3>& out) const;
+    // The nuclear power station and the power lines (vk_engine/places/power_station.cpp, power_lines.cpp, state/power.h;
+    // the station's place: engine/power_station.h; the lines' rules: engine/power_line.h).
+    struct PowerState;
+    PowerState* power_ = nullptr;
+    void      power_init();
+    void      power_poll();
+    void      power_parts(std::vector<const CastleMeshGpu*>& out) const;
+    void      power_destroy();
+    void      power_lamps_near(glm::vec3 eye, float reach, std::vector<glm::vec3>& out) const;
+    void      power_fx(glm::vec3 eye, float night, float now, float px_ang, const std::function<void(glm::vec3, float, float, float, glm::vec3)>& glow,
+                       const std::function<void(const std::vector<glm::vec3>&, const std::vector<float>&, const std::vector<float>&, glm::vec3)>& wire,
+                       const std::function<void(glm::vec3, float, float, float, float, float, float, float)>& steam);
+    void      power_lines_init();
+    void      power_lines_poll();
+    void      power_lines_fx(glm::vec3 eye, float night, float now, float px_ang, const std::function<void(glm::vec3, float, float, float, glm::vec3)>& glow,
+                             const std::function<void(const std::vector<glm::vec3>&, const std::vector<float>&, const std::vector<float>&, glm::vec3)>& wire);
+    bool      power_wire_hit(glm::vec3 p, float r) const;                // (pilot.cpp) an aircraft against the conductors
+    void      power_map(std::vector<uint8_t>& img, int W, int H, float x0, float z0, float mpp) const;      // (world.cpp VIBE_DUMP_MAP)
     void      works_tick(float dt, float fast);                        // (npc_tick) the teams: made, fed the holes in the roads, stepped, sent; what they do to the ground
     void      works_views(std::vector<npc::View>& views);              // (npc_tick) their vehicles and crews after the quarry's views
     // MINI GAMES (2026-12-06; places/race_game.cpp, game/minigame.h, game/race.h): the dirt track's race - its start circle, its pit, the AI cars, the crew
