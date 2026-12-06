@@ -11,6 +11,7 @@
 
 #include "engine/vk_pipelines.h"
 #include "engine/vk_engine/internal.h"
+#include "engine/upscale_inputs.h"
 #include "engine/vk_engine/state/streamline.h"
 #include "engine/vk_engine/state/compose.h"
 #include "engine/vk_engine/state/fsr3.h"
@@ -374,11 +375,11 @@ void VulkanEngine::dispatch_dlss(VkCommandBuffer cmd) {
     // The projection jitter moves the image by -j in NDC (GLM w = -z_view),
     // so the pixel-space sample offset DLSS needs is -j * 0.5 * size on both
     // axes (measured: + made the output shimmer while standing still).
-    c.jitterOffset = sl::float2(-fv.jitter.x * 0.5f * float(render_extent_.width),
-                                -fv.jitter.y * 0.5f * float(render_extent_.height));
+    const upscale_inputs::V2 jp = upscale_inputs::jitter_pixels(fv.jitter.x, fv.jitter.y, float(render_extent_.width), float(render_extent_.height));
+    c.jitterOffset = sl::float2(jp.x, jp.y);
     // Engine motion = current_uv - prev_uv (uv units); DLSS wants
     // prev - current normalised to the render size.
-    c.mvecScale = sl::float2(-1.0f, -1.0f);
+    c.mvecScale = sl::float2(upscale_inputs::dlss_motion_scale().x, upscale_inputs::dlss_motion_scale().y);
     c.cameraPinholeOffset = sl::float2(0.0f, 0.0f);
     const glm::vec3 right = glm::vec3(fv.inv_view[0]), up = glm::vec3(fv.inv_view[1]);
     const glm::vec3 fwd = -glm::vec3(fv.inv_view[2]);
@@ -394,6 +395,12 @@ void VulkanEngine::dispatch_dlss(VkCommandBuffer cmd) {
     c.cameraMotionIncluded = sl::Boolean::eTrue;
     c.motionVectors3D = sl::Boolean::eFalse;
     c.motionVectorsJittered = sl::Boolean::eFalse;
+    {   // (a camera cut - travel, respawn, another chart: the history starts again)
+        static glm::vec3 last_eye(0.0f);
+        const glm::vec3 de = fv.eye_pos - last_eye;
+        if (upscale_inputs::camera_cut(prev_view_proj_valid_, de.x, de.y, de.z, last_frame_dt_)) dlss_->reset = true;
+        last_eye = fv.eye_pos;
+    }
     c.reset = dlss_->reset ? sl::Boolean::eTrue : sl::Boolean::eFalse;
     dlss_->reset = false;
     slSetConstants(c, *token, viewport);

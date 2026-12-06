@@ -13,6 +13,7 @@ add_executable(vibe_tests
     test_sector.cpp
     test_region_tile.cpp
     test_settings_migrate.cpp
+    test_upscale_inputs.cpp
     test_join_state.cpp
     test_spirv_layout.cpp
     test_hooks.cpp

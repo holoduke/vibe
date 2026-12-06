@@ -14,6 +14,7 @@
 #include "engine/vk_engine/state/fsr2.h"
 #include "engine/vk_engine/state/compose.h"
 #include "engine/vk_engine/state/fsr3.h"
+#include "engine/upscale_inputs.h"
 
 #include <algorithm>
 
@@ -71,6 +72,8 @@ bool allocate_fsr2_output(VmaAllocator allocator, VkDevice device,
 }
 } // namespace
 #endif
+
+upscale_inputs::V2 fsr_motion_scale_now(float rw, float rh);      // (fsr3.cpp)
 
 void VulkanEngine::init_fsr2() {
 #ifdef VIBE_HAVE_FSR2
@@ -213,27 +216,29 @@ void VulkanEngine::dispatch_fsr2(VkCommandBuffer cmd) {
         fsr2_->output_format, L"vibe_fsr2_out",
         FFX_RESOURCE_STATE_UNORDERED_ACCESS);
 
-    // jitter conversion: world.cpp writes proj-matrix offset
-    //   jx_ndc = (halton-0.5) * 2 / render_w   (with strength=1 for fsr2)
-    // FSR2 wants pixel-space jitter at render res, range ~[-0.5, 0.5]:
-    //   jx_pix = jx_ndc * 0.5 * render_w  =  (halton-0.5)
-    d.jitterOffset.x = current_frame_view_.jitter.x * 0.5f *
-                       static_cast<float>(render_extent_.width);
-    d.jitterOffset.y = current_frame_view_.jitter.y * 0.5f *
-                       static_cast<float>(render_extent_.height);
-
-    // Our shaders write motion as (cur_uv - prev_uv) in UV space. FSR2
-    // wants pixel-space motion at render res, so multiply by render
-    // dimensions. Sign convention matches (current - previous).
-    d.motionVectorScale.x = static_cast<float>(render_extent_.width);
-    d.motionVectorScale.y = static_cast<float>(render_extent_.height);
+    {   // (one place for every upscaler's conventions: engine/upscale_inputs.h. Until 2026-12-06 this path had
+        //  the sub-pixel offset with the wrong sign - it never settled - and the motion the wrong way round.)
+        const float rw = static_cast<float>(render_extent_.width), rh = static_cast<float>(render_extent_.height);
+        const upscale_inputs::V2 jp = upscale_inputs::jitter_pixels(current_frame_view_.jitter.x, current_frame_view_.jitter.y, rw, rh);
+        d.jitterOffset.x = jp.x; d.jitterOffset.y = jp.y;
+        const upscale_inputs::V2 ms = fsr_motion_scale_now(rw, rh);
+        d.motionVectorScale.x = ms.x; d.motionVectorScale.y = ms.y;
+    }
     d.renderSize.width    = render_extent_.width;
     d.renderSize.height   = render_extent_.height;
 
-    d.enableSharpening = true;
-    d.sharpness        = std::clamp(rt_.compose_sharpen_strength * 0.5f, 0.0f, 1.0f);
+    // No sharpening here: compose.frag sharpens the upscaler's output on every path, by the same slider.
+    // (It was on in both: the FSR 2 picture was sharpened twice.)
+    d.enableSharpening = false;
+    d.sharpness        = 0.0f;
     d.frameTimeDelta   = std::max(0.1f, last_frame_dt_ * 1000.0f);
     d.preExposure      = 1.0f;   // AUTO_EXPOSURE is enabled in context flags
+    {   // (a camera cut - travel, respawn, another chart: the history starts again)
+        static glm::vec3 last_eye(0.0f);
+        const glm::vec3 e = current_frame_view_.eye_pos, de = e - last_eye;
+        if (upscale_inputs::camera_cut(prev_view_proj_valid_, de.x, de.y, de.z, last_frame_dt_)) fsr2_->reset_history = true;
+        last_eye = e;
+    }
     d.reset            = fsr2_->reset_history;
     fsr2_->reset_history = false;
 

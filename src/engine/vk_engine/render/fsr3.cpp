@@ -18,6 +18,7 @@
 #include "engine/vk_engine/state/streamline.h"
 #include "engine/vk_engine/state/compose.h"
 #include "engine/vk_engine/state/fsr3.h"
+#include "engine/upscale_inputs.h"
 
 #include <algorithm>
 #include <cstring>
@@ -161,6 +162,12 @@ bool allocate_fsr3_output(VmaAllocator allocator, VkDevice device,
 
 } // namespace
 #endif
+
+// The motion scale handed to FSR (upscale and frame generation's prepare).
+upscale_inputs::V2 fsr_motion_scale_now(float rw, float rh) {
+    static const bool old_motion = std::getenv("VIBE_FSR_OLD_MOTION") != nullptr;      // VIBE_FSR_OLD_MOTION=1: the scale as it was before 2026-12-06 (positive: the history looked up on the wrong side), to compare.
+    return old_motion ? upscale_inputs::V2{ rw, rh } : upscale_inputs::fsr_motion_scale(rw, rh);
+}
 
 bool fsr3_dll_usable() {
 #ifdef VIBE_HAVE_FSR3
@@ -328,12 +335,15 @@ void VulkanEngine::dispatch_fsr3(VkCommandBuffer cmd) {
 
     // The projection jitter moves the image by -j in NDC (see dlss.cpp), so the
     // offset FSR wants is negative. With the wrong sign FSR never converged: blurry.
-    d.jitterOffset.x = -current_frame_view_.jitter.x * 0.5f *
-                       static_cast<float>(render_extent_.width);
-    d.jitterOffset.y = -current_frame_view_.jitter.y * 0.5f *
-                       static_cast<float>(render_extent_.height);
-    d.motionVectorScale.x = static_cast<float>(render_extent_.width);
-    d.motionVectorScale.y = static_cast<float>(render_extent_.height);
+    {   // (one place for every upscaler's conventions: engine/upscale_inputs.h)
+        const float rw = static_cast<float>(render_extent_.width), rh = static_cast<float>(render_extent_.height);
+        const upscale_inputs::V2 jp = upscale_inputs::jitter_pixels(current_frame_view_.jitter.x, current_frame_view_.jitter.y, rw, rh);
+        d.jitterOffset.x = jp.x; d.jitterOffset.y = jp.y;
+        // The engine's motion is current - previous; FSR wants previous - current: the scale is negative.
+        // (It was +: FSR took every moving pixel's history from the wrong side, twice the motion away.)
+        const upscale_inputs::V2 ms = fsr_motion_scale_now(rw, rh);
+        d.motionVectorScale.x = ms.x; d.motionVectorScale.y = ms.y;
+    }
     d.renderSize.width   = render_extent_.width;
     d.renderSize.height  = render_extent_.height;
     d.upscaleSize.width  = swapchain_extent_.width;
@@ -346,6 +356,12 @@ void VulkanEngine::dispatch_fsr3(VkCommandBuffer cmd) {
     d.sharpness        = 0.0f;
     d.frameTimeDelta   = std::max(0.1f, last_frame_dt_ * 1000.0f);
     d.preExposure      = 1.0f;
+    {   // (a camera cut - travel, respawn, another chart: the history starts again)
+        static glm::vec3 last_eye(0.0f);
+        const glm::vec3 e = current_frame_view_.eye_pos, de = e - last_eye;
+        if (upscale_inputs::camera_cut(prev_view_proj_valid_, de.x, de.y, de.z, last_frame_dt_)) fsr3_->reset_history = true;
+        last_eye = e;
+    }
     d.reset            = fsr3_->reset_history;
     fsr3_->reset_history = false;
     d.cameraNear              = 0.05f;
@@ -937,12 +953,13 @@ bool VulkanEngine::dispatch_fsr3_fg_prepare(VkCommandBuffer cmd) {
         prep.commandList = reinterpret_cast<void*>(cmd);
         prep.renderSize.width  = render_extent_.width;
         prep.renderSize.height = render_extent_.height;
-        prep.jitterOffset.x = -current_frame_view_.jitter.x * 0.5f *
-                              static_cast<float>(render_extent_.width);
-        prep.jitterOffset.y = -current_frame_view_.jitter.y * 0.5f *
-                              static_cast<float>(render_extent_.height);
-        prep.motionVectorScale.x = static_cast<float>(render_extent_.width);
-        prep.motionVectorScale.y = static_cast<float>(render_extent_.height);
+        {   // (the same motion and offset as the upscale dispatch: engine/upscale_inputs.h)
+            const float rw = static_cast<float>(render_extent_.width), rh = static_cast<float>(render_extent_.height);
+            const upscale_inputs::V2 jp = upscale_inputs::jitter_pixels(current_frame_view_.jitter.x, current_frame_view_.jitter.y, rw, rh);
+            prep.jitterOffset.x = jp.x; prep.jitterOffset.y = jp.y;
+            const upscale_inputs::V2 ms = fsr_motion_scale_now(rw, rh);
+            prep.motionVectorScale.x = ms.x; prep.motionVectorScale.y = ms.y;
+        }
         prep.frameTimeDelta   = std::max(0.1f, last_frame_dt_ * 1000.0f);
         prep.unused_reset     = false;
         prep.cameraNear       = 0.05f;
