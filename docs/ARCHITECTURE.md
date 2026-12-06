@@ -4280,6 +4280,28 @@ That path traced the full ray counts (40 sun-shadow rays, 16 bounce rays a pixel
   - the occlusion count 8 -> 4 on the accumulating paths (`descriptors.cpp ao_samples_eff` under `fsr_low`): the ground's
     occlusion seed changes every frame, so the upscaler averages it as it does the bounce rays. The objects' occlusion
     (`dl_vis.glsl`) has fixed taps and does not read the count.
+- **Leaves in the objects' rays: tried, not taken.** Leaf cards solid for the objects' blocker search in every foliage
+  mode (`dl_vis.glsl`; the shadow rays are traced whether a blocker is found or not) saved 0.6 ms (light_vis 1.08 -> 0.71,
+  deferred 1.75 -> 1.52) with the same mean picture, but the bushes' sun patches came out visibly crisper (crop
+  `build/trshot/forest2_i3_crop.png`, 7.6 of 255 apart against 4.3 between two runs): the first CARD a ray meets is nearer
+  than the first leaf, so the penumbra is narrower. Reverted. That trade is the menu's "Foliage rays" middle setting
+  (`foliage_ray_mode 1`, -1.1 ms here); the owner's settings have the exact one. Also measured on the owner's path: the
+  blocker search taking the first leaf found (-0.37 ground; a wider, noisier penumbra), the leaf tint off (-1.35, 7 %
+  darker shade).
+- **Trees, their pre-pass, small plants: nothing to take.** The sweep's steps that save time all change what is drawn
+  (`veg_lod_bias 0.45` -0.9 ms, grass density 0.6 -0.6, grass shadows off -0.4, grass off -0.5); draw distances,
+  impostor size and plant distance are each under 0.1.
+- **Measured at the end** (ms, 1280 x 720 at 1:1, the owner's settings file on each path; "before" = the shared build of
+  01:00, "after" = this round; densest wood (-120, -95) looking north, the wood's edge from the meadow at (-120, 160)):
+
+| view, path | frame | ground | light_vis | deferred lighting |
+|---|---|---|---|---|
+| wood, DLSS no RR (the owner's) | 19.2 -> 14.9 | 5.08 -> 4.14 | 3.08 -> 1.09 | 3.11 -> 1.74 |
+| wood, DLSS + RR | 13.7 -> 13.6 | 2.94 -> 2.86 | 0.50 -> 0.47 | 1.34 -> 1.30 |
+| wood, FSR | 15.9 -> 14.9 | 4.66 -> 4.11 | 1.22 -> 1.10 | 1.85 -> 1.75 |
+| edge, DLSS no RR | 13.7 -> 11.8 | 2.31 -> 2.01 | 1.48 -> 0.55 | 1.57 -> 0.93 |
+| edge, DLSS + RR | 12.3 -> 12.3 | 1.57 -> 1.56 | 0.30 -> 0.30 | 0.78 -> 0.80 |
+| edge, FSR | 11.9 -> 12.0 | 2.16 -> 2.00 | 0.60 -> 0.57 | 0.96 -> 0.95 |
 
 ### The visibility pass (2026-12-05): shadow and occlusion rays before the lighting, by tiles, at the quarter rate
 
