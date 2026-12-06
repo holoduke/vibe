@@ -1663,11 +1663,11 @@ void VulkanEngine::npc_pose(float dt) {
             // the bar, a head that looks about on a body that walks or stands, and on a plain
             // seat an upper body with a phone or one that sits at ease.
             auto is = [&](const char* nm) { return loop_nm && std::string(loop_nm) == nm; };
-                else if (v.style == 5 || v.style == 6) { fidgets = 0.3f; }      // (lying on a sunbed or a towel: the held pose, no seated clip over it)
             const int turn2 = turn(3, 9.5);
             if (v.pose == npc::Pose::Sit) {
                 fidgets = 1.0f;
                 if (at_desk) { fidgets = desk_do == 2 ? 1.0f : 0.3f; free_hands = desk_do == 2 ? 3 : desk_do == 3 ? 0 : 2; }
+                else if (v.style == 5 || v.style == 6) { fidgets = 0.3f; }      // (lying on a sunbed or a towel: the held pose, no seated clip over it)
                 else if (!loop_nm) {
                     // (2026-11-29, the owner: "many soldiers that are sitting are holding their hand in front of
                     //  them. not holding anything". A third of them played the phone clip with no phone, and
@@ -1821,6 +1821,10 @@ void VulkanEngine::npc_pose(float dt) {
             in.seat_desk = true;
             in.seat_typing = desk_type[di];
             in.seat_back = desk_back[di];
+            if (static const bool lg = std::getenv("VIBE_LOG_NPC") != nullptr; lg && frame_number_ % 300 == 0)
+                log::infof("[npc]   at a desk: person %d %s, the keyboard %.2f m in front of the hips, %.2f m to the side", int(v.id),
+                           desk_do == 0 ? "types" : desk_do == 1 ? "reads" : desk_do == 2 ? "leans back" : "talks to the neighbour",
+                           double(glm::dot(K - glm::vec3(hip[3]), fwd)), double(glm::dot(K - glm::vec3(hip[3]), right)));
         } else if (v.pose == npc::Pose::Sit && (v.style == 5 || v.style == 6) && !loop_seat) {
             // ON A SUNBED (style 5) or A TOWEL (6) - THE BEACH, second pass (the owner: "people sit bolt upright on
             // sunbeds"): a held pose, no clip. The seat pose with the whole body tipped back about the hips and the
@@ -1846,10 +1850,6 @@ void VulkanEngine::npc_pose(float dt) {
             in.seat_feet = true;
             in.seat_heel_l = pt(heel_l); in.seat_ball_l = pt(heel_l + up * 0.16f + fwd * 0.05f - right * 0.03f);
             in.seat_heel_r = pt(heel_r); in.seat_ball_r = pt(heel_r + up * 0.16f + fwd * 0.05f + right * 0.03f);
-            if (static const bool lg = std::getenv("VIBE_LOG_NPC") != nullptr; lg && frame_number_ % 300 == 0)
-                log::infof("[npc]   at a desk: person %d %s, the keyboard %.2f m in front of the hips, %.2f m to the side", int(v.id),
-                           desk_do == 0 ? "types" : desk_do == 1 ? "reads" : desk_do == 2 ? "leans back" : "talks to the neighbour",
-                           double(glm::dot(K - glm::vec3(hip[3]), fwd)), double(glm::dot(K - glm::vec3(hip[3]), right)));
         } else if (v.pose == npc::Pose::Sit && !loop_seat) {
             // (a hand above the cushion's top; the hands on the knees)
             const glm::vec3 right(std::cos(v.yaw), 0.0f, std::sin(v.yaw));

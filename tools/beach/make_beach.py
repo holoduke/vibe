@@ -16,6 +16,7 @@ from mathutils import Vector, Matrix
 
 _here = os.path.dirname(os.path.abspath(__file__))
 exec(open(os.path.join(_here, 'beach_lib.py')).read())
+exec(open(os.path.join(_here, 'bar_roof.py')).read())                                   # (the bar's thatched roof: bar_roof(), write_bar_roof())
 exec(open(os.path.join(os.path.dirname(_here), 'signs', 'sign_lib.py')).read())      # (text(): lettering as geometry)
 OUT = os.path.join(os.path.dirname(os.path.dirname(_here)), 'assets', 'beach')
 os.makedirs(OUT, exist_ok=True)
@@ -615,58 +616,9 @@ def bar():
         ex0, ex1, ey0, ey1 = BAR_X0 - OV, BAR_X1 + OV, BAR_Y0 - OV, BAR_Y1 + OV
         ez = z + EAVE - 0.28
         ry0, ry1 = BAR_Y0 + 1.6, BAR_Y1 - 1.6
-        for k in range(10):
-            y = ey0 + (ey1 - ey0) * k / 9; yr = min(max(y, ry0), ry1)
-            for xe in (ex0, ex1): beam(DARK, (xe, y, ez + 0.02), (cx, yr, z + RIDGE - 0.1), 0.05, 0.09)
-        for k in range(1, 5):
-            x = ex0 + (ex1 - ex0) * k / 5
-            for (ye, yr) in ((ey0, ry0), (ey1, ry1)): beam(DARK, (x, ye, ez + 0.02), (cx, yr, z + RIDGE - 0.1), 0.05, 0.09)
-        # the thatch: a hipped roof in courses, each lying over the one below, ragged at its lower edge
-        def roof_pt(u, t, face):
-            # face 0 east, 1 west: u along Y; face 2 south, 3 north: u along X; t 0 at the eave, 1 at the ridge
-            if face < 2:
-                xe = ex1 if face == 0 else ex0
-                ye = ey0 + (ey1 - ey0) * u
-                e = Vector((xe, ye, ez)); r = Vector((cx, min(max(ye, ry0), ry1), z + RIDGE))
-                # (inside the hips only)
-                return e.lerp(r, t)
-            ye, yr = (ey0, ry0) if face == 2 else (ey1, ry1)
-            xe = ex0 + (ex1 - ex0) * u
-            return Vector((xe, ye, ez)).lerp(Vector((cx, yr, z + RIDGE)), t)
-        # THE STRAW'S FRINGE (pass 2): single stalks hanging from the eave's edge, uneven - seen from the stools
-        fr = random.Random(77)
-        for face in range(4):
-            out = Vector((1 if face == 0 else -1 if face == 1 else 0, -1 if face == 2 else 1 if face == 3 else 0, 0.0))
-            side = Vector((-out.y, out.x, 0.0))
-            n_st = 240 if face < 2 else 150
-            with zone('d22_fringe%d' % face):
-                for i in range(n_st):
-                    e = roof_pt((i + fr.random()) / n_st, 0.0, face) + out * (0.09 + 0.04 * fr.random()) + Vector((0, 0, 0.03))
-                    ln = 0.1 + 0.2 * fr.random() ** 2
-                    tip = e + Vector((0, 0, -ln)) + out * fr.uniform(-0.02, 0.05) + side * fr.uniform(-0.03, 0.03)
-                    tri2('thatch' if i % 3 else 'thatch_d', e - side * 0.007, e + side * 0.007, tip)
-        courses = 9
-        for face in range(4):
-            nseg = 44 if face < 2 else 30
-            for k in range(courses):
-                t0, t1 = k / courses, min(1.0, (k + 1.5) / courses)
-                rows = [[], []]
-                for i in range(nseg + 1):
-                    u = i / nseg
-                    # (a hipped roof: the faces meet on the hips - narrow each course toward the ridge)
-                    p0 = roof_pt(u, t0, face); p1 = roof_pt(u, t1, face)       # (roof_pt runs to the ridge / the hip's apex: the faces meet on the hips)
-                    out = Vector((1 if face == 0 else -1 if face == 1 else 0, -1 if face == 2 else 1 if face == 3 else 0, 0.55)).normalized()
-                    jag = 0.0 if i % 2 == 0 else -0.06 - 0.05 * ((i * 5 + k * 3 + face) % 3)
-                    rows[0].append(p0 + out * (0.11 + 0.02 * (i % 2)) + Vector((0, 0, jag)))
-                    rows[1].append(p1 + out * 0.035)
-                g = 'thatch' if (k + face) % 2 == 0 else 'thatch_d'
-                if face in (0, 3): sheet(g, [rows[1], rows[0]])
-                else: sheet(g, [rows[0], rows[1]])
-        beam('thatch_d', (cx, ry0 - 0.25, z + RIDGE + 0.1), (cx, ry1 + 0.25, z + RIDGE + 0.1), 0.42, 0.2, 0.06)       # the ridge roll
-        # the ceiling's underside: a mat of reed between the rafters (so that the roof is closed from below)
-        quad2('reed', (ex0, ey0, ez + 0.1), (ex0, ey1, ez + 0.1), (cx, ry1, z + RIDGE - 0.02), (cx, ry0, z + RIDGE - 0.02))
-        quad2('reed', (ex1, ey1, ez + 0.1), (ex1, ey0, ez + 0.1), (cx, ry0, z + RIDGE - 0.02), (cx, ry1, z + RIDGE - 0.02))
-        tri2('reed', (ex1, ey0, ez + 0.1), (ex0, ey0, ez + 0.1), (cx, ry0, z + RIDGE - 0.02)); tri2('reed', (ex0, ey1, ez + 0.1), (ex1, ey1, ez + 0.1), (cx, ry1, z + RIDGE - 0.02))
+        # the roof itself - rafters, purlins, lashings, the thatch in courses, its fringe, the ridge's roll - is a
+        # model of its own (tools/beach/bar_roof.py -> assets/beach/bar_roof.mesh)
+        bar_roof(z, ex0, ex1, ey0, ey1, ez, cx, ry0, ry1, z + RIDGE)
         SHELTERS.append((ex0, ey0, ex1, ey1, RIDGE + z))
         # the back wall (west): boards with gaps; and half walls at the ends
         for i in range(int((BAR_Y1 - BAR_Y0) / 0.16)):
@@ -843,7 +795,7 @@ def bar():
                     col, row = li // 3, li % 3
                     lay('ink_w', text(s, 0.12 + 1.5 * col, 0.36 - 0.125 * row, 0.052), Ob, U, V, 0.004)
             # the name over the front eave, on a driftwood board, both faces
-            Ob = Vector((BAR_X1 + OV - 0.75, cy - 2.2, z + EAVE + 0.32))
+            Ob = Vector((BAR_X1 + OV - 0.75, cy - 2.2, z + EAVE + 0.54))      # (it stands on the thatch, which is 0.3 m thick there: bar_roof.py)
             cbox(WOOD, (Ob.x - 0.03, Ob.y - 0.1, Ob.z - 0.08), (Ob.x + 0.03, Ob.y + 4.5, Ob.z + 0.62), 0.015)
             lay('ink_w', text('THE TIDELINE', 2.2, 0.2, 0.3, 0.5), Ob + Vector((0.032, 0.0, 0.0)), (0, 1, 0), (0, 0, 1), 0.003)
             lay('ink_y', text('beach bar', 2.2, 0.03, 0.11, 0.5), Ob + Vector((0.032, 0.0, 0.0)), (0, 1, 0), (0, 0, 1), 0.003)
@@ -1491,6 +1443,7 @@ build()
 party_nav()
 
 # ------------------------------------------------------------------------------------------------ files
+if not NAV_ONLY: roof_tris, roof_groups = write_bar_roof(os.path.join(OUT, 'bar_roof.mesh'))      # (takes the roof's groups out of G: beach.mesh is the rest)
 tris = 0 if NAV_ONLY else write_mesh(os.path.join(OUT, 'beach.mesh'))
 with open(os.devnull if NAV_ONLY else os.path.join(OUT, 'beach.col'), 'w', newline='\n') as f:
     f.write('# Shoreside\'s beach: colliders, lamps, the bar\'s roof, plants, where the music plays (tools/beach/make_beach.py; places/beach.cpp).\n')
@@ -1516,5 +1469,7 @@ print('materials: ' + ' '.join(mats))
 for a, b in LINKS:
     if a not in NODES or b not in NODES: print('BAD LINK', a, b)
 if not NAV_ONLY:
+    print('bar_roof.mesh %d triangles: ' % roof_tris + ', '.join('%s %d' % (g, n) for g, n in sorted(roof_groups.items())))
+    G.update(ROOF_KEEP)
     to_blend('beach')
     bpy.ops.wm.save_as_mainfile(filepath=os.path.join(OUT, 'beach.blend'))

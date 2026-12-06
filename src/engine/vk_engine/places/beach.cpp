@@ -56,6 +56,13 @@ const BMat kBMats[] = {
     { "thatch",   29, { 0.62f, 0.50f, 0.27f }, 0.35f, {}, false },
     { "thatch_d", 29, { 0.47f, 0.37f, 0.20f }, 0.35f, {}, false },
     { "reed",     29, { 1.00f, 0.84f, 0.54f }, 0.25f, {}, false },
+    // the bar's roof (tools/beach/bar_roof.py -> bar_roof.mesh): straw worked out in the shader, no texture
+    // (shaders/thatch_finish.glsl: -30 stalks from the uv in metres, -33 the same on a course, -31 their cut ends; `sway_straw` becomes -32)
+    { "straw",    -33, { 0.60f, 0.44f, 0.20f }, 1.0f, {}, false },     // a course's bundles (each bundle's own tone is the shader's)
+    { "straw_s",  -32, { 0.62f, 0.48f, 0.24f }, 1.0f, {}, false },     // loose stalks lying on the roof (each its own tone, as the fringe)
+    { "straw_u",  -30, { 0.42f, 0.32f, 0.16f }, 1.0f, {}, false },     // the underside, out of the sun
+    { "straw_end", -31, { 0.60f, 0.49f, 0.28f }, 1.0f, {}, false },
+    { "bamboo",   17, { 1.75f, 1.45f, 0.80f }, 0.5f, {}, false },
     { "sand",     -1, { 0.36f, 0.305f, 0.215f }, 1.0f, {}, false },    // the dunes: the colour the ground's own sand has up the beach (terrain_rm_main_light.glsl)
     { "sand_w",   10, { 0.72f, 0.69f, 0.64f }, 0.8f, {}, false },      // damp: sandcastles
     { "rock",      7, { 0.78f, 0.76f, 0.72f }, 2.4f, {}, false },
@@ -145,6 +152,7 @@ bool b_dress(game::LevelMesh& m, const std::string& group, glm::vec3 base) {
     if (sway) {             // (its uv is the wind's weight and phase: no texture - the cloth's colour as paint)
         m.sway = true; m.tex_albedo = m.tex_normal = -1;
         m.tint = m.fallback = mt->tex >= 0 ? glm::min(mt->tint * 0.46f, glm::vec3(0.86f)) : mt->tint;
+        if (mt->tex == -33) m.tex_albedo = m.tex_normal = -32;      // (the thatch's hanging stalks: thatch_finish.glsl tones each by the key in its uv)
     }
     m.emissive = mt->emissive; m.full_emissive = mt->full_emissive;
     m.relief = 0.0f;
@@ -188,6 +196,7 @@ void VulkanEngine::place_beach() {
     const bool lg = std::getenv("VIBE_LOG_BEACH") != nullptr;           // what was placed; with the NPC world: who is on the beach and what they do
     auto groups = game::load_mesh_groups("assets/beach/beach.mesh");
     if (groups.empty()) { log::warnf("[beach] assets/beach/beach.mesh missing - no beach (blender -b --python tools/beach/make_beach.py)"); return; }
+    for (auto& g : game::load_mesh_groups("assets/beach/bar_roof.mesh")) groups.push_back(std::move(g));      // (the bar's thatched roof, a model of its own: tools/beach/bar_roof.py)
     const glm::vec3 base = places::home().origin("beach", glm::vec3(beach::kOriginX, beach::kOriginY, beach::kOriginZ));      // (assets/world/home.places)
     size_t tris = 0; int parts = 0, unknown = 0;
     for (auto& g : groups) {
