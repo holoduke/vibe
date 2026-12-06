@@ -197,3 +197,14 @@ place track_paddock
 place track_grid
   shape rect 1335 2298 1352 2333
   at 1339.6 76.0 2301.5
+# THE PIT (2026-12-06; places/race_game.cpp kPitAt, tools/track/make_pit.py): under its slab the ground lies 40 cm
+# lower (the slab covers it: no grass through the concrete). Five strips that overlap (each has its own feather): the slab lies along the
+# straight, 4.6 degrees off the axes.
+place track_pit_paving
+  shape rect 1352.8 2266.6 1366.6 2272.8
+  shape rect 1353.2 2270.4 1367.0 2277.8
+  shape rect 1353.6 2275.4 1367.4 2282.8
+  shape rect 1354.0 2280.4 1367.8 2287.8
+  shape rect 1354.4 2285.4 1368.2 2291.4
+  clear props 1
+  ground sink 0.40 feather -0.8 -0.3

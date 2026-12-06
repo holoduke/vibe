@@ -5609,6 +5609,89 @@ The owner: "can you add much more objects to the dirt track. also destructable o
 - **Not done / open**: (1) the ramps are earth, the track's own dirt - from a driver's eye they read only by their cones, side boards and flags; no timber ramp as an object (the car's wheels feel the ground's tiles, a mesh ramp would need the decks' triangle path); no infield crossover; (2) only the DRIVEN car (and another player's on his machine) strikes and knocks things - the traffic's cars do not come to the track, and a car of the traffic that did would meet the standing things' walkers' boxes as walls and pass through cones, poles and what lies loose; (3) a thing told fallen by another machine while far away does not bring down what lay on it there; (4) a walker passes through cones, flag and light poles, upper bales and whatever lies loose; (5) a hoarding's lettering loses dots in the coarser mesh levels from some 25 m (the road's signs are drawn whole for that; here the cell is shared with everything else); (6) the stripped car shells are crude and half hidden in the valley's grass; no people on the stands; (7) ramps 2 and 3 were driven on the bench only, not in the game; no drive over a ramp by a banger; (8) the things that stand (stands, marshals' posts, tents) are on the ground as the track had it at load, not re-seated; (9) `docs/HOOKS.md` marks the new hook's file "(not committed yet)" until `perl tools/dev/hooks.pl` is run after the commit.
 - Hooks: `VIBE_NO_TRACK_DRESS=1` (the track as before: the first kit only; the ramps stay - they are ground), the landing test takes ramp<n>; the break test (VIBE_TEST_BREAK=<frame>,<km/h>,<kind>) knows the new kinds by their names (`cone`, `barrel`, `straw`, `hoarding`, `fence`, `crate`, `pallet`, `flag`, `light`).
 
+## Mini games: the start circle, and the dirt track's race with its pit and crew (2026-12-06)
+
+The owner: "a mini game at the dirt track - started when the player enters a circle, at the start with the four cars;
+when the player enters a car it starts in 5 seconds; 3 rounds; AI also drives; the winner gets cash; a new game
+afterwards; the crew puts the four cars in position again and repairs the broken ones; a proper pit."
+
+**Where what is.**
+
+| file | what |
+|---|---|
+| `src/game/minigame.h` | A mini game without the engine: its line in a level file (`parse`, `resolve`), the phases `Idle -> Armed -> Countdown -> Running -> Finished -> Resetting -> Idle` as `Machine::step(In, Def, Config, dt) -> Out` (a beep a second, go, aborted, pay), `prize_for`, `cash_text`. |
+| `src/game/race.h` | The race's rules: `Course` (gates every ~110 m, the last one is the line), `Progress` + `advance` (a lap counts when every gate was driven through in order, within 13 m of the centre line; a gate passed by a short cut holds the lap until the car is back before it; `wrong_way`), `places`, `time_text`. The AI: `DriverTune` (four named drivers: pace, braking, own line, nerve), `drive()` (pure pursuit of a point ahead on its line, `race_track::way_round` at the ramps, a speed from the bends ahead with braking counted in, flat out on a jump's run-up, round a slower car on the side with more room, backs off when held up, asks to be put back after 3 s on its roof / 5 s off the track / three failed tries), `rubber_band` (at most 6 % slower when 150 m ahead of the player, 5 % quicker when 150 m behind). |
+| `src/game/race_cars.h` | An AI car's world for `cage_car::Car`: `HeightGrid` (the ground, 2 m cells), `Solid` (another car as a box that moves) and `car_contacts` (a cage point in a box is pushed out through its nearest face, the face moved on by that car's speed), `CarWorld`, `plan_gap` (two outlines' distance: the tests' "never through each other"). |
+| `src/engine/vk_engine/places/race_game.cpp` | The engine's side: `minigame_place` (the ring, the pit), `minigame_drive` (after `jeep_tick`), `minigame_tick` (after `jeep_after_sim`), `minigame_views` (`npc_tick`, after the works' views), `minigame_hud` (after `jeep_hud`). All its state is one file-static struct. |
+| `assets/world/home.minigames` | `minigame <id> "<Name>" kind <kind> at <x> <z> \| place <id> [offset dx dz] [radius] [laps] [countdown] [prize a b c d] [note "..."]` - the circle's place, the laps, the count, the prizes. |
+| `tools/track/make_pit.py` -> `assets/track/pit.mesh`, `pit.col` | The pit (Blender, `blender -b --python tools/track/make_pit.py`): 33,900 triangles in the yards' materials (`q_*`, `t_orange`), 80 collider boxes and 16 named spots (`bay1..4`, `crew0..3`, `driver0..2`, `pickup`, `lane_in`, `lane_out`, `stool`) in the piece's frame. |
+| `tests/test_minigame.cpp` | `[minigame]`: the file, the machine (beeps 5 4 3 2 1, abort, must step out before the next game), gates / short cut / wrong way / places, and four AI drivers racing three laps of the home track in `CarWorld` (all finish, best lap 61-66 s, the outlines never more than a hand's breadth into each other, nobody put back). The last one is in `tools/dev/slow_tests.txt`. |
+
+**A reusable frame.** A new mini game is a line in the level file with its own `kind`, and a block that feeds
+`Machine::step` with `In` (in the circle, joined, ready, left, done + place, dismissed, reset done) and acts on
+`Out`. The circle, the label over it, the prompt and the cash line do not know what a race is. `race_game.cpp` runs
+the first `kind race` it finds; a second kind needs its own driver there (the one place that is not general yet).
+
+**The circle.** A lit kerb ring (radius from the file, 16 cm over the ground AS DRAWN - `world_ground_height` less the
+region's delta plus the track's own, the sum `race_track.cpp` places its pieces on) with four low posts, in
+`world_.meshes`; a label over it from up to 600 m ("Dirt Track Race 120 m", then "Step into the circle" / "Get in a
+car" / "Crew is resetting the cars"). On foot in it: Armed, and the prompt "Get in a car to race - 3 laps - prize
+$500". After a game the player must step out of it once before it arms again.
+
+**The race.** The four cars are the bangers that stand on the grid's first four slots (found once, by where they
+stand). Armed: the three drivers walk from the pit to the grid. The player at the wheel of one of the four: the
+count - five lights, a beep a second, his car held on the brake (`minigame_drive` overrides the input after
+`jeep_tick`), the drivers get into the other three. GO: `race::advance` for all four from `race_track::nearest`.
+HUD: lap, place, time / lap / best, the four rows with the gap in metres, WRONG WAY, MISSED CHECKPOINT - GO BACK,
+GET BACK IN THE CAR (6 s out of the car abandons the race). On his roof for 4 s the player is put back on the track
+with 2 s lost. Finished when the player crosses the line after his last lap, or 60 s after the last AI did (did not
+finish). The board: place, name, time, best lap, prize; the prize of his place is added to the cash (a number of
+this file's state, shown top right at the track; it is not saved and nothing spends it yet).
+
+**The AI cars are physics, not rails.** The physics world simulates one car - the player's. An AI's car is one of
+`jeep_all_` whose `st` is written every frame from a `cage_car::Car` stepped here at 120 Hz in a `CarWorld`: the
+grid of heights (filled once, 6 rows a frame, from the same ground sum as above: at the grid it equals `car_ground`
+to the centimetre) and the other three cars as `Solid`s. While somebody of this file sits in it the car has
+`net_owner = 0x7ACE0000, net_driven = true`: `cars_collide` then gives it to the driven car's physics as a moving
+body (no hunk there), its engine sounds and its brake lights work, the player cannot take it but can ride along.
+Blows between cars reach `CarDamageState::hit`. An AI that asks is put back on the track 6 m before where it last
+drove, never into another car; one whose engine died is mended on the spot and loses 6 s.
+
+**After the flag: no ghosting, nothing teleported across the lap.** A finished AI drives on round the lap (its
+cool-down lap, 86 % pace) to the grid; within 32 m of the first free slot it claims it - who comes home first stands
+in front, so nobody has to pass a standing car - and drives the last metres straight at it (it waits for a car or a
+person in its way), then is set straight on the slot (a step of 0.3 m in the runs). The player's car: a mechanic
+walks to it, or rides the crew's pickup round the track when it is more than 90 m off; a wreck (on its roof,
+burning, engine dead, a wheel gone, off the track) is righted and mended where it lies in 5 s; he drives it round
+to the grid the same way - through the physics when it still is the physics' car (`minigame_drive`), in a cage car
+of its own when the player took another. On its slot every car is looked over by a mechanic (2.5 s, 6 s when the
+engine was hurt) and is as new (`car_damage_reset`). Resetting ends when all four are done: about a lap's time.
+A car left somewhere outside a race is fetched the same way as soon as the player comes within 60 m of the circle.
+
+**The pit.** East of the start straight past the line, at (1360.5, 2279) on the paddock's terrace, its long side
+along the track (`kPitAt`; the piece's +x is the track's direction there). Under the slab the ground lies 40 cm
+lower (`assets/world/home.places` `track_pit_paving`, five overlapping strips: no grass through the concrete). The slab's top is 4 cm over the highest
+ground under it, its skirt goes 0.9 m down; the colliders of `pit.col` and the slab in ten strips go to
+`world_.aabbs`. Its meshes are level meshes: the places stream loads and frees them with the track's. Two lamps
+under the roof are in `lamp_lights_`. The seven people (three drivers, four mechanics) and the pickup are views
+after `npc::kMaxViews`, as the road works' teams: drawn by the NPC renderer, only within 1200 m.
+
+**Multiplayer.** None of this is sent. With other players in the session the circle says "Single player only" and
+does not arm; the pit and the people stand there on every machine, each its own.
+
+**Measured** (1280x720, standing at the grid, one run each). With `VIBE_NO_MINIGAMES=1`: CPU 5.1 ms a frame, the GPU's
+passes 5.07 ms; with the pit, the ring and the seven people: 4.65 and 4.63 ms - no cost that shows over the
+difference between two runs. The game's own tick (`up-minigame` in `[cpuprof]`): 0.05 ms idle, 0.56 ms in a race
+(three cage cars at 120 Hz), 0.7 ms for the second in which the ground's grid is filled.
+
+**Hooks.** `VIBE_TEST_RACE=run|quick|results|wreck|armed` (a race driven by an autopilot; pictures without the HUD
+to `build/trshot/race_shot_*.png`), `VIBE_LOG_RACE=1`, `VIBE_NO_MINIGAMES=1`.
+
+**Open.** The mini game is single player. The cash is not saved. The drivers and mechanics walk in straight lines
+(through the pit wall's line when it is in their way); the pickup follows the track's centre line and is not a
+physical car. A second kind of mini game needs its own block in `race_game.cpp`. The AI's pace was set in the
+test bench; whether a person at the wheel finds it fair is not measured.
+
 ## The flown aircraft's systems, weapons and the AA's fire at it (2026-12-04)
 
 - **Where**: pure numbers and logic in `engine/air_weapons.h/.cpp` (namespace `airw`, `tests/test_air_weapons.cpp` "[air]"); the flight model's gear drag, flaps and belly landing in `engine/flight_model.h/.cpp` ("[flight]"); the game side in `vk_engine/vehicles/air_combat.cpp` (file-local state per plane slot, `PlaneSys`). Small calls into it: `pilot.cpp` (`air_input`, `air_airframe`, `air_after_fly`, `air_hud`), `aa.cpp` (`air_tick`, `air_aa_target`, `air_aa_off`, `air_round_hit`, `air_sam_launched`, `air_missile`), `fx.cpp` (`air_fx`), `multiplayer.cpp` (`air_net_event`).

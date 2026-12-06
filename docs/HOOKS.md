@@ -253,6 +253,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_LOG_PLAN` | `engine/vk_engine/people/security_world.cpp` |  | Roads, second look: turning round, police on every road, people hit, aircraft are solid (2026-12-03) |
 | `VIBE_LOG_PRIMS` | `engine/vk_engine/core/prim_stats.cpp` |  | World sound and live engines (2026-11-30) |
 | `VIBE_LOG_QUARRY` | `engine/vk_engine/places/quarry.cpp` |  | The hospital and the ambulances (2026-12-01) |
+| `VIBE_LOG_RACE` | `engine/vk_engine/places/race_game.cpp` | VIBE_LOG_RACE=1: the mini game's phases, every lap, a car put back, the crew's steps, the results |  |
 | `VIBE_LOG_RECOIL` | `engine/vk_engine/player/combat.cpp` |  | Weapons, deaths, aircraft, the rocket on the network (2026-11-27) |
 | `VIBE_LOG_REGIONS` | `engine/vk_engine/terrain/regions.cpp` |  | 5. Authoring |
 | `VIBE_LOG_RIVER` | `engine/vk_engine/water/river_stream.cpp`, `engine/vk_engine/water/water_fx.cpp` |  | The lane's dry-stone wall and the river's plants (2026-11-25, late) |
@@ -448,6 +449,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_NO_MESH_CACHE` | `game/level.cpp` |  | Start-up: the timeline and what was done about it (2026-12-04) |
 | `VIBE_NO_MESH_LOD` | `engine/vk_engine/places/castle_mesh.cpp`, `engine/vk_engine/places/highway_furniture.cpp`, `engine/vk_engine/render/mesh_part_cull.cpp` +3 | VIBE_NO_MESH_LOD=1: none; VIBE_LOG_MESH_LOD=1: every 2 s, the parts and triangles by level. | World sound and live engines (2026-11-30) |
 | `VIBE_NO_MINE_STOP` | `engine/highway.cpp` |  | Highways: roads from a line (2026-11-22) |
+| `VIBE_NO_MINIGAMES` | `engine/vk_engine/places/race_game.cpp` | VIBE_NO_MINIGAMES=1: no start circle, no pit, no race (the track as before 2026-12-06) |  |
 | `VIBE_NO_MORE_JEEPS` | `engine/vk_engine/jeep.cpp` | VIBE_NO_MORE_JEEPS=1: no third players' jeep (the SUVs shown as jeeps stay) | Remote cars: where they really are, which car it is, whose sky (2026-12-05) |
 | `VIBE_NO_NET` | `engine/vk_engine/net/multiplayer.cpp` |  | Multiplayer (LAN) |
 | `VIBE_NO_NPC` | `engine/vk_engine/jeep.cpp`, `engine/vk_engine/npc_world.cpp` |  | People and cars that live their own life: the NPC engine (2026-11-24) |
@@ -887,6 +889,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_TEST_PILOT_LIGHTS` | `engine/vk_engine/vehicles/pilot.cpp` |  |  |
 | `VIBE_TEST_PILOT_ROLL` | `engine/vk_engine/vehicles/pilot.cpp` | VIBE_TEST_PILOT_ROLL=<frame>,<stick>,<frames>: the test autopilot holds the roll stick over for that long |  |
 | `VIBE_TEST_PLAY` | `engine/vk_engine/core/game_loop.cpp`, `engine/vk_engine/game_loop_test.cpp` | VIBE_TEST_PLAY="<frame>:<keys>[,<turn>[,<pitch>]];...": a scripted player - W S A D, B sprint, J jump, F fire, R aim, 1 2 3 0 weapons, E use, T third person,... |  |
+| `VIBE_TEST_RACE` | `engine/vk_engine/game_loop_test.cpp`, `engine/vk_engine/places/race_game.cpp` | nor with a race run by hooks: places/race_game.cpp |  |
 | `VIBE_TEST_RAGDOLL` | `engine/vk_engine/player_body.cpp` |  | Ragdolls (`vk_engine/people/ragdoll.cpp`, `PhysicsWorld::add_ragdoll`) |
 | `VIBE_TEST_RAGDOLL_POWER` | `engine/vk_engine/player_body.cpp` |  |  |
 | `VIBE_TEST_RAGDOLL_Y` | `engine/vk_engine/player_body.cpp` |  |  |
