@@ -304,6 +304,7 @@ layout(push_constant) uniform PC {
 #include "shark_skin.glsl"     // the shark's skin (normal index -17; vk_engine/sharks.cpp)
 #include "metal_finish.glsl"   // brushed steel, a vessel's jacket and paint (texture index -21 .. -25), the launch apron's soot
 #include "gse_kit.glsl"         // the launch site's instruments and fittings: their atlas (binding 68), painted steel, fasteners (texture index -26 .. -29)
+#include "thatch_finish.glsl"   // a straw roof: stalks, cut ends, the eave's hanging stalks (texture index -30 .. -32)
 // (set by the surface branches for the paste below: the material's own height 0..1 where it
 //  knows one (-1: taken from the colour), a rock (its ground line, metres))
 float g_gp_h = -1.0;
@@ -1184,6 +1185,7 @@ void main() {
         // (brushed steel, a vessel's jacket and paint - texture index -21 .. -25: metal_finish.glsl)
         if (is_mesh_draw && mf_any(albedo_idx_raw) && g_people_mat <= 0) mf_surface(albedo_idx_raw, vWorldPos, vUv, N, albedo);
         if (is_mesh_draw && kit_any(albedo_idx_raw) && g_people_mat <= 0) kit_surface(albedo_idx_raw, vWorldPos, vUv, N, albedo);     // (gse_kit.glsl)
+        if (is_mesh_draw && th_any(albedo_idx_raw) && g_people_mat <= 0) th_surface(albedo_idx_raw, vWorldPos, vUv, N, albedo);       // (thatch_finish.glsl)
         float rain_pool = 0.0, rain_wet = 0.0;
         if (!is_terrain_pre && !is_mesh_draw && albedo_idx_raw == 5 && N.y > 0.85 && max(scene_wet(), scene.weather.z) > 0.02) {
             rain_wet = scene_wet();
@@ -1299,7 +1301,7 @@ void main() {
             outGBuffer0.a = (albedo_idx_raw == -13 ? 13.0 : 12.0) / 255.0;
             rmf.x = float(cc_code * 32 + fl_code) / 1023.0;
         }
-        outGBuffer1 = vec4(octa_encode(N), is_terrain_pre ? terrain_pom_vis : rmf.x, gbuf_flags(is_foliage_px, rmf.y));
+        outGBuffer1 = vec4(octa_encode(N), is_terrain_pre ? terrain_pom_vis : rmf.x, gbuf_flags(is_foliage_px || g_th_leaf, rmf.y));      // (g_th_leaf: a thatch fringe's stalk, lit as a leaf)
         // (BRUSHED METAL: material 15, the brush's direction in .b - metal_finish.glsl)
         if (is_mesh_draw && mf_brushed(albedo_idx_raw) && g_people_mat <= 0 && vEmissive.a < 0.5 && dot(g_mf_T, g_mf_T) > 0.5) {
             outGBuffer0.a = 15.0 / 255.0;
