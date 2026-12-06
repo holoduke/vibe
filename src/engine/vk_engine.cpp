@@ -712,6 +712,7 @@ void VulkanEngine::run(const RunOptions& opts) {
         { CPU_SCOPE("up-test-input"); loop_test_input(in, frame_dt, autodemo, headless, now, demo_start); }
         { CPU_SCOPE("up-phys-stream"); phys_stream_tick(); }                // (world.cpp: the static world's cells where they are needed, before anything asks the physics)
         { CPU_SCOPE("up-jeep"); jeep_tick(in, frame_dt); }           // (jeep.cpp: the driver's controls, before the physics)
+        minigame_drive(frame_dt);                                    // (places/race_game.cpp: a race car held on the grid, or driven by the crew)
         { CPU_SCOPE("up-pilot"); pilot_tick(in, frame_dt); }          // (pilot.cpp: an aircraft's controls - the stick, the throttle, the gear, the view)
         { CPU_SCOPE("up-keys"); loop_handle_keys(in, frame_dt); }
 
@@ -719,6 +720,7 @@ void VulkanEngine::run(const RunOptions& opts) {
 
         { CPU_SCOPE("up-simulate"); loop_simulate(in, frame_dt); }
         { CPU_SCOPE("up-jeep-after"); jeep_after_sim(frame_dt); }
+        { CPU_SCOPE("up-minigame"); minigame_tick(frame_dt); }      // (the mini games: the race at the dirt track - places/race_game.cpp)
         { CPU_SCOPE("up-net"); jeep_net_send(frame_dt); }           // (multiplayer: the cars simulated here, as they are now)
         { CPU_SCOPE("up-pilot-net"); pilot_net_send(frame_dt); }          // (... and the aircraft flown here: pilot.cpp)
 
@@ -768,6 +770,7 @@ void VulkanEngine::run(const RunOptions& opts) {
             build_hud_ui();
             mp_hud();
             jeep_hud();
+            minigame_hud();                    // (a mini game's label, lights, places and results: places/race_game.cpp)
             world_sound_hud();                 // (F9: the list of the world's sounds)
             pilot_hud();                       // (an aircraft's HUD, or the prompt at one: pilot.cpp)
             site_labels_hud();                 // the sites' names, from high up (sites.cpp)

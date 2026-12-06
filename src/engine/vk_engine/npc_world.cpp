@@ -1001,6 +1001,7 @@ void VulkanEngine::npc_tick(float dt) {
     // THE ROAD WORKS' TEAMS (works_world.cpp, npc/works.h): after the lorries' views
     { CPU_SCOPE("+npc-works"); works_tick(dt, kFast); }
     works_views(npc_views_);
+    minigame_views(npc_views_);            // (the race's drivers and pit crew: places/race_game.cpp)
     quarry_place_loads();
     works_place();
     road_fit_log(npc_views_);      // (VIBE_LOG_ROADFIT: medic_world.cpp)

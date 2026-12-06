@@ -2590,6 +2590,12 @@ private:
     void      works_lamps_near(glm::vec3 eye, float reach, std::vector<glm::vec3>& out) const;
     void      works_tick(float dt, float fast);                        // (npc_tick) the teams: made, fed the holes in the roads, stepped, sent; what they do to the ground
     void      works_views(std::vector<npc::View>& views);              // (npc_tick) their vehicles and crews after the quarry's views
+    // MINI GAMES (2026-12-06; places/race_game.cpp, game/minigame.h, game/race.h): the dirt track's race - its start circle, its pit, the AI cars, the crew
+    void      minigame_place();                                    // (place_race_track) the circle's ring and the pit, into the level's meshes
+    void      minigame_drive(float dt);                            // after jeep_tick: a race car held through the count, or driven by the crew
+    void      minigame_tick(float dt);                             // after the physics: the phases, the AI cars, the laps, the crew
+    void      minigame_views(std::vector<npc::View>& views);       // (npc_tick) the drivers, the mechanics, their pickup - after the works' views
+    void      minigame_hud();
     void      works_place();                                           // (npc_tick) the roller, the tipping body, cones, tools, the fill, the patches
     void      works_obstacles(std::vector<npc::Obstacle>& obs) const;  // (jeep.cpp) the traffic keeps clear of them
     int       works_car_kind(int agent) const;                         // (jeep.cpp) a view of theirs: which model it is lent (npc/car_kinds.h); -1 not theirs
