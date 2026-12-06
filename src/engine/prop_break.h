@@ -34,7 +34,9 @@
 
 namespace vibe::prop_break {
 
-enum class Kind : uint8_t { MarkerPost = 0, ReflectorPost, SignPlate, SignBoard, LampPost, CornerBoard, Bale, kCount };
+enum class Kind : uint8_t { MarkerPost = 0, ReflectorPost, SignPlate, SignBoard, LampPost, CornerBoard, Bale,
+                            // (2026-12-06: what stands round the dirt race track - engine/track_dress.h)
+                            Cone, Barrel, StrawBale, Hoarding, FencePanel, Crate, Pallet, FlagPole, LightPole, kCount };
 
 struct Spec {
     const char* name;
@@ -55,6 +57,10 @@ struct Spec {
 // (70 kg) for 15 kJ; a steel street lamp (8 m, 160 kg) breaks off its base plate for some 60 kJ -
 // a car at 33 km/h has exactly that (1450 kg), so slower it stands. A track's corner board (plywood on two
 // stakes) and a straw bale (250 kg, loose on the ground).
+// The race track's dressing (2026-12-06): a traffic cone (3 kg), an empty oil drum (17 kg), a small straw bale
+// (18 kg), a crate and a pallet stand free - a car only pushes them (a fraction of a km/h each); an advertising
+// hoarding (plywood on two stakes, 1 kJ), a wooden fence panel (1.6 kJ), a flag pole (0.3 kJ) and a wooden light
+// pole (5 kJ: it holds a 1450 kg car below 9.5 km/h) snap at the foot.
 inline const Spec& spec(Kind k) {
     static const Spec S[int(Kind::kCount)] = {
         { "marker post",    4.0f,   150.0f, 0.20f,  3, 3.0f, 0.0f, 0.12f,   2.0f, 0.0f,  0.0f },
@@ -64,9 +70,23 @@ inline const Spec& spec(Kind k) {
         { "lamp post",    160.0f, 60000.0f, 0.15f,  0, 1.1f, 0.0f, 0.03f, 3400.0f, 0.0f, 0.55f },
         { "corner board",  18.0f,   800.0f, 0.20f, 10, 2.0f, 0.0f, 0.10f,  12.0f, 0.0f,  0.2f },
         { "bale",         250.0f,     0.0f, 0.05f,  0, 0.0f, 0.0f, 1.00f,   0.0f, 0.0f,  0.05f },
+        { "cone",           3.0f,     0.0f, 0.35f,  0, 0.0f, 0.0f, 1.00f,   0.0f, 0.0f,  0.0f },
+        { "barrel",        17.0f,     0.0f, 0.30f,  0, 0.0f, 0.0f, 1.00f,   0.0f, 0.0f,  0.05f },
+        { "straw bale",    18.0f,     0.0f, 0.05f,  0, 0.0f, 0.0f, 1.00f,   0.0f, 0.0f,  0.0f },
+        { "hoarding",      22.0f,  1000.0f, 0.20f, 12, 0.0f, 0.0f, 1.00f,   0.0f, 0.0f,  0.2f },
+        { "fence panel",   28.0f,  1600.0f, 0.15f, 14, 0.0f, 0.0f, 1.00f,   0.0f, 0.0f,  0.25f },
+        { "crate",         14.0f,     0.0f, 0.15f,  0, 0.0f, 0.0f, 1.00f,   0.0f, 0.0f,  0.05f },
+        { "pallet",        20.0f,     0.0f, 0.10f,  0, 0.0f, 0.0f, 1.00f,   0.0f, 0.0f,  0.05f },
+        { "flag pole",      6.0f,   300.0f, 0.20f,  4, 0.0f, 0.0f, 1.00f,   0.0f, 0.0f,  0.0f },
+        { "light pole",    45.0f,  5000.0f, 0.15f,  0, 0.0f, 0.0f, 1.00f,   0.0f, 0.0f,  0.4f },
     };
     return S[std::clamp(int(k), 0, int(Kind::kCount) - 1)];
 }
+
+// A thing that is a post to a car and a bolt (the others are a box: a board, a bale, a drum).
+constexpr bool is_post(Kind k) { return k == Kind::MarkerPost || k == Kind::ReflectorPost || k == Kind::FlagPole || k == Kind::LightPole; }
+// A light thing that stands free: one bullet knocks it over.
+inline bool shot_knocks(Kind k) { return int(k) > int(Kind::Bale) && spec(k).energy == 0.0f && spec(k).mass < 20.0f; }
 
 constexpr float kBullet = 3.6f;      // kg m/s: one bullet (npc/hit_physics.h bullet_impulse)
 
@@ -108,6 +128,21 @@ inline Strike car_push_over(Kind k, float car_mass, float closing) {
     r.piece_v = std::min(0.6f, std::max(closing, 0.0f));
     r.absorbed = 0.5f * M * closing * closing;
     r.dent_speed = std::sqrt(2.0f * spec(k).dent_share * r.absorbed / M);
+    return r;
+}
+
+// A car meets a piece that LIES LOOSE (it fell before and came to rest, or still rolls): two bodies, nothing to snap -
+// the piece is knocked on, the car pays its momentum (2026-12-06: a car drove through what lay on the track).
+inline Strike car_knock(Kind k, float car_mass, float closing) {
+    Strike r;
+    const Spec& s = spec(k);
+    const float M = std::max(car_mass, 1.0f);
+    if (!(closing > 0.0f)) return r;
+    r.breaks = true;
+    r.piece_v = (1.0f + s.e) * M / (M + s.mass) * closing;
+    r.car_v = closing - (1.0f + s.e) * s.mass / (M + s.mass) * closing;
+    r.absorbed = 0.5f * M * (closing * closing - r.car_v * r.car_v);
+    r.dent_speed = std::sqrt(2.0f * s.dent_share * r.absorbed / M);
     return r;
 }
 
@@ -191,7 +226,11 @@ inline ShotOut shot(State& st, Kind k, bool on_post, bool on_head = false) {
         // (each one bends it a little for good - a post that took bullets leans)
         return o;
     }
-    o.hole = k != Kind::Bale && k != Kind::LampPost;
+    // (the track's dressing, 2026-12-06: a light loose thing is knocked over by one bullet; a hoarding's or a fence
+    //  panel's wood is weakened by each as a post is - no steel plate's hole in them)
+    if (shot_knocks(k)) { o.falls = true; return o; }
+    if (k == Kind::Hoarding || k == Kind::FencePanel) { st.post += 1.0f; if (st.post >= float(s.post_hits)) o.falls = true; return o; }
+    o.hole = int(k) < int(Kind::Bale) && k != Kind::LampPost;
     return o;
 }
 

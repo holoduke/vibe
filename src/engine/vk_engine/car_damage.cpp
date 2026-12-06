@@ -656,7 +656,7 @@ void VulkanEngine::car_damage_tick(float dt) {
     }
     // VIBE_TEST_LAND=<frame>,<what>,<km/h>[;<what>,<km/h> ...] (with VIBE_TEST_JEEP=0 for a driver and VIBE_TEST_CAR=<n>
     // for the car): the simulated car, as new, driven at <km/h> off <what> - `kicker` / `table` (the race track's kicker
-    // and tabletop, from 40 m before the lip), `drop<h>` (lifted <h> m at speed on the track's start straight: a fall onto
+    // and tabletop, from 40 m before the lip), `ramp1` .. (its half-width ramps, up their middle), `drop<h>` (lifted <h> m at speed on the track's start straight: a fall onto
     // the flat with its wheels turning) or `nose<h>` (the same, pitched nose down 40 degrees). Each ends with a
     // "[landing] test result" line - take-off, fall, speed into the ground, what the body and the wheels took.
     if (static const char* tl = std::getenv("VIBE_TEST_LAND"); tl && jeep_ && jeep_->spawned && jeep_->posed && physics_->vehicle_exists()) {
@@ -682,6 +682,11 @@ void VulkanEngine::car_damage_tick(float dt) {
                 ok = false;
                 for (const race_track::Lip& L : race_track::lips(*tr))
                     if ((S.what == "kicker") == (L.kind == race_track::Feature::Jump)) { glm::vec2 d2; S.lip = race_track::at(*tr, L.s, &d2); S.dir = glm::normalize(glm::vec3(d2.x, 0.0f, d2.y)); s_go = -1.0f; ok = true; break; }
+            } else if (ok && S.what.rfind("ramp", 0) == 0) {      // (2026-12-06: `ramp<n>` - the n-th half-width ramp of the track file, up its middle)
+                const auto rs = race_track::ramps(*tr);
+                const int n = std::atoi(S.what.c_str() + 4);
+                ok = n >= 1 && n <= int(rs.size());
+                if (ok) { glm::vec2 d2; S.lip = race_track::at(*tr, rs[size_t(n - 1)].s, &d2); S.lip += glm::vec3(-d2.y, 0.0f, d2.x) * rs[size_t(n - 1)].mid_d; S.dir = glm::normalize(glm::vec3(d2.x, 0.0f, d2.y)); s_go = -1.0f; }
             } else if (ok) {      // (the start straight: from the pole slot along the line)
                 const auto slots = race_track::grid_slots(*tr);
                 race_track::Near nr;

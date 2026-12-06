@@ -82,6 +82,12 @@ bool parse(std::string_view text, Track& out, std::string* error) {
             Feature f; f.kind = Feature::Table;
             if (!(ls >> f.i0 >> f.a >> f.b >> f.c >> f.d >> f.e) || !idx_ok(f.i0) || f.b <= 0.0f || f.c <= 0.5f || f.d < 0.0f || f.e <= 0.5f) return fail("table <i> <ahead> <height> <run> <top> <land>");
             t.feats.push_back(f);
+        } else if (w == "ramp") {
+            Feature f; f.kind = Feature::Ramp; std::string side;
+            if (!(ls >> f.i0 >> f.a >> f.b >> f.c >> f.d >> f.e >> side) || !idx_ok(f.i0) || f.b <= 0.0f || f.c <= 0.5f || f.d < 0.0f || f.e < 0.0f || (side != "left" && side != "right"))
+                return fail("ramp <i> <ahead> <height> <run> <top> <land> <left|right>");
+            f.side = side == "left" ? -1 : 1;
+            t.feats.push_back(f);
         } else if (w == "mound") {
             Feature f; f.kind = Feature::Mound; std::string side;
             if (!(ls >> f.i0 >> f.i1 >> side >> f.a >> f.b) || !idx_ok(f.i0) || !idx_ok(f.i1) || (side != "left" && side != "right")) return fail("mound <i0> <i1> <left|right> <height> <offset>");
@@ -251,6 +257,20 @@ float delta_at(const Track& t, float s, float d) {
             sum += h * across;
             break;
         }
+        case Feature::Ramp: {
+            const float lip = t.knot[size_t(f.i0)] + f.a;
+            const float x = wrap_d(lip, s, L);                              // (metres past the lip)
+            const float run = f.c, top = f.d, land = f.e > 0.0f ? f.e : kBack;
+            if (x < -run || x > top + land) break;
+            float h;
+            if (x <= 0.0f) { const float r = (x + run) / run; h = f.b * (0.5f * r + 0.5f * r * r); }      // (the face: 1.5 h / run at the lip, as a tabletop's)
+            else if (x <= top) h = f.b;
+            else if (f.e > 0.0f) h = f.b * (1.0f - (x - top) / land);       // (a landing ramp: one even slope)
+            else h = f.b * (1.0f - sstep(0.0f, 1.0f, (x - top) / land));
+            const float u = d * float(f.side);                              // (metres from the centre line toward its side)
+            sum += h * sstep(kRampIn, kRampIn + kRampSide, u) * (1.0f - sstep(hw + 0.5f, hw + 3.5f, u));
+            break;
+        }
         case Feature::Mound: {
             const float w = inside(s, t.knot[size_t(f.i0)], t.knot[size_t(f.i1)], 20.0f, L);
             if (w <= 0.0f) break;
@@ -322,6 +342,34 @@ std::vector<Lip> lips(const Track& t) {
         if (f.kind == Feature::Jump || f.kind == Feature::Table)
             out.push_back({ std::fmod(t.knot[size_t(f.i0)] + f.a + t.length, t.length), f.kind, f.b });
     return out;
+}
+
+std::vector<Ramp> ramps(const Track& t) {
+    std::vector<Ramp> out;
+    const float hw = half_width(t);
+    for (const Feature& f : t.feats) {
+        if (f.kind != Feature::Ramp) continue;
+        Ramp r;
+        r.s = std::fmod(t.knot[size_t(f.i0)] + f.a + t.length, t.length);
+        r.s0 = r.s - f.c; r.s1 = r.s + f.d + (f.e > 0.0f ? f.e : kBack);
+        r.height = f.b; r.side = f.side; r.table = f.e > 0.0f;
+        r.mid_d = float(f.side) * 0.5f * (kRampIn + kRampSide + hw);
+        out.push_back(r);
+    }
+    return out;
+}
+
+float way_round(const Track& t, float s) {
+    float d = 0.0f;
+    for (const Feature& f : t.feats) {
+        if (f.kind != Feature::Ramp) continue;
+        const float lip = t.knot[size_t(f.i0)] + f.a;
+        const float x = wrap_d(lip, s, t.length);
+        const float a = -f.c, b = f.d + (f.e > 0.0f ? f.e : kBack);
+        const float w = sstep(a - 40.0f, a - 10.0f, x) * (1.0f - sstep(b + 2.0f, b + 22.0f, x));
+        d -= float(f.side) * kRoundD * w;
+    }
+    return std::clamp(d, -kRoundD, kRoundD);
 }
 
 const Track* home() {

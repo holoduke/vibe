@@ -11,6 +11,10 @@
 //   along the track   tyre walls on the outside of every tight bend, corner boards before them, marker posts,
 //                     straw bales round the jumps, the start / finish gantry
 //   the paddock       the file's props: sheds, trailers, race control, floodlight masts, a flag
+//   THE DRESSING      (2026-12-06; engine/track_dress.h, tools/track/make_track_dress.py -> assets/track/dress.mesh)
+//                     cones, oil drums, straw bale walls, hoardings, fences, distance boards, flag poles, light
+//                     poles, marshals' posts along the lap; a stand, tents, toilets, a bowser, a tractor, wrecks and
+//                     stacks of pallets and crates from the file's props. The loose ones break (roadside_break.cpp).
 //
 // Hooks: VIBE_NO_TRACK=1 (no track at all: engine/race_track.cpp home), VIBE_LOG_TRACK=1 (every piece placed,
 // the tiles made).
@@ -21,6 +25,7 @@
 #include "engine/prop_break.h"
 #include "engine/vk_engine/state/regions.h"
 #include "engine/race_track.h"
+#include "engine/track_dress.h"
 #include "engine/region_tile.h"
 #include "engine/sector.h"
 #include "engine/globe.h"
@@ -36,6 +41,7 @@
 #include <cstdlib>
 #include <future>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -51,6 +57,10 @@ struct TMat { const char* name; glm::vec3 tint; };
 const TMat kTMats[] = {
     { "t_hay",   { 0.80f, 0.64f, 0.30f } },
     { "t_twine", { 0.10f, 0.25f, 0.60f } },
+    { "t_orange", { 0.90f, 0.27f, 0.03f } },      // (cones, a marshal's board)
+    { "t_loo",    { 0.05f, 0.30f, 0.40f } },
+    { "t_canvas", { 0.84f, 0.82f, 0.74f } },
+    { "t_rust",   { 0.15f, 0.07f, 0.04f } },
 };
 void t_dress(game::LevelMesh& m, const std::string& mat) {
     for (const TMat& k : kTMats) {
@@ -118,8 +128,13 @@ void VulkanEngine::place_race_track() {
     }
     auto groups = game::load_mesh_groups("assets/track/kit.mesh");
     if (groups.empty()) { log::warnf("[track] assets/track/kit.mesh missing - a bare track: no walls, boards, gantry or paddock (blender -b --python tools/track/make_track_kit.py)"); return; }
+    // (the dressing's pieces, 2026-12-06: a second file of the same form)
+    auto groups2 = game::load_mesh_groups("assets/track/dress.mesh");
+    if (groups2.empty()) log::warnf("[track] assets/track/dress.mesh missing - the track without its dressing (blender -b --python tools/track/make_track_dress.py)");
     std::map<std::string, Piece> kit;
-    for (auto& g : groups) {
+    std::set<std::string> dress_names;
+    for (auto& g : groups2) dress_names.insert(g.name.substr(0, g.name.find('|')));
+    for (auto* gs : { &groups, &groups2 }) for (auto& g : *gs) {
         const size_t bar = g.name.find('|');
         if (bar == std::string::npos) continue;
         const std::string piece = g.name.substr(0, bar), mat = g.name.substr(bar + 1);
@@ -139,7 +154,7 @@ void VulkanEngine::place_race_track() {
     size_t cols0 = world_.aabbs.size(), lamps0 = lamp_lights_.size();
     // put one piece: at (x, z), its +X along `fwd` (a unit vector on the ground plan), its foot at the lowest ground
     // under its footprint; `solid`: its box is a collider
-    auto put = [&](Set& S, const std::string& name, glm::vec2 at, glm::vec2 fwd, bool solid, float sink = 0.05f) {
+    auto put = [&](Set& S, const std::string& name, glm::vec2 at, glm::vec2 fwd, bool solid, float sink = 0.05f, float lift = 0.0f) {
         auto it = kit.find(name);
         if (it == kit.end()) return glm::vec3(0.0f);
         const Piece& P = it->second;
@@ -148,7 +163,7 @@ void VulkanEngine::place_race_track() {
         auto plan = [&](float gx, float gz) { return at + fwd * gx + right * gz; };
         float y = 1e9f;
         for (float gx : { P.lo.x, 0.5f * (P.lo.x + P.hi.x), P.hi.x }) for (float gz : { P.lo.z, P.hi.z }) { const glm::vec2 q = plan(gx, gz); y = std::min(y, ground(q.x, q.y)); }
-        y -= sink;
+        y -= sink - lift;
         const glm::vec3 base(at.x, y, at.y);
         for (const auto& [mat, src] : P.mats) {
             game::LevelMesh& dst = S.by_mat[mat];
@@ -179,7 +194,7 @@ void VulkanEngine::place_race_track() {
     //  roadside_break.cpp, which draws what stands whole by cell and lets a car or a blast knock them over;
     //  VIBE_NO_BREAK=1: merged and solid as before)
     static const bool no_break = std::getenv("VIBE_NO_BREAK") != nullptr;      // VIBE_NO_BREAK=1: the track's boards, bales and posts merged and solid as before
-    auto put_loose = [&](const std::string& name, glm::vec2 at, glm::vec2 fwd, bool solid, prop_break::Source src, prop_break::Kind kind) {
+    auto put_loose = [&](const std::string& name, glm::vec2 at, glm::vec2 fwd, bool solid, prop_break::Source src, prop_break::Kind kind, float lift = 0.0f) {
         auto it = kit.find(name);
         if (it == kit.end()) return;
         const Piece& P = it->second;
@@ -198,9 +213,9 @@ void VulkanEngine::place_race_track() {
             const glm::vec2 mid = 0.5f * (lo + hi);
             lo = glm::max(lo, mid - glm::vec2(r)); hi = glm::min(hi, mid + glm::vec2(r));
             col = int(world_.aabbs.size());
-            world_.aabbs.push_back({ glm::vec3(lo.x, y - 0.3f, lo.y), glm::vec3(hi.x, y + P.hi.y, hi.y) });
+            world_.aabbs.push_back({ glm::vec3(lo.x, y - 0.3f, lo.y), glm::vec3(hi.x, y + lift + P.hi.y, hi.y) });
         }
-        roadside::track_add(src, kind, name, ms, glm::vec3(at.x, y - 0.05f, at.y), glm::vec3(fwd.x, 0.0f, fwd.y), glm::vec3(right.x, 0.0f, right.y), col);
+        roadside::track_add(src, kind, name, ms, glm::vec3(at.x, y - 0.05f + lift, at.y), glm::vec3(fwd.x, 0.0f, fwd.y), glm::vec3(right.x, 0.0f, right.y), col, lift);
     };
     auto put_any = [&](Set& S, const std::string& name, glm::vec2 at, glm::vec2 fwd, bool solid, prop_break::Source src, prop_break::Kind kind) {
         if (no_break) put(S, name, at, fwd, solid); else put_loose(name, at, fwd, solid, src, kind);
@@ -258,10 +273,47 @@ void VulkanEngine::place_race_track() {
         if (in_walled(s) || std::abs(s - s_start) < 8.0f) continue;
         for (float side : { -1.0f, 1.0f }) { glm::vec2 f; const glm::vec2 p = along_at(s, side * (verge + 0.6f), f); put_any(along, "post", p, f, false, prop_break::Source::TrackPost, prop_break::Kind::MarkerPost); ++posts; }
     }
+    // THE DRESSING (2026-12-06; engine/track_dress.h): where the rules put each thing. One that stands goes into the
+    // track's mesh with a box; a loose one is handed to what breaks (its kind's numbers: prop_break.h).
+    std::vector<glm::vec2> guard_pts;      // (what gets tyres between it and the track, below)
+    int dress_n[int(track_dress::What::kCount)] = {};
+    auto place = [&](const track_dress::Thing& th, Set& S) {
+        using W = track_dress::What; using K = prop_break::Kind; using Sr = prop_break::Source;
+        ++dress_n[int(th.what)];
+        if (th.what == W::Stand) { put(S, th.piece, th.p, th.fwd, th.walk, 0.10f); guard_pts.push_back(th.p); return; }
+        if (no_break) { put(S, th.piece, th.p, th.fwd, th.walk, 0.05f, th.lift); return; }
+        Sr src = Sr::TrackBale; K kind = K::StrawBale;
+        switch (th.what) {
+        case W::Cone:      kind = K::Cone; break;
+        case W::Barrel:    kind = K::Barrel; break;
+        case W::StrawBale: kind = K::StrawBale; break;
+        case W::Crate:     kind = K::Crate; break;
+        case W::Pallet:    kind = K::Pallet; break;
+        case W::Hoarding:  src = Sr::TrackBoard; kind = K::Hoarding; break;
+        case W::Fence:     src = Sr::TrackBoard; kind = K::FencePanel; break;
+        case W::DistBoard: src = Sr::TrackBoard; kind = K::CornerBoard; break;
+        case W::FlagPole:  src = Sr::TrackPost; kind = K::FlagPole; break;
+        case W::LightPole: src = Sr::TrackPost; kind = K::LightPole; break;
+        default: break;
+        }
+        put_loose(th.piece, th.p, th.fwd, th.walk, src, kind, th.lift);
+    };
+    static const bool no_dress = std::getenv("VIBE_NO_TRACK_DRESS") != nullptr;      // VIBE_NO_TRACK_DRESS=1: the race track as before 2026-12-06 - the first kit only, no cones, drums, bale walls, hoardings, fences, stands (its ramps stay: they are ground)
+    if (!no_dress) for (const track_dress::Thing& th : track_dress::make(*T)) place(th, along);
     // THE PADDOCK and the file's other props
     int props = 0;
     for (const race_track::Prop& pr : T->props) {
         const glm::vec2 f(std::sin(pr.yaw), -std::cos(pr.yaw));
+        // (2026-12-06: a cluster of loose things - pallets, crates, drums, cones, bales - or a piece of the dressing)
+        if (std::vector<track_dress::Thing> cl; track_dress::cluster(pr, cl)) { if (!no_dress) for (const auto& th : cl) place(th, along); ++props; continue; }
+        if (kit.find(pr.kind) == kit.end() || (no_dress && dress_names.count(pr.kind))) continue;
+        if (pr.kind == "tent") {        // (an awning: open under its canvas - its four legs are what is solid)
+            const glm::vec3 b = put(along, pr.kind, pr.p, f, false, 0.10f);
+            const glm::vec2 r(-f.y, f.x);
+            for (float gx : { -3.0f, 3.0f }) for (float gz : { -2.0f, 2.0f }) { const glm::vec2 q = pr.p + f * gx + r * gz; world_.aabbs.push_back({ glm::vec3(q.x - 0.08f, b.y - 0.3f, q.y - 0.08f), glm::vec3(q.x + 0.08f, b.y + 2.3f, q.y + 0.08f) }); }
+            ++props; continue;
+        }
+        if (pr.kind != "flag" && pr.kind != "catchf") guard_pts.push_back(pr.p);
         const bool in_paddock = pr.p.x >= T->paddock.x && pr.p.x <= T->paddock.z && pr.p.y >= T->paddock.y && pr.p.y <= T->paddock.w;
         const glm::vec3 b = put(in_paddock ? paddock : along, pr.kind, pr.p, f, pr.kind != "flag", pr.kind == "light" ? 0.25f : 0.10f);
         if (pr.kind == "light") lamp_lights_.push_back(b + glm::vec3(0.0f, 11.4f, 0.0f));
@@ -287,7 +339,7 @@ void VulkanEngine::place_race_track() {
             }
             ++guarded;
         };
-        for (const race_track::Prop& pr : T->props) if (pr.kind != "flag") guard(pr.p);
+        for (const glm::vec2& gp : guard_pts) guard(gp);
         { glm::vec2 f; const glm::vec2 p = along_at(s_start, 0.0f, f); const glm::vec2 r(-f.y, f.x); guard(p + r * 9.0f); guard(p - r * 9.0f); }
         if (t_log()) log::infof("[track] tyre walls before %d things beside the track", guarded);
     }
@@ -296,6 +348,9 @@ void VulkanEngine::place_race_track() {
         for (auto& [mat, m] : S->by_mat) { tris += m.idx.size() / 3; world_.meshes.push_back(std::move(m)); }
     log::infof("[track] '%s': %.0f m a lap; along it %d tyre wall pieces, %d corner boards, %d bales, %d marker posts, the gantry; %d props; %zu triangles, %zu colliders, %zu floodlights",
                T->name.c_str(), double(T->length), walls, boards, bales, posts, props, tris, world_.aabbs.size() - cols0, lamp_lights_.size() - lamps0);
+    { using W = track_dress::What; auto n = [&](W w) { return dress_n[int(w)]; };
+      log::infof("[track] its dressing: %d cones, %d oil drums, %d straw bales, %d hoardings, %d fence panels, %d distance boards, %d flag poles, %d light poles, %d crates, %d pallets (all loose: they break), %d things that stand; %zu half-width ramps",
+                 n(W::Cone), n(W::Barrel), n(W::StrawBale), n(W::Hoarding), n(W::Fence), n(W::DistBoard), n(W::FlagPole), n(W::LightPole), n(W::Crate), n(W::Pallet), n(W::Stand), race_track::ramps(*T).size()); }
     if (t_log())
         for (const race_track::Lip& l : race_track::lips(*T)) {
             glm::vec2 f; const glm::vec3 c = race_track::at(*T, l.s, &f);
