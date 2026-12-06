@@ -9,6 +9,7 @@
 #include "engine/highway.h"
 #include "engine/road_surface.h"
 #include "engine/airfield.h"
+#include "engine/ground_cover.h"
 #include "engine/vk_engine/state/fog.h"
 #include "engine/vk_engine/state/sun_shadow.h"
 #include "engine/gltf_loader.h"
@@ -740,6 +741,20 @@ void VulkanEngine::init_grass_mask_texture() {
                     airfield::grass_free(wx, wz - cell) || airfield::grass_free(wx, wz + cell))
                     grass_mask_data_[(size_t(mz) * dim + mx) * 2] = 0;
             }
+    }
+    // ... nor on what is built on the ground to be walked on (a boardwalk, a deck: the footprints the places
+    // declared, engine/ground_cover.h). Each strip's own texels; one within a texel of it too (the mask is read bilinearly).
+    if (!grass_mask_data_.empty() && cover::home().size() > 0) {
+        const float cell = kWorldSide / float(dim), half = 0.5f * kWorldSide;
+        std::vector<cover::Strip> decks;
+        cover::home().gather(glm::vec2(-half), glm::vec2(half), decks);
+        for (const cover::Strip& st : decks) {
+            const glm::vec4 b = cover::box(st, cover::kMargin + cell);
+            for (int mz = std::max(0, int((b.y + half) / cell)); mz <= std::min(dim - 1, int((b.w + half) / cell)); ++mz)
+                for (int mx = std::max(0, int((b.x + half) / cell)); mx <= std::min(dim - 1, int((b.z + half) / cell)); ++mx)
+                    if (cover::on(st, (float(mx) + 0.5f) * cell - half, (float(mz) + 0.5f) * cell - half, cover::kMargin + cell))
+                        grass_mask_data_[(size_t(mz) * dim + mx) * 2] = 0;
+        }
     }
     // ... nor on the castle lane's car park (terrain.h kCastlePark).
     if (!grass_mask_data_.empty()) {

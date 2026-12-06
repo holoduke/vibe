@@ -15,6 +15,7 @@ G = {}
 ZONE = ['misc']
 XF = [Matrix.Identity(4)]
 BOXES, LIGHTS, SHELTERS, PLANTS = [], [], [], []
+DECKS = []
 NODES, LINKS, SEATS, SPOTS = {}, [], [], []
 
 
@@ -333,6 +334,17 @@ def BOX(lo, hi):
             return
     cs = [W((x, y, z)) for x in (lo[0], hi[0]) for y in (lo[1], hi[1]) for z in (lo[2], hi[2])]
     BOXES.append((min(c.x for c in cs), min(c.y for c in cs), min(c.z for c in cs), max(c.x for c in cs), max(c.y for c in cs), max(c.z for c in cs)))
+
+
+def DECK(x0, y0, x1, y1):
+    """A FOOTPRINT: something laid on the ground to be walked on (planks, treads, a deck) covers this rectangle of
+    the local frame - no grass, flowers or litter grow on it or within half a metre (src/engine/ground_cover.h).
+    Called by whatever lays a walk, so a walk that is modelled is declared. Written to the .col as
+    `deck <x0> <z0> <x1> <z1> <width>`: the strip's middle line (along its longer side) and its width, game space."""
+    if abs(x1 - x0) >= abs(y1 - y0): a, b, w = (x0, 0.5 * (y0 + y1), 0.0), (x1, 0.5 * (y0 + y1), 0.0), abs(y1 - y0)
+    else:                            a, b, w = (0.5 * (x0 + x1), y0, 0.0), (0.5 * (x0 + x1), y1, 0.0), abs(x1 - x0)
+    a, b = W(a), W(b)
+    DECKS.append((a.x, -a.y, b.x, -b.y, w))
 
 
 def LIGHT(p, kind=0):

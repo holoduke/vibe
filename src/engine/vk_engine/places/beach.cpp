@@ -20,6 +20,7 @@
 // census: npc_world.cpp).
 #include "engine/vk_engine/internal.h"
 #include "engine/beach.h"
+#include "engine/ground_cover.h"
 #include "engine/world_places.h"
 #include "engine/log.h"
 #include "engine/vk_engine/state/lights.h"
@@ -212,6 +213,7 @@ void VulkanEngine::place_beach() {
     }
     party_read(base, world_.aabbs);
     int boxes = 0, lights = 0, roofs = 0, plants = 0;
+    std::vector<cover::Strip> decks;        // what is laid on the ground to be walked on: no grass on it (engine/ground_cover.h)
     if (FILE* fp = std::fopen("assets/beach/beach.col", "r")) {
         char line[200];
         while (std::fgets(line, sizeof(line), fp)) {
@@ -235,12 +237,15 @@ void VulkanEngine::place_beach() {
                 ++roofs;
             } else if (std::sscanf(line, "sound %f %f %f", &a.x, &a.y, &a.z) == 3) {
                 g_sound = base + a;                      // (the stage's speakers: where the bar's music would play)
+            } else if (cover::Strip st; cover::parse_line(line, base, st)) {
+                decks.push_back(st);                     // (`deck`: the stairway, the walks, the bar's deck, the pier - beach_lib.py DECK)
             } else if (garden_line(line, base)) ++plants;      // (the tubs' palms, the dunes' marram grass: garden_world.cpp)
         }
         std::fclose(fp);
     }
-    if (lg) log::infof("[beach] at (%.0f, %.1f, %.0f): %d parts, %zu triangles, %d colliders, %d lamps, %d roofs, %d plants%s",
-                       base.x, base.y, base.z, parts, tris, boxes, lights, roofs, plants, unknown ? " - SOME GROUPS WITHOUT A MATERIAL" : "");
+    cover::home().set("beach", decks);
+    if (lg) log::infof("[beach] at (%.0f, %.1f, %.0f): %d parts, %zu triangles, %d colliders, %d lamps, %d roofs, %d plants, %zu footprints%s",
+                       base.x, base.y, base.z, parts, tris, boxes, lights, roofs, plants, decks.size(), unknown ? " - SOME GROUPS WITHOUT A MATERIAL" : "");
 }
 
 // (the stage's speakers, for the bar's music: beach_music.cpp. False: no beach in this world)

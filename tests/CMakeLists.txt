@@ -104,6 +104,8 @@ add_executable(vibe_tests
     test_grass_colour.cpp
     test_ragdoll_joints.cpp
     test_garden.cpp
+    test_ground_cover.cpp
+    test_window_place.cpp
     test_server.cpp
     test_frame_stats.cpp
     test_stream_budget.cpp

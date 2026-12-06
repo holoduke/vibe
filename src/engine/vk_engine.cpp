@@ -148,12 +148,15 @@ void VulkanEngine::init() {
         unsigned tw = 0, th = 0;
         if (std::sscanf(ts, "%ux%u", &tw, &th) == 2 && tw >= 320 && th >= 200) { win_w = tw; win_h = th; }
     }
-    // A player's start (no test run asked for: Window::player_launch, set in main.cpp) opens on the whole monitor at
-    // its own resolution, without a frame; Alt+Enter goes to a 1280x720 window and back. Until 2026-12-06 every start
-    // was a 1280x720 window that the player had to maximise by hand - played as it came, the picture was 720p.
-    const bool borderless = Window::player_launch && !std::getenv("VIBE_WINDOWED");      // VIBE_WINDOWED=1: a player's start in the 1280x720 window all the same
+    // A player's start (no test run asked for: Window::player_launch, set in main.cpp) is a NORMAL WINDOW - title bar,
+    // borders, resizable: 80 % of the monitor's work area the first time, then as it was left (its place, its size,
+    // maximised, or borderless over the whole monitor: the settings file's window_* keys, engine/window_place.h).
+    // Alt+Enter, or Graphics > "window" in the menu, goes between the window and borderless. (2026-12-06 morning it
+    // opened borderless over the whole monitor; before that, 1280x720 for everybody.)
+    const winplace::Saved win_saved = Window::player_launch ? winplace::read_file(kSettingsPath) : winplace::Saved{};
+    const bool borderless = Window::player_launch && win_saved.mode == 1 && !std::getenv("VIBE_WINDOWED");      // VIBE_WINDOWED=1: a player's start as a window even when the game was left borderless
     window_ = std::make_unique<Window>(WindowConfig{ .width = win_w, .height = win_h,
-                                                     .title = "Vibe", .borderless = borderless });
+                                                     .title = "Vibe", .player = Window::player_launch, .borderless = borderless, .saved = win_saved });
     log::infof("window: %s", window_->describe().c_str());
     // The loading screen's pictures are read on a thread of their own from here, and painted in
     // the window (GDI) until the swapchain exists: the device takes seconds to come up (loader_early.cpp).
@@ -570,6 +573,13 @@ void VulkanEngine::run(const RunOptions& opts) {
         try {
         { CPU_SCOPE("poll-events"); window_->poll_events(); }
         in_frame_ = false;
+        // (a window dragged to another size: not every driver reports the swapchain out of date - then the picture was
+        //  stretched to the window. The window's own size is the truth; a minimised one - 0 x 0 - waits for a present to say so.)
+        {
+            uint32_t fw = 0, fh = 0;
+            window_->framebuffer_size(fw, fh);
+            if (fw > 0 && fh > 0 && (fw != swapchain_extent_.width || fh != swapchain_extent_.height)) resize_requested_ = true;
+        }
         if (resize_requested_) { recreate_swapchain(); tr_lowres_recreate_pending_ = false; }      // (rebuilds the low-resolution terrain targets too)
         if (tr_lowres_recreate_pending_) { tr_lowres_recreate_pending_ = false; recreate_terrain_raymarch_lowres(); }
         in_frame_ = true;

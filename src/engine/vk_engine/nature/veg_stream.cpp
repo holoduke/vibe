@@ -30,6 +30,7 @@
 #include "engine/highway.h"
 #include "engine/road_surface.h"
 #include "engine/airfield.h"
+#include "engine/ground_cover.h"
 #include <cstring>
 
 #include <algorithm>
@@ -128,6 +129,7 @@ struct VulkanEngine::WvState {
     std::future<std::vector<unsigned char>> nf_job;
     bool      nf_active = false, nf_valid = false;
     glm::vec2 nf_job_center{0.0f}, nf_center{0.0f};
+    uint32_t  nf_cover_serial = 0;            // the footprint registries (engine/ground_cover.h) as the last bake was asked for
     const globe::Chart* nf_chart = nullptr;     // the chart the bake (or the job) was made in
     const globe::Chart* nf_job_chart = nullptr;
     // The bake's texture is made once; later bakes are copied into it at the start of a frame
@@ -560,7 +562,9 @@ void VulkanEngine::wv_nf_poll() {
     if (S.nf_chart != &globe::current()) S.nf_valid = false;
     // VIBE_TEST_NF_REBAKE=1: bake again every few seconds (the in-frame upload path, without having to move).
     { static const bool rb = std::getenv("VIBE_TEST_NF_REBAKE") != nullptr; if (rb && frame_number_ % 200 == 0) S.nf_valid = false; }
-    if (S.nf_valid && glm::distance(e2, S.nf_center) < 72.0f) return;
+    // (a place's footprints came or went - engine/ground_cover.h: baked again; the old bake stays in use until the new one lands)
+    const bool cover_changed = S.nf_valid && S.nf_cover_serial != cover::home().serial() + cover::site().serial();
+    if (S.nf_valid && !cover_changed && glm::distance(e2, S.nf_center) < 72.0f) return;
     const glm::vec2 c = glm::round(e2 / 64.0f) * 64.0f;
     S.nf_job_center = c;
     S.nf_job_chart = &globe::current();
@@ -588,10 +592,20 @@ void VulkanEngine::wv_nf_poll() {
     if (globe::current().home)
         for (const glm::vec4& b : home_grass_mown_)
             if (b.z > c.x - 300.0f && b.x < c.x + 300.0f && b.w > c.y - 300.0f && b.y < c.y + 300.0f) mown_boxes.push_back(b);
+    // ... and what is built on the ground to be walked on - a boardwalk, timber stairs, a deck: the footprints the
+    // places near this window declared (engine/ground_cover.h: the rule, and why it costs the same with a thousand places).
+    std::vector<cover::Strip> decks;
+    {
+        static const bool off = std::getenv("VIBE_NO_DECK_CUT") != nullptr;      // VIBE_NO_DECK_CUT=1: grass grows through boardwalks and decks again (the footprints are not cut out of the near ground's bake: a before / after picture)
+        const glm::vec2 lo = c - 258.0f, hi = c + 258.0f;
+        if (globe::current().home && !off) cover::home().gather(lo, hi, decks);
+        if (site_here() && !off) cover::site().gather(lo, hi, decks);
+        S.nf_cover_serial = cover::home().serial() + cover::site().serial();
+    }
     const globe::Ring hw_rg = globe::ring_now();
     const bool hw_cut = (globe::current().home || hw_rg.on) && highway::ready();
     const bool af_cut = globe::current().home;          // (the airfield: no grass on its paving nor under its floors - engine/airfield.h grass_free)
-    S.nf_job = std::async(std::launch::async, [c, wl, cut_boxes, mown_boxes, cut_road, hw_cut, hw_rg, af_cut]() { jobs::Background bg;
+    S.nf_job = std::async(std::launch::async, [c, wl, cut_boxes, mown_boxes, cut_road, hw_cut, hw_rg, af_cut, decks]() { jobs::Background bg;
         std::vector<unsigned char> px(size_t(N) * N * 4, 255);
         const float ox = c.x - 256.0f, oz = c.y - 256.0f;
         const unsigned nt = std::clamp(std::thread::hardware_concurrency() / 3u, 1u, 6u);
@@ -636,6 +650,7 @@ void VulkanEngine::wv_nf_poll() {
                     }
             });
         for (auto& x : th) x.join();
+        cover::cut_alpha(px.data(), N, ox, oz, 1.0f, decks, cover::bake_reach(1.0f), 1);      // (row 0 is the bake's own header)
         const uint32_t ix = uint32_t(int(std::lround(ox / 64.0f)) + 8388608), iz = uint32_t(int(std::lround(oz / 64.0f)) + 8388608);
         px[0] = (unsigned char)(ix >> 16); px[1] = (unsigned char)(ix >> 8); px[2] = (unsigned char)ix;
         px[4] = (unsigned char)(iz >> 16); px[5] = (unsigned char)(iz >> 8); px[6] = (unsigned char)iz;

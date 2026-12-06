@@ -34,9 +34,12 @@
 //               chapel    <x> <z>          (with its graveyard)
 //               lamp      <x> <z> <arm x> <arm z>
 //               road      <x> <z> <x> <z> ...        (one line; may be given more than once: joined)
+//               deck      <x0> <z0> <x1> <z1> <width>   (a footprint - a boardwalk, a platform: no grass on it,
+//                                                        engine/ground_cover.h; any number of lines)
 //               x east, z south of the site's centre, in metres, on its level ground.
 
 #include "engine/cache_dir.h"
+#include "engine/ground_cover.h"
 #include <glm/vec2.hpp>
 
 #include <cstdint>
@@ -64,6 +67,7 @@ struct SiteData {
     std::string id;
     std::vector<SiteObject> objects;
     std::vector<glm::vec2> road;        // the street's line (x, z)
+    std::vector<cover::Strip> decks;    // footprints nothing grows on (x, z from the site's centre)
 };
 
 class SiteStore {

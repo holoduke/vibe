@@ -4,6 +4,7 @@
 #include <string>
 
 #include "game/pad_map.h"      // (the controller per mode: car, aircraft, on foot)
+#include "engine/window_place.h"   // (where the window stands: the default, what the settings file keeps)
 
 struct GLFWwindow;
 struct VkSurfaceKHR_T;
@@ -16,9 +17,13 @@ struct WindowConfig {
     uint32_t height = 720;
     std::string title = "Vibe";
     bool capture_cursor = false;
-    // No frame, covering the primary monitor at its own resolution (width / height unused): how the game
-    // starts when a player starts it. A 1280x720 window on a large monitor is a blocky picture.
+    // A PLAYER's start (engine/window_place.h; width / height unused): a normal window - title bar, borders, resizable -
+    // at `saved`'s place, or 80 % of the monitor's work area when nothing was saved; `borderless`: no frame, covering
+    // the whole monitor it stands on at the desktop's own resolution (Alt+Enter goes back and forth).
+    // Not a player's (a test run): a width x height window where the system puts it, as always.
+    bool player = false;
     bool borderless = false;
+    winplace::Saved saved;
 };
 
 // Everything the player can do that has a key or a button. The order is the order of the
@@ -126,13 +131,17 @@ public:
     void poll_events();
 
     void framebuffer_size(uint32_t& w, uint32_t& h) const;
-    // Alt+Enter (read in poll_events): between the borderless full-monitor window and a framed 1280x720 one.
+    // Alt+Enter (read in poll_events), and the menu's Graphics > "window": between the window (as the player left
+    // it: its place, its size, maximised or not) and no frame over the whole monitor the window stands on.
     void set_borderless(bool on);
     bool borderless() const { return borderless_; }
+    // What the settings file keeps of the window (engine/window_place.h): its mode, and the WINDOW's place and size
+    // also while it is borderless or maximised.
+    winplace::Saved placement() const;
     // For the log: the primary monitor's name, mode and scale, and the window's size in pixels.
     std::string describe() const;
     // Set by main() before the engine starts: nobody asked for a test run (--frames, --screenshot, --autodemo,
-    // VIBE_TEST_SIZE, VIBE_TEST_HOLD), so a player started the game and it opens on the whole monitor.
+    // VIBE_TEST_SIZE, VIBE_TEST_HOLD), so a player started the game: its window is the player's own (window_place.h).
     static inline bool player_launch = false;
     VkSurfaceKHR_T* create_surface(VkInstance_T* instance) const;
     // Native window handle (HWND on Windows) - for creating the surface
@@ -160,6 +169,10 @@ private:
     GLFWwindow* window_ = nullptr;
     bool borderless_ = false;
     bool alt_enter_was_ = false;
+    bool alt_enter_latch_ = false;   // Alt+Enter was pressed and Enter is still down: that Enter is not the menu's (consume_input)
+    winplace::Rect normal_;          // the window's content while it is a plain window (not borderless, maximised or minimised)
+    bool normal_known_ = false;
+    bool was_maximized_ = false;     // ... and whether it was maximised when it went borderless
     bool cursor_captured_ = false;
     double last_cursor_x_ = 0.0;
     double last_cursor_y_ = 0.0;
