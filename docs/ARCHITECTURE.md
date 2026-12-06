@@ -1152,6 +1152,39 @@ The owner: "every object has a simplified version loaded at start, replaced by h
   - *The copy and the release refuse such a build*: `tools/deploy/second_pc.sh` and `tools/release/stage.sh` stop when the build folder has no `amd_fidelityfx_loader_vk.dll` (CMake copies it only when the SDK is there). The deploy script also no longer asks ping whether the machine is on (that machine drops ICMP while its share works): the share answers or it does not. **A work tree needs `git submodule update --init` before it is built for another machine.**
   - *Measured on the RX 9070 XT* (2560 x 1055 window, the owner's own settings and place - the river bridge, every quality row at its highest; sum of the GPU passes): the exe without FSR 27.5 ms (blocky); with FSR 3 at the 0.77 floor 27.2 (the upscale 0.57 + sky fill 0.24); floor 0.67: 23.1, 0.85: 30.5, 1.0: 36.7. The floor stays 0.77: in stills 0.67 is hard to tell from it (`sharp_amd_r67_leaf.png` against `_r77_` / `_r100_`), and nothing in motion was compared - the 4 ms are there for whoever wants them ("FSR: least render scale" in the menu). Pictures (`build/trshot/`): `sharp_amd_before.png` / `sharp_amd_b1_base.png` (whole), `sharp_amd_before_leaf.png` / `_rail.png` against `sharp_amd_b1_base_leaf.png` / `_rail.png` (4 x crops).
 
+- **[2026-12-06] The frame's order round the upscaler, reviewed per path** (agent "order"; the owner: "are you sure on the AMD it's not in the wrong order - lighting later, other things earlier"). `frame.cpp` (`record_lighting_and_upscale`, `record_compose_and_ui`), `fsr3.cpp`, `fsr2.cpp`, `dlss.cpp`, `compose.frag`; the conventions the three dispatches share: `engine/upscale_inputs.h` (tests `[upscale]`).
+  - **The order was right; what FSR was TOLD was wrong.** The engine's motion vector is current - previous (`cube.frag outMotion`). DLSS was given scale -1 (previous - current, what it wants). FSR wants the same direction (it looks its history up at `uv + motion x scale`, `ffx_fsr2_reproject.h`) and was given **+size** in the FSR 3 upscale, in frame generation's prepare pass and in FSR 2: every moving pixel's history was fetched from the wrong side, twice the motion away, and thrown out by FSR's own checks. Standing still the motion is zero, so every still test picture was sharp; with the camera turning or anything moving the picture fell back to the raw 77 % render: stair-stepped leaves and rails, the road's cracks gone - "blocky". Now `upscale_inputs::fsr_motion_scale` = -size for all three. `VIBE_FSR_OLD_MOTION=1` puts the old scale back, to compare. Pictures (`build/trshot/`, 1280 x 720, FSR 3 at 0.77, the camera turning at 0.5 rad/s over the coast highway, crops x 2; left old, right new): `order_cmp_pan_road.png` (asphalt), `order_cmp_pan_trees.png` (leaves, rail, lamp post against the sky), `order_cmp_pan_car.png` (a passing car behind a rail), `order_cmp_glass.png` (the service station's shop front: old / new / DLSS).
+  - **FSR 2** (what FSR 3 falls to when its DLL does not load, and DLSS when it cannot run) had three more things of its own: the sub-pixel offset with the wrong sign (+; FSR 3 and DLSS had it right: -jitter x 0.5 x size), its own sharpening pass ON as well as compose's (sharpened twice), and no sky-fill pass before it (the sky rebuilt after the upscaler from the low-resolution depth: a blue rim round every leaf). All three fixed; it now runs as FSR 3 does. `order_cmp_fsr2_trees.png`, `order_cmp_fsr2_road.png` (old / new / DLSS for reference).
+  - **A camera cut** (travel to another place, a respawn, another chart): none of the upscalers was told; they are now (`upscale_inputs::camera_cut`: no previous frame, or the eye more than 40 m further in one frame at over 12 km/s - the rocket in orbit does under 8) and start their history again instead of blending the old place in for a few frames.
+  - **The order, every path** (R = render size, W = window size; what a pass reads -> writes):
+
+    | # | pass | size | reads -> writes | paths |
+    |---|---|---|---|---|
+    | 1 | simulations, sun shadow map, depth pre-pass, small plants first | R | -> depth (reversed) | all |
+    | 2 | terrain: march pre-pass, low-resolution terrain + its own temporal resolve, patches' depth | below R | joined into the world pass by depth (`terrain_raymarch_compose.frag`) | all |
+    | 3 | world pass | R | -> scene colour (HDR, linear), motion (without the sub-pixel offset), G-buffer 0/1, depth | all |
+    | 4 | GPU decals | R | depth -> G-buffer | all |
+    | 5 | deferred lighting - inside it the visibility pass (quarter rate, joined by depth), the bounce cache, the lamps - then the skin's light | R | G-buffer, depth -> scene colour | all |
+    | 6 | FX: burn decals, blood, glass (refraction from a copy of the frame), ribbons, particles (the big puffs at half size, joined by depth: `gpu_particles_up.frag`), smoke volume, spray, foam; the smoke's own motion | R | depth (read only) -> scene colour (blended), motion | all |
+    | 7 | SVGF (off by default) | R | -> scene colour | all |
+    | 8 | the engine's own TAA | R | scene colour, motion -> history | all: on the upscaler paths the history feeds only the bloom (never the upscaler - no double accumulation); without an upscaler it IS the picture |
+    | 9 | sky fill: the real sky and its clouds into the sky's pixels, the sky's motion | R | -> scene colour, motion | DLSS, RR, FSR 3, FSR 2 (since this review); without an upscaler compose rebuilds the sky |
+    | 10 | clouds in front of the land; sun shafts | R | -> scene colour | clouds: all; shafts: every upscaler (without one: in compose) |
+    | 11 | RR only: the guides (albedo, specular albedo, normal + roughness) | R | G-buffer -> guides | RR |
+    | 12 | **the upscaler**: scene colour as it is (HDR, before exposure and tone mapping, pre-exposure 1, its own auto-exposure), depth (reversed-depth flag), motion x scale (FSR: -R in pixels; DLSS: -1), offset -jitter x 0.5 x R, reset at a cut | R -> W | -> its output | DLSS SR, RR, FSR 3, FSR 2 |
+    | 13 | the sights' lenses | W | -> the upscaler's output | every upscaler |
+    | 14 | FSR frame generation's prepare (depth, motion - the same scale and offset as 12) | R | | FSR 3 + frame generation |
+    | 15 | bloom (from the TAA history: steady, half of R and down), atmosphere tables, the fog volume, exposure metering, post effects (local tone mapping, depth of field, motion blur, glare) | bloom below R, the effects W | | all |
+    | 16 | compose: the upscaler's output; sharpening (the ONLY sharpening on every path - FSR's own is off); the haze of distance and the fog volume, looked up per window pixel by the depth beside it (sky and object split, columns hidden by a nearer object left out); stars; bloom added; lens flare; exposure; tone mapping; grading; grain; encoding | W | -> the window | all |
+    | 17 | the picture without HUD, copied for frame generation (FSR's proxy swapchain / DLSS-G) | W | | frame generation |
+    | 18 | HUD and menus | W | -> the window | all |
+
+  - **Right as it is, checked**: everything of the scene (lighting, decals, water, glass, particles, smoke, clouds, sky, shafts) is in the colour BEFORE the upscaler; the half- and quarter-rate terms are joined to render size by depth before it; exposure, bloom, tone mapping, grain and the HUD come after it at window size; the upscaler gets the HDR colour before tone mapping; the reversed-depth flags are set on all three; the texture bias (log2(render / window) - 1) is set whenever an upscaler is on; frame generation gets the picture without the HUD on both vendors' paths. DLSS SR, RR and FSR 3 give the same picture of the turning view apart from their own sharpness (`order_cmp_paths_trees.png`: FSR 3, DLSS, RR, no upscaler at half size).
+  - **The one thing after the upscaler that belongs to the scene: the fog volume and the haze of distance** (compose, by the render-size depth). Measured rather than moved: two frames in a row of a standing view on the FSR path differ by 2.04 / 2.17 of 255 with the fog volume on and 2.05 / 2.16 with it off (traffic, leaves and grain are the difference) - the fog adds no crawl that can be measured by day. Not measured in thick fog at night; moving it before the upscaler means a pass of its own that keeps the sky's coverage in alpha - not done without a picture that shows the need.
+  - **Reactive / transparency masks for FSR: still not supplied, on purpose.** With the motion right, tyre smoke over the road (`order_cmp_smoke.png`: FSR 3 left, DLSS right - different moments of the same burnout), the sea's foam (`order_cmp_sea.png`) and the shop's glass (`order_cmp_glass.png`) show no trails or smear next to DLSS, which gets no such mask either (still pictures of moving things; no film was watched). The FSR smoke has faint ripple bands in its densest part; whether a mask would take them out was not tried. What it would take: a copy of the colour before the FX pass every frame, FSR's own mask generation between the FX pass and the sky fill, one more render-size picture.
+  - **Left alone, noted**: the bloom's source is the TAA history taken before the sky fill (the sky in it is the placeholder colour, so the sun and bright clouds bloom only through compose's own glare); `voxel.frag` writes its motion with the sub-pixel offset still in it (under a pixel, the broken towers' pieces only); FSR 3 is told the depth has no far plane while the projection ends at 30 km (3 % off at 1 km, only in FSR's own depth comparisons); without any upscaler a render scale under 1 is enlarged by filtering (the user's own choice there).
+  - **Cost**: nothing added to the frame (a sign; on FSR 2 its sharpening pass less and the sky fill more). FSR 3, the same turning view, old scale against new, three readings each: the upscale pass 0.16 ms both, the pass sum 7.6 - 7.8 against 7.7 - 8.0 ms with the owner's game running beside (no difference outside the spread). Not checked on the AMD machine itself: the FSR code and its inputs are the same there, and a device-fault crash was being looked into on it by somebody else that hour.
+
 **NaN and infinity told by their bits** (2026-12-05; the owner: "on the other PC (AMD, RX 9070 XT, FSR) many objects have a very bright glow around them, even during the day"). Every guard against a pixel that is not a finite number was `clamp(c, 0, cap)`, `min(bloom, 4)` or `any(isnan(c))` - and what clamp / min / max return for a NaN is left open by GLSL and SPIR-V, and a compiler that assumes finite maths may fold isnan() away: on one driver the guard works, on another the NaN goes through. In the bloom it turns into exactly the complaint: a NaN in the first mip is spread by the 13 taps and the upsample's tent over a disc many pixels wide, and compose's `min(bloom, 4)` hands it back as the cap - +0.9 a channel at the default strength, a bright glow round whatever made the NaN. Now `shaders/finite.glsl` (`non_finite`, `finite_clamp`: the exponent bits all ones) guards the bloom's taps (`bloom_down.frag`), the TAA's taps, its history and its result (`taa.frag`), and compose's bloom and final colour. **Not reproduced on the NVIDIA machine**: the FSR path forced there (`upscaler_auto = 0`, `fsr_backend = 1`, `dlss_rr = 0`, render scale at the FSR floor 0.77) at the station's forecourt, the station from the road with trees and lamp posts against the sky, and in the wood shows no glow next to Ray Reconstruction, and `VIBE_NAN_SHOW=1` (a non-finite pixel of the lit picture before the TAA, or of the bloom's source, shown red) shows none there - so whether the AMD's glow is this was not seen. To tell on the AMD: `VIBE_NAN_SHOW=1` (red = NaN, the glow's cause, now dropped), and `bloom_enabled = 0` (a glow that stays is not the bloom).
 
 **FSR frame generation's proxy swapchain** (`fsr3.cpp`, run() gate in `vk_engine.cpp`, auto rule in `frame.cpp` "Pass 2.2"): the low-frame-rate auto-off (and back on, after 2 s over 60 fps, at least 3 s apart) only switches generation in the FG configure call - the proxy stays. It decides nothing in the first 10 s or until 5 s after the background shader builds end. The proxy is torn down only when the switch / FSR / the backend change: FG context, swapchain context, then the swapchain itself through the SDK's `pOutDestroySwapchainFFXAPI` (destroying the context alone leaves the real swapchain holding the window: every plain build then failed with `VK_ERROR_NATIVE_WINDOW_IN_USE_KHR` and the game ended, AMD 2026-11-27); a plain build that still fails is retried for 10 s. Hooks: `VIBE_TEST_FG_AUTO_OFF=<off>:<on>` (frames; auto-off/on forced), `VIBE_TEST_FG_TEARDOWN=<off>:<on>` (the switch off/on: full teardown and a new proxy). Locally (NVIDIA) with `upscaler_auto = 0`, `fsr_backend = 1`, `dlss_rr = 0`, `dlss_fg = 0`, `VIBE_VK_VALIDATION=1`.
@@ -4307,109 +4340,6 @@ That path traced the full ray counts (40 sun-shadow rays, 16 bounce rays a pixel
 | edge, DLSS no RR | 13.7 -> 11.8 | 2.31 -> 2.01 | 1.48 -> 0.55 | 1.57 -> 0.93 |
 | edge, DLSS + RR | 12.3 -> 12.3 | 1.57 -> 1.56 | 0.30 -> 0.30 | 0.78 -> 0.80 |
 | edge, FSR | 11.9 -> 12.0 | 2.16 -> 2.00 | 0.60 -> 0.57 | 0.96 -> 0.95 |
-
-### Woods, third round (2026-12-06, "forest3"): the frame at render scale 0.5; the small plants go first; pixels that are not the ground's
-
-Asked: the next round on the owner's path (DLSS without Ray Reconstruction, 2560 x 1440 at render scale 0.5), structurally.
-Tools: `build/trshot/forest3_view.sh <name> <view> own|rr|fsr` (`RS=0.5` sets the render scale; medians of the pass times,
-`forest3_med.pl` - the owner's game runs on the same GPU, a run whose untouched passes read double is thrown away),
-`forest3_final.sh` (the end table and the sequences).
-
-- **How the test sizes relate to the owner's.** The owner draws 1280 x 720 pixels and shows 2560 x 1440. A 1280 x 720 test
-  window at 1:1 draws the SAME pixels: every pass that works at the drawn size reads as the owner's. What it does not show:
-  the passes at the output's size are four times dearer for the owner (the upscaler 0.33 -> ~1.3 ms, compose, the HUD;
-  frame generation is off in tests), and the trees' detail is counted at 1440 x 0.625 = 900 lines, not 720 (`veg_lod_res_scale`),
-  so the owner draws somewhat more tree triangles than the test. The same window at render scale 0.5 draws a QUARTER of the
-  owner's pixels: with the 1:1 run it splits each pass into a part per pixel and a fixed part, fixed = (4 x b - a) / 3.
-- **What the frame is made of** (densest wood (-120, -95), owner's path, ms, before this round):
-
-| pass | 1:1 (the owner's drawn pixels) | scale 0.5 (a quarter) | fixed part |
-|---|---|---|---|
-| ground (`w_terrain_ground`) | 4.11 | 1.51 | 0.64 |
-| lighting (`deferred_lighting`) | 1.83 | 0.63 | 0.23 |
-| trees (`w_veg`) | 1.74 | 0.93 | 0.66 |
-| small plants and grass (`w_scatter`) | 1.16 | 1.06 | 1.03 |
-| shadow + occlusion rays (`light_vis`) | 1.08 | 0.48 | 0.28 |
-| the terrain's hit pass | 0.98 | 0.24 | 0 |
-| trees' depth pre-pass (`d_veg`) | 0.69 | 0.35 | 0.24 |
-| small plants' shadow map (`clutter_shadow`) | 0.49 | 0.51 | 0.5 |
-| upscaler (output size; x 4 for the owner) | 0.33 | 0.31 | 0.3 |
-| clouds 0.33, terrain patches 0.28, water solver 0.28, trail + wind 0.21, the rest ~0.8 | 2.2 | 2.0 | ~1.9 |
-| sum | 15.25 | 8.34 | ~6.0 |
-
-  So of the owner's 15 ms about 6 are fixed (geometry: 7.6 M triangles in the colour pass for 0.92 M drawn pixels - trees 3.67 M
-  and again in their pre-pass, grass 2.71 M, plants 0.97 M, terrain patches 0.72 M; shadow map, simulations, output-size
-  passes) and 9 are per pixel, the ground first.
-- **Fix 1 - the small plants are drawn BEFORE the ground is shaded** (`state/plants_first.h`; `frame.cpp` "Pass 0.1";
-  `world_render.cpp` `draw_small_plants`, the old block as a lambda; `VIBE_PLANTS_FIRST=0/1`). The ground's shading is the
-  dearest thing a pixel can show and in a wood most of its pixels end under grass, ferns and flowers that were drawn after it.
-  Now: depth pre-pass -> the small plants (stones, scree, plants, GPU grass) into the world pass's own four targets, in a pass
-  of their own -> their depth copied to **scene binding 75, the stop depth** (`u_stop_depth`; `setup.cpp` makes it beside the
-  pre-pass copy, `state/plants_first_gpu.h`) -> the terrain's hit pass stops at it -> the world pass LOADS the colour targets
-  and draws the rest. Where the stop depth is nearer than the pre-pass a small plant is in front: the ground is looked for
-  only 0.3 % + 4 cm past it (objects: 2 % + 0.3 m - but ground is always that near behind a blade of grass, so with the
-  objects' rule nothing was saved). **Binding 27 stays without the plants**: the ground's contact shadows and the water's
-  "object under the surface" read it and must not see grass. Plants hidden by a hill are now drawn and then covered by the
-  ground (`w_scatter` +0.2 ms); the hit pass is 0.2 ms cheaper. When the plants do not go first (mesh terrain, low-resolution
-  terrain, the split passes still compiling, the hook) the stop depth is filled with the pre-pass depth and nothing changes.
-- **Fix 2 - a pixel that is not the ground's traces nothing and shades at the quad's distance** (`terrain_raymarch.frag`
-  main, the ground build: `g_rm_dead`; `lp_flags.x` bit 67108864, `VIBE_RM_QUAD_LONE=0/1`, `light_port.cpp quad_share_bit`).
-  **The finding of the round**: fix 1 alone made the ground pass SLOWER (4.10 -> 6.07 ms). The ground build `discard`ed a pixel
-  that the record says is not ground - but in a 2 x 2 quad with any ground in it the GPU keeps a discarded pixel running as
-  a helper (for the others' derivatives), and it ran the whole shader with the record's distance 0: the close-up material
-  at the eye, and EVERY ray set of the lighting from there. Seen by nobody. Before, that was only the ground's outline
-  against trunks and stones; with plants in front it is every quad a blade crosses. Now: a quad with no ground is discarded
-  as before; in a quad with some, the pixel without is `demote`d (GL_EXT_demote_to_helper_invocation - the device feature
-  was already on), takes the farthest ground distance of its quad (so it runs the same level of detail as its neighbours
-  and their derivatives are taken against ground, not against the eye) and traces no ray (`rt_want`, `do_rt`). On every
-  upscaler path - under Ray Reconstruction the helpers traced too.
-  **Rule: a fragment shader that traces rays or marches must not `discard` and run on - demote, mark the pixel, skip the
-  work.**
-- **Fix 3 - a pixel whose quad is not whole traces its own quarter only** (`rm_quad_lone`, `rm_sun_shadow_lone`; in
-  `rm_sun_shadow_quad` and the occlusion's quad loop `part` / `ao_part`). The quad sharing of 2026-12-05 let a pixel trace
-  the quarters its neighbours could not lend - the whole set, four times a shared pixel's rays, for the pixels that show
-  least of the ground. It now traces the quarter its place in the 2 x 2 gives it (folded into the set when the set has
-  fewer rays than lanes, `plants_first::lone_quarter`); the seed's cell is 2 - 4 pixels wide, so neighbours trace
-  different quarters of one set. A lane on ANOTHER surface in a whole quad is still stood in for, as before.
-  Tests `[plantsfirst]` (`tests/test_plants_first.cpp`): when the plants go first, the quarters add up to the set, no
-  lone pixel has an empty quarter, the plants' stop is tighter than the objects'.
-- **Measured** (ms, 1280 x 720; before = `VIBE_PLANTS_FIRST=0 VIBE_RM_QUAD_LONE=0` on the same build; wood = (-120, -95)
-  looking north, edge = the wood's edge from the meadow at (-120, 160); fix 1 + 3 alone gave 15.07 -> 14.23, fix 2 the rest):
-
-| view, path | frame | ground | hit | small plants |
-|---|---|---|---|---|
-| wood, DLSS no RR (the owner's), 1:1 | 14.81 -> 12.58 | 4.13 -> 1.69 | 0.88 -> 0.70 | 1.10 -> 1.31 |
-| wood, the owner's, scale 0.5 | 8.13 -> 7.23 | 1.51 -> 0.62 | | 0.97 -> 1.04 |
-| wood, DLSS + RR | 13.74 -> 12.13 | 2.83 -> 1.46 | 0.87 -> 0.69 | 1.13 -> 1.22 |
-| wood, FSR | 14.70 -> 12.11 | 4.11 -> 1.69 | 0.88 -> 0.68 | 1.09 -> 1.31 |
-| edge, the owner's, 1:1 | 12.04 -> 11.32 | 2.01 -> 1.28 | 0.69 -> 0.59 | 1.15 -> 1.43 |
-| edge, the owner's, scale 0.5 | 7.36 -> 7.06 | 0.74 -> 0.47 | | 1.11 -> 1.27 |
-| edge, DLSS + RR | 12.20 -> 11.82 | 1.56 -> 1.18 | 0.69 -> 0.59 | 1.14 -> 1.43 |
-| edge, FSR | 11.89 -> 11.19 | 2.01 -> 1.28 | 0.66 -> 0.59 | 1.15 -> 1.36 |
-
-  Moving, the owner's path (mean / 1 % worst frame): a walk through the wood at 6 m/s 13.66 / 18.05 -> 11.88 / 14.70; a
-  drive at 25 m/s out of it 9.42 / 17.30 -> 8.67 / 16.00.
-- **Pictures** (`build/trshot/`): the wood before / after `forest3_fin_forest_own_1_<before|after>.png`, 5.1 of 255 apart
-  (two runs of one setting: 4.7 - 5.8, the plants sway), crops enlarged 3 x `forest3_c2_near.png` (the ground between the
-  blades at the feet) and `forest3_c2_mid.png` (the sun patches 15 - 30 m off); sequences of 8 stills 20 frames apart,
-  `forest3_seq_<walk|drive>_<before|after>_s0..7.png`, sheets `forest3_seq_walk_sheet_<before|after>.png`,
-  `forest3_seq_drive_sheet.png`: nothing pops, no grain seen on the ground between blades. Motion blur is on in the owner's
-  settings and in these stills: a fine shimmer under it would not show.
-- **Measured and NOT built: a cached canopy shadow.** The plan was a top-down map of the canopy's shade read by the ground,
-  rays kept for what is near. Bound first: the ground's sun rays cut off at 6 m (everything a map would replace gone for
-  free) saved 0.62 of the ground's 4.11 ms - a map with its lookups and its upkeep would have kept less than 0.3. The
-  ground's rays cost by their NUMBER and by where they start, not by the crowns they cross. (The far-ground cache of
-  2026-12-01 found the same.) The visibility pass's quarter rate for the ground: the quad sharing already traces a quarter
-  of the set a pixel - the same rays a frame.
-- **Trees and small plants at the drawn resolution: measured, left.** The trees' detail already follows the drawn size
-  three quarters of the way (`veg_lod_res_scale`): at scale 0.5 they submit 2.50 M triangles against 3.67 M. All the way
-  (tried with a hook, removed): 2.74 M against 3.59 M at 640 x 360, `w_veg` 0.87 -> 0.73 ms - and 600 fewer trees and bushes
-  drawn, which is a different picture for 0.15 ms. The grass (2.71 M triangles) and the plants (0.97 M) do not follow the
-  resolution at all and are bound by their vertices (`w_scatter` 1.16 -> 1.06 ms for a quarter of the pixels): thinning
-  them by drawn size takes blades away. Left as they are.
-- **Open**: the pixels of a quad that has ground still run the ground's material when a plant covers them (they are the
-  others' derivatives); the trees' pre-pass and colour pass submit 3.7 M triangles each; the small plants' shadow map is
-  0.5 ms at any resolution.
 
 ### The visibility pass (2026-12-05): shadow and occlusion rays before the lighting, by tiles, at the quarter rate
 
