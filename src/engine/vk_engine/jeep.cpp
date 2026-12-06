@@ -2831,6 +2831,33 @@ void VulkanEngine::jeep_after_sim(float dt) {
     //  the hook first ran (a doughnut seen from a place that stands still))
     int orbit_fixed = 0;
     if (static const char* ob = std::getenv("VIBE_TEST_JEEP_ORBIT"); ob) { float d = J.cam_dist, spin = 0.0f; static float turned = 0.0f; std::sscanf(ob, "%f,%f,%f,%f,%d", &J.orbit_yaw, &J.orbit_pitch, &d, &spin, &orbit_fixed); J.cam_dist = d; turned += spin * dt; J.orbit_yaw += turned; }
+    // VIBE_TEST_JEEP_DRONE="[w]<frame>:<yaw>,<pitch>,<distance>[,<height>];<frame>:...": a drone that follows the driven car (video captures) -
+    // the view round it (as VIBE_TEST_JEEP_ORBIT: yaw 0 behind the car, a pitch below 0 looks down on it) goes smoothly from each key to the next
+    // (up to 8 keys); <height>: the pivot over the ground line (default 1.65 m; 0.5: by the wheels); w: the yaws are the world's - the view does
+    // not turn with the car (a drone flying beside it on a straight course)
+    float drone_h = -1.0f;
+    static const char* drone = std::getenv("VIBE_TEST_JEEP_DRONE");      // VIBE_TEST_JEEP_DRONE="[w]<frame>:<yaw>,<pitch>,<distance>[,<height>];...": a drone that follows the driven car, from key to key (video captures)
+    if (drone) {
+        struct Key { float f, yaw, pitch, dist, h; };
+        static const std::vector<Key> keys = [] {
+            std::vector<Key> k;
+            for (const char* q = drone + (*drone == 'w' ? 1 : 0); q && *q && k.size() < 8;) {
+                Key e{ 0.0f, 0.0f, 0.0f, 8.0f, 1.65f };
+                if (std::sscanf(q, "%f:%f,%f,%f,%f", &e.f, &e.yaw, &e.pitch, &e.dist, &e.h) >= 4) k.push_back(e);
+                q = std::strchr(q, ';'); if (q) ++q;
+            }
+            return k;
+        }();
+        if (!keys.empty()) {
+            size_t i = 0;
+            while (i + 1 < keys.size() && float(frame_number_) >= keys[i + 1].f) ++i;
+            const Key& k0 = keys[i]; const Key& k1 = keys[std::min(i + 1, keys.size() - 1)];
+            const float u = glm::smoothstep(0.0f, 1.0f, glm::clamp((float(frame_number_) - k0.f) / std::max(k1.f - k0.f, 1.0f), 0.0f, 1.0f));
+            J.orbit_yaw = glm::mix(k0.yaw, k1.yaw, u); J.orbit_pitch = glm::mix(k0.pitch, k1.pitch, u) - kPitch;
+            J.cam_dist = glm::mix(k0.dist, k1.dist, u); drone_h = glm::mix(k0.h, k1.h, u);
+            if (*drone == 'w') orbit_fixed = 1;
+        }
+    }
     player_.yaw = (orbit_fixed ? 0.0f : J.cam_yaw) + J.orbit_yaw;
     player_.pitch = kPitch + J.orbit_pitch;
     last_yaw = player_.yaw; last_pitch = player_.pitch;
@@ -2846,8 +2873,9 @@ void VulkanEngine::jeep_after_sim(float dt) {
     for (const auto& b : J.boxes) { half_len = std::max(half_len, std::abs(b.center.z) + b.half_extents.z); top = std::max(top, b.center.y + b.half_extents.y); }
     const float big = glm::clamp(1.0f + std::max(0.0f, half_len - 2.4f) * 0.9f, 1.0f, 3.0f);      // (cars to 2.4 m half length as before; the truck, 3.3 m, 1.8 x: 8.3 m back)
     const float lift = std::max(0.0f, top - 1.9f) * 0.9f;
-    if (!std::getenv("VIBE_TEST_JEEP_ORBIT")) J.cam_dist += (kDist[vm] * big + (car_smoke_old() ? 0.0f : 0.7f * J.boost_k) - J.cam_dist) * std::min(1.0f, dt * 6.0f);      // (the boost: the view falls back 0.7 m as it comes in - 2026-12-03)
+    if (!std::getenv("VIBE_TEST_JEEP_ORBIT") && !drone) J.cam_dist += (kDist[vm] * big + (car_smoke_old() ? 0.0f : 0.7f * J.boost_k) - J.cam_dist) * std::min(1.0f, dt * 6.0f);      // (the boost: the view falls back 0.7 m as it comes in - 2026-12-03)
     J.cam_h += (kHigh[vm] + lift - J.cam_h) * std::min(1.0f, dt * 6.0f);
+    if (drone_h >= 0.0f) J.cam_h = drone_h;
     const float dist = J.cam_dist + std::min(speed * 0.03f, 1.2f) + 0.9f * J.cam_tumble;      // (it drops back a little at speed, and while it tumbles)
     // (the pivot is the car's centre of mass, not its origin on the ground line: rolling over,
     //  the origin swings round the centre by a metre and the view swung with it)

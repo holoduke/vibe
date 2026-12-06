@@ -235,7 +235,7 @@ void VulkanEngine::loop_weapons_and_edit(InputFrame& in, float frame_dt) {
     spread_tick(frame_dt);             // the weapon's spread: the cone of the next shot, the crosshair's opening
     mp_update(frame_dt);              // LAN multiplayer: network, other players' shots, hits
     if (state_ == State::Playing && (window_->cursor_captured() ||
-                                       std::getenv("VIBE_TEST_FIRE") || std::getenv("VIBE_TEST_NPC_SHOOT"))) {
+                                       std::getenv("VIBE_TEST_FIRE") || std::getenv("VIBE_TEST_NPC_SHOOT") || std::getenv("VIBE_TEST_PLAY"))) {
         // Raymarch terrain reads FBM directly in the shader — sculpting
         // the heightmap has no visual effect and only triggers wasted
         // chunk rebuilds / BLAS rebuilds / texture uploads.
