@@ -5940,3 +5940,63 @@ Rules:
 Hooks: `VIBE_TEST_BEACH=<hour>[,<fair>]`, `VIBE_LOG_BEACH`, `VIBE_NO_BEACH`. Tests: `tests/test_beach.cpp`, tag `[beach]`.
 
 Not there yet: music at the bar (the stage's place is in `beach.col` as `sound`; the station's record player in `station_detail.cpp` is the pattern), lying and swimming, cars for the guests (an added site has no car lanes: they walk to the car park).
+
+## Render review, round of 2026-12-06 evening
+
+A third look at the frame, the threads and the heaviest shaders, under the rule "only what is measured and clearly
+helps, nothing that makes the code harder". The outcome is small on purpose: two hitches gone, no per-pass change kept.
+
+**How it was measured.** 1280x720 at 1:1 (the owner's 2560x1440 at render scale 0.5), the owner's settings with DLSS
+and no ray reconstruction, held camera, clock held (`VIBE_TEST_ANIM_TIME`), medians of the `gpu-passes` lines. GPU ms:
+
+| view | sum | the largest passes |
+|---|---|---|
+| town street (Shoreside, 1905 / 2682) | 8.7 | deferred_lighting 2.15, w_terrain_ground 0.90, w_veg 0.75, light_vis 0.62, sky_clouds 0.45 |
+| coast highway by the station (1662 / 500) | 8.6 | w_terrain_ground 1.07, terrain_hit 1.00, w_scatter 0.72, w_terrain_water 0.62, deferred_lighting 0.59 |
+| service station at night | 7.2 | deferred_lighting 1.20, light_vis 0.69, w_castle 0.46, terrain_patches 0.40 |
+| heath by the hill track (1012 / 158) | 7.0 | w_terrain_ground 1.36, w_scatter 0.91, terrain_hit 0.77, deferred_lighting 0.63 |
+| river and waterfall (814 / 410) | 18.8 | w_terrain_water 6.3, terrain_hit 4.6, w_terrain_ground 2.8 |
+| flying, 300 m over home | 16.9 | terrain_hit 9.0, w_terrain_ground 3.4, w_terrain_water 0.8 |
+
+The upscaler's own pass is 0.32 ms at this size (DLSS) and 0.20 (FSR 3). On the FSR path the two heavy views are the
+same frame: waterfall 18.5, flying 16.6. The numbers before and after this round are the same within 0.1 ms: nothing
+that changes a pass was kept.
+
+**CPU and threads.** In every view the frame waits for the GPU: the frame thread's own work is 3 to 4 ms (update 0.3
+to 0.45, cpu-build 0.8 to 1.45, record + submit 1.0 to 1.6) and the rest of the frame is the slot's fence wait (3.4 to
+16 ms). The order update -> fence wait -> acquire -> draw is right, the largest single items are poses 0.3 to 0.9 and
+the TLAS 0.5 to 0.9. Recording the passes on several threads would save well under 0.5 ms of a frame that is not
+waiting for the CPU: not done.
+
+**Hitches fixed.**
+- *autosave, 190 to 350 ms*: it was the pipeline cache's checkpoint (the file written on the frame thread after the
+  background shader builds). It now runs on a worker (`pipeline_cache_checkpoint`, `core/pipelines_setup.cpp`; one at a
+  time, shutdown waits for it). The log line says "(290 ms, on a worker)" and the hitch line is gone.
+- *pose-corpses, 22 to 62 ms three seconds after a death*: a test measurement (the drawn body's mesh skinned on the CPU
+  to report how it lies) ran in every game. Now only in test runs and under `VIBE_LOG_LIE` (`people/ragdoll.cpp`). Read
+  from the code; not checked with a death in a run.
+- The other machine's log of 364 000 frames holds one hitch line (weapons upload, 20 ms). What is left in the test
+  logs is the screenshot itself (330 ms) and a `horizon-job` of 35 ms once at night, on a worker.
+
+**Tried and dropped.**
+- *From the air, a shorter root search in `raymarch_far_impl`* (14 halvings -> 4 halvings + 3 steps of false position:
+  terrain_hit 9.0 -> 7.2; 8 halvings + one linear step: 7.55; 10 + one: 8.05). Each changes the picture: mean 1.7 to
+  2.6 of 255 against 0.1 to 0.25 between two runs of the same code, the snow's fine grain lands elsewhere. Side by side
+  it reads the same, but the 14 halvings were put there against streaks along the line of sight, and those show in
+  motion, not in a still. Dropped.
+- *From the air, a low-resolution first march*: hit 8.6 + 0.7 for the extra pass, no gain. *Walking the baked height
+  first*: slower (7.5 against 7.2 with the same root search).
+- *The stream's surface search with false position* (waterfall view): terrain_hit -0.7, w_terrain_water +0.65, and the
+  picture moved (mean 7.9 of 255 with a jump at the fall's lip). Dropped.
+
+**What is left, by size.**
+1. Waterfall view, w_terrain_water 6.3 + terrain_hit 4.6: with the stream's relief off (`VIBE_NO_STREAM_RELIEF=1`) the
+   two are 5.6 + 3.0, so the relief loop (every pier and stone, per search step) is about 2.3 ms there. A relief field
+   baked per stream tile instead of the loop: 1.5 to 2 ms in views full of stream, none elsewhere.
+2. Flying, terrain_hit 9.0: every pixel walks the noise from the eye. The root search above is 1.0 to 1.8 ms if the
+   owner accepts the grain's shift after seeing it in motion; the real answer is the patch mesh's depth as the start
+   (the ground view's way), 4 to 5 ms, a larger piece of work.
+3. Town, deferred_lighting 2.15 (windows and lamps): not opened in this round.
+4. trail_wind 0.25 to 0.3 in every view, also where nothing moves the air or the grass: a skip when no force has been
+   near for a while, about 0.2 ms; it needs a "the field is at rest" test, so only with care.
+5. On the upscaler paths the TAA pass still runs for the bloom's input: 0.11 ms, left.
