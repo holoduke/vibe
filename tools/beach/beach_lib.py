@@ -83,6 +83,10 @@ def box(g, lo, hi, along=None):
     quad(g, (x1, y0, z0), (x1, y1, z0), (x1, y1, z1), (x1, y0, z1), al); quad(g, (x0, y1, z0), (x0, y0, z0), (x0, y0, z1), (x0, y1, z1), al)
 
 
+SOFT_R = 0.0061          # cbox: an edge break up to this is modelled along the long edges only
+SLAT_R = 0.0041          # ... and up to this not at all (shaded)
+
+
 def cbox(g, lo, hi, r=0.012, along=None):
     """A box with its edges broken (one chamfer, shaded round): what a sawn, sanded or moulded thing has."""
     x0, y0, z0 = [min(a, b) for a, b in zip(lo, hi)]; x1, y1, z1 = [max(a, b) for a, b in zip(lo, hi)]
@@ -90,6 +94,60 @@ def cbox(g, lo, hi, r=0.012, along=None):
     if r < 0.0015: return box(g, lo, hi, along)
     al = along or _long_axis(lo, hi)
     c = Vector(((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2)); h = Vector(((x1 - x0) / 2, (y1 - y0) / 2, (z1 - z0) / 2))
+    if r <= SOFT_R:
+        # A break of 6 mm or less (planks, slats, small trim: two thirds of the model's boxes) is modelled
+        # only along the box's LONG edges - an eight-sided bar with flat ends, 28 triangles for 44. The four
+        # long breaks and all the normals are the chamfered box's; what goes are the breaks round the two
+        # small end faces and the eight corner triangles (sizes round, 2026-12-06: the model was 357 000
+        # triangles / 62 MB of text). A break of SLAT_R or less (the sunbeds' slats) is not modelled at all:
+        # the six faces with the chamfered box's corner normals, 12 triangles.
+        if r <= SLAT_R:
+            for ax in range(3):
+                u, v = (ax + 1) % 3, (ax + 2) % 3
+                for s in (-1, 1):
+                    q, nn = [], []
+                    for (su, sv) in ((-1, -1), (1, -1), (1, 1), (-1, 1)):
+                        t = [0, 0, 0]; t[ax] = s; t[u] = su; t[v] = sv
+                        q.append(c + Vector((t[0] * h.x, t[1] * h.y, t[2] * h.z)))
+                        nv = [t[0] * 0.35, t[1] * 0.35, t[2] * 0.35]; nv[ax] = s
+                        nn.append(Vector(nv))
+                    if (q[1] - q[0]).cross(q[2] - q[0]).dot(q[0] - c) < 0: q.reverse(); nn.reverse()
+                    quad(g, *q, along=al, n=nn)
+            return
+        L = max(range(3), key=lambda i: h[i])           # the long axis
+        u, v = (L + 1) % 3, (L + 2) % 3
+        def PR(su, sv, sl, ax):      # the ring's corner (su, sv) on the side face of axis ax, at the end sl
+            p = [0.0, 0.0, 0.0]
+            p[u] = su * (h[u] - r); p[v] = sv * (h[v] - r); p[ax] = (su if ax == u else sv) * h[ax]; p[L] = sl * h[L]
+            return c + Vector(p)
+        def NR(su, sv, sl, ax):
+            n = [0.0, 0.0, 0.0]
+            n[u] = su * 0.35; n[v] = sv * 0.35; n[L] = sl * 0.35; n[ax] = (su if ax == u else sv)
+            return Vector(n)
+        def put(q, nn):
+            q = list(q); nn = list(nn)
+            cen = sum(q, Vector((0, 0, 0))) / len(q)
+            if (q[1] - q[0]).cross(q[2] - q[0]).dot(cen - c) < 0: q.reverse(); nn.reverse()
+            quad(g, *q, along=al, n=nn)
+        for ax, o in ((u, v), (v, u)):                  # the four sides
+            for s in (-1, 1):
+                def cs(so, sl): return (s, so, sl) if ax == u else (so, s, sl)
+                k = [cs(-1, -1), cs(1, -1), cs(1, 1), cs(-1, 1)]
+                put([PR(*x, ax) for x in k], [NR(*x, ax) for x in k])
+        for su in (-1, 1):                              # the four long breaks
+            for sv in (-1, 1):
+                put([PR(su, sv, -1, u), PR(su, sv, 1, u), PR(su, sv, 1, v), PR(su, sv, -1, v)],
+                    [NR(su, sv, -1, u), NR(su, sv, 1, u), NR(su, sv, 1, v), NR(su, sv, -1, v)])
+        for sl in (-1, 1):                              # the two ends: eight-sided, flat
+            ring = []
+            for (su, sv, ax) in ((1, -1, u), (1, 1, u), (1, 1, v), (-1, 1, v), (-1, 1, u), (-1, -1, u), (-1, -1, v), (1, -1, v)):
+                ring.append(PR(su, sv, sl, ax))
+            nl = [0.0, 0.0, 0.0]; nl[L] = sl; nl = Vector(nl)
+            for i in range(1, 7):
+                a3, b3, c3 = ring[0], ring[i], ring[i + 1]
+                if (b3 - a3).cross(c3 - a3).dot(nl) < 0: b3, c3 = c3, b3
+                tri(g, a3, b3, c3, (nl, nl, nl), along=al)
+        return
     def P(sx, sy, sz, ax):      # the corner (sx, sy, sz), on the face of axis ax
         v = [sx * (h.x - r), sy * (h.y - r), sz * (h.z - r)]
         v[ax] = (sx, sy, sz)[ax] * h[ax]
@@ -298,11 +356,12 @@ def SPOT(kind, p, face, aim=None): SPOTS.append((kind, tuple(W(p)), _yaw(face), 
 def write_mesh(path):
     import sys
     sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(path))), '..', 'tools', 'mesh'))
+    from mesh_parts import MeshParts      # (a model over 40 MB of text is written in parts: tools/mesh/mesh_parts.py)
     n = 0
-    with open(path, 'w', newline='\n') as f:
+    with MeshParts(path) as f:
         for g in sorted(G):
             v = G[g]
-            f.write('mesh %s %d\n' % (g, len(v) // 3))
+            f.group(g, len(v) // 3)
             for p, nn, uv in v:
                 f.write('%.4f %.4f %.4f %.3f %.3f %.3f %.4f %.4f\n' % (p.x, p.z, -p.y, nn.x, nn.z, -nn.y, uv[0], uv[1]))
             n += len(v) // 3
