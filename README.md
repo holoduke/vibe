@@ -13,9 +13,7 @@ Important: This engine was written by AI for humans. No code was (and never wll 
 
 https://github.com/user-attachments/assets/dd05d724-c767-400e-8187-b90fd597ed21
 
-**[Watch it in full quality: Vibe - Chapter 1: The Launch](https://holoduke.github.io/vibe/video/)** (1080p60, about 2 minutes). Every shot is
-the game itself, recorded with its test hooks (`tools/video/`); the music is original, made for it with a music model.
-
+**[Watch it in full quality: Vibe - Chapter 1: The Launch](https://holoduke.github.io/vibe/video/)** (1080p60, about 2 minutes).
 ![Vibe: the loading screen - the rocket on its launch pad, the forest by the river, a waterfall and the coast highway as drawn panels](docs/screenshots/splash.jpg)
 
 ![Vibe game engine: soldiers running beside a jeep on the lane along the river (Vulkan, C++)](docs/screenshots/lane_soldiers_jeep.jpg)
