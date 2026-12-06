@@ -120,7 +120,7 @@
     float lod_far  = max(50.0, scene.fog_band.w);
     float lod_near = lod_far * 0.6;
     float rt_lod_t = 1.0 - smoothstep(lod_near, lod_far, cam_dist_pos);
-    bool do_rt = rt_lod_t > 0.005 && !RMDBG(32);
+    bool do_rt = rt_lod_t > 0.005 && !RMDBG(32) && !g_rm_dead;      // (g_rm_dead: not the ground's pixel, its quad's helper - terrain_raymarch.frag)
     // (rm_rt_sun_shadow above: the soft band near the camera and the hard ray beyond it)
     // (Also for ground turned away from the sun: this shadow takes most of the sky's light
     //  with it as well - terrain_rm_main_gi.glsl, "the shadow of a canopy" - and asked only
@@ -242,10 +242,13 @@
             pn[2] = subgroupQuadBroadcast(me, 2u); pn[3] = subgroupQuadBroadcast(me, 3u);
             pc4[0] = subgroupQuadBroadcast(mine, 0u); pc4[1] = subgroupQuadBroadcast(mine, 1u);
             pc4[2] = subgroupQuadBroadcast(mine, 2u); pc4[3] = subgroupQuadBroadcast(mine, 3u);
+            // (a quad with a lane that is not the ground's: no stand-in rays for it - rm_quad_lone)
+            bool ao_part = rm_quad_lone() && min(min(pn[0].w, pn[1].w), min(pn[2].w, pn[3].w)) <= 0.0;
             if (ao_want)
                 for (int k = 0; k < 4; ++k) {
                     bool ok = k == q || (pn[k].w > 0.0 && abs(pn[k].w - cam_dist_pos) < 0.2 * cam_dist_pos && dot(pn[k].xyz, nor) > 0.7);
                     if (ok) { occluded += pc4[k].x; taken += int(pc4[k].y); continue; }
+                    if (ao_part) continue;
                     for (int i = k; i < N_ao; i += 4) {
                         vec3 d = cos_hemi_basis(rmRand(ao_seed + uvec3(i, 7u, 53u)), rmRand(ao_seed + uvec3(i, 41u, 5u)), nor, ao_t, ao_b);
                         if (any_hit_no_terrain(origin_ao, d, ao_radius)) occluded += 1.0;
@@ -254,8 +257,12 @@
                 }
         } else
 #endif
-        if (ao_want)
-        for (int i = 0; i < N_ao; ++i) {
+        if (ao_want) {
+        int ao_i0 = 0, ao_di = 1;      // (a pixel whose quad is not whole: its own quarter of the set - terrain_raymarch.frag rm_quad_lone)
+#ifdef RM_QUAD_SHARE
+        if (rm_quad_lone()) { ao_i0 = rm_lone_q() % N_ao; ao_di = 4; }
+#endif
+        for (int i = ao_i0; i < N_ao; i += ao_di) {
             float u1 = rmRand(ao_seed + uvec3(i, 7u, 53u));
             float u2 = rmRand(ao_seed + uvec3(i, 41u, 5u));
             vec3 d = cos_hemi_basis(u1, u2, nor, ao_t, ao_b);
@@ -266,6 +273,7 @@
             // without firing N_ao extra heightfield marches per pixel.
             if (any_hit_no_terrain(origin_ao, d, ao_radius)) occluded += 1.0;
             ++taken;
+        }
         }
         // Linear curve (no sqrt) — see commit 12f9ebc rationale.
         float raw = 1.0 - (occluded / float(max(taken, 1)));

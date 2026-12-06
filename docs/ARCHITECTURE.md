@@ -4308,6 +4308,109 @@ That path traced the full ray counts (40 sun-shadow rays, 16 bounce rays a pixel
 | edge, DLSS + RR | 12.3 -> 12.3 | 1.57 -> 1.56 | 0.30 -> 0.30 | 0.78 -> 0.80 |
 | edge, FSR | 11.9 -> 12.0 | 2.16 -> 2.00 | 0.60 -> 0.57 | 0.96 -> 0.95 |
 
+### Woods, third round (2026-12-06, "forest3"): the frame at render scale 0.5; the small plants go first; pixels that are not the ground's
+
+Asked: the next round on the owner's path (DLSS without Ray Reconstruction, 2560 x 1440 at render scale 0.5), structurally.
+Tools: `build/trshot/forest3_view.sh <name> <view> own|rr|fsr` (`RS=0.5` sets the render scale; medians of the pass times,
+`forest3_med.pl` - the owner's game runs on the same GPU, a run whose untouched passes read double is thrown away),
+`forest3_final.sh` (the end table and the sequences).
+
+- **How the test sizes relate to the owner's.** The owner draws 1280 x 720 pixels and shows 2560 x 1440. A 1280 x 720 test
+  window at 1:1 draws the SAME pixels: every pass that works at the drawn size reads as the owner's. What it does not show:
+  the passes at the output's size are four times dearer for the owner (the upscaler 0.33 -> ~1.3 ms, compose, the HUD;
+  frame generation is off in tests), and the trees' detail is counted at 1440 x 0.625 = 900 lines, not 720 (`veg_lod_res_scale`),
+  so the owner draws somewhat more tree triangles than the test. The same window at render scale 0.5 draws a QUARTER of the
+  owner's pixels: with the 1:1 run it splits each pass into a part per pixel and a fixed part, fixed = (4 x b - a) / 3.
+- **What the frame is made of** (densest wood (-120, -95), owner's path, ms, before this round):
+
+| pass | 1:1 (the owner's drawn pixels) | scale 0.5 (a quarter) | fixed part |
+|---|---|---|---|
+| ground (`w_terrain_ground`) | 4.11 | 1.51 | 0.64 |
+| lighting (`deferred_lighting`) | 1.83 | 0.63 | 0.23 |
+| trees (`w_veg`) | 1.74 | 0.93 | 0.66 |
+| small plants and grass (`w_scatter`) | 1.16 | 1.06 | 1.03 |
+| shadow + occlusion rays (`light_vis`) | 1.08 | 0.48 | 0.28 |
+| the terrain's hit pass | 0.98 | 0.24 | 0 |
+| trees' depth pre-pass (`d_veg`) | 0.69 | 0.35 | 0.24 |
+| small plants' shadow map (`clutter_shadow`) | 0.49 | 0.51 | 0.5 |
+| upscaler (output size; x 4 for the owner) | 0.33 | 0.31 | 0.3 |
+| clouds 0.33, terrain patches 0.28, water solver 0.28, trail + wind 0.21, the rest ~0.8 | 2.2 | 2.0 | ~1.9 |
+| sum | 15.25 | 8.34 | ~6.0 |
+
+  So of the owner's 15 ms about 6 are fixed (geometry: 7.6 M triangles in the colour pass for 0.92 M drawn pixels - trees 3.67 M
+  and again in their pre-pass, grass 2.71 M, plants 0.97 M, terrain patches 0.72 M; shadow map, simulations, output-size
+  passes) and 9 are per pixel, the ground first.
+- **Fix 1 - the small plants are drawn BEFORE the ground is shaded** (`state/plants_first.h`; `frame.cpp` "Pass 0.1";
+  `world_render.cpp` `draw_small_plants`, the old block as a lambda; `VIBE_PLANTS_FIRST=0/1`). The ground's shading is the
+  dearest thing a pixel can show and in a wood most of its pixels end under grass, ferns and flowers that were drawn after it.
+  Now: depth pre-pass -> the small plants (stones, scree, plants, GPU grass) into the world pass's own four targets, in a pass
+  of their own -> their depth copied to **scene binding 75, the stop depth** (`u_stop_depth`; `setup.cpp` makes it beside the
+  pre-pass copy, `state/plants_first_gpu.h`) -> the terrain's hit pass stops at it -> the world pass LOADS the colour targets
+  and draws the rest. Where the stop depth is nearer than the pre-pass a small plant is in front: the ground is looked for
+  only 0.3 % + 4 cm past it (objects: 2 % + 0.3 m - but ground is always that near behind a blade of grass, so with the
+  objects' rule nothing was saved). **Binding 27 stays without the plants**: the ground's contact shadows and the water's
+  "object under the surface" read it and must not see grass. Plants hidden by a hill are now drawn and then covered by the
+  ground (`w_scatter` +0.2 ms); the hit pass is 0.2 ms cheaper. When the plants do not go first (mesh terrain, low-resolution
+  terrain, the split passes still compiling, the hook) the stop depth is filled with the pre-pass depth and nothing changes.
+- **Fix 2 - a pixel that is not the ground's traces nothing and shades at the quad's distance** (`terrain_raymarch.frag`
+  main, the ground build: `g_rm_dead`; `lp_flags.x` bit 67108864, `VIBE_RM_QUAD_LONE=0/1`, `light_port.cpp quad_share_bit`).
+  **The finding of the round**: fix 1 alone made the ground pass SLOWER (4.10 -> 6.07 ms). The ground build `discard`ed a pixel
+  that the record says is not ground - but in a 2 x 2 quad with any ground in it the GPU keeps a discarded pixel running as
+  a helper (for the others' derivatives), and it ran the whole shader with the record's distance 0: the close-up material
+  at the eye, and EVERY ray set of the lighting from there. Seen by nobody. Before, that was only the ground's outline
+  against trunks and stones; with plants in front it is every quad a blade crosses. Now: a quad with no ground is discarded
+  as before; in a quad with some, the pixel without is `demote`d (GL_EXT_demote_to_helper_invocation - the device feature
+  was already on), takes the farthest ground distance of its quad (so it runs the same level of detail as its neighbours
+  and their derivatives are taken against ground, not against the eye) and traces no ray (`rt_want`, `do_rt`). On every
+  upscaler path - under Ray Reconstruction the helpers traced too.
+  **Rule: a fragment shader that traces rays or marches must not `discard` and run on - demote, mark the pixel, skip the
+  work.**
+- **Fix 3 - a pixel whose quad is not whole traces its own quarter only** (`rm_quad_lone`, `rm_sun_shadow_lone`; in
+  `rm_sun_shadow_quad` and the occlusion's quad loop `part` / `ao_part`). The quad sharing of 2026-12-05 let a pixel trace
+  the quarters its neighbours could not lend - the whole set, four times a shared pixel's rays, for the pixels that show
+  least of the ground. It now traces the quarter its place in the 2 x 2 gives it (folded into the set when the set has
+  fewer rays than lanes, `plants_first::lone_quarter`); the seed's cell is 2 - 4 pixels wide, so neighbours trace
+  different quarters of one set. A lane on ANOTHER surface in a whole quad is still stood in for, as before.
+  Tests `[plantsfirst]` (`tests/test_plants_first.cpp`): when the plants go first, the quarters add up to the set, no
+  lone pixel has an empty quarter, the plants' stop is tighter than the objects'.
+- **Measured** (ms, 1280 x 720; before = `VIBE_PLANTS_FIRST=0 VIBE_RM_QUAD_LONE=0` on the same build; wood = (-120, -95)
+  looking north, edge = the wood's edge from the meadow at (-120, 160); fix 1 + 3 alone gave 15.07 -> 14.23, fix 2 the rest):
+
+| view, path | frame | ground | hit | small plants |
+|---|---|---|---|---|
+| wood, DLSS no RR (the owner's), 1:1 | 14.81 -> 12.58 | 4.13 -> 1.69 | 0.88 -> 0.70 | 1.10 -> 1.31 |
+| wood, the owner's, scale 0.5 | 8.13 -> 7.23 | 1.51 -> 0.62 | | 0.97 -> 1.04 |
+| wood, DLSS + RR | 13.74 -> 12.13 | 2.83 -> 1.46 | 0.87 -> 0.69 | 1.13 -> 1.22 |
+| wood, FSR | 14.70 -> 12.11 | 4.11 -> 1.69 | 0.88 -> 0.68 | 1.09 -> 1.31 |
+| edge, the owner's, 1:1 | 12.04 -> 11.32 | 2.01 -> 1.28 | 0.69 -> 0.59 | 1.15 -> 1.43 |
+| edge, the owner's, scale 0.5 | 7.36 -> 7.06 | 0.74 -> 0.47 | | 1.11 -> 1.27 |
+| edge, DLSS + RR | 12.20 -> 11.82 | 1.56 -> 1.18 | 0.69 -> 0.59 | 1.14 -> 1.43 |
+| edge, FSR | 11.89 -> 11.19 | 2.01 -> 1.28 | 0.66 -> 0.59 | 1.15 -> 1.36 |
+
+  Moving, the owner's path (mean / 1 % worst frame): a walk through the wood at 6 m/s 13.66 / 18.05 -> 11.88 / 14.70; a
+  drive at 25 m/s out of it 9.42 / 17.30 -> 8.67 / 16.00.
+- **Pictures** (`build/trshot/`): the wood before / after `forest3_fin_forest_own_1_<before|after>.png`, 5.1 of 255 apart
+  (two runs of one setting: 4.7 - 5.8, the plants sway), crops enlarged 3 x `forest3_c2_near.png` (the ground between the
+  blades at the feet) and `forest3_c2_mid.png` (the sun patches 15 - 30 m off); sequences of 8 stills 20 frames apart,
+  `forest3_seq_<walk|drive>_<before|after>_s0..7.png`, sheets `forest3_seq_walk_sheet_<before|after>.png`,
+  `forest3_seq_drive_sheet.png`: nothing pops, no grain seen on the ground between blades. Motion blur is on in the owner's
+  settings and in these stills: a fine shimmer under it would not show.
+- **Measured and NOT built: a cached canopy shadow.** The plan was a top-down map of the canopy's shade read by the ground,
+  rays kept for what is near. Bound first: the ground's sun rays cut off at 6 m (everything a map would replace gone for
+  free) saved 0.62 of the ground's 4.11 ms - a map with its lookups and its upkeep would have kept less than 0.3. The
+  ground's rays cost by their NUMBER and by where they start, not by the crowns they cross. (The far-ground cache of
+  2026-12-01 found the same.) The visibility pass's quarter rate for the ground: the quad sharing already traces a quarter
+  of the set a pixel - the same rays a frame.
+- **Trees and small plants at the drawn resolution: measured, left.** The trees' detail already follows the drawn size
+  three quarters of the way (`veg_lod_res_scale`): at scale 0.5 they submit 2.50 M triangles against 3.67 M. All the way
+  (tried with a hook, removed): 2.74 M against 3.59 M at 640 x 360, `w_veg` 0.87 -> 0.73 ms - and 600 fewer trees and bushes
+  drawn, which is a different picture for 0.15 ms. The grass (2.71 M triangles) and the plants (0.97 M) do not follow the
+  resolution at all and are bound by their vertices (`w_scatter` 1.16 -> 1.06 ms for a quarter of the pixels): thinning
+  them by drawn size takes blades away. Left as they are.
+- **Open**: the pixels of a quad that has ground still run the ground's material when a plant covers them (they are the
+  others' derivatives); the trees' pre-pass and colour pass submit 3.7 M triangles each; the small plants' shadow map is
+  0.5 ms at any resolution.
+
 ### The visibility pass (2026-12-05): shadow and occlusion rays before the lighting, by tiles, at the quarter rate
 
 Asked: "make the non-bounce part of the lighting pass cheaper" - the sun's shadow rays, the occlusion rays and the lamps'

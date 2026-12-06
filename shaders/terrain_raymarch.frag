@@ -13,6 +13,7 @@
 #define RM_QUAD_SHARE 1
 #extension GL_KHR_shader_subgroup_ballot : require
 #extension GL_KHR_shader_subgroup_quad : require
+#extension GL_EXT_demote_to_helper_invocation : require      // (main: a pixel that is not the ground's stays for its quad's derivatives and traces nothing)
 #endif
 #include "depth_conv.glsl"
 #define RM_ONE_COPY [[dont_unroll]]
@@ -112,6 +113,10 @@ layout(set = 0, binding = 13) uniform sampler2D u_grass_mask;
 // Depth pre-pass copy (objects, vegetation, rocks, castle): pixels they
 // cover never need the terrain marched behind them.
 layout(set = 0, binding = 27) uniform sampler2D u_prepass_depth;
+// The stop depth (binding 75; state/plants_first.h, frame.cpp "Pass 0.1"): the pre-pass depth AND the small plants
+// drawn before the ground - stones, flowers, ferns, the grass. Read by the hit search only: the ground and the
+// water are not shaded under a plant. (Binding 27 stays without them: contact shadows, things under the water.)
+layout(set = 0, binding = 75) uniform sampler2D u_stop_depth;
 // The low-resolution march (binding 34, R32F): for each block of pixels, how far a ray can
 // go before the ground comes near (terrain_rm_heightfield.glsl raymarch_lo).
 layout(set = 0, binding = 34) uniform sampler2D u_march_lo;
@@ -208,6 +213,10 @@ bool leaf_card_hit(rayQueryEXT rq);   // defined after the texture arrays
 // deferred_lighting.frag, settings 'foliage rays'): the search for a shadow's blocker and
 // the single far shadow ray do not need the leaf texture asked at every card they cross.
 bool g_rq_leaf_solid = false;
+// [forest3 2026-12-06] This pixel is not the ground's (main, the ground build: demoted, it only keeps its quad's
+// derivatives whole): it traces no ray. Before, such a pixel went on as the quad's helper and traced every ray set
+// of the lighting from a place that is not on the ground - seen by nobody, paid in full.
+bool g_rm_dead = false;
 // Leaf-coloured sun shadows (scene.lp_flags bit 4; as deferred_lighting.frag g_rq_leaf_tint):
 // while set, a leaf lets 25 % of the light by in its own hue and g_rq_T keeps the product.
 bool g_rq_leaf_tint = false;
@@ -835,6 +844,7 @@ float rm_self_shadow_base(vec3 pos, vec3 nor, vec3 sunDir) {
 // more than 20 % - a ridge's edge against the land behind; 4 % failed every vertical pair beyond some 40 m at the
 // eye's grazing angle) or wants no rays is traced by the pixel itself. No history, no lag: it is this frame's rays.
 // Used only when the four lanes are all here (rm_quad_share_on's ballot) - else the pixel traces all, as before.
+bool rm_quad_lone();      // (below)
 bool rm_quad_share_on() {
     if ((scene.rt_flags.x & 2) != 0 || (scene.lp_flags.x & 33554432) == 0) return false;
     uvec4 b = subgroupBallot(true);
@@ -885,9 +895,13 @@ float rm_sun_shadow_quad(bool want, vec3 origin, uvec3 seed_base, float base_sof
     pb[2] = subgroupQuadBroadcast(bt, 2u); pb[3] = subgroupQuadBroadcast(bt, 3u);
     float sum_t = 0.0;
     int hits = 0;
+    // (a quad with a lane that is not the ground's - rm_quad_lone: the others trace their own quarters only,
+    //  no stand-in rays for the missing one)
+    bool part = rm_quad_lone() && min(min(pd[0], pd[1]), min(pd[2], pd[3])) <= 0.0;
     if (want) {
         for (int k = 0; k < 4; ++k) {
             bool ok = k == q || (pd[k] > 0.0 && abs(pd[k] - cam_d) < 0.2 * cam_d);
+            if (!ok && part) continue;
             float t = ok ? pb[k] : rm_blocker_ray(origin, seed_base, k, base_softness, tan_u, tan_v, sunDir);
             if (t >= 0.0) { sum_t += t; ++hits; }
         }
@@ -908,12 +922,41 @@ float rm_sun_shadow_quad(bool want, vec3 origin, uvec3 seed_base, float base_sof
     pm[2] = subgroupQuadBroadcast(mine, 2u); pm[3] = subgroupQuadBroadcast(mine, 3u);
     if (!on) return 0.0;
     vec4 all4 = vec4(0.0);
+    float n_rays = 0.0;
     for (int k = 0; k < 4; ++k) {
         bool ok = k == q || (po[k] > 0.0 && abs(po[k] - cam_d) < 0.2 * cam_d);
+        if (!ok && part) continue;
         all4 += ok ? pm[k] : rm_shadow_quarter(origin, seed_base, k, N_s, penumbra, tan_u, tan_v, sunDir);
+        n_rays += float(k < N_s ? (N_s - k + 3) / 4 : 0);
     }
-    float sh_raw = all4.x / float(N_s);
-    if (sh_raw < 0.999) g_rm_sun_tint = mix(vec3(1.0), (all4.yzw / float(N_s)) / (1.0 - sh_raw), clamp(scene.rt_params.w, 0.0, 1.0));
+    if (n_rays < 0.5) {      // (fewer rays than lanes, and the lanes that had them are not there)
+        all4 = rm_shadow_quarter(origin, seed_base, q % N_s, N_s, penumbra, tan_u, tan_v, sunDir);
+        n_rays = float((N_s - q % N_s + 3) / 4);
+    }
+    float sh_raw = all4.x / n_rays;
+    if (sh_raw < 0.999) g_rm_sun_tint = mix(vec3(1.0), (all4.yzw / n_rays) / (1.0 - sh_raw), clamp(scene.rt_params.w, 0.0, 1.0));
+    return sh_raw * scene.rt_params.w;
+}
+// [forest3 2026-12-06] A pixel whose quad is NOT whole - the ground's edge against a trunk or a stone, the ground between
+// grass blades now that the small plants are drawn before it (state/plants_first.h) - used to trace the whole set alone:
+// four times a shared pixel's rays, on the pixels that show least of the ground. It traces its own quarter only, the
+// one its place in the 2 x 2 gives it (lp_flags.x bit 67108864; VIBE_RM_QUAD_LONE=0: the whole set as before). The
+// seed's cell is 2 - 4 pixels wide, so neighbours trace different quarters of one set.
+bool rm_quad_lone() {
+    return (scene.rt_flags.x & 2) == 0 && (scene.lp_flags.x & (33554432 | 67108864)) == (33554432 | 67108864);
+}
+int rm_lone_q() { return (int(gl_FragCoord.x) & 1) | ((int(gl_FragCoord.y) & 1) << 1); }
+float rm_sun_shadow_lone(vec3 origin, uvec3 seed_base, float base_softness, vec3 tan_u, vec3 tan_v, vec3 sunDir, int N_s) {
+    int q = rm_lone_q();
+    float bt = rm_blocker_ray(origin, seed_base, q, base_softness, tan_u, tan_v, sunDir);
+    if (bt < 0.0) return 0.0;
+    float scale = pow(max(bt * 0.1, 0.0), mix(1.0, 3.0, clamp(scene.rt_params2.w, 0.0, 1.0)));
+    float penumbra = clamp(base_softness * scale * 0.6, base_softness * 0.25, base_softness * 6.0);
+    int q_s = q % clamp(N_s, 1, 4);
+    vec4 a = rm_shadow_quarter(origin, seed_base, q_s, N_s, penumbra, tan_u, tan_v, sunDir);
+    float cnt = float((N_s - q_s + 3) / 4);
+    float sh_raw = a.x / cnt;
+    if (sh_raw < 0.999) g_rm_sun_tint = mix(vec3(1.0), (a.yzw / cnt) / (1.0 - sh_raw), clamp(scene.rt_params.w, 0.0, 1.0));
     return sh_raw * scene.rt_params.w;
 }
 #endif
@@ -934,7 +977,7 @@ float rm_rt_sun_shadow(vec3 pos, vec3 nor, vec3 sunDir, float self_shadow) {
     // Gate on shadow_strength too — if the user dialled it to 0,
     // dyn_shadow gets multiplied by 0 at line ~2082 anyway, so the
     // 4 blocker rays + N_s shadow rays were burning BVH for nothing.
-    bool rt_want = scene.rt_flags.x != 0 && do_rt && scene.rt_params.w > 1e-3;
+    bool rt_want = scene.rt_flags.x != 0 && do_rt && scene.rt_params.w > 1e-3 && !g_rm_dead;
     // [forest 2026-12-05] Quad sharing (rm_quad_share_on): the whole 2 x 2 quad comes in together, a pixel that
     // wants no rays only lends its lane (its quarter is then traced by the others themselves).
     bool qs = false;
@@ -1003,6 +1046,8 @@ float rm_rt_sun_shadow(vec3 pos, vec3 nor, vec3 sunDir, float self_shadow) {
 #ifdef RM_QUAD_SHARE
         if (qs) {
             dyn_shadow = rm_sun_shadow_quad(rt_want, origin, seed_base, base_softness, tan_u, tan_v, sunDir, N_s, cam_dist_pos);
+        } else if (rt_want && rm_quad_lone()) {
+            dyn_shadow = rm_sun_shadow_lone(origin, seed_base, base_softness, tan_u, tan_v, sunDir, N_s);
         } else
 #endif
         if (rt_want) {
@@ -1076,7 +1121,7 @@ float rm_rt_sun_shadow(vec3 pos, vec3 nor, vec3 sunDir, float self_shadow) {
     // hard shadow ray per pixel keeps them - a penumbra is sub-pixel there
     // anyway - blended in across the band.
     if (scene.rt_flags.x != 0 && scene.rt_params.w > 1e-3 &&
-        rt_lod_t < 0.999 && cam_dist_pos < 900.0 && self_shadow < 0.99 && !RMDBG(32)) {
+        rt_lod_t < 0.999 && cam_dist_pos < 900.0 && self_shadow < 0.99 && !RMDBG(32) && !g_rm_dead) {
         float far_w = 1.0 - smoothstep(700.0, 900.0, cam_dist_pos);
         // (the still objects' part from the ground's cached sun visibility where it is made -
         //  ground_sun_cache.glsl; what moves casts through the contact shadow there)
@@ -1335,7 +1380,28 @@ void main() {
     // from the search is rebuilt from it here, with the same expressions the search used.
     vec4  wrec = imageLoad(u_water_hit, ivec2(gl_FragCoord.xy));
 #ifdef VIBE_GROUND
+#ifdef RM_QUAD_SHARE
+    {
+        // (sky, an object or a plant in front, or water: not the ground's. A quad with no ground at all is dropped;
+        //  in a quad that has some, the pixel without is DEMOTED - it stays for the derivatives of the others and
+        //  traces nothing, g_rm_dead. On every upscaler path, Ray Reconstruction too: its one ray a pixel was
+        //  traced by the helpers as well. lp_flags.x bit 67108864, VIBE_RM_QUAD_LONE=0: the plain discard as before.)
+        bool mine = wrec.y >= 2.5;
+        if ((scene.lp_flags.x & 67108864) != 0) {
+            bool any = subgroupQuadBroadcast(mine, 0u) || subgroupQuadBroadcast(mine, 1u) ||
+                       subgroupQuadBroadcast(mine, 2u) || subgroupQuadBroadcast(mine, 3u);
+            if (!any) discard;
+            // (the demoted pixel shades at the distance of the quad's ground, not at the eye: at distance 0 it ran the
+            //  dearest, close-up material for nothing, and the others' derivatives were taken against the eye)
+            float t_mine = mine ? wrec.x : 0.0;
+            float t_quad = max(max(subgroupQuadBroadcast(t_mine, 0u), subgroupQuadBroadcast(t_mine, 1u)),
+                               max(subgroupQuadBroadcast(t_mine, 2u), subgroupQuadBroadcast(t_mine, 3u)));
+            if (!mine) { g_rm_dead = true; wrec = vec4(t_quad, 3.0, 0.0, 0.0); demote; }
+        } else if (!mine) discard;
+    }
+#else
     if (wrec.y < 2.5) discard;                       // (sky, an object in front, or water: not the ground's)
+#endif
 #else
     if (wrec.y < 0.5 || wrec.y > 2.5) discard;       // (not water)
 #endif
@@ -1407,6 +1473,15 @@ void main() {
                     RM_NO_SURFACE;
             }
             if (t_water_plane < 0.0 || t_obj < t_water_plane) { t_stop = t_obj; obj_stop = true; }
+        }
+        // [forest3 2026-12-06] A small plant in front (the stop depth is nearer than the pre-pass): the ground is
+        // looked for no further than the plant - 0.3 % and 4 cm past it, not the objects' 2 % and 30 cm (ground
+        // is always that near behind a blade of grass; a plant has no base the relief could rise through).
+        float zstop = dz_std(texelFetch(u_stop_depth, ivec2(gl_FragCoord.xy), 0).r);
+        if (zstop < zpre) {
+            vec4 Ps = mix(vWNear, vWFar, zstop);
+            float t_plant = length(Ps.xyz / Ps.w) * 1.003 + 0.04;
+            if ((t_water_plane < 0.0 || t_plant < t_water_plane) && (!obj_stop || t_plant < t_stop)) { t_stop = t_plant; obj_stop = true; }
         }
     }
     // From the air (the eye well above the highest ground) the whole landscape is found by

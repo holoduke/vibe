@@ -10,6 +10,7 @@
 #include "engine/vk_engine/state/terrain_raymarch.h"
 #include "engine/vk_engine/state/environment.h"
 #include "engine/vk_engine/state/spacejets.h"
+#include "engine/vk_engine/state/plants_first.h"
 #include "engine/vk_engine/river_stream.h"
 #include "engine/gltf_loader.h"
 #include "engine/grass.h"
@@ -754,6 +755,180 @@ void VulkanEngine::render_world(VkCommandBuffer cmd) {
         vkCmdDrawIndexed(cmd, cube_mesh_.index_count, 1, 0, 0, 0);
     };
 
+    // The small plants: stones, scree, flowers and ferns, the GPU-placed grass. A lambda because they are drawn
+    // either here in the world pass (the old order) or in a pass of their own BEFORE the ground is shaded
+    // (state/plants_first.h; frame.cpp "Pass 0.1").
+    auto draw_small_plants = [&]() {
+    // Ground clutter (AAA Phase 3): one instanced draw of the lumpy-rock
+    // mesh. Independent of which grass path is active — clutter is what
+    // breaks the bare-heightfield look between blades.
+    if (scatter_.instance_count > 0 && scatter_pipeline_ != VK_NULL_HANDLE) {
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, scatter_pipeline_);
+        VkBuffer  sbufs[2]    = { scatter_.rock_mesh.vertex_buffer,
+                                  scatter_.instance_buffer };
+        VkDeviceSize soffs[2] = { 0, 0 };
+        vkCmdBindVertexBuffers(cmd, 0, 2, sbufs, soffs);
+        vkCmdBindIndexBuffer(cmd, scatter_.rock_mesh.index_buffer, 0,
+                             VK_INDEX_TYPE_UINT32);
+        PushConstants spc{};
+        spc.mvp = vp;
+        spc.model = glm::mat4(1.0f);
+        spc.prev_mvp = prev_vp;
+        // .x = clutter draw distance — reuse the grass distance slider
+        // so near-field density follows the user's grass preference.
+        spc.grass_params = glm::vec4(std::max(60.0f, rt_.grass_distance * 1.6f),
+                                     0.0f, 0.0f, 0.0f);
+        vkCmdPushConstants(cmd, pipeline_layout_, kPushConstantStages,
+                           0, sizeof(PushConstants), &spc);
+        // Per-cell frustum + distance culling (was: every instance in the
+        // world, every frame). Vertex shader still fades by distance.
+        const glm::vec3 eye_c = current_frame_view_.eye_pos;
+        // Hidden cells (plants behind a castle wall or behind a hill) are not
+        // drawn at all - they used to cost ~2 ms while standing in the courtyard.
+        //  - wall: ONE solid box that blocks the sight lines to all 8 corners
+        //    of the cell hides the whole cell (both are convex: exact);
+        //  - hill: the sight lines to the cell's top corners and top centre
+        //    all pass at least 1 m under the terrain somewhere on the way.
+        struct Occ { glm::vec3 mn, mx; };
+        static std::vector<Occ> occ;
+        occ.clear();
+        for (size_t i = 0; i < world_.brushes.size() && i < world_.aabbs.size(); ++i) {
+            if (world_.brushes[i].full_emissive) continue;
+            const auto& a = world_.aabbs[i];              // the tight solid box (render_aabbs are inflated)
+            const glm::vec3 e = a.max - a.min;
+            if (std::max(e.x, e.z) < 3.0f || e.y < 2.0f || std::min(e.x, e.z) < 0.5f) continue;   // only real walls
+            if (!aabb_visible(frustum, a.min, a.max)) continue;
+            // Shrunk: the relief can carve the visible surface in a little.
+            const glm::vec3 mn = a.min + glm::vec3(0.2f), mx = a.max - glm::vec3(0.2f, 0.0f, 0.2f);
+            if (all(greaterThan(eye_c, a.min - glm::vec3(0.5f))) && all(lessThan(eye_c, a.max + glm::vec3(0.5f)))) continue;
+            occ.push_back({ mn, mx });
+        }
+        const bool occl_on = !std::getenv("VIBE_NO_SCATTER_OCCL");
+        auto seg_hits = [&](const Occ& o, const glm::vec3& p) {
+            const glm::vec3 d = p - eye_c;
+            float t0 = 0.0f, t1 = 1.0f;
+            for (int k = 0; k < 3; ++k) {
+                if (std::abs(d[k]) < 1e-6f) { if (eye_c[k] < o.mn[k] || eye_c[k] > o.mx[k]) return false; continue; }
+                float a0 = (o.mn[k] - eye_c[k]) / d[k], a1 = (o.mx[k] - eye_c[k]) / d[k];
+                if (a0 > a1) std::swap(a0, a1);
+                t0 = std::max(t0, a0); t1 = std::min(t1, a1);
+                if (t0 > t1) return false;
+            }
+            return true;
+        };
+        auto cell_hidden = [&](const ScatterCell& c) {
+            if (!occl_on) return false;
+            if (all(greaterThan(eye_c, c.mn - glm::vec3(2.0f))) && all(lessThan(eye_c, c.mx + glm::vec3(2.0f)))) return false;
+            for (const Occ& o : occ) {
+                bool all_blocked = true;
+                for (int k = 0; k < 8 && all_blocked; ++k)
+                    all_blocked = seg_hits(o, glm::vec3(k & 1 ? c.mx.x : c.mn.x, k & 2 ? c.mx.y : c.mn.y, k & 4 ? c.mx.z : c.mn.z));
+                if (all_blocked) return true;
+            }
+            // HILLS: not tested any more (2026-12-05, mainthr). The sight lines sampled the ground every 3 m
+            // for every cell of every kind - 2.9 ms of the frame thread at the station, every frame, to save
+            // about 0.1 ms of GPU (the kinds drawn here are few and near since the grass went to the GPU).
+            // VIBE_SCATTER_HILL_OCCL=1: tested as before.
+            static const bool kHillTest = std::getenv("VIBE_SCATTER_HILL_OCCL") != nullptr;      // VIBE_SCATTER_HILL_OCCL=1: plant cells behind a hill left out again (the old CPU test)
+            if (!kHillTest) return false;
+            const glm::vec3 tops[5] = { { c.mn.x, c.mx.y, c.mn.z }, { c.mx.x, c.mx.y, c.mn.z }, { c.mn.x, c.mx.y, c.mx.z },
+                                        { c.mx.x, c.mx.y, c.mx.z }, { 0.5f * (c.mn.x + c.mx.x), c.mx.y, 0.5f * (c.mn.z + c.mx.z) } };
+            for (const glm::vec3& p : tops) {
+                const glm::vec3 d = p - eye_c;
+                const float len = glm::length(d);
+                bool blocked = false;
+                for (float s = 4.0f; s < len - 4.0f && !blocked; s += 3.0f) {
+                    const glm::vec3 q = eye_c + d * (s / len);
+                    blocked = sample_terrain_height(q.x, q.z) > q.y + 1.0f;
+                }
+                if (!blocked) return false;
+            }
+            return true;
+        };
+        auto cell_in = [&](const ScatterCell& c, float max_d) {
+            glm::vec3 q = glm::clamp(eye_c, c.mn, c.mx);
+            if (glm::dot(q - eye_c, q - eye_c) > max_d * max_d) return false;
+            return aabb_visible(frustum, c.mn, c.mx) && !cell_hidden(c);
+        };
+        const float rock_d = spc.grass_params.x;
+        scatter_draw_cells(cmd, scatter_.rock_mesh.index_count, scatter_.rock_cells,
+                           [&](const ScatterCell& c) { return cell_in(c, rock_d); });
+        scree_draw(cmd, [&](const ScatterCell& c) { return cell_in(c, rock_d); });      // (the streamed scree: scree_stream.cpp)
+        // Flowers + ferns: per-species mesh, instance ranges in one buffer.
+        if (scatter_.plant_buffer && scatter_plant_pipeline_) {
+            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, scatter_plant_pipeline_);
+            PushConstants ppc = spc;
+            ppc.grass_params = glm::vec4(std::max(45.0f, rt_.grass_distance * 0.9f), 1.0f,
+                                         anim_time_, rt_.terrain_raymarch_enabled ? 1.0f : 0.0f);
+            // Grass tufts (scatter.vert): the trail window they lean away from, and the wind
+            // (direction x, z; strength 0..1).
+            ppc.emissive = grass_trail_window();
+            ppc.color = glm::vec4(0.871f, 0.490f, glm::clamp(rt_.grass_wind * 12.5f, 0.0f, 1.0f), 0.0f);      // (the grass wind setting's default 0.04 = half strength)
+            vkCmdPushConstants(cmd, pipeline_layout_, kPushConstantStages,
+                               0, sizeof(PushConstants), &ppc);
+            for (int sp = 0; sp < ScatterSet::kPlantSpecies; ++sp) {
+                if (scatter_.plant_count[sp] == 0 && sp != 15 && sp < 17) continue;      // (the grass placed on the GPU is in no list here)
+                if (veglod::hook_skip() & (sp == 15 ? 1u : sp == 17 ? 2u : sp == 18 ? 4u : 8u)) continue;      // (VIBE_PLANT_SKIP: veg_lod.h)
+                ppc.grass_params.x = plant_max_d(sp);   // per-group draw distance (settings)
+                // (the two grass meshes: height, blades, root radius, root depth - tuft_cd.glsl)
+                if (sp == 15 || sp == 17 || sp == 18) { const float* s = sp == 15 ? ScatterSet::kTuftShape : sp == 17 ? ScatterSet::kTurfShape : ScatterSet::kMeadowShape; ppc.tex_params = glm::vec4(s[0], s[1], s[2], s[3]); }
+                vkCmdPushConstants(cmd, pipeline_layout_, kPushConstantStages, 0, sizeof(PushConstants), &ppc);
+                prims::prim_switch(cmd, (sp == 15 || sp == 17 || sp == 18) ? prims::kGrassGpu : prims::kPlants);      // (VIBE_LOG_PRIMS)
+                // (VIBE_LOG_GRASS: a GPU mark per kind of GPU grass - what came before it is w_scatter_pre)
+                static const bool mark_grass = std::getenv("VIBE_LOG_GRASS") != nullptr;
+                const bool gmark = mark_grass && (sp == 15 || sp == 17 || sp == 18);
+                if (gmark) prof_mark(cmd, "w_scatter_pre");
+                // GPU path: only the plants that can be seen, each with the mesh its distance needs.
+                if (draw_plants_gpu(cmd, sp)) { if (gmark) prof_mark(cmd, sp == 15 ? "w_g_tufts" : sp == 17 ? "w_g_turf" : "w_g_meadow"); continue; }
+                if (scatter_.plant_count[sp] == 0) continue;
+                VkBuffer pb[2] = { scatter_.plant_mesh[sp].vertex_buffer, scatter_.plant_buffer };
+                VkDeviceSize po[2] = { 0, 0 };
+                vkCmdBindVertexBuffers(cmd, 0, 2, pb, po);
+                vkCmdBindIndexBuffer(cmd, scatter_.plant_mesh[sp].index_buffer, 0,
+                                     VK_INDEX_TYPE_UINT32);
+                const float plant_d = ppc.grass_params.x;
+                // Up to three levels of detail, chosen per 32 m cell by its nearest point.
+                const Mesh* lods[3] = { &scatter_.plant_mesh[sp], &scatter_.plant_mesh_far[sp], &scatter_.plant_mesh_far2[sp] };
+                if (!lods[1]->vertex_buffer) lods[1] = lods[0];
+                if (!lods[2]->vertex_buffer) lods[2] = lods[1];
+                auto band = [&](const ScatterCell& c) {
+                    const glm::vec3 q = glm::clamp(eye_c, c.mn, c.mx);
+                    const float d2 = glm::dot(q - eye_c, q - eye_c);
+                    return d2 < ScatterSet::kPlantFarLod * ScatterSet::kPlantFarLod ? 0
+                         : (d2 < ScatterSet::kPlantFarLod2 * ScatterSet::kPlantFarLod2 ? 1 : 2);
+                };
+                for (int l = 0; l < 3; ++l) {
+                    if (l > 0) {
+                        VkBuffer fb[2] = { lods[l]->vertex_buffer, scatter_.plant_buffer };
+                        vkCmdBindVertexBuffers(cmd, 0, 2, fb, po);
+                        vkCmdBindIndexBuffer(cmd, lods[l]->index_buffer, 0, VK_INDEX_TYPE_UINT32);
+                    }
+                    scatter_draw_cells(cmd, lods[l]->index_count, scatter_.plant_cells[sp],
+                                       [&](const ScatterCell& c) { return band(c) == l && cell_in(c, plant_d); });
+                }
+            }
+            prims::prim_switch(cmd, prims::kPlants);
+            // The river's plants beyond the home tile (river_stream.cpp): the same pipeline and meshes.
+            if (globe::current().home)
+                river_stream::draw(cmd, scatter_, eye_c,
+                                   [&](int sp) {
+                                       ppc.grass_params.x = plant_max_d(sp);
+                                       vkCmdPushConstants(cmd, pipeline_layout_, kPushConstantStages, 0, sizeof(PushConstants), &ppc);
+                                       return ppc.grass_params.x;
+                                   },
+                                   [&](const ScatterCell& c, float d) { return cell_in(c, d); });
+        }
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, world_pipeline());
+        vkCmdBindVertexBuffers(cmd, 0, 1, &cube_mesh_.vertex_buffer, &offset);
+        vkCmdBindIndexBuffer(cmd, cube_mesh_.index_buffer, 0, VK_INDEX_TYPE_UINT32);
+    }
+    };
+    if (plants_first::g_phase == plants_first::kPlantsOnly) {
+        draw_small_plants();
+        prof_mark(cmd, "w_scatter");
+        return;
+    }
+
     if (brush_face_mask_.size() != world_.brushes.size()) compute_brush_face_masks();
     prof_mark(cmd, "w_begin");
     CPU_LAP(rw_lap, "+rw-setup");
@@ -1132,169 +1307,8 @@ void VulkanEngine::render_world(VkCommandBuffer cmd) {
 
     prof_mark(cmd, "w_jets_grass");
     CPU_LAP(rw_lap, "+rw-grass");
-    // Ground clutter (AAA Phase 3): one instanced draw of the lumpy-rock
-    // mesh. Independent of which grass path is active — clutter is what
-    // breaks the bare-heightfield look between blades.
-    if (scatter_.instance_count > 0 && scatter_pipeline_ != VK_NULL_HANDLE) {
-        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, scatter_pipeline_);
-        VkBuffer  sbufs[2]    = { scatter_.rock_mesh.vertex_buffer,
-                                  scatter_.instance_buffer };
-        VkDeviceSize soffs[2] = { 0, 0 };
-        vkCmdBindVertexBuffers(cmd, 0, 2, sbufs, soffs);
-        vkCmdBindIndexBuffer(cmd, scatter_.rock_mesh.index_buffer, 0,
-                             VK_INDEX_TYPE_UINT32);
-        PushConstants spc{};
-        spc.mvp = vp;
-        spc.model = glm::mat4(1.0f);
-        spc.prev_mvp = prev_vp;
-        // .x = clutter draw distance — reuse the grass distance slider
-        // so near-field density follows the user's grass preference.
-        spc.grass_params = glm::vec4(std::max(60.0f, rt_.grass_distance * 1.6f),
-                                     0.0f, 0.0f, 0.0f);
-        vkCmdPushConstants(cmd, pipeline_layout_, kPushConstantStages,
-                           0, sizeof(PushConstants), &spc);
-        // Per-cell frustum + distance culling (was: every instance in the
-        // world, every frame). Vertex shader still fades by distance.
-        const glm::vec3 eye_c = current_frame_view_.eye_pos;
-        // Hidden cells (plants behind a castle wall or behind a hill) are not
-        // drawn at all - they used to cost ~2 ms while standing in the courtyard.
-        //  - wall: ONE solid box that blocks the sight lines to all 8 corners
-        //    of the cell hides the whole cell (both are convex: exact);
-        //  - hill: the sight lines to the cell's top corners and top centre
-        //    all pass at least 1 m under the terrain somewhere on the way.
-        struct Occ { glm::vec3 mn, mx; };
-        static std::vector<Occ> occ;
-        occ.clear();
-        for (size_t i = 0; i < world_.brushes.size() && i < world_.aabbs.size(); ++i) {
-            if (world_.brushes[i].full_emissive) continue;
-            const auto& a = world_.aabbs[i];              // the tight solid box (render_aabbs are inflated)
-            const glm::vec3 e = a.max - a.min;
-            if (std::max(e.x, e.z) < 3.0f || e.y < 2.0f || std::min(e.x, e.z) < 0.5f) continue;   // only real walls
-            if (!aabb_visible(frustum, a.min, a.max)) continue;
-            // Shrunk: the relief can carve the visible surface in a little.
-            const glm::vec3 mn = a.min + glm::vec3(0.2f), mx = a.max - glm::vec3(0.2f, 0.0f, 0.2f);
-            if (all(greaterThan(eye_c, a.min - glm::vec3(0.5f))) && all(lessThan(eye_c, a.max + glm::vec3(0.5f)))) continue;
-            occ.push_back({ mn, mx });
-        }
-        const bool occl_on = !std::getenv("VIBE_NO_SCATTER_OCCL");
-        auto seg_hits = [&](const Occ& o, const glm::vec3& p) {
-            const glm::vec3 d = p - eye_c;
-            float t0 = 0.0f, t1 = 1.0f;
-            for (int k = 0; k < 3; ++k) {
-                if (std::abs(d[k]) < 1e-6f) { if (eye_c[k] < o.mn[k] || eye_c[k] > o.mx[k]) return false; continue; }
-                float a0 = (o.mn[k] - eye_c[k]) / d[k], a1 = (o.mx[k] - eye_c[k]) / d[k];
-                if (a0 > a1) std::swap(a0, a1);
-                t0 = std::max(t0, a0); t1 = std::min(t1, a1);
-                if (t0 > t1) return false;
-            }
-            return true;
-        };
-        auto cell_hidden = [&](const ScatterCell& c) {
-            if (!occl_on) return false;
-            if (all(greaterThan(eye_c, c.mn - glm::vec3(2.0f))) && all(lessThan(eye_c, c.mx + glm::vec3(2.0f)))) return false;
-            for (const Occ& o : occ) {
-                bool all_blocked = true;
-                for (int k = 0; k < 8 && all_blocked; ++k)
-                    all_blocked = seg_hits(o, glm::vec3(k & 1 ? c.mx.x : c.mn.x, k & 2 ? c.mx.y : c.mn.y, k & 4 ? c.mx.z : c.mn.z));
-                if (all_blocked) return true;
-            }
-            // HILLS: not tested any more (2026-12-05, mainthr). The sight lines sampled the ground every 3 m
-            // for every cell of every kind - 2.9 ms of the frame thread at the station, every frame, to save
-            // about 0.1 ms of GPU (the kinds drawn here are few and near since the grass went to the GPU).
-            // VIBE_SCATTER_HILL_OCCL=1: tested as before.
-            static const bool kHillTest = std::getenv("VIBE_SCATTER_HILL_OCCL") != nullptr;      // VIBE_SCATTER_HILL_OCCL=1: plant cells behind a hill left out again (the old CPU test)
-            if (!kHillTest) return false;
-            const glm::vec3 tops[5] = { { c.mn.x, c.mx.y, c.mn.z }, { c.mx.x, c.mx.y, c.mn.z }, { c.mn.x, c.mx.y, c.mx.z },
-                                        { c.mx.x, c.mx.y, c.mx.z }, { 0.5f * (c.mn.x + c.mx.x), c.mx.y, 0.5f * (c.mn.z + c.mx.z) } };
-            for (const glm::vec3& p : tops) {
-                const glm::vec3 d = p - eye_c;
-                const float len = glm::length(d);
-                bool blocked = false;
-                for (float s = 4.0f; s < len - 4.0f && !blocked; s += 3.0f) {
-                    const glm::vec3 q = eye_c + d * (s / len);
-                    blocked = sample_terrain_height(q.x, q.z) > q.y + 1.0f;
-                }
-                if (!blocked) return false;
-            }
-            return true;
-        };
-        auto cell_in = [&](const ScatterCell& c, float max_d) {
-            glm::vec3 q = glm::clamp(eye_c, c.mn, c.mx);
-            if (glm::dot(q - eye_c, q - eye_c) > max_d * max_d) return false;
-            return aabb_visible(frustum, c.mn, c.mx) && !cell_hidden(c);
-        };
-        const float rock_d = spc.grass_params.x;
-        scatter_draw_cells(cmd, scatter_.rock_mesh.index_count, scatter_.rock_cells,
-                           [&](const ScatterCell& c) { return cell_in(c, rock_d); });
-        scree_draw(cmd, [&](const ScatterCell& c) { return cell_in(c, rock_d); });      // (the streamed scree: scree_stream.cpp)
-        // Flowers + ferns: per-species mesh, instance ranges in one buffer.
-        if (scatter_.plant_buffer && scatter_plant_pipeline_) {
-            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, scatter_plant_pipeline_);
-            PushConstants ppc = spc;
-            ppc.grass_params = glm::vec4(std::max(45.0f, rt_.grass_distance * 0.9f), 1.0f,
-                                         anim_time_, rt_.terrain_raymarch_enabled ? 1.0f : 0.0f);
-            // Grass tufts (scatter.vert): the trail window they lean away from, and the wind
-            // (direction x, z; strength 0..1).
-            ppc.emissive = grass_trail_window();
-            ppc.color = glm::vec4(0.871f, 0.490f, glm::clamp(rt_.grass_wind * 12.5f, 0.0f, 1.0f), 0.0f);      // (the grass wind setting's default 0.04 = half strength)
-            vkCmdPushConstants(cmd, pipeline_layout_, kPushConstantStages,
-                               0, sizeof(PushConstants), &ppc);
-            for (int sp = 0; sp < ScatterSet::kPlantSpecies; ++sp) {
-                if (scatter_.plant_count[sp] == 0 && sp != 15 && sp < 17) continue;      // (the grass placed on the GPU is in no list here)
-                if (veglod::hook_skip() & (sp == 15 ? 1u : sp == 17 ? 2u : sp == 18 ? 4u : 8u)) continue;      // (VIBE_PLANT_SKIP: veg_lod.h)
-                ppc.grass_params.x = plant_max_d(sp);   // per-group draw distance (settings)
-                // (the two grass meshes: height, blades, root radius, root depth - tuft_cd.glsl)
-                if (sp == 15 || sp == 17 || sp == 18) { const float* s = sp == 15 ? ScatterSet::kTuftShape : sp == 17 ? ScatterSet::kTurfShape : ScatterSet::kMeadowShape; ppc.tex_params = glm::vec4(s[0], s[1], s[2], s[3]); }
-                vkCmdPushConstants(cmd, pipeline_layout_, kPushConstantStages, 0, sizeof(PushConstants), &ppc);
-                prims::prim_switch(cmd, (sp == 15 || sp == 17 || sp == 18) ? prims::kGrassGpu : prims::kPlants);      // (VIBE_LOG_PRIMS)
-                // (VIBE_LOG_GRASS: a GPU mark per kind of GPU grass - what came before it is w_scatter_pre)
-                static const bool mark_grass = std::getenv("VIBE_LOG_GRASS") != nullptr;
-                const bool gmark = mark_grass && (sp == 15 || sp == 17 || sp == 18);
-                if (gmark) prof_mark(cmd, "w_scatter_pre");
-                // GPU path: only the plants that can be seen, each with the mesh its distance needs.
-                if (draw_plants_gpu(cmd, sp)) { if (gmark) prof_mark(cmd, sp == 15 ? "w_g_tufts" : sp == 17 ? "w_g_turf" : "w_g_meadow"); continue; }
-                if (scatter_.plant_count[sp] == 0) continue;
-                VkBuffer pb[2] = { scatter_.plant_mesh[sp].vertex_buffer, scatter_.plant_buffer };
-                VkDeviceSize po[2] = { 0, 0 };
-                vkCmdBindVertexBuffers(cmd, 0, 2, pb, po);
-                vkCmdBindIndexBuffer(cmd, scatter_.plant_mesh[sp].index_buffer, 0,
-                                     VK_INDEX_TYPE_UINT32);
-                const float plant_d = ppc.grass_params.x;
-                // Up to three levels of detail, chosen per 32 m cell by its nearest point.
-                const Mesh* lods[3] = { &scatter_.plant_mesh[sp], &scatter_.plant_mesh_far[sp], &scatter_.plant_mesh_far2[sp] };
-                if (!lods[1]->vertex_buffer) lods[1] = lods[0];
-                if (!lods[2]->vertex_buffer) lods[2] = lods[1];
-                auto band = [&](const ScatterCell& c) {
-                    const glm::vec3 q = glm::clamp(eye_c, c.mn, c.mx);
-                    const float d2 = glm::dot(q - eye_c, q - eye_c);
-                    return d2 < ScatterSet::kPlantFarLod * ScatterSet::kPlantFarLod ? 0
-                         : (d2 < ScatterSet::kPlantFarLod2 * ScatterSet::kPlantFarLod2 ? 1 : 2);
-                };
-                for (int l = 0; l < 3; ++l) {
-                    if (l > 0) {
-                        VkBuffer fb[2] = { lods[l]->vertex_buffer, scatter_.plant_buffer };
-                        vkCmdBindVertexBuffers(cmd, 0, 2, fb, po);
-                        vkCmdBindIndexBuffer(cmd, lods[l]->index_buffer, 0, VK_INDEX_TYPE_UINT32);
-                    }
-                    scatter_draw_cells(cmd, lods[l]->index_count, scatter_.plant_cells[sp],
-                                       [&](const ScatterCell& c) { return band(c) == l && cell_in(c, plant_d); });
-                }
-            }
-            prims::prim_switch(cmd, prims::kPlants);
-            // The river's plants beyond the home tile (river_stream.cpp): the same pipeline and meshes.
-            if (globe::current().home)
-                river_stream::draw(cmd, scatter_, eye_c,
-                                   [&](int sp) {
-                                       ppc.grass_params.x = plant_max_d(sp);
-                                       vkCmdPushConstants(cmd, pipeline_layout_, kPushConstantStages, 0, sizeof(PushConstants), &ppc);
-                                       return ppc.grass_params.x;
-                                   },
-                                   [&](const ScatterCell& c, float d) { return cell_in(c, d); });
-        }
-        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, world_pipeline());
-        vkCmdBindVertexBuffers(cmd, 0, 1, &cube_mesh_.vertex_buffer, &offset);
-        vkCmdBindIndexBuffer(cmd, cube_mesh_.index_buffer, 0, VK_INDEX_TYPE_UINT32);
-    }
+    if (plants_first::g_phase != plants_first::kRest) draw_small_plants();
+    if (plants_first::g_phase != plants_first::kRest)
     prof_mark(cmd, "w_scatter");
     CPU_LAP(rw_lap, "+rw-scatter");
     prims::prim_switch(cmd, prims::kBrushes);

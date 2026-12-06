@@ -18,6 +18,8 @@
 #include "engine/vk_engine/state/fsr3.h"
 #include "engine/vk_engine/state/environment.h"
 #include "engine/vk_engine/state/sun_shadow.h"
+#include "engine/vk_engine/state/plants_first.h"
+#include "engine/vk_engine/state/plants_first_gpu.h"
 #include "engine/globe.h"
 // Pulled in here (not in vk_engine.h) so the unique_ptr<voxel::VoxelWorld>
 // member's destructor can be generated in this TU where the type is
@@ -582,6 +584,76 @@ void VulkanEngine::record_shadow_passes(FrameData& frame) {
         depth_copy_layout_valid_ = true;
     }
 
+    // ---------- Pass 0.1: the small plants, before the ground is shaded (state/plants_first.h) ----------
+    // Stones, flowers, ferns and the GPU-placed grass into the world pass's own targets, against the
+    // pre-pass depth. Their depth then goes to the terrain's hit pass (the stop depth), so the ground
+    // and the water are not shaded where a plant covers them - under a wood's floor of grass and ferns
+    // that is most of the ground's pixels. The world pass below then LOADS the colour targets.
+    // VIBE_PLANTS_FIRST=0/1: the small plants drawn after the ground as before (0) / before it (1), whatever the setting
+    static const int kPlantsFirstHook = []{ const char* e = std::getenv("VIBE_PLANTS_FIRST"); return e ? std::atoi(e) : -1; }();
+    const bool plants_first_on = plants_first::wanted(true, kPlantsFirstHook, rt_.terrain_raymarch_enabled, tr_use_lowres(),
+                                                      terrain_water_pass_ready(false), scatter_.instance_count > 0 && scatter_pipeline_ != VK_NULL_HANDLE) &&
+                                 plants_first::stop_depth().image != VK_NULL_HANDLE;
+    plants_first::g_drawn = plants_first_on;      // (the world pass, in record_terrain_and_world, goes by this)
+    if (plants_first_on) {
+        VkCommandBuffer c = frame.command_buffer;
+        VkClearValue zero{};
+        VkRenderingAttachmentInfo pf_color[4] = {
+            vkinit::color_attachment_info(scene_color_view_, &clear_color, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL),
+            vkinit::color_attachment_info(motion_vec_view_, &zero, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL),
+            vkinit::color_attachment_info(gbuffer0_view_, &zero, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL),
+            vkinit::color_attachment_info(gbuffer1_view_, &zero, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL),
+        };
+        VkRenderingAttachmentInfo pf_depth{
+            .sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
+            .pNext = nullptr,
+            .imageView = depth_view_,
+            .imageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
+            .resolveMode = VK_RESOLVE_MODE_NONE,
+            .resolveImageView = VK_NULL_HANDLE,
+            .resolveImageLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+            .loadOp = VK_ATTACHMENT_LOAD_OP_LOAD,
+            .storeOp = VK_ATTACHMENT_STORE_OP_STORE,
+            .clearValue = clear_depth,
+        };
+        VkRenderingInfo pf_ri{
+            .sType = VK_STRUCTURE_TYPE_RENDERING_INFO,
+            .pNext = nullptr, .flags = 0,
+            .renderArea = { {0, 0}, render_extent_ },
+            .layerCount = 1, .viewMask = 0,
+            .colorAttachmentCount = 4, .pColorAttachments = pf_color,
+            .pDepthAttachment = &pf_depth, .pStencilAttachment = nullptr,
+        };
+        vkCmdBeginRendering(c, &pf_ri);
+        plants_first::g_phase = plants_first::kPlantsOnly;
+        { CPU_SCOPE("+rec-plants-first"); render_world(c); }
+        plants_first::g_phase = plants_first::kAll;
+        vkCmdEndRendering(c);
+    }
+    // The stop depth (binding 75): the depth as it is now - with the plants when they went first, else the
+    // pre-pass alone (the hit pass then finds nothing nearer than the pre-pass and stops as it always did).
+    if (plants_first::stop_depth().image) {
+        VkCommandBuffer c = frame.command_buffer;
+        plants_first::StopDepth& sd = plants_first::stop_depth();
+        const vkinit::ImageTransition pre[] = {
+            { depth_image_, VK_IMAGE_ASPECT_DEPTH_BIT, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL },
+            { sd.image, VK_IMAGE_ASPECT_DEPTH_BIT, sd.layout_valid ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL },
+        };
+        vkinit::transition_images_batch(c, pre, 2);
+        VkImageCopy region{};
+        region.srcSubresource = { VK_IMAGE_ASPECT_DEPTH_BIT, 0, 0, 1 };
+        region.dstSubresource = { VK_IMAGE_ASPECT_DEPTH_BIT, 0, 0, 1 };
+        region.extent = { render_extent_.width, render_extent_.height, 1 };
+        vkCmdCopyImage(c, depth_image_, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, sd.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+        const vkinit::ImageTransition post[] = {
+            { depth_image_, VK_IMAGE_ASPECT_DEPTH_BIT, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL },
+            { sd.image, VK_IMAGE_ASPECT_DEPTH_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL },
+        };
+        vkinit::transition_images_batch(c, post, 2);
+        sd.layout_valid = true;
+        prof_mark(c, "plants_first");
+    }
+
     // ---------- Pass 0.25: half-rate sun shadow producer ----------
     // Roadmap item #4 Phase 2 — when rt_.half_rate_shadows is on, fire
     // one RT shadow ray per half-res pixel into shadow_lr_image_ for
@@ -891,7 +963,7 @@ void VulkanEngine::record_terrain_and_world(FrameData& frame) {
         prof_mark(frame.command_buffer, "terrain_hit");
     }
     auto color_att = vkinit::color_attachment_info(scene_color_view_,
-                                                   &clear_color,
+                                                   plants_first::g_drawn ? nullptr : &clear_color,
                                                    VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
     // Motion-vector attachment: cleared to (0, 0). cube.frag writes its
     // location=1 output for every brush/dyn fragment that survives the
@@ -900,7 +972,7 @@ void VulkanEngine::record_terrain_and_world(FrameData& frame) {
     VkClearValue clear_motion{};
     clear_motion.color = { { 0.0f, 0.0f, 0.0f, 0.0f } };
     auto motion_att = vkinit::color_attachment_info(motion_vec_view_,
-                                                    &clear_motion,
+                                                    plants_first::g_drawn ? nullptr : &clear_motion,
                                                     VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
     // G-buffer attachments (Phase 2 of deferred migration). Cleared to
     // (0, 0, 0, 0). cube.frag dual-writes albedo+material to gbuffer0 and
@@ -910,10 +982,10 @@ void VulkanEngine::record_terrain_and_world(FrameData& frame) {
     VkClearValue clear_gbuf{};
     clear_gbuf.color = { { 0.0f, 0.0f, 0.0f, 0.0f } };
     auto gbuffer0_att = vkinit::color_attachment_info(gbuffer0_view_,
-                                                     &clear_gbuf,
+                                                     plants_first::g_drawn ? nullptr : &clear_gbuf,
                                                      VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
     auto gbuffer1_att = vkinit::color_attachment_info(gbuffer1_view_,
-                                                     &clear_gbuf,
+                                                     plants_first::g_drawn ? nullptr : &clear_gbuf,
                                                      VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
     VkRenderingAttachmentInfo color_atts[4] = { color_att, motion_att,
                                                 gbuffer0_att, gbuffer1_att };
@@ -973,7 +1045,9 @@ void VulkanEngine::record_terrain_and_world(FrameData& frame) {
         vkCmdSetScissor(frame.command_buffer, 0, 1, &sc);
         render_terrain_raymarch_compose(frame.command_buffer);
     }
+    plants_first::g_phase = plants_first::g_drawn ? plants_first::kRest : plants_first::kAll;
     { CPU_SCOPE("+rec-colour"); render_world(frame.command_buffer); }
+    plants_first::g_phase = plants_first::kAll;
     vkCmdEndRendering(frame.command_buffer);
     // The pre-pass depth copy has done its job for this frame (ground and
     // grass marches). Overwrite it with the FINISHED depth - ground, castle

@@ -53,7 +53,10 @@ int quad_share_bit(VkPhysicalDevice pd, bool setting) {
         vibe::log::infof("[ground] sun-shadow rays shared in 2 x 2 quads: %s (subgroup %u)", has ? "possible" : "not on this GPU", sg.subgroupSize);
         return has ? 1 : 0;
     }();
-    return (ok && lp_switch("VIBE_RM_QUAD", setting)) ? 33554432 : 0;     // VIBE_RM_QUAD=0/1: the ground's shadow rays shared in 2 x 2 quads off / on (else the setting terrain_quad_share)
+    if (!ok) return 0;
+    const int share = lp_switch("VIBE_RM_QUAD", setting) ? 33554432 : 0;     // VIBE_RM_QUAD=0/1: the ground's shadow rays shared in 2 x 2 quads off / on (else the setting terrain_quad_share)
+    // (bit 67108864 alone: the demotion of pixels that are not the ground's - on every path; with 33554432: the lone quarter too)
+    return share | (lp_switch("VIBE_RM_QUAD_LONE", true) ? 67108864 : 0);      // VIBE_RM_QUAD_LONE=0/1: a ground pixel whose 2 x 2 quad is not whole traces the whole ray set as before (0) / its own quarter (1, the default)
 }
 
 // The bounce-light cache's switches (2026-12-03; deferred_lighting.frag kGi*): bits 16.. of lp_flags.x.

@@ -5,6 +5,7 @@
 
 #include "engine/vk_engine/internal.h"
 #include "engine/vk_engine/state/streamline.h"
+#include "engine/vk_engine/state/plants_first_gpu.h"
 #include "engine/vk_engine/state/bloom.h"
 #include "engine/vk_engine/state/svgf.h"
 #include "engine/vk_engine/state/taau.h"
@@ -31,6 +32,8 @@
 #include <string>
 #include <vector>
 #include "engine/vk_engine/prim_stats.h"     // (VIBE_LOG_PRIMS: triangles by kind)
+
+plants_first::StopDepth& plants_first::stop_depth() { static StopDepth s; return s; }
 
 namespace vibe {
 void vram_track_functions(VmaVulkanFunctions& f);   // (mem_log.cpp)
@@ -662,6 +665,17 @@ void VulkanEngine::init_depth_image() {
         cvci.image = depth_copy_image_;
         vk_check(vkCreateImageView(device_, &cvci, nullptr, &depth_copy_view_),
                  "vkCreateImageView depth copy");
+        // The stop depth (binding 75, state/plants_first_gpu.h): the same picture again, filled after the small plants.
+        {
+            plants_first::StopDepth& sd = plants_first::stop_depth();
+            VmaAllocation sa = nullptr;
+            vk_check(vmaCreateImage(allocator_, &cci, &caci, &sd.image, &sa, nullptr), "vmaCreateImage stop depth");
+            sd.alloc = sa;
+            VkImageViewCreateInfo svci = vci;
+            svci.image = sd.image;
+            vk_check(vkCreateImageView(device_, &svci, nullptr, &sd.view), "vkCreateImageView stop depth");
+            sd.layout_valid = false;
+        }
         if (!depth_copy_sampler_) {
             VkSamplerCreateInfo sci{};
             sci.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
@@ -689,6 +703,10 @@ void VulkanEngine::destroy_depth_image() {
     depth_copy_image_ = VK_NULL_HANDLE;
     depth_copy_alloc_ = nullptr;
     depth_copy_layout_valid_ = false;
+    plants_first::StopDepth& sd = plants_first::stop_depth();
+    if (sd.view) vkDestroyImageView(device_, sd.view, nullptr);
+    if (sd.image) vmaDestroyImage(allocator_, sd.image, static_cast<VmaAllocation>(sd.alloc));
+    sd = plants_first::StopDepth{};
 }
 
 void VulkanEngine::write_scene_copy_binding() {
@@ -713,6 +731,13 @@ void VulkanEngine::write_depth_copy_binding() {
     w.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
     w.pImageInfo = &bi;
     vkUpdateDescriptorSets(device_, 1, &w, 0, nullptr);
+    // (binding 75, the stop depth: the same sampler - state/plants_first.h)
+    if (plants_first::stop_depth().view) {
+        VkDescriptorImageInfo si{ depth_copy_sampler_, plants_first::stop_depth().view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
+        w.dstBinding = 75;
+        w.pImageInfo = &si;
+        vkUpdateDescriptorSets(device_, 1, &w, 0, nullptr);
+    }
     if (depth_view_) {
         VkDescriptorImageInfo fi{ depth_copy_sampler_, depth_view_,
                                   VK_IMAGE_LAYOUT_DEPTH_READ_ONLY_OPTIMAL };
