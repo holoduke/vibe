@@ -4,6 +4,7 @@
 // used to live here moved to pipelines_setup.cpp.
 
 #include "engine/vk_engine/internal.h"
+#include "engine/crash_handler.h"
 #include "engine/vk_engine/state/streamline.h"
 #include "engine/vk_engine/state/plants_first_gpu.h"
 #include "engine/vk_engine/state/bloom.h"
@@ -524,6 +525,15 @@ void VulkanEngine::init_swapchain() {
         .build();
     };
     auto sc_ret = build_once();
+    {   // VIBE_TEST_SWAPCHAIN_FAIL=<n>: the first n starts in a row fail here as if the driver were not back (the start-again path)
+        static const int fail_n = [] { const char* e = std::getenv("VIBE_TEST_SWAPCHAIN_FAIL"); return e ? std::atoi(e) : 0; }();
+        const char* again = std::getenv("VIBE_START_AGAIN");
+        if (!initialized_ && (again ? std::atoi(again) : 0) < fail_n) {
+            log::warn("[swapchain] VIBE_TEST_SWAPCHAIN_FAIL: this start acts as if the swapchain could not be made");
+            crash::want_start_again("the swapchain could not be made at start-up (test hook)");
+            throw std::runtime_error("swapchain build: test hook");
+        }
+    }
     for (int attempt = 1; !sc_ret && attempt <= 40; ++attempt) {
         log::warnf("[swapchain] build failed (%s, VkResult %d) - attempt %d, trying again", sc_ret.error().message().c_str(),
                    int(sc_ret.vk_result()), attempt);
@@ -533,6 +543,10 @@ void VulkanEngine::init_swapchain() {
     }
     if (!sc_ret) {
         log::errorf("[swapchain] build failed for good: %s (VkResult %d)", sc_ret.error().message().c_str(), int(sc_ret.vk_result()));
+        // (at start-up this is a driver that is still coming back after it fell over - seen 2026-12-06, 48 s after a
+        //  device loss: the device came up in 11 s, then every build failed for 11 s, and a start two minutes later
+        //  was fine. Nothing on THIS device will work: main starts the game again from nothing, crash_handler.h)
+        if (!initialized_) crash::want_start_again("the swapchain could not be made at start-up");
         throw std::runtime_error("swapchain build: " + sc_ret.error().message());
     }
 

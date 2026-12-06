@@ -1,4 +1,6 @@
 #include "engine/log.h"
+
+#include <cstdlib>
 #include <filesystem>
 #include <system_error>
 
@@ -72,6 +74,9 @@ void open(const std::string& path) {
     if (g_file.is_open()) g_file.close();
     // Keep the last two runs' logs (<name>.prev, <name>.prev2): the log of a crash must survive
     // the restart that follows it. (2026-11-23: a device-lost report was lost that way.)
+    // (a copy the game started itself after a start that failed - crash_handler.cpp start_again - writes on
+    //  in the same file: four such starts must not push the crash's own log out of the two that are kept)
+    if (std::getenv("VIBE_START_AGAIN")) { g_file.open(path, std::ios::out | std::ios::app); if (g_file.is_open()) return; }
     {
         std::error_code ec;
         std::filesystem::rename(path + ".prev", path + ".prev2", ec);

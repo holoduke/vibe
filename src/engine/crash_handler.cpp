@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <exception>
+#include <string>
 
 #if defined(_WIN32)
 #  define NOMINMAX
@@ -207,6 +208,43 @@ void install() {
     SetUnhandledExceptionFilter(seh_filter);
     std::set_terminate(terminate_handler);
     vibe::log::info("[crash] handler installed (SEH + set_terminate)");
+#endif
+}
+
+// ---- Start again (the video driver is coming back after it fell over) ----
+namespace { std::atomic<const char*> g_again_why{nullptr}; }
+
+void want_start_again(const char* why) { g_again_why.store(why); }
+
+bool start_again() {
+    const char* why = g_again_why.load();
+    if (!why) return false;
+#if defined(_WIN32)
+    // VIBE_START_AGAIN=<n>: set by the game itself for the copy it starts - how many times in a row it has started again
+    const char* e = std::getenv("VIBE_START_AGAIN");
+    const int n = e ? std::atoi(e) : 0;
+    static const int kWait[4] = { 4, 8, 15, 30 };
+    if (n >= 4) {
+        vibe::log::errorf("[start] %s - and four more starts did not help: giving up", why);
+        return false;
+    }
+    vibe::log::warnf("[start] %s - the video driver may still be coming back: starting again in %d s (try %d of 4)", why, kWait[n], n + 1);
+    Sleep(DWORD(kWait[n]) * 1000u);
+    char num[8];
+    std::snprintf(num, sizeof(num), "%d", n + 1);
+    SetEnvironmentVariableA("VIBE_START_AGAIN", num);
+    vibe::log::info("[start] starting again now");
+    vibe::log::close();                    // (the new copy writes the same log file)
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    PROCESS_INFORMATION pi{};
+    std::wstring cmd = GetCommandLineW();
+    if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) return false;
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return true;
+#else
+    return false;
 #endif
 }
 
