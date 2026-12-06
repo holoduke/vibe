@@ -569,6 +569,13 @@ vec3 getMaterial(vec3 pos, vec3 nor) {
     // the noise toward green (0 = the old mostly-brown mix).
     float gmix = clamp(mix(nz, 1.0, scene.rm_ground_dry.w) + (nz - 0.25) * 0.5, 0.0, 1.0);
     vec3 grass = mix(scene.rm_ground_dry.rgb, scene.rm_ground_green.rgb, gmix);
+    // GRASS BY ALTITUDE (2026-12-06; scene_ubo.glsl grass_alt_dry): the green ground and the grass on it a little
+    // yellower toward the snow line as it lies HERE (snow_line_start: the snow mask below begins there), fresh along
+    // the stream and by the water. The blades take the same (scatter.vert / scatter.frag). Here for the wider
+    // world's green, further down for the grass's own colour.
+    float snow_line = snow_line_start(nz, nor.z);
+    float alt_dry = grass_alt_dry(pos.xz, h, snow_line);
+    grass = grass_alt_tint(grass, alt_dry);
     vec3 snow  = vec3(0.62, 0.65, 0.70);
     vec3 sand  = scene.terrain_sand_color.rgb;
     vec3 col = rock;
@@ -580,7 +587,7 @@ vec3 getMaterial(vec3 pos, vec3 nor) {
     // ridge carry their snow to different heights, and gullies facing north stay white well
     // below the line. (The steeper the face, the stronger: a level top is not shifted.)
     float snow_aspect = clamp(nor.z * 30.0, -16.0, 16.0);
-    float snowMask = smoothstep(80.0 - 20.0 * nz, 90.0, h - snow_aspect)
+    float snowMask = smoothstep(snow_line, 90.0 + snow_aspect, h)
                    * smoothstep(0.3, 0.7, slope);
     if (snowMask > 0.001) snowMask *= stream_snow_clear(pos.xz) * sand_snow_keep(pos.xz);     // (none in the dry white sandstone country, thinning out in patches round it: sandstone_region.glsl)
     col = mix(col, snow, snowMask);
@@ -636,6 +643,7 @@ vec3 getMaterial(vec3 pos, vec3 nor) {
     // push them the way the land would.
     // (scene_ubo.glsl meadow_tint: the grass's blades take the same - scatter.frag, grass_raymarch.frag)
     grass_top = meadow_tint(grass_top, pos.xz, pos.y, slope);
+    grass_top = grass_alt_tint(grass_top, alt_dry);      // (GRASS BY ALTITUDE, above)
     float tint_str  = clamp(scene.grass_color_ground.w, 0.0, 1.0);
     col = mix(col, grass_top, grass_amt * tint_str);
 #ifndef VIBE_WATER
@@ -656,7 +664,7 @@ vec3 getMaterial(vec3 pos, vec3 nor) {
         // Dry litter: under the dry-stalk patches (grass_blades.glsl), and a little everywhere.
         vec3 straw = dot(scene.grass_color_top.rgb, vec3(0.3333)) * vec3(1.90, 1.55, 0.75);
         fl = mix(fl, straw * 0.6, smoothstep(0.66, 0.71, gs_type_noise(pos.xz)) * 0.5 + 0.12 * smoothstep(0.7, 0.95, s1));
-        col = mix(col, fl, fw);
+        col = mix(col, grass_alt_tint(fl, alt_dry), fw);
     }
 #endif
 
