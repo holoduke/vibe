@@ -11,7 +11,7 @@ Important: This engine was written by AI for humans. No code was (and never wll 
 
 ## Trailer
 
-https://github.com/user-attachments/assets/dd05d724-c767-400e-8187-b90fd597ed21
+https://github.com/user-attachments/assets/bcc322d5-0aae-463c-b217-b2207506e9b3
 
 **[Watch it in full quality: Vibe - Chapter 1: The Launch](https://holoduke.github.io/vibe/video/)** (1080p60, about 2 minutes).
 ![Vibe: the loading screen - the rocket on its launch pad, the forest by the river, a waterfall and the coast highway as drawn panels](docs/screenshots/splash.jpg)
