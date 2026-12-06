@@ -4267,6 +4267,19 @@ That path traced the full ray counts (40 sun-shadow rays, 16 bounce rays a pixel
   wood 18.7 -> 15.1. Pictures off / on (`build/trshot/forest2_i1_<forest|day|night|pan|car>_<0|1>.png`, crop
   `forest2_i1_forest_crop.png`): forest 5.4 of 255 apart, two runs of ONE setting 5.0 - 5.8 (wind in the leaves); station
   day / night 0.8; no extra grain or shimmer seen in the pan or behind the driven jeep (stills only).
+- **What the ground pass spends in the wood** (owner's path after fix 1, sweep `VIBE_PROF_SWEEP_ONLY=terrain`, ground 4.7 ms):
+  its ray-traced object shadows 3.0 (bit 32 off) - of that the leaf-coloured sun 0.84 (`lp_leaf_tint` off), the shadow
+  rays 6 -> 2 0.69, the occlusion rays 8 -> 4 0.30, the blocker search taking the first leaf found 0.37; the march, relief,
+  stones, octaves, the first pass, VRS and resolution are each under 0.2. No single big part: the rays through the leaf
+  cards are the cost, spread over four ray sets. The shadow rays' seed is fixed to the ground (no accumulation), so their
+  count stays; the leaf tint is visible (off: the wood 7 % darker in green), so it stays.
+- **Fix 2 - the ground's two cheap ray cuts** (ground 4.55 -> 4.11 ms, light_vis 1.2 -> 1.08, frame 15.6 -> 14.8; the
+  picture's mean 25.6 -> 25.3 of 255 in green, crop `build/trshot/forest2_i2_crop.png`, no grain seen):
+  - a ray through leaves is blocked at the SECOND leaf (`leaf_tint_candidate`, `terrain_raymarch.frag` and `dl_rays.glsl`:
+    threshold 0.03 -> 0.07; at most 6 % of the light passes two leaves, it went on through the crown for a third);
+  - the occlusion count 8 -> 4 on the accumulating paths (`descriptors.cpp ao_samples_eff` under `fsr_low`): the ground's
+    occlusion seed changes every frame, so the upscaler averages it as it does the bounce rays. The objects' occlusion
+    (`dl_vis.glsl`) has fixed taps and does not read the count.
 
 ### The visibility pass (2026-12-05): shadow and occlusion rays before the lighting, by tiles, at the quarter rate
 

@@ -975,7 +975,10 @@ void VulkanEngine::update_scene_ubo() {
     const bool fsr_low = !rr_low && rt_.fsr2_enabled && (rt_.fsr_backend == 1 || dlss_sr_low) && rt_.dlss_rr_low_samples;
     const int shadow_samples_eff = rr_low ? std::min(rt_.shadow_samples, 2)
                                  : fsr_low ? std::min(rt_.shadow_samples, 6) : rt_.shadow_samples;
-    const int ao_samples_eff     = rr_low ? std::min(rt_.ao_samples, 1) : rt_.ao_samples;
+    // (the ground's occlusion rays take a seed that changes every frame, so the upscaler averages them like the
+    //  bounce rays: 4 instead of 8 a pixel on the accumulating paths - ground pass -0.3 ms in the densest wood,
+    //  2026-12-06 forest2. The objects' occlusion (dl_vis.glsl) has fixed taps and does not read the count.)
+    const int ao_samples_eff     = rr_low ? std::min(rt_.ao_samples, 1) : fsr_low ? std::min(rt_.ao_samples, 4) : rt_.ao_samples;
     // .x: 0 = RT shadows off, 1 = on, 3 = on + Ray Reconstruction quality
     // mode (deferred_lighting.frag: longer / rougher reflections, a second
     // GI bounce on every ray). Shaders test != 0 for "shadows on".

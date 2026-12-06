@@ -463,7 +463,10 @@ bool leaf_tint_candidate(rayQueryEXT rq) {      // true: confirm (the ray is blo
     float m = max(max(s.r, s.g), s.b);
     if (m < 1e-3) return true;
     g_rq_T *= s.rgb * (0.25 / m);
-    return max(max(g_rq_T.r, g_rq_T.g), g_rq_T.b) < 0.03;
+    // (0.07: blocked at the SECOND leaf - at most 6 % of the light, 5 % of its luminance, passes two leaves; it was 0.03,
+    //  the third leaf, and the ray went on through the crown for it: ground pass -0.2 ms in the densest wood,
+    //  the picture's mean the same to 0.1 of 255. 2026-12-06 forest2. Same rule in terrain_raymarch.frag / dl_rays.glsl.)
+    return max(max(g_rq_T.r, g_rq_T.g), g_rq_T.b) < 0.07;
 }
 // The hue of the sun the leaves let by, at this pixel (rm_rt_sun_shadow; luminance 1, white
 // where no leaf was crossed).
