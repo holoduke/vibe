@@ -10,6 +10,8 @@
 #   --tests                also build the unit tests and RUN them (vibe_tests, vibe_anim_tests) - do this
 #                          before a commit. Without it only the game is built; the tests are built anyway
 #                          when a file under tests/ is newer than the test exe.
+#                          (the QUICK run: the slow simulation tests of tools/dev/slow_tests.txt are skipped,
+#                          20 s instead of 95; --tests=all runs every test - before a release.)
 #   --tests=<tags>         build the tests but RUN only those categories, e.g. --tests=smoke or
 #                          --tests=smoke,car (Catch2 tags [smoke] OR [car]; "anim" runs vibe_anim_tests).
 #                          Use this while working on one subject. The FULL --tests run is for the
@@ -93,7 +95,14 @@ for i in 1 2 3 4 5 6; do
   if [ $tests = 1 ]; then
     rc=0
     # --tests=<tags>: only those categories ([a],[b] = a OR b in Catch2); "anim" = the animation suite
-    flt=""; runs="vibe_tests vibe_anim_tests"
+    flt=""; runs="vibe_tests vibe_anim_tests"; quick=""
+    # plain --tests: the QUICK run - the tests named in tools/dev/slow_tests.txt (whole simulations, over a
+    # second each: 75 of the suite's 95 s) are skipped. --tests=all runs every test (a release).
+    if [ -z "$tags" ]; then
+      while IFS= read -r l; do case "$l" in \#*|"") continue ;; esac; quick="$quick~\"$l*\""; done < tools/dev/slow_tests.txt
+      echo "(the quick run: the slow simulation tests are skipped - bld.sh --tests=all runs every test)"
+    fi
+    [ "$tags" = all ] && tags=""
     if [ -n "$tags" ]; then
       runs=""; anim=0
       for g in ${tags//,/ }; do
@@ -106,6 +115,8 @@ for i in 1 2 3 4 5 6; do
     for t in $runs; do
       if [ "$t" = vibe_tests ] && [ -n "$flt" ]; then
         r=$("$dir/tests/$t.exe" "$flt" 2>&1 | tail -3 | tr '\n' ' ')
+      elif [ "$t" = vibe_tests ] && [ -n "$quick" ]; then
+        r=$("$dir/tests/$t.exe" "$quick" 2>&1 | tail -3 | tr '\n' ' ')
       else
         r=$("$dir/tests/$t.exe" 2>&1 | tail -3 | tr '\n' ' ')
       fi

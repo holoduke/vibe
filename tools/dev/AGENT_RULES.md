@@ -75,6 +75,11 @@ The `VIBE_*` hooks are listed in `docs/HOOKS.md` (`perl tools/dev/hooks.pl` writ
   a minute and is run by the coordinator at the shared build and before a release - not by you per
   change, unless you changed something shared (engine core, vehicle space, net, a header many use).
   Give new tests a tag of their subject.
+  (2026-12-06, the owner again: "make sure we don't have a billion unit tests to finish for every test".)
+  Run ONE category - the one of the code you changed - not a list of neighbours. Plain `--tests` is the
+  quick run (20 s: it skips the simulations named in `tools/dev/slow_tests.txt`); `--tests=all` is for a
+  release only. A new test that takes over a second goes into that list. A failure in a category that
+  is not yours (somebody's unfinished work) is reported, not chased.
 - Pictures and timings only of YOUR subject: no sweeps over other areas (roads, other places) to
   "check nothing broke" - one picture of your own subject proves it. Benchmarks/timing runs once at
   the end of a round, not after every edit.

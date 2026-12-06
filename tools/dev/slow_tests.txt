@@ -1,0 +1,21 @@
+# Unit tests that take over a second each (whole simulations). `bld.sh --tests` skips them;
+# `bld.sh --tests=all` (a release) runs everything. One name prefix per line, no commas; a * is added.
+# Measure again with: build/tests/vibe_tests.exe --durations yes | sort -rn
+the car on the brush tyre against the tyre before it
+every kind's top speed and 0-100
+what a hit costs the pieces
+sideways into a 15 cm kerb
+landings: the race track's jumps
+hard driving does not dent the car
+npc: commuters at a hole with no way round
+the handbrake locks the rear wheels
+npc: commuters go round a hole in their lane
+sideways into a kerb and up a bank
+crashes into walls
+a damaged car drives worse
+a car tripped at speed goes on rolling
+ruts: two machines that saw the same cars
+npc: every car that pulls in drives out again
+the bench: a car round the lap
+landings: a crash into a wall
+npc: the station's and the pavilion's people change
