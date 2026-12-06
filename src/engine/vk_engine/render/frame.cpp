@@ -1175,7 +1175,11 @@ void VulkanEngine::record_lighting_and_upscale(FrameData& frame) {
     dispatch_lens_fx(frame.command_buffer);
     atmo_->dispatched_this_frame = false;
     sky_filled_this_frame_ = false;
-    if (rt_.fsr2_enabled && ((rt_.fsr_backend == 2 && dlss_active()) || (rt_.fsr_backend == 1 && fsr3_->context_valid)) &&
+    // (FSR 2 as well, 2026-12-06 - the path FSR 3 falls to when its DLL does not load, and DLSS when it cannot run:
+    //  it was the one upscaler left with the sky rebuilt after it. The picture compose reads is FSR 2's exactly
+    //  when compose_->uses_fsr2 says so: set before the frame is recorded.)
+    if (rt_.fsr2_enabled && ((rt_.fsr_backend == 2 && dlss_active()) || (rt_.fsr_backend == 1 && fsr3_->context_valid) ||
+                             (compose_->uses_fsr2 && fsr2_->context_valid)) &&
         deferred_lighting_active_ && sky_fill_pipeline_ != VK_NULL_HANDLE) {
         sky_filled_this_frame_ = true;
         VkCommandBuffer cmd = frame.command_buffer;
@@ -1715,7 +1719,7 @@ void VulkanEngine::record_compose_and_ui(FrameData& frame, uint32_t img_index) {
         pc_data.tone = glm::vec4(float(rt_.tonemap_mode) +
                                      ((compose_->uses_dlss && deferred_lighting_active_) ? 8.0f : 0.0f) +
                                      // +16 = FSR 3 output with the sky already in it (no coverage in its alpha)
-                                     ((compose_->uses_fsr3 && sky_filled_this_frame_ && !compose_->uses_dlss) ? 16.0f : 0.0f),
+                                     (((compose_->uses_fsr3 || compose_->uses_fsr2) && sky_filled_this_frame_ && !compose_->uses_dlss) ? 16.0f : 0.0f),      // (FSR 2 too)
                                  (rt_.fog_volumetric && fog_->pipeline) ? std::max(20.0f, rt_.fog_max_dist) : 0.0f,
                                  hdr_active_ ? std::max(80.0f, rt_.hdr_paper_nits) : 0.0f,
                                  std::max(rt_.hdr_peak_nits, rt_.hdr_paper_nits));

@@ -607,7 +607,7 @@ void VulkanEngine::post_fx_upload(VkCommandBuffer cmd) {
         float sky_lum = 0.2126f * sky.r + 0.7152f * sky.g + 0.0722f * sky.b;
         if (skybox_.hdr && skybox_.avg_lum > 0.0f) sky_lum = skybox_.avg_lum;
         sky_lum = std::max(0.05f, sky_lum);
-        const bool sky_in = (compose_->uses_dlss && deferred_lighting_active_) || (compose_->uses_fsr3 && sky_filled_this_frame_);
+        const bool sky_in = (compose_->uses_dlss && deferred_lighting_active_) || ((compose_->uses_fsr3 || compose_->uses_fsr2) && sky_filled_this_frame_);
         const double now = glfwGetTime();
         static double prev = now;
         const float fdt = std::clamp(float(now - prev), 0.0f, 0.25f);
