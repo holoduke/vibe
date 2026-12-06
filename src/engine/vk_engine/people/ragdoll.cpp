@@ -795,7 +795,10 @@ void VulkanEngine::corpses_update(float dt) {
                 // THE DRAWN BODY: its mesh (the level-2 body and head kept on the CPU for the ray tracer, skinned here
                 // with the body's last palette) - its lowest vertex against the ground drawn under it, and how far
                 // the flesh reaches below the capsules there (the flesh the shapes do not hold up)
-                if (!c.av.pose_rows.empty() && body_rt_rest_.size() == body_rt_skin_.size()) {
+                // (a measurement for test runs and VIBE_LOG_LIE only, since 2026-12-06: skinning the whole mesh here and
+                //  asking the ground under every vertex was a 22 - 62 ms frame three seconds after every death -
+                //  "[hitch] +pose-corpses" in the owner's sessions)
+                if ((log_lie || opts_.max_frames > 0) && !c.av.pose_rows.empty() && body_rt_rest_.size() == body_rt_skin_.size()) {
                     const std::vector<glm::vec4>& R = c.av.pose_rows;
                     const size_t nbr = std::min(R.size() / 3, body_bones_.size());
                     const int bld = int(c.av.build);
