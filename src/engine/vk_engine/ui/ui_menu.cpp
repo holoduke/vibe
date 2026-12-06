@@ -37,23 +37,25 @@ std::string VulkanEngine::bind_label(Action a) const {
     return key_binding_name(input_.key[i]);
 }
 
-void VulkanEngine::build_menu_ui() {
-    if (state_ != State::Paused) return;
+// The settings window: every graphics / weather / gameplay setting, in tabs. It is the pause menu's
+// Settings page (ui_pause.cpp draws the page round it, gives it its place on the screen - `rect`:
+// x, y, width, height - and its colours). True when its Back button was pressed.
+bool VulkanEngine::settings_window_ui(const float rect[4], float font_scale) {
     ImGuiViewport* vp = ImGui::GetMainViewport();
-    // The frame rate, top left where the game shows it (its HUD is hidden behind the menu), so
-    // what a setting costs is seen while it is changed.
+    // The frame rate, top right (the game's HUD is hidden behind the menu), so what a setting
+    // costs is seen while it is changed.
     {
         ImDrawList* dl = ImGui::GetForegroundDrawList();
         ImFont* fb = font_hud_big_ ? font_hud_big_ : ImGui::GetFont();
         ImFont* fs = font_hud_ ? font_hud_ : ImGui::GetFont();
         const float s = std::max(vp->Size.y / 1080.0f, 0.6f);
-        const ImVec2 p0(vp->Pos.x + 34.0f * s, vp->Pos.y + 26.0f * s);
         char buf[96];
         std::snprintf(buf, sizeof(buf), "%.0f", ema_fps_);
-        const ImU32 fc = ema_fps_ >= 55.0f ? IM_COL32(170, 235, 90, 255) : (ema_fps_ >= 30.0f ? IM_COL32(255, 200, 70, 255) : IM_COL32(255, 80, 60, 255));
         const float nw = fb->CalcTextSizeA(40.0f * s, 1e9f, 0.0f, buf).x;
+        const ImVec2 p0(vp->Pos.x + vp->Size.x - 120.0f * s - nw - 100.0f * s, vp->Pos.y + 70.0f * s);
+        const ImU32 fc = ema_fps_ >= 55.0f ? IM_COL32(170, 235, 90, 255) : (ema_fps_ >= 30.0f ? IM_COL32(255, 200, 70, 255) : IM_COL32(255, 80, 60, 255));
         dl->AddRectFilled(ImVec2(p0.x - 10.0f * s, p0.y - 6.0f * s), ImVec2(p0.x + nw + 110.0f * s, p0.y + (dlss_fg_active() ? 74.0f : 50.0f) * s),
-                          IM_COL32(8, 10, 16, 170), 6.0f * s);
+                          IM_COL32(8, 10, 16, 170), 3.0f * s);
         dl->AddText(fb, 40.0f * s, p0, fc, buf);
         dl->AddText(fs, 17.0f * s, ImVec2(p0.x + nw + 8.0f * s, p0.y + 4.0f * s), IM_COL32(150, 156, 166, 230), "FPS");
         std::snprintf(buf, sizeof(buf), "%.1f MS", last_frame_dt_ * 1000.0f);
@@ -64,56 +66,27 @@ void VulkanEngine::build_menu_ui() {
             dl->AddText(fs, 15.0f * s, ImVec2(p0.x, p0.y + 50.0f * s), IM_COL32(120, 200, 255, 230), buf);
         }
     }
-    // Cond_FirstUseEver: centred on first launch, then ImGui restores
-    // whatever position / size the user left in vibe_imgui.ini.
-    float max_h = vp->WorkSize.y * 0.90f;
-    ImGui::SetNextWindowPos(vp->GetCenter(), ImGuiCond_FirstUseEver,
-                             ImVec2(0.5f, 0.5f));
-    ImGui::SetNextWindowSize(ImVec2(560.0f, max_h), ImGuiCond_FirstUseEver);
-    // No NoMove / NoSavedSettings — we want the user to drag the
-    // menu and have ImGui persist position + open/closed state of
-    // every CollapsingHeader inside it across restarts. The title
-    // bar is the drag handle; "Pause Menu" is the persistent ID
-    // that ImGui keys saved state against in vibe_imgui.ini.
-    ImGuiWindowFlags flags =
-        ImGuiWindowFlags_NoCollapse |
-        ImGuiWindowFlags_AlwaysVerticalScrollbar;
-    ImGui::Begin("Pause Menu", nullptr, flags);
-
-    // Big neon "PAUSED" banner — drawn via ImGui's foreground colour
-    // override so it stands out against the indigo background.
-    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.95f, 0.20f, 0.85f, 1.0f));
-    ImGui::SetWindowFontScale(1.6f);
-    ImGui::TextUnformatted("// PAUSED //");
-    ImGui::SetWindowFontScale(1.0f);
-    ImGui::PopStyleColor();
-    ImGui::Separator();
-    ImGui::Spacing();
-
-    // Action buttons in a horizontal row across the top so the
-    // user can always see + click them without scrolling.
-    const ImVec2 btn((ImGui::GetContentRegionAvail().x - 20.0f) / 3.0f, 0.0f);
-    if (ImGui::Button("Resume", btn)) {
-        state_ = State::Playing;
-        window_->set_cursor_captured(true);
-    }
+    // A fixed place in the page's layout, at any resolution (it was a window to drag about).
+    ImGui::SetNextWindowPos(ImVec2(vp->Pos.x + rect[0], vp->Pos.y + rect[1]), ImGuiCond_Always);
+    ImGui::SetNextWindowSize(ImVec2(rect[2], rect[3]), ImGuiCond_Always);
+    ImGuiWindowFlags flags = ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize |
+                             ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_AlwaysVerticalScrollbar;
+    ImGui::Begin("Settings##pause", nullptr, flags);
+    ImGui::SetWindowFontScale(font_scale);
+    bool back = false;
+    if (ImGui::Button("<  Back", ImVec2(120.0f * font_scale, 0.0f))) back = true;
+    // (B on the controller: back, when it is not busy closing a list or leaving a slider)
+    if (ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false) && !ImGui::IsAnyItemActive() && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel) &&
+        ImGui::IsWindowFocused(ImGuiFocusedFlags_None) && rebind_action_ < 0) back = true;
     ImGui::SameLine();
-    if (ImGui::Button("Restart", btn)) {
-        reset_player();
-        state_ = State::Playing;
-        window_->set_cursor_captured(true);
-    }
-    ImGui::SameLine();
-    if (ImGui::Button("Quit", btn)) {
-        window_->request_close();
-    }
+    ImGui::TextDisabled("Esc: back to the menu");
     ImGui::Spacing();
 
     // ===== Tabs ============================================================
     if (!ImGui::BeginTabBar("##settings_tabs",
                               ImGuiTabBarFlags_FittingPolicyScroll)) {
         ImGui::End();
-        return;
+        return back;
     }
 
     // ----- Game tab --------------------------------------------------------
@@ -143,8 +116,7 @@ void VulkanEngine::build_menu_ui() {
             if (travel_n++ % 4 != 0) ImGui::SameLine();
             if (ImGui::Button((globe::site(k).name + "##site" + std::to_string(k)).c_str(), ImVec2(140.0f, 0.0f))) {
                 travel_to_site(k);
-                state_ = State::Playing;
-                window_->set_cursor_captured(true);
+                menu_close();
             }
         }
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("Sets you down at that place. You can also fly there: V, then up and away.");
@@ -198,6 +170,15 @@ void VulkanEngine::build_menu_ui() {
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("Higher: finer aiming near the centre of the stick, the full speed only at its edge.");
         ImGui::Checkbox("Sprint with one press (until you stand still)", &input_.pad_sprint_toggle);
         ImGui::Checkbox("Swap the sticks (look left, move right)", &input_.pad_swap_sticks);
+        {   // aim assist (game/aim_assist.h, player/aim_assist.cpp)
+            static const char* const kAssist[] = { "Off", "Light", "Normal", "Strong" };
+            input_.pad_aim_assist = std::clamp(input_.pad_aim_assist, 0, 3);
+            ImGui::Combo("Aim assist", &input_.pad_aim_assist, kAssist, 4);
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("On foot, with the controller only (the mouse is never helped).\n"
+                                                          "The view slows while the crosshair is on an enemy, follows him a little while you move or aim,\n"
+                                                          "turns toward the nearest one when you raise the sights, and a shot that would just miss is turned onto him.\n"
+                                                          "Enemies only, and only those in sight.");
+        }
         ImGui::TextDisabled("Start: this menu, in every mode. In this menu: D-pad or left stick to move, A to press, B to go back.\n"
                             "The controller has a layout per mode - on foot, driving, flying - each listed below and rebindable.");
 
@@ -1618,9 +1599,8 @@ void VulkanEngine::build_menu_ui() {
 
     ImGui::EndTabBar();
 
-    ImGui::Spacing();
-    ImGui::TextDisabled("ESC to resume");
     ImGui::End();
+    return back;
 }
 
 

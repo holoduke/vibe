@@ -220,6 +220,20 @@ private:
     void init_imgui();
     void destroy_imgui();
     void build_menu_ui();
+    // The pause menu (ui/ui_pause.cpp; its logic: game/menu_nav.h, game/travel_spots.h) and the settings window on its Settings page (ui/ui_menu.cpp).
+    bool settings_window_ui(const float rect[4], float font_scale);
+    void menu_keys(InputFrame& in, bool menu_edge, float dt);
+    void menu_close();
+    void game_restart();
+    void menu_travel_tick(float dt);
+    void menu_travel_move(int spot);
+    void menu_travel_set_down(int spot);
+    // Aim assist on the controller (player/aim_assist.cpp; its rules: game/aim_assist.h).
+    float     aim_assist_look_scale() const;
+    void      aim_assist_tick(const InputFrame& in, float dt);
+    glm::vec3 aim_assist_bend(glm::vec3 origin, glm::vec3 dir, bool rifle);
+    bool      aim_assist_sight(glm::vec3 eye, glm::vec3 at, float radius, float* blocked_at = nullptr) const;
+    void      aim_assist_hud();
     void reset_player();
     void init_descriptors();
     void destroy_descriptors();

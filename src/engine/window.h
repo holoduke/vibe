@@ -53,6 +53,7 @@ struct InputBindings {
     float pad_curve        = 1.8f;    // 1 = linear; higher = finer near the centre
     bool  pad_sprint_toggle = true;   // one press sprints until the stick is let go
     bool  pad_swap_sticks  = false;   // left-handed: look left, move right
+    int   pad_aim_assist   = 2;       // aim assist on the controller: 0 off, 1 light, 2 normal, 3 strong (game/aim_assist.h)
     InputBindings() { reset(); }
     void reset();                      // the bindings only (not the controller's tuning)
     void reset_pad();                  // the controller's bindings only, every mode
@@ -107,6 +108,9 @@ struct InputFrame {
     game::PadMode pad_mode = game::PadMode::Foot;
     game::CarPad car{};
     game::AirPad air{};
+    // The menu's own keys, levels (the engine makes presses of them: game/menu_nav.h). Fixed, not bindable, read from the
+    // keyboard (arrows / W S, Enter / Space, Backspace) and straight from the pad (D-pad / left stick, A, B) in every mode.
+    struct Nav { bool up = false, down = false, left = false, right = false, accept = false, back = false; } nav;
 };
 
 class Window {

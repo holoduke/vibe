@@ -686,6 +686,7 @@ void VulkanEngine::visit_settings(Self& s, F&& f) {
     f("pad_curve", s.input_.pad_curve);
     f("pad_sprint_toggle", s.input_.pad_sprint_toggle);
     f("pad_swap_sticks", s.input_.pad_swap_sticks);
+    f("pad_aim_assist", s.input_.pad_aim_assist);        // (0 off, 1 light, 2 normal, 3 strong: game/aim_assist.h)
     {   // The bindings: bind_key_<action> / bind_pad_<action> (codes: see InputBindings).
         static const auto names = [] {
             std::array<std::array<std::string, 2>, kActionCount> n;
@@ -960,6 +961,7 @@ void VulkanEngine::load_settings() {
     clampf(input_.pad_look_ratio_y, 0.3f, 1.2f);
     clampf(input_.pad_deadzone, 0.02f, 0.5f);
     clampf(input_.pad_curve, 1.0f, 3.5f);
+    clampi(input_.pad_aim_assist, 0, 3);
     for (int i = 0; i < kActionCount; ++i) {
         clampi(input_.key[i], -1, InputBindings::kMouseBase + 7);
         clampi(input_.pad[i], -1, InputBindings::kPadRT);

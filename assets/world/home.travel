@@ -1,0 +1,23 @@
+# The spots the menu's Location page lists for this level, in the list's order (src/game/travel_spots.h):
+#
+#   spot <id> "<Name>" at <x> <z> [yaw <radians>] [note "<one line>"]
+#   spot <id> "<Name>" place <place of home.places> [offset <dx> <dz>] [yaw <radians>] [note "<one line>"]
+#
+# No height: the player is set down on the ground as it is drawn, at the nearest point to the spot that
+# is dry, level, in the open and free (within 30 m). yaw 0 looks north (-z), 1.57 east, 3.14 south.
+# The first spot is the start: Restart leads there too.
+
+spot chapel    "The chapel"          at 30.741 118.9   yaw 0.6    note "Where every game starts: below the castle, by the lake"
+spot carpark   "Castle car park"     place castle_car_park        yaw -0.33  note "The end of the castle lane, east of the stone bridge"
+spot hill      "Hill track"          at 975 265        yaw 0.5    note "The pull-out on the dirt track, cars waiting"
+spot saddle    "The saddle"          at 1069 -163      yaw 0.0    note "The top of the hill track: the runway below"
+spot airfield  "Airfield"            at 1185 -505      yaw 0.0    note "The apron in front of the hangar"
+spot quarry    "Quarry"              place quarry                 yaw 1.57   note "The pit and its yard"
+spot station   "Service station"     place service_station offset 0 -30  yaw 3.14   note "Fuel, the mart and the diner on the coast highway"
+spot launch    "Launch site"         at 1500 790       yaw 3.14   note "The pad, the control house and the office"
+spot depot     "Works depot"         place works_depot offset 0 12  yaw 0.0   note "The road crews' yard on the south highway"
+spot paddock   "Race track paddock"  place track_paddock          yaw -1.57  note "The dirt circuit's paddock"
+spot grid      "Race track grid"     place track_grid  offset 6 6 yaw -0.11  note "On the start straight, behind the line"
+spot shoreside "Shoreside"           at 1905 2682      yaw 3.14   note "The residential quarter between the road and the coast"
+spot hospital  "Hospital"            place hospital    offset -45 35  yaw 0.6   note "North of the tower's plot"
+spot tower     "The tower"           place tower       offset -40 40  yaw 0.6   note "3.3 km south of the launch site"

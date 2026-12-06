@@ -13,7 +13,8 @@
 //   Pilot              kAirPad: the left stick pitch and roll (analog, curve), LB / RB rudder, RT / LT throttle up /
 //                      down (analog: the harder, the faster it moves), A gun, B bomb, X flares, Y out, View camera,
 //                      the D-pad gear (right), flaps (up / down) and lights (left), L3 afterburner, R3 wheel brakes.
-//   Menu               ImGui's own pad navigation (D-pad / left stick, A press, B back); Start opens and closes it.
+//   Menu               the pause menu's own keys (D-pad / left stick, A choose, B back: window.cpp InputFrame::nav); its
+//                      settings window: ImGui's pad navigation. Start opens the menu and leads back.
 // In a vehicle mode the walker's pad bindings do nothing (so D-pad down no longer sends a driver home): the mode's own
 // table is the whole pad. Start is the menu's in every mode, never bindable. The keyboard and mouse are not touched
 // by any of this.

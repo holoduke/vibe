@@ -448,6 +448,17 @@ InputFrame Window::consume_input(const InputBindings& b, game::PadMode mode) {
         const bool p = have_pad && st.buttons[GLFW_GAMEPAD_BUTTON_START] == GLFW_PRESS;
         kb_used |= k; pad_used |= p;
         f.menu_key = k || p;
+        // (the menu's keys: game/menu_nav.h)
+        auto key = [&](int c) { return glfwGetKey(window_, c) == GLFW_PRESS; };
+        auto btn = [&](int b) { return have_pad && st.buttons[b] == GLFW_PRESS; };
+        const float sy = have_pad ? st.axes[GLFW_GAMEPAD_AXIS_LEFT_Y] : 0.0f, sx = have_pad ? st.axes[GLFW_GAMEPAD_AXIS_LEFT_X] : 0.0f;
+        f.nav.up     = key(GLFW_KEY_UP) || key(GLFW_KEY_W) || btn(GLFW_GAMEPAD_BUTTON_DPAD_UP) || sy < -0.55f;
+        f.nav.down   = key(GLFW_KEY_DOWN) || key(GLFW_KEY_S) || btn(GLFW_GAMEPAD_BUTTON_DPAD_DOWN) || sy > 0.55f;
+        f.nav.left   = key(GLFW_KEY_LEFT) || key(GLFW_KEY_A) || btn(GLFW_GAMEPAD_BUTTON_DPAD_LEFT) || sx < -0.55f;
+        f.nav.right  = key(GLFW_KEY_RIGHT) || key(GLFW_KEY_D) || btn(GLFW_GAMEPAD_BUTTON_DPAD_RIGHT) || sx > 0.55f;
+        const bool alt = key(GLFW_KEY_LEFT_ALT) || key(GLFW_KEY_RIGHT_ALT);        // (Alt+Enter is the window's)
+        f.nav.accept = (!alt && (key(GLFW_KEY_ENTER) || key(GLFW_KEY_KP_ENTER))) || key(GLFW_KEY_SPACE) || btn(GLFW_GAMEPAD_BUTTON_A);
+        f.nav.back   = key(GLFW_KEY_BACKSPACE) || btn(GLFW_GAMEPAD_BUTTON_B);
     }
 
     // The sticks, and in a vehicle the mode's whole table (game/pad_map.h), turned into the fields the vehicle code

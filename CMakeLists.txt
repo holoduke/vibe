@@ -591,6 +591,7 @@ add_library(vibe_engine STATIC
     src/engine/vk_engine/render/ssdm.cpp
     src/engine/vk_engine/player/flashlight.cpp
     src/engine/vk_engine/player/sleep.cpp
+    src/engine/vk_engine/player/aim_assist.cpp
     src/engine/vk_engine/player_body.cpp
     src/engine/vk_engine/people/ragdoll.cpp
     src/engine/vk_engine/render/body_rt.cpp
@@ -648,6 +649,7 @@ add_library(vibe_engine STATIC
     src/engine/vk_engine/ui/ui_setup.cpp
     src/engine/vk_engine/ui/ui_hud.cpp
     src/engine/vk_engine/ui/ui_menu.cpp
+    src/engine/vk_engine/ui/ui_pause.cpp
     src/engine/vk_pipelines.cpp
     src/engine/shader_hot.cpp
     src/engine/mesh.cpp
@@ -973,6 +975,7 @@ set(VIBE_ENGINE_COLD
     src/engine/vk_engine/core/gfx_quality.cpp
     src/engine/vk_engine/core/private_state.cpp
     src/engine/vk_engine/ui/ui_menu.cpp
+    src/engine/vk_engine/ui/ui_pause.cpp
     src/engine/vk_engine/ui/ui_setup.cpp
     src/engine/vk_engine/loader_screen.cpp
     src/engine/vk_engine/loader_early.cpp

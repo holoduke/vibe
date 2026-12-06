@@ -195,15 +195,8 @@ void VulkanEngine::loop_handle_keys(InputFrame& in, float frame_dt) {
         log::infof("[terrain] brush mode -> %s (%s)",
                    kModeNames[m], bm_next_edge ? "R" : "Q");
     }
-    if (menu_edge) {
-        if (state_ == State::Playing) {
-            state_ = State::Paused;
-            window_->set_cursor_captured(false);
-        } else {
-            state_ = State::Playing;
-            window_->set_cursor_captured(true);
-        }
-    }
+    // The pause menu (ui_pause.cpp): Esc / Start opens it; open, its keys are its own (game/menu_nav.h).
+    menu_keys(in, menu_edge, frame_dt);
 
     // Mouse-look at render rate (low latency). Only when window has focus
     // AND cursor is captured AND we're in Playing state.
@@ -220,12 +213,14 @@ void VulkanEngine::loop_handle_keys(InputFrame& in, float frame_dt) {
     }
     // The controller's look stick: an angular speed, so by time (the mouse is a distance).
     if (state_ == State::Playing && window_->has_focus() && (in.look_x != 0.0f || in.look_y != 0.0f)) {
-        const float sp = glm::radians(input_.pad_look_speed) * frame_dt;
+        // (aim assist: slower while the reticle is on or near an enemy - player/aim_assist.cpp)
+        const float sp = glm::radians(input_.pad_look_speed) * frame_dt * aim_assist_look_scale();
         player_.yaw   += in.look_x * sp;
         player_.pitch -= in.look_y * sp * input_.pad_look_ratio_y * (input_.pad_invert_y ? -1.0f : 1.0f);
         constexpr float kPitchCap = kHalfPi - 0.01f;
         player_.pitch = glm::clamp(player_.pitch, -kPitchCap, kPitchCap);
     }
+    aim_assist_tick(in, frame_dt);     // (the controller's aim assist: the snap when the sights go up, the pull, the next frame's friction)
 }
 
 // Firing: the weapon's timers, the network's turn, then either the terrain editor's brush
@@ -340,7 +335,7 @@ void VulkanEngine::loop_weapons_and_edit(InputFrame& in, float frame_dt) {
             if (rps <= 0.0f) {
                 if (in.fire) {
                     glm::vec3 o; const glm::vec3 d = shot_aim(o);      // (third person: toward what the crosshair is on - tps.cpp)
-                    fire_projectile(o, spread_shot_dir(d, rifle), rifle);
+                    fire_projectile(o, spread_shot_dir(aim_assist_bend(o, d, rifle), rifle), rifle);
                 }
             } else if (in.fire_held) {
                 float interval = 1.0f / rps;
@@ -350,7 +345,7 @@ void VulkanEngine::loop_weapons_and_edit(InputFrame& in, float frame_dt) {
                 if (fire_cooldown_ <= 0.0f) {
                     // (the direction: inside the cone of the weapon's spread, game/aim_spread.h)
                     glm::vec3 o; const glm::vec3 d = shot_aim(o);      // (third person: toward what the crosshair is on - tps.cpp)
-                    fire_projectile(o, spread_shot_dir(d, rifle), rifle);
+                    fire_projectile(o, spread_shot_dir(aim_assist_bend(o, d, rifle), rifle), rifle);
                     fire_cooldown_ += interval;
                 }
             } else {
@@ -852,8 +847,6 @@ void VulkanEngine::loop_upkeep(InputFrame& in, float frame_dt) {
     {
         static const char* kTestZone = std::getenv("VIBE_TEST_ZONE");
         static const bool kTestEdit = std::getenv("VIBE_TEST_EDIT") != nullptr;
-        static const bool kTestMenu = std::getenv("VIBE_TEST_MENU") != nullptr;
-        if (kTestMenu && frame_number_ == 5) state_ = State::Paused;
         if (frame_number_ == 5 && (kTestZone || kTestEdit)) {
             const glm::vec3 fw(std::sin(player_.yaw), 0.0f, -std::cos(player_.yaw));
             terrain_brush_world_pos_ = player_.position + fw * 90.0f;
