@@ -1,6 +1,7 @@
 // Scene descriptor set + UBO update. The TLAS / materials / prev_transforms
 // SSBOs and per-texture sampler arrays all live behind one descriptor set
-// (scene_desc_set_) bound by every world raster pipeline. Once init_rt()
+// (scene_desc_set_ ||
+            all_bindings[i].binding == nheight::kBinding)      // (74 was left out until 2026-12-06: the streamer rewrote it in a set frames in flight had bound - the validation layer's report) bound by every world raster pipeline. Once init_rt()
 // produces the TLAS handle, helpers.cpp's write_scene_descriptors_once()
 // fills the bindings; from then on update_scene_ubo() is the only per-frame
 // descriptor work (memcpy into a host-mapped UBO buffer).
@@ -607,7 +608,7 @@ void VulkanEngine::init_descriptors() {
         x.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
         all_bindings.push_back(x);
     }
-    // The texture arrays (3 albedo, 4 normal, 12 relief heights) may be rewritten while frames are in
+    // The texture arrays (3 albedo, 4 normal, 12 relief heights, 74 the normal maps' own heights) may be rewritten while frames are in
     // flight: texture streaming swaps a slot's image for one with more or fewer levels and fades the
     // sampler's lowest level (tex_stream_gpu.cpp). Both the old and the new image are alive and whole
     // across the swap, so a frame in flight may sample either.
