@@ -79,6 +79,10 @@ int main(int argc, char** argv) {
 
     int rc = 0;
     try {
+        // A start nobody scripted is a player's: the whole monitor (engine/window.h). Test runs keep their window.
+        vibe::Window::player_launch = args.opts.max_frames <= 0 && args.opts.screenshot_path.empty() &&
+                                      args.opts.autodemo_seconds <= 0.0f && !std::getenv("VIBE_TEST_SIZE") &&
+                                      !std::getenv("VIBE_TEST_HOLD");
         vibe::VulkanEngine engine;
         try { engine.init(); }
         catch (...) { engine.dump_device_fault_public(); throw; }      // which GPU fault killed the start?

@@ -211,8 +211,21 @@ private:
         const int j0 = int(std::ceil(lo.y / kFineTexel - 0.5f)), j1 = int(std::floor(hi.y / kFineTexel - 0.5f));
         if (i1 < i0 || j1 < j0) return;
         bool any = false;
-        for (int j = j0; j <= j1; ++j)
-            for (int i = i0; i <= i1; ++i) {
+        for (int j = j0; j <= j1; ++j) {
+            // [2026-12-06] the row's texels the capsule can reach, not the whole box round it: the part of the line within r of
+            // this row, and r either side. The box of a long slanted stamp is its length SQUARED in texels - a frame's move at
+            // a few km/s (free flight, when the flier still pressed "footprints") was 10^8 texels: frames of seconds.
+            const float pz = (float(j) + 0.5f) * kFineTexel;
+            float u0 = 0.0f, u1 = 1.0f;
+            if (std::abs(ab.y) > 1e-6f) {
+                const float ua = (pz - r - b.y) / ab.y, ub = (pz + r - b.y) / ab.y;
+                u0 = std::max(u0, std::min(ua, ub)); u1 = std::min(u1, std::max(ua, ub));
+                if (u0 > u1) continue;
+            }
+            const float xa = b.x + ab.x * u0, xb = b.x + ab.x * u1;
+            const int ri0 = std::max(i0, int(std::ceil((std::min(xa, xb) - r) / kFineTexel - 0.5f)) - 1);
+            const int ri1 = std::min(i1, int(std::floor((std::max(xa, xb) + r) / kFineTexel - 0.5f)) + 1);
+            for (int i = ri0; i <= ri1; ++i) {
                 const glm::vec2 p((float(i) + 0.5f) * kFineTexel, (float(j) + 0.5f) * kFineTexel);
                 // once a pass: as the wheel's middle goes by - between the line through b (the joint's) and the one through a
                 if (glm::dot(p - b, d0) < 0.0f || glm::dot(p - a, dir) >= 0.0f) continue;
@@ -228,6 +241,7 @@ private:
                 w = wear_add(w, press, cap, cover(d, r));
                 any = true;
             }
+        }
         if (any) { dirty_.push_back({ i0, j0, i1, j1 }); ++rev_; }
     }
     void drop(uint64_t k) {      // (its texels are written as 0 into the window, if it is in it)

@@ -16,6 +16,9 @@ struct WindowConfig {
     uint32_t height = 720;
     std::string title = "Vibe";
     bool capture_cursor = false;
+    // No frame, covering the primary monitor at its own resolution (width / height unused): how the game
+    // starts when a player starts it. A 1280x720 window on a large monitor is a blocky picture.
+    bool borderless = false;
 };
 
 // Everything the player can do that has a key or a button. The order is the order of the
@@ -119,6 +122,14 @@ public:
     void poll_events();
 
     void framebuffer_size(uint32_t& w, uint32_t& h) const;
+    // Alt+Enter (read in poll_events): between the borderless full-monitor window and a framed 1280x720 one.
+    void set_borderless(bool on);
+    bool borderless() const { return borderless_; }
+    // For the log: the primary monitor's name, mode and scale, and the window's size in pixels.
+    std::string describe() const;
+    // Set by main() before the engine starts: nobody asked for a test run (--frames, --screenshot, --autodemo,
+    // VIBE_TEST_SIZE, VIBE_TEST_HOLD), so a player started the game and it opens on the whole monitor.
+    static inline bool player_launch = false;
     VkSurfaceKHR_T* create_surface(VkInstance_T* instance) const;
     // Native window handle (HWND on Windows) - for creating the surface
     // through Streamline's proxy, which has to know the window.
@@ -143,6 +154,8 @@ public:
 
 private:
     GLFWwindow* window_ = nullptr;
+    bool borderless_ = false;
+    bool alt_enter_was_ = false;
     bool cursor_captured_ = false;
     double last_cursor_x_ = 0.0;
     double last_cursor_y_ = 0.0;

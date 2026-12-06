@@ -195,7 +195,7 @@ void VulkanEngine::grass_trail_update(VkCommandBuffer cmd) {
     grass_trail_org_ = glm::floor((glm::vec2(eye.x, eye.z) - glm::vec2(half)) / kTrailTexel) * kTrailTexel;
 
     // ---- The pushers: xz, velocity xz; underside, top; radius. The nearest twelve. ----
-    struct Pusher { glm::vec4 p; glm::vec2 h; float r; float d2; bool player_car = false; };
+    struct Pusher { glm::vec4 p; glm::vec2 h; float r; float d2; bool player_car = false; bool air = false; };
     std::vector<Pusher> all;
     auto add = [&](glm::vec3 p, glm::vec2 vel, float r, float bottom, float top) {
         const float dx = p.x - eye.x, dz = p.z - eye.z;
@@ -211,6 +211,10 @@ void VulkanEngine::grass_trail_update(VkCommandBuffer cmd) {
             // (VIBE_TEST_TRAIL_R=<m>: a wider disc, to see the plants round a standing camera go down)
             static const float test_r = std::getenv("VIBE_TEST_TRAIL_R") ? float(std::atof(std::getenv("VIBE_TEST_TRAIL_R"))) : 0.0f;
             add(eye, glm::vec2(player_.velocity.x, player_.velocity.z), test_r > 0.0f ? test_r : kPerson, eye.y - 1.7f, eye.y + 0.1f);
+            // [2026-12-06] in the air (a jump, a fall, free flight) the player leaves no footprints: free flight goes at
+            // kilometres a second high up, and a frame's "footprint" was a line of hundreds of metres pressed into the soil
+            // field - frames of seconds on the way to space (soil_field.h stamp_one)
+            if (!all.empty() && (fly_mode_ || (!player_.on_ground && player_.position.y - 0.9f - people_ground(eye.x, eye.z) > 0.5f))) all.back().air = true;
         }
         // Cars: a disc under the body; their speed from where they were a frame ago.
         static std::vector<glm::vec3> cars_prev;
@@ -394,6 +398,7 @@ void VulkanEngine::grass_trail_update(VkCommandBuffer cmd) {
         int n_fine = -1;      // ([marks2] the stamps for the fine window: those of the bodies within it - the nearest come first)
         for (const Pusher& B : all) {
             if (B.player_car) continue;      // ([ruts] stamped above, wheel by wheel)
+            if (B.air) continue;             // (the player off the ground: no prints)
             if (n_fine < 0 && B.d2 > 2.0f * half * half) n_fine = int(trk.size() / 2);
             const glm::vec2 pos(B.p.x, B.p.y), vel(B.p.z, B.p.w);
             const float sp = glm::length(vel);

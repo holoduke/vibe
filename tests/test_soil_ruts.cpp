@@ -327,3 +327,25 @@ TEST_CASE("ruts: what the field costs - a lap's memory, the stamps a frame, the 
     REQUIRE(F.bytes() < size_t(16) << 20);
     REQUIRE(ask_us * 4.0 < 1000.0);
 }
+
+// [2026-12-06] A stamp costs its length, not its box: a frame's move of a fast body on a slant (300 m: a hitch frame of
+// something quick) was every texel of the box round it - 23 million - and the player in free flight made kilometres of it.
+TEST_CASE("ruts: a long slanted stamp costs its length, and presses what a short one does", "[ruts]") {
+    const Press pr = press_of(Ground::Field, 0.0f);
+    Field F;
+    const glm::vec2 a(210.0f, 215.0f), back(210.0f, 215.0f);       // from (0, 0) to a
+    const StampIn s{ glm::vec4(a, back), glm::vec4(0.15f, 0.10f, pr.press, pr.cap) };
+    const auto t0 = std::chrono::steady_clock::now();
+    F.stamp(&s, 1, 1.0);
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    std::printf("[ruts] a 300 m slanted stamp: %.2f ms, %zu chunks\n", ms, F.chunks());
+    REQUIRE(ms < 50.0);                                            // (the whole box took seconds)
+    auto tex = [](float v) { return int(std::floor(v / kFineTexel)); };
+    const glm::vec2 mid = 0.5f * a, dir = glm::normalize(a), side(-dir.y, dir.x);
+    REQUIRE(F.wear(tex(mid.x), tex(mid.y)) > 0.5f * pr.press);                                          // under the line: a pass
+    REQUIRE(F.wear(tex(mid.x), tex(mid.y)) <= pr.press);
+    REQUIRE(F.wear(tex(mid.x + side.x * 0.5f), tex(mid.y + side.y * 0.5f)) == 0.0f);                    // half a metre beside it: none
+    // every texel within the radius is pressed: across the line at a quarter of the way, no gap
+    const glm::vec2 q = 0.25f * a;
+    for (float d = -0.08f; d <= 0.08f; d += 0.04f) REQUIRE(F.wear(tex(q.x + side.x * d), tex(q.y + side.y * d)) > 0.0f);
+}

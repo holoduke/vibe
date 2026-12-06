@@ -398,7 +398,7 @@ void VulkanEngine::dispatch_dlss(VkCommandBuffer cmd) {
     {   // (a camera cut - travel, respawn, another chart: the history starts again)
         static glm::vec3 last_eye(0.0f);
         const glm::vec3 de = fv.eye_pos - last_eye;
-        if (upscale_inputs::camera_cut(prev_view_proj_valid_, de.x, de.y, de.z, last_frame_dt_)) dlss_->reset = true;
+        if (upscale_inputs::camera_cut(prev_view_proj_valid_, de.x, de.y, de.z, last_frame_dt_, fv.eye_pos.y)) dlss_->reset = true;
         last_eye = fv.eye_pos;
     }
     c.reset = dlss_->reset ? sl::Boolean::eTrue : sl::Boolean::eFalse;

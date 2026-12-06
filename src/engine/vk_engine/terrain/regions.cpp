@@ -26,6 +26,8 @@
 #include <GLFW/glfw3.h>
 #include <imgui.h>
 
+#include <array>
+#include <unordered_map>
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -491,17 +493,38 @@ void VulkanEngine::regions_ground_changed(uint64_t tile) {
     // WHERE THE TILE HAS GROUND AT ALL (2026-12-01). A coarser copy is 2.4 or 9.8 km wide: told
     // as a whole it had home's height texture, physics ground and ray-tracing mesh built again
     // (a second) and every wood within 7 km reseated - for a crater's worth of ground somewhere
-    // in it. What is told is the box round its samples that are not nothing (a tile that left
-    // the set is no longer here to look at: all of it, as before).
-    for (int k = 0; k < region::kSlots; ++k) {
+    // in it. What is told is the box round its samples that are not nothing.
+    // [2026-12-06] A TILE THAT LEFT THE SET is no longer here to look at: the box it had when it was last told is
+    // kept (`told`) and told again. Until now a tile that left was told as a whole: flying up from home, at 10 km the
+    // 2.4 km copy over home leaves the set - an EMPTY one too - and home's whole grid was made again for it: 0.7 s of
+    // the frame thread in every climb (and the same on the way down).
+    static std::unordered_map<uint64_t, std::array<int, 4>> told;      // tile -> the box of its samples (a1 < a0: none)
+    int a0 = region::kTileN, a1 = -1, b0 = region::kTileN, b1 = -1;
+    bool known = false;
+    for (int k = 0; k < region::kSlots && !known; ++k) {
         const RegionState::Slot& sl = rg_->slot[k];
         if (!sl.tile || sl.tile->id != id) continue;
-        int a0 = region::kTileN, a1 = -1, b0 = region::kTileN, b1 = -1;
         for (int ib = 0; ib < region::kTileN; ++ib) {
             const int16_t* row = sl.tile->h.data() + size_t(ib) * region::kTileN;
             for (int ia = 0; ia < region::kTileN; ++ia)
                 if (row[ia] != 0) { a0 = std::min(a0, ia); a1 = std::max(a1, ia); b0 = std::min(b0, ib); b1 = std::max(b1, ib); }
         }
+        // (the box told covers what was there before as well: a sculpted tile's old ground is ground that changed)
+        if (const auto it = told.find(tile); it != told.end() && it->second[1] >= it->second[0]) {
+            const std::array<int, 4> now{ a0, a1, b0, b1 };
+            a0 = std::min(a0, it->second[0]); a1 = std::max(a1, it->second[1]); b0 = std::min(b0, it->second[2]); b1 = std::max(b1, it->second[3]);
+            told[tile] = now;
+        } else told[tile] = { a0, a1, b0, b1 };
+        known = true;
+    }
+    if (!known) {
+        if (const auto it = told.find(tile); it != told.end()) {
+            a0 = it->second[0]; a1 = it->second[1]; b0 = it->second[2]; b1 = it->second[3];
+            told.erase(it);
+            known = true;
+        }
+    }
+    if (known) {
         if (a1 < 0) return;                                 // (nothing in it: nothing changed)
         const double st = double(region::kTileN - 1);
         glm::dvec2 lo(1e30), hi(-1e30);
@@ -511,7 +534,6 @@ void VulkanEngine::regions_ground_changed(uint64_t tile) {
         }
         c = 0.5 * (lo + hi);
         r = float(0.5 * glm::length(hi - lo)) + 2.0f;
-        break;
     }
     regions_box_changed(float(c.x) - r, float(c.y) - r, float(c.x) + r, float(c.y) + r);
     wv_nf_invalidate();                                     // the ground the grass stands on (veg_stream.cpp)

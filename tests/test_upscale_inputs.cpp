@@ -3,6 +3,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/catch_approx.hpp>
 #include "engine/upscale_inputs.h"
+#include <algorithm>
 
 using namespace vibe;
 using Catch::Approx;
@@ -46,4 +47,11 @@ TEST_CASE("upscale inputs: a camera cut starts the history again", "[upscale]") 
     CHECK(camera_cut(true, 900.0f, 0.0f, 400.0f, dt));         // travel to another place
     CHECK(camera_cut(true, 0.0f, 0.0f, 250.0f, dt));           // a respawn 250 m away
     CHECK_FALSE(camera_cut(true, 30.0f, 0.0f, 0.0f, dt));      // a short hop keeps most of the view
+    // free flight high up (40 m/s x height / 60, three times that with the burst key): never a cut, at any frame rate
+    for (float h : { 18000.0f, 37000.0f, 120000.0f, 1.0e6f })
+        for (float fdt : { 1.0f / 180.0f, 1.0f / 60.0f, 1.0f / 20.0f }) {
+            const float v = 120.0f * std::min(h / 60.0f, 2000.0f);
+            CHECK_FALSE(camera_cut(true, 0.7f * v * fdt, 0.7f * v * fdt, 0.0f, fdt, h));
+        }
+    CHECK(camera_cut(true, 20000.0f, 0.0f, 0.0f, dt, 37000.0f));       // travel from up there to another place
 }

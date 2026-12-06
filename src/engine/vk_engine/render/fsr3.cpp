@@ -359,7 +359,7 @@ void VulkanEngine::dispatch_fsr3(VkCommandBuffer cmd) {
     {   // (a camera cut - travel, respawn, another chart: the history starts again)
         static glm::vec3 last_eye(0.0f);
         const glm::vec3 e = current_frame_view_.eye_pos, de = e - last_eye;
-        if (upscale_inputs::camera_cut(prev_view_proj_valid_, de.x, de.y, de.z, last_frame_dt_)) fsr3_->reset_history = true;
+        if (upscale_inputs::camera_cut(prev_view_proj_valid_, de.x, de.y, de.z, last_frame_dt_, e.y)) fsr3_->reset_history = true;
         last_eye = e;
     }
     d.reset            = fsr3_->reset_history;

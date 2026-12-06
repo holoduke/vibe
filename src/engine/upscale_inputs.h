@@ -40,10 +40,14 @@ constexpr V2 fsr_history_uv(V2 uv, V2 engine_motion, V2 scale, float render_w, f
 // player has to remember to say so: more than 40 m in one frame AND faster than 12 km/s (the rocket in
 // orbit does under 8). `had_prev` false (no frame before, or the frame code says its matrices are from
 // another place): a cut.
-inline bool camera_cut(bool had_prev, float dx, float dy, float dz, float dt_s) {
+// [2026-12-06] `height_m`: the eye's height. High up a frame's move is no cut until it is a good part of the
+// height (a quarter): free flight goes faster the higher it is - 12 km/s from 18 km up, 25 km/s at 37 km - and
+// was a "cut" every frame there: the history started again each frame, the picture stayed the raw low-resolution
+// one, flickering, while what is seen from there hardly moves in a frame.
+inline bool camera_cut(bool had_prev, float dx, float dy, float dz, float dt_s, float height_m = 0.0f) {
     if (!had_prev) return true;
     const float d = std::sqrt(dx * dx + dy * dy + dz * dz);
-    return d > 40.0f && d > 12000.0f * (dt_s > 1e-4f ? dt_s : 1e-4f);
+    return d > 40.0f && d > 0.25f * height_m && d > 12000.0f * (dt_s > 1e-4f ? dt_s : 1e-4f);
 }
 
 }  // namespace vibe::upscale_inputs

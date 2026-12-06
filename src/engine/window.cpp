@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <stdexcept>
 #include <utility>
@@ -32,10 +33,24 @@ Window::Window(const WindowConfig& cfg) {
     glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
     glfwWindowHint(GLFW_RESIZABLE, GLFW_TRUE);
 
-    window_ = glfwCreateWindow(static_cast<int>(cfg.width),
-                               static_cast<int>(cfg.height),
-                               cfg.title.c_str(), nullptr, nullptr);
+    // Borderless: no frame, the primary monitor's own resolution, at the monitor's corner. A plain window (not an
+    // exclusive mode): Alt+Tab and the other monitor keep working.
+    int cw = static_cast<int>(cfg.width), ch = static_cast<int>(cfg.height), mx = 0, my = 0;
+    bool full = false;
+    if (cfg.borderless) {
+        if (GLFWmonitor* mon = glfwGetPrimaryMonitor()) {
+            if (const GLFWvidmode* mode = glfwGetVideoMode(mon)) {
+                cw = mode->width; ch = mode->height; full = true;
+                glfwGetMonitorPos(mon, &mx, &my);
+                glfwWindowHint(GLFW_DECORATED, GLFW_FALSE);
+                glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);     // (shown once it is in its place)
+            }
+        }
+    }
+    window_ = glfwCreateWindow(cw, ch, cfg.title.c_str(), nullptr, nullptr);
+    glfwDefaultWindowHints();
     if (!window_) throw std::runtime_error("glfwCreateWindow failed");
+    if (full) { glfwSetWindowPos(window_, mx, my); glfwShowWindow(window_); borderless_ = true; }
 
     glfwSetWindowUserPointer(window_, this);
 
@@ -67,7 +82,46 @@ bool Window::should_close() const {
     return true;
 }
 
-void Window::poll_events() { glfwPollEvents(); }
+void Window::poll_events() {
+    glfwPollEvents();
+    // Alt+Enter: the whole monitor <-> a framed window (the swapchain follows the new size by itself).
+    const bool ae = glfwGetKey(window_, GLFW_KEY_ENTER) == GLFW_PRESS &&
+                    (glfwGetKey(window_, GLFW_KEY_LEFT_ALT) == GLFW_PRESS || glfwGetKey(window_, GLFW_KEY_RIGHT_ALT) == GLFW_PRESS);
+    if (ae && !alt_enter_was_) set_borderless(!borderless_);
+    alt_enter_was_ = ae;
+}
+std::string Window::describe() const {
+    char buf[256] = "no monitor";
+    int fw = 0, fh = 0, ww = 0, wh = 0;
+    glfwGetFramebufferSize(window_, &fw, &fh);
+    glfwGetWindowSize(window_, &ww, &wh);
+    if (GLFWmonitor* mon = glfwGetPrimaryMonitor()) {
+        const GLFWvidmode* mode = glfwGetVideoMode(mon);
+        float sx = 1.0f, sy = 1.0f;
+        glfwGetMonitorContentScale(mon, &sx, &sy);
+        std::snprintf(buf, sizeof(buf), "monitor '%s' %dx%d at %d Hz, scale %.2f; window %dx%d, %dx%d pixels%s", glfwGetMonitorName(mon),
+                      mode ? mode->width : 0, mode ? mode->height : 0, mode ? mode->refreshRate : 0, double(sx), ww, wh, fw, fh,
+                      borderless_ ? ", no frame (Alt+Enter: a 1280x720 window)" : "");
+    }
+    return buf;
+}
+void Window::set_borderless(bool on) {
+    GLFWmonitor* mon = glfwGetPrimaryMonitor();
+    const GLFWvidmode* mode = mon ? glfwGetVideoMode(mon) : nullptr;
+    if (!mode) return;
+    int mx = 0, my = 0;
+    glfwGetMonitorPos(mon, &mx, &my);
+    if (glfwGetWindowAttrib(window_, GLFW_MAXIMIZED)) glfwRestoreWindow(window_);
+    glfwSetWindowAttrib(window_, GLFW_DECORATED, on ? GLFW_FALSE : GLFW_TRUE);
+    if (on) {
+        glfwSetWindowPos(window_, mx, my);
+        glfwSetWindowSize(window_, mode->width, mode->height);
+    } else {
+        glfwSetWindowSize(window_, 1280, 720);
+        glfwSetWindowPos(window_, mx + (mode->width - 1280) / 2, my + (mode->height - 720) / 2);
+    }
+    borderless_ = on;
+}
 void Window::request_close() { g_own_close = true; glfwSetWindowShouldClose(window_, GLFW_TRUE); }
 bool Window::has_focus() const {
     return glfwGetWindowAttrib(window_, GLFW_FOCUSED) == GLFW_TRUE;

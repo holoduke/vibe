@@ -193,6 +193,10 @@ void VulkanEngine::loop_test_input(InputFrame& in, float frame_dt, bool autodemo
         // VIBE_TEST_WALK=1: the forward key held (walk into something; with it the player's
         // place is logged once a second).
         static const bool test_walk = std::getenv("VIBE_TEST_WALK") != nullptr;
+        if (static const char* test_fly = std::getenv("VIBE_TEST_FLY"); test_fly) {      // VIBE_TEST_FLY=<degrees up>: from frame 60 the fly key is pressed once and forward held, the view that many degrees above level - the player's own free flight, faster the higher (a climb to space; the camera's hold is off with it)
+            in.fly_key = frame_number_ == 60;
+            if (frame_number_ >= 60) { in.fwd = true; player_.pitch = glm::radians(float(std::atof(test_fly))); }
+        }
         if (test_walk) {
             in.fwd = true;
             // VIBE_TEST_WALK=sprint: sprinting, the view turning now faster, now slower - a weaving circle of about 30 m
@@ -258,7 +262,7 @@ void VulkanEngine::loop_test_input(InputFrame& in, float frame_dt, bool autodemo
         // VIBE_TEST_HOLD=1: pin the camera at the restored settings
         // pose (no gravity) for aerial / overview captures.
         // (not with VIBE_TEST_STEP_OUT: that hook puts the player on the road, and the hold put him back the same frame)
-        static const bool test_hold = std::getenv("VIBE_TEST_HOLD") != nullptr && std::getenv("VIBE_TEST_STEP_OUT") == nullptr && std::getenv("VIBE_TEST_CARRY") == nullptr;
+        static const bool test_hold = std::getenv("VIBE_TEST_HOLD") != nullptr && std::getenv("VIBE_TEST_STEP_OUT") == nullptr && std::getenv("VIBE_TEST_CARRY") == nullptr && std::getenv("VIBE_TEST_FLY") == nullptr;
         static bool hold_init = false;
         static glm::vec3 hold_pos{0.0f};
         // VIBE_TEST_BOOM=<metres>: ground explosion that far ahead of
