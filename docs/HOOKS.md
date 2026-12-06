@@ -6,7 +6,7 @@ reads (tests, measurements, opt-outs): `VIBE_X=1 build/vibe.exe`, or `VAR=val` a
 file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of them (search the name there).
 `tests/test_hooks.cpp` fails while this table and the code name different hooks.
 
-990 hooks.
+993 hooks.
 
 | Hook | Read in (`src/`) | What the code says | Told in `ARCHITECTURE.md` under |
 |---|---|---|---|
@@ -524,7 +524,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_NO_SHARKS` | `engine/vk_engine/people/sharks.cpp` |  | World sound and live engines (2026-11-30) |
 | `VIBE_NO_SHELTER_MAP` | `engine/vk_engine/places/weather_shelter.cpp` |  | Atmosphere, fog and camera weather after the reference game (2026-11-26) |
 | `VIBE_NO_SHOP_GOODS` | `engine/vk_engine/places/shop_goods.cpp` |  | The mart's goods (2026-11-27) |
-| `VIBE_NO_SHORESIDE` | `engine/highway.cpp`, `engine/vk_engine/npc_world.cpp`, `engine/vk_engine/places/residential.cpp` | (some 18 m over 215 m: ~8 %, eased at both ends). VIBE_NO_SHORESIDE=1: none. | World sound and live engines (2026-11-30) |
+| `VIBE_NO_SHORESIDE` | `engine/vk_engine/npc_world.cpp`, `engine/highway.cpp`, `engine/vk_engine/places/residential.cpp` | (some 18 m over 215 m: ~8 %, eased at both ends). VIBE_NO_SHORESIDE=1: none. | World sound and live engines (2026-11-30) |
 | `VIBE_NO_SHORE_DETAIL` | `engine/vk_engine/nature/plant_gpu.cpp`, `engine/vk_engine/water/water_wet.cpp` | shore_tidal.glsl: the tidal zone on rock at the sea, rock pools; the strand line is tuft_place.comp's)    // (terrain_rm_main_water.glsl TUMBLING WATER: rapi... | The sea's shore and life: seaweed, the tidal zone, the strand line, gulls, fish (2026-12-01) |
 | `VIBE_NO_SHORE_KIT` | `engine/vk_engine/nature/rock_bake.cpp`, `engine/vk_engine/nature/rock_formations.cpp`, `engine/vk_engine/nature/rock_formations_gpu.cpp` |  | Shores: bank strip, shore kit, calm margins; shaded grass; the stream's seam (2026-11-26, night 2) |
 | `VIBE_NO_SHORE_SDF` | `engine/vk_engine/water/water_fx.cpp`, `engine/vk_engine/water/water_sim.cpp` |  | The water after the reference game, second round: one set of wave functions (2026-11-26, evening) |
@@ -998,7 +998,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_WALK_STEP` | `engine/vk_engine/core/game_loop.cpp` |  | Walking, glass, debris, the control house's path (2026-11-27) |
 | `VIBE_WARM_ROOMS` | `engine/vk_engine/core/descriptors.cpp` | =1: orange as before 2026-12-02 |  |
 | `VIBE_WATER_GROWTH` | `engine/vk_engine/water/water_wet.cpp` |  | Materials at the water, a wider stream, the sea's projected grid (2026-11-26, night) |
-| `VIBE_WINDOWED` | `engine/vk_engine.cpp` | VIBE_WINDOWED=1: a player's start in the 1280x720 window all the same | Frame time: how to measure it, and the speed settings (state: 2026-11-21) |
+| `VIBE_WINDOWED` | `engine/vk_engine.cpp` | VIBE_WINDOWED=1: a player's start as a window even when the game was left borderless | Frame time: how to measure it, and the speed settings (state: 2026-11-21) |
 | `VIBE_WORKS_CAM` | `engine/vk_engine/people/works_world.cpp` |  | The road works: the depot, the repair teams (2026-12-04) |
 | `VIBE_WORKS_FAST` | `engine/vk_engine/people/works_world.cpp` |  | The road works: the depot, the repair teams (2026-12-04) |
 | `VIBE_WORKS_SHOTS` | `engine/vk_engine/people/works_world.cpp` |  | The road works: the depot, the repair teams (2026-12-04) |

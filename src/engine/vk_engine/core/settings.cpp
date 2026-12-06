@@ -10,6 +10,7 @@
 #include "engine/globe.h"
 #include "engine/vk_pipelines.h"
 #include "engine/settings_migrate.h"
+#include "engine/window.h"
 
 #include <algorithm>
 #include <array>
@@ -258,6 +259,7 @@ std::string trim(std::string s) {
 // The write time of the settings file as this game last wrote it (save_settings): a change of the
 // file that is NOT this one was made by somebody else - an editor, a script - and is read in.
 static uint64_t g_settings_own_stamp = 0;
+static winplace::Saved g_window_saved;      // the window as the settings file has it (engine/window_place.h)
 
 void VulkanEngine::maybe_autosave_settings(float frame_dt) {
     constexpr float kDebounceSec = 0.5f;
@@ -304,6 +306,16 @@ void VulkanEngine::maybe_autosave_settings(float frame_dt) {
     changed_this_frame = changed_this_frame || brush_now != brush_prev;
     bool dirty_vs_disk      = !(rt_ == rt_last_saved_) ||
                               !(game_ == game_last_saved_) || brush_now != brush_saved;
+    // The window (a player's: moved, resized, maximised, Alt+Enter) is saved the same way, once it has stood still.
+    if (Window::player_launch && window_) {
+        static winplace::Saved win_prev = window_->placement();
+        static bool win_first = true;
+        if (win_first) { win_first = false; if (hot::file_stamp(kSettingsPath) != 0) g_window_saved = winplace::read_file(kSettingsPath); }
+        const winplace::Saved win_now = window_->placement();
+        changed_this_frame = changed_this_frame || !(win_now == win_prev);
+        dirty_vs_disk = dirty_vs_disk || !(win_now == g_window_saved);
+        win_prev = win_now;
+    }
     brush_prev = brush_now;
     rt_prev_frame_   = rt_;
     game_prev_frame_ = game_;
@@ -835,6 +847,10 @@ void VulkanEngine::save_settings() const {
             write_value(f, v);
             f << "\n";
         });
+        // The window (engine/window_place.h): a player's is saved as it stands; a run that is not a player's writes
+        // back what the file had (its window is the test's own).
+        g_window_saved = Window::player_launch && window_ ? window_->placement() : winplace::read_file(kSettingsPath);
+        f << winplace::write_keys(g_window_saved);
         f.flush();
         if (!f) {
             log::warnf("write to %s failed - cfg left unchanged", tmp_path.c_str());
@@ -865,6 +881,7 @@ void VulkanEngine::load_settings() {
     }
     // Transient state that older cfgs may still carry: never restored.
     kv.erase("terrain_edit_mode");
+    for (auto it = kv.begin(); it != kv.end();) it = winplace::is_key(it->first) ? kv.erase(it) : std::next(it);      // (the window's: read before the window is made, vk_engine.cpp init)
     // Defaults changed since the file was written: the new one holds (engine/settings_migrate.h)
     if (const int fv = settings_migrate::apply(kv); fv < settings_migrate::kVersion) log::infof("settings: file of version %d, now %d - changed defaults applied", fv, settings_migrate::kVersion);
     int loaded = 0;

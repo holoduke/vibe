@@ -498,6 +498,12 @@ bool VulkanEngine::settings_window_ui(const float rect[4], float font_scale) {
                 ImGui::TextDisabled("Make one part plain or take it out, and watch the frame time (top left).");
         }
         if (ImGui::CollapsingHeader("Resolution & Quality", ImGuiTreeNodeFlags_DefaultOpen)) {
+        // The window (engine/window_place.h): a normal window, or no frame over the whole monitor it stands on. Alt+Enter does the same.
+        {
+            int wm = window_->borderless() ? 1 : 0;
+            if (ImGui::Combo("window", &wm, "Window\0Borderless full screen\0")) window_->set_borderless(wm == 1);
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Alt+Enter switches too. The window can be dragged to any size;\nits place and size are kept for the next start.");
+        }
         // Quality preset combo. Switching writes a bundle of values onto rt_;
         // tweaking any individual slider afterward marks preset = -1 (custom).
         const char* kPresetLabels[] = {
