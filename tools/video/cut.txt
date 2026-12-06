@@ -1,52 +1,60 @@
-# The trailer's cut (tools/video/edit.sh): <clip> <from s> <length s> [rev] [x<speed>] [flash] [bright]
-# The music (120 BPM): a bar every 2 s from 0.23 s; the drops at 10.23, 34.23 and 74.23 s; the last boom at ~104 s.
-# ---- the open: the loading screen, then the planet down to the castle
-loader     1.00  6.23
-space      1.00  4.00  x1.5 rev
-# ---- calm (4 s a shot)
-castle     0.50  4.00  flash
-river      0.30  4.00
-bridge     0.50  4.00
+# The trailer's cut (tools/video/edit.sh): <clip> <from s> <length s> [flash] [bright]
+# Every shot plays at the speed it was recorded: there is no faster / slower / backwards option.
+# The music (120 BPM) starts 1 s into its file, so the loading screen is 3.2 s: a bar every 2 s from 1.23 s;
+# the drops at 9.23, 33.23 and 73.23 s; the last boom at ~103 s.
+music 1.0
+teaser 9.0 27.6 35.3 53.3 69.3
+poster 101.6
+# ---- the open: the loading screen (3.2 s), from space down to the castle - the blast at the castle is the first drop
+loader     1.00  3.23
+space      3.40  4.00
+castle     0.00  4.00
+# ---- calm: places, and two cars followed by the drone
+river      0.20  4.00
 fall       0.20  4.00
-sea        0.50  4.00
-mountain2  0.50  4.00
-# ---- the drop: driving and flying (2 s a shot)
-drive      0.50  2.00  flash
-side       0.50  2.00
-race       0.50  2.00
-race2      0.50  2.00
-jump2      1.60  2.00
-tyres      1.30  2.00
+bridge     0.20  4.00
+sea        0.50  2.00
+mountain2  0.50  2.00
+lane       0.00  4.00
 hill       0.50  2.00
-skid       2.20  2.00
+# ---- the second drop: drones that follow cars (2 s a shot) - behind, by the wheels, beside and above, in front, overhead,
+#      the driver's seat, the back seat, past the service station, the dirt track (cones, a ramp, bales and hoardings), rain
+hw_chase   0.50  2.00  flash
+hw_wheel   0.50  2.00
+hw_side    0.50  2.00
+hw_front   0.50  2.00
+hw_top     0.50  2.00
+hw_in      0.50  2.00
+hw_back    0.50  2.00
+st_pass    0.30  2.00
+race       0.50  2.00
+ramp       0.70  2.00
+ramp       3.60  2.00
+kicker     0.20  2.00
+runway     0.50  2.00
 rainnight  0.50  2.00
-takeoff    1.00  2.00
-plane      1.00  2.00
-jet        1.00  2.00
+# ---- first person: the laser at a sign, the rifle through a window, into a car, the cockpit, a roll at the wheel, a bomb
+fps_laser  1.50  2.00
+fps_glass  0.20  2.00
+fps_enter  0.60  2.00
+fps_cockpit 1.60 2.00
+fps_crash  0.40  2.00
 bomb2      0.20  2.00
-rocketride 1.00  2.00
-cockpit    0.50  2.00
-flowers2   1.00  2.00
-# ---- the people
+# ---- the third drop: third person - shooting, running, into a car, the chase view, the aircraft
+tps_shoot  0.50  2.00  flash
+tps_run    0.50  2.00
+tps_enter  0.00  2.00
+tps_drive  0.50  2.00
+takeoff    1.00  2.00
+jetroll    1.50  2.00
+# ---- people, the world, crashes
+bar        0.50  2.00
 walk       0.50  2.00
-bar        1.00  2.00
-busstop    0.50  2.00
-station    1.50  2.00
-# ---- the world (2 s a shot)
-interchange 0.50 2.00  flash
-shoreside  0.50  2.00
-hospital   0.50  2.00
-airfield   0.50  2.00
-night      0.00  2.00  bright
-tow        6.00  2.00
-repair     1.00  2.00  x2
-seasons    2.60  2.00  x2
-# ---- crashes
-crashwheel 1.40  2.00
-crashroof  1.60  2.00
-crashglass 1.20  2.00
+station    1.00  2.00
+night      1.00  2.00
+crashroof  0.30  2.00
 crashfire  0.20  2.00
-# ---- the launch (into the last boom), the title
-rocketlow  6.40  2.00
-rocketwide 6.80  4.00
+# ---- the launch (lift-off into the last boom), the title
+rocketlow  0.30  2.00
+rocketwide 0.10  4.00
 title      5.77

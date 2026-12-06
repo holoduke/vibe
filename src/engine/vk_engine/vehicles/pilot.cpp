@@ -256,6 +256,12 @@ void VulkanEngine::pilot_tick(InputFrame& in, float dt) {
         if (h > 30.0f) pilot_gear_ = c.gear_down = false;
         if (!f->fm.on_ground && ta == 2) c.yaw = 0.0f;
     }
+    // VIBE_TEST_PILOT_ROLL=<frame>,<stick>,<frames>: from that frame the roll stick is held that far over (-1 .. 1) for that many frames -
+    // a roll flown under the test autopilot (video captures of the flown aircraft)
+    if (static const char* trl = std::getenv("VIBE_TEST_PILOT_ROLL"); trl) {      // VIBE_TEST_PILOT_ROLL=<frame>,<stick>,<frames>: the test autopilot holds the roll stick over for that long
+        static const glm::vec3 rl = [] { glm::vec3 v(0.0f, 1.0f, 90.0f); std::sscanf(std::getenv("VIBE_TEST_PILOT_ROLL"), "%f,%f,%f", &v.x, &v.y, &v.z); return v; }();
+        if (float(frame_number_) >= rl.x && float(frame_number_) < rl.x + rl.z) c.roll = glm::clamp(rl.y, -1.0f, 1.0f);
+    }
     if (static const bool tp = std::getenv("VIBE_TEST_PAD") != nullptr; tp && frame_number_ % 30 == 0)      // (the synthetic controller's test: what the aircraft made of it - window.cpp)
         log::infof("[pad] aircraft: stick pitch %+.2f roll %+.2f rudder %+.2f throttle %.2f afterburner %d brakes %.0f gear %s lights %d view %d -> %.0f km/h, %.0f m up, nose %+.0f deg, bank %+.0f deg",
                    double(c.pitch), double(c.roll), double(c.yaw), double(c.throttle), int(c.afterburner), double(c.brake), c.gear_down ? "down" : "up", int(pilot_lights_), pilot_cam_,

@@ -649,6 +649,15 @@ void VulkanEngine::run(const RunOptions& opts) {
         static const bool kRealTime = std::getenv("VIBE_TEST_REALTIME") != nullptr;
         if ((opts_.max_frames > 0 || !opts_.screenshot_path.empty()) && !kRealTime) {
             frame_dt = 1.0f / 60.0f;
+            // VIBE_SHOT_CLOCK=1: the clock that water, wind, clouds, lamps and effects read (glfwGetTime) goes by the fixed 60 Hz step as well -
+            // a video capture, whose frames take long to write, then shows all of them at the game's own speed (tools/video/capture.sh)
+            if (static const bool kShotClock = std::getenv("VIBE_SHOT_CLOCK") != nullptr; kShotClock) {      // VIBE_SHOT_CLOCK=1: the clock of water, wind, clouds, lamps (glfwGetTime) steps a 60th of a second a frame like the simulation - video captures at the game's own speed
+                static double clk = glfwGetTime();
+                clk += 1.0 / 60.0;
+                glfwSetTime(clk);
+                frame_clock_s_ = clk;
+                if (frame_number_ % 300 == 0) log::infof("[shot clock] frame %llu: the clock at %.2f s, a 60th of a second a frame; the eye at (%.1f, %.1f, %.1f)", (unsigned long long)frame_number_, clk, double(player_.position.x), double(player_.position.y), double(player_.position.z));
+            }
         } else if (state_ == State::Playing) {
             sim_debt_s_ += std::max(0.0f, real_dt - frame_dt);      // (see sim_debt_s_)
         }

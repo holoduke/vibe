@@ -117,6 +117,47 @@ void VulkanEngine::loop_test_input(InputFrame& in, float frame_dt, bool autodemo
             else if (t < 6.0f) in.back = true;
             else if (t < 8.5f) { in.fwd = true; in.left = t > 7.2f; in.mouse_dx = 6.0; in.jump = t > 7.9f && t < 8.0f; }
         }
+        // VIBE_TEST_PLAY="<frame>:<keys>[,<turn>[,<pitch>]];<frame>:...": a scripted player (video captures). From each
+        // frame on the keys named are held, through the game's own input: W S A D, B sprint, J jump, F the trigger,
+        // R aim; pressed once, at that frame: 1 2 3 a weapon, 0 the holster, E use (into / out of a car or an aircraft),
+        // T third person, C the next camera of a car or an aircraft; "-" none. <turn>, <pitch>: the view turns at that
+        // many degrees a second (to the right, upward) while the entry lasts.
+        if (static const char* tp = std::getenv("VIBE_TEST_PLAY"); tp && state_ == State::Playing) {      // VIBE_TEST_PLAY="<frame>:<keys>[,<turn>[,<pitch>]];...": a scripted player - W S A D, B sprint, J jump, F fire, R aim, 1 2 3 0 weapons, E use, T third person, C next camera
+            const char* keys = nullptr; int at = 0;
+            for (const char* q = tp; q && *q;) {
+                const int f = std::atoi(q);
+                const char* c = std::strchr(q, ':');
+                if (!c) break;
+                if (int(frame_number_) >= f) { keys = c + 1; at = f; }
+                q = std::strchr(c, ';'); if (q) ++q;
+            }
+            if (keys) {
+                const bool first = int(frame_number_) == at;
+                const char* e = keys;
+                for (; *e && *e != ';' && *e != ','; ++e) switch (*e) {
+                    case 'W': in.fwd = true; break;
+                    case 'S': in.back = true; break;
+                    case 'A': in.left = true; break;
+                    case 'D': in.right = true; break;
+                    case 'B': in.sprint = true; break;
+                    case 'J': in.jump = true; break;
+                    case 'F': in.fire_held = true; in.fire = first || frame_number_ % 8 == 0; break;
+                    case 'R': in.alt_fire_held = true; break;
+                    case '1': in.weapon1 = first; break;
+                    case '2': in.weapon2 = first; break;
+                    case '3': in.weapon3 = first; break;
+                    case '0': in.holster = first; break;
+                    case 'E': in.edit_key = first; break;
+                    case 'T': in.tps_key = first; break;
+                    case 'C': in.cam_key = in.mid_mouse = first; break;
+                    default: break;
+                }
+                float turn = 0.0f, pitch = 0.0f;
+                if (*e == ',') std::sscanf(e + 1, "%f,%f", &turn, &pitch);
+                player_.yaw += glm::radians(turn) * frame_dt;
+                player_.pitch = glm::clamp(player_.pitch + glm::radians(pitch) * frame_dt, -1.4f, 1.4f);
+            }
+        }
         // VIBE_LOG_LOOK=1: once, the ground point the camera looks at, the ground round it and
         // the highway beside it (for placing things "where I am looking").
         if (static const bool log_look = std::getenv("VIBE_LOG_LOOK") != nullptr; log_look && frame_number_ == 30) {
