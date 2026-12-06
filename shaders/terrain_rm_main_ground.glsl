@@ -605,7 +605,7 @@
     // lies on the road - in the normal here, and as height for the displacement below.
     float beach_w = 0.0, beach_rip = 0.5;
     // (2026-12-01: and the white sandstone country's sand - sandstone_region.glsl - has the same ripples)
-    float rm_sandw = (t < 24.0 && !water_only && nor.y > 0.5 && g_snow < 0.3) ? sand_ground(pos.xz) : 0.0;
+    float rm_sandw = (t < 24.0 && !water_only && nor.y > 0.5 && g_snow < 0.3) ? max(sand_ground(pos.xz), beach_sand(pos.xz)) : 0.0;      // (and the bay below Shoreside: beach_place.glsl)
     // (2026-12-02: THE SHORE. The rule was "below 2.5 m" from when the sea lay at 0 - at the sea's real level no
     //  shore was a beach: no ripples, no prints. Now: the band up to 1.2 m over the sea's level, where the
     //  palette's sand lies. environment.cpp update_footprints has the same band - keep in step.)

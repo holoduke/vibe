@@ -36,6 +36,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include "engine/beach.h"
 #include <cstdlib>
 #include <cstring>
 #include <cctype>
@@ -700,8 +701,9 @@ void VulkanEngine::update_footprints(float dt) {
     // print is gone in 20 s, higher up the beach it stays.
     const bool sea = rt_.water_enabled && globe::current().home;
     auto beach_at = [&](const glm::vec3& p) {
-        if (!sea || p.y > rt_.water_level + 4.5f) return false;        // (the eye is never more than 2 m over the feet)
+        if (!sea || p.y > rt_.water_level + 6.5f) return false;        // (the eye is never more than 2 m over the feet)
         const float g = sample_terrain_height(p.x, p.z);
+        if (g > rt_.water_level - 1.05f && beach::sand(p.x, p.z) > 0.5f) return true;      // (the bay below Shoreside is sand to the bluff's foot: engine/beach.h; its sea stands 1 m under the datum)
         return g < rt_.water_level + 1.2f && g > rt_.water_level - 0.05f;
     };
     if (sea)

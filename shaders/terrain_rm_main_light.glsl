@@ -376,14 +376,24 @@
         float sea_k = smoothstep(1350.0, 1750.0, rm_home_dist(pos.xz));
         // (only as high as the sand can reach - 2.45 m over the water: above that its weight
         //  is 0, and its four noises were worked out for every pixel of the wider world)
-        if (sea_k > 0.0 && scene.water_params.x > 0.5 && pos.y < rm_wl_here + 2.5) {
+        // (2026-12-06: the bay below Shoreside - beach_place.glsl - is sand to the bluff's foot, 3 m over the sea)
+        float bay_k = (sea_k > 0.0 && pos.y < rm_wl_here + 9.0) ? beach_sand(pos.xz) : 0.0;
+        if (sea_k > 0.0 && scene.water_params.x > 0.5 && (pos.y < rm_wl_here + 2.5 || bay_k > 0.0)) {
             float wl = rm_wl_here;
             float edge = wl + 0.5 + 1.0 * tile_noise2(pos.xz, 0.045, vec2(0.0)) + 0.35 * tile_noise2(pos.xz, 0.31, vec2(0.0));
-            float sand = sea_k * (1.0 - smoothstep(edge - 0.5, edge + 0.6, pos.y));
+            float sand = sea_k * max(1.0 - smoothstep(edge - 0.5, edge + 0.6, pos.y), bay_k);
             // (a little lighter than the lake shore's sand, no more: at 0.56 the beach burnt out
             // in the sun and bloomed into a glowing patch)
             vec3 sandc = vec3(0.29, 0.245, 0.17) * (0.90 + 0.20 * tile_noise2(pos.xz, 0.35, vec2(0.0))) * (0.94 + 0.12 * tile_noise2(pos.xz, 3.1, vec2(0.0))) *
                          mix(1.0, 0.72, smoothstep(wl + 0.25, wl - 0.15, pos.y));          // wet at the water's edge
+            // (the bay: dry sand paler up the beach, in soft drifts; a darker damp band the last swash left, its
+            //  upper edge ragged. The wrack along the high-water mark is the plant scatter's: tuft_place.comp)
+            if (bay_k > 0.0) {
+                float up = pos.y - wl;
+                float n1 = tile_noise2(pos.xz, 0.12, vec2(7.0));
+                sandc *= mix(1.0, 1.22, bay_k * smoothstep(0.7, 1.6, up + 0.3 * n1));
+                sandc *= mix(1.0, 0.80, bay_k * (1.0 - smoothstep(0.22, 0.62, up + 0.2 * n1)));
+            }
             mate = mix(mate, sandc, sand);
         }
     }
