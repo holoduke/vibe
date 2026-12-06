@@ -157,14 +157,24 @@ void main() {
     float stalk_u = 0.0;
     bool  stalk = part == 10;
     if (stalk) { part = 8; stalk_u = 2.0; }
-    if (part == 8 && vRotSeed.y < 0.999) {
+    // (THE HEATH, 2026-12-06 - heath_region.glsl: 11 = a plume grass's stalk and plume, 12 = a heather sprig, 13 = a
+    //  plume grass's leaf. Blades in how they stand, move and are lit; what they show is drawn below.)
+    bool  plume = part == 11, sprig = part == 12, hleaf = part == 13;
+    if (plume || sprig || hleaf) { stalk_u = float(part) - 8.0; part = 8; }
+    // (dissolve + 2: the instance's colour is the plant's own - scatter.vert, tuft_place.comp THE HEATH)
+    float dis = vRotSeed.y;
+    bool  own_col = false;
+    if (part == 8 && dis > 1.5) { own_col = true; dis -= 2.0; }
+    float ign = 1.0;       // (this pixel's number for the dissolve - and for the plume's haze)
+    if (part == 8 && (dis < 0.999 || plume)) {
         // Grass tufts at the end of their range dissolve (the reference game's foliage pixel
         // shader: interleaved gradient noise against the instance's fade, a new pattern
         // every frame for the temporal filter to even out).
         uint  fr = uint(pc.grass_params.z * 60.0);
         float nn = float((((fr * 73u) & 255u) * 73u + uint(gl_FragCoord.w * 65536.0)) & 255u);
         float noise = fract(52.98292 * fract(dot(gl_FragCoord.xy + nn * vec2(32.665, 11.815), vec2(0.06711056, 0.00583715))));
-        if (noise < 1.0 - vRotSeed.y) discard;
+        if (noise < 1.0 - dis) discard;
+        ign = noise;
     }
     if (plant) {
         // Part colours: stems / leaves green (ferns carry their own
@@ -336,9 +346,13 @@ void main() {
             float u = clamp((vUv.x - 8.0 - stalk_u) / 0.4, -1.0, 1.0);
             float t = clamp(fract(vUv.y * 32.0) / 0.98, 0.0, 1.0);
             float mid = 1.0 - smoothstep(0.0, 0.35, abs(u));
-            albedo = vColor * mix(0.42, 1.12, smoothstep(0.0, 0.75, t));
+            vec3 bladec = vColor;
+            // (a plume grass's leaves: fine, grey-green, flushed with the clump's own red toward the tips)
+            if (hleaf) bladec = mix(vec3(0.085, 0.125, 0.050), vColor * 0.55, 0.18 + 0.42 * smoothstep(0.35, 1.0, t));
+            albedo = bladec * mix(0.42, 1.12, smoothstep(0.0, 0.75, t));
             albedo = mix(albedo, albedo * vec3(1.25, 1.18, 0.80), smoothstep(0.6, 1.0, t) * 0.6);
             albedo *= 1.0 + 0.18 * mid;
+            if (!own_col) {
             // (a dry area: the blade itself a little yellower too - scene_ubo.glsl meadow_dry_area; the ground's hue below has it as well)
             albedo = meadow_dry_tint(albedo, meadow_dry_area(vWorldPos.xz) * smoothstep(0.5, 6.0, vWorldPos.y - scene.water_params.y));
             // One surface with the ground (the reference game's foliage tint, read from its compiled
@@ -352,11 +366,61 @@ void main() {
                 vec3  hued = g * (dot(albedo, kLum) / max(dot(g, kLum), 0.001));
                 albedo = mix(albedo, hued, mix(0.9, 0.4, smoothstep(0.0, 0.3, t)));
             }
+            }
+            // THE HEATH. One strip a stalk / a sprig (scatter_plant_meshes.inl heath_strip): u across it, t along it.
+            float bid = floor(vUv.y * 32.0) + 7.0 * fract(vInst.x * 0.37 + vInst.z * 0.61);      // (this strip of this clump)
+            if (plume) {
+                // PLUME GRASS: a bare stalk to 40 % of its length, then the seed head - hair-fine branches running out
+                // along it, each strung with spikelets, more air than plant. Close by the branches are cut out of the
+                // strip; once they are finer than a pixel the pixel is kept by the head's mean cover, a new pattern
+                // every frame (the dissolve's noise), and the head reads as the haze it is.
+                float sh = (t - 0.40) / 0.60;
+                if (sh <= 0.0) albedo = mix(vec3(0.20, 0.17, 0.08), vColor * 0.6, 0.35) * mix(0.6, 1.0, t / 0.4);
+                else {
+                    float fu   = u * 2.6 + 0.30 * sin(t * 21.0 + bid * 2.4) + 0.5;
+                    float fwd  = fwidth(fu) + 2.0 * fwidth(t) ;
+                    float fid  = floor(fu) + bid * 5.0;
+                    float fh   = fract(sin(fid * 12.9898 + 1.7) * 43758.5453);
+                    float line = abs(fract(fu) - 0.5) * 2.0;                           // 0 on a branch .. 1 between two
+                    float bead = 0.5 + 0.5 * sin(t * 230.0 + fh * 40.0);
+                    float thick = mix(0.12, 0.26, fh) + 0.15 * bead * bead;
+                    float cover = 1.0 - smoothstep(thick, thick + 0.10, line);
+                    float fine  = smoothstep(0.30, 0.95, fwd);                         // 1 = the branches are finer than a pixel
+                    cover = mix(cover, 0.40, fine);
+                    cover *= 1.0 - smoothstep(0.80, 1.0, abs(u)) * (1.0 - fine);
+                    cover *= smoothstep(0.0, 0.10, sh);
+                    if (cover < mix(0.5, ign, max(fine, 0.25))) discard;
+                    albedo = vColor * mix(0.70, 1.18, sh) * (0.82 + 0.36 * fh);
+                    albedo = mix(albedo, vec3(0.50, 0.42, 0.26), step(0.90, fh) * 0.6 * (1.0 - fine));      // (a straw-pale branch here and there)
+                    albedo = mix(albedo, albedo * 1.25 + vec3(0.05, 0.03, 0.04), sh * sh * 0.6);          // paler, pinker tips
+                }
+            }
+            if (sprig) {
+                // HEATHER: a woody foot, then needle leaves and - on its upper two thirds - rows of small bells in the
+                // clump's colour, a few of them leaf-green gaps, the buds at the tip paler; the outline frayed.
+                vec2  cg  = vec2(u * 1.6 + 0.5, t * 26.0 + bid * 0.37);
+                float fwd = max(fwidth(cg.x), fwidth(cg.y));
+                float res = 1.0 - smoothstep(0.35, 1.0, fwd);                          // 1 = a bell is more than a pixel
+                float edge = 0.66 + 0.34 * sin(t * 52.0 + bid * 3.1 + (u > 0.0 ? 1.9 : 0.0));
+                if (res > 0.5 && abs(u) > edge) discard;
+                vec2  ci  = floor(cg);
+                float r1  = fract(sin(dot(ci, vec2(12.9898, 78.233)) + bid * 3.7) * 43758.5453);
+                float r2  = fract(r1 * 57.31 + 0.19);
+                float fl  = smoothstep(0.20, 0.40, t);
+                vec3  wood = vec3(0.085, 0.060, 0.040), leafc = vec3(0.050, 0.075, 0.032);
+                vec3  bell = vColor * (0.72 + 0.56 * r2) * mix(0.78, 1.15, fract(cg.y));      // (each bell shaded toward its foot)
+                bell = mix(bell, bell * 0.6 + vec3(0.16, 0.13, 0.12), smoothstep(0.90, 1.0, t) * 0.7);      // (the tip's buds)
+                vec3  fine_c = mix(leafc, bell, r1 < 0.80 ? 1.0 : 0.0);
+                vec3  mean_c = mix(leafc, vColor * mix(0.9, 1.1, t), 0.80);
+                albedo = mix(mix(wood, leafc, smoothstep(0.08, 0.22, t)), mix(mean_c, fine_c, res), fl);
+                albedo *= mix(0.62, 1.0, smoothstep(0.0, 0.6, t));                     // (the cushion's inside is in its own shade)
+            }
+
             // (the game brightens the face turned from the camera a little: thin blades let light through)
             if (!gl_FrontFacing) albedo *= 1.1;
             // The meadow's flower head: yellow from where the stalk swells, a little deeper at its
             // base and paler at the tip, each clump its own shade (from its tint).
-            if (stalk) {
+            if (stalk && !plume && !sprig && !hleaf) {
                 float hd = smoothstep(0.58, 0.68, t);
                 float sh = dot(vColor, vec3(2.0, 1.2, 4.0));
                 vec3  yel = mix(vec3(0.80, 0.50, 0.02), vec3(0.93, 0.72, 0.05), clamp(sh * 0.9 - 0.25 + 0.4 * t, 0.0, 1.0));
@@ -433,6 +497,18 @@ void main() {
         N = normalize(mix(N, outw, 0.88 * k));
         if (part >= 31) h01 = 1.0;                                     // (the sea's life: its own shading above)
         albedo *= mix(1.0, mix(0.55, 1.05, smoothstep(-0.8, 0.7, side)), k) * mix(0.62, 1.0, h01);
+        // THE PLUME GRASS AGAINST THE LIGHT: a seed head is a cloud of fine hairs - it takes the light from wherever it
+        // comes (its normal leans to the sun), and seen toward a low sun it glows: the light comes through it, paler
+        // and pinker than the head lit from the front. The heather's bells let a little through as well.
+        if (plume || sprig) {
+            vec3  Vv   = normalize(scene.camera_pos.xyz - vWorldPos);
+            float day  = smoothstep(0.0, 0.12, L.y);
+            float back = smoothstep(-0.15, 0.85, dot(-Vv, L)) * day;
+            if (plume) {
+                N = normalize(mix(N, L, 0.55 * day));
+                albedo = mix(albedo, albedo * vec3(1.85, 1.50, 1.60) + vec3(0.04, 0.015, 0.03), back);
+            } else albedo *= 1.0 + 0.30 * back;
+        }
     }
     // Plants grow OUT of the ground (2026-11-27; the reference game's foliage takes the ground's
     // colour at its root): within a band over the plant's foot the albedo takes the hue of the

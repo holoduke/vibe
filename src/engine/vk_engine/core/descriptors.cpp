@@ -11,6 +11,7 @@
 #include "npc/npc.h"
 #include "engine/vk_engine/scene_ubo.h"
 #include "engine/veg_lod.h"
+#include "engine/heath.h"
 #include "engine/vk_engine/state/atmosphere.h"
 #include "engine/vk_engine/state/voxel.h"
 #include "engine/vk_engine/state/clutter_shadow.h"
@@ -1692,6 +1693,9 @@ void VulkanEngine::update_scene_ubo() {
         const float ppm = 0.5f * float(std::max(swapchain_extent_.height, 1u)) * std::abs(current_frame_view_.proj[1][1]);
         for (size_t i = 0; i < 4; ++i)
             if (data.flower_field[i].z > 0.0f) data.flower_field[i].w = veglod::pack_field_w(data.flower_field[i].w, veglod::hook_meadow_min_px() / std::max(ppm, 1.0f));
+        // (the heath - engine/heath.h: VIBE_NO_HEATH, or another chart, rides in the fourth slot while no field uses it:
+        //  w = -1 tells terrain_rm_main_light.glsl to leave the ground as it is)
+        if ((heath::hook_off() || !globe::current().home) && data.flower_field[3].z <= 0.0f) data.flower_field[3].w = -1.0f;
     }
     terrain_bake_signature(data);       // (what the baked ground texture depends on: terrain_bake.cpp)
     upload(scene_ubo_buffer_, 0, &data, sizeof(data), ai.pMappedData);   // staged while a frame is in flight

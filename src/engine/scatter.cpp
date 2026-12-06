@@ -420,6 +420,8 @@ ScatterSet build_scatter(VkDevice device, VmaAllocator alloc, VkQueue queue,
             case 15: build_grass_tuft(pv, pi); break;
             case 17: build_grass_turf(pv, pi); break;
             case 18: build_meadow(pv, pi); break;
+            case 35: build_plume_grass(pv, pi); break;      // (the heath: scatter_plant_meshes.inl)
+            case 36: build_heather(pv, pi); break;
             case 16: build_water_lily(pv, pi); break;
             case 19: case 20: case 21: case 22: case 23: case 24: case 25: case 26:
             case 27: case 28: case 29: build_debris(pv, pi, sp - 19); break;      // (27..29: the strand line - wrack, shells, driftwood)
@@ -466,11 +468,11 @@ ScatterSet build_scatter(VkDevice device, VmaAllocator alloc, VkQueue queue,
                                                              fv.data(), uint32_t(fv.size()), fi.data(), uint32_t(fi.size()));
                 t1 = uint32_t(fi.size() / 3);
                 s.plant_mesh_far2[sp] = simplified(fv, fi, 0.45f, t2);
-            } else if (sp == 17 || sp == 18) {
+            } else if (sp == 17 || sp == 18 || sp == 35 || sp == 36) {
                 // (the turf's and the meadow's own far clumps: scatter_plant_meshes.inl)
                 for (int lv = 1; lv <= 2; ++lv) {
                     std::vector<Vertex> fv; std::vector<uint32_t> fi;
-                    if (sp == 17) build_grass_turf(fv, fi, lv); else build_meadow(fv, fi, lv);
+                    if (sp == 17) build_grass_turf(fv, fi, lv); else if (sp == 18) build_meadow(fv, fi, lv); else if (sp == 35) build_plume_grass(fv, fi, lv); else build_heather(fv, fi, lv);
                     (lv == 1 ? s.plant_mesh_far[sp] : s.plant_mesh_far2[sp]) = create_mesh_from_data(device, alloc, queue, queue_family,
                                                              fv.data(), uint32_t(fv.size()), fi.data(), uint32_t(fi.size()));
                     (lv == 1 ? t1 : t2) = uint32_t(fi.size() / 3);

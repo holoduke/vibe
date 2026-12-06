@@ -338,10 +338,10 @@ void VulkanEngine::render_clutter_shadow(VkCommandBuffer cmd) {
             gpc.grass_params = glm::vec4(0.0f, 1.0f, anim_time_, rt_.terrain_raymarch_enabled ? 1.0f : 0.0f);
             gpc.emissive = grass_trail_window();
             gpc.color = glm::vec4(0.871f, 0.490f, glm::clamp(rt_.grass_wind * 12.5f, 0.0f, 1.0f), 0.0f);   // (as world_render.cpp)
-            for (int sp : { 15, 17, 18 }) {
+            for (int sp : { 15, 17, 18, ScatterSet::kHeatherSpecies }) {      // (the heath: its heather cushions; the plume grass casts none - tuft_shadow.vert)
                 if (sp != 15 && kGrassSh == 1) continue;
                 if (sp != 15 && layer == 0) continue;        // (turf and meadow: in the near map only - in the 64 m map their blades are thinner than a texel and cost a millisecond)
-                const float* s = sp == 15 ? ScatterSet::kTuftShape : sp == 17 ? ScatterSet::kTurfShape : ScatterSet::kMeadowShape;
+                const float* s = sp == 15 ? ScatterSet::kTuftShape : sp == 17 ? ScatterSet::kTurfShape : sp == 18 ? ScatterSet::kMeadowShape : ScatterSet::kHeatherShape;
                 gpc.tex_params = glm::vec4(s[0], s[1], s[2], s[3]);
                 vkCmdPushConstants(cmd, pipeline_layout_, kPushConstantStages, 0, sizeof(PushConstants), &gpc);
                 // (the turf and the meadow: not their coarsest level - it starts at 48 m, past the 16 m map and the torch's)

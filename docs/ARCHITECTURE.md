@@ -5576,6 +5576,32 @@ The owner: "on the dirt road we have white and red tires as barricade. make them
 - **Network**: one event kind, `net::Event::Air` (protocol 32): `to = what | plane << 8 | id << 16` with gun bursts, bombs, flares, missile launch/end/decoy, hits on another's aircraft, hp, target state and AA vehicles destroyed.
 - Hooks: `VIBE_TEST_AIR`, `VIBE_AA_HUNT=1`, `VIBE_LOG_AIR=1` (with `VIBE_TEST_PILOT`).
 
+## The heath: red and purple grassland by the dirt tracks (2026-12-06)
+
+- **What it is.** Three plant kinds on the GPU grass path (`tuft_place.comp` kinds 10..12 in `nature/plant_gpu.cpp`):
+  **plume grass** (species 35, `build_plume_grass`: green leaves and thin stalks ending in an airy seed head, drawn as
+  filaments by `scatter.frag` part 11, lit from behind in low sun), **heather** (species 36, `build_heather`: low
+  cushions of sprigs with bells, part 12; they cast into the near grass shadow map) and **rusty tussocks** (the long
+  tuft's mesh, species 15, in rust and straw). No new assets: the meshes are built in `scatter_plant_meshes.inl`.
+- **Where: one rule, twice.** `shaders/heath_region.glsl` = `src/engine/heath.h` (KEEP IN STEP; tests `[heath]`,
+  `tests/test_heath.cpp`). `heath_open` names the places (two boxes, nothing is worked out outside them): along the
+  hill track to 60 m from its line, the showpiece hillside inside and round the track's loop (centre 1052, 126),
+  a sweep east of the pull-out, the pull-out; the race track's infield and surroundings. `heath_cover` cuts DRIFTS AND
+  BANDS out of that with a warped noise (not a carpet), more on slopes and sunny faces, none near water, on steep
+  ground or above 76 - 86 m. The track's own bed and cut banks stay bare (the grass masks exclude the works).
+- **Colour.** `heath_clump_colour`: per clump wine red -> magenta -> violet (a slow noise gives a drift zones of one
+  shade), a tenth bleached straw / spent brown. A heath clump carries its own colour: the placement adds 2 to the
+  record's blue, `scatter.vert` moves that flag into the dissolve value (> 1.5), and `scatter.frag` then skips the
+  green ground-hue step.
+- **The grass in it, and from afar.** With the heath in reach (`P_PICK.z`) the turf drops 72 % of its candidates
+  inside a drift and turns russet; the far turf drops all. `terrain_rm_main_light.glsl` gives the ground under a
+  drift the heath's colour (dark soil close by, the clumps' mean colour from 75 m), so a purple hillside reads from
+  any distance and nothing appears as the clumps (range 110 - 150 m, thinned as the meadow is) come in.
+- **Cost.** Density follows the grass quality's density setting; kinds are not dispatched beyond their range of the
+  boxes. Marks `c_place_heath`, `w_g_heath`; `VIBE_LOG_GRASS` counts plume / heather.
+- **Hooks.** `VIBE_NO_HEATH=1` (none of it; rides to the terrain shader as `flower_field[3].w = -1`),
+  `VIBE_PLANT_SKIP` bit 256 (do not draw species 35 / 36).
+
 ## Sparks of a shot, a bomb on a roof, a crater in paving (2026-12-04)
 
 The owner: "sparks of shooting are sometimes too big. make it more realistic" and "a missile can go through the roof in the hangar. also the crater has road texture instead of mud".

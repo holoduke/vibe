@@ -49,7 +49,8 @@ void main() {
         gl_Position = pc.mvp * vec4(w, 1.0);
         return;
     }
-    if (inPosScale.w >= 0.0 || (int(inUv.x + 0.5) != 8 && int(inUv.x + 0.5) != 10)) return;
+    // (12: a heather sprig - the heath's cushions shade the ground; its plume grass is a haze of hairs and casts none)
+    if (inPosScale.w >= 0.0 || (int(inUv.x + 0.5) != 8 && int(inUv.x + 0.5) != 10 && int(inUv.x + 0.5) != 12)) return;
     float size = -inPosScale.w;
     vec2  d = base.xz - pc.model[0].xz;
     if (dot(d, d) > pc.model[0].w * pc.model[0].w || size < 0.05) return;
@@ -57,7 +58,7 @@ void main() {
     float rot  = inRotTint.x;
     if (pc.grass_params.w > 0.5)
         base.y += floor(rot / 6.2831853) * 0.004 * (1.0 - smoothstep(10.0, 26.0, dist));
-    float sway = clamp(fract(inUv.y * 32.0) / 0.98, 0.0, 1.0);
+    float sway = clamp(fract(inUv.y * 32.0) / 0.98, 0.0, 1.0) * (int(inUv.x + 0.5) == 12 ? 0.5 : 1.0);      // (as scatter.vert)
     vec3  n = vec3(0.0, 1.0, 0.0);
     bool  gone;
     vec3  world = tuft_cd(inPos, n, base, size, rot, sway, floor(inUv.y * 32.0), dist,

@@ -54,8 +54,9 @@ struct ScatterSet {
     // fern, daisy, poppy, bluebell, cornflower, buttercup, lupin, reed,
     // clover, plantain, dandelion, nettle, foxglove, thistle, mushrooms,
     // grass tuft (a clump of long blades; uv.x = 8 +- 0.4 across the blade)
-    static constexpr int kPlantSpecies = 35;   // 16 = water lilies, 17 = turf (short grass, placed on the GPU only) 18 = flowering meadow (in fields, placed on the GPU only), 19..26 = small debris (placed on the GPU only: scatter_debris_meshes.inl),
-                                               // 27..29 = the sea's strand line (wrack, shells, driftwood: debris kinds 8..10), 30..34 = sea life (sea grass, kelp, a fish shoal, a gull, a floating kelp raft: scatter_sea_meshes.inl) - all GPU-placed (tuft_place.comp)
+    static constexpr int kPlantSpecies = 37;   // 16 = water lilies, 17 = turf (short grass, placed on the GPU only) 18 = flowering meadow (in fields, placed on the GPU only), 19..26 = small debris (placed on the GPU only: scatter_debris_meshes.inl),
+                                               // 27..29 = the sea's strand line (wrack, shells, driftwood: debris kinds 8..10), 30..34 = sea life (sea grass, kelp, a fish shoal, a gull, a floating kelp raft: scatter_sea_meshes.inl) - all GPU-placed (tuft_place.comp);
+                                               // 35 = plume grass, 36 = heather (the heath by the dirt tracks: shaders/heath_region.glsl, engine/heath.h; GPU-placed)
     Mesh          plant_mesh[kPlantSpecies]{};
     // Levels of detail for distant cells, made automatically (meshoptimizer
     // simplification; the water lily's first one is hand-built): about a
@@ -100,6 +101,10 @@ struct ScatterSet {
     static constexpr float kTuftShape[4] = { 0.90f, 32.0f, 0.14f, 0.12f };
     static constexpr float kTurfShape[4] = { 0.36f, 32.0f, 0.22f, 0.06f };
     static constexpr float kMeadowShape[4] = { 0.66f, 16.0f, 0.20f, 0.05f };
+    // (the heath's two: scatter_plant_meshes.inl build_plume_grass / build_heather)
+    static constexpr float kPlumeShape[4]   = { 0.95f, 18.0f, 0.13f, 0.06f };
+    static constexpr float kHeatherShape[4] = { 0.34f, 28.0f, 0.24f, 0.04f };
+    static constexpr int   kPlumeSpecies = 35, kHeatherSpecies = 36;
 };
 
 struct ScatterParams {

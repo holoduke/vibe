@@ -97,6 +97,7 @@ add_executable(vibe_tests
     test_blood_fluid.cpp
     test_weather_surface.cpp
     test_meadow_dry.cpp
+    test_heath.cpp
     test_ragdoll_joints.cpp
     test_garden.cpp
     test_server.cpp

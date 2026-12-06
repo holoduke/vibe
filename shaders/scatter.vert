@@ -68,7 +68,9 @@ vec3 sl_raft(vec3 lp, vec3 base, float scale, float rot) {
 void main() {
     // Leaf blades (part 3) pack sway base + along-leaf coordinate in uv.y.
     float plant_sway = inUv.y;
-    if (int(inUv.x + 0.5) == 8 || int(inUv.x + 0.5) == 10) plant_sway = fract(inUv.y * 32.0) / 0.98;        // grass blade: free tip
+    // (11 .. 13: the heath - a plume stalk, a heather sprig (woody: it moves half as much), a plume grass's leaf)
+    bool  heath_part = int(inUv.x + 0.5) >= 11 && int(inUv.x + 0.5) <= 13;
+    if (int(inUv.x + 0.5) == 8 || int(inUv.x + 0.5) == 10 || heath_part) plant_sway = fract(inUv.y * 32.0) / 0.98 * (int(inUv.x + 0.5) == 12 ? 0.5 : 1.0);        // grass blade: free tip
     else if (int(inUv.x + 0.5) >= 3) plant_sway = floor(inUv.y * 32.0) / 32.0 + 0.25 * fract(inUv.y * 32.0) / 0.98;
     vec3  base  = inPosScale.xyz;
     float scale = inPosScale.w;
@@ -76,7 +78,7 @@ void main() {
     vec3  tint  = inRotTint.yzw;
     // Grass tufts. Those placed on the GPU (tuft_place.comp) come with a negative size - they
     // are already faded by the placement - and with their dissolve packed into the red.
-    bool  tuft = pc.grass_params.y > 0.5 && (int(inUv.x + 0.5) == 8 || int(inUv.x + 0.5) == 10);        // (8 = a blade, 10 = a flowering stalk; 9 is the water lily's pad)
+    bool  tuft = pc.grass_params.y > 0.5 && (int(inUv.x + 0.5) == 8 || int(inUv.x + 0.5) == 10 || heath_part);        // (8 = a blade, 10 = a flowering stalk; 9 is the water lily's pad)
     bool  placed = tuft && scale < 0.0;
     // Small debris (species 19..26, parts 20..27: scatter_debris_meshes.inl, placed by tuft_place.comp):
     // always GPU-placed (no fade of its own), its colour plain, laid flat on the ground below.
@@ -91,6 +93,9 @@ void main() {
         scale = abs(scale);
         float fb = floor(tint.r);
         if (fb > 0.0 || placed) { dissolve = (255.0 - fb) / 255.0; tint.r = fract(tint.r) / 0.99; }
+        // (blue + 2: the colour is the plant's own - the heath's kinds and the russet grass in it, tuft_place.comp;
+        //  it rides on to scatter.frag as dissolve + 2)
+        if (placed && tint.b > 1.5) { tint.b -= 2.0; dissolve += 2.0; }
     }
 
     // Water lilies (the only plants that float: their base is AT the water level - scatter.cpp,

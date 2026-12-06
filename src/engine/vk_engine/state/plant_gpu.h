@@ -42,6 +42,7 @@ struct VulkanEngine::PlantGpuState {
     VkPipeline     tuft_pipeline = VK_NULL_HANDLE;
     VkShaderModule tuft_module = VK_NULL_HANDLE;
     uint32_t       tuft_room = 0, turf_room = 0, meadow_room = 0;
+    uint32_t       plume_room = 0, heather_room = 0;      // the heath's two species (35 plume grass, 36 heather: engine/heath.h; 0 with VIBE_NO_HEATH)
     VkImageView    near_view = VK_NULL_HANDLE;      // the ground beyond the home tile, last bound at 8
     VkImageView    shade_view = VK_NULL_HANDLE;     // how much vegetation stands over the ground (albedo slot 22), last bound at 9 (the debris)
     VkImageView    tops_view = VK_NULL_HANDLE;      // the rock formations' tops from above, last bound at 10 (rock_formations_gpu.cpp)

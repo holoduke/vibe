@@ -551,6 +551,7 @@ float g_bake_cam_d = 0.0;       // the level's distance, where the material asks
 // the bands fading through each other (rm_height_blend). -1: plain cross-fades.
 float g_mat_h = -1.0, g_mat_hk = 0.0;
 #include "sandstone_region.glsl"   // where the white sandstone is (sand_ground): getMaterial's sandy-cream ground
+#include "heath_region.glsl"       // where the heath grows (heath_cover): the ground under it, its colour from afar (terrain_rm_main_light.glsl)
 float rm_band(float h_under, float h_over, float w) {
     if (g_mat_h < 0.0 || g_mat_hk <= 0.0 || w <= 0.001 || w >= 0.999) return w;
     return mix(w, rm_height_blend(h_under, h_over, w), g_mat_hk);

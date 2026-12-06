@@ -24,6 +24,7 @@
 #include <algorithm>
 #include <cstdlib>
 #include <cstring>
+#include "engine/heath.h"
 
 namespace vibe {
 
@@ -31,10 +32,11 @@ namespace {
 constexpr int kLevels = 3;
 // The kinds of grass tuft_place.comp places (the game: the objects of a placement group), and
 // how many vec4 each has after the species table in the buffer at binding 3.
-constexpr int kGrassKinds = 10;          // 0 = long tufts (species 15), 1 = turf (species 17), 2 = flowering meadow (species 18, in fields only), 3 = small debris (species 19..29 by rule),
-                                         // 4..8 = the sea's life (species 30..34: sea grass, kelp, fish shoals, gulls, kelp rafts - tuft_place.comp "THE SEA"), 9 = the far turf (species 17 again: THE FAR TURF)
+constexpr int kGrassKinds = 13;          // 0 = long tufts (species 15), 1 = turf (species 17), 2 = flowering meadow (species 18, in fields only), 3 = small debris (species 19..29 by rule),
+                                         // 4..8 = the sea's life (species 30..34: sea grass, kelp, fish shoals, gulls, kelp rafts - tuft_place.comp "THE SEA"), 9 = the far turf (species 17 again: THE FAR TURF),
+                                         // 10..12 = THE HEATH (engine/heath.h): plume grass (species 35), heather (36), rusty tussocks (the long tuft's mesh, 15)
 constexpr int kGrassParams = 17;      // (= tuft_place.comp P_* rows; 14: the projected-size cut; 15: P_PICK; 16: P_FAR)
-constexpr uint32_t kTuftRoom = 60000u, kTurfRoom = 150000u, kMeadowRoom = 120000u, kDebrisRoom = 16000u;      // room in each list of the species
+constexpr uint32_t kTuftRoom = 60000u, kTurfRoom = 150000u, kMeadowRoom = 120000u, kDebrisRoom = 16000u, kPlumeRoom = 30000u, kHeatherRoom = 90000u;      // room in each list of the species
 constexpr uint32_t kSeaRoom[5] = { 40000u, 12000u, 2000u, 256u, 512u };      // sea grass, kelp, fish shoals, gulls, kelp rafts
 // (the debris' "mesh": 5 cm high at size 1, 0.5 m across - the culling sphere; tuft_place.comp P_SHAPE)
 const float kDebrisShape[4] = { 0.05f, 0.0f, 0.25f, 0.0f };
@@ -79,6 +81,8 @@ void VulkanEngine::init_plant_gpu() {
     pg_->tuft_room = tufts_gpu ? kTuftRoom : 0u;
     pg_->turf_room = tufts_gpu && !std::getenv("VIBE_LAWN_RM") ? kTurfRoom : 0u;
     pg_->meadow_room = tufts_gpu && !std::getenv("VIBE_NO_MEADOW") ? kMeadowRoom : 0u;
+    pg_->plume_room = tufts_gpu && !heath::hook_off() ? kPlumeRoom : 0u;         // (the heath: engine/heath.h)
+    pg_->heather_room = tufts_gpu && !heath::hook_off() ? kHeatherRoom : 0u;
     pg_->debris_room = tufts_gpu ? kDebrisRoom : 0u;        // (the small debris, species 19..29: ground_fx; dispatched while rt_.ground_debris)
     {   // (the sea's life: VIBE_NO_SEAWEED - sea grass, kelp, kelp rafts; VIBE_NO_SEA_LIFE - fish, gulls)
         const bool no_weed = std::getenv("VIBE_NO_SEAWEED") != nullptr, no_life = std::getenv("VIBE_NO_SEA_LIFE") != nullptr;
@@ -106,6 +110,7 @@ void VulkanEngine::init_plant_gpu() {
             c.vertexOffset = 0;
             c.firstInstance = base;
             base += scatter_.plant_count[sp] + (sp == 15 ? pg_->tuft_room : sp == 17 ? pg_->turf_room : sp == 18 ? pg_->meadow_room :
+                                                sp == ScatterSet::kPlumeSpecies ? pg_->plume_room : sp == ScatterSet::kHeatherSpecies ? pg_->heather_room :
                                                 sp >= 30 ? pg_->sea_room[sp - 30] : sp >= 19 ? pg_->debris_room : 0u);
         }
     }
@@ -393,7 +398,9 @@ void VulkanEngine::cull_plants(VkCommandBuffer cmd) {
             float density, noise, cluster, slope;            // keeps 1 - 1/(10 d + 1); clustering noise (1/m), cluster size; steepest (deg)
             float size0, size1, grow, share, band, fade0, fade1;           // sizes; growth with distance; share that keeps its size to the end, and its dissolve band (the game: neither for placed grass - all of it shrinks away)
             const float* shape; int lawn; glm::vec3 c0, c1, c2;     // lawn: 0 = by the rules picture, 1 = where the lawn grows, 2 = ... and only in a field (flower_fields_)
+            int heath = 0;                                          // THE HEATH's kinds: 1 plume grass, 2 heather, 3 rusty tussocks (grown where heath_region.glsl has heath)
         };
+        const float gdens = std::clamp(rt_.grass_density, 0.4f, 1.6f);       // (the grass quality's density: the heath's kinds follow it as the turf does)
         const glm::vec3 top = rt_.grass_color_top, bot = rt_.grass_color_bottom, straw(0.34f, 0.31f, 0.13f);
         const Kind kinds[kGrassKinds] = {
             // long tufts: patches some 15 m across with bare ground between, a third of the candidates
@@ -459,8 +466,28 @@ void VulkanEngine::cull_plants(VkCommandBuffer cmd) {
               12.0f, 0.0f, 0.0f, 38.0f,
               0.65f, 1.05f, 0.0f, 1.0f, veglod::kFarTurfBand, 1.0f, 1.0f, ScatterSet::kTurfShape, 1,
               glm::mix(bot, top, 0.8f), top * 1.15f, glm::mix(top, straw, 0.6f) },
+            // THE HEATH (2026-12-06; shaders/heath_region.glsl, engine/heath.h): three kinds that grow only in its drifts,
+            // thinned with distance as the meadow is (close by every clump, from an eighth of the range a growing share
+            // shrinks away and the fifth that stays grows; the ground under them has their colour by 75 m). Colours: each
+            // clump's own, tuft_place.comp.
+            //   plume grass: sweeps some 20 m across over a quarter of the heath (the clustering noise), out into the fringe of a drift
+            { ScatterSet::kPlumeSpecies, float(pg_->plume_room), heath::kPlumeRange, 1.0f * gdens,
+              12.0f, 0.11f, -0.10f, 36.0f,
+              0.80f, 1.35f, 0.0f, 0.20f, 0.10f, 0.12f, 0.50f, ScatterSet::kPlumeShape, 2,
+              glm::vec3(0.0f), glm::vec3(0.0f), glm::vec3(0.0f), 1 },
+            //   heather: cushions that close up into the drift's body
+            { ScatterSet::kHeatherSpecies, float(pg_->heather_room), heath::kHeatherRange, 3.4f * gdens,
+              12.0f, 0.0f, 0.0f, 36.0f,
+              1.00f, 1.75f, 0.0f, 0.20f, 0.10f, 0.12f, 0.50f, ScatterSet::kHeatherShape, 2,
+              glm::vec3(0.0f), glm::vec3(0.0f), glm::vec3(0.0f), 2 },
+            //   rusty tussocks: the long tuft's mesh in rust and straw, sparse, at the drifts' edges
+            { 15, pg_->plume_room ? float(pg_->tuft_room) : 0.0f, heath::kTussockRange, 0.50f * gdens,
+              12.0f, 0.0f, 0.0f, 36.0f,
+              0.60f, 1.05f, 0.0f, 0.20f, 0.10f, 0.12f, 0.50f, ScatterSet::kTuftShape, 2,
+              glm::vec3(0.0f), glm::vec3(0.0f), glm::vec3(0.0f), 3 },
         };
-        const int kFarTurf = kGrassKinds - 1;
+        const int kFarTurf = 9;
+        const bool heath_on = pg_->heather_room > 0;
         // The sea grid round the camera (tuft_place.comp sea_at): nodes kept in a toroidal cache, a
         // node worked out only when it first comes into the window (each costs the CPU's continent
         // field: a frame's whole grid at once would be ~a millisecond).
@@ -509,6 +536,9 @@ void VulkanEngine::cull_plants(VkCommandBuffer cmd) {
             if (k == kFarTurf && (K.range <= 0.0f || veglod::hook_old_turf())) continue;      // (the far turf: not at a low grass distance, nor with the old turf)
             if (K.lawn == 3 && !rt_.ground_debris) continue;        // (the debris: ground_fx's switch)
             if (K.lawn >= 4 && K.lawn != 6 && !pg_->sea_near) continue;      // (the sea's: none away from the sea - the fish swim in any deep water)
+            if (K.heath) {              // (the heath's kinds: not dispatched away from its two boxes)
+                if (heath::box_distance(fv.eye_pos.x, fv.eye_pos.z) > K.range) continue;
+            } else
             if (K.lawn == 2) {          // (a kind of the fields: not dispatched at all away from them)
                 bool near_field = false;
                 for (const glm::vec4& F : flower_fields_) near_field |= glm::distance(glm::vec2(fv.eye_pos.x, fv.eye_pos.z), glm::vec2(F.x, F.y)) < F.z + F.w + K.range;
@@ -531,7 +561,7 @@ void VulkanEngine::cull_plants(VkCommandBuffer cmd) {
             P[6] = glm::vec4(K.c0, 0.0f); P[7] = glm::vec4(K.c1, 0.0f); P[8] = glm::vec4(K.c2, 0.0f);
             // (the turf gets the fields too - it is left out under the meadow, tuft_place.comp "THE TURF UNDER A FLOWER
             //  FIELD" - while the meadow is drawn; not with VIBE_GRASS_OLD_TURF)
-            const bool fields = K.lawn == 2 || (K.lawn == 1 && pg_->meadow_room > 0 && !veglod::hook_old_turf());
+            const bool fields = (K.lawn == 2 && !K.heath) || (K.lawn == 1 && pg_->meadow_room > 0 && !veglod::hook_old_turf());
             for (size_t i = 0; i < 4; ++i) P[9 + i] = fields && i < flower_fields_.size() ? flower_fields_[i] : glm::vec4(0.0f);
             if (K.lawn == 3) {
                 // (the debris: where litter lies - the service station and the castle car park, terrain.h)
@@ -579,11 +609,14 @@ void VulkanEngine::cull_plants(VkCommandBuffer cmd) {
             // (third round: the meadow takes its own, larger limit - veg_lod.h hook_meadow_min_px; the ground under a field makes up for it)
             // (2026-12-05: the turf keeps 9 px - at the meadow's 12 px its kept clumps, grown by the thinning and then
             //  by the cut, stood out of the flower field as a band of green tops 30 - 60 m out: veg_lod.h GrassThin)
-            const float min_px = K.lawn == 2 ? veglod::hook_meadow_min_px() : veglod::hook_grass_min_px();
+            const float min_px = K.lawn == 2 ? veglod::hook_meadow_min_px() : veglod::hook_grass_min_px();      // (the heath's kinds: the meadow's - the ground under them has their colour)
             P[14] = glm::vec4(0.5f * float(std::max(swapchain_extent_.height, 1u)) * std::abs(fv.proj[1][1]), min_px, float(SB + kSeaRows), float(n_craters));
             // (tuft_place.comp P_PICK.x: 1 = the old placement and kept-share pick, in rows - veg_lod.h hook_old_pick)
             // (.w: FADE, NOT POP - clumps dissolve at the size cut and the thinning's end; VIBE_GRASS_POP=1: as before)
-            P[15] = glm::vec4(veglod::hook_old_pick() ? 1.0f : 0.0f, 0.0f, 0.0f, veglod::hook_grass_pop() ? 0.0f : 1.0f);
+            // (.y THE HEATH: which of its kinds this is; .z: it is drawn and the camera is within reach of it - the turf
+            //  and the long tufts then give way to it and turn russet in it, tuft_place.comp)
+            const bool heath_near = heath_on && heath::box_distance(fv.eye_pos.x, fv.eye_pos.z) < 310.0f;
+            P[15] = glm::vec4(veglod::hook_old_pick() ? 1.0f : 0.0f, float(K.heath), heath_near && !K.heath && K.lawn <= 2 ? 1.0f : 0.0f, veglod::hook_grass_pop() ? 0.0f : 1.0f);
             // (tuft_place.comp P_FAR: the far turf's growth and where it dissolves in - the near turf's own dissolve band)
             P[16] = k == kFarTurf ? glm::vec4(veglod::far_turf_growth(), veglod::far_turf_fade_in0(rt_.grass_raymarch_distance), veglod::far_turf_fade_in1(rt_.grass_raymarch_distance), veglod::kFarTurfLimit)
                                   : glm::vec4(0.0f);
@@ -601,7 +634,7 @@ void VulkanEngine::cull_plants(VkCommandBuffer cmd) {
     // again (its fence waited); once a second a "[grass]" line: instances per level and triangles per kind.
     // With it the colour pass and the placement get a GPU mark per kind (world_render.cpp w_g_*, c_place_*).
     if (static const bool log_grass = std::getenv("VIBE_LOG_GRASS") != nullptr; log_grass && pg_->cmd_buf) {      // VIBE_LOG_GRASS=1: GPU grass instances / triangles per kind and level once a second, GPU marks per kind (w_g_*, c_place_*)
-        constexpr int kSp0 = 15, kNsp = 4;
+        constexpr int kSp0 = 15, kNsp = 6;      // (15..18, then the heath's 35, 36)
         constexpr VkDeviceSize kBytes = VkDeviceSize(kNsp) * kLevels * sizeof(VkDrawIndexedIndirectCommand);
         const int slot = int(frame_number_ % 2);
         if (!pg_->grass_rb[slot]) {
@@ -618,7 +651,7 @@ void VulkanEngine::cull_plants(VkCommandBuffer cmd) {
         } else if (pg_->grass_rb_map[slot] && frame_number_ % 60 == 0 && frame_number_ > 4) {
             vmaInvalidateAllocation(allocator_, pg_->grass_rb_alloc[slot], 0, VK_WHOLE_SIZE);
             const auto* c = static_cast<const VkDrawIndexedIndirectCommand*>(pg_->grass_rb_map[slot]);
-            static const char* kName[kNsp] = { "tufts", "lily", "turf", "meadow" };
+            static const char* kName[kNsp] = { "tufts", "lily", "turf", "meadow", "plume", "heather" };
             std::string s = "[grass]";
             for (int k = 0; k < kNsp; ++k) {
                 if (k == 1) continue;
@@ -641,8 +674,9 @@ void VulkanEngine::cull_plants(VkCommandBuffer cmd) {
             rdep.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
             rdep.memoryBarrierCount = 1; rdep.pMemoryBarriers = &rb;
             vkCmdPipelineBarrier2(cmd, &rdep);
-            VkBufferCopy rc{ VkDeviceSize(kSp0) * kLevels * sizeof(VkDrawIndexedIndirectCommand), 0, kBytes };
-            vkCmdCopyBuffer(cmd, pg_->cmd_buf, pg_->grass_rb[slot], 1, &rc);
+            const VkDeviceSize one = VkDeviceSize(kLevels) * sizeof(VkDrawIndexedIndirectCommand);
+            const VkBufferCopy rc[2] = { { VkDeviceSize(kSp0) * one, 0, 4 * one }, { VkDeviceSize(ScatterSet::kPlumeSpecies) * one, 4 * one, 2 * one } };
+            vkCmdCopyBuffer(cmd, pg_->cmd_buf, pg_->grass_rb[slot], 2, rc);
             rb.srcStageMask = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT; rb.srcAccessMask = VK_ACCESS_2_TRANSFER_READ_BIT;      // (before the reset below writes it)
             rb.dstAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
             vkCmdPipelineBarrier2(cmd, &rdep);
@@ -699,7 +733,7 @@ void VulkanEngine::cull_plants(VkCommandBuffer cmd) {
             tp.misc = glm::vec4(float(ScatterSet::kPlantSpecies + k * kGrassParams), rt_.terrain_raymarch_enabled ? 1.0f : 0.0f, rt_.water_level, 1.0f);
             vkCmdPushConstants(cmd, pg_->layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(tp), &tp);
             vkCmdDispatch(cmd, (grass_pts[k] * 80u + 127u) / 128u, 1, 1);
-            if (mark_kinds) prof_mark(cmd, k == 0 ? "c_place_tufts" : k == 1 ? "c_place_turf" : k == 2 ? "c_place_meadow" : k == kGrassKinds - 1 ? "c_place_turf_far" : "c_place_other");
+            if (mark_kinds) prof_mark(cmd, k == 0 ? "c_place_tufts" : k == 1 ? "c_place_turf" : k == 2 ? "c_place_meadow" : k == 9 ? "c_place_turf_far" : k >= 10 ? "c_place_heath" : "c_place_other");
         }
     }
 

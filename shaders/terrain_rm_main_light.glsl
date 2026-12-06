@@ -525,6 +525,34 @@
             mate = mix(mate, fieldc, fw * grow * 0.94 * far_k * (1.0 - smoothstep(0.1, 0.5, g_snow)));
         }
     }
+    // THE HEATH (2026-12-06; heath_region.glsl, the plants: tuft_place.comp / scatter.frag). The ground under the
+    // heather is its own litter - dark, peaty, a little purple - and with distance it takes the colour of what stands
+    // on it: the cushions' purple in the zones of shade the clumps have (the same slow noise), the russet of the
+    // grass among them. By 75 m it has it all - before the plants thin (they stand to 170 - 200 m) - so a purple
+    // hillside reads from across the valley and nothing changes where the plants end. Where they may stand: the
+    // placement's rules (the lawn's mask on the home tile, the snow line by height and aspect).
+    // (VIBE_NO_HEATH: the fourth flower field's slot, which no field uses, carries w = -1 - descriptors.cpp)
+    if (scene.flower_field[3].w > -0.5) {
+        float ho = heath_open(pos.xz);
+        if (ho > 0.004) {
+            float hk = heath_cover_open(pos.xz, ho, pos.y, nor, scene.water_params.y);
+            if (hk > 0.01) {
+                vec2  hq = abs(pos.xz);
+                if (max(hq.x, hq.y) < kHeightmapSide * 0.5) hk *= textureLod(u_grass_mask, pos.xz / kHeightmapSide + vec2(0.5), 0.0).r;
+                else hk *= 1.0 - smoothstep(0.35, 0.75, rm_forest(pos.xz, pos.y, nor.y, scene.water_params.y));      // (the streamed woods' floor stays the woods')
+                float snz  = tile_noise2(pos.xz, 0.04, vec2(0.0)) * tile_noise2(pos.xz, 0.005, vec2(0.0));
+                float line = 80.0 - 20.0 * snz + clamp(nor.z * 30.0, -16.0, 16.0);          // (tuft_place.comp step 4: the snow line)
+                hk *= (1.0 - smoothstep(line - 9.0, line + 0.5, pos.y)) * (1.0 - smoothstep(0.1, 0.5, g_snow));
+                float zone = hr_vn(pos.xz * (1.0 / 8.0) + vec2(7.3, 1.1)) * 0.6 + hr_vn(pos.xz * (1.0 / 27.0) + vec2(2.9, 5.6)) * 0.4;
+                vec3  heathc = heath_clump_colour(1, clamp((0.62 * zone + 0.19 - 0.5) * 2.1 + 0.5, 0.0, 1.0), 0.0, 0.5) * 0.70;
+                float pn = tile_noise2(pos.xz, 0.11, vec2(3.0)) * 0.6 + tile_noise2(pos.xz, 0.37, vec2(8.0)) * 0.4;
+                heathc = mix(heathc, vec3(0.150, 0.100, 0.040), 0.38 * smoothstep(0.42, 0.75, pn));      // (the russet grass among it)
+                heathc *= 0.90 + 0.20 * tile_noise2(pos.xz, 0.47, vec2(2.0));
+                float far_k = smoothstep(6.0, 75.0, t);
+                mate = mix(mate, mix(vec3(0.050, 0.036, 0.032), heathc, far_k), hk * mix(0.55, 0.94, far_k));
+            }
+        }
+    }
     // The lake bed seen directly (camera under water): the same stones as
     // the bed seen through the surface from above (water branch, bed_h).
     float bed_sub = 0.0;

@@ -868,18 +868,21 @@ void VulkanEngine::render_world(VkCommandBuffer cmd) {
                                0, sizeof(PushConstants), &ppc);
             for (int sp = 0; sp < ScatterSet::kPlantSpecies; ++sp) {
                 if (scatter_.plant_count[sp] == 0 && sp != 15 && sp < 17) continue;      // (the grass placed on the GPU is in no list here)
-                if (veglod::hook_skip() & (sp == 15 ? 1u : sp == 17 ? 2u : sp == 18 ? 4u : 8u)) continue;      // (VIBE_PLANT_SKIP: veg_lod.h)
+                if (veglod::hook_skip() & (sp == 15 ? 1u : sp == 17 ? 2u : sp == 18 ? 4u : sp >= ScatterSet::kPlumeSpecies ? 256u : 8u)) continue;      // (VIBE_PLANT_SKIP: veg_lod.h; 256 = the heath's plume grass and heather)
                 ppc.grass_params.x = plant_max_d(sp);   // per-group draw distance (settings)
                 // (the two grass meshes: height, blades, root radius, root depth - tuft_cd.glsl)
                 if (sp == 15 || sp == 17 || sp == 18) { const float* s = sp == 15 ? ScatterSet::kTuftShape : sp == 17 ? ScatterSet::kTurfShape : ScatterSet::kMeadowShape; ppc.tex_params = glm::vec4(s[0], s[1], s[2], s[3]); }
+                // (the heath's two - the plume grass is told a fifth more height than it has: its seed heads wave more than the grass round them, tuft_cd.glsl)
+                const bool heath_sp = sp == ScatterSet::kPlumeSpecies || sp == ScatterSet::kHeatherSpecies;
+                if (heath_sp) { const float* s = sp == ScatterSet::kPlumeSpecies ? ScatterSet::kPlumeShape : ScatterSet::kHeatherShape; ppc.tex_params = glm::vec4(s[0] * (sp == ScatterSet::kPlumeSpecies ? 1.22f : 1.0f), s[1], s[2], s[3]); }
                 vkCmdPushConstants(cmd, pipeline_layout_, kPushConstantStages, 0, sizeof(PushConstants), &ppc);
-                prims::prim_switch(cmd, (sp == 15 || sp == 17 || sp == 18) ? prims::kGrassGpu : prims::kPlants);      // (VIBE_LOG_PRIMS)
+                prims::prim_switch(cmd, (sp == 15 || sp == 17 || sp == 18 || heath_sp) ? prims::kGrassGpu : prims::kPlants);      // (VIBE_LOG_PRIMS)
                 // (VIBE_LOG_GRASS: a GPU mark per kind of GPU grass - what came before it is w_scatter_pre)
                 static const bool mark_grass = std::getenv("VIBE_LOG_GRASS") != nullptr;
-                const bool gmark = mark_grass && (sp == 15 || sp == 17 || sp == 18);
+                const bool gmark = mark_grass && (sp == 15 || sp == 17 || sp == 18 || heath_sp);
                 if (gmark) prof_mark(cmd, "w_scatter_pre");
                 // GPU path: only the plants that can be seen, each with the mesh its distance needs.
-                if (draw_plants_gpu(cmd, sp)) { if (gmark) prof_mark(cmd, sp == 15 ? "w_g_tufts" : sp == 17 ? "w_g_turf" : "w_g_meadow"); continue; }
+                if (draw_plants_gpu(cmd, sp)) { if (gmark) prof_mark(cmd, sp == 15 ? "w_g_tufts" : sp == 17 ? "w_g_turf" : heath_sp ? "w_g_heath" : "w_g_meadow"); continue; }
                 if (scatter_.plant_count[sp] == 0) continue;
                 VkBuffer pb[2] = { scatter_.plant_mesh[sp].vertex_buffer, scatter_.plant_buffer };
                 VkDeviceSize po[2] = { 0, 0 };

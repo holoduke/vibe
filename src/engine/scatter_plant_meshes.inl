@@ -567,6 +567,118 @@ void build_meadow(std::vector<Vertex>& v, std::vector<uint32_t>& ix, int level =
     }
 }
 
+// ---- THE HEATH (2026-12-06; shaders/heath_region.glsl, engine/heath.h): plume grass and heather ----
+// A flat strip along a leaning, arching spine with a width of its own at every station `ts` (the
+// plume grass's stalks, the heather's sprigs). Two vertices a station - what it shows is drawn by
+// scatter.frag (parts 11, 12: fine branches and bells cut out of it), so no keel, and half the
+// triangles of a grass blade. uv as a blade's: x = part +- 0.4 across, y = (blade + along) / 32.
+template <class WidthAt>
+void heath_strip(std::vector<Vertex>& v, std::vector<uint32_t>& ix, glm::vec3 base, glm::vec3 lean, float len, float arch,
+                 float twist, int blade, float part, const float* ts, int n_ts, WidthAt width) {
+    const glm::vec3 up(0.0f, 1.0f, 0.0f);
+    const glm::vec3 L = glm::normalize(glm::vec3(lean.x, 0.0f, lean.z) + glm::vec3(1e-4f));
+    const glm::vec3 side = glm::normalize(glm::cross(up, L));
+    auto spine = [&](float t) {
+        return base + up * (len * t * (1.0f - 0.30f * arch * t * t)) + L * (len * (0.06f * t + 0.5f * arch * t * t));
+    };
+    const uint32_t b0 = uint32_t(v.size());
+    for (int s = 0; s < n_ts; ++s) {
+        const float t = ts[s];
+        const glm::vec3 p = spine(t);
+        const glm::vec3 tg = glm::normalize(spine(std::min(t + 0.05f, 1.0f)) - spine(std::max(t - 0.05f, 0.0f)));
+        const glm::vec3 sd = glm::normalize(side * std::cos(twist) + glm::cross(tg, side) * std::sin(twist));
+        glm::vec3 nrm = glm::normalize(glm::cross(sd, tg));
+        if (glm::dot(nrm, L) < 0.0f) nrm = -nrm;
+        const float w = width(t);
+        const float pk = (float(blade & 31) + t * 0.98f) / 32.0f;
+        v.push_back({ p - sd * w, nrm, { part - 0.4f, pk } });
+        v.push_back({ p + sd * w, nrm, { part + 0.4f, pk } });
+    }
+    for (int s = 0; s + 1 < n_ts; ++s) {
+        const uint32_t r0 = b0 + uint32_t(s) * 2u, r1 = r0 + 2u;
+        ix.insert(ix.end(), { r0, r0 + 1, r1 + 1, r0, r1 + 1, r1 });
+    }
+}
+
+// Species 35: PLUME GRASS - a tussock of fine arching leaves (part 13) under a cloud of seed
+// heads: 12 thin stalks, each ending in a long, airy plume (part 11; the stalk is bare to 40 % of
+// its length, the plume widest a third of the way up and drawn out to a point). scatter.frag cuts
+// the plume's hair-fine branches out of the strip and lets the light through it; a stalk is two
+// crossed strips with one number (they turn as one in the wind; the second is the plume alone). Placed by tuft_place.comp where
+// heath_region.glsl has heath. ScatterSet::kPlumeShape: 0.95 m, 18 blades, root radius 0.13 m.
+// `level`: 0 the whole clump; 1 (from 22 m) the stalks alone, one strip each, wider; 2 (from 48 m)
+// every other stalk's plume alone, wider again - the same haze from far off.
+void build_plume_grass(std::vector<Vertex>& v, std::vector<uint32_t>& ix, int level = 0) {
+    uint32_t seed = 0x9E11u;
+    auto rnd = [&]() { seed = seed * 1664525u + 1013904223u; return float((seed >> 8) & 0xFFFFu) / 65535.0f; };
+    const int n = 18;
+    int stalk_no = 0;
+    for (int i = 0; i < n; ++i) {
+        const glm::vec3 base = tuft_root(i, n, 0.13f, 0.06f);
+        const float outer = glm::length(glm::vec2(base.x, base.z)) / 0.13f;
+        const float a = std::atan2(base.z, base.x) + (rnd() - 0.5f) * 1.6f;
+        const glm::vec3 lean(std::cos(a), 0.0f, std::sin(a));
+        if (i % 3 != 0) {
+            const float len = 0.06f + 0.62f + 0.34f * rnd() - 0.10f * outer;
+            const float arch = 0.16f + 0.50f * outer * rnd() + 0.10f * rnd();
+            const float hw = 0.030f + 0.018f * rnd(), tw = (rnd() - 0.5f) * 1.2f;
+            const bool odd = (stalk_no++ & 1) != 0;
+            if (level == 2 && odd) continue;
+            const float wide = level == 2 ? 2.1f : level == 1 ? 1.4f : 1.0f;
+            auto width = [&](float t) {
+                const float s = (t - 0.40f) / 0.60f;
+                if (s <= 0.0f) return 0.0016f * wide;
+                return 0.0016f * wide + hw * wide * glm::smoothstep(0.0f, 0.30f, s) * (1.0f - 0.78f * glm::smoothstep(0.38f, 1.0f, s));
+            };
+            static const float t0[7] = { 0.0f, 0.22f, 0.40f, 0.54f, 0.70f, 0.86f, 1.0f };
+            static const float t1[4] = { 0.0f, 0.42f, 0.66f, 1.0f };
+            static const float t2[3] = { 0.42f, 0.64f, 1.0f };
+            static const float th[5] = { 0.40f, 0.54f, 0.70f, 0.86f, 1.0f };
+            if (level == 0) {
+                heath_strip(v, ix, base, lean, len, arch, tw, i, 11.0f, t0, 7, width);
+                heath_strip(v, ix, base, lean, len, arch, tw + 1.5708f, i, 11.0f, th, 5, width);
+            } else if (level == 1) heath_strip(v, ix, base, lean, len, arch, tw, i, 11.0f, t1, 4, width);
+            else                   heath_strip(v, ix, base, lean, len, arch, tw, i, 11.0f, t2, 3, width);
+        } else if (level == 0) {
+            const float len = 0.05f + 0.30f + 0.22f * rnd();
+            grass_blade(v, ix, base, lean, len, 0.0045f + 0.0025f * rnd(), 0.45f + 0.75f * outer * rnd(), (rnd() - 0.5f) * 1.6f, i, 13.0f);
+        } else { rnd(); rnd(); rnd(); rnd(); }
+    }
+}
+
+// Species 36: HEATHER - a low cushion: 28 short woody sprigs from a base half a metre across,
+// upright and longest in the middle, shorter and lying outward at the rim, so the clump is a dome
+// and neighbours close up into a drift. A sprig (part 12) is a strip 2 - 3 cm wide: scatter.frag
+// draws its woody foot, the needle leaves and the rows of small bells on its upper two thirds, and
+// frays its outline. Two crossed strips a sprig close by. ScatterSet::kHeatherShape: 0.34 m,
+// 28 blades, root radius 0.24 m.
+// `level`: 1 (from 22 m) every other sprig, one strip, wider; 2 (from 48 m) every fourth, wider again.
+void build_heather(std::vector<Vertex>& v, std::vector<uint32_t>& ix, int level = 0) {
+    uint32_t seed = 0x4EA7u;
+    auto rnd = [&]() { seed = seed * 1664525u + 1013904223u; return float((seed >> 8) & 0xFFFFu) / 65535.0f; };
+    const int n = 28;
+    for (int i = 0; i < n; ++i) {
+        const glm::vec3 base = tuft_root(i, n, 0.24f, 0.04f);
+        const float outer = glm::length(glm::vec2(base.x, base.z)) / 0.24f;
+        const float a = std::atan2(base.z, base.x) + (rnd() - 0.5f) * 1.1f;
+        const glm::vec3 lean(std::cos(a), 0.0f, std::sin(a));
+        const float len = 0.04f + 0.17f + 0.19f * (1.0f - outer * outer) + 0.07f * rnd();
+        const float arch = 0.10f + 1.05f * outer * (0.6f + 0.4f * rnd());
+        const float hw = 0.011f + 0.005f * rnd(), tw = (rnd() - 0.5f) * 1.4f;
+        if ((level == 1 && (i & 1)) || (level == 2 && (i & 3))) continue;
+        const float wide = level == 2 ? 3.0f : level == 1 ? 1.7f : 1.0f;
+        auto width = [&](float t) { return hw * wide * (0.28f + 0.72f * glm::smoothstep(0.05f, 0.30f, t)) * (1.0f - 0.45f * glm::smoothstep(0.80f, 1.0f, t)); };
+        static const float t0[4] = { 0.0f, 0.30f, 0.66f, 1.0f };
+        static const float t1[3] = { 0.0f, 0.45f, 1.0f };
+        static const float t2[2] = { 0.15f, 1.0f };
+        if (level == 0) {
+            heath_strip(v, ix, base, lean, len, arch, tw, i, 12.0f, t0, 4, width);
+            heath_strip(v, ix, base, lean, len, arch, tw + 1.5708f, i, 12.0f, t0, 4, width);
+        } else if (level == 1) heath_strip(v, ix, base, lean, len, arch, tw, i, 12.0f, t1, 3, width);
+        else                   heath_strip(v, ix, base, lean, len, arch, tw, i, 12.0f, t2, 2, width);
+    }
+}
+
 void build_reed(std::vector<Vertex>& v, std::vector<uint32_t>& ix) {
     uint32_t seed = 0xBEEDu;
     auto rnd = [&]() { seed = seed * 1664525u + 1013904223u; return float((seed >> 8) & 0xFFFFu) / 65535.0f; };
