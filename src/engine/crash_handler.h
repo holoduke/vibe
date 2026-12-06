@@ -11,4 +11,12 @@ namespace vibe::crash {
 // Idempotent.
 void install();
 
+// A start that failed because the video driver was not back yet (it fell over a moment ago: the
+// swapchain cannot be made, on a device that came up while the driver was still restarting) is
+// worth doing again from nothing: `want_start_again` notes the reason (setup.cpp), and main calls
+// `start_again` on its way out - it waits a few seconds, starts this exe again with the same command
+// line and returns true (at most four times in a row, the waits growing; the log goes on in the same file).
+void want_start_again(const char* why);
+bool start_again();
+
 } // namespace vibe::crash

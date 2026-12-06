@@ -103,6 +103,7 @@ int main(int argc, char** argv) {
         rc = 1;
     }
 
+    if (rc != 0 && vibe::crash::start_again()) return 3;      // (the driver was not back yet: a new copy has been started - crash_handler.h)
     vibe::log::info("Vibe shutdown");
     vibe::log::close();
     return rc;
