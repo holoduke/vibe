@@ -112,6 +112,7 @@ add_executable(vibe_tests
     test_cut_track.cpp
     test_race_track.cpp
     test_track_dress.cpp
+    test_minigame.cpp
     ${CMAKE_SOURCE_DIR}/src/engine/road_joins.cpp
     ${CMAKE_SOURCE_DIR}/src/engine/mesh_lod.cpp
     ${CMAKE_SOURCE_DIR}/src/engine/water_course.cpp

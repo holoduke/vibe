@@ -1,0 +1,11 @@
+# THE MINI GAMES of the home level (src/game/minigame.h reads this; docs/ARCHITECTURE.md "Mini games"). A mini game
+# begins when the player steps into its START CIRCLE - a ring on the ground with a label over it:
+#
+#   minigame <id> "<Name>" kind <kind> at <x> <z> | place <place of home.places> [offset <dx> <dz>]
+#            [radius <m>] [laps <n>] [countdown <s>] [prize <1st> [<2nd> [<3rd> [<4th>]]]] [note "<one line>"]
+#
+# No height: the ring lies on the ground as it is drawn. `kind` says which game the engine runs there (race: the dirt
+# track's - the four cars on its grid, three AI drivers, the pit crew that puts the cars back).
+
+# THE DIRT TRACK'S RACE: the circle beside the starting grid, on the paddock's side (east) of the start straight.
+minigame dirt_race "Dirt Track Race" kind race place track_grid offset 11.5 5.5 radius 2.6 laps 3 countdown 5 prize 500 200 75 0 note "Get in a car to race"

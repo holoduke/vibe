@@ -19,3 +19,4 @@ npc: every car that pulls in drives out again
 the bench: a car round the lap
 landings: a crash into a wall
 npc: the station's and the pavilion's people change
+race: four AI drivers race three laps
