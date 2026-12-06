@@ -1445,11 +1445,54 @@ def build():
     rope_fence([(8.0, 14.5 + 3.4 * k) for k in range(8)]); rope_fence([(8.0, -38.5 - 3.4 * k) for k in range(26)])
 
 
+def party_nav():
+    """THE PARTY's places (2026-12-06, evening; the kit itself: make_party.py): where the bar's evening guests dance,
+    order, stand under the roof, in groups turned to the stage, at the rail and round the fire bowls on the sand.
+    Called LAST and without the script's random stream: every older line of beach.nav stays as it was."""
+    z = DZ
+    stage = (6.6, -33.0, z + 1.5)
+    def facing(kind, p, aim): SPOT(kind, p, (aim[0] - p[0], aim[1] - p[1]), aim)
+    # the dance floor: east of the stage and the strip before it (make_party.py `floor`)
+    NODE('df_m', (12.0, -32.05, z), 'a5'); NODE('df_n', (13.9, -29.9, z), 'a5'); NODE('df_w', (11.3, -30.3, z), 'a5')
+    NODE('df_e', (11.45, -28.75, z), 'a5'); NODE('df_st', (7.0, -28.6, z), 'df_e')
+    dance = [(10.6, -29.3), (13.1, -29.3), (14.3, -29.3), (10.7, -30.5), (14.4, -30.5), (10.4, -31.6), (11.45, -31.6), (11.0, -32.7), (12.1, -32.7),
+             (10.5, -33.8), (11.6, -33.8), (12.9, -33.8), (14.0, -33.5),
+             (4.7, -29.3), (5.85, -29.6), (7.0, -29.3), (8.15, -29.6), (9.3, -29.3)]
+    for i, a in enumerate(dance):
+        for b in dance[i + 1:]:
+            if math.hypot(a[0] - b[0], a[1] - b[1]) < 1.0: print('PARTY NAV: dance spots too close', a, b)
+    for (x, y) in dance: facing('dance', (x, y, z), stage)
+    # ordering at the counter's south return, two waiting their turn beside them
+    for x in (7.0, 7.9): SPOT('order', (x, -27.25, z), (0, 1), (x, -26.3, z + 1.08))
+    for (x, y) in ((8.9, -27.35), (9.7, -27.5)): SPOT('queue', (x, y, z), (-1, 0.25), (7.5, -26.3, z + 1.08))
+    # under the thatch (where the party goes in the rain): a trio and a pair at the north end, a trio at the south-east post
+    NODE('rf_n', (8.9, -14.9, z), 'a1', 'bar_gate')
+    for grp in (((7.7, -16.0), (8.5, -16.55), (9.3, -16.0)), ((10.4, -15.7), (11.2, -15.9)), ((11.1, -26.6), (11.25, -27.5), (10.5, -28.2))):
+        cx, cy = sum(p[0] for p in grp) / len(grp), sum(p[1] for p in grp) / len(grp)
+        for (x, y) in grp: facing('roof', (x, y, z), (cx, cy, z + 1.5))
+    # groups on the open deck, turned to the stage
+    for name, link, gx, gy, s in (('g1', 'a3', 13.6, -21.35, 1), ('g2', 'c18', 16.8, -21.35, 1), ('g3', 'c18', 16.8, -22.65, -1)):
+        NODE(name, (gx, gy, z), link)
+        for (dx, dy) in ((-0.6, 0.85), (0.6, 0.85), (0.0, 1.55)): facing('group', (gx + dx, gy + s * dy, z), stage)
+    # at the rail: two more on the east side, two on the north
+    for y in (-18.4, -25.6): SPOT('rail', (20.3, y, z), (1, 0), (60.0, y, -3.0))
+    for x in (16.8, 18.0): SPOT('rail', (x, -11.7, z), (0, 1), (x, 60.0, -3.0))
+    # round the fire bowls on the sand (make_party.py BOWLS): two each side, a node east and west, the way round to the north
+    for k, (bx, by, cross) in enumerate(((22.9, -30.5, -31.25), (22.9, -14.0, -11.75))):
+        e, w, n1, n2 = 'fire%de' % k, 'fire%dw' % k, 'fire%dn' % k, 'fire%dm' % k
+        NODE(e, (24.3, by, ground(24.3)), aisle_node(24.6, cross))
+        NODE(n2, (24.3, by + 1.95, ground(24.3)), e); NODE(n1, (21.35, by + 1.95, ground(21.35)), n2); NODE(w, (21.35, by, ground(21.35)), n1)
+        for (dx, dy) in ((1.06, 0.75), (1.06, -0.75), (-1.06, 0.75), (-1.06, -0.75)):
+            facing('fire', (bx + dx, by + dy, ground(bx + dx)), (bx, by, ground(bx) + 0.6))
+
+
+NAV_ONLY = '--' in sys.argv and 'nav' in sys.argv[sys.argv.index('--') + 1:]      # (`-- nav`: beach.nav alone - the model, its colliders and the .blend are left as they are)
 build()
+party_nav()
 
 # ------------------------------------------------------------------------------------------------ files
-tris = write_mesh(os.path.join(OUT, 'beach.mesh'))
-with open(os.path.join(OUT, 'beach.col'), 'w', newline='\n') as f:
+tris = 0 if NAV_ONLY else write_mesh(os.path.join(OUT, 'beach.mesh'))
+with open(os.devnull if NAV_ONLY else os.path.join(OUT, 'beach.col'), 'w', newline='\n') as f:
     f.write('# Shoreside\'s beach: colliders, lamps, the bar\'s roof, plants, where the music plays (tools/beach/make_beach.py; places/beach.cpp).\n')
     f.write('# Game space from the place\'s origin (x east, y up, z south).\n')
     for b in BOXES: f.write('box %.3f %.3f %.3f %.3f %.3f %.3f\n' % (b[0], b[2], -b[4], b[3], b[5], -b[1]))
@@ -1460,7 +1503,7 @@ with open(os.path.join(OUT, 'beach.col'), 'w', newline='\n') as f:
 with open(os.path.join(OUT, 'beach.nav'), 'w', newline='\n') as f:
     f.write('# Shoreside\'s beach: where its people walk, sit and stand (tools/beach/make_beach.py; src/npc - an added site).\n')
     f.write('# `town` is where they come from and go to (the quarter\'s car park); sunbed / stool / chair / bench seats;\n')
-    f.write('# barman, lifeguard, dj, rail, paddle, group, watch, warmup spots.\n')
+    f.write('# barman, lifeguard, dj, rail, paddle, group, watch, warmup spots; the party\'s (party_nav): dance, order, queue, roof, fire.\n')
     # (the names carry the site's prefix: a node's name is looked up among ALL sites' nodes)
     for n, p in NODES.items(): f.write('node bch_%s %.3f %.3f %.3f\n' % (n, p[0], p[2], -p[1]))
     for a, b in LINKS: f.write('link bch_%s bch_%s\n' % (a, b))
@@ -1472,5 +1515,6 @@ mats = sorted(set(g.split('.', 1)[1] for g in G))
 print('materials: ' + ' '.join(mats))
 for a, b in LINKS:
     if a not in NODES or b not in NODES: print('BAD LINK', a, b)
-to_blend('beach')
-bpy.ops.wm.save_as_mainfile(filepath=os.path.join(OUT, 'beach.blend'))
+if not NAV_ONLY:
+    to_blend('beach')
+    bpy.ops.wm.save_as_mainfile(filepath=os.path.join(OUT, 'beach.blend'))
