@@ -191,6 +191,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_LOG_EXPOSURE` | `engine/vk_engine/render/post_fx.cpp` |  | Post effects after the reference game (2026-11-26) |
 | `VIBE_LOG_FEET` | `engine/vk_engine/game_loop_test.cpp`, `engine/vk_engine/places/world.cpp` |  | The hospital and the ambulances (2026-12-01) |
 | `VIBE_LOG_FLOAT` | `engine/vk_engine/water/water_fx.cpp` |  |  |
+| `VIBE_LOG_FRAME_MS` | `engine/vk_engine.cpp` | VIBE_LOG_FRAME_MS=<file>: every frame's number, wall time (ms) and the eye's height, a line each (a frame-time trace; use it with VIBE_TEST_REALTIME) | Frame time: how to measure it, and the speed settings (state: 2026-11-21) |
 | `VIBE_LOG_FRAME_TIMES` | `engine/cpu_prof.cpp` |  | Start-up: the timeline and what was done about it (2026-12-04) |
 | `VIBE_LOG_GARDEN` | `engine/vk_engine/places/garden_world.cpp` |  | World sound and live engines (2026-11-30) |
 | `VIBE_LOG_GATES` | `engine/vk_engine/places/gates.cpp` |  | World sound and live engines (2026-11-30) |
@@ -806,6 +807,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_TEST_FLIGHT` | `engine/vk_engine/core/settings.cpp`, `engine/vk_engine/game_loop_test.cpp` |  | Leaving the planet (state: 2026-11-18) |
 | `VIBE_TEST_FLOAT_BOX` | `engine/vk_engine/water/water_fx.cpp` |  |  |
 | `VIBE_TEST_FLOAT_STONE` | `engine/vk_engine/water/water_fx.cpp` |  |  |
+| `VIBE_TEST_FLY` | `engine/vk_engine/game_loop_test.cpp` | VIBE_TEST_FLY=<degrees up>: from frame 60 the fly key is pressed once and forward held, the view that many degrees above level - the player's own free flight... | Frame time: how to measure it, and the speed settings (state: 2026-11-21) |
 | `VIBE_TEST_FOLIAGE` | `engine/vk_engine/core/settings.cpp` | VIBE_TEST_FOLIAGE=<0..4>, VIBE_TEST_SHADOWS=<0..2>: a level, whatever the file says - measurements | Round of 2026-11-22, evening: car park, bridge, lights, screens, quality levels |
 | `VIBE_TEST_FOOTPRINTS` | `engine/vk_engine/render/environment.cpp` | VIBE_TEST_FOOTPRINTS=1: a trail of prints straight ahead of the player (captures). |  |
 | `VIBE_TEST_GFX` | `engine/vk_engine/core/gfx_quality.cpp` |  | Graphics quality rows (2026-11-23) |
@@ -980,6 +982,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_WALK_STEP` | `engine/vk_engine/core/game_loop.cpp` |  | Walking, glass, debris, the control house's path (2026-11-27) |
 | `VIBE_WARM_ROOMS` | `engine/vk_engine/core/descriptors.cpp` | =1: orange as before 2026-12-02 |  |
 | `VIBE_WATER_GROWTH` | `engine/vk_engine/water/water_wet.cpp` |  | Materials at the water, a wider stream, the sea's projected grid (2026-11-26, night) |
+| `VIBE_WINDOWED` | `engine/vk_engine.cpp` | VIBE_WINDOWED=1: a player's start in the 1280x720 window all the same | Frame time: how to measure it, and the speed settings (state: 2026-11-21) |
 | `VIBE_WORKS_CAM` | `engine/vk_engine/people/works_world.cpp` |  | The road works: the depot, the repair teams (2026-12-04) |
 | `VIBE_WORKS_FAST` | `engine/vk_engine/people/works_world.cpp` |  | The road works: the depot, the repair teams (2026-12-04) |
 | `VIBE_WORKS_SHOTS` | `engine/vk_engine/people/works_world.cpp` |  | The road works: the depot, the repair teams (2026-12-04) |
