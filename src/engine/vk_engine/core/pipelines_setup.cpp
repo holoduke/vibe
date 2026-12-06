@@ -6,6 +6,7 @@
 
 #include "engine/vk_engine/internal.h"
 #include "engine/cache_dir.h"
+#include "engine/jobs.h"
 #include "engine/vk_engine/state/svgf.h"
 #include "engine/vk_engine/state/terrain_raymarch.h"
 #include "engine/terrain_keep.h"
@@ -1968,18 +1969,26 @@ static void write_pipeline_cache(VkDevice device_, VkPipelineCache pipeline_cach
     }
 }
 
+// On a long worker (2026-12-06): asking the driver for tens of megabytes and writing them took 190 - 270 ms
+// of the frame thread ("[hitch] autosave") each time a batch of background builds ended - while playing.
+// The driver locks the cache itself for vkGetPipelineCacheData against pipeline builds that use it; the
+// one thing that must not overlap is the write at exit, which waits for this job first.
+static jobs::Group g_cache_job;
 void pipeline_cache_checkpoint() {
     const VkPipelineCache cache = vkpipe::pipeline_cache();
-    if (!cache || !g_cache_device) return;
-    const auto t0 = std::chrono::steady_clock::now();
-    write_pipeline_cache(g_cache_device, cache, true);
-    log::infof("pipeline cache: checkpoint after the background shader builds (%.0f ms)",
-               std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+    if (!cache || !g_cache_device || g_cache_job.busy()) return;      // (one still writing: the next batch's end, or the exit, saves the rest)
+    jobs::run_long(g_cache_job, [dev = g_cache_device, cache] {
+        const auto t0 = std::chrono::steady_clock::now();
+        write_pipeline_cache(dev, cache, true);
+        log::infof("pipeline cache: checkpoint after the background shader builds (%.0f ms, on a worker)",
+                   std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+    });
 }
 
 void VulkanEngine::destroy_pipeline_cache() {
     hot::stop(device_);               // (shader hot reload: the pipelines it built are destroyed with the rest)
     if (!pipeline_cache_) return;
+    jobs::wait(g_cache_job);          // (a checkpoint still writing the same file)
     write_pipeline_cache(device_, pipeline_cache_, false);
     g_cache_device = VK_NULL_HANDLE;
     vkpipe::set_pipeline_cache(VK_NULL_HANDLE);
