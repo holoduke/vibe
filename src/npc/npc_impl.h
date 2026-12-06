@@ -399,6 +399,7 @@ struct World::Impl {
     void beach_away(Agent& a);
     bool beach_step(Agent& a);               // (step_person: true = he is at home, nothing more to do)
     void think_beach(Agent& a, std::vector<Task>& plan);
+    bool beach_bar_stand(Agent& a, std::vector<Task>& plan, const char* kind, float t0, float t1);      // (THE EVENING: a spot at the bar, not on the pier or the wet sand)
     // THE BEACH GUESTS' CARS (npc_beach.cpp; npc/beach_cars.h): a guest with a car (Agent::b_ride) is brought by it and
     // leaves in it; the others walk in from the quarter's street and out again (beach_gate: where nobody sees them
     // appear or go - never at the car park).

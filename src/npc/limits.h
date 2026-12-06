@@ -6,7 +6,7 @@
 
 namespace vibe::npc {
 
-constexpr int   kMaxAgents = 276;             // (230 until 2026-12-06: the beach's 36 people, then 270 until its guests' 6 cars the same day - net_state.h protocol 42; 100 until 2026-11-26: the pavilion and the launch pad got people of their own; 160 until 2026-11-27: the airfield's)
+constexpr int   kMaxAgents = 300;             // (276 until the beach bar's evening crowd the same day: 22 more guests and a DJ - protocol 43; 230 until 2026-12-06: the beach's 36 people, then 270 until its guests' 6 cars the same day - net_state.h protocol 42; 100 until 2026-11-26: the pavilion and the launch pad got people of their own; 160 until 2026-11-27: the airfield's)
 // THE COMMUTERS (2026-12-01, npc/commute.h): up to kMaxCommuters cars with their drivers, between the
 // airfield / the service station and the tower. Their views come after the agents': a commuter k has the
 // car view kMaxAgents + 2k and the person view kMaxAgents + 2k + 1 (fixed numbers, so a renderer's

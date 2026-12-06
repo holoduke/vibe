@@ -2717,6 +2717,9 @@ private:
     void      gates_space(npc::VehicleSpace& V, float dt);
     void      gates_obstacles(std::vector<npc::Obstacle>& obs) const;
     void      gates_parts(std::vector<const CastleMeshGpu*>& out) const;
+    // THE BEACH BAR'S RIG (places/beach.cpp "THE EVENING"): moving heads, the mirror ball, lamps whose colour follows the music
+    void      beach_party_tick(float dt);
+    void      beach_party_parts(std::vector<const CastleMeshGpu*>& out) const;
     std::vector<std::vector<CastleMeshGpu>> gate_parts_;               // (per barrier: boom, red lamp, green lamp; then a scanner's ring, red, green)
     glm::vec3 tower_gate_{0.0f};                                        // the tower's car park gate (signals.cpp), and the way back along its road
     glm::vec2 tower_gate_dir_{1.0f, 0.0f};

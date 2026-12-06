@@ -643,6 +643,23 @@ std::vector<float> AudioEngine::clip_pcm(ClipID id, int rate) const {
     return out;
 }
 
+bool AudioEngine::decode_file(const char* path, int& rate, int& channels, std::vector<int16_t>& pcm) {
+    ma_decoder_config cfg = ma_decoder_config_init(ma_format_s16, 0, 0);      // (0: the file's own channels and rate)
+    ma_decoder dec;
+    if (ma_decoder_init_file(path, &cfg, &dec) != MA_SUCCESS) return false;
+    rate = int(dec.outputSampleRate); channels = int(dec.outputChannels);
+    pcm.clear();
+    std::vector<int16_t> buf(size_t(16384) * size_t(channels > 0 ? channels : 1));
+    for (;;) {
+        ma_uint64 got = 0;
+        const ma_result r = ma_decoder_read_pcm_frames(&dec, buf.data(), 16384, &got);
+        if (got > 0) pcm.insert(pcm.end(), buf.begin(), buf.begin() + ptrdiff_t(got * ma_uint64(channels)));
+        if (r != MA_SUCCESS || got == 0) break;
+    }
+    ma_decoder_uninit(&dec);
+    return channels > 0 && rate > 0 && !pcm.empty();
+}
+
 glm::vec3 AudioEngine::ear() const { return impl_ ? impl_->ear : glm::vec3(0.0f); }
 float AudioEngine::blocked(glm::vec3 source) const { return occlusion_at(source).blocked; }
 sound_occl::Result AudioEngine::occlusion_at(glm::vec3 source) const {

@@ -114,6 +114,18 @@ void main() {
         float core = exp(-r2 * 12.0);
         vec3  c = vTint * body + mix(vTint, vec3(length(vTint)) * vec3(1.0, 0.94, 0.86), 0.5) * core * 0.6;
         outColor = vec4(min(c * inten, vec3(3.0)), 0.0);
+    } else if (kind == 15) {
+        // A BEAM OF LIGHT IN THE AIR (places/beach.cpp beach_party_fx: the beach bar's moving heads and washes):
+        // a card along the lamp's cone, turned to the eye, additive. Soft across (no core line: it is lit haze,
+        // not a laser), a little uneven along it as the haze drifts, and it fades out over the last decimetres in
+        // front of whatever it meets - people, the floor, a post - and close to the eye, so it never shows an edge.
+        float v = vUv.y;
+        float body = exp(-v * v * 2.6) * (1.0 - smoothstep(0.6, 1.0, abs(v)));
+        float haze = 0.72 + 0.56 * vnoise(vWorld * 1.3 + vec3(time * 0.22, -time * 0.1, time * 0.17));
+        float zs = dz_std(texelFetch(u_scene_depth, ivec2(gl_FragCoord.xy), 0).r);
+        float d_scene = 0.05 / max(1.0 - zs, 1e-7), d_here = 0.05 / max(1.0 - dz_std(gl_FragCoord.z), 1e-7);
+        float soft = smoothstep(0.0, 0.6, d_scene - d_here) * smoothstep(0.3, 1.6, d_here);
+        outColor = vec4(min(vTint * (body * haze * soft * vUv.x * inten), vec3(1.6)), 0.0);
     } else if (kind == 14 && vTint.z > 1.5 && vTint.z < 2.5) {
         // A splash at a fall's foot (water_spray.cpp, after the reference's splash sheets): a crown of white
         // water thrown up where the curtain plunges. vTint = (age 0..1, seed, 2), uv = (-1..1 across, 0..1

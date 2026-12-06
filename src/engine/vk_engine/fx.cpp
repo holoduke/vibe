@@ -51,6 +51,8 @@
 #endif
 
 namespace vibe {
+void beach_party_fx(glm::vec3 eye, const std::function<void(glm::vec3, glm::vec3, float, float, float, float, glm::vec3)>& beam,
+                    const std::function<void(glm::vec3, float, glm::vec3)>& blob);      // (places/beach.cpp)
 
 namespace {
 constexpr float kFxG = 9.81f;
@@ -700,6 +702,8 @@ void VulkanEngine::render_fx(VkCommandBuffer cmd) {
 
     // ---- Build ribbons, grouped by kind ----
     // Builders persist across frames (capacity reused, no per-frame heap churn).
+    static RibbonBuilder lbeam;      // (the beach bar's show: light beams in the air - kind 15 in fx_ribbon.frag; places/beach.cpp beach_party_fx)
+    lbeam.v.clear(); lbeam.eye = eye;
     static RibbonBuilder smoke, glow, flash, flame, jflame;      // (flame: the aircraft's afterburners - kind 9 in fx_ribbon.frag; jflame: their puffs, kind 13)
     smoke.v.clear(); glow.v.clear(); flash.v.clear(); flame.v.clear(); jflame.v.clear();
     smoke.eye = glow.eye = flash.eye = flame.eye = jflame.eye = eye;
@@ -810,6 +814,9 @@ void VulkanEngine::render_fx(VkCommandBuffer cmd) {
         else if (kind == 1) glow.segment(a, b, min_w(a, w, 1.0f), alpha, tint);
         else smoke.segment(a, b, min_w(a, w, 1.0f), alpha, tint);
     }, [&](glm::vec3 c, float r, glm::vec3 tint) { jflame.billboard(c, r, cam_right, cam_up, tint); }, now);
+    // The beach bar's evening (places/beach.cpp "THE EVENING"): beams of its lamps, flames, glints
+    beach_party_fx(eye, [&](glm::vec3 a, glm::vec3 b, float w0, float w1, float k0, float k1, glm::vec3 tint) { lbeam.strip({ a, b }, { w0, w1 }, { k0, k1 }, tint); },
+                   [&](glm::vec3 c, float r, glm::vec3 tint) { jflame.billboard(c, r, cam_right, cam_up, tint); });
     // The flown aircraft's gun (tracers, the muzzle), its flares' smoke, the smoke of its damage (vehicles/air_combat.cpp)
     air_fx([&](glm::vec3 a, glm::vec3 b, float w, float px, float alpha, glm::vec3 tint, int kind) {
         (kind == 1 ? glow : kind == 2 ? flame : smoke).segment(a, b, min_w(a, w, px), alpha, tint);
@@ -1516,6 +1523,7 @@ void VulkanEngine::render_fx(VkCommandBuffer cmd) {
     auto r_flash = put(flash.v);
     auto r_flame = put(flame.v);
     auto r_jflame = put(jflame.v);
+    auto r_lbeam = put(lbeam.v);
     auto r_cloth = put(cloth.v);
     auto r_mist  = put(mist.v);
     auto r_spray = put(spray.v);
@@ -1726,6 +1734,7 @@ void VulkanEngine::render_fx(VkCommandBuffer cmd) {
         draw(r_flash, 2.0f, 1.0f);
         draw(r_flame, 9.0f, 1.0f);
         draw(r_jflame, 13.0f, 1.0f);
+        draw(r_lbeam, 15.0f, 1.0f);
     }
     // GPU particles (gpu_particles_gpu.cpp): smoke, dust, sparks, debris, exhaust, flames - sorted far
     // to near among themselves, over the ribbons and the volumes.

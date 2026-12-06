@@ -52,9 +52,11 @@
 #include <sstream>
 #include <string>
 
+#include "engine/vk_engine/state/beach_party.h"      // (the beach bar's evening: the beat its dancers follow)
+
 namespace vibe {
 bool beach_sound_place(glm::vec3& p);                                                                    // (places/beach.cpp)
-void beach_music_tick(WorldSound* ws, bool there, glm::vec3 place, glm::vec3 eye, float hours, float dt);   // (places/beach_music.cpp)
+void beach_music_tick(WorldSound* ws, bool there, glm::vec3 place, glm::vec3 eye, float hours, float fair, double session_s, float dt);   // (places/beach_music.cpp)
 
 
 void road_fit_log(const std::vector<npc::View>& views);      // (medic_world.cpp: VIBE_LOG_ROADFIT)
@@ -126,6 +128,7 @@ int npc_emotion(const npc::View& v, uint32_t id, double now, bool player_close) 
     if (v.pose == npc::Pose::Work) return pick({ kEFocused, kEFocused, kENeutral, kEDisgusted, kETired });
     if (v.pose == npc::Pose::Stand && v.style == 6) return pick({ kEContent, kEHappy, kELaughing, kEAmused, kEProud, kESurprised, kEScornful, kEWorried, kEAngry, kENeutral });
     if (v.pose == npc::Pose::Stand && v.style == 5) return pick({ kEFocused, kEShouting, kEProud, kEAngry });
+    if (v.pose == npc::Pose::Stand && v.style == 13) return pick({ kEHappy, kELaughing, kEContent, kEHappy, kEAmused, kEProud });      // (dancing at the beach bar)
     if (v.pose == npc::Pose::Stand && v.style == 8) return pick({ kEFocused, kEPain, kETired });               // (the drill squad)
     if (dress == npc::Dress::Soldier) return player_close ? pick({ kESuspicious, kENeutral, kEFocused }) : pick({ kENeutral, kEBored, kEFocused, kESuspicious });
     if (player_close) return pick({ kEContent, kESurprised, kEAmused, kENeutral, kESuspicious, kEHappy });
@@ -1038,10 +1041,23 @@ void VulkanEngine::npc_tick(float dt) {
     }
     npc_->set_fair_weather(npc_fair);            // (few come to the beach in the rain)
     npc_->set_time_of_day(npc_hours);            // (the commuters' day: npc/commute.h; the beach's: npc/beach_day.h)
-    { glm::vec3 sp(0.0f); const bool there = beach_sound_place(sp) && globe::current().home; beach_music_tick(world_sound_.get(), there, sp, player_.eye_position(), npc_hours, dt); }      // (the bar's music: places/beach_music.cpp)
+    { glm::vec3 sp(0.0f); const bool there = beach_sound_place(sp) && globe::current().home; const double ses = net_ && net_->role() != net::Role::Off && net_->clock_known() ? net_->session_ms() * 0.001 : -1.0;
+      beach_music_tick(world_sound_.get(), there, sp, player_.eye_position(), npc_hours, npc_fair, ses, dt); beach_party_tick(dt); }      // (the bar's music: places/beach_music.cpp)
     if (static const bool lg_beach = std::getenv("VIBE_LOG_BEACH") != nullptr; lg_beach && frame_number_ % 120 == 0) {
         const npc::World::BeachCount bc = npc_->beach_count();
         log::infof("[beach] %.2f h, fair %.2f: %d on the beach (%d sitting), %d on the way home, %d at home; %d of their cars in the world (%d driving)", npc_hours, npc_fair, bc.here, bc.sitting, bc.leaving, bc.away, bc.cars, bc.cars_driving);
+        {   // (THE EVENING: the track, its beat, and what the bar's people do - dancing, at the counter, under the thatch, at the fires)
+            const BeachPartyNow& P = beach_party_now();
+            int dance = 0, talk = 0, look = 0, sit = 0, walk = 0, cups = 0, all = 0;
+            glm::vec3 sp(0.0f); beach_sound_place(sp);
+            for (const npc::View& v : npc_views_) {
+                if (v.hidden || v.kind != npc::Kind::Person || npc::dress_of(v.look) != npc::Dress::Beach || glm::distance(v.pos, sp) > 34.0f) continue;
+                ++all; if (v.item & 15) ++cups;
+                if (v.pose == npc::Pose::Sit) ++sit; else if (v.pose == npc::Pose::Walk) ++walk; else if (v.style == 13) ++dance; else if (v.style == 6) ++talk; else ++look;
+            }
+            log::infof("[beach] party %.2f h: %s%s%s, beat %.1f at %.1f bpm, level %.2f, energy %.2f; at the bar %d: %d dancing, %d talking, %d standing, %d sitting, %d walking; %d with a glass", npc_hours,
+                       beachparty::slot_name(P.slot), P.title[0] ? " - " : "", P.title, P.beat.beats, double(P.beat.bpm), double(P.level), double(P.energy), all, dance, talk, look, sit, walk, cups);
+        }
         // (... and who is on the quarter's terrace - the car park, the street: every person and car there, what it does)
         const float ty = places::home().origin("shoreside", glm::vec3(resi::kOriginX, resi::kOriginY, resi::kOriginZ)).y;
         for (const npc::View& v : npc_views_)
@@ -1568,6 +1584,7 @@ void VulkanEngine::npc_pose(float dt) {
                     const char* nm = kBar12[uint32_t((life_clock + double(v.id) * 2.9) / 9.0) % 4u];
                     loop_nm = have(nm) ? nm : nullptr;
                 }
+                if (v.style == 13 || v.style == 14) loop_nm = nullptr;      // (THE BEACH'S EVENING: a dancer, the DJ - no clip: the beat moves them, below)
                 if (v.style == 8) {
                     static const char* kDrill[] = { "ex_warmup", "ex_jacks", "ex_stretch", "ex_lift", "st_flex" };
                     const char* nm = kDrill[uint32_t(life_clock / 40.0) % (sizeof(kDrill) / sizeof(kDrill[0]))];
@@ -1696,6 +1713,21 @@ void VulkanEngine::npc_pose(float dt) {
         if (loop_seat) s.py -= float(npc::kSeatHeightCm[v.style == 1 ? 1 : 0]) * 0.01f;
         s.vx = fwd.x * v.speed; s.vz = fwd.z * v.speed;
         s.yaw = v.yaw; s.flags = net::kFlagGround;
+        // THE BEACH'S EVENING (2026-12-06; engine/beach_party.h dance_pose): somebody on the dance floor (style 13) and the
+        // DJ (14) move to the beat of the track that plays - no clip: the whole body shifts and turns a little (here), the
+        // knees dip, the shoulders twist against the hips, the hands and the head go with it (below, through the
+        // animator's own inputs). Each person has a way, a size and a lag of his own. Without a beat they stand.
+        beachparty::Dance dnc; bool dances = false;
+        if (v.pose == npc::Pose::Stand && (v.style == 13 || v.style == 14) && v.act == npc::Act::None && near_[k].car < 0 && !run) {
+            const BeachPartyNow& P = beach_party_now();
+            static const bool kNoDance = std::getenv("VIBE_NO_BEACH_DANCE") != nullptr;      // the beach bar's dancers and its DJ stand still
+            if (v.style == 14) { dnc = beachparty::dj_pose(P.beat.beats, P.slot > beachparty::Day ? P.energy : 0.0f); dances = !kNoDance; }
+            else if (P.slot > beachparty::Day && P.beat.on && !kNoDance) { dnc = beachparty::dance_pose(P.beat.beats, uint32_t(v.id), P.energy); dances = true; }
+            if (dances) {
+                s.px += std::cos(v.yaw) * dnc.sway; s.pz += std::sin(v.yaw) * dnc.sway;
+                s.yaw = v.yaw + dnc.turn;
+            }
+        }
         s.move = (v.pose == npc::Pose::Walk || run) ? net::kMoveFwd : 0;
         if (run) s.move |= net::kMoveSprint;
         anim::CharacterAnimationInput in;
@@ -2132,6 +2164,22 @@ void VulkanEngine::npc_pose(float dt) {
         if (static const bool kLookCam = std::getenv("VIBE_TEST_LOOK_CAM") != nullptr; kLookCam && near_[k].d < 12.0f) {
             in.has_look_at = true; in.look_at = glm::vec3(glm::inverse(rf.model) * glm::vec4(cam, 1.0f));
             in.look_weight = 50.0f; in.look_id = 1;
+        }
+        if (dances) {
+            // (the hands: wherever they are not holding a glass; palms down on the decks, forward when they are up)
+            in.crouch = std::max(in.crouch, dnc.dip);
+            in.aim_yaw = dnc.twist;
+            for (int hs = 0; hs < 2; ++hs) {
+                if (in.hold_hands & (1 << hs)) continue;
+                in.hold_grip[hs] = glm::vec3(dnc.hand[hs][0], dnc.hand[hs][1], dnc.hand[hs][2]);
+                const bool up = dnc.hand[hs][1] > 1.5f;
+                in.hold_fingers[hs] = up ? glm::normalize(glm::vec3(0.0f, 1.0f, -0.15f)) : v.style == 14 ? glm::vec3(0.0f, 0.0f, -1.0f) : glm::normalize(glm::vec3(hs ? -0.25f : 0.25f, 0.35f, -1.0f));
+                in.hold_palm[hs] = up ? glm::vec3(0.0f, 0.0f, -1.0f) : v.style == 14 ? glm::vec3(0.0f, -1.0f, 0.0f) : glm::vec3(hs ? -1.0f : 1.0f, 0.0f, 0.0f);
+                in.hold_curl[hs] = dnc.curl;
+            }
+            in.hold_hands = 3; in.hold_halflife = 0.06f;
+            in.fidgets = 0.0f; in.fidget_arms = 0; in.gesture = anim::Gesture::None;
+            in.has_look_at = true; in.look_at = glm::vec3(0.0f, 1.66f - dnc.nod, -2.0f); in.look_weight = 6.0f; in.look_id = 13;
         }
         in.teleported = a.fresh_pose && !a.seated;
         in.lod = a.lod;
