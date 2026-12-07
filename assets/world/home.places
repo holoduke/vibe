@@ -143,6 +143,17 @@ place shoreside
   ground flat 48.5 blend 28 west 16
   woods 8 30
 
+# ... and its car park's north end (2026-12-07, the owner: "make the parking lot above bigger"): the aisle runs on
+# 26 m north of the terrace's edge to a dead end (engine/residential.h kParkLength, make_shoreside.py PARK_END), on
+# the same level.
+place shoreside_park
+  shape rect 1932 2628 1954 2656
+  clear rocks 10
+  clear props 4
+  clear trees 6
+  ground flat 48.5 blend 20
+  woods 6 24
+
 # ... and under its streets and its car park the ground lies 40 cm lower (the asphalt and the
 # pavements cover it: nothing of the ground's relief or its plants comes up through them).
 place shoreside_paving
@@ -150,29 +161,33 @@ place shoreside_paving
   shape rect 1884 2677 1894 2753      # the west street
   shape rect 1938 2677 1948 2753      # the east street
   shape rect 1884 2743 1948 2753      # the south street
-  shape rect 1934.8 2656 1951.2 2679  # the car park and its lane
+  shape rect 1934.8 2629.4 1951.2 2679  # the car park and its lane (to its north end since 2026-12-07)
   tag roadside
   tag paving
   ground sink 0.40 feather -0.8 -0.3
 
 # SHORESIDE'S BEACH (engine/beach.h - keep kOrigin, kRect and the slope in step; shaders/beach_place.glsl
 # is its sand; its model: tools/beach/make_beach.py): a bay of sand below the bluff east of the quarter,
-# laid from the bluff's foot (23 m) into the sea at 1 in 15 - the waterline (the sea stands at 19.9 m)
-# lies 46 m out, the sand runs on under the water to 17.2 m, where the natural bed takes over.
+# laid from the bluff's foot (23 m) into the sea at 1 in 20 (1 in 15 until 2026-12-07: the sunbeds stood where the swash ran) - the waterline (the sea stands at 19.9 m)
+# lies 62 m out; under the water its bed curves away into the deep (place beach_shore, below).
 place beach
-  shape rect 2018 2625 2072 2795
-  shape disc 2062 2672 45             # ... and rounded out under the water (no straight edge in the sea)
-  shape disc 2062 2710 45
-  shape disc 2062 2748 45
-  shape disc 2110 2672 55             # (2026-12-06: the sand runs on down to 7 m under the sea - where it ended 2.7 m
-  shape disc 2110 2710 55             #  down, the shelf's edge showed from the bluff as a pale arc in the water)
-  shape disc 2110 2748 55
+  shape rect 2018 2625 2088 2795      # (to 8 m beyond the waterline, 0.4 m under the sea; the six discs that went on under the water to 7 m down are gone - 2026-12-07, below)
   clear rocks 12
   clear props 2
   clear trees 14
   at 2018 23 2667
-  ground slope 23 at 2018 2667 to 11.4 at 2190 2667 blend 12
+  ground slope 23 at 2018 2667 to 11.4 at 2250 2667 blend 12
   woods 6 20
+
+# ... and its bed under the sea curves away into the deep water as a beach's does (2026-12-07: the slope, carried on
+# under the water by six discs, was a sand platform with a 38 m wall round it - a pale plate and a light ring in the
+# sea). A rule of its own (engine/beach.h shore_ground, shaders/beach_shore.glsl): the slope bent down ever steeper,
+# never lower than the natural bed; faded out past the bay's ends. It keeps the sea in front clear of rocks.
+place beach_shore
+  shape rect 2080 2600 2220 2820
+  clear rocks 12
+  clear props 2
+  ground feature beach_shore
 
 # The road works depot (engine/works_depot.h; tools/works/make_depot.py; the repair teams: npc/works.h):
 # a yard on a terrace in the hollow east of the south highway, 300 m south of the interchange. Its road

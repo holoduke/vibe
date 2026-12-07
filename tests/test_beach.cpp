@@ -10,6 +10,7 @@
 
 #include "engine/beach.h"
 #include "engine/beach_party.h"
+#include "engine/residential.h"
 #include "npc/beach_cars.h"
 #include "npc/beach_day.h"
 #include "npc/npc.h"
@@ -93,6 +94,34 @@ TEST_CASE("the beach's numbers are the level file's", "[beach]") {
     CHECK(beach::sand(1990.0f, 2700.0f) == 0.0f);
 }
 
+TEST_CASE("the beach's bed curves away into the deep: no platform, no wall, never below the natural bed", "[beach]") {
+    // what lies under the feature along the bay's middle: the slope on its outline (to kRect's x), blending over 12 m
+    // into a natural bed like home's here (-1 m at x 2075, falling 1 in 4 out to sea)
+    auto nat = [](float x) { return -1.0f - 0.24f * (x - 2075.0f); };
+    auto under = [&](float x) {
+        const float t = std::clamp((x - beach::kRect[2]) / 12.0f, 0.0f, 1.0f);
+        return beach::slope_y(x) + (nat(x) - beach::slope_y(x)) * t * t * (3.0f - 2.0f * t);
+    };
+    float last = 1e9f, last_dh = 0.0f, worst_wall = 0.0f;
+    for (float x = 2040.0f; x < 2230.0f; x += 0.5f) {
+        const float u = under(x), h = beach::shore_ground(u, x, 2700.0f);
+        CHECK(h >= u);                                                 // never digs
+        if (x <= beach::kShoreX) CHECK(h == u);                        // the dry sand and the swash: the slope itself
+        CHECK(h <= last + 1e-4f);                                      // down all the way out
+        const float dh = last - h;
+        if (last < 1e8f) worst_wall = std::max(worst_wall, dh - last_dh);
+        last_dh = last < 1e8f ? dh : 0.0f; last = h;
+    }
+    CHECK(worst_wall < 0.05f);                                         // its fall grows smoothly - no wall (5 cm more per half metre at most)
+    CHECK(19.9f - beach::shore_ground(under(2090.0f), 2090.0f, 2700.0f) < 1.5f);      // shallow where people paddle (10 m out)
+    CHECK(19.9f - beach::shore_ground(under(2130.0f), 2130.0f, 2700.0f) > 15.0f);     // deep 50 m out (the old platform: 5 m)
+    CHECK(beach::shore_ground(nat(2190.0f), 2190.0f, 2700.0f) == nat(2190.0f));        // where the natural bed is lower than the curve: the natural bed
+    // beyond the place's outline (home.places beach_shore) and past the bay's ends nothing changes
+    CHECK(beach::shore_ground(17.0f, 2100.0f, 2599.0f) == 17.0f);
+    CHECK(beach::shore_ground(17.0f, 2100.0f, 2821.0f) == 17.0f);
+    CHECK(beach::shore_ground(-5.0f, 2100.0f, 2608.0f) == -5.0f);
+}
+
 TEST_CASE("the beach's people: there by day, at the bar in the evening, gone at night - and nobody vanishes on the sand", "[beach]") {
     npc::World w;
     REQUIRE(w.load_site_text(kFirst, glm::vec3(0.0f)));
@@ -144,12 +173,12 @@ TEST_CASE("the beach's people: there by day, at the bar in the evening, gone at 
 // ---- THE GUESTS' CARS (second pass, 2026-12-06): npc/beach_cars.h, npc/npc_beach.cpp
 namespace {
 namespace bc = vibe::npc::beachcars;
-// Shoreside's car park as engine/residential.h has it (the aisle north off the north street, a dead end 23 m on)
-const bc::Park kPark{ glm::vec3(1943.0f, 48.56f, 2679.0f), glm::vec2(0.0f, -1.0f), 23.0f };
-std::vector<glm::vec4> park_bays() {          // (assets/residential/street.col: eight east of the aisle, seven west)
+// Shoreside's car park as engine/residential.h has it (the aisle north off the north street, a dead end 49 m on - 23 before 2026-12-07)
+const bc::Park kPark{ glm::vec3(1943.0f, 48.56f, 2679.0f), glm::vec2(0.0f, -1.0f), resi::kParkLength };
+std::vector<glm::vec4> park_bays() {          // (assets/residential/street.col: eighteen east of the aisle, seventeen west)
     std::vector<glm::vec4> b;
-    for (int i = 0; i < 8; ++i) b.push_back(glm::vec4(1948.6f, 48.56f, 2675.7f - 2.6f * float(i), 1.5708f));
-    for (int i = 0; i < 7; ++i) b.push_back(glm::vec4(1937.4f, 48.56f, 2673.3f - 2.6f * float(i), -1.5708f));
+    for (int i = 0; i < 18; ++i) b.push_back(glm::vec4(1948.6f, 48.56f, 2675.7f - 2.6f * float(i), 1.5708f));
+    for (int i = 0; i < 17; ++i) b.push_back(glm::vec4(1937.4f, 48.56f, 2673.3f - 2.6f * float(i), -1.5708f));
     return b;
 }
 npc::BeachCarSetup car_setup() {
@@ -193,7 +222,14 @@ TEST_CASE("the beach guests' cars: which bays a car can use, the turn in and the
         CHECK(glm::distance(d1, d2) > 0.5f);
         CHECK(std::abs(bc::along(kPark, bc::aisle_beside(kPark, d0)).y) < 1e-3f);
     }
-    CHECK(good == bd::kCars);          // (the six that residential.cpp keeps free of the quarter's own cars)
+    CHECK(good == 26);                 // (those residential.cpp keeps free of the quarter's own cars: 6 before the aisle ran on north)
+    {   // (the bays above are the model's: street.col has as many)
+        std::ifstream in(VIBE_SOURCE_DIR "/assets/residential/street.col");
+        REQUIRE(in.good());
+        std::string line; int n = 0;
+        while (std::getline(in, line)) n += line.rfind("bay ", 0) == 0 ? 1 : 0;
+        CHECK(n == int(park_bays().size()));
+    }
     // a guest's car takes every second of them: never two side by side
     const std::vector<glm::vec4> all = park_bays();
     int guests = 0;
@@ -204,7 +240,8 @@ TEST_CASE("the beach guests' cars: which bays a car can use, the turn in and the
         for (size_t j = 0; j < all.size(); ++j)
             if (j != i && bc::guest_bay(kPark, all, j)) CHECK(glm::distance(glm::vec3(all[i]), glm::vec3(all[j])) > 4.0f);
     }
-    CHECK(guests == 4);
+    CHECK(guests == 14);
+    CHECK(guests >= bd::kCars);        // (a bay for every guest's car)
     // who shares a car: three to a car, the first cars the day's, nobody in a car there is no bay for
     int in_car[bd::kCars] = {};
     for (int i = 0; i < bd::kDayGuests; ++i) if (const int c = bd::car_of(bd::Day, i); c >= 0) { REQUIRE(c < bd::kDayCars); ++in_car[c]; }

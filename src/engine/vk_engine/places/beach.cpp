@@ -66,7 +66,7 @@ const BMat kBMats[] = {
     { "straw_u",  -30, { 0.42f, 0.32f, 0.16f }, 1.0f, {}, false },     // the underside, out of the sun
     { "straw_end", -31, { 0.60f, 0.49f, 0.28f }, 1.0f, {}, false },
     { "bamboo",   17, { 1.75f, 1.45f, 0.80f }, 0.5f, {}, false },
-    { "sand",     -1, { 0.36f, 0.305f, 0.215f }, 1.0f, {}, false },    // the dunes: the colour the ground's own sand has up the beach (terrain_rm_main_light.glsl)
+    { "sand",     -1, { 0.58f, 0.52f, 0.40f }, 1.0f, {}, false },      // the dunes: the colour the ground's own dry sand has at their foot (2026-12-07: 0.36, 0.305, 0.215 drew them as a brown bank against it)
     { "sand_w",   10, { 0.72f, 0.69f, 0.64f }, 0.8f, {}, false },      // damp: sandcastles
     { "rock",      7, { 0.78f, 0.76f, 0.72f }, 2.4f, {}, false },
     { "rope",     29, { 0.70f, 0.58f, 0.38f }, 0.06f, {}, false },
@@ -79,6 +79,7 @@ const BMat kBMats[] = {
     { "shell",    -1, { 0.80f, 0.74f, 0.66f }, 1.0f, {}, false },
     { "shell_p",  -1, { 0.78f, 0.56f, 0.50f }, 1.0f, {}, false },
     { "net",      -1, { 0.05f, 0.05f, 0.055f }, 1.0f, {}, false },
+    { "net_g",    -1, { 0.10f, 0.22f, 0.13f }, 1.0f, {}, false },      // (2026-12-07: a fisherman's green nylon net - its cords)
     { "steel",    -2, { 0.62f, 0.63f, 0.65f }, 1.0f, {}, false },
     { "steel_d",  -1, { 0.050f, 0.052f, 0.058f }, 1.0f, {}, false },
     { "chrome",   -4, { 0.80f, 0.81f, 0.83f }, 1.0f, {}, false },
@@ -107,8 +108,22 @@ const BMat kBMats[] = {
     { "bulb",     -1, { 1.00f, 0.74f, 0.40f }, 1.0f, { 2.2f, 1.25f, 0.42f }, true },
     { "fairy",    -1, { 1.00f, 0.70f, 0.34f }, 1.0f, { 1.5f, 0.8f, 0.24f }, true },
     { "lantern",  -1, { 1.00f, 0.72f, 0.36f }, 1.0f, { 4.2f, 2.3f, 0.8f }, true },
+    { "paper",    -1, { 0.92f, 0.80f, 0.60f }, 1.0f, { 1.55f, 0.95f, 0.42f }, true },      // (2026-12-07: the way-down lanterns' paper shades - a glow, not a flame)
     { "fridge_in", -1, { 0.80f, 0.90f, 1.00f }, 1.0f, { 0.55f, 0.68f, 0.8f }, true },
     { "screen",   -1, { 0.20f, 0.60f, 0.70f }, 1.0f, { 0.5f, 1.6f, 1.9f }, true },
+    // the neon signs (2026-12-07, dressing.py): glass tubes - pink, cyan, amber - and the glow each paints on its board
+    // (`_h1` a 5 cm band, `_h2` a 13 cm one: the letters read from afar by these, a tube is under a pixel from 20 m).
+    // How bright: beach_bar_lamps by the sign's box (they strike at dusk). The cores stay under ~1.7: brighter, the
+    // tone mapping took them to white.
+    { "neon_p",    -1, { 1.00f, 0.42f, 0.66f }, 1.0f, { 1.70f, 0.30f, 0.80f }, true },
+    { "neon_c",    -1, { 0.50f, 0.92f, 1.00f }, 1.0f, { 0.18f, 1.05f, 1.40f }, true },
+    { "neon_a",    -1, { 1.00f, 0.78f, 0.40f }, 1.0f, { 1.50f, 0.78f, 0.18f }, true },
+    { "neon_p_h1", -1, { 0.03f, 0.05f, 0.14f }, 1.0f, { 0.50f, 0.07f, 0.24f }, true },
+    { "neon_p_h2", -1, { 0.03f, 0.05f, 0.14f }, 1.0f, { 0.17f, 0.025f, 0.085f }, true },
+    { "neon_c_h1", -1, { 0.03f, 0.05f, 0.14f }, 1.0f, { 0.04f, 0.30f, 0.42f }, true },
+    { "neon_c_h2", -1, { 0.03f, 0.05f, 0.14f }, 1.0f, { 0.015f, 0.10f, 0.14f }, true },
+    { "neon_a_h1", -1, { 0.03f, 0.05f, 0.14f }, 1.0f, { 0.45f, 0.22f, 0.05f }, true },
+    { "neon_a_h2", -1, { 0.03f, 0.05f, 0.14f }, 1.0f, { 0.15f, 0.075f, 0.017f }, true },
     // cloth (the woven fabric's scan, tinted)
     { "f_white",  29, { 1.55f, 1.50f, 1.40f }, 0.5f, {}, false },
     { "f_sand",   29, { 1.15f, 0.98f, 0.72f }, 0.5f, {}, false },
@@ -177,6 +192,10 @@ bool b_dress(game::LevelMesh& m, const std::string& group, glm::vec3 base) {
 // fourth number of a `light` line of beach.col (beach_lib.py LIGHT): 0 a lantern on a post, 1 a hanging lamp under
 // the bar's thatch, 2 the string lights' pool over the deck, 3 a table's lantern (a glow on its table: no shadow).
 static std::vector<glm::vec4> g_lamps;
+// THE NEON SIGNS (2026-12-07; dressing.py neon_sign): their boxes (beach.col `neon`) and how lit they are this frame -
+// out by day, struck at dusk with a few seconds of flicker (beach_party_tick), out when the bar closes.
+static std::vector<std::pair<glm::vec3, glm::vec3>> g_neon;
+static float g_neon_k = 0.0f;
 static void party_lights_add(glm::vec3 eye);
 float beach_bar_lamps(const glm::vec3& at);
 void beach_lights_add_(glm::vec3 eye, float night_all) {
@@ -185,12 +204,21 @@ void beach_lights_add_(glm::vec3 eye, float night_all) {
         const glm::vec3 p(l);
         if (glm::distance(p, eye) > 420.0f) continue;
         const int kind = int(l.w + 0.5f);
+        if (kind >= 5) {        // (a neon sign's glow on its board and what is round it: cheap, short, in the tubes' colour)
+            const float k = night_all * g_neon_k;
+            if (k < 0.01f) continue;
+            LightIn L; L.pos = p; L.reach = 4.5f; L.falloff = -1.2f; L.size = 0.3f; L.flags = kVlSprite;
+            L.col = (kind == 5 ? glm::vec3(1.0f, 0.32f, 0.62f) : glm::vec3(0.25f, 0.85f, 1.0f)) * (1.3f * k);
+            light_list_add(L);
+            continue;
+        }
         // (after closing the bar's lamps are out; the lanterns on their posts - the stairs, the walk, the pier - burn on, lower)
         const float night = night_all * (kind == 0 ? 0.55f + 0.45f * beach_bar_lamps(p) : beach_bar_lamps(p));
         if (night < 0.01f) continue;
         LightIn L;
         L.pos = p;
-        if (kind == 3)      { L.reach = 3.0f;  L.falloff = 2.0f;  L.size = 0.03f; L.col = glm::vec3(1.0f, 0.60f, 0.26f) * (0.9f * night); L.flags = kVlSprite; }
+        if (kind == 4)      { L.reach = 7.0f;  L.falloff = -1.6f; L.size = 0.05f; L.col = glm::vec3(1.0f, 0.64f, 0.30f) * (2.4f * night); L.flags = kVlSprite; }      // (a rattan lantern on the way down: a warm pool, cheap)
+        else if (kind == 3) { L.reach = 3.0f;  L.falloff = 2.0f;  L.size = 0.03f; L.col = glm::vec3(1.0f, 0.60f, 0.26f) * (0.9f * night); L.flags = kVlSprite; }
         else if (kind == 2) { L.reach = 10.0f; L.falloff = -2.0f; L.size = 0.06f; L.col = glm::vec3(1.0f, 0.70f, 0.38f) * (4.0f * night); }
         else if (kind == 1) { L.reach = 9.0f;  L.falloff = -1.8f; L.size = 0.05f; L.col = glm::vec3(1.0f, 0.76f, 0.48f) * (3.0f * night); }
         else                { L.reach = 10.0f; L.falloff = -1.8f; L.size = 0.08f; L.col = glm::vec3(1.0f, 0.66f, 0.32f) * (3.6f * night); }
@@ -242,6 +270,8 @@ void VulkanEngine::place_beach() {
             } else if (std::sscanf(line, "shelter %f %f %f %f %f", &a.x, &a.z, &b.x, &b.z, &top) == 5) {
                 shelters_.push_back({ glm::vec2(base.x + a.x, base.z + a.z), glm::vec2(base.x + b.x, base.z + b.z), base.y + top, 0.0f });
                 ++roofs;
+            } else if (std::sscanf(line, "neon %f %f %f %f %f %f", &a.x, &a.y, &a.z, &b.x, &b.y, &b.z) == 6) {
+                g_neon.push_back({ base + glm::min(a, b), base + glm::max(a, b) });      // (a neon sign: what is lit inside it follows g_neon_k)
             } else if (std::sscanf(line, "sound %f %f %f", &a.x, &a.y, &a.z) == 3) {
                 g_sound = base + a;                      // (the stage's speakers: where the bar's music would play)
             } else if (cover::Strip st; cover::parse_line(line, base, st)) {
@@ -326,6 +356,8 @@ glm::vec3 floor_hit(const Rig& R, glm::vec3 p, glm::vec3 d, float max_t) {
 float beach_bar_lamps(const glm::vec3& at) {
     const Rig& R = rig();
     if (!R.read) return 1.0f;
+    for (const auto& b : g_neon)        // (a neon sign's tubes: their own level - struck at dusk)
+        if (at.x >= b.first.x - 0.3f && at.y >= b.first.y - 0.3f && at.z >= b.first.z - 0.3f && at.x <= b.second.x && at.y <= b.second.y && at.z <= b.second.z) return g_neon_k;
     const glm::vec3 l = at - R.base;
     if (l.x < -70.0f || l.x > 110.0f || l.z < -60.0f || l.z > 140.0f) return 1.0f;
     return R.open;
@@ -345,6 +377,26 @@ void VulkanEngine::beach_party_tick(float dt) {
     R.open += glm::clamp(open_want - R.open, -dt / 4.0f, dt / 4.0f);
     R.night = night;
     R.warm = night * R.open;
+    // (the neon: on while the bar is open and it is getting dark. It strikes with a few seconds of flicker - lit or
+    //  not by a hash of the time in 70 ms steps, lit more often the longer it has been on - then burns steady)
+    {
+        static bool on = false;
+        static double struck = 0.0;
+        const bool want = open_want > 0.5f && night > 0.22f;
+        if (want && !on) struck = R.t;
+        on = want;
+        float k = 0.0f;
+        if (on) {
+            const double s = R.t - struck;
+            if (s >= 2.8) k = 1.0f;
+            else {
+                uint32_t hsh = uint32_t(s * 14.0) * 2654435761u; hsh ^= hsh >> 15; hsh *= 2246822519u; hsh ^= hsh >> 13;
+                const float f = float(s / 2.8);
+                k = float(hsh & 1023u) / 1023.0f < 0.1f + 0.9f * f ? 0.85f + 0.15f * f : 0.06f;
+            }
+        }
+        g_neon_k = k;
+    }
     const float show_want = show_off() ? 0.0f : bpy::show_level(P.hours) * dark * (music ? 1.0f : 0.0f);
     R.show += glm::clamp(show_want - R.show, -dt / 3.0f, dt / 3.0f);
     R.fires = show_off() ? 0.0f : bpy::fires_level(P.hours) * (0.35f + 0.65f * dark) * (P.fair < 0.35f ? 0.0f : 1.0f);

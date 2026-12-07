@@ -36,9 +36,10 @@ constexpr float kGateX = 1862.0f, kGateZ = 2682.0f;
 constexpr float kStreetTop = 0.06f;             // the asphalt's top over the terrace (make_shoreside.py ZA)
 // THE CAR PARK (make_shoreside.py STREETS: the aisle north off the north street's east end, a dead end; its bays are
 // street.col's `bay` lines), in the quarter's frame: the aisle's mouth, how long it is, the north street's middle.
-// Six of its bays - those a car can turn into AND back out of (npc/beach_cars.h usable) - are kept free of the
-// quarter's own parked cars: the beach's guests park there (npc/npc_beach.cpp).
-constexpr float kParkMouthX = 27.0f, kParkMouthZ = -36.0f, kParkLength = 23.0f, kNorthStreetZ = -33.0f, kBayPitch = 2.6f;
+// The bays a car can turn into AND back out of (npc/beach_cars.h usable) - 26 since the aisle runs on north to 49 m
+// (2026-12-07; 6 of 15 before) - are kept free of the quarter's own parked cars: the beach's guests park there
+// (npc/npc_beach.cpp). make_shoreside.py PARK_END = 36 + kParkLength; home.places `shoreside_park` is its terrace.
+constexpr float kParkMouthX = 27.0f, kParkMouthZ = -36.0f, kParkLength = 49.0f, kNorthStreetZ = -33.0f, kBayPitch = 2.6f;
 
 struct Plot {
     char      design = 'a';

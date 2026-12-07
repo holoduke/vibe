@@ -249,12 +249,12 @@ layout(set = 0, binding = 0) uniform SceneUBO {
     // stamp_info.x = how many; per stamp its level, blend, first outline, outlines, and the box
     // outside which it changes nothing; per outline its middle and half-sizes, and its corners' radius.
     vec4   stamp_info;
-    vec4   stamp_hb[32];
-    vec4   stamp_p0[32];     // x: 0 level, 1 slope (y: the level at its far end, zw: its near end), 2 sink (y, z: the feather)
-    vec4   stamp_p1[32];     // a slope's line (xy) and 1 / its length squared
-    vec4   stamp_box[32];
-    vec4   stamp_shape[96];
-    vec4   stamp_round[96];
+    vec4   stamp_hb[40];
+    vec4   stamp_p0[40];     // x: 0 level, 1 slope (y: the level at its far end, zw: its near end), 2 sink (y, z: the feather)
+    vec4   stamp_p1[40];     // a slope's line (xy) and 1 / its length squared
+    vec4   stamp_box[40];
+    vec4   stamp_shape[104];
+    vec4   stamp_round[104];   // (kGpuStamps 40, kGpuShapes 104: src/engine/world_places.h - in step)
     // Where people stand (deferred_lighting.frag PEOPLE-2): people_info.x = how many; xyz the feet, w the shade's reach (m).
     vec4   people_info;
     vec4   people_blob[32];

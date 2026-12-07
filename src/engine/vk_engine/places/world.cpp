@@ -623,6 +623,12 @@ void VulkanEngine::init_world() {
                     for (float x = x0; x <= x1 + 0.1f; x += gstep) { std::snprintf(b, sizeof(b), "%5.1f", double(ground(x, z))); row += b; }
                     log::infof("[map] z %5.0f:%s", double(z), row.c_str());
                 }
+                for (float z = z0; z <= z1 + 0.1f; z += gstep) {        // (the water's level there: the datum + water_level_off - the sea stands 1 m under it)
+                    std::string row;
+                    char b[32];
+                    for (float x = x0; x <= x1 + 0.1f; x += gstep) { std::snprintf(b, sizeof(b), "%5.1f", double(rt_.water_level + water_level_off(x, z))); row += b; }
+                    log::infof("[map] level z %5.0f:%s", double(z), row.c_str());
+                }
             }
             if (FILE* f = std::fopen(file, "wb")) { std::fprintf(f, "P6\n%d %d\n255\n", W, H); std::fwrite(img.data(), 1, img.size(), f); std::fclose(f); }
             log::infof("[map] %s: %d x %d px, x %.0f..%.0f, z %.0f..%.0f, %.1f m a pixel; water %.2f; castle road ends at (%.1f, %.1f, %.1f)", file, W, H, x0, x1, z0, z1, mpp,

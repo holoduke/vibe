@@ -5,6 +5,7 @@
 
 #include "engine/airfield.h"
 #include "engine/quarry.h"
+#include "engine/beach.h"
 #include "engine/log.h"
 
 #include <algorithm>
@@ -465,6 +466,7 @@ const Registry& home() {
         // (ground features: rules of their own, named by the file - `ground feature quarry_pit`;
         //  the number is the shader's: shaders/world_map.glsl wm_stamps)
         R.feature("quarry_pit", 1, [](float h, float x, float z) { return quarry::ground(h, x, z); });
+        R.feature("beach_shore", 2, [](float h, float x, float z) { return beach::shore_ground(h, x, z); });      // (Shoreside beach's bed curving away into the deep: engine/beach.h)
         // (read through the resource layer, engine/resource.h: asset: finds the project's assets from the build folder too)
         const res::Blob lvl = res::read("asset:world/home.places");
         const std::string path = lvl.ok ? lvl.path : res::where("asset:world/home.places");

@@ -44,10 +44,12 @@ VulkanEngine::CastleMeshGpu VulkanEngine::make_mesh_part(const game::LevelMesh& 
         CastleMeshGpu g{};
         // LEVELS OF DETAIL MADE BEFOREHAND (engine/mesh_lod.h): up to three coarser index lists over the
         // same vertices, laid after the mesh's own in its index buffer. Not for what sways (its vertices
-        // move in the shader by their own rule), nor for glass (a pane is two triangles).
+        // move in the shader by their own rule), nor for glass (a pane is two triangles), nor for what is
+        // lit (full_emissive: lamps, bulbs, neon - its light is what it shows, and a simplifier took whole
+        // strokes of the beach bar's neon away from 20 m on; 2026-12-07).
         static const bool no_lod = std::getenv("VIBE_NO_MESH_LOD") != nullptr;
         MeshLods lods;
-        if (!no_lod && !lm.sway && lm.tex_albedo != -3)
+        if (!no_lod && !lm.sway && lm.tex_albedo != -3 && !lm.full_emissive)
             lods = build_mesh_lods_cached(reinterpret_cast<const Vertex*>(lm.verts.data()), lm.verts.size(), lm.idx.data(), lm.idx.size());
         if (lods.levels > 0) {
             std::vector<uint32_t> all(lm.idx.begin(), lm.idx.end());
@@ -130,7 +132,7 @@ void VulkanEngine::init_castle_meshes() {
         static const bool no_lod = std::getenv("VIBE_NO_MESH_LOD") != nullptr;
         std::vector<MeshLodAsk> asks;
         for (const auto& lm : world_.meshes)
-            if (!lm.verts.empty() && !lm.idx.empty() && !no_lod && !lm.sway && lm.tex_albedo != -3)
+            if (!lm.verts.empty() && !lm.idx.empty() && !no_lod && !lm.sway && lm.tex_albedo != -3 && !lm.full_emissive)
                 asks.push_back({ reinterpret_cast<const Vertex*>(lm.verts.data()), lm.verts.size(), lm.idx.data(), lm.idx.size() });
         prepare_mesh_lods_many(asks);
         // (the far versions: their arrays, then THEIR levels the same way - a first-ever start made those one by one)

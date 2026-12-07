@@ -1401,8 +1401,12 @@ def _plots():
     for x in (-11, 11): put(x, 28, 2)                    # the two on the green, facing north
 _plots()
 
-STREETS = [(-54, 30, 30, 36), (-30, -36, -24, 36), (24, -36, 30, 36), (-30, -36, 30, -30), (24, 36, 30, 59)]      # north (and the way in from the west), west, east, south, the car park's aisle
-BAYS = [(30, 38, 35.2, 58.8), (18.8, 40.4, 24, 58.6)]
+# THE CAR PARK (2026-12-07, the owner: "make the parking lot above bigger"): its aisle runs on north out of the terrace to
+# PARK_END (a terrace of its own: home.places `shoreside_park`), bays both sides all the way - 32 where there were 15.
+# engine/residential.h kParkLength is PARK_END - 36 (keep in step).
+PARK_END = 85.0
+STREETS = [(-54, 30, 30, 36), (-30, -36, -24, 36), (24, -36, 30, 36), (-30, -36, 30, -30), (24, 36, 30, PARK_END)]      # north (and the way in from the west), west, east, south, the car park's aisle
+BAYS = [(30, 38, 35.2, PARK_END - 0.2), (18.8, 40.4, 24, PARK_END - 0.4)]
 GREEN = (-22, -28, 22, 4)
 
 
@@ -1528,10 +1532,10 @@ def site():
         if not LOD: M.TXT.append('house %s %d %d %d %.3f %.3f %.3f %d' % (d, 1 if mir else 0, col, 2 * (PLOTS.index((px, py, r, d, mir, col)) + 1) + (1 if r in (0, 1) else 0), px, 0.0, -py, r))
     with part('p'):
         # the rows' open ends
-        fence(-54, 28, -38.5, 28); fence(38.5, -44, 54, -44); fence(18, 44.5, 18, 60); fence(-27, -60, -27, -44.5); fence(-20, 6, -20, 21.5)
+        fence(-54, 28, -38.5, 28); fence(38.5, -44, 54, -44); fence(18, 44.5, 18, 60); fence(18, 60, 18, PARK_END); fence(18, PARK_END + 0.6, 37.2, PARK_END + 0.6); fence(-27, -60, -27, -44.5); fence(-20, 6, -20, 21.5)
     # ---- lamps
     for (x, y, r) in ((-31, 10, 3), (-31, -26, 3), (31, 10, 1), (31, -26, 1), (-14, 37, 0), (10, 37, 0), (-40, 37, 0), (-9, -37, 2), (9, -37, 2),
-                      (-23, -8, 1), (23, -8, 3), (0, 29, 0), (23, 50, 3), (36, 44, 1)):
+                      (-23, -8, 1), (23, -8, 3), (0, 29, 0), (23, 50, 3), (36, 44, 1), (17.2, 66, 1), (36, 61, 3), (17.2, 82, 1), (36, 77, 3)):
         with part('p'): street_lamp(x, y, r)
     # ---- the green: a playground, benches, a path across, bins
     with part('p'):
@@ -1551,7 +1555,7 @@ def site():
     for (x, y, h) in ((-18, -4, 8.5), (3, -2, 7.5), (16, -14, 9.0), (-2, -24, 6.5), (17, 0, 6.0), (-45, -52, 9.0), (-40, -47, 7.0), (44, -48, 8.0), (50, -56, 7.0),
                       (42, 42, 8.0), (48, 52, 9.0), (40, 56, 7.0), (-48, 33.5, 0), (15, -34.5, 0)):
         if h > 0 and not LOD: M.TXT.append('plant tree %.3f 0 %.3f %.1f out' % (x, -y, h))
-    for (a0, b0, a1, b1) in ((-21.6, 4.2, 21.6, 5.0), (-21.9, -27.6, -21.2, -4), (36.2, 38.3, 37.0, 59), ):
+    for (a0, b0, a1, b1) in ((-21.6, 4.2, 21.6, 5.0), (-21.9, -27.6, -21.2, -4), (36.2, 38.3, 37.0, 46.4), (36.2, 49.6, 37.0, PARK_END), ):
         if not LOD: M.TXT.append('planter %.3f %.3f %.3f %.3f 0 out hedge' % (a0, -b1, a1, -b0))
     # ---- the residents' ways (src/npc: World::add_site): round the pavements, across the green
     ring = [(-23, 29), (0, 29), (23, 29), (23, 0), (23, -29), (0, -29), (-23, -29), (-23, 0)]
@@ -1561,7 +1565,7 @@ def site():
         NAV.append('node %s %.3f %.3f %.3f' % (nm, x, ZP - 0.06, -y))
     for (a, b) in (('g0', 'r5'), ('g0', 'g1'), ('g0', 'g2'), ('g2', 'r6'), ('g1', 'g3'), ('g3', 'r3'), ('w0', 'r0'), ('e0', 'r2')): NAV.append('link %s %s' % (a, b))
     for (x, y, yaw) in ((-12, -19.5, 0.3), (-11, -18.6, 2.6), (-12.9, -18.4, -2.2), (5, -1, 1.0), (5.9, -0.2, -2.2), (4.6, 0.3, 2.9),
-                        (28.5, 46, 1.2), (29.2, 47, -1.9), (27.6, 47.2, 2.4)):
+                        (39.0, 51.0, 1.2), (39.7, 52.0, -1.9), (38.2, 52.2, 2.4)):
         NAV.append('spot group %.3f %.3f %.3f %.4f' % (x, 0.02 if abs(x) < 22 else ZA, -y, yaw))
     for (x, y, yaw) in ((-16, -8, 1.57), (-3, -15, -1.57), (9, -12, 1.57), (-41, 37, 3.14), (44, -53, 1.57), (12, 29, 0.0), (-12, -29, 3.14), (31, 20, -1.57)):
         NAV.append('spot terrace %.3f %.3f %.3f %.4f' % (x, 0.02 if (abs(x) < 22 and abs(y) < 28) or abs(x) > 40 else ZP, -y, yaw))

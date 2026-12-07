@@ -31,7 +31,9 @@ constexpr float kDanceFrom = 60.0f, kDanceTo = 150.0f;
 // THE GUESTS' CARS (npc/beach_cars.h, npc_beach.cpp): the first kDayCars x kCarSeats day guests and the first
 // kEveningCars x kCarSeats evening guests come by car, three to a car; the others live in the quarter and walk.
 // Who shares a car shares its hours: their key (hours_of's k) is kCarKey + the car's number.
-constexpr int kDayCars = 4, kEveningCars = 2, kCars = kDayCars + kEveningCars, kCarSeats = 3;
+// (2026-12-07, the owner: "make the parking lot above bigger. make people actually use it": 7 and 5 cars, 4 and 2 before -
+//  the car park has 14 guests' bays now, 4 before; npc::kMaxAgents and the protocol went up with them)
+constexpr int kDayCars = 7, kEveningCars = 5, kCars = kDayCars + kEveningCars, kCarSeats = 3;
 constexpr uint32_t kCarKey = 1000u;
 // The car guest number i of his kind comes in (0 .. kCars - 1), -1 = on foot; `cars`: how many cars there are bays for.
 inline int car_of(int who, int i, int cars = kCars) {

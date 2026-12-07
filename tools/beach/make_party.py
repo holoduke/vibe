@@ -20,8 +20,8 @@ ROOT = os.path.dirname(os.path.dirname(_here))
 OUT = os.path.join(ROOT, 'assets', 'beach')
 PREVIEW = '--' in sys.argv and 'preview' in sys.argv[sys.argv.index('--') + 1:]
 
-SLOPE = 5.8 / 86.0
-def ground(x): return -min(max(x, 0.0), 86.0) * SLOPE          # (make_beach.py ground(), east of the stairs)
+SLOPE = 11.6 / 232.0             # (make_beach.py SLOPE - 1 in 20 since 2026-12-07)
+def ground(x): return -min(max(x, 0.0), 232.0) * SLOPE          # (make_beach.py ground(), east of the stairs)
 DZ = 0.35                                                       # the deck's top
 SZ = DZ + 0.22                                                  # the stage's top
 TRUSS, GLOW, BAMBOO, EMBER = 'truss', 'glow', 'bamboo', 'ember'  # the new materials (places/beach.cpp)

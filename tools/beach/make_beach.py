@@ -7,7 +7,7 @@
 #
 # Blender space: X east (toward the sea), Y north, Z up. Origin: the foot of the stairway at the top
 # of the sand - home (2018, 23.0, 2667), engine/beach.h kOrigin, `place beach` of assets/world/home.places.
-# THE GROUND is the game's (a `ground slope` there): 1 in 14.83 down to the east from the origin; the
+# THE GROUND is the game's (a `ground slope` there): 1 in 20 down to the east from the origin; the
 # bluff behind (x < 0) as PROFILE below - heights the game printed along the stairway's line
 # (VIBE_DUMP_MAP=...,1966,2659,2022,2675,1). If the place or its slope is moved, print them again.
 # Game coordinates: x = X, y = Z, z = -Y (as every model here).
@@ -22,16 +22,19 @@ OUT = os.path.join(os.path.dirname(os.path.dirname(_here)), 'assets', 'beach')
 os.makedirs(OUT, exist_ok=True)
 R = random.Random(20261206)
 
-SLOPE = 5.8 / 86.0
+SLOPE = 11.6 / 232.0             # (1 in 20 since 2026-12-07: engine/beach.h kSlopeLowX; 1 in 14.83 before)
 SEA = 19.9 - 23.0                 # the sea's level from the origin
-WATER_X = -SEA / SLOPE            # where it meets the sand: 46 m out
+WATER_X = -SEA / SLOPE            # where it meets the sand: 62 m out
 # the bluff along the stairway: (x from the origin, height from the origin)
 PROFILE = [(-52.0 + 2.3333 * i, h - 23.0) for i, h in enumerate(
     (48.5, 48.5, 48.5, 48.3, 47.8, 46.9, 45.7, 44.3, 42.7, 40.9, 39.0, 37.3, 35.6, 34.2, 33.2, 31.9, 30.8, 29.9, 28.5, 26.5, 24.7, 23.5, 23.0))]
 
 
+SHORE_X, SHORE_K = 2088.0 - 2018.0, 0.04       # THE SHOREFACE (engine/beach.h shore_ground): the bed bends down from here
+
+
 def ground(x):
-    if x >= 0.0: return -min(x, 86.0) * SLOPE
+    if x >= 0.0: return -min(x, 232.0) * SLOPE - (SHORE_K * (x - SHORE_X) ** 2 if x > SHORE_X else 0.0)
     if x <= PROFILE[0][0]: return PROFILE[0][1]
     for (x0, h0), (x1, h1) in zip(PROFILE[:-1], PROFILE[1:]):
         if x <= x1: return h0 + (h1 - h0) * (x - x0) / (x1 - x0)
@@ -49,6 +52,9 @@ def lay(g, tris, O, U, V, lift=0.0):
         tri(g, *[O + U * p[0] + V * p[1] + n * lift for p in t])
 
 
+exec(open(os.path.join(_here, 'dressing.py')).read())       # (2026-12-07: the lanterns, the neon, the info board, more dressing, the dunes)
+
+
 # ------------------------------------------------------------------------------------------------ stairway
 def stairway():
     """Timber stairs down the bluff, on the ground's own line, from the quarter's edge to the sand; a
@@ -58,13 +64,26 @@ def stairway():
     with zone('stair'):
         # the path on the bench: planks across, two bearers under them
         xa = -66.5
+        # (2026-12-07: the path stands on short posts, its boards 26 cm over the bench - laid 9.5 cm over it, the first
+        #  metres from the car park were under the ground as drawn: its relief and the paving's feather; at the stair
+        #  head it comes down to the treads' 9.5 cm; a step at the car park's end)
+        lift = lambda x: 0.095 + 0.17 * min(1.0, max(0.0, (x0 - 0.3 - x) / 4.0))
+        top = lambda x: ground(x) + lift(x)
         n = int(round((x0 - xa) / 0.145))
         for i in range(n):
             x = xa + 0.145 * i
             w = 0.128 + R.uniform(-0.004, 0.004)
-            cbox(WOOD, (x, -Wd / 2 + R.uniform(-0.012, 0.012), ground(x) + 0.055), (x + w, Wd / 2 + R.uniform(-0.012, 0.012), ground(x) + 0.095), 0.006)
-        for s in (-0.6, 0.6): box(DARK, (xa, s - 0.05, PROFILE[0][1] - 0.1), (x0, s + 0.05, PROFILE[0][1] + 0.055))
-        BOX((xa, -Wd / 2, PROFILE[0][1] - 0.3), (x0, Wd / 2, PROFILE[0][1] + 0.095))
+            cbox(WOOD, (x, -Wd / 2 + R.uniform(-0.012, 0.012), top(x) - 0.04), (x + w, Wd / 2 + R.uniform(-0.012, 0.012), top(x)), 0.006)
+        xs_ = [xa + 0.1 + 2.0 * k for k in range(int((x0 - xa) / 2.0) + 1)] + [x0 - 0.1]
+        for s in (-0.6, 0.6):
+            for a, b in zip(xs_[:-1], xs_[1:]): beam(DARK, (a, s, top(a) - 0.1), (b, s, top(b) - 0.1), 0.1, 0.12, 0.006)
+            for a in xs_: cbox(DARK, (a - 0.05, s - 0.05, ground(a) - 0.5), (a + 0.05, s + 0.05, top(a) - 0.16), 0.008, along=(0, 0, 1))
+        cbox(WOOD, (xa - 0.34, -Wd / 2, top(xa) - 0.2), (xa - 0.02, Wd / 2, top(xa) - 0.135), 0.008, along=(0, 1, 0))       # the step up from the car park
+        box(DARK, (xa - 0.05, -Wd / 2 + 0.05, ground(xa) - 0.3), (xa - 0.02, Wd / 2 - 0.05, top(xa) - 0.04))
+        BOX((xa - 0.34, -Wd / 2, ground(xa) - 0.3), (xa, Wd / 2, top(xa) - 0.135))
+        for k in range(4):
+            a, b = xa + (x0 - xa) * k / 4, xa + (x0 - xa) * (k + 1) / 4
+            BOX((a, -Wd / 2, ground(b) - 0.3), (b, Wd / 2, min(top(a), top(b))))
         DECK(xa, -Wd / 2, 0.0, Wd / 2)                         # (the path and the stairs down to the sand: no grass through them)
         # the treads: each as low as the ground lets it, never more than 19 cm under the last
         tops, x, top = [], x0, ground(x0) + 0.095
@@ -100,7 +119,7 @@ def stairway():
             x, top = tops[k]
             lamp_post(x + 0.1, Wd / 2 + 0.22, ground(x) - 0.5, top + 2.5)
         # the nav: the car park's edge, the head, the flights, the foot
-        NODE('town', (-65.5, 0.0, PROFILE[0][1] + 0.1))
+        NODE('town', (-65.5, 0.0, PROFILE[0][1] + 0.265))
         NODE('head', (x0, 0.0, PROFILE[0][1] + 0.1), 'town')
         NODE('pk', (-66.2, -10.6, PROFILE[0][1] + 0.1), 'town')      # (the car park's side: the guests' cars - src/npc)
         prev = 'head'
@@ -894,10 +913,7 @@ def bar():
                     lay('ink_w', text(s, 0.12 + 1.5 * col, 0.36 - 0.125 * row, 0.052), Ob, U, V, 0.004)
             # the name over the front eave, on a driftwood board, both faces
             Ob = Vector((BAR_X1 + OV - 0.75, cy - 2.2, z + EAVE + 0.54))      # (it stands on the thatch, which is 0.3 m thick there: bar_roof.py)
-            cbox(WOOD, (Ob.x - 0.03, Ob.y - 0.1, Ob.z - 0.08), (Ob.x + 0.03, Ob.y + 4.5, Ob.z + 0.62), 0.015)
-            lay('ink_w', text('THE TIDELINE', 2.2, 0.2, 0.3, 0.5), Ob + Vector((0.032, 0.0, 0.0)), (0, 1, 0), (0, 0, 1), 0.003)
-            lay('ink_y', text('beach bar', 2.2, 0.03, 0.11, 0.5), Ob + Vector((0.032, 0.0, 0.0)), (0, 1, 0), (0, 0, 1), 0.003)
-        for y in (Ob.y + 0.5, Ob.y + 3.9): beam(DARK, (Ob.x - 0.05, y, Ob.z + 0.55), (Ob.x - 0.95, y, Ob.z + 0.2), 0.04, 0.05)
+            neon_roof(Ob)      # (2026-12-07: the name in neon on a dark board, where a driftwood board with painted letters was - dressing.py)
         # lamps under the roof: four hanging lamps with woven shades
         for (lx, ly) in ((6.2, -24.4), (6.2, -19.6), (9.9, -24.4), (9.9, -19.6)):
             tube('p_black', (lx, ly, z + 2.55), (lx, ly, z + 3.6), 0.006, 0.006, 4, caps=False)
@@ -1376,10 +1392,6 @@ def sand_fence(x0, y0, x1, y1, seed):
             s = (i + 0.5) / n; b = P(s, -0.05 + 0.06 * rr.random())
             lean = Vector((rr.uniform(-0.06, 0.1), rr.uniform(-0.05, 0.05), rr.uniform(0.95, 1.12)))
             beam(WOOD if i % 4 else DARK, b, b + lean, 0.042, 0.012, 0.0)
-    with zone('dunes'):       # the drift against it
-        for k in range(3):
-            s = (k + 0.5) / 3; c = P(s, -0.25)
-            blob('sand', (c.x - 0.5, c.y, c.z), 1.3, L / 5.0, 0.5, seed + k, 10, 5, 0.1, bottom=-0.3)
 
 
 def rope_fence(pts):
@@ -1404,10 +1416,12 @@ def aisle_node(ax, y):
 
 
 def build():
-    stairway()
+    tops = stairway()
+    path_lights(tops)
+    neon_gate()
     boardwalk()
     deck(); bar(); lounge()
-    cabins(2.2, 4.2); beach_sign(2.6, -2.6, 20.0); surf_rack(15.5, 5.6, 0.0)
+    cabins(2.2, 4.2); info_board(4.0, -3.3, 180.0); surf_rack(15.5, 5.6, 0.0)
     with zone('cabins'):
         bin_(1.6, 1.6); bin_(13.6, -3.0); bin_(23.2, 1.4)
     tower(31.0, 11.5)
@@ -1484,14 +1498,9 @@ def build():
     for i, c in enumerate(('p_yellow', 'p_orange', 'p_red', 'p_lime')): kayak(27.5 + 0.2 * i, -59.6 - 1.15 * i, 4.0 + 3.0 * i, c)
     # the ends of the bay: rocks; the dunes along the bluff's foot with a rope before them
     rocks(45.0, 40.0, 18, 5, 8.0); rocks(50.0, 35.0, 6, 6, 3.5); rocks(44.0, -124.5, 20, 7, 9.0); rocks(50.0, -119.0, 6, 8, 3.5)
-    rr = random.Random(11)
-    y = 38.0
-    fence_n, fence_s = [], []
-    while y > -124.0:
-        rx, ry, h = rr.uniform(3.4, 5.2), rr.uniform(5.0, 8.0), rr.uniform(0.7, 1.35)
-        if not (-39.5 < y < 16.5): dune(1.6 + rr.uniform(-0.6, 0.8), y, rx, ry, h, rr.randrange(9999))
-        y -= ry * 0.8
-    sand_fence(4.6, 20.0, 5.2, 33.0, 1); sand_fence(5.0, -44.0, 4.4, -58.0, 2); sand_fence(4.8, -84.0, 5.4, -97.0, 3)
+    dune_field()          # (2026-12-07: ridges with a windward and a lee slope, not a row of balls - dressing.py)
+    decoration()          # (2026-12-07: driftwood, rescue posts, flags, the net rack, deck chairs, paddle boards, kegs, palms in pots - dressing.py)
+    sand_fence(7.0, 20.0, 7.3, 33.0, 1); sand_fence(7.2, -44.0, 6.9, -58.0, 2); sand_fence(7.0, -84.0, 7.3, -97.0, 3)
     rope_fence([(8.0, 14.5 + 3.4 * k) for k in range(8)]); rope_fence([(8.0, -38.5 - 3.4 * k) for k in range(26)])
 
 

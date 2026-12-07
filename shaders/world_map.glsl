@@ -248,6 +248,7 @@ float wm_height_land(float a, vec2 wp, float wl) {
 // The launch site: a level terrace on the coast east of home (the rocket's pad stands on it;
 // src/engine/terrain.cpp wm::pad and kLaunchSite* in terrain.h - keep in step).
 #include "quarry_region.glsl"   // (the sandstone quarry: its pit, benches, ramp, yard - src/engine/quarry.h; a `ground feature`, number 1)
+#include "beach_shore.glsl"     // (Shoreside beach's shoreface: its bed curves away into the deep - src/engine/beach.h shore_ground; a `ground feature`, number 2)
 // THE LEVEL'S GROUND SHAPES (src/engine/world_places.h; assets/world/home.places `ground`):
 // the terraces a level's places lay over the formula - the launch site's, the tower's and the
 // hospital's were functions here (wm_pad, wm_tower) with their numbers typed in. Now the
@@ -266,6 +267,7 @@ float wm_stamps(float h, vec2 wp) {
         vec4 hb = scene.stamp_hb[i], p0 = scene.stamp_p0[i];
         if (p0.x > 3.5) {              // a feature: ground by a rule of its own, known by its number (places::Registry::feature)
             if (int(p0.y + 0.5) == 1) h = qr_ground(h, wp);
+            else if (int(p0.y + 0.5) == 2) h = bs_ground(h, wp);
             continue;
         }
         if (p0.x > 2.5) continue;      // (a `woods` entry: wm_level_woods)
