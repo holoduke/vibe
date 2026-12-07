@@ -288,3 +288,61 @@ A side-by-side test of the generator we use against a second one, on the same te
 - **Pictures**: `bash tools/anim/strips.sh <shot> <turn deg> <clip,clip,...> BUILD=<you> VIBE_ANIM_ASSET=...` - the body in front of the camera shows each clip as cooked (sampled straight: no blending, no feet fitted, no life layers) at six moments, one picture each (`VIBE_BODY_CLIP`, `_POSES`, `_HOLD`, `_FROM` in player_body.cpp, with `VIBE_SHOT_SEQ`); it stands on the ground where it is, not at the camera's feet.
 - **Numbers**: `perl tools/anim/motion_metrics.pl [--flat=<m>] <bvh ...>` on the 22-joint BVH: foot slide while planted, sinking below the level the cook puts on the ground, joints past a human range (knee sideways / over-straight, elbow out of its plane, wrist, head), shake of the upper body. `--flat` is the model's toe-below-ankle on a flat foot (HY-Motion 0.036, the SOMA body 0.048).
 - Results, pictures and the ranking: the report of 2026-12-07 (pictures `build/trshot/motion_cmp_*.png`, not kept in the repo).
+
+## The bar clips (2026-12-07): made with the second model, with constraints
+
+The owner: the people at the bar look "sometimes very unnatural". The stool clips (`bar_sit`, `bar_talk`, `bar_idle`) were
+text-to-motion takes on a chair-height seat (hips 0.50 m over the ankles: in the game the legs hung down past the stool to
+the floor, the hips slid off its front) and `bar_talk` sat hunched over the counter (30 degrees); the beach bar's
+bartender (`npc_world.cpp` stand style 12: `wk_mix`, `wk_slice`, `till` by turns) played two capture takes of mime
+(`wk_mix` began in a T-pose, the legs wide). Now all five are takes of the second model of "Comparing generators" above, made
+against the game's real bar:
+- **The bar, measured** (`tools/beach/make_beach.py stool()` / `bar()`, the station's by the same rule): the stool's seat
+  0.78 m up, the counter's top 1.08 m, its near edge 0.47 m in front of the stool's middle, the foot rail 0.18 m up 0.53 m
+  in front; the game plays a stool clip with the hips 0.10 m over the seat and 8 cm toward the counter (`npc_world.cpp`
+  "AT THE BAR"), and the rest layer puts a hand near the counter on it 6 - 16 cm past the edge. The bartender stands 0.34 m
+  behind the inner edge of the top (0.50 m from its board).
+- **Made by** `C:\Users\gillis\dev\kimodo\vibe_bar.py --out <dir> --seeds 11,23,37,51,67` (outside the repo; its clip
+  table holds the texts and the constraints), joint positions every 5 frames in the generator's frame (hips at x = z = 0,
+  facing +z, floor at 0):
+  - every stool clip: the hips (0, 0.88, 0), the ankles over the rail (+-0.12, 0.28, 0.36); the trunk straight at a lean
+    (chest, neck and both shoulders where the model's own upright trunk has them, turned forward: `bar_idle` 15 degrees,
+    `bar_sit` 10, `bar_talk` 8 every 10 frames); `bar_idle` both wrists on the top (+-0.13, 1.115, 0.50); `bar_sit` the left
+    wrist there, the right on the top for frames 0 - 70 and 175 - 240 and at the mouth (-0.08, 1.37, 0.21) for 112 - 132
+    (the drink); `bar_talk` the left wrist on the top, the right free (it gestures; the head and shoulders turn).
+  - the bartender: the feet planted, the hips 0.98 m; `wk_mix` both wrists on the top (0.45 m out) at the start and end,
+    shaking in front of the chest (1.33 / 1.43 m by turns every 8 frames) between, the right hand pouring at the top;
+    `wk_slice` the left wrist holding the fruit on the board, the right going 1.13 / 1.20 m by turns (the knife). Trunk
+    10 / 14 degrees every 10 frames.
+  - the loop: a second pass with the whole body at the last two frames as the first pass had it at its first two;
+    then `perl tools/anim/loop_close.pl` spreads what is left of the seam (2 - 10 cm) over the last 1.5 s - the last
+    frame IS the first.
+  Tried and dropped: the elbows on the counter as well (the model rounded the back over the counter again, 35 - 48
+  degrees, and missed the elbows by 10 - 13 cm - with the edge 0.39 m ahead of the hips the forearms cannot lie on the top
+  without leaning that far); the head held too (it fought nodding and turning: neck past range); text and hands alone
+  (24 - 43 degrees - the model leans on a counter whatever the text says).
+- **Chosen** (`kimodo_out/bar6`, numbers by `motion_metrics.pl`, which now also gives the trunk's lean, the hips' height
+  and a loop's seam; stick-figure sheets `vibe_animbench <asset> sheet`): `bar_idle` seed 51, `bar_sit` 11, `bar_talk` 51,
+  `wk_mix` 37 and `wk_slice` 37 with the model's foot clean-up. In `C:/Users/gillis/dev/mocap/hy_actions` under the
+  clips' names (so no code change); `wk_mix` / `wk_slice` moved out of `cmu_actions`. The old files:
+  `C:/Users/gillis/dev/mocap/hy_actions_old/` (README there says how to undo).
+
+| clip | lean deg (world / cook) | hips over ankles m | seam cm | joints past range % | upper-body shake mm |
+|---|---|---|---|---|---|
+| `bar_idle` old -> new | 7 / 22.4 -> 17 / 20.6 | 0.50 -> 0.58 | 3.0 -> 0 | 100 (knee) -> 0 | 0.22 -> 1.49 |
+| `bar_sit` | 4 / 15.1 -> 12 / 14.7 | 0.52 -> 0.60 | 5.8 -> 0 | 100 (knee) -> 0 | 0.40 -> 1.15 |
+| `bar_talk` | 29 / 30.1 -> 11 / 12.5 | 0.51 -> 0.58 | 7.2 -> 0 | 100 (elbow) -> 0 | 0.74 -> 0.89 |
+| `wk_mix` | - / 6.0 -> 5 / 6.8 | standing | (T-pose frame) -> 0 | - -> 0 | - -> 1.35 |
+| `wk_slice` | - / 4.0 -> 11 / 14.0 | standing | - -> 0 | - -> 0 | - -> 0.71 |
+
+  (world: hips -> neck from upright; cook: `VIBE_COOK_LEAN`, forward in the body's frame.) The old stool clips' small
+  world lean hid a rounded upper back; the new ones lean a little more as a whole and keep the back straight.
+- **Cooked** with the whole line (it gives the committed asset byte for byte with the old takes; 277 clips, the dances and
+  the groups' loops among them):
+  `build/vibe_animcook.exe C:/Users/gillis/dev/mocap/100style/100STYLE assets/character/soldier_fp.qchar assets/character/soldier.qanim --cmu C:/Users/gillis/dev/mocap/cmu/bvh --actions C:/Users/gillis/dev/mocap/hy_actions --cmu-actions C:/Users/gillis/dev/mocap/cmu_actions --loco C:/Users/gillis/dev/mocap/hy_loco --dance C:/Users/gillis/dev/mocap/hy_dance --loops C:/Users/gillis/dev/mocap/hy_loops`
+- **The bartender's gestures**: her life layer scratched her head / rubbed her neck over the shaker (`fidgets` 1.0 for
+  everybody standing) - the forearm went through her head. `npc_world.cpp`: style 12 has no fidgets.
+- Pictures: `build/trshot/barclips_before_*.png` / `barclips_after_*.png` (beach bar at 19.8 h, close / side / 3-4 / the
+  bartender; the station's diner). Not done: the generated hands meet the top only within ~5 cm (the rest layer places
+  them); a stool clip in the station's diner is the same clip (same geometry); the provenance string the cook writes for
+  `--actions` still names the first generator.

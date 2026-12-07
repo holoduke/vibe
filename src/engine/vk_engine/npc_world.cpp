@@ -1931,6 +1931,7 @@ void VulkanEngine::npc_pose(float dt) {
                 if (v.style < 5 && stood_a_while && (!loop_nm || is("look_hips") || is("look_far")) && turn2 == 0) { layer_nm = have("look_around") ? "look_around" : "look_crossed"; layer_mask = anim::LayerMask::Head; }
                 if (v.style == 6) fidgets = 0.5f;
                 if (v.style == 5 || v.style == 7) fidgets = 0.3f;
+                if (v.style == 12) fidgets = 0.0f;      // (the bartender's hands are at work - 2026-12-07: a head scratch / neck rub over the shaker put the forearm through her head)
                 if (npc::mood_of(v.mood) != npc::Mood::Calm) { fidgets = 0.0f; layer_nm = nullptr; }
                 if (npc::mood_of(v.mood) == npc::Mood::Hide) { layer_nm = "st_scared"; layer_mask = anim::LayerMask::UpperBody; free_hands = 0; }
             } else if (v.pose == npc::Pose::Walk && std::abs(v.speed) > 0.3f) {

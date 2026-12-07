@@ -14,6 +14,9 @@
 #                  `worst` = the joint and how far past (deg)
 #   jitter   mm    RMS of the upper body's joints (chest, neck, head, shoulders, elbows, wrists) against
 #                  their 5-frame moving average: shaking a smooth motion does not have
+#   lean     deg   the trunk's mean angle from upright, hips -> neck (the "hunched at the bar" check)
+#   hips     m     the hips' mean height over the lower ankle (a stool's sitter: seat + ~0.1 m over the rail/floor)
+#   seam     cm    the largest jump of a joint (seen from the hips) between the last frame and the first: a loop's seam
 # A sitting or lying clip has no planted feet in this sense: its slide/sink say little.
 use strict; use warnings;
 my $D = atan2(1,1) / 45;
@@ -64,7 +67,7 @@ sub load {
 
 my $flat;      # --flat=<m>: a flat foot's toe joint below its ankle, measured on a quiet standing frame of the model
 if (@ARGV && $ARGV[0] =~ /^--flat=(\S+)/) { $flat = $1; shift @ARGV; }
-print join("\t", qw(clip frames slide_cm/s planted% sink_cm sink% limits% worst jitter_mm)), "\n";
+print join("\t", qw(clip frames slide_cm/s planted% sink_cm sink% limits% worst jitter_mm lean_deg hips_m seam_cm)), "\n";
 for my $f (@ARGV) {
     my $m = load($f);
     my %i = %{$m->{idx}};
@@ -127,7 +130,22 @@ for my $f (@ARGV) {
     for my $t (2..$N-3) { for my $j (@ub) { for my $a (0..2) {
         my $avg = 0; $avg += $P[$_][$j][$a] for $t-2..$t+2; $avg /= 5;
         my $r = $P[$t][$j][$a] - $avg; $js += $r*$r; $jn++; } } }
+    # ---- posture and loop ----
+    # lean: the trunk's mean angle from upright (hips -> neck); hips: the hips' mean height over the lowest ankle;
+    # seam: the largest distance of a joint between the last frame and the first, both seen from the hips (a loop's jump)
+    my ($ls, $hs) = (0, 0); my $hip = $i{$m->{name}[0]};
+    for my $t (0..$N-1) {
+        my @d = map { $P[$t][$i{Neck}][$_] - $P[$t][$hip][$_] } 0..2;
+        $ls += acos($d[1] / (sqrt($d[0]**2 + $d[1]**2 + $d[2]**2) || 1)) / $D;
+        $hs += $P[$t][$hip][1] - $low[$t];
+    }
+    my $seam = 0;
+    for my $j (0..$#{$m->{name}}) {
+        my $s2 = 0; $s2 += (($P[$N-1][$j][$_] - $P[$N-1][$hip][$_]) - ($P[0][$j][$_] - $P[0][$hip][$_]))**2 for 0..2;
+        $seam = sqrt($s2) if sqrt($s2) > $seam;
+    }
     (my $clip = $f) =~ s{.*[/\\]}{}; $clip =~ s/\.bvh$//;
-    printf "%s\t%d\t%.1f\t%.0f\t%.1f\t%.0f\t%.0f\t%s\t%.2f\n", $clip, $N, $sln ? 100 * $sl / $sln : 0, $tot ? 100 * $sln / $tot : 0,
-        100 * $sink, 100 * $sinkn / $N, 100 * $bad / $N, $wv > 0 ? sprintf('%s +%.0f', $wn, $wv) : '-', $jn ? 1000 * sqrt($js / $jn) : 0;
+    printf "%s\t%d\t%.1f\t%.0f\t%.1f\t%.0f\t%.0f\t%s\t%.2f\t%.0f\t%.2f\t%.1f\n", $clip, $N, $sln ? 100 * $sl / $sln : 0, $tot ? 100 * $sln / $tot : 0,
+        100 * $sink, 100 * $sinkn / $N, 100 * $bad / $N, $wv > 0 ? sprintf('%s +%.0f', $wn, $wv) : '-', $jn ? 1000 * sqrt($js / $jn) : 0,
+        $ls / $N, $hs / $N, 100 * $seam;
 }
