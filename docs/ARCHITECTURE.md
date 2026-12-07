@@ -128,7 +128,7 @@ A new file goes into the folder of its subject and into `CMakeLists.txt` with th
 |---|---|---|
 | `cube.frag` (+ `cube.vert`) | every mesh: castle walls, towers, props, trees, mesh terrain. Built 3x: forward, `cube_gbuf` (G-buffer only, the normal case), `cube_gbuf_terrain` | `cube_surface_helpers.glsl`, `cube_noise_rays.glsl`, `cube_wall_relief.glsl`, `cube_main_terrain.glsl`, `cube_main_surfaces.glsl`, `cube_main_forward_lighting.glsl` |
 | `terrain_raymarch.frag` | the raymarched ground AND the water (built twice, `VIBE_WATER`) | `terrain_rm_noise_road.glsl`, `terrain_rm_pebbles.glsl`, `terrain_rm_heightfield.glsl`, `terrain_rm_shading_helpers.glsl`, `terrain_rm_water.glsl` |
-| `deferred_lighting.frag` | sun, shadows, AO, GI for everything in the G-buffer | |
+| `deferred_lighting.frag` | sun, shadows, AO, GI for everything in the G-buffer (the flat ambient only where light gets in: "A closed room is dark") | |
 | `grass_raymarch.frag` | the lawn (raymarched blades) | `grass_blades.glsl` |
 | `scatter.vert/.frag` | small plants, flowers, loose stones, water lilies | `rock_sdf.glsl` |
 | `veg_cull.comp` | tree culling + LOD on the GPU | |
@@ -7005,3 +7005,45 @@ over the access road into the junction. **Protocol 47.**
   1-4, up/down + A / Enter); Esc / pad B leave. *Multiplayer*: local only; on a client the host is NOT told she is busy
   (no message for it) - she may walk off and the talk ends. Hooks: `VIBE_TEST_TALK`, `VIBE_TEST_TALK_PICK`,
   `VIBE_TEST_TALK_SHOTS`, `VIBE_LOG_TALK`.
+
+## A closed room is dark (2026-12-07, agent "indoor")
+
+The owner, in the castle keep (the little house in the courtyard, `game/level.cpp` "Keep (donjon)", door in
+`assets/doors/castle.doors`): "at night with the door closed it's pitch black; during the day with the door closed
+there is still ambient light - why? It's completely shut."
+
+- **Measured** (`deferred_lighting.frag`, the owner's settings, 1280x720 picture mean, 0..255): shut by day 2.4, the
+  same room with its door open 4.5, shut at night 0.0. With `ambient_strength 0` the shut room fell to 0.4, with
+  `gi_strength 0` to 1.1, with both 0.1. The light was not in the tone mapping (auto exposure is off in the owner's
+  settings) and not a hole: the bounce rays' sky visibility in the shut room was 0 everywhere and the closed door
+  is in the ray-tracing scene (mask 0xBF, bit 0x04 included).
+- **Cause**: the flat ambient (`scene.ambient` = `ground_ambient` x the day's fill, and the sky term) stands for light
+  that came in from outside and bounced about, but it was put on every surface whatever surrounded it: the ground
+  term floored at 18 - 40 % (`ground_atten`), the sky term at 6 % (`sky_factor`), deliberately ("a windowless room
+  still has a hint of light", 2026-05) - and every bounce ray's hit took 0.6 x `scene.ambient` too, and the radiance
+  cache held each surface's lit colour with its ambient in it. So a shut room lit itself by day. `ao_floor` (0.335) is
+  NOT part of it: the deferred pass does not read it (its own AO floor is 0.05); it is the forward / terrain shaders'.
+- **Fix**: the bounce rays no longer carry any flat ambient (not at the hit, not in the second bounce, not in the
+  radiance cache: `rc_store` leaves out `ambient_term` and the bounce rays' share `gi_inj`). What they bring is then
+  only light that really arrives - sky, sunlit or lamp-lit surfaces, the lit room itself. Its accumulated brightness
+  over the sky's, `o_ratio`, gives `open_k` = smoothstep over log2 between 1e-4 and 1e-3 (the shut keep < 5e-5; its
+  open door gives the far walls 2e-4 .. 1e-3; outdoors > 0.1). `ambient_strength` is scaled by `open_k` (so both
+  floors, the specular environment and the reflections' hit light), and the bounce rays' old flat share is added
+  back gated: `(1 - sky_vis) x 0.35 x open_k x scene.ambient x gi_strength`. Where no bounce light is traced (the
+  terrain, `gi_samples 0`) `open_k` stays 1: as before.
+- **Why the radiance cache must not hold the ambient**: with it in, a room whose door was shut kept lighting itself
+  through the cache (mean 4.2 a minute after the door shut, against 0.6 shut from the start) - a loop of ambient
+  -> wall -> cache -> bounce -> `open_k` -> ambient. Without it the room goes dark within a second or two.
+- **After** (same views): keep shut by day 0.6 (what is left is the gun, a gap at the door frame and specular glints),
+  shut a minute after being open 0.6, night 0.0, door open 5.5 (was 4.5: the open room is a little brighter - the
+  bounce rays' flat share is no longer cut by the cache's floors), the courtyard outside 71.1 (71.5), the office
+  115.3 (115.2), a Shoreside bedroom (house 3) 107.6 (108.8). Tried and dropped: the bounce rays' share taken from the
+  pixel's own `ambient_combined` - the open keep 3.1 and shaded walls outdoors 3 % darker.
+- **Cost**: the lighting pass 0.64 -> 0.67 ms (courtyard), 1.60 -> 1.67 (office), 1.55 -> 1.65 (bedroom), this PC at
+  1280x720, 10 samples each - a few ALU ops and a log2 per pixel; the difference is near the run-to-run spread.
+- **Not done / open**: the forward path (`cube_main_forward_lighting.glsl`, `ao_floor`) and the raymarched terrain's
+  own GI are unchanged (neither lights a room's inside). The screen march (`lp_screen_march`, off by default) returns
+  last frame's lit picture, ambient included: with it on, a shut room may hold some light. Not looked at: rooms with
+  lamps by day (none are lit by day), a closed car, a cave.
+- **Hook**: `VIBE_TEST_DOOR_AGAIN=<seconds>` presses the key of `VIBE_TEST_DOOR` once more then (a door opened and
+  shut). Pictures: `build/trshot/indoor_*.png` (`B` before, `A` after).

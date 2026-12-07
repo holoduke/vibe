@@ -959,6 +959,9 @@ void dl_main() {
     // ---------------------------------------------------------------
     vec3 gi_indirect = vec3(0.0);
     float sky_vis = 1.0;
+    float open_k = 1.0;        // (how much of the flat ambient this pixel gets: "A CLOSED ROOM IS DARK" below)
+    vec3  gi_inj = vec3(0.0);  // (the bounce rays' flat-ambient share, gated: kept apart so the radiance cache does not hold it)
+    float gi_w = 0.0;          // (gi_strength where bounce light is traced, else 0)
     int N_gi = max(0, scene.rt_flags2.x);
     if (material_id == 3) N_gi = 0;        // terrain skips GI (matches cube.frag)
     float gi_strength = clamp(scene.rt_params2.x, 0.0, 1.0);
@@ -1139,7 +1142,9 @@ void dl_main() {
                         float sgw = sand_ground(hit_pos.xz);
                         if (sgw > 0.001) hit_alb = mix(hit_alb, vec3(0.62, 0.51, 0.37), sgw);
                     }
-                    vec3 hit_light = scene.ambient.rgb * 0.6;
+                    // (no flat ambient at the hit any more: it is added after the history, gated by
+                    //  the light that really arrives - "A CLOSED ROOM IS DARK" below)
+                    vec3 hit_light = vec3(0.0);
                     float n_dot_sun = max(dot(hit_n, L), 0.0);
                     if (n_dot_sun > 0.0 &&
                         !any_hit_m(hit_pos + hit_n * 0.01, L, 200.0, 0x04u)) {
@@ -1220,7 +1225,7 @@ void dl_main() {
                             vec3 b_pos = bro + bdir * bt;
                             vec3 b_n   = lp_hit_normal(bdir);
                             vec3 b_alb = lp_hit_albedo(vec3(0.5));
-                            vec3 b_light = scene.ambient.rgb * 0.6;
+                            vec3 b_light = vec3(0.0);      // (no flat ambient: see hit_light)
                             float b_ndl = max(dot(b_n, L), 0.0);
                             if (b_ndl > 0.0 &&
                                 !any_hit_m(b_pos + b_n * 0.01, L, 200.0, 0x04u)) {
@@ -1236,7 +1241,7 @@ void dl_main() {
                         hit_light += b_rad * (rr_gi ? 0.5 : 1.0);
                     }
                     if (gi_leaf1 && cam_dist < 40.0)
-                        hit_light += 0.2 * (0.5 * scene.ambient.rgb + 0.5 * scene.sky_color.rgb);
+                        hit_light += 0.1 * scene.sky_color.rgb;      // (its flat-ambient half: see hit_light)
                     gi_indirect += hit_alb * hit_light;
                 }
             } else {
@@ -1541,7 +1546,28 @@ void dl_main() {
             if (parity0) imageStore(u_gi_fast0, pix, vec4(fast_new));
             else         imageStore(u_gi_fast1, pix, vec4(fast_new));
         }
+        // ---- A CLOSED ROOM IS DARK (2026-12-07, the owner: "during the day with the door closed there
+        //      is still ambient light - why? It's completely shut.") ----
+        // The flat ambient (scene.ambient, and the sky term's floor below) stands for light that came
+        // in from outside and bounced about. It was added to every surface - and, through the radiance
+        // cache, to every bounce ray's hit - whatever surrounded it, floored so that no pixel went black:
+        // in a shut room by day it was half the light of the same room with its door open (castle keep,
+        // picture mean: 2.4 shut, 4.5 open, 0.0 at night; now 0.6 shut - the gun -, 5.5 open).
+        // The traced bounce light above is what really arrives: through the sky, off sunlit and lamp-lit
+        // surfaces, off the lit room itself (the radiance cache) - and it no longer holds any flat ambient.
+        // Its accumulated brightness, against the sky's, says whether light gets in here at all:
+        // open_k 1 where it does (anything outdoors, a room with an open door or a window), falling to 0 where nothing arrives - a shut room is dark but for its lamps. The flat
+        // ambient (ambient_strength below, so the sky floor and reflections too) and the bounce rays'
+        // share of it are scaled by open_k. Where no bounce light is traced (terrain, gi_samples 0)
+        // open_k stays 1, as before. kOpenLo / kOpenHi: measured, docs/ARCHITECTURE.md "A closed room is dark".
+        {
+            const vec3  kLumO = vec3(0.2126, 0.7152, 0.0722);
+            const float kOpenLo = 1e-4, kOpenHi = 1e-3;      // (shut keep: < 5e-5; its open door lights the far walls 2e-4 .. 1e-3; outdoors > 0.1)
+            float o_ratio = dot(gi_indirect, kLumO) / max(dot(scene.sky_color.rgb, kLumO), 1e-6);
+            open_k = smoothstep(0.0, 1.0, log2(max(o_ratio, 1e-8) / kOpenLo) / log2(kOpenHi / kOpenLo));      // (on a log scale: a doorway's little light already counts)
+        }
         gi_indirect *= gi_strength;
+        gi_w = gi_strength;      // (the flat share, gi_inj, is added below once the ambient is known)
         // sky_vis was assigned the ACCUMULATED value inside the temporal
         // block above; never consume the raw per-frame ray count here.
     }
@@ -1597,7 +1623,7 @@ void dl_main() {
     float cc_Fe = 0.0;
     if (cpaint) { vec2 cdfg = env_brdf_approx(NoV, cc_r); cc_Fe = (0.04 * cdfg.x + cdfg.y) * cc_k; }
     vec3 sky_tint = mix(scene.sky_color.rgb, scene.sun_color.rgb, 0.12);
-    float ambient_strength = clamp(scene.rt_params.z, 0.0, 1.0);
+    float ambient_strength = clamp(scene.rt_params.z, 0.0, 1.0) * open_k;      // (open_k: "A CLOSED ROOM IS DARK" above)
     // ambient.a is `terrain_ao_punch` on the C++ side (descriptors.cpp line
     // 341 packs it there), NOT a strength multiplier. cube.frag does
     // `ambient.rgb * rt_params.z` only — multiplying by `ambient.a` here
@@ -1682,6 +1708,12 @@ void dl_main() {
     float ao_floored = mix(0.05, 1.0, mix(ao * ao, ao, 0.7 * face_down));
     // Diffuse ambient keeps the energy the specular lobe did not take.
     vec3 ambient_term = diff_albedo * (1.0 - F_env) * ambient_combined * ao_floored;
+    // The bounce rays' share of the flat ambient (A CLOSED ROOM IS DARK, above), as it was traced before - a hit
+    // of albedo ~0.5 took 0.6 x scene.ambient, half the rays a second bounce of the same: ~0.35 per ray that
+    // hits - now gated by open_k. (Taken from this pixel's own ambient_combined instead, the shaded walls
+    // outdoors came out 3 % darker than before: measured, docs/ARCHITECTURE.md "A closed room is dark".)
+    gi_inj = (1.0 - sky_vis) * 0.35 * open_k * scene.ambient.rgb * gi_w;
+    gi_indirect += gi_inj;
     // Specular ambient: sky / ground radiance in the reflection direction
     // through the split-sum env BRDF, occluded by sky visibility + AO.
     vec3 spec_ambient;
@@ -2348,12 +2380,15 @@ void dl_main() {
 
     // Radiance cache scatter: ~1 in 8 pixels (rotating per frame) writes
     // its diffuse outgoing radiance into the world-space hash grid that
-    // GI rays read back (rc_lookup above).
+    // GI rays read back (rc_lookup above). Without the flat ambient (ambient_term and the bounce rays'
+    // gi_inj): the cache holds only light that really arrived, so the bounce light read from it says
+    // whether light gets in ("A CLOSED ROOM IS DARK") - with the ambient in it, a room whose door was
+    // shut kept lighting itself (measured: picture mean 4.2 a minute after, against 0.6 shut from the start).
     {
         uvec2 px = uvec2(gl_FragCoord.xy);
         uint sel = rc_pcg(px.x * 1973u + px.y * 9277u + uint(scene.rt_flags.w) * 26699u);
         if ((sel & 7u) == 0u && cam_dist < 400.0)
-            rc_store(world_pos, N, max(lit - spec_ambient, vec3(0.0)));
+            rc_store(world_pos, N, max(lit - spec_ambient - (ambient_term + diff_albedo * gi_inj) * people_shade, vec3(0.0)));
     }
 
     // ---------------------------------------------------------------

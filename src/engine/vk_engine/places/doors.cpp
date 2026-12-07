@@ -21,7 +21,7 @@
 // metres, or the share of its height. paint: a name of kPaints or #rrggbb. frame: 1 = the design's frame is drawn
 // too (0: the building has its own).
 // HOOKS: VIBE_LOG_DOORS=1 lists every door (number, place, design); VIBE_TEST_DOOR=<n>[,<n>...] or `near` (all
-// within 30 m of the eye) presses the key at those doors (`look`: the player's own key, at the door he looks at) two seconds after the start (VIBE_TEST_DOOR_AT=<seconds>: then); VIBE_TEST_DOOR_HOLD=1
+// within 30 m of the eye) presses the key at those doors (`look`: the player's own key, at the door he looks at) two seconds after the start (VIBE_TEST_DOOR_AT=<seconds>: then; VIBE_TEST_DOOR_AGAIN=<seconds>: once more then); VIBE_TEST_DOOR_HOLD=1
 // no door shuts itself (a picture of a door with a closer, open); VIBE_NO_DOORS=1 none.
 #include "engine/vk_engine.h"
 #include "engine/vk_engine/internal.h"
@@ -271,6 +271,9 @@ void VulkanEngine::wdoor_tick(float dt) {
     const glm::vec3 fwd(std::sin(player_.yaw) * std::cos(player_.pitch), std::sin(player_.pitch), -std::cos(player_.yaw) * std::cos(player_.pitch));
     // (the test hook: the key at the doors named, once)
     static const double test_at = [] { const char* e = std::getenv("VIBE_TEST_DOOR_AT"); return e ? std::atof(e) : 2.0; }();
+    // (VIBE_TEST_DOOR_AGAIN=<seconds>: the same key once more then - a door opened and shut again, the light of a room after)
+    static double test_again = [] { const char* e = std::getenv("VIBE_TEST_DOOR_AGAIN"); return e ? std::atof(e) : -1.0; }();
+    if (W.tested && test_again > test_at && W.t > test_again) { W.tested = false; test_again = -1.0; }
     if (!W.tested && W.t > test_at) {
         W.tested = true;
         if (const char* e = std::getenv("VIBE_TEST_DOOR")) {
