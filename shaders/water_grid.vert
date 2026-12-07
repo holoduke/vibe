@@ -93,6 +93,7 @@ void main() {
             const float e = 2.0;
             float bx2 = terrainM_lod(xz + vec2(e, 0.0), t), bz2 = terrainM_lod(xz + vec2(0.0, e), t);
             dk = smoothstep(0.0, 1.0, ww_shore_dist(max(dep, 0.0), vec2(bx2 - bed0, bz2 - bed0) / e) / 150.0);
+            dk = max(dk, smoothstep(25.0, 55.0, dep));      // (2026-12-07: deep water feels no coast - terrain_raymarch.frag)
             if (su_on()) {
                 float W = su_wind();
                 float be = length(vec2(bx2 - bed0, bz2 - bed0)) / e;

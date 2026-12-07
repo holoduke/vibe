@@ -22,7 +22,7 @@
 //        turn - pc.cnt.w bits 1 and 2 - and the picture blends them, engine/smoke_volume.h seed_phase), w how
 //        TURBULENT the air here is (0 calm .. 1 and more: fresh off a tyre, or where the grid's own air turns hard):
 //        made at the sources and by the air's turning, carried with the smoke, fading - the fine detail follows it
-//   t0   x the dust, y the soot in the smoke, both times its density (2026-12-04: tyre smoke, an engine's smoke and a
+//   t0   x the dust, y the soot, z the FLAME (burning gas, 2026-12-07) in the smoke, all times its density (2026-12-04: tyre smoke, an engine's smoke and a
 //        wheel's dust are one fluid - dust falls, weighs and thins faster; engine/smoke_volume.h KindTune)
 //   p    pressure;  curl: the air's turning (xyz) and how much (w; kept through pass 10 for the next step's pass 3)
 // and, at half the cells each way, the LIGHT: the smoke between a cell and the sun, between it and the sky, and
@@ -111,18 +111,20 @@ layout(std140, set = 0, binding = 18) uniform In {
     vec4 par5;              // x the RIBBONS: how far the smoke's density off a tread goes up and down within a puff (0 even .. 1), y ribbons a second, z the throw's reach along the tread's way (m), w the carried eddies' share of turbulence
     vec4 dil;               // THE SMOKE'S DILUTION (engine/smoke_volume.h Dilution): x base (1/s), y per m/s of wind, z per unit of turbulence, w spread
     vec4 dil2;              // x half, y fade (1/s), z faint (density), w floor (density a second)
-    vec4 swirl;             // THE ROLLS OFF A TYRE (eighth round): x how many (U.roll_*), y how fast the air is pulled to theirs (1/s), z how the air's spin slows with the smoke's dilution (engine/smoke_volume.h roll_slowing), w -
-    vec4 lamp_dir[4];       // xyz the way a lamp shines (unit; 0: all ways), w -
+    vec4 swirl;             // THE ROLLS OFF A TYRE (eighth round): x how many (U.roll_*), y how fast the air is pulled to theirs (1/s), z how the air's spin slows with the smoke's dilution (engine/smoke_volume.h roll_slowing), w the FLAME's heat (per flame density a second: FlameTune::heat)
+    vec4 lamp_dir[4];       // xyz the way a lamp shines (unit; 0: all ways), w - ([0].w: the burnt flame's soot share, FlameTune::soot_after)
     vec4 w_puff[16];        // x a source's puff now (eighth round: engine/smoke_volume.h PuffClock, run on the CPU - a roll is shed as each begins), y the time since it began (s), z the SMOKE's puff (next to nothing between bursts: a slug per roll)
     vec4 roll_pos_g[24];    // THE ROLLS (engine/smoke_volume.h Roll): xyz a point on its axis line, w its circulation (m2/s, signed)
     vec4 roll_axis_r[24];   // xyz its axis (unit), w its core radius (m)
     vec4 roll_vel_l[24];    // xyz its travel (m/s, world), w half its length (m)
-    vec4 kinds;             // THE KINDS OF SMOKE (engine/smoke_volume.h KindTune): x dust's fall (m/s), y dust's weight (m/s2 per density), z dust's dilution (rate x 1 + this), w -
+    vec4 kinds;             // THE KINDS OF SMOKE (engine/smoke_volume.h KindTune): x dust's fall (m/s), y dust's weight (m/s2 per density), z dust's dilution (rate x 1 + this), w the FLAME's burning-out rate (1/s; engine/smoke_volume.h FlameTune)
     vec4 hgt[256];          // the ground's height at the lattice's 32 x 32 points
 } U;
 // (a source's kind and an engine's soot share: w_puff.w, engine/smoke_volume.h pack_kind)
-int src_kind(int s) { return clamp(int(floor(U.w_puff[s].w + 1e-4)), 0, 2); }
+int src_kind(int s) { return clamp(int(floor(U.w_puff[s].w + 1e-4)), 0, 3); }
 vec2 src_share(int s) { int k = src_kind(s); float soot = U.w_puff[s].w - floor(U.w_puff[s].w + 1e-4); return k == 2 ? vec2(1.0, 0.0) : k == 1 ? vec2(0.0, soot) : vec2(0.0); }
+// (a fire's source - kind 3: burning gas, all flame: t0.z)
+float src_flame(int s) { return src_kind(s) == 3 ? 1.0 : 0.0; }
 // (engine/smoke_volume.h dilution_rate / dilute: keep in step)
 float dil_rate(float d, float turb) {
     float mx = U.dil.x + U.dil.y * length(U.wind.xyz) + U.dil.z * clamp(turb, 0.0, 1.5);
@@ -298,7 +300,7 @@ float dens_at(vec3 g) {
 vec2 source_at(int s, vec3 p, ivec3 i) {
     vec3 d = p - U.w_patch_smoke[s].xyz;
     float c = pc.grid.x;
-    bool engine = src_kind(s) == 1;     // (an engine's smoke: a lump as wide as the gap it leaves the bonnet by, no tread)
+    bool engine = src_kind(s) == 1 || src_kind(s) == 3;     // (an engine's smoke or a fire's flame: a lump as wide as the gap it leaves the bonnet by, no tread)
     if (level() == 0 && !engine) {
         vec3 A = U.w_axle_hw[s].xyz;
         float hw = U.w_axle_hw[s].w + 0.05;
@@ -544,7 +546,7 @@ void main() {
             e = vec4(v * sd.y, coarse(s_ce, pb).w);
             tk = coarse(s_ct, pb);
         }
-        imageStore(o_v1, i, vec4(tk.xy, a.x, 0.0));     // (the kinds, carried, and the density as carried here: pass 3 - V1 is free until pass 0)
+        imageStore(o_v1, i, vec4(tk.xy, a.x, tk.z));    // (the kinds, carried, and the density as carried here: pass 3 - V1 is free until pass 0; w the flame)
         // (how far this air has come since each pattern's start - the wind's share too: the patterns stand in the world)
         a.yzw += v * dt;
         e.xyz += v * dt;
@@ -588,10 +590,12 @@ void main() {
         // (2026-12-04: the kinds - t0, carried by pass 1 - go with the smoke: never more than it, thinned as it is; dust
         //  faster: engine/smoke_volume.h dilute_kind)
         vec4 tc = texelFetch(s_v1, i, 0);
-        vec2 tk = U.wind.w < 0.5 ? vec2(0.0) : clamp(tc.xy / max(tc.z, 1e-4), 0.0, 1.0) * a.x;     // (the share carried, of the corrected density)
+        vec3 tk = U.wind.w < 0.5 ? vec3(0.0) : clamp(tc.xyw / max(tc.z, 1e-4), 0.0, 1.0) * a.x;    // (the share carried, of the corrected density; z the flame)
         float a_was = a.x;
         a.x = dilute(a.x, dt * (1.0 + U.kinds.z * clamp(tk.x / max(a_was, 1e-4), 0.0, 1.0)), e.w);
         tk *= a.x / max(a_was, 1e-6);
+        // THE FLAME BURNS OUT (2026-12-07; engine/smoke_volume.h flame_left / flame_soot): into the soot of the smoke it leaves
+        { float fl = tk.z * exp(-U.kinds.w * dt); tk.y += (tk.z - fl) * U.lamp_dir[0].w; tk.z = fl; }
         for (int s = 0; s < ns; ++s) {
             float sm = U.w_patch_smoke[s].w;
             if (sm <= 0.0) continue;
@@ -612,7 +616,7 @@ void main() {
                 e.xyz = mix(e.xyz, u * sd.y, shp);
                 e.w = mix(e.w, src_kind(s) == 0 ? 1.3 : 0.8, sh);
                 // (what it is: dust, soot - engine/smoke_volume.h kind_share; an engine's smoke and dust come off less torn than a tyre's)
-                tk += src_share(s) * add;
+                tk += vec3(src_share(s), src_flame(s)) * add;
                 a.x = min(a.x + add, 8.0);
             }
         }
@@ -620,14 +624,15 @@ void main() {
             // (where the finer grid lies, this cell is what that grid holds there)
             float w = fine_share((p - pc.fine.xyz) / (vec3(kN) * pc.fine.w));
             // (the smoke and its turbulence; the carried patterns are each grid's own)
-            if (w > 0.0) { a.x = mix(a.x, fine_mean(s_fd, p).x, w); e.w = mix(e.w, textureLod(s_fe, (p - pc.fine.xyz) / (vec3(kN) * pc.fine.w), 0.0).w, w); tk = mix(tk, fine_mean(s_ft, p).xy, w); }
+            if (w > 0.0) { a.x = mix(a.x, fine_mean(s_fd, p).x, w); e.w = mix(e.w, textureLod(s_fe, (p - pc.fine.xyz) / (vec3(kN) * pc.fine.w), 0.0).w, w); tk = mix(tk, fine_mean(s_ft, p).xyz, w); }
         }
-        tk = clamp(tk, vec2(0.0), vec2(a.x));
-        if (solid_cell(i) || in_wheel(p)) { a = vec4(0.0); e = vec4(0.0); tk = vec2(0.0); }
-        if (U.wind.w < 0.5) { a = vec4(0.0); e = vec4(0.0); tk = vec2(0.0); }
+        tk = clamp(tk, vec3(0.0), vec3(a.x));
+        tk.y = min(tk.y, a.x - tk.z);      // (flame and soot are shares of one smoke)
+        if (solid_cell(i) || in_wheel(p)) { a = vec4(0.0); e = vec4(0.0); tk = vec3(0.0); }
+        if (U.wind.w < 0.5) { a = vec4(0.0); e = vec4(0.0); tk = vec3(0.0); }
         imageStore(o_d0, i, a);
         imageStore(o_e0, i, e);
-        imageStore(o_t0, i, vec4(tk, 0.0, 0.0));
+        imageStore(o_t0, i, vec4(tk, 0.0));
     } else if (mode == 4) {
         vec4 v = (pc.cnt.w & 1) != 0 ? texelFetch(s_d1, i, 0) : texelFetch(s_v1, i, 0);
         vec3 p = cell_pos(i);
@@ -685,7 +690,10 @@ void main() {
         //  thins as it climbs, so a burnout's cloud stands up a few metres instead of running off along the road)
         v.y += U.par.x * (v.w + U.par3.w * min(dens, 3.0)) * dt;
         // (DUST IS HEAVY - 2026-12-04: air laden with it sinks, the cloud slumps and spreads low; engine/smoke_volume.h dust_sink)
-        v.y -= U.kinds.y * min(texelFetch(s_t0, i, 0).x, 3.0) * dt;
+        vec4 tk4 = texelFetch(s_t0, i, 0);
+        v.y -= U.kinds.y * min(tk4.x, 3.0) * dt;
+        // (FLAME HEATS THE AIR - 2026-12-07: the burning gas is what makes a fire's column climb; engine/smoke_volume.h FlameTune::heat)
+        if (tk4.z > 1e-4) v.w = min(v.w + U.swirl.w * min(tk4.z, 2.0) * dt, 3.0);
         // small eddies where the smoke is thick, more where it is hot
         float thick = clamp(dens * 2.5, 0.0, 1.0);
         if (thick > 0.01) {

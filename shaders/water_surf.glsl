@@ -56,6 +56,11 @@ SuAt su_at(float z0, float beta, float t, vec2 pl, float W) {
     float D = -z0 / b;                 // the distance to the coast (m; < 0 up the beach)
     float h = max(-z0, 0.0);           // the depth
     if (D > R + 12.0) return s;
+    // (2026-12-07: NO FRONTS IN DEEP WATER - a wave shoals and breaks where the water is a few of its heights deep. The surf zone
+    //  is found by depth / slope, and where the bed bends - a beach's shelf, a steep coast - that put fronts over 10 - 50 m of water,
+    //  in rings along the bend. Faded out from 3 H0 + 1 to 6 H0 + 2 m down. CPU twin: water_fx.cpp surf_eta)
+    float kd = 1.0 - smoothstep(3.0 * H0 + 1.0, 6.0 * H0 + 2.0, h);
+    if (kd <= 0.0) return s;
     for (int j = 0; j < 4; ++j) {
         float c = (float(j) + 0.5) * 0.25;
         // (every front runs everywhere; the one the noise picks here at full height, the others at 0.6 -
@@ -136,6 +141,7 @@ SuAt su_at(float z0, float beta, float t, vec2 pl, float W) {
             }
         }
     }
+    s.eta *= kd; s.foam *= kd; s.roll *= kd; s.crest *= kd; s.face *= kd;
     return s;
 }
 

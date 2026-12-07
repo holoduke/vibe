@@ -65,6 +65,7 @@ vec4 sv_bands(float s0, float s1, float s2, float grain) {
 // THE KINDS' COLOUR against burnt rubber's (engine/smoke_volume.h kind_albedo: keep in step): f.x the dust's share, f.y the soot's -
 // soot darkens out of proportion to its share (a little greys a whole plume).
 bool g_want_kind = false;
+float g_flame = 0.0;           // (the FLAME's share of the smoke at the last density looked up - 2026-12-07: a fire burns in the same fluid)
 vec3 g_kind = vec3(1.0);       // (the kinds' colour at the last density looked up: sv_density lays it over g_tint after the particle layer's)
 vec3 sv_kind_tint(vec2 f) {
     if (SV.kinds.y > 0.5) return vec3(f.x, f.y, 1.0 - max(f.x, f.y)) * 2.0;     // (VIBE_SMOKE_KIND_VIEW: red dust, green soot, blue neither)
@@ -72,12 +73,21 @@ vec3 sv_kind_tint(vec2 f) {
     a = mix(a, SV.soot_col.rgb, pow(f.y, 0.6));
     return a / max(SV.albedo.rgb, vec3(1e-3));
 }
+// THE FLAME'S LIGHT (2026-12-07; engine/smoke_volume.h flame_colour: keep in step): x the flame's share of the smoke - 1 burning gas just
+// come off the fire (yellow-white), orange as it burns, a dull red as it goes out; the share is how long it has burnt, which is how
+// hot it still is. Radiance (HDR) the step adds per its opacity.
+vec3 sv_flame(float x) {
+    x = clamp(x, 0.0, 1.0);
+    vec3 c = mix(vec3(0.55, 0.06, 0.01), vec3(1.0, 0.36, 0.07), smoothstep(0.05, 0.45, x));
+    c = mix(c, vec3(1.0, 0.78, 0.42), smoothstep(0.55, 0.95, x));
+    return c * (SV.kinds.z * x * sqrt(x));
+}
 
 // The density at a world place. Three grids (engine/smoke_volume.h): the finest round the wheels, the cloud,
 // the field; w1 is the finest grid's share there against the cloud's, w2 the cloud's against the field's, w3 the
 // field's against nothing. `grain`: see sv_bands. `smooth_d`: the density as the grids hold it, before the detail.
 float sv_density_grid(vec3 p, float grain, out At A, out float smooth_d) {
-    g_tint = vec3(1.0); g_kind = vec3(1.0);
+    g_tint = vec3(1.0); g_kind = vec3(1.0); g_flame = 0.0;
     smooth_d = 0.0;
     A.q3 = (p - SV.org3.xyz) / g_ext3;
     A.q2 = (p - SV.org2.xyz) / g_ext2;
@@ -132,13 +142,15 @@ float sv_density_grid(vec3 p, float grain, out At A, out float smooth_d) {
     // THE KINDS OF SMOKE (2026-12-04): what share of the smoke here is a wheel's dust and an engine's soot - the grids carry both
     // times the density (smoke_fluid.comp t0), read where and as the density was - colours it (only on the look that is drawn)
     if (g_want_kind && (SV.kinds.x > 0.5 || SV.kinds.y > 0.5)) {
-        vec2 kx = A.w2 < 1.0 ? textureLod(u_sv_kind3, A.q3, 0.0).xy : vec2(0.0);
+        vec3 kx = A.w2 < 1.0 ? textureLod(u_sv_kind3, A.q3, 0.0).xyz : vec3(0.0);
         if (A.w2 > 0.0) {
-            vec2 k2 = A.w1 < 1.0 ? textureLod(u_sv_kind2, A.q2, 0.0).xy : vec2(0.0);
-            vec2 k1 = A.w1 > 0.0 ? textureLod(u_sv_kind, A.q1, 0.0).xy : vec2(0.0);
+            vec3 k2 = A.w1 < 1.0 ? textureLod(u_sv_kind2, A.q2, 0.0).xyz : vec3(0.0);
+            vec3 k1 = A.w1 > 0.0 ? textureLod(u_sv_kind, A.q1, 0.0).xyz : vec3(0.0);
             kx = mix(kx, mix(k2, k1, A.w1), A.w2);
         }
-        g_kind = sv_kind_tint(clamp(kx / max(dx, 1e-4), 0.0, 1.0));
+        vec3 ks = clamp(kx / max(dx, 1e-4), 0.0, 1.0);
+        g_kind = sv_kind_tint(ks.xy);
+        g_flame = ks.z;
     }
     // THE COARSER GRIDS' SMOKE IS MOVED by the same carried noise (their widest lumps) before it is looked up, by a
     // good half of a cell: a grid of 0.4 m or 1.6 m cells read between its cells has flat faces and straight edges,
@@ -197,6 +209,7 @@ float sv_density(vec3 p, float grain, out At A, out float smooth_d) {
     float dg = max(max(dt, 0.5 * d), 1e-5);
     vec3 trk = g_want_kind && (SV.kinds.x > 0.5 || SV.kinds.y > 0.5) ? sv_kind_tint(vec2(clamp(tr.y / max(tr.x, 1e-6), 0.0, 1.0), 0.0)) : vec3(1.0);
     g_tint *= mix(g_kind, mix(trk, g_kind, clamp(0.5 * d / dg, 0.0, 1.0)), wt);
+    g_flame *= mix(1.0, clamp(d / dg, 0.0, 1.0), wt);      // (the tracers carry no flame)
     return mix(d, max(dt, 0.5 * d), wt);
 }
 
@@ -334,6 +347,7 @@ void main() {
         float d = sv_density(p, grain, A, sm0);
         g_want_kind = false;
         vec3 tint0 = g_tint;
+        float fl0 = g_flame;
         float trc_w0 = g_trc_w; vec3 trc_q0 = g_trc_q;
         // (soft where it meets what is solid: the last few centimetres before the road, the car, a wall thin out.
         //  Seventh round: was 0.18 m - the dense smoke that hugs a car's tail was taken away for a hand's width, more
@@ -403,8 +417,9 @@ void main() {
         S += flocal * (1.1 / (1.0 + 0.5 * max(flocal.r, max(flocal.g, flocal.b)))) * (0.30 + 0.70 * open);
         S += lamps * (0.30 + 0.45 * pow(max(dot(rd, normalize(SV.lamp_dir.xyz - p)), 0.0), 3.0));
         S += 0.010;
-        float a = 1.0 - exp(-d * kx * st);
-        col += T * a * S * alb * tint0;
+        // (FLAME - 2026-12-07: burning gas is mostly light - a fifth of the smoke's extinction - lit by itself, sv_flame)
+        float a = 1.0 - exp(-d * kx * st * (1.0 - 0.8 * fl0));
+        col += T * a * (S * alb * tint0 * (1.0 - fl0) + (fl0 > 0.002 ? sv_flame(fl0) : vec3(0.0)));
         mean_t += T * a * t; wsum += T * a;
         T *= 1.0 - a;
         if (T < 0.015) { T = 0.0; break; }

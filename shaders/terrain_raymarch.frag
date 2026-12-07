@@ -1754,6 +1754,11 @@ void main() {
             if (scene.water_flags.z > 0.5 && dep < 60.0) {
                 wt_shore_d = ww_shore_dist(max(dep, 0.0), vec2(bx - bed0, bz - bed0) / e);
                 dk = smoothstep(0.0, 1.0, wt_shore_d / 150.0);      // (the swell and the wind sea die out over the last 150 m)
+                // (2026-12-07: and by the depth - 25 .. 55 m down the swell no longer feels the coast. depth / slope is the coast's
+                //  distance only on an even slope: where the bed bends (a beach's shelf meeting the deep, a steep coast) it jumped,
+                //  and at the 60 m cut above dk went from a fraction to 1 at once - calm water with a HARD OUTLINE round a beach.
+                //  Keep in step: water_grid.vert, water_fx.cpp water_swell_height)
+                dk = max(dk, smoothstep(25.0, 55.0, dep));
             }
             if (su_on() && scene.water_flags.z > 0.5 && dep < 60.0) {
                 wt_su_W = su_wind();

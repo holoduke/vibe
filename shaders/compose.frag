@@ -1784,7 +1784,28 @@ void main() {
     // hard-edged rectangles of gain wherever the picture is bright and flat (lamp halos in fog
     // at night). Four bilinear taps one texel out on the diagonals = a 4x4 tent mean; the
     // slope is kept >= 0 (a negative one would invert local contrast).
-    if (pfx.d.ltm.x > 0.0) {
+    if (pfx.d.ltm.x > 0.0 && pfx.d.ltm2.y > 0.5) {
+        // (2026-12-07, the edge-aware path: ltm_base.comp) the gain of the 4 x 4 nearest low-resolution texels, each by a tent
+        // two texels wide and by how near its luma is to this pixel's - a sky pixel beside a dark roof takes the sky's gain.
+        // (2 x 2 was too few: where all four held some of the edge, a sky pixel took their gain - darker squares by the twigs)
+        vec2 lsz = vec2(textureSize(u_ltm, 0));
+        vec2 st = gl_FragCoord.xy * pc.viewport.zw * lsz - 0.5;
+        ivec2 i0 = ivec2(floor(st)) - 1; vec2 fr = st - vec2(i0);
+        // (the pixel's brightness as the tone mapping's texels saw it - the history, exposed, in stops (ltm_base.comp) - not the
+        //  colour here, which compose has hazed, bloomed and flared since: by that the texels were matched wrongly, in blocks)
+        vec3 lsrc = textureLod(history_color, gl_FragCoord.xy * pc.viewport.zw, 0.0).rgb;
+        if (pfx.d.expo3.z < 0.5 && depth >= 0.9999999) lsrc = vec3(pfx.d.expo3.y);      // (ltm_lum.comp: the sky not in the history)
+        float lp = log2(max(dot(clamp(lsrc, vec3(0.0), vec3(64.0)), vec3(0.2126, 0.7152, 0.0722)) * pfx_exposure(pfx.d), 1e-5)), gs = 0.0, ws = 0.0;
+        for (int k = 0; k < 16; ++k) {
+            ivec2 o = ivec2(k & 3, k >> 2);
+            vec2 q = texelFetch(u_ltm, clamp(i0 + o, ivec2(0), ivec2(lsz) - 1), 0).xy;
+            vec2 dd = max(2.0 - abs(fr - vec2(o)), 0.0);
+            float dl = (q.y - lp) / 0.4;      // (0.4 of a stop)
+            float wq = dd.x * dd.y * (exp(-0.5 * dl * dl) + 1e-4);
+            gs += wq * q.x; ws += wq;
+        }
+        mapped = pfx_ltm_apply_gain(mapped, gs / max(ws, 1e-6), pfx.d.ltm.x);
+    } else if (pfx.d.ltm.x > 0.0) {
         vec2 luv = gl_FragCoord.xy * pc.viewport.zw;
         vec2 lt = 1.0 / vec2(textureSize(u_ltm, 0));
         vec2 lab = 0.25 * (textureLod(u_ltm, luv + vec2(-lt.x, -lt.y), 0.0).xy + textureLod(u_ltm, luv + vec2(lt.x, -lt.y), 0.0).xy

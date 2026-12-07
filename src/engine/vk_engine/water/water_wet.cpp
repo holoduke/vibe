@@ -51,6 +51,7 @@ void water_wet_fill(SceneUBO& d) {
         (wet_env_on("VIBE_OLD_SEA_LOOK")      ? 0 : 262144) |  // (terrain_rm_main_water.glsl: THE ROUGH SEA'S MIRROR, THE SEA'S WHITE - 2026-12-03)
         (wet_env_on("VIBE_OLD_WATER_PASS")    ? 0 : 2097152) | // VIBE_OLD_WATER_PASS=1: the water pass's work as before 2026-12-05 (terrain_rm_main_water.glsl WOPT: the same picture, slower)
         (wet_env_on("VIBE_OLD_SEA_STRIPES")      ? 0 : 1048576) | // VIBE_OLD_SEA_STRIPES=1: the sea as before 2026-12-04 - windrows to the horizon, slicks in hard bands (terrain_rm_water.glsl wt_windrows, terrain_rm_main_water.glsl slick)
+        (wet_env_on("VIBE_OLD_SEA_TILES")     ? 0 : 4194304) | // VIBE_OLD_SEA_TILES=1: the sea from afar as before 2026-12-07 - the 41 m cascade's one pattern ruled to the horizon (water_waves.glsl ww_fft_slope_var_sea)
         (wet_env_on("VIBE_NO_SHORE_DETAIL")   ? 0 : 131072);   // (shore_tidal.glsl: the tidal zone on rock at the sea, rock pools; the strand line is tuft_place.comp's)    // (terrain_rm_main_water.glsl TUMBLING WATER: rapids' / steep sheets' churn, boils, aerated body)    // (water_surf.glsl: the surf's fronts, swash and backwash; CPU water_fx.cpp surf_eta)     // (water_level.glsl: the sea 1 m under the datum, the river falling to it; CPU water_fx.cpp water_level_off)     // (water_relief.glsl: the stream's surface in relief; CPU twin water_fx.cpp stream_relief)
     static const float growth = wet_env_f("VIBE_WATER_GROWTH", 1.0f);
     d.water_wet = glm::vec4(float(bits), growth, 0.25f, 0.15f);

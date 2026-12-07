@@ -243,7 +243,8 @@
                         //  and the owner found "the waves are almost gone" by the beach - the reference fades only
                         //  the displacement; its normals keep every cascade)
                         float lk = 1.0;
-                        vec4  sv = ww_fft_slope_var(up, wt_gx, wt_gy, vec4(lk, lk, 1.0, 1.0));
+                        // (2026-12-07: far out the long cascades de-tiled and a longer octave laid over them - water_waves.glsl ww_fft_slope_var_sea)
+                        vec4  sv = SW_ON(4194304) ? ww_fft_slope_var_sea(up, wt_gx, wt_gy, vec4(lk, lk, 1.0, 1.0), t_water) : ww_fft_slope_var(up, wt_gx, wt_gy, vec4(lk, lk, 1.0, 1.0));
                         g_sea = sv.xy * sea_amp;
                         wt_fold = sv.z * sea_k;
                         wt_sea_var = sv.w * sea_amp * sea_amp * sea_k * sea_k;

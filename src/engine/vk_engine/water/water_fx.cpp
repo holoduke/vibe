@@ -238,6 +238,9 @@ float surf_eta(float x, float z, float z0, float beta, float t, float W, glm::ve
     const float b = std::max(beta, 0.004f);
     const float D = -z0 / b, h = std::max(-z0, 0.0f);
     if (D > R + 12.0f) return 0.0f;
+    // (2026-12-07: no fronts in deep water - water_surf.glsl su_at: keep in step)
+    const float kd = 1.0f - glm::smoothstep(3.0f * H0 + 1.0f, 6.0f * H0 + 2.0f, h);
+    if (kd <= 0.0f) return 0.0f;
     const glm::vec2 xz(x, z);
     const float plx = su_noise(xz, 0.0225f, drift * 0.03f), ply = (su_noise(xz, 0.021f, glm::vec2(3.7f)) - 0.5f) * 0.25f;
     float eta = 0.0f;
@@ -274,7 +277,7 @@ float surf_eta(float x, float z, float z0, float beta, float t, float W, glm::ve
             }
         }
     }
-    return eta;
+    return eta * kd;
 }
 
 float VulkanEngine::water_swell_height(float x, float z) const {
@@ -296,6 +299,7 @@ float VulkanEngine::water_swell_height(float x, float z) const {
         const float gx = sample_terrain_height(x + 2.0f, z), gz = sample_terrain_height(x, z + 2.0f);
         const float dist = std::max(depth, 0.0f) / std::max(glm::length(glm::vec2(gx - g0, gz - g0) * 0.5f), 0.004f);
         dk = glm::smoothstep(0.0f, 1.0f, dist / 150.0f);
+        dk = std::max(dk, glm::smoothstep(25.0f, 55.0f, depth));      // (2026-12-07: deep water feels no coast - terrain_raymarch.frag)
         // (the surf: water_surf.glsl, its height over the sea's level - on the sea's side of the waterline)
         if (depth > 0.0f) su = sea_k * surf_weight(x, z) * surf_eta(x, z, -depth, glm::length(glm::vec2(gx - g0, gz - g0) * 0.5f), anim_time_, std::max(W.z, env_->sea_wind), env_->water_drift, nullptr);
     }

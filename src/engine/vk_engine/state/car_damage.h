@@ -96,6 +96,7 @@ struct VulkanEngine::CarDamageState {
         float     wbody_hh[4] = {};
         float     last_closing = 0.0f;            // the hardest blow of the last moment (how hard a wheel is thrown)
         float     ff_flame = 0.0f, ff_smoke = 0.0f, ff_ember = 0.0f, ff_scrape = 0.0f, ff_dust = 0.0f;
+        uint64_t  flame_vol_frame = 0;            // the frame its flames last went into the smoke volume (car_smoke.cpp, 2026-12-07): car_crashfx.cpp then emits no flame sprites
         float     fire_light = 0.0f, scrape_light = 0.0f;
         glm::vec3 fire_at{0.0f}, scrape_at{0.0f};
         bool      fire_decided = false;           // a dead engine's chance was taken (once)

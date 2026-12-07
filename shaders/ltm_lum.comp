@@ -42,6 +42,6 @@ void main() {
     l.z = pfx_ltm_luma(tone_curve(c * g.z, mode, lk, L, n));
     vec3 w = exp(-0.5 * pfx.d.ltm.w * (l - 0.5) * (l - 0.5)) + 1e-5;
     w /= (w.x + w.y + w.z);
-    imageStore(o_a, ip, vec4(l, 1.0));
+    imageStore(o_a, ip, vec4(l, log2(max(dot(c, vec3(0.2126, 0.7152, 0.0722)), 1e-5))));      // (w: the exposed brightness in stops - compose matches its pixels to the texels by it: ltm_base.comp)
     imageStore(o_w, ip, vec4(w, 1.0));
 }

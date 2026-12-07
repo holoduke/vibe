@@ -3,7 +3,8 @@
 //   - histogram exposure metering (exposure.comp; its pipeline lives in post.cpp) with the
 //     reference's dark-scene curve and an indoor term from upward physics rays;
 //   - the AgX look (day saturation, shadow gain, night look) - tonemap.glsl / post_fx.glsl;
-//   - local tone mapping by exposure fusion (ltm_*.comp) -> a guided fit compose applies;
+//   - local tone mapping by exposure fusion, each place's exposure chosen by an edge-aware base (ltm_lum, ltm_base,
+//     ltm_guide .comp; the pyramid - ltm_down, ltm_fuse - with VIBE_LTM_PLAIN=1) -> a guided fit compose applies;
 //   - glare sprites on very bright pixels, motion blur and depth of field, all into the post
 //     colour P that compose then reads instead of the history (its own copies of compose's sets);
 //   - the colour-blind view (compose.frag, a matrix at the end).
@@ -272,6 +273,7 @@ void VulkanEngine::pfx_create_passes() {
     P.p_ltm_down  = pfx_make_pass(device_, pipeline_cache_, "ltm_down.comp.spv",  { S, S, I, I }, 16);
     P.p_ltm_fuse  = pfx_make_pass(device_, pipeline_cache_, "ltm_fuse.comp.spv",  { S, S, S, I }, 16);
     P.p_ltm_guide = pfx_make_pass(device_, pipeline_cache_, "ltm_guide.comp.spv", { S, S, I }, 16);
+    P.p_ltm_base  = pfx_make_pass(device_, pipeline_cache_, "ltm_base.comp.spv",  { S, S, I, B, I }, 16);      // (2026-12-07: the edge-aware base in place of the pyramid)
     P.p_copy       = pfx_make_pass(device_, pipeline_cache_, "post_copy.comp.spv",   { S, I }, 16);
     P.p_glare_find = pfx_make_pass(device_, pipeline_cache_, "glare_find.comp.spv",  { S, S, B, B, I, S, S }, 16);
     P.p_mb_tile    = pfx_make_pass(device_, pipeline_cache_, "mblur_tile.comp.spv",  { S, S, B, I }, 16);
@@ -401,6 +403,7 @@ void VulkanEngine::pfx_create_targets() {
     pfx_make_image(device_, allocator_, P.ltm_a, l0, PostFxState::kLtmLevels, VK_FORMAT_R16G16B16A16_SFLOAT, "ltm lumas");
     pfx_make_image(device_, allocator_, P.ltm_w, l0, PostFxState::kLtmLevels, VK_FORMAT_R16G16B16A16_SFLOAT, "ltm weights");
     pfx_make_image(device_, allocator_, P.ltm_f, l0, PostFxState::kLtmLevels, VK_FORMAT_R16_SFLOAT, "ltm fused");
+    pfx_make_image(device_, allocator_, P.ltm_t, l0, 1, VK_FORMAT_R16_SFLOAT, "ltm base");
     // The post colour (ping-pong), the glare hold per 8x8 block, the motion blur tiles (16 px),
     // the depth of field at half size.
     const VkFormat F4 = VK_FORMAT_R16G16B16A16_SFLOAT;
@@ -415,7 +418,7 @@ void VulkanEngine::pfx_create_targets() {
     pfx_make_image(device_, allocator_, P.dof_blur, half, 1, F4, "dof far");
     pfx_make_image(device_, allocator_, P.dof_near, half, 1, F4, "dof near");
     vkinit::one_time_submit(device_, graphics_queue_, graphics_queue_family_, [&](VkCommandBuffer cb) {
-        for (PfxImage* im : { &P.ltm_c, &P.ltm_a, &P.ltm_w, &P.ltm_f, &P.post[0], &P.post[1], &P.glare_hold,
+        for (PfxImage* im : { &P.ltm_c, &P.ltm_a, &P.ltm_w, &P.ltm_f, &P.ltm_t, &P.post[0], &P.post[1], &P.glare_hold,
                               &P.mb_tile, &P.mb_neigh, &P.dof_half, &P.dof_blur, &P.dof_near })
             if (im->image) {
                 vkinit::transition_image(cb, im->image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
@@ -431,7 +434,7 @@ void VulkanEngine::pfx_create_targets() {
 
 void VulkanEngine::pfx_destroy_targets() {
     PostFxState& P = *pfx_;
-    for (PfxImage* im : { &P.ltm_a, &P.ltm_w, &P.ltm_f, &P.ltm_c, &P.post[0], &P.post[1], &P.glare_hold,
+    for (PfxImage* im : { &P.ltm_a, &P.ltm_w, &P.ltm_f, &P.ltm_c, &P.ltm_t, &P.post[0], &P.post[1], &P.glare_hold,
                           &P.mb_tile, &P.mb_neigh, &P.dof_half, &P.dof_blur, &P.dof_near })
         pfx_destroy_image(device_, allocator_, *im);
 }
@@ -440,7 +443,7 @@ void VulkanEngine::destroy_post_fx() {
     if (!pfx_ || !pfx_->buf) return;
     PostFxState& P = *pfx_;
     pfx_destroy_targets();
-    for (PfxPass* p : { &P.p_ltm_lum, &P.p_ltm_down, &P.p_ltm_fuse, &P.p_ltm_guide, &P.p_copy, &P.p_glare_find,
+    for (PfxPass* p : { &P.p_ltm_lum, &P.p_ltm_down, &P.p_ltm_fuse, &P.p_ltm_guide, &P.p_ltm_base, &P.p_copy, &P.p_glare_find,
                         &P.p_mb_tile, &P.p_mb_neigh, &P.p_mb_gather, &P.p_dof_pre, &P.p_dof_gather, &P.p_dof_comb, &P.p_trk_stamp, &P.p_trk_rim, &P.p_trk_coarse })
         pfx_destroy_pass(device_, *p);
     if (P.glare_draw_pipe) vkDestroyPipeline(device_, P.glare_draw_pipe, nullptr);
@@ -616,7 +619,10 @@ void VulkanEngine::post_fx_upload(VkCommandBuffer cmd) {
     }
     // Local tone mapping: shadows +1.5 stops, highlights -1.5 stops, Gaussian sigma 25 (Mertens' 0.2).
     g.ltm = glm::vec4(rt_.ltm_strength, std::exp2(1.5f), std::exp2(-1.5f), 25.0f);
-    g.ltm2 = glm::vec4(float(rt_.tonemap_mode), 0.0f, 0.0f, 1e-3f);
+    {   // (y: 1 = binding 11 holds the gain and the texel's luma - the edge-aware path, ltm_base.comp - not the guided fit)
+        static const bool ltm_plain = std::getenv("VIBE_LTM_PLAIN") != nullptr;
+        g.ltm2 = glm::vec4(float(rt_.tonemap_mode), ltm_plain || !P.p_ltm_base.pipe ? 0.0f : 1.0f, 0.0f, 1e-3f);
+    }
     {
         const float hk = float(swapchain_extent_.height) / 1080.0f;
         g.glare = glm::vec4(rt_.glare_strength * kGlareGain, 1.0f, 120.0f, float(frame_number_ % 4096u));
@@ -732,6 +738,11 @@ void VulkanEngine::pfx_write_sets() {
         VkDescriptorSet s = P.s_ltm_fuse[l] = pfx_alloc_set(device_, P.pool, P.p_ltm_fuse.dsl);
         tex(s, 0, P.ltm_a.view); tex(s, 1, P.ltm_w.view); tex(s, 2, P.ltm_f.view);
         img(s, 3, P.ltm_f.mip[l]);
+    }
+    for (int k = 0; k < 2; ++k) {      // (the edge-aware base: pass 0 along x into ltm_t, pass 1 along y, the fusion and the gain into ltm_c)
+        VkDescriptorSet s = P.s_ltm_base[k] = pfx_alloc_set(device_, P.pool, P.p_ltm_base.dsl);
+        tex(s, 0, P.ltm_a.view, VK_IMAGE_LAYOUT_GENERAL, P.point); tex(s, 1, P.ltm_t.view, VK_IMAGE_LAYOUT_GENERAL, P.point);
+        img(s, 2, P.ltm_t.mip[0]); buf(s, 3, P.buf); img(s, 4, P.ltm_c.mip[0]);
     }
     P.s_ltm_guide = pfx_alloc_set(device_, P.pool, P.p_ltm_guide.dsl);
     tex(P.s_ltm_guide, 0, P.ltm_a.view, VK_IMAGE_LAYOUT_GENERAL, P.point);
@@ -858,22 +869,33 @@ void VulkanEngine::post_fx_run(VkCommandBuffer cmd) {
     P.post_used = false;
     // ---- Local tone mapping ----
     if (rt_.ltm_strength > 0.0f && P.p_ltm_lum.pipe && P.s_ltm_lum[history_write_slot_]) {
+        static const bool ltm_plain = std::getenv("VIBE_LTM_PLAIN") != nullptr;      // VIBE_LTM_PLAIN=1: local tone mapping by the exposure fusion's pyramid as before 2026-12-07 (a light band round dark things against the sky) instead of the edge-aware base (ltm_base.comp)
         const int L = PostFxState::kLtmLevels;
         auto ext = [&](int l) { return VkExtent2D{ std::max(1u, P.ltm_a.ext.width >> l), std::max(1u, P.ltm_a.ext.height >> l) }; };
         const VkExtent2D e0 = ext(0);
         pfx_dispatch(cmd, P.p_ltm_lum, P.s_ltm_lum[history_write_slot_], glm::vec4(float(e0.width), float(e0.height), 0, 0), e0.width, e0.height);
-        for (int l = 0; l + 1 < L; ++l) {
-            pfx_barrier(cmd);
-            const VkExtent2D e = ext(l + 1);
-            pfx_dispatch(cmd, P.p_ltm_down, P.s_ltm_down[l], glm::vec4(float(l), 0, float(e.width), float(e.height)), e.width, e.height);
+        if (ltm_plain || !P.p_ltm_base.pipe || !P.s_ltm_base[1]) {
+            for (int l = 0; l + 1 < L; ++l) {
+                pfx_barrier(cmd);
+                const VkExtent2D e = ext(l + 1);
+                pfx_dispatch(cmd, P.p_ltm_down, P.s_ltm_down[l], glm::vec4(float(l), 0, float(e.width), float(e.height)), e.width, e.height);
+            }
+            for (int l = L - 1; l >= 0; --l) {
+                pfx_barrier(cmd);
+                const VkExtent2D e = ext(l);
+                pfx_dispatch(cmd, P.p_ltm_fuse, P.s_ltm_fuse[l], glm::vec4(float(l), l == L - 1 ? 1.0f : 0.0f, float(e.width), float(e.height)), e.width, e.height);
+            }
+        } else {
+            // (2026-12-07: the fused luma from an edge-aware base - ltm_base.comp - not the pyramid: no light band round dark things)
+            for (int k = 0; k < 2; ++k) {
+                pfx_barrier(cmd);
+                pfx_dispatch(cmd, P.p_ltm_base, P.s_ltm_base[k], glm::vec4(float(e0.width), float(e0.height), float(k), 0), e0.width, e0.height);
+            }
         }
-        for (int l = L - 1; l >= 0; --l) {
+        if (ltm_plain || !P.p_ltm_base.pipe || !P.s_ltm_base[1]) {      // (the edge-aware path writes the gain itself: no fit)
             pfx_barrier(cmd);
-            const VkExtent2D e = ext(l);
-            pfx_dispatch(cmd, P.p_ltm_fuse, P.s_ltm_fuse[l], glm::vec4(float(l), l == L - 1 ? 1.0f : 0.0f, float(e.width), float(e.height)), e.width, e.height);
+            pfx_dispatch(cmd, P.p_ltm_guide, P.s_ltm_guide, glm::vec4(float(e0.width), float(e0.height), 1e-3f, 0), e0.width, e0.height);
         }
-        pfx_barrier(cmd);
-        pfx_dispatch(cmd, P.p_ltm_guide, P.s_ltm_guide, glm::vec4(float(e0.width), float(e0.height), 1e-3f, 0), e0.width, e0.height);
         pfx_barrier(cmd);
         prof_mark(cmd, "post_ltm");
     }

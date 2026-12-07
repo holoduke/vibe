@@ -145,6 +145,7 @@ struct Tune {
     float crease = 1.6f;        // the lobes' own shade towards the sun
     float calm = 0.80f;         // the detail left in smoke whose air has come to rest (0..1)
     KindTune kinds;             // the dust's fall, weight and dilution, the albedos of dust and soot (smoke_volume.h; keys settle, sink, ddust)
+    FlameTune flame;            // a fire's flame in the fluid: how fast it burns out, its heat, the soot it leaves, its glow (smoke_volume.h; keys fburn, fheat, fsoot, fglow)
 };
 Tune& tune() {
     static Tune t = [] {
@@ -157,7 +158,8 @@ Tune& tune() {
                                                                  { "conf2", &v.conf2 }, { "dbase", &v.dil.base }, { "roll", &v.roll }, { "rollr", &v.rollr }, { "rollmax", &v.rollmax }, { "slow", &v.slow }, { "rollnu", &v.rollnu }, { "rollf", &v.rollf }, { "rolljet", &v.rolljet }, { "ribbon", &v.ribbon }, { "ribbonhz", &v.ribbonhz }, { "pufflo", &v.pufflo }, { "marble", &v.marble }, { "pufftau", &v.pufftau }, { "dwind", &v.dil.wind }, { "dturb", &v.dil.turb }, { "dspread", &v.dil.spread }, { "dhalf", &v.dil.half }, { "dfade", &v.dil.fade }, { "dfaint", &v.dil.faint }, { "dfloor", &v.dil.floor }, { "lift", &v.lift }, { "cool", &v.cool }, { "step2", &v.step2 },
                                                                  { "conf3", &v.conf3 }, { "swell", &v.swell }, { "eddy", &v.eddy }, { "gust", &v.gust }, { "step3", &v.step3 }, { "edge", &v.edge },
                                                                  { "puff", &v.puff }, { "puffhz", &v.puffhz }, { "reach", &v.reach }, { "kturb", &v.kturb }, { "ero", &v.ero }, { "powder", &v.powder }, { "crease", &v.crease }, { "calm", &v.calm },
-                                                                 { "settle", &v.kinds.settle }, { "sink", &v.kinds.sink }, { "ddust", &v.kinds.dilute } };
+                                                                 { "settle", &v.kinds.settle }, { "sink", &v.kinds.sink }, { "ddust", &v.kinds.dilute },
+                                                                 { "fburn", &v.flame.burn }, { "fheat", &v.flame.heat }, { "fsoot", &v.flame.soot_after }, { "fglow", &v.flame.glow } };
             std::string s = e;
             size_t at = 0;
             while (at < s.size()) {
@@ -636,7 +638,7 @@ glm::vec4 VulkanEngine::smoke_volume_update(VkCommandBuffer cmd, uint32_t slot, 
     const int nw = std::clamp(in.wheels, 0, std::min(int(n), kMaxWheels));
     // (of the car's own sources its wheels come first - car_smoke.cpp -, an engine's after them: only wheels are solid, turning cylinders)
     int nsolid = 0;
-    while (nsolid < nw && in.src[size_t(nsolid)].kind != KEngine) ++nsolid;
+    while (nsolid < nw && in.src[size_t(nsolid)].kind != KEngine && in.src[size_t(nsolid)].kind != KFlame) ++nsolid;
     // (fed: a wheel smokes somewhere; fed_fine: one of the car's the finest grid serves)
     bool fed = false, fed_fine = false, fed_kinds = false;
     for (size_t i = 0; i < n; ++i) if (in.src[i].smoke > 0.0f) { fed = true; fed_fine = fed_fine || int(i) < nw; fed_kinds = fed_kinds || in.src[i].kind != KTyre; }
@@ -711,8 +713,9 @@ glm::vec4 VulkanEngine::smoke_volume_update(VkCommandBuffer cmd, uint32_t slot, 
         u.par5 = glm::vec4(T.puff, T.puffhz, T.reach, T.kturb);
         u.dil = glm::vec4(T.dil.base, T.dil.wind, T.dil.turb, T.dil.spread);
         u.dil2 = glm::vec4(T.dil.half, T.dil.fade, T.dil.faint, T.dil.floor);
-        u.swirl = glm::vec4(float(G.rolls.size()), T.rollf, T.slow, 0.0f);
-        u.kinds = glm::vec4(T.kinds.settle, T.kinds.sink, T.kinds.dilute, 0.0f);
+        u.swirl = glm::vec4(float(G.rolls.size()), T.rollf, T.slow, T.flame.heat);
+        u.kinds = glm::vec4(T.kinds.settle, T.kinds.sink, T.kinds.dilute, T.flame.burn);
+        u.lamp_dir[0].w = T.flame.soot_after;      // (the burnt flame's soot: smoke_fluid.comp pass 3)
         for (size_t i = 0; i < G.rolls.size(); ++i) {
             const Roll& r = G.rolls[i];
             u.roll_pos_g[i] = glm::vec4(r.pos, r.gamma);
@@ -853,7 +856,7 @@ glm::vec4 VulkanEngine::smoke_volume_update(VkCommandBuffer cmd, uint32_t slot, 
         glm::vec3 fsum(0.0f), tsum(0.0f); int fn = 0;
         for (int i = 0; i < nw && ti.allowed; ++i) {
             const Source& s = in.src[size_t(i)];
-            if (s.smoke <= 0.0f || s.kind == KEngine) continue;    // (burnt rubber's and - 2026-12-05 - a wheel's dust: tracers; an engine's smoke is the grids' alone)
+            if (s.smoke <= 0.0f || s.kind == KEngine || s.kind == KFlame) continue;    // (burnt rubber's and - 2026-12-05 - a wheel's dust: tracers; an engine's smoke is the grids' alone)
             const bool dust = s.kind == KDust;
             smoketrc::Emitter e;
             e.patch = s.patch; e.half_width = s.half_width; e.axle = s.axle; e.spin_sign = s.spin >= 0.0f ? 1.0f : -1.0f;
@@ -944,7 +947,7 @@ glm::vec4 VulkanEngine::smoke_volume_update(VkCommandBuffer cmd, uint32_t slot, 
         m.text = glm::vec4(smoketrc::box_extent(), smoketrc::kBCell);
         // (the kinds of smoke: coloured by their dust and soot while the grids may still hold any - a cloud lives clear_after)
         static const bool kind_view = std::getenv("VIBE_SMOKE_KIND_VIEW") != nullptr;     // VIBE_SMOKE_KIND_VIEW=1: the smoke volume drawn by its kinds - red the dust's share, green the soot's, blue neither (tyre smoke)
-        m.kinds = glm::vec4(G.kinds_idle <= rest_after + 1.0f ? 1.0f : 0.0f, kind_view ? 1.0f : 0.0f, 0.0f, 0.0f);
+        m.kinds = glm::vec4(G.kinds_idle <= rest_after + 1.0f ? 1.0f : 0.0f, kind_view ? 1.0f : 0.0f, T.flame.glow, 0.0f);      // (z: the flame's glow - smoke_march.frag sv_flame)
         m.dust_col = glm::vec4(glm::dot(in.dust_col, in.dust_col) > 0.0f ? in.dust_col : T.kinds.dust, 0.0f);      // (the ground's own colour: car_smoke.cpp)
         m.soot_col = glm::vec4(T.kinds.soot, 0.0f);
         m.org3 = glm::vec4(org3, kCellField);
@@ -989,9 +992,9 @@ glm::vec4 VulkanEngine::smoke_volume_update(VkCommandBuffer cmd, uint32_t slot, 
                    G.floor_known, kFloorN * kFloorN, double(G.floor_lo), double(G.floor_hi), n, nw, in.boxes.size(), in.lamps.size(), double(in.floor_y), G.log_stepped[0], G.log_stepped[1], G.log_stepped[2], G.log_frames,
                    8 + Q.pressure + (Q.correct_air ? 1 : 0), smoke_detail(), G.div, G.drawn ? "yes" : "no", double(G.idle), double(G.idle_fine), double(wind.x), double(wind.y), double(wind.z), smoke_look(), smoke_air());
         {   // (the kinds of smoke: how many sources of each, whether the march colours by kind)
-            int kc[3] = {};
-            for (size_t i = 0; i < n; ++i) ++kc[std::clamp(in.src[i].kind, 0, 2)];
-            log::infof("[smoke] kinds: %d tyre, %d engine, %d dust sources (%d solid wheels); coloured by kind %s (%.1f s since dust or engine smoke fed it)", kc[0], kc[1], kc[2], nsolid,
+            int kc[4] = {};
+            for (size_t i = 0; i < n; ++i) ++kc[std::clamp(in.src[i].kind, 0, 3)];
+            log::infof("[smoke] kinds: %d tyre, %d engine, %d dust, %d flame sources (%d solid wheels); coloured by kind %s (%.1f s since dust or engine smoke fed it)", kc[0], kc[1], kc[2], kc[3], nsolid,
                        G.kinds_idle <= rest_after + 1.0f ? "yes" : "no", double(G.kinds_idle));
         }
         for (int g = 0; g < kLevels; ++g) G.log_stepped[g] = 0;

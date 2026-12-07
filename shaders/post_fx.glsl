@@ -13,7 +13,7 @@ struct PostFxData {
     vec4 expo2;         // x: low percentile, y: high percentile, z: speed toward brighter exposure (1/s), w: speed toward darker
     vec4 expo3;         // x: dt (s), y: sky luminance for unfilled sky pixels, z: 1 = the sky is in the colour, w: the key (post_fx.cpp kKey)
     vec4 ltm;           // x: strength (0 off), y: shadows gain, z: highlights gain, w: sigma
-    vec4 ltm2;          // x: tone mode, y: inverse level-0 size x, z: y, w: guided-fit epsilon
+    vec4 ltm2;          // x: tone mode, y: 1 = the fit image holds (gain, luma) - the edge-aware path (ltm_base.comp) - else (a, b), w: guided-fit epsilon
     vec4 glare;         // x: strength (0 off), y: threshold scale, z: max sprite radius (px), w: frame number
     vec4 glare2;        // x: output width, y: height, z: 1/w, w: 1/h
     vec4 mb;            // x: strength (0 off), y: max length (px), z: camera-rotation blur on, w: dead zone (px)
@@ -60,6 +60,13 @@ float pfx_ltm_luma(vec3 c) { return pow(max(dot(c, vec3(0.2126, 0.7152, 0.0722))
 // Local tone mapping gain from the guided fit ab = (a, b): fused = a * luma + b (perceptual),
 // gain = fused / luma, faded to 1 in the deepest black (the reference: below 0.007), raised to
 // the strength and turned back to display-linear.
+vec3 pfx_ltm_apply_gain(vec3 mapped, float g, float strength) {
+    float l = pfx_ltm_luma(mapped);
+    float lo = clamp(l / 0.007, 0.0, 1.0);
+    g = 1.0 + lo * lo * (g - 1.0);
+    g = clamp(g, 0.25, 4.0);
+    return clamp(mapped * pow(g, 2.2 * strength), 0.0, 1.0);
+}
 vec3 pfx_ltm_apply(vec3 mapped, vec2 ab, float strength) {
     float l = pfx_ltm_luma(mapped);
     float f = max(ab.x * l + ab.y, 0.0);

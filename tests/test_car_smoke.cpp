@@ -965,7 +965,7 @@ TEST_CASE("smoke tracers: an RK2 step follows a turning air closely, the splat k
 //      tyres' burnt rubber, each its own kind (engine/smoke_volume.h Kind, KindTune; engine/car_smoke.h dust_step, engine_smoke)
 TEST_CASE("smoke kinds: a source's kind and soot survive the packing the fluid reads", "[smoke]") {
     using namespace vibe::smokevol;
-    for (int k = 0; k < 3; ++k)
+    for (int k = 0; k < 4; ++k)
         for (float s : { 0.0f, 0.3f, 0.95f }) {
             const float w = pack_kind(k, s);
             CHECK(kind_of_packed(w) == k);
@@ -974,6 +974,28 @@ TEST_CASE("smoke kinds: a source's kind and soot survive the packing the fluid r
     CHECK(kind_share(KTyre, 0.7f) == glm::vec2(0.0f));
     CHECK(kind_share(KDust, 0.7f) == glm::vec2(1.0f, 0.0f));
     CHECK(kind_share(KEngine, 0.7f).y == Approx(0.7f));
+}
+
+
+// ---- 2026-12-07: FIRE IN THE SAME FLUID - a fire's flame is burning gas in the smoke grids (engine/smoke_volume.h FlameTune)
+TEST_CASE("flame in the smoke fluid: it burns out within a second into soot, hot and bright when fresh", "[smoke]") {
+    using namespace vibe::smokevol;
+    const FlameTune k;
+    // burns out: half within a quarter of a second, next to nothing after a second (tongues, not a lasting glow)
+    float f = 1.0f, soot = 0.0f;
+    for (int i = 0; i < 15; ++i) { soot += flame_soot(f, 1.0f / 60.0f, k); f = flame_left(f, 1.0f / 60.0f, k); }
+    CHECK(f < 0.5f); CHECK(f > 0.3f);
+    for (int i = 0; i < 45; ++i) { soot += flame_soot(f, 1.0f / 60.0f, k); f = flame_left(f, 1.0f / 60.0f, k); }
+    CHECK(f < 0.06f);
+    // what burnt became soot (most of it: a car fire's smoke is black)
+    CHECK(soot == Approx((1.0f - f) * k.soot_after).margin(1e-4));
+    // the colour: fresh flame yellow-white and brightest, burning out orange then a dull red, out dark
+    const glm::vec3 hot = flame_colour(1.0f, k), mid = flame_colour(0.4f, k), cool = flame_colour(0.1f, k);
+    CHECK(hot.g / hot.r > 0.6f);
+    CHECK(mid.g / mid.r < hot.g / hot.r); CHECK(cool.g / cool.r < mid.g / mid.r);
+    CHECK(hot.r > mid.r); CHECK(mid.r > cool.r);
+    CHECK(glm::length(flame_colour(0.0f, k)) == Approx(0.0f));
+    CHECK(kind_share(KFlame, 0.5f) == glm::vec2(0.0f));      // (a flame source adds no dust or soot of its own: its soot is what burns out)
 }
 
 TEST_CASE("smoke kinds: tyre smoke white, dust tan, soot black - a little soot greys a whole plume", "[smoke]") {

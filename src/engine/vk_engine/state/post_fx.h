@@ -60,9 +60,9 @@ struct VulkanEngine::PostFxState {
     // Local tone mapping: per level, the three exposures' lumas (A) and weights (W), and the
     // fused luma (F); the guided fit at level 0 (C, sampled by compose binding 11).
     static constexpr int kLtmLevels = 6;
-    PfxImage ltm_a, ltm_w, ltm_f, ltm_c;
-    PfxPass p_ltm_lum, p_ltm_down, p_ltm_fuse, p_ltm_guide;
-    VkDescriptorSet s_ltm_lum[2]{}, s_ltm_down[kLtmLevels]{}, s_ltm_fuse[kLtmLevels]{}, s_ltm_guide = VK_NULL_HANDLE;
+    PfxImage ltm_a, ltm_w, ltm_f, ltm_c, ltm_t;     // (ltm_t: the edge-aware base along x - ltm_base.comp, 2026-12-07)
+    PfxPass p_ltm_lum, p_ltm_down, p_ltm_fuse, p_ltm_guide, p_ltm_base;
+    VkDescriptorSet s_ltm_lum[2]{}, s_ltm_down[kLtmLevels]{}, s_ltm_fuse[kLtmLevels]{}, s_ltm_guide = VK_NULL_HANDLE, s_ltm_base[2]{};
 
     // The post colour P (output size, rgba16f): the history after depth of field and motion
     // blur, with the glare sprites added; compose reads it through its own sets (binding 0 = P).

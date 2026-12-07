@@ -114,12 +114,31 @@ TEST_CASE("the beach's bed curves away into the deep: no platform, no wall, neve
     }
     CHECK(worst_wall < 0.05f);                                         // its fall grows smoothly - no wall (5 cm more per half metre at most)
     CHECK(19.9f - beach::shore_ground(under(2090.0f), 2090.0f, 2700.0f) < 1.5f);      // shallow where people paddle (10 m out)
-    CHECK(19.9f - beach::shore_ground(under(2130.0f), 2130.0f, 2700.0f) > 15.0f);     // deep 50 m out (the old platform: 5 m)
-    CHECK(beach::shore_ground(nat(2190.0f), 2190.0f, 2700.0f) == nat(2190.0f));        // where the natural bed is lower than the curve: the natural bed
+    // (2026-12-07, second pass: a SHELF - the bed sinks out of sight gradually, so the pale shallow water has no outline)
+    CHECK(19.9f - beach::shore_ground(under(2118.0f), 2118.0f, 2700.0f) > 2.5f);      // 30 m out: deeper than a person stands
+    CHECK(19.9f - beach::shore_ground(under(2118.0f), 2118.0f, 2700.0f) < 6.0f);      // ... but the sand still faintly seen
+    CHECK(19.9f - beach::shore_ground(under(2148.0f), 2148.0f, 2700.0f) > 6.5f);      // 60 m out: out of sight (the old curve: 5 m at 10 m out)
+    {   // where the bed can still be seen (under 7 m), it never falls more than 1 in 3: no edge for the eye
+        float prev = beach::shore_ground(under(2088.0f), 2088.0f, 2700.0f);
+        for (float x = 2089.0f; x < 2200.0f; x += 1.0f) {
+            const float hh = beach::shore_ground(under(x), x, 2700.0f);
+            if (19.9f - prev < 7.0f) CHECK(prev - hh < 1.0f / 3.0f);
+            prev = hh;
+        }
+    }
+    {   // toward the bay's ends the shelf sinks away gradually (the old 15 m blend was a straight-sided wall): along z, 30 m out
+        float prev = beach::shore_ground(nat(2118.0f), 2118.0f, 2700.0f);
+        for (float z = 2699.0f; z > 2600.0f; z -= 1.0f) {
+            const float hh = beach::shore_ground(nat(2118.0f), 2118.0f, z);
+            if (19.9f - prev < 7.0f) CHECK(prev - hh < 0.25f);
+            prev = hh;
+        }
+    }
+    CHECK(beach::shore_ground(nat(2215.0f), 2215.0f, 2700.0f) == nat(2215.0f));        // where the natural bed is well above the curve: the natural bed
     // beyond the place's outline (home.places beach_shore) and past the bay's ends nothing changes
     CHECK(beach::shore_ground(17.0f, 2100.0f, 2599.0f) == 17.0f);
     CHECK(beach::shore_ground(17.0f, 2100.0f, 2821.0f) == 17.0f);
-    CHECK(beach::shore_ground(-5.0f, 2100.0f, 2608.0f) == -5.0f);
+    CHECK(std::abs(beach::shore_ground(-5.0f, 2100.0f, 2601.0f) + 5.0f) < 1e-3f);
 }
 
 TEST_CASE("the beach's people: there by day, at the bar in the evening, gone at night - and nobody vanishes on the sand", "[beach]") {

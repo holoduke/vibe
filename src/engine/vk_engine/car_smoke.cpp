@@ -30,6 +30,7 @@
 #include "engine/vk_engine/state/environment.h"
 #include "engine/vk_engine/state/car_damage.h"
 #include "engine/car_smoke.h"
+#include "engine/car_crashfx.h"
 #include "engine/smoke_volume.h"
 #include "engine/gpu_particles.h"
 #include "engine/highway.h"
@@ -546,6 +547,40 @@ void VulkanEngine::car_smoke_tick(float dt) {
                 // (out of the gaps round the bonnet, up; on a moving car it is left behind and streams back over the roof)
                 q.throw_vel = vel * 0.3f + up * (2.0f * es.rise); q.heat = es.heat;
                 g_srcs.push_back({ c, q });
+                const size_t eng_i = g_srcs.size() - 1;
+                // THE FIRE'S FLAMES IN THE SAME FLUID (2026-12-07; the owner: "can fire be the same particle simulation as our advanced
+                // smoke?"): burning gas (smokevol::KFlame) out of the bonnet's gaps - a bay with its bonnet gone burns open, bigger - and,
+                // a total wreck, out of the cabin. It burns out into the soot above it within a fraction of a second, and its heat lifts
+                // the column (engine/smoke_volume.h FlameTune). car_crashfx.cpp then draws no flame sprites for this car (flame_vol_frame);
+                // its light, the shimmer and the embers stay.
+                static const bool fire_sprites = std::getenv("VIBE_FIRE_SPRITES") != nullptr;      // VIBE_FIRE_SPRITES=1: a burning car's flames as sprites again (car_crashfx.cpp), not burning gas in the smoke volume (before 2026-12-07)
+                if (cdmg_ && !fire_sprites && Cp->st.fire != crashfx::kNoFire) {
+                    const crashfx::FireLook fl = crashfx::fire_look(Cp->st.fire_age, Cp->st.fire_total);
+                    const bool bonnet_gone = (Cp->st.lost & (1u << car_damage::kBonnet)) != 0;
+                    const float len = hi.z - lo.z, wid = hi.x - lo.x;
+                    auto flame = [&](glm::vec3 lc, float r, float mass, float rise) {
+                        if (g_srcs.size() >= size_t(smokevol::kMaxSources) || mass <= 0.0f) return;
+                        smokevol::Source f;
+                        f.kind = smokevol::KFlame; f.soot = 0.0f;
+                        f.centre = glm::vec3(B * glm::vec4(lc, 1.0f)); f.radius = r;
+                        f.axle = side; f.half_width = 0.5f * r;
+                        f.car_vel = vel; f.patch = f.centre; f.smoke = mass;
+                        f.throw_vel = vel * 0.2f + up * rise; f.heat = 3.0f;
+                        g_srcs.push_back({ c, f });
+                        Cp->flame_vol_frame = frame_number_;
+                    };
+                    if (fl.flame > 0.01f) {
+                        if (bonnet_gone) flame(glm::vec3(0.0f, by - 0.05f, lo.z + 0.17f * len), glm::clamp(0.22f * wid, 0.30f, 0.50f), 0.9f * fl.flame, 1.4f + 1.4f * fl.flame);
+                        else {
+                            flame(glm::vec3(0.0f, by + 0.02f, lo.z + 0.30f * len), 0.30f, 0.55f * fl.flame, 1.2f + 1.4f * fl.flame);      // (the bonnet's back edge, at the windscreen)
+                            flame(glm::vec3(0.0f, by - 0.05f, lo.z + 0.05f * len), 0.30f, 0.35f * fl.flame, 1.0f + 1.0f * fl.flame);      // (the grille)
+                        }
+                    }
+                    // (the flames' own smoke is the soot they burn into: the engine's black lump is then a third of what it was, or
+                    //  it wrapped the flames in an opaque ball)
+                    if (fl.flame > 0.01f || fl.cabin > 0.01f) g_srcs[eng_i].q.smoke *= 0.35f;
+                    if (fl.cabin > 0.01f) flame(glm::vec3(0.0f, lo.y + 0.55f * (hi.y - lo.y), lo.z + 0.55f * len), glm::clamp(0.3f * wid, 0.45f, 0.70f), 1.2f * fl.cabin, 2.2f);
+                }
             } else if (const uint32_t n = gpup::take_rate(C.smoke_acc, es.rate, dt)) {
                 const float k = glm::smoothstep(car_smoke::kEngineSmokes, 0.08f, health);
                 gpup::Burst b; b.kind = gpup::Smoke; b.count = n; b.hot = true;
@@ -591,8 +626,8 @@ void VulkanEngine::car_smoke_tick(float dt) {
         }
         sv.src.clear();
         // (that car's wheels first - they are the solid, turning ones in the finest grid -, its engine's smoke after them)
-        for (const Src& q : g_srcs) if (q.car == g_air_car && q.q.kind != smokevol::KEngine) sv.src.push_back(q.q);
-        for (const Src& q : g_srcs) if (q.car == g_air_car && q.q.kind == smokevol::KEngine) sv.src.push_back(q.q);
+        for (const Src& q : g_srcs) if (q.car == g_air_car && q.q.kind != smokevol::KEngine && q.q.kind != smokevol::KFlame) sv.src.push_back(q.q);
+        for (const Src& q : g_srcs) if (q.car == g_air_car && (q.q.kind == smokevol::KEngine || q.q.kind == smokevol::KFlame)) sv.src.push_back(q.q);
         sv.wheels = int(sv.src.size());
         for (const Src& q : g_srcs) if (q.car != g_air_car && sv.src.size() < size_t(smokevol::kMaxSources)) sv.src.push_back(q.q);
         g_srcs.clear();

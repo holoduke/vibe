@@ -62,7 +62,9 @@ constexpr float kFloorCellField = kFloorCell * float(kOuterMul);     // the fiel
 // is nearly gone) and the DUST a wheel throws off unmade ground (no heat, heavier than air: it settles, hangs low and is
 // gone sooner). All three go into the same grids; each grid carries, per cell, how much of its smoke is dust and how much
 // soot (a picture of its own, premultiplied by the density: smoke_fluid.comp `s_t0`), and the march colours it by that.
-enum Kind : int { KTyre = 0, KEngine = 1, KDust = 2 };
+// (2026-12-07: FLAME - a fire's burning gas is the same fluid: hot, emitting, it burns away within a fraction of a second into soot, and
+//  its heat is what lifts the column. A cell carries its flame share as the third kind (t0.z); FlameTune, flame_left, flame_colour.)
+enum Kind : int { KTyre = 0, KEngine = 1, KDust = 2, KFlame = 3 };
 
 // A wheel that smokes: a solid cylinder that turns (the air at its tread goes with it), the place
 // its smoke leaves the contact patch, and how much. (An engine's source is no wheel: a lump at the bonnet.)
@@ -411,8 +413,8 @@ struct KindTune {
     glm::vec3 soot{0.075f, 0.07f, 0.065f};      // ... of an engine's black smoke
 };
 // A source's kind and soot share in one float (smoke_fluid.comp `In.w_puff[s].w`): the kind in the whole part, the soot in the fraction.
-inline float pack_kind(int kind, float soot) { return float(std::clamp(kind, 0, 2)) + std::clamp(soot, 0.0f, 0.99f); }
-inline int kind_of_packed(float w) { return std::clamp(int(std::floor(w + 1e-4f)), 0, 2); }
+inline float pack_kind(int kind, float soot) { return float(std::clamp(kind, 0, 3)) + std::clamp(soot, 0.0f, 0.99f); }
+inline int kind_of_packed(float w) { return std::clamp(int(std::floor(w + 1e-4f)), 0, 3); }
 inline float soot_of_packed(float w) { return w - std::floor(w + 1e-4f); }
 // What a unit of a source's smoke adds to the cell's dust and soot (premultiplied: the cell holds dust x density, soot x density).
 inline glm::vec2 kind_share(int kind, float soot) { return kind == KDust ? glm::vec2(1.0f, 0.0f) : kind == KEngine ? glm::vec2(0.0f, std::clamp(soot, 0.0f, 1.0f)) : glm::vec2(0.0f); }
@@ -432,6 +434,31 @@ inline float dilute_kind(float d, float dt, float wind_ms, float turb, float fd,
 // A kind carried a step (smoke_fluid.comp pass 3: keep in step): `t` the kind as the plain step carried it, `d_plain` the density
 // that step carried, `d` the density after its correction (MacCormack). The SHARE is what is carried - clipping t to d instead lost
 // a few per cent a step wherever the correction took smoke off, and the kinds were gone a couple of metres from their source.
+// ---- FLAME IN THE FLUID (2026-12-07; the owner: "can fire be the same particle simulation as our advanced smoke?").
+// A fire's source (KFlame) puts BURNING GAS into the grids: smoke whose flame share (t0.z, premultiplied like dust and soot)
+// is 1. Each step a share 1 - exp(-burn dt) of the flame burns out (smoke_fluid.comp pass 3) and turns into the soot of the
+// smoke it leaves (soot_after of it); where flame is, the air is heated (heat per flame density a second, pass 4 - capped
+// like all heat at 3), so the fire's own heat lifts the column, and the smoke above it is the burnt flame. The march
+// (smoke_march.frag) draws a cell's flame share as LIGHT: little extinction, an emission coloured by how fresh (hot) the
+// gas is - yellow-white where it comes off, orange, dull red as it burns out (flame_colour, a blackbody's ramp).
+struct FlameTune {
+    float burn = 3.2f;          // 1/s: the flame's burning-out rate (half gone in ~0.2 s: tongues ~0.5 - 1 m over a car's bay)
+    float heat = 9.0f;          // the heat a unit of flame density gives the air each second
+    float soot_after = 0.92f;   // the burnt flame's share that is black soot (a car fire's smoke: oil, plastics, rubber)
+    float glow = 14.0f;         // the emission's strength at the freshest flame (HDR; the old flame sprites peaked at 6.4, but these are seen through less cover)
+};
+// The flame left of a cell's flame `f` (premultiplied) after dt, and the soot it adds (premultiplied): pass 3, keep in step.
+inline float flame_left(float f, float dt, const FlameTune& k = FlameTune{}) { return std::max(f, 0.0f) * std::exp(-k.burn * dt); }
+inline float flame_soot(float f, float dt, const FlameTune& k = FlameTune{}) { return (std::max(f, 0.0f) - flame_left(f, dt, k)) * k.soot_after; }
+// The flame's colour (unit brightness ramp, times glow) at a flame share `x` (1 fresh .. 0 burnt out): smoke_march.frag sv_flame.
+inline glm::vec3 flame_colour(float x, const FlameTune& k = FlameTune{}) {
+    x = std::clamp(x, 0.0f, 1.0f);
+    const auto ss = [](float a, float b, float v) { const float t = std::clamp((v - a) / (b - a), 0.0f, 1.0f); return t * t * (3.0f - 2.0f * t); };
+    glm::vec3 c = glm::mix(glm::vec3(0.55f, 0.06f, 0.01f), glm::vec3(1.0f, 0.36f, 0.07f), ss(0.05f, 0.45f, x));
+    c = glm::mix(c, glm::vec3(1.0f, 0.78f, 0.42f), ss(0.55f, 0.95f, x));
+    return c * (k.glow * x * std::sqrt(x));
+}
+
 inline float carried_kind(float t, float d_plain, float d) {
     return std::clamp(t / std::max(d_plain, 1e-4f), 0.0f, 1.0f) * std::max(d, 0.0f);
 }

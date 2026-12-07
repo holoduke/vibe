@@ -1,0 +1,60 @@
+#version 460
+// Local tone mapping, steps 2 and 3 (post_fx.cpp; 2026-12-07): the fused luma F at level 0 from an EDGE-AWARE base.
+// The owner: "fog created this haze around objects, especially during the night near the coast. all objects have this
+// light contour". It was the local tone mapping: the exposure fusion's Laplacian pyramid chose each place's exposure by
+// its weights blurred over up to 256 pixels (6 levels), across every edge - so the sky beside a dark tree, tower or roof
+// was given the dark thing's lifting exposure (a light band round it) and the open sky far from anything the darkening
+// one (dark blotches in a clear sky). Nothing done at the pyramid's fine levels helps: at its coarse levels every texel
+// holds both sides (tried: an edge-aware collapse - no visible change).
+// Now the place's exposure is chosen by a BASE that does not cross edges: the as-is luma, bilateral-filtered (separable:
+// pass 0 along x, pass 1 along y) over +-kR texels of level 0 (+-128 output pixels; Gaussian sigma kR / 2) and only
+// with texels whose luma is within ~kRange of the centre's. A sky texel's base is the sky's, a tree's the wood's. Pass 1
+// then fuses this texel's three exposures (ltm_lum.comp) with weights taken where its exposures' lumas would be at the
+// base - each exposure's luma scaled by base / as-is - by the same Gaussian about 0.5 (sigma ltm.w) the pyramid used.
+// Detail is kept: the weights are the area's, the lumas this texel's own.
+// Pass 1 writes the GAIN (fused / as-is luma) with the texel's luma (ltm_c, compose binding 11), not a guided fit: compose
+// takes the gain of the 4 x 4 nearest texels by how near each one's luma is to the pixel's own (a joint-bilateral upsample).
+// The guided fit's straight line through a window holding a dark thing and the sky - and the 8 x 8 texels on the edge that
+// hold both - overshot at the sky's end (the fused luma is a CURVE of the luma): a thin light rim round everything dark against
+// the sky, the last of the contour once the base was edge-aware. VIBE_LTM_PLAIN=1: the pyramid and the fit as before.
+
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 0) uniform sampler2D u_a;   // level 0 (and the rest): the three exposures' lumas, .y as is
+layout(set = 0, binding = 1) uniform sampler2D u_t;   // pass 1: pass 0's result (x)
+layout(set = 0, binding = 2, r16f) uniform writeonly image2D o;      // pass 0: the base along x (ltm_t)
+#include "depth_conv.glsl"
+#include "post_fx.glsl"
+layout(std430, set = 0, binding = 3) readonly buffer PostFxB { PostFxData d; } pfx;
+layout(set = 0, binding = 4, rg16f) uniform writeonly image2D o_c;   // pass 1: x the gain, y the texel's exposed brightness in stops (ltm_c)
+
+layout(push_constant) uniform PC { vec4 p; } pc;   // xy: level-0 size, z: the pass
+
+const int   kR = 16;
+const float kRange = 0.09;
+
+void main() {
+    ivec2 ip = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 sz = ivec2(pc.p.xy);
+    if (ip.x >= sz.x || ip.y >= sz.y) return;
+    vec3 a = texelFetch(u_a, ip, 0).xyz;
+    bool second = pc.p.z > 0.5;
+    ivec2 dir = second ? ivec2(0, 1) : ivec2(1, 0);
+    float c = a.y;
+    float sw = 0.0, sl = 0.0;
+    for (int k = -kR; k <= kR; ++k) {
+        ivec2 q = clamp(ip + dir * k, ivec2(0), sz - 1);
+        float lq = second ? texelFetch(u_t, q, 0).x : texelFetch(u_a, q, 0).y;
+        float rq = second ? texelFetch(u_a, q, 0).y : lq;      // (the range is judged by the texel's own luma)
+        float ds = float(k) / (0.5 * float(kR));
+        float dr = (rq - c) / kRange;
+        float w = exp(-0.5 * (ds * ds + dr * dr));
+        sw += w; sl += w * lq;
+    }
+    float base = sl / max(sw, 1e-6);
+    if (!second) { imageStore(o, ip, vec4(base, 0.0, 0.0, 1.0)); return; }
+    float k = clamp(base / max(c, 1e-4), 0.25, 4.0);
+    vec3 lb = clamp(a * k, 0.0, 1.0);
+    vec3 w = exp(-0.5 * pfx.d.ltm.w * (lb - 0.5) * (lb - 0.5)) + 1e-5;
+    w /= (w.x + w.y + w.z);
+    imageStore(o_c, ip, vec4(dot(w, a) / max(c, 1e-4), texelFetch(u_a, ip, 0).w, 0.0, 0.0));      // (y: the texel's exposed brightness in stops, ltm_lum.comp)
+}

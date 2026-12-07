@@ -376,7 +376,9 @@ void VulkanEngine::car_crashfx_tick(float dt) {
                     const glm::vec3 wup(0.0f, 1.0f, 0.0f);
                     // the bay's flames: out of the bonnet's gaps - its back edge at the windscreen, the grille - and under
                     // the nose; a bay with no bonnet burns open, bigger
-                    if (f.flame > 0.01f) {
+                    // (2026-12-07: when the smoke volume holds them - car_smoke.cpp, flame_vol_frame - the flames are burning gas in the fluid, not sprites)
+                    const bool in_vol = C.flame_vol_frame + 3 >= frame_number_;
+                    if (f.flame > 0.01f && !in_vol) {
                         if (const uint32_t n = gpup::take_rate(C.ff_flame, (bonnet_gone ? 45.0f : 30.0f) * f.flame, dt)) {
                             const int spot = int(r01() * 3.0f);
                             glm::vec3 lc(0.0f, by + 0.02f, lo.z + 0.30f * len);           // (the bonnet's back edge)
@@ -394,7 +396,7 @@ void VulkanEngine::car_crashfx_tick(float dt) {
                         }
                     }
                     // the whole car: out of its windows and from under it
-                    if (f.cabin > 0.01f) {
+                    if (f.cabin > 0.01f && !in_vol) {
                         if (const uint32_t n = gpup::take_rate(C.ff_ember, 70.0f * f.cabin, dt)) {
                             const glm::vec3 lc(0.0f, lo.y + 0.55f * (hi.y - lo.y), lo.z + (0.35f + 0.45f * r01()) * len);
                             gpup::Burst b; b.kind = gpup::Flame; b.count = n;
