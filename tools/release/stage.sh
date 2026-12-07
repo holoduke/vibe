@@ -95,6 +95,9 @@ while IFS= read -r f; do
   if echo "$f" | grep -qE "$DROP_RE"; then n_drop=$((n_drop + 1)); continue; fi
   if echo "$PACK_TEX" | grep -qxF "$f"; then continue; fi          # (packed below)
   mkdir -p "$DEST/$(dirname "$f")"
+  # A place package (a folder with a place.pkg, engine/place_package.h) names its files and their checksums in the
+  # manifest: its files ship exactly as they are - a packed .pmesh would be "not there" and the package refused.
+  if [ -f "$(dirname "$f")/place.pkg" ]; then cp -p "$f" "$DEST/$f"; n_copy=$((n_copy + 1)); continue; fi
   case "$f" in
     *.mesh)
       "$MESHPACK" "$f" "$DEST/${f%.mesh}.pmesh" > /dev/null
