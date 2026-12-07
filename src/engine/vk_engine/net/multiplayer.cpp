@@ -345,7 +345,7 @@ void VulkanEngine::mp_pose_avatars(float dt) {
             const anim::IAnimationRuntime& art = *anim_set_.runtime;
             const int hj = art.rig()[anim::Role::Hips];
             const glm::vec3 rest = hj >= 0 ? art.skeleton().rest_pos[size_t(hj)] : glm::vec3(0.0f, 0.95f, 0.0f);
-            rf.model = hip * glm::translate(glm::mat4(1.0f), -rest);
+            rf.model = net::player_body_frame(hip) * glm::translate(glm::mat4(1.0f), -rest);      // (their smaller body, its hips on the seat)
             const glm::mat4 inv = glm::inverse(rf.model);
             in.take_seat(seat_more, inv);
             in.seat_hand_l = glm::vec3(inv * glm::vec4(in.seat_hand_l, 1.0f));
@@ -442,7 +442,7 @@ void VulkanEngine::mp_pose_avatars(float dt) {
     {
         PoseJob jobs[net::kMaxPlayers];
         int nj = 0;
-        for (int i = 0; i < n_posed; ++i) if (!posed[i].skip) jobs[nj++] = { posed[i].a->animator.get(), &posed[i].in };
+        for (int i = 0; i < n_posed; ++i) if (!posed[i].skip) jobs[nj++] = { posed[i].a->animator.get(), &posed[i].in, game::Player::kBodyScale };      // (a player's soldier: net_anim.h player_body_frame)
         pose_update_all(jobs, nj);
     }
     // ... then each taken over in turn: palette, where what they carry is, a death.
@@ -458,8 +458,8 @@ void VulkanEngine::mp_pose_avatars(float dt) {
             a.palette = body_push_rows(a.pose_rows);
         } else {
             pose_finish(*a.animator, in, a.lod >= 3 ? nullptr : &a.palette, &a.pose_rows);
-            a.weapon_offset = a.animator->weapon_offset();
-            a.fire_offset = a.animator->weapon_fire_offset();
+            a.weapon_offset = net::held_offset_scaled(a.animator->weapon_offset());
+            a.fire_offset = net::held_offset_scaled(a.animator->weapon_fire_offset());
         }
         a.prev_model = a.fresh_pose ? model : a.model;
         a.fresh_pose = false;
@@ -471,7 +471,7 @@ void VulkanEngine::mp_pose_avatars(float dt) {
             // Killed: this pose, with the speed they had, goes to the physics; the push comes
             // from the shot that did it (if we saw it), at the part of the body it hit.
             a.die = false;
-            if (a.lod >= 3) { in.lod = 2; in.dt = 0.0f; pose_character(*a.animator, in, nullptr); }       // (unseen: a pose is needed now)
+            if (a.lod >= 3) { in.lod = 2; in.dt = 0.0f; pose_character(*a.animator, in, nullptr, nullptr, game::Player::kBodyScale); }       // (unseen: a pose is needed now)
             const bool seen = a.hit_age < 1.0f && glm::dot(a.hit_dir, a.hit_dir) > 0.5f;
             corpse_spawn(model, glm::mat4(glm::vec4(std::cos(s.yaw), 0.0f, std::sin(s.yaw), 0.0f), glm::vec4(0.0f, 1.0f, 0.0f, 0.0f),
                                           glm::vec4(-std::sin(s.yaw), 0.0f, std::cos(s.yaw), 0.0f), glm::vec4(eye, 1.0f)),

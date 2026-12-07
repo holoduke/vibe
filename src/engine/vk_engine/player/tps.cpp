@@ -140,10 +140,11 @@ void VulkanEngine::tps_keys(InputFrame& in) {
         const float eye_feet = game::Player::kHalfExtents.y + player_.eye_offset_y();
         const float ground = sample_terrain_height(player_.position.x, player_.position.z);
         const int head = body_bone("Head");
-        log::infof("[heights] player: eye %.3f m above the feet (capsule %.2f m, crouch %.2f), eye %.2f m above the ground here; body scale %.3f -> "
-                   "the soldier's crown %.3f m; field of view %.0f across at 16:9 = %.1f vertical, %.0f across this %ux%u window",
+        log::infof("[heights] player: eye %.3f m above the feet (capsule %.2f m, crouch %.2f), eye %.2f m above the ground here; mesh scale %.3f (model eye %.2f m) x the player's %.3f -> "
+                   "the player's soldier's crown %.3f m; field of view %.0f across at 16:9 = %.1f vertical, %.0f across this %ux%u window",
                    double(eye_feet), double(2.0f * game::Player::kHalfExtents.y), double(player_.crouch_factor),
-                   double(player_.eye_position().y - ground), double(body_scale_), double(1.891f * body_scale_),
+                   double(player_.eye_position().y - ground), double(body_scale_), double(game::Player::kBodyEyeHeight), double(game::Player::kBodyScale),
+                   double(1.891f * body_scale_ * game::Player::kBodyScale),
                    double(rt_.fov_horizontal_deg), double(rt_.fov_vertical_deg()),
                    double(glm::degrees(2.0f * std::atan(std::tan(glm::radians(rt_.fov_vertical_deg()) * 0.5f) * float(swapchain_extent_.width) / float(std::max(1u, swapchain_extent_.height))))),
                    swapchain_extent_.width, swapchain_extent_.height);
@@ -167,6 +168,26 @@ void VulkanEngine::tps_keys(InputFrame& in) {
             log::infof("[heights] nearest person %.1f m away (%s, build %d, height x%.3f): head joint %.3f m above its feet -> eye ~%.3f, crown ~%.3f m",
                        double(bd), L.female ? "a woman" : "a man", int(a.build), double(L.height), double(hw.y - feet),
                        double(hw.y - feet + 0.035f * body_scale_ * L.height), double(hw.y - feet + 0.155f * body_scale_ * L.height));
+        }
+        // (and every person drawn within 25 m who is not seated: their eyes over their feet, men and women apart)
+        if (head >= 0) {
+            float sum[2] = { 0.0f, 0.0f }; int n[2] = { 0, 0 };
+            for (const MpAvatar& a : npc_bodies_) {
+                if (!a.drawn || a.seated || a.corpse || !a.person || a.pose_rows.size() < size_t(head + 1) * 3) continue;
+                if (glm::distance(glm::vec3(a.model[3]), player_.position) > 25.0f) continue;
+                const PersonLook L = people_look(a.person, a.dress);
+                const glm::mat4 bm = a.model * glm::scale(glm::mat4(1.0f), glm::vec3(L.width, L.height, L.width));
+                const glm::vec4* r = &a.pose_rows[size_t(head) * 3];
+                const bool built = a.build > 0 && a.build < kPeopleBuilds && people_ && people_->build_joints[a.build].size() > size_t(head);
+                const glm::vec3 rest = built ? people_->build_joints[a.build][size_t(head)] : body_bones_[size_t(head)].head;
+                const glm::vec3 posed(glm::dot(glm::vec3(r[0]), rest) + r[0].w, glm::dot(glm::vec3(r[1]), rest) + r[1].w, glm::dot(glm::vec3(r[2]), rest) + r[2].w);
+                const float eye = glm::vec3(bm * glm::vec4(posed, 1.0f)).y - a.model[3].y + 0.035f * body_scale_ * L.height;
+                sum[L.female ? 1 : 0] += eye; ++n[L.female ? 1 : 0];
+            }
+            if (n[0] + n[1] > 0)
+                log::infof("[heights] people on their feet within 25 m: %d men, eye %.3f m on average; %d women, eye %.3f; all %.3f m (the player's %.3f)",
+                           n[0], n[0] ? double(sum[0] / float(n[0])) : 0.0, n[1], n[1] ? double(sum[1] / float(n[1])) : 0.0,
+                           double((sum[0] + sum[1]) / float(n[0] + n[1])), double(eye_feet));
         }
     }
 }

@@ -14,6 +14,7 @@
 #include "engine/vk_engine/state/multiplayer.h"
 #include "engine/vk_engine/state/people.h"
 #include "engine/vk_engine/state/body_rt_kinds.h"
+#include "engine/net/net_anim.h"
 #include "npc/npc.h"
 #include "engine/cpu_prof.h"
 #include "engine/log.h"
@@ -46,7 +47,7 @@ double now_ms() {
     return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 
-struct GroundProbe { const VulkanEngine* engine; float feet_y; };
+struct GroundProbe { const VulkanEngine* engine; float feet_y; float scale; };      // (scale: PoseJob's - the animator asks in the model's units)
 
 }  // namespace
 
@@ -117,7 +118,7 @@ bool VulkanEngine::load_skin_mesh(const char* file, SkinMesh& out, bool with_bon
         const int head = body_bone("Head");
         // (the head is not in this mesh: its height is the neck joint plus a head)
         const float model_eye = head >= 0 ? body_bones_[head].head.y + 0.035f : top + 0.13f;
-        const float stand_eye = game::Player::kHalfExtents.y + game::Player::kEyeOffsetStand;
+        const float stand_eye = game::Player::kBodyEyeHeight;
         body_scale_ = stand_eye / std::max(model_eye, 0.5f);
         for (BodyBone& b : body_bones_) { b.head *= body_scale_; b.tail *= body_scale_; }
         log::infof("[body] soldier: %u bones, scale %.3f (model eye %.3f m)", nb, body_scale_, model_eye);
@@ -307,8 +308,8 @@ float VulkanEngine::anim_ground_height(float x, float z, float feet_y) const {
 // and its pose goes into the bone palette (`palette` gets its first row; nullptr: pose only).
 // Leaves the pose in body_R_ / body_P_ (model space) for whoever needs it next (a ragdoll
 // taking over).
-void VulkanEngine::pose_character(anim::CharacterAnimator& a, anim::CharacterAnimationInput& in, int* palette, std::vector<glm::vec4>* keep) {
-    PoseJob job{ &a, &in };
+void VulkanEngine::pose_character(anim::CharacterAnimator& a, anim::CharacterAnimationInput& in, int* palette, std::vector<glm::vec4>* keep, float scale) {
+    PoseJob job{ &a, &in, scale };
     pose_update_all(&job, 1);
     pose_finish(a, in, palette, keep);
 }
@@ -317,19 +318,28 @@ void VulkanEngine::pose_update_all(PoseJob* jobs, int count) {
     if (count <= 0) return;
     static const auto ground_cb = [](void* user, float x, float z) -> float {
         const GroundProbe* p = static_cast<const GroundProbe*>(user);
-        return p->engine->anim_ground_height(x, z, p->feet_y);
+        if (p->scale == 1.0f) return p->engine->anim_ground_height(x, z, p->feet_y);
+        return p->engine->anim_ground_height(x * p->scale, z * p->scale, p->feet_y) / p->scale;
     };
     GroundProbe probes[1 + net::kMaxPlayers];
     count = std::min(count, int(std::size(probes)));
     for (int i = 0; i < count; ++i) {
         anim::CharacterAnimationInput& in = *jobs[i].in;
-        probes[i] = GroundProbe{ this, in.position.y };
+        const float s = jobs[i].scale > 0.0f ? jobs[i].scale : 1.0f;
+        probes[i] = GroundProbe{ this, in.position.y, s };
         // (level floors are known within the broadphase's reach of the local player; further out a
         // character's feet stay level rather than follow terrain that may lie under a floor)
         const glm::vec2 dc(in.position.x - near_static_center_.x, in.position.z - near_static_center_.y);
         if (glm::dot(dc, dc) < 20.0f * 20.0f) { in.ground_height = ground_cb; in.ground_user = &probes[i]; }
         in.gravity = game_.gravity;
-        in.stand_eye_height = game::Player::kHalfExtents.y + game::Player::kEyeOffsetStand;
+        // A body drawn at `s` of the model's size (a player's soldier: net_anim.h player_body_frame):
+        // the animator's world is the real one divided by s, so a stride, a fall, a held foot and the
+        // ground under it are in the model's own units (what was model space is the caller's: eye_local, ...)
+        if (s != 1.0f) {
+            in.position /= s; in.velocity /= s; in.desired_velocity /= s; in.ground_velocity /= s;
+            in.gravity /= s;
+        }
+        in.stand_eye_height = game::Player::kBodyEyeHeight;
         ++anim_lod_count_[glm::clamp(in.lod, 0, 3)];
     }
     const double t0 = now_ms();
@@ -340,6 +350,12 @@ void VulkanEngine::pose_update_all(PoseJob* jobs, int count) {
         jobs::parallel_for(count, 1, [&](int begin, int end) {
             for (int i = begin; i < end; ++i) jobs[i].animator->update(*jobs[i].in);
         });
+    }
+    for (int i = 0; i < count; ++i) {          // (the input back in the world's units: the caller goes on with it - a ragdoll's speed, a second pose)
+        const float s = jobs[i].scale > 0.0f ? jobs[i].scale : 1.0f;
+        if (s == 1.0f) continue;
+        anim::CharacterAnimationInput& in = *jobs[i].in;
+        in.position *= s; in.velocity *= s; in.desired_velocity *= s; in.ground_velocity *= s; in.gravity *= s;
     }
     anim_ms_ += float(now_ms() - t0);          // (wall time: what the frame waits for)
 }
@@ -393,11 +409,14 @@ void VulkanEngine::update_player_body(float dt) {
     const float back = kBack0 + kBackDown * look_down + 0.25f * crouch;
     const glm::vec3 eye = player_eye_drawn_;              // (the camera's eye in first person; in third person the camera is behind)
     const glm::vec3 feet = eye - glm::vec3(0.0f, eye_h, 0.0f) - fwd * back;
-    // Model space: +X right, +Y up, -Z forward; the eye is at (0, eye_h, -back).
-    body_model_ = glm::mat4(glm::vec4(right, 0.0f), glm::vec4(0.0f, 1.0f, 0.0f, 0.0f), glm::vec4(-fwd, 0.0f), glm::vec4(feet, 1.0f));
+    // Model space: +X right, +Y up, -Z forward, in the model's units: the player's soldier is drawn
+    // kBodyScale of the model's size (its eyes at the camera's height - net_anim.h player_body_frame),
+    // so the eye is at (0, eye_h, -back) / S there.
+    const float S = game::Player::kBodyScale;
+    body_model_ = net::player_body_frame(glm::mat4(glm::vec4(right, 0.0f), glm::vec4(0.0f, 1.0f, 0.0f, 0.0f), glm::vec4(-fwd, 0.0f), glm::vec4(feet, 1.0f)));
     auto to_model = [&](glm::vec3 world) {
         const glm::vec3 d = world - feet;
-        return glm::vec3(glm::dot(d, right), d.y, -glm::dot(d, fwd));
+        return glm::vec3(glm::dot(d, right), d.y, -glm::dot(d, fwd)) / S;
     };
     auto dir_to_model = [&](glm::vec3 d) { return glm::vec3(glm::dot(d, right), d.y, -glm::dot(d, fwd)); };
 
@@ -426,7 +445,7 @@ void VulkanEngine::update_player_body(float dt) {
     in.swimming = player_swimming_;
     in.wants_jump = last_pin_.jump;
     in.crouch = crouch;
-    in.eye_local = glm::vec3(0.0f, eye_h, -back);
+    in.eye_local = glm::vec3(0.0f, eye_h, -back) / S;
     in.first_person = std::getenv("VIBE_BODY_FRONT") == nullptr && !tps;      // (looked at from outside by the test hook or in third person: as others see it)
     {
         glm::vec3 wish(0.0f);
@@ -505,7 +524,7 @@ void VulkanEngine::update_player_body(float dt) {
         const anim::IAnimationRuntime& art = *anim_set_.runtime;
         const int hj = art.rig()[anim::Role::Hips];
         const glm::vec3 rest = hj >= 0 ? art.skeleton().rest_pos[size_t(hj)] : glm::vec3(0.0f, 0.95f, 0.0f);
-        body_model_ = hip * glm::translate(glm::mat4(1.0f), -rest);
+        body_model_ = net::player_body_frame(hip) * glm::translate(glm::mat4(1.0f), -rest);      // (the hips on the seat, the smaller body about them)
         const glm::mat4 inv = glm::inverse(body_model_);
         in.take_seat(seat_more, inv);                    // (the wheel's frame, the feet's places, the backrest: this car's own)
         in.seat_hand_l = glm::vec3(inv * glm::vec4(in.seat_hand_l, 1.0f));
@@ -524,14 +543,18 @@ void VulkanEngine::update_player_body(float dt) {
     // In a bed (player/sleep.cpp): standing still with empty hands, the body laid on the mattress after the pose.
     const bool lying = !entering && !body_seated_ && sleep_busy();
     if (lying) { in.velocity = in.desired_velocity = glm::vec3(0.0f); in.held = anim::HeldItem::None; in.aiming = false; in.grounded = true; in.first_person = false; }
-    pose_character(*body_animator_, in, &body_palette_);
+    pose_character(*body_animator_, in, &body_palette_, nullptr, S);
     if (entering) car_entry_after_pose(*body_animator_, body_model_);
     if (lying) sleep_body(body_model_);
-    body_weapon_offset_ = body_animator_->weapon_offset();
+    // (the animator's are in the model's units: in metres for the smaller body)
+    body_weapon_offset_ = net::held_offset_scaled(body_animator_->weapon_offset());
     // The first-person camera bob from the feet's plants (CharacterAnimator::fp_camera_bob; world_render.cpp)
-    if (in.first_person && !in.seated && !entering && !in.swimming) body_cam_bob_ = body_animator_->fp_camera_bob();
+    if (in.first_person && !in.seated && !entering && !in.swimming) {
+        const glm::vec4 b = body_animator_->fp_camera_bob();
+        body_cam_bob_ = glm::vec4(glm::vec3(b) * S, b.w);
+    }
 
-    body_fire_offset_ = body_animator_->weapon_fire_offset();
+    body_fire_offset_ = net::held_offset_scaled(body_animator_->weapon_fire_offset());
     tps_after_pose(eye, yaw + tps_aim_yaw, pitch);        // (third person: the body is drawn whole, as another player's; its view frame turned with the aim - tps.cpp)
 
     // Test hooks: VIBE_BODY_FRONT=<m> stands the body that far in front of the camera (turned
@@ -610,7 +633,7 @@ void VulkanEngine::update_player_body(float dt) {
             bm[3].y = sample_terrain_height(bm[3].x, bm[3].z);          // (standing on the ground there)
             const glm::vec3 base = glm::vec3(bm[3]);
             const glm::vec3 hp = base + glm::vec3(0.0f, env_float("VIBE_TEST_RAGDOLL_Y", 1.25f), 0.0f);
-            const glm::mat4 vi = bm * glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, eye_h, -back));
+            const glm::mat4 vi = bm * glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, eye_h, -back) / S) * glm::scale(glm::mat4(1.0f), glm::vec3(1.0f / S));
             corpse_spawn(bm, vi, in.velocity, hp, glm::normalize(hp - eye), env_float("VIBE_TEST_RAGDOLL_POWER", 1.0f));
         }
     }

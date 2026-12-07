@@ -2002,7 +2002,7 @@ void VulkanEngine::npc_pose(float dt) {
         s.move = (v.pose == npc::Pose::Walk || run) ? net::kMoveFwd : 0;
         if (run) s.move |= net::kMoveSprint;
         anim::CharacterAnimationInput in;
-        net::RemoteFrame rf = net::remote_animation_input(s, in);
+        net::RemoteFrame rf = net::remote_animation_input(s, in, 1.0f);      // (the model's own size: theirs is their look's - not a player's soldier)
         // (the soldiers on the run carry their rifles - only they: running is not being armed. A paramedic
         //  running to somebody wounded - npc/medic.h - had a rifle in his hands, 2026-12-01: the rifle went
         //  with the pose, not with who it is)

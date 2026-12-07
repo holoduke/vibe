@@ -595,7 +595,7 @@ hooks, tests, known gaps), `architecture.md` the design and status, `performance
       Turning on the spot stays procedural (turn in place above): a turn clip would fight it, and the
       measured stance after a turn is 6 - 8 degrees. Not done: a captured walk (the generated walks were
       0.7 - 0.9 m/s), a fast back-pedal (the reversed CMU runs at 3.5 stand in).
-    - **The crawl**: `kEyeOffsetCrawl` 0.12 (an eye 1.02 m up: a deep crouch; was -0.5, a prone eye on a
+    - **The crawl**: `kEyeOffsetCrawl` 0.12 (an eye 1.02 m up - 0.98 for the player since 2026-12-07, see "How tall everybody is": a deep crouch; was -0.5, a prone eye on a
       crouching body), and the hips' crouch drop and landing dip are taken by the knees
       (`pelvis_drop_`: feet() puts the feet back on the ground; never lower than hips 0.42 m up).
       Crouch walk: ankle within 0.4 cm (mean) / 1.3 cm (worst) of the ground (was 45 - 52 cm under it).
@@ -753,14 +753,33 @@ hooks, tests, known gaps), `architecture.md` the design and status, `performance
   and way) are now tagged kTagTransition in the cook like StartStop (not Crouched_TR*: the crouch walk is one) -
   back to Neutral_FW at 1.17 a second, the aimed sidestep unchanged. The test prints the clips it played.
 
-- **How tall everybody is** (2026-12-01): one number sets it, the standing eye `game::Player::kEyeOffsetStand`
-  (0.76 above the capsule's centre = 1.66 m above the feet). The soldier's mesh, every NPC build
-  (`body_scale_`, player_body.cpp) and the cooked animation (`vibe_animcook`, same rule) are scaled
-  so the model's eye (its Head joint + 3.5 cm, 1.771 model units; crown 1.891) is there: the soldier
-  is 1.77 m, men 1.71 - 1.83 (`people_look` height x0.965 - 1.035), women about 1.65. It was 0.7 (an
-  eye at 1.60, everybody 1.71 m). **Changing it means cooking `soldier.qanim` again** (the full line
-  in `docs/animation/actions.md`) or the body is not drawn ("its skeleton is not the character
-  mesh's"). The view is `fov_horizontal_deg` (setting; degrees across 16:9, default 90 = 58.7
+- **How tall everybody is** (2026-12-01; two numbers since 2026-12-07, game/player.h): the MODEL's eye
+  `game::Player::kBodyEyeHeight` (1.66 m above the feet) and the player's own size against it,
+  `kBodyScale` (0.964). The soldier's mesh, every NPC build (`body_scale_`, player_body.cpp) and the
+  cooked animation (`vibe_animcook`, same rule) are scaled so the model's eye (its Head joint + 3.5 cm,
+  1.771 model units; crown 1.891) is at kBodyEyeHeight: the model soldier is 1.77 m, men 1.71 - 1.83
+  (`people_look` height x0.965 - 1.035), women about 1.65 - the NPC world keeps that size.
+  **Changing kBodyEyeHeight means cooking `soldier.qanim` again** (the full line in
+  `docs/animation/actions.md`) or the body is not drawn ("its skeleton is not the character mesh's").
+  - **The player is smaller than the model** (2026-12-07, the owner: "our head position is too high, we
+    should be roughly the same as the other npcs"). Measured with `VIBE_LOG_HEIGHTS=1` (it now also
+    averages everybody on their feet within 25 m): the people standing about, posed, have their eyes at
+    1.62 - 1.70 (men) and 1.45 - 1.55 (women: the bar's leaning guests and dancers dip), about 1.55 -
+    1.62 all together; the player's camera was at 1.66. Now `kEyeOffsetStand` = kBodyEyeHeight x
+    kBodyScale - 0.9 = an eye at 1.600 m (crouched: 1.02 x 0.964 = 0.98 m). The capsule is unchanged.
+    The player's soldier - first person, third person, the copy the others see, getting into a car, in
+    a seat, in a bed, as a ragdoll - is the same body at 0.964 (a 1.71 m soldier), so its eyes are where
+    its camera is. HOW: the scale is in the body's MODEL MATRIX (`net::player_body_frame`, net_anim.h;
+    a seat's is `player_body_frame(hip) * translate(-rest)`, the hips stay on the seat), so everything
+    drawn or placed from it (mesh, shadow, ray-traced copy, wounds, ragdoll shapes - ragdoll.cpp takes
+    the matrix's scale) follows. The animator works in the model's units: model-space inputs are
+    divided by it (eye_local, aim point, torch), the world-space ones (position, velocities, gravity,
+    the ground probe) by `pose_update_all` from `PoseJob::scale` (and back after the update); what it
+    gives in the view's frame (weapon_offset, fire offset, the camera bob) is multiplied back
+    (`net::held_offset_scaled`). `remote_animation_input(s, in, scale)`: players kBodyScale (the
+    default), the NPC world 1. No re-cook, no wire change (the state is the capsule's middle; the eye is
+    derived from it on each machine), so the protocol stayed 47.
+  The view is `fov_horizontal_deg` (setting; degrees across 16:9, default 90 = 58.7
   vertical) - it was a vertical 80, 112 across at 16:9 and 128 on the owner's 3440 x 1400: people
   beside you were stretched at the screen's edge, which read as "we are much smaller". Aiming
   narrows the view to 0.72 of its height (world_render.cpp). `VIBE_LOG_HEIGHTS=1` logs the

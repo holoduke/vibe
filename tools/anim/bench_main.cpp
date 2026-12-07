@@ -151,8 +151,8 @@ void animate(Actor& a, float dt) {
     in.grounded = a.p.on_ground;
     in.wants_jump = a.pin.jump;
     in.crouch = a.p.crouch_factor;
-    in.eye_local = glm::vec3(0.0f, 0.9f + a.p.eye_offset_y(), -0.11f);
-    in.stand_eye_height = game::Player::kHalfExtents.y + game::Player::kEyeOffsetStand;
+    in.eye_local = glm::vec3(0.0f, 0.9f + a.p.eye_offset_y(), -0.11f) / game::Player::kBodyScale;      // (model units: the player's soldier is kBodyScale of the model)
+    in.stand_eye_height = game::Player::kBodyEyeHeight;
     in.shot_seq = a.shots;
     in.ground_height = g_ramp != 0.0f ? ramp : flat;
     in.lod = a.lod;
@@ -584,8 +584,8 @@ void posture_table(const anim::AnimationSet& set) {
             in.facing_yaw = 0.0f;
             in.grounded = a.p.on_ground;
             in.crouch = a.p.crouch_factor;
-            in.eye_local = glm::vec3(0.0f, 0.9f + a.p.eye_offset_y(), -0.11f);
-            in.stand_eye_height = game::Player::kHalfExtents.y + game::Player::kEyeOffsetStand;
+            in.eye_local = glm::vec3(0.0f, 0.9f + a.p.eye_offset_y(), -0.11f) / game::Player::kBodyScale;      // (model units: the player's soldier is kBodyScale of the model)
+            in.stand_eye_height = game::Player::kBodyEyeHeight;
             in.ground_height = flat;
             in.first_person = false;
             in.sight_aim = true;

@@ -31,6 +31,7 @@
 #include "engine/vk_engine/state/jeep.h"
 #include "engine/car_entry.h"
 #include "engine/net/net.h"
+#include "engine/net/net_anim.h"
 
 #include <glm/gtc/matrix_transform.hpp>
 
@@ -334,7 +335,7 @@ bool VulkanEngine::car_entry_pose(uint32_t who, anim::CharacterAnimationInput& i
         const glm::mat4 hip = B * glm::translate(glm::mat4(1.0f), glm::vec3(f.seat_x, J.hip.y, J.hip.z));
         const int hj = art.rig()[anim::Role::Hips];
         const glm::vec3 rest = hj >= 0 ? art.skeleton().rest_pos[size_t(hj)] : glm::vec3(0.0f, 0.95f, 0.0f);
-        model = hip * glm::translate(glm::mat4(1.0f), -rest);
+        model = net::player_body_frame(hip) * glm::translate(glm::mat4(1.0f), -rest);      // (a player's smaller body, its hips on the seat)
         const glm::mat4 inv = glm::inverse(model);
         in.take_seat(more, inv);
         in.seat_hand_l = glm::vec3(inv * glm::vec4(hl, 1.0f));
@@ -349,7 +350,7 @@ bool VulkanEngine::car_entry_pose(uint32_t who, anim::CharacterAnimationInput& i
         const float wy = car_yaw(B) + f.yaw;
         const glm::vec3 fwd(std::sin(wy), 0.0f, -std::cos(wy)), right(std::cos(wy), 0.0f, std::sin(wy));
         const glm::vec3 feet(B * glm::vec4(f.feet, 1.0f));
-        model = glm::mat4(glm::vec4(right, 0.0f), glm::vec4(0.0f, 1.0f, 0.0f, 0.0f), glm::vec4(-fwd, 0.0f), glm::vec4(feet, 1.0f));
+        model = net::player_body_frame(glm::mat4(glm::vec4(right, 0.0f), glm::vec4(0.0f, 1.0f, 0.0f, 0.0f), glm::vec4(-fwd, 0.0f), glm::vec4(feet, 1.0f)));
         const float dt = std::max(in.dt, 1e-3f);
         const glm::vec3 v = r.has_last ? (feet - r.last_feet) / dt : glm::vec3(0.0f);
         r.last_feet = feet; r.has_last = true;

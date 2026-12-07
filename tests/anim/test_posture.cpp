@@ -124,8 +124,8 @@ Run run_gait(const AnimationSet& set, bool posture, bool sprint) {
         in.velocity = p.velocity;
         in.desired_velocity = glm::vec3(0.0f, 0.0f, -1.0f) * game::kPlayerMove.max_walk_speed * game::pace_mult(sprint, false, false);
         in.grounded = p.on_ground;
-        in.eye_local = glm::vec3(0.0f, 0.9f + p.eye_offset_y(), -0.11f);
-        in.stand_eye_height = game::Player::kHalfExtents.y + game::Player::kEyeOffsetStand;
+        in.eye_local = glm::vec3(0.0f, 0.9f + p.eye_offset_y(), -0.11f) / game::Player::kBodyScale;      // (model units: the player's soldier is kBodyScale of the model)
+        in.stand_eye_height = game::Player::kBodyEyeHeight;
         in.ground_height = flat0;
         in.first_person = false;
         in.sight_aim = true;
@@ -219,8 +219,8 @@ TEST_CASE("real asset: a steady walk plays a walk - no start or stop take, no cl
         in.velocity = p.velocity;
         in.desired_velocity = glm::vec3(0.0f, 0.0f, -1.0f) * game::kPlayerMove.max_walk_speed * 0.4f;
         in.grounded = p.on_ground;
-        in.eye_local = glm::vec3(0.0f, 0.9f + p.eye_offset_y(), -0.11f);
-        in.stand_eye_height = game::Player::kHalfExtents.y + game::Player::kEyeOffsetStand;
+        in.eye_local = glm::vec3(0.0f, 0.9f + p.eye_offset_y(), -0.11f) / game::Player::kBodyScale;      // (model units: the player's soldier is kBodyScale of the model)
+        in.stand_eye_height = game::Player::kBodyEyeHeight;
         in.ground_height = flat0;
         in.first_person = false;
         in.sight_aim = true;

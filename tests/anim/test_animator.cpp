@@ -51,8 +51,8 @@ CharacterAnimationInput make_input(const Sim& s, const game::PlayerInput& pin, f
     in.wants_jump = pin.jump;
     in.crouch = s.p.crouch_factor;
     in.gravity = pin.gravity;
-    in.eye_local = glm::vec3(0.0f, game::Player::kHalfExtents.y + s.p.eye_offset_y(), -0.11f);
-    in.stand_eye_height = game::Player::kHalfExtents.y + game::Player::kEyeOffsetStand;
+    in.eye_local = glm::vec3(0.0f, game::Player::kHalfExtents.y + s.p.eye_offset_y(), -0.11f) / game::Player::kBodyScale;      // (model units: the player's soldier is kBodyScale of the model)
+    in.stand_eye_height = game::Player::kBodyEyeHeight;
     in.ground_height = flat_ground;
     return in;
 }

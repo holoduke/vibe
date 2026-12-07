@@ -73,15 +73,26 @@ struct Player {
     // 0.6 m wide, 1.8 m tall — narrower than the previous 0.8 m so the player
     // can fit between closer obstacles (settled boxes, lantern posts, etc.).
     static constexpr glm::vec3 kHalfExtents{ 0.3f, 0.9f, 0.3f };
-    // From AABB center, standing: the eye 1.66 m above the feet, as a man of 1.77 m has it. The
-    // soldier and everybody of the NPC world are scaled from this (player_body.cpp body_scale_,
-    // and the animation asset: re-cook soldier.qanim after a change - docs/animation/actions.md).
-    // (2026-12-01: was 0.7 - an eye at 1.60 m, which made every body 1.71 m tall.)
-    static constexpr float kEyeOffsetStand = 0.76f;
-    // Crouched (the crawl key): the eye 1.02 m above the feet, a deep crouch (2026-12-01: was -0.5,
-    // an eye 0.40 m up - a prone eye on a body that crouches: the animation had to push the hips
-    // into the ground and the feet went half a metre under it. The hitbox never changed anyway).
-    static constexpr float kEyeOffsetCrawl = 0.12f;
+    // HOW TALL EVERYBODY IS (docs/ARCHITECTURE.md "How tall everybody is").
+    // kBodyEyeHeight: the eye over the feet that the character meshes and the cooked animation are
+    // made for - the soldier's mesh, every NPC build (player_body.cpp body_scale_) and soldier.qanim
+    // (vibe_animcook: re-cook after a change - docs/animation/actions.md). The NPC world's people are
+    // this size (times their own people_look height). Model space of every animator is in these units.
+    static constexpr float kBodyEyeHeight = 1.66f;
+    static constexpr float kBodyCrawlEyeHeight = 1.02f;     // ... crouched (the crawl key): a deep crouch
+    // kBodyScale: the player's own soldier against that (2026-12-07, the owner: "our head position is
+    // too high, we should be roughly the same as the other npcs"): the people standing about have their
+    // eyes at about 1.60 m (VIBE_LOG_HEIGHTS), the player's camera was at 1.66. The player's body - first
+    // person, third person, and the copy the others see - is drawn this much smaller (its model matrix
+    // carries the scale: net_anim.h player_body_frame), so its eyes are where its camera is.
+    static constexpr float kBodyScale = 0.964f;
+    // From AABB center, standing: the eye 1.60 m above the feet (kBodyEyeHeight x kBodyScale).
+    // (2026-12-01 .. 12-07 it was 0.76, an eye at 1.66 m; before that 0.7.)
+    static constexpr float kEyeOffsetStand = kBodyEyeHeight * kBodyScale - 0.9f;
+    // Crouched: the eye 0.98 m above the feet, the same crouch on the smaller body (2026-12-01: was
+    // -0.5, an eye 0.40 m up - a prone eye on a body that crouches: the animation had to push the
+    // hips into the ground and the feet went half a metre under it. The hitbox never changed anyway).
+    static constexpr float kEyeOffsetCrawl = kBodyCrawlEyeHeight * kBodyScale - 0.9f;
     static constexpr float kMouseSensitivity = 0.0035f;
 
     collision::AABB shape() const {

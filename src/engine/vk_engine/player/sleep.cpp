@@ -22,6 +22,7 @@
 #include <glm/gtc/quaternion.hpp>
 #include <imgui.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -187,8 +188,9 @@ bool VulkanEngine::sleep_body(glm::mat4& model) const {
     const glm::vec3 feet = b.head - h * 1.92f + glm::vec3(0.0f, 0.12f, 0.0f);       // (the crown 8 cm from the headboard; the back 12 cm over the mattress)
     const glm::mat4 lying(glm::vec4(x, 0.0f), glm::vec4(h, 0.0f), glm::vec4(z, 0.0f), glm::vec4(feet, 1.0f));
     const float k = S.run.lying();
-    const glm::quat q0 = glm::quat_cast(glm::mat3(model)), q1 = glm::quat_cast(glm::mat3(lying));
-    glm::mat4 m = glm::mat4_cast(glm::slerp(q0, q1, k));
+    const float sc = glm::length(glm::vec3(model[0]));      // (the player's body is drawn smaller than the model: its matrix carries the scale - net_anim.h player_body_frame)
+    const glm::quat q0 = glm::quat_cast(glm::mat3(model) / std::max(sc, 1e-3f)), q1 = glm::quat_cast(glm::mat3(lying));
+    glm::mat4 m = glm::mat4_cast(glm::slerp(q0, q1, k)) * glm::scale(glm::mat4(1.0f), glm::vec3(sc));
     m[3] = glm::vec4(glm::mix(glm::vec3(model[3]), feet, k), 1.0f);
     model = m;
     return true;

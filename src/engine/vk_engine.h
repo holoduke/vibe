@@ -1408,11 +1408,13 @@ private:
     // network state - into joint matrices; pose_character sends them to the GPU, which skins (cube_skin.vert). See docs/animation.
     anim::AnimationSet& anim_set_;                                 // (made in the constructor: its type is not known here)
     std::unique_ptr<anim::CharacterAnimator> body_animator_;      // the local player's
-    void pose_character(anim::CharacterAnimator& a, anim::CharacterAnimationInput& in, int* palette, std::vector<glm::vec4>* keep = nullptr);
+    void pose_character(anim::CharacterAnimator& a, anim::CharacterAnimationInput& in, int* palette, std::vector<glm::vec4>* keep = nullptr, float scale = 1.0f);
     // The same in two steps, for several characters at once: every animator updated (on the job
     // threads: an animator touches nothing but itself and the shared, read-only set), then each
     // pose taken over in turn (pose_finish: the palette and the scratch pose are the engine's).
-    struct PoseJob { anim::CharacterAnimator* animator; anim::CharacterAnimationInput* in; };
+    // (scale: the body drawn against the model's size - a player's soldier game::Player::kBodyScale; the
+    //  input's world-space parts are brought into the model's units for the animator: net_anim.h player_body_frame)
+    struct PoseJob { anim::CharacterAnimator* animator; anim::CharacterAnimationInput* in; float scale = 1.0f; };
     void pose_update_all(PoseJob* jobs, int count);
     void pose_finish(anim::CharacterAnimator& a, const anim::CharacterAnimationInput& in, int* palette, std::vector<glm::vec4>* keep = nullptr, int build = 0);
     float anim_ground_height(float x, float z, float feet_y) const;   // what a foot at (x, z) stands on

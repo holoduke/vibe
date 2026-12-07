@@ -47,8 +47,9 @@ int main(int argc, char** argv) {
     std::string why;
     anim::SkeletonDef skel;
     if (!anim::load_qchar_skeleton(qchar.c_str(), skel, &why)) { std::fprintf(stderr, "%s: %s\n", qchar.c_str(), why.c_str()); return 1; }
-    // Metres: the same scale the engine gives the mesh (eyes at the player's standing eye height).
-    const float stand_eye = game::Player::kHalfExtents.y + game::Player::kEyeOffsetStand;
+    // Metres: the same scale the engine gives the mesh (eyes at game::Player::kBodyEyeHeight; the
+    // player's own smaller soldier is that times kBodyScale, done by its model matrix - no cook of its own).
+    const float stand_eye = game::Player::kBodyEyeHeight;
     anim::scale_skeleton(skel, anim::eye_height_scale(skel, stand_eye));
     std::printf("rig: %d joints, scale %.4f, id %016llx\n", skel.size(), skel.scale, static_cast<unsigned long long>(skel.rig_id()));
 

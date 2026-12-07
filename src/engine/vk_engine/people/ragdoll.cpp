@@ -115,6 +115,8 @@ void VulkanEngine::corpse_spawn(const glm::mat4& model, const glm::mat4& view_in
     const uint8_t dress = from ? from->dress : uint8_t(0);
     const PersonLook look = person ? people_look(person, dress) : people_soldier_look();
     const glm::mat4 build = glm::scale(glm::mat4(1.0f), glm::vec3(look.width, look.height, look.width));
+    // (a player's soldier is drawn smaller than the model: its matrix carries that - net_anim.h player_body_frame)
+    const float body_sc = glm::length(glm::vec3(model[0]));
     static_assert(kCorpseParts == 11, "parts table");
     // A free slot, or the oldest.
     Corpse* c = nullptr;
@@ -206,13 +208,13 @@ void VulkanEngine::corpse_spawn(const glm::mat4& model, const glm::mat4& view_in
         p.a = c->origin + c->P0[bf];
         p.b = bt >= 0 ? c->origin + c->P0[bt]
                       : p.a + c->R0[bf] * (body_bones_[bf].tail - body_bones_[bf].head) * 2.2f;      // (the head: neck to crown)
-        p.radius = fit.radius[k] * look.width;
+        p.radius = fit.radius[k] * look.width * body_sc;
         if (fit.box[k] && fit.box_bone[k] >= 0) {
             const int fb = fit.box_bone[k];
             const glm::mat3& R = c->R0[size_t(fb)];
             p.box = true;
             p.box_center = c->origin + c->P0[size_t(fb)] + R * (fit.box_c[k] - body_bones_[size_t(fb)].head);
-            p.box_half = fit.box_he[k] * glm::vec3(look.width, look.height, look.width);
+            p.box_half = fit.box_he[k] * glm::vec3(look.width, look.height, look.width) * body_sc;
             glm::mat3 Q;            // (R carries the build's scale: its turn alone)
             Q[0] = glm::normalize(R[0]);
             Q[1] = glm::normalize(R[1] - Q[0] * glm::dot(R[1], Q[0]));

@@ -138,7 +138,7 @@ Result observe(const fx::SetFixture& f, const LinkParams& link, float seconds, c
             while (k + 1 < truth.size() && truth[k + 1].t <= float(rt)) ++k;
             const Truth& tr = truth[k];
             const glm::vec3 aim(std::sin(tr.yaw) * std::cos(tr.pitch), std::sin(tr.pitch), -std::cos(tr.yaw) * std::cos(tr.pitch));
-            const glm::vec3 shown = glm::mat3(rf.model) * anim.muzzle_direction();
+            const glm::vec3 shown = glm::normalize(glm::mat3(rf.model) * anim.muzzle_direction());      // (the model matrix carries the body's scale: net_anim.h player_body_frame)
             r.worst_aim = std::max(r.worst_aim, std::acos(std::clamp(glm::dot(aim, shown), -1.0f, 1.0f)));
             for (int side = 0; side < 2; ++side) {
                 const int hd = rig[side == 0 ? Role::LeftHand : Role::RightHand], fa = rig[side == 0 ? Role::LeftForeArm : Role::RightForeArm],
@@ -486,6 +486,44 @@ TEST_CASE("net: respawn, late join, weapon switch and reload as seen by an obser
     remote_animation_input(s, in);
     CHECK_THAT(in.desired_velocity.x, WithinAbs(std::cos(0.7f) * game::kPlayerMove.max_walk_speed * game::pace_mult(true, false, true), 1e-4));
     CHECK_THAT(in.desired_velocity.z, WithinAbs(std::sin(0.7f) * game::kPlayerMove.max_walk_speed * game::pace_mult(true, false, true), 1e-4));
+}
+
+TEST_CASE("net: a player's soldier is smaller than the model, its eyes at its camera; the NPC world's people are the model's size", "[net][player]") {
+    // (2026-12-07: the player's eye at 1.60 m like the people standing about; the meshes and the animation stay at 1.66)
+    using game::Player;
+    CHECK_THAT(Player::kHalfExtents.y + Player::kEyeOffsetStand, WithinAbs(1.60, 0.005));
+    CHECK_THAT(Player::kHalfExtents.y + Player::kEyeOffsetStand, WithinAbs(Player::kBodyEyeHeight * Player::kBodyScale, 1e-5));
+    CHECK_THAT(Player::kHalfExtents.y + Player::kEyeOffsetCrawl, WithinAbs(Player::kBodyCrawlEyeHeight * Player::kBodyScale, 1e-5));
+    for (float crouch : { 0.0f, 0.5f, 1.0f }) {
+        for (float scale : { Player::kBodyScale, 1.0f }) {
+            PlayerState s;
+            s.px = 12.0f; s.py = 3.0f; s.pz = -7.0f; s.yaw = 0.6f; s.pitch = -0.3f; s.crouch = crouch;
+            CharacterAnimationInput in;
+            const RemoteFrame rf = remote_animation_input(s, in, scale);
+            // the model's eye (where the animator hangs the weapon, in the model's units) is the camera's eye in the world
+            const glm::vec3 eye_w(rf.model * glm::vec4(in.eye_local, 1.0f));
+            CHECK_THAT(eye_w.x, WithinAbs(rf.eye.x, 1e-4));
+            CHECK_THAT(eye_w.y, WithinAbs(rf.eye.y, 1e-4));
+            CHECK_THAT(eye_w.z, WithinAbs(rf.eye.z, 1e-4));
+            CHECK_THAT(glm::length(glm::vec3(rf.model[0])), WithinAbs(scale, 1e-5));
+            CHECK_THAT(glm::length(glm::vec3(rf.model[1])), WithinAbs(scale, 1e-5));
+            // the feet on the capsule's bottom; standing, the model's own eye height (no crouch for the animator)
+            CHECK_THAT(rf.model[3].y, WithinAbs(s.py - Player::kHalfExtents.y, 1e-5));
+            CHECK_THAT(in.stand_eye_height, WithinAbs(Player::kBodyEyeHeight, 1e-6));
+            if (crouch == 0.0f) CHECK_THAT(in.eye_local.y, WithinAbs(Player::kBodyEyeHeight, 1e-4));
+            if (scale == Player::kBodyScale) {      // (a player: their eye is where their own camera is)
+                Player p; p.position = glm::vec3(s.px, s.py, s.pz); p.crouch_factor = crouch;
+                CHECK_THAT(rf.eye.y, WithinAbs(p.eye_position().y, 1e-4));
+            }
+        }
+    }
+    // what is carried, in the view's frame: its place in metres for the smaller body
+    glm::mat4 off(1.0f);
+    off[3] = glm::vec4(0.2f, -0.3f, -0.5f, 1.0f);
+    const glm::mat4 w = held_offset_scaled(off, 0.5f);
+    CHECK_THAT(w[3].x, WithinAbs(0.1, 1e-6));
+    CHECK_THAT(w[3].z, WithinAbs(-0.25, 1e-6));
+    CHECK_THAT(w[0].x, WithinAbs(1.0, 1e-6));
 }
 
 TEST_CASE("net: what is sent holds no pose - bytes per player per second", "[net]") {
