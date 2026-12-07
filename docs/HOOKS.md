@@ -82,7 +82,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_DEBUG_WATER_OVER` | `engine/vk_engine/water/water_sim.cpp` | VIBE_DEBUG_WATER_OVER=1: y 3 - the deferred pass paints where it laid the water over an object, magenta | Materials at the water, a wider stream, the sea's projected grid (2026-11-26, night) |
 | `VIBE_DLSS_FG` | `engine/vk_engine/render/dlss.cpp` | test override | Working on it |
 | `VIBE_DLSS_RR_PRESET` | `engine/vk_engine/render/dlss.cpp` |  | Graphics quality rows (2026-11-23) |
-| `VIBE_DUMP_DEFAULTS` | (not committed yet) `engine/vk_engine/core/settings.cpp` | VIBE_DUMP_DEFAULTS=<file>: writes what a new installation starts with (the code's defaults, before any settings file is read) | "I want to change ..." -> open this |
+| `VIBE_DUMP_DEFAULTS` | `engine/vk_engine/core/settings.cpp` | VIBE_DUMP_DEFAULTS=<file>: writes what a new installation starts with (the code's defaults, before any settings file is read) | "I want to change ..." -> open this |
 | `VIBE_DUMP_DELTA` | `engine/vk_engine/terrain/terrain_textures.cpp` | VIBE_DUMP_DELTA=<x>,<z>: the land's height above its baseline round that place, 3 m apart (cm), to the log. | Grass mask: the slope is never the saved one (2026-11-25) |
 | `VIBE_DUMP_GRASS` | `engine/vk_engine/terrain/terrain_textures.cpp` | VIBE_DUMP_GRASS=<x>,<z>: the grass mask's presence round that place, 3 m apart (0..255), to the log. | Grass mask: the slope is never the saved one (2026-11-25) |
 | `VIBE_DUMP_HEIGHTS` | `engine/vk_engine/game_loop_test.cpp` |  | Leaving the planet (state: 2026-11-18) |
@@ -93,7 +93,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_DUSK_SKY` | `engine/vk_engine/render/environment.cpp` | 2 - 5 degrees under, gone at 9 (where the night's own sky takes over). VIBE_DUSK_SKY=<x>. | World sound and live engines (2026-11-30) |
 | `VIBE_DUST_SPRITES` | `engine/vk_engine/car_smoke.cpp` | VIBE_DUST_SPRITES=1: every wheel's dust as GPU particles (the way before 2026-12-04), not into the volume | The station's life, round two (2026-11-25, v0.4.0) |
 | `VIBE_DYING` | `engine/vk_engine/net/multiplayer.cpp` |  |  |
-| `VIBE_EDITOR` | (not committed yet) `engine/vk_engine/settings_types.h` | VIBE_EDITOR=1: the world editor (E, "Terrain Edit" tab) for a developer | `src/engine/vk_engine/` by topic |
+| `VIBE_EDITOR` | `engine/vk_engine/settings_types.h` | VIBE_EDITOR=1: the world editor (E, "Terrain Edit" tab) for a developer | `src/engine/vk_engine/` by topic |
 | `VIBE_FEET_AT` | `engine/vk_engine/game_loop_test.cpp` |  | The hospital and the ambulances (2026-12-01) |
 | `VIBE_FEET_PADS` | `engine/vk_engine/game_loop_test.cpp` |  | The hospital and the ambulances (2026-12-01) |
 | `VIBE_FIELD_LIM_VIEW` | `engine/vk_engine/core/descriptors.cpp` | VIBE_FIELD_LIM_VIEW=1: the meadow's limit for the ground by the frame's field of view, as before 2026-12-07 (to compare: the baked ground is then made again ... | Levels of detail, grouping, streaming and the woods' culling: measured, one cause fixed (2026-12-07) |
@@ -227,7 +227,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_LOG_LOD_AUDIT` | `engine/vk_engine/render/part_impostor.cpp` | VIBE_LOG_LOD_AUDIT=1: every 1200 frames, per building / list: parts, levels, triangles whole and coarsest, far-card candidates | World sound and live engines (2026-11-30) |
 | `VIBE_LOG_LOOK` | `engine/vk_engine/game_loop_test.cpp` | VIBE_LOG_LOOK=<metres>: the spacing of the grid of ground heights; 20 m when it is just set | The service station on the coast highway (2026-11-24) |
 | `VIBE_LOG_LP` | `engine/vk_engine/render/light_port.cpp` |  | Lighting ports: techniques of the reference game's lighting (2026-11-26) |
-| `VIBE_LOG_MAP` | (not committed yet) `engine/vk_engine/ui/ui_map.cpp` | VIBE_LOG_MAP=1: the map's bakes (how long, how large) and what it gathered from the world | The map: a minimap and the full map on M (2026-12-07) |
+| `VIBE_LOG_MAP` | `engine/vk_engine/ui/ui_map.cpp` | VIBE_LOG_MAP=1: the map's bakes (how long, how large) and what it gathered from the world | The map: a minimap and the full map on M (2026-12-07) |
 | `VIBE_LOG_MEDIC` | `engine/vk_engine/people/medic_world.cpp` | VIBE_LOG_MEDIC / VIBE_LOG_ROADFIT: every line end and what it joins, and the check that every edge lies on asphalt | The hospital and the ambulances (2026-12-01) |
 | `VIBE_LOG_MEM` | `engine/vk_engine.cpp`, `engine/vk_engine/places/world.cpp` | VIBE_LOG_MEM=<n>, n >= 30: every n frames instead. | First start: shaders compile while you play |
 | `VIBE_LOG_MESH_COOK` | `game/level.cpp` |  | Start-up: the timeline and what was done about it (2026-12-04) |
@@ -813,7 +813,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_TEST_DOOR_AT` | `engine/vk_engine/places/doors.cpp` |  | Doors, asphalt on a mesh, feet on the drawn land (2026-12-04) |
 | `VIBE_TEST_DOOR_HOLD` | `engine/vk_engine/places/doors.cpp` | VIBE_TEST_DOOR_HOLD=1: no door shuts itself - a closer's door stays open for a picture | Doors, asphalt on a mesh, feet on the drawn land (2026-12-04) |
 | `VIBE_TEST_DRIVE` | `engine/vk_engine/jeep.cpp` |  | Working on it |
-| `VIBE_TEST_EDIT` | `engine/vk_engine/core/game_loop.cpp`, `engine/vk_engine/core/settings.cpp` |  | Working on it |
+| `VIBE_TEST_EDIT` | `engine/vk_engine/core/game_loop.cpp`, `engine/vk_engine/core/settings.cpp`, `engine/vk_engine/settings_types.h` | VIBE_EDITOR=1: the world editor (E, "Terrain Edit" tab) for a developer | Working on it |
 | `VIBE_TEST_ENGINE_SMOKE` | `engine/vk_engine/car_smoke.cpp` | VIBE_TEST_ENGINE_SMOKE=<health 0..1>[,<frame>:<health>...]: the driven car's engine smokes as at that health (0.6 pale, 0.3 grey, 0.05 a black column); from ... | The station's life, round two (2026-11-25, v0.4.0) |
 | `VIBE_TEST_ENTER` | `engine/vk_engine/jeep.cpp` |  | Every road vehicle can be driven (2026-12-01) |
 | `VIBE_TEST_ENTRY_AT` | `engine/vk_engine/car_entry.cpp` |  | Getting in and out of a car; a passenger who shoots (2026-11-27) |
@@ -880,7 +880,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_TEST_LOADER_HOLD` | `engine/vk_engine/loader_screen.cpp` |  | The loading screen (2026-12-03) |
 | `VIBE_TEST_LOOK_CAM` | `engine/vk_engine/npc_world.cpp` | VIBE_TEST_LOOK_CAM=1: everybody near keeps looking at the camera (eye and face captures) | People who look like people; what people carry (2026-11-27) |
 | `VIBE_TEST_LSD` | `engine/vk_engine/terrain/ground_fx.cpp` | .w: VIBE_TEST_LSD=1 shows what the capture covers, magenta, at every distance | The ground and the objects on it: paste, far colour, decals, debris (2026-11-26) |
-| `VIBE_TEST_MAP` | (not committed yet) `engine/vk_engine/ui/ui_map.cpp` | VIBE_TEST_MAP=<metres a pixel>[,x,z]: the full map open at frame 5 (at x, z; else where the player is) | The map: a minimap and the full map on M (2026-12-07) |
+| `VIBE_TEST_MAP` | `engine/vk_engine/ui/ui_map.cpp` | VIBE_TEST_MAP=<metres a pixel>[,x,z]: the full map open at frame 5 (at x, z; else where the player is) | The map: a minimap and the full map on M (2026-12-07) |
 | `VIBE_TEST_MEDIC` | `engine/vk_engine/people/medic_world.cpp` |  | The hospital and the ambulances (2026-12-01) |
 | `VIBE_TEST_MENU` | `engine/vk_engine/ui/ui_menu.cpp`, `engine/vk_engine/core/settings.cpp`, `engine/vk_engine/ui/ui_pause.cpp` | Test hook: VIBE_TEST_MENU=controls opens the pause menu on this tab (captures). | Working on it |
 | `VIBE_TEST_MIRAGE` | `engine/vk_engine/render/lens_fx.cpp` |  | Atmosphere, fog and camera weather after the reference game (2026-11-26) |
