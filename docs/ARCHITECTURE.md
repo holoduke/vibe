@@ -5732,7 +5732,7 @@ test bench; whether a person at the wheel finds it fair is not measured.
   cushions of sprigs with bells, part 12; they cast into the near grass shadow map) and **rusty tussocks** (the long
   tuft's mesh, species 15, in rust and straw). No new assets: the meshes are built in `scatter_plant_meshes.inl`.
 - **Where: one rule, twice.** `shaders/heath_region.glsl` = `src/engine/heath.h` (KEEP IN STEP; tests `[heath]`,
-  `tests/test_heath.cpp`). `heath_open` names the places (two boxes, nothing is worked out outside them): along the
+  `tests/test_heath.cpp`). `heath_open` names the places (boxes, nothing is worked out outside them; the airfield's hills: below): along the
   hill track to 60 m from its line, the showpiece hillside inside and round the track's loop (centre 1052, 126),
   a sweep east of the pull-out, the pull-out; the race track's infield and surroundings. `heath_cover` cuts DRIFTS AND
   BANDS out of that with a warped noise (not a carpet), more on slopes and sunny faces, none near water, on steep
@@ -5802,6 +5802,46 @@ ends (range 110 m), seen best from a height.
   paler than the ground beyond it.
 - **RULE**: change a clump's colours, cards, density or shading -> measure again (the two runs above) and set
   `kHeathFarLit` / `kHeathPlumeLift`. Cost: one more noise read per heath pixel, nothing elsewhere.
+
+### The heath on the airfield's hills (2026-12-07)
+
+The owner: "around the airfield also make purple grass like at the dirt road. it's nice. the grass goes higher altitude
+than the green one." Drawn BY HAND as the hill track's regions are (the owner's choice: no placement rule) - a third
+box in `heath_open` (`kHeathAirBox` = `heath.h kBoxAir`, x -80 .. 1530, z -800 .. -20), `heath_air_region` /
+`heath_air_open` = `air_region` / `air_open` (KEEP IN STEP; tests `[heath][airfield]`):
+- **Where.** A band along the foot of the northern hills (`kHeathAirN`: behind the runway, round the base's north
+  side), a band on the southern slope under the saddle (`kHeathAirS`), blobs on the big hill's lower flank north of the
+  hangar, on the saddle either side of the plane spotters' viewpoint, on the far side of the valley east of it, on
+  the hill at the runway's west end and on the knoll east of the base. Frayed by noise as the hill track's verges are.
+  The hills' lower slopes are banks of 30 - 40 degrees (the terrace's cut slopes, the saddle's face): here heath stands
+  on ground to ~40 degrees (`steep` 0.18 - 0.26 instead of 0.13 - 0.20), or there was hardly any.
+- **Kept clear** (`heath_air_clear`): the airfield's terrace (`engine/airfield.h kTerrace` - every runway, taxiway,
+  apron, road, car park and floor lies on it) with a frayed margin of 5 - 36 m (11 - 30 m, +- 6 m of noise), the viewpoint's gravel
+  (`assets/places/spotting/spotting.places`) by 8 - 18 m, and a fade toward the box's sides. On top of that the masks
+  every grass reads (the home tile's lawn, the near ground's bake beyond it: `airfield::grass_free`, place
+  footprints, roads) cut the plants beyond the home tile. ON the home tile (the runway's western two thirds) the
+  lawn's mask is a patchy noise (half its texels 0 there) that the other regions follow; these do not - the plants
+  (`tuft_place.comp`: `grows`, the fringe's mask average) and the ground (`terrain_rm_main_light.glsl`) skip it in
+  the box, so a drawn drift is not cut into holes; nothing built on the home tile lies in the box off the terrace.
+  Tests hold the rectangles against `airfield.h` and the package, and the cover at 0 on and 5 m round the terrace
+  and the viewpoint.
+- **Higher than the green; the snow gives way.** The other regions stop at 76 - 86 m; these go on to 112 - 122 m,
+  so the snow ends them, not a cap. But round the airfield the snow line (`snow_line_start`, 60 - 96 m by noise and
+  aspect) lay at 65 - 75 m, right at the terrace's edge: the hills were white from the cut slopes' foot (picture
+  `heathaf_air_before`) and the first try left only a few purple specks. So where these regions are drawn the snow
+  starts up to 22 m higher (`heath_snow_lift` = `heath.h snow_lift`, smooth in x, z - the regions' outline, not
+  the drifts - 0 outside the box and at its sides): added to the ground material's snow line and its mask's top
+  (`terrain_rm_shading_helpers.glsl getMaterial`, which also moves its grass-by-altitude yellowing), the placement's
+  (`tuft_place.comp` step 4) and the heath ground's (`terrain_rm_main_light.glsl` THE HEATH). The green grass still
+  ends at 52 - 70 m (beyond the home tile) / 55 - 75 m (in it), so the slopes go green -> heath -> snow.
+  Nothing else reads the lifted line (rock formations' and trees' snow, winter's snow sheet: unchanged).
+- **Cost** (RTX 4080, 1280 x 720, render scale 0.5, `VIBE_PROF_ALWAYS=1`, the last four gpu-passes lines of a run,
+  other sessions on the machine): standing on the runway's north edge looking at the drifts (`500 76.5 -395`, yaw 0):
+  `c_place_heath` 0.06 - 0.09 ms, `w_g_heath` 0.10 - 0.14 ms (none with `VIBE_NO_HEATH=1`), `w_terrain_ground` the
+  same (1.05 against 1.15). The ground pays for the regions where it sees them: from 300 m over the field (`780 370
+  -40`, pitch -0.75) `w_terrain_ground` 4.08 - 4.13 -> 4.50 - 4.58 ms (the snow line's lift and the heath's colour
+  are worked out for every ground pixel in the box: 13 segments and a few noises); the viewpoint 1.53 -> 1.62 ms,
+  the apron 0.92 -> 0.98 ms. Pictures `build/trshot/heathaf_{apron,spot,air}_{before,after}.png`, `heathaf_nslope_after`.
 
 ## Grass by altitude: yellower toward the snow, fresh by the stream (2026-12-06)
 

@@ -1,17 +1,21 @@
 // The heath by the dirt tracks (engine/heath.h, the twin of shaders/heath_region.glsl): where the plume grass, the
 // heather and the rusty tussocks grow, and the colours of their clumps.
 #include "engine/heath.h"
+#include "engine/airfield.h"
 #include "engine/race_track.h"
 #include "engine/track_dress.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <fstream>
+#include <string>
 
 namespace hh = vibe::heath;
 
 TEST_CASE("heath: only by the two dirt tracks, in drifts - not a carpet", "[heath]") {
-    // Nothing away from the two boxes (the launch site, the castle, the airfield, the coast highway).
+    // Nothing away from the two boxes (the launch site, the castle, the coast highway).
     for (float z = -1000.0f; z < 3000.0f; z += 37.0f)
         for (float x = -1000.0f; x < 2000.0f; x += 37.0f)
             if (hh::box_distance(x, z) > 0.0f) REQUIRE(hh::open(x, z) == 0.0f);
@@ -201,4 +205,61 @@ TEST_CASE("heath: none on the race track, its run-off, the paddock or among what
         for (float x = 980.0f; x <= 1340.0f; x += 4.0f) if (cover(x, z) > 0.5f) ++n;
     INFO("cells of 16 m2 in heath at the race track: " << n);
     REQUIRE(n > 400);
+}
+
+TEST_CASE("heath: the airfield's hills - drawn regions, on to the snow line, clear of what is built", "[heath][airfield]") {
+    // The rectangles heath.h carries are the airfield's terrace and the spotters' viewpoint.
+    for (int i = 0; i < 3; ++i)
+        for (int j = 0; j < 4; ++j) REQUIRE(hh::kAirTerrace[i][j] == vibe::airfield::kTerrace[i][j]);
+    {
+        std::ifstream f(VIBE_SOURCE_DIR "/assets/places/spotting/spotting.places");
+        REQUIRE(f.good());
+        std::string line; bool found = false;
+        while (std::getline(f, line)) {
+            float r[4];
+            if (std::sscanf(line.c_str(), " shape rect %f %f %f %f", &r[0], &r[1], &r[2], &r[3]) == 4) {
+                for (int j = 0; j < 4; ++j) REQUIRE(r[j] == hh::kSpot[j]);
+                found = true; break;
+            }
+        }
+        REQUIRE(found);
+    }
+    auto cover = [](float x, float z, float h) { return hh::cover(x, z, h, std::cos(0.2f), 0.2f, 20.0f); };      // (a sunny slope: the most there can be)
+    // None on the terrace (every runway, taxiway, apron, road, car park and floor lies on it), nor within 5 m of it,
+    // nor on the viewpoint - at any height.
+    for (float h : { 66.0f, 80.0f, 95.0f }) {
+        for (const auto& r : hh::kAirTerrace)
+            for (float z = r[1] - 5.0f; z <= r[3] + 5.0f; z += 3.0f)
+                for (float x = r[0] - 5.0f; x <= r[2] + 5.0f; x += 3.0f) REQUIRE(cover(x, z, h) == 0.0f);
+        for (float z = hh::kSpot[1] - 4.0f; z <= hh::kSpot[3] + 4.0f; z += 1.5f)
+            for (float x = hh::kSpot[0] - 4.0f; x <= hh::kSpot[2] + 4.0f; x += 1.5f) REQUIRE(cover(x, z, h) == 0.0f);
+    }
+    for (int i = 0; i < vibe::airfield::kPavedN; ++i) {
+        const float* r = vibe::airfield::kPaved[i];
+        REQUIRE(cover(0.5f * (r[0] + r[2]), 0.5f * (r[1] + r[3]), 85.0f) == 0.0f);
+    }
+    REQUIRE(hh::box_distance(1185.0f, -500.0f) == 0.0f);      // (the apron: the kinds are dispatched there)
+    // The drawn regions: drifts on the slope behind the runway and on the saddle (not a carpet), higher than the green
+    // grass grows (it ends by 70 m) - on to the snow line -, nothing away from them, none above 122 m; and the snow
+    // gives way to them (snow_lift: the snow line up to 22 m higher there, nowhere else).
+    auto share = [&](float x0, float z0, float x1, float z1, float h) {
+        int n = 0, in = 0;
+        for (float z = z0; z <= z1; z += 4.0f)
+            for (float x = x0; x <= x1; x += 4.0f) { ++n; if (cover(x, z, h) > 0.5f) ++in; }
+        return float(in) / float(n);
+    };
+    const float north = share(300.0f, -500.0f, 800.0f, -450.0f, 90.0f), saddle = share(930.0f, -200.0f, 1130.0f, -80.0f, 95.0f);
+    INFO("north slope " << north << ", saddle " << saddle);
+    REQUIRE(north > 0.20f); REQUIRE(north < 0.90f);
+    REQUIRE(saddle > 0.20f); REQUIRE(saddle < 0.90f);
+    REQUIRE(share(400.0f, -760.0f, 800.0f, -680.0f, 90.0f) == 0.0f);       // (the high ground behind the northern band)
+    REQUIRE(share(930.0f, -200.0f, 1130.0f, -80.0f, 125.0f) == 0.0f);
+    REQUIRE(hh::snow_lift(1010.0f, -140.0f) > 20.0f);
+    REQUIRE(hh::snow_lift(500.0f, -470.0f) > 20.0f);
+    REQUIRE(hh::snow_lift(600.0f, -760.0f) == 0.0f);
+    REQUIRE(hh::snow_lift(hh::kShowX, hh::kShowZ) == 0.0f);
+    for (float x = -79.0f; x < 1530.0f; x += 7.0f) { REQUIRE(hh::snow_lift(x, -799.5f) < 0.01f); REQUIRE(hh::snow_lift(x, -20.5f) < 0.01f); }      // (no step at the box's sides)
+    for (float z = -799.0f; z < -20.0f; z += 7.0f) { REQUIRE(hh::snow_lift(-79.5f, z) < 0.01f); REQUIRE(hh::snow_lift(1529.5f, z) < 0.01f); }
+    // The other regions are as they were: the cap of 76 - 86 m holds there.
+    REQUIRE(hh::cover(hh::kShowX, hh::kShowZ, 95.0f, 1.0f, 0.0f, 20.0f) == 0.0f);
 }

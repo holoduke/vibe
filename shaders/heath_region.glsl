@@ -70,6 +70,65 @@ float heath_race_clear(vec2 p) {
     return k * smoothstep(12.0, 24.0, length(q));
 }
 
+// THE AIRFIELD'S HILLS (2026-12-07; the owner: "around the airfield also make purple grass like at the dirt road ...
+// the grass goes higher altitude than the green one"). Drawn by hand as the hill track's are: a band along the foot of
+// the northern hills (behind the runway and the base, round the base's north side), the big hill's lower flank north
+// of the hangar, a band on the southern slope under the saddle, the saddle round the plane spotters' viewpoint, the
+// hill at the runway's west end, a knoll east of the base and the far side of the valley east of the saddle. They
+// reach up the slopes to where the snow starts (the cap of 76 - 86 m does not hold here: the placement's snow rule and
+// terrain_rm_main_light.glsl's end them - higher on the sunny faces), above the green grass, which ends at 52 - 75 m.
+// heath_air_clear keeps them off what is built: the airfield's terrace (every runway, taxiway, apron, road, car park
+// and floor lies on it) and the viewpoint, with a frayed margin, and fades them out toward the box's sides. The
+// paving's own masks (the lawn, the near ground's bake: engine/airfield.h grass_free) cut them as they cut all grass.
+// engine/heath.h: KEEP IN STEP (tests `[heath][airfield]` hold the rectangles against engine/airfield.h and the
+// viewpoint's package).
+const vec4 kHeathAirBox = vec4(-80.0, -800.0, 1530.0, -20.0);             // x0, z0, x1, z1
+const vec4 kHeathAirTerrace[3] = vec4[3](vec4(100.0, -410.0, 1455.0, -250.0), vec4(1030.0, -625.0, 1455.0, -410.0), vec4(1455.0, -444.0, 1510.0, -420.0));
+const vec4 kHeathSpot = vec4(1052.5, -198.0, 1088.0, -165.5);             // assets/places/spotting/spotting.places
+const int  kHeathAirNN = 9;                                               // the foot of the northern hills
+const vec2 kHeathAirN[9] = vec2[9](vec2(60.0, -465.0), vec2(300.0, -470.0), vec2(560.0, -465.0), vec2(800.0, -470.0), vec2(990.0, -500.0),
+                                   vec2(1000.0, -650.0), vec2(1150.0, -665.0), vec2(1300.0, -670.0), vec2(1420.0, -655.0));
+const int  kHeathAirSN = 6;                                               // the southern slope under the saddle
+const vec2 kHeathAirS[6] = vec2[6](vec2(40.0, -225.0), vec2(300.0, -215.0), vec2(600.0, -212.0), vec2(900.0, -208.0), vec2(1040.0, -205.0), vec2(1160.0, -215.0));
+float hr_rect_out(vec2 p, vec4 r) { return length(max(max(r.xy - p, p - r.zw), vec2(0.0))); }
+bool  heath_in_air(vec2 p) { return p.x > kHeathAirBox.x && p.x < kHeathAirBox.z && p.y > kHeathAirBox.y && p.y < kHeathAirBox.w; }
+float heath_air_clear(vec2 p) {
+    float d = min(min(hr_rect_out(p, kHeathAirTerrace[0]), hr_rect_out(p, kHeathAirTerrace[1])), hr_rect_out(p, kHeathAirTerrace[2]));
+    d += 12.0 * (hr_vn(p * (1.0 / 37.0) + vec2(2.3, 6.1)) - 0.5);
+    float k = smoothstep(11.0, 30.0, d);
+    k *= smoothstep(8.0, 18.0, hr_rect_out(p, kHeathSpot) + 4.0 * (hr_vn(p * (1.0 / 11.0) + vec2(4.4, 0.7)) - 0.5));
+    vec2  e = min(p - kHeathAirBox.xy, kHeathAirBox.zw - p);
+    return k * smoothstep(10.0, 90.0, min(e.x, e.y) + 40.0 * (hr_vn(p * (1.0 / 47.0) + vec2(8.8, 3.3)) - 0.5));
+}
+// The regions as drawn (0..1), before what is built is kept clear.
+float heath_air_region(vec2 p) {
+    float dn = 1e9, ds = 1e9;
+    for (int i = 0; i + 1 < kHeathAirNN; ++i) dn = min(dn, hr_seg(p, kHeathAirN[i], kHeathAirN[i + 1]));
+    for (int i = 0; i + 1 < kHeathAirSN; ++i) ds = min(ds, hr_seg(p, kHeathAirS[i], kHeathAirS[i + 1]));
+    float w = 34.0 * (hr_vn(p * (1.0 / 41.0) + vec2(5.2, 1.4)) - 0.5);
+    float r = 40.0 * (hr_vn(p * (1.0 / 90.0) + vec2(0.6, 7.7)) - 0.5);
+    float o = 0.88 * (1.0 - smoothstep(30.0, 95.0, dn + w));
+    o = max(o, 0.90 * (1.0 - smoothstep(25.0, 85.0, ds + w)));
+    o = max(o, 0.95 * hr_blob(p, vec2(930.0, -570.0), 140.0 + r, 70.0));     // the big hill's lower flank, north of the hangar
+    o = max(o, 0.95 * hr_blob(p, vec2(1010.0, -140.0), 110.0 + r, 60.0));    // the saddle, west of the viewpoint
+    o = max(o, 0.85 * hr_blob(p, vec2(1140.0, -110.0), 90.0 + r, 50.0));     // ... and east of it, above the valley
+    o = max(o, 0.80 * hr_blob(p, vec2(1400.0, -140.0), 70.0 + r, 40.0));     // the valley's far side
+    o = max(o, 0.90 * hr_blob(p, vec2(20.0, -310.0), 120.0 + r, 60.0));      // the hill at the runway's west end
+    o = max(o, 0.80 * hr_blob(p, vec2(1480.0, -615.0), 65.0, 40.0));         // the knoll east of the base
+    return o;
+}
+float heath_air_open(vec2 p) { float o = heath_air_region(p); return o > 0.004 ? o * heath_air_clear(p) : 0.0; }
+// THE SNOW GIVES WAY TO IT (second step, same day: round the airfield the snow line lies at 65 - 75 m, right at the
+// terrace's edge - the hills were white from the cut slopes' foot and there was no room for heath above the green).
+// Where these regions are drawn the snow starts up to 22 m higher: the snow line of the ground's material
+// (terrain_rm_shading_helpers.glsl getMaterial), of the placement (tuft_place.comp step 4) and of the heath's ground
+// (terrain_rm_main_light.glsl) all add this. Smooth in x, z (the regions' outline, not the drifts), 0 outside the box.
+float heath_snow_lift(vec2 p) {
+    if (!heath_in_air(p)) return 0.0;
+    vec2 e = min(p - kHeathAirBox.xy, kHeathAirBox.zw - p);
+    return 22.0 * smoothstep(0.05, 0.55, heath_air_region(p)) * smoothstep(0.0, 60.0, min(e.x, e.y));
+}
+
 float heath_open(vec2 p) {
     float o = 0.0;
     if (p.x > 840.0 && p.x < 1260.0 && p.y > -10.0 && p.y < 440.0) {
@@ -90,6 +149,8 @@ float heath_open(vec2 p) {
         o = 0.78 * hr_blob(p, vec2(1168.0, 2330.0), 140.0 + e, 90.0);
         o = max(o, 0.50 * hr_blob(p, vec2(1168.0, 2330.0), 255.0 + e, 80.0));
         if (o > 0.004) o *= heath_race_clear(p);
+    } else if (heath_in_air(p)) {
+        o = heath_air_open(p);           // THE AIRFIELD'S HILLS
     }
     return o;
 }
@@ -112,11 +173,12 @@ float heath_drift(vec2 p, float open) {
 float heath_cover_open(vec2 p, float open, float h, vec3 n, float water) {
     if (open <= 0.004) return 0.0;
     float steep = 1.0 - n.y;
+    bool air = heath_in_air(p);
     // (heather takes the slopes and the sunny faces before the level ground)
     open = clamp(open + 0.26 * smoothstep(0.01, 0.07, steep) * (0.35 + 0.65 * smoothstep(-0.25, 0.25, n.z)) - 0.08, 0.0, 1.0);
     float k = heath_drift(p, open);
-    k *= smoothstep(water + 2.5, water + 6.0, h) * (1.0 - smoothstep(76.0, 86.0, h));
-    k *= 1.0 - smoothstep(0.13, 0.20, steep);
+    k *= smoothstep(water + 2.5, water + 6.0, h) * (1.0 - (air ? smoothstep(112.0, 122.0, h) : smoothstep(76.0, 86.0, h)));      // (the airfield's hills: on to the snow line)
+    k *= 1.0 - (air ? smoothstep(0.18, 0.26, steep) : smoothstep(0.13, 0.20, steep));      // (the airfield's hills: heather on their banks to ~40 degrees)
     return k;
 }
 float heath_cover(vec2 p, float h, vec3 n, float water) { return heath_cover_open(p, heath_open(p), h, n, water); }

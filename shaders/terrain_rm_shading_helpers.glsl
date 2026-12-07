@@ -573,7 +573,8 @@ vec3 getMaterial(vec3 pos, vec3 nor) {
     // yellower toward the snow line as it lies HERE (snow_line_start: the snow mask below begins there), fresh along
     // the stream and by the water. The blades take the same (scatter.vert / scatter.frag). Here for the wider
     // world's green, further down for the grass's own colour.
-    float snow_line = snow_line_start(nz, nor.z);
+    float snow_lift = heath_snow_lift(pos.xz);                 // (the airfield's heath: the snow gives way to it - heath_region.glsl)
+    float snow_line = snow_line_start(nz, nor.z) + snow_lift;
     float alt_dry = grass_alt_dry(pos.xz, h, snow_line);
     grass = grass_alt_tint(grass, alt_dry);
     vec3 snow  = vec3(0.62, 0.65, 0.70);
@@ -587,7 +588,7 @@ vec3 getMaterial(vec3 pos, vec3 nor) {
     // ridge carry their snow to different heights, and gullies facing north stay white well
     // below the line. (The steeper the face, the stronger: a level top is not shifted.)
     float snow_aspect = clamp(nor.z * 30.0, -16.0, 16.0);
-    float snowMask = smoothstep(snow_line, 90.0 + snow_aspect, h)
+    float snowMask = smoothstep(snow_line, 90.0 + snow_aspect + snow_lift, h)
                    * smoothstep(0.3, 0.7, slope);
     if (snowMask > 0.001) snowMask *= stream_snow_clear(pos.xz) * sand_snow_keep(pos.xz);     // (none in the dry white sandstone country, thinning out in patches round it: sandstone_region.glsl)
     col = mix(col, snow, snowMask);

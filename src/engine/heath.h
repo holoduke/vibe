@@ -45,16 +45,17 @@ constexpr float kTrack[kTrackN][2] = {
     { 948.0f, 369.0f }, { 912.0f, 321.0f }, { 926.0f, 270.0f }, { 984.0f, 269.0f }, { 1031.0f, 302.0f }, { 1087.0f, 305.0f },
     { 1134.0f, 272.0f }, { 1110.0f, 220.0f }, { 1068.0f, 179.0f }, { 1012.0f, 158.0f }, { 967.0f, 125.0f }, { 1000.0f, 81.0f },
     { 1059.0f, 81.0f }, { 1100.0f, 122.0f }, { 1137.0f, 165.0f }, { 1175.0f, 129.0f }, { 1149.0f, 78.0f } };
-// The two boxes outside which there is no heath (x0, z0, x1, z1): the hill track, the race track.
+// The boxes outside which there is no heath (x0, z0, x1, z1): the hill track, the race track, the airfield's hills.
 constexpr float kBoxHill[4] = { 840.0f, -10.0f, 1260.0f, 440.0f };
 constexpr float kBoxRace[4] = { 900.0f, 2060.0f, 1440.0f, 2600.0f };
+constexpr float kBoxAir[4] = { -80.0f, -800.0f, 1530.0f, -20.0f };
 // The showpiece hillside's middle (the loop below the valley's head) - where to go and look.
 constexpr float kShowX = 1052.0f, kShowZ = 126.0f;
 
 // How far (x, z) is from the nearest box (0 inside one): plant_gpu.cpp does not dispatch the kinds beyond their range.
 inline float box_distance(float x, float z) {
     auto bd = [&](const float* b) { return std::hypot(std::fmax(std::fmax(b[0] - x, x - b[2]), 0.0f), std::fmax(std::fmax(b[1] - z, z - b[3]), 0.0f)); };
-    return std::fmin(bd(kBoxHill), bd(kBoxRace));
+    return std::fmin(std::fmin(bd(kBoxHill), bd(kBoxRace)), bd(kBoxAir));
 }
 
 // The race track's own ground (heath_region.glsl kHeathRace / heath_race_clear): 0 on the lap's line, its run-off,
@@ -77,6 +78,50 @@ inline float race_clear(float x, float z) {
     return k * smoothstep(12.0f, 24.0f, std::hypot(qx, qz));
 }
 
+// THE AIRFIELD'S HILLS (heath_region.glsl heath_air_open / heath_air_clear): drawn by hand - bands along the foot of
+// the northern hills and the southern slope, blobs on the big hill's flank, the saddle, the west end's hill, a knoll
+// and the valley's far side - kept off the airfield's terrace (all its paving and floors lie on it) and the plane
+// spotters' viewpoint, fading toward the box's sides; on up to the snow line (not capped at 76 - 86 m).
+constexpr float kAirTerrace[3][4] = { { 100.0f, -410.0f, 1455.0f, -250.0f }, { 1030.0f, -625.0f, 1455.0f, -410.0f }, { 1455.0f, -444.0f, 1510.0f, -420.0f } };   // engine/airfield.h kTerrace
+constexpr float kSpot[4] = { 1052.5f, -198.0f, 1088.0f, -165.5f };                                     // assets/places/spotting/spotting.places
+constexpr int kAirNN = 9, kAirSN = 6;
+constexpr float kAirN[kAirNN][2] = { { 60.0f, -465.0f }, { 300.0f, -470.0f }, { 560.0f, -465.0f }, { 800.0f, -470.0f }, { 990.0f, -500.0f },
+                                     { 1000.0f, -650.0f }, { 1150.0f, -665.0f }, { 1300.0f, -670.0f }, { 1420.0f, -655.0f } };
+constexpr float kAirS[kAirSN][2] = { { 40.0f, -225.0f }, { 300.0f, -215.0f }, { 600.0f, -212.0f }, { 900.0f, -208.0f }, { 1040.0f, -205.0f }, { 1160.0f, -215.0f } };
+inline float rect_out(float x, float z, const float* r) { return std::hypot(std::fmax(std::fmax(r[0] - x, x - r[2]), 0.0f), std::fmax(std::fmax(r[1] - z, z - r[3]), 0.0f)); }
+inline bool in_air(float x, float z) { return x > kBoxAir[0] && x < kBoxAir[2] && z > kBoxAir[1] && z < kBoxAir[3]; }
+inline float air_clear(float x, float z) {
+    float d = std::fmin(std::fmin(rect_out(x, z, kAirTerrace[0]), rect_out(x, z, kAirTerrace[1])), rect_out(x, z, kAirTerrace[2]));
+    d += 12.0f * (vn(x * (1.0f / 37.0f) + 2.3f, z * (1.0f / 37.0f) + 6.1f) - 0.5f);
+    float k = smoothstep(11.0f, 30.0f, d);
+    k *= smoothstep(8.0f, 18.0f, rect_out(x, z, kSpot) + 4.0f * (vn(x * (1.0f / 11.0f) + 4.4f, z * (1.0f / 11.0f) + 0.7f) - 0.5f));
+    const float e = std::fmin(std::fmin(x - kBoxAir[0], kBoxAir[2] - x), std::fmin(z - kBoxAir[1], kBoxAir[3] - z));
+    return k * smoothstep(10.0f, 90.0f, e + 40.0f * (vn(x * (1.0f / 47.0f) + 8.8f, z * (1.0f / 47.0f) + 3.3f) - 0.5f));
+}
+inline float air_region(float x, float z) {
+    float dn = 1e9f, ds = 1e9f;
+    for (int i = 0; i + 1 < kAirNN; ++i) dn = std::fmin(dn, seg(x, z, kAirN[i][0], kAirN[i][1], kAirN[i + 1][0], kAirN[i + 1][1]));
+    for (int i = 0; i + 1 < kAirSN; ++i) ds = std::fmin(ds, seg(x, z, kAirS[i][0], kAirS[i][1], kAirS[i + 1][0], kAirS[i + 1][1]));
+    const float w = 34.0f * (vn(x * (1.0f / 41.0f) + 5.2f, z * (1.0f / 41.0f) + 1.4f) - 0.5f);
+    const float r = 40.0f * (vn(x * (1.0f / 90.0f) + 0.6f, z * (1.0f / 90.0f) + 7.7f) - 0.5f);
+    float o = 0.88f * (1.0f - smoothstep(30.0f, 95.0f, dn + w));
+    o = std::fmax(o, 0.90f * (1.0f - smoothstep(25.0f, 85.0f, ds + w)));
+    o = std::fmax(o, 0.95f * blob(x, z, 930.0f, -570.0f, 140.0f + r, 70.0f));
+    o = std::fmax(o, 0.95f * blob(x, z, 1010.0f, -140.0f, 110.0f + r, 60.0f));
+    o = std::fmax(o, 0.85f * blob(x, z, 1140.0f, -110.0f, 90.0f + r, 50.0f));
+    o = std::fmax(o, 0.80f * blob(x, z, 1400.0f, -140.0f, 70.0f + r, 40.0f));
+    o = std::fmax(o, 0.90f * blob(x, z, 20.0f, -310.0f, 120.0f + r, 60.0f));
+    o = std::fmax(o, 0.80f * blob(x, z, 1480.0f, -615.0f, 65.0f, 40.0f));
+    return o;
+}
+inline float air_open(float x, float z) { const float o = air_region(x, z); return o > 0.004f ? o * air_clear(x, z) : 0.0f; }
+// heath_region.glsl heath_snow_lift: where these regions are drawn the snow starts up to 22 m higher (the shaders' snow lines add it).
+inline float snow_lift(float x, float z) {
+    if (!in_air(x, z)) return 0.0f;
+    const float e = std::fmin(std::fmin(x - kBoxAir[0], kBoxAir[2] - x), std::fmin(z - kBoxAir[1], kBoxAir[3] - z));
+    return 22.0f * smoothstep(0.05f, 0.55f, air_region(x, z)) * smoothstep(0.0f, 60.0f, e);
+}
+
 // heath_open: 0..1, how much of the land the heath may take at (x, z).
 inline float open(float x, float z) {
     float o = 0.0f;
@@ -93,6 +138,8 @@ inline float open(float x, float z) {
         o = 0.78f * blob(x, z, 1168.0f, 2330.0f, 140.0f + e, 90.0f);
         o = std::fmax(o, 0.50f * blob(x, z, 1168.0f, 2330.0f, 255.0f + e, 80.0f));
         if (o > 0.004f) o *= race_clear(x, z);
+    } else if (in_air(x, z)) {
+        o = air_open(x, z);
     }
     return o;
 }
@@ -115,10 +162,11 @@ inline float cover(float x, float z, float h, float ny, float nz, float water) {
     float o = open(x, z);
     if (o <= 0.004f) return 0.0f;
     const float steep = 1.0f - ny;
+    const bool air = in_air(x, z);
     o = saturate(o + 0.26f * smoothstep(0.01f, 0.07f, steep) * (0.35f + 0.65f * smoothstep(-0.25f, 0.25f, nz)) - 0.08f);
     float k = drift(x, z, o);
-    k *= smoothstep(water + 2.5f, water + 6.0f, h) * (1.0f - smoothstep(76.0f, 86.0f, h));
-    k *= 1.0f - smoothstep(0.13f, 0.20f, steep);
+    k *= smoothstep(water + 2.5f, water + 6.0f, h) * (1.0f - (air ? smoothstep(112.0f, 122.0f, h) : smoothstep(76.0f, 86.0f, h)));
+    k *= 1.0f - (air ? smoothstep(0.18f, 0.26f, steep) : smoothstep(0.13f, 0.20f, steep));
     return k;
 }
 

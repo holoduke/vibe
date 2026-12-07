@@ -557,7 +557,8 @@
             float hk = heath_cover_open(pos.xz, ho, pos.y, nor, scene.water_params.y);
             if (hk > 0.01) {
                 vec2  hq = abs(pos.xz);
-                if (max(hq.x, hq.y) < kHeightmapSide * 0.5) {
+                bool home_t = max(hq.x, hq.y) < kHeightmapSide * 0.5;
+                if (home_t && !heath_in_air(pos.xz)) {      // (the airfield's heath on the home tile: not the lawn's patches - tuft_place.comp)
                     // (the fringe toward cleared ground - a track's bed and banks: the mask averaged over 4 m, as the
                     //  placement does it, tuft_place.comp THE FRINGE)
                     float me = textureLod(u_grass_mask, pos.xz / kHeightmapSide + vec2(0.5), 0.0).r, e = me;
@@ -568,9 +569,9 @@
                     }
                     hk = heath_thin(hk, e / 9.0) * me;
                 }
-                else hk *= 1.0 - smoothstep(0.35, 0.75, rm_forest(pos.xz, pos.y, nor.y, scene.water_params.y));      // (the streamed woods' floor stays the woods')
+                else if (!home_t) hk *= 1.0 - smoothstep(0.35, 0.75, rm_forest(pos.xz, pos.y, nor.y, scene.water_params.y));      // (the streamed woods' floor stays the woods')
                 float snz  = tile_noise2(pos.xz, 0.04, vec2(0.0)) * tile_noise2(pos.xz, 0.005, vec2(0.0));
-                float line = 80.0 - 20.0 * snz + clamp(nor.z * 30.0, -16.0, 16.0);          // (tuft_place.comp step 4: the snow line)
+                float line = 80.0 - 20.0 * snz + clamp(nor.z * 30.0, -16.0, 16.0) + heath_snow_lift(pos.xz);          // (tuft_place.comp step 4: the snow line)
                 hk *= (1.0 - smoothstep(line - 9.0, line + 0.5, pos.y)) * (1.0 - smoothstep(0.1, 0.5, g_snow));
                 float zone = hr_vn(pos.xz * (1.0 / 8.0) + vec2(7.3, 1.1)) * 0.6 + hr_vn(pos.xz * (1.0 / 27.0) + vec2(2.9, 5.6)) * 0.4;
                 vec3  heathc = heath_clump_colour(1, clamp((0.62 * zone + 0.19 - 0.5) * 2.1 + 0.5, 0.0, 1.0), 0.0, 0.5) * 0.70;

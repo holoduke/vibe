@@ -554,6 +554,9 @@ void main() {
     if (P_CAP.w > 0.5 && home) {
         vec2 mg = textureLod(u_lawn, xz / kSide + 0.5, 0.0).rg;                // (as grass_raymarch.frag reads it)
         grows = mg.r * fieldw;
+        // (the airfield's heath: on the home tile it does not follow the lawn's patchy presence - drawn regions, kept off what is
+        //  built by heath_air_clear; heath_region.glsl)
+        if (hkind > 0 && heath_in_air(xz)) grows = fieldw;
     } else if (P_CAP.w > 0.5) {
         // The wider world: grass by rule (grass_raymarch.frag: keep in step) - from just above
         // the shore up to where the turf ends, thinning out toward the edge of the baked
@@ -620,7 +623,7 @@ void main() {
     if (hkind > 0 || (P_PICK.z > 0.5 && P_CAP.w < 2.5)) {
         float ho = hkind > 0 ? hopen : heath_open(xz);
         if (ho > 0.004) heath_k = heath_cover_open(xz, ho, h, Nn, pc.misc.z);
-        if (heath_k > 0.0) {
+        if (heath_k > 0.0 && !(home && heath_in_air(xz))) {      // (the airfield's heath: not the lawn's patches, above)
             float e = 0.0;
             for (int k = 0; k < 9; ++k) {
                 vec2 o = k < 4 ? vec2(k == 0 ? 2.0 : (k == 1 ? -2.0 : 0.0), k == 2 ? 2.0 : (k == 3 ? -2.0 : 0.0))
@@ -657,7 +660,7 @@ void main() {
     float line = 0.0;
     if (h > 26.0 || P_CAP.w < 2.5) {                                           // (26: the lowest the line can come, less the band)
         float nz = tile_noise2(xz, 0.04, vec2(0.0)) * tile_noise2(xz, 0.005, vec2(0.0));
-        line = 80.0 - 20.0 * nz + clamp(Nn.z * 30.0, -16.0, 16.0);
+        line = 80.0 - 20.0 * nz + clamp(Nn.z * 30.0, -16.0, 16.0) + heath_snow_lift(xz);      // (the airfield's heath: heath_region.glsl)
         keep = 1.0 - smoothstep(line - 9.0, line + 0.5, h);
         if (P_CAP.w > 0.5 && P_CAP.w < 2.5 && home && hkind == 0) keep *= 1.0 - smoothstep(55.0, 75.0, h);      // (not the debris: needles lie where no grass grows)
     }
