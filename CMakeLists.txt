@@ -625,6 +625,7 @@ add_library(vibe_engine STATIC
     src/engine/vk_engine/net/server_world.cpp
     src/engine/vk_engine/npc_world.cpp
     src/engine/vk_engine/people/medic_world.cpp
+    src/engine/vk_engine/people/people_caps.cpp
     src/engine/vk_engine/people/vehicle_space_world.cpp
     src/engine/vk_engine/places/quarry.cpp
     src/engine/vk_engine/places/works_depot.cpp

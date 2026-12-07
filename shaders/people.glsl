@@ -235,7 +235,7 @@ vec3 people_hair_tangent(sampler2D atlas, vec2 uv, vec3 N, vec3 Tu, vec3 Tv, vec
 // normal maps tiled over the garment; there are none here, so a plain weave - a thread over,
 // a thread under, h = sin(pi x) sin(pi y) in thread units - pitch kWeave texels of the
 // garment's tile, about 2 mm). Faded out before the threads get under two pixels (no shimmer).
-const float kWeave = 0.5;             // threads per atlas texel
+const float kWeave = 1.0;             // threads per atlas texel (2026-12-07: 0.5 - threads of 3 mm, a coarse diamond grid over a T-shirt at 3 m)
 vec3 people_weave(vec2 uv, vec3 N, vec3 gu, vec3 gv, vec2 du1, vec2 du2) {
     vec2  fw = (abs(du1) + abs(du2)) * kAtlas * kWeave;          // threads per pixel
     float fade = 1.0 - smoothstep(0.25, 0.5, max(fw.x, fw.y));

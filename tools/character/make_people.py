@@ -815,6 +815,33 @@ def cut_faces(obj, drop):
     log("cut", obj.name, len(kill), "faces")
 
 
+def garment_copy(src, name, drop):
+    ob = src.copy(); ob.data = src.data.copy(); ob.name = name
+    bpy.context.scene.collection.objects.link(ob)
+    cut_faces(ob, drop)
+    return ob
+
+
+def lift_band(ob, top, bottom, d, axis=None):
+    """A garment's band from `top` down to `bottom` (heights) is moved out along its normals, 0 at `top` growing to `d`
+    metres at `bottom` and beyond it (either way up; d < 0: in): the part that lies OVER another garment lies over it (2026-12-07, the T-shirt's
+    hem over the board shorts' waistband: the two cloths lay at the same depth and the shorts showed through in dark
+    notches along the hem). axis: (x, y) of an upright line to move away from, level (a hem folded inside has normals of its own: moved
+    along them it cracked open); None: along the normals."""
+    mw = ob.matrix_world
+    nm = mw.to_3x3()
+    inv = mw.inverted()
+    for v in ob.data.vertices:
+        p = mw @ v.co
+        t = min(max((p.z - top) / (bottom - top), 0.0), 1.0)
+        k = t * t * (3.0 - 2.0 * t)
+        if k <= 0.0:
+            continue
+        n = (nm @ v.normal).normalized() if axis is None else Vector((p.x - axis[0], p.y - axis[1], 0.0)).normalized()
+        v.co = inv @ (p + n * (d * k))
+    ob.data.update()
+
+
 def bone_pos(name, tail=False):
     b = RIG.data.bones[name]
     return RIG.matrix_world @ (b.tail_local if tail else b.head_local)
@@ -980,7 +1007,7 @@ SPINE_B = {i for i, n in enumerate(OUT_NAME) if n in ("Hips", "Spine", "Spine1",
 THIGH_B = SPINE_B | {i for i, n in enumerate(OUT_NAME) if n.endswith("UpLeg")}
 
 
-def body_piece(hm, name, pred, keep, push=0.0, hems=()):
+def body_piece(hm, name, pred, keep, push=0.0, hems=(), hide=None):
     """A copy of a build's base mesh: only the body's faces for which pred(centre, dominant bones) is true
     (keep) or all but those (not keep); push: metres along the normals (a painted-on garment); hems: heights at
     which the piece ends in a level line - the vertices of its edge within 4 cm below one are raised to it (a
@@ -995,7 +1022,8 @@ def body_piece(hm, name, pred, keep, push=0.0, hems=()):
     kill = []
     for f in bm.faces:
         body = all(v.index < BODY_VERTS for v in f.verts)
-        hit = body and bool(pred(mw @ f.calc_center_median(), [dom[v.index] for v in f.verts]))
+        hit = body and (bool(pred(mw @ f.calc_center_median(), [dom[v.index] for v in f.verts])) or
+                        (hide is not None and all(v.index in hide for v in f.verts)))      # (hide: vertices a garment's mask hides)
         if hit != keep and (body or keep):
             kill.append(f)
     bmesh.ops.delete(bm, geom=kill, context="FACES")
@@ -1024,13 +1052,6 @@ def piece_part(ob, tile, region, ratio):
     return p
 
 
-def garment_copy(src, name, drop):
-    ob = src.copy(); ob.data = src.data.copy(); ob.name = name
-    bpy.context.scene.collection.objects.link(ob)
-    cut_faces(ob, drop)
-    return ob
-
-
 def level_hem(ob, below, to):
     """The vertices of a garment's open edge under `below` are put at the height `to`: a straight hem."""
     bm = bmesh.new()
@@ -1047,18 +1068,48 @@ def level_hem(ob, below, to):
     ob.data.update()
 
 
+def mask_verts(hm, garment, bones):
+    """The body's vertices that MPFB's mask for `garment` hides and whose dominant bone is one of `bones` (vertex indices)."""
+    group = None
+    for m in hm.modifiers:
+        if m.type == "MASK" and m.name == "Delete." + garment:
+            group = hm.vertex_groups.get(m.vertex_group)
+    if group is None:
+        log("no mask for", garment, "on", hm.name)
+        return set()
+    bidx = {g.index: BONE_INDEX[g.name] for g in hm.vertex_groups if g.name in BONE_INDEX}
+    out = set()
+    for v in hm.data.vertices:
+        inm = any(g.group == group.index and g.weight > 0.5 for g in v.groups)
+        if not inm:
+            continue
+        dom = max(((g.weight, bidx[g.group]) for g in v.groups if g.group in bidx), default=(0.0, -1))[1]
+        if dom in bones:
+            out.add(v.index)
+    log("mask", garment, ":", len(out), "vertices on the bones asked")
+    return out
+
+
 def beach_men(hm, J, files, suit, tee6_top, tee4, shoes, hips):
     knee, neck = J["calf_l"].z, J["neck_01"].z
     shorts = garment_copy(suit, hm.name + ".boardshorts", lambda ps, dom: min(p.z for p in ps) > hips.z + 0.07 or any(d in ARM_BONES for d in dom) or max(p.z for p in ps) < knee + 0.05)
     under_shorts = lambda c, dom: knee + 0.13 < c.z < hips.z + 0.02 and all(d in THIGH_B for d in dom)
     under_tee = lambda c, dom: hips.z - 0.02 <= c.z < neck - 0.11 and all(d in SPINE_B for d in dom)
-    # (the T-shirt ends just under the shorts' waistband: hanging over them the two cloths lay in each other, in patches)
-    tee = garment_copy(tee6_top, hm.name + ".beachtee", lambda ps, dom: max(p.z for p in ps) < hips.z + 0.05)
-    level_hem(tee, hips.z + 0.10, hips.z + 0.045)
+    # THE T-SHIRT OVER THE SHORTS (2026-12-07). It ended just under the shorts' waistband (hips + 4.5 cm, raised to a level
+    # line - the raised edge turned some of its faces over: holes); the waistband and its belt loops stood out through it
+    # in dark notches. Now it hangs over them as a T-shirt does (its own hem, hips - 3 cm), its lower band moved out
+    # 1.2 cm (lift_band), and the shorts under it end a centimetre over its hem, their band under the shirt 2.5 cm in (the waistband, its loops and the side
+    # pockets stood out through the shirt).
+    tee = garment_copy(tee6_top, hm.name + ".beachtee", lambda ps, dom: False)
+    lift_band(tee, hips.z + 0.11, hips.z + 0.03, 0.012, (hips.x, hips.y))
+    shorts_t = garment_copy(suit, hm.name + ".boardshorts_t", lambda ps, dom: min(p.z for p in ps) > hips.z - 0.02 or any(d in ARM_BONES for d in dom) or max(p.z for p in ps) < knee + 0.05)
+    lift_band(shorts_t, hips.z - 0.10, hips.z - 0.05, -0.025, (hips.x, hips.y))
+    # (the upper arm's skin under the sleeves goes too - it came through the sleeve as the arm swung up: MPFB's mask)
+    sleeves = mask_verts(hm, "male_casualsuit06", ARM_BONES - HAND_BONES)
     skin_a = body_piece(hm, "skin_swim", under_shorts, False)
-    skin_b = body_piece(hm, "skin_swimtee", lambda c, dom: under_shorts(c, dom) or under_tee(c, dom), False)
+    skin_b = body_piece(hm, "skin_swimtee", lambda c, dom: under_shorts(c, dom) or under_tee(c, dom), False, hide=sleeves)
     files("swim", lambda r: [Part(shorts, T_SUITP, R_BOTTOM, ratio=r("suit")), piece_part(skin_a, SKIN_Y, R_SKIN, r("body"))])
-    files("swimtee", lambda r: [Part(tee, T_TEE6, R_TOP, ratio=r("suit")), Part(shorts, T_SUITP, R_BOTTOM, ratio=r("suit")),
+    files("swimtee", lambda r: [Part(tee, T_TEE6, R_TOP, ratio=r("suit")), Part(shorts_t, T_SUITP, R_BOTTOM, ratio=r("suit")),
                                 piece_part(skin_b, SKIN_Y, R_SKIN, r("body"))])
     # the bartender's apron: the front of his shirt and trousers from the chest to the top of the thighs
     cx = hips.x

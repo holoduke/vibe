@@ -250,6 +250,7 @@ private:
     void update_scene_ubo();
     void light_port_fill(struct SceneUBO& d);   // the lighting ports' part of the scene block (light_port.cpp)
     void light_list_fill(struct SceneUBO& d);   // the light list for this frame (lights.cpp; state/lights.h)
+    void people_caps_fill(struct SceneUBO& d);  // people's capsules for the light (people/people_caps.cpp; engine/people_caps.h)
     void light_list_gather(const struct SceneUBO& d, glm::vec3 eye);   // its cars' and launch site's lights (lights.cpp)
     void rebuild_tlas(VkCommandBuffer cmd);
     // Rebuild static_brush_instances_ / static_brush_materials_ from

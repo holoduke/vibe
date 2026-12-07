@@ -7048,3 +7048,46 @@ there is still ambient light - why? It's completely shut."
   lamps by day (none are lit by day), a closed car, a cave.
 - **Hook**: `VIBE_TEST_DOOR_AGAIN=<seconds>` presses the key of `VIBE_TEST_DOOR` once more then (a door opened and
   shut). Pictures: `build/trshot/indoor_*.png` (`B` before, `A` after).
+
+## People's light: patches, contact shade, clothes through limbs (2026-12-07, agent "plight")
+
+- (2026-12-07) **What made the patches on people** (the owner: "lots of patches ... missing shadows ... clothing through limbs"). Seen in
+  the debug views (`VIBE_RM_SKIP=1073741824`: r = 1 - shadow, g = sky, b = AO): three things, all on the people only:
+  1. *The ray-traced AO on the nearest bodies*: two rays in fixed directions, 35 cm long, against the coarse copy of the body in
+     the ray-tracing scene (`body_rt.cpp`, kinds, 1.2 cm inset) - hard-edged three-tone patches that jumped as the pose changed.
+     Now 10 cm on a person's pixels (`dl_vis.glsl` PEOPLE-3): the rays see only the near surface; the shade between limbs
+     and from one person onto another is the capsules' (below).
+  2. *The world-space bounce cache read on moving people* (`irradiance_cache.glsl`, 0.5 m cells): a body read the light the
+     floor, the counter and earlier passers-by had fed the cell - jittered patches that changed as he moved - and fed his own
+     colour into the floor. A person's pixels now neither read nor feed it and trace ONE bounce ray a frame of their own, the
+     history and the denoiser averaging it (`deferred_lighting.frag`, at `ic_on`).
+  3. *The rim / wrap light in crevices* (PEOPLE-6): an orange glow between the thighs and along an arm against the body. It is
+     multiplied by the capsules' shade squared.
+- **People's capsules** (`engine/people_caps.h` - the rule, `vk_engine/people/people_caps.cpp` - each frame, `shaders/people_caps.glsl`
+  - the same closed form, `tests/test_people_caps.cpp` "[peoplecaps]"): each frame the nearest 12 people within 30 m who were posed
+  (NPCs, other players, the fallen) get 18 capsules (hips, belly, chest, shoulders, neck, head, the arm, forearm, hand, thigh,
+  shin and foot bones; radii by build, `girth`) from the posed bone rows, into the scene UBO (`people_caps`, `people_cbound`,
+  `people_info.z`; +7104 bytes). The lighting pass multiplies the ambient, sky fill and bounce terms and the AO of every pixel within
+  32 m of the eye by what the capsules let through (cosine-weighted sphere occlusion at the capsule's closest point, strength 0.9
+  on people, 0.75 on the rest): the armpit, the inside of the elbow, under the chin, the hand on the counter, between the legs,
+  the floor at the feet and one dancer onto the next - for every person, not only the ray-traced ten. Not the sun nor the lamps
+  (they are the ray-traced and shadow-mapped shadows).
+  Hooks: `VIBE_NO_PEOPLE_CAPS=1` (all of this section off, people's light as before, cache and long AO included),
+  `VIBE_PEOPLE_CAPS_MAX=<n>`, `VIBE_PEOPLE_CAPS_DEBUG=<1 AO with capsules, 2 the capsules alone, 3 the bounce light>` (grey).
+- **Cloth weave** (`people.glsl` kWeave 0.5 -> 1.0 thread a texel): the threads were 3 mm, a coarse diamond grid over a T-shirt at 3 m.
+- **The T-shirt over the board shorts** (`tools/character/make_people.py beach_men`; only `people_body_swimtee_b{1,2,6}*.qchar` changed,
+  written with the `beach` mode): the shirt ended just under the shorts' waistband and the waistband, belt loops and pocket tops
+  stood through it in dark notches, the skin of the upper arm came through the sleeve as the arm swung up. Now the shirt keeps
+  its own hem (hips - 3 cm) with its lower band 1.2 cm out, the shorts under it end 2 cm under the hips' joint with their top band
+  2.5 cm in (`lift_band(..., axis)`: moved away from an upright line through the hips, level - along the normals a hem folded
+  inside cracked open), and the body's skin under the sleeves goes (`mask_verts`: MPFB's delete group of the shirt,
+  `body_piece(..., hide=)`). The file format is unchanged. The soldiers' "tee" outfit has the same waistband: not re-exported
+  (that needs the full export; the same two `lift_band` lines do it).
+- **Cost** (1280 x 720, FSR, the dance seen from 3.5 m, 6 gpu-passes lines each, `VIBE_PROF_ALWAYS=1`, against
+  `VIBE_NO_PEOPLE_CAPS=1`): the lighting pass 0.79 -> 1.12 ms (sum 5.73 -> 6.07). Of that the capsules are ~0.03 ms; the rest is
+  the people's own bounce ray (the whole ray set on every person pixel was 0.80 -> 1.33 ms). Memory: the UBO's 7 KB; no change
+  in the `[vram]` line.
+- **Still open**: lamps at night light people without any contact shade (point lights have no shadow on bodies outside the
+  ray-traced ten); hair crown gaps and streaks, the shaved head's glossy cap with its seam; faces flat in shade; no detail
+  normals / micro roughness that tell skin, cloth, leather and hair apart beyond what the atlas has; the other outfits were not
+  checked for poke-through in every pose.

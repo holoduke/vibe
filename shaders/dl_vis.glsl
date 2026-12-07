@@ -284,7 +284,10 @@ void dl_ao_trace(DlSurf S, out float ao, out vec3 ao_open, out vec3 ao_all, out 
         float ao_radius = max(0.05, scene.rt_params.y);
         // PEOPLE-3: a body shades itself over a hand's breadth and more - under the chin, in the armpit,
         // between an arm and the chest, between the legs
-        if (pfx) ao_radius = max(ao_radius, 0.35);
+        // (2026-12-07: with people's capsules on - scene.people_info.w, people_caps.glsl - the capsules give that shade, smooth
+        //  and for everybody; these two fixed rays, a hit or a miss each against the traced copy, made a body three
+        //  tones in hard-edged patches that moved with the pose. Left to them: the creases, at the plain reach.)
+        if (pfx) ao_radius = max(ao_radius, scene.people_info.w > 0.5 ? 0.10 : 0.35);
         float hits = 0.0;
         vec3 t_u = abs(Ng.y) < 0.999 ? normalize(cross(vec3(0,1,0), Ng))
                                       : vec3(1,0,0);

@@ -1498,6 +1498,7 @@ void VulkanEngine::update_scene_ubo() {
         for (size_t i = 0; i < 32; ++i) data.people_blob[i] = i < n ? spots[i].b : glm::vec4(0.0f);
         static const bool flat = std::getenv("VIBE_PEOPLE_FLAT") != nullptr;      // (people lit as before 2026-12-01: to compare, to measure)
         data.people_info = glm::vec4(float(n), flat ? 1.0f : 0.0f, 0.0f, 0.0f);
+        people_caps_fill(data);      // (z, w: people's capsules for the light - people/people_caps.cpp)
         data.layout_end = glm::vec4(float(sizeof(SceneUBO)), 0.0f, 0.0f, 0.0f);
     }
     {   // The level's ground shapes (engine/world_places.h): the shader's copy - the nearest to the

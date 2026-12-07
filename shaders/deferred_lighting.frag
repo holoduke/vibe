@@ -376,6 +376,7 @@ float spec_occlusion(float NoV, float ao, float r) {
     return clamp(pow(NoV + ao, exp2(-16.0 * r - 1.0)) - 1.0 + ao, 0.0, 1.0);
 }
 #include "people_light.glsl"   // people close up: hair strands, cloth sheen (and people_gbuf.glsl: what gbuffer1.b holds for them)
+#include "people_caps.glsl"    // people's capsules: the shade people give (engine/people_caps.h)
 #include "metal_finish_light.glsl"   // brushed metal (material 15): the anisotropic lobe about the brush's direction
 
 // Distance-LOD sample reducer — same as cube.frag's lod_samples. Close
@@ -919,6 +920,16 @@ void dl_main() {
         dl_ao_trace(dls, ao, ao_open, ao_all, ao_n_open, ao_n_all);
         ao_bd = dl_bent_delta(ao_open, ao_all, ao_n_open, ao_n_all);
     }
+    // PEOPLE'S CAPSULES (2026-12-07; people_caps.glsl, engine/people_caps.h): the shade people give the light of the
+    // place - to themselves (an arm on the chest, the chin on the neck, the thighs on each other), to each other and to
+    // what they stand, sit or lean on - from the capsules of this frame's pose, in closed form: smooth, steady, for
+    // the twelve nearest (the occlusion rays above see only the ten traced copies, and as a hit or a miss).
+    float pcap = 1.0;
+    if (scene.people_info.w > 0.5 && scene.people_info.z > 0.5 && cam_dist < 32.0) {
+        pcap = people_caps_ambient(world_pos + N * 0.004, N, person ? 0.9 : 0.75);
+        pcap = mix(1.0, max(pcap, 0.12), 1.0 - smoothstep(22.0, 32.0, cam_dist));
+        ao *= pcap;
+    }
     // PEOPLE-2: WHERE SOMEBODY STANDS. A soft shade on the floor under everybody near (scene.people_blob:
     // feet, and how wide) - every figure, not only the few that are in the traced scene; under a roof
     // and in shade it is all that ties a figure to the ground. Floors only, within reach of the feet.
@@ -1048,7 +1059,14 @@ void dl_main() {
         // A cell without a value (just come into view) has every pixel trace: as it was.
         // (kGiFar: to 1600 m. Beyond 400 m every pixel of a far wood traced its own rays each frame - the cells
         //  there are 32 to 128 m a side, a handful of entries)
-        bool ic_on = (scene.rt_flags.x & 32) != 0 && cam_dist < ((scene.lp_flags.x & kGiFar) != 0 ? 1600.0 : 400.0);
+        // (2026-12-07: not on people - a cell is a place, a person passes through it: what a body read there was the light
+        //  the counter, the floor and earlier passers-by had fed it, in jittered patches on the skin that changed as he
+        //  moved, and what he fed it showed on the floor after he had gone. A person's pixels trace their own.)
+        bool ic_on = (scene.rt_flags.x & 32) != 0 && cam_dist < ((scene.lp_flags.x & kGiFar) != 0 ? 1600.0 : 400.0) &&
+                     !(person && scene.people_info.w > 0.5);
+        // (... with one ray a frame, the history and denoiser averaging it: the whole set on every person pixel cost 0.5 ms
+        //  more at the dance seen from 3.5 m (lighting pass 0.80 -> 1.33 ms), one ray 0.3 ms; no grain seen with it)
+        if (person && scene.people_info.w > 0.5) taken_gi = 1;
         bool ic_hit = false, ic_trace = true, ic_coarse = false;
         int  ic_why = 1;
         int  gopt = scene.lp_flags.x;
@@ -2302,8 +2320,9 @@ void dl_main() {
     if (road_mesh) gi_indirect = road_sky(N) * (pow(ao, max(scene.ambient.w, 0.5)) * scene.rt_params2.x);
     // (the mouth's inside, 17: the sky's fill, the bounce and the lamps, too, only as far as they come in through the lips)
     if (material_id == 17) { sky_fill *= eye_ao; gi_indirect *= eye_ao; point_term *= eye_ao; }
+    // (people's capsules, pcap: the bounce rays and the sky's fill see no person - they are traced against what stands still)
     vec3 lit = sun_term + point_term +
-               (ambient_term + spec_ambient + sky_fill + diff_albedo * gi_indirect) * people_shade;
+               (ambient_term + spec_ambient + (sky_fill + diff_albedo * gi_indirect) * pcap) * people_shade;
     // ASPHALT ON A MESH: the ground's last two steps (terrain_rm_main_gi.glsl "Final-colour AO multiplier" and
     // "Contrast" - KEEP IN STEP): the occlusion on the whole pixel by the 'AO final strength', then the raymarched
     // ground's contrast curve about the brightness of average ground under this sun and sky.
@@ -2361,8 +2380,15 @@ void dl_main() {
             vec3  sun_e = scene.sun_color.rgb * scene.sun_color.a * sun_gate * sun_tint * (1.0 - shadow);
             vec3  tint = mix(vec3(1.0), diff_albedo * 1.6, material_id == 4 ? 0.35 : 0.6);
             // (2026-12-07: skin takes less of it - its edge is no fibre, and an ear, all outline, glowed by it)
-            lit += tint * rim * (ambient_combined * 2.4 + sun_e * 0.30 * back * back) * mix(0.6, 1.0, ao) * (material_id == 4 ? 0.4 : 1.0);
+            lit += tint * rim * (ambient_combined * 2.4 + sun_e * 0.30 * back * back) * mix(0.6, 1.0, ao) * pcap * pcap * (material_id == 4 ? 0.4 : 1.0);   // (pcap: no edge light in the hollows people make - between the thighs, under an arm)
         }
+    }
+    // VIBE_PEOPLE_CAPS_DEBUG=1 / 2 / 3 (people_info.w = 1 + it): the occlusion with the capsules / the capsules alone / the
+    // bounce light (x 4), grey
+    if (scene.people_info.w > 1.5) {
+        float dv = scene.people_info.w > 3.5 ? dot(gi_indirect, vec3(0.2126, 0.7152, 0.0722)) * 4.0 : scene.people_info.w > 2.5 ? pcap : ao;
+        outColor = vec4(vec3(dv), 1.0);
+        return;
     }
     // VIBE_RM_SKIP bit 1073741824: this pass's light terms - r the sun's visibility (1 - shadow),
     // g the sky visibility, b the AO; with 536870912 as well: r sun term, g ambient term,
