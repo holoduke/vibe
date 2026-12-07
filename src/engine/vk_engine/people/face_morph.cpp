@@ -35,6 +35,8 @@
 #define VIBE_SHADER_DIR "shaders"
 #endif
 
+void talk_face_add(uint32_t person, float* w);      // (people/talk.cpp)
+
 namespace vibe {
 
 namespace {
@@ -353,7 +355,10 @@ void VulkanEngine::face_morph_dispatch(VkCommandBuffer cmd) {
         const bool fresh = S.id != a.id;
         float w[kWeights] = {};
         if (test_on && a.id == F.nearest_id) std::memcpy(w, test_w, sizeof(w));
-        else emotion_weights(a.face, w);
+        else {
+            emotion_weights(a.face, w);
+            ::talk_face_add(a.person, w);      // (people/talk.cpp: a recorded line's face, for the person talked to)
+        }
         for (float& x : w) x = std::clamp(x, 0.0f, 1.0f);
         if (fresh) std::memcpy(S.w_prev, w, sizeof(w));
         else std::memcpy(S.w_prev, S.w, sizeof(w));

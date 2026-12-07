@@ -388,6 +388,7 @@ class Part:
         self.masks = None
         self.morph = None             # (face shapes: (K, vertices of obj, 3) world deltas - section 4c; LOD 0 heads only)
         self.cavity = None            # (inside the mouth: function(world position) -> 0..1, written as the normal's length 1 + 4c - mouth_cavity)
+        self.split = None             # (function(world position) -> bool: a face whose corners differ is left out - the teeth's gums between the rows)
 
 
 def write_file(fname, parts, neck_cap=False, table=None):
@@ -487,6 +488,12 @@ def write_file(fname, parts, neck_cap=False, table=None):
             dom = [vw[v][0][0] for v in vs]
             if part.keep and not part.keep(dom):
                 continue
+            if part.split is not None:
+                # (2026-12-07 "voice": the gums of both rows are one piece and the decimation joins them more; a face
+                #  with corners on the jaw and off it stretched into a white sheet down the open mouth's middle)
+                sp = [part.split(mw @ me.vertices[v].co) for v in vs]
+                if any(sp) and not all(sp):
+                    continue
             tile = part.tile(poly.material_index, dom) if callable(part.tile) else part.tile
             if island_region is not None:
                 region = island_region[find(vs[0])]
@@ -1686,14 +1693,17 @@ def mouth_part_list(have, lod):
     t = lambda k: (FACEX[k][0] / FW, FACEX[k][1] / FH, FACEX[k][2] / FW, FACEX[k][2] / FH)
     nt = len(have["teeth"].data.vertices)
     tr = min(1.0, TEETH_VERTS / max(nt, 1)) * (1.0 if lod == 0 else 0.45)
+    teeth = Part(have["teeth"], t("teeth"), R_FACEX, ratio=tr, weights=have["teeth_w"])
+    teeth.split = have.get("teeth_on")
     return [Part(have["lash"], t("lash"), R_FACEX, weights=have["lash_w"]),
-            Part(have["teeth"], t("teeth"), R_FACEX, ratio=tr, weights=have["teeth_w"]),
+            teeth,
             Part(have["tongue"], t("tongue"), R_FACEX, ratio=1.0 if lod == 0 else 0.5, weights=have["tongue_w"])]
 
 
 def mouth_weigh(have):
     have["lash_w"] = lash_weights(have["lash"], asset("eyelashes", "eyelashes01", "eyelashes01.mhclo"))
     have["teeth_w"] = mouth_weights(have["teeth"], False)
+    have["teeth_on"] = nearest_weights(have["teeth"], jaw_pieces(have["teeth"], False))
     have["tongue_w"] = mouth_weights(have["tongue"], True)
 
 
@@ -1721,7 +1731,7 @@ AK = {n: i for i, n in enumerate(FACE_UNIT_NAMES)}
 FACE_PACKS = os.environ.get("VIBE_FACE_PACKS") or os.path.join(os.path.dirname(ASSETS), "face_assets")
 FACE_UNITS = os.path.join(FACE_PACKS, "faceunits01", "targets", "faceunits")
 # (per key: the pack's delta times this - the test's weak ones up)
-KEY_GAIN = {"mouthSmileLeft": 1.2, "mouthSmileRight": 1.2, "mouthFrownLeft": 1.35, "mouthFrownRight": 1.35, "browDownLeft": 1.25,
+KEY_GAIN = {"mouthSmileLeft": 1.45, "mouthSmileRight": 1.45, "mouthFrownLeft": 1.35, "mouthFrownRight": 1.35, "browDownLeft": 1.25,
             "browDownRight": 1.25, "browInnerUp": 1.2, "browOuterUpLeft": 1.2, "browOuterUpRight": 1.2, "cheekSquintLeft": 1.3,
             "cheekSquintRight": 1.3}
 
@@ -1802,7 +1812,7 @@ def tune_face_keys(D, P, W, J, eyes):
         E = eyes[0] if (eyes[0][0] - cx) * s > 0 else eyes[1]
         # the cheek's ball up and a little forward
         A = front_near(P, face, E[0] + s * 0.006, E[2] - 0.030)
-        D[ks] += (gauss(P, A, 0.021)[:, None] * np.array((0.0, -0.0013, 0.0042), np.float32)) * m
+        D[ks] += (gauss(P, A, 0.021)[:, None] * np.array((0.0, -0.0018, 0.0056), np.float32)) * m
         # the lower lid pushed up from below
         L = front_near(P, face, E[0], E[2] - 0.015)
         g = gauss(P, L, 0.010) * (P[:, 2] < E[2] - 0.004)
@@ -1820,7 +1830,7 @@ def tune_face_keys(D, P, W, J, eyes):
         t = np.clip((q @ ax) / Lx, 0.0, 1.0)
         sd_ = q @ out
         along = np.sin(np.pi * np.clip((q @ ax) / Lx * 0.9 + 0.05, 0.0, 1.0)) ** 0.6
-        bulge = 0.0030 * np.exp(-((sd_ - 0.0075) / 0.0070) ** 2) - 0.0010 * np.exp(-(sd_ / 0.0028) ** 2)
+        bulge = 0.0042 * np.exp(-((sd_ - 0.0075) / 0.0070) ** 2) - 0.0014 * np.exp(-(sd_ / 0.0028) ** 2)
         near = (np.abs(P[:, 1] - (Nw[1] + t * (Ce[1] - Nw[1]))) < 0.02)
         D[ks][:, 1] -= bulge * along * near * face
         # the corner's own pull a little further up and out
@@ -1845,7 +1855,41 @@ def tune_face_keys(D, P, W, J, eyes):
     # f / v: the lower lip rolls in AND up, under the upper teeth's edge (the pack only takes it back)
     Bl = front_near(P, face, cx, mouth_z - 0.007)
     g = gauss(P, Bl, 0.013) * (P[:, 2] < mouth_z + 0.001) * (np.abs(P[:, 0] - cx) < 0.032)
-    D[AK["mouthRollLower"]] += g[:, None] * np.array((0.0, 0.0022, 0.0032), np.float32) * m
+    D[AK["mouthRollLower"]] += g[:, None] * np.array((0.0, 0.0026, 0.0040), np.float32) * m
+    # (2026-12-07 "voice") THE LOWER LIP'S INSIDE WITH THE JAW: in the pack's jawOpen the skin behind the lower lip's front
+    # stays up while the lip comes down - at full open it stretched into a grey sheet over the mouth's floor and hid the
+    # lower teeth. That skin turns with the jaw as the teeth do (the turn fitted to the jaw's own vertices, as
+    # rigid_jaw_deltas), more the deeper behind the lip's front it lies.
+    j = AK["jawOpen"]
+    d = D[j]
+    okj = ((W > 0.5) | (J > 0.5)) & (np.arange(len(P)) < BODY_VERTS)          # (the face and the jaw: W is the head bone's share only)
+    sel = (J > 0.95) & (np.linalg.norm(d, axis=1) > 0.002)          # (the jaw's own: helpers inside the mouth - no skin is wholly on it)
+    if sel.sum() >= 8:
+        y, z = P[sel, 1], P[sel, 2]
+        A = np.zeros((2 * len(y), 4), np.float64)
+        A[0::2] = np.stack([y, -z, -np.ones_like(y), np.zeros_like(y)], 1)
+        A[1::2] = np.stack([z, y, np.zeros_like(y), -np.ones_like(y)], 1)
+        rhs = np.empty(2 * len(y), np.float64)
+        rhs[0::2] = d[sel, 1]; rhs[1::2] = d[sel, 2]
+        a, b, e, f = np.linalg.lstsq(A, rhs, rcond=None)[0]
+        t = math.atan2(b, 1.0 + a)
+        cy, cz = np.linalg.solve(np.array([[a, -b], [b, a]]), np.array([e, f]))
+        c_, s_ = math.cos(t), math.sin(t)
+        ry, rz = P[:, 1] - cy, P[:, 2] - cz
+        R = np.stack([np.zeros(len(P)), c_ * ry - s_ * rz - ry, s_ * ry + c_ * rz - rz], 1).astype(np.float32)
+        box = okj & (J > 0.3) & (np.abs(P[:, 0] - cx) < 0.030) & (P[:, 2] < mouth_z + 0.002) & (P[:, 2] > mouth_z - 0.016)
+        kd = KDTree(int(okj.sum()))
+        for i in np.nonzero(okj)[0]:
+            kd.insert((float(P[i, 0]), 0.0, float(P[i, 2])), int(i))
+        kd.balance()
+        wl = np.zeros(len(P), np.float32)
+        for i in np.nonzero(box)[0]:
+            fy = min(float(P[k, 1]) for _, k, _ in kd.find_range((float(P[i, 0]), 0.0, float(P[i, 2])), 0.003))
+            dep = float(P[i, 1]) - fy
+            wl[i] = min(max((dep - 0.0015) / 0.0045, 0.0), 1.0)
+        wl = wl * wl * (3.0 - 2.0 * wl)
+        D[j] = D[j] * (1.0 - wl[:, None]) + R * wl[:, None]
+        log("jawOpen: the lower lip's inside turns with the jaw (%.1f degrees): %d vertices, %d wholly" % (math.degrees(t), int((wl > 0.05).sum()), int((wl > 0.95).sum())))
     log("face landmarks: nose tip z %.3f, mouth z %.3f, chin z %.3f, eyes z %.3f" % (nose_z, mouth_z, chin_z, eye_z))
     return D
 
@@ -1986,8 +2030,10 @@ def mouth_cavity(hm, W, J, mouth):
         skd.insert(tuple(p), i)
     skd.balance()
     out = {"skin": lambda co: float(cav[skd.find(co)[1]])}
-    out["teeth"] = lambda co: 0.12 + 0.88 * ss(0.006, 0.045, co.y - lip_y)
-    out["tongue"] = lambda co: 0.45 + 0.55 * ss(0.010, 0.045, co.y - lip_y)
+    # (2026-12-07 "voice": the front teeth from 0 - at 0.12 they were grey in an open mouth; the tongue's tip a little
+    #  less deep so it is just seen)
+    out["teeth"] = lambda co: ss(0.004, 0.042, co.y - lip_y)
+    out["tongue"] = lambda co: 0.30 + 0.70 * ss(0.010, 0.045, co.y - lip_y)
     out["obj"] = {"skin": hm, "teeth": mouth.get("teeth"), "tongue": mouth.get("tongue")}
     return out
 

@@ -28,7 +28,16 @@
 // Hooks: VIBE_TEST_TALK=<frame> (starts a talk with the nearest talkable person within 8 m), VIBE_TEST_TALK_PICK=2,1
 // (the choices taken in turn, 1 = the first; when they run out the first), VIBE_TEST_TALK_SHOTS=<tag> (pictures
 // build/trshot/talk_<tag>_NN_<what>.png at each line, choice, answer, the serve and the end - with the HUD - and the
-// game closes after the end), VIBE_LOG_TALK=1 (the camera each second).
+// game closes after the end), VIBE_LOG_TALK=1 (the camera each second), VIBE_TEST_TALK_CLOSE=1 (every line a close-up),
+// VIBE_NO_VOICE=1 (the recordings are not played: the mouth follows the text).
+//
+// VOICES (2026-12-07): a node's `sound` (assets/voice/<who>/<node>.ogg) is played from her mouth through ONE stream of
+// the spatialiser for the whole talk (a stream starting rises over ~0.1 s: started with the talk, the lines' first
+// syllables are not swallowed); the line's length is the recording's (dialog.h line_hold / text_clock), a key during
+// it stops it and goes on. Her face follows the curve baked from the recording (<node>.face, engine/face_curve.h:
+// the audio-to-face network's 52 face units, added to the line's mood - talk_face_add, read by people/face_morph.cpp);
+// a face without shapes (not among the nearest full-detail ones) gets the curve's jaw and lips on the bones. The
+// recordings are decoded on a worker when the [E] prompt first shows, and let go 30 s after the last talk.
 #include "engine/vk_engine.h"
 #include "engine/vk_engine/internal.h"
 #include "engine/vk_engine/state/talk.h"
@@ -39,6 +48,10 @@
 #include "engine/physics_world.h"
 #include "engine/window.h"
 #include "engine/log.h"
+#include "engine/audio.h"
+#include "engine/world_sound.h"
+#include "engine/face_curve.h"
+#include "engine/jobs.h"
 #include "game/collision.h"
 #include "npc/npc.h"
 #include "anim/person_style.h"
@@ -48,14 +61,20 @@
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <future>
+#include <map>
+#include <memory>
 #include <sstream>
 #include <string>
+#include <vector>
 
 namespace vibe {
 
@@ -74,6 +93,105 @@ constexpr float kAnswerS = 1.5f;         // the player's chosen words on screen
 float g_duck = 1.0f;                     // the world's sound (pilot.cpp multiplies the mix by it)
 struct TalkLight { bool on = false; glm::vec3 face{0.0f}, key{0.0f}, fill{0.0f}; float k = 0.0f; };
 TalkLight g_light;
+
+// ---- voices (see the head of the file)
+constexpr int kVoiceRate = 48000;
+constexpr float kVoiceLead = 0.3f;       // the stream's first seconds: silence (its gain rises), the first line waits for them
+const sound_space::Shape kVoiceShape{ 4.0f, 16000.0f, 40.0f, 0.0f, sound_space::kAirHalfM };      // (full loudness within 4 m: every shot of the talk hears her the same)
+struct VoiceClip {
+    std::vector<int16_t> pcm;            // mono at kVoiceRate
+    float seconds = 0.0f;
+    facemorph::FaceCurve face;           // empty: none baked
+};
+struct VoiceReader {                     // what the audio thread reads: the line's clip from its start, a gain
+    std::atomic<const VoiceClip*> clip{ nullptr };
+    std::atomic<uint32_t> seq{ 0 };
+    std::atomic<float> gain{ 1.0f };
+    std::atomic<uint64_t> at{ 0 };       // samples played of the clip (the log's check)
+    uint32_t seen = 0; size_t pos = 0; float g = 1.0f;
+    // AUDIO THREAD
+    size_t read(float* out, size_t n) {
+        const uint32_t sq = seq.load(std::memory_order_acquire);
+        if (sq != seen) { seen = sq; pos = 0; }
+        const VoiceClip* c = clip.load(std::memory_order_acquire);
+        const float tg = gain.load(std::memory_order_relaxed);
+        const float k = 1.0f - std::exp(-1.0f / (0.012f * float(kVoiceRate)));      // (a stopped line fades in ~30 ms)
+        for (size_t i = 0; i < n; ++i) {
+            g += (tg - g) * k;
+            out[i] = c && pos < c->pcm.size() ? float(c->pcm[pos++]) * (g / 32768.0f) : 0.0f;
+        }
+        at.store(pos, std::memory_order_relaxed);
+        return n;
+    }
+};
+size_t voice_read(void* u, float* out, size_t n) { return static_cast<VoiceReader*>(u)->read(out, n); }
+struct Voices {
+    std::map<std::string, std::shared_ptr<VoiceClip>> clips;                        // by the node's `sound`; null: could not be read
+    std::map<std::string, std::future<std::shared_ptr<VoiceClip>>> loading;
+    VoiceReader rd;
+    uint32_t snd = 0;                    // the talk's stream (0: none)
+    float age = 0.0f;                    // seconds it has run
+    const VoiceClip* line = nullptr;     // this line's recording (nullptr: the line has none)
+    bool playing = false;                // it has been started
+    float idle = 0.0f;                   // seconds without a talk or a prompt (the clips are let go after 30)
+    // the face this frame (talk_face_add)
+    bool face_on = false;
+    uint16_t face_view = 0xFFFF;
+    float face[facemorph::kWeights] = {};
+};
+Voices& V() { static Voices v; return v; }
+bool voice_off() { static const bool off = std::getenv("VIBE_NO_VOICE") != nullptr; return off; }      // VIBE_NO_VOICE=1: a talk's recorded lines are not played (the mouth follows the text, as before the voices)
+
+// (a worker) a recording and its face's curve
+std::shared_ptr<VoiceClip> voice_load(std::string sound) {
+    jobs::Background bg;
+    int rate = 0, ch = 0;
+    std::vector<int16_t> all;
+    const std::string path = "assets/" + sound;
+    if (!AudioEngine::decode_file(path.c_str(), rate, ch, all) || ch < 1 || rate < 8000) { log::warnf("[talk] voice %s could not be read", path.c_str()); return nullptr; }
+    auto c = std::make_shared<VoiceClip>();
+    const size_t fr = all.size() / size_t(ch);
+    const size_t out_n = size_t(double(fr) * double(kVoiceRate) / double(rate));
+    c->pcm.resize(out_n);
+    for (size_t i = 0; i < out_n; ++i) {      // (mono; another rate stepped through linearly)
+        const double p = double(i) * double(rate) / double(kVoiceRate);
+        const size_t a = std::min(size_t(p), fr - 1), b = std::min(a + 1, fr - 1);
+        const float x = float(p - double(a));
+        float sa = 0.0f, sb = 0.0f;
+        for (int k = 0; k < ch; ++k) { sa += float(all[a * size_t(ch) + size_t(k)]); sb += float(all[b * size_t(ch) + size_t(k)]); }
+        c->pcm[i] = int16_t(std::clamp((sa + (sb - sa) * x) / float(ch), -32767.0f, 32767.0f));
+    }
+    c->seconds = float(out_n) / float(kVoiceRate);
+    std::string fp = path;
+    if (const size_t dot = fp.rfind('.'); dot != std::string::npos) fp.resize(dot);
+    fp += ".face";
+    if (std::ifstream f(fp, std::ios::binary); f) {
+        std::stringstream ss; ss << f.rdbuf();
+        std::string err;
+        if (!facemorph::parse_face_curve(ss.str(), c->face, err)) { log::warnf("[talk] %s: %s", fp.c_str(), err.c_str()); c->face = {}; }
+    }
+    return c;
+}
+// Every recording of a dialogue: loading begun (on workers).
+void voice_prefetch(const dlg::Dialog& d) {
+    if (voice_off()) return;
+    Voices& S = V();
+    S.idle = 0.0f;
+    for (const dlg::Node& n : d.nodes)
+        if (!n.sound.empty() && !S.clips.count(n.sound) && !S.loading.count(n.sound))
+            S.loading[n.sound] = std::async(std::launch::async, voice_load, n.sound);
+}
+// A recording now (waits for its worker if it is not done yet). nullptr: none / not readable.
+const VoiceClip* voice_get(const std::string& sound, bool wait) {
+    Voices& S = V();
+    if (auto it = S.clips.find(sound); it != S.clips.end()) return it->second.get();
+    auto lt = S.loading.find(sound);
+    if (lt == S.loading.end()) return nullptr;
+    if (!wait && lt->second.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return nullptr;
+    S.clips[sound] = lt->second.get();
+    S.loading.erase(lt);
+    return S.clips[sound].get();
+}
 
 // The kinds of person a dialogue's `who` can name.
 bool is_who(const std::string& who, const npc::View& v) {
@@ -99,6 +217,14 @@ std::string upper(std::string s) { for (char& c : s) c = char(std::toupper(stati
 }  // namespace
 
 float talk_world_duck_() { return g_duck; }
+
+// (people/face_morph.cpp, per shaped face) The spoken line's face-unit weights added for the person talked to.
+// `person`: MpAvatar::person (1 + view id x 256 + ...).
+void talk_face_add_(uint32_t person, float* w) {
+    const Voices& S = V();
+    if (!S.face_on || !person || ((person - 1u) >> 8) != uint32_t(S.face_view)) return;
+    for (int k = 0; k < facemorph::kWeights; ++k) w[k] += S.face[k];
+}
 
 // (lights.cpp light_list_gather) A soft key from the camera's side and above, a dimmer fill from the other side:
 // diffuse light sprites with a cone, so they light her face and little else.
@@ -260,6 +386,13 @@ bool VulkanEngine::talk_use() {
         T.side = room[1] > room[0] + 0.05f ? -1.0f : 1.0f;
     }
     if (npc_ && !npc_->replica()) npc_->hold(int(v.id), true, player_.eye_position());
+    // her voice: the recordings (loading since the prompt showed), one stream for the whole talk
+    voice_prefetch(D);
+    if (Voices& S = V(); world_sound_ && !voice_off() && !S.snd) {
+        S.rd.clip.store(nullptr, std::memory_order_release);
+        S.snd = world_sound_->stream_start("talk voice", voice_read, &S.rd, kVoiceRate, kVoiceShape);
+        S.age = 0.0f; S.line = nullptr; S.playing = false;
+    }
     log::infof("[talk] begins: '%s' with %s (view %d) at (%.1f %.1f %.1f), %.1f m away; the line's side %+.0f", D.id.c_str(), D.name.c_str(), int(v.id),
                double(v.pos.x), double(v.pos.y), double(v.pos.z), double(glm::length(glm::vec2(v.pos.x - player_.position.x, v.pos.z - player_.position.z))), double(T.side));
     return true;
@@ -305,6 +438,13 @@ void VulkanEngine::talk_input(InputFrame& in, float /*dt*/) {
     switch (T.run.phase) {
     case dlg::Phase::Line: {
         if (e_edge || click || acc) {
+            if (V().line) {                                    // (a recorded line: it stops, the talk goes on)
+                V().rd.gain.store(0.0f, std::memory_order_relaxed);
+                V().face_on = false;
+                log::infof("[talk] the line skipped at %.2f s of %.2f", double(T.line_t), double(V().line->seconds));
+                T.run.line_done(cash);
+                break;
+            }
             const float said = dlg::speak_length(T.run.at().say);
             if (T.line_t < said) T.line_t = said;              // (first press: the whole line at once)
             else T.run.line_done(cash);
@@ -403,7 +543,14 @@ void VulkanEngine::talk_tick(float dt) {
     g_duck += (duck_want - g_duck) * (1.0f - std::exp(-dt / 0.45f));
     g_light.on = false;
     T.person = TalkPerson{};
+    V().face_on = false;
     if (!talk_active()) {
+        // (the recordings let go 30 s after the last talk or prompt - a worker still reading is waited for)
+        if (Voices& Vo = V(); !Vo.snd && (!Vo.clips.empty() || !Vo.loading.empty()) && (Vo.idle += dt) > 30.0f) {
+            bool busy = false;
+            for (auto& [k, f] : Vo.loading) busy |= f.wait_for(std::chrono::seconds(0)) != std::future_status::ready;
+            if (!busy) { Vo.loading.clear(); Vo.clips.clear(); Vo.line = nullptr; log::info("[talk] voices let go"); }
+        }
         if (T.test_shot_wait >= 0.0f && !T.test_shots.empty()) {      // (after the end: its picture, then the game closes)
             T.test_shot_wait += dt;
             if (T.test_shot_wait > 1.2f && T.test_shot_n < 90 && T.test_shot_tag != "end") { if (shoot("end")) T.test_shot_tag = "end"; }
@@ -436,6 +583,15 @@ void VulkanEngine::talk_tick(float dt) {
         switch (T.run.phase) {
         case dlg::Phase::Line:
             want = n.shot == dlg::Shot::Auto ? dlg::Shot::Close : n.shot;
+            if (static const bool kClose = std::getenv("VIBE_TEST_TALK_CLOSE") != nullptr; kClose) want = dlg::Shot::Close;      // VIBE_TEST_TALK_CLOSE=1: every line of a talk in the close-up (pictures of her mouth)
+            // her recording of it: it begins once the talk's stream has run kVoiceLead (the first line waits that long)
+            {
+                Voices& Vo = V();
+                Vo.line = (!n.sound.empty() && !voice_off() && Vo.snd) ? voice_get(n.sound, true) : nullptr;
+                Vo.playing = false;
+                if (Vo.line && Vo.age < kVoiceLead) T.line_t = -(kVoiceLead - Vo.age);
+                if (!n.sound.empty() && !voice_off() && !Vo.line) log::warnf("[talk] node %s: no voice (%s)", n.id.c_str(), n.sound.c_str());
+            }
             if (T.run.paid != 0) {
                 char b[64]; std::snprintf(b, sizeof(b), "%s$%lld", T.run.paid > 0 ? "-" : "+", std::llabs(T.run.paid));
                 T.paid_text = b; T.paid_t = 0.0f;
@@ -471,11 +627,27 @@ void VulkanEngine::talk_tick(float dt) {
         if (T.run.phase == dlg::Phase::Line || T.run.phase == dlg::Phase::Choices || T.run.phase == dlg::Phase::Answer || T.run.phase == dlg::Phase::Serve) T.test_shot_wait = 0.0f;
         T.test_shot_tag.clear();
     }
+    // ---- her voice: the line's recording starts when its time comes; the stream from her mouth
+    {
+        Voices& Vo = V();
+        if (Vo.snd) Vo.age += dt;
+        if (Vo.line && !Vo.playing && T.run.active() && T.run.phase == dlg::Phase::Line && T.line_t >= 0.0f) {
+            Vo.rd.gain.store(1.0f, std::memory_order_relaxed);
+            Vo.rd.clip.store(Vo.line, std::memory_order_release);
+            Vo.rd.seq.fetch_add(1, std::memory_order_acq_rel);
+            Vo.playing = true;
+            log::infof("[talk] voice %s: %.2f s, face %d frames, from frame %llu", T.run.at().sound.c_str(), double(Vo.line->seconds), Vo.line->face.frames(),
+                       static_cast<unsigned long long>(frame_number_));
+        }
+        if (Vo.snd && world_sound_)      // (her mouth; the world is ducked in a talk, her voice is not: x 1 / duck)
+            world_sound_->stream_update(Vo.snd, N - glm::vec3(0.0f, 0.09f, 0.0f), glm::vec3(0.0f), 1.0f / std::max(g_duck, 0.2f));
+    }
+    const float voice_s = V().line ? V().line->seconds : 0.0f;      // (this line's recording; 0: none)
     // ---- the phase's time
     if (T.run.active()) {
         switch (T.run.phase) {
         case dlg::Phase::Line:
-            if (T.line_t >= dlg::line_hold(T.run.at())) T.run.line_done(cash);
+            if (T.line_t >= dlg::line_hold(T.run.at(), voice_s)) T.run.line_done(cash);
             break;
         case dlg::Phase::Serve:
             T.serve_t += dt;
@@ -506,8 +678,8 @@ void VulkanEngine::talk_tick(float dt) {
         switch (T.run.phase) {
         case dlg::Phase::Line: {
             const dlg::Node& n = T.run.at();
-            const float said = dlg::speak_length(n.say);
-            if (T.line_t > std::min(said + 0.25f, dlg::line_hold(n) - 0.25f) && T.blend >= 0.999f) what = "line";
+            const float said = dlg::said_length(n, voice_s);
+            if (T.line_t > std::min(said + 0.25f, dlg::line_hold(n, voice_s) - 0.25f) && T.blend >= 0.999f) what = "line";
             break; }
         case dlg::Phase::Choices: if (T.choices_t > 1.0f) what = "choices"; break;
         case dlg::Phase::Answer: if (T.line_t > 0.8f) what = "answer"; break;
@@ -529,6 +701,10 @@ void VulkanEngine::talk_tick(float dt) {
         if (window_) window_->set_cursor_captured(true);
         T.swallow = true;
         T.test_shot_wait = 0.0f; T.test_shot_tag.clear();
+        if (Voices& Vo = V(); Vo.snd) {      // (her voice: the stream ends; the recordings stay a while for the next talk)
+            if (world_sound_) world_sound_->stream_stop(Vo.snd);
+            Vo.snd = 0; Vo.rd.clip.store(nullptr, std::memory_order_release); Vo.line = nullptr; Vo.playing = false; Vo.idle = 0.0f;
+        }
         log::infof("[talk] ends after %.1f s; cash %lld", T.t, cash);
     }
     // ---- the camera: in, the shots, out
@@ -572,11 +748,35 @@ void VulkanEngine::talk_tick(float dt) {
         case dlg::Phase::Line: {
             const dlg::Node& n = T.run.at();
             tp.emotion = std::max(0, dlg::mood_index(n.mood));
-            const dlg::Mouth m = dlg::mouth_at(n.say, lt);
-            const bool speaking = lt < dlg::speak_length(n.say);
-            tp.jaw = (speaking ? 0.02f : 0.0f) + 0.16f * m.open;
-            tp.wide = 0.45f * m.wide;
-            tp.brow = 0.35f * env(lt, 0.0f, 1.1f) + 0.12f * m.open * (speaking ? 1.0f : 0.0f);
+            const VoiceClip* vc = V().line;
+            if (vc && !vc->face.empty()) {
+                // A RECORDED LINE: the face's curve at the line's time, faded in and out at its ends (the network's
+                // first and last frames are not quite at rest), added to the mood's face (talk_face_add); a face
+                // without shapes gets its jaw and lips on the bones from it.
+                Voices& Vo = V();
+                const float g = glm::smoothstep(0.0f, 0.05f, lt) * (1.0f - glm::smoothstep(vc->seconds - 0.05f, vc->seconds + 0.15f, lt));
+                for (float& x : Vo.face) x = 0.0f;
+                if (g > 0.0f) vc->face.add(lt, Vo.face, g);
+                Vo.face_on = g > 0.0f; Vo.face_view = T.who;
+                bool shaped = false;
+                for (const auto& av : npc_bodies_)
+                    if (av.id && av.drawn && av.person && ((av.person - 1u) >> 8) == uint32_t(T.who)) { shaped = face_morph_drives(av.id); break; }
+                if (!shaped) {
+                    namespace fm = facemorph;
+                    const float* w = Vo.face;
+                    tp.jaw = 0.38f * (w[fm::JawOpen] + 0.35f * (w[fm::MouthLowerDownLeft] + w[fm::MouthLowerDownRight]) * 0.5f);
+                    tp.wide = std::clamp(0.6f * ((w[fm::MouthStretchLeft] + w[fm::MouthStretchRight] + w[fm::MouthSmileLeft] + w[fm::MouthSmileRight]) * 0.5f
+                                                 - w[fm::MouthPucker] - w[fm::MouthFunnel]), -1.0f, 1.0f);
+                }
+                tp.brow = 0.35f * env(lt, 0.0f, 1.1f);
+            } else {
+                const float tl = dlg::text_clock(n, lt, vc ? vc->seconds : 0.0f);
+                const dlg::Mouth m = dlg::mouth_at(n.say, tl);
+                const bool speaking = tl < dlg::speak_length(n.say);
+                tp.jaw = (speaking ? 0.02f : 0.0f) + 0.16f * m.open;
+                tp.wide = 0.45f * m.wide;
+                tp.brow = 0.35f * env(lt, 0.0f, 1.1f) + 0.12f * m.open * (speaking ? 1.0f : 0.0f);
+            }
             const uint32_t seq = 9000u + uint32_t(T.run.entered) * 4u;
             switch (n.gesture) {
             case dlg::Gesture::Nod: tp.look.y -= 0.17f * env(lt, 0.05f, 0.62f); break;
@@ -587,6 +787,7 @@ void VulkanEngine::talk_tick(float dt) {
                 tp.look.y -= 0.17f * env(lt, 0.05f, 0.62f); break;
             case dlg::Gesture::Laugh:
                 tp.look.y += 0.16f * env(lt, 0.1f, 1.3f);
+                if (vc) break;      // (a recorded line: the voice laughs or not - the mouth is the recording's)
                 tp.jaw += 0.07f * env(lt, 0.1f, 1.3f) * (0.6f + 0.4f * std::sin(lt * 38.0f));
                 tp.emotion = std::max(tp.emotion, dlg::mood_index("laughing") * (lt < 1.4f ? 1 : 0));
                 break;
@@ -692,6 +893,7 @@ void VulkanEngine::talk_hud() {
         int di = -1;
         const int vi = talk_find(npc_views_, T.dialogs, player_.position - glm::vec3(0.0f, game::Player::kHalfExtents.y, 0.0f), player_.eye_position(), player_.forward(), kReach, true, di);
         if (vi < 0) return;
+        voice_prefetch(T.dialogs[size_t(di)]);      // (her recordings decoded now, on workers: the first line has them)
         const float y = H * 0.62f;
         const float h = hud::key_prompt(dl, fs, s, W * 0.5f, y, bind_label(Action::Use).c_str(), "TALK");
         const std::string who = upper(T.dialogs[size_t(di)].name);
@@ -741,17 +943,18 @@ void VulkanEngine::talk_hud() {
     switch (T.run.phase) {
     case dlg::Phase::Line: {
         const float said = dlg::speak_length(n.say);
-        const size_t shown = dlg::chars_shown(n.say, T.line_t);
+        const float tc = dlg::text_clock(n, T.line_t, V().line ? V().line->seconds : 0.0f);      // (a recorded line: typed to the recording)
+        const size_t shown = dlg::chars_shown(n.say, tc);
         float frac = 1.0f;
         if (shown < n.say.size()) {
             const float t0 = dlg::char_start(n.say, shown > 0 ? shown - 1 : 0);
-            frac = glm::clamp((T.line_t - t0) / std::max(dlg::char_time(n.say[shown > 0 ? shown - 1 : 0]), 1e-3f), 0.0f, 1.0f);
+            frac = glm::clamp((tc - t0) / std::max(dlg::char_time(n.say[shown > 0 ? shown - 1 : 0]), 1e-3f), 0.0f, 1.0f);
         }
         const size_t show_n = std::min(n.say.size(), shown + (shown < n.say.size() ? 1 : 0));
-        const float fade_in = glm::smoothstep(0.0f, 0.15f, T.line_t);
-        subtitle(upper(T.name), kAmber, n.say, show_n, shown >= n.say.size() ? 1.0f : frac, A * fade_in, bottom);
+        const float fade_in = glm::smoothstep(0.0f, 0.15f, tc);
+        if (tc >= 0.0f) subtitle(upper(T.name), kAmber, n.say, show_n, shown >= n.say.size() ? 1.0f : frac, A * fade_in, bottom);
         // (all said: a small mark that a key goes on)
-        if (T.line_t > said + 0.4f) {
+        if (tc > said + 0.4f) {
             const float p = 0.5f + 0.5f * std::sin(float(T.t) * 4.0f);
             dl->AddTriangleFilled(ImVec2(W * 0.5f - 6.0f * s, bottom + 10.0f * s), ImVec2(W * 0.5f + 6.0f * s, bottom + 10.0f * s), ImVec2(W * 0.5f, bottom + 17.0f * s), hud::fade(hud::kSoft, A * (0.35f + 0.4f * p)));
         }
@@ -836,3 +1039,4 @@ void VulkanEngine::talk_hud() {
 // (declared where they are used - pilot.cpp, lights.cpp - in a block, which names the global namespace)
 float talk_world_duck() { return vibe::talk_world_duck_(); }
 void talk_lights_add() { vibe::talk_lights_add_(); }
+void talk_face_add(uint32_t person, float* w) { vibe::talk_face_add_(person, w); }

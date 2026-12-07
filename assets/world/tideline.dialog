@@ -1,6 +1,7 @@
 # The Tideline's bartender (the beach bar at Shoreside). The format: src/game/dialog.h.
 # Read by vk_engine/people/talk.cpp (every assets/world/*.dialog); checked by tests/test_dialog.cpp [dialog].
 # The drinks are the menu boards' (tools/beach/make_beach.py THE MENU). Prices come off the player's cash.
+# Her voice: assets/voice/nadia/<node>.ogg, recorded per line; the face's curve beside it (<node>.face) - tools/voice/make_voice.sh.
 
 dialog tideline_bar
 who beach_bartender
@@ -10,6 +11,7 @@ start hello
 
 node hello
   say Hello stranger, how can I help you?
+  sound voice/nadia/hello.ogg
   mood happy
   gesture nod
   shot ots
@@ -19,6 +21,7 @@ node hello
 
 node again
   say Anything else I can do for you?
+  sound voice/nadia/again.ogg
   mood content
   gesture nod
   shot ots
@@ -28,6 +31,7 @@ node again
 
 node bye
   say No worries. Enjoy the beach - you know where to find me.
+  sound voice/nadia/bye.ogg
   mood content
   gesture nod
   shot wide
@@ -36,6 +40,7 @@ node bye
 # ---- a drink
 node menu
   say Good timing - I just cut fresh limes. I'd go for one of these.
+  sound voice/nadia/menu.ogg
   mood amused
   gesture point
   shot close
@@ -47,6 +52,7 @@ node menu
 node salt
   pay 7 else short
   say Salt & Lime: tequila, fresh lime and a pinch of sea salt on the rim. Coming right up.
+  sound voice/nadia/salt.ogg
   mood happy
   gesture nod
   shot close
@@ -56,6 +62,7 @@ node salt
 node sling
   pay 8 else short
   say The Shoreside Sling. Gin, cherry, pineapple - and a secret I'm not telling you.
+  sound voice/nadia/sling.ogg
   mood amused
   gesture laugh
   shot close
@@ -65,6 +72,7 @@ node sling
 node lemonade
   pay 3 else broke
   say Bay Lemonade, squeezed this morning. Smart choice in this heat.
+  sound voice/nadia/lemonade.ogg
   mood content
   gesture nod
   shot close
@@ -73,6 +81,7 @@ node lemonade
 
 node served
   say There you go. Cheers - the first sip's always the best one.
+  sound voice/nadia/served.ogg
   mood happy
   gesture nod
   shot two
@@ -80,6 +89,7 @@ node served
 
 node short
   say Ah - you're a little short for that one. The lemonade's cheaper, if that helps?
+  sound voice/nadia/short.ogg
   mood worried
   gesture shrug
   shot close
@@ -88,6 +98,7 @@ node short
 
 node broke
   say You're out of cash, friend. They pay well for a win at the dirt track - come back after.
+  sound voice/nadia/broke.ogg
   mood amused
   gesture shrug
   shot close
@@ -96,6 +107,7 @@ node broke
 # ---- the place
 node place
   say The Tideline? Best little bar on the coast. We open at half nine and close when the last song ends.
+  sound voice/nadia/place.ogg
   mood proud
   gesture talk
   shot close
@@ -103,6 +115,7 @@ node place
 
 node place2
   say Up the stairs is Shoreside. One street, two cafes, and everybody knows everybody.
+  sound voice/nadia/place2.ogg
   mood content
   gesture point
   shot ots
@@ -112,6 +125,7 @@ node place2
 
 node party
   say When the sun goes down the lanterns come on, the DJ takes the deck and half the town dances on these boards.
+  sound voice/nadia/party.ogg
   mood happy
   gesture talk
   shot close
@@ -119,6 +133,7 @@ node party
 
 node party2
   say Come by after eight. The first dance is free - the drinks aren't.
+  sound voice/nadia/party2.ogg
   mood laughing
   gesture laugh
   shot ots
@@ -127,6 +142,7 @@ node party2
 
 node beach
   say Volleyball by the dunes, kayaks down by the pier, and the lifeguard is on duty until seven.
+  sound voice/nadia/beach.ogg
   mood content
   gesture point
   shot close
@@ -134,6 +150,7 @@ node beach
 
 node beach2
   say Swim between the flags, though. The current past the rocks is no joke.
+  sound voice/nadia/beach2.ogg
   mood worried
   gesture talk
   shot ots

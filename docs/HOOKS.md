@@ -6,7 +6,7 @@ reads (tests, measurements, opt-outs): `VIBE_X=1 build/vibe.exe`, or `VAR=val` a
 file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of them (search the name there).
 `tests/test_hooks.cpp` fails while this table and the code name different hooks.
 
-1045 hooks.
+1047 hooks.
 
 | Hook | Read in (`src/`) | What the code says | Told in `ARCHITECTURE.md` under |
 |---|---|---|---|
@@ -498,7 +498,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_NO_PART_OCCL` | `engine/vk_engine/render/mesh_part_cull.cpp` |  | Cluster LOD (Nanite-style) - rocks |
 | `VIBE_NO_PATCH_OCCL` | `engine/vk_engine/terrain/terrain_patches.cpp` |  | Cluster LOD (Nanite-style) - rocks |
 | `VIBE_NO_PATCH_PREFETCH` | `engine/vk_engine/jeep.cpp` | VIBE_NO_PATCH_PREFETCH=1: the first patch of a car is only made when it is taken (to compare) | Video memory and RAM, and loading stalls (2026-12-05) |
-| `VIBE_NO_PEOPLE_CAPS` | (not committed yet) `engine/vk_engine/people/people_caps.cpp` | VIBE_NO_PEOPLE_CAPS=1: no capsules - people's shade as before 2026-12-07 (to compare) | People's light: patches, contact shade, clothes through limbs (2026-12-07, agent "plight") |
+| `VIBE_NO_PEOPLE_CAPS` | `engine/vk_engine/people/people_caps.cpp` | VIBE_NO_PEOPLE_CAPS=1: no capsules - people's shade as before 2026-12-07 (to compare) | People's light: patches, contact shade, clothes through limbs (2026-12-07, agent "plight") |
 | `VIBE_NO_PEOPLE_FIRST` | `npc/manoeuvre.cpp` | 1: off for all; 2: off for all but the commuters - a count of strikes without the rule | Roads, second look: turning round, police on every road, people hit, aircraft are solid (2026-12-03) |
 | `VIBE_NO_PIPELINE_CACHE` | `engine/vk_engine/core/pipelines_setup.cpp`, `engine/vk_engine/loader_screen.cpp` |  | First start: shaders compile while you play |
 | `VIBE_NO_PIT_LANE` | `engine/highway.cpp` | VIBE_NO_PIT_LANE=1: the race track's pit lane is not laid as dirt (the pit stands as before 2026-12-07's ground) | The ground as drawn, the race track's pit lane, the spotters' terrace (2026-12-07, agent "ground") |
@@ -600,6 +600,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_NO_TUFTS_GPU` | `engine/vk_engine/nature/plant_gpu.cpp` |  | Levels of detail and shader builds |
 | `VIBE_NO_TUMBLE` | `engine/vk_engine/water/water_spray.cpp`, `engine/vk_engine/water/water_wet.cpp` |  | The local shallow-water solver, its foam particles, spray (2026-11-26, evening) |
 | `VIBE_NO_TYRE_SQUEAL` | `engine/vk_engine/jeep.cpp` |  | Cars, 2026-11-27: burnout, speed in the view, the seat view, the chase view in a roll, handling, NPC cars on the ground, snow, head lights by day |
+| `VIBE_NO_VOICE` | `engine/vk_engine/people/talk.cpp` | VIBE_NO_VOICE=1: a talk's recorded lines are not played (the mouth follows the text, as before the voices) | Talking to people (2026-12-07) |
 | `VIBE_NO_VSPACE` | `engine/vk_engine/people/vehicle_space_world.cpp` |  | One space for every vehicle: no vehicle passes through another (2026-12-01) |
 | `VIBE_NO_VTEX` | `engine/tex_pack.cpp` |  | A release ships packed assets (2026-12-01) |
 | `VIBE_NO_VTEX_WRITE` | `engine/tex_cache.cpp` | VIBE_NO_VTEX_WRITE=1: no <source>.vtex is written next to a texture file (its copy goes to the cache folder) | Video memory and RAM: the report, BC7 at run time, the budget (2026-12-01) |
@@ -667,8 +668,8 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_PART_IMP_DEBUG` | `engine/vk_engine/render/part_impostor.cpp` |  | Cluster LOD (Nanite-style) - rocks |
 | `VIBE_PART_IMP_OLD` | `engine/vk_engine/render/part_impostor.cpp` | VIBE_PART_IMP_OLD=1: far cards only for the four lists of before 2026-12-04 | World sound and live engines (2026-11-30) |
 | `VIBE_PART_IMP_PX` | `engine/vk_engine/render/part_impostor.cpp` |  | Cluster LOD (Nanite-style) - rocks |
-| `VIBE_PEOPLE_CAPS_DEBUG` | (not committed yet) `engine/vk_engine/people/people_caps.cpp` |  | People's light: patches, contact shade, clothes through limbs (2026-12-07, agent "plight") |
-| `VIBE_PEOPLE_CAPS_MAX` | (not committed yet) `engine/vk_engine/people/people_caps.cpp` | VIBE_PEOPLE_CAPS_MAX=<n>: at most n people (default and most pk::kPeople) - to weigh the cost | People's light: patches, contact shade, clothes through limbs (2026-12-07, agent "plight") |
+| `VIBE_PEOPLE_CAPS_DEBUG` | `engine/vk_engine/people/people_caps.cpp` |  | People's light: patches, contact shade, clothes through limbs (2026-12-07, agent "plight") |
+| `VIBE_PEOPLE_CAPS_MAX` | `engine/vk_engine/people/people_caps.cpp` | VIBE_PEOPLE_CAPS_MAX=<n>: at most n people (default and most pk::kPeople) - to weigh the cost | People's light: patches, contact shade, clothes through limbs (2026-12-07, agent "plight") |
 | `VIBE_PEOPLE_FLAT` | `engine/vk_engine/core/descriptors.cpp` | people lit as before 2026-12-01: to compare, to measure | World sound and live engines (2026-11-30) |
 | `VIBE_PEOPLE_GEAR` | `engine/vk_engine/player_body.cpp` | VIBE_PEOPLE_GEAR=<0 none, 1 helmet, 2 cap>: everybody wears that (test captures of the headgear's fit). |  |
 | `VIBE_PEOPLE_HEAD` | `engine/vk_engine/player_body.cpp` |  | People who look like people; what people carry (2026-11-27) |
@@ -994,6 +995,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_TEST_SWAPCHAIN_FAIL` | `engine/vk_engine/core/setup.cpp` |  | The second machine (AMD): revalidation and the checklist (2026-12-04) |
 | `VIBE_TEST_SW_WADER` | `engine/vk_engine/water/water_solver.cpp` | VIBE_TEST_SW_WADER=1: a made-up wader walking a 2 m circle 6 m in front of the camera at 1.2 m/s | The local shallow-water solver, its foam particles, spray (2026-11-26, evening) |
 | `VIBE_TEST_TALK` | `engine/vk_engine/people/talk.cpp` | VIBE_TEST_TALK=<frame>: a talk begins at that frame with the nearest talkable person within 8 m (the player turned to her) | Talking to people (2026-12-07) |
+| `VIBE_TEST_TALK_CLOSE` | `engine/vk_engine/people/talk.cpp` | VIBE_TEST_TALK_CLOSE=1: every line of a talk in the close-up (pictures of her mouth) | Talking to people (2026-12-07) |
 | `VIBE_TEST_TALK_PICK` | `engine/vk_engine/people/talk.cpp` | VIBE_TEST_TALK_PICK=2,1: the choices taken in turn (1 = the first), 1.8 s after they show; when the list runs out, the first | Talking to people (2026-12-07) |
 | `VIBE_TEST_TALK_SHOTS` | `engine/vk_engine/people/talk.cpp` | VIBE_TEST_TALK_SHOTS=<tag>: pictures build/trshot/talk_<tag>_NN_<what>.png of the talk (with its HUD); the game closes after the end | Talking to people (2026-12-07) |
 | `VIBE_TEST_TEMP` | `engine/vk_engine/render/environment.cpp` |  | Atmosphere, fog and camera weather after the reference game (2026-11-26) |

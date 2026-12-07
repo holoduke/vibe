@@ -18,7 +18,9 @@
 //     mood <emotion>             the face while saying it (kMoods below; default content)
 //     gesture <g>                none | nod | talk | shrug | point | wave | laugh (at the line's start; default nod)
 //     shot <s>                   auto | close | ots | reverse | two | wide (the camera on this line; auto: close)
-//     sound <file>               a recorded line to play (assets/...; none yet - the mouth then follows the text)
+//     sound <file>               the line as recorded, under assets/ (voice/nadia/hello.ogg): played from the speaker's
+//                                mouth; its length is the line's (the subtitle typed to it), the face follows the curve
+//                                baked from it (the same name, .face: engine/face_curve.h). None: the mouth follows the text
 //     hold <seconds>             how long the line stays after it is all said (default by its length)
 //     choice <text> [| <note>] -> <node>     an answer the player can give (at most kMaxChoices); the note stands
 //                                at the right of the entry ("$7")
@@ -269,7 +271,7 @@ struct Runner {
     void stop() { phase = Phase::Done; }
 };
 
-// HOW A LINE IS SAID (no voice yet): every character has its moment - letters at the speaking rate, a space a
+// HOW A LINE IS SAID without a recording: every character has its moment - letters at the speaking rate, a space a
 // little, a comma a breath, a full stop a pause. The subtitle's typewriter shows a character at its moment and the
 // mouth follows the same clock: open on vowels (wide on e / i, rounded on o / u), shut on m / b / p, half on the
 // other consonants, closed in the pauses.
@@ -328,11 +330,26 @@ inline Mouth mouth_at(const std::string& s, float t) {
     }
     return {};
 }
+// A RECORDED LINE (2026-12-07, `sound`): `voice_s` is the recording's length (0: none - the text's own rhythm, above).
+// The subtitle is typed on the text's rhythm stretched over most of the recording (it leads the voice a little);
+// the line stays until the recording is over and a breath more (`hold` when the node gives one).
+constexpr float kVoiceTypeShare = 0.9f;      // the typing ends at this share of the recording
+constexpr float kVoiceAfter = 0.7f;          // seconds the line stays after the recording (no `hold`)
+inline float said_length(const Node& n, float voice_s) { return voice_s > 0.0f ? voice_s : speak_length(n.say); }
+// The text's own clock at t seconds into a line (chars_shown / char_start read it).
+inline float text_clock(const Node& n, float t, float voice_s) {
+    if (voice_s <= 0.0f) return t;
+    return t * speak_length(n.say) / std::max(kVoiceTypeShare * voice_s, 1e-3f);
+}
 // How long a line stays: said, then a reading time (at least 1.4 s after, and the whole at least 2.2 s).
 inline float line_hold(const Node& n) {
     const float said = speak_length(n.say);
     if (n.hold >= 0.0f) return said + n.hold;
     return std::max(said + std::max(1.4f, 0.35f * said), 2.2f);
+}
+inline float line_hold(const Node& n, float voice_s) {
+    if (voice_s <= 0.0f) return line_hold(n);
+    return voice_s + (n.hold >= 0.0f ? n.hold : kVoiceAfter);
 }
 
 }  // namespace vibe::game::dialog

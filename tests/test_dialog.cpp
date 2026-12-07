@@ -161,6 +161,40 @@ TEST_CASE("dialog: the mouth follows the text - open on vowels, shut on m b p an
     CHECK(dialog::char_time(',') > 2.0f * dialog::char_time('a'));
 }
 
+TEST_CASE("dialog: a recorded line lasts as long as its recording, the subtitle is typed within it", "[dialog]") {
+    dialog::Node n; n.say = "Hello stranger, how can I help you?";
+    const float text = dialog::speak_length(n.say);
+    // no recording: the text's own rhythm
+    CHECK(dialog::said_length(n, 0.0f) == text);
+    CHECK(dialog::line_hold(n, 0.0f) == dialog::line_hold(n));
+    CHECK(dialog::text_clock(n, 1.0f, 0.0f) == 1.0f);
+    // a 3.1 s recording: the line is 3.1 s and a breath, the typing done before the voice is
+    const float v = 3.1f;
+    CHECK(dialog::said_length(n, v) == v);
+    CHECK_THAT(dialog::line_hold(n, v), WithinAbs(v + dialog::kVoiceAfter, 1e-5));
+    CHECK(dialog::chars_shown(n.say, dialog::text_clock(n, 0.0f, v)) == 0);
+    CHECK(dialog::chars_shown(n.say, dialog::text_clock(n, dialog::kVoiceTypeShare * v + 0.01f, v)) == n.say.size());
+    CHECK(dialog::chars_shown(n.say, dialog::text_clock(n, 0.5f * v, v)) < n.say.size());
+    n.hold = 0.2f;
+    CHECK_THAT(dialog::line_hold(n, v), WithinAbs(v + 0.2f, 1e-5));
+}
+
+TEST_CASE("dialog: every line of the barkeeper has her recording and its face's curve", "[dialog]") {
+    std::vector<dialog::Dialog> ds; std::string err;
+    REQUIRE(dialog::parse(read_all(VIBE_SOURCE_DIR "/assets/world/tideline.dialog"), ds, err));
+    int n = 0;
+    for (const auto& nd : ds[0].nodes) {
+        if (nd.say.empty()) continue;
+        INFO(nd.id);
+        REQUIRE_FALSE(nd.sound.empty());
+        CHECK(std::filesystem::exists(VIBE_SOURCE_DIR "/assets/" + nd.sound));
+        std::string face = nd.sound.substr(0, nd.sound.rfind('.')) + ".face";
+        CHECK(std::filesystem::exists(VIBE_SOURCE_DIR "/assets/" + face));
+        ++n;
+    }
+    CHECK(n == 16);
+}
+
 TEST_CASE("dialog film: every shot stands on the same side of the line, the two face each other across the screen", "[dialog]") {
     const glm::vec3 N(2.0f, 1.6f, -1.4f), P(0.2f, 1.65f, 0.3f);
     for (float side : { 1.0f, -1.0f }) {
