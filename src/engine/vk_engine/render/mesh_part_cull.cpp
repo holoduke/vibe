@@ -596,7 +596,7 @@ void VulkanEngine::cull_mesh_parts(VkCommandBuffer cmd) {
             I.model = od.xf;
             I.prev_model = od.xf;
             I.color = od.consts[0]; I.emissive = od.consts[1]; I.tex_params = od.consts[2]; I.grass_params = od.consts[3];
-            I.lod_fade = glm::vec4(0.0f);
+            I.lod_fade = glm::vec4(fade_on ? od.fade : 0.0f, 0.0f, 0.0f, 0.0f);      // (an object part fading in or out by distance: objects.cpp)
             if (lg) ++lod_hist[od.lod + 1];
             ++n; ++nb;
         }

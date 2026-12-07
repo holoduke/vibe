@@ -423,9 +423,19 @@ const std::vector<VulkanEngine::ObjDraw>& VulkanEngine::objects_visible(float lo
                     for (const Vis& v : vis) {
                         // (a part's own distances, 2026-12-06: show_m > 0 = fine detail, drawn only within it; < 0 = a far
                         //  shape - a lattice tower's silhouette -, drawn only beyond it. Times the object's size.)
-                        if (g.show_m > 0.0f && v.d > g.show_m * v.I->scale) continue;
-                        if (g.show_m < 0.0f && v.d <= -g.show_m * v.I->scale) continue;
+                        // ... and the change from one to the other is a dithered cross-fade over 0.85 .. 1.15 of that distance
+                        //  (2026-12-07: a lattice tower popped to its silhouette): the near part thins out, the far one fills
+                        //  in - ObjDraw::fade, the batched parts' own screen-door dither (part_batch.glsl part_lod_dither_drop).
+                        float fade = 0.0f;
+                        if (g.show_m != 0.0f) {
+                            const float lim = std::abs(g.show_m) * v.I->scale;
+                            const float t = glm::smoothstep(0.85f * lim, 1.15f * lim, v.d);
+                            const float cover = g.show_m > 0.0f ? 1.0f - t : t;
+                            if (cover <= 0.01f) continue;
+                            if (cover < 0.99f) fade = cover;
+                        }
                         ObjDraw d;
+                        d.fade = fade;
                         d.proto = &g;
                         d.consts = P.consts;
                         inst_box(*v.I, P.lo, P.hi, d.lo, d.hi);

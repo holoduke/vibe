@@ -3067,7 +3067,7 @@ private:
     ObjectsState* objects_ = nullptr;
     struct ObjInst;
     using ObjFill = std::function<void(glm::ivec2 cell, float cell_m, std::vector<objf::Inst>& out)>;
-    struct ObjDraw { const CastleMeshGpu* proto = nullptr; const glm::vec4* consts = nullptr; glm::mat4 xf{1.0f}; glm::vec3 lo{0.0f}, hi{0.0f}; int lod = -1; };
+    struct ObjDraw { const CastleMeshGpu* proto = nullptr; const glm::vec4* consts = nullptr; glm::mat4 xf{1.0f}; glm::vec3 lo{0.0f}, hi{0.0f}; int lod = -1; float fade = 0.0f; };      // (fade: 0 = whole; else the share of its pixels drawn - a dithered cross-fade, objects.cpp)
     std::vector<collision::AABB> obj_cols_;      // the solid ones near the player
     int  objects_add_kind(const char* name, std::vector<game::LevelMesh>& meshes, bool collide);
     int  objects_add_layer(float cell_m, float load_r, ObjFill fill);

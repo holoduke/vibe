@@ -90,6 +90,13 @@ float g_age, g_seed, g_scroll;
 float density(vec3 u, int oct) {
     float r = length(u);
     if (r > 1.0) return 0.0;
+    // STEAM (kind 3, the power station): no carved ball - the density falls off softly from the middle to the rim
+    // and the billows only ruffle it, so a column of overlapping volumes reads as one body with soft edges. Cheap:
+    // no domain warp, and the caller asks for three octaves (a tower's fourteen volumes overlap on the screen).
+    if (g_kind == 3) {
+        float ns = fbm(u * 2.9 + vec3(g_seed, g_seed * 0.7, -g_seed), min(oct, 3), g_scroll);
+        return 0.8 * smoothstep(0.0, 1.0, (1.0 - r) * 2.4 - (1.0 - ns) * 1.5 + 0.25);
+    }
     float freq = (g_kind == 0) ? 3.4 : (g_kind == 1 ? 2.8 : 3.6);
     vec3 q = u * freq + vec3(g_seed, g_seed * 0.7, -g_seed);
     // Coherent expansion: as the puff grows, features grow with it (sample
@@ -166,7 +173,9 @@ void main() {
     float g = 0.35;
     float hg = (1.0 - g * g) / pow(1.0 + g * g - 2.0 * g * mu, 1.5) * 0.25;
 
-    const int N = 40;
+    // (steam: 14 steps - its density is smooth, and the step's jitter is taken up by the temporal resolve;
+    //  measured at the gate looking up at both columns: 3.3 ms of the fx pass with 40 steps and the smoke's density)
+    int N = (g_kind == 3) ? 14 : 40;
     float span = t1 - t0;
     float dt = span / float(N);
     // Interleaved-gradient-noise jitter, frame-stable: a per-frame offset
@@ -188,13 +197,16 @@ void main() {
             // Self-shadow toward the sun: one coarse density tap.
             // Two taps toward the sun -> defined billows (lit tops, dark
             // creases); "powder" darkens thin sunward edges (Schneider 2015).
-            float rs = density(u + Lu * 0.16, 2) + density(u + Lu * 0.42, 2);
+            float rs = (g_kind == 3) ? 2.0 * density(u + Lu * 0.3, 2) : density(u + Lu * 0.16, 2) + density(u + Lu * 0.42, 2);
             float sh = exp(-rs * 2.4);
-            if (g_kind == 3) sh = 0.5 + 0.5 * sh;      // (steam: white water drops scatter the light on through it - its shaded side is pale grey, not soot)
             float powder = 1.0 - exp(-rho * 5.0);
             float skyw = 0.28 + 0.4 * clamp(u.y * 0.5 + 0.5, 0.0, 1.0);
+            if (g_kind == 3) { sh = 0.62 + 0.38 * sh; powder = 0.75 + 0.25 * powder; skyw += 0.22; }      // (steam: white water drops scatter the light on through it - its shaded side is pale grey, not soot)
             vec3 lit = albedo * (sun * (sh * mix(0.55, 1.0, powder) * (0.7 + hg * 2.0)) +
                                  sky * skyw + 0.015 + flocal);
+            // (steam at night: only what the dark sky gives - g_age carries how much it is night for kind 3)
+            //  Its billows show as light: the denser middle of a billow a little brighter than its thin rim.
+            if (g_kind == 3) lit *= (0.64 + 0.2 * smoothstep(0.1, 0.7, rho)) * mix(1.0, 0.32, clamp(g_age, 0.0, 1.0));      // (0.64: at the smoke's own strength a sunlit white cloud is far over the picture's white - the local tone mapping then presses the whole column to one flat grey)
             vec3 emit = vec3(0.0);
             if (heat > 0.001) {
                 // Hotter toward the core; billow tops cool first.
@@ -211,5 +223,14 @@ void main() {
     }
     float alpha = (1.0 - T) * fade;
     // (its own fog, not that of the surface behind it: fx_fog.glsl)
+    // (steam: NOT the fog volume's fog. That volume is made for what stands in it near the ground; asked about a cloud
+    //  150 - 600 m up it answered with a long path of haze - the whole column came out one flat grey-brown whatever its
+    //  light was (2026-12-07: brightening the steam changed only its foot). Its own distance haze instead: toward the
+    //  sky's colour over some kilometres, as far land goes.)
+    if (g_kind == 3) {
+        float hz = 1.0 - exp(-0.5 * (t0 + t1) / 9000.0);
+        outColor = vec4(mix(acc * fade, scene.sky_color.rgb * (0.9 * alpha), hz), alpha);
+        return;
+    }
     outColor = vec4(fxf_fog(acc * fade, alpha, 0.5 * (t0 + t1)), alpha);
 }

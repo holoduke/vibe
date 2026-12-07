@@ -55,7 +55,7 @@ namespace {
 constexpr float kSilFrom = 450.0f;          // a tower's lattice within, its silhouette beyond (x the tower's scale)
 constexpr float kWireReach = 2400.0f;       // the wires are drawn this far
 constexpr float kWirePx = 2.6f;             // a ribbon's least width, in render pixels (its opacity falls off to its edges: fx_ribbon.frag kind 16)
-constexpr float kWireSeen = 0.7f;           // how a wire under a pixel fades: (its width / the ribbon's) to this power
+constexpr float kWireSeen = 0.7f, kWireFloor = 0.22f, kWireKeep = 1500.0f;      // ... not under the floor within kWireKeep metres; from there the fade to kWireReach          // how a wire under a pixel fades: (its width / the ribbon's) to this power
 constexpr float kTubeIn = 110.0f, kTubeOut = 165.0f;      // a span's wires as tubes within / given back beyond
 constexpr float kCondR = 0.016f, kEarthR = 0.009f, kBundle = 0.2f;      // a conductor's radius, the earth wire's, half the twin bundle's spacing
 bool pl_log() { static const bool on = std::getenv("VIBE_LOG_POWER") != nullptr; return on; }
@@ -401,10 +401,12 @@ void VulkanEngine::power_lines_fx(glm::vec3 eye, float night, float now, float p
                     const float wmin = thin ? 0.0f : dist * px_ang * kWirePx * 0.5f;
                     const float wd = std::max(r_true, wmin);
                     pts[size_t(i)] = p; ws[size_t(i)] = wd;
-                    const float near_k = 1.0f, far_k = 1.0f - glm::smoothstep(0.66f * kWireReach, kWireReach, dist);
+                    const float near_k = 1.0f, far_k = 1.0f - glm::smoothstep(kWireKeep, kWireReach, dist);
                     // (by its width alone a 3 cm wire is gone at 200 m in a 720-line picture; the eye sees one against the sky
                     //  five times as far - so the fall is gentler than the width's: kWireSeen)
-                    as[size_t(i)] = (thin ? 1.0f : std::pow(r_true / wd, kWireSeen)) * near_k * far_k;
+                    // (... and never under kWireFloor: by the power alone a wire was gone at 600 m. A dark line a few tenths
+                    //  opaque is what a conductor is against the sky to a kilometre and a half; then it fades out.)
+                    as[size_t(i)] = (thin ? 1.0f : std::max(std::pow(r_true / wd, kWireSeen), w == 6 ? 0.6f * kWireFloor : kWireFloor)) * near_k * far_k;
                 }
                 wire(pts, ws, as, tint);
                 ++n_wires;

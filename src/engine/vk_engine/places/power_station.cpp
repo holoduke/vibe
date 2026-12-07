@@ -294,20 +294,24 @@ void VulkanEngine::power_fx(glm::vec3 eye, float night, float now, float px_ang,
     // out - all a closed form of the time, no state. One tower's plume is 500 m high.
     static const bool no_steam = std::getenv("VIBE_NO_POWER_STEAM") != nullptr;      // VIBE_NO_POWER_STEAM=1: no steam over the power station's cooling towers
     if (no_steam) return;
-    constexpr int kPuffs = 12;
-    constexpr float kLife = 120.0f;
+    constexpr int kPuffs = 14;
+    constexpr float kLife = 100.0f;
     const glm::vec3 wind(0.82f, 0.0f, 0.57f);      // (it drifts out over the sea)
     for (size_t ti = 0; ti < P.towers.size(); ++ti) {
         const PowerState::Tower& T = P.towers[ti];
         for (int k = 0; k < kPuffs; ++k) {
             const float u = glm::fract(now / kLife + float(k) / float(kPuffs) + 0.37f * float(ti));
             const float age = u * kLife;
-            const float rise = 330.0f * (1.0f - std::exp(-u * 2.4f)) + 190.0f * u;      // (a column 500 m high on a calm day: it stands over the hills between it and the airfield)
-            const float r = T.r * (1.2f + 2.9f * u) * (0.9f + 0.2f * glm::fract(float(k) * 0.618f + float(ti) * 0.31f));
-            const glm::vec3 c = T.foot + glm::vec3(0.0f, T.h - 6.0f + rise + r * 0.35f, 0.0f) + wind * (210.0f * u * u + 25.0f * u);
-            const float fade = glm::smoothstep(0.0f, 0.04f, u) * (1.0f - glm::smoothstep(0.6f, 1.0f, u));
+            // ONE BODY, NOT A STACK OF BALLS (2026-12-07): the volumes overlap all the way up - a puff is never
+            // further from the next than half its own radius (it rises slowly at the mouth, where it is small, and
+            // faster as it widens) -, each is soft to its rim (fx_volume.frag kind 3) and they thin out toward the top.
+            const float rise = 440.0f * (0.45f * u + 0.55f * u * u);      // (a column 440 m high on a calm day: it stands over the hills between it and the airfield)
+            const float r = T.r * (1.3f + 2.7f * u) * (0.94f + 0.12f * glm::fract(float(k) * 0.618f + float(ti) * 0.31f));
+            const glm::vec3 c = T.foot + glm::vec3(0.0f, T.h - 14.0f + rise, 0.0f) + wind * (200.0f * u * u + 20.0f * u);
+            const float fade = glm::smoothstep(0.0f, 0.03f, u) * (1.0f - glm::smoothstep(0.6f, 1.0f, u));
             const float seed = 11.0f + 7.3f * float(ti) + 3.1f * float((int(std::floor(now / kLife + float(k) / float(kPuffs) + 0.37f * float(ti))) * 7 + k * 13) % 97);
-            steam(c, r, 0.9f, age, seed, glm::mix(1.1f, 0.35f, u), fade, age * 0.16f);
+            (void)age;
+            steam(c, r, 0.95f, night, seed, glm::mix(1.9f, 0.6f, u), fade, u * kLife * 0.12f);      // (the "age" a steam volume is given is how much it is night: its light)
         }
     }
 }
