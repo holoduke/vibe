@@ -40,7 +40,7 @@ const vec2  kFaceTex = vec2(4096.0, 2048.0);                 // (make_people.py 
 int   g_people_mat = 0;        // 0 = not a person's pixel (or the plain material)
 float g_people_rough = -1.0;
 vec3  g_people_T = vec3(0.0, -1.0, 0.0);   // hair (9): the strand's direction, world (root to tip)
-float g_people_aux = 1.0;                  // the eye (10): its occlusion
+float g_people_aux = 1.0;                  // the eye (10), the mouth's inside (17): its occlusion
 
 #include "people_gbuf.glsl"
 
@@ -290,8 +290,22 @@ vec4 people_gbuf1(vec3 N, vec4 g1) {
     vec3 nq = people_octa_decode(e);
     float b = g1.z;
     if (g_people_mat == 9) b = people_tangent_encode(nq, g_people_T);
-    else if (g_people_mat == 10) b = clamp(g_people_aux, 0.0, 1.0);
+    else if (g_people_mat == 10 || g_people_mat == 17) b = clamp(g_people_aux, 0.0, 1.0);
     return vec4(e, b, g1.w);
+}
+
+// How deep inside the mouth this pixel is, 0..1 (cube_skin.vert: vObjectNormal's length - make_people.py mouth_cavity).
+float people_cavity() { return clamp((length(vObjectNormal) - 1.0) * 0.25, 0.0, 1.0); }
+// THE MOUTH'S INSIDE (2026-12-07, the owner: "the mouth is bright from the inside"): the light comes in only through the
+// lips' opening. Material 17 (people_gbuf.glsl): plain - no light under the skin, no rim - rough, and its occlusion
+// in gbuffer1.b holds back the sun, the sky and the sky's reflection in the deferred pass (an albedo alone left a grey
+// haze of sky glare); darker deeper in. The tissue itself a little darker too.
+void people_in_mouth(float c, inout vec3 alb) {
+    if (c <= 0.0) return;
+    alb *= mix(1.0, 0.55, c);
+    if (c < 0.08) return;
+    g_people_mat = 17;
+    g_people_aux = mix(1.0, 0.03, smoothstep(0.08, 0.6, c));
 }
 
 vec3 people_surface_base(sampler2D atlas, vec2 vuv, int base, inout vec3 N) {
@@ -362,6 +376,7 @@ vec3 people_surface_base(sampler2D atlas, vec2 vuv, int base, inout vec3 N) {
             vec3 T = vec3(0.0, -1.0, 0.0) - N * (-N.y);
             g_people_T = dot(T, T) > 1e-6 ? normalize(T) : normalize(cross(N, vec3(1.0, 0.0, 0.0)));
         }
+        people_in_mouth(people_cavity(), alb);       // (the lips' inside)
         return alb;
     }
     // garments: cloth (material 11 - the sheen in deferred_lighting.frag), a weave close by
@@ -402,9 +417,13 @@ vec3 people_surface_base(sampler2D atlas, vec2 vuv, int base, inout vec3 N) {
             g_people_rough = 0.6;
             return L1.rgb * 0.30 + vec3(0.008);
         }
-        if (px.y >= 1024.0) { g_people_rough = 0.22; return c.rgb * 0.92; }    // teeth: enamel (plain: no light under it)
-        g_people_mat = 4; g_people_rough = 0.32;                            // the tongue: wet, light under it as skin
-        return c.rgb * 0.85;
+        // (inside the mouth: the light comes in only through the lips' opening - 2026-12-07, the face shapes: an open
+        //  jaw showed the tongue lit as the cheek, and it read as stuck out: people_in_mouth, by the depth baked per vertex.)
+        vec3 a;
+        if (px.y >= 1024.0) { g_people_rough = 0.22; a = c.rgb * 0.92; }    // teeth: enamel (plain: no light under it)
+        else { g_people_mat = 4; g_people_rough = 0.32; a = c.rgb * 0.85; }  // the tongue: wet
+        people_in_mouth(people_cavity(), a);
+        return a;
     }
     return t.rgb;
 }

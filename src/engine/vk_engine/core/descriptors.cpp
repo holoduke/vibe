@@ -107,7 +107,7 @@ void VulkanEngine::init_descriptors() {
         { VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 1 },
         // 2 originals (materials, prev_transforms) + 2 ReSTIR reservoirs
         // + 2 voxel SSBOs (brick atlas + shape directory, bindings 24/25).
-        { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 14 },     // (+1: the soil's tracks' tile table, 73 - post_fx.cpp)     // (+3: the bounce-light cache's buffers for the ground pass, 69..71 - radiance_cache.cpp)
+        { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 15 },     // (+1: the face shapes' output, 77 - face_morph.cpp)     // (+1: the soil's tracks' tile table, 73 - post_fx.cpp)     // (+3: the bounce-light cache's buffers for the ground pass, 69..71 - radiance_cache.cpp)
         //     // + the bone palette (33), the post-effects block (59), the ground effects block (60), the light list (65)
         // SVGF GI denoiser storage images: 1 raw gi (binding 19) +
         // 2 history ping-pong (bindings 20, 21) +
@@ -564,6 +564,16 @@ void VulkanEngine::init_descriptors() {
         x.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
         all_bindings.push_back(x);
     }
+    // Binding 77 (people/face_morph.cpp, state/face_morph.h; cube_skin.vert): the face shapes' output - the nearest
+    // full-detail heads' position / normal deltas, per frame in flight. Made and written with the bone palette below.
+    {
+        VkDescriptorSetLayoutBinding x{};
+        x.binding = 77;
+        x.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+        x.descriptorCount = 1;
+        x.stageFlags = VK_SHADER_STAGE_VERTEX_BIT;
+        all_bindings.push_back(x);
+    }
     // Binding 75 (state/plants_first.h; setup.cpp write_depth_copy_binding): the stop depth - the pre-pass depth
     // and the small plants drawn before the ground. The terrain's hit pass reads it.
     {
@@ -679,6 +689,7 @@ void VulkanEngine::init_descriptors() {
         w.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
         w.pBufferInfo = &bi;
         vkUpdateDescriptorSets(device_, 1, &w, 0, nullptr);
+        face_morph_create_output();       // (binding 77: face_morph.cpp)
     }
     if (VkBuffer lb = light_list_buffer(allocator_)) {      // (binding 65: the light list - lights.cpp)
         VkDescriptorBufferInfo bi{ lb, 0, VK_WHOLE_SIZE };
@@ -696,6 +707,7 @@ void VulkanEngine::init_descriptors() {
 
 void VulkanEngine::destroy_descriptors() {
     weather_shelter_destroy();
+    face_morph_destroy_output();
     if (scene_desc_set_layout_) vkDestroyDescriptorSetLayout(device_, scene_desc_set_layout_, nullptr);
     if (scene_desc_pool_)       vkDestroyDescriptorPool(device_, scene_desc_pool_, nullptr);
     if (scene_ubo_buffer_)      vmaDestroyBuffer(allocator_, scene_ubo_buffer_, scene_ubo_alloc_);

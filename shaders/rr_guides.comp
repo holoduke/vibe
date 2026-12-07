@@ -121,6 +121,7 @@ void main() {
         : clamp(g1.b, 0.05, 1.0);
     if (material_id == 9) roughness = 0.42;            // (hair: .b is the strand's direction - people_gbuf.glsl)
     if (material_id == 10) roughness = 0.035;          // (an eye: .b is its occlusion)
+    if (material_id == 17) roughness = 0.85;           // (the mouth's inside: .b is its occlusion - people_gbuf.glsl)
     if (material_id == 12 || material_id == 13) roughness = max(float(int(g1.b * 1023.0 + 0.5) >> 5) / 31.0, 0.025);      // (car paint: .b holds the clear coat's roughness in its top bits - the lobe the reflection ray takes; cube.frag)
 
     vec2 uv  = (vec2(px) + 0.5) / vec2(size);

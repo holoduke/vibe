@@ -38,11 +38,15 @@ import os
 import struct
 import sys
 from mathutils import Vector
+from mathutils.kdtree import KDTree
 
 argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
 ASSETS = os.path.abspath(argv[0])
 OUT = os.path.abspath(argv[1])
 ONLY = argv[2] if len(argv) > 2 else ""          # (tests: "atlas" = the soldier's files only)
+# ("faces": only the full-detail heads people_head_<n>.qchar, with their FACE SHAPES - the QFM1 section at the file's end,
+#  52 face units + tongue as sparse deltas, section "4c. FACE SHAPES"; no textures. LOD 1 / 2 come out the same as before:
+#  copy only the LOD 0 files over. The engine side: engine/face_morph_data.h, vk_engine/people/face_morph.cpp.)
 # ("beach": only the beach outfits' files - people_body_{swim,swimtee,bar,bikini,swimsuit}_b<k>* - are written, into
 #  <out>; no other file and no atlas: they use tiles the atlas has. Copy them to assets/character.)
 BEACH_OUTFITS = ("swim", "swimtee", "bar", "bikini", "swimsuit")
@@ -382,15 +386,26 @@ class Part:
     def __init__(self, obj, tile, region, keep=None, ratio=1.0, weld=0.0, weights=None):
         self.obj, self.tile, self.region, self.keep, self.ratio, self.weld, self.weights = obj, tile, region, keep, ratio, weld, weights
         self.masks = None
+        self.morph = None             # (face shapes: (K, vertices of obj, 3) world deltas - section 4c; LOD 0 heads only)
+        self.cavity = None            # (inside the mouth: function(world position) -> 0..1, written as the normal's length 1 + 4c - mouth_cavity)
 
 
 def write_file(fname, parts, neck_cap=False, table=None):
     """table: the bone table written (a build's own joints - BUILDS below); None = the soldier's."""
     if ONLY == "beach" and not any(("_body_" + w + "_") in fname for w in BEACH_OUTFITS):
         return 0                      # (the beach outfits only: nothing else is written again)
+    if ONLY == "faces" and not fname.startswith("people_head_"):
+        return 0                      # (the heads only, with their face shapes: section 4c)
     out_v, out_i, vmap = [], [], {}
-    for part in parts:
+    out_src = []                      # (per vertex written: (part, vertex of the part's object) for the face shapes, or None)
+    for pi_, part in enumerate(parts):
         obj = part.obj
+        src_kd = None
+        if part.morph is not None:
+            src_kd = KDTree(len(obj.data.vertices))
+            for v in obj.data.vertices:
+                src_kd.insert(obj.matrix_world @ v.co, v.index)
+            src_kd.balance()
         for m in obj.modifiers:
             if m.type == "ARMATURE":
                 m.show_viewport = False
@@ -481,6 +496,8 @@ def write_file(fname, parts, neck_cap=False, table=None):
                 co = mw @ me.vertices[v].co
                 n = me.corner_normals[li].vector if hasattr(me, "corner_normals") and len(me.corner_normals) else me.loops[li].normal
                 n = (nm @ n).normalized()
+                if part.cavity is not None:
+                    n = n * (1.0 + 4.0 * part.cavity(co))          # (cube_skin.vert reads it back: the mouth's cavity, people.glsl)
                 if uvl is not None and tile[2] > 0.0:
                     uv = uvl[li].uv
                     uu = uv[0] % 1.0 if not 0.0 <= uv[0] <= 1.0 else uv[0]
@@ -495,6 +512,7 @@ def write_file(fname, parts, neck_cap=False, table=None):
                     vmap[key] = idx
                     # (v = 0 at the top of the image in the game; the region rides in u's whole part)
                     out_v.append((to_game(co), to_game(n), (u + 4.0 * region, 1.0 - w), vw[v][0], vw[v][1]))
+                    out_src.append((pi_, src_kd.find(co)[1]) if src_kd is not None else None)
                 out_i.append(idx)
             kept += 1
         ev.to_mesh_clear()
@@ -531,6 +549,8 @@ def write_file(fname, parts, neck_cap=False, table=None):
         for p, n, uv, bi, bw in out_v:
             f.write(struct.pack("<3f3f2f4B4B", *p, *n, *uv, *bi, *bw))
         f.write(np.asarray(out_i, np.uint32).tobytes())
+        if any(p.morph is not None for p in parts):
+            f.write(face_shape_section(parts, out_src, len(out_v)))
     log("wrote", fname, "vertices", len(out_v), "triangles", len(out_i) // 3, "bytes", os.path.getsize(path))
     return os.path.getsize(path)
 
@@ -1537,9 +1557,9 @@ def lash_weights(obj, mhclo_path):
     return nearest_weights(obj, per)
 
 
-def mouth_weights(obj, all_jaw):
-    """Teeth: the lower row follows the jaw, the upper the head - each connected piece (a tooth, a gum) as a
-    whole, split at the widest gap between the pieces' heights (the bite); the tongue lies on the jaw."""
+def jaw_pieces(obj, all_jaw):
+    """Per vertex: on the jaw? Teeth: the lower row, each connected piece (a tooth, a gum) as a whole, split at the widest
+    gap between the pieces' heights (the bite); the tongue (all_jaw) wholly."""
     mw = obj.matrix_world
     zs = [(mw @ v.co).z for v in obj.data.vertices]
     par = list(range(len(zs)))
@@ -1556,13 +1576,36 @@ def mouth_weights(obj, all_jaw):
     isl = {}
     for i, z in enumerate(zs):
         isl.setdefault(find(i), []).append(z)
-    means = sorted(sum(v) / len(v) for v in isl.values())
-    gaps = [(means[k + 1] - means[k], 0.5 * (means[k + 1] + means[k])) for k in range(len(means) - 1)]
-    bite = max(gaps)[1] if gaps else 0.5 * (min(zs) + max(zs))
+    # (the bite: two rows by two-means over the pieces' mean heights, weighted by their vertices - "the widest gap
+    #  between the pieces' heights" put 504 or 2860 of 3868 vertices on the jaw, head by head; 2026-12-07)
+    #  The gums of both rows are ONE piece (1852 of teeth_base's 3868 vertices): the bite comes from the teeth (the
+    #  small pieces), and a piece that spans it is split vertex by vertex.)
+    small = [v for v in isl.values() if len(v) * 8 < len(zs)] or list(isl.values())
+    pm = [(sum(v) / len(v), len(v)) for v in small]
+    lo, hi = min(m for m, _ in pm), max(m for m, _ in pm)
+    for _ in range(50):
+        mid = 0.5 * (lo + hi)
+        a = [(m, c) for m, c in pm if m < mid]
+        b = [(m, c) for m, c in pm if m >= mid]
+        if not a or not b:
+            break
+        lo2 = sum(m * c for m, c in a) / sum(c for _, c in a)
+        hi2 = sum(m * c for m, c in b) / sum(c for _, c in b)
+        if abs(lo2 - lo) < 1e-7 and abs(hi2 - hi) < 1e-7:
+            break
+        lo, hi = lo2, hi2
+    bite = 0.5 * (lo + hi) if len(pm) > 1 else 0.5 * (min(zs) + max(zs))
     mean_of = {r: sum(v) / len(v) for r, v in isl.items()}
+    big = {r for r, v in isl.items() if len(v) * 8 >= len(zs)}
+    on = [bool(all_jaw or ((zs[i] if find(i) in big else mean_of[find(i)]) < bite)) for i in range(len(zs))]
+    log(obj.name, "%d pieces, the bite at %.4f: %d of %d vertices on the jaw" % (len(isl), bite, sum(on), len(on)))
+    return on
+
+
+def mouth_weights(obj, all_jaw):
+    """Teeth: the lower row follows the jaw, the upper the head (jaw_pieces); the tongue lies on the jaw."""
     jaw, head = [(BONE_INDEX["jaw"], 1.0)], [(BONE_INDEX["head"], 1.0)]
-    per = [jaw if (all_jaw or mean_of[find(i)] < bite) else head for i in range(len(zs))]
-    log(obj.name, "%d pieces, the bite at %.4f" % (len(isl), bite))
+    per = [jaw if o else head for o in jaw_pieces(obj, all_jaw)]
     log(obj.name, "on the jaw: %d of %d vertices" % (sum(1 for p in per if p is jaw), len(per)))
     return nearest_weights(obj, per)
 
@@ -1603,16 +1646,402 @@ def mouth_weigh(have):
     have["tongue_w"] = mouth_weights(have["tongue"], True)
 
 
+# =====================================================================================
+# 4c. FACE SHAPES (2026-12-07, cinematic talk): the 52 standard face units (the face trackers' set) of MakeHuman's CC0 pack
+# "faceunits01" (<face_packs>/faceunits01/targets/faceunits/<name>.target; VIBE_FACE_PACKS, default the
+# folder face_assets beside <mh_assets>) as sparse per-vertex deltas in each FULL-DETAIL head file
+# (people_head_<n>.qchar, LOD 0): a section after the indices, "QFM1" (docs/ARCHITECTURE.md "Face shapes";
+# the game's reader is src/engine/face_morph_data.h). The other levels keep the bones and the shader's pushes.
+# The keys are the pack's, made stronger where the test (face_shapes_test.py) found them weak - tune_face_keys:
+# a smile lifts the cheeks and the lower lids and folds the skin from the nose's wing to past the mouth's
+# corner; a frown pulls the corners and the chin down; the brows gather and lower, or lift the forehead;
+# rolling the lower lip in (f / v) takes it up under the upper teeth. Brows, lashes, teeth and tongue get
+# the face's deltas through their .mhclo (as fitted); the eyeballs stay on their bones.
+# =====================================================================================
+FACE_UNIT_NAMES = ["eyeBlinkLeft", "eyeLookDownLeft", "eyeLookInLeft", "eyeLookOutLeft", "eyeLookUpLeft", "eyeSquintLeft", "eyeWideLeft",
+         "eyeBlinkRight", "eyeLookDownRight", "eyeLookInRight", "eyeLookOutRight", "eyeLookUpRight", "eyeSquintRight", "eyeWideRight",
+         "jawForward", "jawLeft", "jawRight", "jawOpen", "mouthClose", "mouthFunnel", "mouthPucker", "mouthLeft", "mouthRight",
+         "mouthSmileLeft", "mouthSmileRight", "mouthFrownLeft", "mouthFrownRight", "mouthDimpleLeft", "mouthDimpleRight",
+         "mouthStretchLeft", "mouthStretchRight", "mouthRollLower", "mouthRollUpper", "mouthShrugLower", "mouthShrugUpper",
+         "mouthPressLeft", "mouthPressRight", "mouthLowerDownLeft", "mouthLowerDownRight", "mouthUpperUpLeft", "mouthUpperUpRight",
+         "browDownLeft", "browDownRight", "browInnerUp", "browOuterUpLeft", "browOuterUpRight", "cheekPuff", "cheekSquintLeft",
+         "cheekSquintRight", "noseSneerLeft", "noseSneerRight", "tongueOut"]
+AK = {n: i for i, n in enumerate(FACE_UNIT_NAMES)}
+FACE_PACKS = os.environ.get("VIBE_FACE_PACKS") or os.path.join(os.path.dirname(ASSETS), "face_assets")
+FACE_UNITS = os.path.join(FACE_PACKS, "faceunits01", "targets", "faceunits")
+# (per key: the pack's delta times this - the test's weak ones up)
+KEY_GAIN = {"mouthSmileLeft": 1.2, "mouthSmileRight": 1.2, "mouthFrownLeft": 1.35, "mouthFrownRight": 1.35, "browDownLeft": 1.25,
+            "browDownRight": 1.25, "browInnerUp": 1.2, "browOuterUpLeft": 1.2, "browOuterUpRight": 1.2, "cheekSquintLeft": 1.3,
+            "cheekSquintRight": 1.3}
+
+
+def face_unit_deltas(hm):
+    """(K, vertices, 3) world deltas of the face units on the human hm as it is now; the keys are removed again."""
+    if not os.path.isdir(FACE_UNITS):
+        log("NO face units at", FACE_UNITS, "- heads without face shapes")
+        return None
+    had = set(hm.data.shape_keys.key_blocks.keys()) if hm.data.shape_keys else None
+    for n in FACE_UNIT_NAMES:
+        p = os.path.join(FACE_UNITS, n + ".target")
+        if os.path.exists(p):
+            TargetService.load_target(hm, p, weight=0.0, name=n)
+    kb = hm.data.shape_keys.key_blocks
+    nv = len(hm.data.vertices)
+    base = np.empty(nv * 3, np.float32)
+    kb[0].data.foreach_get("co", base)
+    base = base.reshape(-1, 3)
+    M = np.array(hm.matrix_world.to_3x3(), np.float32)
+    D = np.zeros((len(FACE_UNIT_NAMES), nv, 3), np.float32)
+    got = 0
+    for k, n in enumerate(FACE_UNIT_NAMES):
+        if n in kb and (had is None or n not in had):
+            co = np.empty(nv * 3, np.float32)
+            kb[n].data.foreach_get("co", co)
+            D[k] = (co.reshape(-1, 3) - base) @ M.T
+            got += 1
+    for k in [k for k in kb if had is None or k.name not in had][::-1]:
+        if had is None and k == kb[0]:
+            continue
+        hm.shape_key_remove(k)
+    if had is None and hm.data.shape_keys:
+        hm.shape_key_remove(hm.data.shape_keys.key_blocks[0])
+    log(hm.name, "face units:", got, "of", len(FACE_UNIT_NAMES))
+    return D
+
+
+def front_near(P, ok, x, z, r=0.006):
+    """The front-most vertex (least y: the face looks toward -y) within r of (x, z) seen from the front."""
+    sel = ok & (np.abs(P[:, 0] - x) < r) & (np.abs(P[:, 2] - z) < r)
+    if not sel.any():
+        sel = ok & (np.abs(P[:, 0] - x) < 2.5 * r) & (np.abs(P[:, 2] - z) < 2.5 * r)
+    i = np.nonzero(sel)[0]
+    return P[i[np.argmin(P[i, 1])]]
+
+
+def gauss(P, c, r):
+    d = P - np.asarray(c, np.float32)
+    return np.exp(-(d * d).sum(axis=1) / (r * r))
+
+
+def tune_face_keys(D, P, W, J, eyes):
+    """The weak keys of the pack made stronger, and the corrective parts added (world metres; x across, -y forward, z up).
+    P: the face's vertices; W: how much each follows the head's bones; J: the jaw; eyes: the eyeballs' centres (L, R)."""
+    ok = (W > 0.5) & (np.arange(len(P)) < BODY_VERTS)
+    head = W > 0.5
+    cx = float(P[head, 0].mean())
+    mid = ok & (np.abs(P[:, 0] - cx) < 0.012)
+    front_y = float(P[mid, 1].min())
+    nose_z = float(P[mid & (P[:, 1] < front_y + 0.004), 2].mean())
+    chin_z = float(P[mid & (J > 0.5), 2].min())
+    mouth_z = nose_z - 0.42 * (nose_z - chin_z)
+    eye_z = 0.5 * (eyes[0][2] + eyes[1][2])
+    face = ok & (P[:, 1] < front_y + 0.06)
+    for n, g in KEY_GAIN.items():
+        D[AK[n]] *= g
+    m = face[:, None].astype(np.float32)
+
+    def side_of(k):
+        a = np.linalg.norm(D[k], axis=1) * ok
+        return 1.0 if P[int(np.argmax(a)), 0] > cx else -1.0
+    for sd in ("Left", "Right"):
+        ks = AK["mouthSmile" + sd]
+        s = side_of(ks)
+        a = np.linalg.norm(D[ks], axis=1) * ok
+        C = P[int(np.argmax(a))]                                        # the mouth's corner (it moves most)
+        E = eyes[0] if (eyes[0][0] - cx) * s > 0 else eyes[1]
+        # the cheek's ball up and a little forward
+        A = front_near(P, face, E[0] + s * 0.006, E[2] - 0.030)
+        D[ks] += (gauss(P, A, 0.021)[:, None] * np.array((0.0, -0.0013, 0.0042), np.float32)) * m
+        # the lower lid pushed up from below
+        L = front_near(P, face, E[0], E[2] - 0.015)
+        g = gauss(P, L, 0.010) * (P[:, 2] < E[2] - 0.004)
+        D[ks] += g[:, None] * np.array((0.0, -0.0004, 0.0019), np.float32) * m
+        # the fold from the nose's wing down past the mouth's corner: the cheek bulges out over a crease
+        Nw = front_near(P, face, cx + s * 0.019, nose_z + 0.004)
+        Ce = C + np.array((s * 0.009, 0.0, -0.006), np.float32)
+        ax = np.array((Ce[0] - Nw[0], Ce[2] - Nw[2]), np.float32)
+        Lx = float(np.linalg.norm(ax))
+        ax /= max(Lx, 1e-6)
+        out = np.array((ax[1], -ax[0]), np.float32)
+        if out[0] * s < 0.0:
+            out = -out                                                   # (away from the mouth)
+        q = np.stack((P[:, 0] - Nw[0], P[:, 2] - Nw[2]), axis=1)
+        t = np.clip((q @ ax) / Lx, 0.0, 1.0)
+        sd_ = q @ out
+        along = np.sin(np.pi * np.clip((q @ ax) / Lx * 0.9 + 0.05, 0.0, 1.0)) ** 0.6
+        bulge = 0.0030 * np.exp(-((sd_ - 0.0075) / 0.0070) ** 2) - 0.0010 * np.exp(-(sd_ / 0.0028) ** 2)
+        near = (np.abs(P[:, 1] - (Nw[1] + t * (Ce[1] - Nw[1]))) < 0.02)
+        D[ks][:, 1] -= bulge * along * near * face
+        # the corner's own pull a little further up and out
+    for sd in ("Left", "Right"):
+        kf = AK["mouthFrown" + sd]
+        a = np.linalg.norm(D[kf], axis=1) * ok
+        C = P[int(np.argmax(a))]
+        B = front_near(P, face, C[0], C[2] - 0.013)
+        D[kf] += gauss(P, B, 0.012)[:, None] * np.array((0.0, -0.0004, -0.0022), np.float32) * m
+        # the chin's ball up a little (the pout of a frown), half from each side
+        Ch = front_near(P, face, cx, chin_z + 0.012)
+        D[kf] += 0.5 * gauss(P, Ch, 0.012)[:, None] * np.array((0.0, -0.0010, 0.0016), np.float32) * m
+    for sd in ("Left", "Right"):
+        kb_ = AK["browDown" + sd]
+        s = side_of(kb_)
+        Ib = front_near(P, face, cx + s * 0.016, eye_z + 0.024, 0.008)
+        D[kb_] += gauss(P, Ib, 0.014)[:, None] * np.array((-s * 0.0026, -0.0006, -0.0018), np.float32) * m
+        G = front_near(P, face, cx, eye_z + 0.016)
+        D[kb_] += 0.5 * gauss(P, G, 0.008)[:, None] * np.array((0.0, -0.0012, 0.0004), np.float32) * m
+    F = front_near(P, face, cx, eye_z + 0.050, 0.010)
+    D[AK["browInnerUp"]] += gauss(P, F, 0.030)[:, None] * np.array((0.0, 0.0, 0.0016), np.float32) * m
+    # f / v: the lower lip rolls in AND up, under the upper teeth's edge (the pack only takes it back)
+    Bl = front_near(P, face, cx, mouth_z - 0.007)
+    g = gauss(P, Bl, 0.013) * (P[:, 2] < mouth_z + 0.001) * (np.abs(P[:, 0] - cx) < 0.032)
+    D[AK["mouthRollLower"]] += g[:, None] * np.array((0.0, 0.0022, 0.0032), np.float32) * m
+    log("face landmarks: nose tip z %.3f, mouth z %.3f, chin z %.3f, eyes z %.3f" % (nose_z, mouth_z, chin_z, eye_z))
+    return D
+
+
+def carry_deltas(child, mhclo_path, D):
+    """The face's deltas on a part fitted to it (its .mhclo: each vertex rides on three of the face's)."""
+    m = Mhclo()
+    m.load(mhclo_path)
+    nc = len(child.data.vertices)
+    out = np.zeros((D.shape[0], nc, 3), np.float32)
+    idx = [i for i in sorted(m.verts) if i < nc]
+    if not idx:
+        return out
+    vv = np.array([m.verts[i]["verts"] for i in idx], np.int64)
+    ww = np.array([m.verts[i]["weights"] for i in idx], np.float32)
+    out[:, idx] = (D[:, vv] * ww[None, ..., None]).sum(axis=2)
+    return out
+
+
+def vertex_normals(P, tri):
+    fn = np.cross(P[tri[:, 1]] - P[tri[:, 0]], P[tri[:, 2]] - P[tri[:, 0]])
+    N = np.zeros_like(P)
+    for c in range(3):
+        np.add.at(N, tri[:, c], fn)
+    return N / np.maximum(np.linalg.norm(N, axis=1, keepdims=True), 1e-12)
+
+
+FM_ENTRY = np.dtype([("k", "u1"), ("pad", "u1"), ("dp", "<f2", (3,)), ("dn", "<f2", (3,))])
+
+
+def face_shape_section(parts, out_src, nv):
+    """The QFM1 section: key names, then per vertex written its (key, position delta, normal delta) list (game axes,
+    the model's metres, half floats); offsets[nv + 1] into the entries, which are sorted by vertex, then key."""
+    ev, ek, edp, edn = [], [], [], []
+    for pi_, part in enumerate(parts):
+        if part.morph is None:
+            continue
+        D = part.morph
+        obj = part.obj
+        n = len(obj.data.vertices)
+        co = np.empty(n * 3, np.float32)
+        obj.data.vertices.foreach_get("co", co)
+        M = np.array(obj.matrix_world, np.float32)
+        P = co.reshape(-1, 3) @ M[:3, :3].T + M[:3, 3]
+        obj.data.calc_loop_triangles()
+        tri = np.empty(len(obj.data.loop_triangles) * 3, np.int32)
+        obj.data.loop_triangles.foreach_get("vertices", tri)
+        tri = tri.reshape(-1, 3)
+        N0 = vertex_normals(P, tri)
+        # (the triangles' winding decides which way these point: turned to Blender's own normals - an inward set made every
+        #  normal delta the wrong way round, and a shaped mouth lit as if dented)
+        bn = np.empty(n * 3, np.float32)
+        obj.data.vertices.foreach_get("normal", bn)
+        sgn = 1.0 if float(np.sum(N0 * (bn.reshape(-1, 3) @ M[:3, :3].T))) >= 0.0 else -1.0
+        if sgn < 0.0:
+            log(obj.name, "face shapes: its triangles wind inward - normals turned")
+        N0 = N0 * sgn
+        rows = [(o, s[1]) for o, s in enumerate(out_src) if s is not None and s[0] == pi_]
+        if not rows:
+            continue
+        O = np.array([r[0] for r in rows], np.int64)
+        S = np.array([r[1] for r in rows], np.int64)
+        for k in range(D.shape[0]):
+            d = D[k]
+            mv = np.linalg.norm(d[S], axis=1) > 1e-5
+            if not mv.any():
+                continue
+            dn = vertex_normals(P + d, tri) * sgn - N0
+            sel = np.nonzero(mv)[0]
+            ev.append(O[sel]); ek.append(np.full(len(sel), k, np.int64)); edp.append(d[S[sel]]); edn.append(dn[S[sel]])
+    if ev:
+        v = np.concatenate(ev); k = np.concatenate(ek); dp = np.concatenate(edp); dn = np.concatenate(edn)
+    else:
+        v = np.zeros(0, np.int64); k = np.zeros(0, np.int64); dp = np.zeros((0, 3), np.float32); dn = np.zeros((0, 3), np.float32)
+    order = np.lexsort((k, v))
+    v, k, dp, dn = v[order], k[order], dp[order], dn[order]
+    g = np.array((-1.0, 1.0, 1.0), np.float32)
+    ent = np.zeros(len(v), FM_ENTRY)
+    ent["k"] = k
+    ent["dp"] = (dp[:, [0, 2, 1]] * g).astype(np.float16)          # (to_game: -x, z, y)
+    ent["dn"] = (dn[:, [0, 2, 1]] * g).astype(np.float16)
+    off = np.zeros(nv + 1, np.uint32)
+    off[1:] = np.cumsum(np.bincount(v, minlength=nv)).astype(np.uint32)
+    b = bytearray(b"QFM1")
+    b += struct.pack("<I", len(FACE_UNIT_NAMES))
+    for n in FACE_UNIT_NAMES:
+        b += struct.pack("<32s", n.encode("ascii"))
+    b += struct.pack("<II", nv, len(v))
+    b += off.tobytes()
+    b += ent.tobytes()
+    log("face shapes: %d keys, %d entries over %d of %d vertices, %d bytes" % (len(set(k.tolist())), len(v), int((np.diff(off) > 0).sum()), nv, len(b)))
+    return bytes(b)
+
+
+def mouth_cavity(hm, W, J, mouth):
+    """THE MOUTH'S INSIDE (2026-12-07, the owner: "the mouth is bright from the inside"): per part a function(world
+    position) -> 0..1, how deep in the mouth - the game darkens it, takes the skin's light through it away and its sky
+    glare (people.glsl). The skin: a vertex with the face's own surface in front of it (within 3 mm across) lies inside
+    the lips; its depth behind that surface, in a box round the mouth, unless it faces the front (the crease under the lip). Teeth and tongue: their depth behind the lips'
+    front - the front teeth a little, the molars and the tongue's back much."""
+    mw = hm.matrix_world
+    P = np.array([tuple(mw @ v.co) for v in hm.data.vertices], np.float32)
+    m3 = mw.to_3x3()
+    NY = np.array([(m3 @ v.normal).normalized().y for v in hm.data.vertices], np.float32)
+    n = min(len(P), len(W))
+    ok = np.zeros(len(P), bool); ok[:n] = (W[:n] > 0.5)
+    ok &= np.arange(len(P)) < BODY_VERTS
+    cx = float(P[ok, 0].mean())
+    mid = ok & (np.abs(P[:, 0] - cx) < 0.012)
+    front_y = float(P[mid, 1].min())
+    nose_z = float(P[mid & (P[:, 1] < front_y + 0.004), 2].mean())
+    jj = np.zeros(len(P), bool); jj[:n] = J[:n] > 0.5
+    chin_z = float(P[mid & jj, 2].min())
+    mouth_z = nose_z - 0.42 * (nose_z - chin_z)
+    lips = mid & (np.abs(P[:, 2] - mouth_z) < 0.010)
+    lip_y = float(P[lips, 1].min()) if lips.any() else front_y + 0.02
+    kd = KDTree(int(ok.sum()))
+    for i in np.nonzero(ok)[0]:
+        kd.insert((float(P[i, 0]), 0.0, float(P[i, 2])), int(i))
+    kd.balance()
+    cav = np.zeros(len(P), np.float32)
+
+    def ss(a, b, x):
+        t = min(max((x - a) / (b - a), 0.0), 1.0)
+        return t * t * (3.0 - 2.0 * t)
+    for i in np.nonzero(ok)[0]:
+        x, y, z = (float(c) for c in P[i])
+        box = (1.0 - ss(0.026, 0.036, abs(x - cx))) * ss(mouth_z - 0.030, mouth_z - 0.020, z) * (1.0 - ss(mouth_z + 0.012, mouth_z + 0.020, z))
+        if box <= 0.0:
+            continue
+        fy = min(float(P[j, 1]) for _, j, _ in kd.find_range((x, 0.0, z), 0.003))
+        # (a surface facing the front is outside even with the lip over it: the crease under the lower lip was
+        #  marked and showed as a dark dot on a shut mouth. The inside faces back, up or down.)
+        cav[i] = box * ss(0.002, 0.010, y - fy) * (1.0 - ss(0.35, 0.6, -float(NY[i])))
+    log(hm.name, "mouth: lips' front y %.3f at z %.3f, %d skin vertices inside" % (lip_y, mouth_z, int((cav > 0.05).sum())))
+    skd = KDTree(len(P))
+    for i, p in enumerate(P):
+        skd.insert(tuple(p), i)
+    skd.balance()
+    out = {"skin": lambda co: float(cav[skd.find(co)[1]])}
+    out["teeth"] = lambda co: 0.12 + 0.88 * ss(0.006, 0.045, co.y - lip_y)
+    out["tongue"] = lambda co: 0.45 + 0.55 * ss(0.010, 0.045, co.y - lip_y)
+    out["obj"] = {"skin": hm, "teeth": mouth.get("teeth"), "tongue": mouth.get("tongue")}
+    return out
+
+
+def with_cavity(parts, C):
+    for p in parts:
+        for k, o in C["obj"].items():
+            if o is not None and p.obj == o:
+                p.cavity = C[k]
+    return parts
+
+
+def rigid_jaw_deltas(hm, D, obj, all_jaw):
+    K = D.shape[0]
+    mw = obj.matrix_world
+    Q = np.array([tuple(mw @ v.co) for v in obj.data.vertices], np.float32)
+    on = np.array(jaw_pieces(obj, all_jaw), bool)
+    out = np.zeros((K, len(Q), 3), np.float32)
+    P = np.array([tuple(hm.matrix_world @ v.co) for v in hm.data.vertices], np.float32)
+    jw = JAW_W[:len(P)] if len(JAW_W) >= len(P) else np.zeros(len(P), np.float32)
+    # jawOpen: a turn about an axis along x through (cy, cz) - d_y = a y - b z - e, d_z = b y + a z - f with a = cos t - 1,
+    # b = sin t: linear least squares over the face's vertices wholly on the jaw that move
+    j = AK["jawOpen"]
+    d = D[j]
+    sel = (jw > 0.95) & (np.linalg.norm(d, axis=1) > 0.002)
+    if sel.sum() >= 8:
+        y, z = P[sel, 1], P[sel, 2]
+        A = np.zeros((2 * len(y), 4), np.float64)
+        A[0::2] = np.stack([y, -z, -np.ones_like(y), np.zeros_like(y)], 1)
+        A[1::2] = np.stack([z, y, np.zeros_like(y), -np.ones_like(y)], 1)
+        rhs = np.empty(2 * len(y), np.float64)
+        rhs[0::2] = d[sel, 1]; rhs[1::2] = d[sel, 2]
+        a, b, e, f = np.linalg.lstsq(A, rhs, rcond=None)[0]
+        t = math.atan2(b, 1.0 + a)
+        cy, cz = np.linalg.solve(np.array([[a, -b], [b, a]]), np.array([e, f]))
+        c, s_ = math.cos(t), math.sin(t)
+        ry, rz = Q[:, 1] - cy, Q[:, 2] - cz
+        rot = np.stack([np.zeros(len(Q)), c * ry - s_ * rz - ry, s_ * ry + c * rz - rz], 1).astype(np.float32)
+        out[j][on] = rot[on]
+        log(obj.name, "rigid with the jaw: %d of %d vertices, jawOpen turns %.1f degrees about y %.3f z %.3f" % (on.sum(), len(Q), math.degrees(t), cy, cz))
+    else:
+        log(obj.name, "rigid with the jaw: no jawOpen fit (%d vertices)" % int(sel.sum()))
+    for n in ("jawForward", "jawLeft", "jawRight"):
+        k = AK[n]
+        m = (jw > 0.95) & (np.linalg.norm(D[k], axis=1) > 1e-4)
+        if m.any():
+            out[k][on] = D[k][m].mean(axis=0)
+    return out
+
+
+def face_part_deltas(hm, D, brow_obj, brow_name, mouth):
+    """Face shapes for the parts that ride on the face: brows, lashes, teeth, tongue (not the eyeballs)."""
+    out = {"brow": carry_deltas(brow_obj, asset("eyebrows", brow_name, brow_name + ".mhclo"), D)}
+    for key, parts in (("lash", ("eyelashes", "eyelashes01", "eyelashes01.mhclo")), ("teeth", ("teeth", "teeth_base", "teeth_base.mhclo")),
+                       ("tongue", ("tongue", "tongue01", "tongue01.mhclo"))):
+        out[key] = carry_deltas(mouth[key], asset(*parts), D)
+    # (teeth and tongue are NOT skin: carried from the lips through their .mhclo the lower teeth and gums came out in
+    #  front of the lower lip at jawOpen, and every lip shape bent them. They are rigid: the lower teeth and the tongue
+    #  turn with the jaw - the hinge and the angle fitted to the face's own jawOpen - and shift with jawForward / Left /
+    #  Right; the upper teeth never move.)
+    for key in ("teeth", "tongue"):
+        out[key] = rigid_jaw_deltas(hm, D, mouth[key], key == "tongue")
+    j = AK["jawOpen"]
+    log("jawOpen: face moves up to %.1f mm, teeth %.1f mm, tongue %.1f mm" % (
+        1000 * np.linalg.norm(D[j], axis=1).max(), 1000 * np.linalg.norm(out["teeth"][j], axis=1).max(), 1000 * np.linalg.norm(out["tongue"][j], axis=1).max()))
+    return out
+
+
+def eye_centres(eyes_obj):
+    P = np.array([tuple(eyes_obj.matrix_world @ v.co) for v in eyes_obj.data.vertices], np.float32)
+    cx = P[:, 0].mean()
+    return (P[P[:, 0] > cx].mean(axis=0), P[P[:, 0] <= cx].mean(axis=0))
+
+
+JAW_W = np.array([sum(w for n, w in gs if n == "jaw") for gs in CANON_GROUPS], np.float32)
+
+
 LM = head_landmarks()
-if ONLY not in ("beach",):
+if ONLY not in ("beach", "faces"):
     make_face_textures()
 # the soldier's own heads again, now with lashes, teeth and tongue (section 1 wrote them before these existed)
 if ONLY not in ("beach",):
     SOLDIER_MOUTH, _ = mouth_parts(BASE, 0, {"lash": objs["Human.eyelashes01"], "teeth": objs["Human.teeth_base"]})
     mouth_weigh(SOLDIER_MOUTH)
+    # (the soldier's own face, people_head_0: its face shapes too - 4c; the player's soldier_head files have none)
+    _P0 = np.array([tuple(BASE.matrix_world @ v.co) for v in BASE.data.vertices], np.float32)
+    _D0 = face_unit_deltas(BASE)
+    if _D0 is not None:
+        _D0 = tune_face_keys(_D0, _P0, HEADW, JAW_W, eye_centres(EYES_OBJ))
+        _M0 = face_part_deltas(BASE, _D0, BROWS_OBJ, "eyebrow001", SOLDIER_MOUTH)
+
+    _C0 = mouth_cavity(BASE, HEADW, JAW_W, SOLDIER_MOUTH)
+
+    def _with_shapes(parts, name):
+        if name.startswith("people_head_0"):
+            with_cavity(parts, _C0)
+        if _D0 is None or name != "people_head_0":
+            return parts
+        for p in parts:
+            p.morph = _D0 if p.obj == BASE else _M0["brow"] if p.obj == BROWS_OBJ else next(
+                (_M0[k] for k in ("lash", "teeth", "tongue") if SOLDIER_MOUTH[k] == p.obj), None)
+        return parts
     for _n, _args, _lod in (("soldier_head", (1.0, 0.30, 0.0), 0), ("soldier_head_lod1", (0.35, 0.08, 0.004), 1), ("soldier_head_lod2", (0.12, 0.08, 0.004, False), 2),
                             ("people_head_0", (1.0, 0.0, 0.0), 0), ("people_head_0_lod1", (0.35, 0.0, 0.0), 1), ("people_head_0_lod2", (0.12, 0.0, 0.0, False), 2)):
-        SIZES[_n] = write_file(_n + ".qchar", soldier_head(*_args) + mouth_part_list(SOLDIER_MOUTH, _lod))
+        SIZES[_n] = write_file(_n + ".qchar", _with_shapes(soldier_head(*_args) + mouth_part_list(SOLDIER_MOUTH, _lod), _n))
 
 
 # =====================================================================================
@@ -1711,6 +2140,8 @@ def make_face(i, spec):
     neck = CANON_F if spec.get("gender", 1.0) < 0.5 and CANON_F is not None else CANON
     off = neck[NECK_RING].mean(axis=0) - var[NECK_RING].mean(axis=0)
     mask = smoothstep(0.30, 0.85, HEADW)
+    # the face shapes (4c), on the face as made; where the head blends into the soldier's neck, as much as it does
+    D = face_unit_deltas(hm)
     final = var + off
     final = final * mask[:, None] + neck * (1.0 - mask[:, None])
     # eyes, brows and hair fitted to the face as it was made, then moved as the head was
@@ -1720,6 +2151,10 @@ def make_face(i, spec):
     if spec["hair"]:
         hair = HumanService.add_mhclo_asset(asset("hair", spec["hair"], spec["hair"] + ".mhclo"), hm, asset_type="Hair", subdiv_levels=0, material_type="GAMEENGINE")
     mouth, mouth_objs = mouth_parts(hm, 0)
+    MD = None
+    if D is not None:
+        D = tune_face_keys(D, var, HEADW, JAW_W, eye_centres(eyes)) * mask[None, :, None]
+        MD = face_part_deltas(hm, D, brow, spec["brow"], mouth)
     inv = hm.matrix_world.inverted()
     for k, v in enumerate(hm.data.vertices):
         v.co = inv @ Vector(final[k].tolist())
@@ -1753,12 +2188,18 @@ def make_face(i, spec):
                       gutter=LAYOUT[HAIR_TILES[spec["hair"]]][2] // 48)
 
     mouth_weigh(mouth)                       # (after the move: the weights look the vertices up where they are now)
+    CAV = mouth_cavity(hm, HEADW, JAW_W, mouth)
     def skin(ratio):
         return Part(hm, SKIN_Y, R_SKIN, lambda dom: on_head(dom), ratio)
     for lod, (rs, brows) in enumerate(((1.0, True), (0.35, True), (0.12, False))):
         parts = [skin(rs), Part(eyes, EYES, R_EYE, weights=eye_weights)] + mouth_part_list(mouth, lod)
+        with_cavity(parts, CAV)
         if brows:
             parts.append(Part(brow, bt, R_BROW, weights=head_only))
+        if lod == 0 and D is not None:
+            for p in parts:
+                p.morph = D if p.obj == hm else MD["brow"] if p.obj == brow else next(
+                    (MD[k] for k in ("lash", "teeth", "tongue") if mouth[k] == p.obj), None)
         fname = "people_head_%d%s.qchar" % (i, "" if lod == 0 else "_lod%d" % lod)
         SIZES[fname[:-6]] = write_file(fname, parts)
     if hair:
@@ -1784,6 +2225,9 @@ if ONLY not in ("atlas", "beach"):
 # =====================================================================================
 # The atlas: colour as JPEG, coverage (hair, brows, iris) as PNG
 # =====================================================================================
+if ONLY == "faces":
+    log("heads with face shapes: %d files, %.1f MB (no atlas written)" % (sum(1 for v in SIZES.values() if v), sum(SIZES.values()) / 1048576.0))
+    raise SystemExit(0)
 if ONLY == "beach":
     log("beach outfits: %d files, %.1f MB (no atlas written)" % (sum(1 for v in SIZES.values() if v), sum(SIZES.values()) / 1048576.0))
     raise SystemExit(0)

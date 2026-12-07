@@ -22,6 +22,8 @@ layout(push_constant) uniform PC {
     uint  dst;          // first vertex written
     float inset;        // metres
     uint  src;          // the first vertex of this kind of body in rest[] / skin[] (state/body_rt_kinds.h)
+    uint  head_bone;    // the head's bone: it and those after it up to face_last (jaw, eyes, lids, brows) are the face (below)
+    uint  face_last;    // the last of the face's bones (RightBrow; the legs come after it)
 } pc;
 
 void main() {
@@ -42,7 +44,18 @@ void main() {
         p += vec3(dot(r0, p0), dot(r1, p0), dot(r2, p0)) * w;
         n += vec3(dot(r0.xyz, n0), dot(r1.xyz, n0), dot(r2.xyz, n0)) * w;
     }
+    // THE FACE (2026-12-07): the drawn face moves with its face shapes (people/face_morph.cpp) by up to a few cm, this copy
+    // does not - lips, cheeks and brows moved through the copy and its shadow came and went in patches (an "ee" lit its lower
+    // face in a blotch). The face's front - on the head's bone or the face's (after it), facing forward (-z) in the rest pose; any build's
+    // height - is pulled in 3 cm; the shadow the head casts on the shoulders and the ground hardly changes.
+    float hw = 0.0;
+    for (int k = 0; k < 4; ++k) {
+        const uint b = uint(bone[k] + 0.5);
+        if (b >= pc.head_bone && b <= pc.face_last) hw += weight[k];      // (the head and the face's bones after it: jaw, eyes, lids, brows)
+    }
+    const float face = clamp(hw, 0.0, 1.0) * smoothstep(0.10, 0.35, -n0.z);
+    const float inset = mix(pc.inset, max(pc.inset, 0.03), face);
     const float nl = length(n);
-    if (nl > 1e-5) p -= n * (pc.inset / nl);
+    if (nl > 1e-5) p -= n * (inset / nl);
     out_pos[pc.dst + i] = vec4(p, 1.0);
 }

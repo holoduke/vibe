@@ -6,7 +6,7 @@ reads (tests, measurements, opt-outs): `VIBE_X=1 build/vibe.exe`, or `VAR=val` a
 file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of them (search the name there).
 `tests/test_hooks.cpp` fails while this table and the code name different hooks.
 
-1037 hooks.
+1042 hooks.
 
 | Hook | Read in (`src/`) | What the code says | Told in `ARCHITECTURE.md` under |
 |---|---|---|---|
@@ -102,6 +102,9 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_DUST_SPRITES` | `engine/vk_engine/car_smoke.cpp` | VIBE_DUST_SPRITES=1: every wheel's dust as GPU particles (the way before 2026-12-04), not into the volume | The station's life, round two (2026-11-25, v0.4.0) |
 | `VIBE_DYING` | `engine/vk_engine/net/multiplayer.cpp` |  |  |
 | `VIBE_EDITOR` | `engine/vk_engine/settings_types.h` | VIBE_EDITOR=1: the world editor (E, "Terrain Edit" tab) for a developer | `src/engine/vk_engine/` by topic |
+| `VIBE_FACE_CAM` | `engine/vk_engine/npc_world.cpp` | VIBE_FACE_CAM=<m>[,<deg>[,<up>]]: with VIBE_NPC_CAM, the eye face-on before that person's face, no collision | People who look like people; what people carry (2026-11-27) |
+| `VIBE_FACE_TALK` | `engine/vk_engine/people/face_morph.cpp` | VIBE_FACE_TALK=1 / "<viseme>:<s> ...": the nearest shaped face speaks a line of visemes, round and round (people/face_morph.cpp) | People who look like people; what people carry (2026-11-27) |
+| `VIBE_FACE_TEST` | `engine/vk_engine/people/face_morph.cpp` | VIBE_FACE_TEST=<face unit/viseme/pose>[:<w>][+...] / cycle[:<frames>] / seq:<frames>:<a>,<b>,...: the nearest shaped face held in that shape (people/face_mor... | People who look like people; what people carry (2026-11-27) |
 | `VIBE_FEET_AT` | `engine/vk_engine/game_loop_test.cpp` |  | The hospital and the ambulances (2026-12-01) |
 | `VIBE_FEET_PADS` | `engine/vk_engine/game_loop_test.cpp` |  | The hospital and the ambulances (2026-12-01) |
 | `VIBE_FIELD_LIM_VIEW` | `engine/vk_engine/core/descriptors.cpp` | VIBE_FIELD_LIM_VIEW=1: the meadow's limit for the ground by the frame's field of view, as before 2026-12-07 (to compare: the baked ground is then made again ... | Levels of detail, grouping, streaming and the woods' culling: measured, one cause fixed (2026-12-07) |
@@ -204,6 +207,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_LOG_ENTRY` | `engine/vk_engine/car_entry.cpp` |  | Getting in and out of a car; a passenger who shoots (2026-11-27) |
 | `VIBE_LOG_ENV` | `engine/vk_engine/render/environment.cpp` | VIBE_LOG_ENV=1: what the light is made of, every 60 frames (to find what differs between runs). | World sound and live engines (2026-11-30) |
 | `VIBE_LOG_EXPOSURE` | `engine/vk_engine/render/post_fx.cpp` |  | Post effects after the reference game (2026-11-26) |
+| `VIBE_LOG_FACE` | `engine/vk_engine/people/face_morph.cpp` | VIBE_LOG_FACE=1: once a second the shaped faces, their weights, the pass's GPU time (people/face_morph.cpp) | People who look like people; what people carry (2026-11-27) |
 | `VIBE_LOG_FEET` | `engine/vk_engine/game_loop_test.cpp`, `engine/vk_engine/places/world.cpp` |  | The hospital and the ambulances (2026-12-01) |
 | `VIBE_LOG_FLOAT` | `engine/vk_engine/water/water_fx.cpp` |  |  |
 | `VIBE_LOG_FRAME_MS` | `engine/vk_engine.cpp` | VIBE_LOG_FRAME_MS=<file>: every frame's number, wall time (ms) and the eye's height, a line each (a frame-time trace; use it with VIBE_TEST_REALTIME) | Frame time: how to measure it, and the speed settings (state: 2026-11-21) |
@@ -413,6 +417,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_NO_DOORS` | `engine/vk_engine/places/doors.cpp` |  | Doors, asphalt on a mesh, feet on the drawn land (2026-12-04) |
 | `VIBE_NO_EARLY_SHADERS` | `engine/vk_engine.cpp` | VIBE_NO_EARLY_SHADERS=1: as before. | The first-ever start, second round: 64 s -> 52 s (2026-12-04) |
 | `VIBE_NO_ENTRY` | `engine/vk_engine/car_entry.cpp` |  | Getting in and out of a car; a passenger who shoots (2026-11-27) |
+| `VIBE_NO_FACE_SHAPES` | `engine/vk_engine/people/face_morph.cpp` | VIBE_NO_FACE_SHAPES=1: no face shapes (the bones and the shader's pushes, as before 2026-12-07) | People who look like people; what people carry (2026-11-27) |
 | `VIBE_NO_FAR_CRATERS` | `engine/vk_engine/terrain/craters.cpp` |  | World sound and live engines (2026-11-30) |
 | `VIBE_NO_FAR_STANDIN` | `engine/vk_engine/places/airfield.cpp`, `engine/vk_engine/places/quarry.cpp`, `engine/vk_engine/places/works_depot.cpp` | VIBE_NO_FAR_STANDIN=1: the airfield, the quarry and the works depot are not drawn at all beyond their model's reach (before 2026-12-07) | 3. Places as packages, read through one resource layer |
 | `VIBE_NO_FFT` | `engine/vk_engine/water/water_sim.cpp`, `engine/vk_engine/water/water_fx.cpp` |  | The water after the reference game, second round: one set of wave functions (2026-11-26, evening) |
@@ -1004,7 +1009,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_TEST_VRS_NEAR` | `engine/vk_engine/render/world_render.cpp` | tests: the distance itself | The ground's shading rate (2026-11-23, night) |
 | `VIBE_TEST_WALK` | `engine/vk_engine/game_loop_test.cpp`, `engine/vk_engine/core/settings.cpp` |  | Remote cars: where they really are, which car it is, whose sky (2026-12-05) |
 | `VIBE_TEST_WATER_WIND` | `engine/vk_engine/render/environment.cpp` |  | World sound and live engines (2026-11-30) |
-| `VIBE_TEST_WEAPON` | `engine/vk_engine/core/game_loop.cpp` | tests: which weapon is in the hand; 3 = empty hands |  |
+| `VIBE_TEST_WEAPON` | `engine/vk_engine/core/game_loop.cpp` | tests: which weapon is in the hand; 3 = empty hands | People who look like people; what people carry (2026-11-27) |
 | `VIBE_TEST_WEATHER_SCALE` | `engine/vk_engine/render/environment.cpp` |  | Atmosphere, fog and camera weather after the reference game (2026-11-26) |
 | `VIBE_TEST_WEATHER_SEQ` | `engine/vk_engine/render/environment.cpp` |  | Atmosphere, fog and camera weather after the reference game (2026-11-26) |
 | `VIBE_TEST_WET` | `engine/vk_engine/render/environment.cpp` | VIBE_TEST_WET=<0..1>: the ground's wetness held - the puddles without waiting for the rain | Atmosphere, fog and camera weather after the reference game (2026-11-26) |

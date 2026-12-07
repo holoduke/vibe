@@ -879,7 +879,11 @@ VkCommandBuffer cmd, const glm::mat4& vp, const glm::vec3& cam) {
     pc.grass_params = glm::vec4(mp_->draw ? -mp_->draw->face_pack : 0.0f, float(palette), palette_prev >= 0 ? float(palette_prev + 1) : 0.0f, 0.0f);
     vkCmdPushConstants(cmd, pipeline_layout_, kPushConstantStages, 0, sizeof(PushConstants), &pc);
     draw_mesh(*body, 0u);
+    // (a full-detail head among the nearest faces: its face shapes - .w = 1 + its first vec4 in the shapes' output; face_morph.cpp)
+    const float fm_w = (person && head == &people_->heads[look.head][0]) ? face_morph_gp_w(mp_->draw->id) : 0.0f;
+    if (fm_w > 0.0f) { pc.grass_params.w = fm_w; vkCmdPushConstants(cmd, pipeline_layout_, kPushConstantStages, 0, sizeof(PushConstants), &pc); }
     if (head) draw_mesh(*head, 1u);
+    if (fm_w > 0.0f) { pc.grass_params.w = 0.0f; vkCmdPushConstants(cmd, pipeline_layout_, kPushConstantStages, 0, sizeof(PushConstants), &pc); }
     for (uint32_t xi = 0; xi < 2; ++xi) if (extra[xi]) draw_mesh(*extra[xi], 2u + xi);
     // Test hook: VIBE_BODY_CROWD=<n> draws the local body n more times in a block ahead
     // (the same pose): what n skinned characters cost the GPU (gpu-passes: w_viewmodel).
@@ -1244,9 +1248,11 @@ void VulkanEngine::init_people() {
     if (body_bones_.size() > size_t(kLookRow / 3)) { log::warnf("[people] %zu bones: no room for the look block - everybody is the soldier", body_bones_.size()); P.ok = false; }
     log::infof("[people] %d meshes (%.1f MB on the GPU)%s", files, double(bytes) / 1048576.0,
                P.ok ? "" : " - not all there: everybody is the soldier (blender -b soldier.blend --python tools/character/make_people.py)");
+    init_face_morph();          // (the full-detail heads' face shapes: people/face_morph.cpp)
 }
 
 void VulkanEngine::destroy_people() {
+    destroy_face_morph();
     if (!people_) return;
     PeopleState& P = *people_;
     auto kill = [&](SkinMesh& m) { destroy_mesh(allocator_, m.rest); destroy_mesh(allocator_, m.skin); m = SkinMesh{}; };

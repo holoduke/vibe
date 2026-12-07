@@ -169,7 +169,7 @@ void VulkanEngine::init_body_rt() {
         }
         vkUpdateDescriptorSets(device_, 4, w, 0, nullptr);
     }
-    VkPushConstantRange pcr{ VK_SHADER_STAGE_COMPUTE_BIT, 0, 20 };
+    VkPushConstantRange pcr{ VK_SHADER_STAGE_COMPUTE_BIT, 0, 28 };      // (skin_rt.comp PC: + the head's and the jaw's bones)
     VkPipelineLayoutCreateInfo pli{};
     pli.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
     pli.setLayoutCount = 1;
@@ -274,7 +274,9 @@ void VulkanEngine::record_body_rt(VkCommandBuffer cmd) {
             ki = c.build > 0 ? 1u + c.build : (people_look(c.person, c.dress).outfit != kOutfitKit ? 1u : 0u);
         if (ki >= kinds.size() || kinds[ki].vcount == 0 || kinds[ki].icount == 0) ki = 0;
         kind[k] = kinds[ki];
-        struct { uint32_t palette, count, dst; float inset; uint32_t src; } pc{ uint32_t(c.palette), kind[k].vcount, k * body_rt_verts_, kInset, kind[k].vfirst };
+        static const int kHeadBone = body_bone("Head"), kFaceLast = body_bone("RightBrow");      // (the face's front pulled in deeper - skin_rt.comp)
+        struct { uint32_t palette, count, dst; float inset; uint32_t src, head, face_last; } pc{ uint32_t(c.palette), kind[k].vcount, k * body_rt_verts_, kInset, kind[k].vfirst,
+                                                                                    uint32_t(kHeadBone < 0 ? 0xFFFF : kHeadBone), uint32_t(kFaceLast < 0 ? 0 : kFaceLast) };
         vkCmdPushConstants(cmd, body_rt_layout_, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
         vkCmdDispatch(cmd, (kind[k].vcount + 63u) / 64u, 1, 1);
     }

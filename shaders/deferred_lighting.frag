@@ -558,6 +558,7 @@ void dl_main() {
     float eye_ao = 1.0;
     if (material_id == 9)  { hair_T = people_tangent_decode(N, g1.b); roughness = kPeopleHairRough; }
     if (material_id == 10) { eye_ao = g1.b; roughness = kPeopleCorneaRough; }
+    if (material_id == 17) { eye_ao = g1.b; roughness = kPeopleMouthRough; }      // (the mouth's inside: its occlusion, as the eye's)
     if (material_id == 15) roughness = bm_setup(N, g1.b);      // (brushed metal: metal_finish_light.glsl)
     // ASPHALT ON A MESH (16; road_mesh.glsl, cube.frag): lit as the road the ground draws - Lambert, and what
     // asphalt mirrors of the sun and the sky by road_sheen (the ground's own formula) in place of the plain highlight.
@@ -672,7 +673,7 @@ void dl_main() {
     // alpha=1/255 for some interpolated cases), and the lighting block
     // multiplies by zero albedo and emits true black. Treat near-zero
     // albedo as "no real gbuffer write here" and pass scene_color.
-    if (!lv_lit_material(material_id) ||          // (9 hair, 10 an eye, 11 cloth: lit here - people.glsl; 12, 13 car paint; 14 a road sign's face)
+    if (!lv_lit_material(material_id) ||          // (9 hair, 10 an eye, 11 cloth, 17 the mouth's inside: lit here - people.glsl; 12, 13 car paint; 14 a road sign's face)
         dot(g0.rgb, vec3(1.0)) < 1e-4) {
         // alpha 0 = geometry: carries exact sky COVERAGE through DLSS
         // (sky pixels keep 1, FX multiply it down to transmittance).
@@ -1810,6 +1811,9 @@ void dl_main() {
     // An eye (material 10): the lids and the corners hold back the sky and its reflection
     // (people.glsl people_eye: the occlusion in gbuffer1.b).
     if (material_id == 10) { spec_ambient *= eye_ao; ambient_term *= eye_ao; }
+    // The mouth's inside (17, people.glsl people_in_mouth): only what comes in through the lips - the sky's light and
+    // its reflection (twice: the reflection needs the open sky in one direction)
+    if (material_id == 17) { spec_ambient *= eye_ao * eye_ao; ambient_term *= eye_ao; }
     if (cpaint) ambient_term *= 1.0 - cc_Fe;      // (car paint: what the coat reflects does not reach the paint)
     // Cloth (11): the sky's and the ground's light as a sheen instead of the plain reflection -
     // the sheen colour (people_light.glsl) times the lobe's directional albedo, which rises toward
@@ -2015,6 +2019,9 @@ void dl_main() {
         sun_term = sunE * lit * (diff_albedo * (1.0 - Fe) * wrap * mix(1.0, eye_ao, 0.5) +
                                  vec3(spec * Fe * kPI * ndl * term_fade * eye_ao));
     }
+    // (the sun into the mouth: the traced copy of a head has its mouth shut and is looked through so close to the face -
+    //  nothing shadows the inside, it stood in full sun beside a shaded cheek. Only what the opening lets in, cubed)
+    if (material_id == 17) sun_term *= eye_ao * eye_ao * eye_ao;
     if (material_id == 4 || material_id == 9) {
         vec3  sunE = scene.sun_color.rgb * scene.sun_color.a * sun_gate * sun_tint;
         float lit  = 1.0 - shadow;
@@ -2293,6 +2300,8 @@ void dl_main() {
     // Under a low sun that was twice the ground's (the ruler, 2026-12-04: 0.120 beside 0.063) - a mesh road glowed
     // pink beside a dark one. A mesh's asphalt takes the ground's estimate; what stands near it is in the occlusion.
     if (road_mesh) gi_indirect = road_sky(N) * (pow(ao, max(scene.ambient.w, 0.5)) * scene.rt_params2.x);
+    // (the mouth's inside, 17: the sky's fill, the bounce and the lamps, too, only as far as they come in through the lips)
+    if (material_id == 17) { sky_fill *= eye_ao; gi_indirect *= eye_ao; point_term *= eye_ao; }
     vec3 lit = sun_term + point_term +
                (ambient_term + spec_ambient + sky_fill + diff_albedo * gi_indirect) * people_shade;
     // ASPHALT ON A MESH: the ground's last two steps (terrain_rm_main_gi.glsl "Final-colour AO multiplier" and

@@ -32,6 +32,11 @@ layout(push_constant) uniform PC {
 layout(set = 0, binding = 33, std430) readonly buffer BonePalette {
     vec4 bone_rows[];          // three rows per bone
 };
+// THE FACE SHAPES (2026-12-07; people/face_morph.cpp, face_morph.comp): per vertex of a shaped full-detail head three
+// vec4 - position delta, normal delta, last frame's position delta - from pc.grass_params.w - 1 (0: not shaped).
+layout(set = 0, binding = 77, std430) readonly buffer FaceMorph {
+    vec4 face_morph[];
+};
 
 layout(location = 0) out vec3 vNormal;
 layout(location = 1) flat out vec3 vColor;
@@ -50,6 +55,20 @@ void main() {
     const float bone[4] = float[4](inSkinA.x, inSkinA.y, inSkinA.z, inSkinB.x);
     const float weight[4] = float[4](inSkinB.y, inSkinB.z, inSkinC.x, inSkinC.y);
     vec4 rest = vec4(inPosition, 1.0);
+    vec3 rest_n = inNormal;
+    // (inside the mouth: the normal is stored 1 + 4 c long, c how deep - make_people.py mouth_cavity; carried to people.glsl
+    //  as vObjectNormal's length - its other readers normalise it)
+    const float cavity = clamp((length(inNormal) - 1.0) * 0.25, 0.0, 1.0);
+    vec4 rest_prev = rest;          // (last frame's rest pose: a shaped face moved in it - the motion vectors)
+    const int fm = int(pc.grass_params.w + 0.5) - 1;
+    if (fm >= 0) {
+        // a shaped face: its deltas, in the drawn mesh's metres (face_morph.comp), then skinned as everything else.
+        // The hand-made pushes below are left out for it: the shapes have the expression.
+        const int b = fm + gl_VertexIndex * 3;
+        rest.xyz += face_morph[b].xyz;
+        rest_n += face_morph[b + 1].xyz;
+        rest_prev.xyz += face_morph[b + 2].xyz;
+    }
     // (The two reshapings below are written in the MODEL's metres - make_people.py's. The mesh
     //  is drawn at the soldier's scale, player_body.cpp body_scale_ = the player's eye height /
     //  the model's = 0.904: into the model's metres here, back after them. Keep in step.)
@@ -63,7 +82,7 @@ void main() {
     // face toward -z): the mouth's corners at (+-0.027, 1.699, -0.158), the cheeks, the wings of
     // the nose, the upper lip, the brows' inner ends at (+-0.014, 1.795, -0.165). Each is a soft
     // push that dies away within two or three centimetres. Jaw, lids and brows' height are bones.
-    if (pc.grass_params.x < -0.5 && rest.y > 1.62 && rest.y < 1.86 && rest.z < -0.085) {
+    if (fm < 0 && pc.grass_params.x < -0.5 && rest.y > 1.62 && rest.y < 1.86 && rest.z < -0.085) {
         float v = -pc.grass_params.x - 1.0;
         float f0 = mod(v, 64.0), f1 = mod(floor(v / 64.0), 64.0), f2 = mod(floor(v / 4096.0), 64.0), f3 = floor(v / 262144.0);
         float smile = f0 / 31.5 - 1.0, wide = f1 / 31.5 - 1.0, furrow = f2 / 31.5 - 1.0;
@@ -96,6 +115,7 @@ void main() {
         rest.xyz += vec3(sx * d.x, d.y, d.z);
     }
     rest.xyz *= kBodyScale;
+    if (fm < 0) rest_prev = rest;
     vec3 p = vec3(0.0), n = vec3(0.0);
     for (int k = 0; k < 4; ++k) {
 
@@ -104,7 +124,7 @@ void main() {
         const int r = base + int(bone[k] + 0.5) * 3;
         const vec4 r0 = bone_rows[r], r1 = bone_rows[r + 1], r2 = bone_rows[r + 2];
         p += vec3(dot(r0, rest), dot(r1, rest), dot(r2, rest)) * w;
-        n += vec3(dot(r0.xyz, inNormal), dot(r1.xyz, inNormal), dot(r2.xyz, inNormal)) * w;
+        n += vec3(dot(r0.xyz, rest_n), dot(r1.xyz, rest_n), dot(r2.xyz, rest_n)) * w;
     }
     n = normalize(n);
     // The same vertex in last frame's pose: a moving arm has motion of its own, not only the body's.
@@ -116,7 +136,7 @@ void main() {
             const float w = weight[k];
             if (w <= 0.0) continue;
             const int r = pbase + int(bone[k] + 0.5) * 3;
-            p_prev += vec3(dot(bone_rows[r], rest), dot(bone_rows[r + 1], rest), dot(bone_rows[r + 2], rest)) * w;
+            p_prev += vec3(dot(bone_rows[r], rest_prev), dot(bone_rows[r + 1], rest_prev), dot(bone_rows[r + 2], rest_prev)) * w;
         }
     }
 
@@ -130,7 +150,7 @@ void main() {
     vUv = inUv;
     vTexParams = pc.tex_params;
     vObjectPos = p;
-    vObjectNormal = n;
+    vObjectNormal = n * (1.0 + 4.0 * cavity);
     vVegInfo = vec4(0.0);
     vPrevClip = pc.prev_mvp * vec4(p_prev, 1.0);
 }

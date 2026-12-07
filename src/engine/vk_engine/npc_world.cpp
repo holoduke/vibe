@@ -1406,7 +1406,7 @@ void VulkanEngine::npc_tick(float dt) {
     }
     // VIBE_NPC_CAM=<who>[,<metres>[,<degrees>[,<height>]]]: the eye is put beside somebody and
     // stays with them (tests and captures; use it with VIBE_TEST_HOLD). <who>: bar, table (eat,
-    // talk), counter, look, walk or walk<0..7> (the way of walking), run, driver (a car that
+    // talk), counter, bartender, look, walk or walk<0..7> (the way of walking), run, driver (a car that
     // drives), car<k> (a driving car of kind k, npc/car_kinds.h), bus (the shuttle bus), desk, point, group, watch, tech (the pavilion's and the pad's people), id<n>
     // (w-<who>: a woman who fits - the builds' captures, player_body.cpp people_look.) The
     // nearest to where the game started that fits. <degrees>: 0 looks them
@@ -1435,6 +1435,7 @@ void VulkanEngine::npc_tick(float dt) {
             if (v.kind == npc::Kind::Car) return v.pose == npc::Pose::Drive && std::abs(v.speed) > 3.0f && (w == "driver" || (w.rfind("car", 0) == 0 && w.size() > 3 && npc::car_kind(v.look) == std::atoi(w.c_str() + 3)) || (w == "police" && (v.style & npc::kCarPolice)) || (w == "passing" && (v.style & npc::kCarOvertaking)));
             if (v.hidden) return false;
             if (w.rfind("id", 0) == 0) return int(v.id) == std::atoi(w.c_str() + 2);
+            if (w == "bartender") return v.kind == npc::Kind::Person && (v.pose == npc::Pose::Stand || v.pose == npc::Pose::Work) && v.style == 12;    // (the beach bar's: face close-ups, VIBE_FACE_CAM)
             if (v.act != npc::Act::None) return false;
             if (w == "bar") return v.pose == npc::Pose::Sit && v.style == 1;
             if (w == "table") return v.pose == npc::Pose::Sit && (v.style == 2 || v.style == 3);
@@ -1478,8 +1479,43 @@ void VulkanEngine::npc_tick(float dt) {
             glm::vec3 feet = v.pos;
             if (sits) feet.y -= float(npc::kSeatHeightCm[v.style == 1 ? 1 : 0]) * 0.01f;
             const float a = v.yaw + glm::radians(ang);
-            const glm::vec3 eye = feet + glm::vec3(std::sin(a) * dist, up, -std::cos(a) * dist);
-            const glm::vec3 d = glm::normalize(feet + glm::vec3(0.0f, aim > 0.0f ? aim : (sits ? 0.95f : 1.05f), 0.0f) - eye);
+            glm::vec3 eye = feet + glm::vec3(std::sin(a) * dist, up, -std::cos(a) * dist);
+            glm::vec3 d = glm::normalize(feet + glm::vec3(0.0f, aim > 0.0f ? aim : (sits ? 0.95f : 1.05f), 0.0f) - eye);
+            // VIBE_FACE_CAM=<metres>[,<degrees>[,<up>]] (with VIBE_NPC_CAM choosing who): the eye in front of that person's FACE as it
+            // is drawn - from the head's pose, not the agent's yaw - looking at the point between the eyes and the mouth; no
+            // collision (fly mode). <degrees>: round the head, + to the person's left; <up>: metres above that point. Face close-ups.
+            if (static const char* fc = std::getenv("VIBE_FACE_CAM"); fc && v.kind == npc::Kind::Person) {      // VIBE_FACE_CAM=<m>[,<deg>[,<up>]]: with VIBE_NPC_CAM, the eye face-on before that person's face, no collision
+                float fd = 0.6f, fa = 0.0f, fu = 0.0f;
+                std::sscanf(fc, "%f,%f,%f", &fd, &fa, &fu);
+                const int hb = body_bone("Head"), el = body_bone("LeftEye"), er = body_bone("RightEye");
+                for (const MpAvatar& av : npc_bodies_) {
+                    if (av.id != uint32_t(v.id) + 1u || av.pose_rows.size() < body_bones_.size() * 3 || hb < 0 || el < 0 || er < 0) continue;
+                    const PersonLook lk = people_look(av.person, av.dress);
+                    const glm::mat4 M = av.model * glm::scale(glm::mat4(1.0f), glm::vec3(lk.width, lk.height, lk.width));
+                    auto posed = [&](int bone, glm::vec3 p) {      // (a rest-pose point carried by a bone's palette rows, then into the world)
+                        const glm::vec4* r = &av.pose_rows[size_t(bone) * 3];
+                        const glm::vec4 q(p, 1.0f);
+                        return glm::vec3(M * glm::vec4(glm::dot(r[0], q), glm::dot(r[1], q), glm::dot(r[2], q), 1.0f));
+                    };
+                    const glm::vec3 eyes = 0.5f * (posed(el, body_bones_[size_t(el)].head) + posed(er, body_bones_[size_t(er)].head));
+                    const glm::vec3 hp = body_bones_[size_t(hb)].head;
+                    // (the face looks toward -z in the rest pose - cube_skin.vert; its up is +y)
+                    // (level: the head's facing on the ground plane - a head bent over the counter put the eye under the chin)
+                    glm::vec3 fwd = posed(hb, hp + glm::vec3(0.0f, 0.0f, -0.1f)) - posed(hb, hp);
+                    fwd.y = 0.0f;
+                    fwd = glm::dot(fwd, fwd) > 1e-8f ? glm::normalize(fwd) : glm::vec3(std::sin(v.yaw), 0.0f, -std::cos(v.yaw));
+                    const glm::vec3 upv(0.0f, 1.0f, 0.0f);
+                    const glm::vec3 target = eyes - upv * 0.035f;
+                    const float ra = glm::radians(fa);
+                    const glm::vec3 side = glm::normalize(glm::cross(upv, fwd));          // (the person's left)
+                    eye = target + (fwd * std::cos(ra) + side * std::sin(ra)) * fd + glm::vec3(0.0f, fu, 0.0f);
+                    d = glm::normalize(target - eye);
+                    fly_mode_ = true;
+                    static bool said = false;
+                    if (!said) { said = true; log::infof("[face] face cam on person %u: face at (%.2f, %.2f, %.2f) looking (%.2f, %.2f, %.2f)", av.id - 1u, target.x, target.y, target.z, fwd.x, fwd.y, fwd.z); }
+                    break;
+                }
+            }
             player_.position = eye - (player_.eye_position() - player_.position);
             player_.velocity = glm::vec3(0.0f);
             player_.yaw = std::atan2(d.x, -d.z);
@@ -2570,6 +2606,9 @@ void VulkanEngine::npc_pose(float dt) {
             const int emo = tp ? std::clamp(tp->emotion, 0, kEmotionN - 1) : npc_emotion(v, a.id, double(frame_number_) / 60.0, near_[k].d < 6.0f);
             face_toward(a, kEmotions[emo], std::max(dt, 1e-3f));
             in.face_jaw = std::max(a.face[5], 0.0f); in.face_brow = a.face[6]; in.face_lid = a.face[7];
+            // (a face among the nearest full-detail ones: jaw, brows and lids are its face shapes - people/face_morph.cpp;
+            //  a spoken line's jaw and brows stay on the bones)
+            if (face_morph_drives(a.id)) { in.face_jaw = 0.0f; in.face_brow = 0.0f; in.face_lid = 0.0f; }
             if (tp) {      // (speaking: the jaw and the lips' width follow the line's letters - game/dialog.h mouth_at; the brows lift on it)
                 in.face_jaw += tp->jaw; in.face_brow += tp->brow;
                 a.face_pack = face_pack_of(a.face[0], std::clamp(a.face[1] + tp->wide, -1.0f, 1.0f), a.face[2], a.face[3], a.face[4]);

@@ -6,12 +6,15 @@
 //                             from the STORED normal (so writer and reader build the same frame)
 //   material 10 the eye  .b = the eye's occlusion (lids, corners); the cornea's roughness is fixed
 //   material 11 cloth    .b = roughness (the sheen is lit in the deferred pass)
+//   material 17 the mouth's inside .b = its occlusion (the lips' opening lets little in: sun, sky and its
+//                             reflection held back - people.glsl people_in_mouth); its roughness is fixed
 // gbuffer1 is A2B10G10R10: the octahedral normal in .xy (10 bits each), .b 10 bits.
 #ifndef VIBE_PEOPLE_GBUF_GLSL
 #define VIBE_PEOPLE_GBUF_GLSL
 
 const float kPeopleCorneaRough = 0.035;     // a wet cornea (the eye: material 10)
 const float kPeopleHairRough   = 0.42;      // hair cards and painted hair (material 9)
+const float kPeopleMouthRough  = 0.85;      // the mouth's inside (material 17)
 
 vec3 people_octa_decode(vec2 e) {           // (deferred_lighting.frag octa_decode, the same steps)
     e = e * 2.0 - 1.0;

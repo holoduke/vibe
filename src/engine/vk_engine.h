@@ -1463,6 +1463,17 @@ private:
     PeopleState* people_ = nullptr;
     void init_people();
     void destroy_people();
+    // Face shapes (people/face_morph.cpp, state/face_morph.h; 2026-12-07): the nearest full-detail heads reshaped by
+    // 52 face units on the GPU before they are skinned. Binding 77 of the scene set exists from the start.
+    struct FaceMorphState;
+    FaceMorphState* face_morph_ = nullptr;
+    void face_morph_create_output();                  // (descriptors.cpp) the state, the output buffer, binding 77
+    void face_morph_destroy_output();
+    void init_face_morph();                           // (init_people) the heads' shapes from their files, the pass
+    void destroy_face_morph();
+    void face_morph_dispatch(VkCommandBuffer cmd);    // (frame.cpp, after the poses, before any draw) this frame's faces
+    float face_morph_gp_w(uint32_t avatar_id) const;  // pc.grass_params.w for that avatar's level-0 head (0 = not shaped)
+    bool face_morph_drives(uint32_t avatar_id) const; // its jaw, brows and lids are shapes, not bones (npc_world.cpp)
     // Light under the skin: a screen-space blur of the lit skin pixels (skin_blur.cpp, shaders/skin_blur.frag).
     struct SkinBlurState;
     SkinBlurState* skin_blur_ = nullptr;

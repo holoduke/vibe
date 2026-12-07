@@ -1,0 +1,48 @@
+#pragma once
+// FACE SHAPES on the GPU (people/face_morph.cpp; the data: engine/face_morph_data.h; docs/ARCHITECTURE.md
+// "Face shapes"). Private to face_morph.cpp - vk_engine.h holds a pointer.
+//
+// Every frame the nearest kSlots people drawn with a full-detail head (mesh level 0) get a slot: their 72 weights
+// (52 face units + 16 tongue + 4 spare), this frame's and last frame's, go into `weights`; face_morph.comp sums each
+// head vertex's sparse deltas into `out` - per vertex three vec4: position delta, normal delta, LAST frame's
+// position delta (the motion vectors). cube_skin.vert adds them to the rest pose before skinning (scene binding 77,
+// pc.grass_params.w = 1 + the head's first vec4). Both buffers have one region per frame in flight.
+#include "engine/vk_engine.h"
+#include "engine/face_morph_data.h"
+#include "engine/vk_engine/state/people.h"
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace vibe {
+
+struct VulkanEngine::FaceMorphState {
+    static constexpr uint32_t kSlots = 4;          // faces shaped a frame (the nearest)
+    static constexpr uint32_t kMaxVerts = 8192;    // a full-detail head has ~6.5k vertices
+    static constexpr uint32_t kBinding = 77;       // in the scene set (descriptors.cpp)
+    struct Head { uint32_t vbase = 0, vcount = 0; bool ok = false; };
+    Head heads[kPeopleHeads];
+    size_t entries = 0, bytes = 0;                 // all heads' (log)
+    VkBuffer      off_buf = VK_NULL_HANDLE, ent_buf = VK_NULL_HANDLE, w_buf = VK_NULL_HANDLE, out_buf = VK_NULL_HANDLE;
+    VmaAllocation off_alloc = nullptr, ent_alloc = nullptr, w_alloc = nullptr, out_alloc = nullptr;
+    float*        w_map = nullptr;
+    VkDescriptorSetLayout set_layout = VK_NULL_HANDLE;
+    VkDescriptorPool pool = VK_NULL_HANDLE;
+    VkDescriptorSet  set = VK_NULL_HANDLE;
+    VkPipelineLayout layout = VK_NULL_HANDLE;
+    VkPipeline       pipe = VK_NULL_HANDLE;
+    VkShaderModule   module = VK_NULL_HANDLE;
+    struct Slot {
+        uint32_t id = 0;                           // the avatar's (MpAvatar::id), 0 = free
+        int head = -1;
+        float w[facemorph::kWeights]{}, w_prev[facemorph::kWeights]{};
+        float gp_w = 0.0f;                         // this frame's pc.grass_params.w (0: not shaped this frame)
+    };
+    Slot slots[kSlots];
+    uint32_t nearest_id = 0;                       // the face the test hooks drive (the nearest shaped one)
+    uint64_t test_start = ~uint64_t(0);            // (the talk demo's clock: frames)
+    std::vector<facemorph::VisemeKey> talk;
+};
+
+} // namespace vibe

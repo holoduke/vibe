@@ -392,6 +392,7 @@ add_library(vibe_core STATIC
     tools/third_party/bc7enc/bc7decomp.cpp
     tools/third_party/bc7enc/rgbcx.cpp
     src/engine/seg_pack.cpp
+    src/engine/face_morph_data.cpp
     src/engine/frustum.cpp
     src/engine/gpu_particles.cpp
 )
@@ -570,6 +571,7 @@ add_library(vibe_engine STATIC
     src/engine/vk_engine/places/signals.cpp
     src/engine/vk_engine/places/gates.cpp
     src/engine/vk_engine/people/sharks.cpp
+    src/engine/vk_engine/people/face_morph.cpp
     src/engine/vk_engine/places/doors.cpp
     src/engine/vk_engine/render/post.cpp
     src/engine/vk_engine/render/post_fx.cpp

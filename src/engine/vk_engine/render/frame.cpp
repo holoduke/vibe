@@ -394,6 +394,8 @@ void VulkanEngine::begin_frame_commands(FrameData& frame, uint32_t gpu_query_slo
     prof_mark(frame.command_buffer, "uploads_tlas");
     weather_shelter_dispatch(frame.command_buffer);   // what is over the ground round the player, for the rain (weather_shelter.cpp)
     prof_mark(frame.command_buffer, "weather_shelter");
+    face_morph_dispatch(frame.command_buffer);        // the nearest faces' shapes, before any draw skins them (people/face_morph.cpp)
+    prof_mark(frame.command_buffer, "face_morph");
     // GPU vegetation: cull + LOD-select every instance, fill indirect draws.
     // Where the camera is on the planet's map, the water level and the snow: for the ground seen from high up (compose.frag planet_surface).
     if (exposure_buf_) {

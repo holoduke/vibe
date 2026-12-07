@@ -1,0 +1,47 @@
+#version 460
+
+// FACE SHAPES (people/face_morph.cpp, state/face_morph.h; 2026-12-07). One head of the nearest few: every vertex sums
+// its sparse face-unit deltas (engine/face_morph_data.h: per vertex a list of (key, half position delta, half normal
+// delta)) by this frame's weights and by last frame's, into three vec4 a vertex: position delta, normal delta, last
+// frame's position delta. cube_skin.vert adds them to the rest pose before it skins (scene binding 77).
+
+layout(local_size_x = 64) in;
+
+layout(set = 0, binding = 0, std430) readonly buffer Offsets { uint off[]; };      // per vertex of all heads, + 1 each
+layout(set = 0, binding = 1, std430) readonly buffer Entries { uvec4 ent[]; };     // x: key | half dp.x << 16, y: dp.y dp.z, z: dn.x dn.y, w: dn.z
+layout(set = 0, binding = 2, std430) readonly buffer Weights { float wts[]; };     // per slot: 72 now, 72 last frame
+layout(set = 0, binding = 3, std430) writeonly buffer Out { vec4 o[]; };
+
+layout(push_constant) uniform PC {
+    uint  vbase;        // the head's first entry in off[] (its vertex 0)
+    uint  count;        // its vertices
+    uint  out_base;     // its first vec4 in o[]
+    uint  wbase;        // its first weight in wts[]
+    float scale;        // the model's metres -> the drawn mesh's (player_body.cpp body_scale_)
+} pc;
+
+shared float w_now[72], w_prev[72];
+
+void main() {
+    const uint l = gl_LocalInvocationID.x;
+    for (uint k = l; k < 72u; k += 64u) { w_now[k] = wts[pc.wbase + k]; w_prev[k] = wts[pc.wbase + 72u + k]; }
+    barrier();
+    const uint i = gl_GlobalInvocationID.x;
+    if (i >= pc.count) return;
+    const uint a = off[pc.vbase + i], b = off[pc.vbase + i + 1u];
+    vec3 dp = vec3(0.0), dn = vec3(0.0), pp = vec3(0.0);
+    for (uint e = a; e < b; ++e) {
+        const uvec4 q = ent[e];
+        const uint key = q.x & 255u;
+        const float wn = w_now[key], wp = w_prev[key];
+        if (wn == 0.0 && wp == 0.0) continue;
+        const vec3 d = vec3(unpackHalf2x16(q.x).y, unpackHalf2x16(q.y));
+        dp += wn * d;
+        pp += wp * d;
+        dn += wn * vec3(unpackHalf2x16(q.z), unpackHalf2x16(q.w).x);
+    }
+    const uint o0 = pc.out_base + i * 3u;
+    o[o0] = vec4(dp * pc.scale, 0.0);
+    o[o0 + 1u] = vec4(dn, 0.0);
+    o[o0 + 2u] = vec4(pp * pc.scale, 0.0);
+}
