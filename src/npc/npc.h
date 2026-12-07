@@ -293,6 +293,10 @@ public:
     // can be taken now (it drives, or it is gone).
     bool take_car(int id);
     bool can_take_car(int id) const;
+    // TALKING (the authority's; 2026-12-07, vk_engine/people/talk.cpp): that person stops where it is, stands and
+    // turns to `face` (a player's head) and does nothing else until let go (on = false) - then its day goes on from
+    // where it stopped. False: not a person of this world.
+    bool hold(int id, bool on, glm::vec3 face = glm::vec3(0.0f));
     // The players on foot (where their feet are; the authority's, given every frame): a car
     // does not drive into them - on the road it brakes in good time and waits while one stands
     // on its lane, on the site it waits as it does for its own people.

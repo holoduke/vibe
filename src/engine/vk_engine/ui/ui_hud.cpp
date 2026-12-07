@@ -28,8 +28,9 @@ namespace vibe {
 // a mode (0 on foot, 1 driving, 2 riding, 3 rocket view, 4 full screen, 5 getting in or out) for a look at its set.
 HudMode VulkanEngine::hud_mode() const {
     static const char* forced = std::getenv("VIBE_TEST_HUD_MODE");
-    if (forced) return HudMode(std::clamp(std::atoi(forced), 0, 5));
+    if (forced) return HudMode(std::clamp(std::atoi(forced), 0, 6));
     if (map_is_open()) return HudMode::FullScreen;        // (the full map: ui_map.cpp)
+    if (talk_active()) return HudMode::Talk;              // (talking to somebody: people/talk.cpp)
     if (rocket_.cam) return HudMode::RocketView;
     if (car_entry_busy()) return HudMode::Boarding;
     if (jeep_driving() || pilot_flying()) return HudMode::Driving;

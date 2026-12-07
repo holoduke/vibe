@@ -14,6 +14,7 @@ enum class HudMode : int {
     RocketView,     // the camera that rides along with the rocket: the rocket's HUD alone
     FullScreen,     // a view that covers the world (a map, a photo mode): nothing of the game HUD
     Boarding,       // getting into or out of a car (car_entry.cpp): the hands on the door - no weapon, no crosshair
+    Talk,           // talking to somebody (people/talk.cpp): the film camera, subtitles - nothing of the game HUD; the body is drawn
 };
 
 struct HudSet {
@@ -48,6 +49,12 @@ constexpr HudSet hud_set_for(HudMode m) {
     case HudMode::RocketView:
         s.health = false; s.weapon = false; s.crosshair = false; s.status = false;
         s.target_bar = false; s.edit = false; s.vehicle = false; s.viewmodel = false;
+        s.minimap = false;
+        s.cash = false;
+        break;
+    case HudMode::Talk:
+        s.health = false; s.weapon = false; s.crosshair = false; s.status = false;
+        s.target_bar = false; s.edit = false; s.rocket = false; s.vehicle = false;
         s.minimap = false;
         s.cash = false;
         break;

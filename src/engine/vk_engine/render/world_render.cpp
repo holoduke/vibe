@@ -131,6 +131,7 @@ VulkanEngine::FrameView VulkanEngine::compute_frame_view() {
         aim_zoom_ += ((body_aim_ ? 1.0f : 0.0f) - aim_zoom_) * (1.0f - std::exp(-dtz / 0.07f));
         view_fov_deg_ = glm::mix(base_fov, aim_fov, glm::smoothstep(0.0f, 1.0f, aim_zoom_));
         view_fov_deg_ = std::min(view_fov_deg_ + jeep_fov_extra() + view_shake_out_.fov_deg, 115.0f);       // (driving: a little wider with speed and the boost - jeep.cpp)
+        if (tps_view) { glm::vec3 te; glm::mat4 tv; float tf = 0.0f; if (talk_view(te, tv, tf)) view_fov_deg_ = tf; }      // (a talk's film camera: its lens - people/talk.cpp)
     }
 #ifdef VIBE_REVZ
     // (reversed depth: the same two planes the other way round - the near plane at 1, the far at 0. The

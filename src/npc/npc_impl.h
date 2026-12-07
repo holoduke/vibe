@@ -127,6 +127,7 @@ struct Agent {
     bool bus = false; int bus_next = 0, bus_at = -1, bus_last = -1; float bus_wait = 0.0f, bus_dwell = 0.0f, bus_held = 0.0f, bus_push = 0.0f; uint32_t bus_seats = 0u;
     float stall_t = 0.0f, stall_d = 1e9f;        // how long it has not come nearer its target, and the nearest it was
     float aside = 0.0f; glm::vec2 aside_dir{0.0f}; float aside_go = 0.0f;   // STEPPING ASIDE for a car that waits for him (step_aside): seconds yet, which way, metres still to go
+    bool talk_hold = false; glm::vec3 talk_to{0.0f};   // TALKING to a player (World::hold, 2026-12-07): stands, turned to talk_to; its day waits
     uint8_t act = 0; float act_t = 0.0f; glm::vec3 aim{0.0f};      // an Act in progress (npc.h)
     glm::vec3 from{0.0f}; float settle = 1.0f;   // sitting down: where it stood, and how far down it is (0..1)
     uint8_t b_who = 0; uint16_t b_num = 0; bool b_away = false, b_leave = false;      // THE BEACH: who he is there (beachday::Who) and his number; at home; on his way home

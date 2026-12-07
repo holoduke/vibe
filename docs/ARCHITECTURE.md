@@ -198,6 +198,7 @@ its local variables and are not self-contained.
 | A power line (where it runs, a new line, a substation); the towers' rule, spans, clearances; how wires are drawn | data: `assets/world/home.powerlines`; rules: `engine/power_line.h` (`parse`, `place`, `Catenary`, `rule_of`; tests `[power]`); towers, yards: `tools/power/make_pylons.py`; engine: `vk_engine/places/power_lines.cpp` (`power_lines_fx`: the ribbons; `kWirePx`, `kWireReach`), `shaders/fx_ribbon.frag` kind 16 |
 | The airfield (runway, hangar, tower, operations building, gate, fence; its ground, people, based aircraft) | model: `tools/airfield/make_airfield.py`; place and ground: `engine/airfield.h` + `shaders/world_map.glsl wm_airfield` (keep in step); engine: `vk_engine/places/airfield.cpp` - section "The airfield" |
 | The plane spotters' viewpoint at the hill track's end (the food caravan, buying at its counter, the spotters, the parked cars) | a place PACKAGE: `assets/places/spotting/` (made by `tools/spotting/make_spotting.py`: model, sidecar, nav, level block); numbers both sides need: `engine/spotting.h` (tests `[spotting]`); behaviour: `vk_engine/places/spotting.cpp` (E at the counter, the HUD, the one wallet `player_cash()` in `race_game.cpp`); people: `npc_world.cpp` (add_site of the package's nav), roles `Spotter` / `Vendor` and items `Binoculars` / `Camera` (`npc_people.cpp`, `npc_world.cpp` carry::); cars: `jeep.cpp` "THE SPOTTERS' CARS" - section "The airfield round (2026-12-07)" |
+| Talking to people (E at the beach-bar keeper: dialogue, film camera, subtitles, choices, the drink served) | words: `assets/world/*.dialog` (format and runner `game/dialog.h`, shots `game/film_shot.h`, tests `[dialog]`); engine side `vk_engine/people/talk.cpp`, state `state/talk.h`; the person's pose and face `npc_world.cpp` (`talk_person`), held by `npc::World::hold` - section "Talking to people (2026-12-07)" |
 | The airfield's staff car park (commuters who live there park and walk to the operations building, the tower, the hangar) | layout: `engine/airfield.h` kStaff* + `make_airfield.py staff_car_park` (keep in step); lanes, bays, walks: `npc_world.cpp commute_setup`; a home's own car park: `npc/commute.cpp` "HOME'S OWN CAR PARK" (`CommuteSetup::Bay::home`, tests `[staff]`) |
 | Loading screen | "The loading screen" below: `loader_screen.cpp`, `loader_early.cpp`, `engine/load_progress.h`; art in `assets/loader/` made by `tools/splash/make_splash.py` |
 | Key bindings and the controller | `src/engine/window.cpp` (`Action`, `InputBindings`: reads keys, mouse and gamepad into one `InputFrame`; the controller's layout per mode - on foot, driving, flying - `game/pad_map.h`), `vk_engine.cpp` `run()` (acts on it), `ui_menu.cpp` Controls tab (rebinding; saved as `bind_key_*` / `bind_pad_*`) |
@@ -6964,3 +6965,24 @@ over the access road into the junction. **Protocol 47.**
 - NOT checked: a LAN client (protocol 47: one boom more by name, nothing else on the wire changes shape); a player's car
   in the staff lane (the boom rises for any vehicle - it checks no badge); the garage's merge lane (`staff-lane-out`)
   was not seen used in these runs; the guard in the booth was not looked at from close by.
+
+## Talking to people (2026-12-07)
+
+- (2026-12-07) **Dialogue with film cuts** (the owner: walk up to the beach-bar keeper, E, "Hello stranger, how can I help you?",
+  three choices, the camera cutting film-style on each line). *Words*: `assets/world/tideline.dialog` - a plain text format
+  (`dialog / who / name / role / start`, then `node` blocks of `say / mood / gesture / shot / sound / hold`,
+  `choice <text> [| <note>] -> <node>`, `next`, `pay <n> [else <node>]`, `cash`, `serve`, `end`); parsed and checked by
+  `game/dialog.h` (every reference exists, an end is reachable; tests `[dialog]`). The drinks are the menu boards' own
+  (`tools/beach/make_beach.py`), paid from the one wallet `player_cash()`. *Camera* (`game/film_shot.h`): over the player's
+  shoulder, close-up, reverse, two-shot, wide - all on one side of the 180-degree line chosen at the start by ray room,
+  the face framed on the upper third, pulled in front of walls by a ray, 0.8 s eased blend in and out, a slight handheld
+  drift, a cut resets the upscaler's history. Letterbox to 2.39:1, depth of field focused on the face (`g.dof.z` given
+  to `exposure.comp`'s autofocus), the world's sound ducked to 0.62 (`pilot.cpp` duck), a soft key + fill sprite light on
+  her face (`lights.cpp`). *Her*: held by `npc::World::hold` (stops, turns to the player, her day waits); eyes on the
+  player, the line's gesture (`anim::Gesture` Talk / Point / Wave / Shift, a nod or laugh through the look target), the
+  line's mood as the face's emotion, jaw and lip width from the text's letters (`dialog.h mouth_at`); the serve: back bar
+  mixing (`wk_mix`), back with a cup, the right hand out to the counter, a glass prop stays there until the player walks
+  off. *UI*: subtitles with the speaker's name, typed out on the mouth's clock; choices in the pause menu's look (mouse,
+  1-4, up/down + A / Enter); Esc / pad B leave. *Multiplayer*: local only; on a client the host is NOT told she is busy
+  (no message for it) - she may walk off and the talk ends. Hooks: `VIBE_TEST_TALK`, `VIBE_TEST_TALK_PICK`,
+  `VIBE_TEST_TALK_SHOTS`, `VIBE_LOG_TALK`.

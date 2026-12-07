@@ -58,6 +58,7 @@ namespace vibe { glm::vec3 places_origin_power(); }      // (power_station.cpp)
 
 #include "engine/vk_engine/state/beach_party.h"      // (the beach bar's evening: the beat its dancers follow)
 #include "engine/bar_crowd.h"                         // (the bar's crowd: dance clips on the beat, groups that talk)
+#include "engine/vk_engine/state/talk.h"              // (the person talked to: people/talk.cpp)
 
 namespace vibe {
 bool beach_sound_place(glm::vec3& p);                                                                    // (places/beach.cpp)
@@ -145,14 +146,19 @@ int npc_emotion(const npc::View& v, uint32_t id, double now, bool player_close) 
 
 // Eases an avatar's face toward an expression and packs the mouth's part for the shader: four
 // values of 6 bits (smile, wide, furrow as -1 .. 1; cheek and nose as 3 bits each), plus 1.
+inline float face_pack_of(float smile, float wide, float furrow, float cheek, float nose) {
+    auto s6 = [](float x) { return float(int(std::clamp(x * 0.5f + 0.5f, 0.0f, 1.0f) * 63.0f + 0.5f)); };
+    auto u3 = [](float x) { return float(int(std::clamp(x, 0.0f, 1.0f) * 7.0f + 0.5f)); };
+    return 1.0f + s6(smile) + 64.0f * s6(wide) + 4096.0f * s6(furrow) + 262144.0f * (u3(cheek) + 8.0f * u3(nose));
+}
 template <class Av> void face_toward(Av& a, const Emotion& e, float dt) {
     const float want[8] = { e.smile, e.wide, e.furrow, e.cheek, e.nose, e.jaw, e.brow, e.lid };
     const float k = 1.0f - std::exp(-dt / 0.28f);
     for (int i = 0; i < 8; ++i) a.face[i] += (want[i] - a.face[i]) * k;
-    auto s6 = [](float x) { return float(int(std::clamp(x * 0.5f + 0.5f, 0.0f, 1.0f) * 63.0f + 0.5f)); };
-    auto u3 = [](float x) { return float(int(std::clamp(x, 0.0f, 1.0f) * 7.0f + 0.5f)); };
-    a.face_pack = 1.0f + s6(a.face[0]) + 64.0f * s6(a.face[1]) + 4096.0f * s6(a.face[2]) + 262144.0f * (u3(a.face[3]) + 8.0f * u3(a.face[4]));
+    a.face_pack = face_pack_of(a.face[0], a.face[1], a.face[2], a.face[3], a.face[4]);
 }
+// (the talk's moods are named by game/dialog.h kMoods, in this table's order)
+static_assert(kEmotionN == game::dialog::kMoodN, "game/dialog.h kMoods follows kEmotions");
 }
 
 
@@ -1671,6 +1677,8 @@ void VulkanEngine::npc_pose(float dt) {
         if (body_of[k] < 0) continue;
         MpAvatar& a = npc_bodies_[size_t(body_of[k])];
         const npc::View& v = npc_views_[size_t(near_[k].view)];
+        // TALKED TO (people/talk.cpp): what she plays, where she looks, her face and hands - set below where each is
+        const TalkPerson* tp = (near_[k].car < 0 && v.kind == npc::Kind::Person) ? talk_person(v.id) : nullptr;
         // WHO IT IS TO LOOK AT (player_body.cpp people_look): the agent and its look byte - the same on
         // every machine; a car's driver that the NPC engine does not have is the car's. Dressed as the
         // NPC engine says (npc::Dress); a police car's driver is a soldier of the base.
@@ -1893,6 +1901,7 @@ void VulkanEngine::npc_pose(float dt) {
                 const char* nm = d == barcrowd::Doing::Talk ? (bc_role[k].variant ? "grp_talk_b" : "grp_talk_a") : d == barcrowd::Doing::Laugh ? "grp_laugh" : "grp_listen";
                 if (have(nm)) { loop_nm = nm; bc_group = true; if (d == barcrowd::Doing::Laugh) bc_time = bc_role[k].t; }
             }
+            if (tp && !tp->own_clip) { loop_nm = have(tp->clip) ? tp->clip : nullptr; bc_time = -1.0f; bc_group = false; }      // (talked to: the plain stand, or the serve's clip)
             // (a second turn with a period of its own, so the two do not change together):
             // talking hands on somebody who leans back, a head that talks to the neighbour at
             // the bar, a head that looks about on a body that walks or stands, and on a plain
@@ -1941,6 +1950,7 @@ void VulkanEngine::npc_pose(float dt) {
                 if (is("walk_phone")) free_hands = 1;
             }
             if (!have(layer_nm)) layer_nm = nullptr;
+            if (tp) { layer_nm = nullptr; fidgets = 0.0f; }      // (talked to: no head that looks about, no hand to the hair)
         }
         const glm::vec3 fwd(std::sin(v.yaw), 0.0f, -std::cos(v.yaw));
         net::PlayerState s{};
@@ -2222,6 +2232,7 @@ void VulkanEngine::npc_pose(float dt) {
             if (sh.tool) item = 0;                                           // (the hands are the tool's)
             const bool act_item = near_[k].car < 0 && (v.act == npc::Act::PutDown || v.act == npc::Act::PickUp);
             if (act_item && !item) item = uint8_t(v.item >> 4);              // (taking up: what lies there)
+            if (tp) item = tp->cup ? uint8_t(npc::Item::Cup) : uint8_t(0);    // (talked to: the drink she brings, nothing else)
             static const bool kNoCarry = std::getenv("VIBE_NPC_NO_CARRY") != nullptr;
             if (kNoCarry) item = 0;
             if (item) {
@@ -2532,12 +2543,35 @@ void VulkanEngine::npc_pose(float dt) {
                 }
             }
         }
+        // TALKED TO (people/talk.cpp): eyes on the player (a nod, a laugh move where she looks), the gesture of the line,
+        // the right hand out to the counter as the drink goes down
+        if (tp) {
+            const glm::mat4 inv = glm::inverse(rf.model);
+            in.has_look_at = true; in.look_at = glm::vec3(inv * glm::vec4(tp->look, 1.0f));
+            in.look_weight = tp->look_w; in.look_id = tp->look_id;
+            in.gesture = anim::Gesture(std::clamp(tp->gesture, 0, int(anim::Gesture::Count) - 1)); in.gesture_seq = tp->gesture_seq;
+            in.gesture_at = glm::vec3(inv * glm::vec4(tp->point_at, 1.0f));
+            in.fidgets = 0.0f;
+            if (tp->reach && !(in.hold_hands & 2)) {
+                in.hold_hands |= 2;
+                in.hold_grip[1] = glm::vec3(inv * glm::vec4(tp->reach_at, 1.0f));
+                in.hold_fingers[1] = glm::normalize(glm::vec3(-0.15f, -0.25f, -1.0f));
+                in.hold_palm[1] = glm::vec3(-1.0f, 0.0f, 0.0f);
+                in.hold_curl[1] = 0.55f;
+                in.hold_halflife = 0.18f;
+            }
+        }
         in.teleported = a.fresh_pose && !a.seated;
         in.lod = a.lod;
         // the face's expression (kEmotions above): near enough to be seen (40 m), else none
         if (near_[k].d < 40.0f) {
-            face_toward(a, kEmotions[npc_emotion(v, a.id, double(frame_number_) / 60.0, near_[k].d < 6.0f)], std::max(dt, 1e-3f));
+            const int emo = tp ? std::clamp(tp->emotion, 0, kEmotionN - 1) : npc_emotion(v, a.id, double(frame_number_) / 60.0, near_[k].d < 6.0f);
+            face_toward(a, kEmotions[emo], std::max(dt, 1e-3f));
             in.face_jaw = std::max(a.face[5], 0.0f); in.face_brow = a.face[6]; in.face_lid = a.face[7];
+            if (tp) {      // (speaking: the jaw and the lips' width follow the line's letters - game/dialog.h mouth_at; the brows lift on it)
+                in.face_jaw += tp->jaw; in.face_brow += tp->brow;
+                a.face_pack = face_pack_of(a.face[0], std::clamp(a.face[1] + tp->wide, -1.0f, 1.0f), a.face[2], a.face[3], a.face[4]);
+            }
         } else a.face_pack = 0.0f;
         const bool skip = a.lod == 2 && !a.fresh_pose && !a.die && a.skipped == 0 && (frame_number_ & 1u) && !a.pose_rows.empty();
         if (skip) { a.skipped = 1; a.skip_dt = dt; }
@@ -2871,6 +2905,22 @@ VkCommandBuffer cmd, const glm::mat4& vp) {
         if (sh.tool == 1) draw_pieces(carry::kBroom, 3, a.model * build * sh.T[0]);
         else if (sh.tool == 2) draw_pieces(carry::kRake, 3, a.model * build * sh.T[0]);
         else for (int s2 = 0; s2 < 2; ++s2) draw_pieces(carry::kWand, 2, a.model * build * sh.T[s2]);
+    }
+    // THE DRINK SERVED in a talk (people/talk.cpp): a glass on the counter - the drink, a pale rim and foot, its garnish
+    {
+        glm::mat4 W; int kind = 0;
+        if (talk_glass(W, kind)) {
+            static const glm::vec3 kDrink[4] = { { 0.55f, 0.36f, 0.12f }, { 0.58f, 0.74f, 0.34f }, { 0.70f, 0.08f, 0.16f }, { 0.93f, 0.82f, 0.40f } };
+            const glm::vec3 drink = kDrink[std::clamp(kind, 0, 3)];
+            const carry::Piece glass[] = {
+                { 1, { 0.0f, 0.006f, 0.0f }, { 0.036f, 0.006f, 0.036f }, { 0.78f, 0.84f, 0.86f }, 0.0f },      // the foot
+                { 1, { 0.0f, 0.056f, 0.0f }, { 0.033f, 0.044f, 0.033f }, drink, 0.04f },                       // the drink
+                { 1, { 0.0f, 0.104f, 0.0f }, { 0.037f, 0.006f, 0.037f }, kind == 1 ? glm::vec3(0.94f) : glm::vec3(0.80f, 0.86f, 0.88f), 0.0f },      // the rim (salt on the Salt & Lime)
+                { 1, { 0.028f, 0.112f, 0.0f }, { 0.016f, 0.004f, 0.016f }, kind == 2 ? glm::vec3(0.80f, 0.06f, 0.10f) : glm::vec3(0.36f, 0.62f, 0.12f), 0.0f },      // a lime wheel / a cherry
+                { 1, { -0.012f, 0.13f, 0.004f }, { 0.0035f, 0.05f, 0.0035f }, { 0.95f, 0.95f, 0.92f }, 0.0f },     // a straw
+            };
+            draw_pieces(glass, 5, W);
+        }
     }
     const glm::vec3 eye = current_frame_view_.eye_pos;
     for (const npc::View& v : npc_views_) {

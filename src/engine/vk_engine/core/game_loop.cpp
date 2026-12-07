@@ -74,7 +74,7 @@ void VulkanEngine::loop_handle_keys(InputFrame& in, float frame_dt) {
     // (the editor is a developer's since 2026-12-07: E only uses things unless editor_allowed - settings_types.h)
     const bool may_edit = editor_allowed(game_);
     if (!may_edit && terrain_edit_mode_) terrain_edit_mode_ = false;
-    if (edit_edge && state_ == State::Playing && !(!terrain_edit_mode_ && (sleep_use() || pilot_use() || spot_use() || jeep_use() || rocket_press_button() || stdet_use() || wdoor_use())) && may_edit) {
+    if (edit_edge && state_ == State::Playing && !(!terrain_edit_mode_ && (sleep_use() || pilot_use() || talk_use() || spot_use() || jeep_use() || rocket_press_button() || stdet_use() || wdoor_use())) && may_edit) {
         terrain_edit_mode_ = !terrain_edit_mode_;
         log::infof("[terrain] edit mode %s (E)",
                    terrain_edit_mode_ ? "ON" : "OFF");

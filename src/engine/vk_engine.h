@@ -2745,6 +2745,18 @@ private:
     bool      spot_use();
     void      spot_hud();
     void      spot_tick();
+    // TALKING TO PEOPLE (2026-12-07; people/talk.cpp - the rules: game/dialog.h, game/film_shot.h; data assets/world/*.dialog)
+    struct TalkState;
+    TalkState* talk_ = nullptr;
+    bool      talk_use();                                     // E: talk to the person looked at
+    void      talk_input(InputFrame& in, float dt);           // the talk's keys; the game's are blanked while it runs
+    void      talk_tick(float dt);                            // the dialogue, the camera's shots, what the person does
+    bool      talk_active() const;                            // a talk (or its camera's way back) is on
+    bool      talk_view(glm::vec3& eye, glm::mat4& view, float& fov);   // (world_render.cpp) the film camera
+    void      talk_hud();                                     // the prompt, the letterbox, subtitles and choices
+    const struct TalkPerson* talk_person(uint16_t view_id) const;   // (npc_world.cpp) how the person talked to is posed
+    float     talk_dof(float& focus) const;                   // (post_fx.cpp) depth of field (0 none) and where it is sharp
+    bool      talk_glass(glm::mat4& at, int& kind) const;     // (npc_world.cpp) the drink served on the counter
     uint64_t  wdoor_signature() const;
     void      gates_space(npc::VehicleSpace& V, float dt);
     void      gates_obstacles(std::vector<npc::Obstacle>& obs) const;
@@ -4112,6 +4124,7 @@ private:
     // F12 in-game capture: input handler stores a generated path here,
     // the next render frame writes a PPM to it and clears.
     bool hide_ui_this_frame_ = false;
+    bool pending_shot_ui_ = false;          // the queued picture (pending_screenshot_path_) keeps the HUD (the talk's pictures)
     std::string pending_screenshot_path_;
     int  ingame_screenshot_counter_ = 0;
 };

@@ -1,0 +1,141 @@
+# The Tideline's bartender (the beach bar at Shoreside). The format: src/game/dialog.h.
+# Read by vk_engine/people/talk.cpp (every assets/world/*.dialog); checked by tests/test_dialog.cpp [dialog].
+# The drinks are the menu boards' (tools/beach/make_beach.py THE MENU). Prices come off the player's cash.
+
+dialog tideline_bar
+who beach_bartender
+name Nadia
+role The Tideline
+start hello
+
+node hello
+  say Hello stranger, how can I help you?
+  mood happy
+  gesture nod
+  shot ots
+  choice Nevermind -> bye
+  choice Give me something to drink -> menu
+  choice Tell me more about this place -> place
+
+node again
+  say Anything else I can do for you?
+  mood content
+  gesture nod
+  shot ots
+  choice Nevermind -> bye
+  choice Give me something to drink -> menu
+  choice Tell me more about this place -> place
+
+node bye
+  say No worries. Sun's out, the sea's warm - enjoy it.
+  mood content
+  gesture wave
+  shot wide
+  end
+
+# ---- a drink
+node menu
+  say Good timing - I just cut fresh limes. I'd go for one of these.
+  mood amused
+  gesture point
+  shot close
+  choice Salt & Lime | $7 -> salt
+  choice Shoreside Sling | $8 -> sling
+  choice Bay Lemonade | $3 -> lemonade
+  choice Actually, maybe later -> again
+
+node salt
+  pay 7 else short
+  say Salt & Lime: tequila, fresh lime and a pinch of sea salt on the rim. Coming right up.
+  mood happy
+  gesture nod
+  shot close
+  serve Salt & Lime
+  next served
+
+node sling
+  pay 8 else short
+  say The Shoreside Sling. Gin, cherry, pineapple - and a secret I'm not telling you.
+  mood amused
+  gesture laugh
+  shot close
+  serve Shoreside Sling
+  next served
+
+node lemonade
+  pay 3 else broke
+  say Bay Lemonade, squeezed this morning. Smart choice in this heat.
+  mood content
+  gesture nod
+  shot close
+  serve Bay Lemonade
+  next served
+
+node served
+  say There you go. Cheers - the first sip's always the best one.
+  mood happy
+  gesture nod
+  shot two
+  next again
+
+node short
+  say Ah - you're a little short for that one. The lemonade's cheaper, if that helps?
+  mood worried
+  gesture shrug
+  shot close
+  choice Bay Lemonade | $3 -> lemonade
+  choice Never mind -> again
+
+node broke
+  say You're out of cash, friend. They pay well for a win at the dirt track - come back after.
+  mood amused
+  gesture shrug
+  shot close
+  next again
+
+# ---- the place
+node place
+  say The Tideline? Best little bar on the coast. We open at half nine and close when the last song ends.
+  mood proud
+  gesture talk
+  shot close
+  next place2
+
+node place2
+  say Up the stairs is Shoreside. One street, two cafes, and everybody knows everybody.
+  mood content
+  gesture point
+  shot ots
+  choice What happens here in the evening? -> party
+  choice Anything to do on the beach? -> beach
+  choice Thanks, that's enough for now -> again
+
+node party
+  say When the sun goes down the lanterns come on, the DJ takes the deck and half the town dances on these boards.
+  mood happy
+  gesture talk
+  shot close
+  next party2
+
+node party2
+  say Come by after eight. The first dance is free - the drinks aren't.
+  mood laughing
+  gesture laugh
+  shot ots
+  choice Anything to do on the beach? -> beach
+  choice I'll keep that in mind -> again
+
+node beach
+  say Volleyball by the dunes, kayaks down by the pier, and the lifeguard is on duty until seven.
+  mood content
+  gesture point
+  shot close
+  next beach2
+
+node beach2
+  say Swim between the flags, though. The current past the rocks is no joke.
+  mood worried
+  gesture talk
+  shot ots
+  choice What happens here in the evening? -> party
+  choice I'll keep that in mind -> again

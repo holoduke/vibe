@@ -6,7 +6,7 @@ reads (tests, measurements, opt-outs): `VIBE_X=1 build/vibe.exe`, or `VAR=val` a
 file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of them (search the name there).
 `tests/test_hooks.cpp` fails while this table and the code name different hooks.
 
-1032 hooks.
+1036 hooks.
 
 | Hook | Read in (`src/`) | What the code says | Told in `ARCHITECTURE.md` under |
 |---|---|---|---|
@@ -21,7 +21,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_AIRFIELD_RUNUP` | `engine/vk_engine/places/airfield.cpp` | VIBE_AIRFIELD_RUNUP=1: an engine run-up on the brakes, held | The aircraft: exhaust and afterburner, wheels and struts, shadows (2026-11-27, night) |
 | `VIBE_AIRFIELD_SEARCH` | `engine/vk_engine/places/world.cpp` | where the airfield could go: vk_engine/airfield.cpp | The airfield: a military airbase in the green valley north of the river (2026-11-27) |
 | `VIBE_AIRFIELD_SHOT_ROLLOUT` | `engine/vk_engine/places/airfield.cpp` |  | The airfield: a military airbase in the green valley north of the river (2026-11-27) |
-| `VIBE_ANIM_ASSET` | `engine/vk_engine/player_body.cpp` | VIBE_ANIM_ASSET=<path.qanim>: this cooked set instead of soldier.qanim (a test cook with extra clips beside the game's own) |  |
+| `VIBE_ANIM_ASSET` | `engine/vk_engine/player_body.cpp` | VIBE_ANIM_ASSET=<path.qanim>: this cooked set instead of soldier.qanim (a test cook with extra clips beside the game's own) | Character animation (`src/anim`, `docs/animation/`) |
 | `VIBE_ANIM_DEBUG` | `engine/vk_engine/player_body.cpp` |  | Character animation (`src/anim`, `docs/animation/`) |
 | `VIBE_ANIM_LOD` | `engine/vk_engine/net/multiplayer.cpp` |  |  |
 | `VIBE_ANIM_LOG` | `engine/vk_engine/net/multiplayer.cpp` | read once: this runs every frame |  |
@@ -33,7 +33,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_BODY_BACK` | `engine/vk_engine/player_body.cpp` |  |  |
 | `VIBE_BODY_BACK_DOWN` | `engine/vk_engine/player_body.cpp` |  |  |
 | `VIBE_BODY_CARRY` | `engine/vk_engine/player_body.cpp` | VIBE_BODY_CARRY=1 (with VIBE_BODY_FRONT): the rifle carried low, as somebody else running with it is seen (net_anim.h) | Weapons, deaths, aircraft, the rocket on the network (2026-11-27) |
-| `VIBE_BODY_CLIP` | `engine/vk_engine/player_body.cpp` | VIBE_BODY_CLIP="<clip>,...": the body in front shows each action clip as cooked, POSES moments each (picture strips) |  |
+| `VIBE_BODY_CLIP` | `engine/vk_engine/player_body.cpp` | VIBE_BODY_CLIP="<clip>,...": the body in front shows each action clip as cooked, POSES moments each (picture strips) | Character animation (`src/anim`, `docs/animation/`) |
 | `VIBE_BODY_CLIP_FROM` | `engine/vk_engine/player_body.cpp` | VIBE_BODY_CLIP_HOLD=<frames> each moment is held (30), VIBE_BODY_CLIP_FROM=<frame> the first begins |  |
 | `VIBE_BODY_CLIP_HOLD` | `engine/vk_engine/player_body.cpp` | VIBE_BODY_CLIP_HOLD=<frames> each moment is held (30), VIBE_BODY_CLIP_FROM=<frame> the first begins |  |
 | `VIBE_BODY_CLIP_POSES` | `engine/vk_engine/player_body.cpp` | VIBE_BODY_CLIP_POSES=<n>: moments shown per clip (6) |  |
@@ -311,6 +311,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_LOG_STUCK` | `engine/vk_engine/jeep.cpp`, `engine/vk_engine/npc_world.cpp` | VIBE_OLD_LEVEL=1: as before. VIBE_LOG_STUCK=1 says each car the old rule would have put under a deck. | Cars, the round of 2026-12-04: who sits in a car, calipers, brake lamps, lorries that steer |
 | `VIBE_LOG_SUN_HZ` | `engine/vk_engine/render/sun_horizon.cpp` |  | White water as lace, the stream's banks, the bed from scanned sets (2026-11-26, late) |
 | `VIBE_LOG_SURF_WEIGHT` | `engine/vk_engine/water/water_fx.cpp` |  | Materials at the water, a wider stream, the sea's projected grid (2026-11-26, night) |
+| `VIBE_LOG_TALK` | `engine/vk_engine/people/talk.cpp` | VIBE_LOG_TALK=1: the talk's camera once a second | Talking to people (2026-12-07) |
 | `VIBE_LOG_TAXI` | `engine/vk_engine/people/taxi_world.cpp` |  | World sound and live engines (2026-11-30) |
 | `VIBE_LOG_TERRAIN_BAKE` | `engine/vk_engine/terrain/terrain_bake.cpp` | VIBE_LOG_TERRAIN_BAKE: the running hash after each group of inputs, so a change can be NAMED | Levels of detail and shader builds |
 | `VIBE_LOG_TERRAIN_PATCHES` | `engine/vk_engine/terrain/terrain_patches.cpp` |  | Levels of detail and shader builds |
@@ -983,6 +984,9 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_TEST_STRIKE` | `engine/vk_engine/core/settings.cpp`, `engine/vk_engine/fx.cpp` |  |  |
 | `VIBE_TEST_SWAPCHAIN_FAIL` | `engine/vk_engine/core/setup.cpp` |  | The second machine (AMD): revalidation and the checklist (2026-12-04) |
 | `VIBE_TEST_SW_WADER` | `engine/vk_engine/water/water_solver.cpp` | VIBE_TEST_SW_WADER=1: a made-up wader walking a 2 m circle 6 m in front of the camera at 1.2 m/s | The local shallow-water solver, its foam particles, spray (2026-11-26, evening) |
+| `VIBE_TEST_TALK` | `engine/vk_engine/people/talk.cpp` | VIBE_TEST_TALK=<frame>: a talk begins at that frame with the nearest talkable person within 8 m (the player turned to her) | Talking to people (2026-12-07) |
+| `VIBE_TEST_TALK_PICK` | `engine/vk_engine/people/talk.cpp` | VIBE_TEST_TALK_PICK=2,1: the choices taken in turn (1 = the first), 1.8 s after they show; when the list runs out, the first | Talking to people (2026-12-07) |
+| `VIBE_TEST_TALK_SHOTS` | `engine/vk_engine/people/talk.cpp` | VIBE_TEST_TALK_SHOTS=<tag>: pictures build/trshot/talk_<tag>_NN_<what>.png of the talk (with its HUD); the game closes after the end | Talking to people (2026-12-07) |
 | `VIBE_TEST_TEMP` | `engine/vk_engine/render/environment.cpp` |  | Atmosphere, fog and camera weather after the reference game (2026-11-26) |
 | `VIBE_TEST_TOD_JUMP` | `engine/vk_engine/render/light_port.cpp` |  | Lighting ports: techniques of the reference game's lighting (2026-11-26) |
 | `VIBE_TEST_TPS` | `engine/vk_engine/player/tps.cpp` |  | Character animation (`src/anim`, `docs/animation/`) |

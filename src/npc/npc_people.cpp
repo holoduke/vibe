@@ -1036,7 +1036,13 @@ void World::Impl::step_hiker(Agent& a, float dt) {
 
 void World::Impl::step_person(Agent& a, float dt) {
     if (a.asleep) return;                  // (of an added site nobody is near: not there)
-    if (a.aside > 0.0f) {                  // (STEPPING ASIDE for a car that waits: off its way, a moment there, then on with what it did)
+    if (a.talk_hold) {                     // (TALKING to a player - World::hold: where it is, turned to him at a person's pace; what it was doing waits)
+        a.pose = Pose::Stand; a.speed = 0.0f; a.walk_v = 0.0f;
+        const glm::vec2 d(a.talk_to.x - a.pos.x, a.talk_to.z - a.pos.z);
+        if (glm::dot(d, d) > 0.01f) a.yaw += std::clamp(std::remainder(yaw_of(d) - a.yaw, 6.2831853f), -2.6f * dt, 2.6f * dt);
+        return;
+    }
+    if (a.aside > 0.0f) {                // (STEPPING ASIDE for a car that waits: off its way, a moment there, then on with what it did)
         a.aside -= dt;
         if (a.aside_go > 0.0f && a.act == 0 && a.pose != Pose::Sit) {
             const float d = std::min(1.3f * dt, a.aside_go);

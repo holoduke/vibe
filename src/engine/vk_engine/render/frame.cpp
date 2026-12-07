@@ -143,7 +143,7 @@ void VulkanEngine::draw(uint32_t img_index) {
     { CPU_SCOPE("rec-world");   record_terrain_and_world(frame); }               // low-res raymarch terrain + world G-buffer
     { CPU_SCOPE("rec-light");   record_lighting_and_upscale(frame); }            // deferred, SVGF, TAA, sky fill, DLSS/FSR/TAAU
     static const bool kNoHud = std::getenv("VIBE_SHOT_NO_HUD") != nullptr;   // clean captures from the command line
-    hide_ui_this_frame_ = kNoHud || !pending_screenshot_path_.empty();   // F12 photo: no HUD / crosshair / debug boxes
+    hide_ui_this_frame_ = kNoHud || (!pending_screenshot_path_.empty() && !pending_shot_ui_);   // F12 photo: no HUD / crosshair / debug boxes (a talk's test pictures keep it)
     { CPU_SCOPE("rec-compose"); record_compose_and_ui(frame, img_index); }       // bloom, compose, ImGui -> swapchain
 
 
@@ -153,6 +153,7 @@ void VulkanEngine::draw(uint32_t img_index) {
     if (!pending_screenshot_path_.empty()) {
         screenshot_path_this_frame = pending_screenshot_path_;
         pending_screenshot_path_.clear();
+        pending_shot_ui_ = false;
     } else if (!opts_.screenshot_path.empty() && !screenshot_taken_ &&
                static_cast<int>(frame_number_) >= opts_.screenshot_after_frames) {
         if (opts_.screenshot_burst <= 1) {

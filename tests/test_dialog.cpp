@@ -1,0 +1,196 @@
+// Dialogue with the world's people (src/game/dialog.h) and the film camera of a talk (src/game/film_shot.h).
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
+
+#include "game/dialog.h"
+#include "game/film_shot.h"
+
+#include <glm/gtc/matrix_transform.hpp>
+
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+
+using namespace vibe::game;
+using Catch::Matchers::WithinAbs;
+
+namespace {
+const char* kSmall = R"(
+dialog test
+who someone
+name Ana
+node a
+  say Hello there.
+  mood happy
+  choice Bye -> z
+  choice Drink | $5 -> buy
+node buy
+  pay 5 else poor
+  say Here.
+  serve Water
+  next a
+node poor
+  say No money, no water.
+  next a
+node z
+  say Bye.
+  end
+)";
+std::string read_all(const std::string& p) { std::ifstream f(p, std::ios::binary); std::stringstream s; s << f.rdbuf(); return s.str(); }
+}  // namespace
+
+TEST_CASE("dialog: a file is read into nodes, choices, notes and actions", "[dialog]") {
+    std::vector<dialog::Dialog> ds; std::string err;
+    REQUIRE(dialog::parse(kSmall, ds, err));
+    REQUIRE(ds.size() == 1);
+    const dialog::Dialog& d = ds[0];
+    CHECK(d.who == "someone");
+    CHECK(d.start == "a");
+    REQUIRE(d.find("a") == 0);
+    const dialog::Node& a = d.nodes[0];
+    CHECK(a.say == "Hello there.");
+    CHECK(a.mood == "happy");
+    REQUIRE(a.choices.size() == 2);
+    CHECK(a.choices[1].text == "Drink");
+    CHECK(a.choices[1].note == "$5");
+    CHECK(a.choices[1].next == "buy");
+    const dialog::Node& b = d.nodes[size_t(d.find("buy"))];
+    CHECK(b.pay == 5);
+    CHECK(b.pay_else == "poor");
+    CHECK(b.serve == "Water");
+}
+
+TEST_CASE("dialog: what does not hold together is refused, with the line", "[dialog]") {
+    std::vector<dialog::Dialog> ds; std::string err;
+    CHECK_FALSE(dialog::parse("dialog x\nwho y\nnode a\n  say hi\n  next nowhere\n", ds, err));
+    CHECK(err.find("nowhere") != std::string::npos);
+    ds.clear();
+    CHECK_FALSE(dialog::parse("dialog x\nwho y\nnode a\n  say hi\n  mood giddy\n  end\n", ds, err));
+    CHECK(err.find("line 5") != std::string::npos);
+    ds.clear();
+    CHECK_FALSE(dialog::parse("dialog x\nwho y\nnode a\n  say hi\n  next a\n", ds, err));      // (no way out)
+    CHECK(err.find("no end") != std::string::npos);
+}
+
+TEST_CASE("dialog: the runner goes line -> choices -> answer -> the chosen node, and pays", "[dialog]") {
+    std::vector<dialog::Dialog> ds; std::string err;
+    REQUIRE(dialog::parse(kSmall, ds, err));
+    long long cash = 7;
+    dialog::Runner r;
+    r.start(ds[0], cash);
+    CHECK(r.phase == dialog::Phase::Line);
+    CHECK(r.at().id == "a");
+    r.line_done(cash);
+    CHECK(r.phase == dialog::Phase::Choices);
+    CHECK_FALSE(r.choose(5));
+    REQUIRE(r.choose(1));
+    CHECK(r.phase == dialog::Phase::Answer);
+    r.answer_done(cash);
+    CHECK(r.at().id == "buy");
+    CHECK(cash == 2);
+    CHECK(r.paid == 5);
+    r.line_done(cash);
+    CHECK(r.phase == dialog::Phase::Serve);
+    r.serve_done(cash);
+    CHECK(r.at().id == "a");
+    // not enough cash now: the else node, nothing taken
+    r.line_done(cash); r.choose(1); r.answer_done(cash);
+    CHECK(r.at().id == "poor");
+    CHECK(cash == 2);
+    r.line_done(cash);                    // (next a)
+    r.line_done(cash); r.choose(0); r.answer_done(cash);
+    CHECK(r.at().id == "z");
+    r.line_done(cash);
+    CHECK(r.phase == dialog::Phase::Done);
+}
+
+TEST_CASE("dialog: every dialogue of assets/world reads and holds together", "[dialog]") {
+    int n = 0;
+    for (const auto& e : std::filesystem::directory_iterator(VIBE_SOURCE_DIR "/assets/world")) {
+        if (e.path().extension() != ".dialog") continue;
+        std::vector<dialog::Dialog> ds; std::string err;
+        INFO(e.path().string() << ": " << err);
+        REQUIRE(dialog::parse(read_all(e.path().string()), ds, err));
+        for (const auto& d : ds) {
+            ++n;
+            CHECK_FALSE(d.name.empty());
+            for (const auto& nd : d.nodes) for (const auto& c : nd.choices) CHECK(c.text.size() < 48);      // (one line on the choice panel)
+        }
+    }
+    CHECK(n >= 1);
+}
+
+TEST_CASE("dialog: the barkeeper says hello, offers three things, and the drinks come off the menu", "[dialog]") {
+    std::vector<dialog::Dialog> ds; std::string err;
+    REQUIRE(dialog::parse(read_all(VIBE_SOURCE_DIR "/assets/world/tideline.dialog"), ds, err));
+    const dialog::Dialog& d = ds[0];
+    CHECK(d.who == "beach_bartender");
+    const dialog::Node& h = d.nodes[size_t(d.find(d.start))];
+    CHECK(h.say == "Hello stranger, how can I help you?");
+    REQUIRE(h.choices.size() == 3);
+    CHECK(h.choices[0].text == "Nevermind");
+    CHECK(h.choices[1].text == "Give me something to drink");
+    CHECK(h.choices[2].text == "Tell me more about this place");
+    // the drinks are on the bar's boards
+    const std::string boards = read_all(VIBE_SOURCE_DIR "/tools/beach/make_beach.py");
+    for (const auto& nd : d.nodes) if (!nd.serve.empty()) { INFO(nd.serve); CHECK(boards.find("'" + nd.serve + "'") != std::string::npos); }
+    // Nevermind ends it; a drink with $20 is served and paid
+    long long cash = 20;
+    dialog::Runner r; r.start(d, cash);
+    r.line_done(cash); r.choose(1); r.answer_done(cash);
+    r.line_done(cash); r.choose(0); r.answer_done(cash);
+    CHECK(r.at().serve == "Salt & Lime");
+    CHECK(cash == 13);
+    r.start(d, cash); r.line_done(cash); r.choose(0); r.answer_done(cash); r.line_done(cash);
+    CHECK(r.phase == dialog::Phase::Done);
+}
+
+TEST_CASE("dialog: the mouth follows the text - open on vowels, shut on m b p and in pauses, quiet after", "[dialog]") {
+    const std::string s = "Ma, mama.";
+    CHECK(dialog::speak_length(s) > 0.5f);
+    const float t_a = dialog::char_start(s, 1) + 0.9f * dialog::char_time('a');
+    const float t_m = dialog::char_start(s, 4) + 0.9f * dialog::char_time('m');
+    CHECK(dialog::mouth_at(s, t_a).open > 0.8f);
+    CHECK(dialog::mouth_at(s, t_m).open < 0.1f);
+    CHECK(dialog::mouth_at(s, dialog::speak_length(s) + 0.1f).open == 0.0f);
+    // the typewriter is on the same clock
+    CHECK(dialog::chars_shown(s, 0.0f) == 0);
+    CHECK(dialog::chars_shown(s, t_a) == 1);
+    CHECK(dialog::chars_shown(s, 100.0f) == s.size());
+    // a pause after a comma is longer than a letter
+    CHECK(dialog::char_time(',') > 2.0f * dialog::char_time('a'));
+}
+
+TEST_CASE("dialog film: every shot stands on the same side of the line, the two face each other across the screen", "[dialog]") {
+    const glm::vec3 N(2.0f, 1.6f, -1.4f), P(0.2f, 1.65f, 0.3f);
+    for (float side : { 1.0f, -1.0f }) {
+        const glm::vec3 a = film::axis(N, P), S = film::side_vec(a, side);
+        for (dialog::Shot s : { dialog::Shot::Ots, dialog::Shot::Close, dialog::Shot::Reverse, dialog::Shot::Two, dialog::Shot::Wide }) {
+            const film::Pose p = film::shot(s, N, P, side, 16.0f / 9.0f);
+            INFO("shot " << int(s) << " side " << side);
+            CHECK(glm::dot(p.eye - P, S) > 0.0f);                 // (the line's side)
+            CHECK(std::abs(glm::length(p.fwd) - 1.0f) < 1e-3f);
+            // N is always on the same side of the picture, P on the other
+            if (s == dialog::Shot::Two || s == dialog::Shot::Wide) CHECK(film::screen_side(p, N) == -film::screen_side(p, P));
+            CHECK(film::screen_side(p, N) == film::screen_side(film::shot(dialog::Shot::Ots, N, P, side, 16.0f / 9.0f), N));
+        }
+    }
+}
+
+TEST_CASE("dialog film: the subject lands on the thirds the shot asks for", "[dialog]") {
+    const glm::vec3 eye(0.0f, 1.6f, 0.0f), subj(0.6f, 1.75f, -2.0f);
+    const float fov = 36.0f, aspect = 16.0f / 9.0f;
+    const glm::vec3 f = film::frame_dir(eye, subj, fov, aspect, 0.33f, 0.33f);
+    const glm::mat4 V = glm::lookAt(eye, eye + f, glm::vec3(0.0f, 1.0f, 0.0f));
+    const glm::mat4 Pm = glm::perspective(glm::radians(fov), aspect, 0.05f, 100.0f);
+    const glm::vec4 c = Pm * V * glm::vec4(subj, 1.0f);
+    CHECK_THAT(c.x / c.w, WithinAbs(0.33, 0.04));
+    CHECK_THAT(c.y / c.w, WithinAbs(0.33, 0.04));
+    // the close-up puts N's eye in the upper third
+    const glm::vec3 N(2.0f, 1.6f, -1.4f), P(0.2f, 1.65f, 0.3f);
+    const film::Pose p = film::shot(dialog::Shot::Close, N, P, 1.0f, aspect);
+    const glm::mat4 V2 = glm::lookAt(p.eye, p.eye + p.fwd, glm::vec3(0.0f, 1.0f, 0.0f));
+    const glm::vec4 c2 = glm::perspective(glm::radians(p.fov), aspect, 0.05f, 100.0f) * V2 * glm::vec4(N, 1.0f);
+    CHECK(c2.y / c2.w > 0.2f);
+    CHECK(c2.y / c2.w < 0.45f);
+}

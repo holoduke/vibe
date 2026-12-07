@@ -124,6 +124,7 @@ void main() {
             if (dz < 0.9999999 && zl > 1.2) zf = min(zf, zl);     // (not the weapon in the hands)
         }
         zf = min(zf, 2000.0);
+        if (pfx.d.dof.z > 0.0) zf = pfx.d.dof.z;      // (a focus given: a talk's film camera on a face - people/talk.cpp)
         float fo = pfx.d.focus;
         pfx.d.focus = (fo > 0.0 && fo == fo) ? mix(zf, fo, 0.75) : zf;
     }

@@ -720,6 +720,7 @@ void VulkanEngine::run(const RunOptions& opts) {
             log::infof("[screenshot] F12 queued %s", buf);
         }
         { CPU_SCOPE("up-test-input"); loop_test_input(in, frame_dt, autodemo, headless, now, demo_start); }
+        talk_input(in, frame_dt);                                     // (people/talk.cpp: a talk takes the keys - the choices, the next line, Esc)
         { CPU_SCOPE("up-phys-stream"); phys_stream_tick(); }                // (world.cpp: the static world's cells where they are needed, before anything asks the physics)
         { CPU_SCOPE("up-jeep"); jeep_tick(in, frame_dt); }           // (jeep.cpp: the driver's controls, before the physics)
         minigame_drive(frame_dt);                                    // (places/race_game.cpp: a race car held on the grid, or driven by the crew)
@@ -735,6 +736,7 @@ void VulkanEngine::run(const RunOptions& opts) {
         { CPU_SCOPE("up-pilot-net"); pilot_net_send(frame_dt); }          // (... and the aircraft flown here: pilot.cpp)
 
         { CPU_SCOPE("up-upkeep"); loop_upkeep(in, frame_dt); }
+        { CPU_SCOPE("up-talk"); talk_tick(frame_dt); }              // (people/talk.cpp: the dialogue, the film camera, the person talked to)
         hz_ms[0] = hz_mark(hz_t);
         // Spacejet flyovers: advance active flights, spawn next wave.
         // The pause menu freezes the whole simulation (jets, bombs, AA,
@@ -781,6 +783,7 @@ void VulkanEngine::run(const RunOptions& opts) {
             mp_hud();
             jeep_hud();
             minigame_hud();                    // (a mini game's label, lights, places and results: places/race_game.cpp)
+            talk_hud();                        // (people/talk.cpp: the [E] TALK prompt; in a talk the letterbox, subtitles, choices)
             world_sound_hud();                 // (F9: the list of the world's sounds)
             pilot_hud();                       // (an aircraft's HUD, or the prompt at one: pilot.cpp)
             site_labels_hud();                 // the sites' names, from high up (sites.cpp)

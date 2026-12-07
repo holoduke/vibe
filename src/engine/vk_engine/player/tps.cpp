@@ -79,6 +79,8 @@ void spring_angle(float& x, float& v, float target, float halflife, float dt) {
 void VulkanEngine::tps_destroy() { delete tps_; tps_ = nullptr; }
 
 bool VulkanEngine::tps_active() const {
+    // (a talk - people/talk.cpp - shows the body too: its film camera stands round the two, over the player's shoulder)
+    if (talk_active() && body_animator_ && !body_bones_.empty()) return true;
     return game_.third_person && body_animator_ && !body_bones_.empty() && !fly_mode_ && !pilot_flying() &&
            hud_mode() == HudMode::OnFoot;
 }
@@ -284,6 +286,11 @@ bool VulkanEngine::tps_camera(glm::mat4& view) {
         }
         S.cam = vcam;
     }
+    // (a talk's film camera: people/talk.cpp)
+    {
+        glm::mat4 tv; float tf = 0.0f;
+        if (talk_view(vcam, tv, tf)) { S.cam = vcam; view = tv; return true; }
+    }
     // (in double precision, as Player::view_matrix: far from the origin a float turns the view in steps)
     const glm::dvec3 c(vcam);
     view = glm::mat4(glm::lookAt(c, c + glm::dvec3(vfwd), glm::dvec3(0.0, 1.0, 0.0)));
@@ -474,7 +481,9 @@ bool VulkanEngine::tps_draw_body(VkCommandBuffer cmd, const glm::mat4& vp) {
     if (!tps_ || !tps_->on) return false;
     TpsState& S = *tps_;
     // (the camera pulled in to the head by a wall: nothing drawn - it would be inside it)
-    if (!S.body_ok || S.dist < 0.45f || !hud_set().viewmodel) return true;
+    // (in a talk the film camera is the one that counts: people/talk.cpp - S.cam is its eye)
+    const float cam_d = talk_active() ? glm::distance(S.cam, S.eye) : S.dist;
+    if (!S.body_ok || cam_d < 0.45f || !hud_set().viewmodel) return true;
     const float sv_recoil = recoil_timer_;
     mp_->draw = &S.av;
     draw_viewmodel(cmd, vp, S.av.view_inv);

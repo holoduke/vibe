@@ -640,6 +640,15 @@ bool World::kill(int id) {
     return true;
 }
 
+bool World::hold(int id, bool on, glm::vec3 face) {
+    Impl& w = *d_;
+    if (w.is_replica || id < 0 || size_t(id) >= w.agents.size()) return false;
+    Agent& a = w.agents[size_t(id)];
+    if (a.kind != Kind::Person || a.hidden) return false;
+    a.talk_hold = on; a.talk_to = face;
+    return true;
+}
+
 bool World::can_take_car(int id) const {
     const Impl& w = *d_;
     // (a commuter's car: its view number from kMaxAgents - npc/commute.h can_take)

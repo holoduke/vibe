@@ -635,7 +635,9 @@ void VulkanEngine::post_fx_upload(VkCommandBuffer cmd) {
         // Depth of field, while aiming down the sights: x amount, y largest radius (half-size
         // pixels; 3.5 at 1080 lines - subtle: 6 blurred the castle away), w the aperture term A of the reference's coc.
         const float aim = pfx_aim();
-        g.dof = glm::vec4(aim * rt_.dof_strength, 3.5f * hk, 0.0f, 1.0f);
+        float talk_focus = 0.0f;
+        const float talk_k = talk_dof(talk_focus);      // (a talk's film camera: a shallower field, sharp on the face - people/talk.cpp)
+        g.dof = glm::vec4(std::max(aim * rt_.dof_strength, talk_k), 3.5f * hk * (talk_k > aim * rt_.dof_strength ? 1.6f : 1.0f), talk_k > 0.0f ? talk_focus : 0.0f, 1.0f);
         const glm::mat4& pj = current_frame_view_.proj;
         glm::mat4 pu = pj;
         pu[2][0] -= current_frame_view_.jitter.x;     // (the motion vectors are unjittered)
@@ -901,7 +903,9 @@ void VulkanEngine::post_fx_run(VkCommandBuffer cmd) {
     }
     // ---- The post colour: depth of field, motion blur, glare sprites ----
     const int slot = history_write_slot_;
-    const bool dof_on = rt_.dof_strength > 0.0f && pfx_aim() > 0.01f && P.p_dof_pre.pipe && P.s_dof_pre[slot];
+    float talk_focus = 0.0f;
+    const float talk_k = talk_dof(talk_focus);
+    const bool dof_on = ((rt_.dof_strength > 0.0f && pfx_aim() > 0.01f) || talk_k > 0.01f) && P.p_dof_pre.pipe && P.s_dof_pre[slot];
     const bool mb_on = rt_.motion_blur > 0.0f && P.p_mb_gather.pipe && P.s_mb_gather[slot] && P.s_mb_gather[2];
     const bool glare_on = rt_.glare_strength > 0.0f && P.glare_draw_pipe && P.s_glare_find[slot];
     if (!(dof_on || mb_on || glare_on)) return;
@@ -911,7 +915,7 @@ void VulkanEngine::post_fx_run(VkCommandBuffer cmd) {
         const VkExtent2D he = P.dof_half.ext;
         pfx_dispatch(cmd, P.p_dof_pre, P.s_dof_pre[slot], glm::vec4(float(he.width), float(he.height), 0, 0), he.width, he.height);
         pfx_barrier(cmd);
-        const float R = 3.5f * hk * std::min(rt_.dof_strength, 2.0f) * pfx_aim();
+        const float R = std::max(3.5f * hk * std::min(rt_.dof_strength, 2.0f) * pfx_aim(), 5.6f * hk * talk_k);
         pfx_dispatch(cmd, P.p_dof_gather, P.s_dof_gather, glm::vec4(float(he.width), float(he.height), std::max(R, 1.0f), 0), he.width, he.height);
         pfx_barrier(cmd);
         pfx_dispatch(cmd, P.p_dof_comb, P.s_dof_comb[slot][mb_on ? 1 : 0], glm::vec4(float(oe.width), float(oe.height), 0, 0), oe.width, oe.height);
