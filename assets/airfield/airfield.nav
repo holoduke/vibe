@@ -191,9 +191,9 @@ link guard_n hut_door
 link road_g gate_o
 spot guard 235.000 0.200 37.000 1.5708
 spot guard 248.600 0.040 27.200 0.0000
-spot guard 248.600 0.040 12.800 3.1416
 spot guard 246.500 0.000 31.000 1.5708
 spot guard 239.000 0.040 27.600 1.5708
+spot guard 240.500 0.200 12.775 0.0000
 spot tech -37.800 0.150 -142.000 -1.5708
 spot tech -46.000 0.150 -146.000 1.5708
 spot tech 2.200 0.150 -142.000 -1.5708

@@ -19,6 +19,7 @@
 #include "engine/vk_engine.h"
 #include "engine/vk_engine/internal.h"
 #include "engine/vk_engine/server_world.h"
+#include "engine/airfield.h"
 #include "engine/highway.h"
 #include "engine/power_station.h"
 #include "engine/log.h"
@@ -59,6 +60,10 @@ struct Gates {
 };
 Gates& GS() { static Gates g; return g; }
 bool gates_off() { static const bool off = std::getenv("VIBE_NO_GATES") != nullptr; return off; }
+}  // namespace
+// VIBE_NO_STAFF_LANE=1: the airbase without its staff lane's boom and its commuters' lane (the model stays): the gate as before.
+bool airfield_staff_lane_off() { static const bool off = std::getenv("VIBE_NO_STAFF_LANE") != nullptr; return off; }
+namespace {
 uint32_t gbar_key(size_t k) { return npc::vs_key(npc::VSys::None, 0xFFE000u + uint32_t(k)); }
 }  // namespace
 
@@ -143,7 +148,7 @@ void VulkanEngine::gates_setup() {
         npc::GateBarrier a, b, o;
         a.at = glm::vec2(1463.0f, -432.5f); a.dir = glm::vec2(-1.0f, 0.0f); a.half_w = 2.9f; a.check_s = 1.2f; a.need_clear = true; a.beyond = 15.5f;
         b.at = glm::vec2(1447.0f, -432.5f); b.dir = glm::vec2(-1.0f, 0.0f); b.half_w = 2.9f; b.check_s = 5.0f;
-        o.at = glm::vec2(1448.0f, -427.5f); o.dir = glm::vec2(1.0f, 0.0f);  o.half_w = 2.9f; o.check_s = 1.5f;
+        o.at = glm::vec2(1448.0f, -427.5f); o.dir = glm::vec2(1.0f, 0.0f);  o.half_w = 2.9f; o.check_s = npc::kGateOutCheckS; o.tailgate = true;      // (the way out: npc/gate.h kGateOutCheckS)
         const int ia = add("the airbase's scanner, first boom", a, glm::translate(I, glm::vec3(1463.0f, y + 0.95f, -436.3f)), glm::vec3(1463.0f, y + 1.14f, -436.6f), "assets/signal/boom_long.mesh");
         const int ib = add("the airbase's scanner, second boom", b, glm::rotate(glm::translate(I, glm::vec3(1447.0f, y + 1.05f, -430.0f)), kPi, glm::vec3(0.0f, 1.0f, 0.0f)), glm::vec3(1447.0f, y + 1.2f, -430.0f), "assets/signal/boom_mid.mesh");
         add("the airbase, out", o, glm::translate(I, glm::vec3(1448.0f, y + 1.05f, -430.0f)), glm::vec3(1448.0f, y + 1.2f, -430.0f), "assets/signal/boom_mid.mesh");
@@ -166,6 +171,19 @@ void VulkanEngine::gates_setup() {
         for (float x : { -5.6f, -2.8f, 2.8f, 5.6f }) solid(x - 0.14f, 6.25f, x + 0.14f, 6.55f, 3.5f);
         for (float x : { -4.2f, 0.0f, 4.2f }) solid(x - 0.12f, -0.15f, x + 0.12f, 0.15f, 1.1f);
         solid(7.28f, 6.38f, 7.72f, 6.82f, 1.1f);
+        // THE STAFF LANE (2026-12-07, the third round of "the entrance to the airfield is causing major traffic jams":
+        // the scanner lets one car in every 14 - 20 s and its queue ran back into the coast road's junction). A second
+        // lane in, north of the road (make_airfield.py staff_lane, engine/airfield.h kStaffLane*): its own booth on the
+        // island and its own boom, a badge check of a few seconds - the commuters who live at the airfield take it
+        // (npc_world.cpp); the scanner stays for everybody else. No lock: one boom, nobody follows another through.
+        if (!airfield_staff_lane_off()) {
+            const float sy = people_ground(airfield::kStaffBoomX, airfield::kStaffLaneZ);
+            npc::GateBarrier s;
+            s.at = glm::vec2(airfield::kStaffBoomX, airfield::kStaffLaneZ); s.dir = glm::vec2(-1.0f, 0.0f);
+            s.half_w = airfield::kStaffLaneHalfW; s.check_s = airfield::kStaffCheckS;
+            add("the airbase's staff lane", s, glm::rotate(glm::translate(I, glm::vec3(airfield::kStaffBoomX, sy + 0.95f, airfield::kStaffHingeZ)), kPi, glm::vec3(0.0f, 1.0f, 0.0f)),
+                glm::vec3(airfield::kStaffBoomX, sy + 1.14f, airfield::kStaffHingeZ + 0.3f), "assets/signal/boom_staff.mesh");
+        }
     }
 }
 

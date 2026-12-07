@@ -41,6 +41,8 @@ struct GateBarrier {
     float t = 0.0f;             // seconds in Check, or since the boom was up / somebody was last under it
     float up = 0.0f;            // 0 down .. 1 up
     bool  passed = false;       // somebody has driven under it since it rose
+    bool  was_under = false;    // (somebody was under it at the last step)
+    int   through = 0;          // how many vehicles have driven under it (a count for the logs: each one that came under it)
     bool  blocks() const { return st == Down || st == Check || st == Falling; }
     bool  green() const { return st == Rising || st == Up; }
 };
@@ -54,6 +56,10 @@ struct GateSeen {
 };
 
 constexpr float kGateBoomS = 1.3f;      // seconds the boom takes to rise or fall
+// THE WAY OUT of a guarded gate (2026-12-07, the airbase's third round): whoever leaves was checked on the way in - an
+// induction loop lifts the boom after a moment and it stays up for the next car that follows (tailgate). At the 1.5 s
+// check of the way in, the airbase's way out let a car out every 7 - 8 s, and at the evening's rate that was all it could.
+constexpr float kGateOutCheckS = 0.5f;
 
 inline GateSeen gate_look(const GateBarrier& b, const VehicleSpace& V) {
     GateSeen s;
@@ -79,6 +85,8 @@ inline GateSeen gate_look(const GateBarrier& b, const VehicleSpace& V) {
 
 // One step. lock_down: the barrier `after` is down (true when there is none).
 inline void gate_step(GateBarrier& b, const GateSeen& s, bool lock_down, float dt) {
+    if (s.under && !b.was_under) ++b.through;
+    b.was_under = s.under;
     const float rate = dt / kGateBoomS;
     switch (b.st) {
     case GateBarrier::Down:

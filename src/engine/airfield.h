@@ -45,10 +45,10 @@ constexpr float kPaveTop = 0.04f;          // the paving's top over the terrace 
 constexpr float kTerrace[3][4] = {
     { 100.0f, -410.0f, 1455.0f, -250.0f },     // the runway's strip
     { 1030.0f, -625.0f, 1455.0f, -410.0f },    // the base: apron, hangar, tower, operations, car park
-    { 1455.0f, -440.0f, 1510.0f, -420.0f },    // the access road to the coast road
+    { 1455.0f, -444.0f, 1510.0f, -420.0f },    // the access road to the coast road (to z -444 for the staff lane: 2026-12-07)
 };
 // The paved rectangles (the ground 40 cm under them).
-constexpr int kPavedN = 10;
+constexpr int kPavedN = 11;
 constexpr float kPaved[kPavedN][4] = {
     { 120.0f, -352.5f, 1440.0f, -307.5f },     // the runway and its blast pads
     { 1290.0f, -460.0f, 1310.0f, -352.5f },    // taxiway A (east connector)
@@ -62,6 +62,7 @@ constexpr float kPaved[kPavedN][4] = {
     { 1139.0f, -616.0f, 1217.0f, -570.0f },    // the hangar
     { 1349.6f, -513.4f, 1430.4f, -490.6f },    // the operations building
     { 1433.0f, -421.0f, 1448.0f, -410.0f },    // the guard house
+    { 1440.0f, -442.5f, 1485.0f, -436.0f },    // the staff lane outside the forecourt (2026-12-07; its taper to x 1500 lies on the ground unsunk)
 };
 // THE STAFF CAR PARK on the forecourt (2026-12-07; tools/airfield/make_airfield.py staff_car_park - KEEP IN STEP).
 // Model space (X east, Y north from the origin below; game x = kOriginX + X, z = kOriginZ - Y): one way round - in
@@ -80,6 +81,14 @@ constexpr float kBox[4] = { 40.0f, -685.0f, 1570.0f, -190.0f };
 constexpr float kOriginX = 1200.0f, kOriginZ = -450.0f;
 // The gate (on the east fence) and where its road meets the coast road.
 constexpr float kGateX = 1451.0f, kGateZ = -430.0f;
+// THE STAFF LANE (2026-12-07; tools/airfield/make_airfield.py staff_lane - KEEP IN STEP): a second lane in, north of
+// the road, its middle at z kStaffLaneZ, kStaffLaneHalfW either side; it leaves the road's lane in over a taper from
+// x kStaffTaper1X to kStaffTaper0X, has its own booth and boom at x kStaffBoomX (a badge check of kStaffCheckS), and
+// runs on over the forecourt into the staff car park (npc_world.cpp; the boom: vk_engine/places/gates.cpp).
+constexpr float kStaffLaneZ = -440.0f, kStaffLaneHalfW = 1.75f, kStaffBoomX = 1438.0f;
+constexpr float kStaffTaper0X = 1485.0f, kStaffTaper1X = 1500.0f, kStaffCheckS = 3.5f;
+// The boom's hinge (on its housing on the island, 0.3 m in from it, 0.95 m up; it lies across the lane to the north).
+constexpr float kStaffHingeZ = -438.0f;
 
 inline float sstep(float a, float b, float x) { float t = (std::clamp)((x - a) / (b - a), 0.0f, 1.0f); return t * t * (3.0f - 2.0f * t); }
 // The terrace's level at x.

@@ -6849,3 +6849,74 @@ box. Measured worse in every figure than the same fixes without it (table).
   sunk) stood right already. Picture: `pocket_spotcars.png`.
 - Rule: **a package's paving that cars stand or drive on is a `pad` in its sidecar** (a sunk ground under it is not the
   surface).
+
+## The airfield's mouth, third round: the staff lane, a quicker way out (2026-12-07, agent "gate")
+
+The owner (a third time): "the entrance to the airfield is causing major traffic jams." After the second round the limit
+was the gate's scanner (one car between two booms, 1.2 s + 5 s of checks: a car every 14 - 20 s); its queue ran back
+over the access road into the junction. **Protocol 47.**
+
+- **THE STAFF LANE** (`make_airfield.py staff_lane`, `engine/airfield.h kStaffLane*`, `places/gates.cpp`, `npc_world.cpp`;
+  `VIBE_NO_STAFF_LANE=1`: the gate as before, the model stays): a second lane in, north of the road - its middle at
+  z -440, 3.5 m wide. It leaves the lane in over a taper (x 1500 -> 1485), runs past a traffic island between the two
+  lanes (the scanner's north leg and masts stand on it; a yellow top, black bands at its nose, bollards, a sign "STAFF /
+  BADGE - VISITORS / SCAN") to its OWN BOOTH and BOOM at x 1438, inside the fence: a glazed guard booth on the island
+  level with the driver's window (a guard stands in it - the gate guard's spot that stood on the old island moved
+  there), a badge reader on a post at the kerb, the boom's housing, a canopy 4.8 m up over booth and lane with lights
+  and "STAFF - BADGE" on its face, STAFF / BADGE and arrows on the lane, a stop line. The check: `kStaffCheckS` 3.5 s,
+  one boom, nobody follows another through. Past the boom the lane runs on over the forecourt straight into the staff
+  car park's way in (it joins the aisle 11 m in); a merge back onto the lane in, past the booths, is for the garage.
+  The fence's opening is 4 m wider (`GATE_Y1`, the north sliding gate moved), the access road's terrace reaches z -444
+  (`kTerrace[2]`, `home.places airfield_terrace`), the lane's paving is sunk as all paving (`kPaved[10]`,
+  `airfield_paving`). The boom: `assets/signal/boom_staff.mesh` (4 m, `make_gate.py`).
+- **WHO TAKES IT**: the commuters who live at the airfield (all the airfield's commuters) - the planner goes by time,
+  and the lane in (`base-in`) is driven at 8 m/s now (11 before: the base's road), so every route home runs
+  `base-mouth-in > base-in (10 m) > staff-lane > staff-park`. The scanner stays for everybody else: players, and
+  whoever has no badge.
+- **THE WAY OUT** (`npc/gate.h kGateOutCheckS` 0.5 s, `tailgate`): whoever leaves was checked on the way in; a loop
+  lifts the boom and it stays up for the car that follows. At 1.5 s and no tailgating it let a car out every 7 - 8 s
+  - at the evening's rate that was all it could (55 - 59 out in 440 s, the same as its capacity).
+- **A count of who goes through** (`GateBarrier::through`, logged "`<boom>: through, n`" with `VIBE_LOG_GATES`): the
+  booms' rising no longer counts cars where a boom stays up.
+- Tests `[gate]`: a queue driven through a gate for five minutes - the scanner's lock lets 20 cars through, the staff
+  lane's boom 40; the way out 56 cars in two minutes (22 at the old check).
+- **THE LIGHTS IN SPLIT PHASES** (`signals.cpp`, `npc_world.cpp`; `VIBE_AIRFIELD_LIGHTS_TOWER=1`: the tower's two phases as
+  in the first two rounds): the northbound approach together with the way out, then the southbound. **Why** (found
+  with the staff lane in, the gate no longer the limit, the mouth still at 14 standing - traced with
+  `VIBE_TRACE_CAR` and a trace of the world's car that held it): the first commuter home of the evening turned left
+  in the tower's phases, opposed - it waits for a gap INSIDE the box, its nose toward the southbound lane (one
+  northbound lane, no pocket: nowhere else to wait). The southbound bus pulled off its stop 70 m north
+  (`kAirfieldStopNorth`), came on at 12 m/s, met the turner and stopped ON its way; each waited for the other until
+  the turner gave up after 104 s and turned round (its own jam rule), the northbound traffic standing behind it,
+  and the way out - merging past them - waiting too (the out-turner that stood 113 s at 08:00). The same deadlock
+  was in every run of both earlier rounds (`commuter 187 at (1538, -421)`, the first 100 s); it is why nobody got
+  through the gate for the first 160 s. In split phases the left turn in is never opposed: it goes with its own
+  green and does not stop in the box. (The first round measured split phases worse - with the gate the limit and
+  the turn's deadlock not yet found; a southbound car caught in the middle at the change held the way out. Not seen
+  in these runs: the longest stand at the mouth is 13 s.)
+- **Rule**: a left turn across the other lane with nowhere to wait outside the box gets its own phase.
+
+### Measured (as in the second round: `VIBE_JAM_AT=1534,-430 VIBE_LOG_JAM=1 VIBE_LOG_GATES=1 VIBE_NPC_FAST=4`, the eye 50 m north-east of the mouth BESIDE the road, 14 000 frames, up to 440 s of NPC time; in / out: cars under the scanner's second boom + the staff lane's boom / under the way out's boom; one run each - the NPC world is deterministic)
+
+  | run | mean standing | most | longest stand | in (scanner + staff) | out |
+  |---|---|---|---|---|---|
+  | before (origin/main 8247e283), 17:30 | 20.7 | 36 | 103 s | 21 + 0 | 55 |
+  | before, 08:00 | 21.4 | 43 | 222 s | 14 + 0 | 59 |
+  | staff lane + quick way out, the tower's phases, 17:30 | 14.0 | 40 | 71 s | 0 + 32 | 68 |
+  | ... 08:00 | 19.6 | 40 | 100 s | 2 + 26 | 75 |
+  | split phases + quick way out, NO staff lane (`VIBE_NO_STAFF_LANE=1`), 17:30 | 3.2 | 9 | 13 s | 34 + 0 | 93 |
+  | **as delivered** (staff lane, quick way out, split phases), 17:30 | **0.6** | **4** | **13 s** | **0 + 30** | **97** |
+  | **as delivered**, 08:00 | **0.7** | **6** | **13 s** | **0 + 29** | **124** |
+
+  Read: the big change is the lights - the deadlock at the turn, not the gate, held the mouth most of the time; with
+  it gone even the scanner alone keeps up with the evening (34 in, most 9 standing, its queue at the gate). The staff
+  lane halves the standing again and keeps the queue on the access road short (its queue holds 7 cars from the boom
+  to the taper, the scanner's 6 more beside it; neither reached the junction in these runs). Out: 97 - 124 (55 - 59)
+  - cars that had waited behind the turn's deadlock now get out. `VIBE_LOG_OVERLAP=1` in the delivered runs: no pair
+  of vehicles overlapped (three pairs of the ground crew and the parked aircraft, as before).
+- Pictures (`build/trshot/`): `gate_lanes.png` (the gate from the north-east: the staff lane's queue, its booth and
+  canopy, a pickup through its boom, a van in the scanner lane), `gate_junction.png` (the mouth flowing, 17:30),
+  `gate_before_mouth.png` / `gate_after_mouth.png` (the measuring eye at the end of the 17:30 runs).
+- NOT checked: a LAN client (protocol 47: one boom more by name, nothing else on the wire changes shape); a player's car
+  in the staff lane (the boom rises for any vehicle - it checks no badge); the garage's merge lane (`staff-lane-out`)
+  was not seen used in these runs; the guard in the booth was not looked at from close by.

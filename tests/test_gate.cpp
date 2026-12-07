@@ -129,3 +129,58 @@ TEST_CASE("a lock holds one car between two booms that are both down while it is
     step(2.0f);
     CHECK(a.green());                         // now the second car is let in
 }
+
+// THE AIRBASE'S STAFF LANE (2026-12-07): a queue of cars driven through a gate - each one keeps 2 m behind the one
+// ahead, stops 0.5 m before a boom that is down, pulls away at 2 m/s2 and brakes at 3 - for five minutes; how many
+// came out under the last boom. The scanner's lock (1.2 s + 5 s, a 16 m bay) against one boom with a badge check.
+namespace {
+int queue_through(std::vector<GateBarrier>& bars, float secs) {
+    VehicleSpace V;
+    struct C { float z, v; };
+    std::vector<C> cars;
+    for (int i = 0; i < 60; ++i) cars.push_back({ -8.0f - 6.8f * float(i), 0.0f });
+    const float hl = 2.3f, dt = 0.05f;
+    for (float t = 0.0f; t < secs; t += dt) {
+        for (size_t i = 0; i < cars.size(); ++i) {
+            C& c = cars[i];
+            const float nose = c.z + hl;
+            float lim = 1e9f;
+            for (const GateBarrier& b : bars) if (b.blocks() && nose < b.at.y - 0.3f) lim = std::min(lim, b.at.y - 0.5f);
+            if (i > 0) lim = std::min(lim, cars[i - 1].z - hl - 2.0f);
+            const float room = lim - nose;
+            c.v = (room - 0.1f < c.v * c.v / 6.0f) ? std::max(0.0f, c.v - 3.0f * dt) : std::min(6.0f, c.v + 2.0f * dt);
+            c.z += c.v * dt;
+            if (c.z + hl > lim) { c.z = lim - hl; c.v = 0.0f; }
+            V.put(vs_box(vs_key(VSys::Commute, uint32_t(i + 1)), glm::vec3(0.0f, 0.0f, c.z), 3.14159265f, hl, 1.0f, c.v, 0));
+        }
+        std::vector<bool> down(bars.size());
+        for (size_t k = 0; k < bars.size(); ++k) down[k] = bars[k].st == GateBarrier::Down;
+        for (GateBarrier& b : bars) gate_step(b, gate_look(b, V), b.after < 0 || down[size_t(b.after)], dt);
+    }
+    return bars.back().through;
+}
+}  // namespace
+
+TEST_CASE("the airbase's staff lane lets a queue through half as fast again as the scanner", "[gate]") {
+    std::vector<GateBarrier> lock(2);
+    lock[0] = boom(0.0f); lock[1] = boom(16.0f);
+    lock[0].need_clear = true; lock[0].beyond = 15.5f; lock[0].check_s = 1.2f; lock[0].after = 1;
+    lock[1].check_s = 5.0f; lock[1].after = 0;
+    std::vector<GateBarrier> staff(1, boom(0.0f));
+    staff[0].check_s = 3.5f;                       // (engine/airfield.h kStaffCheckS)
+    const int n_lock = queue_through(lock, 300.0f), n_staff = queue_through(staff, 300.0f);
+    INFO("in five minutes: the scanner " << n_lock << " cars, the staff lane " << n_staff);
+    CHECK(n_lock >= 12);
+    CHECK(n_lock <= 24);
+    CHECK(n_staff >= n_lock * 3 / 2);
+}
+
+TEST_CASE("a way out's boom with a short check stays up for a stream of cars", "[gate]") {
+    std::vector<GateBarrier> out(1, boom(0.0f));
+    out[0].check_s = kGateOutCheckS; out[0].tailgate = true;
+    std::vector<GateBarrier> old(1, boom(0.0f));
+    old[0].check_s = 1.5f;
+    const int n_out = queue_through(out, 120.0f), n_old = queue_through(old, 120.0f);
+    INFO("in two minutes: " << n_out << " cars out (was " << n_old << ")");
+    CHECK(n_out >= n_old * 2);
+}

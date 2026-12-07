@@ -100,7 +100,7 @@ place quarry                  # pit and yard (its plan: engine/quarry.h); its ri
 place airfield_terrace
   shape rect 100 -410 1455 -250       # the runway's strip
   shape rect 1030 -625 1455 -410      # the base: apron, hangar, tower, operations, car park
-  shape rect 1455 -440 1510 -420      # the access road to the coast road
+  shape rect 1455 -444 1510 -420      # the access road to the coast road (to z -444 for the staff lane: 2026-12-07)
   tag roadside
   tag airfield
   ground slope 66 at 1000 0 to 75 at 100 0 blend 60
@@ -119,6 +119,7 @@ place airfield_paving
   shape rect 1139 -616 1217 -570      # the hangar's floor
   shape rect 1349.6 -513.4 1430.4 -490.6      # the operations building's
   shape rect 1433 -421 1448 -410      # the guard house's
+  shape rect 1440 -442.5 1485 -436    # the staff lane outside the forecourt (2026-12-07)
   tag roadside
   tag airfield
   tag paving

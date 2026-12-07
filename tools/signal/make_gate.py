@@ -208,7 +208,7 @@ def scan_light(mat):
 def stats(name, n): print('%-16s %6d triangles' % (name, n))
 
 
-for nm, L in (('boom', 3.3), ('boom_long', 5.8), ('boom_mid', 5.4)):
+for nm, L in (('boom', 3.3), ('boom_long', 5.8), ('boom_mid', 5.4), ('boom_staff', 4.0)):      # (boom_staff: the airbase's staff lane, 2026-12-07)
     boom(L); stats(nm + '.mesh', write(nm + '.mesh')); to_blend(nm); G.clear()
 for nm, m in (('gate_lamp_r', 'g_sig_r'), ('gate_lamp_g', 'g_sig_g')):
     gate_lamp(m); stats(nm + '.mesh', write(nm + '.mesh')); to_blend(nm); G.clear()

@@ -40,9 +40,10 @@ void Server::step_gates(float dt) {
     for (size_t k = 0; k < w_.gates.size(); ++k) down[k] = w_.gates[k].g.st == npc::GateBarrier::Down;
     for (size_t k = 0; k < w_.gates.size(); ++k) {
         GateBar& b = w_.gates[k];
-        const int was = int(b.g.st);
+        const int was = int(b.g.st), was_through = b.g.through;
         const npc::GateSeen s = npc::gate_look(b.g, V);
         npc::gate_step(b.g, s, b.g.after < 0 || size_t(b.g.after) >= down.size() || down[size_t(b.g.after)], dt);
+        if (b.g.through != was_through) say("[gates] " + b.name + ": through, " + std::to_string(b.g.through));
         if (int(b.g.st) != was) {
             static const char* nm[5] = { "down", "checking", "rising", "up", "falling" };
             say("[gates] " + b.name + ": " + nm[int(b.g.st)]);

@@ -66,6 +66,7 @@ void beach_music_tick(WorldSound* ws, bool there, glm::vec3 place, glm::vec3 eye
 
 void road_fit_log(const std::vector<npc::View>& views);      // (medic_world.cpp: VIBE_LOG_ROADFIT)
 void views_overlap_check(const std::vector<npc::View>& views, glm::vec3 eye);      // (vehicle_space_world.cpp: VIBE_LOG_OVERLAP_DRAWN)
+bool airfield_staff_lane_off();      // (places/gates.cpp: VIBE_NO_STAFF_LANE)
 
 // THE FACES (2026-11-29, the owner: "fix faces as well. we need at least 20 emotions"). A face had
 // a blink, eyes that look and a jaw that drops when hit. Now it has an expression: one of the
@@ -373,7 +374,7 @@ npc::CommuteSetup commute_setup(float wl, bool with_station) {
             // (2026-12-07: traffic lights at the mouth - signals.cpp - decide who goes: the way out gives way to nobody;
             //  without them, VIBE_NO_SIGNALS, it gives way as before)
             const bool no_field = std::getenv("VIBE_NO_AIRFIELD") != nullptr;      // VIBE_NO_AIRFIELD=1: no airfield - no model, people or aircraft (the ground stays), no lights at its mouth
-            const bool split = std::getenv("VIBE_AIRFIELD_LIGHTS_SPLIT") != nullptr;      // VIBE_AIRFIELD_LIGHTS_SPLIT=1: the mouth's lights in split phases (northbound with the way out, then southbound) - measured worse, kept to compare
+            const bool split = std::getenv("VIBE_AIRFIELD_LIGHTS_TOWER") == nullptr;      // (2026-12-07, the third round: split phases - signals.cpp; VIBE_AIRFIELD_LIGHTS_TOWER=1: the tower's two, the left turn in giving way to the southbound lane)
             const bool no_lights = std::getenv("VIBE_NO_SIGNALS") || std::getenv("VIBE_NO_AIRFIELD_SIGNALS") || no_field;      // VIBE_NO_AIRFIELD_SIGNALS=1: no traffic lights at the airfield's mouth (its turns give way, as before)
             add("base-mouth-out", cm_join(eb, el, csb, cm_u_near(csb, glm::vec2(1532.0f, -430.0f)) + 14.0f), 7.0f, no_lights, true);
             add("base-mouth-in", cm_join(cnb, cm_u_near(cnb, glm::vec2(1536.0f, -430.0f)) - 16.0f, wb, 0.0f), 7.0f, no_lights || !split, true);      // (the tower's phases: the left turn in goes with the oncoming traffic - it gives way)
@@ -422,6 +423,28 @@ npc::CommuteSetup commute_setup(float wl, bool with_station) {
                     const int walk = X > 166.0f ? w0 : X > 152.0f ? w0 + 1 : w0 + 2;
                     if (std::abs(X - airfield::kStaffWalkX) >= 2.0f) { S.bays.push_back({ G(X, AY + airfield::kStaffRow), 0.0f, l_aisle, home, walk }); ++nb; }      // (nose north)
                     S.bays.push_back({ G(X, AY - airfield::kStaffRow), 3.14159265f, l_aisle, home, walk }); ++nb;                                                  // (nose south)
+                }
+                // THE STAFF LANE (2026-12-07, the third round of "the entrance to the airfield is causing major traffic
+                // jams"; engine/airfield.h kStaffLane*, make_airfield.py staff_lane, its boom: places/gates.cpp). Those who
+                // live here leave the lane in over the taper before the scanner, wait at their own booth for the badge
+                // check and drive on over the forecourt straight into the aisle of their car park; for the garage (a full
+                // car park) a merge back onto the lane in, past the booths. The scanner's lane stays for everybody else.
+                // The lane in is driven at 8 m/s (it was 11): the base's road; and so the planner (by time) sends every
+                // commuter by the staff lane - the commuters are all people who live here.
+                if (!airfield_staff_lane_off()) {
+                    const float zs = airfield::kStaffLaneZ;
+                    auto gp = [&](float x, float z) { return glm::vec3(x, world_ground_height(x, z, wl, 9) + 0.04f, z); };
+                    std::vector<glm::vec3> sl;
+                    sl.push_back(gp(airfield::kStaffTaper1X + 8.0f, -432.5f));
+                    sl.push_back(gp(airfield::kStaffTaper1X + 4.0f, -432.5f));
+                    cm_curve(sl, glm::vec2(airfield::kStaffTaper0X, zs), glm::vec2(-1.0f, 0.0f), gp(0.5f * (airfield::kStaffTaper0X + airfield::kStaffTaper1X), zs).y);
+                    for (float x = airfield::kStaffTaper0X - 4.0f; x > 1420.5f; x -= 4.0f) sl.push_back(x < 1440.0f ? glm::vec3(x, yv, zs) : gp(x, zs));
+                    sl.push_back(glm::vec3(1420.0f, yv, zs));
+                    cm_curve(sl, G2(XI, 0.0f), glm::vec2(0.0f, -1.0f), yv);      // (into the aisle's way in, 11 m along it)
+                    sl.push_back(G(XI, 3.0f));
+                    S.lanes[size_t(l_in)].v_max = 8.0f;
+                    add("staff-lane", sl, 10.0f, true, true);
+                    add("staff-lane-out", cm_join(sl, cm_u_near(sl, glm::vec2(1432.0f, zs)), wb, cm_u_near(wb, glm::vec2(1398.0f, -432.5f))), 8.0f, true, true);
                 }
                 log::infof("[commute] the airfield's staff car park: %d bays, the aisle %zu points", nb, a.size());
             }

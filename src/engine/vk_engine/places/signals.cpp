@@ -342,8 +342,15 @@ void VulkanEngine::signals_setup() {
             glm::vec2 sb = glm::normalize(xz(C[ci + 1]) - xz(C[ci - 1]));
             if (sb.y < 0.0f) sb = -sb;
             const glm::vec2 into = -glm::normalize(M.w);                 // (M.w: the way the side road leaves the highway)
+            // SPLIT PHASES (2026-12-07, the third round, agent "gate"): the northbound approach with the way out, then the
+            // southbound. The left turn in is never opposed - in the tower's phases it waited for gaps INSIDE the box (its
+            // nose toward the southbound lane, one car lane, nowhere else to wait); a southbound car (the bus off its stop 70 m
+            // north) came on, met it turning and stopped on its way, each waited for the other until one gave up and turned
+            // round; the way out, merging past, waited behind them both (VIBE_TRACE_CAR, docs/ARCHITECTURE.md "the third
+            // round"). Measured worse in the first round, when the gate was the limit; with the staff lane, mean standing at the
+            // mouth 14 -> 0.7 (17:30), 19.6 -> 0.4 (08:00).
             static const int kSplit[3] = { 1, 0, 0 }, kTower[3] = { 0, 0, 1 };
-            const bool tower_like = std::getenv("VIBE_AIRFIELD_LIGHTS_SPLIT") == nullptr;      // VIBE_AIRFIELD_LIGHTS_SPLIT=1: the airfield's lights in split phases (northbound with the way out, then southbound) instead of the tower's two (the highway, then the side road) - measured worse, kept to compare
+            const bool tower_like = std::getenv("VIBE_AIRFIELD_LIGHTS_TOWER") != nullptr;      // VIBE_AIRFIELD_LIGHTS_TOWER=1: the airfield's lights in the tower's two phases (the highway, then the side road; the left turn in gives way) as in the first two rounds - split phases since the third (below)
             junction("airfield", M.j, sb, M.j - into * 11.0f, into, 2.5f, tower_like ? kTower : kSplit);
             break;
         }
