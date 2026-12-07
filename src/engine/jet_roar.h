@@ -74,16 +74,14 @@ constexpr float kKneeDbfs      = -20.0f;
 constexpr float kKneeRangeDb   = 4.0f;    // (so the jets together are never over -16 dBFS RMS an ear: the recorded passes have peaks ~15 dB over their RMS, and at -12 the output limiter took up to 11 dB off - VIBE_LOG_JET_MIX, 2026-12-01)
 constexpr float kDuckFromDbfs  = -24.0f;  // the jets together louder than this duck the rest ...
 constexpr float kDuckMaxDb     = 6.0f;    // ... by half the excess, at most this
-// The layers' own output, measured with VIBE_LOG_JET_MIX (OUT against the heard gain): the
-// synthesised engine at patrol power (want 0.8) ~0.020 RMS at the meter (0.038 as it is made: the low-pass
-// and the ears take 6 dB), its afterburner +9 dB on that as made (0.118 RMS: jet_synth.h's rumble) - a
-// real one adds ~4 dB, so the engine's level is x kBurnerTame^burner; the loop after its joins 0.067; a
-// recorded pass at its loudest moment -24.5 dBFS at a volume of 1 (clip 1; clip 3 x1.7 as before).
-constexpr float kSynthRms      = 0.020f;
+// The layers' own output: the synthesised engine (2026-12-07: the same RMS from the side at every
+// power, jet_synth.h kOut; how loud a power is, is power_db below) at the meter through the low-pass
+// at 30 m - vibe_jetsound prints it; the loop after its joins 0.067 (VIBE_LOG_JET_MIX); a recorded pass
+// at its loudest moment -24.5 dBFS at a volume of 1 (clip 1; clip 3 x1.7 as before).
+constexpr float kSynthRms      = 0.035f;   // (vibe_jetsound 2026-12-07: 0.0349)
 constexpr float kLoopRms       = 0.10f;   // (what build_roar_loop levels to)
 constexpr float kRoarRms       = 0.067f;  // (what it came out as)
 constexpr float kPassPeakDbfs  = -24.5f;
-constexpr float kBurnerTame    = 0.58f;   // (+9 dB made -> +4 dB heard)
 // The spatialiser's law beyond its ref is ref/d x 10^(-excess d/20): with ref 30 m and excess =
 // kAirDbPerM a constant level puts a layer on the curve at every distance.
 constexpr float kRef           = 30.0f;
@@ -129,11 +127,68 @@ inline Live live;
 // How much the rest of the mix is ducked (dB, <= 0) under jets that together are `jets_db` loud.
 inline float duck_db(float jets_db) { return -std::clamp((jets_db - kDuckFromDbfs) * 0.5f, 0.0f, kDuckMaxDb); }
 
+// --- POWER, THE GROUND, AND WHERE IT ENDS (2026-12-07, the owner: "airplanes are too hearable from
+// long distances without being in the air") ---
+// The curve above is a jet at PATROL power (N1 0.8) in the air. A jet idling or taxiing on the ground
+// is two things less:
+//   POWER     a jet's sound power goes about as N1^3 (the jet's speed out of the nozzle rises steeply
+//             with the fan's): power_db = 30 log10(N1 / 0.8) - idle (0.22) -17 dB, full +3 dB - and the
+//             afterburner +4 dB on that (kBurnerDb). An engine running down keeps falling below idle.
+//   GROUND    a source and a listener both near the ground: the sound grazes over grass and earth,
+//             which takes up to kGroundMaxDb (from 50 m, all of it by 500 m - the ground effect's dip
+//             at the roar's own frequencies) plus kGroundDbPerM a metre. Gone once the path rises
+//             (their mean height 4 -> 30 m): a jet that has climbed away is heard as in the air.
+//             (Hills and buildings in the line are the occlusion's: sound_occlusion.h, as for any source.)
+//   THE END   heard_dbfs under kCutDbfs is nothing (faded over kCutFadeDb): an idling jet on the ground
+//             is gone at ~1.1 km, one at full power with the afterburner on the ground at ~3.5 km, one in
+//             the air at patrol power keeps the roar's 9 km.
+// Heard at the side, standing: idle 50 m -18, 100 m -25, 200 m -34 (the wind), 600 m -53, 1 km -60 -> cut.
+constexpr float kRefN1        = 0.80f;      // the curve's power (patrol)
+constexpr float kIdleN1       = 0.22f;
+constexpr float kBurnerDb     = 4.0f;
+constexpr float kGroundMaxDb  = 10.0f;
+constexpr float kGroundDbPerM = 0.005f;
+constexpr float kCutDbfs      = -62.0f;
+constexpr float kCutFadeDb    = 8.0f;
+inline float power_db(float n1, float burner) {
+    return 30.0f * std::log10((std::max)(n1, 0.01f) / kRefN1) + kBurnerDb * std::clamp(burner, 0.0f, 1.0f);
+}
+inline float ground_db(float d, float src_agl, float ear_agl) {
+    const float hm = 0.5f * ((std::max)(src_agl, 0.0f) + (std::max)(ear_agl, 0.0f));
+    const float grazing = 1.0f - smooth01((hm - 4.0f) / 26.0f);
+    return grazing * (kGroundMaxDb * smooth01((d - 50.0f) / 450.0f) + kGroundDbPerM * (std::max)(d, 0.0f));
+}
+// A jet heard at d: dBFS RMS an ear, before the knee (its N1, afterburner, height over the ground,
+// the listener's height over the ground).
+inline float heard_dbfs(float d, float n1, float burner, float src_agl, float ear_agl) {
+    return target_dbfs(d) + power_db(n1, burner) - ground_db(d, src_agl, ear_agl);
+}
+// 1 .. 0: heard at all (kCutDbfs, faded over kCutFadeDb above it).
+inline float audible(float heard_db) { return smooth01((heard_db - kCutDbfs) / kCutFadeDb); }
+// What a layer's `level` is multiplied by, against the curve at patrol power in the air: the power, the
+// ground and the end. aim_db: how much louder the engine is in the listener's direction than from the
+// side (jet_synth.h jet_layers::aim_db) - only for where it ends; the synthesiser applies it itself.
+inline float level_factor(float d, float n1, float burner, float src_agl, float ear_agl, float aim_db = 0.0f) {
+    const float h = heard_dbfs(d, n1, burner, src_agl, ear_agl);
+    return db_to_amp(h - target_dbfs(d)) * audible(h + aim_db);
+}
+// THE SPOOL: N1 follows what is asked as a jet's does - slowly (up from idle to 95 % in ~4 s, down in
+// ~3 s), and a shut-down engine runs down over ~10 s. `want` 0 = shut down.
+constexpr float kSpoolUpS = 1.4f, kSpoolDownS = 1.0f, kRunDownS = 3.5f;
+inline float spool_step(float n1, float want, float dt) {
+    const float tau = want <= 0.0f ? kRunDownS : (want > n1 ? kSpoolUpS : kSpoolDownS);
+    return n1 + (want - n1) * (1.0f - std::exp(-(std::max)(dt, 0.0f) / tau));
+}
+// N1 a throttle asks for (0..1): idle at 0.
+inline float n1_for_throttle(float thr) { return kIdleN1 + (1.0f - kIdleN1) * std::clamp(thr, 0.0f, 1.0f); }
+
 // How much of a jet is the recordings' roar (0 the engine .. 1 the roar), by its height over the
-// ground under it (agl) and its distance from the listener (d).
+// ground under it (agl) and its distance from the listener (d). (2026-12-07: by the distance only
+// once it is off the ground - the recordings are of jets in the air; one on the runway far off stays
+// its engine, which the ground and the air make a low rumble.)
 inline float roar_share(float agl, float d) {
     const float high = smooth01((agl - kHighFrom) / (kHighTo - kHighFrom)) * smooth01((d - kHighAway0) / (kHighAway1 - kHighAway0));
-    const float dist_w = smooth01((d - kDistFrom) / (kDistTo - kDistFrom));
+    const float dist_w = smooth01((d - kDistFrom) / (kDistTo - kDistFrom)) * smooth01((agl - 10.0f) / 30.0f);
     return (std::max)(high, dist_w);
 }
 // Equal power (the two are not alike: their energies add).

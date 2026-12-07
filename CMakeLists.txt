@@ -467,6 +467,12 @@ target_link_libraries(vibe_texpack PRIVATE vibe_core)
 add_executable(vibe_meshpack tools/texpack/meshpack_main.cpp)
 target_link_libraries(vibe_meshpack PRIVATE vibe_core)
 
+# Jets rendered offline through the game's sound chain, to WAVs and numbers (src/engine/jet_synth.h,
+# jet_roar.h; docs/ARCHITECTURE.md "Jets heard from afar"): vibe_jetsound <out dir> [<assets/sounds>].
+add_executable(vibe_jetsound tools/sound/jetsound_main.cpp)
+target_include_directories(vibe_jetsound PRIVATE src ${miniaudio_SOURCE_DIR})
+target_link_libraries(vibe_jetsound PRIVATE glm::glm)
+
 # vibe_live_engine: an engine simulated while it is heard (src/engine/live_engine.h), for the
 # car the player drives. It wraps an open-source engine simulator (MIT) that is NOT part of this
 # repository: a checkout with its core built as static libraries (its vibe/build.bat) is looked

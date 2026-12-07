@@ -55,6 +55,7 @@ add_executable(vibe_tests
     test_sound_space.cpp
     test_sound_occlusion.cpp
     test_jet_roar.cpp
+    test_jet_sound.cpp
     test_load_progress.cpp
     test_glass.cpp
     test_car_damage.cpp
