@@ -6,7 +6,7 @@ reads (tests, measurements, opt-outs): `VIBE_X=1 build/vibe.exe`, or `VAR=val` a
 file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of them (search the name there).
 `tests/test_hooks.cpp` fails while this table and the code name different hooks.
 
-1027 hooks.
+1032 hooks.
 
 | Hook | Read in (`src/`) | What the code says | Told in `ARCHITECTURE.md` under |
 |---|---|---|---|
@@ -21,6 +21,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_AIRFIELD_RUNUP` | `engine/vk_engine/places/airfield.cpp` | VIBE_AIRFIELD_RUNUP=1: an engine run-up on the brakes, held | The aircraft: exhaust and afterburner, wheels and struts, shadows (2026-11-27, night) |
 | `VIBE_AIRFIELD_SEARCH` | `engine/vk_engine/places/world.cpp` | where the airfield could go: vk_engine/airfield.cpp | The airfield: a military airbase in the green valley north of the river (2026-11-27) |
 | `VIBE_AIRFIELD_SHOT_ROLLOUT` | `engine/vk_engine/places/airfield.cpp` |  | The airfield: a military airbase in the green valley north of the river (2026-11-27) |
+| `VIBE_ANIM_ASSET` | `engine/vk_engine/player_body.cpp` | VIBE_ANIM_ASSET=<path.qanim>: this cooked set instead of soldier.qanim (a test cook with extra clips beside the game's own) |  |
 | `VIBE_ANIM_DEBUG` | `engine/vk_engine/player_body.cpp` |  | Character animation (`src/anim`, `docs/animation/`) |
 | `VIBE_ANIM_LOD` | `engine/vk_engine/net/multiplayer.cpp` |  |  |
 | `VIBE_ANIM_LOG` | `engine/vk_engine/net/multiplayer.cpp` | read once: this runs every frame |  |
@@ -32,6 +33,10 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_BODY_BACK` | `engine/vk_engine/player_body.cpp` |  |  |
 | `VIBE_BODY_BACK_DOWN` | `engine/vk_engine/player_body.cpp` |  |  |
 | `VIBE_BODY_CARRY` | `engine/vk_engine/player_body.cpp` | VIBE_BODY_CARRY=1 (with VIBE_BODY_FRONT): the rifle carried low, as somebody else running with it is seen (net_anim.h) | Weapons, deaths, aircraft, the rocket on the network (2026-11-27) |
+| `VIBE_BODY_CLIP` | `engine/vk_engine/player_body.cpp` | VIBE_BODY_CLIP="<clip>,...": the body in front shows each action clip as cooked, POSES moments each (picture strips) |  |
+| `VIBE_BODY_CLIP_FROM` | `engine/vk_engine/player_body.cpp` | VIBE_BODY_CLIP_HOLD=<frames> each moment is held (30), VIBE_BODY_CLIP_FROM=<frame> the first begins |  |
+| `VIBE_BODY_CLIP_HOLD` | `engine/vk_engine/player_body.cpp` | VIBE_BODY_CLIP_HOLD=<frames> each moment is held (30), VIBE_BODY_CLIP_FROM=<frame> the first begins |  |
+| `VIBE_BODY_CLIP_POSES` | `engine/vk_engine/player_body.cpp` | VIBE_BODY_CLIP_POSES=<n>: moments shown per clip (6) |  |
 | `VIBE_BODY_CROWD` | `engine/vk_engine/player_body.cpp` |  |  |
 | `VIBE_BODY_DEBUG` | `engine/vk_engine/player_body.cpp` |  |  |
 | `VIBE_BODY_FIRE` | `engine/vk_engine/player_body.cpp` |  |  |

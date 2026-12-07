@@ -185,7 +185,9 @@ void VulkanEngine::init_player_body() {
     body_animator_.reset();
     std::string why;
     bool loaded = false;
-    for (const char* p : { "assets/character/soldier.qanim", "../assets/character/soldier.qanim" }) {
+    // VIBE_ANIM_ASSET=<path.qanim>: this cooked set instead of soldier.qanim (a test cook with extra clips beside the game's own)
+    static const char* kAsset = std::getenv("VIBE_ANIM_ASSET");
+    for (const char* p : { kAsset ? kAsset : "assets/character/soldier.qanim", "assets/character/soldier.qanim", "../assets/character/soldier.qanim" }) {
         std::ifstream t(p, std::ios::binary);
         if (!t.good()) continue;
         loaded = anim_set_.load(p, &why);
@@ -545,6 +547,45 @@ void VulkanEngine::update_player_body(float dt) {
     if (kRest) {
         for (size_t i = 0; i < body_bones_.size(); ++i) { body_R_[i] = glm::mat3(1.0f); body_P_[i] = body_bones_[i].head; }
         body_palette_ = body_push_pose();
+    }
+    // VIBE_BODY_CLIP="<clip>,<clip>,..." (with VIBE_BODY_FRONT): picture strips of action clips as cooked - each clip sampled straight
+    // (no blending, no feet fitted, no life layers) at VIBE_BODY_CLIP_POSES=<n> (6) even moments from its first frame to its last, each
+    // held VIBE_BODY_CLIP_HOLD=<frames> (30) from frame VIBE_BODY_CLIP_FROM=<frame> (0); the clip's travel over the ground is taken
+    // out (it stays on the spot, turned as the clip turns). With VIBE_SHOT_SEQ=<hold>,<clips*poses-1> and from = the --screenshot
+    // frame - hold * (clips*poses-1), picture _s<k> (and the last, the --screenshot one) shows pose k (tools/anim/strips.sh).
+    if (static const char* kClips = std::getenv("VIBE_BODY_CLIP"); kClips && kFront > 0.0f) {      // VIBE_BODY_CLIP="<clip>,...": the body in front shows each action clip as cooked, POSES moments each (picture strips)
+        static const int kPoses = std::max(2, int(env_float("VIBE_BODY_CLIP_POSES", 6.0f)));      // VIBE_BODY_CLIP_POSES=<n>: moments shown per clip (6)
+        static const int kHold = std::max(1, int(env_float("VIBE_BODY_CLIP_HOLD", 30.0f))), kFrom = int(env_float("VIBE_BODY_CLIP_FROM", 0.0f));      // VIBE_BODY_CLIP_HOLD=<frames> each moment is held (30), VIBE_BODY_CLIP_FROM=<frame> the first begins
+        static std::vector<anim::ClipId> ids;
+        static std::unique_ptr<anim::EvalContext> ctx;
+        static int shown = -1;
+        const anim::IAnimationRuntime& art = *anim_set_.runtime;
+        if (!ctx) {
+            ctx = art.create_context(1);
+            for (const char* q = kClips; q && *q;) {
+                const char* e = std::strchr(q, ',');
+                const std::string n(q, e ? size_t(e - q) : std::strlen(q));
+                const anim::ClipId id = art.find_clip(n);
+                if (id < 0) log::warnf("[body] VIBE_BODY_CLIP: no clip '%s'", n.c_str());
+                else ids.push_back(id);
+                q = e ? e + 1 : nullptr;
+            }
+        }
+        if (!ids.empty()) {
+            const int k = std::clamp((int(frame_number_) - kFrom + kHold / 2) / kHold, 0, int(ids.size()) * kPoses - 1);
+            const anim::ClipId id = ids[size_t(k / kPoses)];
+            const float t = art.clip(id).duration * float(k % kPoses) / float(kPoses - 1);
+            const size_t nj = size_t(art.skeleton().size());
+            std::vector<anim::Transform> local(nj);
+            std::vector<glm::mat4> model(nj);
+            art.sample(*ctx, 0, id, t, local);
+            local[0].t.x = local[0].t.z = 0.0f;
+            art.local_to_model(*ctx, local, model);
+            for (size_t i = 0; i < std::min(nj, body_bones_.size()); ++i) { body_R_[i] = glm::mat3(model[i]); body_P_[i] = glm::vec3(model[i][3]); }
+            body_palette_ = body_push_pose();
+            body_model_[3].y = anim_ground_height(body_model_[3].x, body_model_[3].z, body_model_[3].y);      // (on the ground where it stands, not at the camera's feet)
+            if (k != shown) { shown = k; log::infof("[body] clip strip: %s pose %d/%d at %.2f s (frame %llu)", art.clip(id).name.c_str(), k % kPoses + 1, kPoses, t, (unsigned long long)frame_number_); }
+        }
     }
     if (kDebug && frame_number_ % 60 == 0) {
         const anim::AnimDebug& d = body_animator_->debug();

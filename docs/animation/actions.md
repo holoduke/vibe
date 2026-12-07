@@ -279,3 +279,12 @@ Not done: no clip was judged moving in the game (stills, contact sheets and numb
 only weakly beat by beat, so how well a move "sits" on the beat is the cook's guess (the loop and its length are exact,
 the accent within it is where the hips are lowest); a hug and a handshake are the hold layer's hands on a standing
 clip, not a two-person capture - the bodies do not touch exactly.
+
+## Comparing generators (2026-12-07): a second text-to-motion model on our body
+
+A side-by-side test of the generator we use against a second one, on the same ten NPC prompts, on our character in the game. Nothing of it is in the game's clip set; the clips and models stay outside the repo.
+- **The second model** (outside the repo): `C:\Users\gillis\dev\kimodo` (code, uv venv, `vibe_cmp.py` = our prompt file -> takes with and without constraints), weights in `C:\Users\gillis\dev\kimodo_ckpt` (the motion model 1.1 GB; its 8B text encoder, 15 GB, runs on the CPU: `TEXT_ENCODER_DEVICE=cpu`, about 1.2 GB of video memory, 2.5 - 3 s a clip). It writes the SOMA body (77 joints).
+- **Into the cook**: `perl tools/anim/soma_to_smplh.pl <in.bvh> <out.bvh>` turns a SOMA motion into the 22-joint SMPL-H BVH the `--actions` path reads (world rotations carried over; checked: the converted joints land within 3 mm of the original). Cooked into a SEPARATE set (`--actions` on a copy of `hy_actions` plus `bake_hy_*`, `bake_kim_*`, `bake_kpp_*`, written outside `assets/`) and loaded with `VIBE_ANIM_ASSET=<path.qanim>`.
+- **Pictures**: `bash tools/anim/strips.sh <shot> <turn deg> <clip,clip,...> BUILD=<you> VIBE_ANIM_ASSET=...` - the body in front of the camera shows each clip as cooked (sampled straight: no blending, no feet fitted, no life layers) at six moments, one picture each (`VIBE_BODY_CLIP`, `_POSES`, `_HOLD`, `_FROM` in player_body.cpp, with `VIBE_SHOT_SEQ`); it stands on the ground where it is, not at the camera's feet.
+- **Numbers**: `perl tools/anim/motion_metrics.pl [--flat=<m>] <bvh ...>` on the 22-joint BVH: foot slide while planted, sinking below the level the cook puts on the ground, joints past a human range (knee sideways / over-straight, elbow out of its plane, wrist, head), shake of the upper body. `--flat` is the model's toe-below-ankle on a flat foot (HY-Motion 0.036, the SOMA body 0.048).
+- Results, pictures and the ranking: the report of 2026-12-07 (pictures `build/trshot/motion_cmp_*.png`, not kept in the repo).
