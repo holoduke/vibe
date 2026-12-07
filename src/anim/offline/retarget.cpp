@@ -83,7 +83,17 @@ RetargetParams cmu_params() {
     };
     for (const char* S : { "Left", "Right" }) {
         const std::string s(S);
-        p.map.push_back({ s + "Shoulder", s + "Shoulder", s + "Arm", s + "Arm" });
+        // THE COLLARBONE BY ITS TURN FROM REST, NOT BY ITS DIRECTION (2026-12-07, the owner: "weird pose of shoulders ...
+        // too wide or neck is weird"). CMU's "LeftShoulder" starts at the middle of the spine, not at the breastbone,
+        // and its bone to LeftArm points 13 - 34 degrees UP depending on the subject (09: 22, 16: 13, 35: 17, 143: 34);
+        // the capture hardly ever turns it (within 3 degrees of its rest). Matched by direction, our collarbone
+        // (breastbone -> shoulder joint, 9.4 degrees DOWN at rest) was turned 23 - 43 degrees up in every CMU clip:
+        // the shoulders shrugged 7 - 12 cm up to the ears, the neck sunk between them, the shoulder line square -
+        // every standing NPC (st_still, st_wait_strong, st_at_ease ...), the workers and the runs. By its turn from
+        // rest ("" below: no direction fix) the collarbone stays where the body was modelled and still moves as
+        // the capture moves it. (100STYLE and the SMPL-H bodies put that joint at the breastbone, as ours: there
+        // the direction is right and stays.) tests/anim/test_import.cpp "[retarget]" checks it.
+        p.map.push_back({ s + "Shoulder", s + "Shoulder", "", "" });
         p.map.push_back({ s + "Arm", s + "Arm", s + "ForeArm", s + "ForeArm" });
         p.map.push_back({ s + "ForeArm", s + "ForeArm", s + "Hand", s + "Hand" });
         p.map.push_back({ s + "Hand", s + "Hand", s + "HandMiddle1", s + "HandIndex1" });

@@ -3,6 +3,8 @@
 
 #include "fixtures.h"
 
+#include <cstring>
+
 using namespace vibe::anim;
 using namespace vibe::anim::offline;
 using Catch::Matchers::WithinAbs;
@@ -112,6 +114,42 @@ TEST_CASE("anim import: retargeting keeps the rig and converts the axes", "[anim
     // The lower ankle's usual height is the rig's ankle rest height.
     // (the test capture swings stiff legs, so a vertical leg dips below the median a little)
     CHECK(std::abs(rep.lowest_ankle) < 0.06f);
+}
+
+TEST_CASE("anim import: a collarbone that points up in the capture's skeleton keeps our shoulders down", "[anim][import][retarget]") {
+    // (2026-12-07: CMU's collar joint starts at the spine and its bone points 13 - 34 degrees up; matched by
+    //  direction our collarbone was turned up as far - every CMU clip shrugged. retarget.cpp cmu_params.)
+    const SkeletonDef s = fx::make_skeleton();
+    std::string bvh = fx::make_bvh(61, 0.0, 0.0);
+    // the capture's shoulder joint 6 units over its collar joint (the 14 to the side kept): 23 degrees up
+    for (const char* from : { "JOINT LeftShoulder\n {\n OFFSET 14.000000 0.000000", "JOINT RightShoulder\n {\n OFFSET -14.000000 0.000000" }) {
+        const size_t at = bvh.find(from);
+        REQUIRE(at != std::string::npos);
+        bvh.replace(at + std::strlen(from) - 8, 8, "6.000000");
+    }
+    Bvh b;
+    REQUIRE(parse_bvh(bvh, b));
+    auto elevation = [&](const RetargetParams& p) {
+        RawClip c;
+        std::string why;
+        REQUIRE(retarget_bvh(b, 0, 61, s, p, c, &why));
+        std::vector<glm::quat> rot;
+        std::vector<glm::vec3> pos;
+        clip_fk(s, c, 30, rot, pos);
+        const glm::vec3 d = pos[size_t(s.find("LeftArm"))] - pos[size_t(s.find("LeftShoulder"))];
+        return glm::degrees(std::atan2(d.y, glm::length(glm::vec2(d.x, d.z))));
+    };
+    const glm::vec3 r = s.rest_pos[size_t(s.find("LeftArm"))] - s.rest_pos[size_t(s.find("LeftShoulder"))];
+    const float rest = glm::degrees(std::atan2(r.y, glm::length(glm::vec2(r.x, r.z))));
+    RetargetParams by_dir = style100_params(), by_turn = style100_params();
+    for (BoneMap& m : by_turn.map) if (m.target.ends_with("Shoulder")) { m.target_child.clear(); m.source_child.clear(); }
+    const float dir = elevation(by_dir), turn = elevation(by_turn);
+    INFO("rest " << rest << " deg, by direction " << dir << ", by turn " << turn);
+    CHECK(dir > rest + 20.0f);                   // (what the CMU clips had: the shoulder joint up by the capture's slope)
+    CHECK(std::abs(turn - rest) < 1.0f);         // the collarbone where the body has it: the capture does not turn it
+    // and the CMU mapping is the one by the turn
+    for (const BoneMap& m : cmu_params().map)
+        if (m.target == "LeftShoulder" || m.target == "RightShoulder") CHECK(m.target_child.empty());
 }
 
 TEST_CASE("anim import: frame ranges and rates", "[anim][import]") {

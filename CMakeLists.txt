@@ -440,6 +440,7 @@ add_library(vibe_anim STATIC
     src/anim/character_animator.cpp
     src/anim/life_layers.cpp
     src/anim/hold_layer.cpp
+    src/anim/limb_guard.cpp
 )
 target_link_libraries(vibe_anim PUBLIC vibe_core PRIVATE ozz_animation ozz_base)
 
@@ -626,6 +627,7 @@ add_library(vibe_engine STATIC
     src/engine/vk_engine/npc_world.cpp
     src/engine/vk_engine/people/medic_world.cpp
     src/engine/vk_engine/people/people_caps.cpp
+    src/engine/vk_engine/people/limb_guard.cpp
     src/engine/vk_engine/people/vehicle_space_world.cpp
     src/engine/vk_engine/places/quarry.cpp
     src/engine/vk_engine/places/works_depot.cpp

@@ -1,0 +1,143 @@
+// THE LIMB GUARD in the game (anim/limb_guard.h: the rule; assets/character/limb_guard.txt: which shapes a body has,
+// by bone names; docs/ARCHITECTURE.md "Limb guard"). At start each build's shapes are measured on its own mesh (the
+// barest outfit and a head of its sex). Each frame, for the people near and on screen, the pose is corrected just
+// before its palette is written (body_push_pose): no hand in the chest, no forearm through the belly, no knees
+// through each other, no hand through the counter or the car's door - and what is around (World) comes from the
+// caller, who knows the place: npc_world.cpp (stool, counter, table, desk, sunbed, car seat), player_body.cpp
+// (the player's car seat, third person), multiplayer.cpp (other players).
+#include "engine/vk_engine.h"
+#include "engine/vk_engine/state/people.h"
+#include "engine/seg_pack.h"
+#include "anim/limb_guard.h"
+#include "engine/log.h"
+
+#include <glm/gtc/matrix_transform.hpp>
+
+#include <chrono>
+#include <cstdlib>
+#include <cstring>
+
+namespace vibe {
+
+struct VulkanEngine::LimbGuardState {
+    anim::limb::Body body[kPeopleBuilds];
+    bool on = false;
+    // cost (VIBE_LOG_LIMBS=1: once every 600 frames)
+    double ms = 0.0; int calls = 0, moved = 0; uint64_t frame = 0; float deepest = 0.0f; int worst_build = 0, worst_limb = -1, worst_in = -1, worst_world = 0;
+};
+
+namespace {
+
+// A character file's vertices at rest (x scale) and each one's strongest bone - what the fit measures.
+bool read_mesh(const std::string& file, float scale, std::vector<glm::vec3>& pos, std::vector<uint8_t>& bone) {
+    std::vector<uint8_t> b;
+    if (!segpack::read_file_or_packed("assets/character/" + file, b) || b.size() < 16 || std::memcmp(b.data(), "QCH1", 4) != 0) return false;
+    uint32_t nb = 0, nv = 0;
+    std::memcpy(&nb, b.data() + 4, 4);
+    std::memcpy(&nv, b.data() + 8, 4);
+    const size_t at = 16 + size_t(nb) * 60;
+    if (b.size() < at + size_t(nv) * 40) return false;
+    pos.resize(nv);
+    bone.resize(nv);
+    for (uint32_t i = 0; i < nv; ++i) {
+        const uint8_t* v = b.data() + at + size_t(i) * 40;
+        float p[3];
+        std::memcpy(p, v, 12);
+        pos[i] = glm::vec3(p[0], p[1], p[2]) * scale;
+        const uint8_t* bi = v + 32;
+        const uint8_t* w = v + 36;
+        int best = 0;
+        for (int k = 1; k < 4; ++k) if (w[k] > w[best]) best = k;
+        bone[i] = bi[best];
+    }
+    return true;
+}
+
+}  // namespace
+
+void VulkanEngine::init_limb_guard() {
+    destroy_limb_guard();
+    limb_guard_ = new LimbGuardState();
+    LimbGuardState& G = *limb_guard_;
+    if (std::getenv("VIBE_NO_LIMB_GUARD") || body_bones_.empty()) {      // VIBE_NO_LIMB_GUARD=1: limbs as the animation has them (to compare)
+        log::info("[limbguard] off");
+        return;
+    }
+    std::vector<uint8_t> text;
+    anim::limb::BodySpec spec;
+    std::string why;
+    if (!segpack::read_file_or_packed("assets/character/limb_guard.txt", text) ||
+        !anim::limb::parse_spec(std::string_view(reinterpret_cast<const char*>(text.data()), text.size()), spec, &why)) {
+        log::warnf("[limbguard] assets/character/limb_guard.txt: %s - limbs are not guarded", why.empty() ? "missing" : why.c_str());
+        return;
+    }
+    const size_t nb = body_bones_.size();
+    std::vector<std::string> names(nb);
+    std::vector<int> parents(nb);
+    std::vector<glm::vec3> tails(nb);
+    for (size_t i = 0; i < nb; ++i) { names[i] = body_bones_[i].name; parents[i] = body_bones_[i].parent; tails[i] = body_bones_[i].tail; }
+    int fitted = 0;
+    for (int b = 0; b < kPeopleBuilds; ++b) {
+        const bool woman = b >= kBuildWoman && b < kBuildWoman + 3;
+        std::vector<glm::vec3> heads(nb);
+        const bool own = b > 0 && people_ && people_->build_joints[b].size() >= nb;
+        if (b > 0 && !own) continue;
+        for (size_t i = 0; i < nb; ++i) heads[i] = own ? people_->build_joints[b][i] : body_bones_[i].head;
+        // (the build at its barest - its skin is what the limbs meet; the soldier in his kit, as most of his are drawn)
+        const std::string body = b == 0 ? std::string("soldier_fp_lod1.qchar") : std::string("people_body_") + (woman ? "bikini" : "swim") + "_b" + std::to_string(b) + "_lod1.qchar";
+        const std::string head = woman ? "people_head_8_lod1.qchar" : "soldier_head_lod1.qchar";
+        std::vector<glm::vec3> p0, p1;
+        std::vector<uint8_t> b0, b1;
+        if (!read_mesh(body, body_scale_, p0, b0) || !read_mesh(head, body_scale_, p1, b1)) { log::warnf("[limbguard] build %d: %s or %s not read", b, body.c_str(), head.c_str()); continue; }
+        // (a head file's bones are the body's - the same skeleton, written whole)
+        const anim::limb::MeshView mv[2] = { { p0, b0 }, { p1, b1 } };
+        const anim::limb::Skeleton sk{ names, parents, heads, tails };
+        if (!anim::limb::fit_body(spec, mv, sk, G.body[b], &why)) { log::warnf("[limbguard] build %d: %s", b, why.c_str()); continue; }
+        const anim::limb::Body& B = G.body[b];
+        log::infof("[limbguard] build %d: chest %.2f x %.2f m, belly %.2f x %.2f, upper arm r %.3f, forearm %.3f, thigh %.3f, shin %.3f",
+                   b, 2.0f * (B.rest[2].h[0] + B.rest[2].r), 2.0f * B.rest[2].r, 2.0f * (B.rest[1].h[0] + B.rest[1].r), 2.0f * B.rest[1].r,
+                   B.rest[5].r, B.rest[6].r, B.rest[11].r, B.rest[12].r);
+        ++fitted;
+    }
+    G.on = fitted > 0;
+    log::infof("[limbguard] %d bodies measured, %d parts and %d limbs each", fitted, int(spec.parts.size()), int(spec.chains.size()));
+}
+
+void VulkanEngine::destroy_limb_guard() {
+    delete limb_guard_;
+    limb_guard_ = nullptr;
+}
+
+float VulkanEngine::limb_guard_weight(glm::vec3 c) const {
+    if (!limb_guard_ || !limb_guard_->on) return 0.0f;
+    const float d = glm::distance(c, current_frame_view_.eye_pos);
+    if (d > 30.0f) return 0.0f;
+    // (on screen, with a body's margin: what is off it needs nothing - it comes in eased by nothing, but a limb
+    //  inside a body at the screen's edge for a frame is not seen)
+    const glm::vec4 q = current_frame_view_.vp * glm::vec4(c, 1.0f);
+    if (d > 2.0f && (q.w < -1.2f || std::abs(q.x) > q.w * 1.25f + 1.2f || std::abs(q.y) > q.w * 1.25f + 1.2f)) return 0.0f;
+    return 1.0f - glm::smoothstep(25.0f, 30.0f, d);
+}
+
+void VulkanEngine::limb_guard_apply(std::vector<glm::vec3>& joints, int build, const anim::limb::World* world) {
+    if (!limb_guard_ || !limb_guard_->on || !world || world->weight <= 0.0f) return;
+    LimbGuardState& G = *limb_guard_;
+    const anim::limb::Body& B = G.body[build > 0 && build < kPeopleBuilds && G.body[build].ok ? build : 0];
+    if (!B.ok) return;
+    const auto t0 = std::chrono::steady_clock::now();
+    anim::limb::Stats st;
+    anim::limb::guard_pose(B, std::span<glm::mat3>(body_R_.data(), body_R_.size()), std::span<glm::vec3>(joints.data(), joints.size()), *world, &st);
+    G.ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    ++G.calls;
+    G.moved += st.moved > 0;
+    if (st.deepest > G.deepest) { G.deepest = st.deepest; G.worst_build = build; G.worst_limb = st.what_limb; G.worst_in = st.what_in; G.worst_world = world->n; }
+    static const bool kLog = std::getenv("VIBE_LOG_LIMBS") != nullptr;      // VIBE_LOG_LIMBS=1: the limb guard's cost and work, every 600 frames
+    if (kLog && frame_number_ >= G.frame + 600) {
+        if (G.frame) log::infof("[limbguard] %.1f people a frame, %.3f ms a frame (%.1f us each), %.0f%% corrected, deepest %.3f m (build %d, limb %d in %d of %d around)",
+                                double(G.calls) / 600.0, G.ms / 600.0, G.calls ? 1000.0 * G.ms / double(G.calls) : 0.0,
+                                G.calls ? 100.0 * double(G.moved) / double(G.calls) : 0.0, double(G.deepest), G.worst_build, G.worst_limb, G.worst_in, G.worst_world);
+        G.frame = frame_number_; G.ms = 0.0; G.calls = 0; G.moved = 0; G.deepest = 0.0f;
+    }
+}
+
+}  // namespace vibe

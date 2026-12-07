@@ -7164,3 +7164,58 @@ there is still ambient light - why? It's completely shut."
 - **Still open**: the differences are small at 3 m and more; dancers' poses differ between runs, so the party pair is not the
   same moment; long hair still reads as cards from behind at the crown's parting; the lamp shade is a soft contact shade, not a
   cast shadow across the floor.
+
+## Shoulders, and no limb inside a body or what it touches (2026-12-07, agent "limbs")
+The owner: "is it possible in our animations that limbs can never go inside another limb? ... also make sure that objects
+around it are part of it. also do something about weird pose of shoulders of people. they are too wide or neck is weird".
+- **The shoulders: a retarget fault, not the bodies** (`src/anim/offline/retarget.cpp` `cmu_params`, test `tests/anim/test_import.cpp`
+  "[retarget]"). Measured on the cooked clips (collarbone = LeftShoulder -> LeftArm, its slope in the chest's frame; the body's rest
+  slope is 9.4 degrees DOWN): 100STYLE -7 .. -10, the text-to-motion clips -27 .. +41 (arms up and down as they move), but every CMU
+  clip +14.6 .. +36.5 - the shoulder joints 7 - 12 cm higher, up at the ears, the neck sunk between them, the shoulder line square.
+  CMU's collar joint starts at the middle of the spine and its bone points 13 - 34 degrees up depending on the subject, and the
+  retarget matched each bone by its DIRECTION; CMU hardly ever turns that joint, so ours was held up at CMU's slope in every frame.
+  Those clips are what the people standing about play (`st_still`, `st_wait_strong`, `st_at_ease`, ...), the workers (`wk_*`), the
+  drills (`ex_*`) and the CMU runs. Now the collarbone is matched by its TURN from rest (no direction fix): all CMU clips at -9.4.
+  100STYLE and the SMPL-H bodies put the joint at the breastbone as ours, so for them the direction stays right and they are
+  unchanged (the cook gives them byte for byte as before). `soldier.qanim` re-cooked with the full cook line
+  (docs/animation/actions.md). The builds' own widths were measured too (shoulder joints 0.34 m women, 0.36 - 0.40 men; deltoid
+  breadth in the A pose 0.47 - 0.48 / 0.51 - 0.54) and left: a little broad for the slim man (b1), but the look came from the shrug,
+  and the people are to be remade on another skeleton - the fix sits in the retarget, where any body gets it.
+  Pictures `limbs_before_*` / `limbs_afterA_*` (front, side; a man, a woman - hers plays a text-to-motion clip: unchanged).
+- **The limb guard** (`src/anim/limb_guard.h/.cpp` - the rule, tested in `tests/anim/test_limb_guard.cpp` "[limbguard]";
+  `vk_engine/people/limb_guard.cpp` - per build, per frame; `vk_engine/people/limb_world.h` - what is around).
+  A body is a few simple shapes, each carried by one bone: capsules (limbs, neck, head) and slabs (pelvis, belly, chest - as wide
+  as the flesh, as deep). WHICH shapes and which bones is data, `assets/character/limb_guard.txt` (bone names only). HOW BIG comes
+  from each body's own mesh at load: `fit_body` takes the vertices whose strongest bone is the part's, the median distance from
+  the core for a capsule, the 6 - 94 % spread across and deep for a slab, x 0.92 (inside the skin: limbs meet, not hover). The log
+  says what it measured (`[limbguard] build k: chest w x d, ...`). Each frame, for the people near and on screen
+  (`limb_guard_weight`: 1 to 25 m, fading out to 30 m, off screen 0), just before the palette is written (`body_push_pose`, on
+  the build's own joints): legs first, then arms, twice over -
+  - samples along the upper bone, the middle joint, the lower bone, the end joint and the hand / foot are tested against the
+    other parts (minus the limb's own and `ignore` lines) and the World's shapes; per thing the deepest push, scaled by its lever;
+  - the middle joint (elbow, knee) is swung round the root-to-end line (the hand or foot stays where it is), or the nearly
+    straight limb turned at its root; the end is moved by a two-bone fit in the limb's own bend plane; the hand / foot keeps
+    its turn; standing feet never move (only seated or lying ones: `World::free_feet`);
+  - shapes that carry the body (a sunbed's mattress, a towel) first lift the whole body out of them.
+  It is a smooth function of the pose (depths, not yes / no) - no state, no pops; a test sweeps a forearm through the chest and
+  checks the hand never jumps. Hands on a rifle, a tablet or on what they carry are left (`World::skip_arms`), as is the
+  player's own body in first person (the view's arms).
+- **What is around** (`npc_world.cpp` before the poses are made, `limb_world.h`): boxes where the place says things are, in
+  the pose's space (the look's height and width taken out): a bar stool's seat and post (feet tucked back on its ring are
+  fine) and the counter (its top from the stool's aim, a front panel 0.22 m in under the overhang - the knees go under it); a table (the places do not say where its edge is: a
+  diner's 0.75 m top, its edge 0.32 m before the seat, is taken); a desk under the keyboard; a sunbed's flat part and its 32
+  degree back, a towel (they carry the body); a chair's seat; a car's cushion, its door (the side away from the other front seat,
+  up to the window's sill - an arm out of the window is above it) and the wheel's rim (for the knees). The player's own body in a
+  car (third person, beside a driver) gets the same car shapes (`player_body.cpp`); other players their body alone.
+- **Cost** (`VIBE_LOG_LIMBS=1`: every 600 frames people a frame, ms, share corrected, the deepest and what it was in): 9 - 13 us a
+  person, at the beach bar's dance floor 16 people 0.14 ms a frame (20 people about 0.18 ms), main thread, this PC.
+- **A new body or skeleton** (the people are to be remade): write its `limb_guard.txt` with its bone names (parts with the bones
+  whose flesh they are, the four limbs' parts and joints, what each limb grows out of as `ignore`), give `init_limb_guard` its mesh
+  files (`people/limb_guard.cpp`: the barest outfit and a head) - nothing else; `[limbguard] build k:` in the log shows the sizes.
+  The World shapes are the places', not the body's.
+- **Hooks**: `VIBE_NO_LIMB_GUARD=1` (off, to compare), `VIBE_LOG_LIMBS=1`.
+- **Not done / open**: no pass at cook time (the runtime pass covers every clip, blend and build near the camera; far people are
+  not corrected); the table's edge is assumed, not read from the place; a capsule body is rounder than a real one (a hand on a
+  flat belly rests a little in front of it); deep crossings (a forearm half through the chest) need more than the two passes
+  and may end crossed the other way; two people touching each other (a hug, a dance partner) are not tested against each other;
+  the collarbone does not rise when the arm goes over the head in the CMU clips (it never did: CMU does not turn it).

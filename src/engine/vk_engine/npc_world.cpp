@@ -48,6 +48,8 @@ namespace vibe { glm::vec3 places_origin_power(); }      // (power_station.cpp)
 #include "npc/hit_physics.h"
 #include "engine/vk_engine/ground_close.h"
 #include "engine/vk_engine/npc_anim_log.h"
+#include "engine/vk_engine/people/limb_world.h"
+#include "anim/limb_guard.h"
 
 #include <algorithm>
 #include <chrono>
@@ -1425,10 +1427,12 @@ void VulkanEngine::npc_tick(float dt) {
             ang += da * t; dist = std::max(dist + dd * t, 0.4f); up += du * t;
         }
         const bool woman = std::strncmp(who, "w-", 2) == 0;
-        const std::string w(woman ? who + 2 : who);
+        const bool heavy = std::strncmp(who, "h-", 2) == 0;      // (h-<who>: a man of the heavy build - the limb guard's captures)
+        const std::string w(woman || heavy ? who + 2 : who);
         static int held = -1;
         auto fits = [&](const npc::View& v) {
             if (woman && (v.kind != npc::Kind::Person || !people_look(((uint32_t(v.id)) << 8 | uint32_t(v.look)) + 1u, uint8_t(npc::dress_of(v.look))).female)) return false;
+            if (heavy && (v.kind != npc::Kind::Person || people_body_build(((uint32_t(v.id)) << 8 | uint32_t(v.look)) + 1u, uint8_t(npc::dress_of(v.look))) != 2)) return false;
             if (v.kind == npc::Kind::Car && w == "bus") return (v.style & npc::kCarBus) != 0 && !v.hidden;     // (the shuttle bus, moving or at a stop)
             // (the car the eye is with stays the one, also once its driver was shot and it rolls to a stop)
             if (v.kind == npc::Kind::Car && w == "driver" && held >= 0 && size_t(held) < npc_views_.size() && &v == &npc_views_[size_t(held)]) return !v.hidden;
@@ -1605,7 +1609,7 @@ void VulkanEngine::npc_pose(float dt) {
     }
 
     // ---- the animators' inputs
-    struct Posed { MpAvatar* a; anim::CharacterAnimationInput in; net::RemoteFrame rf; bool skip; int view = -1; bool person = false; };
+    struct Posed { MpAvatar* a; anim::CharacterAnimationInput in; net::RemoteFrame rf; bool skip; int view = -1; bool person = false; anim::limb::World lw; };
     std::vector<Posed> posed;
     posed.reserve(near_.size());
     const anim::IAnimationRuntime& art = *anim_set_.runtime;
@@ -2637,7 +2641,66 @@ void VulkanEngine::npc_pose(float dt) {
                 posed_model[fb] = rf.model;
             }
         }
-        posed.push_back({ &a, in, rf, skip, near_[k].view, near_[k].car < 0 });
+        // THE LIMB GUARD (people/limb_guard.cpp, people/limb_world.h): no limb inside the body or inside what it sits at or
+        // in - this place's stool, counter, table, desk, sunbed or car seat, as simple boxes where the place has them
+        anim::limb::World lw;
+        lw.weight = a.lod < 3 ? limb_guard_weight(glm::vec3(rf.model[3]) + glm::vec3(0.0f, 0.9f, 0.0f)) : 0.0f;
+        if (lw.weight > 0.0f) {
+            const PersonLook L = people_look(a.person, a.dress);
+            limbworld::Into to{ glm::inverse(rf.model * glm::scale(glm::mat4(1.0f), glm::vec3(L.width, L.height, L.width))) };
+            const glm::vec3 up(0.0f, 1.0f, 0.0f), right(std::cos(v.yaw), 0.0f, std::sin(v.yaw));
+            namespace lb = anim::limb;
+            if (in.held == anim::HeldItem::Rifle || in.held == anim::HeldItem::Tablet) lw.skip_arms = 3;     // (the hands on what they hold)
+            lw.skip_arms |= in.hold_hands;
+            lw.free_feet = a.seated || v.pose == npc::Pose::Sit;
+            if (near_[k].car >= 0) {
+                glm::mat4 hip, other; glm::vec3 hl, hr; float legs = 0.0f;
+                anim::CharacterAnimationInput::SeatExtras more;
+                if (npc_car_seat(near_[k].car, near_[k].seat, hip, hl, hr, legs, &more)) {
+                    // (the door is on the side away from the other front seat)
+                    float side = 0.0f;
+                    if (npc_car_seat(near_[k].car, near_[k].seat == 1 ? 0 : 1, other, hl, hr, legs))
+                        side = glm::dot(glm::vec3(hip[3]) - glm::vec3(other[3]), glm::vec3(hip[0])) >= 0.0f ? 1.0f : -1.0f;
+                    limbworld::car_seat(lw, to, hip, side, &more);
+                }
+            } else if (loop_seat && v.style == 1) {
+                // a bar stool (npc.h kSeatHeightCm: 0.75 m; 0.19 m round): its seat and its post - feet tucked back on its ring
+                // are fine, a shin through the post is not; the counter's top and its front panel 0.22 m in under it (the knees
+                // go under the overhang); `aim` is the counter's near edge at its top
+                to.box(lw, v.pos - up * 0.05f, glm::vec3(0.16f, 0.025f, 0.16f), right, up, -fwd, lb::kLegs);
+                to.box(lw, v.pos - up * 0.42f, glm::vec3(0.04f, 0.33f, 0.04f), right, up, -fwd, lb::kLegs);
+                if (in.rest_hands) {
+                    const glm::vec3 e = v.aim;
+                    const float floor = v.pos.y - float(npc::kSeatHeightCm[1]) * 0.01f, top = e.y;
+                    to.box(lw, e + fwd * 0.30f - up * 0.03f, glm::vec3(1.2f, 0.03f, 0.30f), right, up, -fwd, lb::kArms | lb::kLegs);
+                    const float ph = std::max(top - 0.06f - floor, 0.1f) * 0.5f;
+                    to.box(lw, glm::vec3(e.x, floor + ph, e.z) + fwd * 0.42f, glm::vec3(1.2f, ph, 0.20f), right, up, -fwd, lb::kArms | lb::kLegs);
+                }
+            } else if (loop_seat && (v.style == 2 || v.style == 3)) {
+                // at a table: the places do not say where its edge is - a diner's table (0.75 m high, its near edge a
+                // forearm in front of the seat: 0.32 m) is taken; only its top (the hands, the knees under it)
+                to.box(lw, v.pos - up * 0.05f, glm::vec3(0.19f, 0.025f, 0.19f), right, up, -fwd, lb::kLegs);      // (the chair's seat)
+                to.box(lw, v.pos + fwd * 0.67f + up * 0.275f, glm::vec3(0.6f, 0.025f, 0.35f), right, up, -fwd, lb::kArms | lb::kLegs);
+            } else if (at_desk) {
+                // the desk under the keyboard (`aim`: the middle of its top), its edge a hand in front of it
+                to.box(lw, v.aim + fwd * 0.20f - up * 0.04f, glm::vec3(0.7f, 0.025f, 0.35f), right, up, -fwd, lb::kArms | lb::kLegs);
+            } else if (v.pose == npc::Pose::Sit && (v.style == 5 || v.style == 6) && !loop_seat) {
+                // lying: a towel on the ground, or a sunbed's mattress (flat to the feet, the back raised 32 degrees from
+                // its hinge 0.22 m behind the seat point - make_beach.py sunbed); they carry the body
+                const uint8_t all = lb::kArms | lb::kLegs | lb::kCarry;
+                if (v.style == 6) to.box(lw, v.pos + fwd * 0.30f - up * 0.05f, glm::vec3(0.5f, 0.05f, 1.2f), right, up, -fwd, all);
+                else {
+                    const glm::vec3 hinge = v.pos - fwd * 0.22f;
+                    to.box(lw, hinge + fwd * 0.60f - up * 0.05f, glm::vec3(0.33f, 0.05f, 0.60f), right, up, -fwd, all);
+                    const float c32 = std::cos(glm::radians(32.0f)), s32 = std::sin(glm::radians(32.0f));
+                    const glm::vec3 along = -fwd * c32 + up * s32, n = up * c32 + fwd * s32;
+                    to.box(lw, hinge + along * 0.40f - n * 0.05f, glm::vec3(0.33f, 0.40f, 0.05f), right, along, n, all);
+                }
+            } else if (loop_seat || (a.seated && !at_desk)) {
+                to.box(lw, v.pos - up * 0.05f, glm::vec3(0.19f, 0.025f, 0.19f), right, up, -fwd, lb::kLegs);     // (a chair's seat, under the thighs)
+            }
+        }
+        posed.push_back({ &a, in, rf, skip, near_[k].view, near_[k].car < 0, lw });
     }
     // ---- posed on the job threads, eight at a time (pose_update_all's probes are that many)
     for (size_t i0 = 0; i0 < posed.size(); i0 += 8) {
@@ -2650,7 +2713,7 @@ void VulkanEngine::npc_pose(float dt) {
         MpAvatar& a = *r.a;
         if (r.skip) a.palette = body_push_rows(a.pose_rows);
         else {
-            pose_finish(*a.animator, r.in, a.lod >= 3 ? nullptr : &a.palette, &a.pose_rows, a.build);
+            pose_finish(*a.animator, r.in, a.lod >= 3 ? nullptr : &a.palette, &a.pose_rows, a.build, &r.lw);
             {   // (where the chest is: what is carried is held from it next frame)
                 carry::Shown& sh = g_carry_shown[size_t(&a - npc_bodies_.data())];
                 const int sp2 = anim_set_.runtime->rig()[anim::Role::Spine2];

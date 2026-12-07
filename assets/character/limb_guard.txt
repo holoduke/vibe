@@ -1,0 +1,45 @@
+# THE LIMB GUARD'S BODY (src/anim/limb_guard.h; docs/ARCHITECTURE.md "Limb guard"): which simple shapes a body is
+# made of for "no limb inside a body or inside what it touches", by the bones of THIS skeleton (the MakeHuman
+# game-engine rig the people are on). Only names: every size is measured on each body's own mesh when it is
+# loaded (fit_body). A body on another skeleton gets a file of its own with its bone names - no code, no numbers.
+#
+#   part <name> capsule|slab <group> <from joint> <to joint | - (the bone's tail) | joint*k (k times as far)> <bones...>
+#        the core runs from -> to at rest; the flesh is the vertices whose strongest bone is one of <bones>
+#        (the first carries the part); a slab is as wide as that flesh and as deep (the trunk), a capsule round.
+#   arm|leg L|R <upper part> <lower part> <end part> <root joint> <middle joint> <end joint>
+#   ignore <group> <part>    that limb is never tested against that part (it grows out of it)
+#   inside <k>               the measured radii x k (shapes a little inside the skin: limbs meet, not hover)
+# groups: trunk head arm_l arm_r leg_l leg_r
+inside 0.92
+
+part pelvis  slab    trunk Hips   Spine        Hips
+part belly   slab    trunk Spine  Spine2       Spine Spine1
+part chest   slab    trunk Spine2 Neck         Spine2
+part neck    capsule head  Neck   Head         Neck
+part head    capsule head  Head   -            Head Jaw LeftEye RightEye LeftUpperLid RightUpperLid LeftLowerLid RightLowerLid LeftBrow RightBrow
+
+part uparm_l capsule arm_l LeftArm      LeftForeArm        LeftArm
+part fore_l  capsule arm_l LeftForeArm  LeftHand           LeftForeArm
+part hand_l  capsule arm_l LeftHand     LeftHandMiddle1*1.6 LeftHand LeftHandIndex1 LeftHandIndex2 LeftHandIndex3 LeftHandMiddle1 LeftHandMiddle2 LeftHandMiddle3 LeftHandPinky1 LeftHandPinky2 LeftHandPinky3 LeftHandRing1 LeftHandRing2 LeftHandRing3 LeftHandThumb1 LeftHandThumb2 LeftHandThumb3
+part uparm_r capsule arm_r RightArm     RightForeArm       RightArm
+part fore_r  capsule arm_r RightForeArm RightHand          RightForeArm
+part hand_r  capsule arm_r RightHand    RightHandMiddle1*1.6 RightHand RightHandIndex1 RightHandIndex2 RightHandIndex3 RightHandMiddle1 RightHandMiddle2 RightHandMiddle3 RightHandPinky1 RightHandPinky2 RightHandPinky3 RightHandRing1 RightHandRing2 RightHandRing3 RightHandThumb1 RightHandThumb2 RightHandThumb3
+
+part thigh_l capsule leg_l LeftUpLeg    LeftLeg            LeftUpLeg
+part shin_l  capsule leg_l LeftLeg      LeftFoot           LeftLeg
+part foot_l  capsule leg_l LeftFoot     LeftToeBase        LeftFoot LeftToeBase
+part thigh_r capsule leg_r RightUpLeg   RightLeg           RightUpLeg
+part shin_r  capsule leg_r RightLeg     RightFoot          RightLeg
+part foot_r  capsule leg_r RightFoot    RightToeBase       RightFoot RightToeBase
+
+arm L uparm_l fore_l hand_l LeftArm LeftForeArm LeftHand
+arm R uparm_r fore_r hand_r RightArm RightForeArm RightHand
+leg L thigh_l shin_l foot_l LeftUpLeg LeftLeg LeftFoot
+leg R thigh_r shin_r foot_r RightUpLeg RightLeg RightFoot
+
+# the legs grow out of the pelvis and fold against the belly when sitting (flesh that gives): not tested there
+ignore leg_l pelvis
+ignore leg_l belly
+ignore leg_r pelvis
+ignore leg_r belly
+# the upper arm grows out of the chest's top corner (its upper half is not sampled: see limb_guard.cpp measure)

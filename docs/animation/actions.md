@@ -346,3 +346,10 @@ against the game's real bar:
   bartender; the station's diner). Not done: the generated hands meet the top only within ~5 cm (the rest layer places
   them); a stool clip in the station's diner is the same clip (same geometry); the provenance string the cook writes for
   `--actions` still names the first generator.
+
+## CMU clips: the collarbone by its turn (2026-12-07, agent "limbs")
+`retarget.cpp cmu_params` maps CMU's LeftShoulder / RightShoulder by their turn from rest, no longer by the direction of the
+bone to the arm: that bone starts at CMU's spine and points 13 - 34 degrees up, so every CMU clip (the standing people's
+`st_*`, the workers' `wk_*`, `ex_*`, the CMU runs) had the shoulders shrugged 7 - 12 cm (docs/ARCHITECTURE.md "Shoulders, and
+no limb inside a body"). Re-cooked with the full cook line above: only the CMU clips change (100STYLE and the SMPL-H takes come
+out as before). Whoever cooks next with a new take gets it by itself - nothing to do.

@@ -19,6 +19,7 @@
 #include "engine/world_sound.h"
 #include "engine/cpu_prof.h"
 #include "engine/log.h"
+#include "anim/limb_guard.h"
 
 #include <imgui.h>
 #include <GLFW/glfw3.h>
@@ -457,7 +458,12 @@ void VulkanEngine::mp_pose_avatars(float dt) {
         if (r.skip) {
             a.palette = body_push_rows(a.pose_rows);
         } else {
-            pose_finish(*a.animator, in, a.lod >= 3 ? nullptr : &a.palette, &a.pose_rows);
+            // (the limb guard - people/limb_guard.cpp: near and seen, the body alone; the hands on a rifle are left there)
+            anim::limb::World lw;
+            lw.weight = a.lod < 3 ? limb_guard_weight(glm::vec3(model[3]) + glm::vec3(0.0f, 0.9f, 0.0f)) : 0.0f;
+            if (in.held != anim::HeldItem::None || in.seated) lw.skip_arms = 3;
+            lw.free_feet = in.seated;
+            pose_finish(*a.animator, in, a.lod >= 3 ? nullptr : &a.palette, &a.pose_rows, 0, &lw);
             a.weapon_offset = net::held_offset_scaled(a.animator->weapon_offset());
             a.fire_offset = net::held_offset_scaled(a.animator->weapon_fire_offset());
         }

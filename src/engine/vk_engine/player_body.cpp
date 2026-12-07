@@ -20,6 +20,9 @@
 #include "engine/log.h"
 #include "game/tri_collision.h"
 #include "engine/seg_pack.h"
+#include "engine/vk_engine/state/jeep.h"
+#include "engine/vk_engine/people/limb_world.h"
+#include "anim/limb_guard.h"
 
 #include <GLFW/glfw3.h>
 #include <imgui.h>
@@ -360,7 +363,8 @@ void VulkanEngine::pose_update_all(PoseJob* jobs, int count) {
     anim_ms_ += float(now_ms() - t0);          // (wall time: what the frame waits for)
 }
 
-void VulkanEngine::pose_finish(anim::CharacterAnimator& a, const anim::CharacterAnimationInput& in, int* palette, std::vector<glm::vec4>* keep, int build) {
+void VulkanEngine::pose_finish(anim::CharacterAnimator& a, const anim::CharacterAnimationInput& in, int* palette, std::vector<glm::vec4>* keep, int build,
+                               const anim::limb::World* world) {
     if (in.lod >= 3) return;
     const double t1 = now_ms();
     const std::span<const glm::mat4> m = a.model();
@@ -370,7 +374,9 @@ void VulkanEngine::pose_finish(anim::CharacterAnimator& a, const anim::Character
         body_P_[i] = glm::vec3(m[i][3]);
     }
     if (palette) {
+        limb_guard_pending_ = world;            // (the limb guard, for this pose only: body_push_pose)
         *palette = body_push_pose(keep, build);
+        limb_guard_pending_ = nullptr;
         skin_ms_ += float(now_ms() - t1);
     }
 }
@@ -543,7 +549,28 @@ void VulkanEngine::update_player_body(float dt) {
     // In a bed (player/sleep.cpp): standing still with empty hands, the body laid on the mattress after the pose.
     const bool lying = !entering && !body_seated_ && sleep_busy();
     if (lying) { in.velocity = in.desired_velocity = glm::vec3(0.0f); in.held = anim::HeldItem::None; in.aiming = false; in.grounded = true; in.first_person = false; }
-    pose_character(*body_animator_, in, &body_palette_, nullptr, S);
+    {
+        // THE LIMB GUARD (people/limb_guard.cpp) on the body seen from outside - third person, at a wheel or beside the
+        // driver - not on the own arms in first person (they are the view's): the car's seat, door and wheel around it
+        anim::limb::World lw;
+        lw.weight = in.first_person ? 0.0f : limb_guard_ ? 1.0f : 0.0f;
+        if (in.held != anim::HeldItem::None && !in.seated) lw.skip_arms = 3;      // (the hands on the rifle, the tablet, the torch)
+        if (lw.weight > 0.0f && body_seated_ && !entering) {
+            lw.free_feet = true;
+            glm::mat4 hip; glm::vec3 hl, hr; float legs = 0.0f;
+            anim::SeatExtras more;
+            const JeepState* car = jeep_ride_ >= 0 ? (size_t(jeep_ride_) < jeep_all_.size() ? jeep_all_[size_t(jeep_ride_)] : nullptr) : jeep_;
+            const bool seat = jeep_ride_ >= 0 ? jeep_passenger_seat(jeep_ride_, hip, hl, hr, legs, &more) : jeep_driver(hip, hl, hr, legs, &more);
+            if (car && seat) {
+                const float side = glm::dot(glm::vec3(hip[3]) - glm::vec3(car->st.body[3]), glm::vec3(hip[0])) >= 0.0f ? 1.0f : -1.0f;
+                limbworld::car_seat(lw, limbworld::Into{ glm::inverse(body_model_) }, hip, side, &more);
+            }
+            if (jeep_ride_ >= 0 && ride_lean_ > 0.01f) lw.skip_arms = 3;      // (leaning out of the window: the arms on the gun)
+        }
+        PoseJob job{ body_animator_.get(), &in, S };
+        pose_update_all(&job, 1);
+        pose_finish(*body_animator_, in, &body_palette_, nullptr, 0, &lw);
+    }
     if (entering) car_entry_after_pose(*body_animator_, body_model_);
     if (lying) sleep_body(body_model_);
     // (the animator's are in the model's units: in metres for the smaller body)
@@ -738,8 +765,8 @@ void VulkanEngine::anim_debug_overlay() {
 int VulkanEngine::body_push_pose(std::vector<glm::vec4>* keep, int build) {
     const size_t nb = std::min<size_t>(body_bones_.size(), kSkinBones);
     const std::vector<glm::vec3>* g = build > 0 && build < kPeopleBuilds && people_ && people_->build_joints[build].size() >= nb ? &people_->build_joints[build] : nullptr;
+    body_Pb_.resize(nb);
     if (g) {
-        body_Pb_.resize(nb);
         for (size_t i = 0; i < nb; ++i) {
             const int p = body_bones_[i].parent;
             const glm::vec3& h = body_bones_[i].head;
@@ -748,11 +775,13 @@ int VulkanEngine::body_push_pose(std::vector<glm::vec4>* keep, int build) {
             const glm::vec3 beyond = body_P_[i] - body_P_[size_t(p)] - Rp * (h - body_bones_[size_t(p)].head);
             body_Pb_[i] = body_Pb_[size_t(p)] + Rp * ((*g)[i] - (*g)[size_t(p)]) + beyond;
         }
-    }
+    } else for (size_t i = 0; i < nb; ++i) body_Pb_[i] = body_P_[i];
+    // NO LIMB INSIDE A BODY OR WHAT IT TOUCHES (people/limb_guard.cpp): the pose's turns and joints corrected in place
+    if (limb_guard_pending_) limb_guard_apply(body_Pb_, build, limb_guard_pending_);
     body_rows_.resize(nb * 3);
     for (size_t i = 0; i < nb; ++i) {
         const glm::mat3& R = body_R_[i];
-        const glm::vec3 T = g ? body_Pb_[i] - R * (*g)[i] : body_P_[i] - R * body_bones_[i].head;
+        const glm::vec3 T = body_Pb_[i] - R * (g ? (*g)[i] : body_bones_[i].head);
         body_rows_[i * 3 + 0] = glm::vec4(R[0][0], R[1][0], R[2][0], T.x);
         body_rows_[i * 3 + 1] = glm::vec4(R[0][1], R[1][1], R[2][1], T.y);
         body_rows_[i * 3 + 2] = glm::vec4(R[0][2], R[1][2], R[2][2], T.z);
@@ -1260,10 +1289,12 @@ void VulkanEngine::init_people() {
     log::infof("[people] %d meshes (%.1f MB on the GPU)%s", files, double(bytes) / 1048576.0,
                P.ok ? "" : " - not all there: everybody is the soldier (blender -b soldier.blend --python tools/character/make_people.py)");
     init_face_morph();          // (the full-detail heads' face shapes: people/face_morph.cpp)
+    init_limb_guard();          // (each build's shapes for "no limb inside a body": people/limb_guard.cpp)
 }
 
 void VulkanEngine::destroy_people() {
     destroy_face_morph();
+    destroy_limb_guard();
     if (!people_) return;
     PeopleState& P = *people_;
     auto kill = [&](SkinMesh& m) { destroy_mesh(allocator_, m.rest); destroy_mesh(allocator_, m.skin); m = SkinMesh{}; };

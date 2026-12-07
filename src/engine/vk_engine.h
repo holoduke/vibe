@@ -52,6 +52,7 @@
 struct ImFont;      // Dear ImGui (HUD fonts)
 namespace vibe::npc { class World; struct View; struct Obstacle; class VehicleSpace; }
 namespace vibe::anim { struct AnimationSet; class CharacterAnimator; struct CharacterAnimationInput; struct AnimTuning; struct WeaponDef; struct SeatExtras; }
+namespace vibe::anim::limb { struct World; }
 
 #include "engine/object_field.h"
 #include <functional>
@@ -1417,7 +1418,19 @@ private:
     //  input's world-space parts are brought into the model's units for the animator: net_anim.h player_body_frame)
     struct PoseJob { anim::CharacterAnimator* animator; anim::CharacterAnimationInput* in; float scale = 1.0f; };
     void pose_update_all(PoseJob* jobs, int count);
-    void pose_finish(anim::CharacterAnimator& a, const anim::CharacterAnimationInput& in, int* palette, std::vector<glm::vec4>* keep = nullptr, int build = 0);
+    // (world: what is around the body for the limb guard - people/limb_guard.cpp; nullptr: the body alone, at full weight)
+    void pose_finish(anim::CharacterAnimator& a, const anim::CharacterAnimationInput& in, int* palette, std::vector<glm::vec4>* keep = nullptr, int build = 0,
+                     const anim::limb::World* world = nullptr);
+    // LIMB GUARD (people/limb_guard.cpp, anim/limb_guard.h; 2026-12-07): no limb inside its body or what it touches. Each
+    // build's shapes are fitted to its mesh at start (assets/character/limb_guard.txt names them); applied to the pose
+    // in body_R_ / the joints just before the palette is written.
+    struct LimbGuardState;
+    LimbGuardState* limb_guard_ = nullptr;
+    const anim::limb::World* limb_guard_pending_ = nullptr;      // (pose_finish -> body_push_pose: the world of the pose being written)
+    void init_limb_guard();
+    void destroy_limb_guard();
+    void limb_guard_apply(std::vector<glm::vec3>& joints, int build, const anim::limb::World* world);
+    float limb_guard_weight(glm::vec3 centre) const;      // somebody whose middle is there: near and seen 1, fading out from 25 to 30 m, else 0
     float anim_ground_height(float x, float z, float feet_y) const;   // what a foot at (x, z) stands on
     void apply_anim_tuning(anim::AnimTuning& t) const; // VIBE_ANIM_TUNE
     void anim_debug_overlay();                         // VIBE_ANIM_DEBUG=1 / the menu: chosen clip, costs, contacts, IK targets
