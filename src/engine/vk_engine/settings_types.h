@@ -406,6 +406,9 @@ struct RtSettings {
         // The cars a player drives on the tyre before the brush tyre (engine/tyre_brush.h; VIBE_TYRE_OLD=1 does the same). Since
         // 2026-12-04 the brush tyre is the default; the key before it, car_tyre_brush (saved as 0 by every copy), is not read.
         bool car_tyre_old = false;
+        // The car body's own grip on the ground (2026-12-07, engine/cage_car.h body_grip_mu): a nose or sill that lands
+        // hard catches and tips the car over instead of sliding. 1 the rule, 0 as before, up to 3 (more).
+        float car_body_grip = 1.0f;
         // Raymarch FPS knobs. Larger = better quality, slower. Defaults
         // are the values the reference document recommends; on weaker
         // GPUs drop both to ~120 / ~32 for a meaningful FPS bump.

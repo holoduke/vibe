@@ -108,6 +108,21 @@ std::vector<OutlinePoint> outline(const std::vector<glm::vec3>& nodes);     // n
 // The outline as points in the nodes' frame: the corners, then outline(nodes)'s points.
 std::vector<glm::vec3> outline_points(const std::vector<glm::vec3>& nodes);
 
+// THE BODY'S OWN GRIP ON THE GROUND (2026-12-07; the owner: "when the car jumps and hits the ground, less sliding,
+// more friction, so the nose sticks and the car flips; same sideways"). What the body touches of the ground (not a
+// car, not a standing face) grips by the surface (road 0.9, rock 0.72, grass 0.64, sand 0.5, snow 0.34 - from the
+// wheels' surface grip g as 0.9 g^1.5), not by the tyres' share of the ground's 0.5; a flat panel lying flat on it
+// (roof, door, floor) slides on 0.7 of that; and a point that struck the ground hard DIGS IN: up to +1.0 of grip
+// for a moment (0.4 s fading), so a bumper or sill that lands catches and levers the car over it. Friction is still
+// Coulomb (what the contact's push allows) and only takes sliding speed away: no energy is put in.
+// body_grip_mu() is that rule (tests). The settings key `car_body_grip` scales it: 1 the rule, 0 as before (the
+// tyres' grip x the ground's friction, no digging in); jeep.cpp passes it on live.
+void  set_body_grip(float s);
+float body_grip();
+// mu of a body point on the ground: surface grip `g` (the wheels'), `flat` 0..1 (how squarely a panel lies on it),
+// `dig` the digging-in it has (0..1), `old_mu` what it was before the rule, `s` the setting.
+float body_grip_mu(float g, float flat, float dig, float old_mu, float s);
+
 class Car;
 class World {
 public:
@@ -194,7 +209,7 @@ public:
     glm::vec4 debug_input() const { return glm::vec4(fwd_, brake_, hand_, drive_[2]); }
 
 private:
-    struct CContact { uint8_t node[3]; float w[3]; glm::vec3 off[3]; glm::vec3 q, n; float mu; uint32_t other; bool ground; };
+    struct CContact { uint8_t node[3]; float w[3]; glm::vec3 off[3]; glm::vec3 q, n; float mu; uint32_t other; bool ground; bool body_mu; };      // (body_mu: mu is the body's grip on the ground, final - step)
     void frame();                                          // c_, R_, v_cm_, w_, Iinv_ from the points
     glm::vec3 v_at(glm::vec3 p) const { return v_cm_ + glm::cross(w_, p - c_); }
     void apply_at(int wheel, glm::vec3 dv_impulse);        // an impulse at a wheel's two points
@@ -281,6 +296,7 @@ private:
     std::vector<glm::vec3> morph_;                       // the shape being taken (morph_to), and the time left
     float morph_t_ = 0.0f;
     std::vector<glm::vec3> prev_touch_;                 // where the body touched last step (the car's frame): a hit there again is not a fresh blow
+    std::vector<float> dig_;                            // per shell point: how far it has dug in after a hard blow on the ground (0..1, fades over 0.4 s; body_grip_mu)
 };
 
 }  // namespace vibe::cage_car

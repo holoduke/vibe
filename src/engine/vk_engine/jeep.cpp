@@ -1762,6 +1762,7 @@ bool VulkanEngine::jeep_use(bool instant) {
 
 // Before the physics ticks: the driver's controls to the vehicle.
 void VulkanEngine::jeep_tick(InputFrame& in, float dt) {
+    cage_car::set_body_grip(rt_.car_body_grip);      // (the settings key car_body_grip, read live: the car body's own grip on the ground - engine/cage_car.h)
     if (!jeep_ || !jeep_->loaded || !physics_) return;
     tyre::set_brush_from_settings(!rt_.car_tyre_old);      // (the settings key car_tyre_old, read live: the tyre before the brush tyre - engine/tyre_brush.h; VIBE_TYRE_OLD=1 / VIBE_TYRE_BRUSH=1 overrule it)
     if (car_entry_busy()) {                 // (getting in or out: no walking, no shooting - car_entry.cpp moves the body)

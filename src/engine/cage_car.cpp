@@ -6,6 +6,7 @@
 #include <glm/gtx/norm.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdlib>
 
@@ -25,7 +26,17 @@ float torque_curve(float pk, float r) {
         if (r <= x[i + 1]) return y[i] + (y[i + 1] - y[i]) * (r - x[i]) / std::max(x[i + 1] - x[i], 1e-4f);
     return y[3];
 }
+std::atomic<float> g_body_grip{ 1.0f };
+constexpr float kDigMax = 1.0f;          // the most a hard blow adds to a body point's grip (body_grip_mu)
+constexpr float kDigFade = 0.4f;         // s: how long that takes to go
 }  // namespace
+
+void  set_body_grip(float s) { g_body_grip.store(std::clamp(std::isfinite(s) ? s : 1.0f, 0.0f, 3.0f), std::memory_order_relaxed); }
+float body_grip() { return g_body_grip.load(std::memory_order_relaxed); }
+float body_grip_mu(float g, float flat, float dig, float old_mu, float s) {
+    const float rule = 0.9f * std::pow(std::clamp(g, 0.05f, 1.5f), 1.5f) * (1.0f - 0.3f * std::clamp(flat, 0.0f, 1.0f)) + kDigMax * std::clamp(dig, 0.0f, 1.0f);
+    return std::clamp(old_mu + s * (rule - old_mu), 0.0f, 3.0f);
+}
 
 
 tyre::Params brush_tyre(const PhysicsWorld::VehicleDesc& d, bool rear, float load_ref, float mu) {
@@ -221,6 +232,7 @@ void Car::init(const Params& p, const glm::mat4& pose) {
         for (size_t b = 0; b < yield_.size(); ++b) yield_[b] = std::clamp(fy / (std::max(P_.chassis_k, 1.0f) * rest0_[b]), std::min(P_.crush_min, kYieldStrain), kYieldStrain);
     }
     over_.assign(ns_, 0.0f);
+    dig_.assign(ns_, 0.0f);
     over_b_.assign(P_.beams.size(), 0.0f);
     x_.resize(N); v_.assign(N, glm::vec3(0.0f));
     // (the points are kept relative to an origin near them - org_, moved with the car every step: in
@@ -471,6 +483,7 @@ void Car::step(float dt, World& world) {
     raw_.clear();
     world.collide(*this, raw_);
     cc_.clear();
+    for (float& d : dig_) d = std::max(0.0f, d - dt / kDigFade);      // (the digging in fades: body_grip_mu)
     for (const Contact& c : raw_) {
         if (!finite3(c.p) || !finite3(c.q) || !finite3(c.n)) continue;
         CContact k{};
@@ -497,9 +510,27 @@ void Car::step(float dt, World& world) {
             if (c.other == 0 && std::abs(k.n.y) < 0.5f) k.mu = std::min(k.mu, 0.25f);
         }
          k.other = c.other; k.ground = c.ground;
-        cc_.push_back(k);
         const glm::vec3 v = v_at(c.p - org_);
         const float closing = -glm::dot(v, k.n);
+        // THE BODY'S OWN GRIP (2026-12-07, cage_car.h body_grip_mu): on the ground (not a standing face) the
+        // surface's, less on a panel lying flat, more where the point struck hard (it digs in and levers the car
+        // over it). Before: the tyres' surface share x the ground's 0.5 everywhere (car_body_grip 0).
+        if (k.ground && k.n.y >= 0.5f) {
+            const float g = 0.25f * (surf_grip_[0] + surf_grip_[1] + surf_grip_[2] + surf_grip_[3]);
+            const float s = body_grip();
+            const float old_mu = k.mu * g;
+            if (s > 0.0f) {
+                if (closing > 2.0f)      // (a blow: 2 m/s nothing, 8 m/s all of it)
+                    for (int j = 0; j < 3; ++j) dig_[k.node[j]] = std::max(dig_[k.node[j]], std::min(1.0f, (closing - 2.0f) / 6.0f));
+                float dig = 0.0f;
+                for (int j = 0; j < 3; ++j) dig += k.w[j] * dig_[k.node[j]];
+                const float sq = std::max({ std::abs(glm::dot(k.n, R_[0])), std::abs(glm::dot(k.n, R_[1])), std::abs(glm::dot(k.n, R_[2])) });
+                const float flat = std::clamp((sq - 0.9f) / 0.08f, 0.0f, 1.0f);      // (square on a face within ~12 deg)
+                k.mu = body_grip_mu(g, flat, dig, old_mu, s);
+            } else k.mu = old_mu;
+            k.body_mu = true;
+        }
+        cc_.push_back(k);
         Hit h; h.point = c.p; h.normal = -k.n; h.closing = closing; h.slide = glm::length(v + k.n * closing); h.fresh = closing > 1.0f;
         {   // (a blow only where the body did not touch last step: a car that lies against something, or
             //  rocks in a wedge, is not dented again and again by its own contact - the damage bent the cage
@@ -982,7 +1013,8 @@ void Car::substep(float h) {
         if (vn > vn_allowed) dv -= c.n * (vn - vn_allowed);
         // (on the ground the body's friction is the ground's - the wheels' surfaces' grip - and soft ground
         //  bleeds its sliding speed away, as sand and mud do: the studied car's ground contact per point)
-        const float mu_c = c.ground ? c.mu * 0.25f * (surf_grip_[0] + surf_grip_[1] + surf_grip_[2] + surf_grip_[3]) : c.mu;
+        //  (2026-12-07: a contact facing up has its own, set once a step - body_grip_mu)
+        const float mu_c = c.body_mu ? c.mu : c.ground ? c.mu * 0.25f *(surf_grip_[0] + surf_grip_[1] + surf_grip_[2] + surf_grip_[3]) : c.mu;
         if (vtl > 1e-4f) dv -= vt * (std::min(vtl, mu_c * corr[k] / h) / vtl);
         if (c.ground && vtl > 1e-4f) dv -= vt * std::min(1.0f, 20.0f * 0.25f * (surf_drag_[0] + surf_drag_[1] + surf_drag_[2] + surf_drag_[3]) * h);
         for (int j = 0; j < 3; ++j) {
@@ -1033,7 +1065,8 @@ void Car::teleport(const glm::mat4& pose) {
     for (bool& b : held_) b = false;
     for (tyre::State& s : ts_) s = tyre::State{};
     for (float& a : abs_) a = 1.0f;
-    morph_t_ = 0.0f; morph_.clear();          // (a dent still being taken is not carried into the new place: it morphed a reset car back into it)
+    std::fill(dig_.begin(), dig_.end(), 0.0f);
+    morph_t_ = 0.0f; morph_.clear();         // (a dent still being taken is not carried into the new place: it morphed a reset car back into it)
     q_ = glm::quat_cast(glm::mat3(pose));
     frame();
     wake();

@@ -9,7 +9,9 @@
 #include <glm/geometric.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 
+#include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <vector>
 
 using namespace vibe;
@@ -250,4 +252,116 @@ TEST_CASE("traction control: a change of gear is no wheelspin - the control hold
     CHECK(slip_else < 0.3f);         // on a dry road at full throttle the wheels do not spin between changes
     CHECK(low_held > 0.95f);         // held: no change of gear cuts the throttle
     CHECK(low_raw < 0.8f);           // what the hold is for: read through, the change looks like wheelspin
+}
+
+// THE BODY'S OWN GRIP (2026-12-07; the owner: "when the car jumps and hits the ground, less sliding, more friction, so
+// that the nose sticks and the car flips; same sideways with an angle"). The same three throws with the setting
+// car_body_grip at 0 (as before: the tyres' grip x the ground's 0.5) and 1 (cage_car.h body_grip_mu): a nose-first
+// landing, a side landing at 35 degrees, a slide on the roof. The ground's friction as the game gives it (0.5); the
+// body's whole outline touches it (contact_points_world).
+namespace {
+struct OutlineFloor : cage_car::World {
+    void collide(const cage_car::Car& car, std::vector<cage_car::Contact>& out) override {
+        for (const glm::vec3& x : car.contact_points_world())
+            if (x.y < 0.03f) { cage_car::Contact c; c.p = x; c.q = glm::vec3(x.x, 0.0f, x.z); c.n = glm::vec3(0, 1, 0); c.friction = 0.5f; c.depth = -x.y; out.push_back(c); }
+    }
+    bool ray(glm::vec3 from, glm::vec3 dir, float len, float& t, glm::vec3& n) override {
+        if (dir.y >= -1e-4f || from.y < 0.0f) return false;
+        t = from.y / -dir.y; n = glm::vec3(0, 1, 0);
+        return t <= len;
+    }
+};
+struct Throw {
+    float slid = 0.0f;          // m: how far the centre of mass went along the ground from the first touch of the body
+    float turned = 0.0f;        // deg: the most the car's up turned from straight up after that touch
+    bool  over = false;         // it went past its side (up pointing down at some time) - flipped / rolled
+    float rest_s = -1.0f;       // s after the touch it was at rest (under 0.3 m/s), -1 never
+    float rise = 0.0f;          // m: the most the centre of mass rose over where it was at the touch (no launch)
+    int   watchdog = 0;
+    bool  finite = true;
+};
+// `pose` where it starts, `v` its speed; for 8 s
+Throw throw_car(float grip_setting, const glm::mat4& pose, glm::vec3 v) {
+    cage_car::set_body_grip(grip_setting);
+    OutlineFloor f;
+    cage_car::Car car;
+    car.init(params(3.0e7f, 1.6f, 0.5f), pose);
+    car.impulse(v * 1400.0f, car.com());
+    Throw r;
+    bool touched = false;
+    glm::vec3 c0(0.0f);
+    const float up0 = car.rotation()[1].y;
+    for (int i = 0; i < 960; ++i) {
+        car.step(1.0f / 120.0f, f);
+        r.finite = r.finite && car.finite();
+        const glm::vec3 c = car.com();
+        if (!touched && car.body_contacts() > 0) { touched = true; c0 = c; }
+        if (!touched) continue;
+        const float up = car.rotation()[1].y;
+        r.turned = std::max(r.turned, glm::degrees(std::acos(std::clamp(up, -1.0f, 1.0f))));
+        if (up < -0.05f && up0 > 0.0f) r.over = true;
+        if (up > 0.05f && up0 < 0.0f) r.over = true;
+        r.rise = std::max(r.rise, c.y - c0.y);
+        if (r.rest_s < 0.0f && glm::length(car.velocity()) < 0.3f) r.rest_s = float(i) / 120.0f;
+        r.slid = glm::length(glm::vec2(c.x - c0.x, c.z - c0.z));
+    }
+    r.watchdog = car.watchdog();
+    cage_car::set_body_grip(1.0f);
+    return r;
+}
+void print_throw(const char* what, float s, const Throw& r) {
+    std::printf("[body_grip] %-34s car_body_grip %.1f | slid %5.2f m  turned %5.1f deg  over %s  at rest %5.2f s  rose %4.2f m  watchdog %d\n",
+                what, double(s), double(r.slid), double(r.turned), r.over ? "YES" : "no ", double(r.rest_s), double(r.rise), r.watchdog);
+}
+// nose first: 55 degrees nose down, 2.8 m up, 14 m/s forward (-z) and 4 m/s down (at 40 degrees the front wheels land with the nose)
+glm::mat4 nose_pose() { return glm::rotate(glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 2.8f, 0.0f)), glm::radians(-55.0f), glm::vec3(1, 0, 0)); }
+const glm::vec3 kNoseV(0.0f, -4.0f, -14.0f);
+// on its side: rolled 60 degrees (the -x side low; under ~50 its wheels land first and the tyres take it), 2.2 m up,
+// 12 m/s toward -x and 4 m/s down
+glm::mat4 side_pose() { return glm::rotate(glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 2.2f, 0.0f)), glm::radians(60.0f), glm::vec3(0, 0, 1)); }
+const glm::vec3 kSideV(-12.0f, -4.0f, 0.0f);
+// on its roof: upside down just over the ground, 12 m/s forward
+glm::mat4 roof_pose() { return glm::rotate(glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 1.65f, 0.0f)), glm::radians(180.0f), glm::vec3(0, 0, 1)); }
+const glm::vec3 kRoofV(0.0f, 0.0f, -12.0f);
+}  // namespace
+
+TEST_CASE("the body's own grip: a nose that lands catches and the car goes over it", "[cage_car][body_grip]") {
+    const Throw a = throw_car(0.0f, nose_pose(), kNoseV), b = throw_car(1.0f, nose_pose(), kNoseV);
+    print_throw("nose first 55 deg, 14 m/s", 0.0f, a); print_throw("nose first 55 deg, 14 m/s", 1.0f, b);
+    REQUIRE(a.finite); REQUIRE(b.finite);
+    // (2026-12-07: before, it slid 42 m on its nose and fell back onto its wheels; now over its nose in 4.4 m, at rest in 1.3 s)
+    CHECK(!a.over);
+    CHECK(b.over);                              // (it is levered over its nose, not slid along on it)
+    CHECK(b.slid < 0.5f * a.slid);
+    CHECK(b.rise < 1.2f);                       // (no launch: what it rises is what it turns over its nose)
+    CHECK(b.rest_s > 0.0f);
+    CHECK(b.watchdog <= a.watchdog + 2);
+}
+
+TEST_CASE("the body's own grip: landing on its side at 60 degrees it rolls", "[cage_car][body_grip]") {
+    const Throw a = throw_car(0.0f, side_pose(), kSideV), b = throw_car(1.0f, side_pose(), kSideV);
+    print_throw("side 60 deg, 12 m/s", 0.0f, a); print_throw("side 60 deg, 12 m/s", 1.0f, b);
+    REQUIRE(a.finite); REQUIRE(b.finite);
+    CHECK(!a.over);                             // (before: it slid on its sill and fell back onto its wheels)
+    CHECK(b.over);                              // (now the sill catches and it rolls over it)
+    CHECK(b.slid < a.slid);
+    CHECK(b.rise < 1.5f);
+}
+
+TEST_CASE("the body's own grip: on its roof it slides and comes to rest, not stuck at once", "[cage_car][body_grip]") {
+    const Throw a = throw_car(0.0f, roof_pose(), kRoofV), b = throw_car(1.0f, roof_pose(), kRoofV);
+    print_throw("roof slide, 12 m/s", 0.0f, a); print_throw("roof slide, 12 m/s", 1.0f, b);
+    REQUIRE(a.finite); REQUIRE(b.finite);
+    CHECK(b.rest_s > 0.0f);
+    CHECK(b.slid > 4.0f);                       // (a flat roof slides: 0.7 of the surface's grip)
+    CHECK(b.slid < a.slid * 1.05f);
+    CHECK(b.watchdog <= a.watchdog + 2);
+}
+
+TEST_CASE("the body's own grip: the rule's numbers", "[cage_car][body_grip]") {
+    CHECK(std::abs(cage_car::body_grip_mu(1.0f, 0.0f, 0.0f, 0.5f, 1.0f) - 0.9f) < 1e-4f);      // road, an edge
+    CHECK(std::abs(cage_car::body_grip_mu(1.0f, 1.0f, 0.0f, 0.5f, 1.0f) - 0.63f) < 1e-4f);     // road, a flat panel
+    CHECK(cage_car::body_grip_mu(0.8f, 0.0f, 0.0f, 0.4f, 1.0f) < 0.9f);                         // grass less
+    CHECK(std::abs(cage_car::body_grip_mu(1.0f, 0.0f, 1.0f, 0.5f, 1.0f) - 1.9f) < 1e-4f);      // dug in
+    CHECK(std::abs(cage_car::body_grip_mu(1.0f, 0.0f, 1.0f, 0.5f, 0.0f) - 0.5f) < 1e-4f);      // setting 0: as before
 }

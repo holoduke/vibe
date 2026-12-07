@@ -54,7 +54,7 @@ using Clock = std::chrono::steady_clock;
 double ms_since(Clock::time_point t) { return std::chrono::duration<double, std::milli>(Clock::now() - t).count(); }
 bool g_log() { static const bool b = std::getenv("VIBE_LOG_CAR_DAMAGE") != nullptr; return b; }
 bool g_off() { static const bool b = std::getenv("VIBE_NO_CAR_DAMAGE") != nullptr; return b; }
-bool land_test() { static const bool b = std::getenv("VIBE_TEST_LAND") != nullptr; return b; }      // <frame>,<what>,<km/h>[;<what>,<km/h>...]: the driven car off the race track's kicker / table, or dropped (drop<h>, nose<h>), its landing logged
+bool land_test() { static const bool b = std::getenv("VIBE_TEST_LAND") != nullptr; return b; }      // <frame>,<what>,<km/h>[;<what>,<km/h>...]: the driven car off the race track's kicker / table, or dropped (drop<h>, nose<h>, side<h>), its landing logged
 bool land_log() { static const bool b = std::getenv("VIBE_LOG_LANDING") || land_test(); return b; }      // every landing of the driven car: how fast it met the ground, what the body met and what was dealt (car_landing.h)
 int first_bit(unsigned v) { for (int i = 0; i < 16; ++i) if (v & (1u << i)) return i; return 0; }
 const glm::mat4 kHidden = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, -20000.0f, 0.0f));
@@ -657,11 +657,12 @@ void VulkanEngine::car_damage_tick(float dt) {
     // VIBE_TEST_LAND=<frame>,<what>,<km/h>[;<what>,<km/h> ...] (with VIBE_TEST_JEEP=0 for a driver and VIBE_TEST_CAR=<n>
     // for the car): the simulated car, as new, driven at <km/h> off <what> - `kicker` / `table` (the race track's kicker
     // and tabletop, from 40 m before the lip), `ramp1` .. (its half-width ramps, up their middle), `drop<h>` (lifted <h> m at speed on the track's start straight: a fall onto
-    // the flat with its wheels turning) or `nose<h>` (the same, pitched nose down 40 degrees). Each ends with a
+    // the flat with its wheels turning) or `nose<h>` (the same, pitched nose down 40 degrees) or `side<h>` (rolled 55 degrees, thrown sideways toward its low
+    // side at <km/h>; nose and side also log how far it went from where it came down and whether it went over). Each ends with a
     // "[landing] test result" line - take-off, fall, speed into the ground, what the body and the wheels took.
     if (static const char* tl = std::getenv("VIBE_TEST_LAND"); tl && jeep_ && jeep_->spawned && jeep_->posed && physics_->vehicle_exists()) {
         struct T { int stage = 0, start = 0; const char* next = nullptr; std::string what; float kmh = 60.0f, h = 0.0f; bool nose = false;
-                   glm::vec3 from{0.0f}, dir{0.0f}, lip{0.0f}; float t = 0.0f, air = 0.0f, y0 = 0.0f, top = 0.0f, v_off = 0.0f, land_t = -1.0f, vn = 0.0f, vd = 0.0f, lifted = 0.0f; glm::vec3 v_prev{0.0f}, v_last{0.0f}; bool off = false; };
+                   glm::vec3 from{0.0f}, dir{0.0f}, lip{0.0f}; float t = 0.0f, air = 0.0f, y0 = 0.0f, top = 0.0f, v_off = 0.0f, land_t = -1.0f, vn = 0.0f, vd = 0.0f, lifted = 0.0f; glm::vec3 v_prev{0.0f}, v_last{0.0f}; bool off = false; bool side = false; glm::vec3 p_land{0.0f}; float up_min = 1.0f; };
         static T S;
         JeepState& J = *jeep_;
         PhysicsWorld::VehicleState vs;
@@ -674,7 +675,7 @@ void VulkanEngine::car_damage_tick(float dt) {
             S.next = semi ? semi + 1 : nullptr;
             const size_t comma = item.find(',');
             S.what = item.substr(0, comma); S.kmh = comma == std::string::npos ? 60.0f : float(std::atof(item.c_str() + comma + 1));
-            S.nose = S.what.rfind("nose", 0) == 0; S.h = (S.what.rfind("drop", 0) == 0 || S.nose) ? float(std::atof(S.what.c_str() + 4)) : 0.0f;
+            S.nose = S.what.rfind("nose", 0) == 0; S.side = S.what.rfind("side", 0) == 0; S.h = (S.what.rfind("drop", 0) == 0 || S.nose || S.side) ? float(std::atof(S.what.c_str() + 4)) : 0.0f;
             const race_track::Track* tr = race_track::home();
             bool ok = tr != nullptr;
             float s_go = 0.0f;
@@ -703,7 +704,7 @@ void VulkanEngine::car_damage_tick(float dt) {
                 physics_->vehicle_state(J.st);
                 J.body_prev = J.st.body; J.patch_valid = false; J.patch_centre = glm::vec2(1e9f); J.obst_centre = glm::vec2(1e9f);
                 X.blow_skip = 3; X.air_t = 0.0f;
-                S.t = 0.0f; S.air = 0.0f; S.off = false; S.land_t = -1.0f; S.vn = S.vd = 0.0f; S.top = -1e9f; S.lifted = 0.0f;
+                S.t = 0.0f; S.air = 0.0f; S.off = false; S.land_t = -1.0f; S.up_min = 1.0f; S.vn = S.vd = 0.0f; S.top = -1e9f; S.lifted = 0.0f;
                 S.stage = 1;
                 log::infof("[landing] test: %s (%.0f kg) put on the race track %.0f m before %s, driven at %.0f km/h", J.dir.c_str(), double(J.tune.mass), 40.0, S.what.c_str(), double(S.kmh));
             } else { log::infof("[landing] test: no race track here for %s", S.what.c_str()); S.stage = S.next ? 0 : 9; }
@@ -724,6 +725,14 @@ void VulkanEngine::car_damage_tick(float dt) {
                         const glm::vec3 right = glm::normalize(glm::vec3(vs.body[0]));
                         physics_->vehicle_angular_impulse(right * (-I * glm::radians(40.0f) / 0.5f));
                     }
+                    if (S.side) {      // (2026-12-07, side<h>: rolled 55 degrees, thrown sideways toward its low side at the speed - the body's grip on the ground, engine/cage_car.h)
+                        physics_->vehicle_teleport(p + glm::vec3(0.0f, S.h, 0.0f), std::atan2(-S.dir.x, -S.dir.z), glm::radians(55.0f));
+                        PhysicsWorld::VehicleState v2;
+                        if (physics_->vehicle_state(v2)) {
+                            glm::vec3 r(v2.body[0]); r.y = 0.0f; r = glm::normalize(r) * (v2.body[0][1] < 0.0f ? 1.0f : -1.0f);
+                            physics_->vehicle_push(r * (J.tune.mass * S.kmh / 3.6f) + glm::vec3(0.0f, -4.0f * J.tune.mass, 0.0f));
+                        }
+                    }
                     X.blow_skip = 3;
                     S.lifted = S.h;
                     S.stage = 2;
@@ -741,7 +750,7 @@ void VulkanEngine::car_damage_tick(float dt) {
                     const glm::vec3 gn = glm::normalize(glm::vec3(g0 - car_ground(p.x + 1.5f, p.z), 1.5f, g0 - car_ground(p.x, p.z + 1.5f)));
                     S.vn = -glm::dot(S.v_prev, gn); S.vd = -S.v_prev.y;
                     log::infof("[landing] test: %s down after %.2f s in the air: %.1f m/s into the ground (%.1f straight down), fell %.2f m from the lip (%.2f m from the top)", S.what.c_str(), double(S.air), double(S.vn), double(S.vd), double(S.y0 - p.y), double(std::max(S.top, S.y0) - p.y));
-                    S.stage = 3; S.land_t = 0.0f;
+                    S.stage = 3; S.land_t = 0.0f; S.p_land = p;
                 }
                 if (S.t > 40.0f) S.stage = 4;
             }
@@ -750,7 +759,11 @@ void VulkanEngine::car_damage_tick(float dt) {
                 if (glm::length(dv) > 1.5f) { const glm::vec3 l = glm::transpose(glm::mat3(vs.body)) * dv; log::infof("[landing] test:   %.2f s after the lip: %.1f m/s lost in a frame, toward (%.2f, %.2f, %.2f) of the car (+y its roof, -z its nose); up %.2f", double(S.air + std::max(S.land_t, 0.0f)), double(glm::length(dv)), double(l.x), double(l.y), double(l.z), double(vs.body[1].y)); }
             }
             S.v_last = vs.velocity;
-            if (S.stage == 3 && (S.land_t += dt) > 1.5f) S.stage = 4;
+            if (S.stage == 3) S.up_min = std::min(S.up_min, vs.body[1][1]);
+            if (S.stage == 3 && (S.land_t += dt) > ((S.nose || S.side) ? 4.0f : 1.5f)) {      // (nose / side: how far it went from where it came down, and whether it went over)
+                if (S.nose || S.side) log::infof("[landing] test: %s %.0f km/h: %.2f m from where it came down, %s (least up %.2f), up %.2f at the end, %.1f m/s", S.what.c_str(), double(S.kmh), double(glm::length(glm::vec2(p.x - S.p_land.x, p.z - S.p_land.z))), S.up_min < 0.0f ? "WENT OVER" : "did not go over", double(S.up_min), double(vs.body[1][1]), double(glm::length(vs.velocity)));
+                S.stage = 4;
+            }
             if (S.stage == 4) {
                 auto* C = X.car(J, false);
                 std::string pieces;
