@@ -26,6 +26,7 @@ struct HudSet {
     bool vehicle = true;      // the car HUD (jeep_hud: its gauges when driving, the get-in prompt)
     bool rocket = true;       // launch prompt, count, mission panel (draw_rocket_hud)
     bool viewmodel = true;    // the player's own body + weapon in view
+    bool minimap = true;      // the minimap (bottom left, over the health panel: ui/ui_map.cpp draw_minimap)
 };
 
 constexpr HudSet hud_set_for(HudMode m) {
@@ -46,10 +47,12 @@ constexpr HudSet hud_set_for(HudMode m) {
     case HudMode::RocketView:
         s.health = false; s.weapon = false; s.crosshair = false; s.status = false;
         s.target_bar = false; s.edit = false; s.vehicle = false; s.viewmodel = false;
+        s.minimap = false;
         break;
     case HudMode::FullScreen:
         s.health = false; s.weapon = false; s.crosshair = false; s.status = false;
         s.target_bar = false; s.edit = false; s.rocket = false; s.vehicle = false; s.viewmodel = false;
+        s.minimap = false;
         break;
     }
     return s;

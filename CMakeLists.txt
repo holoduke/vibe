@@ -656,6 +656,7 @@ add_library(vibe_engine STATIC
     src/engine/vk_engine/ui/ui_hud.cpp
     src/engine/vk_engine/ui/ui_menu.cpp
     src/engine/vk_engine/ui/ui_pause.cpp
+    src/engine/vk_engine/ui/ui_map.cpp
     src/engine/vk_pipelines.cpp
     src/engine/shader_hot.cpp
     src/engine/mesh.cpp

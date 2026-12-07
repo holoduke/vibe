@@ -6,6 +6,7 @@
 // settings tweak no longer recompiles the whole engine include surface.
 
 #include <glm/glm.hpp>
+#include <cstdlib>
 
 namespace vibe {
 
@@ -100,18 +101,18 @@ struct RtSettings {
         // thunderstorm. Both DRIVE the sun / sky / cloud / fog settings.
         bool  day_night_enabled = true;
         float time_of_day = 10.0f;           // hours, 0..24
-        float day_length_minutes = 60.4f;    // real minutes per 24 h day; 0 = clock stopped
+        float day_length_minutes = 107.0f;    // real minutes per 24 h day; 0 = clock stopped
         bool  weather_enabled = true;
         float weather_bad_chance = 0.44f;    // 0 = always fair, 1 = always rain / storm
         float weather_change_minutes = 4.0f; // average real minutes between weather changes
         float weather_manual = -1.0f;        // < 0 = random; 0..1 = forced (0 clear .. 1 thunderstorm)
         int   season = 1;                    // 0 spring, 1 summer, 2 autumn, 3 winter (the look of the land; environment.cpp)
-        float weather_transition_s = 10.0f;  // seconds a change of weather type or season takes (1 .. 300)
+        float weather_transition_s = 1.0f;   // seconds a change of weather type or season takes (1 .. 300)
         int   weather_preset = -1;           // >= 0: hold this weather type (VulkanEngine::kWxPresets); wins over weather_manual
         float moon_brightness = 0.0f;        // 0 = moonless nights (starlight only) .. 1 = full moon
         float moon_phase = 0.48f;             // 0 new .. 0.25 first quarter .. 0.5 full .. 0.75 last quarter
         bool  moon_phases = false;           // the phase advances (8-day cycle) while the clock runs
-        float star_brightness = 0.72f;        // 0 = no stars .. 2
+        float star_brightness = 1.06f;        // 0 = no stars .. 2
         // Volumetric clouds (physical sky only).
         int   clouds_enabled = 1;
         float cloud_coverage = 0.15f;
@@ -124,12 +125,12 @@ struct RtSettings {
         float cloud_softness = 0.07f;  // edge softness (0 = hard, crisp .. 0.6 = smoky)
         float cloud_erosion  = 0.54f;  // how much the fine detail eats into the edges
         // Froxel volumetric fog (RT-shadowed sun shafts).
-        int   fog_volumetric = 1;
-        float fog_density = 0.0007f;        // 1/m at the reference height
+        int   fog_volumetric = 0;      // (off by default since 2026-12-07: as the owner plays)
+        float fog_density = 0.0017f;        // 1/m at the reference height
         float fog_height_falloff = 0.057f; // 1/m
         float fog_anisotropy = 0.7f;       // HG g (forward scattering)
-        float lake_mist = 0.05f;            // mist lying on the water (0 = off); strongest at dawn / dusk
-        float fog_max_dist = 600.0f;       // m
+        float lake_mist = 1.42f;            // mist lying on the water (0 = off); strongest at dawn / dusk
+        float fog_max_dist = 497.0f;       // m
         // Static-castle BLAS merging: true = one BLAS for all 151 brushes
         // (the merged path baked at level load), false = per-brush TLAS
         // instance pointing at the shared cube BLAS (the original path).
@@ -408,7 +409,7 @@ struct RtSettings {
         // Raymarch FPS knobs. Larger = better quality, slower. Defaults
         // are the values the reference document recommends; on weaker
         // GPUs drop both to ~120 / ~32 for a meaningful FPS bump.
-        int  terrain_raymarch_max_steps    = 200;   // 60–300
+        int  terrain_raymarch_max_steps    = 150;   // 60–300
         int  terrain_raymarch_shadow_steps = 37;    // 16–96
         // FBM octaves used by the per-march sampling (terrainM). 9 is
         // the document default; 5–6 is noticeably faster and visually
@@ -424,7 +425,7 @@ struct RtSettings {
         // ridges). 0.6–0.8 finishes the same march in ~half the
         // iterations at the cost of a tiny chance of skipping over a
         // thin spike.
-        float terrain_raymarch_step_factor   = 0.55f;
+        float terrain_raymarch_step_factor   = 0.65f;
         // Distance-LOD knobs. At ray distance < lod_near_m the FBM uses
         // the full octave count (terrain_raymarch_octaves for march,
         // terrain_raymarch_normal_octaves for normals). Past lod_far_m
@@ -438,7 +439,7 @@ struct RtSettings {
         // (current behaviour). 0.5 = half-res raymarch + bilinear
         // upscale composite (~4× fewer FBM evaluations per frame).
         // Cubes / castle / dyn-props always rasterise at native res.
-        float terrain_raymarch_scale         = 0.75f;
+        float terrain_raymarch_scale         = 0.5f; 
         // Trace the PCSS sun shadow at half resolution + bilateral
         // upsample instead of inline per-pixel (big perf win). OFF =
         // the proven inline path, byte-identical.
@@ -724,18 +725,20 @@ struct RtSettings {
         // Phases 2-5 add the compute passes (Prepare / DepthClip /
         // ReconstructPrevDepth / Lock / Accumulate / RCAS).
         // Default off until the implementation is feature-complete.
-        bool  fsr2_enabled       = false;
+        // (2026-12-07: the defaults are the owner's - DLSS with Ray Reconstruction and DLSS frame generation; on a GPU without
+        //  DLSS `upscaler_auto` turns that into FSR 3.1 with its frame generation at start-up: setup.cpp apply_vendor_upscaler_defaults)
+        bool  fsr2_enabled       = true;
         // FSR upscaler backend select: 0 = legacy FSR2 path
         // (external/FidelityFX-FSR2 static lib), 1 = FSR3 via ffx-api
         // (external/FidelityFX-SDK prebuilt DLL). Only consumed when
         // fsr2_enabled is on. See docs/fsr3_plan.md for the multi-
         // session arc.
-        int   fsr_backend        = 0;
+        int   fsr_backend        = 2;
         // DLSS Ray Reconstruction (fsr_backend == 2 only): the AI model
         // denoises AND upscales the ray-traced frame from material guide
         // buffers, replacing DLSS Super Resolution. Lets the RT effects
         // run at low sample counts (dlss_rr_low_samples).
-        bool  dlss_rr            = false;
+        bool  dlss_rr            = true;
         // With RR active, trace shadows / AO / GI at ~1 sample per pixel
         // and let RR resolve the noise (the speed side of RR).
         bool  dlss_rr_low_samples = true;
@@ -775,7 +778,7 @@ struct RtSettings {
         bool  gi_cache_feed1 = true;        // such a pixel takes one ray
         bool  gi_cache_coarse = true;       // a cell without a value takes a 4x / 16x cell's; one such pixel in five traces
         bool  gi_cache_early = true;        // a cell whose samples agree is used from 8 samples on (not 32)
-        bool  gi_cache_leaf_coarse = false; // a leaf's cell is one level coarser (no gain measured: off)
+        bool  gi_cache_leaf_coarse = true;  // a leaf's cell is one level coarser (no gain measured; on since 2026-12-07: as the owner plays)
         bool  gi_cache_calm = true;         // only a cell whose samples have agreed for a while is fed at gi_cache_feed_period; the others one frame in 17
         bool  gi_cache_ground = true;       // the GROUND's bounce light takes the cache too (2026-12-04; it traced 2 rays in every ground pixel near objects, every frame)
         bool  gi_cache_far = true;          // the cache is asked to 1600 m (was 400 m: a far wood's pixels all traced, every frame)
@@ -785,11 +788,11 @@ struct RtSettings {
         // Session 3 dispatches FG to a private output image without
         // presenting it — sessions 4-6 wire it into the swapchain
         // proxy + UI composition. Default off; user must opt in.
-        bool  fg_enabled         = false;
+        bool  fg_enabled         = true;
         // DLSS Frame Generation (DLSS backend): 0 off, 1 = 2x, 2 = 3x, 3 = 4x
         // (generated frames per rendered frame; 3x/4x need an RTX 50).
         // Loading the feature is decided at start-up (see sl_init_early).
-        int   dlss_fg            = 0;
+        int   dlss_fg            = 1;
         // Pick the upscaler + frame generation for the GPU at start-up
         // (NVIDIA: DLSS / DLSS-G, AMD / Intel: FSR 3.1 / FSR FG).
         bool  upscaler_auto      = true;
@@ -940,8 +943,8 @@ struct RtSettings {
         // Graphics quality (gfx_quality.cpp): the level each row was last set to (-1: never),
         // and the level of "everything" (-1: rows differ).
         // (the owner's levels: every row insane but the terrain's resolution and precision, high; the
-        //  render resolution row is left unset - it belongs to the machine)
-        int gfx[32] = { -1, 2, 2, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 2, -1, -1, -1, -1, -1 };
+        //  render resolution row is left unset - it belongs to the machine; 2026-12-07: the terrain's two rows medium, as the owner plays)
+        int gfx[32] = { -1, 1, 1, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 2, -1, -1, -1, -1, -1 };
         int gfx_all = -1;
         // Sections of the terrain shader left out for speed (the RMDBG bits of
         // terrain_rm_noise_road.glsl): 128 = no close relief in the march, 1024 = none at all,
@@ -985,16 +988,29 @@ struct GameSettings {
         // smaller values for subtle effects, larger for explosions.
         float spark_scale   = 1.63f;
         // What is going on in the world. Off = a quiet landscape.
-        bool  aircraft_enabled = true;    // enemy jets fly sorties over the map
+        bool  aircraft_enabled = false;   // enemy jets fly sorties over the map, the airfield's aircraft take off (off by default since 2026-12-07: the owner)
         bool  aircraft_bombs   = false;    // ... and drop bombs (off: fly-overs only)
-        bool  aa_enabled       = true;     // anti-aircraft guns and missile launchers fire (on since 2026-12-04: they fire at a players aircraft that attacks or flies into restricted air - air_combat.cpp)
+        bool  aa_enabled       = false;    // (off by default since 2026-12-07: the owner) anti-aircraft guns and missile launchers fire (on since 2026-12-04: they fire at a players aircraft that attacks or flies into restricted air - air_combat.cpp)
         bool  player_body      = true;    // you see your own body, arms and legs
         bool  third_person     = false;   // T: the camera over the shoulder, behind the body (tps.cpp)
         bool  third_person_left = false;  // ... over the left shoulder (middle mouse swaps)
         bool  third_person_strafe = true; // ... the body always faces the view and points the weapon at the crosshair (off: it faces the way it walks)
         bool  weapons_enabled  = true;    // the player can shoot / call airstrikes
+        // The minimap (bottom left, over the health panel; ui/ui_map.cpp; M opens the full map whatever this says).
+        bool  minimap          = true;
+        // THE WORLD EDITOR (terrain brush, item bar, the "Terrain Edit" tab) is hidden from players since 2026-12-07
+        // (the owner: "hide the edit mode for now"). A developer switches it back on with `dev_editor = 1` in the
+        // settings file or VIBE_EDITOR=1 in the environment (editor_allowed below). Not in the menu.
+        bool  dev_editor       = false;
 
         bool operator==(const GameSettings&) const = default;
 };
+
+// Whether the world editor may be opened (E, the settings' "Terrain Edit" tab): see GameSettings::dev_editor.
+// (VIBE_TEST_EDIT, the test hook that opens it, implies it.)
+inline bool editor_allowed(const GameSettings& g) {
+    static const bool env = std::getenv("VIBE_EDITOR") != nullptr || std::getenv("VIBE_TEST_EDIT") != nullptr;      // VIBE_EDITOR=1: the world editor (E, "Terrain Edit" tab) for a developer
+    return g.dev_editor || env;
+}
 
 } // namespace vibe

@@ -205,6 +205,7 @@ void VulkanEngine::destroy_imgui() {
     if (io.IniFilename) {
         ImGui::SaveIniSettingsToDisk(io.IniFilename);
     }
+    map_destroy();                       // (the map's pictures and its jobs: ui_map.cpp)
     if (hud_icons_sampler_) { vkDestroySampler(device_, hud_icons_sampler_, nullptr); hud_icons_sampler_ = VK_NULL_HANDLE; }
     if (hud_icons_tex_.ok) destroy_texture_2d(device_, allocator_, hud_icons_tex_);
     hud_icons_id_ = 0;

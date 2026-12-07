@@ -228,6 +228,14 @@ private:
     void menu_travel_tick(float dt);
     void menu_travel_move(int spot);
     void menu_travel_set_down(int spot);
+    bool menu_travel_to(int spot);       // (from the map: refused with a line on screen at an aircraft's controls or while travelling)
+    // The map (ui/ui_map.cpp; its rules: game/world_map.h): the minimap in the HUD, the full map on M.
+    void map_keys(InputFrame& in, bool& menu_edge, float dt);
+    void map_set_open(bool on);
+    bool map_is_open() const;
+    void build_map_ui();
+    void draw_minimap();
+    void map_destroy();
     // Aim assist on the controller (player/aim_assist.cpp; its rules: game/aim_assist.h).
     float     aim_assist_look_scale() const;
     void      aim_assist_tick(const InputFrame& in, float dt);

@@ -129,6 +129,8 @@ void VulkanEngine::taxi_tick(float dt) {
     }
     if (!T.sim) return;
     npc::TaxiSim& M = *T.sim;
+    // (circuits only with the game's "Aircraft" on - off by default since 2026-12-07: the owner wants no AI aircraft flying)
+    { static const bool fly_env = env_int("VIBE_TAXI_FLY", 1) != 0; M.set_flights(fly_env && game_.aircraft_enabled); }
     const bool home = globe::current().home;
 
     const net::Role role = net_ ? net_->role() : net::Role::Off;

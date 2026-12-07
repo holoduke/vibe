@@ -121,6 +121,8 @@ bool VulkanEngine::settings_window_ui(const float rect[4], float font_scale) {
         }
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("Sets you down at that place. You can also fly there: V, then up and away.");
         ImGui::Checkbox("Show the places' names from high up", &rt_.site_labels);
+        ImGui::Checkbox("Minimap", &game_.minimap);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("The round map over the health panel, turning with you. M opens the full map either way.");
         ImGui::SeparatorText("Physics and weapons");
         ImGui::SliderFloat("gravity (m/s^2)", &game_.gravity, 0.5f, 1250.0f, "%.1f",
                            ImGuiSliderFlags_Logarithmic);
@@ -212,6 +214,8 @@ bool VulkanEngine::settings_window_ui(const float rect[4], float font_scale) {
             ImGui::TableSetupColumn("Controller", ImGuiTableColumnFlags_WidthStretch, 1.0f);
             ImGui::TableHeadersRow();
             for (int i = 0; i < kActionCount; ++i) {
+                const Action ai = static_cast<Action>(i);      // (the editor's keys only when it may be opened: editor_allowed)
+                if (!editor_allowed(game_) && (ai == Action::BrushPrev || ai == Action::BrushSmaller || ai == Action::BrushLarger)) continue;
                 ImGui::TableNextRow();
                 ImGui::TableNextColumn();
                 ImGui::AlignTextToFramePadding();
@@ -1521,7 +1525,8 @@ bool VulkanEngine::settings_window_ui(const float rect[4], float font_scale) {
     // "Terrain" tab stay focused on look (renderer / layers / debug)
     // and the destructive editing tools are one click away from the
     // tab bar instead of buried inside a CollapsingHeader.
-    if (ImGui::BeginTabItem("Terrain Edit")) {
+    // (a developer's only since 2026-12-07: settings_types.h editor_allowed - `dev_editor = 1` or VIBE_EDITOR=1)
+    if (editor_allowed(game_) && ImGui::BeginTabItem("Terrain Edit")) {
         regions_menu();                  // (regions.cpp: stored ground anywhere on the planet)
         ImGui::SeparatorText("Heightmap save / load");
         if (ImGui::Button("Save heightmap")) {

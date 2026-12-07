@@ -135,6 +135,18 @@ static void spots_read() {
     log::infof("[menu] %s: %zu spots", path, G.spots.size());
 }
 
+// For the map (ui_map.cpp): the level's spots, and a journey to one asked for there.
+const std::vector<game::travel::Resolved>& pause_spots() { spots_read(); return g_pm.spots; }
+
+bool VulkanEngine::menu_travel_to(int spot) {
+    PauseState& G = g_pm;
+    spots_read();
+    if (spot < 0 || spot >= int(G.spots.size()) || G.go.busy()) return false;
+    if (pilot_flying()) { G.toast = "TRAVEL: NOT AT AN AIRCRAFT'S CONTROLS - LAND AND GET OUT FIRST"; G.toast_t = 3.5f; return false; }
+    G.go.start(spot);
+    return true;
+}
+
 // ---------------------------------------------------------------------------------------------
 // Opening, closing, the keys (once a frame from loop_handle_keys), the test hook.
 // ---------------------------------------------------------------------------------------------
@@ -147,6 +159,7 @@ void VulkanEngine::menu_close() {
 
 void VulkanEngine::menu_keys(InputFrame& in, bool menu_edge, float dt) {
     PauseState& G = g_pm;
+    if (map_is_open()) { G.prev = in.nav; menu_travel_tick(dt); return; }       // (the full map has the keys: ui_map.cpp)
     G.nav = in.nav;
     G.wheel += in.wheel;
     if (state_ == State::Playing) {
@@ -334,7 +347,7 @@ void VulkanEngine::build_menu_ui() {
     const float s = glm::clamp(H / 1080.0f, 0.5f, 3.0f);
     ImFont* fs = font_hud_ ? font_hud_ : ImGui::GetFont();
     ImFont* fb = font_hud_big_ ? font_hud_big_ : ImGui::GetFont();
-    const bool open = state_ == State::Paused;
+    const bool open = state_ == State::Paused && !map_is_open();      // (the full map pauses too: ui_map.cpp)
     if (open && !G.st.open()) { menu::open(G.st); G.page_t = 0.0f; }
     G.fade = menu::fade_step(G.fade, open, dt);
 
@@ -423,6 +436,7 @@ void VulkanEngine::build_menu_ui() {
         case menu::Cmd::Restart: menu_close(); if (not_flying("RESTART")) game_restart(); break;
         case menu::Cmd::Travel: menu_close(); if (not_flying("LOCATION") && G.st.travel >= 0 && G.st.travel < n_spots) G.go.start(G.st.travel); break;
         case menu::Cmd::Quit: window_->request_close(); break;
+        case menu::Cmd::Map: menu_close(); map_set_open(true); break;
         default: break;
         }
     }

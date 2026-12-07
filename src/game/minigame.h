@@ -158,6 +158,17 @@ inline int prize_for(const Def& d, int place, bool finished = true) {
     return finished && place >= 0 && place < 4 ? d.prize[place] : 0;
 }
 
+// The label over a game's circle (2026-12-07, the owner: "the mission label ... is seen from too far away. only
+// show it close up"): fully there within kLabelNear metres, fading out to nothing at kLabelFar, none beyond. The
+// map and the minimap show where a game is from afar (vk_engine/ui/ui_map.cpp).
+constexpr float kLabelNear = 40.0f, kLabelFar = 55.0f;
+inline float label_alpha(float away) {
+    if (away <= kLabelNear) return 1.0f;
+    if (away >= kLabelFar) return 0.0f;
+    const float t = (kLabelFar - away) / (kLabelFar - kLabelNear);
+    return t * t * (3.0f - 2.0f * t);
+}
+
 // "$1,250"
 inline std::string cash_text(long long cash) {
     char digits[32];

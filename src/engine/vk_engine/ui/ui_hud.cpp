@@ -29,6 +29,7 @@ namespace vibe {
 HudMode VulkanEngine::hud_mode() const {
     static const char* forced = std::getenv("VIBE_TEST_HUD_MODE");
     if (forced) return HudMode(std::clamp(std::atoi(forced), 0, 5));
+    if (map_is_open()) return HudMode::FullScreen;        // (the full map: ui_map.cpp)
     if (rocket_.cam) return HudMode::RocketView;
     if (car_entry_busy()) return HudMode::Boarding;
     if (jeep_driving() || pilot_flying()) return HudMode::Driving;
@@ -145,6 +146,7 @@ void VulkanEngine::build_hud_ui() {
     (void)draw_panel;
     const HudSet hs = hud_set();   // what this view shows (hud_mode.h); every element below asks it
     draw_game_hud();          // health, weapon, slots, frame rate (ui_gamehud.cpp; asks hud_set itself)
+    if (hs.minimap) draw_minimap();     // the minimap (ui_map.cpp: asks the settings and the state itself)
     if (hs.rocket) draw_rocket_hud();   // launch prompt, count, mission panel (rocket.cpp)
     wdoor_hud();                        // a door within reach: the key and what it does (doors.cpp)
     sleep_hud();                        // a bed within reach: the key; in bed: the dark, the night that passed (player/sleep.cpp)

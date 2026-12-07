@@ -790,6 +790,7 @@ void VulkanEngine::run(const RunOptions& opts) {
             draw_compile_notice();
             hot::draw_notice();          // (engine/shader_hot.h: VIBE_HOT=1 - what was reloaded, or the compile error)
             loader_fade_draw_();               // (the loading screen fading away over the first frames: loader_screen.cpp)
+            build_map_ui();                    // the full map on M (ui/ui_map.cpp; over the HUD, under the menu and its fade)
             build_menu_ui();
             // VIBE_TEST_SCALE_UI="300:0.72,600:0.5": the render scale changed at those frames from
             // here, where the menu changes it (in the middle of a frame: the targets

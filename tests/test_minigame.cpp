@@ -345,3 +345,14 @@ TEST_CASE("race: four AI drivers race three laps of the home track and never pas
     CHECK(win.best_lap < 85.0f);
     CHECK(prog[size_t(order[3])].finish_t - win.finish_t < 60.0f);      // (a field, not a procession)
 }
+
+TEST_CASE("minigame: the circle's label shows close up only, fading in", "[minigame]") {
+    using namespace vibe::game::minigame;
+    CHECK(label_alpha(0.0f) == 1.0f);
+    CHECK(label_alpha(kLabelNear) == 1.0f);
+    CHECK(label_alpha(kLabelFar) == 0.0f);
+    CHECK(label_alpha(600.0f) == 0.0f);
+    const float mid = label_alpha(0.5f * (kLabelNear + kLabelFar));
+    CHECK(mid > 0.3f); CHECK(mid < 0.7f);
+    for (float d = 0.0f; d < 80.0f; d += 1.0f) CHECK(label_alpha(d + 1.0f) <= label_alpha(d));
+}

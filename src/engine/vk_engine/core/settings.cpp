@@ -750,6 +750,8 @@ void VulkanEngine::visit_settings(Self& s, F&& f) {
     f("third_person", s.game_.third_person);
     f("third_person_left", s.game_.third_person_left);
     f("third_person_strafe", s.game_.third_person_strafe);
+    f("minimap", s.game_.minimap);
+    f("dev_editor", s.game_.dev_editor);          // (the world editor for a developer: settings_types.h editor_allowed)
     f("player_pos_x", s.player_.position.x);
     f("player_pos_y", s.player_.position.y);
     f("player_pos_z", s.player_.position.z);
@@ -868,6 +870,15 @@ void VulkanEngine::save_settings() const {
 }
 
 void VulkanEngine::load_settings() {
+    if (const char* dd = std::getenv("VIBE_DUMP_DEFAULTS")) {      // VIBE_DUMP_DEFAULTS=<file>: writes what a new installation starts with (the code's defaults, before any settings file is read)
+        static bool done = false;
+        if (!done) {
+            done = true;
+            std::ofstream o(dd, std::ios::trunc);
+            visit_settings(*this, [&](const char* key, const auto& v) { o << key << " = "; write_value(o, v); o << "\n"; });
+            log::infof("[settings] the defaults written to %s", dd);
+        }
+    }
     std::ifstream f(kSettingsPath);
     if (!f) return;  // first run; defaults are fine
     std::unordered_map<std::string, std::string> kv;

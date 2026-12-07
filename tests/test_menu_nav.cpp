@@ -298,3 +298,10 @@ TEST_CASE("travel spots: the level's own file reads, and every place it names is
     }
     CHECK(spots[0].place.empty());                                  // the first is the start: a point of its own
 }
+
+TEST_CASE("menu: MAP closes the menu and asks for the full map", "[menu]") {
+    menu::State s; menu::open(s);
+    go_to(s, menu::Item::Map);
+    CHECK(menu::step(s, accept(), kCfg) == menu::Cmd::Map);
+    CHECK_FALSE(s.open());
+}

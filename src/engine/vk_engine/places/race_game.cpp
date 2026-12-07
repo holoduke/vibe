@@ -244,6 +244,14 @@ bool go(Person& P, glm::vec2 to, float v, float dt) {
 }
 }  // namespace
 
+// For the map (ui/ui_map.cpp): where the mini game's circle is, its name, and whether it can be started now.
+bool minigame_circle(glm::vec2& xz, std::string& name, bool& open_now) {
+    if (!g.usable) return false;
+    xz = g.circle; name = g.def.name;
+    open_now = g.M.phase == mg::Phase::Idle || g.M.phase == mg::Phase::Armed;
+    return true;
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // THE CIRCLE'S RING AND THE PIT, into the level's meshes (place_race_track calls this)
 void VulkanEngine::minigame_place() {
@@ -959,23 +967,31 @@ void VulkanEngine::minigame_hud() {
         dl->AddRectFilled(ImVec2(p.x - 12.0f * s, p.y - 6.0f * s), ImVec2(p.x + ts.x + 12.0f * s, p.y + ts.y + 6.0f * s), panel, 4.0f * s);
         text(f0, 26.0f * s, p, g.pay_t > 0.0f ? green : amber, b);
     }
-    // THE LABEL over the circle, from afar
-    if (away < 600.0f && (ph == mg::Phase::Idle || ph == mg::Phase::Armed || ph == mg::Phase::Resetting) && !jeep_->driving) {
+    // THE LABEL over the circle, close up only (mg::label_alpha: whole within 40 m, gone at 55 m; 2026-12-07 - it was
+    // seen from 600 m). From afar the map (M) and the minimap show where the game is (ui/ui_map.cpp).
+    const float label_a = mg::label_alpha(away);
+    if (label_a > 0.004f && (ph == mg::Phase::Idle || ph == mg::Phase::Armed || ph == mg::Phase::Resetting) && !jeep_->driving) {
         const glm::vec3 at(g.circle.x, people_ground(g.circle.x, g.circle.y) + 3.4f, g.circle.y);
         const glm::vec4 cl = current_frame_view_.vp * glm::vec4(at, 1.0f);
         if (cl.w > 0.3f) {
             const ImVec2 sp((cl.x / cl.w * 0.5f + 0.5f) * disp.x, (cl.y / cl.w * 0.5f + 0.5f) * disp.y);
             if (sp.x > 0.0f && sp.y > 0.0f && sp.x < disp.x && sp.y < disp.y) {
-                const float k = s * std::clamp(1.25f - away / 400.0f, 0.75f, 1.2f);
+                const float k = s;
+                auto fa = [&](ImU32 c) { return (c & ~IM_COL32_A_MASK) | (ImU32(float((c >> IM_COL32_A_SHIFT) & 0xFF) * label_a + 0.5f) << IM_COL32_A_SHIFT); };
+                auto ctext = [&](float px, float x, float y, ImU32 col, const char* t) {
+                    const ImVec2 ts = size_of(f0, px, t), p(x - 0.5f * ts.x, y);
+                    dl->AddText(f0, px, ImVec2(p.x + 1.5f * s, p.y + 1.5f * s), fa(IM_COL32(0, 0, 0, 200)), t);
+                    dl->AddText(f0, px, p, fa(col), t);
+                };
                 const char* sub = !solo ? "Single player only" : ph == mg::Phase::Resetting ? "Crew is resetting the cars" : ph == mg::Phase::Armed ? "Get in a car" : g.M.must_leave ? "Step out and in again to race" : "Step into the circle";
                 std::snprintf(b, sizeof(b), away > 30.0f ? "%s  %.0f m" : "%s", g.def.name.c_str(), double(away));
                 const ImVec2 t1 = size_of(f0, 26.0f * k, b), t2 = size_of(f0, 19.0f * k, sub);
                 const float w = std::max(t1.x, t2.x) + 26.0f * k, h = t1.y + t2.y + 16.0f * k;
-                dl->AddRectFilled(ImVec2(sp.x - 0.5f * w, sp.y - h), ImVec2(sp.x + 0.5f * w, sp.y), panel, 5.0f * k);
-                dl->AddRectFilled(ImVec2(sp.x - 0.5f * w, sp.y - h), ImVec2(sp.x + 0.5f * w, sp.y - h + 3.0f * k), ph == mg::Phase::Resetting ? red : amber);
-                dl->AddTriangleFilled(ImVec2(sp.x - 7.0f * k, sp.y), ImVec2(sp.x + 7.0f * k, sp.y), ImVec2(sp.x, sp.y + 9.0f * k), panel);
-                centred(f0, 26.0f * k, sp.x, sp.y - h + 7.0f * k, amber, b);
-                centred(f0, 19.0f * k, sp.x, sp.y - h + 9.0f * k + t1.y, ph == mg::Phase::Resetting ? white : dim, sub);
+                dl->AddRectFilled(ImVec2(sp.x - 0.5f * w, sp.y - h), ImVec2(sp.x + 0.5f * w, sp.y), fa(panel), 5.0f * k);
+                dl->AddRectFilled(ImVec2(sp.x - 0.5f * w, sp.y - h), ImVec2(sp.x + 0.5f * w, sp.y - h + 3.0f * k), fa(ph == mg::Phase::Resetting ? red : amber));
+                dl->AddTriangleFilled(ImVec2(sp.x - 7.0f * k, sp.y), ImVec2(sp.x + 7.0f * k, sp.y), ImVec2(sp.x, sp.y + 9.0f * k), fa(panel));
+                ctext(26.0f * k, sp.x, sp.y - h + 7.0f * k, amber, b);
+                ctext(19.0f * k, sp.x, sp.y - h + 9.0f * k + t1.y, ph == mg::Phase::Resetting ? white : dim, sub);
             }
         }
     }

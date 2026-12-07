@@ -71,7 +71,10 @@ void VulkanEngine::loop_handle_keys(InputFrame& in, float frame_dt) {
     bool edit_edge = in.edit_key && !prev_edit_key_;
     prev_edit_key_ = in.edit_key;
     // (at the control house's launch button E presses the button instead)
-    if (edit_edge && state_ == State::Playing && !(!terrain_edit_mode_ && (sleep_use() || pilot_use() || jeep_use() || rocket_press_button() || stdet_use() || wdoor_use()))) {
+    // (the editor is a developer's since 2026-12-07: E only uses things unless editor_allowed - settings_types.h)
+    const bool may_edit = editor_allowed(game_);
+    if (!may_edit && terrain_edit_mode_) terrain_edit_mode_ = false;
+    if (edit_edge && state_ == State::Playing && !(!terrain_edit_mode_ && (sleep_use() || pilot_use() || jeep_use() || rocket_press_button() || stdet_use() || wdoor_use())) && may_edit) {
         terrain_edit_mode_ = !terrain_edit_mode_;
         log::infof("[terrain] edit mode %s (E)",
                    terrain_edit_mode_ ? "ON" : "OFF");
@@ -195,6 +198,8 @@ void VulkanEngine::loop_handle_keys(InputFrame& in, float frame_dt) {
         log::infof("[terrain] brush mode -> %s (%s)",
                    kModeNames[m], bm_next_edge ? "R" : "Q");
     }
+    // The full map (ui/ui_map.cpp): M opens and closes it; open, it takes Esc too (menu_edge is spent there).
+    map_keys(in, menu_edge, frame_dt);
     // The pause menu (ui_pause.cpp): Esc / Start opens it; open, its keys are its own (game/menu_nav.h).
     menu_keys(in, menu_edge, frame_dt);
 

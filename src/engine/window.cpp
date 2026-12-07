@@ -235,8 +235,8 @@ const ActionInfo kActionInfo[kActionCount] = {
     { "Crouch / dive",            "crouch",     GLFW_KEY_LEFT_CONTROL },
     { "Fire",                     "fire",       InputBindings::kMouseBase + GLFW_MOUSE_BUTTON_LEFT },
     { "Aim",                      "aim",        InputBindings::kMouseBase + GLFW_MOUSE_BUTTON_RIGHT },
-    { "Use / edit mode",          "use",        GLFW_KEY_E },
-    { "Reload / next brush",      "reload",     GLFW_KEY_R },
+    { "Use",          "use",        GLFW_KEY_E },
+    { "Reload",      "reload",     GLFW_KEY_R },
     { "Flashlight",               "flashlight", GLFW_KEY_F },
     { "Weapon 1: laser",          "weapon1",    GLFW_KEY_1 },
     { "Weapon 2: airstrike",      "weapon2",    GLFW_KEY_2 },
@@ -255,6 +255,7 @@ const ActionInfo kActionInfo[kActionCount] = {
     { "Weapon away (empty hands)", "holster", GLFW_KEY_0 },
     { "Next weapon (controller: hold = away)", "weapon_next", -1 },
     { "Previous weapon",          "weapon_prev", -1 },
+    { "Map",                      "map",        GLFW_KEY_M },
 };
 
 // Dead zone on the whole stick, then the response curve (game/pad_map.h).
@@ -500,6 +501,7 @@ InputFrame Window::consume_input(const InputBindings& b, game::PadMode mode) {
     f.tps_key         = act(Action::ThirdPerson);
     f.shoulder_key    = act(Action::Shoulder);
     f.vehicle_key     = act(Action::Vehicle);
+    f.map_key         = act(Action::Map);
     // The menu: Esc, and the controller's Start (neither can be rebound).
     {
         const bool k = glfwGetKey(window_, GLFW_KEY_ESCAPE) == GLFW_PRESS;
