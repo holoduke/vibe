@@ -5689,7 +5689,7 @@ of its own when the player took another. On its slot every car is looked over by
 engine was hurt) and is as new (`car_damage_reset`). Resetting ends when all four are done: about a lap's time.
 A car left somewhere outside a race is fetched the same way as soon as the player comes within 60 m of the circle.
 
-**The pit.** East of the start straight past the line, at (1360.5, 2279) on the paddock's terrace, its long side
+**The pit.** (2026-12-07: moved 5.4 m nearer the track onto its own DIRT pit lane - "The race track's pit lane" below; the slab is the garages' floor only, the five strips re-cut.) East of the start straight past the line, at (1360.5, 2279) on the paddock's terrace, its long side
 along the track (`kPitAt`; the piece's +x is the track's direction there). Under the slab the ground lies 40 cm
 lower (`assets/world/home.places` `track_pit_paving`, five overlapping strips: no grass through the concrete). The slab's top is 4 cm over the highest
 ground under it, its skirt goes 0.9 m down; the colliders of `pit.col` and the slab in ten strips go to
@@ -6623,3 +6623,78 @@ to their offices or hangars." (26) "some cars can ghost through other cars. tow 
   system the game steps through the server module is not given it by that module's loop).
 - Pictures (`build/trshot/`): `airfield_spot_*` (the viewpoint), `airfield_floor_before.png` / `_after.png`,
   `airfield_lights.png`, `airfield_staffpark.png`, `airfield_tow_waits.png`, `airfield_tow_wreck.png`.
+
+## The ground as drawn, the race track's pit lane, the spotters' terrace (2026-12-07, agent "ground")
+
+The owner: "around the fuel station's concrete block, grass is in the air. the terrain is much lower. various places
+have artifacts. weird." - and "the pit in the dirt track is nice. but make the road inside also dirt. and a bit closer
+to the track, with also an entrance and exit to the track from the pit."
+
+- **THE GROUND AS DRAWN - the cause of the floating grass.** The station's terrace is an `unseen` ground shape
+  (`home.places`: walked on, not drawn - the plot stands on its own retaining walls over the slope). The CPU's
+  `world_ground_height` HAS it (the walker and the cars need it), the shader's list does NOT (`Registry::fill_gpu`
+  leaves unseen shapes out). Everything DRAWN on the ground beyond the home tile took the CPU's ground: the near
+  ground's bake that the GPU grass and debris stand on (`veg_stream.cpp wv_nf_poll`), the streamed trees, bushes and
+  river shrubs, the rock formations, the patch terrain's node bounds. With the terrace's 22 m blend the grass stood up to
+  metres over the drawn slope all round the plot (a green curtain beside the wall, a raised carpet hiding the west wall).
+  - **The rule**: `world_drawn_ground_height` (`terrain.h`) - the same sum without the `unseen` shapes
+    (`Registry::ground(..., drawn = true)`, `wm::t_drawn` in `terrain.cpp`). What is DRAWN standing on the ground takes
+    it; what WALKS or DRIVES on the ground keeps `world_ground_height`. The two differ only near an unseen shape (today
+    the station's). The callers switched: `veg_stream.cpp` (all five: the grass bake, trees, bushes, river shrubs, the
+    cells' bounds), `rock_formations_gpu.cpp` (beyond the home tile), `terrain_patches.cpp` (bounds beyond home).
+  - **The walked terrace itself** blended over 22 m too: a walker 10 m outside the west wall stood metres over the drawn
+    slope. Its blend is 2 m at the walls now (`ground flat 41.825 blend 2 east 5 unseen`; east, toward the road, 5 as
+    before; the woods' clearing unchanged). Test `[places]`: the drawn ground at the plot is the land's.
+  - **Swept** (one picture each after the fix, `build/trshot/ground_sw_*.png`): Shoreside, the beach, the power
+    station, the plane-spotting spot - no floating grass; none of them has an `unseen` shape (their terraces are drawn,
+    so the bake and the shader agree). The airfield, works depot and castle car park pictures were taken from bad spots
+    (inside a hill, a tree, the grass) and were not repeated - same reasoning: no unseen shape there.
+  - Seen: `ground_st_s_before.png` / `ground_st_s_after.png` (the south wall: the curtain of blades beside it is gone),
+    `ground_st_sw_before.png` / `_after.png` (the west wall: the raised carpet that hid it is gone, the grass follows the
+    slope).
+- **THE RACE TRACK'S PIT LANE** (`home.track` `pit <from> <to> <offset> <in> <out>`; `race_track.h` `pit_offset`,
+  `pit_distance`, `pit_entry_s` / `pit_exit_s`, `Track::pit_line` / `pit_s`; tests `[track][pit]`):
+  - *Where*: 12.7 m right of the line (east) beside the start straight, level with it from 2 m before the start line to
+    33 m past it; it leaves the track over the 45 m before (past the grid's last row) and rejoins over the 28 m after.
+    110 m of lane from (1349, 2342) to (1340, 2234). The access road now ends ON the lane's exit (1352, 2258).
+  - *As ground*: a line of the road system after the track's two (`highway.cpp build_pit_lane`, `track_pit_line()`;
+    no traffic, signs or walls along it), at the track's heights, DRAWN AS THE TRACK IS: width class kTrackK and its
+    sign turned (`Line::flip`), its metres the track's beside it. Why: the road field holds one road per 4 m texel, read
+    bilinearly - with the dirt road's class 0.47 12.7 m beside the track's 0.92 the texels between blended into a class
+    the shader paves (a strip of asphalt with paint was drawn), and two signs meeting read as a road's middle. So the
+    track, the strip between and the lane are one dirt surface with the track's ruts and marks; the lane's DRIVING width
+    (5.2 m between the pit wall and the garages, `kPitK`) is what the rules use. A car on it is on loose ground (`on_dirt`).
+    The map draws it with the track (`ui_map.cpp`).
+  - *The pit on it*: `race_game.cpp` puts the piece's lane (`pit.col` `lane`) on the lane's middle beside the line at
+    `kPitAt` - the pit moved 5.4 m nearer the track (origin (1355.1, 2279.5)); its wall stands between lane and track.
+    `make_pit.py`: the concrete is the garages' floor and a strip before them only (`slab -0.2 7` in `pit.col`; the lane's
+    paint, stop band and oil stain are gone; the wall, the timing stand's legs and steps go 0.45 m into the lane's dirt);
+    the slab's colliders and `in_pit` (people and the pickup lifted onto the concrete) cover that strip only. The
+    recovery pickup parks beside the lane past the garages' far end (it stood in the lane). `track_pit_paving`'s five
+    strips re-cut inside the new slab.
+  - *Entry and exit marked* (`track_dress.cpp pit_lane`): the gore between lane and track - cones down its middle every
+    3 m, three drums (red, yellow, red) at its nose. Nothing else of the dressing stands on the lane or between it and its
+    wall (`free_at`; the marker posts in `race_track.cpp`); the test holds every thing off the lane's dirt.
+  - *The crew's pickup drives the lane*: out of the pit down the lane to its exit and onto the track, back round to the
+    entry and up the lane (`lane_index`, the lane's points in `K.path`); without a pit lane the old spots. Checked with
+    `VIBE_TEST_RACE=wreck` (`ground_race.log`): "a mechanic goes for YOU's car, 312 m away - in the pickup", back to the
+    grid, all four cars looked over on their slots. The race's AI drive the centre line as before (the lane is not on
+    their line; nobody pits during a race - there is no pit stop in the mini game).
+  - Hooks: `VIBE_NO_PIT_LANE=1` (the lane not laid in the road system).
+  - Seen: `ground_pit_air.png` (from the west, above: lane, wall, garages, entry and exit), `ground_pit_entry.png` (the
+    entry from a car), `ground_pit_lane.png` (down the lane past the garages), `ground_pit_top.png`.
+  - Open: the lane and the track read as one broad dirt surface (the field's limit above) - the lane is told apart by
+    its ruts, the bales and the wall, not by grass between; the gore's cones are small from a driver's seat; the pickup
+    is not a physical car (as before).
+- **THE SPOTTERS' TERRACE BUILT INTO THE HILLSIDE** (`tools/spotting/make_spotting.py` `edges`, `boulder`; materials
+  `rock` (slot 7) and `earth` (slot 9) in `assets/places/spotting/place.pkg`): a ragged spill of gravel round all four
+  sides, 1.2 - 3.5 m wide (wider at the corners, narrow on the brow): gravel, then trodden earth, from the gravel's top
+  down to 5 cm under the ground at its outer edge so the ground's relief breaks through it; worn earth where the track comes in and at the southern
+  corners; 10 groups of two to four boulders set a third into the bank on the landward sides. The embankment is
+  gentler: `ground flat 98 blend 24 north 12` (was 16 / 9). Seen: `ground_sw_spotting.png` (before) and
+  `ground_spot_after.png`, `ground_spot_top.png`.
+- **Not done**: the airfield entrance's left-turn pocket (follow-up a). Why: the commuters' follower counts a vehicle
+  within `hw + b.hw + 0.3` (2.1 m for two cars) of its path as in its way, and the coast road's lanes are 3.8 m apart -
+  a car waiting between them is in the way of one of them. A pocket needs the northbound through lane moved onto the
+  shoulder over ~100 m (to +2.6 m, the pocket at +0.35 m) for the commuters' `cnb` AND the highway traffic's lane, then
+  `base-mouth-in` begun 70 m earlier in the pocket (its give-way point is 5 m before the conflict - it would wait there).

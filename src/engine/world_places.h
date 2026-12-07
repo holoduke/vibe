@@ -160,8 +160,9 @@ public:
 
     // The ground with the level's shapes laid over it: `h` the formula's ground at (x, z).
     // `skip`: shapes of places with one of these tags are left out; `only` (if not 0): only
-    // shapes of places with one of those.
-    float ground(float h, float x, float z, uint32_t skip = 0, uint32_t only = 0) const;
+    // shapes of places with one of those. `drawn`: the ground AS DRAWN - the `unseen` shapes (walked on, not
+    // drawn: the station's terrace on its walls) left out, as the shader's list leaves them out (fill_gpu).
+    float ground(float h, float x, float z, uint32_t skip = 0, uint32_t only = 0, bool drawn = false) const;
     // How much of the formula's woods is left at (x, z): 0 on a place that wants none .. 1.
     float woods(float x, float z) const;
     // A tag's bit (0: no place has that tag).

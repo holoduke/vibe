@@ -78,13 +78,18 @@ start 0 40
 
 grid 8 8 5
 
+# THE PIT LANE (2026-12-07): dirt, 12.7 m right of the line (east) past the pit's garages, level with the straight from
+# 2 m before the start line to 33 m past it; off the track over the 45 m before that (past the grid), back onto it over the 28 m after
+# (the garages: places/race_game.cpp lays the pit's own lane on this one).
+pit -2 33 12.7 45 28
+
 # The access road: from the south highway (its first point is joined square to the nearest road) west over the
 # paddock to the start straight.
 access 1556 2262 0
 access 1500 2262 71.0
 access 1450 2260 75.5
 access 1400 2258 76.0
-access 1346 2258 76.0
+access 1352 2258 76.0    # (2026-12-07: it ends on the pit lane, where the lane goes back onto the track)
 
 paddock 1356 2215 1440 2300
 prop shed     1425 2232 90

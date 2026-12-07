@@ -271,7 +271,7 @@ void VulkanEngine::place_race_track() {
     int posts = 0;
     for (float s = 0.0f; s < T->length; s += 25.0f) {
         if (in_walled(s) || std::abs(s - s_start) < 8.0f) continue;
-        for (float side : { -1.0f, 1.0f }) { glm::vec2 f; const glm::vec2 p = along_at(s, side * (verge + 0.6f), f); put_any(along, "post", p, f, false, prop_break::Source::TrackPost, prop_break::Kind::MarkerPost); ++posts; }
+        for (float side : { -1.0f, 1.0f }) { glm::vec2 f; const glm::vec2 p = along_at(s, side * (verge + 0.6f), f); if (race_track::pit_distance(*T, p.x, p.y) < race_track::pit_half_width() + 0.6f) continue; put_any(along, "post", p, f, false, prop_break::Source::TrackPost, prop_break::Kind::MarkerPost); ++posts; }
     }
     // THE DRESSING (2026-12-06; engine/track_dress.h): where the rules put each thing. One that stands goes into the
     // track's mesh with a box; a loose one is handed to what breaks (its kind's numbers: prop_break.h).

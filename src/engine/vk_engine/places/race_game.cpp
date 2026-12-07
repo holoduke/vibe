@@ -78,8 +78,10 @@ bool off() { static const bool o = std::getenv("VIBE_NO_MINIGAMES") != nullptr; 
 const char* test_mode() { static const char* m = std::getenv("VIBE_TEST_RACE"); return m; }      // VIBE_TEST_RACE=run|quick|results|wreck|armed: a race run by hooks (see above)
 
 const glm::vec3 kAway(0.0f, -20000.0f, 0.0f);
-// WHERE THE PIT STANDS: the middle of its apron - east of the start straight, past the line, on the paddock's
-// terrace between the track's bales and race control; its long side along the track.
+// WHERE THE PIT STANDS: about here - east of the start straight, past the line, on the paddock's terrace; its long side
+// along the track. Since 2026-12-07 the exact place is the PIT LANE's (home.track `pit`, race_track::pit_offset): the
+// piece's lane (pit.col `lane`) is laid on the lane's middle beside the track's line here, so the garages face the
+// lane's dirt and its wall stands between the lane and the track.
 const glm::vec2 kPitAt(1360.5f, 2279.0f);
 constexpr int   kRacers = 3, kCrew = 4, kPeople = kRacers + kCrew;
 constexpr float kStep = 1.0f / 120.0f;
@@ -139,6 +141,7 @@ struct RaceGame {
     Pickup truck;
     // the pit
     bool pit = false; glm::vec2 pit_at{0.0f}, pit_f{0.0f, -1.0f}, pit_r{1.0f, 0.0f}; float pit_y = 0.0f, pit_hx = 12.5f, pit_hz = 7.0f, pit_slab = 0.06f;
+    float slab_z0 = -7.0f, slab_z1 = 7.0f, lane_z = -2.5f;       // (pit.col `slab`, `lane`: the concrete's depth across, the lane's middle)
     struct Spot { std::string name; glm::vec2 p; float yaw; };
     std::vector<Spot> spots;
     // the race
@@ -229,7 +232,15 @@ void add_box(game::LevelMesh& m, glm::vec3 lo, glm::vec3 hi) {
     add_quad(m, { hi.x, lo.y, hi.z }, { hi.x, lo.y, lo.z }, { hi.x, hi.y, lo.z }, { hi.x, hi.y, hi.z });
 }
 glm::vec2 pit_xz(float x, float z) { return g.pit_at + g.pit_f * x + g.pit_r * z; }
-bool in_pit(glm::vec2 p) { const glm::vec2 q = p - g.pit_at; return g.pit && std::abs(glm::dot(q, g.pit_f)) < g.pit_hx && std::abs(glm::dot(q, g.pit_r)) < g.pit_hz; }
+// (on the pit's concrete: the garages' floor and the strip before them - not the lane, which is the ground's dirt)
+bool in_pit(glm::vec2 p) { const glm::vec2 q = p - g.pit_at; const float z = glm::dot(q, g.pit_r); return g.pit && std::abs(glm::dot(q, g.pit_f)) < g.pit_hx && z > g.slab_z0 && z < g.slab_z1; }
+
+// THE PIT LANE's point nearest to p within 12 m (its index in pit_line; -1: no pit lane, or p is not by it)
+int lane_index(const race_track::Track& T, glm::vec2 p) {
+    int best = -1; float bd = 12.0f * 12.0f;
+    for (size_t i = 0; i < T.pit_line.size(); ++i) { const glm::vec2 d = glm::vec2(T.pit_line[i].x, T.pit_line[i].z) - p; if (glm::dot(d, d) < bd) { bd = glm::dot(d, d); best = int(i); } }
+    return best;
+}
 
 // a person walks toward a point; true when there
 bool go(Person& P, glm::vec2 to, float v, float dt) {
@@ -288,7 +299,8 @@ void VulkanEngine::minigame_place() {
     if (groups.empty() || !cf) { log::warnf("[minigame] assets/track/pit.mesh / pit.col missing - the race without its pit (blender -b --python tools/track/make_pit.py)"); return; }
     race_track::Near nr;
     glm::vec2 f(0.0f, -1.0f);
-    if (race_track::nearest(*g.T, kPitAt.x, kPitAt.y, 60.0f, nr)) race_track::at(*g.T, nr.s, &f);
+    float pit_s = -1.0f;
+    if (race_track::nearest(*g.T, kPitAt.x, kPitAt.y, 60.0f, nr)) { race_track::at(*g.T, nr.s, &f); pit_s = nr.s; }
     g.pit_at = kPitAt; g.pit_f = f; g.pit_r = glm::vec2(-f.y, f.x);
     struct Box { glm::vec3 lo, hi; };
     std::vector<Box> boxes;
@@ -297,8 +309,20 @@ void VulkanEngine::minigame_place() {
         std::istringstream ls(line);
         std::string w; ls >> w;
         if (w == "size") ls >> g.pit_hx >> g.pit_hz >> g.pit_slab;
+        else if (w == "slab") ls >> g.slab_z0 >> g.slab_z1;
+        else if (w == "lane") ls >> g.lane_z;
         else if (w == "box") { Box b; ls >> b.lo.x >> b.lo.y >> b.lo.z >> b.hi.x >> b.hi.y >> b.hi.z; boxes.push_back(b); }
         else if (w == "spot") { RaceGame::Spot s; float x = 0.0f, z = 0.0f; ls >> s.name >> x >> z >> s.yaw; s.p = pit_xz(x, z); s.yaw += yaw_of(f) - 1.5707963f; g.spots.push_back(s); }
+    }
+    // ON THE PIT LANE: the piece's lane middle on the lane's (its offset beside the line here; the spots were read in
+    // the old frame - moved with it)
+    if (pit_s >= 0.0f && !g.T->pit_line.empty()) {
+        const float off = race_track::pit_offset(*g.T, pit_s);
+        if (off != 0.0f) {
+            const glm::vec2 at = glm::vec2(race_track::at(*g.T, pit_s).x, race_track::at(*g.T, pit_s).z) + g.pit_r * (off - g.lane_z * (off > 0.0f ? 1.0f : -1.0f));
+            for (RaceGame::Spot& s : g.spots) s.p += at - g.pit_at;
+            g.pit_at = at;
+        }
     }
     // (its slab's top a hand over the highest ground under it: the skirt goes down where the land falls away)
     float y = -1e9f;
@@ -326,7 +350,7 @@ void VulkanEngine::minigame_place() {
     };
     for (const Box& b : boxes) solid(b.lo, b.hi);
     // (the slab itself, in strips: something to stand and drive on where the land is lower than it)
-    for (int i = 0; i < 10; ++i) solid({ -g.pit_hx + 2.0f * g.pit_hx * float(i) / 10.0f, -0.9f, -g.pit_hz }, { -g.pit_hx + 2.0f * g.pit_hx * float(i + 1) / 10.0f, g.pit_slab, g.pit_hz });
+    for (int i = 0; i < 10; ++i) solid({ -g.pit_hx + 2.0f * g.pit_hx * float(i) / 10.0f, -0.9f, g.slab_z0 }, { -g.pit_hx + 2.0f * g.pit_hx * float(i + 1) / 10.0f, g.pit_slab, g.slab_z1 });
     for (const char* n : { "bay1", "bay3" }) if (const RaceGame::Spot* s = spot(n)) lamp_lights_.push_back(glm::vec3(s->p.x, g.pit_y + 3.3f, s->p.y));
     g.pit = true;
     // the people's places
@@ -334,7 +358,7 @@ void VulkanEngine::minigame_place() {
     for (int i = 0; i < kCrew; ++i) { char n[16]; std::snprintf(n, sizeof(n), "crew%d", i); if (const RaceGame::Spot* s = spot(n)) { g.people[size_t(kRacers + i)].home = s->p; g.people[size_t(kRacers + i)].home_yaw = s->yaw; } }
     for (Person& P : g.people) { P.pos = glm::vec3(P.home.x, 0.0f, P.home.y); P.yaw = P.home_yaw; }
     if (const RaceGame::Spot* s = spot("pickup")) { g.truck.home = s->p; g.truck.home_yaw = s->yaw; g.truck.pos = glm::vec3(s->p.x, 0.0f, s->p.y); g.truck.yaw = s->yaw; }
-    log::infof("[minigame] the pit at (%.1f, %.1f): %zu triangles, %zu colliders, %zu spots; slab at %.2f m", double(kPitAt.x), double(kPitAt.y), tris, boxes.size() + 10, g.spots.size(), double(g.pit_y + g.pit_slab));
+    log::infof("[minigame] the pit at (%.2f, %.2f), along (%.4f, %.4f): %zu triangles, %zu colliders, %zu spots; slab at %.2f m, its concrete %.1f .. %.1f m across", double(g.pit_at.x), double(g.pit_at.y), double(f.x), double(f.y), tris, boxes.size() + 10, g.spots.size(), double(g.pit_y + g.pit_slab), double(g.slab_z0), double(g.slab_z1));
 }
 
 namespace {
@@ -782,8 +806,15 @@ void VulkanEngine::minigame_tick(float dt) {
                     Pickup& K = g.truck;
                     K.path.clear(); K.seg = 0; K.crew = who; K.car = i; K.phase = 1; K.wait = 0.0f;
                     K.path.push_back(xz(K.pos));
-                    if (const RaceGame::Spot* s = spot("lane_out")) K.path.push_back(s->p);
-                    race_track::Near n0; race_track::nearest(T, K.path.back().x, K.path.back().y, 80.0f, n0);
+                    race_track::Near n0;
+                    if (const int ih = lane_index(T, xz(K.pos)); ih >= 0) {
+                        // (down the pit lane to its exit, onto the track there - 2026-12-07)
+                        for (size_t q = size_t(ih) + 1; q < T.pit_line.size(); ++q) K.path.push_back(glm::vec2(T.pit_line[q].x, T.pit_line[q].z));
+                        n0.s = race_track::pit_exit_s(T) - 6.0f;
+                    } else {
+                        if (const RaceGame::Spot* s = spot("lane_out")) K.path.push_back(s->p);
+                        race_track::nearest(T, K.path.back().x, K.path.back().y, 80.0f, n0);
+                    }
                     const float span = race::wrap(c.s - 10.0f - (n0.s + 12.0f), T.length);
                     for (float a = 0.0f; a <= span; a += 6.0f) { const glm::vec3 q = race_track::at(T, n0.s + 12.0f + a, nullptr); K.path.push_back(xz(q)); }
                     g.people[size_t(who)].shown = false;
@@ -852,13 +883,19 @@ void VulkanEngine::minigame_tick(float dt) {
             P.pos = K.pos + glm::vec3(-r.x * 1.6f, 0.0f, -r.y * 1.6f); P.shown = true; place_p(P);
             race_track::Near n0; race_track::nearest(T, K.pos.x, K.pos.z, 80.0f, n0);
             race_track::Near n1; glm::vec2 in = K.home;
-            if (const RaceGame::Spot* s = spot("lane_in")) in = s->p;
-            race_track::nearest(T, in.x, in.y, 80.0f, n1);
+            const int ih = lane_index(T, K.home);
+            if (ih >= 0) n1.s = race_track::pit_entry_s(T) + 4.0f;      // (round to the pit lane's entry, down the lane to the pit - 2026-12-07)
+            else {
+                if (const RaceGame::Spot* s = spot("lane_in")) in = s->p;
+                race_track::nearest(T, in.x, in.y, 80.0f, n1);
+            }
             K.path.clear(); K.seg = 0; K.path.push_back(xz(K.pos));
             const float span = race::wrap(n1.s - (n0.s + 16.0f), T.length);
             const float side = g.car[size_t(K.car)].d > 0.0f ? -2.6f : 2.6f;      // (round the car it came for)
             for (float a = 0.0f; a <= span; a += 6.0f) { glm::vec2 ad; const glm::vec3 q = race_track::at(T, n0.s + 16.0f + a, &ad); K.path.push_back(xz(q) + glm::vec2(-ad.y, ad.x) * (a < 30.0f ? side : 0.0f)); }
-            K.path.push_back(in); K.path.push_back(K.home);
+            if (ih >= 0) for (int q = 2; q <= ih; ++q) K.path.push_back(glm::vec2(T.pit_line[size_t(q)].x, T.pit_line[size_t(q)].z));
+            else K.path.push_back(in);
+            K.path.push_back(K.home);
             K.phase = 2; K.speed = 0.0f;
         } else if (K.phase == 2) { K.phase = 0; K.speed = 0.0f; K.yaw = K.home_yaw; }
         const float y = car_ground(K.pos.x, K.pos.z);

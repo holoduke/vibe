@@ -117,6 +117,47 @@ TEST_CASE("the grid: slots on the start straight's firm dirt, behind the line, f
     }
 }
 
+// THE PIT LANE (2026-12-07; home.track `pit`): it leaves the track and comes back onto it, runs level beside the
+// start straight at its offset, never nearer the track's firm dirt than a pit wall's room while beside it, keeps
+// clear of the grid, and its heights are the track's beside it.
+TEST_CASE("the pit lane: off the track, beside the straight, back onto the track", "[track][pit]") {
+    const race_track::Track& T = home_track();
+    REQUIRE(T.has_pit);
+    REQUIRE(T.pit_line.size() > 20);
+    REQUIRE(T.pit_s.size() == T.pit_line.size());
+    const float hw = race_track::half_width(T), lh = race_track::pit_half_width();
+    // its two ends lie on the track's own half (a car leaves and rejoins on the dirt)
+    for (const glm::vec3& e : { T.pit_line.front(), T.pit_line.back() }) {
+        race_track::Near nr;
+        REQUIRE(race_track::nearest(T, e.x, e.z, 30.0f, nr));
+        CHECK(std::abs(nr.d - race_track::kPitEnd) < 0.3f);
+        CHECK(std::abs(e.y - nr.h) < 0.05f);
+    }
+    // beside the straight at its offset; never a step between two of its points; the start line beside it
+    int full = 0;
+    for (size_t i = 0; i < T.pit_line.size(); ++i) {
+        const glm::vec3& p = T.pit_line[i];
+        race_track::Near nr;
+        REQUIRE(race_track::nearest(T, p.x, p.z, 40.0f, nr));
+        CHECK(std::abs(p.y - nr.h) < 0.1f);
+        if (std::abs(nr.d - T.pit_off) < 0.05f) ++full;
+        if (i) CHECK(glm::distance(glm::vec2(p.x, p.z), glm::vec2(T.pit_line[i - 1].x, T.pit_line[i - 1].z)) < race_track::kPitStep + 0.3f);
+        CHECK(std::abs(race_track::pit_offset(T, T.pit_s[i]) - nr.d) < 0.2f);
+    }
+    CHECK(float(full) * race_track::kPitStep >= T.pit_to - T.pit_from - 2.0f);
+    CHECK(T.pit_off - lh - hw > 3.0f);            // (room for the pit wall between the lane and the track)
+    // the entry before the start line, the exit after it
+    CHECK(std::abs(race_track::pit_offset(T, race_track::start_s(T)) - T.pit_off) < 0.01f);
+    CHECK(race_track::pit_offset(T, race_track::start_s(T) + T.pit_to + T.pit_out + 5.0f) == 0.0f);
+    // the grid's cars stand clear of its dirt
+    for (const race_track::Slot& sl : race_track::grid_slots(T)) CHECK(race_track::pit_distance(T, sl.p.x, sl.p.z) > lh - 1.0f);
+    // a bad statement is refused
+    race_track::Track t; std::string err;
+    CHECK_FALSE(race_track::parse("track x\np 0 0 0\np 100 0 0\np 100 100 0\np 0 100 0\npit 10 5 12 30 30\n", t, &err));
+    CHECK(race_track::parse("track x\np 0 0 0\np 100 0 0\np 100 100 0\np 0 100 0\npit 0 20 12 20 20\n", t, &err));
+    CHECK(t.pit_line.size() > 20);
+}
+
 TEST_CASE("the file: a line not understood is refused, with its number", "[track]") {
     race_track::Track t; std::string err;
     CHECK_FALSE(race_track::parse("track x\np 0 0 0\np 100 0 0\np 100 100 0\np 0 100 0\nbanked 0 1 5\n", t, &err));

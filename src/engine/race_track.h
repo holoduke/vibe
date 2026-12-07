@@ -49,6 +49,12 @@
 //   access <x> <z> <h>                 the access road's points, from the road network toward the track, with the
 //                                      surface's height (the first point is joined square to the nearest road and
 //                                      takes that road's height - its h is not read; the last ends on the track)
+//   pit <from> <to> <offset> <in> <out>
+//                                      THE PIT LANE (2026-12-07): a dirt lane (5.2 m to drive: kPitK) beside the line,
+//                                      its middle <offset> m to the right (+) or left (-), level with the track from
+//                                      <from> to <to> m past the start line (negative: before it); it leaves the
+//                                      track over the <in> m before <from> and joins it again over the <out> m after
+//                                      <to> (pit_lane: its line; highway.cpp lays it in the road system as dirt)
 //   paddock <x0> <z0> <x1> <z1>        the paddock's rectangle (its ground is a `ground flat` of home.places)
 //   prop <kind> <x> <z> <yaw deg>      a thing that stands in the paddock (shed, trailer, cabin, light, flag ...)
 //
@@ -69,6 +75,9 @@ constexpr float kStep = 1.0f;       // the dense line's spacing (m)
 constexpr float kRampIn = 0.3f;     // a half-width ramp begins this far past the centre line, on its side ...
 constexpr float kRampSide = 1.2f;   // ... and is at its full height this much further out (one sample of the height tiles)
 constexpr float kRoundD = 2.9f;     // the way round a ramp: this far from the centre line on the other side
+constexpr float kPitK = 0.47f;      // the pit lane's DRIVING width, as a width class (5.2 m between its wall and the garages; it is drawn as wide as the track: highway.cpp build_pit_lane)
+constexpr float kPitEnd = 2.5f;     // the pit lane's middle at its two ends: this far from the centre line, on the track's own half
+constexpr float kPitStep = 2.0f;    // the pit lane's points every this many metres
 
 struct Feature {
     enum Kind { Bank, Berm, Jump, Table, Mound, Ramp };
@@ -91,6 +100,7 @@ struct Track {
     std::vector<Prop> props;
     int   start_i = 0; float start_ahead = 0.0f;
     int   grid_n = 0; float grid_step = 8.0f, grid_apart = 5.0f;
+    bool  has_pit = false; float pit_from = 0.0f, pit_to = 0.0f, pit_off = 0.0f, pit_in = 30.0f, pit_out = 30.0f;
     // ---- made by make() ----
     std::vector<glm::vec3> line;                // the closed loop every kStep m (line.back() == line.front())
     std::vector<float> s;                       // metres along, per line point
@@ -101,6 +111,8 @@ struct Track {
     // (a grid over the line's segments: nearest() looks in one cell and its neighbours)
     glm::vec2 g0{0.0f}; int gnx = 0, gnz = 0;
     std::vector<std::vector<uint32_t>> grid;
+    std::vector<glm::vec3> pit_line;            // THE PIT LANE's middle, entry to exit, every kPitStep m (x, h, z; empty: none)
+    std::vector<float> pit_s;                   // the loop's metres beside each of its points
 };
 
 bool parse(std::string_view text, Track& out, std::string* error = nullptr);
@@ -146,6 +158,15 @@ std::vector<Ramp> ramps(const Track& t);
 // from them, kRoundD on the other side beside one, eased in over 30 m before it and out over 20 m after. A driver (the
 // bench, an AI) who follows the centre line + this never touches a ramp: a car's width of level dirt lies round it.
 float way_round(const Track& t, float s);
+
+// THE PIT LANE (2026-12-07). Its middle's signed distance from the centre line at the loop's metres `s` (0: it is not
+// beside the track there); its firm dirt's half-width; the distance from (x, z) to its middle (1e9: no pit lane).
+float pit_offset(const Track& t, float s);
+float pit_half_width();
+float pit_distance(const Track& t, float x, float z);
+// The loop's metres where the lane leaves the track (its first point) and where it is back on it (its last).
+float pit_entry_s(const Track& t);
+float pit_exit_s(const Track& t);
 
 // The home level's track, read once from assets/world/home.track (null when there is none or it does not parse;
 // VIBE_NO_TRACK=1: none).

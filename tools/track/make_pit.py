@@ -7,7 +7,9 @@
 # it is driven), +Y the driver's left - the pit stands on the driver's RIGHT of the start straight, so +Y looks at the
 # track -, Z up. Game coordinates: x = X, y = Z, z = -Y.
 #
-#   the apron        a concrete slab 25 x 14 m, a painted pit lane along its track side, bay numbers, a stop line
+#   the apron        a concrete slab 25 x 7.2 m: the garages' floor and a strip before them, bay numbers. THE LANE in front
+#                    (2026-12-07) is no longer concrete: it is the ground's dirt - the track's pit lane (home.track `pit`,
+#                    a dirt line of the road system), and the game lays this piece's lane (`lane` in pit.col) on it
 #   the garage       four bays of 5 x 5.6 m under one mono-pitch roof on steel portals, clad at the back and the ends,
 #                    open to the lane; a canopy over the bays' mouths, rolled-up shutters, a fascia with the pit's name
 #   in the bays      workbenches with a vice, pegboards hung with tools, shelves of cans and boxes, tyre racks and
@@ -196,21 +198,17 @@ GX = 0.5 * BAYS * BAY_W         # the garage's half length: 10
 GY0, GY1 = -6.6, -1.0           # its back and its mouth
 H_FRONT, H_BACK = 3.9, 3.2      # the roof's underside at the mouth and at the back
 WALL_Y = 6.0                    # the pit wall's line
+APRON_Y = 0.2                   # the concrete ends here toward the track: beyond it the lane is the ground's dirt (2026-12-07)
+LANE_Y = 2.5                    # the lane's middle (the game puts the track's pit lane here)
+FOOT = -0.45                    # what stands on the lane's dirt goes this far down (the ground is not level to the centimetre)
 
 
 def apron():
     # the slab, with a skirt that goes down into the ground (the land is not level to the centimetre)
-    box('q_concrete', (-AX, -AY, -0.9), (AX, AY, SLAB))
+    box('q_concrete', (-AX, -AY, -0.9), (AX, APRON_Y, SLAB))
     z = SLAB + 0.004
-    # the pit lane: two edge lines, a centre dash, a stop line and the speed limit's bars at its mouth
-    for y in (GY1 + 0.9, WALL_Y - 0.9):
-        box('q_paint_w', (-AX + 0.3, y - 0.06, z), (AX - 0.3, y + 0.06, z + 0.002))
-    for i in range(12):
-        x = -AX + 1.2 + i * 2.0
-        box('q_paint_y', (x, 2.44, z), (x + 1.0, 2.56, z + 0.002))
-    for k in range(6):                                   # (a chequered stop band at the lane's exit)
-        for j in range(2):
-            if (k + j) % 2 == 0: box('q_paint_w', (AX - 1.5 + j * 0.4, 0.2 + k * 0.75, z), (AX - 1.1 + j * 0.4, 0.95 + k * 0.75, z + 0.002))
+    # (the lane before it is dirt: no paint there - a white line along the concrete's edge)
+    box('q_paint_w', (-AX + 0.3, APRON_Y - 0.2, z), (AX - 0.3, APRON_Y - 0.08, z + 0.002))
     # each bay: a yellow box on the floor where the car stands, its number before it
     for b in range(BAYS):
         xc = -GX + (b + 0.5) * BAY_W
@@ -219,7 +217,7 @@ def apron():
             box('q_paint_y', (a0[0], a0[1], z), (a1[0], a1[1], z + 0.002))
         text_floor('q_paint_w', str(b + 1), xc, GY1 + 0.45, z + 0.001, 0.6, 0.7)
     # oil stains: dark thin patches
-    for (x, y, r) in ((-6.8, -3.6, 0.5), (3.1, -4.1, 0.38), (7.6, -2.9, 0.44), (-1.4, 1.8, 0.3)):
+    for (x, y, r) in ((-6.8, -3.6, 0.5), (3.1, -4.1, 0.38), (7.6, -2.9, 0.44)):
         cyl('q_black', (x, y, z - 0.003), (x, y, z + 0.0005), r, 10)
 
 
@@ -531,7 +529,7 @@ def pit_wall():
     """A low concrete wall along the track side, two gaps for the crew, bunting over it, the timing stand on it."""
     segs = ((-AX + 0.2, -8.0), (-5.6, -2.2), (2.2, 5.6), (8.0, AX - 0.2))
     for (x0, x1) in segs:
-        box('q_concrete', (x0, WALL_Y - 0.14, SLAB), (x1, WALL_Y + 0.14, SLAB + 0.92))
+        box('q_concrete', (x0, WALL_Y - 0.14, FOOT), (x1, WALL_Y + 0.14, SLAB + 0.92))
         box('q_paint_w', (x0, WALL_Y + 0.14, SLAB + 0.62), (x1, WALL_Y + 0.146, SLAB + 0.92))      # (a white band on the track side)
         n = int((x1 - x0) / 0.6)
         for i in range(n):
@@ -556,7 +554,7 @@ def pit_wall():
     x0, x1, y0, y1, zd = -2.0, 2.0, WALL_Y - 1.5, WALL_Y + 0.5, SLAB + 1.10
     for x in (x0 + 0.06, x1 - 0.06):
         for y in (y0 + 0.06, y1 - 0.06):
-            box('q_steel', (x - 0.05, y - 0.05, SLAB), (x + 0.05, y + 0.05, zd + 2.25))
+            box('q_steel', (x - 0.05, y - 0.05, FOOT), (x + 0.05, y + 0.05, zd + 2.25))
             COL.append((x - 0.06, y - 0.06, 0.0, x + 0.06, y + 0.06, zd + 2.25))
     box('q_grate', (x0, y0, zd - 0.06), (x1, y1, zd))
     box('q_steel', (x0, y0, zd - 0.16), (x1, y0 + 0.06, zd - 0.06)); box('q_steel', (x0, y1 - 0.06, zd - 0.16), (x1, y1, zd - 0.06))
@@ -571,9 +569,9 @@ def pit_wall():
     for i in range(5):
         box('q_grate', (x0 + 0.05, y0 - 0.25 * (5 - i), SLAB + 0.2 * (i + 1) - 0.03), (x0 + 0.95, y0 - 0.25 * (4 - i), SLAB + 0.2 * (i + 1)))
     for sx in (x0 + 0.05, x0 + 0.95):
-        cyl('q_steel', (sx, y0 - 1.25, SLAB), (sx, y0, zd - 0.05), 0.02, 5)
+        cyl('q_steel', (sx, y0 - 1.25, FOOT), (sx, y0, zd - 0.05), 0.02, 5)
         cyl('q_paint_y', (sx, y0 - 1.25, SLAB + 0.9), (sx, y0, zd + 0.9), 0.018, 6)
-        cyl('q_paint_y', (sx, y0 - 1.25, SLAB), (sx, y0 - 1.25, SLAB + 0.9), 0.018, 6)
+        cyl('q_paint_y', (sx, y0 - 1.25, FOOT), (sx, y0 - 1.25, SLAB + 0.9), 0.018, 6)
     COL.append((x0 + 0.05, y0 - 1.25, 0.0, x0 + 0.95, y0, SLAB + 0.6))
     # the roof: a shallow tin mono-pitch with a striped valance
     zt = zd + 2.25
@@ -659,10 +657,10 @@ def fit_out():
 apron(); garage(); fit_out(); pit_wall()
 # WHERE THE GAME'S PEOPLE AND ITS RECOVERY PICKUP STAND (the piece's frame: x, y, the way they face in degrees about
 # Z, 0 = along +X): the crew at ease in front of the bays, the drivers by the wall's gap nearest the grid, the
-# pickup at the lane's near end, where a car is worked on.
+# pickup beside the lane past the garages' far end.
 for i, (x, y, a) in enumerate(((-6.2, -0.2, 80.0), (-2.4, 0.3, 100.0), (2.8, -0.1, 70.0), (6.4, 0.4, 110.0))): SPOT.append(('crew%d' % i, x, y, a))
 for i, (x, y, a) in enumerate(((-9.6, 4.9, 60.0), (-8.6, 5.2, 95.0), (-7.4, 4.8, 120.0))): SPOT.append(('driver%d' % i, x, y, a))
-SPOT.append(('pickup', -9.0, 2.2, 0.0))
+SPOT.append(('pickup', AX + 4.5, -3.0, 0.0))     # (2026-12-07: beside the lane past the garages' far end - in the lane it stood in a car's way)
 SPOT.append(('lane_in', -AX - 3.0, 2.5, 0.0)); SPOT.append(('lane_out', AX + 3.0, 2.5, 0.0))
 
 
@@ -678,6 +676,9 @@ def write():
         f.write('# away from the track). tools/track/make_pit.py writes this; vk_engine/minigame/race_pit.cpp reads it.\n')
         f.write('#   size <half length x> <half depth z> <slab top y>\n#   box <x0> <y0> <z0> <x1> <y1> <z1>\n#   spot <name> <x> <z> <yaw: radians, the game\'s, in the piece\'s frame - 0 looks toward -z (the track)>\n')
         f.write('size %.3f %.3f %.3f\n' % (AX, AY, SLAB))
+        f.write('# (2026-12-07) slab <z0> <z1>: the concrete across, from the lane\'s edge to the back; lane <z>: the lane\'s middle\n')
+        f.write('slab %.3f %.3f\n' % (-APRON_Y, AY))
+        f.write('lane %.3f\n' % (-LANE_Y))
         for (x0, y0, z0, x1, y1, z1) in COL:
             f.write('box %.3f %.3f %.3f %.3f %.3f %.3f\n' % (x0, z0, -y1, x1, z1, -y0))
         for (name, x, y, a) in SPOT:

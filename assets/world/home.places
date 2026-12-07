@@ -49,8 +49,11 @@ place service_station         # the station, mart and diner on the coast highway
   at 1616 41.825 545
   tag roadside
   # (its plot stands on its own retaining walls over the slope: the ground the game walks on is
-  #  level here, the drawn ground is the slope - `unseen`. Toward the road, east, it gives way in 5 m.)
-  ground flat 41.825 blend 22 east 5 unseen
+  #  level here, the drawn ground is the slope - `unseen`. Toward the road, east, it gives way in 5 m.
+  #  2026-12-07: 2 m at the walls - it was 22, and the walked ground then stood up to metres over the
+  #  drawn slope round the plot; what is drawn on the ground takes the ground as drawn: terrain.h
+  #  world_drawn_ground_height.)
+  ground flat 41.825 blend 2 east 5 unseen
   woods 6.6 22 east 5
 
 place launch_site             # the pad, its office and houses
@@ -270,12 +273,14 @@ place track_grid
   at 1339.6 76.0 2301.5
 # THE PIT (2026-12-06; places/race_game.cpp kPitAt, tools/track/make_pit.py): under its slab the ground lies 40 cm
 # lower (the slab covers it: no grass through the concrete). Five strips that overlap (each has its own feather): the slab lies along the
-# straight, 4.6 degrees off the axes.
+# straight, 5.5 degrees off the axes. 2026-12-07: the slab is the garages' floor only (25 x 7.2 m; the lane before it is
+# the track's pit lane, dirt) and stands where the pit lane puts it - its corners (1353.7, 2267.1) (1360.9, 2266.4)
+# (1363.3, 2291.3) (1356.1, 2292.0), the log's "[minigame] the pit at": each strip inside them.
 place track_pit_paving
-  shape rect 1352.8 2266.6 1366.6 2272.8
-  shape rect 1353.2 2270.4 1367.0 2277.8
-  shape rect 1353.6 2275.4 1367.4 2282.8
-  shape rect 1354.0 2280.4 1367.8 2287.8
-  shape rect 1354.4 2285.4 1368.2 2291.4
+  shape rect 1354.3 2267.2 1360.9 2272.3
+  shape rect 1354.7 2271.8 1361.3 2277.0
+  shape rect 1355.2 2276.5 1361.8 2281.7
+  shape rect 1355.6 2281.2 1362.3 2286.4
+  shape rect 1356.1 2285.9 1362.7 2291.2
   clear props 1
   ground sink 0.40 feather -0.8 -0.3

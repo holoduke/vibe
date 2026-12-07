@@ -4,6 +4,9 @@
 #   box <x0> <y0> <z0> <x1> <y1> <z1>
 #   spot <name> <x> <z> <yaw: radians, the game's, in the piece's frame - 0 looks toward -z (the track)>
 size 12.500 7.000 0.060
+# (2026-12-07) slab <z0> <z1>: the concrete across, from the lane's edge to the back; lane <z>: the lane's middle
+slab -0.200 7.000
+lane -2.500
 box -10.090 0.060 1.000 -9.910 3.900 1.180
 box -10.090 0.060 6.420 -9.910 3.200 6.600
 box -5.090 0.060 1.000 -4.910 3.900 1.180
@@ -97,6 +100,6 @@ spot crew3 6.400 -0.400 -0.3491
 spot driver0 -9.600 -4.900 0.5236
 spot driver1 -8.600 -5.200 -0.0873
 spot driver2 -7.400 -4.800 -0.5236
-spot pickup -9.000 -2.200 1.5708
+spot pickup 17.000 3.000 1.5708
 spot lane_in -15.500 -2.500 1.5708
 spot lane_out 15.500 -2.500 1.5708

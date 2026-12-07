@@ -345,13 +345,14 @@ inline float height_globe(float a, glm::vec2 hp, const glm::dvec3& G, float wl) 
 // here (pad, tower) and two more in shaders/world_map.glsl. They are data now, and one rule
 // (places::Registry::ground; the shader's twin: wm_stamps).
 inline thread_local bool t_no_station = false;       // (world_ground_without_station: the land before the roadside places)
+inline thread_local bool t_drawn = false;            // (world_drawn_ground_height: the `unseen` shapes left out, as the shader has them)
 inline float stamps(float h, glm::vec2 wp) {
     static const places::Registry& PL = places::home();
     // (the callers' switches, as tags: "the land as it was before the roadside places" - the
     //  highway plans its route on it - and "without the dip under the paving")
     static const uint32_t roadside = PL.tag("roadside"), paving = PL.tag("paving");
     const uint32_t skip = ((airfield::t_off || t_no_station) ? roadside : 0u) | (airfield::t_no_dip ? paving : 0u);
-    return PL.ground(h, wp.x, wp.y, skip);
+    return PL.ground(h, wp.x, wp.y, skip, 0u, t_drawn);
 }
 // (the level's shapes first: none of them reaches the airfield, the quarry or the station, so the
 //  order among those does not matter - the tower's terrace came after them before)
@@ -643,6 +644,14 @@ float world_ground_height(float x, float z, float water_level, int octaves) {
     // Stored ground (the regions' height tiles: engine/region_tile.h) is added last, as the
     // shader adds it (sampleHeightDelta after rm_world_h).
     return ((highway::ready() && home_coords(x, z, hp)) ? highway::ground(h, float(hp.x), float(hp.y)) : h) + region::ground_delta(x, z);
+}
+
+float world_drawn_ground_height(float x, float z, float water_level, int octaves) {
+    const bool was = wm::t_drawn;
+    wm::t_drawn = true;
+    const float h = world_ground_height(x, z, water_level, octaves);
+    wm::t_drawn = was;
+    return h;
 }
 
 float raymarch_fine_correction(const Heightmap& hm, const HeightmapParams& p,

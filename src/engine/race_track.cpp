@@ -96,6 +96,11 @@ bool parse(std::string_view text, Track& out, std::string* error) {
         } else if (w == "start") { if (!(ls >> t.start_i >> t.start_ahead) || !idx_ok(t.start_i)) return fail("start <i> <ahead>"); }
         else if (w == "grid") { if (!(ls >> t.grid_n >> t.grid_step >> t.grid_apart) || t.grid_n < 0 || t.grid_n > 64) return fail("grid <n> <step> <apart>"); }
         else if (w == "access") { float x, z, h; if (!(ls >> x >> z >> h)) return fail("access <x> <z> <h>"); t.access.push_back({ x, h, z }); }
+        else if (w == "pit") {
+            if (!(ls >> t.pit_from >> t.pit_to >> t.pit_off >> t.pit_in >> t.pit_out) || t.pit_to <= t.pit_from || std::abs(t.pit_off) < kPitEnd + 1.0f || t.pit_in < 5.0f || t.pit_out < 5.0f)
+                return fail("pit <from> <to> <offset> <in> <out> (to > from, |offset| > " + std::to_string(kPitEnd + 1.0f) + ", in and out 5 m or more)");
+            t.has_pit = true;
+        }
         else if (w == "paddock") { if (!(ls >> t.paddock.x >> t.paddock.y >> t.paddock.z >> t.paddock.w)) return fail("paddock <x0> <z0> <x1> <z1>"); }
         else if (w == "prop") { Prop p; if (!(ls >> p.kind >> p.p.x >> p.p.y >> p.yaw)) return fail("prop <kind> <x> <z> <yaw>"); p.yaw *= kPi / 180.0f; t.props.push_back(p); }
         else return fail("not understood: '" + w + "'");
@@ -168,6 +173,20 @@ void make(Track& t) {
     glm::vec4 box(1e9f, 1e9f, -1e9f, -1e9f);
     for (const glm::vec3& p : t.line) box = glm::vec4(std::min(box.x, p.x), std::min(box.y, p.z), std::max(box.z, p.x), std::max(box.w, p.z));
     t.box = box + glm::vec4(-70.0f, -70.0f, 70.0f, 70.0f);
+    // THE PIT LANE: its middle every kPitStep m, at the track's height beside it
+    t.pit_line.clear(); t.pit_s.clear();
+    if (t.has_pit) {
+        const float a = start_s(t) + t.pit_from - t.pit_in, b = start_s(t) + t.pit_to + t.pit_out;
+        const int np = std::max(2, int(std::ceil((b - a) / kPitStep)));
+        for (int i = 0; i <= np; ++i) {
+            const float s = a + (b - a) * float(i) / float(np);
+            glm::vec2 dir; const glm::vec3 c = at(t, s, &dir);
+            const float o = pit_offset(t, std::fmod(s + t.length, t.length));
+            t.pit_line.push_back(glm::vec3(c.x - dir.y * o, c.y, c.z + dir.x * o));
+            t.pit_s.push_back(std::fmod(s + 2.0f * t.length, t.length));
+        }
+        for (const glm::vec3& p : t.pit_line) t.box = glm::vec4(std::min(t.box.x, p.x - 70.0f), std::min(t.box.y, p.z - 70.0f), std::max(t.box.z, p.x + 70.0f), std::max(t.box.w, p.z + 70.0f));
+    }
     // the segments by cell
     t.g0 = glm::vec2(t.box.x, t.box.y);
     t.gnx = int(std::ceil((t.box.z - t.box.x) / kGridCell)); t.gnz = int(std::ceil((t.box.w - t.box.y) / kGridCell));
@@ -371,6 +390,28 @@ float way_round(const Track& t, float s) {
     }
     return std::clamp(d, -kRoundD, kRoundD);
 }
+
+float pit_half_width() { return kPavedK * kPitK; }
+float pit_offset(const Track& t, float s) {
+    if (!t.has_pit) return 0.0f;
+    const float x = wrap_d(start_s(t), s, t.length);       // (metres past the start line)
+    if (x < t.pit_from - t.pit_in || x > t.pit_to + t.pit_out) return 0.0f;
+    const float full = std::abs(t.pit_off), side = t.pit_off < 0.0f ? -1.0f : 1.0f;
+    const float w = sstep(t.pit_from - t.pit_in, t.pit_from, x) * (1.0f - sstep(t.pit_to, t.pit_to + t.pit_out, x));
+    return side * (kPitEnd + (full - kPitEnd) * w);
+}
+float pit_distance(const Track& t, float x, float z) {
+    float best = 1e9f;
+    const glm::vec2 q(x, z);
+    for (size_t i = 0; i + 1 < t.pit_line.size(); ++i) {
+        const glm::vec2 a(t.pit_line[i].x, t.pit_line[i].z), ab = glm::vec2(t.pit_line[i + 1].x, t.pit_line[i + 1].z) - a;
+        const float u = std::clamp(glm::dot(q - a, ab) / std::max(glm::dot(ab, ab), 1e-6f), 0.0f, 1.0f);
+        best = std::min(best, glm::distance(q, a + ab * u));
+    }
+    return best;
+}
+float pit_entry_s(const Track& t) { return t.pit_s.empty() ? 0.0f : t.pit_s.front(); }
+float pit_exit_s(const Track& t) { return t.pit_s.empty() ? 0.0f : t.pit_s.back(); }
 
 const Track* home() {
     static Track T;

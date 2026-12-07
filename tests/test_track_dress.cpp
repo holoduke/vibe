@@ -90,10 +90,15 @@ TEST_CASE("the dressing: nothing on the firm dirt, in the access road, or in ano
         }
         for (size_t i = 0; i + 1 < T.access.size(); ++i)
             CHECK(seg_dist(t.p, glm::vec2(T.access[i].x, T.access[i].z), glm::vec2(T.access[i + 1].x, T.access[i + 1].z)) > hw + t.r);
+        CHECK(race_track::pit_distance(T, t.p.x, t.p.y) > race_track::pit_half_width() + t.r);      // (nor on the pit lane's dirt - 2026-12-07)
         // not in the grid, not in the gantry's legs
         for (const race_track::Slot& sl : race_track::grid_slots(T)) CHECK(glm::distance(t.p, glm::vec2(sl.p.x, sl.p.z)) > 2.5f);
     }
     CHECK(on_track >= 6);
+    // the pit lane's entry and exit are marked: cones and drums in the gores between it and the track (2026-12-07)
+    int gore = 0;
+    for (const auto& t : D) if ((t.what == What::Cone || t.what == What::Barrel) && race_track::pit_distance(T, t.p.x, t.p.y) < race_track::pit_half_width() + 3.5f) ++gore;
+    CHECK(gore >= 6);
     // no two in each other (on the same level)
     int stacked = 0;
     for (size_t i = 0; i < D.size(); ++i)

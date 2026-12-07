@@ -244,7 +244,7 @@ void VulkanEngine::update_terrain_patches() {
     const bool home = globe::current().home;
     const float wl = rt_.water_level;
     const auto ground = [&](float x, float z) {
-        return home ? sample_terrain_height(x, z) : world_ground_height(x, z, wl, 9);
+        return home ? sample_terrain_height(x, z) : world_drawn_ground_height(x, z, wl, 9);
     };
     S.cam_h = std::max(eye.y - ground(eye.x, eye.z), 0.0f);
 
@@ -403,7 +403,7 @@ void VulkanEngine::update_terrain_patches() {
         TerrainPatchState* st = &S;
         jobs::run_long(S.job, [this, st, home, wl] {
             CPU_SCOPE("+tp-bounds-job");
-            const auto g = [&](float x, float z) { return home ? sample_terrain_height(x, z) : world_ground_height(x, z, wl, 9); };
+            const auto g = [&](float x, float z) { return home ? sample_terrain_height(x, z) : world_drawn_ground_height(x, z, wl, 9); };
             for (size_t i = 0; i < st->job_in.size(); ++i) {
                 const auto& a = st->job_in[i];
                 const float size = float(TerrainPatchState::kN) * TerrainPatchState::kSpacing0 * float(1 << a.level);

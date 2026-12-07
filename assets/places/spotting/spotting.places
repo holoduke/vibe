@@ -7,7 +7,7 @@ place spotting
   clear trees 8
   at 1069.0 98.00 -181.0
   tag roadside
-  ground flat 98.00 blend 16 north 9
+  ground flat 98.00 blend 24 north 12
   woods 6 22
 # ... and under its gravel the ground lies 40 cm lower (no grass or clods through it)
 place spotting_paving

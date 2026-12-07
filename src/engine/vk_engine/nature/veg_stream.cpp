@@ -322,7 +322,7 @@ std::shared_ptr<CellData> generate_cell(CellKey key, const VulkanEngine::WvState
     float hmin = 1e9f, hmax = -1e9f;
     for (int j = 0; j < G; ++j)
         for (int i = 0; i < G; ++i) {
-            const float h = world_ground_height(cx_of(float(i) * gs, float(j) * gs), cz_of(float(i) * gs, float(j) * gs), wl, S.octaves);
+            const float h = world_drawn_ground_height(cx_of(float(i) * gs, float(j) * gs), cz_of(float(i) * gs, float(j) * gs), wl, S.octaves);
             hg[j * G + i] = h;
             hmin = std::min(hmin, h); hmax = std::max(hmax, h);
         }
@@ -368,7 +368,7 @@ std::shared_ptr<CellData> generate_cell(CellKey key, const VulkanEngine::WvState
             // Closed forest keeps nearly every spot; thin woods few; a rare lone tree in open country.
             const float dens = f * f * 0.96f + ((hc < wl + 46.0f && ny_at(lx, lz) > 0.8f) ? 0.004f : 0.0f);
             if (pick > dens * S.tree_density * area) continue;
-            const float h = world_ground_height(x, z, wl, S.octaves);
+            const float h = world_drawn_ground_height(x, z, wl, S.octaves);
             if (h < wl + 2.0f) continue;
             const bool pine = kind < std::clamp((h - 28.0f) / 30.0f, 0.15f, 0.95f);
             // Old-growth stands: patches a few hundred metres across where the veterans stand.
@@ -426,7 +426,7 @@ std::shared_ptr<CellData> generate_cell(CellKey key, const VulkanEngine::WvState
                 const float f = world_forest(x, z, hc, ny, wl);
                 const float dens = std::clamp(f * 0.45f + (1.0f - std::abs(f - 0.4f) * 3.0f) * 0.5f, 0.0f, 1.0f) * 0.42f * (f > 0.02f ? 1.0f : 0.0f);
                 if (pick > dens * S.bush_density * area) continue;
-                const float h = world_ground_height(x, z, wl, S.octaves);
+                const float h = world_drawn_ground_height(x, z, wl, S.octaves);
                 if (h < wl + 1.0f) continue;
                 const int ai = S.bushes[size_t(which * float(S.bushes.size())) % S.bushes.size()];
                 VegInstance vi{};
@@ -449,7 +449,7 @@ std::shared_ptr<CellData> generate_cell(CellKey key, const VulkanEngine::WvState
                 if (in_home(x0 + lx, z0 + lz)) continue;
                 if (world_highway_distance(x, z) < 11.0f || world_site_clearing(x, z) || world_track_works(x, z, 1.0f)) continue;          // (nothing grows on a highway or its verge, nor on a cut track's banks)
                 if (world_river_distance(x, z) > 40.0f) continue;
-                const float h = world_ground_height(x, z, wl, S.octaves);
+                const float h = world_drawn_ground_height(x, z, wl, S.octaves);
                 if (pick > river_shrub_density(x, z, h, ny_at(lx, lz), wl) * S.bush_density * 0.55f) continue;
                 const int ai = S.river_shrubs[size_t(which * float(S.river_shrubs.size())) % S.river_shrubs.size()];
                 VegInstance vi{};
@@ -616,7 +616,7 @@ void VulkanEngine::wv_nf_poll() {
                 for (int j = 1 + int(t); j < N; j += int(nt))
                     for (int i = 0; i < N; ++i) {
                         // (9 octaves: what the grass stands on at home too - the bake there is 9 octaves)
-                        const float h = world_ground_height(ox + float(i), oz + float(j), wl, 9);
+                        const float h = world_drawn_ground_height(ox + float(i), oz + float(j), wl, 9);
                         const uint32_t v = uint32_t(std::clamp(h + 64.0f, 0.0f, 255.99f) * 65536.0f);
                         unsigned char* p = &px[(size_t(j) * N + size_t(i)) * 4];
                         p[0] = (unsigned char)(v >> 16); p[1] = (unsigned char)(v >> 8); p[2] = (unsigned char)v;

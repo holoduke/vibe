@@ -357,16 +357,16 @@ TEST_CASE("places: home's file gives the station its ground and every place its 
     std::string err;
     REQUIRE(R.parse(ss.str(), &err));
     auto sstep = [](float a, float b, float x) { const float t = std::clamp((x - a) / (b - a), 0.0f, 1.0f); return t * t * (3.0f - 2.0f * t); };
-    auto station_out = [](glm::vec2 wp) {
+    auto station_out = [](glm::vec2 wp, float b = 22.0f) {      // (b: the blend on its three walled sides - the woods' 22 m; the ground's is 2 m since 2026-12-07)
         const glm::vec2 c(0.5f * (kStationRect[0] + kStationRect[2]), 0.5f * (kStationRect[1] + kStationRect[3]));
         const glm::vec2 e(0.5f * (kStationRect[2] - kStationRect[0]), 0.5f * (kStationRect[3] - kStationRect[1]));
         const glm::vec2 q = glm::max(glm::abs(wp - c) - e, glm::vec2(0.0f));
-        const float dx = q.x / (wp.x > c.x ? 5.0f : 22.0f), dz = q.y / 22.0f;
+        const float dx = q.x / (wp.x > c.x ? 5.0f : b), dz = q.y / b;
         return std::min(std::sqrt(dx * dx + dz * dz), 1.0f);
     };
     auto station = [&](float h, glm::vec2 wp) {
         if (std::abs(wp.x - 1614.5f) > 51.0f || std::abs(wp.y - 545.0f) > 61.0f) return h;
-        return glm::mix(kStationH, h, sstep(0.0f, 1.0f, station_out(wp)));
+        return glm::mix(kStationH, h, sstep(0.0f, 1.0f, station_out(wp, 2.0f)));
     };
     auto tower_out = [](glm::vec2 wp) {
         auto out = [&](const float* r) {
@@ -406,12 +406,16 @@ TEST_CASE("places: home's file gives the station its ground and every place its 
     }
     REQUIRE(worst_g < 1e-3f);
     REQUIRE(worst_w < 2e-3f);
-    REQUIRE(levelled > 2000);
+    REQUIRE(levelled > 1500);      // (2000 while the terrace blended over 22 m)
     REQUIRE(cleared > 20000);
     REQUIRE(part > 5000);
     // without the roadside places: the land as it was
     REQUIRE(R.ground(30.0f, 1616.0f, 545.0f, R.tag("roadside")) == 30.0f);
     REQUIRE(R.ground(30.0f, 1616.0f, 545.0f) == kStationH);
+    // THE GROUND AS DRAWN (2026-12-07): the station's terrace is `unseen` - walked on, not drawn; the drawn ground is the slope
+    REQUIRE(R.ground(30.0f, 1616.0f, 545.0f, 0u, 0u, true) == 30.0f);
+    REQUIRE(R.ground(30.0f, kLaunchSiteX, kLaunchSiteZ, 0u, 0u, true) == R.ground(30.0f, kLaunchSiteX, kLaunchSiteZ));      // (a drawn terrace: the same)
+    REQUIRE(R.ground(30.0f, 1580.0f, 545.0f) == 30.0f);      // (6 m out of its west wall: the land, not the terrace)
 }
 
 TEST_CASE("places: a ground feature is a rule by name, where the file says and in its order", "[places]") {

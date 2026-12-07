@@ -1049,7 +1049,7 @@ void build_power_road(float wl) {
 // nearest its first point square, straight for 30 m (a kDirtMouth junction, as the quarry's), then runs through
 // the file's points to the track. VIBE_NO_TRACK=1: none (race_track::home).
 constexpr float kTrackS0 = 120000.0f, kTrackAccessS0 = 130000.0f;
-int g_road_count = -1, g_track_loop = -1, g_track_access = -1;
+int g_road_count = -1, g_track_loop = -1, g_track_access = -1, g_track_pit = -1;
 glm::vec3 g_track_T(0.0f); glm::vec2 g_track_out(0.0f);
 void build_tracks() {
     g_road_count = int(g_lines.size()); g_track_loop = g_track_access = -1;
@@ -1122,6 +1122,38 @@ void build_tracks() {
     g_track_access = int(g_lines.size());
     g_lines.push_back(std::move(S));
     g_track_T = glm::vec3(la.p.x, la.h, la.p.y); g_track_out = out;
+}
+
+// THE RACE TRACK'S PIT LANE (2026-12-07, the owner: "make the road inside also dirt. and a bit closer to the track,
+// with also an entrance and exit to the track from the pit"): race_track::pit_lane's line (home.track `pit`) - off the
+// start straight, beside it past the pit's garages and back onto it - as a line of the road system
+// (drawn as the track is, a car on it is on loose ground: on_dirt). After the track's lines: no traffic, signs or walls along it. Its heights are the track's beside it.
+void build_pit_lane() {
+    g_track_pit = -1;
+    const race_track::Track* T = race_track::home();
+    if (!T || T->pit_line.size() < 4 || g_track_loop < 0 || std::getenv("VIBE_NO_PIT_LANE")) return;      // VIBE_NO_PIT_LANE=1: the race track's pit lane is not laid as dirt (the pit stands as before 2026-12-07's ground)
+    Line P;
+    // (DRAWN AS THE TRACK IS: its width class kTrackK, its sign turned (Line::flip) so that the land between it and the
+    //  track has one sign. The road field holds one road per 4 m texel, read bilinearly: with the dirt road's class 0.47
+    //  12.7 m beside the track's 0.92, the texels between blended the two into a class the shader paves - a strip of
+    //  asphalt with paint, and the two signs met in a "middle". With one class and one sign the track, the strip
+    //  between and the lane are one dirt surface; the lane's DRIVING width is race_track::pit_half_width's.)
+    P.k = kTrackK;
+    P.flip = true;
+    P.p = T->pit_line;
+    // (its metres are THE TRACK'S beside it: the field's texels between the two lines are read bilinearly, the metres
+    //  too - the ruts' hollows and the washboard go by them; metres of another range there were a jumble)
+    P.s.resize(P.p.size());
+    for (size_t i = 0; i < P.p.size(); ++i) {
+        float s = T->pit_s[i];
+        if (s > 0.5f * T->length) s -= T->length;           // (the entry lies before the loop's 0: just under it)
+        P.s[i] = kTrackS0 + s;
+        if (i && P.s[i] <= P.s[i - 1]) P.s[i] = P.s[i - 1] + 0.01f;
+    }
+    log::infof("[track] the pit lane (dirt): from (%.1f, %.1f) to (%.1f, %.1f), %.0f m, %.1f m beside the line",
+               double(P.p.front().x), double(P.p.front().z), double(P.p.back().x), double(P.p.back().z), double(P.s.back() - P.s.front()), double(T->pit_off));
+    g_track_pit = int(g_lines.size());
+    g_lines.push_back(std::move(P));
 }
 
 // THE HILL TRACK (2026-12-04; the owner, on the steep wooded slope north of the river opposite the castle lane, about
@@ -1650,6 +1682,7 @@ void build(float water_level) {
     build_power_road(water_level);      // (the power station's road off the course's north side: before the tracks, as every road)
     build_hill_track(water_level);       // (the dirt track up from the castle lane: a road like the others - before the race track's lines)
     build_tracks();                     // (the race track's lines: after every road - line_count)
+    build_pit_lane();                   // (and its pit lane's)
     // The junctions (highway.h Junction): the castle lane's, then the airfield's mouth - its access
     // road (a model on the airfield's terrace, airfield.h) meets the coast road at the gate's z.
     g_jns.clear();
@@ -2534,6 +2567,7 @@ float course_length() {
  return (ready() && !g_lines.empty()) ? g_lines[0].s.back() : 0.0f; }
 int line_count() { return ready() ? (g_road_count >= 0 ? g_road_count : int(g_lines.size())) : 0; }
 void track_lines(int& loop, int& access) { loop = ready() ? g_track_loop : -1; access = ready() ? g_track_access : -1; }
+int track_pit_line() { return ready() ? g_track_pit : -1; }
 const std::vector<glm::vec3>& line_points(int line) { return g_lines[size_t(line)].p; }
 
 glm::vec4 tightest_bend() { return g_tightest; }

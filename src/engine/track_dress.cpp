@@ -29,6 +29,7 @@ struct Maker {
     std::vector<Taken> taken;
     std::vector<race_track::Corner> cs;
     float hw, verge, start;
+    bool  in_gore = false;          // (pit_lane: its gores lie beside the lane on purpose)
 
     explicit Maker(const race_track::Track& t) : T(t), cs(race_track::corners(t, 80.0f)), hw(race_track::half_width(t)), verge(kVergeK * t.width), start(race_track::start_s(t)) {}
 
@@ -53,6 +54,7 @@ struct Maker {
         }
         for (size_t i = 0; i + 1 < T.access.size(); ++i)                                       // (the access road's dirt)
             if (seg_dist(p, glm::vec2(T.access[i].x, T.access[i].z), glm::vec2(T.access[i + 1].x, T.access[i + 1].z)) < hw + r + 0.6f) return false;
+        if (!in_gore && race_track::pit_distance(T, p.x, p.y) < race_track::pit_half_width() + r + 1.2f) return false;      // (the pit lane's dirt and its wall's line - 2026-12-07)
         for (const Taken& k : taken)
             if (std::abs(k.lift - lift) < 0.05f && glm::distance(k.p, p) < k.r + r) return false;
         return true;
@@ -165,6 +167,37 @@ struct Maker {
             for (float side : { -1.0f, 1.0f }) { glm::vec2 f; const glm::vec2 p = at(s + 3.0f, side * (verge + 1.4f), &f); add(flags[k++ % 4], What::FlagPole, p, f, 0.12f, false); }
     }
 
+    // THE PIT LANE'S ENTRY AND EXIT (2026-12-07): where the lane parts from the track and where it comes back, the
+    // strip between the two (the gore) is marked - cones down its middle every 3 m while it is 0.6 - 3 m wide, and at its
+    // nose (where it is 2.6 m wide) three drums across it, red, yellow, red: what a driver reads as "pit lane here".
+    void pit_lane() {
+        if (T.pit_line.size() < 4) return;
+        const float lh = race_track::pit_half_width();
+        in_gore = true;
+        for (int end = 0; end < 2; ++end) {
+            const float s0 = end == 0 ? race_track::pit_entry_s(T) : race_track::pit_exit_s(T);
+            const float dir = end == 0 ? 1.0f : -1.0f;              // (from the lane's end toward the pit)
+            bool nose = false;
+            for (float x = 0.0f; x < 60.0f; x += 0.5f) {
+                const float s = s0 + dir * x;
+                const float o = race_track::pit_offset(T, std::fmod(s + T.length, T.length));
+                const float side = o < 0.0f ? -1.0f : 1.0f;
+                const float gap = std::abs(o) - lh - hw;            // (the gore's width)
+                if (gap > 3.0f) break;
+                if (gap < 0.6f) continue;
+                const float mid = side * (hw + 0.5f * gap);
+                if (!nose && gap >= 2.6f) {
+                    nose = true;
+                    const char* drums[3] = { "barrel_r", "barrel_y", "barrel_r" };
+                    for (int k = 0; k < 3; ++k) beside(drums[k], What::Barrel, s, mid + side * 0.65f * float(k - 1), 0.32f, true);
+                    continue;
+                }
+                if (std::fmod(x, 3.0f) < 0.25f) beside("cone", What::Cone, s, mid, 0.2f, false);
+            }
+        }
+        in_gore = false;
+    }
+
     void mounds() {
         for (const race_track::Feature& f : T.feats) {
             if (f.kind != race_track::Feature::Mound) continue;
@@ -246,6 +279,7 @@ std::vector<Thing> make(const race_track::Track& t) {
     Maker M(t);
     M.first_kit();
     M.ramps();              // (first: nothing else may take their cones' and flags' places)
+    M.pit_lane();           // (the pit lane's entry and exit: their gores' cones and drums)
     M.corners();
     M.start_straight();
     M.mounds();

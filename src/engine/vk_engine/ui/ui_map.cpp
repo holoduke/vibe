@@ -149,7 +149,7 @@ uint64_t world_signature(float sea) {
     int loop = -1, access = -1;
     highway::track_lines(loop, access);
     mix(uint64_t(loop + 3)); mix(uint64_t(access + 3));
-    if (n > 0) for (int li = 0; li < std::max({ n, loop + 1, access + 1 }); ++li) {
+    if (n > 0) for (int li = 0; li < std::max({ n, loop + 1, access + 1, highway::track_pit_line() + 1 }); ++li) {
         const auto& P = highway::line_points(li);
         mix(P.size());
         if (!P.empty()) { mixf(P.front().x); mixf(P.back().z); }
@@ -167,13 +167,13 @@ void gather(MapState& M, float sea) {
         int loop = -1, access = -1;
         highway::track_lines(loop, access);
         const int n = highway::line_count();
-        const int all = std::max({ n, loop + 1, access + 1 });
+        const int all = std::max({ n, loop + 1, access + 1, highway::track_pit_line() + 1 });      // (and the pit lane)
         for (int li = 0; li < all; ++li) {
             const auto& P = highway::line_points(li);
             if (P.size() < 2) continue;
             MapRoad r;
             const float k = highway::line_width(li);
-            r.cls = wm::road_class(k, highway::line_is_ramp(li), li == loop || li == access);
+            r.cls = wm::road_class(k, highway::line_is_ramp(li), li == loop || li == access || li == highway::track_pit_line());
             r.width_m = 2.0f * highway::kPaved * k;
             r.p.reserve(P.size());
             glm::vec2 lo(1e9f), hi(-1e9f);

@@ -23,7 +23,7 @@
 //   round the lap         wooden light poles, on alternate sides
 //   the file's `prop`s    clusters: `pallets`, `crates`, `barrels`, `cones`, `bales` (cluster()); any other name is
 //                         one piece of the kit that stands (a tent, the stand, a toilet ...)
-// NOTHING stands on the firm dirt but the ramps' cones, nothing in the access road, nothing in another thing
+// NOTHING stands on the firm dirt but the ramps' cones, nothing in the access road or the pit lane (nor between the lane and its wall), nothing in another thing
 // (make() refuses a place that is taken: the first kit's pieces, the tyre walls' line, the file's props).
 #include "engine/race_track.h"
 

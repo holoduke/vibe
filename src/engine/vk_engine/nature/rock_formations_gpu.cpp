@@ -191,7 +191,7 @@ void VulkanEngine::rockf_poll() {
         physics_->mesh_pieces_build_async(std::move(pieces));
     }
     const rockf::Ground ground = [this](float x, float z) {
-        return (std::abs(x) < 1020.0f && std::abs(z) < 1020.0f) ? sample_terrain_height(x, z) : world_ground_height(x, z, rt_.water_level, 9);
+        return (std::abs(x) < 1020.0f && std::abs(z) < 1020.0f) ? sample_terrain_height(x, z) : world_drawn_ground_height(x, z, rt_.water_level, 9);
     };
     if (!rockf::placed()) {
         rockf::Env env;

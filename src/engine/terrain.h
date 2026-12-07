@@ -83,6 +83,13 @@ float raymarch_ground_relief(float x, float z, float h, float water_level);
 // raymarcher uses) through the world map - the CPU's copy of shaders/world_map.glsl
 // wm_height. For everything outside the baked home tile: walking, flying low, placing things.
 float world_ground_height(float x, float z, float water_level, int octaves);
+// THE GROUND AS DRAWN (2026-12-07, the owner: "around the fuel station's concrete block, grass is in the air. the
+// terrain is much lower"): world_ground_height without the level's `unseen` ground shapes (assets/world/home.places:
+// walked on, not drawn - the station's terrace stands on its own walls over the slope, and its 22 m blend raised the
+// walked ground up to metres over the drawn slope round the plot). Whatever is DRAWN standing on the ground - grass
+// (the near ground's bake), trees, bushes, rock formations, the patch terrain's bounds - takes this; what WALKS or
+// DRIVES on the ground (people, cars, the physics) keeps world_ground_height. Equal everywhere but near an unseen shape.
+float world_drawn_ground_height(float x, float z, float water_level, int octaves);
 // The same without the highways' shelf (engine/highway.h builds its lines from this).
 float world_ground_height_natural(float x, float z, float water_level, int octaves);
 // While set (on the calling thread), the ground is worked out WITHOUT the service station's

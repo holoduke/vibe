@@ -299,13 +299,13 @@ static float out_of(const Stamp& s, const glm::vec2& p) {
 
 // (shaders/world_map.glsl wm_stamps: the same lines - keep in step. One rule for every shape, so
 //  "in step" is this one function, not one per place.)
-float Registry::ground(float h, float x, float z, uint32_t skip, uint32_t only) const {
+float Registry::ground(float h, float x, float z, uint32_t skip, uint32_t only, bool drawn) const {
     if (sg_.empty() || x < sg_box_.x || z < sg_box_.y || x > sg_box_.z || z > sg_box_.w) return h;
     const int cx = (std::min)(sg_nx_ - 1, int((x - sg_box_.x) / sg_cell_)), cz = (std::min)(sg_nz_ - 1, int((z - sg_box_.y) / sg_cell_));
     for (const uint16_t i : sg_[size_t(cz) * size_t(sg_nx_) + size_t(cx)]) {
         const Stamp& s = stamps_[i];
         if (x < s.box.x || z < s.box.y || x > s.box.z || z > s.box.w) continue;
-        if (s.kind == Stamp::Woods || (s.tags & skip) != 0u || (only != 0u && (s.tags & only) == 0u)) continue;
+        if (s.kind == Stamp::Woods || (s.tags & skip) != 0u || (only != 0u && (s.tags & only) == 0u) || (drawn && s.unseen)) continue;
         const glm::vec2 p(x, z);
         if (s.kind == Stamp::Feature) {
             if (s.feature_at >= 0) h = features_[size_t(s.feature_at)].fn(h, x, z);

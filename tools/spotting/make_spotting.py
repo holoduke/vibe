@@ -187,6 +187,86 @@ def gravel():
             box('main.timber_d', (a, PY0 + 0.1, TOP - 0.02), (b, PY0 + 0.35, TOP + 0.13))
 
 
+# ------------------------------------------------------------------ the terrace's edge (2026-12-07, the owner: "from above it is a
+# flat gravel square sitting hard in the slope") - built into the hillside: a ragged spill of gravel thinning out into the
+# ground all round (its outer edge a few cm under the ground as drawn: the ground's own relief breaks through it), worn
+# earth at the corners and where the track comes in, and boulders set into the bank in groups - the stones that came out
+# when the terrace was dug. With the gentler embankment of the place's ground (blend 24, the brow 12: spotting.places).
+ERNG = random.Random(23)
+def edges():
+    # the outline, walked anticlockwise from the south-west corner every ~0.7 m, with the outward normal (corners: round)
+    per = []
+    def side(a, b, n):
+        L = math.hypot(b[0] - a[0], b[1] - a[1]); k = max(2, int(L / 0.7))
+        for i in range(k): t = i / k; per.append(((a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t), n))
+    side((PX0, PY0), (PX1, PY0), (0.0, -1.0)); side((PX1, PY0), (PX1, PY1), (1.0, 0.0))
+    side((PX1, PY1), (PX0, PY1), (0.0, 1.0)); side((PX0, PY1), (PX0, PY0), (-1.0, 0.0))
+    n = len(per)
+    # how far the spill reaches: a smoothed random walk, 1.2 .. 3.5 m; wider at the corners, narrow along the brow
+    raw = [ERNG.random() for _ in range(n)]
+    w = []
+    for i in range(n):
+        s = sum(raw[(i + k) % n] for k in range(-3, 4)) / 7.0
+        (px, py), nn = per[i]
+        corner = max(0.0, 1.0 - min(abs(px - PX0), abs(px - PX1)) / 4.0) * max(0.0, 1.0 - min(abs(py - PY0), abs(py - PY1)) / 4.0)
+        brow = 0.45 if nn[1] > 0.5 else 1.0
+        w.append(brow * (1.2 + 2.3 * min(max((s - 0.3) / 0.4, 0.0), 1.0)) + 1.5 * corner)
+    def outer(i, f):
+        (px, py), (nx, ny) = per[i]
+        cx = 1.0 if px >= PX1 - 1e-3 else (-1.0 if px <= PX0 + 1e-3 else 0.0)
+        cy = 1.0 if py >= PY1 - 1e-3 else (-1.0 if py <= PY0 + 1e-3 else 0.0)
+        if cx and cy: nx, ny = cx * 0.7071, cy * 0.7071          # (a corner: out along the diagonal)
+        return (px + nx * w[i] * f, py + ny * w[i] * f)
+    for i in range(n):
+        j = (i + 1) % n
+        a, b = per[i][0], per[j][0]
+        m0, m1 = outer(i, 0.35), outer(j, 0.35)
+        e0, e1 = outer(i, 0.88), outer(j, 0.88)
+        o0, o1 = outer(i, 1.0), outer(j, 1.0)
+        # (gravel, then trodden earth - the verge a lot in the snow has. They lie OVER the ground's close relief, which
+        #  only ever lifts the ground - up to some 20 cm: raymarch_ground_relief -, its bumps breaking through here and
+        #  there; the last metre or so falls to 5 cm under the ground, a ragged edge)
+        quad('main.gravel', (a[0], a[1], TOP + 0.06), (m0[0], m0[1], 0.15), (m1[0], m1[1], 0.15), (b[0], b[1], TOP + 0.06))
+        quad('main.earth', (m0[0], m0[1], 0.15), (e0[0], e0[1], 0.12), (e1[0], e1[1], 0.12), (m1[0], m1[1], 0.15))
+        quad('main.earth', (e0[0], e0[1], 0.12), (o0[0], o0[1], -0.05), (o1[0], o1[1], -0.05), (e1[0], e1[1], 0.12))
+    # worn earth: where the track comes in (south, its middle) and at the two southern corners, cars and feet cut the corner
+    for (cx, cy, r) in ((0.0, PY0 - 1.6, 3.2), (PX0 - 0.6, PY0 - 0.6, 2.0), (PX1 + 0.6, PY0 - 0.6, 2.2)):
+        seg = 14
+        pts = []
+        for k in range(seg):
+            a = TAU * k / seg; rr = r * (0.75 + 0.45 * ERNG.random())
+            pts.append((cx + math.cos(a) * rr, cy + math.sin(a) * rr * 0.7))
+        for k in range(seg):
+            p, q = pts[k], pts[(k + 1) % seg]
+            tri('main.earth', (cx, cy, 0.035), (p[0], p[1], -0.06), (q[0], q[1], -0.06))
+    # boulders set into the bank, in groups of two to four, on the three landward sides (the brow has the fence)
+    groups = ((PX0 - 2.0, PY0 + 4.0), (PX0 - 2.3, PY0 + 13.0), (PX0 - 1.8, PY1 - 5.0), (PX1 + 2.0, PY0 + 3.5), (PX1 + 2.2, PY0 + 18.0),
+              (PX1 + 1.9, PY1 - 3.0), (PX0 + 7.0, PY0 - 2.2), (PX1 - 6.5, PY0 - 2.4), (PX0 - 1.5, PY1 + 1.2), (PX1 + 1.4, PY1 + 1.0))
+    for (gx, gy) in groups:
+        for k in range(ERNG.randint(2, 4)):
+            r = ERNG.uniform(0.4, 1.1) * (1.0 if k == 0 else 0.7)
+            bx, by = gx + ERNG.uniform(-1.1, 1.1), gy + ERNG.uniform(-1.1, 1.1)
+            boulder(bx, by, r)
+
+
+def boulder(x, y, r):
+    """A rough stone: a squashed ball whose every vertex is pushed in or out, sunk a third into the ground."""
+    seg, rings = 9, 6
+    sq = ERNG.uniform(0.5, 0.75)
+    jit = {}
+    def V(i, j):
+        i %= seg
+        if (i, j) not in jit: jit[(i, j)] = 1.0 + ERNG.uniform(-0.22, 0.18) if 0 < j < rings else 1.0
+        th, ph = TAU * i / seg, math.pi * j / rings
+        k = jit[(i, j)] * r
+        return Vector((x + math.cos(th) * math.sin(ph) * k * 1.15, y + math.sin(th) * math.sin(ph) * k, math.cos(ph) * k * sq - 0.36 * r * sq * 2.0 + r * sq * 0.5))
+    for j in range(rings):
+        for i in range(seg):
+            a, b, d, e = V(i, j), V(i + 1, j), V(i + 1, j + 1), V(i, j + 1)
+            if j > 0: tri('main.rock', a, d, b)
+            if j < rings - 1: tri('main.rock', a, e, d)
+
+
 # ------------------------------------------------------------------ the parking: four bays nose east, sleepers as wheel stops
 BAYS = [(13.5, y) for y in (-12.6, -9.6, -6.6, -3.6)]       # (the car's middle; engine/spotting.h kBays)
 def parking():
@@ -632,6 +712,7 @@ def seating():
 
 
 gravel()
+edges()
 parking()
 caravan()
 menu_board()
@@ -678,7 +759,7 @@ with open(os.path.join(OUT, 'spotting.places'), 'w', newline='\n') as f:
     f.write('  clear rocks 10\n  clear props 3\n  clear trees 8\n')
     f.write('  at %.1f %.2f %.1f\n' % AT)
     f.write('  tag roadside\n')
-    f.write('  ground flat %.2f blend 16 north 9\n' % AT[1])
+    f.write('  ground flat %.2f blend 24 north 12\n' % AT[1])      # (2026-12-07: blend 16, north 9 - it sat hard in the slope)
     f.write('  woods 6 22\n')
     f.write('# ... and under its gravel the ground lies 40 cm lower (no grass or clods through it)\n')
     f.write('place spotting_paving\n')

@@ -277,6 +277,8 @@ bool  mine_stop(glm::vec2& at, bool* bay = nullptr);
 int line_count();
 // The race track's lines (highway.cpp build_tracks): the loop and its access road; -1 none.
 void track_lines(int& loop, int& access);
+// The race track's pit lane (2026-12-07; a kDirtK line after the track's two; -1: none).
+int track_pit_line();
 const std::vector<glm::vec3>& line_points(int line);
 
 // The castle lane's end (where its car park begins) and the way the road arrives there.
