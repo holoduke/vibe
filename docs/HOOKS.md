@@ -6,7 +6,7 @@ reads (tests, measurements, opt-outs): `VIBE_X=1 build/vibe.exe`, or `VAR=val` a
 file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of them (search the name there).
 `tests/test_hooks.cpp` fails while this table and the code name different hooks.
 
-1028 hooks.
+1027 hooks.
 
 | Hook | Read in (`src/`) | What the code says | Told in `ARCHITECTURE.md` under |
 |---|---|---|---|
@@ -15,7 +15,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_AIM_FOV` | `engine/vk_engine/render/world_render.cpp` |  |  |
 | `VIBE_AIRFIELD_JET_LAND` | `engine/vk_engine/places/airfield.cpp` |  | The airfield: a military airbase in the green valley north of the river (2026-11-27) |
 | `VIBE_AIRFIELD_JET_SOON` | `engine/vk_engine/places/airfield.cpp` |  | The airfield: a military airbase in the green valley north of the river (2026-11-27) |
-| `VIBE_AIRFIELD_LIGHTS_TOWER` | (not committed yet) `engine/vk_engine/npc_world.cpp`, `engine/vk_engine/places/signals.cpp` | 2026-12-07, the third round: split phases - signals.cpp; VIBE_AIRFIELD_LIGHTS_TOWER=1: the tower's two, the left turn in giving way to the southbound lane | The airfield's mouth, third round: the staff lane, a quicker way out (2026-12-07, agent "gate") |
+| `VIBE_AIRFIELD_LIGHTS_TOWER` | `engine/vk_engine/npc_world.cpp`, `engine/vk_engine/places/signals.cpp` | 2026-12-07, the third round: split phases - signals.cpp; VIBE_AIRFIELD_LIGHTS_TOWER=1: the tower's two, the left turn in giving way to the southbound lane | The airfield's mouth, third round: the staff lane, a quicker way out (2026-12-07, agent "gate") |
 | `VIBE_AIRFIELD_LOD` | `engine/vk_engine/places/airfield.cpp` |  | The airfield: no grass on the paving; vehicles and the parked aircraft's gear (2026-11-27, later) |
 | `VIBE_AIRFIELD_ROLLOUT` | `engine/vk_engine/places/airfield.cpp` |  | The aircraft: exhaust and afterburner, wheels and struts, shadows (2026-11-27, night) |
 | `VIBE_AIRFIELD_RUNUP` | `engine/vk_engine/places/airfield.cpp` | VIBE_AIRFIELD_RUNUP=1: an engine run-up on the brakes, held | The aircraft: exhaust and afterburner, wheels and struts, shadows (2026-11-27, night) |
@@ -564,7 +564,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_NO_SPOTTING` | `engine/vk_engine/jeep.cpp`, `engine/vk_engine/npc_world.cpp` | their kind (car_part_key). After every other car: the ones before keep their numbers. VIBE_NO_SPOTTING=1: none. | The plane spotters' viewpoint (item 18) |
 | `VIBE_NO_SPRAY` | `engine/vk_engine/water/water_spray.cpp` |  | The local shallow-water solver, its foam particles, spray (2026-11-26, evening) |
 | `VIBE_NO_SSDM` | `engine/vk_engine/render/ssdm.cpp` |  | Levels of detail and shader builds |
-| `VIBE_NO_STAFF_LANE` | (not committed yet) `engine/vk_engine/places/gates.cpp` | VIBE_NO_STAFF_LANE=1: the airbase without its staff lane's boom and its commuters' lane (the model stays): the gate as before. | The airfield's mouth, third round: the staff lane, a quicker way out (2026-12-07, agent "gate") |
+| `VIBE_NO_STAFF_LANE` | `engine/vk_engine/places/gates.cpp` | VIBE_NO_STAFF_LANE=1: the airbase without its staff lane's boom and its commuters' lane (the model stays): the gate as before. | The airfield's mouth, third round: the staff lane, a quicker way out (2026-12-07, agent "gate") |
 | `VIBE_NO_STAFF_PARK` | `engine/vk_engine/npc_world.cpp` | VIBE_NO_STAFF_PARK=1: as before. | The staff car park (item 25) |
 | `VIBE_NO_STATIC_CLUSTERS` | `engine/vk_engine/render/cluster_draw.cpp` |  | Cluster LOD (Nanite-style) - rocks |
 | `VIBE_NO_STATION_DETAIL` | `engine/vk_engine/places/station_detail.cpp` |  | Fine detail and music (2026-12-03) |
