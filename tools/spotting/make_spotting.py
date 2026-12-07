@@ -37,6 +37,7 @@ COL = []        # (lo, hi) boxes
 LIGHTS = []     # lamps that light the ground at night
 SHELTERS = []   # (x0, y0, x1, y1, top)
 DECKS = []      # (x0, y0, x1, y1, width): walks - no grass
+PADS = []       # (x0, y0, x1, y1, top): paving a car drives and stands on (the ground is sunk under the gravel: without it a car stood in it)
 SEATS = []; NODES = []; LINKS = []; SPOTS = []
 
 
@@ -171,6 +172,7 @@ def gravel():
     for (a, b) in (((PX0, PY0), (PX1, PY0)), ((PX1, PY0), (PX1, PY1)), ((PX1, PY1), (PX0, PY1)), ((PX0, PY1), (PX0, PY0))):
         quad('main.gravel', (a[0], a[1], -0.42), (b[0], b[1], -0.42), (b[0], b[1], TOP), (a[0], a[1], TOP))
     DECKS.append((0.0, PY0, 0.0, PY1, PX1 - PX0))
+    PADS.append((PX0, PY0, PX1, PY1, TOP))
     # a darker band of packed gravel where the cars come in and turn (the track's ruts carried on)
     for (x0, y0, x1, y1) in ((-2.2, PY0, 2.2, -6.0), (2.2, -14.5, 16.0, -1.0)):
         quad('main.gravel_d', (x0, y0, TOP + 0.004), (x1, y0, TOP + 0.004), (x1, y1, TOP + 0.004), (x0, y1, TOP + 0.004))
@@ -737,6 +739,7 @@ with open(os.path.join(OUT, 'spotting.col'), 'w', newline='\n') as f:
     for p in LIGHTS: f.write('light %.3f %.3f %.3f\n' % (p[0], p[2], -p[1]))
     for (x0, y0, x1, y1, top) in SHELTERS: f.write('shelter %.3f %.3f %.3f %.3f %.3f\n' % (x0, -y1, x1, -y0, top))
     for (x0, y0, x1, y1, w) in DECKS: f.write('deck %.3f %.3f %.3f %.3f %.3f\n' % (x0, -y0, x1, -y1, w))
+    for (x0, y0, x1, y1, top) in PADS: f.write('pad %.3f %.3f %.3f %.3f %.3f %.3f\n' % (x0, -y1, x1, -y0, top, top))
 with open(os.path.join(OUT, 'spotting.nav'), 'w', newline='\n') as f:
     f.write("# the spotters' viewpoint: where its people stand, sit and walk - game space (x east, y up, z south), from its `at`\n")
     f.write('# kinds: spotter / spotter_hi (at the fence, on a ladder or the step: binoculars, cameras), vendor (in the caravan),\n')

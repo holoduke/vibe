@@ -17,7 +17,7 @@
 //                                cache: replaces a shipped one by being newer)
 //   places <file>                its block(s) of the level file: outline, claims, ground, `at` (where the model stands)
 //   model <file>                 a model (.mesh, or its packed copy) placed at the place's `at`, groups `<zone>.<material>`
-//   col <file>                   its sidecar at the same `at`: box / light / shelter / deck lines
+//   col <file>                   its sidecar at the same `at`: box / light / shelter / deck / pad lines (pad: paving cars drive and stand on)
 //   material <name> <slot> <r> <g> <b> [tile <m>] [glow <r> <g> <b>]
 //                                how the model's groups of that material are dressed: a texture slot (negative: a
 //                                finish of cube_surface_helpers.glsl, -1 painted), a tint, metres a repeat, a glow

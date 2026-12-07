@@ -6758,3 +6758,94 @@ to the track, with also an entrance and exit to the track from the pit."
   a car waiting between them is in the way of one of them. A pocket needs the northbound through lane moved onto the
   shoulder over ~100 m (to +2.6 m, the pocket at +0.35 m) for the commuters' `cnb` AND the highway traffic's lane, then
   `base-mouth-in` begun 70 m earlier in the pocket (its give-way point is 5 m before the conflict - it would wait there).
+  (Built and measured the same day - and left out: the gate, not the junction, is the limit. "The airfield's mouth, second
+  round" below.)
+
+## The airfield's mouth, second round: a deadlock at the turn, the bus stops, the left-turn pocket measured and left out; cars in the spotters' gravel (2026-12-07, agent "pocket")
+
+The owner (again): "the entrance to the airfield is causing major traffic jams. add traffic lights. same intersection as at
+the skyscraper." The lights (above, "Traffic lights at the airfield's mouth") halved the longest wait but the queue grew;
+the plan was a left-turn pocket (follow-up a of "the ground round"). It was built whole, measured, and LEFT OUT - it made
+things worse (below). What was found on the way, by tracing one stuck car at a time (`VIBE_TRACE_CAR`, `VIBE_LOG_COMMUTE`,
+`VIBE_LOG_TRAFFIC`), is kept:
+
+- **A DEADLOCK AT THE TURN.** The world's traffic (`npc_traffic.cpp`) knew the commuters only on the course's own lanes
+  (`Commute::on_course`), not on a lane that leaves or joins it. A southbound car drove up to a car turning left in front
+  of it, the guard (vehicle space) stopped it against the turner, and the turner waited for the southbound lane to be
+  clear - for good (`car 200 ... held by another vehicle = traffic 60 ... gap 0.1`; nobody got into the airfield: 1 car
+  through the gate in 470 s). Two rules now:
+  - `Commute::beside_course` - the commuters on a lane that leaves or joins the course (each such lane keeps, per point,
+    the course's metres within 15 m: `Lane::cs_hint`) are found on the road as the obstacles are (`locate` with that hint)
+    and are things of the traffic's list like any other: it slows and stops for a car turning across in front of it.
+  - **Where a car waits to cross a lane** (`Commute::Impl::stop_clear`, `Lane::Conflict::u_stop`): where its way CROSSES
+    the lane it gives way to (more than 20 degrees there), it waits where its whole body (4.8 x 2 m) is still 1.8 m from
+    that lane's middle - never nearer the place than the old 5 m, never more than 14 m back (none there: the 5 m). Its
+    nose stood over the middle of the road. A merge keeps the 5 m.
+- **THE BUS STOPPED INSIDE THE JUNCTION.** The airfield's two bus stops stood 12 m either side of the junction's middle:
+  the northbound bus loaded past its stop line, in the box, and the southbound cars swung out round their bus into the
+  middle of the road where the left turn waits. The place is now `kAirfieldStopNorth` (70 m) north along the road
+  (`highway_furniture.cpp bus_stop_hints`, `internal.h`): the northbound stop well beyond the junction, the southbound one
+  well before its stop line. Who gets out walks to the gate as before (70 m more).
+- **FOR WHOEVER MEASURES THERE: the eye is a person.** A test eye held over the road is a player ON FOOT in the vehicle
+  space where it stands, however high - the cars stop for "him". The first top-down pictures had the eye over the box and
+  half the queue was the eye's. Hold a measuring eye beside the road (35 m east of it: `player_pos 1569 75 -465`).
+
+### Measured (the jam meter at the mouth, as in the first round: `VIBE_JAM_AT=1534,-430 VIBE_LOG_JAM=1 VIBE_LOG_GATES=1
+`VIBE_NPC_FAST=4`, the eye 50 m north-east of the mouth, 14 000 frames; the figures up to 440 s of NPC time, every run
+there; in / out: the scanner's second boom / the way out's boom rising. The NPC world is deterministic - the same run
+twice gives the same figures, so a second sample is a run at another hour)
+
+  | run | mean standing | most | longest stand | in through the gate | out |
+  |---|---|---|---|---|---|
+  | before (origin/main ee1fd8bf), 17:30 | 16.9 | 31 | 124 s | 1 | 59 |
+  | before, 17:15 | 17.2 | 33 | 126 s | 1 | 59 |
+  | **as delivered** (the deadlock's two rules, the bus stops moved), 17:30 | **21.6** | **46** | **98 s** | **24** | **56** |
+  | **as delivered**, 17:15 | **20.6** | **37** | **85 s** | **29** | **61** |
+  | the same in the pocket's build with the pocket off (`VIBE_NO_AIRFIELD_POCKET=1`), 17:30 / 17:15 | 20.7 / 20.9 | 37 / 43 | 86 / 76 s | 29 / 29 | 61 / 61 |
+  | ... with the left-turn pocket, 17:30 / 17:15 | 22.2 / 22.3 | 41 / 43 | 103 / 105 s | 19 / 20 | 59 / 60 |
+  | gate's booms open (`VIBE_NO_GATES=1`), no pocket | 1.7 | 8 | 15 s | (no booms) | |
+  | gate's booms open, with the pocket | 7.8 | 37 | 51 s | (no booms) | |
+
+  Read: before, nobody got in (the turn's deadlock); now 24 - 29 cars get in and the longest stand is down by a third -
+  but more cars stand at the mouth at a time, because the cars that used to wait in the deadlock far back now queue at
+  the gate and at the lights.
+
+**The gate is the limit now**: with the turn's deadlock gone the left turns in are as many as the scanner lets through
+(one car between its booms, 1.2 s + 5 s of checks: a car every 14 - 20 s), its queue runs back from the gate over the
+access road into the junction, and the turners waiting for room stand in the junction's box ("2 - 3 in the middle" in
+every phase of `VIBE_LOG_TRAFFIC`; each change of phase waits up to 15 s for the middle). With the booms open
+(`VIBE_NO_GATES=1`) the mouth all but empties (mean 1.7 standing, the longest 15 s). NOT changed here (a follow-up: a second scanner lane, or the staff - who live there - let in
+without the full check).
+
+### The left-turn pocket, as built and left out (`build/trshot/pocket_top.png`, `pocket_seat.png`)
+
+The whole of it was handed over as a separate patch with the agent's report (against ee1fd8bf) - for the day the gate is
+no longer the limit. What it was, for whoever tries again:
+- the road: a `kBay` record with `hs[4] != 0` (`is_pocket`) - the coast road widened by a lane on the east side from 10 m
+  past the junction to 100 m before it, 45 m tapers; everything that goes by the paving's distance moved out as for a bus
+  bay; the paint in `road_field.glsl rm_pocket` (edge line moved out, the pocket's line opening from the centre line,
+  dashed then solid, two left-turn arrows, a hatched island beyond the junction);
+- every driving system's through lane moved out by a MAP between lane coordinates and the ground (`npc/road_widen.h`:
+  `lat` stays the language of following and passing; `lane_at`, `locate` and the step's own "where am I" go through the
+  map; the commuters' course lanes, the road graph, the bus stops' kerbs too);
+- what stands in the pocket is in neither lane's way on the ground but in BOTH in lane coordinates (3.8 m apart, a car
+  counts ~2.35 m as its way): it had to be left out of the traffic's list, and nobody might leave his lane near a pocket
+  (no passing, no turning round) - two special rules the pocket needs and the plain road does not;
+- the turn in began in the pocket where the taper starts; the lights got a stop line and a bar for the pocket and moved
+  the through lane's pole out.
+**Why it does not help here**: the turners' rate is the gate's, not the junction's. The pocket stores the queue (it was
+full end to end in `pocket_top.png`) but cannot empty it faster, and the through lane's cars meet the same red and the same
+box. Measured worse in every figure than the same fixes without it (table).
+
+### The spotters' cars in the gravel
+
+- The owner: "saw some cars in the spotting place parked inside the concrete." **The cause**: the spotters' terrace is a
+  place package whose ground is sunk 40 cm under its gravel (`spotting_paving`, as every paved place); a parked car is put
+  on `car_ground` - the ground, the drive pads, bridges, bus stops - and the package had no drive pad: the three cars
+  stood on the sunk ground, 45 cm into the gravel. **Fixed by the rule the airfield and the quarter already follow**: a
+  package's sidecar may have `pad x0 z0 x1 z1 h0 h1` lines (`place_packages.cpp`: a drive pad and solid paving,
+  `paved_colliders`; `place_package.h`), and `make_spotting.py` writes one for the gravel (its top, 5 cm over the
+  terrace). The airfield's vehicles (its own `pad` lines) and the hill track's pull-out cars (on the track's ground, not
+  sunk) stood right already. Picture: `pocket_spotcars.png`.
+- Rule: **a package's paving that cars stand or drive on is a `pad` in its sidecar** (a sunk ground under it is not the
+  surface).

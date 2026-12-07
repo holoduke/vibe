@@ -82,7 +82,7 @@ void VulkanEngine::place_packages() {
         const places::Place* pl = places::home().find(p.id);
         if (!pl || !pl->has_at) continue;
         const glm::vec3 base = pl->at;
-        int boxes = 0, lamps = 0, roofs = 0;
+        int boxes = 0, lamps = 0, roofs = 0, pads = 0;
         std::vector<cover::Strip> decks;
         for (const std::string& c : p.cols) {
             const res::Blob b = res::read(p.uri(c));
@@ -94,16 +94,25 @@ void VulkanEngine::place_packages() {
                 if (e == std::string_view::npos) e = t.size();
                 const std::string line(t.substr(a, e - a));
                 a = e + 1;
-                glm::vec3 p0, p1; float top = 0.0f;
+                glm::vec3 p0, p1; float top = 0.0f, h0 = 0.0f, h1 = 0.0f;
                 if (std::sscanf(line.c_str(), "box %f %f %f %f %f %f", &p0.x, &p0.y, &p0.z, &p1.x, &p1.y, &p1.z) == 6) { world_.aabbs.push_back({ base + glm::min(p0, p1), base + glm::max(p0, p1) }); ++boxes; }
                 else if (std::sscanf(line.c_str(), "light %f %f %f", &p0.x, &p0.y, &p0.z) == 3) { lamp_lights_.push_back(base + p0); ++lamps; }
+                // PAVING A CAR DRIVES AND STANDS ON (2026-12-07, the owner: "saw some cars in the spotting place parked inside the
+                // concrete"): `pad x0 z0 x1 z1 h0 h1` - its top from h0 at x0 to h1 at x1 - as the airfield's and the quarter's
+                // sidecars have it. A package's ground is sunk under its paving (the places' `ground sink`); without the pad
+                // the cars stood on that sunk ground, 45 cm into the gravel. car_ground / the drive patch take the pads.
+                else if (std::sscanf(line.c_str(), "pad %f %f %f %f %f %f", &p0.x, &p0.z, &p1.x, &p1.z, &h0, &h1) == 6) {
+                    drive_pads_.push_back({ base.x + p0.x, base.z + p0.z, base.x + p1.x, base.z + p1.z, base.y + h0, base.y + h1 });
+                    paved_colliders(world_.aabbs, base, p0.x, p0.z, p1.x, p1.z, h0, h1, -0.7f);      // (solid, as every paving: rocket.cpp paved_colliders)
+                    ++pads;
+                }
                 else if (std::sscanf(line.c_str(), "shelter %f %f %f %f %f", &p0.x, &p0.z, &p1.x, &p1.z, &top) == 5) {
                     shelters_.push_back({ glm::vec2(base.x + p0.x, base.z + p0.z), glm::vec2(base.x + p1.x, base.z + p1.z), base.y + top, 0.0f }); ++roofs;
                 } else if (cover::Strip st; cover::parse_line(line.c_str(), base, st)) decks.push_back(st);
             }
         }
         if (!decks.empty()) cover::home().set(p.id, decks);
-        log::infof("[packages] %s: %d colliders, %d lamps, %d roofs, %zu walks", p.id.c_str(), boxes, lamps, roofs, decks.size());
+        log::infof("[packages] %s: %d colliders, %d lamps, %d roofs, %zu walks, %d pads", p.id.c_str(), boxes, lamps, roofs, decks.size(), pads);
     }
     log::infof("[packages] %zu package(s) placed in %.0f ms", pk.size(), std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
 }

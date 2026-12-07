@@ -131,6 +131,19 @@ void World::Impl::build_things() {
     }
     // (the commuters' cars on the course: followed and passed as this world's own)
     if (commute) { std::vector<Commute::OnCourse> oc; commute->on_course(oc); for (const auto& t : oc) things.push_back({ t.s, t.goff, t.v, t.hl, t.hw, t.key, false }); }
+    // (... and those on a lane that leaves or joins it - a turn in or out: where they stand on it, as the obstacles are found)
+    if (commute) {
+        std::vector<Commute::Beside> bc; commute->beside_course(bc);
+        for (const Commute::Beside& b : bc) {
+            float s = 0.0f, g = 0.0f, d = 1e9f;
+            if (!locate(b.pos, b.hint, s, g, d) || d > 12.0f || std::abs(g) > 7.5f) continue;
+            glm::vec3 q; glm::vec2 dd;
+            if (!road.at(wrap_s(s), q, dd)) continue;
+            const glm::vec2 f(std::sin(b.yaw), -std::cos(b.yaw));
+            const float ca = std::abs(glm::dot(f, dd)), sa = std::sqrt(std::max(0.0f, 1.0f - ca * ca));
+            things.push_back({ s, g, glm::dot(f, dd) * b.v, ca * b.hl + sa * b.hw, ca * b.hw + sa * b.hl, b.key, false });
+        }
+    }
 }
 
 bool World::Impl::pass_ask(const Agent& c, const Thing& t) {

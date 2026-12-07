@@ -52,6 +52,21 @@ std::vector<glm::vec2> bus_stop_hints(float wl, glm::vec3* mine_work) {
     static glm::vec3 work(0.0f);
     if (hints.empty()) {
         hints.assign(kBusStopHints, kBusStopHints + 2);
+        // THE AIRFIELD'S STOPS AWAY FROM ITS MOUTH (2026-12-07, traced with VIBE_TRACE_CAR: the two stood 12 m either side of
+        // the junction's middle - the northbound bus loaded INSIDE the junction, past its stop line, and the southbound
+        // cars swung out round their bus into the middle of the road just where the left turn into the airfield waits).
+        // Now the place is kAirfieldStopNorth metres north along the coast road: the northbound stop well beyond the junction,
+        // the southbound one well before its stop line.
+        // The people who get out walk to the gate as before.
+        if (highway::ready() && !highway::line_points(0).empty()) {
+            const std::vector<glm::vec3>& C = highway::line_points(0);
+            size_t ci = 0; float cd = 1e30f;
+            for (size_t i = 0; i < C.size(); ++i) { const float d = glm::distance(glm::vec2(C[i].x, C[i].z), kBusStopHints[0]); if (d < cd) { cd = d; ci = i; } }
+            const int north = ci + 1 < C.size() && C[ci + 1].z < C[ci].z ? 1 : -1;      // (the way along the points that goes north)
+            float gone = 0.0f; long i = long(ci);
+            while (gone < kAirfieldStopNorth && i + north >= 0 && i + north < long(C.size())) { gone += glm::distance(glm::vec2(C[size_t(i)].x, C[size_t(i)].z), glm::vec2(C[size_t(i + north)].x, C[size_t(i + north)].z)); i += north; }
+            if (cd < 30.0f && gone >= kAirfieldStopNorth) hints[0] = glm::vec2(C[size_t(i)].x, C[size_t(i)].z);
+        }
         // (signs round 2: WHERE it is - and its bay - is the road's own business now: highway.cpp mine_stop, Junction kBay)
         const int ql = highway::quarry_road_line();
         glm::vec2 at(0.0f);

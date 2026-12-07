@@ -58,8 +58,9 @@ struct Lane {
     int cdir = 0;                       // the course: +1 / -1 (increasing / decreasing road s), else 0
     std::vector<float> cs;              // ... and the road's s at each point
     int start_parent = -1, end_target = -1;
-    struct Conflict { int lane; float u_other, u_mine; };
+    struct Conflict { int lane; float u_other, u_mine; float u_stop = -1.0f; };      // (u_stop: where it waits - stop_clear)
     std::vector<Conflict> conf;         // (minor lanes: where they meet or cross another lane, in order along this one)
+    std::vector<float> cs_hint;         // (a lane that leaves or joins the course: the course's metres nearest each point within 15 m of it, else -1 - beside_course)
 };
 
 void finish(Lane& L) {
@@ -331,6 +332,36 @@ struct Commute::Impl {
         }
         return bj;
     }
+    // WHERE A CAR WAITS TO CROSS A LANE (2026-12-07, traced at the airfield's mouth with VIBE_TRACE_CAR: a car waiting to
+    // turn left across the southbound lane stood 5 m before the place the two lanes meet - already turned, its nose
+    // over the middle of the road. A southbound car stopped against it - the guard - and stood in the place the turner
+    // waited to see clear: both stood for good, and the northbound traffic behind the turner with them.) Where the way
+    // CROSSES the other lane (more than 20 degrees between them there), it waits where its whole body - a car 4.8 m by
+    // 2 m - is still kStopClear from that lane's middle: a vehicle up to 2.6 m wide drives by it with 0.5 m to spare.
+    // Never nearer the place than 5 m (as before), never more than 14 m back (none there: the 5 m rule). A merge keeps the 5 m. -1: the 5 m rule.
+    static constexpr float kStopClear = 1.8f;
+    float stop_clear(const Lane& L, const Lane& O, float u_mine, float u_other) const {
+        glm::vec2 tl, to; lane_at(L, u_mine, &tl); lane_at(O, u_other, &to);
+        if (std::abs(glm::dot(tl, to)) > 0.94f) return -1.0f;
+        std::vector<glm::vec2> op;      // (the other lane 40 m either way of the place, a point a metre)
+        for (float d = -40.0f; d <= 40.0f; d += 1.0f) if (O.ring || (u_other + d >= 0.0f && u_other + d <= O.len)) op.push_back(xz(lane_at(O, u_other + d)));
+        auto near_o = [&](glm::vec2 q) {
+            float best = 1e9f;
+            for (size_t i = 0; i + 1 < op.size(); ++i) {
+                const glm::vec2 ab = op[i + 1] - op[i];
+                const float t = std::clamp(glm::dot(q - op[i], ab) / std::max(glm::dot(ab, ab), 1e-6f), 0.0f, 1.0f);
+                best = std::min(best, glm::length(q - (op[i] + ab * t)));
+            }
+            return best;
+        };
+        for (float u = u_mine - 5.0f; u >= std::max(0.0f, u_mine - 14.0f); u -= 0.5f) {
+            glm::vec2 t; const glm::vec2 p = xz(lane_at(L, u, &t)), n(-t.y, t.x);
+            float dmin = 1e9f;
+            for (float a : { -2.4f, 2.4f }) for (float b : { -1.0f, 1.0f }) dmin = std::min(dmin, near_o(p + t * a + n * b));
+            if (dmin >= kStopClear) return u;
+        }
+        return -1.0f;      // (never clear within 14 m: the 5 m rule)
+    }
     bool build(const CommuteSetup& s, const Road& road, float lane) {
         setup = s; lane_off = lane; lanes.clear(); links.clear();
         if (!road.at || road.length < 100.0f) return false;
@@ -458,6 +489,20 @@ struct Commute::Impl {
                     }
                 }
                 std::sort(L.conf.begin(), L.conf.end(), [](const Lane::Conflict& a, const Lane::Conflict& b) { return a.u_mine < b.u_mine; });
+                for (Lane::Conflict& c : L.conf) c.u_stop = stop_clear(L, lanes[size_t(c.lane)], c.u_mine, c.u_other);
+            }
+        }
+        // ---- the lanes that leave or join the course: where on the course each of their points lies (beside_course)
+        for (size_t i = 2; i < lanes.size(); ++i) {
+            Lane& L = lanes[i];
+            L.cs_hint.clear();
+            if (!(L.start_parent == 0 || L.start_parent == 1 || L.end_target == 0 || L.end_target == 1)) continue;
+            L.cs_hint.assign(L.p.size(), -1.0f);
+            for (size_t k = 0; k < L.p.size(); ++k) {
+                const Near n = lane_near(lanes[0], xz(L.p[k]));
+                if (n.d > 15.0f) continue;
+                float cs = -1.0f; lane_at(lanes[0], n.u, nullptr, &cs);
+                L.cs_hint[k] = cs;
             }
         }
         // ---- the nodes: each lane's ends and every link's two places
@@ -682,7 +727,8 @@ struct Commute::Impl {
                 for (const auto& c : L.conf)
                     if (c.u_mine >= sg.a - 0.1f && c.u_mine <= sg.b + 0.1f) {
                         const float sc = s0 + (c.u_mine - sg.a);
-                        P->ev.push_back({ std::max(0.0f, sc - 5.0f), sc, c.lane, c.u_other });
+                        const float ss = c.u_stop >= 0.0f ? s0 + (c.u_stop - sg.a) : sc - 5.0f;      // (where it waits: stop_clear)
+                        P->ev.push_back({ std::max(0.0f, std::min(ss, sc - 5.0f)), sc, c.lane, c.u_other });
                     }
             s0 += span;
             (void)pi;
@@ -3106,6 +3152,21 @@ void Commute::on_course(std::vector<OnCourse>& out) const {
         const Lane& L = d_->lanes[size_t(q.lane)];
         float cs = 0.0f; lane_at(L, q.lu + (c.s - q.s), nullptr, &cs);
         out.push_back({ cs, d_->lane_off * float(L.cdir), c.v * float(L.cdir), kCarKind[car_kind(c.look)].half_l, kCarKind[car_kind(c.look)].half_w, 200000 + int(k) });
+    }
+}
+
+void Commute::beside_course(std::vector<Beside>& out) const {
+    const auto& cars = d_->cars;
+    for (size_t k = 0; k < cars.size(); ++k) {
+        const Car& c = cars[k];
+        if (!c.present || !c.path || !(c.phase == ToWork || c.phase == ToHome) || c.path->pts.empty()) continue;
+        const PathPt& q = c.path->pts[path_idx(*c.path, c.s)];
+        if (q.lane < 2 || size_t(q.lane) >= d_->lanes.size()) continue;
+        const Lane& L = d_->lanes[size_t(q.lane)];
+        if (L.cs_hint.empty()) continue;
+        const size_t pk = std::min(L.cs_hint.size() - 1, size_t(std::upper_bound(L.u.begin(), L.u.end(), q.lu + (c.s - q.s)) - L.u.begin()));
+        if (L.cs_hint[pk] < 0.0f) continue;
+        out.push_back({ c.pos, c.yaw, c.v, kCarKind[car_kind(c.look)].half_l, kCarKind[car_kind(c.look)].half_w, L.cs_hint[pk], 200000 + int(k) });
     }
 }
 

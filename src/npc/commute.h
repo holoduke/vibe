@@ -86,6 +86,12 @@ public:
     // increasing s, half length and width.
     struct OnCourse { float s, goff, v, hl, hw; int key; };
     void on_course(std::vector<OnCourse>& out) const;
+    // ... and its cars on the lanes that leave the course or join it (a turn in, a turn out - npc_world.cpp), while
+    // they are within reach of it: where they are, which way they face, how fast, and the course's metres near them (a
+    // hint for finding them on it, -1: none). The world's traffic did not know them: a southbound car drove up to a car
+    // turning left in front of it, the guard stopped it there, and the two stood for good (2026-12-07, the airfield).
+    struct Beside { glm::vec3 pos{0.0f}; float yaw = 0.0f, v = 0.0f, hl = 2.35f, hw = 1.0f, hint = -1.0f; int key = 0; };
+    void beside_course(std::vector<Beside>& out) const;
     // Its cars within r of p (x, z, yaw, half length) - for the station's own cars on the site.
     void cars_near(glm::vec3 p, float r, std::vector<glm::vec4>& out) const;
 
