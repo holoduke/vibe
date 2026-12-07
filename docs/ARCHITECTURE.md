@@ -3476,6 +3476,20 @@ called in the frame before `jeep_tick`).
   on the spot. A changed cell (a group replaced: the forest re-planted, a site loaded) keeps its old body until the new one is in.
   Removals that must be seen at once (a tree blown down: `static_remove_at`; a pane broken: `remove_static_box`) rebuild a live
   cell at once.
+- **A cell's body belongs to its cell, nobody else removes it (2026-12-07, the crash flying up fast on the test PC).** A cell
+  holding one box is a bare box body at that box's centre, and `remove_static_box` took it as if it were a box of its own: the
+  cell kept the dead BodyID, and when the cell was freed or rebuilt it destroyed that id - by then the slot of the box added
+  in its place (`roadside_break.cpp track_seat` moves the race track's things that way). Jolt reuses the last freed slot first
+  and its `DestroyBody` does not check the sequence number, so a body still in the broadphase was freed and the next step's
+  tree rebuild read the freed slot on a physics worker (`QuadTree::BuildTree`, read of 0x5EB). Now bodies made by
+  `add_static_box(es)` carry the user data `kLooseStaticBox` and `remove_static_box` removes only those; a box in a cell is
+  taken out of the cell's list and the cell rebuilt by its owner. Test `tests/test_static_remove.cpp` ([static_cells]).
+  Rule: a BodyID is destroyed only by the code that keeps it.
+- **A crash stack without the PDB (2026-12-07).** `crash_handler.cpp` prints each frame as `vibe.exe+0x<offset>` (and the exe's
+  link stamp + image size at start-up); the nearest export's name it printed before ("ffxGetCommandListVK +0x...") is worthless.
+  To resolve one from another PC: build the same commit (a clean worktree builds the same code layout - compare the section
+  sizes with `dumpbin /headers`), then `dumpbin /pdata` finds the function holding each offset and `dumpbin /disasm
+  /linenumbers /range:<0x140000000+offset>` names it with the PDB.
 - Static never tests static (layers: `ObjectVsBPFilterImpl`, NON_MOVING only against the MOVING broadphase layer - so it was
   before). Rays (bolts, sound, glass, blood), the car's wheels and the cage car's queries go through Jolt's broadphase, which
   holds the live cells: nothing else to ask.

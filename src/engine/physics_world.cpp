@@ -240,6 +240,10 @@ void global_shutdown_if_last() {
     }
 }
 
+// The user data of a body add_static_box(es) made: the only kind remove_static_box removes (a static cell's body,
+// a vehicle's, a mesh instance's belong to their own owners, who keep their BodyID).
+constexpr uint64_t kLooseStaticBox = 0x5374426F78ull;     // ("StBox")
+
 } // namespace
 
 struct PhysicsWorld::Impl {
@@ -565,6 +569,7 @@ void PhysicsWorld::add_static_box(glm::vec3 c, glm::vec3 he) {
                                   JPH::Quat::sIdentity(),
                                   JPH::EMotionType::Static,
                                   Layers::NON_MOVING);
+    bcs.mUserData = kLooseStaticBox;      // (remove_static_box takes only these: see there)
     impl_->system.GetBodyInterface().CreateAndAddBody(bcs, JPH::EActivation::DontActivate);
 }
 
@@ -596,6 +601,7 @@ void PhysicsWorld::add_static_boxes(const StaticBox* boxes, size_t count) {
                                       JPH::Quat::sIdentity(),
                                       JPH::EMotionType::Static,
                                       Layers::NON_MOVING);
+        bcs.mUserData = kLooseStaticBox;      // (remove_static_box takes only these: see there)
         if (JPH::Body* body = bi.CreateBody(bcs)) {
             ids.push_back(body->GetID());
         }
@@ -616,6 +622,13 @@ bool PhysicsWorld::remove_static_box(glm::vec3 c, glm::vec3 he) {
     impl_->system.GetBroadPhaseQuery().CollideAABox(JPH::AABox(jc - JPH::Vec3::sReplicate(0.02f), jc + JPH::Vec3::sReplicate(0.02f)), found);
     JPH::BodyInterface& bi = impl_->system.GetBodyInterface();
     for (const JPH::BodyID& id : found.ids) {
+        // ONLY A BODY THIS FUNCTION'S SIDE MADE (2026-12-07, the crash at speed on the test PC): a static cell holding one
+        // box is a bare box body at that box's centre too. Taken here, the cell kept its dead BodyID; when the cell was
+        // freed or rebuilt it destroyed that id - by then the slot of the box just added in its place (Jolt reuses the
+        // last freed slot first, and DestroyBody does not check the sequence number), a body still in the broadphase:
+        // the next step's tree rebuild read the freed slot (a worker of the physics, null + 0x5EB). A cell's box is
+        // taken out of its cell below, and the cell rebuilt by its owner.
+        if (bi.GetUserData(id) != kLooseStaticBox) continue;
         if (bi.GetMotionType(id) != JPH::EMotionType::Static) continue;
         JPH::RefConst<JPH::Shape> shape = bi.GetShape(id);
         if (!shape || shape->GetSubType() != JPH::EShapeSubType::Box) continue;

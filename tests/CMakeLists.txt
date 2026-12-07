@@ -86,6 +86,7 @@ add_executable(vibe_tests
     test_air_weapons.cpp
     test_aa_sight.cpp
     test_static_cells.cpp
+    test_static_remove.cpp
     test_mesh_lod.cpp
     test_veg_lod.cpp
     test_plants_first.cpp
@@ -138,10 +139,12 @@ add_executable(vibe_tests
     ${CMAKE_SOURCE_DIR}/src/engine/jobs.cpp
     ${CMAKE_SOURCE_DIR}/src/engine/garden.cpp
     ${CMAKE_SOURCE_DIR}/src/engine/eztree.cpp
+    ${CMAKE_SOURCE_DIR}/src/engine/physics_world.cpp      # (the static cells with a real Jolt world: test_static_remove.cpp)
 )
 
 target_link_libraries(vibe_tests PRIVATE
     vibe_core
+    Jolt
     vibe_server_core
     meshoptimizer
     Vulkan::Vulkan

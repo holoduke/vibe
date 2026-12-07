@@ -89,21 +89,38 @@ void dump_stack_from_context(CONTEXT* ctx, int max_frames = 32) {
             name = sym->Name;
         }
 
+        // THE MODULE AND THE OFFSET IN IT (2026-12-07): without the PDB beside the exe (the test PC) the name is
+        // only the nearest export - meaningless. "vibe.exe+0xC1BB53" is resolved later with the PDB of the same
+        // build: dumpbin /disasm /linenumbers /range, or any symboliser (docs/ARCHITECTURE.md, the crash bullet).
+        char mod[64] = "?";
+        unsigned long long rva = 0;
+        HMODULE hm = nullptr;
+        if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                               reinterpret_cast<LPCSTR>(addr), &hm) && hm) {
+            char path[MAX_PATH];
+            const DWORD n = GetModuleFileNameA(hm, path, MAX_PATH);
+            if (n > 0 && n < MAX_PATH) {
+                const char* base = path;
+                for (const char* p = path; *p; ++p) if (*p == '\\' || *p == '/') base = p + 1;
+                std::snprintf(mod, sizeof(mod), "%s", base);
+            }
+            rva = static_cast<unsigned long long>(addr) - reinterpret_cast<unsigned long long>(hm);
+        }
         IMAGEHLP_LINE64 line{};
         line.SizeOfStruct = sizeof(line);
         DWORD line_disp = 0;
         char buf[1024];
         if (SymGetLineFromAddr64(process, addr, &line_disp, &line)) {
             std::snprintf(buf, sizeof(buf),
-                          "[crash] #%2d  0x%016llX  %s  (%s:%lu +%lu)",
-                          i, static_cast<unsigned long long>(addr),
+                          "[crash] #%2d  0x%016llX  %s+0x%llX  %s  (%s:%lu +%lu)",
+                          i, static_cast<unsigned long long>(addr), mod, rva,
                           name, line.FileName,
                           static_cast<unsigned long>(line.LineNumber),
                           static_cast<unsigned long>(line_disp));
         } else {
             std::snprintf(buf, sizeof(buf),
-                          "[crash] #%2d  0x%016llX  %s +0x%llX",
-                          i, static_cast<unsigned long long>(addr),
+                          "[crash] #%2d  0x%016llX  %s+0x%llX  (%s +0x%llX)",
+                          i, static_cast<unsigned long long>(addr), mod, rva,
                           name, static_cast<unsigned long long>(displacement));
         }
         log_line(buf);
@@ -207,7 +224,13 @@ void install() {
     if (!g_installed.compare_exchange_strong(expected, true)) return;
     SetUnhandledExceptionFilter(seh_filter);
     std::set_terminate(terminate_handler);
-    vibe::log::info("[crash] handler installed (SEH + set_terminate)");
+    // (the exe's link stamp and image size: which build's PDB resolves a stack of this run - dumpbin /headers shows both)
+    unsigned long stamp = 0, image = 0;
+    if (const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(GetModuleHandleA(nullptr)); dos && dos->e_magic == IMAGE_DOS_SIGNATURE) {
+        const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(reinterpret_cast<const char*>(dos) + dos->e_lfanew);
+        stamp = nt->FileHeader.TimeDateStamp; image = nt->OptionalHeader.SizeOfImage;
+    }
+    vibe::log::infof("[crash] handler installed (SEH + set_terminate); exe stamp %08lX, image 0x%lX - a stack's frames are module+offset", stamp, image);
 #endif
 }
 

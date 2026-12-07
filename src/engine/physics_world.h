@@ -44,7 +44,9 @@ public:
     void add_static_boxes(const StaticBox* boxes, size_t count);
     // Removes the static box that was added with this centre and these half extents (to the
     // centimetre) - a sheet of glass that bolts fly through from now on (glass.cpp). False when
-    // there is none (a box that went into a compound is not found).
+    // there is none (a box that went into a compound is not found). It removes only a body add_static_box(es) made;
+    // a box in a static cell (static_set_group) is taken out of its cell and the cell rebuilt - never the cell's body
+    // itself (2026-12-07: the cell kept the dead id and later destroyed another body in that slot).
     bool remove_static_box(glm::vec3 center, glm::vec3 half_extents);
     void add_static_box_compounds(const StaticBox* boxes, size_t count, float cell = 128.0f);
     // Removes every compound added above (the forest is being re-planted).
