@@ -53,9 +53,9 @@ void power_dress(game::LevelMesh& m, const std::string& name, glm::vec3 base);  
 
 namespace {
 constexpr float kSilFrom = 450.0f;          // a tower's lattice within, its silhouette beyond (x the tower's scale)
-constexpr float kWireReach = 2400.0f;       // the wires are drawn this far
-constexpr float kWirePx = 2.6f;             // a ribbon's least width, in render pixels (its opacity falls off to its edges: fx_ribbon.frag kind 16)
-constexpr float kWireSeen = 0.7f, kWireFloor = 0.22f, kWireKeep = 1500.0f;      // ... not under the floor within kWireKeep metres; from there the fade to kWireReach          // how a wire under a pixel fades: (its width / the ribbon's) to this power
+constexpr float kWireReach = 1800.0f;       // the wires are drawn this far
+constexpr float kWirePx = 1.4f;             // a ribbon's least width, in render pixels (its opacity falls off to its edges: fx_ribbon.frag kind 16)
+constexpr float kWireSeen = 0.7f, kWireFloor = 0.10f, kWireKeep = 700.0f;       // ... not under the floor within kWireKeep metres; from there the fade to kWireReach          // how a wire under a pixel fades: (its width / the ribbon's) to this power
 constexpr float kTubeIn = 110.0f, kTubeOut = 165.0f;      // a span's wires as tubes within / given back beyond
 constexpr float kCondR = 0.016f, kEarthR = 0.009f, kBundle = 0.2f;      // a conductor's radius, the earth wire's, half the twin bundle's spacing
 bool pl_log() { static const bool on = std::getenv("VIBE_LOG_POWER") != nullptr; return on; }

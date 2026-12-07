@@ -123,7 +123,7 @@ void main() {
         float fvis; vec3 flocal;
         fxf_light(vWorld, normalize(vWorld - scene.camera_pos.xyz), fvis, flocal);
         float rnd = 0.62 + 0.38 * (1.0 - vUv.y * vUv.y);          // (a round wire: darker toward its edges)
-        vec3  lit = vTint * rnd * (sun * (0.42 * fvis) + scene.sky_color.rgb * 0.50 + flocal * 0.5 + 0.012);
+        vec3  lit = vTint * rnd * (sun * (0.42 * fvis) + scene.sky_color.rgb * 0.22 + flocal * 0.5 + 0.012);      // (2026-12-07: sky 0.50 -> 0.22 - a far wire read as a pale grey band, lighter than the land behind it)
         // (a ribbon wider than the wire: a tent across it - no hard edge for the raster to break into dots -,
         //  twice as dense in the middle so that the whole carries what vUv.x says; a wire as wide as its ribbon: solid)
         float k = clamp(vUv.x, 0.0, 1.0);
