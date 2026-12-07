@@ -278,38 +278,62 @@ const std::vector<const VulkanEngine::CastleMeshGpu*>& VulkanEngine::mesh_parts_
     mesh_parts_now_.clear();
     CPU_SCOPE("+parts-list");      // (the first call of a frame - in the TLAS build - makes the list: places stream in here)
     PlaceStreamState::tick(*this);           // (places come in and are given back here, once a frame, before the list is made)
+    // (VIBE_LOG_TLAS: where each source's parts end in the list, for the line "mesh parts' geometry by source")
+    static const bool src_log = std::getenv("VIBE_LOG_TLAS") != nullptr;
+    struct SrcEnd { const char* name; size_t end; };
+    static std::vector<SrcEnd> src_ends;
+    src_ends.clear();
+    auto src = [&](const char* name) { if (src_log) src_ends.push_back({ name, mesh_parts_now_.size() }); };
     airfield_jet_parts(mesh_parts_now_);                                                                     // (the aircraft near the eye: first, so that the ray-tracing structure always has room for them - airfield.cpp)
     const size_t n_jets = mesh_parts_now_.size();
+    src("aircraft");
     // (home's own parts only in home's chart: in any other the same coordinates are another place)
     if (globe::current().home)
         for (size_t i = 0; i < castle_meshes_.size(); ++i)
             if (const CastleMeshGpu* g = PlaceStreamState::shown(*this, i)) mesh_parts_now_.push_back(g);      // (the part, or its far version)
+    src("home's level");
     if (site_here()) for (const auto& g : site_meshes_) mesh_parts_now_.push_back(&g);
+    src("site");
     for (const auto& ch : hw_chunks_) for (const auto& g : ch.second) mesh_parts_now_.push_back(&g);
+    src("roadside");
     const size_t n_before_rocks = mesh_parts_now_.size();
     rockf_parts(mesh_parts_now_);                                                                            // (rock formations: rock_formations_gpu.cpp)
+    src("rock formations");
     const size_t n_rocks = mesh_parts_now_.size() - n_before_rocks;
     shop_parts(mesh_parts_now_);                                                                             // (the mart's goods: shop_goods.cpp)
+    src("mart's goods");
     const size_t n_before_af = mesh_parts_now_.size();
     airfield_parts(mesh_parts_now_);                                                                         // (the airfield's model, while it is in: airfield.cpp)
+    src("airfield");
     resi_parts(mesh_parts_now_);                                                                             // (Shoreside's houses and streets, what is drawn of them now: residential.cpp)
+    src("Shoreside");
     quarry_parts(mesh_parts_now_);                                                                           // (the quarry's works, while they are in: quarry.cpp)
+    src("quarry");
     power_parts(mesh_parts_now_);                                                                            // (the power station - its model or its far version - and the nearest wires: power_station.cpp)
+    src("power station");
     works_parts(mesh_parts_now_);                                                                            // (the road works depot, while it is in: works_depot.cpp)
+    src("works depot");
     stdet_parts(mesh_parts_now_);                                                                            // (the service station's fine detail, the zones shown now: station_detail.cpp)
+    src("station's detail");
     const size_t n_af = mesh_parts_now_.size() - n_before_af;
     const size_t n_before_cars = mesh_parts_now_.size();
     // (not the cars waiting in the pool: npc_car_add parks them 20 km under the ground - they were 9 in 10 of all parts,
     //  walked by every pass and taking the ray-tracing structure's room from what is really there)
     if (globe::current().home) for (const auto& g : jeep_draw_) if (g.bmax.y > -5000.0f) mesh_parts_now_.push_back(&g);
     pilot_parts(mesh_parts_now_);
+    src("cars and cockpit");
     const size_t n_after_cars = mesh_parts_now_.size();
     landmark_parts(mesh_parts_now_);                                                               // (far landmarks: landmarks.cpp)
+    src("landmarks");
     const size_t n_before_bus = mesh_parts_now_.size();
     wdoor_parts(mesh_parts_now_);                                                               // (the doors' leaves near the eye: doors.cpp)
+    src("doors");
     signals_parts(mesh_parts_now_);                                                             // (traffic lights: signals.cpp)
+    src("signals");
     rbreak_parts(mesh_parts_now_);                                                              // (signs, lamps, posts that broke loose: roadside_break.cpp)
+    src("broken roadside");
     bus_parts(mesh_parts_now_);                                                              // (the shuttle bus and its stops: rocket.cpp)                                                                            // (the cockpit, from the pilot's eye: pilot.cpp)              // (jeep.cpp)       // (a highway's roadside objects: highway_furniture.cpp)
+    src("bus and stops");
     // The ones that can move - the aircraft, the cars, the cockpit, the bus (and its stops, with it):
     // kept out of what is cached of the sun's shadows (sun_shadow.cpp, ground_sun.cpp; mesh_part_moves).
     mesh_parts_moving_.clear();
@@ -345,6 +369,23 @@ const std::vector<const VulkanEngine::CastleMeshGpu*>& VulkanEngine::mesh_parts_
             log::infof("[rt] mesh parts: %zu in all - home castle %zu, highway objects up to the rocks %zu, rock formations %zu, airfield %zu (aircraft near the eye included)",
                        mesh_parts_now_.size(), globe::current().home ? castle_meshes_.size() : size_t(0), n_before_rocks, n_rocks, n_af);
             log::infof("[rt] mesh parts: the mart's goods %zu, cars %zu, landmarks %zu, bus and stops %zu", n_before_af - n_before_rocks - n_rocks, n_after_cars - n_before_cars, n_before_bus - n_after_cars, mesh_parts_now_.size() - n_before_bus);
+            // (the video memory of each source's parts: vertices and index lists with their levels, each buffer once)
+            std::string by;
+            std::vector<VkBuffer> seen;
+            size_t at = 0;
+            for (const SrcEnd& e : src_ends) {
+                double mb = 0.0; size_t tris = 0; seen.clear();
+                for (size_t i = at; i < e.end; ++i) {
+                    const Mesh& m = mesh_parts_now_[i]->mesh;
+                    if (std::find(seen.begin(), seen.end(), m.vertex_buffer) != seen.end()) continue;
+                    seen.push_back(m.vertex_buffer);
+                    mb += (double(m.vertex_count) * sizeof(Vertex) + double(mesh_index_capacity(m)) * sizeof(uint32_t)) / 1048576.0;
+                    tris += m.index_count / 3;
+                }
+                if (e.end > at) { char t[160]; std::snprintf(t, sizeof(t), "%s%s %zu parts / %zu meshes / %zu k triangles / %.1f MB", by.empty() ? "" : "; ", e.name, e.end - at, seen.size(), tris / 1000, mb); by += t; }
+                at = e.end;
+            }
+            log::infof("[rt] mesh parts' geometry by source: %s", by.c_str());
         }
     }
     return mesh_parts_now_;

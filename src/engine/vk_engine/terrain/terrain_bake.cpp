@@ -299,10 +299,21 @@ void VulkanEngine::terrain_bake_signature(const SceneUBO& d) {
         for (size_t i = 0; i < n; ++i) { h ^= b[i]; h *= 1099511628211ull; }
     };
     const auto addv = [&](const glm::vec4& v) { add(&v, sizeof(v)); };
+    // (VIBE_LOG_TERRAIN_BAKE: the running hash after each group of inputs, so a change can be NAMED)
+    static const bool lg_groups = std::getenv("VIBE_LOG_TERRAIN_BAKE") != nullptr;
+    static constexpr int kGroups = 8;
+    static const char* const kGroupName[kGroups] = { "palette", "road / site / extra", "flower fields", "junctions", "stream", "water / globe / season", "viewport / perf", "formula / chart / textures" };
+    static uint64_t g_was[kGroups] = {};
+    uint64_t g_now[kGroups] = {};
+    int gi = 0;
+    const auto group = [&]() { if (lg_groups && gi < kGroups) g_now[gi++] = h; };
     addv(d.rm_rock); addv(d.rm_ground_dry); addv(d.rm_ground_green); addv(d.rm_red_sand);
     addv(d.terrain_sand_color); addv(d.grass_color_ground); addv(d.grass_color_ground_far); addv(d.grass_color_bottom);
+    group();
     addv(d.road_info); addv(d.spom_params); addv(d.site_ground); addv(d.site_shape); addv(d.terrain_extra);
+    group();
     for (const glm::vec4& f : d.flower_field) addv(f);       // (the ground in a flower field takes the field's colour with distance)
+    group();
     // (a junction's paving and markings: highway.h Junction. Not the records as they are: their metres along the
     //  road are counted from the road field's own reference, which is another with every new field - each one
     //  was taken for a change of the ground and all ten pictures were drawn again, 42 million texels, three
@@ -312,7 +323,9 @@ void VulkanEngine::terrain_bake_signature(const SceneUBO& d) {
         highway::jn_bake_key(&d.hw_jn[r], key);
         add(key, sizeof(key));
     }
+    group();
     addv(d.stream_info); for (const glm::vec4& f : d.stream_pts) addv(f);      // (the stream's channel is cut into the ground: engine/water_course.h)
+    group();
     const float q[] = { d.water_params.x, d.water_params.y, std::floor(d.ripple_info.z), d.globe_info.x, d.globe_info.w,
                         std::round(d.season.x * 64.0f), std::round(d.season.y * 64.0f), std::round(d.season.z * 64.0f), std::round(d.season.w * 64.0f),
                         d.viewport.w, float(int(d.rm_perf.x) & (2 | 64)), d.rm_perf.w,
@@ -322,10 +335,18 @@ void VulkanEngine::terrain_bake_signature(const SceneUBO& d) {
                         //  the pictures were never made)
                         rt_.terrain_raymarch_lod_near_m, rt_.terrain_raymarch_lod_far_m, std::round(std::log2(std::max(rm_air_lod_k_, 1.0f)) * 2.0f),
                         float(rt_.terrain_raymarch_lod_min_octaves), float(globe::chart_serial()), rt_.textures_enabled ? 1.0f : 0.0f };
-    add(q, sizeof(q));
+    add(q, 9 * sizeof(float)); group();
+    add(q + 9, 3 * sizeof(float)); group();
+    add(q + 12, sizeof(q) - 12 * sizeof(float)); group();
     // (VIBE_LOG_TERRAIN_BAKE: every change of the inputs - each one costs all the pictures)
     if (static const bool lg = std::getenv("VIBE_LOG_TERRAIN_BAKE") != nullptr; lg && h != tb_->sig && tb_->sig != 0)
-        log::infof("[terrain-bake] frame %llu: the material's inputs changed - every level will be drawn again", static_cast<unsigned long long>(frame_number_));
+    {
+        // (the hash runs on through the groups: the first group after which it differs is the one that changed)
+        const char* which = "?";
+        for (int k = 0; k < kGroups; ++k) if (g_now[k] != g_was[k]) { which = kGroupName[k]; break; }
+        log::infof("[terrain-bake] frame %llu: the material's inputs changed (%s) - every level will be drawn again", static_cast<unsigned long long>(frame_number_), which);
+    }
+    if (lg_groups) std::memcpy(g_was, g_now, sizeof(g_was));
     tb_->sig = h;
 }
 

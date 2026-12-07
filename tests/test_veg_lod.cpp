@@ -282,6 +282,22 @@ TEST_CASE("veglod: the ground takes the field's colour as the meadow's clumps go
         }
 }
 
+TEST_CASE("veglod: the field's limit for the ground follows the settings' view only", "[veglod]") {
+    // What the scene block carries (and the baked ground texture hashes): 12 px at 720 lines, 80 degrees.
+    const float fov = 1.3962634f;
+    CHECK(veglod::field_limit(12.0f, 720.0f, fov) == Approx(12.0f / veglod::pixels_per_radian(720.0f)).epsilon(1e-6));
+    // The same call gives the same bits: nothing else goes in (the frame's projection used to).
+    CHECK(veglod::field_limit(12.0f, 720.0f, fov) == veglod::field_limit(12.0f, 720.0f, fov));
+    // A finer picture and a narrower setting push the cut out; no cut stays no cut; a window of no height is safe.
+    CHECK(veglod::field_limit(12.0f, 1440.0f, fov) == Approx(0.5f * veglod::field_limit(12.0f, 720.0f, fov)).epsilon(1e-5));
+    CHECK(veglod::field_limit(12.0f, 720.0f, 1.0f) < veglod::field_limit(12.0f, 720.0f, fov));
+    CHECK(veglod::field_limit(0.0f, 720.0f, fov) == 0.0f);
+    CHECK(std::isfinite(veglod::field_limit(12.0f, 0.0f, fov)));
+    // It fits the fraction it rides in at every size and view the game offers.
+    for (float h : { 360.0f, 720.0f, 1440.0f, 2160.0f })
+        for (float f : { 0.6f, 1.0f, fov, 1.9f }) CHECK(veglod::field_limit(12.0f, h, f) < 0.24f);
+}
+
 TEST_CASE("veglod: the turf thins with distance as the meadow does", "[veglod]") {
     const veglod::GrassThin& T = veglod::kTurfThin;
     // Close by (to where the thinning starts, 9 m): every clump, each exactly as large as before.

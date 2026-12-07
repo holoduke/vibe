@@ -6,7 +6,7 @@ reads (tests, measurements, opt-outs): `VIBE_X=1 build/vibe.exe`, or `VAR=val` a
 file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of them (search the name there).
 `tests/test_hooks.cpp` fails while this table and the code name different hooks.
 
-1001 hooks.
+1002 hooks.
 
 | Hook | Read in (`src/`) | What the code says | Told in `ARCHITECTURE.md` under |
 |---|---|---|---|
@@ -94,6 +94,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_DYING` | `engine/vk_engine/net/multiplayer.cpp` |  |  |
 | `VIBE_FEET_AT` | `engine/vk_engine/game_loop_test.cpp` |  | The hospital and the ambulances (2026-12-01) |
 | `VIBE_FEET_PADS` | `engine/vk_engine/game_loop_test.cpp` |  | The hospital and the ambulances (2026-12-01) |
+| `VIBE_FIELD_LIM_VIEW` | (not committed yet) `engine/vk_engine/core/descriptors.cpp` | VIBE_FIELD_LIM_VIEW=1: the meadow's limit for the ground by the frame's field of view, as before 2026-12-07 (to compare: the baked ground is then made again ... | Levels of detail, grouping, streaming and the woods' culling: measured, one cause fixed (2026-12-07) |
 | `VIBE_FOAM_SPLAT` | `engine/vk_engine/water/water_solver.cpp` | VIBE_FOAM_SPLAT=<k>: the cover one particle a cell gives, 1 - e^(-k N) (default 0.15; 0 = off) | The local shallow-water solver, its foam particles, spray (2026-11-26, evening) |
 | `VIBE_FOG_LIGHTS` | `engine/vk_engine/render/atmosphere.cpp` |  | Atmosphere, fog and camera weather after the reference game (2026-11-26) |
 | `VIBE_FOG_LIGHTS_NO_SHADOW` | `engine/vk_engine/render/atmosphere.cpp` | test: the lights in the air without their shadow rays | Atmosphere, fog and camera weather after the reference game (2026-11-26) |

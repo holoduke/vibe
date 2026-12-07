@@ -1702,9 +1702,14 @@ void VulkanEngine::update_scene_ubo() {
             data.flower_field[i] = !no_tint && globe::current().home && i < flower_fields_.size() ? flower_fields_[i] : glm::vec4(0.0f);
         // (.w also carries the meadow's size-cut limit as height over distance, in its fraction: the
         //  ground takes the field's colour as the clumps go - veg_lod.h meadow_gone, pack_field_w)
-        const float ppm = 0.5f * float(std::max(swapchain_extent_.height, 1u)) * std::abs(current_frame_view_.proj[1][1]);
+        // (2026-12-07: by the SETTINGS' field of view, not this frame's - veg_lod.h field_limit. This number is hashed
+        //  into the baked ground texture's inputs; with the frame's projection in it, aiming, a car's speed and
+        //  every shake of the view made all ten levels again. RULE: nothing of the frame's view in what the bake hashes.)
+        static const bool lim_by_frame = std::getenv("VIBE_FIELD_LIM_VIEW") != nullptr;      // VIBE_FIELD_LIM_VIEW=1: the meadow's limit for the ground by the frame's field of view, as before 2026-12-07 (to compare: the baked ground is then made again at every aim, change of a car's speed and shake)
+        const float field_lim = lim_by_frame ? veglod::hook_meadow_min_px() / std::max(0.5f * float(std::max(swapchain_extent_.height, 1u)) * std::abs(current_frame_view_.proj[1][1]), 1.0f)
+                                             : veglod::field_limit(veglod::hook_meadow_min_px(), float(swapchain_extent_.height), glm::radians(rt_.fov_vertical_deg()));
         for (size_t i = 0; i < 4; ++i)
-            if (data.flower_field[i].z > 0.0f) data.flower_field[i].w = veglod::pack_field_w(data.flower_field[i].w, veglod::hook_meadow_min_px() / std::max(ppm, 1.0f));
+            if (data.flower_field[i].z > 0.0f) data.flower_field[i].w = veglod::pack_field_w(data.flower_field[i].w, field_lim);
         // (the heath - engine/heath.h: VIBE_NO_HEATH, or another chart, rides in the fourth slot while no field uses it:
         //  w = -1 tells terrain_rm_main_light.glsl to leave the ground as it is)
         if ((heath::hook_off() || !globe::current().home) && data.flower_field[3].z <= 0.0f) data.flower_field[3].w = -1.0f;

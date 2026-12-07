@@ -262,6 +262,16 @@ inline float meadow_gone(float d, float lim) {
     const float r = saturate(kMeadowHeight * meadow_growth(d) / std::max(d, 0.1f) / lim);
     return 1.0f - r * r;
 }
+// THE LIMIT AS THE GROUND READS IT (the scene block's field .w, pack_field_w below): from the field of view
+// of the SETTINGS, not the frame's. The frame's view narrows when the player aims, widens with a car's speed
+// and its boost and trembles in a shake - and this number is one of the baked ground texture's inputs
+// (terrain_bake.cpp terrain_bake_signature): with the frame's view in it every such change threw all ten
+// levels away (measured 2026-12-07: 759 changes on one coast drive, 13 - 25 ms frames). The plants' own
+// cut (plant_gpu.cpp) keeps the frame's view; the ground's colour between far clumps is a blend that
+// does not need it. `base_fov_y_rad`: the vertical field of view of the settings.
+inline float field_limit(float min_px, float out_height_px, float base_fov_y_rad) {
+    return min_px / std::max(pixels_per_radian(std::max(out_height_px, 1.0f), base_fov_y_rad), 1.0f);
+}
 // ---- one distance scheme for the turf and the meadow (2026-12-05) ----------------------------------
 // The owner: "the yellow grass has smart render distance ... make [the green] the same". The meadow
 // (yellow) thinned with distance - a share keeps its size, the rest shrinks away, and what stands is
