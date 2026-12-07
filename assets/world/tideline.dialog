@@ -27,9 +27,9 @@ node again
   choice Tell me more about this place -> place
 
 node bye
-  say No worries. Sun's out, the sea's warm - enjoy it.
+  say No worries. Enjoy the beach - you know where to find me.
   mood content
-  gesture wave
+  gesture nod
   shot wide
   end
 

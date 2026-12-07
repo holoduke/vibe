@@ -583,7 +583,8 @@ void VulkanEngine::talk_tick(float dt) {
             case dlg::Gesture::Talk: tp.gesture = int(anim::Gesture::Talk); tp.gesture_seq = seq + (lt > 2.8f ? 1u : 0u); break;
             case dlg::Gesture::Point: tp.gesture = int(anim::Gesture::Point); tp.gesture_seq = seq; tp.point_at = N - S * 2.5f + a * 0.6f - glm::vec3(0.0f, 0.15f, 0.0f); break;
             case dlg::Gesture::Shrug: tp.gesture = int(anim::Gesture::Shift); tp.gesture_seq = seq; tp.brow += 0.55f * env(lt, 0.1f, 1.4f); break;
-            case dlg::Gesture::Wave: tp.gesture = int(anim::Gesture::Wave); tp.gesture_seq = seq; break;
+            case dlg::Gesture::Wave:      // (no one-armed wave: the owner, 2026-12-07 - "super bad"; a nod instead)
+                tp.look.y -= 0.17f * env(lt, 0.05f, 0.62f); break;
             case dlg::Gesture::Laugh:
                 tp.look.y += 0.16f * env(lt, 0.1f, 1.3f);
                 tp.jaw += 0.07f * env(lt, 0.1f, 1.3f) * (0.6f + 0.4f * std::sin(lt * 38.0f));

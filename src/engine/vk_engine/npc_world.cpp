@@ -1851,7 +1851,8 @@ void VulkanEngine::npc_pose(float dt) {
                     static const char* kCivil[] = { "st_still", "st_wait_strong", "st_look_sky", "st_still", "st_wait_strong" };
                     static const char* kMil[] = { "st_still", "st_wait_strong", "st_at_ease", "st_look_sky", "st_at_ease" };
                     static const char* kTech[] = { "st_still", "st_wait_strong", "st_look_sky", "st_wait_strong" };
-                    static const char* kTalkers[] = { "st_laugh_c", "st_happy", "st_handshake", "st_upset", "st_wave", "st_explain", "st_buy" };
+                    // (no st_wave: the owner, 2026-12-07 - "the npc waving movement is weird ... with one arm waving. super bad")
+                    static const char* kTalkers[] = { "st_laugh_c", "st_happy", "st_handshake", "st_upset", "st_explain", "st_buy" };
                     const uint32_t slot = uint32_t((life_clock + double(v.id) * 3.7) / 13.0);
                     const uint32_t pickn = uint32_t(v.id) * 11u + slot * 7u;
                     const int dress = (v.look >> 4) & 7;
@@ -2360,8 +2361,10 @@ void VulkanEngine::npc_pose(float dt) {
         static uint32_t waves[kNpcBodies] = {};
         const size_t bi = size_t(body_of[k]);
         if (a.fresh_pose) { seen[bi] = true; waves[bi] = 0; }      // (not at the moment the body appears)
-        if (bc_leave[k]) ++waves[bi];        // (THE BAR'S CROWD: leaving a group, a wave)
-        in.gesture = anim::Gesture::Wave;
+        // (NO WAVES, 2026-12-07: the owner found the one-armed wave "super bad". The count stays at 0, so the
+        //  animator never starts the Wave gesture: not to the player, not on leaving the bar's groups.)
+        (void)bc_leave[k];
+        in.gesture = anim::Gesture::None;      // (was Wave: "NO WAVES" above)
         in.gesture_seq = waves[bi];
         if (!kNoLife && !run) {
             in.individuality = 1.0f;
@@ -2451,7 +2454,7 @@ void VulkanEngine::npc_pose(float dt) {
             // not everybody (the more curious half). `seen`: was the player near last frame.
             const glm::vec3 to_cam = cam - head;
             const bool near_now = outside && dp < 6.0f && glm::dot(glm::vec2(to_cam.x, to_cam.z), glm::vec2(fwd.x, fwd.z)) > 0.35f * dp;
-            if (near_now && !seen[bi] && who.curious > 1.0f && free_hands == 3) ++waves[bi];
+            (void)free_hands;      // (the wave at the player is gone - see "NO WAVES" above)
             if (near_now) seen[bi] = true; else if (dp > 9.0f) seen[bi] = false;
             // (VIBE_NPC_GESTURE=<n>: everybody does gesture n - 1 a hand to the head, 2 to the neck,
             //  3 a look at the wrist, 4 a shift of weight, 5 a wave - every five seconds: to see them)
@@ -2497,8 +2500,7 @@ void VulkanEngine::npc_pose(float dt) {
         // free arms round the other's back (a glass stays in its hand: a one-armed hug).
         if (bc_role[k].doing != barcrowd::Doing::Alone && !a.seated) {
             const barcrowd::Role& R = bc_role[k];
-            in.gesture = bc_wave[k] ? anim::Gesture::Wave : anim::Gesture::None;      // (a wave to who leaves the group)
-            if (bc_wave[k]) in.gesture_seq = bc_wave[k];
+            in.gesture = anim::Gesture::None;      // (no wave to who leaves the group: "NO WAVES" above)
             in.fidgets = std::min(in.fidgets, 0.2f);
             if (R.look >= 0) {
                 const glm::vec3 o = npc_views_[size_t(near_[size_t(R.look)].view)].pos + glm::vec3(0.0f, 1.62f, 0.0f);
