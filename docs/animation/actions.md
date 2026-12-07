@@ -207,3 +207,75 @@ The player's own sequence (docs/ARCHITECTURE.md "Getting in and out of a car") p
 - Not made: `C:/Users/gillis/dev/hy-motion/vibe_prompts/lively.txt` (60 text-to-motion prompts, the seated `si_*` among them) - the generator found the video card in use by a running game and never produced a take. `npc_world.cpp` already names some of them; a name the set lacks is skipped.
 - A cap for every head (`people_cap_<n>.qchar`, make_people.py `make_cap`): one cap fitted to the soldier's skull was worn by all eight faces and the larger heads came through it. `VIBE_PEOPLE_GEAR=<0|1|2>`: everybody wears nothing / the helmet / a cap.
 - (later that day) **Physical training**: spots of kind `drill` (make_airfield.py `nav()`: six in two ranks and one who leads, on the lawn west of the operations building), role `Drill` in `npc.cpp` (one soldier a spot, `View::style` 8); `npc_world.cpp` plays `ex_warmup` / `ex_jacks` / `ex_stretch` / `ex_lift` / `st_flex`, the whole squad the same one, changing every 40 s. **Technicians at a thing** (`Pose::Work`, style 0) take turns over `till`, `wk_plant` (on a knee), `wk_hang_picture` (reaching up), `wk_slice`, `wk_mix`, `wk_pickup`, `wk_chalkboard`, `wk_paint`. **Room lights**: one for the shader every 9 m along a room (the long rooms' ends were dark by day).
+
+## Dancing and groups at the bar (2026-12-07)
+
+The owner: "make at least 20 animations for dancing" and "in the bar also let people or groups stand together and
+have some kind of interaction". The beach bar's evening (docs/ARCHITECTURE.md "The bar's evening") had a dance made
+by rule (`beachparty::dance_pose`); its dancers and the bar's standing groups now play clips.
+
+**Made**: HY-Motion, `C:\Users\gillis\dev\hy-motion\vibe_prompts\dance.txt` (28 dances + 9 for the groups, 10 s / 8 s,
+seeds 11, 23, 37 -> `vibe_out_dance`, 111 takes). `vibe_generate.py --free-text` (a LOCAL change): every prompt's text is
+encoded first and the 4-bit text model freed - 7.9 GB peak instead of 14, so it runs beside a test game (the plain
+run stalled for 13 minutes a take with another agent's game on the card); takes already written are skipped.
+
+**Cooked** (`vibe_animcook ... --dance C:/Users/gillis/dev/mocap/hy_dance --loops C:/Users/gillis/dev/mocap/hy_loops`,
+after every other set so the old clips keep their places; the rest of the cook line as above - the asset without
+the two new switches is byte for byte the one before). `anim/offline/beat_loop.h make_loop`:
+- the loop: the stretch of the take (after its first 0.8 s) of 1.6 .. 6.5 s that comes back to itself best (pose,
+  velocities, root drift and turn), longer preferred a little; the seam left is spread over the loop, so the last
+  frame IS the first;
+- the beat: how many beats that loop holds (2 / 4 / 8 / 16: the count whose tempo is 70 .. 150 and at whose beat the
+  hips' bob and the limbs' speed repeat best); resampled so a beat is 0.5 s of clip (120 a minute); turned round so
+  frame 0 is where the hips are lowest on a beat; facing forward (the loop's mean), root from the origin;
+- the floor: the lower foot's 5th-percentile ankle at its rest height, stances pinned, legs solved (`clean_foot_skate`).
+- `--loops`: the same without the beat (3 .. 7 s at the take's own pace) - the talkers.
+- The cook prints per clip: tempo, beats, where in the take, the seam before it was closed, the hips' bob on the
+  beat, the trunk's lean, how far it wanders, the floor shift, the stances pinned, the slide left.
+  `VIBE_COOK_LEAN=1`: every action clip's mean trunk lean (the "hunched" check).
+- **Chosen** by those numbers (scratch `dance_score.pl`: seam, wander, slide, lean, floor) and by contact sheets
+  (`vibe_animbench <asset> sheet <clip> <out.png> [frames] [seconds]`: stick figures, front and side). Which take is
+  which clip: `hy_dance/list.txt`, `hy_loops/list.txt`.
+
+| clip | level | made at (bpm) | beats | seam cm | slide cm/s | lean deg |
+|---|---|---:|---:|---:|---:|---:|
+| `dance_body_roll` | calm | 107.5 | 4 | 6.4 | 0.2 | -0.1 |
+| `dance_head_nod` | calm | 98.6 | 4 | 6.5 | 0.3 | 7.1 |
+| `dance_hip_sway` | calm | 70.6 | 2 | 10.2 | 0.2 | 7.8 |
+| `dance_salsa` | calm | 73.5 | 2 | 19.1 | 1.9 | 2.7 |
+| `dance_slow_sway` | calm | 79.1 | 4 | 7.5 | 0.7 | 5.2 |
+| `dance_step_touch` | calm | 70.6 | 2 | 12.1 | 1.5 | 9.3 |
+| `dance_two_step` | calm | 73.5 | 2 | 5.7 | 1.9 | 6.2 |
+| `dance_wave_sway` | calm | 75.0 | 2 | 6.4 | 0.4 | -4.5 |
+| `dance_arm_roll` | groove | 130.9 | 4 | 4.4 | 0.4 | 0.7 |
+| `dance_disco_point` | groove | 81.4 | 8 | 16.4 | 2.5 | 0.4 |
+| `dance_drink_bounce` | groove | 97.3 | 4 | 11.9 | 2.2 | 5.9 |
+| `dance_shimmy` | groove | 70.6 | 2 | 16.5 | 0.5 | 5.6 |
+| `dance_side_clap` | groove | 90.6 | 8 | 11.5 | 3.1 | 0.7 |
+| `dance_spin` | groove | 122.0 | 4 | 13.6 | 0.4 | 9.2 |
+| `dance_sprinkler` | groove | 72.0 | 2 | 8.8 | 0.2 | -3.7 |
+| `dance_twist` | groove | 83.7 | 4 | 9.8 | 0.7 | 9.5 |
+| `dance_arm_wave` | peak | 88.9 | 4 | 11.0 | 0.1 | -1.6 |
+| `dance_clap_overhead` | peak | 87.8 | 4 | 5.2 | 1.0 | -7.2 |
+| `dance_jump_hands` | peak | 135.8 | 4 | 8.6 | 5.5 | -3.1 |
+| `dance_kick_step` | peak | 75.0 | 2 | 12.2 | 2.9 | 9.7 |
+| `dance_shuffle` | peak | 88.9 | 4 | 18.3 | 3.3 | 4.6 |
+| `grp_listen` / `grp_talk_a` / `grp_talk_b` / `grp_laugh` | the groups | - | 4.6 / 4.2 / 4.3 / 5.1 s | 1.1 / 7.6 / 4.0 / 12.1 | <= 0.5 | 2.0 / 7.0 / 2.9 / 2.8 |
+
+  Dropped: `robot` (all three takes bow 20 - 26 degrees), `cheer` and `fist_pump` (seams 25 - 45 cm, feet slide
+  8 - 23 cm/s), `running_man` (leans 30 - 40), `lean_back`, `swing` (slide 15 - 48 cm/s); `toast`, `listen_sip`,
+  `handshake`, `hug`, `stand_upright` were made but are not cooked (the glass and the hands are placed by rule, below).
+
+**Played** (`engine/bar_crowd.h`, tests `[barcrowd]`; `npc_world.cpp` "THE BAR'S CROWD"): see docs/ARCHITECTURE.md
+"Fourth pass (2026-12-07)". Clip time = the track's beats x 0.5 x (1, 1/2 or 2: whichever is nearest the clip's own
+pace; never more than 1.41 x off it), so a step lands on the track's beat at any tempo.
+
+**The hunched backs at the bar**: measured (mean trunk lean, hips -> neck, `VIBE_COOK_LEAN`): the stool clips
+`bar_talk` 30, `bar_idle` 22, `bar_sit` 15 degrees; the standing talkers' old clips `st_laugh_b` 17, `st_laugh_c` 16;
+the new standing ones 2 - 7. So the bar's STANDING groups are upright now; the people on the STOOLS still play the
+old seated clips and still lean - not changed here.
+
+Not done: no clip was judged moving in the game (stills, contact sheets and numbers only); the generated dances repeat
+only weakly beat by beat, so how well a move "sits" on the beat is the cook's guess (the loop and its length are exact,
+the accent within it is where the hips are lowest); a hug and a handshake are the hold layer's hands on a standing
+clip, not a two-person capture - the bodies do not touch exactly.

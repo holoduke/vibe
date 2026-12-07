@@ -6,7 +6,7 @@ reads (tests, measurements, opt-outs): `VIBE_X=1 build/vibe.exe`, or `VAR=val` a
 file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of them (search the name there).
 `tests/test_hooks.cpp` fails while this table and the code name different hooks.
 
-1022 hooks.
+1025 hooks.
 
 | Hook | Read in (`src/`) | What the code says | Told in `ARCHITECTURE.md` under |
 |---|---|---|---|
@@ -400,6 +400,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_NO_CRASH_SOUND` | `engine/vk_engine/car_damage.cpp` |  | World sound and live engines (2026-11-30) |
 | `VIBE_NO_CROWD` | `engine/vk_engine/npc_world.cpp` | there while a player is near (npc.cpp "THE ADDED SITES"). VIBE_NO_CROWD=1: without them. | People in the pavilion and on the launch pad; the walk that read as the walking dead (2026-11-26) |
 | `VIBE_NO_CURTAIN` | `engine/vk_engine/water/water_spray.cpp` |  |  |
+| `VIBE_NO_DANCE_CLIPS` | `engine/vk_engine/npc_world.cpp` | the bar's people as before: the procedural dance, the talking hand | Fourth pass (2026-12-07): dance clips on the beat, groups that talk |
 | `VIBE_NO_DEATH_CLIPS` | `engine/vk_engine/npc_world.cpp` |  | Sound in space (2026-11-25; car sound, fifth pass) |
 | `VIBE_NO_DECK_CUT` | `engine/vk_engine/nature/veg_stream.cpp` | VIBE_NO_DECK_CUT=1: grass grows through boardwalks and decks again (the footprints are not cut out of the near ground's bake: a before / after picture) | No grass on a boardwalk: ground cover footprints (2026-12-06, late) |
 | `VIBE_NO_DIRT_MOUTH` | `engine/highway.cpp` | ... and the race track's access road where it leaves its road (kDirtMouth, as the quarry's; VIBE_NO_DIRT_MOUTH=1: none). | Roads: low lamps, the roadside, the dirt road and its mouth (2026-12-03) |
@@ -779,6 +780,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_TEST_AT_RIVER` | `engine/vk_engine/game_loop_test.cpp` |  | The local shallow-water solver, its foam particles, spray (2026-11-26, evening) |
 | `VIBE_TEST_AT_STREAM` | `engine/vk_engine/game_loop_test.cpp` |  | Water round of 2026-11-27: the stream's edge, a longer stream, relief, the sea's waves, a falling river, waterfalls |
 | `VIBE_TEST_AUTO_FPS` | `engine/vk_engine/core/gfx_quality.cpp` |  | Graphics quality rows (2026-11-23) |
+| `VIBE_TEST_BAR_TOAST` | `engine/vk_engine/npc_world.cpp` | VIBE_TEST_BAR_TOAST=<s>: the bar's groups toast every <s> seconds (captures) | Fourth pass (2026-12-07): dance clips on the beat, groups that talk |
 | `VIBE_TEST_BEACH` | `engine/vk_engine/npc_world.cpp` | VIBE_TEST_BEACH=<hour>[,<fair 0..1>[,<hours a minute>]]: the hour the NPC world is told (the beach's people keep hours: npc/beach_day.h) whatever the sky's c... | Second pass (2026-12-06, evening): cars, lying down, music, the night, detail |
 | `VIBE_TEST_BLAST` | `engine/vk_engine/car_hits.cpp`, `engine/vk_engine/core/settings.cpp`, `engine/vk_engine/vehicles/spacejets.cpp` |  | Hit physics: bullets, cars, blasts (2026-12-03) |
 | `VIBE_TEST_BLOOD` | `engine/vk_engine/render/blood_fluid_gpu.cpp` | VIBE_TEST_BLOOD=<frame>[,<ml>[,<metres ahead>]] | The station's life, round two (2026-11-25, v0.4.0) |
@@ -819,6 +821,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_TEST_CRATER` | `engine/vk_engine/terrain/regions.cpp` | VIBE_TEST_CRATER=<frame>,<x>,<z>[,<size>]: a bomb's hole at that place of the chart at that frame (tests). | World sound and live engines (2026-11-30) |
 | `VIBE_TEST_CRAWL` | `engine/vk_engine/core/settings.cpp`, `game/player.cpp` | capture hook | Working on it |
 | `VIBE_TEST_CROWD_KILL` | `engine/vk_engine/npc_world.cpp` | VIBE_TEST_CROWD_KILL | The crowd: running from shots, hiding, gathering round a body (2026-12-01) |
+| `VIBE_TEST_DANCE` | `engine/vk_engine/npc_world.cpp` | VIBE_TEST_DANCE=<clip>: every dancer dances that one (each at his own beat into it: captures) | Fourth pass (2026-12-07): dance clips on the beat, groups that talk |
 | `VIBE_TEST_DEBRIS` | `engine/vk_engine/terrain/ground_fx.cpp` | .z: VIBE_TEST_DEBRIS=1 draws the small debris magenta - scatter.frag | The ground and the objects on it: paste, far colour, decals, debris (2026-11-26) |
 | `VIBE_TEST_DECALS` | `engine/vk_engine/render/gpu_decals.cpp` |  | The ground and the objects on it: paste, far colour, decals, debris (2026-11-26) |
 | `VIBE_TEST_DOLLY` | `engine/vk_engine/game_loop_test.cpp` |  | Small coordinates everywhere (2026-11-22) |

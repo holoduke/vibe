@@ -57,6 +57,7 @@ namespace vibe { glm::vec3 places_origin_power(); }      // (power_station.cpp)
 #include <string>
 
 #include "engine/vk_engine/state/beach_party.h"      // (the beach bar's evening: the beat its dancers follow)
+#include "engine/bar_crowd.h"                         // (the bar's crowd: dance clips on the beat, groups that talk)
 
 namespace vibe {
 bool beach_sound_place(glm::vec3& p);                                                                    // (places/beach.cpp)
@@ -1417,6 +1418,12 @@ void VulkanEngine::npc_tick(float dt) {
             if (w == "towel") return v.pose == npc::Pose::Sit && v.style == 6;
             if (w == "point") return v.pose == npc::Pose::Stand && v.style == 5;
             if (w == "group") return v.pose == npc::Pose::Stand && v.style == 6;
+            if (w == "dance") return v.pose == npc::Pose::Stand && v.style == 13;      // (the beach bar's dance floor)
+            if (w == "group2" && v.pose == npc::Pose::Stand && v.style == 6) {      // (one of a group: another stands within reach - the bar's groups)
+                int near_ones = 0;
+                for (const npc::View& o : npc_views_) if (&o != &v && o.kind == npc::Kind::Person && !o.hidden && o.pose == npc::Pose::Stand && o.style == 6 && glm::distance(o.pos, v.pos) < barcrowd::kGroupReach) ++near_ones;
+                return near_ones >= 2;
+            }
             if (w == "watch") return v.pose == npc::Pose::Stand && v.style == 7;
             if (w == "tech") return v.pose == npc::Pose::Work && v.style == 0 && v.car == npc::kNoCar && glm::distance(v.pos, launch_pad_) < 120.0f;
             if (w == "wait") return v.pose == npc::Pose::Stand && v.style == 0;          // (at a bus stop)
@@ -1541,6 +1548,102 @@ void VulkanEngine::npc_pose(float dt) {
     const glm::vec3 rest = hj >= 0 ? art.skeleton().rest_pos[size_t(hj)] : glm::vec3(0.0f, 0.95f, 0.0f);
     static double life_now = 0.0;                  // (this machine's own clock for what is only looks)
     life_now += double(dt);
+    // THE BAR'S CROWD (2026-12-07; engine/bar_crowd.h, docs/animation/actions.md "Dancing" and "Groups at the bar"):
+    // worked out once a frame for the people shown. Who dances on the floor (style 13) gets a dance clip of the
+    // set's (dance_*, cooked to the beat) and a place in it from the track's beat; who stands with others at the
+    // beach bar (style 6, beach dress) belongs to a group - turned to its middle, talking by turns, listening,
+    // laughing, a toast, a greeting for who has just come. Nothing of it is sent: every machine works it out
+    // from the same views and beat. bc_dance / bc_role: one per near_ entry (clip -1 / Doing::Alone: none).
+    static std::vector<barcrowd::DanceNow> bc_dance;
+    static std::vector<barcrowd::Role> bc_role;
+    static std::vector<uint32_t> bc_wave;      // (a wave to give: its gesture number, 0 none)
+    static std::vector<uint8_t> bc_leave;      // (has just left a group)
+    static std::vector<barcrowd::Member> bc_mem;
+    static std::vector<barcrowd::Dancer> bc_dan;
+    static std::vector<int> bc_mk, bc_dk;
+    static float bc_stood[npc::kMaxViews] = {};
+    static uint32_t bc_seen[npc::kMaxViews] = {};
+    static uint32_t bc_frame = 0;
+    ++bc_frame;
+    bc_dance.assign(near_.size(), barcrowd::DanceNow{});
+    bc_role.assign(near_.size(), barcrowd::Role{});
+    {
+        static const bool kNoClips = std::getenv("VIBE_NO_DANCE_CLIPS") != nullptr;      // (the bar's people as before: the procedural dance, the talking hand)
+        static const bool kNoDance = std::getenv("VIBE_NO_BEACH_DANCE") != nullptr;
+        const bool have_dances = !kNoClips && art.find_clip(barcrowd::kDances[0].name) >= 0;
+        const bool have_talk = !kNoClips && art.find_clip("grp_listen") >= 0;
+        const BeachPartyNow& P = beach_party_now();
+        bc_mem.clear(); bc_dan.clear(); bc_mk.clear(); bc_dk.clear();
+        for (size_t k = 0; k < near_.size(); ++k) {
+            if (near_[k].car >= 0) continue;
+            const npc::View& v = npc_views_[size_t(near_[k].view)];
+            if (v.kind != npc::Kind::Person || v.hidden || v.id >= npc::kMaxViews) continue;
+            // (how long this person has stood where he stands: a greeting is for who has just come)
+            const bool stands = v.pose == npc::Pose::Stand && v.act == npc::Act::None;
+            bc_stood[v.id] = (bc_seen[v.id] + 1u == bc_frame && stands) ? bc_stood[v.id] + dt : 0.0f;
+            bc_seen[v.id] = bc_frame;
+            if (!stands || npc::mood_of(v.mood) != npc::Mood::Calm) continue;
+            if (v.style == 13 && have_dances && !kNoDance && P.slot > beachparty::Day && P.beat.on) {
+                bc_dan.push_back({ uint32_t(v.id), v.pos.x, v.pos.z }); bc_dk.push_back(int(k));
+            } else if (v.style == 6 && have_talk && npc::dress_of(v.look) == npc::Dress::Beach && bc_mem.size() < size_t(barcrowd::kMaxGroup)) {
+                barcrowd::Member m;
+                m.who = v.id; m.x = v.pos.x; m.z = v.pos.z; static const bool kToastTest = std::getenv("VIBE_TEST_BAR_TOAST") != nullptr;
+                m.cup = (v.item & 15) == uint8_t(npc::Item::Cup) || kToastTest;      // (the toast's test: everybody in a group has a glass) m.stood = bc_stood[v.id];
+                bc_mem.push_back(m); bc_mk.push_back(int(k));
+            }
+        }
+        if (!bc_dan.empty()) {
+            static std::vector<barcrowd::DanceNow> out;
+            out.assign(bc_dan.size(), barcrowd::DanceNow{});
+            barcrowd::assign_dances(bc_dan.data(), int(std::min<size_t>(bc_dan.size(), 64)), P.beat.beats, P.beat.bpm, int(P.slot), out.data());
+            // VIBE_TEST_DANCE=<clip>: every dancer dances that one (each at his own beat into it: captures)
+            static const char* kOne = std::getenv("VIBE_TEST_DANCE");
+            if (kOne)
+                for (int c = 0; c < barcrowd::kDanceCount; ++c)
+                    if (std::strcmp(barcrowd::kDances[c].name, kOne) == 0)
+                        for (auto& o : out) { const barcrowd::DanceClip& dc = barcrowd::kDances[c]; o.time = std::fmod(float(P.beat.beats) * barcrowd::kClipBeat * barcrowd::tempo_fit(dc, P.beat.bpm).mult + float(&o - out.data()) * barcrowd::kClipBeat, float(dc.beats) * barcrowd::kClipBeat); o.clip = c; }
+            for (size_t i = 0; i < bc_dan.size() && i < 64; ++i) bc_dance[size_t(bc_dk[i])] = out[i];
+        }
+        if (!bc_mem.empty()) {
+            static std::vector<barcrowd::Role> out;
+            out.assign(bc_mem.size(), barcrowd::Role{});
+            static const float kToastEvery = std::getenv("VIBE_TEST_BAR_TOAST") ? float(std::atof(std::getenv("VIBE_TEST_BAR_TOAST"))) : barcrowd::kToastEvery;      // VIBE_TEST_BAR_TOAST=<s>: the bar's groups toast every <s> seconds (captures)
+            barcrowd::plan_groups(bc_mem.data(), int(bc_mem.size()), life_now, out.data(), std::max(kToastEvery, barcrowd::kToastS + 0.5f));
+            for (size_t i = 0; i < bc_mem.size(); ++i) {
+                barcrowd::Role r = out[i];
+                if (r.look >= 0) r.look = bc_mk[size_t(r.look)];         // (from the member's index to near_'s)
+                if (r.group >= 0) r.group = bc_mk[size_t(r.group)];
+                bc_role[size_t(bc_mk[i])] = r;
+            }
+        }
+        // (who leaves a group waves as he goes, and the one of it nearest him waves back - once, in the first second)
+        static double bc_grouped[npc::kMaxViews] = {};
+        static uint32_t bc_wave_seq[npc::kMaxViews] = {};
+        static double bc_wave_until[npc::kMaxViews] = {};
+        bc_wave.assign(near_.size(), 0u);
+        bc_leave.assign(near_.size(), 0);
+        for (size_t k = 0; k < near_.size(); ++k) {
+            if (near_[k].car >= 0) continue;
+            const npc::View& v = npc_views_[size_t(near_[k].view)];
+            if (v.id >= npc::kMaxViews) continue;
+            if (bc_role[k].group >= 0) { bc_grouped[v.id] = life_now; continue; }
+            if (v.pose != npc::Pose::Walk || life_now - bc_grouped[v.id] > 1.0 || bc_grouped[v.id] <= 0.0) continue;
+            bc_grouped[v.id] = -1.0;
+            bc_leave[k] = 1;
+            float bd = 3.0f; int best = -1;
+            for (size_t j = 0; j < near_.size(); ++j) {
+                if (bc_role[j].group < 0) continue;
+                const float d = glm::distance(npc_views_[size_t(near_[j].view)].pos, v.pos);
+                if (d < bd) { bd = d; best = int(j); }
+            }
+            if (best >= 0) { const uint16_t o = npc_views_[size_t(near_[size_t(best)].view)].id; if (o < npc::kMaxViews) { bc_wave_seq[o] = 60000u + v.id; bc_wave_until[o] = life_now + 2.5; } }
+        }
+        for (size_t k = 0; k < near_.size(); ++k) {
+            if (near_[k].car >= 0) continue;
+            const uint16_t id = npc_views_[size_t(near_[k].view)].id;
+            if (id < npc::kMaxViews && life_now < bc_wave_until[id]) bc_wave[k] = bc_wave_seq[id];
+        }
+    }
     for (size_t k = 0; k < near_.size(); ++k) {
         if (body_of[k] < 0) continue;
         MpAvatar& a = npc_bodies_[size_t(body_of[k])];
@@ -1565,6 +1668,8 @@ void VulkanEngine::npc_pose(float dt) {
         static const bool kNoLife = std::getenv("VIBE_NPC_NO_LIFE") != nullptr;
         static const int kGesture = std::getenv("VIBE_NPC_GESTURE") ? std::clamp(std::atoi(std::getenv("VIBE_NPC_GESTURE")), 0, int(anim::Gesture::Count) - 1) : 0;
         const char* loop_nm = nullptr;
+        float bc_time = -1.0f;          // (THE BAR'S CROWD: where in its clip a dancer or a laugh is - set, not run on; -1: the loop's own clock)
+        bool bc_group = false;           // (... one of a group at the bar: its clips are not played left for right)
         bool loop_seat = false, loop_walk = false;
         // WHO IT IS (anim/person_style.h): where in a loop this person starts, how fast it is
         // played, whether left for right, and - in the animator - a posture, a breath and a
@@ -1756,6 +1861,15 @@ void VulkanEngine::npc_pose(float dt) {
             // COMBINED. On top of that clip, part of the time, another one over part of the body
             // (just stood still - see HOLD WHAT IS SHOWN: the plain stand until it has stood a while; not when frightened)
             if (v.pose == npc::Pose::Stand && !stood_a_while && npc::mood_of(v.mood) == npc::Mood::Calm) loop_nm = nullptr;
+            // THE BAR'S CROWD (above, bc_dance / bc_role): a dance of the set at the beat's place; a group's talker,
+            // listener or laugher (a laugh from its beginning). Whatever is not in the cooked set stays as before.
+            if (bc_dance[k].clip >= 0 && have(barcrowd::kDances[bc_dance[k].clip].name)) {
+                loop_nm = barcrowd::kDances[bc_dance[k].clip].name; bc_time = bc_dance[k].time;
+            } else if (bc_role[k].doing != barcrowd::Doing::Alone) {
+                const barcrowd::Doing d = bc_role[k].doing;
+                const char* nm = d == barcrowd::Doing::Talk ? (bc_role[k].variant ? "grp_talk_b" : "grp_talk_a") : d == barcrowd::Doing::Laugh ? "grp_laugh" : "grp_listen";
+                if (have(nm)) { loop_nm = nm; bc_group = true; if (d == barcrowd::Doing::Laugh) bc_time = bc_role[k].t; }
+            }
             // (a second turn with a period of its own, so the two do not change together):
             // talking hands on somebody who leans back, a head that talks to the neighbour at
             // the bar, a head that looks about on a body that walks or stands, and on a plain
@@ -1820,10 +1934,34 @@ void VulkanEngine::npc_pose(float dt) {
             const BeachPartyNow& P = beach_party_now();
             static const bool kNoDance = std::getenv("VIBE_NO_BEACH_DANCE") != nullptr;      // the beach bar's dancers and its DJ stand still
             if (v.style == 14) { dnc = beachparty::dj_pose(P.beat.beats, P.slot > beachparty::Day ? P.energy : 0.0f); dances = !kNoDance; }
-            else if (P.slot > beachparty::Day && P.beat.on && !kNoDance) { dnc = beachparty::dance_pose(P.beat.beats, uint32_t(v.id), P.energy); dances = true; }
+            else if (P.slot > beachparty::Day && P.beat.on && !kNoDance && bc_dance[k].clip < 0) { dnc = beachparty::dance_pose(P.beat.beats, uint32_t(v.id), P.energy); dances = true; }
             if (dances) {
                 s.px += std::cos(v.yaw) * dnc.sway; s.pz += std::sin(v.yaw) * dnc.sway;
                 s.yaw = v.yaw + dnc.turn;
+            }
+        }
+        // THE BAR'S CROWD: a group's people turn to its middle (a greeting's two to each other), eased - and back to
+        // where the NPC engine faces them when it is over; a hug's two step toward each other and back.
+        const auto hug_env = [](float t) { return glm::smoothstep(0.0f, 0.6f, t) * (1.0f - glm::smoothstep(2.6f, 3.2f, t)); };
+        {
+            static float face_yaw[kNpcBodies];
+            static uint32_t face_of[kNpcBodies] = {};
+            const size_t fb = size_t(body_of[k]);
+            const barcrowd::Role& R = bc_role[k];
+            if (a.fresh_pose || face_of[fb] != a.id || v.pose != npc::Pose::Stand) { face_of[fb] = a.id; face_yaw[fb] = v.yaw; }
+            float want = v.yaw;
+            if (R.face) {
+                const float dx = R.face_x - v.pos.x, dz = R.face_z - v.pos.z;
+                if (dx * dx + dz * dz > 0.04f) want = std::atan2(dx, -dz);
+            }
+            face_yaw[fb] += std::remainder(want - face_yaw[fb], 6.2831853f) * std::min(1.0f, dt * 2.5f);
+            if (R.doing != barcrowd::Doing::Alone || std::abs(std::remainder(face_yaw[fb] - v.yaw, 6.2831853f)) > 0.01f) s.yaw = face_yaw[fb];
+            if (R.doing == barcrowd::Doing::Hug && R.look >= 0) {
+                const glm::vec3 o = npc_views_[size_t(near_[size_t(R.look)].view)].pos;
+                const glm::vec2 d(o.x - v.pos.x, o.z - v.pos.z);
+                const float L = glm::length(d);
+                const float step = std::clamp((L - 0.42f) * 0.5f, 0.0f, 0.55f) * hug_env(R.t);
+                if (L > 1e-3f) { s.px += d.x / L * step; s.pz += d.y / L * step; }
             }
         }
         s.move = (v.pose == npc::Pose::Walk || run) ? net::kMoveFwd : 0;
@@ -2003,12 +2141,14 @@ void VulkanEngine::npc_pose(float dt) {
             if (!loop_walk) rate *= who.rate;
             if (a.fresh_pose) a.npc_phase = who.phase * dur;
             a.npc_phase = std::fmod(a.npc_phase + dt * rate, dur);
+            if (bc_time >= 0.0f) a.npc_phase = std::min(bc_time, dur - 0.02f);      // (THE BAR'S CROWD: on the beat, or a laugh from its start)
             in.action_clip = clip;
             in.action_time = a.npc_phase;
             {
                 const std::string nm(loop_nm);
                 const bool sided = nm.rfind("cashier", 0) == 0 || nm == "fuel" || nm == "till";      // (the till, the pump are on one side)
                 in.action_mirror = who.mirror && !sided && !kNoLife;
+                if (bc_group) in.action_mirror = false;      // (a glass, a handshake: the right hand)
             }
             in.action_in_place = loop_walk;
             if (loop_seat) {
@@ -2050,6 +2190,7 @@ void VulkanEngine::npc_pose(float dt) {
             const int sp2 = art.rig()[anim::Role::Spine2];
             const glm::vec3 C = sh.chest_ok ? sh.chest : (sp2 >= 0 ? art.skeleton().rest_pos[size_t(sp2)] : glm::vec3(0.0f, 1.25f, 0.0f));
             uint8_t item = near_[k].car >= 0 ? uint8_t(0) : uint8_t(v.item & 15);
+            if (static const bool kToastTest = std::getenv("VIBE_TEST_BAR_TOAST") != nullptr; kToastTest && !item && bc_role[k].group >= 0) item = uint8_t(npc::Item::Cup);      // (VIBE_TEST_BAR_TOAST: a glass for everybody in a group)
             // (the ways of walking and standing that are at a phone: the phone)
             const bool phone_clip = v.act == npc::Act::None && ((v.pose == npc::Pose::Walk && v.look % 8 == 4) || (v.pose == npc::Pose::Stand && v.style == 3));
             if (!item && near_[k].car < 0 && phone_clip) item = uint8_t(npc::Item::Phone);
@@ -2070,6 +2211,18 @@ void VulkanEngine::npc_pose(float dt) {
                     //  speeding up through it had the cup at the mouth and at the waist on alternate frames, the
                     //  forearm 62 rad/s; VIBE_LOG_NPC_ANIM)
                     if (ph < 2.6f) drink = glm::clamp(std::sin(ph / 2.6f * 3.14159f) * 1.7f, 0.0f, 1.0f) * (1.0f - glm::smoothstep(0.7f, 1.2f, std::abs(v.speed)));
+                }
+                // THE BAR'S CROWD: a sip while listening (from the turn's start); a toast - the glass up toward the group's
+                // middle, a touch of the glasses, then a drink (bar_crowd.h kToastS)
+                float toast_up = 0.0f, toast_t = 0.0f;
+                if (item == uint8_t(npc::Item::Cup) && !act_item && bc_role[k].doing == barcrowd::Doing::Sip) {
+                    const float t = bc_role[k].t;
+                    drink = t < 2.6f ? glm::clamp(std::sin(t / 2.6f * 3.14159f) * 1.7f, 0.0f, 1.0f) : 0.0f;
+                }
+                if (item == uint8_t(npc::Item::Cup) && !act_item && bc_role[k].doing == barcrowd::Doing::Toast) {
+                    toast_t = bc_role[k].t;
+                    toast_up = glm::smoothstep(0.0f, 0.9f, toast_t) * (1.0f - glm::smoothstep(1.7f, 2.3f, toast_t));
+                    drink = (toast_t > 2.0f && toast_t < 4.2f) ? glm::clamp(std::sin((toast_t - 2.0f) / 2.2f * 3.14159f) * 1.7f, 0.0f, 1.0f) : 0.0f;
                 }
                 if ((item == uint8_t(npc::Item::Clipboard) || item == uint8_t(npc::Item::Tablet) || item == uint8_t(npc::Item::Phone)) && !act_item) {
                     // read for a while, lowered for a while; a glance at it while walking
@@ -2094,6 +2247,16 @@ void VulkanEngine::npc_pose(float dt) {
                         x.palm[s] = glm::mat3(D) * x.palm[s];
                     }
                 };
+                if (toast_up > 0.0f) {
+                    const glm::vec3 mid = glm::vec3(glm::inverse(rf.model) * glm::vec4(bc_role[k].face_x, v.pos.y, bc_role[k].face_z, 1.0f));
+                    glm::vec2 dir(mid.x - C.x, mid.z - C.z);
+                    const float L = glm::length(dir);
+                    dir = L > 1e-3f ? dir / L : glm::vec2(0.0f, -1.0f);
+                    const float tap = 0.035f * std::exp(-((toast_t - 1.25f) / 0.12f) * ((toast_t - 1.25f) / 0.12f));
+                    const float reach = std::clamp(L - 0.05f, 0.25f, 0.42f) + tap;
+                    const glm::vec3 to = C + glm::vec3(dir.x * reach, 0.10f, dir.y * reach);
+                    move(h, glm::translate(glm::mat4(1.0f), (to - glm::vec3(h.M[3])) * toast_up));
+                }
                 if (act_item) {
                     // the hand reaches the place at half the act: setting down, the item is there
                     // from then on; taking up, it was there until then
@@ -2162,6 +2325,7 @@ void VulkanEngine::npc_pose(float dt) {
         static uint32_t waves[kNpcBodies] = {};
         const size_t bi = size_t(body_of[k]);
         if (a.fresh_pose) { seen[bi] = true; waves[bi] = 0; }      // (not at the moment the body appears)
+        if (bc_leave[k]) ++waves[bi];        // (THE BAR'S CROWD: leaving a group, a wave)
         in.gesture = anim::Gesture::Wave;
         in.gesture_seq = waves[bi];
         if (!kNoLife && !run) {
@@ -2291,6 +2455,58 @@ void VulkanEngine::npc_pose(float dt) {
             in.hold_hands = 3; in.hold_halflife = 0.06f;
             in.fidgets = 0.0f; in.fidget_arms = 0; in.gesture = anim::Gesture::None;
             in.has_look_at = true; in.look_at = glm::vec3(0.0f, 1.66f - dnc.nod, -2.0f); in.look_weight = 6.0f; in.look_id = 13;
+        }
+        // THE BAR'S CROWD, the group's hands and eyes: the talker's and the listeners' arms are their clips' (no talking
+        // hand of the life layers, few fidgets); everybody looks at whom bar_crowd.h says - the listeners at the talker,
+        // the talker round them; a handshake: both right hands to the middle between the two, a few pumps; a hug: the
+        // free arms round the other's back (a glass stays in its hand: a one-armed hug).
+        if (bc_role[k].doing != barcrowd::Doing::Alone && !a.seated) {
+            const barcrowd::Role& R = bc_role[k];
+            in.gesture = bc_wave[k] ? anim::Gesture::Wave : anim::Gesture::None;      // (a wave to who leaves the group)
+            if (bc_wave[k]) in.gesture_seq = bc_wave[k];
+            in.fidgets = std::min(in.fidgets, 0.2f);
+            if (R.look >= 0) {
+                const glm::vec3 o = npc_views_[size_t(near_[size_t(R.look)].view)].pos + glm::vec3(0.0f, 1.62f, 0.0f);
+                in.has_look_at = true; in.look_at = glm::vec3(glm::inverse(rf.model) * glm::vec4(o, 1.0f));
+                in.look_weight = R.doing == barcrowd::Doing::Talk ? 3.0f : 4.5f; in.look_id = 30000u + uint32_t(near_[size_t(R.look)].id & 0xFFFFu);
+                const glm::vec3 p = glm::vec3(glm::inverse(rf.model) * glm::vec4(npc_views_[size_t(near_[size_t(R.look)].view)].pos, 1.0f));
+                if (R.doing == barcrowd::Doing::Handshake && !(in.hold_hands & 2)) {
+                    const float env = glm::smoothstep(0.35f, 0.8f, R.t) * (1.0f - glm::smoothstep(2.3f, 2.8f, R.t));
+                    if (env > 0.02f) {
+                        const float pump = R.t > 0.8f && R.t < 2.3f ? 0.035f * std::sin((R.t - 0.8f) * 6.2831853f * 2.2f) : 0.0f;
+                        glm::vec3 mid(0.5f * p.x, 1.0f + pump, 0.5f * p.z);
+                        const float L = glm::length(glm::vec2(mid.x, mid.z));
+                        if (L > 0.55f) { mid.x *= 0.55f / L; mid.z *= 0.55f / L; }
+                        in.hold_hands |= 2;
+                        in.hold_grip[1] = mid;
+                        in.hold_fingers[1] = glm::normalize(glm::vec3(-0.25f, 0.0f, -1.0f));
+                        in.hold_palm[1] = glm::vec3(-1.0f, 0.0f, 0.0f);
+                        in.hold_curl[1] = 0.6f;
+                        in.hold_halflife = 0.16f;
+                    }
+                }
+                if (R.doing == barcrowd::Doing::Hug) {
+                    const float env = hug_env(R.t);
+                    if (env > 0.35f) {
+                        // (he has stepped in too: the other's back, 12 cm beyond his middle, as seen from here)
+                        const glm::vec2 d(p.x, p.z);
+                        const float L = std::max(glm::length(d), 0.3f);
+                        const glm::vec2 f = d / L, r(-f.y, f.x);          // (r: to this one's right, in the ground plane)
+                        const float gap = std::max(L - 2.0f * std::clamp((L - 0.42f) * 0.5f, 0.0f, 0.55f), 0.3f);
+                        const glm::vec2 back = f * (gap + 0.10f);
+                        const glm::vec3 gl(back.x - r.x * 0.13f, 1.30f, back.y - r.y * 0.13f), gr(back.x + r.x * 0.13f, 1.12f, back.y + r.y * 0.13f);
+                        for (int hs = 0; hs < 2; ++hs) {
+                            if (in.hold_hands & (1 << hs)) continue;
+                            in.hold_hands |= uint8_t(1 << hs);
+                            in.hold_grip[hs] = hs ? gr : gl;
+                            in.hold_fingers[hs] = glm::normalize(glm::vec3(hs ? -r.x : r.x, 0.0f, hs ? -r.y : r.y));
+                            in.hold_palm[hs] = glm::normalize(glm::vec3(-f.x, 0.0f, -f.y));
+                            in.hold_curl[hs] = 0.35f;
+                        }
+                        in.hold_halflife = 0.2f;
+                    }
+                }
+            }
         }
         in.teleported = a.fresh_pose && !a.seated;
         in.lod = a.lod;

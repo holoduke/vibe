@@ -449,6 +449,7 @@ add_library(vibe_anim_offline STATIC
     src/anim/offline/retarget.cpp
     src/anim/offline/cook.cpp
     src/anim/offline/motion_build.cpp
+    src/anim/offline/beat_loop.cpp
 )
 target_link_libraries(vibe_anim_offline PUBLIC vibe_anim PRIVATE ozz_animation_offline ozz_animation ozz_base)
 
@@ -458,6 +459,7 @@ target_link_libraries(vibe_animcook PRIVATE vibe_anim_offline)
 # What animation costs for 1 .. 1000 characters on this machine (docs/animation/performance.md).
 add_executable(vibe_animbench tools/anim/bench_main.cpp)
 target_link_libraries(vibe_animbench PRIVATE vibe_anim)
+target_include_directories(vibe_animbench PRIVATE ${tinygltf_SOURCE_DIR})   # (stb_image_write: the contact sheet)
 
 # Release packing (tools/release/stage.sh): textures to BC7 .vtex (src/engine/tex_pack.h, the
 # encoder is tools/third_party/bc7enc, MIT), .mesh text to .pmesh (src/game/mesh_pack.h).

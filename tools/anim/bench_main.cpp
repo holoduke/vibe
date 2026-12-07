@@ -1,6 +1,7 @@
 // vibe_animbench: what animation costs on this machine, for 1 .. 1000 characters.
 //
 //   vibe_animbench <soldier.qanim> [seconds per case]
+//   vibe_animbench <soldier.qanim> sheet <clip> <out.png> [frames] [seconds]   (a contact sheet of stick figures)
 //
 // Every character is a CharacterAnimator on the real asset, driven by the real character
 // controller with its own scripted input (running, strafing, turning, jumping, firing). Measured:
@@ -21,6 +22,10 @@
 #include <random>
 #include <thread>
 #include <vector>
+
+#define STB_IMAGE_WRITE_IMPLEMENTATION
+#define STB_IMAGE_WRITE_STATIC
+#include <stb_image_write.h>      // (tinygltf's copy: the contact sheet)
 
 using namespace vibe;
 
@@ -662,6 +667,81 @@ void posture_table(const anim::AnimationSet& set) {
     }
 }
 
+// CONTACT SHEET (vibe_animbench <asset> sheet <clip> <out.png> [frames] [seconds]; 2026-12-07): a clip as stick figures at
+// `frames` evenly spaced moments over its length (or the first `seconds`) - front view above, side view (facing left)
+// below, the floor and the place the root started marked, the left side blue, the right red, the ghost of the frame
+// half a step earlier in grey. Motion cannot be judged in a still; this shows what a clip does without the game.
+void sheet(const anim::AnimationSet& set, const char* clip_name, const char* out, int frames, float seconds) {
+    const anim::IAnimationRuntime& rt = *set.runtime;
+    const anim::ClipId id = rt.find_clip(clip_name);
+    if (id < 0) { std::fprintf(stderr, "no clip %s\n", clip_name); return; }
+    const float dur = seconds > 0.0f ? std::min(seconds, rt.clip(id).duration) : rt.clip(id).duration;
+    const auto& sk = rt.skeleton();
+    const int J = sk.size();
+    auto ctx = rt.create_context(1);
+    std::vector<anim::Transform> local(static_cast<size_t>(J));
+    std::vector<glm::mat4> model(static_cast<size_t>(J));
+    const int PW = 220, PH = 300, W = PW * frames, H = PH * 2;
+    std::vector<uint8_t> img(size_t(W) * size_t(H) * 3, 0);
+    for (size_t i = 0; i < img.size(); i += 3) { img[i] = 246; img[i + 1] = 244; img[i + 2] = 238; }
+    auto put = [&](int x, int y, const uint8_t* c) {
+        if (x < 0 || y < 0 || x >= W || y >= H) return;
+        uint8_t* p = &img[(size_t(y) * size_t(W) + size_t(x)) * 3];
+        p[0] = c[0]; p[1] = c[1]; p[2] = c[2];
+    };
+    auto line = [&](float x0, float y0, float x1, float y1, const uint8_t* c, int th) {
+        const int n = int(std::max(std::fabs(x1 - x0), std::fabs(y1 - y0))) + 1;
+        for (int i = 0; i <= n; ++i) {
+            const float t = float(i) / float(n);
+            const int x = int(x0 + (x1 - x0) * t), y = int(y0 + (y1 - y0) * t);
+            for (int a = -th; a <= th; ++a) for (int b = -th; b <= th; ++b) put(x + a, y + b, c);
+        }
+    };
+    const uint8_t kL[3] = { 40, 90, 200 }, kR[3] = { 200, 50, 40 }, kC[3] = { 40, 40, 40 }, kG[3] = { 200, 200, 200 }, kF[3] = { 120, 110, 90 }, kSep[3] = { 180, 180, 180 };
+    const float scale = 120.0f;      // pixels a metre
+    auto side_of = [&](int j) { const std::string& n = sk.names[size_t(j)]; return n.rfind("Left", 0) == 0 ? 0 : n.rfind("Right", 0) == 0 ? 1 : 2; };
+    auto skip = [&](int j) {
+        const std::string& n = sk.names[size_t(j)];
+        for (const char* s : { "Index", "Middle", "Ring", "Pinky", "Thumb", "Lid", "Eye", "Brow", "Jaw" }) if (n.find(s) != std::string::npos) return true;
+        return false;
+    };
+    for (int f = 0; f < frames; ++f) {
+        for (int ghost = 1; ghost >= 0; --ghost) {
+            const float t = dur * float(f) / float(frames) - (ghost ? dur / float(frames) * 0.5f : 0.0f);
+            rt.sample(*ctx, 0, id, t < 0.0f ? t + rt.clip(id).duration : t, local);
+            rt.local_to_model(*ctx, local, model);
+            for (int view = 0; view < 2; ++view) {
+                const float ox = float(f * PW + PW / 2), oy = float(view * PH + PH - 24);
+                if (!ghost) {
+                    line(float(f * PW + 8), oy, float(f * PW + PW - 8), oy, kF, 0);
+                    line(ox, oy - 4, ox, oy + 4, kF, 0);
+                    if (f) line(float(f * PW), float(view * PH), float(f * PW), float(view * PH + PH - 1), kSep, 0);
+                }
+                auto P = [&](int j, float& x, float& y) {
+                    const glm::vec3 p(model[size_t(j)][3]);
+                    x = ox + (view == 0 ? -p.x : p.z) * scale;      // (front: seen from in front, his right on the left)
+                    y = oy - p.y * scale;
+                };
+                for (int j = 1; j < J; ++j) {
+                    const int par = sk.parents[size_t(j)];
+                    if (par <= 0 || skip(j)) continue;
+                    float x0, y0, x1, y1;
+                    P(par, x0, y0); P(j, x1, y1);
+                    const int sd = side_of(j);
+                    line(x0, y0, x1, y1, ghost ? kG : sd == 0 ? kL : sd == 1 ? kR : kC, ghost ? 0 : 1);
+                }
+                const int hd = rt.rig()[anim::Role::Head];
+                if (hd >= 0 && !ghost) {
+                    float x, y; P(hd, x, y);
+                    for (int a = 0; a < 24; ++a) { const float w = 6.2831853f * float(a) / 24.0f; line(x + 11.0f * std::cos(w), y - 9.0f + 11.0f * std::sin(w), x + 11.0f * std::cos(w + 0.27f), y - 9.0f + 11.0f * std::sin(w + 0.27f), kC, 0); }
+                }
+            }
+        }
+    }
+    if (!stbi_write_png(out, W, H, 3, img.data(), W * 3)) std::fprintf(stderr, "could not write %s\n", out);
+    else std::printf("%s: %d frames over %.2f s of %s (%.2f s long)\n", out, frames, double(dur), clip_name, double(rt.clip(id).duration));
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -678,6 +758,13 @@ int main(int argc, char** argv) {
         std::string swhy;
         if (!sset.load(argv[1], &swhy)) { std::fprintf(stderr, "%s: %s\n", argv[1], swhy.c_str()); return 1; }
         posture_table(sset);
+        return 0;
+    }
+    if (argc > 4 && std::string(argv[2]) == "sheet") {
+        anim::AnimationSet sset;
+        std::string swhy;
+        if (!sset.load(argv[1], &swhy)) { std::fprintf(stderr, "%s: %s\n", argv[1], swhy.c_str()); return 1; }
+        sheet(sset, argv[3], argv[4], argc > 5 ? std::max(1, std::atoi(argv[5])) : 6, argc > 6 ? float(std::atof(argv[6])) : 0.0f);
         return 0;
     }
     if (argc > 2 && std::string(argv[2]) == "moves") {

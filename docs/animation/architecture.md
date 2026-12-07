@@ -210,7 +210,7 @@ and joint rates").
 | Area | Files |
 |---|---|
 | Library | `src/anim/` (types, skeleton_def, asset, runtime + ozz_runtime, motion_db, trajectory, motion_matcher, inertializer, airborne, character_animator, anim_lod) |
-| Offline | `src/anim/offline/` (bvh, raw_clip, retarget, cook, motion_build), `tools/anim/cook_main.cpp`, `tools/anim/bench_main.cpp` |
+| Offline | `src/anim/offline/` (bvh, raw_clip, retarget, cook, motion_build, beat_loop - loops from generated takes, 2026-12-07), `tools/anim/cook_main.cpp`, `tools/anim/bench_main.cpp` |
 | Engine | `vk_engine/player_body.cpp` (rewritten), `multiplayer.cpp`, `ragdoll.cpp`, `props.cpp`, `combat.cpp`, `vk_engine.cpp`, `vk_engine.h` |
 | Network | `engine/net/net_state.h` (new), `net_anim.h` (new), `net.h`, `net.cpp` |
 | Tests | `tests/anim/` (skeleton, runtime, import, motion, animator, net) |

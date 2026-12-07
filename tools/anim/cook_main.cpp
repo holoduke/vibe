@@ -6,6 +6,8 @@
 // to the soldier, validates every clip, compresses them for the runtime and builds the
 // motion-matching database. The raw capture files are not part of the repository: download
 // 100STYLE (CC BY 4.0) from https://www.ianxmason.com/100style/.
+#include "anim/offline/beat_loop.h"
+#include "anim/offline/bvh.h"
 #include "anim/offline/cook.h"
 #include "anim/offline/motion_build.h"
 #include "game/player.h"
@@ -22,13 +24,13 @@ using namespace vibe;
 
 int main(int argc, char** argv) {
     if (argc < 4) {
-        std::fprintf(stderr, "usage: vibe_animcook <100STYLE dir> <soldier_fp.qchar> <out.qanim> [--cmu <dir of CMU .bvh>] [--actions <dir of action .bvh>] [--cmu-actions <dir>] [--loco <dir of locomotion .bvh>] [--no-reversed] [--rate HZ] [--no-optimize]\n");
+        std::fprintf(stderr, "usage: vibe_animcook <100STYLE dir> <soldier_fp.qchar> <out.qanim> [--cmu <dir of CMU .bvh>] [--actions <dir of action .bvh>] [--cmu-actions <dir>] [--loco <dir of locomotion .bvh>] [--dance <dir>] [--loops <dir>] [--no-reversed] [--rate HZ] [--no-optimize]\n");
         return 2;
     }
     const std::string dir = argv[1], qchar = argv[2], out = argv[3];
     anim::offline::RetargetParams rp = anim::offline::style100_params();
     anim::offline::CompressParams cp;
-    std::string cmu_dir, act_dir, cmu_act_dir, loco_dir;
+    std::string cmu_dir, act_dir, cmu_act_dir, loco_dir, dance_dir, loops_dir;
     bool reversed = true;
     for (int i = 4; i < argc; ++i) {
         if (!std::strcmp(argv[i], "--rate") && i + 1 < argc) rp.out_rate = float(std::atof(argv[++i]));
@@ -37,6 +39,8 @@ int main(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--actions") && i + 1 < argc) act_dir = argv[++i];
         else if (!std::strcmp(argv[i], "--cmu-actions") && i + 1 < argc) cmu_act_dir = argv[++i];
         else if (!std::strcmp(argv[i], "--loco") && i + 1 < argc) loco_dir = argv[++i];
+        else if (!std::strcmp(argv[i], "--dance") && i + 1 < argc) dance_dir = argv[++i];
+        else if (!std::strcmp(argv[i], "--loops") && i + 1 < argc) loops_dir = argv[++i];
         else if (!std::strcmp(argv[i], "--no-reversed")) reversed = false;
         else { std::fprintf(stderr, "unknown option %s\n", argv[i]); return 2; }
     }
@@ -149,6 +153,59 @@ int main(int argc, char** argv) {
             return 1;
         }
     }
+    // LOOPS (2026-12-07; the beach bar's evening - anim/offline/beat_loop.h, docs/animation/actions.md "Dancing").
+    // --dance <dir>: every .bvh is a dance, cooked as "dance_<file name>": a whole number of beats of the take,
+    //   resampled to 120 beats a minute (one beat = 0.5 s of clip), the seam closed, the hips' low point on
+    //   frame 0, the feet on the floor. The game plays it at clip time = beats x 0.5, so it keeps any track's beat.
+    // --loops <dir>: every .bvh is a loop of 3 .. 7 s at its own pace, named by its file (the talkers).
+    // Both after every other set, so the clips cooked before keep their places.
+    for (int pass = 0; pass < 2; ++pass) {
+        const std::string& ldir = pass == 0 ? dance_dir : loops_dir;
+        if (ldir.empty()) continue;
+        std::vector<std::filesystem::path> files;
+        std::error_code ec;
+        for (const auto& e : std::filesystem::directory_iterator(ldir, ec))
+            if (e.is_regular_file() && e.path().extension() == ".bvh") files.push_back(e.path());
+        std::sort(files.begin(), files.end());
+        anim::offline::RetargetParams arp = anim::offline::smplh_params();
+        arp.out_rate = rp.out_rate;
+        anim::offline::LoopParams lp;
+        lp.beat = pass == 0;
+        int added = 0;
+        for (const auto& fp : files) {
+            anim::offline::Bvh bvh;
+            if (!anim::offline::load_bvh(fp.string(), bvh, &why)) { std::fprintf(stderr, "%s: %s\n", fp.string().c_str(), why.c_str()); return 1; }
+            anim::offline::RawClip raw, clip;
+            if (!anim::offline::retarget_bvh(bvh, 0, bvh.frames, skel, arp, raw, &why)) { std::fprintf(stderr, "%s: %s\n", fp.string().c_str(), why.c_str()); return 1; }
+            anim::offline::LoopReport lr;
+            if (!anim::offline::make_loop(skel, raw, lp, clip, lr, &why)) { std::fprintf(stderr, "%s: %s\n", fp.string().c_str(), why.c_str()); return 1; }
+            clip.info.name = (pass == 0 ? "dance_" : "") + fp.stem().string();
+            clip.info.tags = anim::kTagAction;
+            char prov[160];
+            std::snprintf(prov, sizeof(prov), " %s (%s: %.1f beats a minute, %d beats from %.2f s)", fp.filename().string().c_str(),
+                          pass == 0 ? "a dance loop" : "a loop", double(lr.bpm), lr.beats, double(lr.first_s));
+            clip.info.provenance = "Tencent HY-Motion 1.0 (text to motion), generated locally" + std::string(prov);
+            clip.info.licence = "Tencent HY-Motion 1.0 Community License (territory-limited: see License.txt of the model)";
+            const anim::offline::ClipReport rep = anim::offline::validate_clip(skel, clip);
+            if (!rep.ok) { std::fprintf(stderr, "%s: %s\n", clip.info.name.c_str(), rep.errors.c_str()); return 1; }
+            std::vector<uint8_t> blob;
+            if (!anim::offline::build_runtime_clip(skel, clip, cp, blob, &why)) { std::fprintf(stderr, "%s: %s\n", clip.info.name.c_str(), why.c_str()); return 1; }
+            std::printf("%-20s %5.1f bpm (%.2f) %d beats from %5.2f s (%4.2f s)  seam %4.1f cm  bob %4.1f cm  lean %5.1f deg  wander %4.1f cm  floor %+4.1f cm  pinned %2d  slide %4.1f cm/s  contact %2.0f%%/%2.0f%%%s%s\n",
+                        clip.info.name.c_str(), double(lr.bpm), double(lr.beat_strength), lr.beats, double(lr.first_s), double(lr.length_s), double(lr.seam_cm),
+                        double(lr.bob_cm), double(lr.lean_deg), double(lr.wander_cm), double(lr.floor_cm), lr.pinned, double(lr.slide_cms),
+                        100.0 * rep.contact_left, 100.0 * rep.contact_right, rep.warnings.empty() ? "" : "  WARN: ", rep.warnings.c_str());
+            asset.clips.push_back(clip.info);
+            asset.clip_blobs.push_back(std::move(blob));
+            cooked.raw.push_back(std::move(clip));
+            cooked.reports.push_back(rep);
+            ++added;
+        }
+        std::printf("added %d loops from %s\n", added, ldir.c_str());
+    }
+    // (VIBE_COOK_LEAN=1: every action clip's mean trunk lean - the "hunched from behind" check)
+    if (std::getenv("VIBE_COOK_LEAN"))
+        for (const auto& c : cooked.raw)
+            if (c.info.tags & anim::kTagAction) std::printf("lean %-22s %5.1f deg\n", c.info.name.c_str(), double(anim::offline::trunk_lean_deg(skel, c)));
     size_t clip_bytes = 0, frames = 0;
     for (const auto& b : asset.clip_blobs) clip_bytes += b.size();
     for (const auto& c : cooked.raw) frames += size_t(c.frames);
