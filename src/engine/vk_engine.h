@@ -2740,6 +2740,10 @@ private:
     void      wdoor_player_colliders(std::vector<collision::AABB>& out) const;
     bool      wdoor_use();
     void      wdoor_hud();
+    // THE PLANE SPOTTERS' VIEWPOINT (places/spotting.cpp; engine/spotting.h): E at the caravan's counter buys, its prompt
+    bool      spot_use();
+    void      spot_hud();
+    void      spot_tick();
     uint64_t  wdoor_signature() const;
     void      gates_space(npc::VehicleSpace& V, float dt);
     void      gates_obstacles(std::vector<npc::Obstacle>& obs) const;

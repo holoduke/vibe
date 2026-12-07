@@ -1051,6 +1051,62 @@ TEST_CASE("npc: commuters drive to work, park, go in, come out and drive home", 
     REQUIRE(w.agent_count() == npc::kMaxAgents + 2 * 24);
 }
 
+// A HOME'S OWN CAR PARK (2026-12-07, the airfield's staff car park: npc.h CommuteSetup::Bay::home). The same world, the
+// car park's far half given to the home with a walk of its own: those who come home park there and walk in (no car is
+// left at the garage), and leave from there - their cars stand in its bays, never in each other.
+TEST_CASE("npc: commuters whose home has a car park of its own park there and walk in", "[npc][commute][staff]") {
+    npc::World w;
+    REQUIRE(w.load_site_text(kSite, glm::vec3(0.0f)));
+    w.set_road(ring_road());
+    const npc::Road r = ring_road();
+    auto lane_pt = [&](float s, float off, glm::vec2& d) { glm::vec3 p; r.at(s, p, d); return p + glm::vec3(-d.y, 0.0f, d.x) * off; };
+    auto sst = [](float a, float b, float x) { const float t = std::clamp((x - a) / (b - a), 0.0f, 1.0f); return t * t * (3.0f - 2.0f * t); };
+    npc::CommuteSetup S;
+    npc::CommuteLane in; in.name = "site:inpark+aisle"; in.v_max = 4.2f;
+    npc::CommuteLane out; out.name = "site:outpark"; out.v_max = 4.2f; out.minor = true;
+    npc::CommuteLane aisle; aisle.name = "aisle"; aisle.v_max = 5.0f; aisle.minor = true;
+    glm::vec2 d;
+    for (float s = 500.0f; s <= 700.0f; s += 2.0f) aisle.pts.push_back(lane_pt(s, 1.9f - 25.0f * sst(500.0f, 545.0f, s) * (1.0f - sst(655.0f, 700.0f, s)), d));
+    npc::CommuteLane turn; turn.name = "site-turn:inpark"; turn.v_max = 6.0f; turn.minor = true;
+    S.lanes = { in, out, aisle, turn };
+    S.homes.push_back({ "station", 1, 0, 1.0f });
+    std::vector<glm::vec3> home_bays;
+    for (float s = 560.0f; s <= 640.0f; s += 2.6f) {
+        const glm::vec3 p = lane_pt(s, 1.9f - 25.0f - 5.25f, d);
+        const glm::vec2 left(d.y, -d.x);
+        const bool own = s > 601.0f;
+        S.bays.push_back({ p, std::atan2(left.x, -left.y), 2, own ? 0 : -1, own ? 0 : -1 });
+        if (own) home_bays.push_back(p);
+    }
+    for (int k = 0; k < 6; ++k) S.walk.push_back(lane_pt(600.0f, 1.9f - 25.0f - 4.0f * float(k), d));
+    S.walks.push_back({});
+    for (int k = 0; k < 6; ++k) S.walks[0].push_back(lane_pt(630.0f, 1.9f - 25.0f - 4.0f * float(k), d));
+    REQUIRE(w.set_commute(S, 16));
+    const std::string lg = w.commute_log();      // (taken: read once)
+    INFO(lg);
+    REQUIRE(lg.find("a car park of its own") != std::string::npos);
+    w.populate(5);
+    int parked_home = 0, max_home = 0;
+    for (float t = 0.0f; t < 2400.0f; t += 0.05f) {
+        w.update(0.05f);
+        if (std::fmod(t, 5.0f) > 0.05f) continue;
+        const std::vector<npc::View>& v = w.state();
+        int now = 0;
+        for (size_t i = size_t(npc::kMaxAgents); i < v.size(); ++i) {
+            if (v[i].kind != npc::Kind::Car || v[i].hidden || std::abs(v[i].speed) > 0.05f) continue;
+            for (const glm::vec3& b : home_bays) if (glm::distance(glm::vec2(v[i].pos.x, v[i].pos.z), glm::vec2(b.x, b.z)) < 0.6f) { ++now; break; }
+        }
+        parked_home += now; max_home = std::max(max_home, now);
+    }
+    const npc::World::CommuteCount n = w.commute_count();
+    INFO(w.commute_census());
+    REQUIRE(w.sane());
+    REQUIRE(n.trips >= 4);                  // (they came home - into the home's bays - and left again)
+    REQUIRE(parked_home > 0);               // (cars were seen standing in the home's own bays)
+    REQUIRE(max_home <= int(home_bays.size()));
+    REQUIRE(n.stuck <= 5);
+}
+
 namespace {
 // The commuters' test world again (the case above), for what stands in their way.
 void commute_world(npc::World& w, int n, int traffic = -1) {

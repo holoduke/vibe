@@ -1623,6 +1623,68 @@ def street_lamp(x, y, ax, ay):
     collide((x - 0.12, y - 0.12, z), (x + 0.12, y + 0.12, z + 8.0))
 
 
+def staff_car_park():
+    """THE STAFF CAR PARK on the forecourt (2026-12-07, the owner: "on the airfield cars are driving to the airplanes.
+    add a car park where cars park and people walk to their offices or hangars"). One way round: in from the road at
+    X 210 (a right turn off the lane in), north to the aisle at Y 12, WEST along it, out at X 128 (a left turn across
+    the lane in, onto the lane out - downstream of the way in, where no queue for the car park stands: the first layout,
+    in at the west end and out at the east, crossed the lane in where its queue stood, and the car park locked up). A row of bays each side of the aisle, nose first: north of it noses north,
+    south of it noses south; a gap in the north row at X 189 for the walk to the operations building's door.
+    KEEP IN STEP: engine/airfield.h kStaff* (the commuters' lanes, bays and walks: vk_engine/npc_world.cpp)."""
+    AY, XIN, XOUT = 12.0, 210.0, 128.0
+    NY, SY, HALF = AY + 5.25, AY - 5.25, 1.3
+    for k in range(24):
+        x = 138.0 + 2.6 * k
+        for (yc, sgn) in ((NY, 1.0), (SY, -1.0)):
+            if sgn > 0 and abs(x - 189.1) < 2.0: continue          # (the walk through the north row)
+            for xe in (x - HALF, x + HALF):
+                mark(WHITE, xe - 0.06, min(yc - 2.65 * sgn, yc + 2.65 * sgn), xe + 0.06, max(yc - 2.65 * sgn, yc + 2.65 * sgn))
+            ys = yc + 1.85 * sgn                                    # (the wheel stop: just before the front wheels)
+            box(CONC, (x - 0.85, min(ys, ys + 0.18 * sgn), PAVE), (x + 0.85, max(ys, ys + 0.18 * sgn), PAVE + 0.11))
+            box(PAINT_Y, (x - 0.86, min(ys, ys + 0.18 * sgn) - 0.005, PAVE + 0.11), (x - 0.55, max(ys, ys + 0.18 * sgn) + 0.005, PAVE + 0.115))
+            box(PAINT_Y, (x + 0.55, min(ys, ys + 0.18 * sgn) - 0.005, PAVE + 0.11), (x + 0.86, max(ys, ys + 0.18 * sgn) + 0.005, PAVE + 0.115))
+    # one-way arrows: along the aisle east, up the way in, down the way out
+    def arrow(x, y, dx, dy, L=4.0, w=0.3, hw=0.9, hl=1.3):
+        px, py = -dy, dx
+        a = (x - dx * L * 0.5, y - dy * L * 0.5); b = (x + dx * (L * 0.5 - hl), y + dy * (L * 0.5 - hl))
+        mark_quad(WHITE, (a[0] + px * w, a[1] + py * w), (b[0] + px * w, b[1] + py * w), (b[0] - px * w, b[1] - py * w), (a[0] - px * w, a[1] - py * w))
+        tip = (x + dx * L * 0.5, y + dy * L * 0.5)
+        mark_quad(WHITE, (b[0] + px * hw, b[1] + py * hw), tip, tip, (b[0] - px * hw, b[1] - py * hw))
+    for x in (140.0, 165.0, 196.0): arrow(x, AY, -1.0, 0.0)
+    arrow(XIN, -3.0, 0.0, 1.0); arrow(XOUT, 2.0, 0.0, -1.0)
+    # the aisle's and the ways' edges, dashed
+    for x0 in range(132, 206, 4):
+        for yy in (AY - 2.9, AY + 2.9):
+            if abs(x0 + 1.0 - 189.1) < 3.2 and yy > AY: continue
+            mark(WHITE, float(x0), yy - 0.06, x0 + 2.0, yy + 0.06)
+    for y0 in range(-12, 10, 4):
+        for xx in (XIN - 2.7, XIN + 2.7, XOUT - 2.7, XOUT + 2.7):
+            mark(WHITE, xx - 0.06, float(y0), xx + 0.06, y0 + 2.0)
+    text(WHITE, 'STAFF', 1.6, (XIN, -8.5, PAVE + 0.012), 'U', depth=0.0)
+    # the footpath behind the north row (1.2 m past the cars' noses): the drivers walk from their doors to it and along
+    # it to the lobby, the tower or the hangar - never along the aisle (engine/airfield.h; npc_world.cpp FY)
+    FY = AY + 5.25 + 3.6
+    for yy in (FY - 0.7, FY + 0.7):
+        mark(WHITE, 132.0, yy - 0.05, 200.0, yy + 0.05)
+    # the walk to the operations building: across the aisle (a zebra) and between the bays to the door
+    for k in range(5):
+        mark(WHITE, 186.6 + k * 1.1, AY - 2.6, 187.2 + k * 1.1, AY + 2.6)
+    for xx in (186.3, 192.0):
+        mark(WHITE, xx - 0.07, AY + 3.2, xx + 0.07, OY0 - 1.0)
+    # the sign at the way in: a post and a blue board, facing the road
+    sx, sy = XIN + 4.2, -11.0
+    box(GALV, (sx - 0.05, sy - 0.05, PAVE), (sx + 0.05, sy + 0.05, PAVE + 2.6), col=True)
+    box('a_sign_b', (sx - 1.1, sy - 0.07, PAVE + 1.6), (sx + 1.1, sy - 0.03, PAVE + 2.55))
+    box(GALV, (sx - 1.13, sy - 0.03, PAVE + 1.57), (sx + 1.13, sy + 0.02, PAVE + 2.58))
+    text(WHITE, 'STAFF', 0.32, (sx, sy - 0.08, PAVE + 2.12), 'S', depth=0.01)
+    text(WHITE, 'PARKING', 0.26, (sx, sy - 0.08, PAVE + 1.72), 'S', depth=0.01)
+    box(WHITE, (sx - 0.95, sy - 0.08, PAVE + 2.02), (sx - 0.55, sy - 0.075, PAVE + 2.42))
+    text('a_sign_b', 'P', 0.34, (sx - 0.75, sy - 0.09, PAVE + 2.08), 'S', depth=0.005)
+    # lamps over the rows
+    for x in (150.0, 182.0):
+        street_lamp(x, 2.4, 0.0, 1.0)
+
+
 def apron_things():
     # aircraft stands on the apron (the engine puts its jets there): stands 2 and 5
     for x in (-70.0, 35.0):
@@ -1635,12 +1697,14 @@ def apron_things():
     # on the forecourt (X 220, Y 5 and 20, noses east) are the game's truck model, placed by the engine.
     for yy in (5.0, 20.0): collide((220.0 - 3.4, yy - 1.3, PAVE), (220.0 + 3.4, yy + 1.3, PAVE + 3.0))
     # the forecourt: the car park, the tower's foot, the way to the operations building (engine/airfield.h
-    # kPaved[6]: game x 1300 .. 1440, z -488 .. -436)
-    paving(CONC, 100.0, -14.0, 240.0, 38.0, step=20.0); pad(100.0, -14.0, 240.0, 38.0)
+    # kPaved[6]: game x 1300 .. 1440, z -490.6 .. -436). (2026-12-07: up to the building's slab, OY0 - 0.4 - it
+    # ended 2.6 m short at Y 38, and the strip before the lobby's door was bare terrace whose clods and grass showed
+    # between the forecourt and the building - "the ground is coming through the floor in front of the entrance")
+    paving(CONC, 100.0, -14.0, 240.0, OY0 - 0.4, step=20.0); pad(100.0, -14.0, 240.0, OY0 - 0.4)
     SPOTS.append(('tech', -104.5, 98.0, PAVE, -1.0, 0.0)); SPOTS.append(('tech', -104.5, 88.0, PAVE, -1.0, 0.0))
     SPOTS.append(('tech', -100.0, 78.5, PAVE, 0.0, -1.0))
     # groups that talk on the apron and by the tower
-    for (cx, cy) in ((-20.0, 95.0), (60.0, 30.0), (135.0, 20.0)):
+    for (cx, cy) in ((-20.0, 95.0), (60.0, 30.0), (150.0, 28.0)):
         SPOTS.append(('group', cx - 0.75, cy, PAVE, 1.0, 0.0)); SPOTS.append(('group', cx + 0.6, cy - 0.6, PAVE, -0.7, 0.7)); SPOTS.append(('group', cx + 0.55, cy + 0.75, PAVE, -0.6, -0.8))
     # the floodlight masts round the apron, street lamps along the road and the car park
     for (x, y, fx, fy) in ((-134.0, 62.0, 1.0, 0.0), (104.0, 62.0, -1.0, 0.0), (-134.0, 116.0, 1.0, -0.5), (104.0, 116.0, -1.0, -0.5), (-15.0, 6.0, 0.0, 1.0)):
@@ -1649,16 +1713,7 @@ def apron_things():
         street_lamp(x, -28.0, 0.0, 1.0)
     for x in (160.0, 200.0):
         street_lamp(x, 32.0, 0.0, -1.0)
-    # the car park's bays (painted), wheel stops
-    for k in range(14):
-        x = 152.0 + k * 3.0
-        mark(WHITE, x, 18.0, x + 0.12, 30.0)
-        box(CONC, (x + 0.6, 29.0, PAVE), (x + 2.4, 29.3, PAVE + 0.12))
-    for k in range(14):
-        x = 152.0 + k * 3.0
-        mark(WHITE, x, -12.0, x + 0.12, -4.0) if False else None
-    # walkways (the forecourt) from the car park to the ops building's door and to the tower
-    mark(WHITE, 186.0, 33.0, 194.0, 38.0) if False else None
+    staff_car_park()
     for k in range(6):          # a zebra crossing on the road to the ops building
         mark(WHITE, 186.5 + k * 1.2, ROAD_Y0 + 0.6, 187.1 + k * 1.2, ROAD_Y1 - 0.6)
     windsock(RWY_X0 + 120.0, RWY_Y + 40.0); windsock(RWY_X1 - 120.0, RWY_Y + 40.0)

@@ -18,17 +18,22 @@
 #include "engine/vk_engine/state/jeep.h"
 #include "engine/vk_engine/state/medic.h"
 #include "engine/vk_engine/state/quarry.h"
+#include "engine/vk_engine/state/works.h"
 #include "engine/highway.h"
 #include "engine/log.h"
 #include "npc/medic.h"
 #include "npc/quarry.h"
+#include "npc/works.h"
 #include "npc/vehicle_space.h"
+#include "npc/car_kinds.h"
+#include "npc/npc.h"
 
 #include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <set>
 #include <unordered_map>
 #include <string>
@@ -57,6 +62,12 @@ void VulkanEngine::vspace_tick(const std::vector<glm::vec3>& feet, const std::ve
     if (npc_) npc_->set_space(S);
     if (medic_ && medic_->sim && !medic_->sim->replica()) { medic_->sim->set_space(S); medic_->sim->set_planner(npc_ ? &npc_->planner() : nullptr); }
     if (quarry_ && quarry_->sim && !quarry_->sim->replica()) quarry_->sim->set_space(S);
+    // (2026-12-07, the owner: "some cars can ghost through other cars. tow trucks for example". THE ROAD WORKS were never
+    //  given the space in the game - only the server module's own loop did (server.cpp), which the game does not run: the
+    //  repair teams' vehicles and the recovery trucks were in nobody's space and their guard was off - they drove through
+    //  everything and everything through them. Found with VIBE_LOG_OVERLAP_DRAWN: the drawn truck and a commuter in each
+    //  other, and no recovery truck in the space at all.)
+    if (works_ && works_->sim && !works_->sim->replica()) works_->sim->set_space(S);
     if (!S) return;
     S->set_eyes(eyes, eye_dirs);
     S->drop_system(npc::VSys::Player);
@@ -146,6 +157,23 @@ void jam_meter(npc::VehicleSpace& S, glm::vec3 eye) {
         float& w = worst[(int64_t(std::floor(h->c.x / 4.0f)) << 32) ^ int64_t(uint32_t(int32_t(std::floor(h->c.y / 4.0f))))];
         w = std::max(w, most);
         log::infof("[jam] t %.0f s: hole at (%.0f, %.0f): %d standing within 400 m (traffic %d, commuters %d, lorries %d), longest now %.0f s (%s at (%.0f, %.0f); longest commuter %.0f s (%s), traffic %.0f s), longest ever %.0f s", double(clock), double(h->c.x), double(h->c.y), queue, by[1], by[2], by[4], double(most), mk ? npc::VehicleSpace::name(mk).c_str() : "-", double(mp.x), double(mp.y), double(most_by[2]), mk_by[2] ? npc::VehicleSpace::name(mk_by[2]).c_str() : "-", double(most_by[1]), double(w));
+    }
+    // VIBE_JAM_AT=<x>,<z>[;<x>,<z>...]: the same line for places that are no hole - a junction, a gate (within 150 m)
+    static const std::vector<glm::vec2> at = [] {
+        std::vector<glm::vec2> v;
+        if (const char* e = std::getenv("VIBE_JAM_AT"))
+            for (const char* p = e; p && *p;) { glm::vec2 q; if (std::sscanf(p, "%f,%f", &q.x, &q.y) == 2) v.push_back(q); p = std::strchr(p, ';'); if (p) ++p; }
+        return v;
+    }();
+    for (const glm::vec2& q : at) {
+        int queue = 0, moving = 0; float most = 0.0f; uint32_t mk = 0; glm::vec2 mp{0.0f};
+        for (const npc::VBox* b : all) {
+            if (!vehicle(b) || glm::distance(b->c, q) > 150.0f) continue;
+            const St& s = st[b->key];
+            if (s.stood > 1.0f) { ++queue; if (s.stood > most) { most = s.stood; mk = b->key; mp = b->c; } } else ++moving;
+        }
+        log::infof("[jam] t %.0f s: at (%.0f, %.0f): %d standing within 150 m, %d moving; longest now %.0f s (%s at (%.0f, %.0f))", double(clock), double(q.x), double(q.y), queue, moving,
+                   double(most), mk ? npc::VehicleSpace::name(mk).c_str() : "-", double(mp.x), double(mp.y));
     }
     log::infof("[jam] t %.0f s: %zu holes; longest stand now %.0f s (%s at (%.0f, %.0f)), longest ever %.0f s", double(clock), holes.size(), double(longest),
                who ? npc::VehicleSpace::name(who).c_str() : "-", double(where.x), double(where.y), double(worst_all));
@@ -283,4 +311,54 @@ void VulkanEngine::vspace_check() {
     }
 }
 
+}  // namespace vibe
+
+namespace vibe {
+// VIBE_LOG_OVERLAP_DRAWN=1 (2026-12-07, the owner: "some cars can ghost through other cars. tow trucks for example"): the
+// same check as VIBE_LOG_OVERLAP, on what is DRAWN - the views of every system as they are handed to the cars' models
+// (npc_world.cpp, before npc_cars_place), within 250 m of the eye - not on the one space the systems move by. A pair
+// that overlaps here and not there is a car shown somewhere else than where it is.
+void views_overlap_check(const std::vector<npc::View>& views, glm::vec3 eye) {
+    static const bool on = std::getenv("VIBE_LOG_OVERLAP_DRAWN") != nullptr;      // VIBE_LOG_OVERLAP_DRAWN=1: vehicles whose DRAWN outlines overlap (the views, not the space) - every pair as it begins, and a census
+    if (!on) return;
+    static long frames = 0, frames_with = 0, begun = 0;
+    static std::set<std::pair<uint16_t, uint16_t>> was;
+    std::vector<size_t> cand;
+    for (size_t i = 0; i < views.size(); ++i) {
+        const npc::View& v = views[i];
+        if (v.kind != npc::Kind::Car || v.hidden || v.pos.y < -1000.0f || glm::distance(v.pos, eye) > 250.0f) continue;
+        cand.push_back(i);
+    }
+    auto box = [&](const npc::View& v) {
+        const npc::CarKindInfo& k = npc::kCarKind[npc::car_kind(v.look)];
+        return npc::vs_box(v.id, v.pos, v.yaw, k.half_l * npc::kVsBodyL, k.half_w * npc::kVsBodyW, v.speed);
+    };
+    std::set<std::pair<uint16_t, uint16_t>> now;
+    for (size_t a = 0; a < cand.size(); ++a)
+        for (size_t b = a + 1; b < cand.size(); ++b) {
+            const npc::View& A = views[cand[a]]; const npc::View& B = views[cand[b]];
+            if (glm::distance(A.pos, B.pos) > 14.0f) continue;
+            const float g = npc::vs_gap(box(A), box(B));
+            if (g > -0.10f) continue;
+            const std::pair<uint16_t, uint16_t> key(A.id, B.id);
+            now.insert(key);
+            if (was.count(key)) continue;
+            ++begun;
+            auto sys = [](uint16_t id) { return id < npc::kMaxAgents ? "traffic/site" : id < npc::kMaxViews ? "commuter" : "medic/quarry/works"; };
+            if (begun <= 300)
+                log::infof("[overlap] DRAWN: view %d (%s, look %d) at (%.1f, %.1f) %.1f m/s %s and view %d (%s, look %d) at (%.1f, %.1f) %.1f m/s %s overlap by %.2f m, %.0f m from the eye; heights %.2f and %.2f",
+                           int(A.id), sys(A.id), int(A.look), A.pos.x, A.pos.z, A.speed, A.pose == npc::Pose::Park ? "parked" : "driving",
+                           int(B.id), sys(B.id), int(B.look), B.pos.x, B.pos.z, B.speed, B.pose == npc::Pose::Park ? "parked" : "driving", -g, glm::distance(A.pos, eye), A.pos.y, B.pos.y);
+            if (begun <= 300) if (npc::VehicleSpace* S = vspace_ptr()) {      // (and what the one space holds there: its outlines and how far apart they are)
+                std::vector<const npc::VBox*> at; S->around(glm::vec2(A.pos.x, A.pos.z), 9.0f, at);
+                std::string s;
+                for (const npc::VBox* o : at) { if (o->flags & npc::kVsPerson) continue; char w[160]; std::snprintf(w, sizeof(w), " [%s at (%.1f, %.1f) y %.2f, %.1f x %.1f, yaw %.2f]", npc::VehicleSpace::name(o->key).c_str(), o->c.x, o->c.y, o->y, o->hl, o->hw, o->yaw); s += w; }
+                for (uint32_t t = 0; t < 2; ++t) if (const npc::VBox* o = S->get(npc::vs_key(npc::VSys::Works, 100u + t))) { char w[160]; std::snprintf(w, sizeof(w), " {recovery truck %u in the space at (%.1f, %.1f) y %.2f, %.1f x %.1f, yaw %.2f}", t, o->c.x, o->c.y, o->y, o->hl, o->hw, o->yaw); s += w; }
+                log::infof("[overlap] DRAWN   the space there:%s", s.c_str());
+            }
+        }
+    ++frames; if (!now.empty()) ++frames_with;
+    was.swap(now);
+    if (frames % 600 == 0) log::infof("[overlap] DRAWN census: frames with any %ld of %ld, pairs begun %ld", frames_with, frames, begun);
+}
 }  // namespace vibe

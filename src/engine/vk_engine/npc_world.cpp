@@ -21,6 +21,8 @@
 #include "engine/power_station.h"
 namespace vibe { glm::vec3 places_origin_power(); }      // (power_station.cpp)
 #include "engine/world_places.h"
+#include "engine/resource.h"
+#include "engine/spotting.h"
 #include "engine/residential.h"
 #include "engine/beach.h"
 #include "npc/beach_cars.h"
@@ -62,6 +64,7 @@ void beach_music_tick(WorldSound* ws, bool there, glm::vec3 place, glm::vec3 eye
 
 
 void road_fit_log(const std::vector<npc::View>& views);      // (medic_world.cpp: VIBE_LOG_ROADFIT)
+void views_overlap_check(const std::vector<npc::View>& views, glm::vec3 eye);      // (vehicle_space_world.cpp: VIBE_LOG_OVERLAP_DRAWN)
 
 // THE FACES (2026-11-29, the owner: "fix faces as well. we need at least 20 emotions"). A face had
 // a blink, eyes that look and a jaw that drops when hit. Now it has an expression: one of the
@@ -359,16 +362,68 @@ npc::CommuteSetup commute_setup(float wl, bool with_station) {
             const std::vector<glm::vec3> csb = cm_lane(piece, 1.9f, !line_south, highway::cross_fall(1.9f)), cnb = cm_lane(piece, 1.9f, line_south, highway::cross_fall(1.9f));
             auto lane_x = [&](float z, float side) {      // (the airfield's road: level with the ground)
                 std::vector<glm::vec3> p;
-                const float x0 = side > 0.0f ? 1312.0f : 1518.0f, x1 = side > 0.0f ? 1518.0f : 1312.0f, st = side > 0.0f ? 4.0f : -4.0f;
+                const float x0 = side > 0.0f ? 1322.0f : 1518.0f, x1 = side > 0.0f ? 1518.0f : 1322.0f, st = side > 0.0f ? 4.0f : -4.0f;      // (2026-12-07: the garage at x 1322, not 1312 by the taxiway - and only when the staff car park is full)
                 for (float x = x0; side > 0.0f ? x <= x1 : x >= x1; x += st) p.push_back(glm::vec3(x, world_ground_height(x, z, wl, 9) + 0.04f, z));
                 return p;
             };
             const std::vector<glm::vec3> eb = lane_x(-427.5f, 1.0f), wb = lane_x(-432.5f, -1.0f);
             const int l_out = add("base-out", eb, 11.0f, false, false), l_in = add("base-in", wb, 11.0f, false, false);
             float el = 0.0f; for (size_t i = 1; i < eb.size(); ++i) el += glm::distance(eb[i], eb[i - 1]);
-            add("base-mouth-out", cm_join(eb, el, csb, cm_u_near(csb, glm::vec2(1532.0f, -430.0f)) + 14.0f), 7.0f, true, true);
-            add("base-mouth-in", cm_join(cnb, cm_u_near(cnb, glm::vec2(1536.0f, -430.0f)) - 16.0f, wb, 0.0f), 7.0f, true, true);
+            // (2026-12-07: traffic lights at the mouth - signals.cpp - decide who goes: the way out gives way to nobody;
+            //  without them, VIBE_NO_SIGNALS, it gives way as before)
+            const bool no_field = std::getenv("VIBE_NO_AIRFIELD") != nullptr;      // VIBE_NO_AIRFIELD=1: no airfield - no model, people or aircraft (the ground stays), no lights at its mouth
+            const bool split = std::getenv("VIBE_AIRFIELD_LIGHTS_SPLIT") != nullptr;      // VIBE_AIRFIELD_LIGHTS_SPLIT=1: the mouth's lights in split phases (northbound with the way out, then southbound) - measured worse, kept to compare
+            const bool no_lights = std::getenv("VIBE_NO_SIGNALS") || std::getenv("VIBE_NO_AIRFIELD_SIGNALS") || no_field;      // VIBE_NO_AIRFIELD_SIGNALS=1: no traffic lights at the airfield's mouth (its turns give way, as before)
+            add("base-mouth-out", cm_join(eb, el, csb, cm_u_near(csb, glm::vec2(1532.0f, -430.0f)) + 14.0f), 7.0f, no_lights, true);
+            add("base-mouth-in", cm_join(cnb, cm_u_near(cnb, glm::vec2(1536.0f, -430.0f)) - 16.0f, wb, 0.0f), 7.0f, no_lights || !split, true);      // (the tower's phases: the left turn in goes with the oncoming traffic - it gives way)
             S.homes.push_back({ "airfield", l_out, l_in, 0.8f });
+            // THE STAFF CAR PARK (2026-12-07, the owner: "on the airfield cars are driving to the airplanes. add a car park
+            // where cars park and people walk to their offices or hangars"; engine/airfield.h kStaff*, the model's
+            // make_airfield.py staff_car_park). Those who live at the airfield drove to the end of the road in - by the
+            // taxiway, at the apron's corner - and stood there until nobody saw them. Now they turn off it into the car
+            // park, park, and walk to the operations building, the tower or the hangar; their cars stand in the bays
+            // while seen (npc/commute.cpp "HOME'S OWN CAR PARK"). The road's end is the garage only when no bay is free.
+            // VIBE_NO_STAFF_PARK=1: as before.
+            if (!std::getenv("VIBE_NO_STAFF_PARK")) {
+                const float yv = airfield::kLevel + airfield::kPaveTop + 0.02f;
+                auto G = [&](float X, float Y) { return glm::vec3(airfield::kOriginX + X, yv, airfield::kOriginZ - Y); };
+                auto G2 = [&](float X, float Y) { return glm::vec2(airfield::kOriginX + X, airfield::kOriginZ - Y); };
+                const float AY = airfield::kStaffAisleY, XI = airfield::kStaffInX, XO = airfield::kStaffOutX;
+                const float sg = XO > XI ? 1.0f : -1.0f;      // (the aisle's way along X: west, from the way in at the east end)
+                std::vector<glm::vec3> a;      // in at XI, north, along the aisle, south at XO
+                for (float Y = -11.0f; Y < AY - 5.0f; Y += 3.0f) a.push_back(G(XI, Y));
+                a.push_back(G(XI, AY - 5.0f));
+                cm_curve(a, G2(XI + sg * 5.0f, AY), glm::vec2(sg, 0.0f), yv);
+                for (float X = XI + sg * 8.0f; sg * (XO - 5.0f * sg - X) > 0.0f; X += sg * 3.0f) a.push_back(G(X, AY));
+                a.push_back(G(XO - sg * 5.0f, AY));
+                cm_curve(a, G2(XO, AY - 5.0f), glm::vec2(0.0f, 1.0f), yv);
+                for (float Y = AY - 8.0f; Y > -11.0f; Y -= 3.0f) a.push_back(G(XO, Y));
+                a.push_back(G(XO, -11.0f));
+                const int l_aisle = add("staff-park", a, 4.0f, false, true);
+                add("staff-in", cm_join(wb, cm_u_near(wb, G2(XI + 9.0f, -17.5f)), a, 0.0f), 5.0f, false, true);      // (a right turn off the lane in)
+                float al = 0.0f; for (size_t i = 1; i < a.size(); ++i) al += glm::distance(a[i], a[i - 1]);
+                add("staff-out", cm_join(a, al, eb, cm_u_near(eb, G2(XO + 10.0f, -22.5f))), 5.0f, true, true);       // (a left turn across it: gives way)
+                // the walks: from the aisle to the operations building's lobby, to the tower's door, to the hangar
+                const int w0 = int(S.walks.size());
+                // (FOOTPATHS behind the north row, 1.2 m past the cars' noses - a driver walks from his door straight to the path
+                //  and along it, never along the aisle: npc/commute.cpp; who parks in the south row crosses the aisle square to it)
+                const float FY = AY + airfield::kStaffRow + 3.6f;
+                auto path = [&](float x0, float x1) { std::vector<glm::vec3> p; const float st = x1 > x0 ? 2.0f : -2.0f; for (float X = x0; st > 0.0f ? X < x1 : X > x1; X += st) p.push_back(G(X, FY)); p.push_back(G(x1, FY)); return p; };
+                std::vector<glm::vec3> w_ops = path(136.0f, airfield::kStaffWalkX), w_tower = path(170.0f, 136.0f), w_hangar = path(156.0f, 132.0f);
+                for (const glm::vec3 p : { G(airfield::kStaffWalkX, 24.0f), G(190.0f, 33.0f), G(190.0f, 39.0f), G(190.0f, 44.5f) + glm::vec3(0.0f, 0.2f, 0.0f) }) w_ops.push_back(p);
+                for (const glm::vec3 p : { G(125.5f, 25.5f), G(123.0f, 27.5f), G(123.0f, 29.5f) + glm::vec3(0.0f, 0.15f, 0.0f) }) w_tower.push_back(p);
+                for (const glm::vec3 p : { G(118.0f, FY), G(104.0f, 22.0f), G(95.0f, 30.0f), G(95.0f, 100.0f), G(0.0f, 100.0f), G(0.0f, 119.0f), G(0.0f, 127.0f) }) w_hangar.push_back(p);
+                S.walks.push_back(w_ops); S.walks.push_back(w_tower); S.walks.push_back(w_hangar);
+                const int home = int(S.homes.size()) - 1;
+                int nb = 0;
+                for (int k = 0; k < airfield::kStaffBays; ++k) {
+                    const float X = airfield::kStaffBay0 + airfield::kStaffPitch * float(k);
+                    const int walk = X > 166.0f ? w0 : X > 152.0f ? w0 + 1 : w0 + 2;
+                    if (std::abs(X - airfield::kStaffWalkX) >= 2.0f) { S.bays.push_back({ G(X, AY + airfield::kStaffRow), 0.0f, l_aisle, home, walk }); ++nb; }      // (nose north)
+                    S.bays.push_back({ G(X, AY - airfield::kStaffRow), 3.14159265f, l_aisle, home, walk }); ++nb;                                                  // (nose south)
+                }
+                log::infof("[commute] the airfield's staff car park: %d bays, the aisle %zu points", nb, a.size());
+            }
         }
     }
     // THE SERVICE STATION: in by its way into the parking aisle (the site's paths "inpark" and "aisle"), out by
@@ -497,6 +552,17 @@ constexpr Piece kPhone[] = { { 0, { 0.0f, 0.0f, 0.0f }, { 0.074f, 0.154f, 0.009f
                              { 0, { 0.0f, 0.0f, 0.0047f }, { 0.068f, 0.146f, 0.001f }, { 0.10f, 0.14f, 0.20f }, 0.35f } };
 constexpr Piece kTablet[] = { { 0, { 0.0f, 0.0f, 0.0f }, { 0.25f, 0.175f, 0.008f }, { 0.12f, 0.12f, 0.13f }, 0.0f },
                               { 0, { 0.0f, 0.0f, 0.0042f }, { 0.23f, 0.155f, 0.001f }, { 0.12f, 0.17f, 0.24f }, 0.30f } };
+// (2026-12-07, the spotters' viewpoint: binoculars - two barrels along the frame's +y, which the hold turns forward - and a camera
+//  with its lens the same way)
+constexpr Piece kBinoculars[] = { { 1, { -0.034f, 0.0f, 0.0f }, { 0.024f, 0.065f, 0.024f }, { 0.05f, 0.05f, 0.055f }, 0.0f },
+                                  { 1, { 0.034f, 0.0f, 0.0f }, { 0.024f, 0.065f, 0.024f }, { 0.05f, 0.05f, 0.055f }, 0.0f },
+                                  { 0, { 0.0f, -0.015f, 0.0f }, { 0.05f, 0.05f, 0.022f }, { 0.08f, 0.085f, 0.09f }, 0.0f },
+                                  { 1, { -0.034f, 0.068f, 0.0f }, { 0.026f, 0.006f, 0.026f }, { 0.02f, 0.03f, 0.05f }, 0.15f },
+                                  { 1, { 0.034f, 0.068f, 0.0f }, { 0.026f, 0.006f, 0.026f }, { 0.02f, 0.03f, 0.05f }, 0.15f } };
+constexpr Piece kCamera[] = { { 0, { 0.0f, 0.0f, 0.0f }, { 0.14f, 0.075f, 0.10f }, { 0.03f, 0.03f, 0.032f }, 0.0f },
+                              { 0, { 0.035f, 0.0f, 0.062f }, { 0.05f, 0.05f, 0.025f }, { 0.04f, 0.04f, 0.042f }, 0.0f },
+                              { 1, { 0.0f, 0.10f, 0.0f }, { 0.036f, 0.065f, 0.036f }, { 0.06f, 0.06f, 0.065f }, 0.0f },
+                              { 1, { 0.0f, 0.168f, 0.0f }, { 0.038f, 0.004f, 0.038f }, { 0.02f, 0.03f, 0.06f }, 0.2f } };
 inline Thing thing(uint8_t item) {
     switch (npc::Item(item)) {
     case npc::Item::Box: return { kBox, 2 };
@@ -506,6 +572,8 @@ inline Thing thing(uint8_t item) {
     case npc::Item::Toolbox: return { kToolbox, 5 };
     case npc::Item::Phone: return { kPhone, 2 };
     case npc::Item::Tablet: return { kTablet, 2 };
+    case npc::Item::Binoculars: return { kBinoculars, 5 };
+    case npc::Item::Camera: return { kCamera, 4 };
     default: return { nullptr, 0 };
     }
 }
@@ -566,6 +634,19 @@ inline Hold carried(uint8_t item, glm::vec3 C, float drink, float look) {
         h.M = frame(glm::mix(C + glm::vec3(0.16f, -0.32f, -0.12f), C + glm::vec3(0.07f, -0.02f, -0.30f), l), glm::mix(-0.2f, -0.75f, l));
         grip(h, 1, { 0.0f, -0.035f, -0.02f }, { 0.0f, 1.0f, 0.0f }, { 0.0f, 0.0f, 1.0f }, 0.75f);
         h.read = l > 0.5f;
+        break; }
+    case npc::Item::Binoculars:
+    case npc::Item::Camera: {
+        // (up to the eyes in both hands, the barrels or the lens forward - the frame's +y turned to -z; lowered, in the
+        //  right hand at the waist)
+        const float l = look * look * (3.0f - 2.0f * look);
+        const bool cam = item == uint8_t(npc::Item::Camera);
+        const glm::vec3 eyes = C + glm::vec3(cam ? 0.035f : 0.0f, 0.43f, cam ? -0.10f : -0.16f), low = C + glm::vec3(0.17f, -0.30f, -0.12f);
+        h.M = frame(glm::mix(low, eyes, l), glm::mix(-0.6f, -1.5708f, l));
+        if (l > 0.5f) {
+            grip(h, 0, { cam ? -0.02f : -0.058f, cam ? 0.10f : 0.01f, cam ? -0.045f : 0.0f }, { 0.0f, 0.0f, 1.0f }, { cam ? 0.0f : 1.0f, cam ? 0.0f : 0.0f, cam ? 1.0f : 0.0f }, 0.8f);
+            grip(h, 1, { cam ? 0.075f : 0.058f, cam ? 0.0f : 0.01f, 0.0f }, { 0.0f, 0.0f, 1.0f }, { -1.0f, 0.0f, 0.0f }, 0.85f);
+        } else grip(h, 1, { cam ? 0.075f : 0.058f, 0.0f, 0.0f }, { 0.0f, 0.0f, 1.0f }, { -1.0f, 0.0f, 0.0f }, 0.85f);
         break; }
     case npc::Item::Tablet:
     case npc::Item::Clipboard: {
@@ -896,6 +977,13 @@ void VulkanEngine::npc_tick(float dt) {
             // LAST: a site's people are made in the order the sites are added - everybody else keeps the number he had.
             if (!std::getenv("VIBE_NO_POWER") && !npc_->add_site("assets/power/station.nav", places_origin_power()))
                 log::warnf("[npc] assets/power/station.nav missing - nobody at the power station");
+            // THE SPOTTERS' VIEWPOINT (2026-12-07; a place package, assets/places/spotting - its nav is the package's): the caravan's
+            // vendor, spotters with binoculars and cameras at the fence and on the ladders, people at the tables. After the power
+            // station: everybody before keeps his number. VIBE_NO_SPOTTING=1 (or no packages): none.
+            if (!std::getenv("VIBE_NO_SPOTTING") && !std::getenv("VIBE_NO_PLACE_PACKAGES")) {
+                const std::string nav = res::resolve("pkg:spotting/spotting.nav");
+                if (nav.empty() || !npc_->add_site(nav, places::home().origin(spotting::kId, spotting::kAt))) log::warnf("[npc] the spotters' viewpoint's nav (pkg:spotting/spotting.nav) missing - nobody there");
+            }
         }
         // The soldiers' run: from the launch pad along the coast road (on its edge, the side the
         // castle lane leaves it) and up the lane to the castle's car park - and back.
@@ -1123,6 +1211,7 @@ void VulkanEngine::npc_tick(float dt) {
     quarry_place_loads();
     works_place();
     road_fit_log(npc_views_);      // (VIBE_LOG_ROADFIT: medic_world.cpp)
+    views_overlap_check(npc_views_, player_.eye_position());      // (VIBE_LOG_OVERLAP_DRAWN: vehicle_space_world.cpp)
     { CPU_SCOPE("+npc-cars"); npc_cars_place(npc_views_, dt); }
     { npc::cost::Scope cs_(npc::cost::Hits); car_hits_tick(dt); }                     // (cars that strike people: car_hits.cpp)
     // VIBE_LOG_NPC_SMOOTH=1: how evenly the NPC cars' drawn bodies move (2026-12-01, "the ambulances and the
@@ -1990,6 +2079,11 @@ void VulkanEngine::npc_pose(float dt) {
                     // (eased: the board comes up over half a second)
                     const float e0 = glm::clamp(ph / 0.5f, 0.0f, 1.0f), e1 = glm::clamp(((walking ? 3.0f : per * 0.62f) - ph) / 0.5f, 0.0f, 1.0f);
                     if (look > 0.5f && !phone_clip) look = std::min(e0, e1);
+                }
+                if ((item == uint8_t(npc::Item::Binoculars) || item == uint8_t(npc::Item::Camera)) && !act_item) {
+                    // (a spotter: up to the eyes for a while - an aircraft - and down again; never while walking)
+                    const float per = 14.0f + float(a.id % 6u), ph = std::fmod(tl, per), up = per * 0.6f;
+                    look = walking ? 0.0f : glm::clamp(std::min(ph / 0.6f, (up - ph) / 0.6f), 0.0f, 1.0f);
                 }
                 carry::Hold h = carry::carried(item, C, drink, look);
                 auto move = [](carry::Hold& x, const glm::mat4& D) {

@@ -69,7 +69,9 @@ enum Role : uint8_t { Cashier, Cook, Server, Local, Traveller, Runner,
                       // a police car's officer (THE POLICE ON A CALL): in the car, out of sight, until it stands at a scene
                       Officer,
                       // Shoreside's beach (npc/beach_day.h, THE BEACH): its guests, the bartender, the lifeguard
-                      Bather };
+                      Bather,
+                      // the spotters' viewpoint (2026-12-07): at the fence with binoculars or a camera, the caravan's vendor
+                      Spotter, Vendor };
 // What a person of a role wears (npc.h Dress, in bits 4..6 of `look`; the rest of `look` as drawn).
 inline uint8_t dressed(uint8_t look, Role role) {
     const uint32_t h = (uint32_t(look) * 2654435761u) >> 24;          // (0 .. 255, of the person's own byte)

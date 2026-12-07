@@ -46,6 +46,9 @@ void World::Impl::spot_manner(const Place& pl, Task& st, Rng& r) {
     else if (pl.kind == "queue") st.style = 0;                                // (... waiting for a drink)
     else if (pl.kind == "lifeguard") st.style = 4;                             // (... looking out over the water)
     else if (pl.kind == "guard") st.style = r.chance(0.5f) ? 1 : 4;          // (the airfield's gate: arms crossed, or looking down the road)
+    else if (pl.kind == "spotter" || pl.kind == "spotter_hi") st.style = 4;      // (the spotters' viewpoint: looking far, at the runway)
+    else if (pl.kind == "vendor") st.style = 12;                               // (... the caravan's vendor: at the machine, slicing, at the till)
+    else if (pl.kind == "counter") st.style = 0;                               // (... waiting at the hatch)
     else st.style = 7;                                   // (window, terrace, rail, watch, edge: looks at what is there)
     st.aim = pl.aim; st.has_aim = pl.has_aim;
 }
@@ -116,6 +119,17 @@ void World::Impl::think_zone(Agent& a, std::vector<Task>& plan) {
         if (r < 0.56f && zone_stand(a, plan, "marshal", 30.0f, 70.0f)) break;
         zone_stand(a, plan, "tech", 12.0f, 34.0f);
         break;
+    case Spotter:        // (the spotters' viewpoint: at the fence or up a ladder most of the time; a coffee at the caravan, a seat, a word)
+        if (r < 0.38f && zone_stand(a, plan, "spotter_hi", 90.0f, 300.0f)) break;
+        if (r < 0.74f && zone_stand(a, plan, "spotter", 60.0f, 240.0f)) break;
+        if (r < 0.84f && zone_stand(a, plan, "counter", 20.0f, 45.0f)) break;
+        if (r < 0.94f && zone_sit(a, plan, free_in_zone(seats, "spotseat", a.zone), 50.0f, 160.0f)) break;
+        if (zone_stand(a, plan, "group", 30.0f, 90.0f)) break;
+        zone_stand(a, plan, "spotter", 60.0f, 240.0f);
+        break;
+    case Vendor:         // (in the caravan, at the hatch)
+        zone_stand(a, plan, "vendor", 400.0f, 900.0f);
+        break;
     case Drill:          // (stays on the square: a few minutes on one of its places, then another)
         zone_stand(a, plan, "drill", 120.0f, 300.0f);
         break;
@@ -142,7 +156,9 @@ void World::Impl::zone_start(Agent& a) {
                : a.role == Floater ? uint8_t(h < 70 ? Item::Clipboard : h < 130 ? Item::Tablet : h < 190 ? Item::Cup : Item::Phone)
                : a.role == Visitor ? uint8_t(h < 90 ? Item::Phone : Item::None)
                : a.role == Desk ? uint8_t(h < 40 ? Item::Clipboard : Item::None)
-               : a.role == Pilot ? uint8_t(h < 60 ? Item::Clipboard : h < 100 ? Item::Tablet : Item::None) : uint8_t(Item::None);
+               : a.role == Pilot ? uint8_t(h < 60 ? Item::Clipboard : h < 100 ? Item::Tablet : Item::None) 
+               : a.role == Spotter ? uint8_t(h < 110 ? Item::Binoculars : h < 215 ? Item::Camera : Item::Cup)      // (the spotters: binoculars, a camera, now and then a coffee)
+               : uint8_t(Item::None);
     }
     a.b_away = a.b_leave = false;
     if (a.role == Bather && !beach_here(a)) { beach_away(a); return; }      // (THE BEACH: not his hours - he is at home)

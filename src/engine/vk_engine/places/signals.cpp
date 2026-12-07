@@ -51,7 +51,7 @@ struct Signals {
     std::vector<Sig> sigs;
     npc::TrafficCentre& centre = srv_world().centre;      // (the server module's world: its Server steps it on the host, a client is told its phases - src/server)
     float dt = 0.0f, t_report = 0.0f;
-    int   last = -1;
+    std::vector<int> last;      // (per junction: its phase and stage as last logged)
     int light(const Sig& s) const { return centre.light(s.junction, s.approach); }      // 0 green, 1 amber, 2 red
 };
 Signals& S() { static Signals s; return s; }
@@ -263,13 +263,6 @@ void VulkanEngine::signals_setup() {
     }
     if (sig_off()) return;
     struct In { glm::vec2 stop, f; float lane, verge; int group; };
-    const In ins[3] = {
-        // (18 m back: the turns in and out sweep through both lanes within ~14 m of the middle - a bar nearer
-        //  than that stood in the way of the cars that had green)
-        { jc - d_sb * 18.0f, d_sb, 1.9f, 3.1f, 0 },                    // southbound, north of the junction
-        { jc + d_sb * 18.0f, -d_sb, 1.9f, 3.1f, 0 },                   // northbound, south of it
-        { t_at, t_dir, 1.5f, 2.7f, 1 },                                // out of the side road
-    };
     std::vector<CastleMeshGpu> proto, lamp[3], line;
     load("assets/signal/stopline.mesh", line);
     load("assets/signal/signal.mesh", proto);
@@ -277,8 +270,19 @@ void VulkanEngine::signals_setup() {
     load("assets/signal/lamp_y.mesh", lamp[1]);
     load("assets/signal/lamp_g.mesh", lamp[2]);
     if (proto.empty() || lamp[0].empty() || lamp[1].empty() || lamp[2].empty()) { log::warnf("[signals] assets/signal is incomplete - no traffic lights"); return; }
-    npc::TcJunction J; J.name = "tower"; J.centre = jc; J.box_r = 10.0f; J.n_phase = 2;
+    // A T JUNCTION WITH LIGHTS: a highway (d_sb: its southbound way) and a side road coming in (t_at: its point 11 m
+    // from the middle, t_dir: toward it; side_lane: its lanes' distance from its middle); `group`: the phase of each
+    // approach - southbound, northbound, out of the side road.
     static const char* an[3] = { "southbound", "northbound", "side road" };
+    auto junction = [&](const char* name, glm::vec2 jc, glm::vec2 d_sb, glm::vec2 t_at, glm::vec2 t_dir, float side_lane, const int (&group)[3]) {
+    const In ins[3] = {
+        // (18 m back: the turns in and out sweep through both lanes within ~14 m of the middle - a bar nearer
+        //  than that stood in the way of the cars that had green)
+        { jc - d_sb * 18.0f, d_sb, 1.9f, 3.1f, group[0] },             // southbound, north of the junction
+        { jc + d_sb * 18.0f, -d_sb, 1.9f, 3.1f, group[1] },            // northbound, south of it
+        { t_at, t_dir, side_lane, side_lane + 1.2f, group[2] },        // out of the side road
+    };
+    npc::TcJunction J; J.name = name; J.centre = jc; J.box_r = 10.0f; J.n_phase = 1 + std::max({ group[0], group[1], group[2] });
     for (int a = 0; a < 3; ++a) {
         npc::TcApproach A; A.name = an[a]; A.dir = ins[a].f; A.phase = ins[a].group;
         A.stop = ins[a].stop + right_of(ins[a].f) * ins[a].lane;
@@ -313,10 +317,36 @@ void VulkanEngine::signals_setup() {
         for (int k = 0; k < 3; ++k) sig_lamp_.push_back(place(lamp[k]));      // (per light: red, amber, green)
         world_.aabbs.push_back({ s.foot - glm::vec3(0.16f, 0.0f, 0.16f), s.foot + glm::vec3(0.16f, 6.2f, 0.16f) });      // (the pole is solid)
         log::infof("[signals] a light at (%.0f, %.1f, %.0f) for the %s, its stop line at (%.0f, %.0f)", s.foot.x, s.foot.y, s.foot.z,
-                   in.group == 0 ? "highway" : "side road", lane_c.x, lane_c.y);
+                   an[s.approach], lane_c.x, lane_c.y);
         srv_world().lights.push_back({ s.foot, s.bar, s.yaw, s.junction, s.approach, false });      // (the same list, for the server module: light k is light k)
         G.sigs.push_back(std::move(s));
     }
+    };
+    junction("tower", jc, d_sb, t_at, t_dir, 1.5f, { 0, 0, 1 });
+    // THE AIRFIELD'S MOUTH on the coast road (2026-12-07, the owner: "the entrance to the airfield is causing major
+    // traffic jams. add traffic lights. same intersection as at the skyscraper"). The cause (VIBE_LOG_JAM with
+    // VIBE_JAM_AT at the mouth): those who live at the airfield come home from the south and turn LEFT into it across
+    // the southbound lane; each gave way there, in the one northbound lane, and the northbound traffic stood behind
+    // it, and the side road's way out waited for gaps in both ways. The tower's two phases (the highway, then the side
+    // road) measured best: the longest stand at the mouth 66 s -> 31 s (docs/ARCHITECTURE.md "The airfield round"). Split
+    // phases (northbound with the way out, then southbound: the left turn never opposed) were tried and measured worse -
+    // a southbound car caught in the middle at the change held the way out. VIBE_NO_AIRFIELD_SIGNALS=1: no lights there.
+    if (!std::getenv("VIBE_NO_AIRFIELD_SIGNALS") && !std::getenv("VIBE_NO_AIRFIELD"))
+        for (const highway::Junction& M : highway::junctions()) {
+            if (!M.on || M.kind != highway::Junction::kMouth || M.tag != highway::Junction::kTagAirfield) continue;
+            const std::vector<glm::vec3>& C = highway::line_points(0);
+            size_t ci = 0; float cd = 1e30f;
+            for (size_t i = 0; i < C.size(); ++i) { const float d = glm::distance(xz(C[i]), M.j); if (d < cd) { cd = d; ci = i; } }
+            if (C.size() < 8 || cd > 30.0f) break;
+            ci = std::clamp<size_t>(ci, 1, C.size() - 2);
+            glm::vec2 sb = glm::normalize(xz(C[ci + 1]) - xz(C[ci - 1]));
+            if (sb.y < 0.0f) sb = -sb;
+            const glm::vec2 into = -glm::normalize(M.w);                 // (M.w: the way the side road leaves the highway)
+            static const int kSplit[3] = { 1, 0, 0 }, kTower[3] = { 0, 0, 1 };
+            const bool tower_like = std::getenv("VIBE_AIRFIELD_LIGHTS_SPLIT") == nullptr;      // VIBE_AIRFIELD_LIGHTS_SPLIT=1: the airfield's lights in split phases (northbound with the way out, then southbound) instead of the tower's two (the highway, then the side road) - measured worse, kept to compare
+            junction("airfield", M.j, sb, M.j - into * 11.0f, into, 2.5f, tower_like ? kTower : kSplit);
+            break;
+        }
 }
 
 // (npc_tick, before the space is filled) the step the centre runs by. VIBE_NPC_FAST (tests): the world runs
@@ -337,10 +367,14 @@ void VulkanEngine::signals_space(npc::VehicleSpace& V) {
     srv().step_lights(G.dt);
     static const bool lg = std::getenv("VIBE_LOG_SIGNALS") != nullptr, lt = lg || std::getenv("VIBE_LOG_TRAFFIC") != nullptr;
     if (lg) {
-        const npc::TcJunction& J = G.centre.junctions()[0];
+        const auto& JS = G.centre.junctions();
+        G.last.resize(JS.size(), -1);
+        for (size_t j = 0; j < JS.size(); ++j) {
+        const npc::TcJunction& J = JS[j];
         const int now = J.phase * 4 + J.stage;
-        if (now != G.last) { static const char* nm[3] = { "green", "amber", "all red" }; log::infof("[signals] %s: phase %d %s (%s; queues %d %d %d, %d in the middle, longest green %.0f s)", J.name.c_str(), J.phase, nm[J.stage], J.why, J.app[0].queued, J.app[1].queued, J.app[2].queued, J.box, double(J.max_green)); }
-        G.last = now;
+        if (now != G.last[j]) { static const char* nm[3] = { "green", "amber", "all red" }; log::infof("[signals] %s: phase %d %s (%s; queues %d %d %d, %d in the middle, longest green %.0f s)", J.name.c_str(), J.phase, nm[J.stage], J.why, J.app[0].queued, J.app[1].queued, J.app[2].queued, J.box, double(J.max_green)); }
+        G.last[j] = now;
+        }
     }
     G.t_report += G.dt;
     if (G.t_report >= 30.0f) { const std::string r = G.centre.report(G.t_report); G.t_report = 0.0f; if (lt) log::infof("[traffic] %s", r.c_str()); }

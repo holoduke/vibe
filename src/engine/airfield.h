@@ -56,13 +56,23 @@ constexpr float kPaved[kPavedN][4] = {
     { 1050.0f, -460.0f, 1310.0f, -440.0f },    // the parallel taxiway
     { 1070.0f, -570.0f, 1300.0f, -460.0f },    // the apron
     { 1300.0f, -436.0f, 1505.0f, -424.0f },    // the road from the gate (in through the base; its last 18 m to the coast road lie on the ground: airfield.cpp)
-    { 1300.0f, -488.0f, 1440.0f, -436.0f },    // the car park and the forecourt of the tower and the operations building
+    { 1300.0f, -490.6f, 1440.0f, -436.0f },    // the car park and the forecourt of the tower and the operations building (to its slab: 2026-12-07)
     // ... and under the buildings' floors (2026-11-29: a floor is 20 cm over the terrace, and the
     // ground's close relief - rills, clods, stones to 17 cm - and its plants came up through it)
     { 1139.0f, -616.0f, 1217.0f, -570.0f },    // the hangar
     { 1349.6f, -513.4f, 1430.4f, -490.6f },    // the operations building
     { 1433.0f, -421.0f, 1448.0f, -410.0f },    // the guard house
 };
+// THE STAFF CAR PARK on the forecourt (2026-12-07; tools/airfield/make_airfield.py staff_car_park - KEEP IN STEP).
+// Model space (X east, Y north from the origin below; game x = kOriginX + X, z = kOriginZ - Y): one way round - in
+// from the road's lane in at X kStaffInX (the east end), north to the aisle at Y kStaffAisleY, west along it, out at X
+// kStaffOutX to the lane out: the way out crosses the lane in DOWNSTREAM of the way in, where no queue for the car
+// park stands (in at the west end and out at the east, the first layout, the way out crossed that queue and locked). kStaffBays bays a row from X kStaffBay0 every kStaffPitch, the north row's noses north, the south
+// row's south, kStaffRow from the aisle's middle; none in the north row within 2 m of X kStaffWalkX (the walk to
+// the operations building's door). The commuters who live at the airfield park here (npc_world.cpp).
+constexpr float kStaffAisleY = 12.0f, kStaffInX = 210.0f, kStaffOutX = 128.0f, kStaffRow = 5.25f;
+constexpr float kStaffBay0 = 138.0f, kStaffPitch = 2.6f, kStaffWalkX = 189.1f;
+constexpr int kStaffBays = 24;
 // What the formula needs to look at all (terrace + blend): x0, z0, x1, z1.
 constexpr float kBox[4] = { 40.0f, -685.0f, 1570.0f, -190.0f };
 // The model's origin (tools/airfield/make_airfield.py: everything of the base is laid out from

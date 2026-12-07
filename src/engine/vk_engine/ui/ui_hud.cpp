@@ -151,6 +151,7 @@ void VulkanEngine::build_hud_ui() {
     wdoor_hud();                        // a door within reach: the key and what it does (doors.cpp)
     sleep_hud();                        // a bed within reach: the key; in bed: the dark, the night that passed (player/sleep.cpp)
     stdet_hud();                        // the jukebox: the key for the next record, what plays (station_detail.cpp)
+    spot_hud();                         // the spotters' caravan: the key to buy, what was bought (spotting.cpp)
 
     // EDIT MODE banner — centered top, bright orange, impossible to
     // miss. Earlier issue: user pressed E by accident (next to D walk

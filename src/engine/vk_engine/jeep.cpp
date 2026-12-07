@@ -65,6 +65,7 @@
 #include "engine/machine_drive.h"           // (2026-12-05: the roller's articulated front half, a third axle drawn - the machines as cars)
 #include "engine/world_places.h"            // (the airfield's origin: its vehicles' places)
 #include "engine/airfield.h"                // (airfield::kOriginX ...: the same)
+#include "engine/spotting.h"                // (the spotters' viewpoint: its parked cars)
 
 #include <glm/gtc/matrix_transform.hpp>
 #include <imgui.h>
@@ -773,6 +774,22 @@ void VulkanEngine::init_jeep() {
             else if (s.kind == "truck") add("assets/truck", { 0.17f, 0.19f, 0.10f }, truck, -1.0f, -15);
             if (jeep_all_.size() > before)      // (game x = origin x + x, z = origin z - y; the heading from +y toward +x is the car's -yaw)
                 g_spot_cars.push_back({ jeep_all_.back(), glm::vec3(base.x + s.x, base.z - s.y, -s.hd) });
+        }
+    }
+    // THE SPOTTERS' CARS (2026-12-07, the owner: "a parking spot ... park a few NPC cars"): three players' cars in the bays
+    // of the spotters' viewpoint at the hill track's end (engine/spotting.h kBays; the place is a package) - enterable,
+    // driven, solid and sent over the network as every players' car is; their models are shared with the other cars of
+    // their kind (car_part_key). After every other car: the ones before keep their numbers. VIBE_NO_SPOTTING=1: none.
+    if (!std::getenv("VIBE_NO_SPOTTING") && !std::getenv("VIBE_NO_HILL_TRACK")) {
+        const glm::vec3 at = places::home().origin(spotting::kId, spotting::kAt);
+        struct Parked { const char* dir; glm::vec3 paint; int bay; };
+        const Parked cars[] = { { "assets/estate", { 0.10f, 0.20f, 0.36f }, 0 }, { "assets/hatchback", { 0.62f, 0.63f, 0.62f }, 1 }, { "assets/saloon", { 0.30f, 0.05f, 0.04f }, 3 } };
+        for (const Parked& p : cars) {
+            const size_t before = jeep_all_.size();
+            const bool hatch = std::strstr(p.dir, "hatchback") != nullptr, est = std::strstr(p.dir, "estate") != nullptr;
+            add(p.dir, p.paint, hatch ? std::function<void(PhysicsWorld::VehicleDesc&)>(hatchback) : est ? std::function<void(PhysicsWorld::VehicleDesc&)>(estate) : std::function<void(PhysicsWorld::VehicleDesc&)>(saloon), -1.0f);
+            if (jeep_all_.size() > before)
+                g_spot_cars.push_back({ jeep_all_.back(), glm::vec3(at.x + spotting::kBays[p.bay].x, at.z + spotting::kBays[p.bay].y, -spotting::kBayYaw) });      // (a car's yaw turns the other way: east is -pi/2)
         }
     }
     g_mesh_file_cache_on = false; g_mesh_file_cache.clear(); g_body_cut_cache.clear();

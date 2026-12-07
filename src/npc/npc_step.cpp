@@ -472,8 +472,25 @@ void World::Impl::show(View& v, size_t i, bool stepped, int every) {
     s.hidden = v.hidden; s.kind = v.kind; s.act = uint8_t(v.act); s.sit = sit;
     if (s.n > 1) {
         const float f = std::min(1.0f, float(s.k) / float(s.n));
-        v.pos = glm::mix(s.from, s.to, f);
-        v.yaw = wrap_pi(s.yaw_from + wrap_pi(s.yaw_to - s.yaw_from) * f);
+        const glm::vec3 shown_p = glm::mix(s.from, s.to, f);
+        const float shown_y = wrap_pi(s.yaw_from + wrap_pi(s.yaw_to - s.yaw_from) * f);
+        // NEVER SHOWN IN ANOTHER VEHICLE (2026-12-07, the owner: "some cars can ghost through other cars. tow trucks for
+        // example"). A car stepped every few steps (THE BRAIN: MEDIUM 0.2 s, FAR 1 s) is shown moving over its interval
+        // from where it was toward where it is - behind its true place by up to a second. Every vehicle of the other
+        // systems (a recovery truck, an ambulance, a lorry, a player's car) is shown where it IS: one that came up behind
+        // such a car, at its gap to the true place, was drawn through the lagging one. The one space knows every
+        // vehicle's true outline: a car whose shown outline would overlap another vehicle's is shown where it is.
+        bool clash = false;
+        if (space && v.kind == Kind::Car && !v.hidden && f < 1.0f && glm::distance(shown_p, s.to) > 0.3f) {
+            const uint32_t self = i < agents.size() ? vs_key_of(agents[i]) : vs_key(VSys::Commute, uint32_t((i - size_t(kMaxAgents)) / 2));
+            const CarKindInfo& ck = kCarKind[car_kind(v.look)];
+            const VBox me = vs_box(self, shown_p, shown_y, ck.half_l * kVsBodyL, ck.half_w * kVsBodyW);
+            std::vector<const VBox*> nb;
+            space->around(glm::vec2(shown_p.x, shown_p.z), std::max(me.hl, me.hw) + kVsMaxHalf * 1.42f + 0.5f, nb);
+            for (const VBox* o : nb) if (o->key != self && !(o->flags & kVsPerson) && vs_gap(me, *o) < -0.05f) { clash = true; break; }
+        }
+        if (clash) { s.from = s.to; s.yaw_from = s.yaw_to; s.k = s.n; }      // (snapped: from here on it is shown where it is)
+        else { v.pos = shown_p; v.yaw = shown_y; }
     }
 }
 

@@ -112,7 +112,7 @@ place airfield_paving
   shape rect 1050 -460 1310 -440      # the parallel taxiway
   shape rect 1070 -570 1300 -460      # the apron
   shape rect 1300 -436 1505 -424      # the road from the gate
-  shape rect 1300 -488 1440 -436      # the car park and the forecourt
+  shape rect 1300 -490.6 1440 -436    # the car park and the forecourt (to the operations building's slab: 2026-12-07)
   shape rect 1139 -616 1217 -570      # the hangar's floor
   shape rect 1349.6 -513.4 1430.4 -490.6      # the operations building's
   shape rect 1433 -421 1448 -410      # the guard house's

@@ -127,7 +127,7 @@ struct RaceGame {
     mg::Config cfg;
     mg::Machine M;
     glm::vec2 circle{0.0f};
-    long long cash = 0;
+    long long cash = mg::kPocketMoney;      // (one wallet: player_cash(), below - the spotters' caravan takes from it)
     const race_track::Track* T = nullptr;
     race::Course C;
     std::vector<race_track::Slot> slots;
@@ -939,6 +939,9 @@ void VulkanEngine::minigame_views(std::vector<npc::View>& views) {
     views.push_back(car);
 }
 
+// THE PLAYER'S CASH (2026-12-07): the race's prizes and what is bought (the spotters' caravan: spotting.cpp) - one wallet.
+long long& player_cash() { return g.cash; }
+
 // ---------------------------------------------------------------------------------------------------------------
 // THE HUD
 void VulkanEngine::minigame_hud() {
@@ -946,7 +949,7 @@ void VulkanEngine::minigame_hud() {
     static const bool no_hud = std::getenv("VIBE_SHOT_NO_HUD") != nullptr;
     if (no_hud) return;
     const float away = glm::distance(xz(player_.position), g.circle);
-    if (away > 900.0f && g.cash == 0) return;
+    if (away > 900.0f && g.cash == mg::kPocketMoney) return;
     ImDrawList* dl = ImGui::GetForegroundDrawList();
     const ImVec2 disp = ImGui::GetIO().DisplaySize;
     const float s = std::clamp(disp.y / 1080.0f, 0.6f, 2.5f);
@@ -960,7 +963,7 @@ void VulkanEngine::minigame_hud() {
     const bool solo = !(net_ && !net_->players().empty());
     char b[160];
     // THE CASH (once there is any, or at the track)
-    if (g.cash > 0 || away < 120.0f) {
+    if (g.cash != mg::kPocketMoney || away < 120.0f) {
         std::snprintf(b, sizeof(b), "CASH  %s", mg::cash_text(g.cash).c_str());
         const ImVec2 ts = size_of(f0, 26.0f * s, b);
         const ImVec2 p(disp.x - ts.x - 34.0f * s, 150.0f * s);

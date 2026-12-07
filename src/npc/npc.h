@@ -58,7 +58,7 @@ constexpr float kActTime[7] = { 0.0f, 3.2f, 2.6f, 3.6f, 3.4f, 1.7f, 1.6f };     
 // WHAT PEOPLE CARRY (View::item: the low four bits are in the hands, the high four what this person
 // has set down where it is - on the table in front of its seat, on its desk, on the floor beside
 // it: item_place). The renderer has the meshes and the holds (npc_world.cpp "WHAT THEY CARRY").
-enum class Item : uint8_t { None = 0, Box = 1, Clipboard = 2, Cup = 3, Bag = 4, Toolbox = 5, Phone = 6, Tablet = 7 };
+enum class Item : uint8_t { None = 0, Box = 1, Clipboard = 2, Cup = 3, Bag = 4, Toolbox = 5, Phone = 6, Tablet = 7, Binoculars = 8, Camera = 9 };      // (8, 9: the spotters', 2026-12-07)
 // Where somebody sets a thing down from where it is: `pos` / `yaw` of a seat (its top, the way it
 // faces) or of where it stands. kind: 0 the floor beside (a spot), 1 the table in front of a
 // seat (or the counter in front of a stool), 2 a desk (`desk_keys`: the keyboard's middle),
@@ -171,9 +171,15 @@ struct CommuteSetup {
     // first, the aisle lane it is reached from), the walk from the car park to the lobby (a line of
     // points: a driver walks from his bay to the aisle, along the aisle to this line, along it to its
     // end) and where people go in (the last point: they are inside there).
-    struct Bay { glm::vec3 p{0.0f}; float yaw = 0.0f; int aisle = -1; };
+    // A HOME'S OWN CAR PARK (2026-12-07, the airfield's staff car park): a bay with `home` >= 0 belongs to that
+    // home, not to the tower. A commuter of a home that has such bays drives home INTO one of them, gets out and
+    // walks to his door (`walk` >= 0: the line walks[walk], ending inside the door; -1: `walk` above) and is home;
+    // his car stands there until nobody sees it, then it is gone. He leaves home the same way round: out of the
+    // door to a car standing in a free bay (put there unseen) - or, when none can be, from the garage as before.
+    struct Bay { glm::vec3 p{0.0f}; float yaw = 0.0f; int aisle = -1; int home = -1; int walk = -1; };
     std::vector<Bay>       bays;
     std::vector<glm::vec3> walk;
+    std::vector<std::vector<glm::vec3>> walks;
 };
 
 // THE BEACH GUESTS' CARS (World::set_beach_cars; npc/beach_cars.h has the geometry, npc_beach.cpp the driving).

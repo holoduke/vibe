@@ -197,6 +197,8 @@ its local variables and are not self-contained.
 | The nuclear power station (cooling towers, reactors, hall, switchyard, fences, the gate's lock; its place, road, steam, guards) | model: `tools/power/make_station.py` (+ `power_lib.py`); place: `engine/power_station.h` + `power_station` in `assets/world/home.places`; engine: `vk_engine/places/power_station.cpp` (materials `kPMats`, streaming, `power_fx`); its road: `highway.cpp build_power_road`; its booms: `gates.cpp`; its people: `assets/power/station.nav` - section "The power station and the power lines" |
 | A power line (where it runs, a new line, a substation); the towers' rule, spans, clearances; how wires are drawn | data: `assets/world/home.powerlines`; rules: `engine/power_line.h` (`parse`, `place`, `Catenary`, `rule_of`; tests `[power]`); towers, yards: `tools/power/make_pylons.py`; engine: `vk_engine/places/power_lines.cpp` (`power_lines_fx`: the ribbons; `kWirePx`, `kWireReach`), `shaders/fx_ribbon.frag` kind 16 |
 | The airfield (runway, hangar, tower, operations building, gate, fence; its ground, people, based aircraft) | model: `tools/airfield/make_airfield.py`; place and ground: `engine/airfield.h` + `shaders/world_map.glsl wm_airfield` (keep in step); engine: `vk_engine/places/airfield.cpp` - section "The airfield" |
+| The plane spotters' viewpoint at the hill track's end (the food caravan, buying at its counter, the spotters, the parked cars) | a place PACKAGE: `assets/places/spotting/` (made by `tools/spotting/make_spotting.py`: model, sidecar, nav, level block); numbers both sides need: `engine/spotting.h` (tests `[spotting]`); behaviour: `vk_engine/places/spotting.cpp` (E at the counter, the HUD, the one wallet `player_cash()` in `race_game.cpp`); people: `npc_world.cpp` (add_site of the package's nav), roles `Spotter` / `Vendor` and items `Binoculars` / `Camera` (`npc_people.cpp`, `npc_world.cpp` carry::); cars: `jeep.cpp` "THE SPOTTERS' CARS" - section "The airfield round (2026-12-07)" |
+| The airfield's staff car park (commuters who live there park and walk to the operations building, the tower, the hangar) | layout: `engine/airfield.h` kStaff* + `make_airfield.py staff_car_park` (keep in step); lanes, bays, walks: `npc_world.cpp commute_setup`; a home's own car park: `npc/commute.cpp` "HOME'S OWN CAR PARK" (`CommuteSetup::Bay::home`, tests `[staff]`) |
 | Loading screen | "The loading screen" below: `loader_screen.cpp`, `loader_early.cpp`, `engine/load_progress.h`; art in `assets/loader/` made by `tools/splash/make_splash.py` |
 | Key bindings and the controller | `src/engine/window.cpp` (`Action`, `InputBindings`: reads keys, mouse and gamepad into one `InputFrame`; the controller's layout per mode - on foot, driving, flying - `game/pad_map.h`), `vk_engine.cpp` `run()` (acts on it), `ui_menu.cpp` Controls tab (rebinding; saved as `bind_key_*` / `bind_pad_*`) |
 
@@ -6466,3 +6468,153 @@ about 3 MB with their levels and ray-tracing structures).
   counts, `engine/bake_octaves.h`) is followed level by level and redrawn in place.
 - **RULE: a second copy of a model shares the first one's GPU geometry** until it is changed (cars: `car_part_key`; the NPC
   pool always did).
+
+## The airfield round (2026-12-07): the spotters' viewpoint, lights at the mouth, the forecourt's floor, the staff car park, tow trucks
+
+The owner, five items (agent "airfield"): (18) "the other dirt road near the airfield has a dead end. that's good. at the dead
+end make a plane-spotting location: a little take-away caravan where you can buy something, a parking spot, some people
+spotting etc. make it high quality." (20) "the entrance to the airfield is causing major traffic jams. add traffic lights.
+same intersection as at the skyscraper." (21) "the ground is coming through the floor in front of the airfield entrance
+building." (25) "on the airfield cars are driving to the airplanes. not good. add a car park where cars park and people walk
+to their offices or hangars." (26) "some cars can ghost through other cars. tow trucks for example." **Protocol 46.**
+
+### The plane spotters' viewpoint (item 18)
+
+- **Where**: the hill track (`highway.cpp build_hill_track`, "The hill track") ends on the saddle above the airfield at
+  (1069, 98, -163); the runway lies 32 m below, 150 m north. The place: a level GRAVEL TERRACE at 98 m north of the track's
+  end, x 1052.5 .. 1088, z -198 .. -165.5, its north edge on the brow (`ground flat 98 blend 16 north 9`, and the ground 40 cm
+  down under the gravel - `spotting_paving`, as every paved place).
+- **A place package** (the rule of the engine round): `assets/places/spotting/` - `place.pkg` (a working copy: no checksums),
+  `spotting.places`, `spotting.mesh` (27 000 triangles; groups `<zone>.<material>`, the menu's letters, the cups, the bulbs
+  as fine detail `d40_` / `d60_`), `spotting.col` (61 boxes, 5 lamps, 3 roofs, the gravel and the viewing step as walks - no
+  grass), `spotting.nav`. All made by `tools/spotting/make_spotting.py` (`blender -b --python ...`, 3 s). The places stream
+  gives it its far version and levels; nothing of it is loaded by code of its own.
+- **What stands there**: a food caravan "FINAL APPROACH" (cream over mint, rounded roof and ends, chrome trim; its serving
+  hatch to the east with the flap raised on struts and a red-and-white scalloped canvas awning on two poles; a stainless
+  counter outside on brackets, a coffee machine, a hot plate, a till and cups inside, shelves of tins, a fridge, a light strip;
+  windows, a door with two alu steps; two wheels in arches, an A-frame drawbar with a jockey wheel and two gas bottles, corner
+  steadies on pads), a chalkboard MENU with its prices beside the hatch (engine/spotting.h `kMenu` - keep in step), an
+  A-board "OPEN", three bar stools; four picnic tables (one under a parasol), two benches facing the runway, three litter
+  bins, two portable toilets, a water butt; the fence on the brow (timber posts and rails, a handrail to lean on, weld mesh
+  behind), two alu step ladders and a raised timber viewing step at it, an information board ("RUNWAY 09 / 27"), a windsock;
+  the parking: four bays nose east with sleeper wheel stops and posts, a P sign, a lamp; a sign at the way in ("SPOTTERS'
+  VIEWPOINT" under an aircraft cut-out); festoon lights from the caravan to two poles over the tables.
+- **Buying** (`vk_engine/places/spotting.cpp`, numbers `engine/spotting.h`, tests `[spotting]`): on foot within 2.6 m of the
+  counter the HUD offers "E  BUY COFFEE $3"; E buys it - the price comes off THE ONE WALLET, the race game's cash
+  (`player_cash()` in `race_game.cpp`; it now starts with `mg::kPocketMoney` = $20, so there is something to spend before a
+  race is won; the race's CASH panel shows when the cash is not the pocket money) - "YOU BOUGHT A COFFEE - $3" for four
+  seconds, and the next press offers the next thing on the board. Too little cash: it says so, nothing is taken. Each
+  machine's own (not replicated).
+- **Its people** (`npc_world.cpp`: the package's nav added to the NPC world as every site, LAST - everybody else keeps his
+  number): a VENDOR in the caravan (new role `Vendor`, the bartender's clips: the machine, slicing, the till), SPOTTERS (new
+  role `Spotter`) on three of every four places at the fence, on both ladders and on the step: looking far toward the runway
+  (the spot's aim), most with BINOCULARS or a CAMERA (new items 8 and 9, `npc::Item`; drawn from the box and the cylinder,
+  `carry::kBinoculars` / `kCamera`, held at the waist in the right hand and raised to the eyes in both hands 60 % of the time),
+  some with a coffee; now and then one goes to the counter, a picnic seat or a group. Up to 19 people: **`npc::kMaxAgents`
+  336 -> 366** (the world was full - at 330 then, 336 since the beach's cars - the viewpoint's people were not made at all).
+- **Its cars**: three PLAYERS' cars (an estate, a hatchback, a saloon) in its bays (`jeep.cpp` "THE SPOTTERS' CARS", after
+  every other car): enterable, driven, solid, on the network; their models are shared with the other cars of their kind.
+- Hooks: `VIBE_NO_SPOTTING=1` (no people, no cars; the package's model stays - `VIBE_NO_PLACE_PACKAGES=1` takes it),
+  `VIBE_TEST_SPOT_BUY=<frame>[,<n>]` (n purchases from that frame on). (A screenshot never shows the HUD - the prompt and the "YOU BOUGHT" line were checked in the log: `[spotting]`.)
+
+### The ground through the floor before the operations building (item 21)
+
+- **Found** (`airfield_floor_before.png`, from the forecourt toward the lobby's door): green clods and grass in a dark band between the
+  forecourt and the building. **The cause**: the forecourt's paving (`make_airfield.py apron_things`) ended at Blender Y 38
+  (game z -488) and the building's slab begins at OY0 - 0.4 = 40.6 (z -490.6): a 2.6 m strip right before the door was bare
+  terrace, and as the ground's sunk rectangles (`kPaved` / `home.places airfield_paving`) ended at the same lines it was not
+  sunk either - its close relief and its plants came up there. **Fixed by its rule**: the forecourt is paved up to the slab
+  (`paving(CONC, 100, -14, 240, OY0 - 0.4)`, its drive pad too) and its sunk rectangle runs to z -490.6 in BOTH lists
+  (`airfield.h kPaved[6]`, `home.places`). `airfield_floor_after.png`: concrete up to the step, nothing through it.
+
+### The staff car park (item 25)
+
+- **Why cars drove to the aircraft**: 80 % of the commuters LIVE at the airfield (`npc_world.cpp commute_setup`, the home
+  "airfield", share 0.8) - their "garage" was the end of the base's road, x 1312, at the corner of taxiway A and the apron.
+  Every car that came home drove up to there and stood until nobody saw it; every car that left appeared there.
+- **Now: a home may have a car park of its own** (`npc.h CommuteSetup::Bay::home` / `walk`, `CommuteSetup::walks`;
+  `npc/commute.cpp` "HOME'S OWN CAR PARK"; test `[npc][commute][staff]`): a commuter of such a home drives home INTO one of
+  its bays (reserved when he leaves work, `Car::bay2`), gets out, walks to his door and is home - his car stands in the bay
+  while anybody sees it (`kWatch`, 160 m), then it is gone. He leaves home from his car when it still stands there (out of his door to it,
+  backs out - one at a time within 11 m, and only with nobody driving the aisle within 12 m of where he backs to: LOOK
+  BEFORE YOU BACK OUT, which the tower's car park now has too), else from the garage as before (a car put into a free bay for
+  him to walk out to doubled the moves in the one aisle - at the airfield's rate it locked). A home whose car park is full
+  (or that has none) uses its garage as before. A car parked at home can be taken by a player (`can_take`).
+- **The airfield's**: on the forecourt between the road and the operations building (`airfield.h kStaff*`,
+  `make_airfield.py staff_car_park` - keep in step): one way round - IN at X 210 (a right turn off the lane in), WEST along the
+  aisle at Y 12, OUT at X 128 (a left turn across the lane in, onto the lane out - it gives way). 46 bays (two rows of 24 at
+  2.6 m, nose first, sleeper-style wheel stops, painted lines; a gap in the north row for the walk to the lobby, a zebra
+  across the aisle), one-way arrows, "STAFF" on the way in, a STAFF PARKING sign, two lamps. Their people walk to the
+  operations building's lobby (the bays east of X 166), the tower's door (X 152 .. 166) or the hangar's door across the apron
+  (the west end) and go in. The garage, for a full car park only, is the road's end at x 1322 (not 1312 by the taxiway).
+  The crash tender that stood in the south row stands west of it now (`make_vehicles.py` SPOTS, `vehicles.spots`).
+- **The first layout locked**: in at the west end and out at the east one, the way out crossed the lane in where the queue
+  for the car park stood - the queue waited for the aisle, the aisle for the way out, the way out for the queue
+  (`af_jam1`: a commuter on the way out stood 105 s). Out DOWNSTREAM of the way in, no queue stands where it crosses.
+- `VIBE_NO_STAFF_PARK=1`: as before (the garage by the taxiway).
+
+### Traffic lights at the airfield's mouth (item 20)
+
+- **The same junction as the tower's** (`signals.cpp`: the tower's code became `junction(name, centre, southbound way,
+  side road's point 11 m in, its way in, its lane's offset, phase of each approach)`, called for "tower" and for "airfield" -
+  the coast road's `Junction kMouth` with `kTagAirfield`): three poles with mast arms, stop lines 18 m back on the coast road
+  and 11 m in on the side road, the red bars for every system, the traffic centre's phases (the highway, then the side
+  road), its report (`VIBE_LOG_TRAFFIC`), replicated by name as every light. The airfield's turns on the commuters' graph
+  give way only without lights (`npc_world.cpp`, `base-mouth-out`; the left turn in still gives way to the oncoming lane).
+  `VIBE_NO_AIRFIELD_SIGNALS=1`: no lights there. `VIBE_LOG_SIGNALS` logs every junction now (it logged the first only).
+- **Measured** (the jam meter at the mouth - new `VIBE_JAM_AT=<x>,<z>[;...]`: vehicles standing within 150 m of a place,
+  every 10 s - with `VIBE_NPC_FAST=4`, the eye 50 m north-east of the mouth at 17:30, 14 000 frames = 650 s of NPC time,
+  one run each; through-put: the scanner's second boom and the way out's boom rising, `VIBE_LOG_GATES`):
+
+  | run | mean standing | most | longest stand | in through the gate | out |
+  |---|---|---|---|---|---|
+  | before (no lights, the garage by the taxiway) | 4.8 | 19 | 66 s | 40 | 73 |
+  | split phases + first staff car park (in at the west end) | 9.9 | 29 | 121 s | 40 | 44 |
+  | ... car park in at the east end | 17.7 | 31 | 570 s | 27 | 44 |
+  | ... + look before you back out, footpaths, leave by the garage | 6.8 | 24 | 178 s | 26 | 72 |
+  | **the tower's phases (as delivered)** | **6.7** | **20** | **31 s** | **42** | **64** |
+
+  Traced on the way: the left turn in gave way in the single northbound lane with the northbound traffic queued behind it
+  (before); the staff car park's aisle locked (two cars backing out across the aisle into each other; a car backing out
+  and one driving the aisle; drivers walking the aisle behind a car that backs) and its queue ran back over the road to the
+  gate; with split phases a southbound car caught in the middle at the change held the way out, which merges into its lane.
+  The longest wait at the mouth is half of what it was; the mean count of standing cars is higher - cars now wait at a red
+  light instead of creeping into gaps. NOT changed: the gate's lock (the scanner: one car between its booms, 1.2 s + 5 s
+  of checks - about one car in 14 s; its queue stayed short in these runs).
+
+### Tow trucks that ghost (item 26)
+
+- **The cause: the road works were in nobody's space.** `vehicle_space_world.cpp vspace_tick` gave the one space of all
+  vehicles to the NPC world, the ambulances and the lorries - not to the road works (`npc::Works`: the repair teams' tipper,
+  roller, pickup and van, and the two recovery trucks). Only the server module's own loop (`server.cpp`, the stand-alone
+  server) did, and the game does not run that loop. So in the game the works' vehicles were never put into the space and
+  their own guard (`if (space)`) was off: they drove through every car and every car through them, and nobody made way for
+  their sirens. Found with a new check, `VIBE_LOG_OVERLAP_DRAWN=1` (`views_overlap_check`: the same overlap test on what is
+  DRAWN, within 250 m of the eye, with what the space holds there): a recovery truck drawn through commuters passing it at
+  22 m/s while `VIBE_LOG_OVERLAP` (the space) said 0 - and no recovery truck in the space at all. Fixed: `vspace_tick` gives
+  the space to the works as to the others.
+- **Seen after** (`VIBE_TEST_CAR_KILL`, `VIBE_WORKS_CAM`, 8 400 frames): the truck in the space, the commuters stop for it
+  and it for them; `airfield_tow_waits.png` - the truck with the wreck on its bed waits in the queue behind a car and a lorry.
+  The recovery itself finished as before (out, back up, tilt, winch, level) but took longer (99 s to the wreck instead of 50:
+  it no longer drives through the queue), and on the way home it stood four minutes behind traffic once and gave that leg up
+  (its own rule; it goes on from where it stands - no jump). Left in the drawn check: a wreck on the winch 0.3 m into a car
+  standing beside it (the winch drags the wreck without a guard of its own), and the commuter's dead car and its carried view
+  drawn at one place for the moment of the hand-over.
+- **Also** (`npc_step.cpp show`, "NEVER SHOWN IN ANOTHER VEHICLE"): a car of the NPC world stepped every few steps (MEDIUM
+  0.2 s, FAR 1 s) is shown moving over its interval, up to a second behind its true place, while the other systems' vehicles
+  are shown where they are; a car whose shown outline would overlap another vehicle's true outline is shown where it is.
+- NOT checked: the repair teams at a hole now that they are in the space (they wait for traffic and traffic for them -
+  `[works]` unit tests pass; not run in the game); a LAN client.
+
+### Files, rules
+
+- New: `assets/places/spotting/` (**a new asset folder - a release must ship it**), `tools/spotting/make_spotting.py`,
+  `engine/spotting.h`, `vk_engine/places/spotting.cpp`, `tests/test_spotting.cpp`. Changed models: `assets/airfield/airfield.mesh`
+  / `.col` / `.nav` (the forecourt to the slab, the staff car park), `vehicles.spots` (the crash tender).
+- **Protocol 46**: `npc::kMaxAgents` 366, items 8 / 9, three players' cars more, the staff car park's cars, a junction more.
+- Rules: **a car park's way out never crosses its own queue** (out downstream of the way in); **nobody backs out of a bay
+  while another backs out within 11 m or a car drives the aisle within 12 m of where he backs to**; **what is drawn of a car
+  never overlaps another vehicle's true outline**; **every system that moves vehicles is given the one space in `vspace_tick`** (a
+  system the game steps through the server module is not given it by that module's loop).
+- Pictures (`build/trshot/`): `airfield_spot_*` (the viewpoint), `airfield_floor_before.png` / `_after.png`,
+  `airfield_lights.png`, `airfield_staffpark.png`, `airfield_tow_waits.png`, `airfield_tow_wreck.png`.

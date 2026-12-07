@@ -1097,10 +1097,10 @@ export_car('tug', tow_tractor, {'v_yellow'}, -1.45, (0.0, -0.1, 0.97), -0.15,
 CAP = None
 G = {}
 
-# where they stand (the game reads this: jeep.cpp init_jeep). The crash tender on the forecourt by the tower, its
-# nose to the west (toward the apron); the refuellers in the apron's west corner, noses east; the tow tractor beside
+# where they stand (the game reads this: jeep.cpp init_jeep). The crash tender on the forecourt west of the staff car park
+# (2026-12-07: it stood in the car park's south row), nose north; the refuellers in the apron's west corner, noses east; the tow tractor beside
 # them, its tow bar lying south of it; the two cargo trucks (the game's own truck model) on the forecourt.
-SPOTS += [('crashtender', 140.0, 8.0, -math.pi * 0.5), ('refueller', -112.0, 98.0, math.pi * 0.5), ('refueller', -112.0, 88.0, math.pi * 0.5),
+SPOTS += [('crashtender', 112.0, -2.0, 0.0), ('refueller', -112.0, 98.0, math.pi * 0.5), ('refueller', -112.0, 88.0, math.pi * 0.5),
           ('tug', -100.0, 76.0, math.pi * 0.5), ('truck', 220.0, 5.0, math.pi * 0.5), ('truck', 220.0, 20.0, math.pi * 0.5)]
 with open(os.path.join(OUT, 'vehicles.spots'), 'w') as f:
     f.write('# the airfield\x27s drivable vehicles (tools/airfield/make_vehicles.py): car <folder> <x> <y> <heading> - the\n')

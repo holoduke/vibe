@@ -389,6 +389,14 @@ void World::populate(uint32_t seed, int traffic) {
         if (base) for (int i = 0; i < 2; ++i) add(Floater, -1, -1);
         // a squad at physical training: one on every "drill" spot
         for (int sp : of_kind(w.spots, "drill")) add(Drill, -1, sp);
+        // THE SPOTTERS' VIEWPOINT (2026-12-07, assets/places/spotting): the caravan's vendor, a spotter on three places in four
+        // at the fence and on every ladder and the step
+        for (int sp : of_kind(w.spots, "vendor")) add(Vendor, -1, sp);
+        {
+            const std::vector<int> fence = shuffled(of_kind(w.spots, "spotter")), high = of_kind(w.spots, "spotter_hi");
+            for (size_t i = 0; i < fence.size() && i < (fence.size() * 3 + 3) / 4; ++i) add(Spotter, -1, fence[i]);
+            for (int sp : high) add(Spotter, -1, sp);
+        }
         // THE BEACH (npc/beach_day.h): a site with sunbeds has a bartender, a lifeguard, the day's guests (two in
         // three with a sunbed of their own) and the bar's evening guests - each there in his own hours.
         if (const std::vector<int> beds = shuffled(of_kind(w.seats, "sunbed")); !beds.empty()) {

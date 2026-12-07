@@ -169,6 +169,10 @@ inline float label_alpha(float away) {
     return t * t * (3.0f - 2.0f * t);
 }
 
+// THE PLAYER'S CASH starts with some pocket money (2026-12-07: the spotters' caravan sells coffee before anybody has won a
+// race - vk_engine/places/spotting.cpp). One wallet: race_game.cpp holds it (player_cash()).
+constexpr long long kPocketMoney = 20;
+
 // "$1,250"
 inline std::string cash_text(long long cash) {
     char digits[32];
