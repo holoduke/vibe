@@ -102,4 +102,39 @@ inline float ambient_left(glm::vec3 p, glm::vec3 n, const Capsule* caps, int cou
     return std::max(v, floor);
 }
 
+// A LAMP'S SHADOW FROM PEOPLE (2026-12-07, round two: "missing shadows" at the party at night - a lamp's shadow ray
+// sees only the ten traced bodies). The share of a light's cone (half-angle `cone`, radians, toward unit `ld`) that one
+// capsule covers, seen from p, within `reach` metres along the ray: the capsule counts as the sphere at its point
+// nearest the ray; two discs on the sky, the usual overlap ramp, times the sphere's size against the cone's. 0 when p
+// is on that capsule (its own limb: N.L does that) or the capsule is behind.
+inline float cone_occlusion(glm::vec3 p, glm::vec3 ld, float reach, const Capsule& k, float cone) {
+    const glm::vec3 d2 = k.b - k.a, w0 = p - k.a;
+    const float e = std::max(glm::dot(d2, d2), 1e-8f), bb = glm::dot(ld, d2), c = glm::dot(ld, w0), f = glm::dot(d2, w0);
+    const float den = e - bb * bb;
+    float s = den > 1e-8f ? std::clamp((bb * f - c * e) / den, 0.0f, reach) : 0.0f;
+    float t = (bb * s + f) / e;
+    if (t < 0.0f) { t = 0.0f; s = std::clamp(-c, 0.0f, reach); }
+    else if (t > 1.0f) { t = 1.0f; s = std::clamp(bb - c, 0.0f, reach); }
+    (void)s;
+    const glm::vec3 w = k.a + d2 * t - p;
+    const float l = glm::length(w);
+    if (l < k.r * 1.15f) return 0.0f;
+    const float along = glm::dot(w, ld);
+    if (along <= 0.0f) return 0.0f;
+    const float ts = std::asin(std::clamp(k.r / l, 0.0f, 1.0f));
+    const float al = std::acos(std::clamp(along / l, -1.0f, 1.0f));
+    float o = std::clamp((ts + cone - al) / (2.0f * std::min(ts, cone)), 0.0f, 1.0f) * std::min(1.0f, (ts * ts) / (cone * cone));
+    const float x = std::clamp((along - reach * 0.6f) / (reach * 0.4f), 0.0f, 1.0f);
+    return o * (1.0f - x * x * (3.0f - 2.0f * x));
+}
+
+// What is left of a lamp's light at p (toward ld, `dist` metres off) with a set of capsules about (shaders: 0.9 a capsule).
+inline float light_left(glm::vec3 p, glm::vec3 ld, float dist, float cone, const Capsule* caps, int count, float k = 0.9f) {
+    const float reach = std::min(dist - 0.05f, 3.0f);
+    if (reach <= 0.05f) return 1.0f;
+    float v = 1.0f;
+    for (int i = 0; i < count; ++i) v *= 1.0f - k * cone_occlusion(p, ld, reach, caps[i], cone);
+    return v;
+}
+
 } // namespace vibe::people_caps

@@ -33,7 +33,7 @@ float people_caps_ambient(vec3 p, vec3 n, float k) {
     float v = 1.0;
     for (int q = 0; q < np; ++q) {
         vec4 bs = scene.people_cbound[q];
-        if (distance(p, bs.xyz) > bs.w + 0.55) continue;
+        if (distance(p, bs.xyz) > abs(bs.w) + 0.55) continue;      // (w < 0: one of the ray-traced bodies - people_caps_light)
         for (int i = 0; i < kPcCaps; ++i) {
             vec4 A = scene.people_caps[(q * kPcCaps + i) * 2];
             vec4 B = scene.people_caps[(q * kPcCaps + i) * 2 + 1];
@@ -43,6 +43,52 @@ float people_caps_ambient(vec3 p, vec3 n, float k) {
             vec3 m = (A.xyz + B.xyz) * 0.5;
             if (distance(p, m) - 0.5 * distance(A.xyz, B.xyz) > A.w * 5.0) continue;
             v *= 1.0 - k * pc_occlusion(p, n, A.xyz, B.xyz, A.w);
+        }
+    }
+    return v;
+}
+
+// A LAMP'S SHADOW FROM PEOPLE (2026-12-07, round two; the owner's "missing shadows" at the party at night). A lamp's
+// shadow ray sees only the ten bodies in the ray-traced scene (vk_engine.h kRtBodies); everybody else let the lamps
+// through - no arm on the chest, no dancer on the next, no shade on the floor at the feet. The capsules of the
+// people who are NOT traced (scene.people_cbound[q].w < 0 marks a traced one - people/people_caps.cpp) shade the
+// light from direction ld as a cone of half-angle `cone` (the lamp's size, softened): each capsule counts as the
+// sphere at its point nearest the ray, the share of the cone it covers taken in closed form (two discs on the sky,
+// the usual overlap ramp). Reaches at most kPcLampReach along the ray (contact shade, not long shadows).
+// KEEP IN STEP: engine/people_caps.h cone_occlusion / light_left.
+const float kPcLampReach = 3.0;
+float pc_cone_occ(vec3 p, vec3 ld, float reach, vec3 a, vec3 b, float r, float cone) {
+    vec3  d2 = b - a, w0 = p - a;
+    float e = max(dot(d2, d2), 1e-8), bb = dot(ld, d2), c = dot(ld, w0), f = dot(d2, w0);
+    float den = e - bb * bb;
+    float s = den > 1e-8 ? clamp((bb * f - c * e) / den, 0.0, reach) : 0.0;
+    float t = (bb * s + f) / e;
+    if (t < 0.0) { t = 0.0; s = clamp(-c, 0.0, reach); }
+    else if (t > 1.0) { t = 1.0; s = clamp(bb - c, 0.0, reach); }
+    vec3  w = a + d2 * t - p;
+    float l = length(w);
+    if (l < r * 1.15) return 0.0;              // (the point is on this capsule: its own limb - N.L does that)
+    float along = dot(w, ld);
+    if (along <= 0.0) return 0.0;
+    float ts = asin(clamp(r / l, 0.0, 1.0));
+    float al = acos(clamp(along / l, -1.0, 1.0));
+    float o = clamp((ts + cone - al) / (2.0 * min(ts, cone)), 0.0, 1.0) * min(1.0, (ts * ts) / (cone * cone));
+    return o * (1.0 - smoothstep(reach * 0.6, reach, along));
+}
+// What is left of a lamp's light at p (toward the lamp ld, dist metres off; cone: its half-angle, radians), 0..1.
+float people_caps_light(vec3 p, vec3 ld, float dist, float cone) {
+    int   np = int(scene.people_info.z + 0.5);
+    float reach = min(dist - 0.05, kPcLampReach);
+    if (reach <= 0.05) return 1.0;
+    vec3  mid = p + ld * (reach * 0.5);
+    float v = 1.0;
+    for (int q = 0; q < np; ++q) {
+        vec4 bs = scene.people_cbound[q];
+        if (bs.w < 0.0 || distance(mid, bs.xyz) > bs.w + reach * 0.5 + 0.05) continue;
+        for (int i = 0; i < kPcCaps; ++i) {
+            vec4 A = scene.people_caps[(q * kPcCaps + i) * 2];
+            vec4 B = scene.people_caps[(q * kPcCaps + i) * 2 + 1];
+            v *= 1.0 - 0.9 * pc_cone_occ(p, ld, reach, A.xyz, B.xyz, A.w, cone);
         }
     }
     return v;

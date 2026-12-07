@@ -377,6 +377,7 @@ float spec_occlusion(float NoV, float ao, float r) {
 }
 #include "people_light.glsl"   // people close up: hair strands, cloth sheen (and people_gbuf.glsl: what gbuffer1.b holds for them)
 #include "people_caps.glsl"    // people's capsules: the shade people give (engine/people_caps.h)
+#include "people_ao.glsl"      // people's fine occlusion from the depth picture (round two, 2026-12-07)
 #include "metal_finish_light.glsl"   // brushed metal (material 15): the anisotropic lobe about the brush's direction
 
 // Distance-LOD sample reducer — same as cube.frag's lod_samples. Close
@@ -533,6 +534,9 @@ void dl_main() {
     float people_shade = 1.0;      // (PEOPLE-2: the shade of who stands here, on the floor)
     // (VIBE_PEOPLE_FLAT=1 - scene.people_info.y - people lit as before all of this, to compare and to measure)
     bool pfx = person && scene.people_info.y < 0.5;
+    // (ROUND TWO, 2026-12-07 evening - PEOPLE2-1 .. below: fine occlusion, a lamp's shade by the capsules, the finish
+    //  of skin / cloth / leather / hair. VIBE_OLD_PEOPLE_LIGHT=1 - people_info.y 0.25 - as after round one, to compare)
+    bool p2 = scene.people_info.y < 0.125;
     vec3 N = octa_decode(g1.xy);
     // gbuffer1.b: terrain = POM relief sun visibility, else roughness.
     // gbuffer1.a (2 bits): 1 = foliage, 2/3 = metal, 0 = dielectric.
@@ -929,6 +933,16 @@ void dl_main() {
         pcap = people_caps_ambient(world_pos + N * 0.004, N, person ? 0.9 : 0.75);
         pcap = mix(1.0, max(pcap, 0.12), 1.0 - smoothstep(22.0, 32.0, cam_dist));
         ao *= pcap;
+    }
+    // PEOPLE2-1: THE FORM OF A FACE IN SHADE (people_ao.glsl): the shade a person gives himself at the scale of
+    // centimetres - eye sockets, the nose's sides, under the lip and the chin, the ear, the hair line, a collar, the
+    // folds of a sleeve - from the depth picture as drawn. Into the occlusion (the ambient and its reflection) and the
+    // capsules' factor (the sky's fill and the bounce). Within 20 m (further it is under two pixels anyway).
+    float p2_fao = 1.0;
+    if (pfx && p2 && cam_dist < 20.0) {
+        p2_fao = people_fine_ao(world_pos, N, uv, material_id == 9 ? 0.6 : 1.0);
+        ao *= p2_fao;
+        pcap *= p2_fao;
     }
     // PEOPLE-2: WHERE SOMEBODY STANDS. A soft shade on the floor under everybody near (scene.people_blob:
     // feet, and how wide) - every figure, not only the few that are in the traced scene; under a roof
@@ -2094,6 +2108,7 @@ void dl_main() {
     //  packs up to 4 active lights per frame.
     // ---------------------------------------------------------------
     vec3 point_term = vec3(0.0);
+    float p2_lamp_shade = 1.0;      // (the least a lamp kept by the capsules here - VIBE_PEOPLE_CAPS_DEBUG=4)
     for (int i = 0; i < 2; ++i) {   // slots 2-3 carry the clutter shadow matrix
         float radius = pc.light_pos[i].w;
         if (radius < 1e-3) continue;
@@ -2233,6 +2248,14 @@ void dl_main() {
             if (slot >= 0 && slot < 24) LAMP_PLANT_VIS(u_clutter_shadow, world_pos + N * 0.03, slot, lamp_pv)
             if (foliage) lamp_pv = mix(1.0, lamp_pv, 0.35);   // plants: gentle self-shadow
             if (lawn_rx) lamp_pv *= mix(1.0, grass_blade_vis(lawn_p, lawn_gy, ld, 0.02), 0.7);
+            // PEOPLE2-2: A LAMP'S SHADE FROM PEOPLE (people_caps.glsl people_caps_light): the shadow ray above sees only the
+            // ten traced bodies; the capsules of the others shade the lamp too - an arm on the chest, one dancer on the
+            // next, the floor at the feet. The cone: the lamp's own size, never under 6 degrees (soft, steady).
+            if (p2 && scene.people_info.w > 0.5 && scene.people_info.z > 0.5 && cam_dist < 32.0) {
+                float pcl = people_caps_light(world_pos + N * 0.01, ld, d, max(atan(lrad / max(d, 0.05)), 0.10));
+                lamp_pv *= pcl;
+                p2_lamp_shade = min(p2_lamp_shade, pcl);
+            }
             // (the colour is the light's: a lantern's warm glass, a room's neutral white of about
             //  4000 K - the offices were lit orange -, a car's head lamp, a red tail light)
             // (car paint: the coat's own small sharp image of the lamp - the sphere light at its roughness - on top)
@@ -2385,8 +2408,10 @@ void dl_main() {
     }
     // VIBE_PEOPLE_CAPS_DEBUG=1 / 2 / 3 (people_info.w = 1 + it): the occlusion with the capsules / the capsules alone / the
     // bounce light (x 4), grey
+    // (round two: 4 = the lamps' shade by the capsules, the least of this pixel's lamps; 5 = the fine occlusion alone)
     if (scene.people_info.w > 1.5) {
-        float dv = scene.people_info.w > 3.5 ? dot(gi_indirect, vec3(0.2126, 0.7152, 0.0722)) * 4.0 : scene.people_info.w > 2.5 ? pcap : ao;
+        float dv = scene.people_info.w > 5.5 ? p2_fao : scene.people_info.w > 4.5 ? p2_lamp_shade
+                 : scene.people_info.w > 3.5 ? dot(gi_indirect, vec3(0.2126, 0.7152, 0.0722)) * 4.0 : scene.people_info.w > 2.5 ? pcap : ao;
         outColor = vec4(vec3(dv), 1.0);
         return;
     }

@@ -114,6 +114,22 @@ void main() {
         }
         rest.xyz += vec3(sx * d.x, d.y, d.z);
     }
+    // PEOPLE2-3: HAIR CARDS LIT AS ONE HEAD OF HAIR (2026-12-07, round two: "dark gaps at the crown between the card
+    // layers, streaky hair"). A card's own normal is a flat triangle's at any angle to the head - each card, each layer
+    // a tone of its own, the ones seen from behind facing INTO the head (nearly black: the drawn side is not turned),
+    // and the strand highlight a different band on every card. The normal a card is lit with is now mostly the head's
+    // shell's: out from the skull (an ellipsoid round the head's rest place, model metres - the heads all sit on one
+    // neck, make_people.py) and, for long hair below it, out from an upright line down the back - a fifth of the card's
+    // own left in for some variation. Region 5 (u in 20..24); VIBE_OLD_PEOPLE_LIGHT=1 (people_info.y 0.25): as before.
+    if (inUv.x >= 20.0 && inUv.x < 24.0 && scene.people_info.y < 0.125) {
+        const vec3  q = rest.xyz;                                         // (model metres here)
+        const vec3  c = vec3(0.0, clamp(q.y, 1.30, 1.775), -0.045);
+        const vec3  e = (q - c) / vec3(0.095 * 0.095, 0.11 * 0.11, 0.11 * 0.11);
+        if (dot(e, e) > 1e-8) {
+            const vec3 shell = normalize(e);
+            rest_n = normalize(mix(dot(rest_n, shell) < 0.0 ? -rest_n : rest_n, shell, 0.8));
+        }
+    }
     rest.xyz *= kBodyScale;
     if (fm < 0) rest_prev = rest;
     vec3 p = vec3(0.0), n = vec3(0.0);

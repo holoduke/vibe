@@ -50,6 +50,10 @@ ONLY = argv[2] if len(argv) > 2 else ""          # (tests: "atlas" = the soldier
 # ("beach": only the beach outfits' files - people_body_{swim,swimtee,bar,bikini,swimsuit}_b<k>* - are written, into
 #  <out>; no other file and no atlas: they use tiles the atlas has. Copy them to assets/character.)
 BEACH_OUTFITS = ("swim", "swimtee", "bar", "bikini", "swimsuit")
+# ("bodies" [<outfit>,<outfit>...]: only the bodies' files - people_body_<outfit>*, every build - are written, into <out>;
+#  no head, hair, face shape, face texture or atlas: the heads and their shapes belong to the face work and stay as they
+#  are (2026-12-07, round two of people's light). With a list, only those outfits (e.g. "tee"). Copy them over.)
+BODY_PICK = tuple(argv[3].split(",")) if ONLY == "bodies" and len(argv) > 3 and argv[3] else ()
 os.makedirs(OUT, exist_ok=True)
 
 if "bl_ext.blender_org.mpfb" not in bpy.context.preferences.addons:
@@ -397,6 +401,9 @@ def write_file(fname, parts, neck_cap=False, table=None):
         return 0                      # (the beach outfits only: nothing else is written again)
     if ONLY == "faces" and not fname.startswith("people_head_"):
         return 0                      # (the heads only, with their face shapes: section 4c)
+    if ONLY == "bodies" and (not fname.startswith("people_body_") or
+                             (BODY_PICK and not any(fname.startswith("people_body_" + w + s) for w in BODY_PICK for s in ("_b", ".", "_lod")))):
+        return 0                      # (the bodies only - none of the heads' files)
     out_v, out_i, vmap = [], [], {}
     out_src = []                      # (per vertex written: (part, vertex of the part's object) for the face shapes, or None)
     for pi_, part in enumerate(parts):
@@ -849,6 +856,22 @@ def lift_band(ob, top, bottom, d, axis=None):
     ob.data.update()
 
 
+def tee_over_trousers(tee_top, trousers, hips):
+    """THE "TEE" OUTFIT: THE T-SHIRT OVER THE TROUSERS (2026-12-07, round two of people's light). The shirt's hem (hips - 3
+    cm) and the camouflage trousers' waistband (up to hips + 7 cm) lay at the same depth: the waistband, its belt loops and
+    the pockets' tops stood through the shirt in dark notches (the same fault the swim T-shirt had, beach_men). A copy of
+    the shirt (the beach shirt is made from the uncut one) with its lower band 1.6 cm out; the trousers end 5 cm over the
+    hips, their band under the shirt 2.5 cm in (from the hem's height up), both moved away from an upright line through the
+    hips, level."""
+    tee = garment_copy(tee_top, tee_top.name + ".over", lambda ps, dom: False)
+    lift_band(tee, hips.z + 0.12, hips.z + 0.03, 0.016, (hips.x, hips.y))
+    # (a first try - the band 1.5 cm in, the trousers up to hips + 7 cm - still showed camouflage notches over the hem when
+    #  a dancer's hips turned: the trousers follow the thighs, the shirt the spine. They end 5 cm over the hips now, 2.5 cm in)
+    cut_faces(trousers, lambda ps, dom: min(p.z for p in ps) > hips.z + 0.05)
+    lift_band(trousers, hips.z - 0.03, hips.z + 0.0, -0.025, (hips.x, hips.y))      # (all of it under the shirt's hem)
+    return tee
+
+
 def bone_pos(name, tail=False):
     b = RIG.data.bones[name]
     return RIG.matrix_world @ (b.tail_local if tail else b.head_local)
@@ -922,7 +945,8 @@ if ONLY != "atlas":
     trousers = SUIT.copy(); trousers.data = SUIT.data.copy(); trousers.name = "Human.trousers"
     bpy.context.scene.collection.objects.link(trousers)
     cut_faces(trousers, lambda ps, dom: min(p.z for p in ps) > HIPS.z + 0.07 or any(d in ARM_BONES for d in dom))
-    outfit_files("tee", lambda r: [Part(tee6_top, T_TEE6, R_TOP, ratio=r("suit")), Part(trousers, T_SUIT, R_CAMO, ratio=r("suit")),
+    tee_over = tee_over_trousers(tee6_top, trousers, HIPS)
+    outfit_files("tee", lambda r: [Part(tee_over, T_TEE6, R_TOP, ratio=r("suit")), Part(trousers, T_SUIT, R_CAMO, ratio=r("suit")),
                                    Part(BOOTS, T_BOOTS, R_GEAR, ratio=r("boots")), body_skin_part(r("body"), False, False, ("culturalibre_male_boots", "male_casualsuit06"), far(r, SEEN_TEE))])
 
     # -- civilian: T-shirt and jeans, shoes
@@ -1238,7 +1262,8 @@ def build_outfits(k, female, hm, J, table):
     trousers = suit.copy(); trousers.data = suit.data.copy(); trousers.name = hm.name + ".trousers"
     bpy.context.scene.collection.objects.link(trousers)
     cut_faces(trousers, lambda ps, dom: min(p.z for p in ps) > hips.z + 0.07 or any(d in ARM_BONES for d in dom))
-    files("tee", lambda r: [Part(tee6_top, T_TEE6, R_TOP, ratio=r("suit")), Part(trousers, T_SUIT, R_CAMO, ratio=r("suit")),
+    tee_over = tee_over_trousers(tee6_top, trousers, hips)
+    files("tee", lambda r: [Part(tee_over, T_TEE6, R_TOP, ratio=r("suit")), Part(trousers, T_SUIT, R_CAMO, ratio=r("suit")),
                             Part(boots, T_BOOTS, R_GEAR, ratio=r("boots")), skin(r, ("culturalibre_male_boots", "male_casualsuit06"), SEEN_TEE)])
     files("work", lambda r: [Part(work, T_WORK, lambda dom: R_BOTTOM, ratio=r("suit")), Part(boots, T_BOOTS, R_GEAR, ratio=r("boots")),
                              skin(r, ("male_worksuit01", "culturalibre_male_boots"), SEEN_TEE)])
@@ -2112,10 +2137,10 @@ JAW_W = np.array([sum(w for n, w in gs if n == "jaw") for gs in CANON_GROUPS], n
 
 
 LM = head_landmarks()
-if ONLY not in ("beach", "faces"):
+if ONLY not in ("beach", "faces", "bodies"):
     make_face_textures()
 # the soldier's own heads again, now with lashes, teeth and tongue (section 1 wrote them before these existed)
-if ONLY not in ("beach",):
+if ONLY not in ("beach", "bodies"):
     SOLDIER_MOUTH, _ = mouth_parts(BASE, 0, {"lash": objs["Human.eyelashes01"], "teeth": objs["Human.teeth_base"]})
     mouth_weigh(SOLDIER_MOUTH)
     # (the soldier's own face, people_head_0: its face shapes too - 4c; the player's soldier_head files have none)
@@ -2315,7 +2340,7 @@ def make_face(i, spec):
     log("face", i, "done: offset to the neck", tuple(round(float(c), 3) for c in off))
 
 
-if ONLY not in ("atlas", "beach"):
+if ONLY not in ("atlas", "beach", "bodies"):
     for i, spec in enumerate(FACES):
         make_face(i + 1, spec)
 
@@ -2324,6 +2349,9 @@ if ONLY not in ("atlas", "beach"):
 # =====================================================================================
 if ONLY == "faces":
     log("heads with face shapes: %d files, %.1f MB (no atlas written)" % (sum(1 for v in SIZES.values() if v), sum(SIZES.values()) / 1048576.0))
+    raise SystemExit(0)
+if ONLY == "bodies":
+    log("bodies: %d files, %.1f MB (no head, hair or atlas written)" % (sum(1 for v in SIZES.values() if v), sum(SIZES.values()) / 1048576.0))
     raise SystemExit(0)
 if ONLY == "beach":
     log("beach outfits: %d files, %.1f MB (no atlas written)" % (sum(1 for v in SIZES.values() if v), sum(SIZES.values()) / 1048576.0))

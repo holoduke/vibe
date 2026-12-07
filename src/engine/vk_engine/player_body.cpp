@@ -1134,6 +1134,17 @@ PersonLook people_look(uint32_t person, uint8_t dress) {
         L.row[2] = glm::vec4(r.chance(0.5f) ? glm::vec3(0.80f, 0.80f, 0.78f) : glm::vec3(0.82f, 0.62f, 0.04f), L.row[2].w);
         L.row[5].a = 0.0f;
     }
+    // VIBE_PEOPLE_SCALP=<0..1>: every man's scalp hair that much (0 shaved), no hair cards (captures of a shaved head)
+    if (static const char* sc = std::getenv("VIBE_PEOPLE_SCALP"); sc && !L.female) { L.row[1].w = float(std::atof(sc)); L.hair = false; }
+    // VIBE_PEOPLE_OUTFIT=<n>[,<w>]: everybody who has outfit n (state/people.h kOutfit*: men 1-5, 9-11; women 0, 2, 4, 6-8, 12, 13) wears it - the women w if given (poke-through checks)
+    static const int fo_m = std::getenv("VIBE_PEOPLE_OUTFIT") ? std::atoi(std::getenv("VIBE_PEOPLE_OUTFIT")) : -1;
+    static const int fo_w = [] { const char* e = std::getenv("VIBE_PEOPLE_OUTFIT"); const char* c = e ? std::strchr(e, ',') : nullptr; return c ? std::atoi(c + 1) : (e ? std::atoi(e) : -1); }();
+    if (const int fo = L.female ? fo_w : fo_m; fo >= 0 && fo < kPeopleOutfits) {
+        const bool man_has = (fo >= kOutfitFatigues && fo <= kOutfitJacket) || (fo >= kOutfitSwim && fo <= kOutfitBar);
+        const bool woman_has = fo == kOutfitKit || fo == kOutfitTee || fo == kOutfitWork || (fo >= kOutfitBlouse && fo <= kOutfitShorts) || fo >= kOutfitBikini;
+        if (L.female ? woman_has : man_has) L.outfit = uint8_t(fo);
+        if (!L.female && fo >= kOutfitSwim && L.build == 0) L.build = 6;          // (the beach outfits are made for the builds 1, 2 and 6)
+    }
     return L;
 }
 

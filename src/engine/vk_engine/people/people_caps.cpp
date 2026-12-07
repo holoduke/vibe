@@ -25,10 +25,15 @@ void VulkanEngine::people_caps_fill(SceneUBO& d) {
     for (glm::vec4& v : d.people_caps) v = glm::vec4(0.0f);
     for (glm::vec4& v : d.people_cbound) v = glm::vec4(0.0f, -1e6f, 0.0f, 0.0f);
     d.people_info.z = 0.0f;
-    static const bool off = std::getenv("VIBE_NO_PEOPLE_CAPS") != nullptr;      // VIBE_NO_PEOPLE_CAPS=1: no capsules - people's shade as before 2026-12-07 (to compare)
+    // VIBE_OLD_PEOPLE_LIGHT=1: people's light as after round one (2b7d917f) - no fine occlusion, hair, skin / cloth /
+    // leather finish or lamp shade by the capsules of round two (people_info.y 0.25: the shaders' p2 test)
+    static const bool old2 = std::getenv("VIBE_OLD_PEOPLE_LIGHT") != nullptr;      // VIBE_OLD_PEOPLE_LIGHT=1: people lit as after round one of 2026-12-07 (to compare round two)
+    if (old2 && d.people_info.y < 0.5f) d.people_info.y = 0.25f;
+    static const bool off =std::getenv("VIBE_NO_PEOPLE_CAPS") != nullptr;      // VIBE_NO_PEOPLE_CAPS=1: no capsules - people's shade as before 2026-12-07 (to compare)
     if (off) return;
     // (the capsules are on: people_caps.glsl takes the place of the long rays). VIBE_PEOPLE_CAPS_DEBUG=<1 the occlusion with the
-    // capsules, 2 the capsules alone, 3 the bounce light>: drawn grey over everything (deferred_lighting.frag)
+    // capsules, 2 the capsules alone, 3 the bounce light, 4 the lamps' shade by the capsules, 5 the fine occlusion alone (round two)>:
+    // drawn grey over everything (deferred_lighting.frag)
     static const float dbg = std::getenv("VIBE_PEOPLE_CAPS_DEBUG") ? float(std::atoi(std::getenv("VIBE_PEOPLE_CAPS_DEBUG"))) : 0.0f;
     d.people_info.w = 1.0f + dbg;
     // the bones the joints are read from, found by name once
@@ -88,7 +93,13 @@ void VulkanEngine::people_caps_fill(SceneUBO& d) {
             d.people_caps[size_t(k * pk::kCaps + i) * 2 + 1] = glm::vec4(c.b, 0.0f);
             lo = glm::min(lo, glm::min(c.a, c.b) - c.r); hi = glm::max(hi, glm::max(c.a, c.b) + c.r);
         }
-        d.people_cbound[size_t(k)] = glm::vec4((lo + hi) * 0.5f, glm::length(hi - lo) * 0.5f);
+        // (round two: w < 0 marks one of the bodies in the ray-traced scene - its lamp shadows are traced, so the
+        //  capsules' lamp shade - people_caps.glsl people_caps_light - leaves it out; the frame's list or the last's)
+        bool traced = false;
+        for (const RtBodyInstance& b : body_rt_list_)
+            if (glm::distance(glm::vec3(b.model[3]), glm::vec3(a.model[3])) < 0.25f) { traced = true; break; }
+        const float rad = glm::length(hi - lo) * 0.5f;
+        d.people_cbound[size_t(k)] = glm::vec4((lo + hi) * 0.5f, traced ? -rad : rad);
     }
     d.people_info.z = float(n);
 }

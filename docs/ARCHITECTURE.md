@@ -7127,3 +7127,40 @@ there is still ambient light - why? It's completely shut."
   ray-traced ten); hair crown gaps and streaks, the shaved head's glossy cap with its seam; faces flat in shade; no detail
   normals / micro roughness that tell skin, cloth, leather and hair apart beyond what the atlas has; the other outfits were not
   checked for poke-through in every pose.
+
+## People's light, round two: hair, fine shade, materials, lamp shade, tee (2026-12-07, agent "plight2")
+
+- (2026-12-07) Round two of the owner's "patches / missing shadows / not enough detail / clothing through limbs". Everything
+  below is gated by `p2 = scene.people_info.y < 0.125`; `VIBE_OLD_PEOPLE_LIGHT=1` sets it to 0.25 and gives round one's look
+  in the same build (the before pictures: `build/trshot/plight2_{dayclose,day3m,evebar,party}_{b,a}.png`, `plight2_cmp.png`).
+  1. *Hair crown gaps and patches*: each hair card kept its own flat normal, and under the directional ambient of round one
+     every card was a differently lit tile; back-facing cards had inward normals (black). `cube_skin.vert` PEOPLE2-3: hair-card
+     vertices (u in [20,24)) take 80 % of an ellipsoid shell's normal round the head (rest pose, centre y clamped 1.30..1.775).
+     `people.glsl` PEOPLE2-4: hair coverage kept across mips (`alpha * (1 + 0.25 lod)`, dithered threshold) so far cards do not
+     thin to streaks; the inside of a card seen from behind mirrors its normal to the viewer and is darkened to 0.62 (self shade).
+  2. *Flat faces in shade*: `shaders/people_ao.glsl` - a small screen-space occlusion only on people's pixels within 20 m (9 cm,
+     12 taps from the depth buffer, rotated by IGN a frame, half strength on hair): the eye sockets, nose sides, lips, ears and
+     the folds of clothes that the capsules are too coarse for. It multiplies ao and the capsule shade (`p2_fao`).
+  3. *Materials* (`people.glsl`): PEOPLE2-5 the face texture's rectangle blends into the atlas over its last 6 % (colour, roughness,
+     normal: the seam round the face); PEOPLE2-6 a shaved scalp is rougher (0.66) and cooler instead of a glossy cap; PEOPLE2-7
+     skin micro-roughness from two noises (+-0.12); PEOPLE2-8 leather (shoes; the gear's boots below 28 cm) a pebbled grain bump
+     faded before it is under 2 px, roughness 0.36..0.62 by a slow scuff noise; the rest of the gear (not the helmet) takes the
+     cloth's weave and sheen (material 11).
+  4. *Lamps on people outside the ray-traced ten*: `people_caps.glsl` `people_caps_light` - each lamp's light at a pixel within
+     32 m is multiplied by what the capsules of untraced people (bound radius stored negative for the traced ones,
+     `people_caps.cpp`) let through along the lamp's direction: a cone the lamp's size (min 0.1 rad), 3 m reach, the limb the
+     point is on left out, 0.9 at most. C++ copy `people_caps::cone_occlusion` / `light_left`, tests "[peoplecaps]". The RT body
+     count (`kRtBodies` = 10) was not raised: the capsule shade covers the rest at ~nothing, more traced bodies cost BLAS refits.
+  5. *Clothes through limbs*: the soldiers' "tee" outfit had the beach shirt's fault (camo waistband notches through the hem).
+     `make_people.py tee_over_trousers`: the shirt's lower band 1.6 cm out, the trousers cut 5 cm over the hips and their top
+     band 2.5 cm in. New mode `bodies <outfit,...>` re-exports only the body/garment files (`people_body_<pick>*`), never heads,
+     hair, faces or the atlas (`blender -b soldier.blend --python make_people.py -- <mh_assets> <out> bodies tee`).
+     All outfits looked at in the dance and the diner bar with `VIBE_PEOPLE_OUTFIT=<men>[,<women>]`: nothing else seen at 2.6 m.
+- **Cost** (1280 x 720, `VIBE_PROF_ALWAYS=1`, mean of 8 gpu-passes lines, after vs `VIBE_OLD_PEOPLE_LIGHT=1`): the lighting pass
+  0.86 -> 0.99 ms with a face filling the screen, 0.97 -> 1.06 ms at the party, no change at 3 m (0.64 / 0.62). The g-buffer
+  additions are inside the noise of the sum.
+- **Hooks**: `VIBE_OLD_PEOPLE_LIGHT=1`, `VIBE_PEOPLE_SCALP=<0..1>` (men's scalp hair, no cards), `VIBE_PEOPLE_OUTFIT=<n>[,<w>]`,
+  `VIBE_PEOPLE_CAPS_DEBUG=4` (the lamps' capsule shade) / `5` (the fine occlusion).
+- **Still open**: the differences are small at 3 m and more; dancers' poses differ between runs, so the party pair is not the
+  same moment; long hair still reads as cards from behind at the crown's parting; the lamp shade is a soft contact shade, not a
+  cast shadow across the floor.

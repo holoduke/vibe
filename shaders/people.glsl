@@ -54,7 +54,7 @@ vec2 people_tile_uv(vec2 uv, vec2 from, vec2 from_size, vec2 to, vec2 to_size) {
     return vec2(b.x, 1.0 - b.y);
 }
 
-vec3 people_surface_base(sampler2D atlas, vec2 vuv, int base, inout vec3 N);
+vec3 people_surface_base(sampler2D atlas, vec2 vuv, int base, inout vec3 N, vec3 p);
 
 // WOUNDS (2026-11-30; player_body.cpp avatar_wound): up to three, two rows each after the look
 // block - where the bullet passed (posed, this frame) and how long ago, the way it came from and
@@ -113,7 +113,7 @@ vec3 people_medic_bands(vec3 col, vec2 vuv, int base, vec3 p) {
 }
 
 vec3 people_surface(sampler2D atlas, vec2 vuv, int base, inout vec3 N, vec3 p) {
-    return people_wounds(people_medic_bands(people_surface_base(atlas, vuv, base, N), vuv, base, p), p, base);
+    return people_wounds(people_medic_bands(people_surface_base(atlas, vuv, base, N, p), vuv, base, p), p, base);
 }
 
 // CLOSE UP (2026-12-01; after the reference game's character shaders, dev notes in
@@ -308,7 +308,7 @@ void people_in_mouth(float c, inout vec3 alb) {
     g_people_aux = mix(1.0, 0.03, smoothstep(0.08, 0.6, c));
 }
 
-vec3 people_surface_base(sampler2D atlas, vec2 vuv, int base, inout vec3 N) {
+vec3 people_surface_base(sampler2D atlas, vec2 vuv, int base, inout vec3 N, vec3 p) {
     int   region = int(floor(vuv.x * 0.25));
     vec2  uv = vec2(vuv.x - 4.0 * float(region), vuv.y);
     vec3  pTu, pTv, pgu, pgv; vec2 pdu1, pdu2;
@@ -332,10 +332,22 @@ vec3 people_surface_base(sampler2D atlas, vec2 vuv, int base, inout vec3 N) {
         vec2 fuv = people_face_uv(tsk, L0.a > 1.5 ? 2 : (L0.a > 0.5 ? 1 : 0));
         vec4 fn = vec4(0.5, 0.5, -1.0, 1.0);
         bool face = fuv.x >= 0.0 && scene.people_info.y < 0.5;
+        bool p2s = scene.people_info.y < 0.125;          // (round two - VIBE_OLD_PEOPLE_LIGHT=1: as before)
+        // PEOPLE2-5: THE SEAM ROUND THE FACE'S PICTURE. Inside the head's island the colour, relief and roughness are the
+        // faces' own texture, outside the atlas' skin: two pictures of a different finish met in a line across the
+        // scalp and the temples (on a shaved head a glossy cap with an edge). The last 6 % of the island fades into the
+        // atlas' skin (fw: 1 inside, 0 at the edge).
+        float fw = 1.0;
+        vec3  d_atlas = d;
         if (face) {
             vec2 g1 = pdu1 / kSkinSize / kFaceRect.zw * vec2(0.25, 1.0), g2 = pdu2 / kSkinSize / kFaceRect.zw * vec2(0.25, 1.0);
             d = textureGrad(u_albedo[kPeopleFaceSlot], fuv, g1, g2).rgb * 2.0;
             fn = textureGrad(u_normal[kPeopleFaceSlot], fuv, g1, g2);
+            if (p2s) {
+                vec2 fr = (tsk - kFaceRect.xy) / kFaceRect.zw;
+                fw = smoothstep(0.0, 0.06, min(min(fr.x, 1.0 - fr.x), min(fr.y, 1.0 - fr.y)));
+                d = mix(d_atlas, d, fw);
+            }
         }
         vec3 alb = d * L0.rgb;
         vec3 m = texture(atlas, people_tile_uv(uv, kSkinYoung, kSkinSize, kMaskT, kMaskSize)).rgb;
@@ -354,8 +366,22 @@ vec3 people_surface_base(sampler2D atlas, vec2 vuv, int base, inout vec3 N) {
         // cavities (the darker detail of the texture) hold less oil: rougher
         float cav = clamp(dot(d, vec3(0.333)), 0.4, 1.3);
         g_people_rough = face ? fn.b : clamp(0.50 + (1.0 - cav) * 0.35, 0.35, 0.8);     // (the face: its own map)
+        if (face && p2s) g_people_rough = mix(clamp(0.50 + (1.0 - cav) * 0.35, 0.35, 0.8), fn.b, fw);
         g_people_rough = mix(g_people_rough, 0.72, dense);
         g_people_mat = dense > 0.6 ? 9 : 4;
+        if (p2s) {
+            // PEOPLE2-6: A SHAVED HEAD IS NOT A GLOSSY CAP. The scalp's skin under the roots of shaved hair is broken by
+            // them - stubble scatters the highlight - and has the roots' blue-grey under it: rougher (0.66) and a little
+            // cooler where the scalp mask says hair grows and was shaved (it read as a polished dome).
+            float shaven = m.r * (1.0 - smoothstep(0.0, 0.35, L1.a)) * (1.0 - dense);
+            g_people_rough = mix(g_people_rough, 0.66, shaven);
+            alb *= mix(vec3(1.0), vec3(0.90, 0.93, 0.98), shaven);
+            // PEOPLE2-7: SKIN'S MICRO FINISH. Pores and fine lines break skin's oily sheen into a fine mottle (one even
+            // gloss over a whole face or arm is what reads as plastic): the roughness varies +-0.07 at the pores' scale,
+            // and a slower +-0.05 (oilier and drier patches) - only the highlight shows it.
+            float pn = people_vnoise(q * 0.5) - 0.5, pb = people_vnoise(q * 0.03 + 5.0) - 0.5;
+            g_people_rough = clamp(g_people_rough + pn * 0.14 + pb * 0.10, 0.28, 0.9);
+        }
         // PEOPLE-5: skin was as bright as paper (its tone x the detail x 2: an albedo of 0.7 and more) - in
         // shade a face glowed beside a wall. Skin reflects 30 - 55 % at its lightest.
         bool pfx = scene.people_info.y < 0.5;        // (VIBE_PEOPLE_FLAT=1: as before)
@@ -369,8 +395,12 @@ vec3 people_surface_base(sampler2D atlas, vec2 vuv, int base, inout vec3 N) {
             float mt = people_vnoise(suv * kAtlas / 46.0) * 0.6 + people_vnoise(suv * kAtlas / 11.0) * 0.4;
             alb *= mix(vec3(0.993, 1.0, 1.003), vec3(1.025, 0.982, 0.97), mt);
             alb *= mix(vec3(1.0), vec3(1.02, 0.965, 0.95), clamp((1.0 - cav) * 1.6, 0.0, 1.0) * (1.0 - dense));
-            if (g_people_mat == 4) N = face ? people_tangent_normal(fn.rg, N, pgu, pgv, 1.0)
-                                            : people_atlas_normal(suv, N, pgu, pgv, pdu1, pdu2, 1.0);
+            if (g_people_mat == 4) {
+                vec3 Na = people_atlas_normal(suv, N, pgu, pgv, pdu1, pdu2, 1.0);
+                N = face ? (fw < 0.999 ? normalize(mix(Na, people_tangent_normal(fn.rg, N, pgu, pgv, 1.0), fw))
+                                       : people_tangent_normal(fn.rg, N, pgu, pgv, 1.0))
+                         : Na;
+            }
         }
         if (g_people_mat == 9) {                 // (painted hair: the strands taken to run down the head)
             vec3 T = vec3(0.0, -1.0, 0.0) - N * (-N.y);
@@ -392,19 +422,63 @@ vec3 people_surface_base(sampler2D atlas, vec2 vuv, int base, inout vec3 N) {
     if (region == 5 || region == 6) {
         // HAIR CARDS, BROWS: the coverage dithered (the temporal filter makes it soft; no blending)
         float k = people_hash(gl_FragCoord.xy + vec2(float(scene.rt_flags.w & 63) * 3.17, 0.0));
-        if (t.a < mix(0.25, 0.75, k)) discard;
+        // PEOPLE2-4 (round two): the coverage kept as the texture shrinks - a mip level averages a strand with the gap
+        // beside it and the card thinned out a level at a time (at 3 m the crown was half holes onto the layer under).
+        // Each mip level above the first adds a quarter (the usual coverage-keeping scale for alpha-tested foliage).
+        float ca = t.a;
+        if (scene.people_info.y < 0.125) {
+            float lod = log2(max(max(length(pdu1 * kAtlas), length(pdu2 * kAtlas)), 1.0));
+            ca = clamp(t.a * (1.0 + 0.25 * lod), 0.0, 1.0);
+        }
+        if (ca < mix(0.25, 0.75, k)) discard;
         g_people_mat = region == 5 ? 9 : 1;
         g_people_rough = region == 5 ? kPeopleHairRough : 0.7;
+        // (round two: a card's normal is the head's shell's now - cube_skin.vert PEOPLE2-3. Where the shell faces away from
+        //  the eye this is the INSIDE of the hair - the back of a lock over the shoulder, the hair behind the neck: it is
+        //  turned toward the eye (mirrored across the view) and darkened as the head shades it, not lit as the back of
+        //  the head would be - a hard black block)
+        float inside = 1.0;
+        if (region == 5 && scene.people_info.y < 0.125) {
+            vec3 Vh = normalize(scene.camera_pos.xyz - vWorldPos);
+            float nv = dot(N, Vh);
+            if (nv < 0.0) { N = normalize(N - 2.0 * nv * Vh); inside = mix(1.0, 0.62, smoothstep(0.0, 0.4, -nv)); }
+        }
         if (region == 5) g_people_T = people_hair_tangent(atlas, uv, N, pTu, pTv, pdu1, pdu2);
         // PEOPLE-11: a head of hair is locks of slightly different shades, and darker where the strands
         // are packed (the dark of the card's picture) - it was one flat colour
         float lock = people_vnoise(vec2(uv.x * kAtlas.x / 9.0, uv.y * kAtlas.y / 140.0));
         float deep = smoothstep(0.55, 0.15, t.r);
         if (scene.people_info.y > 0.5) { lock = 0.556; deep = 0.0; }
-        return t.r * 2.0 * L1.rgb * (region == 6 ? 0.75 : mix(0.80, 1.16, lock) * mix(1.0, 0.72, deep));
+        return t.r * 2.0 * L1.rgb * (region == 6 ? 0.75 : mix(0.80, 1.16, lock) * mix(1.0, 0.72, deep) * inside);
     }
     if (region == 7) return people_eye(atlas, uv, N, pgu, pgv, pdu1, pdu2, L5.rgb);   // THE EYE: wet; the iris the person's colour, seen through the cornea
-    if (region == 8) { g_people_rough = 0.72; return t.rgb * L2.rgb; }
+    // PEOPLE2-8: LEATHER (round two): shoes (9) and the boots of the gear (8, below the shins) had one plain gloss.
+    // Leather is a fine pebbled grain - a bump at the grain's scale, faded out before it is under two pixels - and a
+    // finish that is not one: polished on the toe and the creases' crowns, duller in the creases and where it is
+    // scuffed (roughness 0.36 .. 0.66 by a slow noise and the grain). The rest of the gear (vest, webbing, helmet
+    // cover) is woven: the cloth's sheen (material 11).
+    bool p2g = scene.people_info.y < 0.125;
+    if ((region == 9 || (region == 8 && p.y < 0.28)) && p2g) {
+        vec2  gq = uv * kAtlas * 1.6;
+        vec2  fwg = (abs(pdu1) + abs(pdu2)) * kAtlas * 1.6;
+        float fade = 1.0 - smoothstep(0.3, 0.6, max(fwg.x, fwg.y));
+        float g0 = people_vnoise(gq), gx = people_vnoise(gq + vec2(0.35, 0.0)), gy = people_vnoise(gq + vec2(0.0, 0.35));
+        if (fade > 0.0 && dot(pgu, pgu) > 1e-12 && dot(pgv, pgv) > 1e-12) {
+            vec3 eu = normalize(pgu - N * dot(pgu, N)), ev = normalize(pgv - N * dot(pgv, N));
+            N = normalize(N - 0.35 * fade * ((gx - g0) * eu + (gy - g0) * ev) / 0.35);
+        }
+        float scuff = people_vnoise(uv * kAtlas / 24.0);
+        g_people_rough = clamp(mix(0.36, 0.62, scuff) + (g0 - 0.5) * 0.08, 0.3, 0.7);
+        g_people_mat = 1;
+        if (region == 9) return t.r * 2.0 * mix(vec3(0.030, 0.028, 0.026), vec3(0.20, 0.11, 0.055), L5.a) * mix(0.92, 1.05, g0);
+        return t.rgb * L2.rgb * mix(0.92, 1.05, g0);
+    }
+    if (region == 8) {
+        // (not the helmet - steel under paint - nor a hard hat)
+        if (p2g && p.y < 1.45 && people_rows[base + kPeopleLookRow + 3].a > -1.5) { g_people_rough = 0.80; g_people_mat = 11; N = people_weave(uv, N, pgu, pgv, pdu1, pdu2); }
+        else g_people_rough = 0.72;
+        return t.rgb * L2.rgb;
+    }
     if (region == 9) { g_people_rough = 0.5; return t.r * 2.0 * mix(vec3(0.030, 0.028, 0.026), vec3(0.20, 0.11, 0.055), L5.a); }
     if (region == 10) {
         // TEETH, TONGUE, EYELASHES (2026-12-07; the faces' texture, its fourth column - make_people.py FACEX)

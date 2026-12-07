@@ -62,3 +62,30 @@ TEST_CASE("people caps: a standing body shades the armpit and the floor at its f
     const auto big = pk::capsules(standing(), pk::girth(2));
     REQUIRE(pk::ambient_left({ 0.135f, 1.20f, 0.0f }, { 1.0f, 0.0f, 0.0f }, big.data(), pk::kCaps) < pit);
 }
+
+TEST_CASE("people caps: a lamp's shade - an arm between, a body beside, its own limb never", "[peoplecaps]") {
+    const pk::Capsule arm{ { 0.0f, 0.0f, 0.0f }, { 0.0f, 0.3f, 0.0f }, 0.04f };
+    const glm::vec3 to_lamp(1.0f, 0.0f, 0.0f);
+    const float cone = 0.10f;
+    // a point 20 cm behind the arm, the lamp beyond it: mostly shaded
+    REQUIRE(pk::cone_occlusion({ -0.20f, 0.15f, 0.0f }, to_lamp, 3.0f, arm, cone) > 0.6f);
+    // the lamp off to the side (90 degrees): nothing
+    REQUIRE(pk::cone_occlusion({ -0.20f, 0.15f, 0.0f }, { 0.0f, 0.0f, 1.0f }, 3.0f, arm, cone) < 0.01f);
+    // the arm behind the point, away from the lamp: nothing
+    REQUIRE(pk::cone_occlusion({ 0.20f, 0.15f, 0.0f }, to_lamp, 3.0f, arm, cone) < 0.01f);
+    // a point on the arm's own skin, lit from its side: its own limb does not shade it
+    REQUIRE(pk::cone_occlusion({ 0.045f, 0.15f, 0.0f }, to_lamp, 3.0f, arm, cone) < 0.01f);
+    REQUIRE(pk::cone_occlusion({ -0.045f, 0.15f, 0.0f }, -to_lamp, 3.0f, arm, cone) < 0.01f);
+    // beyond the reach: nothing (contact shade, not a long shadow)
+    REQUIRE(pk::cone_occlusion({ -3.5f, 0.15f, 0.0f }, to_lamp, 3.0f, arm, cone) < 0.01f);
+    // past the arm's end along its line: half in, then out
+    REQUIRE(pk::cone_occlusion({ -0.20f, 0.60f, 0.0f }, to_lamp, 3.0f, arm, cone) < 0.01f);
+    // a softer (wider) cone: the shade's middle is lighter
+    REQUIRE(pk::cone_occlusion({ -0.20f, 0.15f, 0.0f }, to_lamp, 3.0f, arm, 0.6f) < pk::cone_occlusion({ -0.20f, 0.15f, 0.0f }, to_lamp, 3.0f, arm, cone));
+    // a whole standing body between the floor beside it and a lamp low on the far side
+    const auto caps = pk::capsules(standing());
+    const glm::vec3 lamp_dir = glm::normalize(glm::vec3(1.0f, 0.6f, 0.0f));
+    REQUIRE(pk::light_left({ -0.45f, 0.0f, 0.0f }, lamp_dir, 4.0f, cone, caps.data(), pk::kCaps) < 0.5f);
+    // ... and the floor on the lamp's side of it: lit
+    REQUIRE(pk::light_left({ 0.45f, 0.0f, 0.0f }, lamp_dir, 4.0f, cone, caps.data(), pk::kCaps) > 0.95f);
+}
