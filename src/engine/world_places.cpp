@@ -1,5 +1,8 @@
 #include "engine/world_places.h"
 
+#include "engine/place_package.h"
+#include "engine/resource.h"
+
 #include "engine/airfield.h"
 #include "engine/quarry.h"
 #include "engine/log.h"
@@ -462,18 +465,26 @@ const Registry& home() {
         // (ground features: rules of their own, named by the file - `ground feature quarry_pit`;
         //  the number is the shader's: shaders/world_map.glsl wm_stamps)
         R.feature("quarry_pit", 1, [](float h, float x, float z) { return quarry::ground(h, x, z); });
-        // (the working directory is the project's; a test or a tool may run from the build folder)
-        std::string path = "assets/world/home.places", err;
-        for (const char* p : { "assets/world/home.places", "../assets/world/home.places",
-#ifdef VIBE_ASSET_ROOT
-                               VIBE_ASSET_ROOT "/assets/world/home.places",
-#endif
-                             })
-            if (std::ifstream(p).good()) { path = p; break; }
-        if (!R.load(path, &err))
-            log::errorf("[places] %s - %s. NO hand-made place is kept clear and none has its ground: rocks on the station, the tower standing in a hillside.", path.c_str(), err.c_str());
+        // (read through the resource layer, engine/resource.h: asset: finds the project's assets from the build folder too)
+        const res::Blob lvl = res::read("asset:world/home.places");
+        const std::string path = lvl.ok ? lvl.path : res::where("asset:world/home.places");
+        std::string err, text(lvl.text());
+        // THE PLACE PACKAGES (engine/place_package.h, 2026-12-07): each package's own blocks of the level file come after
+        // home's - one registry, one parse (a block that is not understood refuses the whole file, as before). A
+        // package whose blocks do not parse is left out, and the rest stand.
+        size_t pkgs = 0;
+        for (const place_package::Package& p : place_package::active()) {
+            const std::string t = place_package::level_text(p);
+            if (t.empty()) continue;
+            Registry probe;
+            if (!probe.parse(text + "\n" + t, &err)) { log::warnf("[places] package %s: its places do not parse (%s) - left out", p.id.c_str(), err.c_str()); continue; }
+            text += "\n# ---- package " + p.id + "\n" + t;
+            ++pkgs;
+        }
+        if (!lvl.ok || !R.parse(text, &err))
+            log::errorf("[places] %s - %s. NO hand-made place is kept clear and none has its ground: rocks on the station, the tower standing in a hillside.", path.c_str(), lvl.ok ? err.c_str() : lvl.error.c_str());
         else
-            log::infof("[places] %s: %zu places, %zu ground shapes", path.c_str(), R.all().size(), R.stamps().size());
+            log::infof("[places] %s: %zu places, %zu ground shapes (%zu from place packages)", path.c_str(), R.all().size(), R.stamps().size(), pkgs);
     });
     return R;
 }

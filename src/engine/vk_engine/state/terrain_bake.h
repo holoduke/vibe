@@ -6,6 +6,8 @@
 
 #include "engine/vk_engine.h"
 
+#include <array>
+#include <cstdint>
 #include <future>
 #include <vector>
 
@@ -76,6 +78,12 @@ struct VulkanEngine::TerrainBakeState {
     glm::vec3 prev_eye{0.0f};
     float    speed = 0.0f;      // the camera's, smoothed (m/s)
     uint32_t texels_frame = 0;  // drawn this frame (for the log)
+    // THE HEIGHT'S OCTAVES (2026-12-07, engine/bake_octaves.h): each level's octave counts as the camera's height sets them
+    // now, and as its pictures were made. A level whose count changed is drawn again IN PLACE, a sixteenth a frame, and
+    // stays in use meanwhile (it was: every level thrown away - the ground worked out per pixel - and all ten made again).
+    std::array<int16_t, 3> okey_now[kLevels]{}, okey_baked[kLevels]{};
+    int      okey_redo[kLevels] = { -1, -1, -1, -1, -1, -1, -1, -1, -1, -1 };      // sixteenths redrawn (-1: none under way)
+    uint32_t okey_redraws = 0;  // levels redrawn so (for the log)
 };
 
 } // namespace vibe

@@ -115,14 +115,16 @@ float rm_hw_s(vec2 wp) {             // metres along the road (from a reference 
 // its middle on the +u side, on the -u side, half its full-depth length, the length of each taper. rm_bay_w: how
 // much wider the paving is at a point; rm_bay_ad: the distance from the centre line taken that much shorter
 // beyond 4 m - asphalt, verge and shelf move out with it (highway.cpp bay_widen, highway.h bay_ad: keep in step).
-#define RM_JN_MAX 16
+#define RM_JN_MAX 32      // (the records are packed from 0: every loop stops at the first empty one, kind 0)
 int   rm_jn_kind(int r) { return int(scene.hw_jn[4 * r + 1].x + 0.5); }
 // u: metres from J along the side road, v: metres to the side of its axis.
 vec2  rm_jn_uv(int r, vec2 wp) { vec2 q = wp - scene.hw_jn[4 * r].xy, w = scene.hw_jn[4 * r].zw; return vec2(dot(q, w), dot(q, vec2(-w.y, w.x))); }
 float rm_bay_w(vec2 wp) {
     float w = 0.0;
     for (int r = 0; r < RM_JN_MAX; ++r) {
-        if (rm_jn_kind(r) != 4) continue;
+        int kd4 = rm_jn_kind(r);
+        if (kd4 == 0) break;
+        if (kd4 != 4) continue;
         vec2 uv = rm_jn_uv(r, wp);
         vec4 b = scene.hw_jn[4 * r + 2];
         float av = abs(uv.y - (uv.x > 0.0 ? b.x : b.y));
@@ -146,7 +148,9 @@ float rm_bay_ad(float ad, float w) {
 float rm_jn_open(vec2 wp) {
     float w = 0.0;
     for (int r = 0; r < RM_JN_MAX; ++r) {
-        if (rm_jn_kind(r) != 7) continue;
+        int kd7 = rm_jn_kind(r);
+        if (kd7 == 0) break;
+        if (kd7 != 7) continue;
         vec2 uv = rm_jn_uv(r, wp);
         if (uv.x < 300.0 && abs(uv.y) < 5.5 * scene.hw_jn[4 * r + 1].y) w = max(w, smoothstep(-0.3, 0.3, uv.x));
     }
@@ -199,6 +203,7 @@ float rm_hw_ad(vec2 wp, float d) {
     float ad = rm_bay_ad(abs(d), rm_bay_w(wp));
     for (int r = 0; r < RM_JN_MAX; ++r) {
         int kd6 = rm_jn_kind(r);
+        if (kd6 == 0) break;
         // [2026-12-04, the joins round] THE GROUND DRAWS THE ROAD THROUGH under a model's paving (engine/road_joins.h
         // "THE EDGE OF A MODEL'S PAVING AT A JOIN": the model's edge dives under the ground's asphalt - so the asphalt
         // must be there):
@@ -257,7 +262,8 @@ void rm_hw_jn_surface(vec2 wp, float t, inout float d, inout float s, inout floa
     }
     for (int r = 0; r < RM_JN_MAX; ++r) {
     int kind = rm_jn_kind(r);
-    if (kind == 0 || kind == 4) continue;
+    if (kind == 0) break;
+    if (kind == 4) continue;
     vec2 uv = rm_jn_uv(r, wp);
     // (a road's end at a slab, kind 7: its paint ends square at the line's end - the asphalt runs on under the slab's
     //  edge (rm_hw_ad), the lines do not: round a line's end the field's distance turns, and they curled outward)

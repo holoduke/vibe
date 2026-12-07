@@ -894,7 +894,11 @@ void VulkanEngine::resi_parts(std::vector<const CastleMeshGpu*>& out) const {
 
 const std::vector<collision::AABB>& VulkanEngine::resi_colliders() const {
     static const std::vector<collision::AABB> none;
-    if (!resi_ || resi_->stage != ResiState::In || resi_->parts.empty() || !globe::current().home) return none;
+    // (2026-12-07, the engine round: COLLISION BEFORE THE PICTURE - the boxes are read at start-up from the
+    //  sidecar and do not depend on the model being on the card. They were given only while the model was in,
+    //  so a car set down there by the travel menu, the NPC systems' paths while the player was far, and the
+    //  server module had no buildings here. Only a model found missing (a broken install) takes them away.)
+    if (!resi_ || resi_->warned || !globe::current().home) return none;
     return resi_->cols;
 }
 

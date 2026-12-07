@@ -216,7 +216,9 @@ float rm_highway(float h, vec2 wp) {
         hr = mix(hr, hz, smoothstep(503.0, 509.0, wp.y) * (1.0 - smoothstep(565.0, 573.0, wp.y)));
     }
     for (int r = 0; r < RM_JN_MAX; ++r) {
-        if (rm_jn_kind(r) != 1) continue;           // (a mouth's ground is its model's terrace)
+        int kd1 = rm_jn_kind(r);
+        if (kd1 == 0) break;
+        if (kd1 != 1) continue;           // (a mouth's ground is its model's terrace)
         vec2 uv = rm_jn_uv(r, wp);
         if (uv.x > -8.0 && uv.x < 46.0 && abs(uv.y) < 24.0) hr = rm_jn_ground(r, h, hr, abs(dh.x), uv);
     }

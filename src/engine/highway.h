@@ -242,7 +242,7 @@ inline float bay_ad(float ad, float widen) {
     const float a = std::max(kBayIn, ad - widen), t = std::clamp((a - 5.5f) / 3.0f, 0.0f, 1.0f);
     return a - 0.5f * widen * t * t * (3.0f - 2.0f * t);
 }
-constexpr int   kJnMax = 16;                            // (16 since 2026-12-04, the race track's access road: the 12 were all taken; 12 since 2026-12-04, third round: the service station's mouth is the seventh, and there is room; 6 before)
+constexpr int   kJnMax = 32;                            // (32 since 2026-12-07, the engine round: 16 were all taken by the power station's road - the shaders' loops stop at the first empty record, so a larger list costs nothing where it is not used; 16 since 2026-12-04, the race track's access road: the 12 were all taken; 12 since 2026-12-04, third round: the service station's mouth is the seventh, and there is room; 6 before)
 constexpr float kJnMouthU = 12.0f;                    // a mouth's paving from J out to here (the model's beyond)
 struct Junction {
     enum Kind { kLane = 1, kMouth = 2, kDirtMouth = 3, kBay = 4, kSideMouth = 5, kGap = 6, kEnd = 7 };

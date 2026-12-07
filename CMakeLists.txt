@@ -346,6 +346,8 @@ target_link_libraries(imgui PUBLIC Vulkan::Vulkan glfw)
 # vibe_core: pure logic with no Vulkan/GLFW deps. Tests link this directly.
 add_library(vibe_core STATIC
     src/engine/world_places.cpp
+    src/engine/resource.cpp
+    src/engine/place_package.cpp
     src/engine/race_track.cpp
     src/engine/track_dress.cpp
     src/npc/npc.cpp
@@ -599,6 +601,7 @@ add_library(vibe_engine STATIC
     src/engine/net/net.cpp
     src/engine/cluster_lod.cpp
     src/engine/mesh_lod.cpp
+    src/engine/far_model.cpp
     src/engine/vk_engine/render/cluster_draw.cpp
     src/engine/vk_engine/render/mesh_part_cull.cpp
     src/engine/vk_engine/render/gpu_decals.cpp
@@ -619,6 +622,7 @@ add_library(vibe_engine STATIC
     src/engine/vk_engine/places/power_lines.cpp
     src/engine/vk_engine/places/beach_music.cpp
     src/engine/vk_engine/places/beach.cpp
+    src/engine/vk_engine/places/place_packages.cpp
     src/engine/vk_engine/places/race_track.cpp
     src/engine/vk_engine/places/race_game.cpp
     src/engine/vk_engine/people/works_world.cpp

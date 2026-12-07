@@ -1,0 +1,19 @@
+# THE DEMO PAVILION - a place package (engine/place_package.h), made by tools/place_pkg/make_demo.pl
+vibe-place 1
+id demo_pavilion
+version 1
+places pavilion.places
+model pavilion.mesh
+col pavilion.col
+material concrete 24 0.95 0.93 0.88 tile 3
+material steel -2 0.55 0.57 0.58
+material roof -1 0.22 0.24 0.26
+material fascia -1 0.80 0.80 0.78
+material render 24 1.25 1.18 1.02 tile 3
+material glass_k -1 0.03 0.035 0.04
+material timber 17 1.60 1.45 1.25 tile 1.3
+material timber_d 17 1.00 0.84 0.66 tile 1.3
+material glow -1 1.0 0.9 0.7 glow 1.0 0.85 0.6
+file pavilion.places 457 1d913face293b962
+file pavilion.mesh 68007 550a726140442273
+file pavilion.col 745 cd2d6718327901a4

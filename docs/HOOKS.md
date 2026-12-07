@@ -6,7 +6,7 @@ reads (tests, measurements, opt-outs): `VIBE_X=1 build/vibe.exe`, or `VAR=val` a
 file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of them (search the name there).
 `tests/test_hooks.cpp` fails while this table and the code name different hooks.
 
-1006 hooks.
+1011 hooks.
 
 | Hook | Read in (`src/`) | What the code says | Told in `ARCHITECTURE.md` under |
 |---|---|---|---|
@@ -25,6 +25,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_ANIM_LOG` | `engine/vk_engine/net/multiplayer.cpp` | read once: this runs every frame |  |
 | `VIBE_ANIM_SERIAL` | `engine/vk_engine/player_body.cpp` | A/B: one after the other |  |
 | `VIBE_ANIM_TUNE` | `engine/vk_engine/player_body.cpp` |  | Character animation (`src/anim`, `docs/animation/`) |
+| `VIBE_BAKE_K_STEPS` | `engine/vk_engine/terrain/terrain_bake.cpp` | VIBE_BAKE_K_STEPS=1: the camera's height factor in the hash in 11 steps, every step all ten levels made again (before 2026-12-07) | 4. Frame time |
 | `VIBE_BLOOD_FLUID` | `engine/vk_engine/render/blood_fluid_gpu.cpp` |  | The station's life, round two (2026-11-25, v0.4.0) |
 | `VIBE_BODY_AIR` | `engine/vk_engine/player_body.cpp` |  |  |
 | `VIBE_BODY_BACK` | `engine/vk_engine/player_body.cpp` |  |  |
@@ -46,6 +47,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_BOX_RAIN` | `engine/vk_engine/core/game_loop.cpp` | VIBE_BOX_RAIN=1 brings it back.) | The station's life, round two (2026-11-25, v0.4.0) |
 | `VIBE_CACHE_DIR` | `engine/cache_dir.h` |  | Start-up: the timeline and what was done about it (2026-12-04) |
 | `VIBE_CANOPY_LAMP` | `engine/vk_engine/core/descriptors.cpp` |  | World sound and live engines (2026-11-30) |
+| `VIBE_CARS_UNSHARED` | `engine/vk_engine/jeep.cpp` | VIBE_CARS_UNSHARED=1: every players' car its own meshes, as before 2026-12-07 (a second car of a model shares the first one's) | 4. Frame time |
 | `VIBE_CAR_ABS` | `engine/cage_car.cpp` |  | The brush tyre and the stability helper (2026-12-04; the default since round 4) |
 | `VIBE_CAR_BEAM_DAY` | `engine/vk_engine/jeep.cpp` | dusk it comes up to full. VIBE_CAR_BEAM_DAY=1: as before (full strength by day too). | Cars, 2026-11-27: burnout, speed in the view, the seat view, the chase view in a roll, handling, NPC cars on the ground, snow, head lights by day |
 | `VIBE_CAR_CAGE` | `engine/vk_engine/jeep.cpp` |  | The brush tyre and the stability helper (2026-12-04; the default since round 4) |
@@ -399,6 +401,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_NO_EARLY_SHADERS` | `engine/vk_engine.cpp` | VIBE_NO_EARLY_SHADERS=1: as before. | The first-ever start, second round: 64 s -> 52 s (2026-12-04) |
 | `VIBE_NO_ENTRY` | `engine/vk_engine/car_entry.cpp` |  | Getting in and out of a car; a passenger who shoots (2026-11-27) |
 | `VIBE_NO_FAR_CRATERS` | `engine/vk_engine/terrain/craters.cpp` |  | World sound and live engines (2026-11-30) |
+| `VIBE_NO_FAR_STANDIN` | `engine/vk_engine/places/airfield.cpp`, `engine/vk_engine/places/quarry.cpp`, `engine/vk_engine/places/works_depot.cpp` | VIBE_NO_FAR_STANDIN=1: the airfield, the quarry and the works depot are not drawn at all beyond their model's reach (before 2026-12-07) | 3. Places as packages, read through one resource layer |
 | `VIBE_NO_FFT` | `engine/vk_engine/water/water_sim.cpp`, `engine/vk_engine/water/water_fx.cpp` |  | The water after the reference game, second round: one set of wave functions (2026-11-26, evening) |
 | `VIBE_NO_FIELD_TINT` | `engine/vk_engine/core/descriptors.cpp` | placement puts the meadow (plant_gpu.cpp: home's chart only). VIBE_NO_FIELD_TINT=1: none. | Levels of detail and shader builds |
 | `VIBE_NO_FLASH_SHADOWMAP` | `engine/vk_engine/core/descriptors.cpp` | A/B test hook |  |
@@ -479,6 +482,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_NO_PATCH_PREFETCH` | `engine/vk_engine/jeep.cpp` | VIBE_NO_PATCH_PREFETCH=1: the first patch of a car is only made when it is taken (to compare) | Video memory and RAM, and loading stalls (2026-12-05) |
 | `VIBE_NO_PEOPLE_FIRST` | `npc/manoeuvre.cpp` | 1: off for all; 2: off for all but the commuters - a count of strikes without the rule | Roads, second look: turning round, police on every road, people hit, aircraft are solid (2026-12-03) |
 | `VIBE_NO_PIPELINE_CACHE` | `engine/vk_engine/core/pipelines_setup.cpp`, `engine/vk_engine/loader_screen.cpp` |  | First start: shaders compile while you play |
+| `VIBE_NO_PLACE_PACKAGES` | `engine/vk_engine/places/place_packages.cpp` | VIBE_NO_PLACE_PACKAGES=1: no place package's model or sidecar is placed (their outlines and ground are in the level file all the same) |  |
 | `VIBE_NO_PLACE_STREAM` | `engine/vk_engine/places/castle_mesh.cpp` |  | Places stream (2026-12-04, second round of the start-up work) |
 | `VIBE_NO_PLAN` | `npc/commute.cpp`, `npc/medic.cpp`, `npc/npc_impl.h` |  | Roads, second look: turning round, police on every road, people hit, aircraft are solid (2026-12-03) |
 | `VIBE_NO_PLANT_GPU` | `engine/vk_engine/nature/plant_gpu.cpp`, `engine/vk_engine/nature/veg_zones.cpp` |  | Levels of detail and shader builds |
@@ -664,6 +668,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_PLACE_IN` | `engine/vk_engine/places/castle_mesh.cpp` |  | Places stream (2026-12-04, second round of the start-up work) |
 | `VIBE_PLACE_NO_TIME_BUDGET` | `engine/vk_engine/places/castle_mesh.cpp` | VIBE_PLACE_NO_TIME_BUDGET=1: triangles only, as before) | Video memory and RAM, and loading stalls (2026-12-05) |
 | `VIBE_PLACE_OUT` | `engine/vk_engine/places/castle_mesh.cpp` |  | Places stream (2026-12-04, second round of the start-up work) |
+| `VIBE_PLACE_PACKAGES` | `engine/place_package.cpp` | VIBE_PLACE_PACKAGES=<folder>[;<folder>...]: place packages from outside assets/ (engine/place_package.h) | 3. Places as packages, read through one resource layer |
 | `VIBE_PLANTS_FIRST` | `engine/vk_engine/render/frame.cpp` | VIBE_PLANTS_FIRST=0/1: the small plants drawn after the ground as before (0) / before it (1), whatever the setting | Woods, third round (2026-12-06, "forest3"): the frame at render scale 0.5; the small plants go first; pixels that are not the ground's |
 | `VIBE_PLANT_SKIP` | `engine/veg_lod.h` |  | Levels of detail and shader builds |
 | `VIBE_POWER_FAR_ONLY` | `engine/vk_engine/places/power_station.cpp` | VIBE_POWER_FAR_ONLY=1: the power station's far version also from close by (to look at it) | The power station and the power lines (2026-12-06) |

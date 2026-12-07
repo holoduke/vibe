@@ -22,8 +22,10 @@
 // VIBE_LOG_QUARRY=1 (streaming; every 5 s every lorry's phase, place, load, drive left),
 // VIBE_QUARRY_LORRIES=<n> (how many, at most npc::Quarry::kFleet).
 #include "engine/vk_engine/internal.h"
+#include "engine/resource.h"
 #include "engine/vk_engine/server_world.h"
 #include "engine/jobs.h"
+#include "engine/far_model.h"
 #include "engine/world_places.h"
 #include "engine/vk_engine/state/quarry.h"
 #include "engine/vk_engine/state/jeep.h"
@@ -172,7 +174,7 @@ void VulkanEngine::quarry_init() {
     quarry_ = new QuarryState();
     QuarryState& Q = *quarry_;
     Q.base = places::home().origin("quarry", glm::vec3(quarry::kOriginX, quarry::kF, quarry::kOriginZ));      // (assets/world/home.places)
-    FILE* fp = std::fopen("assets/quarry/quarry.col", "r");
+    FILE* fp = std::fopen(res::where("asset:quarry/quarry.col").c_str(), "r");
     if (!fp) { log::warnf("[quarry] assets/quarry/quarry.col missing - no works at the quarry (blender -b --python tools/quarry/make_quarry.py)"); return; }
     char line[200];
     int shelters = 0;
@@ -199,6 +201,29 @@ void VulkanEngine::quarry_poll() {
         it = Q.retired.erase(it);
     }
     if (!scene_desc_set_) return;
+    // THE FAR STAND-IN (engine/far_model.h, 2026-12-07; VIBE_NO_FAR_STANDIN=1: none, as before): read and made on a worker
+    // once, from the first frame; drawn while the model is not in (quarry_parts below).
+    if (!Q.far_asked && !std::getenv("VIBE_NO_FAR_STANDIN")) {      // VIBE_NO_FAR_STANDIN=1: the airfield, the quarry and the works depot are not drawn at all beyond their model's reach (before 2026-12-07)
+        Q.far_asked = true;
+        const glm::vec3 base = Q.base;
+        Q.far_job = std::async(std::launch::async, [base]() { jobs::Background bg;
+            std::vector<game::LevelMesh> ms;
+            for (auto& g : game::load_mesh_groups(res::where("asset:quarry/quarry.mesh").c_str())) {
+                q_dress(g.mesh, g.name, base);
+                ms.push_back(std::move(g.mesh));
+            }
+            // (shown beyond kOut: an error of a thousandth of the distance is under half a pixel there; what is smaller than
+            //  about a pixel across is left out)
+            far_model::Stats st;
+            std::vector<game::LevelMesh> fm = far_model::build(ms, 0.001f * kOut, 0.0015f * kOut, &st);
+            log::infof("[quarry] far stand-in: %zu of %zu groups, %zu of %zu triangles, in %zu parts (one a material)", st.groups_kept, st.groups_in, st.tris_out, st.tris_in, fm.size());
+            return fm;
+        });
+    } else if (Q.far_job.valid() && Q.far_job.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+        for (const game::LevelMesh& m : Q.far_job.get()) Q.far_parts.push_back(make_mesh_part(m));
+        build_mesh_part_blas(Q.far_parts);
+        ++hw_gen_;
+    }
     const bool home = globe::current().home;
     const float d = home ? box_dist(player_.eye_position()) : 1e9f;
     switch (Q.stage) {
@@ -206,7 +231,7 @@ void VulkanEngine::quarry_poll() {
         if (d < kIn) {
             const glm::vec3 base = Q.base;
             Q.job = std::async(std::launch::async, [base]() { jobs::Background bg;
-                std::vector<game::MeshGroup> g = game::load_mesh_groups("assets/quarry/quarry.mesh");
+                std::vector<game::MeshGroup> g = game::load_mesh_groups(res::where("asset:quarry/quarry.mesh").c_str());
                 for (auto& m : g) q_dress(m.mesh, m.name, base);
                 return g;
             });
@@ -257,13 +282,18 @@ void VulkanEngine::quarry_poll() {
 }
 
 void VulkanEngine::quarry_parts(std::vector<const CastleMeshGpu*>& out) const {
-    if (!quarry_ || !globe::current().home || quarry_->stage != QuarryState::In) return;
+    if (!quarry_ || !globe::current().home) return;
+    if (quarry_->stage != QuarryState::In) { for (const CastleMeshGpu& p : quarry_->far_parts) out.push_back(&p); return; }      // (its far stand-in: engine/far_model.h)
     for (const CastleMeshGpu& p : quarry_->parts) out.push_back(&p);
 }
 
 const std::vector<collision::AABB>& VulkanEngine::quarry_colliders() const {
     static const std::vector<collision::AABB> none;
-    if (!quarry_ || quarry_->stage != QuarryState::In || quarry_->parts.empty() || !globe::current().home) return none;
+    // (2026-12-07, the engine round: COLLISION BEFORE THE PICTURE - the boxes are read at start-up from the
+    //  sidecar and do not depend on the model being on the card. They were given only while the model was in,
+    //  so a car set down there by the travel menu, the NPC systems' paths while the player was far, and the
+    //  server module had no buildings here. Only a model found missing (a broken install) takes them away.)
+    if (!quarry_ || quarry_->warned || !globe::current().home) return none;
     return quarry_->cols;
 }
 
@@ -277,6 +307,8 @@ void VulkanEngine::quarry_destroy() {
     if (!quarry_) return;
     if (quarry_->snd && world_sound_) world_sound_->stream_stop(quarry_->snd);
     if (quarry_->job.valid()) quarry_->job.wait();
+    if (quarry_->far_job.valid()) quarry_->far_job.wait();
+    destroy_mesh_parts(quarry_->far_parts);
     destroy_mesh_parts(quarry_->parts);
     destroy_mesh_parts(quarry_->building);
     for (auto& r : quarry_->retired) destroy_mesh_parts(r.second);
@@ -621,7 +653,7 @@ void VulkanEngine::quarry_place_loads() {
     if (!Q.parts_made) {
         Q.parts_made = true;
         if (jeep_all_.empty()) return;
-        std::vector<game::MeshGroup> body = game::load_mesh_groups("assets/tipper/tipbody.mesh"), gate = game::load_mesh_groups("assets/tipper/tailgate.mesh");
+        std::vector<game::MeshGroup> body = game::load_mesh_groups(res::where("asset:tipper/tipbody.mesh").c_str()), gate = game::load_mesh_groups(res::where("asset:tipper/tailgate.mesh").c_str());
         if (body.empty() || gate.empty()) { log::warnf("[quarry] assets/tipper/tipbody.mesh or tailgate.mesh missing (blender -b --python tools/tipper/make_tipper.py) - no tipper bodies"); return; }
         std::vector<CastleMeshGpu> made;
         for (auto& g : body) { tip_dress(g.mesh, g.name); made.push_back(make_mesh_part(g.mesh)); }

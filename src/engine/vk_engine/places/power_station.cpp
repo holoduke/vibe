@@ -23,6 +23,7 @@
 // Hooks: VIBE_NO_POWER=1 (no station, road, lines; the terrace stays), VIBE_LOG_POWER=1 (streaming, the lines'
 // towers, what the wires cost), VIBE_POWER_FAR_ONLY=1 (the far version from close by), VIBE_NO_POWER_STEAM=1.
 #include "engine/vk_engine/internal.h"
+#include "engine/resource.h"
 #include "engine/jobs.h"
 #include "engine/world_places.h"
 #include "engine/vk_engine/state/power.h"
@@ -133,7 +134,7 @@ void VulkanEngine::power_init() {
     PowerState& P = *power_;
     P.base = places::home().origin("power_station", glm::vec3(power_station::kOriginX, power_station::kOriginY, power_station::kOriginZ));      // (assets/world/home.places)
     const glm::vec3 b = P.base;
-    FILE* fp = std::fopen("assets/power/station.col", "r");
+    FILE* fp = std::fopen(res::where("asset:power/station.col").c_str(), "r");
     if (!fp) log::warnf("[power] assets/power/station.col missing - no power station (blender -b --python tools/power/make_station.py)");
     int shelters = 0; size_t boxes = 0;
     char line[200];
@@ -177,7 +178,7 @@ void VulkanEngine::power_poll() {
     // the far version: once, on the first frame (2 000 triangles)
     if (!P.far_tried) {
         P.far_tried = true;
-        for (auto& g : game::load_mesh_groups("assets/power/station_far.mesh")) {
+        for (auto& g : game::load_mesh_groups(res::where("asset:power/station_far.mesh").c_str())) {
             power_dress(g.mesh, g.name, P.base);
             if (g.mesh.idx.empty()) continue;
             P.far_parts.push_back(make_mesh_part(g.mesh));
@@ -196,7 +197,7 @@ void VulkanEngine::power_poll() {
             const glm::vec3 base = P.base;
             P.t_asked = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
             P.job = std::async(std::launch::async, [base]() { jobs::Background bg;
-                std::vector<game::MeshGroup> g = game::load_mesh_groups("assets/power/station.mesh");
+                std::vector<game::MeshGroup> g = game::load_mesh_groups(res::where("asset:power/station.mesh").c_str());
                 for (auto& m : g) power_dress(m.mesh, m.name, base);
                 return g;
             });

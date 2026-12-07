@@ -99,6 +99,7 @@ The `VIBE_*` hooks are listed in `docs/HOOKS.md` (`perl tools/dev/hooks.pl` writ
 - New asset folders must be named in your report (a release has a file list).
 - Anything laid on the ground uses the ground AS DRAWN FROM CLOSE BY (full raymarch octaves +
   `raymarch_ground_relief`), see the 2026-12-02 bullets in ARCHITECTURE.md.
+- A collider never waits for a model: a place's boxes are given from start-up whether its model is on the card or not; a new hand-made place is a PLACE PACKAGE (engine/place_package.h, files by `res::` names) unless it needs behaviour in code (ARCHITECTURE.md "The engine round", 2026-12-07).
 - A place added or changed in `assets/world/home.places`: run `--tests=places` before the commit; a NEW place goes into
   `in_shoreside()` of `tests/test_world_places.cpp` (its box + reach), and when home's entries no longer fit the shader's list raise
   `kGpuStamps`/`kGpuShapes` AND the `stamp_*` arrays in `shaders/scene_ubo.glsl` - never loosen a guard (ARCHITECTURE.md, 2026-12-06).

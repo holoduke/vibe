@@ -30,6 +30,11 @@ struct VulkanEngine::AirfieldState {
     enum Stage { Out, Reading, Building, In };
     Stage stage = Out;
     std::future<std::vector<game::MeshGroup>> job;
+    // THE FAR STAND-IN (engine/far_model.h, 2026-12-07): the model's coarse levels merged by material, made on a worker
+    // at start-up and drawn whenever the model itself is not in - before, nothing of the place was drawn out there.
+    std::future<std::vector<game::LevelMesh>> far_job;
+    std::vector<CastleMeshGpu> far_parts;
+    bool far_asked = false;
     std::vector<game::MeshGroup> groups;        // (while building)
     size_t next = 0;
     std::vector<CastleMeshGpu> parts, building;

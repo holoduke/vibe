@@ -1,0 +1,14 @@
+# THE DEMO PAVILION (a place package: engine/place_package.h; made by tools/place_pkg/make_demo.pl)
+place demo_pavilion
+  shape rect -1809 388 -1791 414
+  clear rocks 8
+  clear props 3
+  clear trees 6
+  at -1800 44.4 400
+  ground flat 44.4 blend 22
+  woods 6 24
+# ... and under its slab the ground lies 40 cm lower (no grass through the concrete)
+place demo_pavilion_paving
+  shape rect -1807 391 -1793 400
+  tag paving
+  ground sink 0.40 feather -0.8 -0.3

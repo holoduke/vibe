@@ -10,7 +10,7 @@
 //                      frames in flight: 12 frames, as every streamed part does). The parked
 //                      aircraft are pieces of the aircraft's own model, made with it.
 //   airfield_parts     what is drawn and traced (castle_mesh.cpp mesh_parts_now)
-//   airfield_colliders boxes for a walker and a car, while the model is in (props.cpp, jeep.cpp)
+//   airfield_colliders boxes for a walker and a car, from start-up (not with the model) (props.cpp, jeep.cpp)
 //   airfield_lamps_near / airfield_room_lights   the lights (descriptors.cpp)
 //   THE AIRCRAFT BASED HERE (airfield_jets_tick, airfield_fly, airfield_take_home): the patrol
 //   aircraft of props.cpp, two of them based on this field - lined up on runway 09, a take-off
@@ -23,7 +23,9 @@
 // VIBE_LOG_AIRFIELD=1 (streaming, aircraft phases), VIBE_AIRFIELD_JET_SOON=1 (the first
 // departure after 3 s), VIBE_AIRFIELD_SEARCH=1 (where the field could go: below).
 #include "engine/vk_engine/internal.h"
+#include "engine/resource.h"
 #include "engine/jobs.h"
+#include "engine/far_model.h"
 #include "engine/world_places.h"
 #include "engine/vk_engine/state/airfield.h"
 #include "engine/vk_engine/state/spacejets.h"
@@ -366,7 +368,7 @@ void VulkanEngine::airfield_init() {
     airfield_ = new AirfieldState();
     AirfieldState& A = *airfield_;
     A.base = places::home().origin("airfield", glm::vec3(airfield::kOriginX, airfield::kLevel, airfield::kOriginZ));      // (assets/world/home.places)
-    FILE* fp = std::fopen("assets/airfield/airfield.col", "r");
+    FILE* fp = std::fopen(res::where("asset:airfield/airfield.col").c_str(), "r");
     if (!fp) { log::warnf("[airfield] assets/airfield/airfield.col missing - no airfield (blender -b --python tools/airfield/make_airfield.py)"); return; }
     char line[200];
     int shelters = 0, cuts = 0, pads = 0;
@@ -388,7 +390,7 @@ void VulkanEngine::airfield_init() {
     std::fclose(fp);
     // The vehicles and the parked aircraft's gear (tools/airfield/make_vehicles.py): their colliders,
     // and how high the aircraft stand on the gear.
-    if (FILE* vf = std::fopen("assets/airfield/vehicles.col", "r")) {
+    if (FILE* vf = std::fopen(res::where("asset:airfield/vehicles.col").c_str(), "r")) {
         while (std::fgets(line, sizeof(line), vf)) {
             glm::vec3 p, q; float t = 0.0f;
             if (std::sscanf(line, "box %f %f %f %f %f %f", &p.x, &p.y, &p.z, &q.x, &q.y, &q.z) == 6) A.cols.push_back({ b + glm::min(p, q), b + glm::max(p, q) });
@@ -541,6 +543,30 @@ void VulkanEngine::airfield_poll() {
         it = A.retired.erase(it);
     }
     if (!scene_desc_set_) return;
+    // THE FAR STAND-IN (engine/far_model.h, 2026-12-07; VIBE_NO_FAR_STANDIN=1: none, as before): read and made on a worker
+    // once, from the first frame; drawn while the model is not in (airfield_parts below).
+    if (!A.far_asked && !std::getenv("VIBE_NO_FAR_STANDIN")) {      // VIBE_NO_FAR_STANDIN=1: the airfield, the quarry and the works depot are not drawn at all beyond their model's reach (before 2026-12-07)
+        A.far_asked = true;
+        const glm::vec3 base = A.base;
+        A.far_job = std::async(std::launch::async, [base]() { jobs::Background bg;
+            std::vector<game::LevelMesh> ms;
+            for (auto& g : game::load_mesh_groups(res::where("asset:airfield/airfield.mesh").c_str())) {
+                if (af_draw_dist(g.name) > 0.0f) continue;      // (what the model itself draws only near: posts, fences, rooms)
+                af_dress(g.mesh, g.name, base);
+                ms.push_back(std::move(g.mesh));
+            }
+            // (shown beyond kOut: an error of a thousandth of the distance is under half a pixel there; what is smaller than
+            //  about a pixel across is left out)
+            far_model::Stats st;
+            std::vector<game::LevelMesh> fm = far_model::build(ms, 0.001f * kOut, 0.0015f * kOut, &st);
+            log::infof("[airfield] far stand-in: %zu of %zu groups, %zu of %zu triangles, in %zu parts (one a material)", st.groups_kept, st.groups_in, st.tris_out, st.tris_in, fm.size());
+            return fm;
+        });
+    } else if (A.far_job.valid() && A.far_job.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+        for (const game::LevelMesh& m : A.far_job.get()) A.far_parts.push_back(make_mesh_part(m));
+        build_mesh_part_blas(A.far_parts);
+        ++hw_gen_;
+    }
     airfield_jet_parts_make();                 // (the aircraft's parts and gear: once, on the first frame - airfield.cpp below)
     const bool home = globe::current().home;
     const float d = home ? box_dist(player_.eye_position()) : 1e9f;
@@ -553,13 +579,13 @@ void VulkanEngine::airfield_poll() {
                 log::warnf("[airfield] %zu aircraft stands, %d flyable (net::kMaxPlanes): the rest stay empty", A.stands.size(), airfield_flyable_count());
             std::vector<game::MeshGroup> mouth = A.mouth;
             A.job = std::async(std::launch::async, [base, mouth]() mutable { jobs::Background bg;
-                std::vector<game::MeshGroup> g = game::load_mesh_groups("assets/airfield/airfield.mesh");
+                std::vector<game::MeshGroup> g = game::load_mesh_groups(res::where("asset:airfield/airfield.mesh").c_str());
                 for (auto& m : g) af_dress(m.mesh, m.name, base);
                 for (auto& m : mouth) { af_dress(m.mesh, m.name, glm::vec3(0.0f)); g.push_back(std::move(m)); }      // (the road's last stretch: world positions already)
                 // the vehicles and the aircraft's gear (tools/airfield/make_vehicles.py), in the same frame
-                for (auto& m : game::load_mesh_groups("assets/airfield/vehicles.mesh")) { af_dress(m.mesh, m.name, base); g.push_back(std::move(m)); }
+                for (auto& m : game::load_mesh_groups(res::where("asset:airfield/vehicles.mesh").c_str())) { af_dress(m.mesh, m.name, base); g.push_back(std::move(m)); }
                 // the taxi ways' paint: yellow centre lines, holding bars, stand numbers (tools/airfield/make_taxi.py; the ways themselves: taxi.net, npc/taxi.h)
-                for (auto& m : game::load_mesh_groups("assets/airfield/taxi_marks.mesh")) { af_dress(m.mesh, m.name, base); g.push_back(std::move(m)); }
+                for (auto& m : game::load_mesh_groups(res::where("asset:airfield/taxi_marks.mesh").c_str())) { af_dress(m.mesh, m.name, base); g.push_back(std::move(m)); }
                 // (2026-12-05: the two cargo trucks, the crash tender, the refuellers and the tug are no longer baked here:
                 //  players' cars that stand where they stood - jeep.cpp init_jeep "THE AIRFIELD'S VEHICLES")
                 // (the aircraft that stand here are NOT in the model: every stand holds a flyable aircraft, a
@@ -656,14 +682,18 @@ void VulkanEngine::airfield_poll() {
 void VulkanEngine::airfield_parts(std::vector<const CastleMeshGpu*>& out) const {
     if (!airfield_ || !globe::current().home) return;
     const AirfieldState& A = *airfield_;
-    if (A.stage != AirfieldState::In) return;
+    if (A.stage != AirfieldState::In) { for (const CastleMeshGpu& p : A.far_parts) out.push_back(&p); return; }      // (its far stand-in: engine/far_model.h)
     for (size_t i = 0; i < A.parts.size(); ++i)
         if (i >= A.part_dist.size() || A.part_dist[i] <= 0.0f || (i < A.shown.size() && A.shown[i])) out.push_back(&A.parts[i]);
 }
 
 const std::vector<collision::AABB>& VulkanEngine::airfield_colliders() const {
     static const std::vector<collision::AABB> none;
-    if (!airfield_ || airfield_->stage != AirfieldState::In || airfield_->parts.empty() || !globe::current().home) return none;
+    // (2026-12-07, the engine round: COLLISION BEFORE THE PICTURE - the boxes are read at start-up from the
+    //  sidecar and do not depend on the model being on the card. They were given only while the model was in,
+    //  so a car set down there by the travel menu, the NPC systems' paths while the player was far, and the
+    //  server module had no buildings here. Only a model found missing (a broken install) takes them away.)
+    if (!airfield_ || airfield_->warned || !globe::current().home) return none;
     return airfield_->cols;
 }
 
@@ -709,6 +739,8 @@ void VulkanEngine::airfield_destroy() {
     airfield_->jet_inst.clear();
     destroy_mesh_parts(airfield_->jet_body);
     if (airfield_->job.valid()) airfield_->job.wait();
+    if (airfield_->far_job.valid()) airfield_->far_job.wait();
+    destroy_mesh_parts(airfield_->far_parts);
     destroy_mesh_parts(airfield_->parts);
     destroy_mesh_parts(airfield_->building);
     for (auto& r : airfield_->retired) destroy_mesh_parts(r.second);
@@ -1023,7 +1055,7 @@ void VulkanEngine::airfield_jet_parts_make() {
     AirfieldState& A = *airfield_;
     if (A.gear_tried) return;
     A.gear_tried = true;
-    for (auto& g : game::load_mesh_groups("assets/airfield/jetgear.mesh")) {
+    for (auto& g : game::load_mesh_groups(res::where("asset:airfield/jetgear.mesh").c_str())) {
         if (g.mesh.idx.empty()) continue;
         AirfieldState::GearPart p;
         std::string mat = g.name;

@@ -19,6 +19,7 @@
 // Hooks: VIBE_NO_BEACH=1 (no model, no people; the sand stays), VIBE_LOG_BEACH=1 (what was placed; the people's
 // census: npc_world.cpp).
 #include "engine/vk_engine/internal.h"
+#include "engine/resource.h"
 #include "engine/beach.h"
 #include "engine/ground_cover.h"
 #include "engine/world_places.h"
@@ -201,9 +202,9 @@ void VulkanEngine::place_beach() {
     static_assert(kLabelTex == kTexGoods, "the bottle labels are cells of the goods atlas");
     if (std::getenv("VIBE_NO_BEACH")) return;                           // no beach model and no beach people (the sand stays: it is the ground)
     const bool lg = std::getenv("VIBE_LOG_BEACH") != nullptr;           // what was placed; with the NPC world: who is on the beach and what they do
-    auto groups = game::load_mesh_groups("assets/beach/beach.mesh");
+    auto groups = game::load_mesh_groups(res::where("asset:beach/beach.mesh").c_str());
     if (groups.empty()) { log::warnf("[beach] assets/beach/beach.mesh missing - no beach (blender -b --python tools/beach/make_beach.py)"); return; }
-    for (auto& g : game::load_mesh_groups("assets/beach/bar_roof.mesh")) groups.push_back(std::move(g));      // (the bar's thatched roof, a model of its own: tools/beach/bar_roof.py)
+    for (auto& g : game::load_mesh_groups(res::where("asset:beach/bar_roof.mesh").c_str())) groups.push_back(std::move(g));      // (the bar's thatched roof, a model of its own: tools/beach/bar_roof.py)
     const glm::vec3 base = places::home().origin("beach", glm::vec3(beach::kOriginX, beach::kOriginY, beach::kOriginZ));      // (assets/world/home.places)
     size_t tris = 0; int parts = 0, unknown = 0;
     for (auto& g : groups) {
@@ -212,7 +213,7 @@ void VulkanEngine::place_beach() {
         world_.meshes.push_back(std::move(g.mesh)); ++parts;
     }
     // THE EVENING's kit (make_party.py): what stands still is part of the place; party.col says where its lamps are
-    for (auto& g : game::load_mesh_groups("assets/beach/party.mesh")) {
+    for (auto& g : game::load_mesh_groups(res::where("asset:beach/party.mesh").c_str())) {
         tris += g.mesh.idx.size() / 3;
         if (!b_dress(g.mesh, g.name, base)) { ++unknown; log::warnf("[beach] no material for group %s", g.name.c_str()); }
         world_.meshes.push_back(std::move(g.mesh)); ++parts;
@@ -220,7 +221,7 @@ void VulkanEngine::place_beach() {
     party_read(base, world_.aabbs);
     int boxes = 0, lights = 0, roofs = 0, plants = 0;
     std::vector<cover::Strip> decks;        // what is laid on the ground to be walked on: no grass on it (engine/ground_cover.h)
-    if (FILE* fp = std::fopen("assets/beach/beach.col", "r")) {
+    if (FILE* fp = std::fopen(res::where("asset:beach/beach.col").c_str(), "r")) {
         char line[200];
         while (std::fgets(line, sizeof(line), fp)) {
             glm::vec3 a, b; float top = 0.0f;
@@ -417,7 +418,7 @@ void VulkanEngine::beach_party_tick(float dt) {
     Parts* parts = static_cast<Parts*>(R.parts);
     const float d_rig = glm::distance(eye, floor_mid);
     if (!parts && d_rig < 450.0f) {
-        auto groups = game::load_mesh_groups("assets/beach/party_dyn.mesh");
+        auto groups = game::load_mesh_groups(res::where("asset:beach/party_dyn.mesh").c_str());
         if (groups.empty()) {
             static bool warned = false;
             if (!warned) log::warnf("[beach] assets/beach/party_dyn.mesh missing - the bar's rig has no moving lamps (blender -b --python tools/beach/make_party.py)");
@@ -602,7 +603,7 @@ void beach_party_fx(glm::vec3 eye, const std::function<void(glm::vec3, glm::vec3
 namespace {
 void party_read(glm::vec3 base, std::vector<collision::AABB>& boxes) {
     Rig& R = rig();
-    FILE* fp = std::fopen("assets/beach/party.col", "r");
+    FILE* fp = std::fopen(res::where("asset:beach/party.col").c_str(), "r");
     if (!fp) { log::warnf("[beach] assets/beach/party.col missing - the bar has no evening rig (blender -b --python tools/beach/make_party.py)"); return; }
     R.base = base; R.read = true;
     char line[200];

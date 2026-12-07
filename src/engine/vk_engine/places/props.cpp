@@ -610,10 +610,10 @@ void VulkanEngine::rebuild_tick_aabbs() {
             take(world_.aabbs);
             if (site_here()) take(site_cols_);  // the site's, where the engine is at one (sites.cpp)
             take(wv_cols_);                     // trees beyond the home tile (veg_stream.cpp)
-            take(airfield_colliders());          // the airfield's, while its model is in (airfield.cpp)
-            take(resi_colliders());              // Shoreside's houses, fences and paving, while its models are in (residential.cpp)
-            take(quarry_colliders());            // the quarry's, while its works are in (quarry.cpp)
-            take(works_colliders());             // the road works depot's, while its model is in (works_depot.cpp)
+            take(airfield_colliders());          // the airfield's (airfield.cpp; from start-up)
+            take(resi_colliders());              // Shoreside's houses, fences and paving (from start-up) (residential.cpp)
+            take(quarry_colliders());            // the quarry's (from start-up) (quarry.cpp)
+            take(works_colliders());             // the road works depot's (from start-up) (works_depot.cpp)
             take(obj_cols_);                    // the solid objects of the object fields near the player (objects.cpp)
             // Voxel-tower solid boxes count as STATIC geometry (auto step-up
             // onto carved ledges works): they stay in the static prefix.

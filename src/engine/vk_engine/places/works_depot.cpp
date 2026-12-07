@@ -15,7 +15,9 @@
 //
 // Hooks: VIBE_NO_WORKS_DEPOT=1 (no road, no model, no teams; the terrace stays), VIBE_LOG_WORKS=1 (streaming).
 #include "engine/vk_engine/internal.h"
+#include "engine/resource.h"
 #include "engine/jobs.h"
+#include "engine/far_model.h"
 #include "engine/world_places.h"
 #include "engine/vk_engine/state/works.h"
 #include "engine/works_depot.h"
@@ -74,7 +76,7 @@ void VulkanEngine::works_init() {
     works_ = new WorksState();
     WorksState& W = *works_;
     W.base = places::home().origin("works_depot", glm::vec3(works_depot::kOriginX, works_depot::kOriginY, works_depot::kOriginZ));      // (assets/world/home.places)
-    FILE* fp = std::fopen("assets/works/depot.col", "r");
+    FILE* fp = std::fopen(res::where("asset:works/depot.col").c_str(), "r");
     if (!fp) { log::warnf("[works] assets/works/depot.col missing - no depot, no repair teams (blender -b --python tools/works/make_depot.py)"); return; }
     char line[200];
     int shelters = 0;
@@ -115,6 +117,29 @@ void VulkanEngine::works_poll() {
         it = W.retired.erase(it);
     }
     if (!scene_desc_set_) return;
+    // THE FAR STAND-IN (engine/far_model.h, 2026-12-07; VIBE_NO_FAR_STANDIN=1: none, as before): read and made on a worker
+    // once, from the first frame; drawn while the model is not in (works_parts below).
+    if (!W.far_asked && !std::getenv("VIBE_NO_FAR_STANDIN")) {      // VIBE_NO_FAR_STANDIN=1: the airfield, the quarry and the works depot are not drawn at all beyond their model's reach (before 2026-12-07)
+        W.far_asked = true;
+        const glm::vec3 base = W.base;
+        W.far_job = std::async(std::launch::async, [base]() { jobs::Background bg;
+            std::vector<game::LevelMesh> ms;
+            for (auto& g : game::load_mesh_groups(res::where("asset:works/depot.mesh").c_str())) {
+                w_dress(g.mesh, g.name, base);
+                ms.push_back(std::move(g.mesh));
+            }
+            // (shown beyond kOut: an error of a thousandth of the distance is under half a pixel there; what is smaller than
+            //  about a pixel across is left out)
+            far_model::Stats st;
+            std::vector<game::LevelMesh> fm = far_model::build(ms, 0.001f * kOut, 0.0015f * kOut, &st);
+            log::infof("[works] far stand-in: %zu of %zu groups, %zu of %zu triangles, in %zu parts (one a material)", st.groups_kept, st.groups_in, st.tris_out, st.tris_in, fm.size());
+            return fm;
+        });
+    } else if (W.far_job.valid() && W.far_job.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+        for (const game::LevelMesh& m : W.far_job.get()) W.far_parts.push_back(make_mesh_part(m));
+        build_mesh_part_blas(W.far_parts);
+        ++hw_gen_;
+    }
     const bool home = globe::current().home;
     const glm::vec3 eye = player_.eye_position();
     const float dx = std::max(std::abs(eye.x - W.base.x) - works_depot::kHalfX, 0.0f), dz = std::max(std::abs(eye.z - W.base.z) - works_depot::kHalfZ, 0.0f);
@@ -124,7 +149,7 @@ void VulkanEngine::works_poll() {
         if (d < kIn) {
             const glm::vec3 base = W.base;
             W.job = std::async(std::launch::async, [base]() { jobs::Background bg;
-                std::vector<game::MeshGroup> g = game::load_mesh_groups("assets/works/depot.mesh");
+                std::vector<game::MeshGroup> g = game::load_mesh_groups(res::where("asset:works/depot.mesh").c_str());
                 for (auto& m : g) w_dress(m.mesh, m.name, base);
                 return g;
             });
@@ -176,13 +201,17 @@ void VulkanEngine::works_poll() {
 void VulkanEngine::works_parts(std::vector<const CastleMeshGpu*>& out) const {
     if (!works_ || !globe::current().home) return;
     for (const CastleMeshGpu& p : works_->patch_gpu) out.push_back(&p);      // (the patches of fresh asphalt the teams laid: works_world.cpp)
-    if (works_->stage != WorksState::In) return;
+    if (works_->stage != WorksState::In) { for (const CastleMeshGpu& p : works_->far_parts) out.push_back(&p); return; }      // (its far stand-in: engine/far_model.h)
     for (const CastleMeshGpu& p : works_->parts) out.push_back(&p);
 }
 
 const std::vector<collision::AABB>& VulkanEngine::works_colliders() const {
     static const std::vector<collision::AABB> none;
-    if (!works_ || works_->stage != WorksState::In || works_->parts.empty() || !globe::current().home) return none;
+    // (2026-12-07, the engine round: COLLISION BEFORE THE PICTURE - the boxes are read at start-up from the
+    //  sidecar and do not depend on the model being on the card. They were given only while the model was in,
+    //  so a car set down there by the travel menu, the NPC systems' paths while the player was far, and the
+    //  server module had no buildings here. Only a model found missing (a broken install) takes them away.)
+    if (!works_ || !works_->col_ok || works_->warned || !globe::current().home) return none;
     return works_->cols;
 }
 
@@ -195,6 +224,8 @@ void VulkanEngine::works_lamps_near(glm::vec3 eye, float reach, std::vector<glm:
 void VulkanEngine::works_destroy() {
     if (!works_) return;
     if (works_->job.valid()) works_->job.wait();
+    if (works_->far_job.valid()) works_->far_job.wait();
+    destroy_mesh_parts(works_->far_parts);
     destroy_mesh_parts(works_->parts);
     destroy_mesh_parts(works_->building);
     for (auto& r : works_->retired) destroy_mesh_parts(r.second);

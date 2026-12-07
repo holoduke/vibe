@@ -27,7 +27,7 @@ src/npc/                     people and traffic that live their own life (no eng
                              quarry, the brain (levels of simulation), the vehicle space, the traffic centre
 src/server/                  the world decided in one place, replication by distance (no engine types): server.h
 src/engine/                  engine modules that are NOT the VulkanEngine class: terrain and its CPU twins, roads
-                             (highway.cpp), places as data (world_places, site_store, sector, region_tile), physics
+                             (highway.cpp), places as data (world_places, place_package, site_store, sector, region_tile; every file by name: resource; far stand-ins: far_model), physics
                              (physics_world.cpp, cage_car, tyre_brush, flight_model), sound (audio.cpp, world_sound,
                              sound_*.h, *_synth.h), textures and packs, jobs.h, log.h
   net/                         LAN: discovery, snapshots, what is replicated (net_state.h)
@@ -188,6 +188,8 @@ its local variables and are not self-contained.
 | The hospital, the ambulances (dispatch, drives, paramedics, stretchers), the road graph they plan on | model: `tools/hospital/make_hospital.py`, `tools/ambulance/make_ambulance.py`; service: `npc/medic.h`, `npc/road_graph.h`; game: `vk_engine/people/medic_world.cpp` (state `vk_engine/state/medic.h`) - section "The hospital and the ambulances" |
 | The colour far things fade into | `shaders/ground_haze.glsl` |
 | Stored ground anywhere on the planet (height tiles), the address of a piece of the planet | `engine/sector.h`, `engine/region_tile.h`, `vk_engine/terrain/regions.cpp`, `shaders/region_tiles.glsl` - section "Regions" |
+| A place as data (a package: manifest, model, sidecar, materials, checksums), from any folder or a server; the one way files are read by name (`asset:`, `cache:`, `pkg:`) | `engine/place_package.h`, `engine/resource.h`, `vk_engine/places/place_packages.cpp`; the demo `tests/data/place_pkg/` (`tools/place_pkg/make_demo.pl`); tests `[package]` - section "The engine round" |
+| A place's far stand-in made by rule (coarse levels merged by material) | `engine/far_model.h` (tests `[farmodel]`); used by `airfield.cpp`, `quarry.cpp`, `works_depot.cpp` (`far_parts`) |
 | Where the ground is shaded coarsely | `shaders/terrain_vrs.frag`, `world_render.cpp` `tr_vrs_near_m` |
 | Player speed, jump, crouch | `src/game/player.cpp` |
 | Anti-aircraft vehicles | `aa.cpp` |
@@ -6282,3 +6284,168 @@ Recording the parts' draws is 14 - 117 us a frame (batched), the part cull 0.03 
 5. *The far end of a frame's CPU*: the ray scene takes every mesh part in the world (4 000 - 5 000 standing anywhere) - see "not kept" above.
 
 Hooks: `VIBE_FIELD_LIM_VIEW=1`. Scripts of the runs (outside the tree): a held view and a dolly with the shared tree's run lock; routes A (coast road from (1560, -1200), 5 / 0 / 60 m/s, eye 2.2 m), C ((-1500, -1500), 70 / 0 / 40 m/s, 40 m up), J (`VIBE_TEST_JEEP=1 VIBE_TEST_JEEP_AT=road,300`).
+
+## The engine round (2026-12-07): places from the formula to unload, places as packages, far stand-ins, the flight's bake, shared cars
+
+The owner: (1) "make sure our large world engine is having this algorithmic procedural render correct ... custom sectors ...
+objects are efficiently loaded, have levels of detail, grouping etc. ... review it. improve where needed." (2) "make sure
+our custom non-procedural stuff can be loaded in the future from external resources, so we can have a massive world. also
+make sure that distant objects are grouped, lod." (3) "do another round to improve fps. look at stuff that we forgot to
+implement." (agent "engine"; patches engine_a .. engine_c.)
+
+### 1. The path of a place, reviewed
+
+From the formula to the place and back out, in the order the code runs:
+
+| step | where | what was found |
+|---|---|---|
+| the formula's ground, woods, water | `world_map.glsl` / `terrain.cpp world_ground_height` | one function on both sides; nothing to change |
+| a place's outline, claims, ground shapes | `assets/world/home.places` -> `places::home()` (`world_places.h`); the shader's copy `fill_gpu` -> `wm_stamps` | read now through the resource layer, with every place package's blocks after home's (one parse). The CPU (`Registry::ground`, a grid) and the shader (the nearest `kGpuStamps` 32 / `kGpuShapes` 96, every frame from the camera) agree while they fit; a level with more shows the farthest flat only on the GPU (warned once). Plan below |
+| stored ground (height tiles, sectors) | `region_tile.h`, `regions.cpp` | edges fade toward tiles that are not loaded, no step anywhere (tests walk every border); unchanged |
+| a place's model | the places stream (`state/place_stream.h`): every mesh of `world_.meshes` whose middle lies in a registered outline - far version at start (coarsest level within 0.45 m), whole within 420 m, given back beyond 560 m | sound. Overlapping outlines: the SMALLEST that holds a part's middle takes it (a paving rect inside its place is a stream of its own - harmless). Outside home's chart every place is given back (the distance is taken as infinite), as its content is home's |
+| ... or a loader of its own | airfield, quarry, works depot (`*_poll`), power station, Shoreside | **found: beyond its reach such a place was NOTHING** - the airfield's hangars, the quarry's plant, the depot's sheds were gone from the land seen from the air or across a valley (the power station and Shoreside have far models of their own). Fixed by rule: far stand-ins (section 3) |
+| colliders | `world_.aabbs` (static cells) for the level's places; `airfield_colliders` / `quarry_colliders` / `works_colliders` / `resi_colliders` for the loaders' | **found: a BUG of the rule "collision before the picture"**: the loaders' boxes were given only while their MODEL was in. A car set down by the travel menu stood in the airfield's hangar for the second its model takes; the NPC systems that take colliders (the medics' and the guards' paths, `medic_world.cpp`, `security_world.cpp`) had no airfield or quarry while the player was far, other ones when he came near. Fixed: the boxes are given from start-up (they are read from the sidecar then); only a model found missing (a broken install) takes them away |
+| lamps, roofs, walks | the level's lists; `cover::home()` | not streamed, as before; the loaders' lamps still follow their model (nothing to light from beyond its reach) |
+| people | added sites of the NPC world (`*.nav`) | `npc::kMaxAgents` (330) sizes the network's tables: see the limits |
+| unload | `give_back` (12 frames later, ~1 ms a frame), the loaders' `retired` | sound |
+
+### 2. Limits that block a much larger world: lifted, or the plan
+
+- **`highway::kJnMax` 16 -> 32** (lifted): the power station's road had taken the last junction record. The shaders' loops
+  (`road_field.glsl`, `terrain_rm_noise_road.glsl`) now STOP AT THE FIRST EMPTY RECORD (records are packed from 0, kind 0 =
+  none), so a larger list costs nothing where it is not used; the scene block grows by 1 KB (`hw_jn[128]`). The next limit
+  is the block's own size (a uniform block of 64 KB on the NVIDIA and AMD cards we test; 23 KB now).
+- **The shader's ground shapes, 32 / 96** (not lifted, on purpose): `wm_stamps` walks the list at EVERY evaluation of the
+  ground's height (the march, the shadows, the bake), so the list's length is a cost per height, not a constant. With more
+  near shapes than fit, the nearest stay (`fill_gpu`, from the camera every frame) and the farthest are drawn flat on the GPU
+  only. **Plan** for a world of thousands of places: the shapes in a storage buffer, and a small window of cells round the
+  camera (as `region_tiles.glsl`: one look-up gives the few shapes of that cell) - the loop then costs the shapes of one
+  cell, whatever the level holds.
+- **`npc::kMaxAgents` 330** (not lifted: a network protocol change, and the person / car view numbers of the commuters
+  follow it). **Plan**: an agent's number = (its sector, its index there) - `sector::Id` of its home site - with the
+  server replicating by interest (`sector::cover`, ARCHITECTURE "Regions" section 7); the renderer's per-number state keyed
+  by that pair instead of an array of kMaxViews.
+- **One site at a time** (`sites.cpp`, one chart a site): the place packages are the general form now (section 3). **Plan**:
+  a site's `<id>.site` kinds turned into a package by a converter, packages placed by sector in any chart.
+- **The loaders written per place in C++** (airfield, quarry, works depot, power station, beach, Shoreside, the station's
+  detail): what in them is DATA - a materials table, a model, a sidecar - is what a package holds. **Plan, in order**: the
+  beach (its loader is a table and a sidecar), the works depot, the quarry; what stays code is behaviour (gates, steam, the
+  bar's music, the quarry's lorries), hooked to a place by its id.
+- **Everything read at start-up** (0.45 s for home's level): the places stream needs every part's far version at start, so
+  a package's model is read then too. **Plan** for a package far away: its far stand-in written into the package
+  (`far <file>`, made by `far_model::build` when the package is made) and the model read only within the stream's reach.
+- **A package that arrives while the game runs** (a server's): `places::home()` is parsed once. **Plan**: a registry that
+  takes a package's blocks later (`Registry::parse` of the whole text again), then `regions_ground_changed`-style news to
+  the bake, the woods and the grass of its box (the ground shapes change there).
+
+### 3. Places as packages, read through one resource layer
+
+**THE RESOURCE LAYER** (`engine/resource.h`; tests `[package]`): every file of the world by a name, never a path that
+assumes where it lies - `asset:<path>` (shipped: `assets/`, or `../assets/` from a build folder, or the source tree), `cache:`
+(made or fetched), `pkg:<id>/<path>` (a mounted package's folder, wherever it is), `file:` (as it is). `read` and
+`read_async` (a streaming job: `jobs::Background`, set by the engine through `res::set_worker_wrap`); `fnv1a64` is the
+checksum. **How a server plugs in**: `res::set_fetch(fn)` - `fn` is told the URI of a file that is wanted and not there,
+once; it fetches the file (any transport) into `cache:places/<id>/...` and the next look finds it. Nothing in the engine
+downloads.
+
+**A PLACE PACKAGE** (`engine/place_package.h`; its format at the top): a folder with `place.pkg` - `vibe-place <format>`
+(a newer format is refused), `id`, `version` (of two copies of an id the higher wins; a tie goes to the cache's), `places`
+(its blocks of the level file: outline, claims, ground, `at`), `model` (groups `<zone>.<material>`, a zone `d<m>_` is fine
+detail), `col` (box / light / shelter / deck lines), `material <name> <slot> <rgb> [tile] [glow]`, and `file <path> <bytes>
+<fnv1a64>` for every file: a package with `file` lines is SEALED - a file missing or changed refuses it whole (a half-fetched
+place is worse than none); without them it is a working copy. Found in `asset:places/*`, `cache:places/*` and the folders of
+`VIBE_PLACE_PACKAGES=<folder>[;...]`.
+
+**In the game**: `places::home()` appends each package's blocks to home's (`world_places.cpp`); `place_packages()`
+(`vk_engine/places/place_packages.cpp`, after the beach) reads the models on workers through `pkg:`, dresses them by the
+manifest's materials and hands them to the level's meshes - **from there nothing is the package's own: the places stream
+makes the far version and the levels of detail and streams the parts, the far cards (`part_impostor.cpp`) group what is far
+by 64 m cell** - and its sidecars to the level's colliders, the lanterns' list, the roofs and the walks (no grass on a walk).
+It logs the natural ground round its `at` for its author.
+
+**The existing places through it**: home's level file is read through `asset:` (with the packages after it); the loaders of
+the airfield, the quarry, the works depot, the power station and the beach name their files through `asset:` (`res::where`:
+the same paths as before). They are not packages yet (the plan above).
+
+**The proof**: the demo pavilion, a sealed package OUTSIDE assets/ - `tests/data/place_pkg/pavilion/` (made by
+`tools/place_pkg/make_demo.pl`: a slab, columns, a roof, a kiosk, benches as fine detail, a timber walk with a rail, three
+lamps; its paving sunk under the slab) at (-1800, 44.4, 400) by the west road. The unit test loads it, checks its seal,
+reads its model through `pkg:` and joins its blocks to home's level; `VIBE_PLACE_PACKAGES=tests/data/place_pkg` places it in
+the game (`build/trshot/engine_pkg_near.png`: 12 parts, 13 colliders, 3 lamps, a roof, a walk; 4 of its parts stream with a
+far version, the 8 boxes are whole - nothing coarser saves a third). `.gitattributes`: `tests/data/place_pkg/** -text`
+(a checkout must not change a byte of a sealed package).
+
+**Far stand-ins by the pipeline** (`engine/far_model.h`; tests `[farmodel]`): any model -> of every group the coarsest level
+within `max_error` (0.001 x the distance it is shown from: under half a pixel), only the corners that level uses, MERGED BY
+MATERIAL; fine detail, glass, what sways and what is under about a pixel across (0.0015 x the distance) left out. The
+airfield, the quarry and the works depot make theirs on a worker at the first frame and draw it whenever the model itself is
+not in (`*_parts`; their far cards follow from there): airfield 25 000 of 62 000 triangles in 30 parts, quarry 22 000 of
+71 000 in 39, depot 15 600 of 66 500 in 43 (their groups were one a material already, so the merge does not shrink the count
+there - it does for a model cut in zones). `build/trshot/engine_af_far2_old.png` / `_new.png`: from 1 100 m up, 3.4 km south
+of the field - before, the base was not there at all. `VIBE_NO_FAR_STANDIN=1`: as before.
+
+### 4. Frame time
+
+- **The bake was thrown away by the camera's height** (the open item 1 of the 2026-12-07 LOD round). The height factor of
+  the formula's detail distances (`rm_air_lod_k_`, 1 at 80 m over the water, 41 at 350 m) was hashed into the bake's
+  signature in 11 steps; every step made all ten levels again, the ground worked out per pixel meanwhile. But the factor
+  reaches the pictures only through the octave counts each level is made with (each level is made at ONE distance, t0 x
+  2^level, and there the pixel's own limit usually rules): `engine/bake_octaves.h` works those counts out per level
+  (whole octaves, and the far-normal switch; tests `[bakeoct]`), the hash no longer has the factor, and a level whose count
+  moved is drawn again IN PLACE, a sixteenth of it a frame, while it is read (`terrain_bake.cpp`, after the fill;
+  `okey_*` in `state/terrain_bake.h`). With the owner's distances only the three far levels' normal can change, and only
+  below ~100 m over the water. `VIBE_BAKE_K_STEPS=1`: as before.
+- **Standing cars of one model share their geometry** (the open item 2): `jeep_load`'s parts are kept by model, piece,
+  group and a sample of their corners (`car_part_key`); a later car of the model takes the first one's buffers, levels and
+  ray-tracing structure with its own paint (the part's fields). A dent makes the car's own copy (as it always did:
+  `car_damage.cpp`, `create`). `VIBE_CARS_UNSHARED=1`: as before.
+
+Measured (RTX 4080, 1280 x 720 at 1:1, the owner's path: DLSS without ray reconstruction, 14:00 - the bar at 22:00 -,
+`VIBE_NO_NPC=1`, the owner's own game running beside; one run each; "before" = the same build with
+`VIBE_BAKE_K_STEPS=1 VIBE_CARS_UNSHARED=1 VIBE_NO_FAR_STANDIN=1`; the frame-time line of frames 301 .. end, the GPU sum the
+median of the per-pass lines; frame 2001 of every run is the video-memory report itself, ~100 ms, left out of "worst"):
+
+| scene | before: mean / 1 % worst / over 16.7 ms / GPU sum | after |
+|---|---|---|
+| Shoreside street (1905, 2682) | 8.20 / 9.45 / 1 / 8.14 ms | 8.15 / 9.70 / 2 / 8.10 |
+| the beach bar at night (2030, 2700, 22:00) | 8.10 / 9.45 / 1 / 8.00 | 8.16 / 9.60 / 2 / 8.07 |
+| the service station (1662, 500) | 7.64 / 8.80 / 1 / 7.55 | 7.64 / 8.85 / 1 / 7.56 |
+| the densest wood (-120, -95) | 16.81 / 18.65 / 1 089 / 16.68 | 16.77 / 18.60 / 1 062 / 16.67 |
+| the power station from 2 km (1705, -1700) | 8.59 / 10.10 / 1 / 8.52 | 8.62 / 9.95 / 1 / 8.56 |
+| **low flight down the coast**, 150 m over the ground, 60 m/s, 5 600 frames | 9.70 / 16.45 / 48 (hitches 136) | **9.43 / 13.45 / 2 (hitches 18)** |
+| the same, a second pair with the bake's log | 9.83 / 16.90 / 62 (hitches 139); 19 changes of the inputs = 19 times all ten levels | 9.41 / 13.55 / 2 (hitches 16); 1 change (the start); 0 levels redrawn - above ~100 m over the water the far levels' octaves no longer change |
+| **a climb from 110 to 430 m**, 50 m/s, 8 m/s up | 10.12 / 14.90 / 9 (hitches 44) | **10.14 / 13.70 / 1 (hitches 2)** |
+
+The held views are the same within noise (as they should: neither change touches a still view's frame). The flight's
+1 % worst frame goes from 16.5 to 13.5 ms and the frames over 16.7 ms from 48 - 62 to 2: those were the bake thrown away
+by the camera's height (the ground worked out per pixel for ~40 frames, then all ten levels drawn again). One frame of
+43.8 ms early in the second "after" flight (frame 509, the places streaming in at the start) is not the bake.
+
+**Memory** (`VIBE_LOG_TLAS`, `VIBE_LOG_VRAM`; any view): the standing cars' geometry **168.8 -> 86.4 MB** (2 465 -> 1 158
+meshes for the same 2 921 parts; the NPC pool's copies always shared); at the service station the engine's video memory
+4 106 -> 3 991 MB (geometry 932 -> 856, acceleration structures 355 -> 316 MB). The batched draws' arena is keyed by the
+buffers, so it holds each shared model once too. The far stand-ins add 30 + 39 + 43 small parts (63 000 triangles,
+about 3 MB with their levels and ray-tracing structures).
+
+**Looked at, measured or read, NOT changed** (within noise or not worth the code):
+- *The batched draws' shared buffers never shrink* (up to 134 + 64 MB): they grow only when full and then let go what was not
+  seen for 600 frames first; with the cars shared they fill more slowly. Shrinking means copying every live range into a
+  new buffer while frames read the old one - not worth it for a buffer that is reused, not leaked.
+- *The wood* (16.7 ms: `light_vis` 3.7, `deferred_lighting` 2.9, the trees 2.4): the three "Woods" rounds' subject; no
+  new cause found here.
+- *The ground shapes' list* (`fill_gpu` sorts the shapes by distance every frame): 30 shapes, microseconds - the plan in
+  section 2 is for the GPU side, not this.
+- *Occlusion of mesh parts*: there is (Hi-Z in `mesh_part_cull.comp`, the woods' `hiz_sphere_hidden`); levels of detail on
+  every mesh part (`mesh_lod.h`); no missing LOD found on the places' models - the loaders' far side was the gap (section 3).
+
+
+### 5. Rules
+
+- **RULE: a collider never waits for a model.** Boxes are read with the place's sidecar at start-up and given whether the
+  model is on the card or not (`*_colliders`); only a model found missing takes them away.
+- **RULE: a new hand-made place is a package** (`engine/place_package.h`) unless it needs behaviour in code; its files are
+  read through `res::` names, never `"assets/..."` paths.
+- **RULE: nothing that depends on the camera's height goes into the bake's hash** - its effect on each level (the octave
+  counts, `engine/bake_octaves.h`) is followed level by level and redrawn in place.
+- **RULE: a second copy of a model shares the first one's GPU geometry** until it is changed (cars: `car_part_key`; the NPC
+  pool always did).

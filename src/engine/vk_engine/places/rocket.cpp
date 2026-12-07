@@ -497,6 +497,7 @@ void VulkanEngine::place_launch_site() {
     place_houses();
     place_gasstation();
     place_beach();                       // (Shoreside's beach and its bar: places/beach.cpp)
+    place_packages();                    // (the place packages: their models into the level's meshes, their sidecars - places/place_packages.cpp)
     stdet_init();                        // (the station's fine detail and music: its zones, colliders, where the jukebox stands - station_detail.cpp)
     place_parking();
     place_bridges();

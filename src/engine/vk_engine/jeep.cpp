@@ -104,6 +104,25 @@ bool g_mesh_file_cache_on = false;
 // (... and a kind's body AFTER it is cut for its pieces: the same cut for every colour of the kind - 15 to 65 ms each,
 //  five of the seventeen cars at start-up are a kind seen before. 2026-12-04)
 std::map<std::string, std::vector<game::MeshGroup>> g_body_cut_cache;
+// (... and THE PARTS MADE FROM THEM, 2026-12-07, the engine round: a second car of a model shares the first one's vertex and
+//  index buffers, levels of detail and ray-tracing structure - as the NPC pool's copies always did (npc_car_add). Paint,
+//  finish and race number are the part's own fields, not its vertices; a car that is dented gets buffers of its own
+//  then (car_damage.cpp: made on the first dent, its kind's kept to restore). 36 standing cars held 169 MB of
+//  geometry, 16 of them a model already there. Key: the model's folder, the piece, the group and its arrays' sizes and
+//  a sample of its corners. Freed with the cars (destroy_jeep: the buffers are jeep_owned_'s). VIBE_CARS_UNSHARED=1:
+//  every car its own, as before.)
+uint64_t g_car_part_gen = 0;      // (the cache itself is jeep_load's - the part type is the engine's own; destroy_jeep moves this on to empty it)
+std::string car_part_key(const std::string& dir, int part, const game::MeshGroup& g) {
+    uint64_t h = 1469598103934665603ull;
+    const auto mix = [&](const void* p, size_t n) { const unsigned char* b = static_cast<const unsigned char*>(p); for (size_t i = 0; i < n; ++i) { h ^= b[i]; h *= 1099511628211ull; } };
+    const size_t nv = g.mesh.verts.size(), step = std::max<size_t>(1, nv / 97);
+    for (size_t i = 0; i < nv; i += step) mix(&g.mesh.verts[i], sizeof(game::LevelVertex));
+    const size_t ni = g.mesh.idx.size(), istep = std::max<size_t>(1, ni / 97);
+    for (size_t i = 0; i < ni; i += istep) mix(&g.mesh.idx[i], sizeof(uint32_t));
+    char t[96];
+    std::snprintf(t, sizeof(t), "|%d|%zu|%zu|%016llx", part, nv, ni, static_cast<unsigned long long>(h));
+    return dir + "|" + g.name + t;
+}
 std::vector<game::MeshGroup> car_mesh_groups(const std::string& path) {
     if (!g_mesh_file_cache_on) return game::load_mesh_groups(path.c_str());
     auto it = g_mesh_file_cache.find(path);
@@ -1087,6 +1106,7 @@ VulkanEngine::JeepState* VulkanEngine::jeep_load(const std::string& dir, const s
             }
         size_t n = 0;
         std::vector<CastleMeshGpu> made;
+        std::vector<uint8_t> made_fresh;      // (1: made here, 0: shared with an earlier car of the model)
         std::vector<std::pair<glm::vec3, glm::vec3>> bounds;
         std::vector<uint8_t> kinds;
         std::vector<uint8_t> paints;
@@ -1109,18 +1129,33 @@ VulkanEngine::JeepState* VulkanEngine::jeep_load(const std::string& dir, const s
             lm.bmin = glm::vec3(1e9f); lm.bmax = glm::vec3(-1e9f);
             for (auto& v : lm.verts) { v.u /= m->tile; v.v /= m->tile; lm.bmin = glm::min(lm.bmin, v.p); lm.bmax = glm::max(lm.bmax, v.p); }
         }
+        static const bool unshared = std::getenv("VIBE_CARS_UNSHARED") != nullptr;      // VIBE_CARS_UNSHARED=1: every players' car its own meshes, as before 2026-12-07 (a second car of a model shares the first one's)
+        static std::unordered_map<std::string, CastleMeshGpu> g_car_part_cache;
+        static uint64_t cache_gen = 0;
+        if (cache_gen != g_car_part_gen) { g_car_part_cache.clear(); cache_gen = g_car_part_gen; }
+        std::vector<std::string> keys(groups.size());
+        for (size_t gi = 0; gi < groups.size(); ++gi) if (!unshared && !groups[gi].mesh.idx.empty()) keys[gi] = car_part_key(dir, part, groups[gi]);
+        const auto known = [&](size_t gi) { return !keys[gi].empty() && g_car_part_cache.count(keys[gi]) > 0; };
         {   // (2026-12-04: the parts' levels of detail read - the first time ever: made - on all cores before the parts
             //  are made one by one: engine/mesh_lod.h "many meshes at once"; a first-ever start made them here in turn, 2.5 s for the cars)
             std::vector<MeshLodAsk> asks;
             for (auto& g : groups)
-                if (!g.mesh.idx.empty() && !g.mesh.sway && g.mesh.tex_albedo != -3)
+                if (!g.mesh.idx.empty() && !g.mesh.sway && g.mesh.tex_albedo != -3 && !known(size_t(&g - groups.data())))
                     asks.push_back({ reinterpret_cast<const Vertex*>(g.mesh.verts.data()), g.mesh.verts.size(), g.mesh.idx.data(), g.mesh.idx.size() });
             prepare_mesh_lods_many(asks);
         }
         for (auto& g : groups) {
             if (g.mesh.idx.empty()) continue;
             game::LevelMesh& lm = g.mesh;
-            made.push_back(make_mesh_part(lm));
+            std::vector<uint8_t>& fresh_made = made_fresh;
+            const size_t gi = size_t(&g - groups.data());
+            if (known(gi)) {
+                // (the model's part made for an earlier car: its buffers, levels and ray-tracing structure; this car's material)
+                CastleMeshGpu s = g_car_part_cache[keys[gi]];
+                s.tex_albedo = lm.tex_albedo; s.tex_normal = lm.tex_normal; s.tint = lm.tint; s.fallback = lm.fallback;
+                s.emissive = glm::vec4(lm.emissive, lm.full_emissive ? (lm.lit_by_day ? 2.0f : 1.0f) : 0.0f);
+                made.push_back(s); fresh_made.push_back(0);
+            } else { made.push_back(make_mesh_part(lm)); fresh_made.push_back(1); }
             kinds.push_back(uint8_t(car_lamps::section_of(g.name)));      // (which lamp section, if any: engine/car_lamps.h)
             bounds.push_back({ lm.bmin, lm.bmax });
             paints.push_back(g.name == "s_paint" ? 1 : 0);
@@ -1137,7 +1172,15 @@ VulkanEngine::JeepState* VulkanEngine::jeep_load(const std::string& dir, const s
         }
         drop_prepared_mesh_lods();
         build_mesh_part_blas(made);
-        for (auto& g : made) jeep_owned_.push_back(g);
+        {
+            size_t k = 0;
+            for (auto& g : groups) {
+                if (g.mesh.idx.empty()) continue;
+                const size_t gi = size_t(&g - groups.data());
+                if (made_fresh[k]) { jeep_owned_.push_back(made[k]); if (!keys[gi].empty()) g_car_part_cache[keys[gi]] = made[k]; }
+                ++k;
+            }
+        }
         for (int c = 0; c < copies; ++c)
             for (size_t i = 0; i < made.size(); ++i) { jeep_draw_.push_back(made[i]); J.local.push_back(bounds[i]); J.kind.push_back(kinds[i]); J.painted.push_back(paints[i]); }
         return n;
@@ -1321,6 +1364,7 @@ void VulkanEngine::destroy_jeep() {
     if (physics_ && jeep_) physics_->vehicle_remove();
     jeep_draw_.clear();
     destroy_mesh_parts(jeep_owned_);
+    ++g_car_part_gen;      // (the shared car parts' cache: their buffers were jeep_owned_'s)
     for (JeepState* c : jeep_all_) delete c;
     delete TOW_MODEL; g_tow_model = nullptr;
     delete ROLLER_MODEL; g_roller_model = nullptr; g_spot_cars.clear();

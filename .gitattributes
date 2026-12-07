@@ -17,3 +17,5 @@
 *.ktx2 binary
 *.glb binary
 assets/rocks/kit_bake.bin filter=lfs diff=lfs merge=lfs -text
+# the place packages carry their files' checksums (engine/place_package.h): never changed on checkout
+tests/data/place_pkg/** -text

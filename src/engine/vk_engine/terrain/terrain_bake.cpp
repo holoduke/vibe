@@ -28,6 +28,7 @@
 #include "engine/vk_engine/scene_ubo.h"
 #include "engine/vk_engine/state/terrain_bake.h"
 
+#include "engine/bake_octaves.h"
 #include "engine/globe.h"
 #include "engine/highway_jn_key.h"
 #include "engine/log.h"
@@ -302,6 +303,8 @@ void VulkanEngine::terrain_bake_signature(const SceneUBO& d) {
     // (VIBE_LOG_TERRAIN_BAKE: the running hash after each group of inputs, so a change can be NAMED)
     static const bool lg_groups = std::getenv("VIBE_LOG_TERRAIN_BAKE") != nullptr;
     static constexpr int kGroups = 8;
+    // VIBE_BAKE_K_STEPS=1: the camera's height factor in the hash in 11 steps, every step all ten levels made again (before 2026-12-07)
+    static const bool kbake_steps = std::getenv("VIBE_BAKE_K_STEPS") != nullptr;
     static const char* const kGroupName[kGroups] = { "palette", "road / site / extra", "flower fields", "junctions", "stream", "water / globe / season", "viewport / perf", "formula / chart / textures" };
     static uint64_t g_was[kGroups] = {};
     uint64_t g_now[kGroups] = {};
@@ -333,11 +336,25 @@ void VulkanEngine::terrain_bake_signature(const SceneUBO& d) {
                         // (the formula's distances grow with the camera's height over the water - in steps
                         //  here: read to the last digit they changed every frame of a drive over a hill, and
                         //  the pictures were never made)
-                        rt_.terrain_raymarch_lod_near_m, rt_.terrain_raymarch_lod_far_m, std::round(std::log2(std::max(rm_air_lod_k_, 1.0f)) * 2.0f),
+                        rt_.terrain_raymarch_lod_near_m, rt_.terrain_raymarch_lod_far_m, kbake_steps ? std::round(std::log2(std::max(rm_air_lod_k_, 1.0f)) * 2.0f) : 0.0f,
                         float(rt_.terrain_raymarch_lod_min_octaves), float(globe::chart_serial()), rt_.textures_enabled ? 1.0f : 0.0f };
     add(q, 9 * sizeof(float)); group();
     add(q + 9, 3 * sizeof(float)); group();
     add(q + 12, sizeof(q) - 12 * sizeof(float)); group();
+    // (the height factor is not in the hash: what it changes - each level's octaves - is followed level by level,
+    //  engine/bake_octaves.h; update_terrain_bake draws a level whose count changed again in place)
+    {
+        bake_octaves::In in;
+        in.k = rm_air_lod_k_;
+        in.near_m = rt_.terrain_raymarch_lod_near_m; in.far_m = rt_.terrain_raymarch_lod_far_m;
+        in.octaves = rt_.terrain_raymarch_octaves; in.normal_octaves = rt_.terrain_raymarch_normal_octaves;
+        in.min_octaves = rt_.terrain_raymarch_lod_min_octaves;
+        in.t0 = std::min(3.2f, TerrainBakeState::kTexel0 * float(render_extent_.height) / 1.68f);      // (= update_terrain_bake's S.t0)
+        in.pixel = d.viewport.w; in.normal_px = d.rm_perf.w;
+        const auto key = bake_octaves::key<TerrainBakeState::kLevels>(in);
+        for (int l = 0; l < TerrainBakeState::kLevels; ++l)
+            tb_->okey_now[l] = { key[size_t(3 * l)], key[size_t(3 * l + 1)], key[size_t(3 * l + 2)] };
+    }
     // (VIBE_LOG_TERRAIN_BAKE: every change of the inputs - each one costs all the pictures)
     if (static const bool lg = std::getenv("VIBE_LOG_TERRAIN_BAKE") != nullptr; lg && h != tb_->sig && tb_->sig != 0)
     {
@@ -371,9 +388,9 @@ void VulkanEngine::update_terrain_bake(VkCommandBuffer cmd) {
     }
     static const bool kLogState = std::getenv("VIBE_LOG_TERRAIN_BAKE") != nullptr;
     if (kLogState && (frame_number_ % 120) == 60)
-        log::infof("[terrain-bake] state: setting %d, shader %d, patches drawn %d, ready %d, inputs unchanged for %d frames%s",
+        log::infof("[terrain-bake] state: setting %d, shader %d, patches drawn %d, ready %d, inputs unchanged for %d frames%s; %u levels redrawn for the height's octaves",
                    rt_.terrain_bake ? 1 : 0, S.pipeline ? 1 : 0, terrain_patches_active() ? 1 : 0, S.ready ? 1 : 0, S.sig_still,
-                   S.sig != S.sig_baked ? " (changed since the pictures were made)" : "");
+                   S.sig != S.sig_baked ? " (changed since the pictures were made)" : "", S.okey_redraws);
     if (!rt_.terrain_bake || !S.pipeline || !terrain_patches_active()) { S.ready = false; return; }
 
     // Craters (scene.craters: the bowl in the height, the mud, the paving gone): what is new or
@@ -500,7 +517,7 @@ void VulkanEngine::update_terrain_bake(VkCommandBuffer cmd) {
             }
         }
         if (!lv.valid) {
-            if (lv.tiles == 0) lv.c = c;
+            if (lv.tiles == 0) { lv.c = c; S.okey_baked[l] = S.okey_now[l]; S.okey_redo[l] = -1; }      // (made with the octaves of now)
             while (lv.tiles < 4 && fill_budget > 0) {
                 // (a quarter of the picture as it lies: which part of the world it holds follows from the window)
                 rects.push_back({ l, lv.c - H, VkRect2D{ { (lv.tiles & 1) * H, (lv.tiles >> 1) * H }, { uint32_t(H), uint32_t(H) } } });
@@ -512,6 +529,19 @@ void VulkanEngine::update_terrain_bake(VkCommandBuffer cmd) {
         }
         all = all && lv.valid;
     }
+    // A LEVEL WHOSE OCTAVES CHANGED WITH THE CAMERA'S HEIGHT (engine/bake_octaves.h; 2026-12-07): drawn again in place, a
+    // sixteenth a frame (a quarter of the fill's texels: ~1 ms instead of 4), and read all the while (VIBE_BAKE_K_STEPS=1: the old way, the hash).
+    if (!std::getenv("VIBE_BAKE_K_STEPS"))
+        for (int l = S.levels - 1; l >= 0 && fill_budget > 0; --l) {
+            if (!S.level[l].valid) continue;
+            if (S.okey_redo[l] < 0 && S.okey_baked[l] != S.okey_now[l]) { S.okey_redo[l] = 0; S.okey_baked[l] = S.okey_now[l]; ++S.okey_redraws; }
+            if (S.okey_redo[l] < 0) continue;
+            const int qd = S.okey_redo[l], Q = N / 4;
+            rects.push_back({ l, S.level[l].c - H, VkRect2D{ { (qd & 3) * Q, (qd >> 2) * Q }, { uint32_t(Q), uint32_t(Q) } } });
+            S.texels_frame += uint32_t(Q) * uint32_t(Q);
+            fill_budget = 0;      // (one sixteenth a frame, whatever is left)
+            if (++S.okey_redo[l] == 16) S.okey_redo[l] = -1;
+        }
     const bool was_ready = S.ready;
     // (read from the finest level below which all are whole - so after a fill, or when the camera
     //  slows down, the coarser levels serve until the finer ones are there)

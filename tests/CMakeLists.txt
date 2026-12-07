@@ -106,6 +106,9 @@ add_executable(vibe_tests
     test_ragdoll_joints.cpp
     test_garden.cpp
     test_ground_cover.cpp
+    test_bake_octaves.cpp
+    test_place_package.cpp
+    test_far_model.cpp
     test_power_line.cpp
     test_window_place.cpp
     test_server.cpp
@@ -121,6 +124,7 @@ add_executable(vibe_tests
     test_minigame.cpp
     ${CMAKE_SOURCE_DIR}/src/engine/road_joins.cpp
     ${CMAKE_SOURCE_DIR}/src/engine/mesh_lod.cpp
+    ${CMAKE_SOURCE_DIR}/src/engine/far_model.cpp
     ${CMAKE_SOURCE_DIR}/src/engine/water_course.cpp
     ${CMAKE_SOURCE_DIR}/src/engine/log.cpp
     ${CMAKE_SOURCE_DIR}/src/engine/jobs.cpp

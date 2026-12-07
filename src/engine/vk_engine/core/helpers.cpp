@@ -78,7 +78,8 @@ static_assert(sizeof(PushConstants) == 256, "push constant layout");
 //     → +64 (hw_jn[20] -> [24]: a sixth record, the launch site's mouth; 2026-12-04).
 //     → +384 (hw_jn[24] -> [48]: kJnMax 12 - the service station's mouth, and room; 2026-12-04).
 //     → +256 (hw_jn[48] -> [64]: kJnMax 16 - the race track's access road, and room; 2026-12-04).
-static_assert(sizeof(SceneUBO) == 14256 + sizeof(places::GpuStamps) + 33 * 16 + 64 + 128 + 16 + 64 + 384 + 256, "scene ubo layout");
+//     → +1024 (hw_jn[64] -> [128]: kJnMax 32 - the sixteen were full; 2026-12-07).
+static_assert(sizeof(SceneUBO) == 14256 + sizeof(places::GpuStamps) + 33 * 16 + 64 + 128 + 16 + 64 + 384 + 256 + 1024, "scene ubo layout");
 static_assert(offsetof(SceneUBO, layout_end) + sizeof(glm::vec4) == sizeof(SceneUBO), "layout_end is the scene block's last member: add new members before it");      // (+ where people stand: people_info, people_blob)
 // was:      // (+ the level's ground shapes, 2026-12-01)
 static_assert(sizeof(places::GpuStamps) == 16 * (1 + 4 * places::kGpuStamps + 2 * places::kGpuShapes), "the stamps: vec4s only");
