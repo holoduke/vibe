@@ -285,7 +285,7 @@ void VulkanEngine::aim_assist_hud() {
     const float h = std::abs(bot.y - top.y), w = h * 0.36f;
     const float y0 = std::min(top.y, bot.y), cx = 0.5f * (top.x + bot.x);
     const bool mine = S.on && S.pick && S.target.id == kIdSyn;
-    const ImU32 col = mine ? IM_COL32(255, 150, 40, 255) : IM_COL32(200, 205, 212, 200);
+    const ImU32 col = mine ? IM_COL32(255, 255, 255, 255) : IM_COL32(200, 205, 212, 200);
     ImDrawList* dl = ImGui::GetForegroundDrawList();
     dl->AddRect(ImVec2(cx - w * 0.5f, y0), ImVec2(cx + w * 0.5f, y0 + h), col, 0.0f, 0, 2.0f);
     dl->AddCircleFilled(ImVec2(cx, y0 + h * 0.26f), 3.0f, col);

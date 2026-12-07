@@ -30,6 +30,7 @@
 // VIBE_LOG_MAP=1 logs the bakes and the gathering.
 #include "engine/vk_engine.h"
 #include "engine/vk_engine/internal.h"
+#include "engine/vk_engine/ui/hud_style.h"
 
 #include "engine/airfield.h"
 #include "engine/globe.h"
@@ -417,7 +418,7 @@ ImU32 poi_colour(wm::Poi k) {
     case wm::Poi::Tower:     return IM_COL32(90, 70, 150, 255);
     case wm::Poi::Parking:   return IM_COL32(40, 96, 200, 255);
     case wm::Poi::Travel:    return IM_COL32(30, 34, 42, 255);
-    case wm::Poi::Mission:   return IM_COL32(255, 150, 40, 255);
+    case wm::Poi::Mission:   return hud::kMission;      // (ui/hud_style.h: the label over the circle wears it too)
     case wm::Poi::Waypoint:  return IM_COL32(236, 52, 140, 255);
     default:                 return IM_COL32(80, 80, 80, 255);
     }
@@ -645,8 +646,8 @@ void VulkanEngine::draw_minimap() {
     (void)W;
     const float s = std::clamp(H / 1080.0f, 0.6f, 2.5f);
     ImFont* fs = font_hud_ ? font_hud_ : ImGui::GetFont();
-    const float R = 112.0f * s;
-    const ImVec2 o(34.0f * s + R + 6.0f * s, H - 128.0f * s - 22.0f * s - R - 6.0f * s);      // (over the health panel: ui_gamehud.cpp top = H - 128 s)
+    const float R = 104.0f * s;
+    const ImVec2 o(hud::kHealthLeft * s + R + 4.0f * s, H - (hud::kHealthBottom + hud::kHealthH) * s - 18.0f * s - R - 4.0f * s);      // (over the health panel: ui/hud_style.h)
     const float k = R / M.reach;                    // px a metre
     // the view's heading: up on the minimap
     glm::vec3 f3 = -glm::vec3(current_frame_view_.inv_view[2]);
@@ -659,8 +660,8 @@ void VulkanEngine::draw_minimap() {
     auto from = [&](float px, float py) { return me + (rgt * px - f * py) / k; };
 
     // frame and the picture: a disc of 64 sides, its corners' texture coordinates from the world
-    dl->AddCircleFilled(ImVec2(o.x + 2.0f * s, o.y + 3.0f * s), R + 6.0f * s, IM_COL32(0, 0, 0, 80), 64);
-    dl->AddCircleFilled(o, R + 5.0f * s, IM_COL32(12, 14, 18, 225), 64);
+    dl->AddCircleFilled(ImVec2(o.x + 1.5f * s, o.y + 2.5f * s), R + 4.0f * s, IM_COL32(0, 0, 0, 70), 64);
+    dl->AddCircleFilled(o, R + 3.0f * s, IM_COL32(12, 14, 18, 170), 64);
     auto disc = [&](const Layer& L, ImU32 tint) {
         if (!L.ready()) return;
         constexpr int N = 64;
@@ -738,24 +739,24 @@ void VulkanEngine::draw_minimap() {
         dl->AddQuadFilled(a, b, c, d, IM_COL32(120, 210, 255, 255));      // (blue: no road or icon has it)
     }
     // rim, north
-    dl->AddCircle(o, R + 1.0f * s, IM_COL32(255, 255, 255, 70), 64, 1.5f * s);
+    dl->AddCircle(o, R + 0.5f * s, IM_COL32(255, 255, 255, 110), 64, 1.2f * s);
     {
         const glm::vec2 n = glm::normalize(glm::vec2(glm::dot(glm::vec2(0.0f, -1.0f), rgt), -glm::dot(glm::vec2(0.0f, -1.0f), f)));
         const ImVec2 q(o.x + n.x * (R + 1.0f * s), o.y + n.y * (R + 1.0f * s));
-        dl->AddCircleFilled(q, 10.5f * s, IM_COL32(12, 14, 18, 240), 20);
-        dl->AddCircle(q, 10.5f * s, IM_COL32(255, 150, 40, 255), 20, 1.5f * s);
-        const ImVec2 ts = fs->CalcTextSizeA(15.0f * s, 1e9f, 0.0f, "N");
-        dl->AddText(fs, 15.0f * s, ImVec2(q.x - 0.5f * ts.x, q.y - 0.5f * ts.y), IM_COL32(245, 247, 250, 255), "N");
+        dl->AddCircleFilled(q, 9.0f * s, IM_COL32(12, 14, 18, 225), 20);
+        dl->AddCircle(q, 9.0f * s, IM_COL32(255, 255, 255, 150), 20, 1.0f * s);
+        const ImVec2 ts = fs->CalcTextSizeA(13.0f * s, 1e9f, 0.0f, "N");
+        dl->AddText(fs, 13.0f * s, ImVec2(q.x - 0.5f * ts.x, q.y - 0.5f * ts.y), hud::kText, "N");
     }
     // the waypoint's distance, under the rim
     if (M.wp_on) {
         char b[48];
         const float d = glm::distance(M.wp, me);
         if (d >= 1000.0f) std::snprintf(b, sizeof(b), "WAYPOINT  %.1f KM", double(d / 1000.0f)); else std::snprintf(b, sizeof(b), "WAYPOINT  %.0f M", double(d));
-        const ImVec2 ts = fs->CalcTextSizeA(15.0f * s, 1e9f, 0.0f, b);
-        const ImVec2 p(o.x - 0.5f * ts.x, o.y - R - 30.0f * s);
-        dl->AddRectFilled(ImVec2(p.x - 8.0f * s, p.y - 3.0f * s), ImVec2(p.x + ts.x + 8.0f * s, p.y + ts.y + 3.0f * s), IM_COL32(12, 14, 18, 200), 3.0f * s);
-        dl->AddText(fs, 15.0f * s, p, IM_COL32(255, 160, 210, 255), b);
+        const ImVec2 ts = fs->CalcTextSizeA(14.0f * s, 1e9f, 0.0f, b);
+        const ImVec2 p(o.x - 0.5f * ts.x, o.y - R - 28.0f * s);
+        hud::panel(dl, ImVec2(p.x - 9.0f * s, p.y - 3.0f * s), ImVec2(p.x + ts.x + 9.0f * s, p.y + ts.y + 3.0f * s), s);
+        hud::text(dl, fs, 14.0f * s, p, IM_COL32(255, 170, 214, 255), b);      // (the waypoint's pink)
     }
 }
 
@@ -960,7 +961,7 @@ void VulkanEngine::build_map_ui() {
         dl->AddRectFilled(c0, ImVec2(c0.x + 4.0f * s, c0.y + ch), col_a(poi_colour(p.kind), A));
         dl->AddText(fb, 26.0f * s, ImVec2(c0.x + 16.0f * s, c0.y + 8.0f * s), col_a(IM_COL32(245, 247, 250, 255), A), up.c_str());
         dl->AddText(fs, 17.0f * s, ImVec2(c0.x + 16.0f * s, c0.y + 10.0f * s + t1.y), col_a(IM_COL32(176, 182, 192, 255), A), line2);
-        if (!l3.empty()) dl->AddText(fs, 17.0f * s, ImVec2(c0.x + 16.0f * s, c0.y + 14.0f * s + t1.y + t2.y), col_a(p.spot >= 0 ? IM_COL32(255, 150, 40, 255) : IM_COL32(176, 182, 192, 255), A), l3.c_str());
+        if (!l3.empty()) dl->AddText(fs, 17.0f * s, ImVec2(c0.x + 16.0f * s, c0.y + 14.0f * s + t1.y + t2.y), col_a(p.spot >= 0 ? hud::kGood : IM_COL32(176, 182, 192, 255), A), l3.c_str());
     }
     if (M.open) {
         const bool click = !pad && M.pressed && ImGui::IsMouseReleased(ImGuiMouseButton_Left) && !M.dragging;
@@ -984,18 +985,18 @@ void VulkanEngine::build_map_ui() {
     }
 
     // ---- the frame: title, compass and scale, legend, keys ----
-    const ImU32 panel = col_a(IM_COL32(12, 14, 19, 220), A), white = col_a(IM_COL32(245, 247, 250, 255), A), dim = col_a(IM_COL32(176, 182, 192, 255), A), amber = col_a(IM_COL32(255, 150, 40, 255), A);
+    const ImU32 panel = col_a(IM_COL32(12, 14, 19, 220), A), white = col_a(IM_COL32(245, 247, 250, 255), A), dim = col_a(IM_COL32(176, 182, 192, 255), A);      // (the chrome: ui/hud_style.h; the map's own colours - roads, icons - stay)
+    auto chrome = [&](ImVec2 p0, ImVec2 p1) { hud::panel(dl, p0, p1, s, A, IM_COL32(12, 14, 19, 210)); };
     {
         const ImVec2 p0(40.0f * s, 36.0f * s);
         const ImVec2 t = fb->CalcTextSizeA(44.0f * s, 1e9f, 0.0f, "MAP");
-        dl->AddRectFilled(ImVec2(p0.x - 16.0f * s, p0.y - 10.0f * s), ImVec2(p0.x + std::max(t.x, 300.0f * s) + 20.0f * s, p0.y + t.y + 40.0f * s), panel, 4.0f * s);
-        dl->AddRectFilled(ImVec2(p0.x - 16.0f * s, p0.y - 10.0f * s), ImVec2(p0.x + std::max(t.x, 300.0f * s) + 20.0f * s, p0.y - 6.0f * s), amber);
+        chrome(ImVec2(p0.x - 16.0f * s, p0.y - 10.0f * s), ImVec2(p0.x + std::max(t.x, 300.0f * s) + 20.0f * s, p0.y + t.y + (home ? 40.0f : 60.0f) * s));
         dl->AddText(fb, 44.0f * s, p0, white, "MAP");
         char b[96];
         const glm::vec2 cw = wm::to_world(V, glm::vec2(cursor.x - mid.x, cursor.y - mid.y));
         std::snprintf(b, sizeof(b), "%s   %.0f E  %.0f S", net_ && !net_->players().empty() ? "THE WORLD GOES ON" : "GAME PAUSED", double(cw.x), double(cw.y));
         dl->AddText(fs, 16.0f * s, ImVec2(p0.x + 2.0f * s, p0.y + t.y + 8.0f * s), dim, b);
-        if (!home) dl->AddText(fs, 16.0f * s, ImVec2(p0.x + 2.0f * s, p0.y + t.y + 30.0f * s), amber, "YOU ARE FAR FROM THIS COUNTRY");
+        if (!home) dl->AddText(fs, 16.0f * s, ImVec2(p0.x + 2.0f * s, p0.y + t.y + 30.0f * s), white, "YOU ARE FAR FROM THIS COUNTRY");
     }
     {   // the scale: a round number of metres about 160 px long, and north
         const float want = 160.0f * s * V.mpp;
@@ -1003,16 +1004,17 @@ void VulkanEngine::build_map_ui() {
         float m = steps[0]; for (float st : steps) if (st <= want) m = st;
         const float len = m / V.mpp;
         const ImVec2 q(W - 60.0f * s - len, H - 150.0f * s);
-        dl->AddRectFilled(ImVec2(q.x - 14.0f * s, q.y - 30.0f * s), ImVec2(W - 46.0f * s, q.y + 16.0f * s), panel, 4.0f * s);
-        dl->AddRectFilled(q, ImVec2(q.x + len, q.y + 4.0f * s), white);
-        dl->AddRectFilled(q, ImVec2(q.x + 0.5f * len, q.y + 4.0f * s), amber);
+        chrome(ImVec2(q.x - 14.0f * s, q.y - 30.0f * s), ImVec2(W - 46.0f * s, q.y + 16.0f * s));
+        dl->AddRectFilled(q, ImVec2(q.x + len, q.y + 3.0f * s), white);
+        dl->AddRectFilled(q, ImVec2(q.x + 0.5f * len, q.y + 3.0f * s), col_a(IM_COL32(110, 116, 126, 255), A));
         char b[32];
         if (m >= 1000.0f) std::snprintf(b, sizeof(b), "%.0f KM", double(m / 1000.0f)); else std::snprintf(b, sizeof(b), "%.0f M", double(m));
         dl->AddText(fs, 16.0f * s, ImVec2(q.x, q.y - 24.0f * s), white, b);
         const ImVec2 n(W - 80.0f * s, 70.0f * s);
         dl->AddCircleFilled(n, 26.0f * s, panel, 32);
-        dl->AddTriangleFilled(ImVec2(n.x, n.y - 20.0f * s), ImVec2(n.x + 8.0f * s, n.y + 2.0f * s), ImVec2(n.x - 8.0f * s, n.y + 2.0f * s), amber);
-        dl->AddTriangleFilled(ImVec2(n.x, n.y + 20.0f * s), ImVec2(n.x + 8.0f * s, n.y - 2.0f * s), ImVec2(n.x - 8.0f * s, n.y - 2.0f * s), dim);
+        dl->AddCircle(n, 26.0f * s, col_a(hud::kLine, A), 32, 1.0f * s);
+        dl->AddTriangleFilled(ImVec2(n.x, n.y - 20.0f * s), ImVec2(n.x + 8.0f * s, n.y + 2.0f * s), ImVec2(n.x - 8.0f * s, n.y + 2.0f * s), white);
+        dl->AddTriangleFilled(ImVec2(n.x, n.y + 20.0f * s), ImVec2(n.x + 8.0f * s, n.y - 2.0f * s), ImVec2(n.x - 8.0f * s, n.y - 2.0f * s), col_a(IM_COL32(110, 116, 126, 255), A));
         const ImVec2 ts = fs->CalcTextSizeA(16.0f * s, 1e9f, 0.0f, "N");
         dl->AddText(fs, 16.0f * s, ImVec2(n.x - 0.5f * ts.x, n.y - 46.0f * s), white, "N");
     }
@@ -1026,8 +1028,8 @@ void VulkanEngine::build_map_ui() {
         const int n = int(sizeof(kinds) / sizeof(kinds[0])), nr = int(sizeof(roads) / sizeof(roads[0]));
         const float h = row * float(n / 2 + nr / 2 + 1) + 40.0f * s, w = 380.0f * s;
         const float y0 = H - 40.0f * s - h;
-        dl->AddRectFilled(ImVec2(x0 - 16.0f * s, y0), ImVec2(x0 + w, y0 + h), panel, 4.0f * s);
-        dl->AddText(fs, 16.0f * s, ImVec2(x0, y0 + 10.0f * s), amber, "LEGEND");
+        chrome(ImVec2(x0 - 16.0f * s, y0), ImVec2(x0 + w, y0 + h));
+        hud::spaced(dl, fs, 15.0f * s, ImVec2(x0, y0 + 11.0f * s), dim, "LEGEND", A);
         for (int i = 0; i < n; ++i) {
             const float x = x0 + float(i % 2) * 190.0f * s, y = y0 + 40.0f * s + row * float(i / 2);
             draw_icon(dl, kinds[i], ImVec2(x + 10.0f * s, y + 9.0f * s), (kinds[i] == wm::Poi::Travel ? 6.5f : 9.0f) * s, A, fs);
@@ -1046,7 +1048,7 @@ void VulkanEngine::build_map_ui() {
                             : "DRAG  MOVE     WHEEL  ZOOM     CLICK A SPOT  TRAVEL     RIGHT CLICK  WAYPOINT     SPACE  YOU     M / ESC  CLOSE";
         const ImVec2 ts = fs->CalcTextSizeA(15.0f * s, 1e9f, 0.0f, t);
         const ImVec2 p(0.5f * (W - ts.x), H - 34.0f * s);
-        dl->AddRectFilled(ImVec2(p.x - 16.0f * s, p.y - 8.0f * s), ImVec2(p.x + ts.x + 16.0f * s, p.y + ts.y + 8.0f * s), panel, 4.0f * s);
+        chrome(ImVec2(p.x - 16.0f * s, p.y - 8.0f * s), ImVec2(p.x + ts.x + 16.0f * s, p.y + ts.y + 8.0f * s));
         dl->AddText(fs, 15.0f * s, p, dim, t);
     }
 }

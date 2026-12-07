@@ -18,7 +18,7 @@ enum class HudMode : int {
 
 struct HudSet {
     bool health = true;       // health panel (bottom left)
-    bool weapon = true;       // weapon panel (bottom right), weapon bay (bottom centre)
+    bool weapon = true;       // the weapon bar (bottom centre), the air strike's state
     bool crosshair = true;
     bool status = true;       // frame rate, clock, weather (top left)
     bool target_bar = true;   // last hit target's health (top centre), kill flash
@@ -27,6 +27,7 @@ struct HudSet {
     bool rocket = true;       // launch prompt, count, mission panel (draw_rocket_hud)
     bool viewmodel = true;    // the player's own body + weapon in view
     bool minimap = true;      // the minimap (bottom left, over the health panel: ui/ui_map.cpp draw_minimap)
+    bool cash = true;         // the wallet's amount (top right: ui_gamehud.cpp)
 };
 
 constexpr HudSet hud_set_for(HudMode m) {
@@ -48,11 +49,13 @@ constexpr HudSet hud_set_for(HudMode m) {
         s.health = false; s.weapon = false; s.crosshair = false; s.status = false;
         s.target_bar = false; s.edit = false; s.vehicle = false; s.viewmodel = false;
         s.minimap = false;
+        s.cash = false;
         break;
     case HudMode::FullScreen:
         s.health = false; s.weapon = false; s.crosshair = false; s.status = false;
         s.target_bar = false; s.edit = false; s.rocket = false; s.vehicle = false; s.viewmodel = false;
         s.minimap = false;
+        s.cash = false;
         break;
     }
     return s;

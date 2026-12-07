@@ -6,7 +6,7 @@ reads (tests, measurements, opt-outs): `VIBE_X=1 build/vibe.exe`, or `VAR=val` a
 file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of them (search the name there).
 `tests/test_hooks.cpp` fails while this table and the code name different hooks.
 
-1025 hooks.
+1026 hooks.
 
 | Hook | Read in (`src/`) | What the code says | Told in `ARCHITECTURE.md` under |
 |---|---|---|---|
@@ -867,6 +867,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_TEST_HIT_BURST` | `engine/vk_engine/car_hits.cpp` |  | Hit physics: bullets, cars, blasts (2026-12-03) |
 | `VIBE_TEST_HIT_SHOT` | `engine/vk_engine/car_hits.cpp` |  | Roads, second look: turning round, police on every road, people hit, aircraft are solid (2026-12-03) |
 | `VIBE_TEST_HOLD` | `engine/vk_engine/core/descriptors.cpp`, `engine/vk_engine/core/settings.cpp`, `engine/vk_engine/game_loop_test.cpp` +1 | VIBE_TEST_RACE=run/quick/results/wreck/armed: a race at the dirt track run by hooks (places/race_game.cpp); the camera's hold is off with it | Working on it |
+| `VIBE_TEST_HUD_BAR` | `engine/vk_engine/ui/ui_gamehud.cpp` | VIBE_TEST_HUD_BAR=1: the weapon bar never fades (pictures) | The HUD's look (2026-12-07) |
 | `VIBE_TEST_HUD_MODE` | `engine/vk_engine/ui/ui_hud.cpp` |  | "I want to change ..." -> open this |
 | `VIBE_TEST_INCIDENT` | `engine/vk_engine/people/security_world.cpp` | VIBE_TEST_INCIDENT=<frame>,<kind>,<x>,<z>[,<severity>] | World sound and live engines (2026-11-30) |
 | `VIBE_TEST_INCIDENT_NEAR_POLICE` | `engine/vk_engine/people/security_world.cpp` | VIBE_TEST_INCIDENT_NEAR_POLICE=<frame>,<kind>[,<ahead m>,<aside m>[,<severity>]]: an incident just ahead of the first police unit | People: shot bodies that flew, empty hands, a bed, the officer at a scene (2026-12-05, protocol 35) |

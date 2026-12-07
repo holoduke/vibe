@@ -19,6 +19,7 @@
 
 #include "engine/vk_engine.h"
 #include "engine/vk_engine/internal.h"
+#include "engine/vk_engine/ui/hud_style.h"
 #include "npc/npc.h"
 #include "engine/world_places.h"
 #include <glm/gtc/matrix_transform.hpp>
@@ -1962,12 +1963,8 @@ void VulkanEngine::draw_rocket_hud() {
     const float s = glm::clamp(H / 1080.0f, 0.6f, 2.5f);
     ImFont* fs = font_hud_ ? font_hud_ : ImGui::GetFont();
     ImFont* fb = font_hud_big_ ? font_hud_big_ : ImGui::GetFont();
-    const ImU32 kAccent = IM_COL32(255, 150, 40, 255), kPanel = IM_COL32(10, 12, 16, 175);
-    const ImU32 kDim = IM_COL32(190, 196, 205, 220), kWhite = IM_COL32(245, 247, 250, 255);
-    auto text = [&](ImFont* f, float px, ImVec2 p, ImU32 col, const char* t) {
-        dl->AddText(f, px, ImVec2(p.x + 0.06f * px, p.y + 0.06f * px), IM_COL32(0, 0, 0, 170), t);
-        dl->AddText(f, px, p, col, t);
-    };
+    const ImU32 kDim = hud::kSoft, kWhite = hud::kText;      // (the look: ui/hud_style.h)
+    auto text = [&](ImFont* f, float px, ImVec2 p, ImU32 col, const char* t) { hud::text(dl, f, px, p, col, t); };
     auto centred = [&](ImFont* f, float px, float cx, float y, ImU32 col, const char* t) {
         const ImVec2 sz = f->CalcTextSizeA(px, 1e9f, 0.0f, t);
         text(f, px, ImVec2(cx - sz.x * 0.5f, y), col, t);
@@ -1977,25 +1974,14 @@ void VulkanEngine::draw_rocket_hud() {
 
     // The prompt at the button.
     if (state_ == State::Playing && R.stage == 0 && rocket_button_in_reach()) {
-        const float y = H * 0.62f;
-        const char* t = "LAUNCH";
-        const float px = 30.0f * s;
-        const ImVec2 sz = fs->CalcTextSizeA(px, 1e9f, 0.0f, t);
-        // (the key or the controller's button it is bound to: menu, Controls)
-        const std::string key = bind_label(Action::Use);
-        const float kw = std::max(40.0f * s, fs->CalcTextSizeA(px, 1e9f, 0.0f, key.c_str()).x + 18.0f * s);
-        const float kh = 40.0f * s, x0 = W * 0.5f - (kw + 14.0f * s + sz.x) * 0.5f;
-        dl->AddRectFilled(ImVec2(x0, y), ImVec2(x0 + kw, y + kh), kPanel, 6.0f * s);
-        dl->AddRect(ImVec2(x0, y), ImVec2(x0 + kw, y + kh), kAccent, 6.0f * s, 0, 2.0f * s);
-        centred(fs, px, x0 + kw * 0.5f, y + 4.0f * s, kWhite, key.c_str());
-        text(fs, px, ImVec2(x0 + kw + 14.0f * s, y + 4.0f * s), kWhite, t);
+        hud::key_prompt(dl, fs, s, W * 0.5f, H * 0.62f, bind_label(Action::Use).c_str(), "LAUNCH");      // (the key or the controller's button it is bound to: menu, Controls)
     }
     // The count.
     if (R.stage == 1) {
         const int n = std::max(0, int(std::ceil(R.countdown)));
         std::snprintf(buf, sizeof(buf), "T-%d", n);
         const float pulse = 1.0f + 0.08f * (1.0f - glm::fract(R.countdown));
-        centred(fb, 120.0f * s * pulse, W * 0.5f, H * 0.16f, R.countdown < 3.0f ? kAccent : kWhite, buf);
+        centred(fb, 120.0f * s * pulse, W * 0.5f, H * 0.16f, R.countdown < 3.0f ? hud::kBad : kWhite, buf);
         centred(fs, 24.0f * s, W * 0.5f, H * 0.16f + 132.0f * s, kDim, R.countdown < 3.0f ? "IGNITION" : "LAUNCH SEQUENCE");
         centred(fs, 19.0f * s, W * 0.5f, H * 0.16f + 166.0f * s, kDim, R.cam ? "C   BACK TO THE GROUND" : "C   ROCKET CAMERA");
         return;
@@ -2005,10 +1991,9 @@ void VulkanEngine::draw_rocket_hud() {
 
     // Mission panel (top right): phase, clock, and the flight's numbers.
     const float x1 = W - 34.0f * s, x0 = x1 - 400.0f * s, y0 = 150.0f * s, y1 = y0 + 318.0f * s;
-    dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x1, y1), kPanel, 4.0f * s);
-    dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x1, y0 + 3.0f * s), kAccent);
+    hud::panel(dl, ImVec2(x0, y0), ImVec2(x1, y1), s);
     const int ph = R.stage == 3 ? int(RocketSim::Crashed) : int(S.phase);
-    text(fs, 26.0f * s, ImVec2(x0 + 18.0f * s, y0 + 14.0f * s), ph == RocketSim::Crashed ? IM_COL32(255, 70, 55, 255) : kAccent, phase_name(ph));
+    text(fs, 26.0f * s, ImVec2(x0 + 18.0f * s, y0 + 14.0f * s), ph == RocketSim::Crashed ? hud::kBad : kDim, phase_name(ph));
     const int tt = int(S.t);
     std::snprintf(buf, sizeof(buf), "T+%02d:%02d:%02d", tt / 3600, (tt / 60) % 60, tt % 60);
     text(fb, 44.0f * s, ImVec2(x0 + 18.0f * s, y0 + 44.0f * s), kWhite, buf);
@@ -2046,7 +2031,7 @@ void VulkanEngine::draw_rocket_hud() {
         dl->AddTriangleFilled(ImVec2(cx, cy - pr - 1.0f * s), ImVec2(cx - 4.0f * s, cy - pr - 9.0f * s), ImVec2(cx + 4.0f * s, cy - pr - 9.0f * s), kWhite);
         const float a = float(S.angle());
         const float rr = pr * float((RocketSim::kPlanetR + std::max(S.alt, 0.0)) / RocketSim::kPlanetR) + 3.0f * s * float(std::min(S.alt / RocketSim::kOrbitAlt, 1.0));
-        dl->AddCircleFilled(ImVec2(cx + std::sin(a) * rr, cy - std::cos(a) * rr), 4.0f * s, kAccent, 12);
+        dl->AddCircleFilled(ImVec2(cx + std::sin(a) * rr, cy - std::cos(a) * rr), 4.0f * s, kWhite, 12);
     }
     if (R.stage == 0 && S.phase == RocketSim::Landed)
         centred(fs, 22.0f * s, (x0 + x1) * 0.5f, y1 - 34.0f * s, kWhite, "BACK ON THE MOUNT");

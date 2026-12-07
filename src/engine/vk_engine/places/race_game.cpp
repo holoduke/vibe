@@ -28,6 +28,7 @@
 #include "engine/vk_engine/internal.h"
 #include "engine/vk_engine/state/car_damage.h"
 #include "engine/vk_engine/state/jeep.h"
+#include "engine/vk_engine/ui/hud_style.h"
 #include "engine/audio.h"
 #include "engine/banger.h"
 #include "engine/cage_car.h"
@@ -989,24 +990,18 @@ void VulkanEngine::minigame_hud() {
     if (away > 900.0f && g.cash == mg::kPocketMoney) return;
     ImDrawList* dl = ImGui::GetForegroundDrawList();
     const ImVec2 disp = ImGui::GetIO().DisplaySize;
-    const float s = std::clamp(disp.y / 1080.0f, 0.6f, 2.5f);
+    const float s = hud::scale(disp.y);
     ImFont* f0 = font_hud_ ? font_hud_ : ImGui::GetFont();
     ImFont* f1 = font_hud_big_ ? font_hud_big_ : f0;
-    const ImU32 amber = IM_COL32(255, 150, 40, 255), white = IM_COL32(235, 235, 230, 255), dim = IM_COL32(170, 172, 176, 255), panel = IM_COL32(10, 12, 16, 175), green = IM_COL32(70, 230, 110, 255), red = IM_COL32(235, 50, 40, 255);
+    // (the look: ui/hud_style.h - white and grey on translucent panels; red / green / the mission's yellow only where they mean something)
+    const ImU32 white = hud::kText, dim = hud::kSoft, mute = hud::kMute, green = hud::kGood, red = hud::kBad;
     auto size_of = [&](ImFont* f, float px, const char* t) { return f->CalcTextSizeA(px, 1e6f, 0.0f, t); };
-    auto text = [&](ImFont* f, float px, ImVec2 p, ImU32 col, const char* t) { dl->AddText(f, px, ImVec2(p.x + 1.5f * s, p.y + 1.5f * s), IM_COL32(0, 0, 0, 200), t); dl->AddText(f, px, p, col, t); };
-    auto centred = [&](ImFont* f, float px, float cx, float y, ImU32 col, const char* t) { const ImVec2 ts = size_of(f, px, t); text(f, px, ImVec2(cx - 0.5f * ts.x, y), col, t); return ts; };
+    auto text = [&](ImFont* f, float px, ImVec2 p, ImU32 col, const char* t) { hud::text(dl, f, px, p, col, t); };
+    auto centred = [&](ImFont* f, float px, float cx, float y, ImU32 col, const char* t) { return hud::text_c(dl, f, px, cx, y, col, t); };
     const mg::Phase ph = g.M.phase;
     const bool solo = !(net_ && !net_->players().empty());
     char b[160];
-    // THE CASH (once there is any, or at the track)
-    if (g.cash != mg::kPocketMoney || away < 120.0f) {
-        std::snprintf(b, sizeof(b), "CASH  %s", mg::cash_text(g.cash).c_str());
-        const ImVec2 ts = size_of(f0, 26.0f * s, b);
-        const ImVec2 p(disp.x - ts.x - 34.0f * s, 150.0f * s);
-        dl->AddRectFilled(ImVec2(p.x - 12.0f * s, p.y - 6.0f * s), ImVec2(p.x + ts.x + 12.0f * s, p.y + ts.y + 6.0f * s), panel, 4.0f * s);
-        text(f0, 26.0f * s, p, g.pay_t > 0.0f ? green : amber, b);
-    }
+    // (THE CASH is the HUD's own since 2026-12-07: ui_gamehud.cpp, top right, the amount alone)
     // THE LABEL over the circle, close up only (mg::label_alpha: whole within 40 m, gone at 55 m; 2026-12-07 - it was
     // seen from 600 m). From afar the map (M) and the minimap show where the game is (ui/ui_map.cpp).
     const float label_a = mg::label_alpha(away);
@@ -1017,21 +1012,16 @@ void VulkanEngine::minigame_hud() {
             const ImVec2 sp((cl.x / cl.w * 0.5f + 0.5f) * disp.x, (cl.y / cl.w * 0.5f + 0.5f) * disp.y);
             if (sp.x > 0.0f && sp.y > 0.0f && sp.x < disp.x && sp.y < disp.y) {
                 const float k = s;
-                auto fa = [&](ImU32 c) { return (c & ~IM_COL32_A_MASK) | (ImU32(float((c >> IM_COL32_A_SHIFT) & 0xFF) * label_a + 0.5f) << IM_COL32_A_SHIFT); };
-                auto ctext = [&](float px, float x, float y, ImU32 col, const char* t) {
-                    const ImVec2 ts = size_of(f0, px, t), p(x - 0.5f * ts.x, y);
-                    dl->AddText(f0, px, ImVec2(p.x + 1.5f * s, p.y + 1.5f * s), fa(IM_COL32(0, 0, 0, 200)), t);
-                    dl->AddText(f0, px, p, fa(col), t);
-                };
                 const char* sub = !solo ? "Single player only" : ph == mg::Phase::Resetting ? "Crew is resetting the cars" : ph == mg::Phase::Armed ? "Get in a car" : g.M.must_leave ? "Step out and in again to race" : "Step into the circle";
                 std::snprintf(b, sizeof(b), away > 30.0f ? "%s  %.0f m" : "%s", g.def.name.c_str(), double(away));
-                const ImVec2 t1 = size_of(f0, 26.0f * k, b), t2 = size_of(f0, 19.0f * k, sub);
-                const float w = std::max(t1.x, t2.x) + 26.0f * k, h = t1.y + t2.y + 16.0f * k;
-                dl->AddRectFilled(ImVec2(sp.x - 0.5f * w, sp.y - h), ImVec2(sp.x + 0.5f * w, sp.y), fa(panel), 5.0f * k);
-                dl->AddRectFilled(ImVec2(sp.x - 0.5f * w, sp.y - h), ImVec2(sp.x + 0.5f * w, sp.y - h + 3.0f * k), fa(ph == mg::Phase::Resetting ? red : amber));
-                dl->AddTriangleFilled(ImVec2(sp.x - 7.0f * k, sp.y), ImVec2(sp.x + 7.0f * k, sp.y), ImVec2(sp.x, sp.y + 9.0f * k), fa(panel));
-                ctext(26.0f * k, sp.x, sp.y - h + 7.0f * k, amber, b);
-                ctext(19.0f * k, sp.x, sp.y - h + 9.0f * k + t1.y, ph == mg::Phase::Resetting ? white : dim, sub);
+                const ImVec2 t1 = size_of(f0, 24.0f * k, b), t2 = size_of(f0, 18.0f * k, sub);
+                const float w = std::max(t1.x, t2.x) + 48.0f * k, h = t1.y + t2.y + 18.0f * k;
+                hud::panel(dl, ImVec2(sp.x - 0.5f * w, sp.y - h), ImVec2(sp.x + 0.5f * w, sp.y), k, label_a);
+                // (a small marker of the mission's colour on the panel's left: the same yellow as its icon on the map)
+                dl->AddCircleFilled(ImVec2(sp.x - 0.5f * w + 13.0f * k, sp.y - h + 7.0f * k + 0.5f * t1.y), 4.0f * k, hud::fade(ph == mg::Phase::Resetting ? red : hud::kMission, label_a), 12);
+                dl->AddLine(ImVec2(sp.x, sp.y), ImVec2(sp.x, sp.y + 10.0f * k), hud::fade(hud::kLine, label_a * 3.0f), 1.0f * k);
+                hud::text_c(dl, f0, 24.0f * k, sp.x + 9.0f * k, sp.y - h + 7.0f * k, white, b, label_a);
+                hud::text_c(dl, f0, 18.0f * k, sp.x + 9.0f * k, sp.y - h + 9.0f * k + t1.y, ph == mg::Phase::Resetting ? white : dim, sub, label_a);
             }
         }
     }
@@ -1039,93 +1029,91 @@ void VulkanEngine::minigame_hud() {
     // THE PROMPT in the circle
     if (ph == mg::Phase::Armed && solo) {
         std::snprintf(b, sizeof(b), "%s - %d laps - prize %s", g.def.note.empty() ? "Get in a car to race" : g.def.note.c_str(), g.def.laps, mg::cash_text(g.def.prize[0]).c_str());
-        const ImVec2 t1 = size_of(f1, 40.0f * s, g.def.name.c_str()), t2 = size_of(f0, 26.0f * s, b);
-        const float w = std::max(t1.x, t2.x) + 60.0f * s, y = disp.y * 0.68f;
-        dl->AddRectFilled(ImVec2(cx - 0.5f * w, y), ImVec2(cx + 0.5f * w, y + t1.y + t2.y + 34.0f * s), panel, 6.0f * s);
-        dl->AddRectFilled(ImVec2(cx - 0.5f * w, y), ImVec2(cx + 0.5f * w, y + 4.0f * s), amber);
-        centred(f1, 40.0f * s, cx, y + 12.0f * s, amber, g.def.name.c_str());
-        centred(f0, 26.0f * s, cx, y + 18.0f * s + t1.y, white, b);
+        const ImVec2 t1 = size_of(f1, 34.0f * s, g.def.name.c_str()), t2 = size_of(f0, 22.0f * s, b);
+        const float w = std::max(t1.x, t2.x) + 56.0f * s, y = disp.y * 0.68f;
+        hud::panel(dl, ImVec2(cx - 0.5f * w, y), ImVec2(cx + 0.5f * w, y + t1.y + t2.y + 32.0f * s), s);
+        centred(f1, 34.0f * s, cx, y + 12.0f * s, white, g.def.name.c_str());
+        centred(f0, 22.0f * s, cx, y + 18.0f * s + t1.y, dim, b);
     }
     if (ph == mg::Phase::Resetting && away < 80.0f && !jeep_->driving) {
         int done = 0; for (const RaceCar& c : g.car) done += c.job == Job::Done ? 1 : 0;
         std::snprintf(b, sizeof(b), "Crew is resetting the cars  %d / %d", done, race::kCars);
-        const ImVec2 ts = size_of(f0, 26.0f * s, b);
-        dl->AddRectFilled(ImVec2(cx - 0.5f * ts.x - 20.0f * s, disp.y * 0.80f - 8.0f * s), ImVec2(cx + 0.5f * ts.x + 20.0f * s, disp.y * 0.80f + ts.y + 8.0f * s), panel, 5.0f * s);
-        centred(f0, 26.0f * s, cx, disp.y * 0.80f, white, b);
+        hud::message(dl, f0, s, cx, disp.y * 0.80f, b, white);
     }
     // THE LIGHTS: five, one more red each second; all green at GO
     if (ph == mg::Phase::Countdown || (ph == mg::Phase::Running && g.go_t < 1.6f)) {
         const bool go = ph == mg::Phase::Running;
         const int n = std::max(1, int(std::ceil(g.cfg.countdown)));
-        const float r = 26.0f * s, gap = 16.0f * s, w = float(n) * 2.0f * r + float(n - 1) * gap, y = disp.y * 0.16f;
-        dl->AddRectFilled(ImVec2(cx - 0.5f * w - 22.0f * s, y - r - 18.0f * s), ImVec2(cx + 0.5f * w + 22.0f * s, y + r + 18.0f * s), IM_COL32(8, 9, 12, 225), 10.0f * s);
+        const float r = 20.0f * s, gap = 14.0f * s, w = float(n) * 2.0f * r + float(n - 1) * gap, y = disp.y * 0.16f;
+        hud::panel(dl, ImVec2(cx - 0.5f * w - 18.0f * s, y - r - 14.0f * s), ImVec2(cx + 0.5f * w + 18.0f * s, y + r + 14.0f * s), s, 1.0f, IM_COL32(10, 12, 16, 200));
         for (int i = 0; i < n; ++i) {
             const ImVec2 c(cx - 0.5f * w + r + float(i) * (2.0f * r + gap), y);
             const bool lit = go || i < g.lights;
-            dl->AddCircleFilled(c, r, lit ? (go ? green : red) : IM_COL32(40, 14, 12, 255), 28);
-            dl->AddCircle(c, r, IM_COL32(0, 0, 0, 255), 28, 2.0f * s);
+            dl->AddCircleFilled(c, r, lit ? (go ? green : red) : IM_COL32(255, 255, 255, 22), 32);
+            if (!lit) dl->AddCircle(c, r, hud::kLine, 32, 1.0f * s);
         }
-        if (go) centred(f1, 110.0f * s, cx, y + r + 30.0f * s, green, "GO!");
-        else { std::snprintf(b, sizeof(b), "%d", int(std::ceil(g.M.count_left))); centred(f1, 110.0f * s, cx, y + r + 30.0f * s, white, b); }
+        if (go) centred(f1, 96.0f * s, cx, y + r + 26.0f * s, green, "GO");
+        else { std::snprintf(b, sizeof(b), "%d", int(std::ceil(g.M.count_left))); centred(f1, 96.0f * s, cx, y + r + 26.0f * s, white, b); }
     }
     // THE RACE: lap and times on the left, the places under them, the player's place large
     if (ph == mg::Phase::Running && g.player_car >= 0) {
         const race::Progress& P = g.car[size_t(g.player_car)].prog;
-        const float x = 34.0f * s, y = 190.0f * s, w = 330.0f * s;
-        dl->AddRectFilled(ImVec2(x, y), ImVec2(x + w, y + 292.0f * s), panel, 6.0f * s);
-        dl->AddRectFilled(ImVec2(x, y), ImVec2(x + w, y + 4.0f * s), amber);
+        const float x = 34.0f * s, y = 190.0f * s, w = 310.0f * s;
+        hud::panel(dl, ImVec2(x, y), ImVec2(x + w, y + 286.0f * s), s);
         std::snprintf(b, sizeof(b), "LAP %d / %d", std::min(P.lap + 1, g.def.laps), g.def.laps);
-        text(f1, 40.0f * s, ImVec2(x + 16.0f * s, y + 12.0f * s), white, b);
+        text(f1, 34.0f * s, ImVec2(x + 16.0f * s, y + 12.0f * s), white, b);
         const int place = race::place_of(g.order, g.player_car);
-        const ImVec2 ps = size_of(f1, 56.0f * s, race::place_name(place));
-        text(f1, 56.0f * s, ImVec2(x + w - ps.x - 16.0f * s, y + 6.0f * s), amber, race::place_name(place));
-        std::snprintf(b, sizeof(b), "TIME  %s", race::time_text(std::max(P.total_t, 0.001f)).c_str()); text(f0, 24.0f * s, ImVec2(x + 16.0f * s, y + 66.0f * s), white, b);
-        std::snprintf(b, sizeof(b), "LAP   %s", race::time_text(std::max(P.lap_t, 0.001f)).c_str()); text(f0, 24.0f * s, ImVec2(x + 16.0f * s, y + 94.0f * s), dim, b);
-        std::snprintf(b, sizeof(b), "BEST  %s", race::time_text(P.best_lap).c_str()); text(f0, 24.0f * s, ImVec2(x + 16.0f * s, y + 122.0f * s), dim, b);
+        const ImVec2 ps = size_of(f1, 48.0f * s, race::place_name(place));
+        text(f1, 48.0f * s, ImVec2(x + w - ps.x - 16.0f * s, y + 6.0f * s), white, race::place_name(place));
+        std::snprintf(b, sizeof(b), "TIME  %s", race::time_text(std::max(P.total_t, 0.001f)).c_str()); text(f0, 22.0f * s, ImVec2(x + 16.0f * s, y + 64.0f * s), white, b);
+        std::snprintf(b, sizeof(b), "LAP   %s", race::time_text(std::max(P.lap_t, 0.001f)).c_str()); text(f0, 22.0f * s, ImVec2(x + 16.0f * s, y + 91.0f * s), dim, b);
+        std::snprintf(b, sizeof(b), "BEST  %s", race::time_text(P.best_lap).c_str()); text(f0, 22.0f * s, ImVec2(x + 16.0f * s, y + 118.0f * s), dim, b);
+        dl->AddLine(ImVec2(x + 16.0f * s, y + 148.0f * s), ImVec2(x + w - 16.0f * s, y + 148.0f * s), hud::kLine, 1.0f * s);
         const float lead = g.car[size_t(g.order[0])].prog.score(g.C);
         for (int k = 0; k < race::kCars; ++k) {
             const int i = g.order[size_t(k)];
             const bool me = i == g.player_car;
-            const float ry = y + 158.0f * s + float(k) * 32.0f * s;
-            if (me) dl->AddRectFilled(ImVec2(x + 8.0f * s, ry - 2.0f * s), ImVec2(x + w - 8.0f * s, ry + 28.0f * s), IM_COL32(255, 150, 40, 60), 3.0f * s);
+            const float ry = y + 158.0f * s + float(k) * 31.0f * s;
+            if (me) dl->AddRectFilled(ImVec2(x + 8.0f * s, ry - 2.0f * s), ImVec2(x + w - 8.0f * s, ry + 27.0f * s), IM_COL32(255, 255, 255, 30), 4.0f * s);
             const glm::vec3 col = race::driver_tune(g.car[size_t(i)].tune).colour;
-            dl->AddRectFilled(ImVec2(x + 14.0f * s, ry + 4.0f * s), ImVec2(x + 20.0f * s, ry + 24.0f * s), me ? white : IM_COL32(int(col.x * 255), int(col.y * 255), int(col.z * 255), 255));
-            std::snprintf(b, sizeof(b), "%d  %s", k + 1, who_name(i)); text(f0, 24.0f * s, ImVec2(x + 28.0f * s, ry), me ? white : dim, b);
+            dl->AddRectFilled(ImVec2(x + 14.0f * s, ry + 5.0f * s), ImVec2(x + 18.0f * s, ry + 22.0f * s), me ? white : IM_COL32(int(col.x * 255), int(col.y * 255), int(col.z * 255), 255), 1.0f * s);
+            std::snprintf(b, sizeof(b), "%d  %s", k + 1, who_name(i)); text(f0, 22.0f * s, ImVec2(x + 28.0f * s, ry), me ? white : dim, b);
             const race::Progress& Q = g.car[size_t(i)].prog;
             if (Q.finished) std::snprintf(b, sizeof(b), "%s", race::time_text(Q.finish_t).c_str());
             else if (k == 0) std::snprintf(b, sizeof(b), "LAP %d", std::min(Q.lap + 1, g.def.laps));
             else std::snprintf(b, sizeof(b), "+%.0f m", double(std::max(0.0f, lead - Q.score(g.C))));
-            const ImVec2 ts = size_of(f0, 24.0f * s, b);
-            text(f0, 24.0f * s, ImVec2(x + w - ts.x - 16.0f * s, ry), me ? white : dim, b);
+            const ImVec2 ts = size_of(f0, 22.0f * s, b);
+            text(f0, 22.0f * s, ImVec2(x + w - ts.x - 16.0f * s, ry), me ? white : mute, b);
         }
         const char* warn = P.wrong_way ? "WRONG WAY" : P.missed ? "MISSED CHECKPOINT - GO BACK" : g.out_t > 1.0f ? "GET BACK IN THE CAR" : nullptr;
-        if (warn && std::fmod(g.race_t, 0.8f) < 0.55f) centred(f1, 54.0f * s, cx, disp.y * 0.26f, amber, warn);
+        if (warn && std::fmod(g.race_t, 0.8f) < 0.55f) centred(f1, 46.0f * s, cx, disp.y * 0.26f, red, warn);
     }
-    if (g.toast_t > 0.0f && !(ph == mg::Phase::Running && g.go_t < 1.6f)) centred(f1, 64.0f * s, cx, disp.y * 0.20f, white, g.toast.c_str());
+    if (g.toast_t > 0.0f && !(ph == mg::Phase::Running && g.go_t < 1.6f)) centred(f1, 56.0f * s, cx, disp.y * 0.20f, white, g.toast.c_str());
     // THE RESULTS
     if (ph == mg::Phase::Finished && g.have_result) {
         const float w = 620.0f * s, h = 392.0f * s, x = cx - 0.5f * w, y = disp.y * 0.22f;
-        dl->AddRectFilled(ImVec2(x, y), ImVec2(x + w, y + h), IM_COL32(10, 12, 16, 225), 8.0f * s);
-        dl->AddRectFilled(ImVec2(x, y), ImVec2(x + w, y + 5.0f * s), amber);
-        centred(f1, 44.0f * s, cx, y + 16.0f * s, amber, "RESULTS");
-        text(f0, 20.0f * s, ImVec2(x + 300.0f * s, y + 72.0f * s), dim, "TIME"); text(f0, 20.0f * s, ImVec2(x + 420.0f * s, y + 72.0f * s), dim, "BEST LAP"); text(f0, 20.0f * s, ImVec2(x + 540.0f * s, y + 72.0f * s), dim, "PRIZE");
+        hud::panel(dl, ImVec2(x, y), ImVec2(x + w, y + h), s, 1.0f, IM_COL32(10, 12, 16, 205));
+        const float tw = hud::spaced_w(f0, 22.0f * s, "RESULTS");
+        hud::spaced(dl, f0, 22.0f * s, ImVec2(cx - 0.5f * tw, y + 22.0f * s), white, "RESULTS");
+        text(f0, 18.0f * s, ImVec2(x + 300.0f * s, y + 72.0f * s), mute, "TIME"); text(f0, 18.0f * s, ImVec2(x + 420.0f * s, y + 72.0f * s), mute, "BEST LAP"); text(f0, 18.0f * s, ImVec2(x + 540.0f * s, y + 72.0f * s), mute, "PRIZE");
         for (int k = 0; k < race::kCars; ++k) {
             const int i = g.result[size_t(k)];
             const bool me = i == g.player_car;
             const float ry = y + 102.0f * s + float(k) * 44.0f * s;
-            if (me) dl->AddRectFilled(ImVec2(x + 12.0f * s, ry - 4.0f * s), ImVec2(x + w - 12.0f * s, ry + 36.0f * s), IM_COL32(255, 150, 40, 70), 4.0f * s);
+            if (me) dl->AddRectFilled(ImVec2(x + 12.0f * s, ry - 4.0f * s), ImVec2(x + w - 12.0f * s, ry + 36.0f * s), IM_COL32(255, 255, 255, 30), 4.0f * s);
             const ImU32 col = me ? white : dim;
-            text(f1, 32.0f * s, ImVec2(x + 28.0f * s, ry), k == 0 ? amber : col, race::place_name(k));
-            text(f1, 32.0f * s, ImVec2(x + 120.0f * s, ry), col, who_name(i));
-            text(f0, 26.0f * s, ImVec2(x + 300.0f * s, ry + 4.0f * s), col, g.res_fin[size_t(i)] ? race::time_text(g.res_time[size_t(i)]).c_str() : "STILL OUT");
-            text(f0, 26.0f * s, ImVec2(x + 420.0f * s, ry + 4.0f * s), col, race::time_text(g.res_best[size_t(i)]).c_str());
-            text(f0, 26.0f * s, ImVec2(x + 540.0f * s, ry + 4.0f * s), k == 0 ? green : col, mg::cash_text(mg::prize_for(g.def, k, g.res_fin[size_t(i)])).c_str());
+            text(f1, 30.0f * s, ImVec2(x + 28.0f * s, ry), k == 0 ? hud::kMission : col, race::place_name(k));
+            text(f1, 30.0f * s, ImVec2(x + 120.0f * s, ry), col, who_name(i));
+            text(f0, 24.0f * s, ImVec2(x + 300.0f * s, ry + 4.0f * s), col, g.res_fin[size_t(i)] ? race::time_text(g.res_time[size_t(i)]).c_str() : "STILL OUT");
+            text(f0, 24.0f * s, ImVec2(x + 420.0f * s, ry + 4.0f * s), col, race::time_text(g.res_best[size_t(i)]).c_str());
+            const long long prize = mg::prize_for(g.def, k, g.res_fin[size_t(i)]);
+            text(f0, 24.0f * s, ImVec2(x + 540.0f * s, ry + 4.0f * s), prize > 0 ? green : col, mg::cash_text(prize).c_str());
         }
         if (g.M.paid > 0) std::snprintf(b, sizeof(b), "YOU FINISHED %s - YOU WIN %s", race::place_name(g.M.place), mg::cash_text(g.M.paid).c_str());
         else if (g.M.place >= 0) std::snprintf(b, sizeof(b), "YOU FINISHED %s", race::place_name(g.M.place));
         else std::snprintf(b, sizeof(b), "DID NOT FINISH");
-        centred(f1, 36.0f * s, cx, y + 290.0f * s, g.M.paid > 0 ? green : white, b);
-        centred(f0, 22.0f * s, cx, y + 344.0f * s, dim, "Get out of the car - the crew takes it back to the grid");
+        centred(f1, 32.0f * s, cx, y + 292.0f * s, g.M.paid > 0 ? green : white, b);
+        centred(f0, 20.0f * s, cx, y + 344.0f * s, mute, "Get out of the car - the crew takes it back to the grid");
     }
 }
 

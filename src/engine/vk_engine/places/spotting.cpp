@@ -13,6 +13,7 @@
 // counter wherever the player stands - the log says what was bought).
 #include "engine/vk_engine.h"
 #include "engine/vk_engine/internal.h"
+#include "engine/vk_engine/ui/hud_style.h"
 #include "engine/vk_engine/state/jeep.h"
 #include "engine/globe.h"
 #include "engine/log.h"
@@ -88,38 +89,18 @@ void VulkanEngine::spot_hud() {
     if (!reach && since > 4.0) return;
     ImDrawList* dl = ImGui::GetForegroundDrawList();
     const ImVec2 disp = ImGui::GetIO().DisplaySize;
-    const float s = glm::clamp(disp.y / 1080.0f, 0.6f, 2.5f);
+    const float s = hud::scale(disp.y);
     ImFont* fs = font_hud_ ? font_hud_ : ImGui::GetFont();
-    const ImU32 kAccent = IM_COL32(255, 150, 40, 255), kPanel = IM_COL32(10, 12, 16, 175), kWhite = IM_COL32(245, 247, 250, 255), kGreen = IM_COL32(90, 225, 120, 255), kRed = IM_COL32(240, 80, 60, 255);
-    auto text = [&](float px, ImVec2 p, ImU32 col, const char* t) {
-        dl->AddText(fs, px, ImVec2(p.x + 0.06f * px, p.y + 0.06f * px), IM_COL32(0, 0, 0, 170), t);
-        dl->AddText(fs, px, p, col, t);
-    };
     float y = disp.y * 0.62f;
     char b[160];
-    if (reach) {
+    if (reach) {      // (the cash itself stands top right: ui_gamehud.cpp)
         const spotting::Item& it = spotting::kMenu[S.next % spotting::kMenuN];
         std::snprintf(b, sizeof(b), "BUY %s  $%d", it.name, it.price);
-        const float px = 30.0f * s, kpx = 34.0f * s;
-        const ImVec2 ts = fs->CalcTextSizeA(px, 1e6f, 0.0f, b);
-        const float key_w = kpx * 1.25f, w = key_w + 14.0f * s + ts.x;
-        const float x0 = disp.x * 0.5f - 0.5f * w;
-        dl->AddRectFilled(ImVec2(x0 - 12.0f * s, y - 8.0f * s), ImVec2(x0 + w + 12.0f * s, y + kpx + 8.0f * s), kPanel, 6.0f * s);
-        dl->AddRect(ImVec2(x0, y), ImVec2(x0 + key_w, y + kpx), kAccent, 4.0f * s, 0, 2.0f * s);
-        text(kpx * 0.8f, ImVec2(x0 + key_w * 0.5f - kpx * 0.22f, y + kpx * 0.08f), kAccent, "E");
-        text(px, ImVec2(x0 + key_w + 14.0f * s, y + 0.5f * (kpx - px)), kWhite, b);
-        y += kpx + 22.0f * s;
-        std::snprintf(b, sizeof(b), "CASH  %s", game::minigame::cash_text(player_cash()).c_str());
-        const ImVec2 tc = fs->CalcTextSizeA(22.0f * s, 1e6f, 0.0f, b);
-        text(22.0f * s, ImVec2(disp.x * 0.5f - 0.5f * tc.x, y), kAccent, b);
-        y += 34.0f * s;
+        y += hud::key_prompt(dl, fs, s, disp.x * 0.5f, y, bind_label(Action::Use).c_str(), b) + 14.0f * s;
     }
     if (since < 4.0 && !S.said.empty()) {
         const float a = float(glm::clamp((4.0 - since) / 0.6, 0.0, 1.0));
-        const ImU32 col = S.short_of ? kRed : kGreen;
-        const ImVec2 ts = fs->CalcTextSizeA(26.0f * s, 1e6f, 0.0f, S.said.c_str());
-        dl->AddRectFilled(ImVec2(disp.x * 0.5f - 0.5f * ts.x - 14.0f * s, y - 6.0f * s), ImVec2(disp.x * 0.5f + 0.5f * ts.x + 14.0f * s, y + ts.y + 6.0f * s), IM_COL32(10, 12, 16, int(175 * a)), 5.0f * s);
-        text(26.0f * s, ImVec2(disp.x * 0.5f - 0.5f * ts.x, y), (col & 0x00FFFFFFu) | (ImU32(255.0f * a) << 24), S.said.c_str());
+        hud::message(dl, fs, s, disp.x * 0.5f, y, S.said.c_str(), S.short_of ? hud::kBad : hud::kText, a);
     }
 }
 

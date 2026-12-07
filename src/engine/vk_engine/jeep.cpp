@@ -22,6 +22,7 @@
 // Drawn through the static-mesh path (CastleMeshGpu with a transform), so it is lit, shadowed
 // and ray traced like everything else. Home's chart only (the course lies within it).
 #include "engine/vk_engine/internal.h"
+#include "engine/vk_engine/ui/hud_style.h"
 #include "anim/character_animator.h"
 #include "engine/loader.h"
 #include "engine/traction.h"
@@ -3005,16 +3006,16 @@ void VulkanEngine::jeep_hud() {
     if (!jeep_ || !jeep_->spawned || state_ != State::Playing || !hud_set().vehicle) return;   // (hud_mode.h)
     JeepState& J = *jeep_;
     ImDrawList* dl = ImGui::GetForegroundDrawList();
-    ImFont* fs = ImGui::GetFont();
+    ImFont* fs = font_hud_ ? font_hud_ : ImGui::GetFont();      // (the look: ui/hud_style.h)
     const ImVec2 ds = ImGui::GetIO().DisplaySize;
-    const float s = ds.y / 1080.0f;
+    const float s = hud::scale(ds.y);
     if (J.driving) {
         // The speedometer: a dial with a needle, the speed in figures, the gear, the engine's
         // revs as a thin inner arc, and round the outside the turbo's tank.
         char buf[64];
         const float kmh = glm::length(J.st.velocity) * 3.6f;
-        const ImVec2 c(ds.x - 175.0f * s, ds.y - 310.0f * s);       // (above the weapon panel)
-        const float R = 118.0f * s;
+        const float R = 108.0f * s;
+        const ImVec2 c(ds.x - 34.0f * s - R - 22.0f * s, ds.y - R - 84.0f * s);       // (bottom right: the keys' line under it stays on the screen)
         const float a0 = 0.75f * 3.14159265f, a1 = 2.25f * 3.14159265f;      // (270 degrees, open at the bottom)
         const float vmax = J.tune.engine_max_rpm > 7000.0f ? 320.0f : 240.0f;
         auto arc = [&](float r, float f0, float f1, ImU32 col, float w) {
@@ -3022,7 +3023,8 @@ void VulkanEngine::jeep_hud() {
             dl->PathArcTo(c, r, a0 + (a1 - a0) * f0, a0 + (a1 - a0) * f1, 48);
             dl->PathStroke(col, 0, w);
         };
-        dl->AddCircleFilled(c, R + 22.0f * s, IM_COL32(8, 11, 15, 170), 64);
+        dl->AddCircleFilled(c, R + 22.0f * s, hud::kPanel, 64);
+        dl->AddCircle(c, R + 22.0f * s, hud::kLine, 64, 1.0f * s);
         arc(R, 0.0f, 1.0f, IM_COL32(255, 255, 255, 60), 3.0f * s);
         for (int v = 0; v <= int(vmax); v += 20) {
             const float a = a0 + (a1 - a0) * float(v) / vmax;
@@ -3039,15 +3041,15 @@ void VulkanEngine::jeep_hud() {
         // revs (inner arc, red near the limit)
         const float rv = glm::clamp(J.st.rpm / std::max(J.tune.engine_max_rpm, 1.0f), 0.0f, 1.0f);
         arc(R - 48.0f * s, 0.0f, 1.0f, IM_COL32(255, 255, 255, 30), 4.0f * s);
-        arc(R - 48.0f * s, 0.0f, rv, rv > 0.9f ? IM_COL32(255, 80, 60, 230) : IM_COL32(255, 190, 90, 210), 4.0f * s);
-        // the turbo's tank (outer arc): blue, orange while it is in use, grey while it has run dry
+        arc(R - 48.0f * s, 0.0f, rv, rv > 0.9f ? hud::kBad : IM_COL32(230, 233, 238, 200), 4.0f * s);
+        // the turbo's tank (outer arc): soft white, bright while it is in use, grey while it has run dry
         arc(R + 13.0f * s, 0.0f, 1.0f, IM_COL32(255, 255, 255, 35), 7.0f * s);
-        arc(R + 13.0f * s, 0.0f, J.turbo, J.turbo_dry ? IM_COL32(150, 150, 150, 200) : (J.boosting ? IM_COL32(255, 170, 40, 255) : IM_COL32(70, 170, 255, 235)), 7.0f * s);
+        arc(R + 13.0f * s, 0.0f, J.turbo, J.turbo_dry ? IM_COL32(120, 124, 130, 180) : (J.boosting ? hud::kText : IM_COL32(190, 196, 205, 170)), 7.0f * s);
         // the needle
         {
             const float a = a0 + (a1 - a0) * glm::clamp(kmh / vmax, 0.0f, 1.0f);
             const ImVec2 d(std::cos(a), std::sin(a));
-            dl->AddLine(ImVec2(c.x - d.x * 14.0f * s, c.y - d.y * 14.0f * s), ImVec2(c.x + d.x * (R - 16.0f * s), c.y + d.y * (R - 16.0f * s)), IM_COL32(255, 70, 50, 255), 3.5f * s);
+            dl->AddLine(ImVec2(c.x - d.x * 14.0f * s, c.y - d.y * 14.0f * s), ImVec2(c.x + d.x * (R - 16.0f * s), c.y + d.y * (R - 16.0f * s)), hud::kBad, 3.0f * s);
             dl->AddCircleFilled(c, 7.0f * s, IM_COL32(230, 230, 230, 255), 20);
         }
         std::snprintf(buf, sizeof buf, "%.0f", double(kmh));
@@ -3058,10 +3060,10 @@ void VulkanEngine::jeep_hud() {
         const char* gears[] = { "R", "N", "1", "2", "3", "4", "5", "6" };
         const char* g = gears[std::clamp(J.st.gear + 1, 0, 7)];
         ts = fs->CalcTextSizeA(26.0f * s, 1e9f, 0.0f, g);
-        dl->AddText(fs, 26.0f * s, ImVec2(c.x - ts.x * 0.5f, c.y - 62.0f * s), IM_COL32(255, 220, 140, 235), g);
+        dl->AddText(fs, 26.0f * s, ImVec2(c.x - ts.x * 0.5f, c.y - 62.0f * s), hud::kText, g);
         const char* tl = J.turbo_dry ? "TURBO  recharging" : "TURBO";
         ts = fs->CalcTextSizeA(14.0f * s, 1e9f, 0.0f, tl);
-        dl->AddText(fs, 14.0f * s, ImVec2(c.x - ts.x * 0.5f, c.y + R + 26.0f * s), J.boosting ? IM_COL32(255, 180, 60, 255) : IM_COL32(120, 190, 255, 220), tl);
+        dl->AddText(fs, 14.0f * s, ImVec2(c.x - ts.x * 0.5f, c.y + R + 26.0f * s), J.boosting ? hud::kText : hud::kMute, tl);
         auto cp = [&](game::CarAct a) { return std::string(pad_binding_name(input_.car_pad[static_cast<int>(a)])); };      // (the driver's pad table, game/pad_map.h)
         const std::string k = in_using_pad_
             ? cp(game::CarAct::Throttle) + "/" + cp(game::CarAct::Brake) + " drive   " + cp(game::CarAct::Handbrake) + " handbrake   " + cp(game::CarAct::Boost) + " turbo   " +
@@ -3076,11 +3078,7 @@ void VulkanEngine::jeep_hud() {
     for (const JeepState* c : jeep_all_)
         if (c->posed && glm::distance(player_.eye_position(), glm::vec3(c->st.body[3]) + glm::vec3(0.0f, 1.0f, 0.0f)) < 3.6f) near_one = true;
     if (!near_one) return;
-    const std::string t = bind_label(Action::Use) + "   DRIVE";
-    const ImVec2 sz = fs->CalcTextSizeA(30.0f * s, 1e9f, 0.0f, t.c_str());
-    const ImVec2 p(ds.x * 0.5f - sz.x * 0.5f, ds.y * 0.62f);
-    dl->AddRectFilled(ImVec2(p.x - 14.0f * s, p.y - 6.0f * s), ImVec2(p.x + sz.x + 14.0f * s, p.y + sz.y + 6.0f * s), IM_COL32(10, 14, 18, 190), 6.0f * s);
-    dl->AddText(fs, 30.0f * s, p, IM_COL32(255, 255, 255, 240), t.c_str());
+    hud::key_prompt(dl, fs, s, ds.x * 0.5f, ds.y * 0.62f, bind_label(Action::Use).c_str(), "DRIVE");
 }
 
 // For the ray-tracing structure's signature: the jeep's place, to a quarter of a metre.

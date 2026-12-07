@@ -31,6 +31,7 @@
 // gain in dB, low-pass, what is between, what it puts into an ear in dBFS), VIBE_STATION_DETAIL_ALL=1 (every
 // zone shown whatever the distance: to measure), VIBE_TEST_JUKE_SKIP=<s> (the next record every s seconds).
 #include "engine/vk_engine/internal.h"
+#include "engine/vk_engine/ui/hud_style.h"
 #include "engine/jobs.h"
 #include "engine/world_places.h"
 #include "engine/station_music.h"
@@ -418,28 +419,12 @@ void VulkanEngine::stdet_hud() {
     ImGuiIO& io = ImGui::GetIO();
     ImDrawList* dl = ImGui::GetForegroundDrawList();
     const float W = io.DisplaySize.x, H = io.DisplaySize.y;
-    const float s = glm::clamp(H / 1080.0f, 0.6f, 2.5f);
+    const float s = hud::scale(H);
     ImFont* fs = font_hud_ ? font_hud_ : ImGui::GetFont();
-    const ImU32 kAccent = IM_COL32(255, 150, 40, 255), kPanel = IM_COL32(10, 12, 16, 175), kWhite = IM_COL32(245, 247, 250, 255), kDim = IM_COL32(190, 196, 205, 220);
-    auto text = [&](float px, ImVec2 p, ImU32 col, const char* t) {
-        dl->AddText(fs, px, ImVec2(p.x + 0.06f * px, p.y + 0.06f * px), IM_COL32(0, 0, 0, 170), t);
-        dl->AddText(fs, px, p, col, t);
-    };
+    auto text = [&](float px, ImVec2 p, ImU32 col, const char* t) { hud::text(dl, fs, px, p, col, t); };      // (the look: ui/hud_style.h)
+    const ImU32 kDim = hud::kSoft;
     float y = H * 0.62f;
-    if (reach) {
-        const char* t = "NEXT RECORD";
-        const float px = 30.0f * s;
-        const ImVec2 sz = fs->CalcTextSizeA(px, 1e9f, 0.0f, t);
-        const std::string key = bind_label(Action::Use);
-        const float kw = std::max(40.0f * s, fs->CalcTextSizeA(px, 1e9f, 0.0f, key.c_str()).x + 18.0f * s);
-        const float kh = 40.0f * s, x0 = W * 0.5f - (kw + 14.0f * s + sz.x) * 0.5f;
-        dl->AddRectFilled(ImVec2(x0, y), ImVec2(x0 + kw, y + kh), kPanel, 6.0f * s);
-        dl->AddRect(ImVec2(x0, y), ImVec2(x0 + kw, y + kh), kAccent, 6.0f * s, 0, 2.0f * s);
-        const ImVec2 ks = fs->CalcTextSizeA(px, 1e9f, 0.0f, key.c_str());
-        text(px, ImVec2(x0 + (kw - ks.x) * 0.5f, y + 4.0f * s), kWhite, key.c_str());
-        text(px, ImVec2(x0 + kw + 14.0f * s, y + 4.0f * s), kWhite, t);
-        y += kh + 10.0f * s;
-    }
+    if (reach) y += hud::key_prompt(dl, fs, s, W * 0.5f, y, bind_label(Action::Use).c_str(), "NEXT RECORD") + 10.0f * s;
     if (!D.music->juke.empty()) {         // what plays: at the jukebox, and for a few seconds after a record was chosen
         const int k = std::clamp(D.juke_player.now(), 0, int(D.music->juke.size()) - 1);
         char buf[160];

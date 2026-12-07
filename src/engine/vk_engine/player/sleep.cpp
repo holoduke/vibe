@@ -11,6 +11,7 @@
 // looking at it); VIBE_LOG_SLEEP=1 logs the phases.
 #include "engine/vk_engine.h"
 #include "engine/vk_engine/internal.h"
+#include "engine/vk_engine/ui/hud_style.h"
 #include "engine/vk_engine/state/multiplayer.h"
 #include "engine/log.h"
 #include "engine/net/net.h"
@@ -200,25 +201,11 @@ void VulkanEngine::sleep_hud() {
     ImGuiIO& io = ImGui::GetIO();
     ImDrawList* dl = ImGui::GetForegroundDrawList();
     const float W = io.DisplaySize.x, H = io.DisplaySize.y;
-    const float s = glm::clamp(H / 1080.0f, 0.6f, 2.5f);
+    const float s = hud::scale(H);
     ImFont* fs = font_hud_ ? font_hud_ : ImGui::GetFont();
-    const ImU32 kAccent = IM_COL32(255, 150, 40, 255), kPanel = IM_COL32(10, 12, 16, 175), kWhite = IM_COL32(245, 247, 250, 255);
-    auto text = [&](float px, ImVec2 p, ImU32 col, const char* tx) {
-        dl->AddText(fs, px, ImVec2(p.x + 0.06f * px, p.y + 0.06f * px), IM_COL32(0, 0, 0, 170), tx);
-        dl->AddText(fs, px, p, col, tx);
-    };
+    auto text = [&](float px, ImVec2 p, ImU32 col, const char* tx) { hud::text(dl, fs, px, p, col, tx); };
     const std::string key = bind_label(Action::Use);
-    auto prompt = [&](float y, const char* t) {          // (the key in its box, what it does - as the doors' prompt)
-        const float px = 30.0f * s;
-        const ImVec2 sz = fs->CalcTextSizeA(px, 1e9f, 0.0f, t);
-        const float kw = std::max(40.0f * s, fs->CalcTextSizeA(px, 1e9f, 0.0f, key.c_str()).x + 18.0f * s);
-        const float kh = 40.0f * s, x0 = W * 0.5f - (kw + 14.0f * s + sz.x) * 0.5f;
-        dl->AddRectFilled(ImVec2(x0, y), ImVec2(x0 + kw, y + kh), kPanel, 6.0f * s);
-        dl->AddRect(ImVec2(x0, y), ImVec2(x0 + kw, y + kh), kAccent, 6.0f * s, 0, 2.0f * s);
-        const ImVec2 ks = fs->CalcTextSizeA(px, 1e9f, 0.0f, key.c_str());
-        text(px, ImVec2(x0 + (kw - ks.x) * 0.5f, y + 4.0f * s), kWhite, key.c_str());
-        text(px, ImVec2(x0 + kw + 14.0f * s, y + 4.0f * s), kWhite, t);
-    };
+    auto prompt = [&](float y, const char* t) { hud::key_prompt(dl, fs, s, W * 0.5f, y, key.c_str(), t); };      // (the look: ui/hud_style.h)
     if (!S.run.busy()) { if (S.look >= 0) prompt(H * 0.62f, "SLEEP"); return; }
     if (const float d = S.run.dark(); d > 0.0f) dl->AddRectFilled(ImVec2(0.0f, 0.0f), ImVec2(W, H), IM_COL32(0, 0, 0, int(255.0f * d)));
     char line[96];
