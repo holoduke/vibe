@@ -155,7 +155,7 @@ layout(set = 0, binding = 25, std430) readonly buffer LpMaterials { LpMaterial l
 #define VL_BINDING 26
 #define VL_REUSE_BINDING 31          // (the light tree's neighbour reuse: last frame's picks - lights.cpp light_reuse_buffer)
 #include "light_list.glsl"
-#define LP_TEX_COUNT 53
+#define LP_TEX_COUNT 55
 layout(set = 0, binding = 27) uniform sampler2D u_lp_albedo[LP_TEX_COUNT];
 vec3 lp_hit_albedo(vec3 guess) {
     if ((scene.lp_flags.x & 8) == 0 || g_rq_inst < 0 || g_rq_inst == scene.lp_flags.z) return guess;   // (the ground: the guess - its colour is the terrain shader's)
@@ -1994,7 +1994,9 @@ void dl_main() {
             float nl = max(ndl, 1e-4);
             float lobe = 0.85 * d_ggx(NoHs, a0) * v_smith_ggx_correlated(NoV, nl, a0) +
                          0.15 * d_ggx(NoHs, a1) * v_smith_ggx_correlated(NoV, nl, a1);
-            vec3  wk   = vec3(0.32, 0.15, 0.10);
+            // (2026-12-07: 0.32 0.15 0.10 - with skin_blur.frag spreading the light under the skin as well, a thin
+            //  ear lit from the side glowed red twice over)
+            vec3  wk   = vec3(0.20, 0.10, 0.07);
             vec3  wrap = clamp((vec3(ndl_raw) + wk) / (1.0 + wk), 0.0, 1.0);
             sun_term = sunE * lit * (diff_albedo * (1.0 - Fs) * wrap +
                                      vec3(lobe * Fs * kPI * ndl * term_fade));
@@ -2317,7 +2319,8 @@ void dl_main() {
             float back = clamp(dot(-Vv, L), 0.0, 1.0);
             vec3  sun_e = scene.sun_color.rgb * scene.sun_color.a * sun_gate * sun_tint * (1.0 - shadow);
             vec3  tint = mix(vec3(1.0), diff_albedo * 1.6, material_id == 4 ? 0.35 : 0.6);
-            lit += tint * rim * (ambient_combined * 2.4 + sun_e * 0.30 * back * back) * mix(0.6, 1.0, ao);
+            // (2026-12-07: skin takes less of it - its edge is no fibre, and an ear, all outline, glowed by it)
+            lit += tint * rim * (ambient_combined * 2.4 + sun_e * 0.30 * back * back) * mix(0.6, 1.0, ao) * (material_id == 4 ? 0.4 : 1.0);
         }
     }
     // VIBE_RM_SKIP bit 1073741824: this pass's light terms - r the sun's visibility (1 - shadow),

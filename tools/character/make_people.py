@@ -12,12 +12,16 @@
 #   people_hair_<n>*.qchar                  a head's longer hair (cards; only where it has some)
 #   people_helmet*.qchar, people_cap*.qchar the headgear, apart
 #   soldier_atlas.jpg + soldier_atlas_alpha.png   colour, and the coverage of hair cards / the iris
+#   people_atlas_n.png                      the atlas' normal maps (garments' own, skin), half size (2026-12-07)
+#   people_face.jpg + people_face_n.jpg     the faces at the skin pictures' full resolution, teeth, tongue,
+#                                           eyelashes; their relief, roughness, cavity (section 4b)
 # (export_fp.py did the first two before 2026-11-27; it is replaced by this file.)
 #
 # HOW A FILE KNOWS WHAT IT IS. Each vertex's texture coordinate u carries a REGION in its whole
 # part: u = region * 4 + u_atlas (cube.frag "People": the shading of each). Regions:
 #   0 plain (as the atlas has it)   1 skin   2 camouflage (x the unit's shade)   3 top garment
 #   4 bottom garment   5 hair card   6 brow card   7 eye   8 gear (x the unit's shade)   9 shoes
+#   10 in the face texture (people_face.jpg): teeth, tongue, eyelashes (2026-12-07)
 # Skin, garments to be tinted, hair and the iris are stored NORMALISED: a linear value of 0.5 is
 # the tile's mean, the colour is the person's (the look block, player_body.cpp people_look).
 #
@@ -158,9 +162,64 @@ def srgb_decode(c):
     return np.where(c <= 0.04045, c / 12.92, np.power((c + 0.055) / 1.055, 2.4))
 
 
+INSET = {}                     # key -> texels of gutter round the picture (put_tile gutter)
+
+
 def tile_uv(key):
     x, y, s = LAYOUT[key]
-    return (x / ATLAS, y / ATLAS_H, s / ATLAS, s / ATLAS_H)
+    g = INSET.get(key, 0)
+    return ((x + g) / ATLAS, (y + g) / ATLAS_H, (s - 2 * g) / ATLAS, (s - 2 * g) / ATLAS_H)
+
+
+def box_blur(a, r):
+    """A box blur of radius r (texels) over the first two axes, edges held (two passes = a soft tent)."""
+    for ax in (0, 1):
+        pad = [(r + 1, r) if i == ax else (0, 0) for i in range(a.ndim)]
+        c = np.cumsum(np.pad(a, pad, mode="edge"), axis=ax)
+        a = (np.take(c, range(2 * r + 1, c.shape[ax]), axis=ax) - np.take(c, range(0, c.shape[ax] - 2 * r - 1), axis=ax)) / (2 * r + 1)
+    return a
+
+
+def soft_blur(a, r):
+    return box_blur(box_blur(a, r), r)
+
+
+# THE NORMAL ATLAS (2026-12-07, "clothes look like crumpled plastic"): the same layout as the colour atlas at half
+# its size (uv for uv), each garment's own MakeHuman normal map in its tile (tangent space of the garment's uv,
+# +y = up the picture); skin tiles a gentle relief from the skin picture's fine detail; the rest flat. Before
+# this the relief was guessed at run time from the painted colour (darker = deeper, x3) - folds painted into a
+# shirt became deep creases. shaders/people.glsl people_cloth_normal reads it (u_normal[kTexPeople]).
+NATLAS = np.zeros((ATLAS_H // 2, ATLAS // 2, 3), np.float32)
+NATLAS[...] = (0.5, 0.5, 1.0)
+
+
+def put_normal(key, path):
+    x, y, s = LAYOUT[key]
+    img = load_image(path)
+    img.colorspace_settings.name = "sRGB"        # (image_pixels decodes any other space as display values: the stored bytes are wanted here)
+    px = image_pixels(img, s // 2)
+    NATLAS[y // 2:(y + s) // 2, x // 2:(x + s) // 2] = px[..., :3]
+    log("normal tile", key, os.path.basename(path))
+
+
+def relief_normal(h, k):
+    """A tangent-space normal (0..1 encoded, +x right, +y up the picture) from a height field h (rows bottom first)."""
+    gx = np.zeros_like(h); gy = np.zeros_like(h)
+    gx[:, 1:-1] = (h[:, 2:] - h[:, :-2]) * 0.5
+    gy[1:-1, :] = (h[2:, :] - h[:-2, :]) * 0.5
+    n = np.stack([-gx * k, -gy * k, np.ones_like(h)], axis=2)
+    n /= np.linalg.norm(n, axis=2, keepdims=True)
+    return n * 0.5 + 0.5
+
+
+def skin_relief(key):
+    """A skin tile's normal: the fine detail of its own picture (pores, creases) as a shallow relief."""
+    x, y, s = LAYOUT[key]
+    lum = srgb_decode(atlas[y:y + s, x:x + s]) @ np.array([0.2126, 0.7152, 0.0722], np.float32)
+    lum = lum / max(float(lum.mean()), 1e-3)
+    h = lum - soft_blur(lum, 3)
+    n = relief_normal(box_blur(h, 1)[::2, ::2], 1.6)
+    NATLAS[y // 2:(y + s) // 2, x // 2:(x + s) // 2] = n
 
 
 def image_pixels(img, size):
@@ -181,12 +240,18 @@ def load_image(path):
     return img
 
 
-def put_tile(key, img, mode="color", alpha_mode="one"):
-    """mode: color (as it is), norm (linear / its mean x 0.5, per channel - skin), grey (luminance / mean x 0.5);
-    alpha_mode: one, image (the image's own alpha), iris (where the eye is coloured)."""
+def put_tile(key, img, mode="color", alpha_mode="one", gutter=0):
+    """mode: color (as it is), norm (linear / its mean x 0.5, per channel - skin), grey (luminance / mean x 0.5),
+    strands (hair: grey, without the picture's painted highlights - only the strands' own light and dark);
+    alpha_mode: one, image (the image's own alpha), iris (where the eye is coloured);
+    gutter: texels round the picture that hold its edge (hair and brow cards: a coarse mip read
+    the neighbouring tile into the hair - 2026-12-07)."""
     if key in filled:
         return tile_uv(key)
-    x, y, s = LAYOUT[key]
+    x0, y0, s0 = LAYOUT[key]
+    if gutter:
+        INSET[key] = gutter
+    x, y, s = x0 + gutter, y0 + gutter, s0 - 2 * gutter
     px = image_pixels(img, s)
     rgb = px[..., :3]
     a = np.ones((s, s), np.float32)
@@ -221,6 +286,25 @@ def put_tile(key, img, mode="color", alpha_mode="one"):
         w = (px[..., 3] > 0.5) if alpha_mode == "image" else np.ones((s, s), bool)
         mean = float(lum[w].mean()) if w.any() else 0.5
         rgb = np.repeat((lum / max(mean, 1e-3) * 0.5)[..., None], 3, axis=2)
+    elif mode == "ao":
+        # (2026-12-07) a plain garment from its ambient-occlusion picture: the cloth darker in its folds, at the
+        # collar and the seams, and nothing else. The field jacket's own picture is a camouflage print, and
+        # "detail" of it kept the print's blots as dark stains on every plain jacket.
+        lum = rgb[..., 0] * 0.2126 + rgb[..., 1] * 0.7152 + rgb[..., 2] * 0.0722
+        a = 0.72 + 0.28 * np.clip(lum, 0.0, 1.0)
+        rgb = np.repeat((a / float(a[lum > 0.05].mean() if (lum > 0.05).any() else 1.0) * 0.5).astype(np.float32)[..., None], 3, axis=2)
+    elif mode == "strands":
+        # (2026-12-07) MakeHuman's hair pictures carry a painted sheen - a bright band across the crown, light
+        # roots - which the shader's own highlight came on top of; read small on the screen the band was
+        # blotches. Kept: the strands' light and dark against their own surroundings (over the hair only).
+        lum = rgb[..., 0] * 0.2126 + rgb[..., 1] * 0.7152 + rgb[..., 2] * 0.0722
+        cov = np.clip(px[..., 3], 0.0, 1.0)
+        r = max(4, s // 40)
+        local = soft_blur(lum * cov, r) / np.maximum(soft_blur(cov, r), 1e-3)
+        d = np.clip(lum / np.maximum(local, 0.01), 0.35, 1.8) * 0.5
+        # (and the whole tile's darker tips and deeper layers a little: the strands' packing)
+        d *= np.clip(local / max(float(local[cov > 0.5].mean()) if (cov > 0.5).any() else 0.5, 1e-3), 0.75, 1.15) ** 0.5
+        rgb = np.repeat(d.astype(np.float32)[..., None], 3, axis=2)
     if alpha_mode == "iris":
         sat = rgb.max(axis=2) - rgb.min(axis=2)
         lum = rgb[..., 0] * 0.2126 + rgb[..., 1] * 0.7152 + rgb[..., 2] * 0.0722
@@ -232,6 +316,12 @@ def put_tile(key, img, mode="color", alpha_mode="one"):
     # Blender's rows are bottom first; the atlas is written top first at the end (flipped there).
     atlas[y:y + s, x:x + s] = srgb_encode(rgb)
     alpha[y:y + s, x:x + s] = np.clip(a, 0.0, 1.0)
+    if gutter:
+        # the gutter: the picture's edge carried out, and no coverage (nothing of a neighbour can come in)
+        g = gutter
+        blk = np.pad(srgb_encode(rgb), ((g, g), (g, g), (0, 0)), mode="edge")
+        atlas[y0:y0 + s0, x0:x0 + s0] = blk
+        alpha[y0:y0 + s0, x0:x0 + s0] = np.pad(np.clip(a, 0.0, 1.0), ((g, g), (g, g)), mode="constant")
     filled.add(key)
     log("tile", key, img.name, mode, alpha_mode, s)
     return tile_uv(key)
@@ -471,6 +561,8 @@ SKIN_O = put_tile("skin_old", load_image(asset("skins", "textures", "old_lightsk
 # (a woman's skin: same layout - every file points at the young tile, people.glsl swaps it for hers)
 SKIN_F = put_tile("skin_female", load_image(asset("skins", "textures", "young_lightskinned_female_diffuse.png")), "norm")
 EYES = put_tile("eyes", load_image(asset("eyes", "materials", "lightblue_eye.png")), "color", "iris")
+for _k in ("skin_young", "skin_old", "skin_female"):
+    skin_relief(_k)
 
 objs = {o.name: o for o in bpy.data.objects if o.type == "MESH"}
 SUIT, VEST, BOOTS = objs["Human.male_casualsuit05"], objs["Human.mindfront_tactical_vest_male"], objs["Human.culturalibre_male_boots"]
@@ -480,7 +572,9 @@ T_VEST = put_tile("vest", base_color_image(VEST), "color")
 T_BOOTS = put_tile("boots", base_color_image(BOOTS), "color")
 T_GLOVES = put_tile("gloves", base_color_image(GLOVES), "color")
 T_HELMET = put_tile("helmet", base_color_image(HELMET), "color")
-T_BROW = put_tile("brow_a", load_image(asset("eyebrows", "eyebrow001", "eyebrow001.png")), "grey", "image")
+put_normal("suit", asset("clothes", "male_casualsuit05", "male_casualsuit05_normal.png"))
+put_normal("vest", asset("clothes", "mindfront_tactical_vest_male", "Tactical_Vest_NRM.png"))
+T_BROW = put_tile("brow_a", load_image(asset("eyebrows", "eyebrow001", "eyebrow001.png")), "grey", "image", gutter=4)
 
 
 def body_skin_part(ratio, gloved, head, masks=(), only=None, human=None):
@@ -767,6 +861,7 @@ if ONLY != "atlas":
     # -- a T-shirt over the camouflage trousers (the jacket off)
     tee6 = add_clothes("clothes", "male_casualsuit06", "male_casualsuit06.mhclo")
     T_TEE6 = put_tile("tee06", base_color_image(tee6), "grey")
+    put_normal("tee06", asset("clothes", "male_casualsuit06", "male_casualsuit06_normal.png"))
     tee6_top = tee6.copy(); tee6_top.data = tee6.data.copy(); tee6_top.name = "Human.tee6top"
     bpy.context.scene.collection.objects.link(tee6_top)
     cut_faces(tee6_top, lambda ps, dom: max(p.z for p in ps) < HIPS.z - 0.03)          # (a straight hem over the belt)
@@ -779,19 +874,23 @@ if ONLY != "atlas":
     # -- civilian: T-shirt and jeans, shoes
     tee4 = add_clothes("clothes", "male_casualsuit04", "male_casualsuit04.mhclo")
     T_TEE4 = put_tile("tee04", base_color_image(tee4), "grey")
+    put_normal("tee04", asset("clothes", "male_casualsuit04", "male_casualsuit04_normal.png"))
     shoes = add_clothes("clothes", "shoes01", "shoes01.mhclo")
     T_SHOES = put_tile("shoes", base_color_image(shoes), "grey")
+    put_normal("shoes", asset("clothes", "shoes01", "shoes01_normal.png"))
     outfit_files("civil", lambda r: [Part(tee4, T_TEE4, by_island, ratio=r("suit")), Part(shoes, T_SHOES, R_SHOE, ratio=r("boots")),
                                      body_skin_part(r("body"), False, False, ("male_casualsuit04", "shoes01"), far(r, SEEN_TEE))])
 
     # -- overalls over a T-shirt (the launch pad's crew, a mechanic)
     work = add_clothes("clothes", "male_worksuit01", "male_worksuit01.mhclo")
     T_WORK = put_tile("work", base_color_image(work), "grey")
+    put_normal("work", asset("clothes", "male_worksuit01", "male_worksuit01_normal.png"))
     outfit_files("work", lambda r: [Part(work, T_WORK, lambda dom: R_BOTTOM, ratio=r("suit")), Part(BOOTS, T_BOOTS, R_GEAR, ratio=r("boots")),
                                     body_skin_part(r("body"), False, False, ("male_worksuit01", "culturalibre_male_boots"), far(r, SEEN_TEE))])
 
     # -- civilian: the field jacket in its own colours (any colour: the person's), shoes
-    T_SUITP = put_tile("suit_plain", load_image(asset("clothes", "male_casualsuit05", "male_casualsuit05_diffuse.png")), "detail")
+    T_SUITP = put_tile("suit_plain", load_image(asset("clothes", "male_casualsuit05", "male_casualsuit05_ao.png")), "ao")
+    put_normal("suit_plain", asset("clothes", "male_casualsuit05", "male_casualsuit05_normal.png"))
     outfit_files("jacket", lambda r: [Part(SUIT, T_SUITP, by_island, ratio=r("suit")), Part(shoes, T_SHOES, R_SHOE, ratio=r("boots")),
                                       body_skin_part(r("body"), False, False, ("male_casualsuit05", "shoes01"), far(r, SEEN_SLEEVED))])
 
@@ -1093,6 +1192,9 @@ def build_outfits(k, female, hm, J, table):
     t_jeans = put_tile("fjeans", base_color_image(jeans), "detail")           # (the print goes)
     t_shorts = put_tile("fshorts", base_color_image(shorts), "detail")
     t_fshoes = put_tile("fshoes", base_color_image(dress_shoes), "grey")
+    put_normal("fblouse", asset("clothes", "female_elegantsuit01", "female_elegantsuit01_normal.png"))
+    put_normal("fjeans", asset("clothes", "female_casualsuit01", "female_casualsuit01_normal.png"))
+    put_normal("fshorts", asset("clothes", "female_casualsuit02", "female_casualsuit02_normal.png"))
     files("blouse", lambda r: [Part(blouse, t_blouse, by_island, ratio=r("suit")), Part(dress_shoes, t_fshoes, R_SHOE, ratio=r("boots")),
                                skin(r, ("female_elegantsuit01", "shoes03"), SEEN_SKIRT)])
     files("jeans", lambda r: [Part(jeans, t_jeans, by_island, ratio=r("suit")), Part(shoes, T_SHOES, R_SHOE, ratio=r("boots")),
@@ -1211,6 +1313,309 @@ build_mask()
 
 
 # =====================================================================================
+# 4b. THE FACES' OWN TEXTURES (2026-12-07, "faces far too low resolution"): people_face.jpg + people_face_n.jpg
+#
+# In the atlas the whole body's skin is one 1024 tile: a face had some 250 texels across - blurred, blotchy,
+# and its relief was guessed from the colour at run time. MakeHuman's skin pictures are 2048: the head's
+# island of them (FACE_RECT, the same place in every skin) is cut out at its full resolution and set
+# 1024 x 2048 per skin - the young, the older and the women's - side by side; the fourth column holds the
+# teeth, the tongue and the eyelashes (region 10, R_FACEX). Normalised as the atlas' skin tiles (by the
+# whole picture's mean), so a face meets its neck in the same colour.
+# people_face_n.jpg, the same layout: r, g the normal (tangent space of the skin's uv, +y up the picture) -
+# the picture's own fine detail and pores laid over it, fewer on the lips and lids; b the roughness (an oily
+# forehead and nose, wet lips, drier cheeks); a the cavity (pores and creases a little darker) - and in the
+# fourth column the eyelashes' coverage. shaders/people.glsl people_face reads both (slot kTexPeople).
+# =====================================================================================
+FACE_RECT = (0.625, 0.125, 0.375, 0.75)      # u0, v0 (v up), du, dv of the head's island in the skin's uv - people.glsl kFaceRect
+FW, FH = 4096, 2048
+FACEX = {"teeth": (3072, 1024, 1024), "tongue": (3072, 512, 512), "lash": (3584, 512, 512)}   # people.glsl kFaceX*
+R_FACEX = 10
+
+
+def np_resize(a, w, h):
+    """Resizes an (H, W, C) float picture with Blender (rows bottom first, as everything here)."""
+    H, W, C = a.shape
+    im = bpy.data.images.new("rs", W, H, alpha=True, float_buffer=True)
+    im.colorspace_settings.name = "Non-Color"
+    rgba = np.ones((H, W, 4), np.float32)
+    rgba[..., :C] = a
+    im.pixels.foreach_set(rgba.ravel())
+    im.scale(w, h)
+    out = np.empty(w * h * 4, np.float32)
+    im.pixels.foreach_get(out)
+    bpy.data.images.remove(im)
+    return out.reshape(h, w, 4)[..., :C]
+
+
+def head_landmarks():
+    me = BASE.data
+    mw = BASE.matrix_world
+    gname = {g.index: g.name for g in BASE.vertex_groups}
+    W = np.zeros(len(me.vertices), np.float32); J = np.zeros(len(me.vertices), np.float32)
+    for v in me.vertices:
+        for g in v.groups:
+            n = gname.get(g.group, "")
+            if n in FACE_BONE_NAMES:
+                W[v.index] += g.weight
+            if n == "jaw":
+                J[v.index] += g.weight
+    P = np.array([tuple(mw @ v.co) for v in me.vertices], np.float32)
+    head = W > 0.5
+    cx = float(P[head, 0].mean())
+    mid = head & (np.abs(P[:, 0] - cx) < 0.012)
+    front_y = float(P[mid, 1].min())
+    nose_z = float(P[mid & (P[:, 1] < front_y + 0.004), 2].mean())
+    chin_z = float(P[mid & (J > 0.5), 2].min())
+    eyeL, eyeR = bone_pos("eye.L"), bone_pos("eye.R")
+    return dict(W=W, P=P, cx=cx, front_y=front_y, back_y=float(P[head, 1].max()), nose_z=nose_z, chin_z=chin_z,
+                mouth_z=nose_z - 0.42 * (nose_z - chin_z), eye_z=0.5 * (eyeL.z + eyeR.z), eyes=(eyeL, eyeR))
+
+
+def raster_rect(vals, w, h, rect, base):
+    """Per-vertex values (N, C) of the soldier's head laid into a w x h picture of the uv rectangle rect
+    (u0, v0, du, dv; rows bottom first); texels no face covers keep `base`."""
+    me = BASE.data
+    uvl = me.uv_layers.active.data
+    C = vals.shape[1]
+    out = np.zeros((h, w, C), np.float32); out[...] = base
+    got = np.zeros((h, w), bool)
+    W = LM["W"]
+    u0, v0, du, dv = rect
+    for poly in me.polygons:
+        vi = list(poly.vertices)
+        if max(vi) >= BODY_VERTS or max(W[i] for i in vi) < 0.2:
+            continue
+        uv = [uvl[li].uv for li in poly.loop_indices]
+        for k in range(1, len(vi) - 1):
+            tri = (0, k, k + 1)
+            U = np.array([[(uv[t][0] - u0) / du * w, (uv[t][1] - v0) / dv * h] for t in tri], np.float32)
+            V = np.array([vals[vi[t]] for t in tri], np.float32)
+            x0, y0 = int(max(0, math.floor(U[:, 0].min()))), int(max(0, math.floor(U[:, 1].min())))
+            x1, y1 = int(min(w - 1, math.ceil(U[:, 0].max()))), int(min(h - 1, math.ceil(U[:, 1].max())))
+            if x1 < x0 or y1 < y0:
+                continue
+            gx, gy = np.meshgrid(np.arange(x0, x1 + 1) + 0.5, np.arange(y0, y1 + 1) + 0.5)
+            (ax, ay), (bx, by), (qx, qy) = U
+            den = (by - qy) * (ax - qx) + (qx - bx) * (ay - qy)
+            if abs(den) < 1e-9:
+                continue
+            l0 = ((by - qy) * (gx - qx) + (qx - bx) * (gy - qy)) / den
+            l1 = ((qy - ay) * (gx - qx) + (ax - qx) * (gy - qy)) / den
+            l2 = 1.0 - l0 - l1
+            inside = (l0 >= -0.02) & (l1 >= -0.02) & (l2 >= -0.02)
+            if not inside.any():
+                continue
+            val = l0[..., None] * V[0] + l1[..., None] * V[1] + l2[..., None] * V[2]
+            out[y0:y1 + 1, x0:x1 + 1][inside] = val[inside]
+            got[y0:y1 + 1, x0:x1 + 1][inside] = True
+    return out, got
+
+
+def face_vertex_values():
+    """Per vertex of the head: (roughness, pores) - an oily T-zone, wet lips, moist lids, drier cheeks."""
+    P, cx, fy, by = LM["P"], LM["cx"], LM["front_y"], LM["back_y"]
+    eye_z, nose_z, mouth_z, chin_z = LM["eye_z"], LM["nose_z"], LM["mouth_z"], LM["chin_z"]
+    cy = 0.5 * (fy + by)
+    out = np.zeros((len(P), 2), np.float32)
+    for i, p in enumerate(P):
+        dx, dz = p[0] - cx, p[2]
+        f = math.atan2(abs(dx), -(p[1] - cy)) / math.pi            # 0 in front, 1 behind
+        rough, pores = 0.56, 0.55
+        if f < 0.55 and dz > eye_z + 0.075:
+            pores = 0.4                                             # (the scalp, under any hair)
+        if f < 0.22 and eye_z + 0.012 < dz < eye_z + 0.075 and abs(dx) < 0.038:
+            rough, pores = 0.42, 0.75                               # the forehead's middle
+        if f < 0.16 and abs(dx) < 0.022 and mouth_z + 0.012 < dz < eye_z + 0.008:
+            rough, pores = 0.36, 1.0                                # the nose
+        if f < 0.40 and abs(dx) > 0.022 and mouth_z - 0.01 < dz < eye_z - 0.02:
+            pores = 0.85                                            # the cheeks
+        if f < 0.16 and abs(dx) < 0.012 and chin_z - 0.005 < dz < mouth_z - 0.012:
+            rough = 0.48                                            # the chin's point
+        for e in LM["eyes"]:
+            d = math.sqrt((p[0] - e.x) ** 2 + (p[2] - e.z) ** 2)
+            if d < 0.022 and p[1] < e.y + 0.01:
+                t = d / 0.022
+                rough, pores = rough * t + 0.40 * (1.0 - t), pores * t + 0.15 * (1.0 - t)   # the lids
+        if f < 0.22 and abs(dx) < 0.027 and abs(dz - mouth_z) < 0.0095:
+            rough, pores = 0.30, 0.05                               # the lips
+        out[i] = (rough, pores)
+    return out
+
+
+def make_face_textures():
+    col = np.zeros((FH, FW, 3), np.float32)
+    nrm = np.zeros((FH, FW, 4), np.float32); nrm[...] = (0.5, 0.5, 0.6, 1.0)
+    vals = face_vertex_values()
+    rv, got = raster_rect(vals, 256, 512, FACE_RECT, (0.6, 0.35))
+    rv = np_resize(soft_blur(rv, 3), 1024, 2048)                   # (soft edges between the zones)
+    u0, v0, du, dv = FACE_RECT
+    rng = np.random.default_rng(1207)
+    for k, name in enumerate(("young_lightskinned_male_diffuse.png", "old_lightskinned_male_diffuse.png", "young_lightskinned_female_diffuse.png")):
+        src = image_pixels(load_image(asset("skins", "textures", name)), 2048)[..., :3]
+        mean = image_pixels(load_image(asset("skins", "textures", name)), 1024)[..., :3].reshape(-1, 3).mean(axis=0)   # (the atlas tile's own mean: the same colour)
+        crop = src[int(v0 * 2048):int((v0 + dv) * 2048), int(u0 * 2048):int((u0 + du) * 2048)]
+        crop = np_resize(crop, 1024, 2048)
+        lin = crop / np.maximum(mean, 1e-3) * 0.5
+        col[:, k * 1024:(k + 1) * 1024] = srgb_encode(lin)
+        # the relief: the picture's own fine detail (creases, pores it shows) and pores laid over it
+        lum = (crop @ np.array([0.2126, 0.7152, 0.0722], np.float32)) / max(float(mean @ np.array([0.2126, 0.7152, 0.0722], np.float32)), 1e-3)
+        hp = lum - soft_blur(lum, 5)
+        hp = np.clip(hp / max(float(hp.std()), 1e-4), -3.0, 3.0)
+        imp = (rng.random((2048, 1024)) < 1.0 / 26.0).astype(np.float32) * rng.uniform(0.5, 1.0, (2048, 1024)).astype(np.float32)
+        pores = -box_blur(imp, 1) * 3.0
+        fine = soft_blur(rng.standard_normal((2048, 1024)).astype(np.float32), 1)      # (the skin's fine grain)
+        h = 0.35 * hp + rv[..., 1] * (0.55 * pores + 0.25 * fine)
+        n = relief_normal(h, 0.9)
+        cav = np.clip(1.0 + 0.10 * np.minimum(h, 0.0), 0.7, 1.0)
+        nrm[:, k * 1024:(k + 1) * 1024, 0:2] = n[..., 0:2]
+        nrm[:, k * 1024:(k + 1) * 1024, 2] = np.clip(rv[..., 0] + 0.04 * np.maximum(-h, 0.0), 0.2, 0.9)
+        nrm[:, k * 1024:(k + 1) * 1024, 3] = cav
+        log("face texture", k, name, "mean", tuple(round(float(c), 4) for c in mean))
+    # the fourth column: teeth, tongue, eyelashes (as painted; the lashes' coverage in the normal picture's alpha)
+    for key, path, rough in (("teeth", asset("teeth", "materials", "teeth.png"), 0.22), ("tongue", asset("tongue", "tongue01", "tongue01_diffuse.png"), 0.34),
+                             ("lash", asset("eyelashes", "eyelashes01", "eyelashes01.png"), 0.5)):
+        x, y, s = FACEX[key]
+        px = image_pixels(load_image(path), s)
+        col[y:y + s, x:x + s] = srgb_encode(px[..., :3])
+        nrm[y:y + s, x:x + s] = (0.5, 0.5, rough, 1.0)
+        if key == "lash":                   # (the lashes' colour is the person's: their tile holds the coverage, as data)
+            col[y:y + s, x:x + s] = np.repeat(np.clip(px[..., 3:4], 0.0, 1.0), 3, axis=2)
+    img = bpy.data.images.new("people_face", FW, FH, alpha=False)
+    img.colorspace_settings.name = "Non-Color"
+    img.pixels.foreach_set(np.concatenate([col, np.ones((FH, FW, 1), np.float32)], axis=2).ravel())
+    img.file_format = "JPEG"
+    img.filepath_raw = os.path.join(OUT, "people_face.jpg")
+    bpy.context.scene.render.image_settings.quality = 94
+    img.save()
+    # (as JPEG too: the pores are noise, which a PNG cannot pack - 14 MB; the cavity is folded into the colour)
+    col[:, :3 * 1024] = srgb_encode(srgb_decode(col[:, :3 * 1024]) * nrm[:, :3 * 1024, 3:4])
+    img.pixels.foreach_set(np.concatenate([col, np.ones((FH, FW, 1), np.float32)], axis=2).ravel())
+    img.save()
+    nimg = bpy.data.images.new("people_face_n", FW, FH, alpha=False)
+    nimg.colorspace_settings.name = "Non-Color"
+    nrm[..., 3] = 1.0
+    nimg.pixels.foreach_set(nrm.ravel())
+    nimg.file_format = "JPEG"
+    nimg.filepath_raw = os.path.join(OUT, "people_face_n.jpg")
+    nimg.save()
+    SIZES["people_face.jpg"] = os.path.getsize(img.filepath_raw)
+    SIZES["people_face_n.jpg"] = os.path.getsize(nimg.filepath_raw)
+    log("wrote people_face.jpg %d, people_face_n.jpg %d bytes" % (SIZES["people_face.jpg"], SIZES["people_face_n.jpg"]))
+
+
+# ---- teeth, tongue and eyelashes in every head (2026-12-07: an open mouth was a dark red hole, no lashes) ----
+from bl_ext.blender_org.mpfb.entities.clothes.mhclo import Mhclo
+from mathutils.kdtree import KDTree
+TEETH_VERTS = 800                      # (the teeth's ~800 vertices are seen only in a close-up; the tongue keeps its 226)
+
+
+def nearest_weights(obj, per_vertex):
+    """weights(p) for write_file: those of obj's vertex nearest p (decimation moves vertices a little)."""
+    mw = obj.matrix_world
+    kd = KDTree(len(obj.data.vertices))
+    for v in obj.data.vertices:
+        kd.insert(mw @ v.co, v.index)
+    kd.balance()
+    return lambda p: per_vertex[kd.find(p)[1]]
+
+
+def lash_weights(obj, mhclo_path):
+    """The lashes follow the lids: each vertex takes the weights of the skin it is fitted to (its .mhclo)."""
+    m = Mhclo()
+    m.load(mhclo_path)
+    per = []
+    for i in range(len(obj.data.vertices)):
+        acc = {}
+        e = m.verts.get(i) if isinstance(m.verts, dict) else (m.verts[i] if i < len(m.verts) else None)
+        if e:
+            for bv, bw in zip(e["verts"], e["weights"]):
+                if bv < len(CANON_GROUPS):
+                    for n, w in CANON_GROUPS[bv]:
+                        acc[BONE_INDEX[n]] = acc.get(BONE_INDEX[n], 0.0) + w * bw
+        ws = sorted(acc.items(), key=lambda t: -t[1])[:4]
+        per.append(ws if ws and sum(w for _, w in ws) > 1e-4 else [(BONE_INDEX["head"], 1.0)])
+    return nearest_weights(obj, per)
+
+
+def mouth_weights(obj, all_jaw):
+    """Teeth: the lower row follows the jaw, the upper the head - each connected piece (a tooth, a gum) as a
+    whole, split at the widest gap between the pieces' heights (the bite); the tongue lies on the jaw."""
+    mw = obj.matrix_world
+    zs = [(mw @ v.co).z for v in obj.data.vertices]
+    par = list(range(len(zs)))
+
+    def find(a):
+        while par[a] != a:
+            par[a] = par[par[a]]
+            a = par[a]
+        return a
+    for e in obj.data.edges:
+        ra, rb = find(e.vertices[0]), find(e.vertices[1])
+        if ra != rb:
+            par[rb] = ra
+    isl = {}
+    for i, z in enumerate(zs):
+        isl.setdefault(find(i), []).append(z)
+    means = sorted(sum(v) / len(v) for v in isl.values())
+    gaps = [(means[k + 1] - means[k], 0.5 * (means[k + 1] + means[k])) for k in range(len(means) - 1)]
+    bite = max(gaps)[1] if gaps else 0.5 * (min(zs) + max(zs))
+    mean_of = {r: sum(v) / len(v) for r, v in isl.items()}
+    jaw, head = [(BONE_INDEX["jaw"], 1.0)], [(BONE_INDEX["head"], 1.0)]
+    per = [jaw if (all_jaw or mean_of[find(i)] < bite) else head for i in range(len(zs))]
+    log(obj.name, "%d pieces, the bite at %.4f" % (len(isl), bite))
+    log(obj.name, "on the jaw: %d of %d vertices" % (sum(1 for p in per if p is jaw), len(per)))
+    return nearest_weights(obj, per)
+
+
+def mouth_parts(hm, lod, have=None):
+    """Lashes, teeth and tongue fitted to the human hm (have: objects already fitted - the soldier's file).
+    Returns (Part list, objects made)."""
+    have = dict(have or {})
+    made = []
+    specs = (("lash", "Eyelashes", ("eyelashes", "eyelashes01", "eyelashes01.mhclo")),
+             ("teeth", "Teeth", ("teeth", "teeth_base", "teeth_base.mhclo")),
+             ("tongue", "Tongue", ("tongue", "tongue01", "tongue01.mhclo")))
+    for key, kind, parts in specs:
+        if key not in have:
+            o = HumanService.add_mhclo_asset(asset(*parts), hm, asset_type=kind, subdiv_levels=0, material_type="GAMEENGINE")
+            for mm in list(o.modifiers):
+                o.modifiers.remove(mm)
+            have[key] = o
+            made.append(o)
+    return have, made
+
+
+def mouth_part_list(have, lod):
+    if lod >= 2:
+        return []
+    x, y, s = FACEX["lash"]
+    t = lambda k: (FACEX[k][0] / FW, FACEX[k][1] / FH, FACEX[k][2] / FW, FACEX[k][2] / FH)
+    nt = len(have["teeth"].data.vertices)
+    tr = min(1.0, TEETH_VERTS / max(nt, 1)) * (1.0 if lod == 0 else 0.45)
+    return [Part(have["lash"], t("lash"), R_FACEX, weights=have["lash_w"]),
+            Part(have["teeth"], t("teeth"), R_FACEX, ratio=tr, weights=have["teeth_w"]),
+            Part(have["tongue"], t("tongue"), R_FACEX, ratio=1.0 if lod == 0 else 0.5, weights=have["tongue_w"])]
+
+
+def mouth_weigh(have):
+    have["lash_w"] = lash_weights(have["lash"], asset("eyelashes", "eyelashes01", "eyelashes01.mhclo"))
+    have["teeth_w"] = mouth_weights(have["teeth"], False)
+    have["tongue_w"] = mouth_weights(have["tongue"], True)
+
+
+LM = head_landmarks()
+if ONLY not in ("beach",):
+    make_face_textures()
+# the soldier's own heads again, now with lashes, teeth and tongue (section 1 wrote them before these existed)
+if ONLY not in ("beach",):
+    SOLDIER_MOUTH, _ = mouth_parts(BASE, 0, {"lash": objs["Human.eyelashes01"], "teeth": objs["Human.teeth_base"]})
+    mouth_weigh(SOLDIER_MOUTH)
+    for _n, _args, _lod in (("soldier_head", (1.0, 0.30, 0.0), 0), ("soldier_head_lod1", (0.35, 0.08, 0.004), 1), ("soldier_head_lod2", (0.12, 0.08, 0.004, False), 2),
+                            ("people_head_0", (1.0, 0.0, 0.0), 0), ("people_head_0_lod1", (0.35, 0.0, 0.0), 1), ("people_head_0_lod2", (0.12, 0.0, 0.0, False), 2)):
+        SIZES[_n] = write_file(_n + ".qchar", soldier_head(*_args) + mouth_part_list(SOLDIER_MOUTH, _lod))
+
+
+# =====================================================================================
 # 5. Faces (people_head_<n>): other people's heads on the soldier
 # =====================================================================================
 
@@ -1314,11 +1719,12 @@ def make_face(i, spec):
     hair = None
     if spec["hair"]:
         hair = HumanService.add_mhclo_asset(asset("hair", spec["hair"], spec["hair"] + ".mhclo"), hm, asset_type="Hair", subdiv_levels=0, material_type="GAMEENGINE")
+    mouth, mouth_objs = mouth_parts(hm, 0)
     inv = hm.matrix_world.inverted()
     for k, v in enumerate(hm.data.vertices):
         v.co = inv @ Vector(final[k].tolist())
     hm.data.update()
-    for o in (eyes, brow, hair):
+    for o in [eyes, brow, hair] + mouth_objs:
         if o is None:
             continue
         for m in list(o.modifiers):
@@ -1340,15 +1746,17 @@ def make_face(i, spec):
     for m in list(hm.modifiers):
         if m.type != "MASK":
             hm.modifiers.remove(m)
-    bt = put_tile(BROW_TILES[spec["brow"]], load_image(asset("eyebrows", spec["brow"], spec["brow"] + ".png")), "grey", "image")
+    bt = put_tile(BROW_TILES[spec["brow"]], load_image(asset("eyebrows", spec["brow"], spec["brow"] + ".png")), "grey", "image", gutter=4)
     ht = None
     if hair:
-        ht = put_tile(HAIR_TILES[spec["hair"]], load_image(asset("hair", spec["hair"], spec["hair"] + "_diffuse.png")), "grey", "image")
+        ht = put_tile(HAIR_TILES[spec["hair"]], load_image(asset("hair", spec["hair"], spec["hair"] + "_diffuse.png")), "strands", "image",
+                      gutter=LAYOUT[HAIR_TILES[spec["hair"]]][2] // 48)
 
+    mouth_weigh(mouth)                       # (after the move: the weights look the vertices up where they are now)
     def skin(ratio):
         return Part(hm, SKIN_Y, R_SKIN, lambda dom: on_head(dom), ratio)
     for lod, (rs, brows) in enumerate(((1.0, True), (0.35, True), (0.12, False))):
-        parts = [skin(rs), Part(eyes, EYES, R_EYE, weights=eye_weights)]
+        parts = [skin(rs), Part(eyes, EYES, R_EYE, weights=eye_weights)] + mouth_part_list(mouth, lod)
         if brows:
             parts.append(Part(brow, bt, R_BROW, weights=head_only))
         fname = "people_head_%d%s.qchar" % (i, "" if lod == 0 else "_lod%d" % lod)
@@ -1362,7 +1770,7 @@ def make_face(i, spec):
     SIZES["people_cap_%d" % i] = write_file("people_cap_%d.qchar" % i, [Part(cap, T_SUIT, R_CAMO, weights=head_only)])
     cap.hide_set(True)
     # (out of the way of the next one)
-    for o in (hm, eyes, brow, hair):
+    for o in [hm, eyes, brow, hair] + mouth_objs:
         if o is not None:
             o.hide_set(True)
             o.location.x += 3.0 * (i + 1)
@@ -1398,5 +1806,14 @@ bpy.context.scene.render.image_settings.color_mode = "BW"
 bpy.context.scene.render.image_settings.compression = 90
 aimg.save()
 log("wrote soldier_atlas_alpha.png", os.path.getsize(aimg.filepath_raw))
+nimg = bpy.data.images.new("people_atlas_n", ATLAS // 2, ATLAS_H // 2, alpha=False)
+nimg.colorspace_settings.name = "Non-Color"
+nimg.pixels.foreach_set(np.concatenate([NATLAS, np.ones((ATLAS_H // 2, ATLAS // 2, 1), np.float32)], axis=2).ravel())
+nimg.file_format = "PNG"
+nimg.filepath_raw = os.path.join(OUT, "people_atlas_n.png")
+bpy.context.scene.render.image_settings.color_mode = "RGB"
+nimg.save()
+SIZES["people_atlas_n.png"] = os.path.getsize(nimg.filepath_raw)
+log("wrote people_atlas_n.png", SIZES["people_atlas_n.png"])
 total = sum(SIZES.values()) + os.path.getsize(img.filepath_raw) + os.path.getsize(aimg.filepath_raw)
 log("all files: %d, %.1f MB" % (len(SIZES) + 2, total / 1048576.0))

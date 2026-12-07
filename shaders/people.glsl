@@ -26,6 +26,17 @@ const vec2  kSkinYoung = vec2(0.0, 2048.0) / kAtlas, kSkinOld = vec2(1024.0, 204
             kSkinFemale = vec2(0.0, 4096.0) / kAtlas;
 const vec2  kSkinSize = vec2(1024.0) / kAtlas, kMaskSize = vec2(512.0) / kAtlas;
 
+// THE PEOPLE'S OWN TEXTURES (2026-12-07; make_people.py sections 4b and "THE NORMAL ATLAS"; slots: vk_engine.h kTexPeople):
+//   u_albedo[53] the faces (people_face.jpg): the head's island of the skin pictures at their full resolution, a
+//                column (1024 x 2048) each for the young, the older and the women's skin; the fourth column the
+//                teeth, the tongue and the eyelashes (region 10)
+//   u_normal[53] the faces' relief (rg, tangent space of the skin's uv, +y up the picture), roughness (b) - the cavity is
+//                folded into the colour; the lashes' tile of the colour holds their coverage
+//   u_normal[54] the atlas' normal maps, uv for uv with the colour atlas at half its size (garments' own, skin)
+const int   kPeopleFaceSlot = 53, kPeopleNormalSlot = 54;
+const vec4  kFaceRect = vec4(0.625, 0.125, 0.375, 0.75);     // the head's island in the skin's own uv (v up): u0, v0, du, dv (make_people.py FACE_RECT)
+const vec2  kFaceTex = vec2(4096.0, 2048.0);                 // (make_people.py FW, FH; FACEX: teeth (3072, 1024, 1024), tongue (3072, 512, 512), lashes (3584, 512, 512))
+
 int   g_people_mat = 0;        // 0 = not a person's pixel (or the plain material)
 float g_people_rough = -1.0;
 vec3  g_people_T = vec3(0.0, -1.0, 0.0);   // hair (9): the strand's direction, world (root to tip)
@@ -212,7 +223,7 @@ vec3 people_hair_tangent(sampler2D atlas, vec2 uv, vec3 N, vec3 Tu, vec3 Tv, vec
     if (gl > 1e-4) {
         vec2 a = vec2(-g.y, g.x) / gl;
         if (a.y < 0.0) a = -a;
-        s = normalize(mix(s, a, smoothstep(0.02, 0.10, gl) * 0.85));
+        s = normalize(mix(s, a, smoothstep(0.05, 0.20, gl) * 0.40));      // (2026-12-07: 0.85 - each texel its own direction: noisy white sparks)
     }
     vec3 T = s.x * Tu + s.y * Tv;
     T -= N * dot(T, N);
@@ -238,30 +249,36 @@ vec3 people_weave(vec2 uv, vec3 N, vec3 gu, vec3 gv, vec2 du1, vec2 du2) {
     return normalize(N - 0.32 * fade * (dh.x * eu + dh.y * ev));
 }
 
-// THE RELIEF THE PICTURE SHOWS (2026-12-01, "the characters look flat ... all of them": PEOPLE-9, 10).
-// There are no normal maps for skin or for clothes - a face was as smooth as its few thousand
-// triangles, a shirt had its folds painted on and lit as if it were a board. The painted detail
-// IS a relief seen under soft light (darker = deeper: a pore, a wrinkle, a fold's valley): its
-// slope across the surface, from four taps at the mip in use, turns the normal - so the light of
-// the place plays over the same pores and folds the colour shows. Only where that detail is on
-// the screen (faded out over the mips: no shimmer, and no reaching into the neighbouring tile).
-vec3 people_bump(sampler2D atlas, vec2 uv, vec3 N, vec3 gu, vec3 gv, vec2 du1, vec2 du2, float k) {
-    if (dot(gu, gu) < 1e-12 || dot(gv, gv) < 1e-12) return N;
-    float lod = max(0.0, log2(max(length(du1 * kAtlas), length(du2 * kAtlas))));
-    float fade = 1.0 - smoothstep(2.0, 4.5, lod);
-    if (fade <= 0.0) return N;
-    vec2  o = exp2(lod) / kAtlas;
-    const vec3 Y = vec3(0.2126, 0.7152, 0.0722);
-    float hx = dot(textureLod(atlas, uv + vec2(o.x, 0.0), lod).rgb - textureLod(atlas, uv - vec2(o.x, 0.0), lod).rgb, Y);
-    float hy = dot(textureLod(atlas, uv + vec2(0.0, o.y), lod).rgb - textureLod(atlas, uv - vec2(0.0, o.y), lod).rgb, Y);
-    vec3  eu = normalize(gu - N * dot(gu, N)), ev = normalize(gv - N * dot(gv, N));
-    return normalize(N - k * fade * (clamp(hx, -0.2, 0.2) * eu + clamp(hy, -0.2, 0.2) * ev));
-}
+// THE RELIEF (PEOPLE-9, 10 of 2026-12-01 guessed it at run time from the painted colour, darker = deeper,
+// x3: painted folds became deep creases, a sunlit leg blotches). Since 2026-12-07 it is baked: the garments'
+// own normal maps and the skin's (people_atlas_normal), the faces' (people_face_uv) - make_people.py.
 // Smooth noise 0..1 (the skin's uneven colour).
 float people_vnoise(vec2 p) {
     vec2 i = floor(p), f = fract(p);
     f = f * f * (3.0 - 2.0 * f);
     return mix(mix(people_hash(i), people_hash(i + vec2(1.0, 0.0)), f.x), mix(people_hash(i + vec2(0.0, 1.0)), people_hash(i + vec2(1.0, 1.0)), f.x), f.y);
+}
+
+// A tangent-space normal (0..1 encoded; +x along u, +y UP the picture = against the game's v, which is flipped)
+// laid onto N in the frame of the uv's gradients (gu, gv: per metre). k: its strength (1 = as stored).
+vec3 people_tangent_normal(vec2 nxy, vec3 N, vec3 gu, vec3 gv, float k) {
+    if (dot(gu, gu) < 1e-12 || dot(gv, gv) < 1e-12) return N;
+    vec3  eu = gu - N * dot(gu, N), ev = gv - N * dot(gv, N);
+    if (dot(eu, eu) < 1e-14 || dot(ev, ev) < 1e-14) return N;
+    vec2  t = (nxy * 2.0 - 1.0) * k;
+    return normalize(N + t.x * normalize(eu) - t.y * normalize(ev));
+}
+// The atlas' normal map at a garment's / the body skin's uv (u_normal[54]; flat where a tile has none).
+vec3 people_atlas_normal(vec2 uv, vec3 N, vec3 gu, vec3 gv, vec2 du1, vec2 du2, float k) {
+    vec2 n = textureGrad(u_normal[kPeopleNormalSlot], uv, du1, du2).rg;
+    return people_tangent_normal(n, N, gu, gv, k);
+}
+// Where a skin pixel is in the faces' texture: t = the skin's own uv (v up); col 0 young, 1 older, 2 a woman's.
+// Returns the face texture's uv (game v), or x < 0 outside the head's island.
+vec2 people_face_uv(vec2 t, int col) {
+    vec2 f = (t - kFaceRect.xy) / kFaceRect.zw;
+    if (any(lessThan(f, vec2(0.0))) || any(greaterThan(f, vec2(1.0)))) return vec2(-1.0);
+    return vec2((float(col) + clamp(f.x, 0.0005, 0.9995)) * 0.25, 1.0 - f.y);
 }
 
 // What a person's pixel writes to gbuffer1 (cube.frag): the normal quantised as the target
@@ -295,6 +312,17 @@ vec3 people_surface_base(sampler2D atlas, vec2 vuv, int base, inout vec3 N) {
         vec2 suv = uv;
         if (L0.a > 0.5) suv = people_tile_uv(uv, kSkinYoung, kSkinSize, L0.a > 1.5 ? kSkinFemale : kSkinOld, kSkinSize);
         vec3 d = (L0.a > 0.5 ? texture(atlas, suv).rgb : t.rgb) * 2.0;
+        // THE FACE (2026-12-07): the head's island from the faces' own texture - twice the atlas' texels, its
+        // relief (pores, creases), its roughness (oily forehead and nose, wet lips), its cavity.
+        vec2 tsk = (vec2(uv.x, 1.0 - uv.y) - kSkinYoung) / kSkinSize;          // (the skin's own uv, v up)
+        vec2 fuv = people_face_uv(tsk, L0.a > 1.5 ? 2 : (L0.a > 0.5 ? 1 : 0));
+        vec4 fn = vec4(0.5, 0.5, -1.0, 1.0);
+        bool face = fuv.x >= 0.0 && scene.people_info.y < 0.5;
+        if (face) {
+            vec2 g1 = pdu1 / kSkinSize / kFaceRect.zw * vec2(0.25, 1.0), g2 = pdu2 / kSkinSize / kFaceRect.zw * vec2(0.25, 1.0);
+            d = textureGrad(u_albedo[kPeopleFaceSlot], fuv, g1, g2).rgb * 2.0;
+            fn = textureGrad(u_normal[kPeopleFaceSlot], fuv, g1, g2);
+        }
         vec3 alb = d * L0.rgb;
         vec3 m = texture(atlas, people_tile_uv(uv, kSkinYoung, kSkinSize, kMaskT, kMaskSize)).rgb;
         m = pow(max(m, vec3(0.0)), vec3(1.0 / 2.2));           // (stored as data, sampled as colour)
@@ -311,7 +339,7 @@ vec3 people_surface_base(sampler2D atlas, vec2 vuv, int base, inout vec3 N) {
         alb *= 1.0 - clamp(stub, 0.0, 1.0) * 0.45 * mix(0.6, 1.0, n) * (1.0 - dense);
         // cavities (the darker detail of the texture) hold less oil: rougher
         float cav = clamp(dot(d, vec3(0.333)), 0.4, 1.3);
-        g_people_rough = clamp(0.50 + (1.0 - cav) * 0.35, 0.35, 0.8);
+        g_people_rough = face ? fn.b : clamp(0.50 + (1.0 - cav) * 0.35, 0.35, 0.8);     // (the face: its own map)
         g_people_rough = mix(g_people_rough, 0.72, dense);
         g_people_mat = dense > 0.6 ? 9 : 4;
         // PEOPLE-5: skin was as bright as paper (its tone x the detail x 2: an albedo of 0.7 and more) - in
@@ -321,10 +349,14 @@ vec3 people_surface_base(sampler2D atlas, vec2 vuv, int base, inout vec3 N) {
         // PEOPLE-9: skin is not one colour - blood shows where it is thin and in every hollow (redder,
         // a little darker), and no two patches are the same; its pores and lines turn the light.
         if (pfx) {
+            // (2026-12-07: the mottling and the hollows' redness halved - with the relief guessed from the colour at x3
+            //  a sunlit leg was blotches; the relief is BAKED now: the face's own map, the body's tile of the atlas'
+            //  normal maps - make_people.py skin_relief)
             float mt = people_vnoise(suv * kAtlas / 46.0) * 0.6 + people_vnoise(suv * kAtlas / 11.0) * 0.4;
-            alb *= mix(vec3(0.985, 1.0, 1.005), vec3(1.05, 0.965, 0.94), mt);
-            alb *= mix(vec3(1.0), vec3(1.04, 0.93, 0.90), clamp((1.0 - cav) * 1.6, 0.0, 1.0) * (1.0 - dense));
-            if (g_people_mat == 4) N = people_bump(atlas, suv, N, pgu, pgv, pdu1, pdu2, 3.0);
+            alb *= mix(vec3(0.993, 1.0, 1.003), vec3(1.025, 0.982, 0.97), mt);
+            alb *= mix(vec3(1.0), vec3(1.02, 0.965, 0.95), clamp((1.0 - cav) * 1.6, 0.0, 1.0) * (1.0 - dense));
+            if (g_people_mat == 4) N = face ? people_tangent_normal(fn.rg, N, pgu, pgv, 1.0)
+                                            : people_atlas_normal(suv, N, pgu, pgv, pdu1, pdu2, 1.0);
         }
         if (g_people_mat == 9) {                 // (painted hair: the strands taken to run down the head)
             vec3 T = vec3(0.0, -1.0, 0.0) - N * (-N.y);
@@ -335,7 +367,10 @@ vec3 people_surface_base(sampler2D atlas, vec2 vuv, int base, inout vec3 N) {
     // garments: cloth (material 11 - the sheen in deferred_lighting.frag), a weave close by
     // (PEOPLE-10: the folds and seams painted into a garment's picture, as relief - then the weave)
     // (3: at 7 a T-shirt looked like rough plaster)
-    if (region >= 2 && region <= 4 && scene.people_info.y < 0.5) N = people_bump(atlas, uv, N, pgu, pgv, pdu1, pdu2, 3.0);
+    // (2026-12-07, "clothes look like crumpled plastic": the relief guessed from the painted picture at x3 made every
+    //  painted fold a deep crease. Now each garment's OWN normal map - MakeHuman's, in the atlas' normal maps; the
+    //  vest's, the shoes' too - and nothing guessed.)
+    if (((region >= 2 && region <= 4) || region == 8 || region == 9) && scene.people_info.y < 0.5) N = people_atlas_normal(uv, N, pgu, pgv, pdu1, pdu2, 1.0);
     if (region == 2) { g_people_rough = 0.88; g_people_mat = 11; N = people_weave(uv, N, pgu, pgv, pdu1, pdu2); return t.rgb * L2.rgb; }
     if (region == 3) { g_people_rough = 0.86; g_people_mat = 11; N = people_weave(uv, N, pgu, pgv, pdu1, pdu2); return t.r * 2.0 * L3.rgb; }
     if (region == 4) { g_people_rough = 0.80; g_people_mat = 11; N = people_weave(uv, N, pgu, pgv, pdu1, pdu2); return t.r * 2.0 * L4.rgb; }
@@ -356,5 +391,20 @@ vec3 people_surface_base(sampler2D atlas, vec2 vuv, int base, inout vec3 N) {
     if (region == 7) return people_eye(atlas, uv, N, pgu, pgv, pdu1, pdu2, L5.rgb);   // THE EYE: wet; the iris the person's colour, seen through the cornea
     if (region == 8) { g_people_rough = 0.72; return t.rgb * L2.rgb; }
     if (region == 9) { g_people_rough = 0.5; return t.r * 2.0 * mix(vec3(0.030, 0.028, 0.026), vec3(0.20, 0.11, 0.055), L5.a); }
+    if (region == 10) {
+        // TEETH, TONGUE, EYELASHES (2026-12-07; the faces' texture, its fourth column - make_people.py FACEX)
+        vec4  c = texture(u_albedo[kPeopleFaceSlot], uv);
+        vec2  px = vec2(uv.x, 1.0 - uv.y) * kFaceTex;                      // (texels, rows up)
+        if (px.x >= 3584.0 && px.y < 1024.0) {
+            // the lashes: their coverage dithered as the brows', the hair's colour much deepened
+            float k = people_hash(gl_FragCoord.xy + vec2(float(scene.rt_flags.w & 63) * 3.17, 0.0));
+            if (pow(c.r, 1.0 / 2.2) < mix(0.25, 0.75, k)) discard;      // (coverage stored as data, read as colour)
+            g_people_rough = 0.6;
+            return L1.rgb * 0.30 + vec3(0.008);
+        }
+        if (px.y >= 1024.0) { g_people_rough = 0.22; return c.rgb * 0.92; }    // teeth: enamel (plain: no light under it)
+        g_people_mat = 4; g_people_rough = 0.32;                            // the tongue: wet, light under it as skin
+        return c.rgb * 0.85;
+    }
     return t.rgb;
 }

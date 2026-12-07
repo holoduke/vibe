@@ -791,7 +791,8 @@ private:
     static constexpr int kTexBed             = 43;    // the water's bed, 43..46: river stones, silt, steep rock, growth (assets/terrain_pbr; albedo.a = roughness; shaders/water_bed.glsl)
     static constexpr int kTexGoods           = 47;    // the mart's goods: one atlas of every product's print (assets/shop/goods.png; tools/shop/make_goods.py, shop_goods.cpp)
     static constexpr int kTexInterior        = 48;    // room surfaces, 48..52: painted plaster, ceiling tiles, leather, painted metal, veneer (assets/airfield/tex; tools/airfield/make_interior_tex.py)
-    static constexpr int kTerrainMatCount    = 46;    // +ProcGrass, Roof, Road, Leaf atlas, Bark
+    static constexpr int kTexPeople          = 53;    // people (2026-12-07; tools/character/make_people.py, shaders/people.glsl): 53 albedo the faces (people_face.jpg), 53 normal their relief / roughness (people_face_n.jpg), 54 normal the atlas' normal maps (people_atlas_n.png)
+    static constexpr int kTerrainMatCount    = 48;    // +ProcGrass, Roof, Road, Leaf atlas, Bark
     static constexpr int kTextureCount       = kFileTextureCount +
                                                kTerrainMatCount;   // 20
     // Albedo/normal-array indices of the baked terrain materials.

@@ -980,7 +980,8 @@ void VulkanEngine::load_foliage_textures() {
     struct Pre { unsigned char* px = nullptr; int w = 0, h = 0, c = 0; };
     std::vector<std::pair<std::string, std::future<Pre>>> pre;
     for (const char* tail : { "timber.png", "../church/grave_stone.png", "../church/stained_glass.png",
-                              "plant_atlas.png", "../character/soldier_atlas.jpg", "../rocks/rocks_bake.png" }) {
+                              "plant_atlas.png", "../character/soldier_atlas.jpg", "../rocks/rocks_bake.png",
+                              "../character/people_face.jpg", "../character/people_face_n.jpg", "../character/people_atlas_n.png" }) {
         std::string p = resolve(tail);
         if (p.empty()) continue;
         pre.emplace_back(p, std::async(std::launch::async, [p]() {
@@ -1162,6 +1163,20 @@ void VulkanEngine::load_foliage_textures() {
             put(albedo_textures_[kTexSoldier], px, w, h, VK_FORMAT_R8G8B8A8_SRGB, "character/soldier_atlas");
             stbi_image_free(px);
             ++loaded;
+        }
+    }
+    // PEOPLE (2026-12-07; tools/character/make_people.py section 4b, shaders/people.glsl): the faces at the skin
+    // pictures' full resolution with teeth, tongue and lashes; their relief / roughness / cavity; the atlas' normal maps.
+    {
+        struct P { const char* file; TextureSlot* slot; VkFormat fmt; const char* label; };
+        const P people[] = { { "../character/people_face.jpg",    &albedo_textures_[kTexPeople],     VK_FORMAT_R8G8B8A8_SRGB,  "character/people_face" },
+                             { "../character/people_face_n.jpg",  &normal_textures_[kTexPeople],     VK_FORMAT_R8G8B8A8_UNORM, "character/people_face_n" },
+                             { "../character/people_atlas_n.png", &normal_textures_[kTexPeople + 1], VK_FORMAT_R8G8B8A8_UNORM, "character/people_atlas_n" } };
+        for (const P& q : people) {
+            const std::string p = resolve(q.file);
+            if (p.empty()) { log::warnf("[people] assets/character/%s missing: faces from the atlas, no normal maps", q.file + 13); continue; }
+            int w = 0, h = 0, c = 0;
+            if (unsigned char* px = stbi_load(p.c_str(), &w, &h, &c, 4)) { put(*q.slot, px, w, h, q.fmt, q.label); stbi_image_free(px); ++loaded; }
         }
     }
     // Rock bake atlas (tools/rocks): in the normal-map slot next to the character atlas.
@@ -1764,6 +1779,9 @@ void VulkanEngine::bake_terrain_materials() {
         { TM_SAND,  kTexBed + 1, "bed/silt_placeholder" },
         { TM_ROCK,  kTexBed + 2, "bed/rock_placeholder" },
         { TM_GRASS, kTexBed + 3, "bed/growth_placeholder" },
+        // (the people's faces and normal maps: load_foliage_textures, after the atlas)
+        { TM_DIRT,  kTexPeople + 0, "character/face_placeholder" },
+        { TM_DIRT,  kTexPeople + 1, "character/normal_placeholder" },
     };
     // CPU generation of all materials in parallel (pure functions of
     // kind + size); uploads stay on this thread (queue owner).
