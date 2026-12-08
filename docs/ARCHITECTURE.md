@@ -7857,6 +7857,37 @@ All in the cook (`tools/character/make_mh_people.py`); no engine or shader chang
   and `.qfb`). Pictures (`build/trshot`): `mh6c_cast_sheet.png` (after; before: `mh4c_cast_sheet_after.png`), `mh6c_dominic.png`,
   `mh6c_grace.png` (straps), `mh6c_grace_pockets.png` (the slits; before the straps fix), `mh6c_mateo.png`, `mh6c_stubble.png`, `mh6c_hand_shadow.png` (the hand-on-hip moment of the phone clip), `mh6c_cast_sheet_upper.png` (face cam, every identity).
 
+## MetaHuman people, stage 3d: hair in several groups, the bartender "nadia" (2026-12-08, agent "mh7")
+- **Bare from behind** (the owner: "the blonde girl at the beach has long hair in front, but is bare, no hair, at the rear side").
+  A groom's cards can come in several GROUPS (`Hair_<style>_CardsMesh_Group<g>_LOD<n>.fbx`) and the cook read only `Group0`: the
+  long straight style (Celeste) has its fringe and front in group 0 and the whole back and the sides in group 1, the updo with
+  braids (Jelena) its front edge in group 1. Levels 0 and 1 were bare there; level 2 (the helmet mesh) was whole. Now
+  `make_mh_people.py join_groups` joins the groups of a card level into one mesh at import (they share the one card atlas and the
+  uv set `UVmap_0`); everything after sees one hair mesh as before. The hair cap (20 k / 6 k triangles at levels 0 / 1) is 15 % wider
+  for a groom of several groups, so the groups together stay at the card level one alone had: Celeste 22.1 k / 6.7 k (card LOD 1 /
+  3), Jelena 18.0 k / 6.4 k. Facial hair has one group everywhere. Only the two people's `_hair_lod0/1.qchar` changed.
+  Checked in game for all 22 identities at levels 0 and 1 (`VIBE_MESH_LOD=1`), back, one side, front: `build/trshot/mh7_hair_back.png`,
+  `mh7_celeste_hair.png` (before / after). Test hook `VIBE_FACE_CAM_TURN=<deg>,<frames>[,<from frame>]`: the face cam steps round
+  the head (with `VIBE_SHOT_SEQ`: every side in one run).
+  Not changed: hair is rigid on the head joint - long hair stands off the back when the head bends forward.
+- **The bartender as a MetaHuman: identity 22, "nadia"** (preset Aera, the low ponytail groom, light brown; the parametric tank top,
+  the ankle yoga trousers, the casual sneakers - top and bottom are tinted garments, so the bar staff's uniform colours of
+  `people_look` (white over near black) dress her; `mh_project/cast.json`). Her place is **`bartender`** (`mhp::kBartender`, a
+  place bit of its own, `places bartender` in the rig): `pick_identity` gives her to nobody else and nobody else's face to her.
+  **Off by default**: `people_look`'s MetaHuman block keeps the exception for the talker (she stays the MakeHuman woman, her lip
+  sync as it was); with **`VIBE_MH_BARTENDER=1`** the talker takes the identity of place `bartender` (none loaded: MakeHuman as
+  before; no fallback to a beach guest). No network change (the identity follows from the person and the same switch on both sides
+  - a test switch, not a setting).
+- **Her clips** (`wk_mix`, `wk_slice`, `till`, stand style 12; `build_fit` as for every build): hands on the counter's top, nothing
+  through the bar - `build/trshot/mh7_nadia.png` (old / new, front and side, over the clips' turns), her face shapes
+  `mh7_nadia_face.png` (`.qfm` levels 0 and 1; no facial hair, so no `.qfb`).
+- **Budgets with a 23rd person**: `kMhIds` 32 (unchanged); the skin atlas stays 8192 x 6144 (24 tiles, 23 used - the 25th person
+  adds a row of 1024); the wardrobe atlas 58.0 -> 60.4 of 67.1 M texels (her tank top and trousers are other sizes of garments the
+  cast has: two new 1024 tiles; her eyes 512, lashes 256) - six 1024 tiles are left; her `.qfm` files 0.76 MB (face shapes on the GPU 44.2 MB for the 23).
+- Tests `[mhpeople]`: the bartender's place.
+- **Open**: her lip sync on the MetaHuman face (the other session); the switch becomes the default (and the exception goes) when
+  that is in; the `.rig`'s hair colour is the groom's melanin as cooked (0.5 / 0.3).
+
 ## Frame time round, 2026-12-08 (agent "fps1"): where a frame goes per scene, the trees, two kinds of hitch
 
 The owner: "Is our ground shader maybe too heavy? Or do we have other long fps issues?", then "can we also optimize leaves of

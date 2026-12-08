@@ -1491,6 +1491,11 @@ void VulkanEngine::npc_tick(float dt) {
             if (static const char* fc = std::getenv("VIBE_FACE_CAM"); fc && v.kind == npc::Kind::Person) {      // VIBE_FACE_CAM=<m>[,<deg>[,<up>]]: with VIBE_NPC_CAM, the eye face-on before that person's face, no collision
                 float fd = 0.6f, fa = 0.0f, fu = 0.0f;
                 std::sscanf(fc, "%f,%f,%f", &fd, &fa, &fu);
+                if (static const char* ft = std::getenv("VIBE_FACE_CAM_TURN"); ft) {      // VIBE_FACE_CAM_TURN=<deg>,<frames>[,<from frame>]: the face cam steps that far round the head every <frames> frames (one run, every side: the hair sheets)
+                    float step = 90.0f; int every = 300, from = 0;
+                    std::sscanf(ft, "%f,%d,%d", &step, &every, &from);
+                    fa += step * float(std::max(int(frame_number_) - from, 0) / std::max(every, 1));
+                }
                 const int hb = body_bone("Head"), el = body_bone("LeftEye"), er = body_bone("RightEye");
                 for (const MpAvatar& av : npc_bodies_) {
                     if (av.id != uint32_t(v.id) + 1u || av.pose_rows.size() < body_bones_.size() * 3 || hb < 0 || el < 0 || er < 0) continue;

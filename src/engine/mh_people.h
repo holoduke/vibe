@@ -28,7 +28,8 @@ constexpr int kMaxIds = 32;   // identities the engine holds (builds kBuildMh ..
 
 // THE CAST (2026-12-08, stage 3): where an identity belongs - a bit each. Its outfit is made for that place (the
 // beach's swimwear, the bar's and the street's casual clothes, the offices', the airfield's work clothes).
-enum Place : uint32_t { kBeach = 1u, kBeachStaff = 2u, kCivil = 4u, kOffice = 8u, kTech = 16u };
+// kBartender (2026-12-08): the beach bar's bartender alone - "places bartender" keeps her face from everybody else.
+enum Place : uint32_t { kBeach = 1u, kBeachStaff = 2u, kCivil = 4u, kOffice = 8u, kTech = 16u, kBartender = 32u };
 uint32_t place_bits(std::string_view words);       // "beach,civil" -> kBeach | kCivil (unknown words ignored)
 
 enum class Kind : uint8_t { Slerp, TwistUp, TwistLo, Rigid };

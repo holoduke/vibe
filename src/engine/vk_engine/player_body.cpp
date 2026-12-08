@@ -1327,10 +1327,12 @@ PersonLook people_look(uint32_t person, uint8_t dress) {
         const uint32_t place = d == npc::Dress::Beach ? (staff ? mhp::kBeachStaff : mhp::kBeach)
                              : d == npc::Dress::Office ? mhp::kOffice
                              : (d == npc::Dress::Technician || d == npc::Dress::Garrison) ? mhp::kTech : mhp::kCivil;
-        const bool pick = !talker && (mode >= 2 || d == npc::Dress::Beach || hm % 2u == 0u);
+        // VIBE_MH_BARTENDER=1: the bartender is the MetaHuman made for her (the identity with "places bartender", nadia); without it she stays MakeHuman
+        static const bool kMhBar = std::getenv("VIBE_MH_BARTENDER") && std::atoi(std::getenv("VIBE_MH_BARTENDER")) != 0;
+        const bool pick = talker ? kMhBar : (mode >= 2 || d == npc::Dress::Beach || hm % 2u == 0u);
         const uint32_t hi = ((person * 0x27d4eb2fu) ^ 0x165667b1u) >> 11;
-        int k = pick ? mhp::pick_identity(g_mh_cast, g_mh_live, place, L.female, hi) : -1;
-        if (k < 0 && pick && place == mhp::kBeachStaff) k = mhp::pick_identity(g_mh_cast, g_mh_live, mhp::kBeach, L.female, hi);
+        int k = pick ? mhp::pick_identity(g_mh_cast, g_mh_live, talker ? mhp::kBartender : place, L.female, hi) : -1;
+        if (k < 0 && pick && !talker && place == mhp::kBeachStaff) k = mhp::pick_identity(g_mh_cast, g_mh_live, mhp::kBeach, L.female, hi);
         if (k < 0 && pick && place != mhp::kCivil && place != mhp::kBeach && place != mhp::kBeachStaff)
             k = mhp::pick_identity(g_mh_cast, g_mh_live, mhp::kCivil, L.female, hi);      // (nobody made for the offices / the airfield: a civilian)
         // VIBE_MH_ID=<identity>: every MetaHuman person is that one of the cast (the cast sheet's pictures)

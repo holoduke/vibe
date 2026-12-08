@@ -150,6 +150,14 @@ TEST_CASE("mh people: who somebody is - only identities made for the place and o
     }
     CHECK(mhp::pick_identity(cast, ok, mhp::kCivil, false, 0) != mhp::pick_identity(cast, ok, mhp::kCivil, false, 1));
     CHECK(mhp::pick_identity(cast, ok, mhp::kOffice, true, 7) == -1);
+    // (the bartender's own place: nobody else gets her face, she gets nobody else's)
+    cast[3].places = mhp::place_bits("bartender"); ok[3] = true;
+    CHECK(cast[3].places == mhp::kBartender);
+    for (uint32_t h = 0; h < 16; ++h) {
+        CHECK(mhp::pick_identity(cast, ok, mhp::kBeach, true, h) == 1);
+        CHECK(mhp::pick_identity(cast, ok, mhp::kBeachStaff | mhp::kCivil | mhp::kOffice | mhp::kTech, true, h) == -1);
+        CHECK(mhp::pick_identity(cast, ok, mhp::kBartender, true, h) == 3);
+    }
 }
 
 TEST_CASE("mh people: the garments' colours from the rig's tint lines, one per person", "[mhpeople]") {
