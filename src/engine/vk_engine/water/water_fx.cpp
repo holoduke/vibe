@@ -33,6 +33,7 @@
 #include <functional>
 #include <mutex>
 #include <vector>
+#include "engine/surf_wave.h"
 
 namespace vibe {
 
@@ -206,78 +207,15 @@ float water_level_off(float x, float z) {
     return glm::mix(riv, -1.0f + g_sea_tide, sk);
 }
 
-// THE SURF - the CPU twin of shaders/water_surf.glsl su_at (its height only; keep the constants
-// and the clock in step): fronts that shoal and break near a sea beach, the swash's sheet. For the
-// swimmer and the wader in the surf zone (water_surface_y). VIBE_NO_SURF=1: none.
-namespace {
-float su_h21(glm::vec2 p) {          // (scene_ubo.glsl tile_h21)
-    auto fr = [](float v) { return v - std::floor(v); };
-    glm::vec3 p3(fr(p.x * 0.1031f), fr(p.y * 0.1031f), fr(p.x * 0.1031f));
-    const float d = glm::dot(p3, glm::vec3(p3.y, p3.z, p3.x) + 19.19f);
-    p3 += d;
-    return fr((p3.x + p3.y) * p3.z);
-}
-float su_noise(glm::vec2 wp, float k, glm::vec2 off) {      // (scene_ubo.glsl tile_noise2)
-    constexpr float kTile = 6400.0f;
-    const float n = std::max(std::round(kTile * k), 1.0f);
-    const glm::vec2 p = wp * (n / kTile) + off;
-    const glm::vec2 i = glm::floor(p), f = p - i;
-    const glm::vec2 u = f * f * (3.0f - 2.0f * f);
-    auto wrap = [n](glm::vec2 id) { return id - n * glm::floor(id / n + 0.5f); };
-    const glm::vec2 i0 = wrap(i), i1 = wrap(i + 1.0f);
-    const float a = su_h21(i0), b = su_h21(glm::vec2(i1.x, i0.y)), c = su_h21(glm::vec2(i0.x, i1.y)), d = su_h21(i1);
-    return a + (b - a) * u.x + (c - a) * u.y + (a - b - c + d) * u.x * u.y;
-}
-}  // namespace
+// THE SURF - the CPU twin of shaders/water_surf.glsl su_at (its height only): engine/surf_wave.h (2026-12-08: moved there,
+// with each wave's own crest and its set, so the tests can hold it). For the swimmer and the wader in the surf zone
+// (water_surface_y). VIBE_NO_SURF=1: none.
 // (brk: 0..1, how hard a front is breaking here now - the spray's emitter, water_spray.cpp)
 float surf_eta(float x, float z, float z0, float beta, float t, float W, glm::vec2 drift, float* brk) {
     static const bool off = [] { const char* e = std::getenv("VIBE_NO_SURF"); return e && *e && *e != '0'; }();
     if (brk) *brk = 0.0f;
     if (off) return 0.0f;
-    const float H0 = std::clamp(0.013f * W * W, 0.35f, 1.8f), R = 20.0f + 2.0f * W;
-    const float b = std::max(beta, 0.004f);
-    const float D = -z0 / b, h = std::max(-z0, 0.0f);
-    if (D > R + 12.0f) return 0.0f;
-    // (2026-12-07: no fronts in deep water - water_surf.glsl su_at: keep in step)
-    const float kd = 1.0f - glm::smoothstep(3.0f * H0 + 1.0f, 6.0f * H0 + 2.0f, h);
-    if (kd <= 0.0f) return 0.0f;
-    const glm::vec2 xz(x, z);
-    const float plx = su_noise(xz, 0.0225f, drift * 0.03f), ply = (su_noise(xz, 0.021f, glm::vec2(3.7f)) - 0.5f) * 0.25f;
-    float eta = 0.0f;
-    for (int j = 0; j < 4; ++j) {
-        const float c = (float(j) + 0.5f) * 0.25f;
-        const float msk = 0.6f + 0.4f * (1.0f - glm::smoothstep(0.03f, 0.25f, std::abs(plx - c)));
-        const float cyc = 0.05f * t + ply + c, n = std::floor(cyc), tau = 20.0f * (cyc - n);
-        const float hv = msk * H0 * (0.75f + 0.5f * su_h21(glm::vec2(n, float(j) + 17.0f)));
-        const float Rv = std::min(1.1f * hv, b * (6.0f + 10.0f * hv));
-        if (tau < 11.0f) {
-            const float u = tau / 11.0f, Df = R * (1.0f - u) * (1.0f - u), d = D - Df;
-            if (h <= 0.0f || d < -6.0f || d > 16.0f) continue;
-            const float k_in = glm::smoothstep(R, 0.8f * R, Df);
-            const float Hs = hv * std::clamp(std::pow(3.0f * hv / std::max(h, 0.05f), 0.25f), 1.0f, 1.5f);
-            const float hb = Hs / 0.78f;
-            const float bk = glm::smoothstep(1.15f * hb, 0.85f * hb, h);
-            const float sp = glm::smoothstep(0.45f, 1.0f, hb / std::max(h, 0.01f));
-            const float wb = std::clamp(1.0f + 1.2f * h, 1.0f, 5.0f), wf = wb * glm::mix(0.9f, 0.16f, sp);
-            const float yu = std::exp(-(d * d) / (d >= 0.0f ? wb * wb : wf * wf));
-            const float lt = std::clamp(0.8f + 1.5f * h, 0.8f, 3.0f);
-            const float yb = d >= 0.0f ? (1.0f - std::exp(-d / 0.12f)) * std::exp(-d / lt) : 0.0f;
-            const float Hc = glm::mix(Hs, std::min(Hs, h * (0.55f + 0.23f * h / hb)), bk);
-            eta = std::max(eta, k_in * Hc * glm::mix(yu, yb, bk));
-            // (breaking: the crest at the break and the bore's face, in its first metres)
-            if (brk) *brk = std::max(*brk, k_in * glm::smoothstep(0.7f, 1.05f, hb / std::max(h, 0.01f)) * std::exp(-std::abs(d) / 0.8f) * std::min(Hc / 0.4f, 1.0f));
-        } else {
-            const float v = (tau - 11.0f) / 8.0f;
-            float ze = 0.0f;
-            if (v < 0.3f)      { const float a = 1.0f - v / 0.3f; ze = Rv * (1.0f - a * a); }
-            else if (v < 1.0f) { const float a = (v - 0.3f) / 0.7f; ze = Rv * (1.0f - a * a); }
-            if (ze > 0.0f && z0 < ze && z0 > -0.5f) {
-                const float th = std::min(glm::mix(0.28f, 0.12f, std::clamp((v - 0.3f) / 0.7f, 0.0f, 1.0f)) * (ze - std::max(z0, 0.0f)), 0.18f);
-                eta = std::max(eta, z0 >= 0.0f ? z0 + th : th * std::clamp(1.0f + z0 / 0.5f, 0.0f, 1.0f));
-            }
-        }
-    }
-    return eta * kd;
+    return surf::eta(glm::vec2(x, z), z0, beta, t, W, drift, brk);
 }
 
 float VulkanEngine::water_swell_height(float x, float z) const {

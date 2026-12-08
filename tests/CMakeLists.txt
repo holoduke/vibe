@@ -83,6 +83,7 @@ add_executable(vibe_tests
     test_cage_crash.cpp
     test_water_course.cpp
     test_water_solver.cpp
+    test_surf.cpp
     test_flight.cpp
     test_air_weapons.cpp
     test_aa_sight.cpp

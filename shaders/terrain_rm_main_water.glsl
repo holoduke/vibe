@@ -1023,7 +1023,7 @@
             float z0 = wt_bed_y - wt_lv0;
             vec2  g  = vec2(terrainM_lod(wpos.xz + vec2(1.0, 0.0), t_water) - wt_bed_y, terrainM_lod(wpos.xz + vec2(0.0, 1.0), t_water) - wt_bed_y);
             float be = length(g);
-            vec2  pl = su_place(wpos.xz);
+            SuPl  pl = su_place(wpos.xz);
             const float e = 0.1;
             float E0 = 0.0, E1 = 0.0, E2 = 0.0, F0 = 0.0, C0 = 0.0, A0 = 0.0, R0 = 0.0;
             for (int i = 0; i < 3; ++i) {

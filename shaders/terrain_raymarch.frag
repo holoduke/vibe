@@ -1627,7 +1627,7 @@ void main() {
             float b0 = terrainM_lod(Pg.xz, t);
             vec2  g  = vec2(terrainM_lod(Pg.xz + vec2(1.0, 0.0), t) - b0, terrainM_lod(Pg.xz + vec2(0.0, 1.0), t) - b0);
             float be = length(g);
-            vec2  pl = su_place(Pg.xz);
+            SuPl  pl = su_place(Pg.xz);
             float tw_t = scene.water_params.w;
             SuAt  S  = su_at(z0, be, tw_t, pl, W);
             if (swk * S.eta > z0 + 0.004) {
@@ -1734,7 +1734,8 @@ void main() {
     //  slope and the place's numbers - the search below takes the bed along the ray from its slope)
     bool  wt_su = false;
     float wt_su_z0 = 0.0, wt_su_b = 0.0, wt_su_W = 0.0, wt_su_k = 1.0;      // (wt_su_k: the sea's weight - the estuary fades the surf in, wt_sea_k)
-    vec2  wt_su_g = vec2(0.0), wt_su_pl = vec2(0.0), wt_su_p0 = vec2(0.0);
+    vec2  wt_su_g = vec2(0.0), wt_su_p0 = vec2(0.0);
+    SuPl  wt_su_pl = SuPl(0.0, 0.0, 1.0, vec4(0.0), vec4(0.0), vec4(1.0));      // (su_place: 2026-12-08 a struct)
 #ifndef VIBE_LITE
     if ((scene.water_wind.w > 1e-4 || scene.water_fft.y > 0.5) && t_water > 0.0 && wt_stream_y < -1e8) {      // (water pixels only; not the stream)
         float tw_t = scene.water_params.w;
