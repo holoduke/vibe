@@ -173,7 +173,11 @@ void VulkanEngine::car_lamps_tick(float dt) {
         J.lamp_speed += (speed - J.lamp_speed) * std::min(1.0f, dt * 6.0f);
         J.lamp_steer += (steer - J.lamp_steer) * std::min(1.0f, dt * 5.0f);
         J.hazard_t = std::max(0.0f, J.hazard_t - dt);
-        J.lamp_blink = car_lamps::indicate_step(J.lamp_ind, J.lamp_steer, J.lamp_speed, dt, J.hazard_t);
+        // (a car a PLAYER drives - here or on another machine - never indicates by itself: its steering is
+        // the player's, not a planned turn; the owner, 2026-12-08: "when we turn in car turn signal goes on.
+        // not needed". Hazard lights after a crash stay. The traffic still indicates at its turns.)
+        if (J.driving || J.net_driven) { J.lamp_ind = car_lamps::Indicate{}; J.lamp_blink = J.hazard_t > 0.0f ? uint8_t(3) : uint8_t(0); }
+        else J.lamp_blink = car_lamps::indicate_step(J.lamp_ind, J.lamp_steer, J.lamp_speed, dt, J.hazard_t);
         // (backing: the driven car as soon as its reverse gear is in; every other by how it moves)
         const bool running = J.snd_running || J.driving || J.net_driven;
         J.lamp_rev = (J.driving && J.st.gear < 0) || (running && J.lamp_speed < -0.35f);
