@@ -197,7 +197,7 @@ void VulkanEngine::mp_update(float dt) {
                     //  the death spot for a frame, no flying, crouching, step smoothing or reload)
                     prev_player_position_ = player_.position;
                     player_.crouch_factor = 0.0f;
-                    player_.step_smooth_offset = 0.0f;
+                    player_.step_smooth_offset = 0.0f; player_.step_smooth_vel = 0.0f; player_.step_smooth_prev = 0.0f;
                     player_.on_ground = false;
                     fly_mode_ = false;
                     body_reload_left_ = 0.0f;

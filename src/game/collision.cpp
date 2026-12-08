@@ -246,4 +246,18 @@ MoveResult slide_move(const AABB& player, glm::vec3 position, glm::vec3 velocity
     return { pos, velocity, grounded, step_amount };
 }
 
+float step_down(const AABB& player, glm::vec3 position, std::span<const AABB> world, float max_drop) {
+    const AABB box = aabb_translate(player, position - 0.5f * (player.min + player.max));
+    const glm::vec3 d(0.0f, -max_drop, 0.0f);
+    AABB env = box; env.min.y -= max_drop;
+    float best = 1.0f;
+    for (const AABB& w : world) {
+        if (!aabb_overlap(env, w)) continue;
+        const SweepResult r = sweep_aabb(box, d, w);
+        if (r.hit && r.normal.y > 0.7f && r.t < best) best = r.t;
+    }
+    if (best >= 1.0f) return -1.0f;
+    return max_drop * std::max(0.0f, best - kEpsilon);
+}
+
 } // namespace vibe::collision

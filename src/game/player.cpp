@@ -1,4 +1,5 @@
 #include "game/player.h"
+#include "game/step_ease.h"
 #include <cstdlib>
 
 #include <glm/geometric.hpp>
@@ -113,9 +114,10 @@ void update_player(Player& p, const PlayerInput& in,
         p.position = mv.position;
         p.velocity = mv.velocity;
         p.on_ground = false;
-        p.step_smooth_offset += mv.step_amount;
-        p.step_smooth_offset *= std::max(0.0f, 1.0f - 10.0f * dt);
-        p.step_smooth_offset = std::clamp(p.step_smooth_offset, -0.6f, 0.6f);
+        step_ease::State se{ p.step_smooth_offset, p.step_smooth_vel };
+        step_ease::add(se, mv.step_amount);
+        step_ease::tick(se, dt);
+        p.step_smooth_offset = se.off; p.step_smooth_vel = se.vel;
         return;
     }
 
@@ -210,14 +212,29 @@ void update_player(Player& p, const PlayerInput& in,
     // terrain landing (air jumps stayed spent after walking off a slope).
     if (p.on_ground || was_grounded) p.air_jumps_left = game::Player::kAirJumps;
 
-    // Step-up smoothing — the renderer subtracts step_smooth_offset from the
-    // eye y, so an instant physics jump up a stair reads as a smooth ramp.
-    // Add this tick's step amount, then decay exponentially. Half-life
-    // ~70 ms (decay rate 10/s) feels natural without lagging perceptibly.
-    p.step_smooth_offset += move.step_amount;
-    p.step_smooth_offset *= std::max(0.0f, 1.0f - 10.0f * dt);
-    // Cap so a chain of steps within one tick can't accumulate runaway.
-    p.step_smooth_offset = std::clamp(p.step_smooth_offset, -0.6f, 0.6f);
+    // STEP DOWN (2026-12-08): walking off a tread (on the ground the tick before, not jumping, nothing under
+    // the box now) he is put on the floor within a step below instead of falling to it - going down a flight
+    // of box stairs was a hop and a landing at every tread (half the frames in the air). The terrain has the
+    // same "sticky" rule of its own (game_loop.cpp); this is the boxes'.
+    float step = move.step_amount;
+    if (was_grounded && !p.on_ground && !jump_pressed && p.velocity.y <= 0.5f) {
+        constexpr float kStepDown = 0.45f;          // (collision.cpp kStepHeight: as far down as up)
+        const float drop = collision::step_down(p.shape(), p.position, world_aabbs, kStepDown);
+        if (drop >= 0.0f) {
+            p.position.y -= drop;
+            if (p.velocity.y < 0.0f) p.velocity.y = 0.0f;
+            p.on_ground = true;
+            if (drop > 0.02f) step -= drop;       // (a step's height: eased on the screen; less is a seam)
+        }
+    }
+
+    // Step smoothing - the renderer subtracts step_smooth_offset from the eye y, so a step up or down a
+    // stair reads as an even slope: this tick's step goes in, a critically damped spring takes it out
+    // (game/step_ease.h; before 2026-12-08 steps up only, and an exponential decay at 10/s).
+    step_ease::State se{ p.step_smooth_offset, p.step_smooth_vel };
+    step_ease::add(se, step);
+    step_ease::tick(se, dt);
+    p.step_smooth_offset = se.off; p.step_smooth_vel = se.vel;
 }
 
 } // namespace vibe::game

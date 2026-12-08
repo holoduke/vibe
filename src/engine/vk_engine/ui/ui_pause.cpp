@@ -223,7 +223,7 @@ void VulkanEngine::game_restart() {
     fly_mode_ = false;
     player_.velocity = glm::vec3(0.0f);
     player_.crouch_factor = 0.0f;
-    player_.step_smooth_offset = 0.0f;
+    player_.step_smooth_offset = 0.0f; player_.step_smooth_vel = 0.0f; player_.step_smooth_prev = 0.0f;
     body_reload_left_ = 0.0f;
     weapon_ = 0;
     holstered_ = false;
@@ -270,7 +270,7 @@ void VulkanEngine::menu_travel_move(int spot) {
     player_.position = glm::vec3(S.xz.x, gy + game::Player::kHalfExtents.y + 0.3f, S.xz.y);
     player_.velocity = glm::vec3(0.0f);
     player_.yaw = S.yaw; player_.pitch = 0.0f;
-    player_.crouch_factor = 0.0f; player_.step_smooth_offset = 0.0f;
+    player_.crouch_factor = 0.0f; player_.step_smooth_offset = 0.0f; player_.step_smooth_vel = 0.0f; player_.step_smooth_prev = 0.0f;
     prev_player_position_ = player_.position;
     near_static_src_[0] = SIZE_MAX;
     globe_moved_player_ = true;                 // (a test that holds the player where he stands holds him here now)             // (the player's colliders: taken again there)

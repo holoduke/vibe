@@ -59,6 +59,11 @@ VulkanEngine::FrameView VulkanEngine::compute_frame_view() {
 
     glm::vec3 saved = player_.position;
     player_.position = fv.render_pos;
+    // The step ease between the same two ticks with the same weight (2026-12-08): the body was drawn between
+    // them and the ease was not, so at every step up the eye dipped for a frame by the part of the riser the
+    // position had not yet reached (up to 15 cm on the beach's stairs - the jerk the owner saw going up).
+    const float saved_ease = player_.step_smooth_offset;
+    player_.step_smooth_offset = glm::mix(player_.step_smooth_prev, saved_ease, alpha);
     fv.view = player_.view_matrix();
     // The seat view rolls with the car (jeep.cpp jeep_after_sim): a turn about the line of sight.
     if (const float vr = jeep_view_roll() + pilot_view_roll(); vr != 0.0f) fv.view = glm::rotate(glm::mat4(1.0f), vr, glm::vec3(0.0f, 0.0f, 1.0f)) * fv.view;
@@ -101,8 +106,14 @@ VulkanEngine::FrameView VulkanEngine::compute_frame_view() {
     const bool in_bed = sleep_view(bed_eye, bed_view);
     if (in_bed) { fv.view = bed_view; if (!tps_view) fv.eye_pos = bed_eye; }
     player_eye_drawn_ = fv.eye_pos;               // (the player's own eye, wherever the camera is)
+    if (static const bool le = std::getenv("VIBE_LOG_EYE") != nullptr; le) {      // VIBE_LOG_EYE=1: every frame the eye as drawn (x, y), the body's lerped centre, the step ease and the feet's camera bob - stairs' smoothness (docs/ARCHITECTURE.md "Stairs")
+        static float t = 0.0f; t += last_frame_dt_;
+        log::infof("[eye] %llu %.4f x %.3f z %.3f eye %.4f body %.4f ease %.4f bob %.4f ground %d", static_cast<unsigned long long>(frame_number_), double(t),
+                   double(fv.eye_pos.x), double(fv.eye_pos.z), double(fv.eye_pos.y), double(fv.render_pos.y), double(player_.step_smooth_offset), double(body_cam_bob_.y), int(player_.on_ground));
+    }
     if (tps_view) fv.eye_pos = in_bed ? bed_eye : tps_camera_pos();
     player_.position = saved;
+    player_.step_smooth_offset = saved_ease;
     // From the air the far plane moves out (the near plane stays: the weapon in the hand).
     // Depth this far out is coarse (metres), which is fine for objects a few pixels tall;
     // the limits follow from where terrain_raymarch.frag clamps its depth.

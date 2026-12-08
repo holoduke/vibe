@@ -60,7 +60,12 @@ struct Player {
     // eye is rendered at `position.y + eye_offset_y - step_smooth_offset`
     // — so it keeps its old height for a frame and rises smoothly back as
     // step_smooth_offset decays toward zero.
+    // (2026-12-08: steps DOWN go in too, and it goes back to zero by a critically damped spring -
+    //  game/step_ease.h; step_smooth_vel is its rate. step_smooth_prev is the offset at the tick before,
+    //  drawn between the two with the same weight as the position - world_render.cpp compute_frame_view.)
     float step_smooth_offset = 0.0f;
+    float step_smooth_vel = 0.0f;
+    float step_smooth_prev = 0.0f;
     // Double-jump state. air_jumps_left starts at kAirJumps when the
     // player leaves the ground; each in-air space press consumes one.
     // jump_edge tracks the previous tick's `in.jump` so we only fire

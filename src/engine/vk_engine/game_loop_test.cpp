@@ -242,6 +242,9 @@ void VulkanEngine::loop_test_input(InputFrame& in, float frame_dt, bool autodemo
             in.fwd = true;
             // VIBE_TEST_WALK=sprint: sprinting, the view turning now faster, now slower - a weaving circle of about 30 m
             // (the remote player's error at a sprint: docs/ARCHITECTURE.md "Remote cars: where they really are")
+            // VIBE_TEST_WALK=run: sprinting straight on (the stairs' test: docs/ARCHITECTURE.md "Stairs"); =walk: a walk (the stick pushed 45 %: 1.8 m/s)
+            if (static const bool run = std::strcmp(std::getenv("VIBE_TEST_WALK"), "run") == 0; run) in.sprint = true;
+            if (static const bool walk = std::strcmp(std::getenv("VIBE_TEST_WALK"), "walk") == 0; walk) { in.fwd = false; in.move_y = 0.45f; }
             if (static const bool sprint = std::strcmp(std::getenv("VIBE_TEST_WALK"), "sprint") == 0; sprint) {
                 in.sprint = true;
                 static float tw = 0.0f; tw += frame_dt;

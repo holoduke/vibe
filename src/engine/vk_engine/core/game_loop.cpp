@@ -18,6 +18,7 @@
 #include "engine/frame_pacer.h"
 #include "engine/voxel/voxel_world.h"
 #include "game/tri_collision.h"
+#include "game/step_ease.h"
 #include "game/weapon_select.h"
 #include "engine/audio.h"
 #include "engine/world_sound.h"
@@ -379,6 +380,7 @@ void VulkanEngine::loop_simulate(InputFrame& in, float frame_dt) {
         while (physics_accumulator_ >= kFixedDt &&
                last_physics_ticks_ < kMaxTicksPerFrame) {
             prev_player_position_ = player_.position;
+            player_.step_smooth_prev = player_.step_smooth_offset;      // (drawn between the ticks as the position is: compute_frame_view)
             game::PlayerInput pin{};
             pin.fwd = in.fwd; pin.back = in.back;
             pin.left = in.left; pin.right = in.right;
@@ -681,7 +683,7 @@ void VulkanEngine::loop_simulate(InputFrame& in, float frame_dt) {
                         // (not pulled down off ground the boxes or the terrain already carry)
                         if (found && !(grounded_before && best < feet - 0.01f)) {
                             const float lift = best - feet;
-                            if (lift > 0.02f) player_.step_smooth_offset = std::clamp(player_.step_smooth_offset + lift, -0.6f, 0.6f);
+                            if (lift > 0.02f) player_.step_smooth_offset = std::clamp(player_.step_smooth_offset + lift, -game::step_ease::kMax, game::step_ease::kMax);
                             player_.position.y = best + half;
                             if (player_.velocity.y < 0.0f) player_.velocity.y = 0.0f;
                             ground = true;

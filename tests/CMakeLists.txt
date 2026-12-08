@@ -1,6 +1,7 @@
 add_executable(vibe_tests
     test_physics.cpp
     test_collision.cpp
+    test_step_ease.cpp
     test_tri_collision.cpp
     test_frustum.cpp
     test_range_alloc.cpp

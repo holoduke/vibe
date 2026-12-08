@@ -72,4 +72,11 @@ MoveResult slide_move(const AABB& player, glm::vec3 position, glm::vec3 velocity
                       int max_iterations = 4,
                       size_t static_count = static_cast<size_t>(-1));
 
+// STEP DOWN (2026-12-08, stairs): the floor a walker comes down onto after walking off a tread - the
+// player's box at `position` swept straight down by at most `max_drop`; the distance to the first face
+// that is a floor (normal up), or -1 when there is none that near (then he falls). Walking DOWN a flight
+// of box treads was a fall off every tread (a hop and a landing each 0.3 m); with this he goes down it as
+// he goes up it, one step at a time (player.cpp), and the eye eases over the steps (game/step_ease.h).
+float step_down(const AABB& player, glm::vec3 position, std::span<const AABB> world, float max_drop);
+
 } // namespace vibe::collision
