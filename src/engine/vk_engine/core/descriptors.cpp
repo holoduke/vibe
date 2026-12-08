@@ -43,6 +43,8 @@
 
 namespace vibe {
 
+bool skin_blur_split_on();      // (render/skin_blur.cpp: the skin blur ran last frame - "THE SKIN'S HIGHLIGHT")
+
 #if defined(_WIN32) && !defined(_WINUSER_)      // (a build without the precompiled header has windows.h here already: its own declaration then)
 extern "C" __declspec(dllimport) int __stdcall MessageBoxA(void* wnd, const char* text, const char* caption, unsigned type);      // (user32; windows.h stays out of this file)
 #endif
@@ -1497,7 +1499,8 @@ void VulkanEngine::update_scene_ubo() {
         const size_t n = std::min<size_t>(spots.size(), 32);
         for (size_t i = 0; i < 32; ++i) data.people_blob[i] = i < n ? spots[i].b : glm::vec4(0.0f);
         static const bool flat = std::getenv("VIBE_PEOPLE_FLAT") != nullptr;      // (people lit as before 2026-12-01: to compare, to measure)
-        data.people_info = glm::vec4(float(n), flat ? 1.0f : 0.0f, 0.0f, 0.0f);
+        // (+ 64: the skin blur runs this frame - deferred_lighting.frag "THE SKIN'S HIGHLIGHT", skin_blur.cpp)
+        data.people_info = glm::vec4(float(n) + (skin_blur_split_on() && skin_blur_wanted() ? 64.0f : 0.0f), flat ? 1.0f : 0.0f, 0.0f, 0.0f);
         people_caps_fill(data);      // (z, w: people's capsules for the light - people/people_caps.cpp)
         data.layout_end = glm::vec4(float(sizeof(SceneUBO)), 0.0f, 0.0f, 0.0f);
     }

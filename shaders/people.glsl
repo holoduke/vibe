@@ -41,6 +41,7 @@ int   g_people_mat = 0;        // 0 = not a person's pixel (or the plain materia
 float g_people_rough = -1.0;
 vec3  g_people_T = vec3(0.0, -1.0, 0.0);   // hair (9): the strand's direction, world (root to tip)
 float g_people_aux = 1.0;                  // the eye (10), the mouth's inside (17): its occlusion
+float g_people_spec = 0.5;                 // skin (4): its specular x cavity (people_gbuf.glsl people_skin_pack)
 
 #include "people_gbuf.glsl"
 
@@ -291,6 +292,8 @@ vec4 people_gbuf1(vec3 N, vec4 g1) {
     float b = g1.z;
     if (g_people_mat == 9) b = people_tangent_encode(nq, g_people_T);
     else if (g_people_mat == 10 || g_people_mat == 17) b = clamp(g_people_aux, 0.0, 1.0);
+    else if (g_people_mat == 4) b = people_skin_pack(clamp(g1.z, 0.0, 1.0), clamp(g_people_spec, 0.0, 1.0),
+                                                     people_hash(gl_FragCoord.xy + vec2(float(scene.rt_flags.w & 63) * 5.31, 11.0)));
     return vec4(e, b, g1.w);
 }
 
@@ -327,6 +330,26 @@ void people_in_mouth(float c, inout vec3 alb) {
 // colour itself is the identity's hair colour (L1, from its melanin). people_gbuf / the deferred pass light it as hair.
 const int kPeopleMhSlot = 55;                  // (vk_engine.h kTexMetaHuman: 55 the skin, 56 the wardrobe)
 const vec2 kMhSkinTile = vec2(2048.0, 1024.0);
+// SKIN'S MICRO DETAIL (2026-12-08 "skinlit"; the data comes from the cook, make_mh_people.py): the MetaHuman material's
+// tiling micro normal - pores and fine lines finer than the skin picture's texels - repeated kMhMicroTiles times over
+// each half of a skin tile (head picture, body picture), laid over the picture's normal close by and faded out before
+// it is under two pixels (no sparkle). Where it is in the WARDROBE's normal atlas (slot 56): kMhMicroRect = u0, v0, du,
+// dv in that atlas' uv (game v: 0 at the image's top), rg the normal as every normal there (+y up the picture). du = 0:
+// not cooked yet - nothing is added.
+const vec4  kMhMicroRect  = vec4(0.0);
+const float kMhMicroTiles = 24.0;              // repeats over a 1024-texel half of a skin tile (a head: ~1.2 cm a repeat)
+const float kMhMicroK     = 0.6;               // its strength against the picture's normal
+vec3 people_mh_micro(vec2 uv, vec3 N, vec3 gu, vec3 gv, vec2 du1, vec2 du2) {
+    if (kMhMicroRect.z <= 0.0) return N;
+    vec2  t  = uv * vec2(2.0, 1.0) * kMhMicroTiles;              // (each half of the tile its own repeats)
+    vec2  g1 = du1 * vec2(2.0, 1.0) * kMhMicroTiles, g2 = du2 * vec2(2.0, 1.0) * kMhMicroTiles;
+    float fw = max(length(g1 * 512.0), length(g2 * 512.0));     // (the micro tile's texels a pixel covers - 512 a repeat)
+    float fade = 1.0 - smoothstep(0.5, 2.0, fw);
+    if (fade <= 0.0) return N;
+    vec2  muv = kMhMicroRect.xy + fract(t) * kMhMicroRect.zw;
+    vec2  n = textureGrad(u_normal[kPeopleMhSlot + 1], muv, g1 * kMhMicroRect.zw, g2 * kMhMicroRect.zw).rg;
+    return people_tangent_normal(mix(vec2(0.5), n, fade), N, gu, gv, kMhMicroK);
+}
 vec3 people_mh_surface(int region, vec2 uv, int base, inout vec3 N, vec3 pgu, vec3 pgv, vec3 pTu, vec3 pTv, vec2 pdu1, vec2 pdu2) {
     int  part = region - 16;
     vec4 L0 = people_rows[base + kPeopleLookRow + 0], L1 = people_rows[base + kPeopleLookRow + 1], L2 = people_rows[base + kPeopleLookRow + 2],
@@ -341,7 +364,11 @@ vec3 people_mh_surface(int region, vec2 uv, int base, inout vec3 N, vec3 pgu, ve
         vec4 nm = textureGrad(u_normal[kPeopleMhSlot], auv, pdu1 * s, pdu2 * s);
         g_people_mat = 4;
         g_people_rough = clamp(nm.b, 0.3, 0.85);
+        // (2026-12-08 "skinlit": the map's SPECULAR - a, the MetaHuman material's Specular, with the cavity in it once the
+        //  cook folds it in - into the G-buffer: the deferred pass takes skin's reflectance from it, people_skin_f0)
+        g_people_spec = nm.a;
         N = people_tangent_normal(nm.rg, N, pgu, pgv, 1.0);
+        N = people_mh_micro(uv, N, pgu, pgv, pdu1, pdu2);
         return c.rgb;
     }
     vec4 c = textureGrad(u_albedo[kPeopleMhSlot + 1], uv, pdu1, pdu2);

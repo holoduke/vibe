@@ -80,4 +80,26 @@ vec3 people_cloth_spec(vec3 N, vec3 V, vec3 L, vec3 albedo, float rough) {
     return D * Vis * F;
 }
 
+// SKIN (2026-12-07; one function for the sun, the lamps and the hand lamp since 2026-12-08 "skinlit" - the lamps had
+// the plain one-lobe highlight of F0 0.04 and a Lambert without the wrap: skin at night read as plastic). The oil on
+// skin is two lobes (the dual specular of the usual skin model: 85 % at 0.75 x the roughness, 15 % at 1.3 x); f0 from
+// people_skin_f0 (the map's specular x cavity). Returns the BRDF x Fresnel without N.L or pi (the caller multiplies),
+// F = the Fresnel factor (the diffuse keeps 1 - F). Needs d_ggx, v_smith_ggx_correlated (deferred_lighting.frag).
+float people_skin_spec(vec3 N, vec3 V, vec3 L, float NoV, float rough, float f0, out float F) {
+    vec3  H = normalize(L + V);
+    float NoH = clamp(dot(N, H), 0.0, 1.0), VoH = clamp(dot(V, H), 0.0, 1.0), NoL = max(dot(N, L), 1e-4);
+    float r2 = rough * rough;
+    float a0 = max(r2 * 0.5625, 0.002), a1 = max(r2 * 1.69, 0.002);
+    float x = 1.0 - VoH, x2 = x * x;
+    F = f0 + (1.0 - f0) * x2 * x2 * x;
+    return F * (0.85 * d_ggx(NoH, a0) * v_smith_ggx_correlated(NoV, NoL, a0) +
+                0.15 * d_ggx(NoH, a1) * v_smith_ggx_correlated(NoV, NoL, a1));
+}
+// The diffuse light reaches past the terminator, red furthest (light that went under the skin and came out on the
+// shaded side); the screen-space blur (skin_blur.frag) spreads it over the surface. In place of N.L, per channel.
+vec3 people_skin_wrap(float ndl_raw) {
+    const vec3 wk = vec3(0.20, 0.10, 0.07);
+    return clamp((vec3(ndl_raw) + wk) / (1.0 + wk), 0.0, 1.0);
+}
+
 #endif

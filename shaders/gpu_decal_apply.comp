@@ -19,6 +19,7 @@ layout(local_size_x = 16, local_size_y = 16) in;
 #include "gpu_decal.glsl"
 #include "depth_conv.glsl"
 #include "decal_looks.glsl"
+#include "people_gbuf.glsl"      // (skin's packed roughness / specular)
 
 layout(set = 0, binding = 4) uniform sampler2D u_depth;
 layout(set = 0, binding = 5) uniform sampler2D u_g0;
@@ -140,6 +141,7 @@ void main() {
                     g0.rgb = albedo;
                     g1.xy = octa_encode(N);
                     if (cpaint) g1.b = float(clamp(int(rough * 31.0 + 0.5), 1, 31) * 32 + (cp_code & 31)) / 1023.0;
+                    else if (mat == 4) g1.b = people_skin_pack(rough, float(cp_code & 15) / 15.0, 0.5);      // (skin: its specular kept in the low bits - people_gbuf.glsl)
                     else if (mat != 3) g1.b = rough;
                 }
             }

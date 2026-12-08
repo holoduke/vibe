@@ -8224,3 +8224,33 @@ movements." The rules and their numbers are one file, `engine/talk_calm.h` (test
   the seated talkers (`bar_talk`, `table_talk`), the laugh clip, other dialogues than Nadia's, and how it reads to the eye
   beyond the two videos.
 - Hooks: `VIBE_LOG_TALK_ARMS=<m>`, `VIBE_TEST_TALK_TWO=1`, `VIBE_NO_CALM_TALK=1`.
+
+- **Skin lighting, MetaHuman people (2026-12-08, agent "skinlit"; the owner: "skin colour or lighting is still not high
+  quality ... super high detailed skin, also shadows and RT")**. The lighting half; the skin maps in the cook are the data
+  half (another session). What was weak and what each became:
+  - *The skin's specular map was not used*: every skin pixel had F0 0.028. Material 4's gbuffer1 .b now packs the
+    roughness (top 6 of its 10 bits) and the map's SPECULAR (low 4 bits, dithered): `people_gbuf.glsl
+    people_skin_pack / people_skin_unpack`, F0 = `people_skin_f0` = 0.056 x specular (0.5 -> 0.028; Unreal's 0.08 x
+    specular scaled to skin's measured 0.028). Readers of .b for skin: `deferred_lighting.frag`, `rr_guides.comp`,
+    `gpu_decal_apply.comp` (a decal keeps the specular). A pass that takes .b as a plain roughness is off by < 0.015.
+  - *Lamps and the hand lamp lit skin as plastic* (one lobe, F0 0.04, Lambert to the terminator): they use the sun's
+    skin model now - two GGX lobes (`people_light.glsl people_skin_spec`) and the per-colour wrap
+    (`people_skin_wrap`), with a shadow ray for the wrap band behind the terminator.
+  - *The skin blur smeared the highlight* (skin_blur.frag spread the diffuse AND the oil's sheen, red widest - a pink
+    haze over every highlight): while the blur runs (`scene.people_info.x` + 64, set from `skin_blur.cpp
+    skin_blur_split_on`) the deferred pass writes a skin pixel's light WITHOUT its highlight and the highlight's
+    luminance in alpha; the blur's first pass carries the alpha, the second adds the highlight back in the hue of the
+    light reaching the pixel and writes alpha 0. "THE SKIN'S HIGHLIGHT" in deferred_lighting.frag.
+  - *The wrap band had no sun shadow* (N.L -0.2 .. 0.04 lit by the wrap without a ray: a red seam of sun on faces in
+    shade): `light_vis.comp` and the inline path trace it too, from a point 25 cm toward the light (`dl_vis.glsl
+    SKIN_BAND_RAY`; the ray from the surface itself would start inside the head's coarse traced copy).
+  - *RR guides*: skin's specular albedo from its own F0 and roughness; the mouth (17) is not "pre-shaded".
+  - *Ready for the data*: `people.glsl people_mh_micro` - a tiling micro-detail normal, off until `kMhMicroRect` (its
+    rect in the wardrobe normal atlas, slot 56) is set; `kMhMicroTiles` repeats per half tile, faded by footprint.
+    The skin normal atlas's alpha is read as specular x cavity, its blue as roughness.
+  - Cost (RTX 4080, 1280 x 720, owner's settings, 15 views - three faces, a bare torso and a group at 5 m in sun, in
+    shade and at night): deferred_lighting 0.70 - 1.26 ms before and after, the same within the runs' spread (+-0.05);
+    light_vis the same. Pictures `build/trshot/skinlit_before.png`, `skinlit_after.png`.
+  - Open: the brown cheek blots in a laugh are the face shapes' cooked normals (face_morph.cpp; off for the bartender
+    only) - the recook fixes them; the traced head is the coarse level (nose / brow shadows); no transmission through
+    ears (needs a thickness); the micro normal map does not exist yet.

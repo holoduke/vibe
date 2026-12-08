@@ -1,5 +1,6 @@
 #version 460
 #include "depth_conv.glsl"
+#include "people_gbuf.glsl"      // (skin's packed roughness / specular)
 // DLSS Ray Reconstruction guide buffers, decoded from the G-buffer at render
 // resolution (see rr_guides.cpp):
 //   o_albedo       diffuse reflectance (linear)
@@ -85,7 +86,7 @@ void main() {
     // emissive) store their LIT colour in gbuffer0. Their shading is not
     // noisy ray-traced light; treat them as fully rough diffuse so RR does
     // not hallucinate reflections, with their colour as the albedo guide.
-    if ((material_id >= 5 && material_id != 9 && material_id != 10 && material_id != 11 && material_id != 12 && material_id != 13 && material_id != 14 && material_id != 16) || material_id == 0) {      // (9 hair, 10 an eye, 11 cloth: a person's - lit, as 1; 12, 13 car paint)
+    if ((material_id >= 5 && material_id != 9 && material_id != 10 && material_id != 11 && material_id != 12 && material_id != 13 && material_id != 14 && material_id != 16 && material_id != 17) || material_id == 0) {      // (9 hair, 10 an eye, 11 cloth, 17 the mouth's inside: a person's - lit, as 1; 12, 13 car paint)
         // The ground upscaled from its low-resolution picture (terrain_raymarch_compose.frag
         // marks it: material 8, gbuffer1.b = 0.6). Its colour changes in blocks of several
         // pixels from frame to frame (each low-resolution sample moves with the sub-pixel
@@ -130,6 +131,9 @@ void main() {
 
     vec3 albedo = g0.rgb;
     vec3 F0     = mix(vec3(0.04), albedo, metallic);
+    // (skin, 4: its roughness and specular x cavity packed in .b - people_gbuf.glsl; the reflectance the lighting takes,
+    //  so the specular guide has the pores and creases the highlight has: Ray Reconstruction keeps them, not smears them)
+    if (material_id == 4) { float sk; people_skin_unpack(g1.b, roughness, sk); roughness = max(roughness, 0.05); F0 = vec3(people_skin_f0(sk)); }
     vec3 diff   = albedo * (1.0 - metallic);
     vec3 spec   = env_brdf_approx2(F0, roughness * roughness, dot(N, V));
 

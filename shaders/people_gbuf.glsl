@@ -1,7 +1,8 @@
 // PEOPLE: what a person's pixel keeps in gbuffer1.b besides the normal (written by people.glsl in
 // cube.frag, read by deferred_lighting.frag / people_light.glsl). docs/ARCHITECTURE.md "People who
 // look like people" (close up: hair, eyes, clothes).
-//   material 4  skin     .b = roughness
+//   material 4  skin     .b = roughness (top 6 bits) and the skin's SPECULAR (low 4 bits) - people_skin_pack;
+//                             a pass that reads .b as a plain roughness is off by under 0.015
 //   material 9  hair     .b = the strand's direction: its angle round the normal, in a frame made
 //                             from the STORED normal (so writer and reader build the same frame)
 //   material 10 the eye  .b = the eye's occlusion (lids, corners); the cornea's roughness is fixed
@@ -46,5 +47,24 @@ vec3 people_tangent_decode(vec3 nq, float e) {
     float a = e * 6.2831853;
     return normalize(b1 * cos(a) + b2 * sin(a));
 }
+
+// SKIN (material 4, 2026-12-08 "skinlit"): the roughness and the SPECULAR in one 10-bit value - the roughness in the
+// top 6 bits (steps of 1/63), the specular in the low 4 (0..1 in 15 steps, dithered by `dither` 0..1 so the temporal
+// filter averages the steps away). The specular is the MetaHuman material's own input (Unreal's "Specular": 0.5 =
+// a reflectance of 4 % head-on; skin's F0 = 0.08 x it) times the cavity - pores, creases, the nostrils and the lips'
+// corners hold less oil and see less of what they would mirror. 0.5 where a person has no map (the MakeHuman people).
+float people_skin_pack(float rough, float spec, float dither) {
+    int r = clamp(int(rough * 63.0 + 0.5), 0, 63);
+    int s = clamp(int(spec * 15.0 + dither), 0, 15);
+    return float(r * 16 + s) / 1023.0;
+}
+void people_skin_unpack(float b, out float rough, out float spec) {
+    int c = int(b * 1023.0 + 0.5);
+    rough = float(c >> 4) / 63.0;
+    spec  = float(c & 15) / 15.0;
+}
+// Skin's reflectance head-on from its specular (Unreal's 0.08 x Specular; 0.5 -> 0.04). Skin's own is about 0.028
+// (index 1.4): the map's mean over a face is 0.55 - the cavity takes it down where it matters.
+float people_skin_f0(float spec) { return 0.056 * spec; }
 
 #endif

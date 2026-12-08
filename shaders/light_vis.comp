@@ -81,7 +81,7 @@ void main() {
     float shadow = -1.0;
     vec3  sun_tint = vec3(1.0);
     if ((lv_tile_class(te) & kLvTileSun) != 0u && scene.rt_flags.x != 0 && scene.rt_params.w > 1e-3 &&
-        (ndl_raw > 0.04 || leafy))
+        (ndl_raw > 0.04 || leafy || (material_id == 4 && ndl_raw > -0.2)))      // (skin: the band its wrap lights - dl_vis.glsl SKIN_BAND_RAY)
         dl_sun_trace(S, ndl_raw, shadow, sun_tint);
 
     float ao; vec3 ao_open, ao_all; float ao_n_open, ao_n_all;

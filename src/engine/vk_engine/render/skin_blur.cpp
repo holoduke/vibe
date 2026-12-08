@@ -36,7 +36,13 @@ struct VulkanEngine::SkinBlurState {
 
 namespace {
 struct SkinBlurPC { glm::vec4 dir; glm::vec4 proj; };
+bool g_blur_ran = false;      // (the blur was recorded in the last frame: its pipeline is in)
 }
+
+// THE SKIN'S HIGHLIGHT (2026-12-08 "skinlit"; deferred_lighting.frag): while the blur runs, the deferred pass hands it skin's
+// light without the highlight and the highlight in alpha, and the blur's second pass puts it back. The scene block says so
+// (people_info.x + 64, descriptors.cpp): the blur ran last frame (so its pipeline is in) and is wanted this one.
+bool skin_blur_split_on() { return g_blur_ran; }
 
 bool VulkanEngine::skin_blur_wanted() const {
     static const bool off = std::getenv("VIBE_NO_SKIN_BLUR") != nullptr;
@@ -50,6 +56,7 @@ bool VulkanEngine::skin_blur_wanted() const {
 }
 
 void VulkanEngine::render_skin_blur(VkCommandBuffer cmd) {
+    g_blur_ran = false;
     if (!skin_blur_wanted() || !taa_ || !taa_->vert_module) return;
     if (!skin_blur_) skin_blur_ = new SkinBlurState();
     SkinBlurState& S = *skin_blur_;
@@ -139,6 +146,7 @@ void VulkanEngine::render_skin_blur(VkCommandBuffer cmd) {
         vkCmdDraw(cmd, 3, 1, 0, 0);
         vkCmdEndRendering(cmd);
     };
+    g_blur_ran = true;
     // across: scene colour -> staging (which the blit left as a transfer source)
     vkinit::transition_image(cmd, staging_color_image_, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
     pass(staging_color_view_, fs[0], glm::vec2(1.0f, 0.0f));

@@ -564,6 +564,9 @@ void dl_main() {
     if (material_id == 9)  { hair_T = people_tangent_decode(N, g1.b); roughness = kPeopleHairRough; }
     if (material_id == 10) { eye_ao = g1.b; roughness = kPeopleCorneaRough; }
     if (material_id == 17) { eye_ao = g1.b; roughness = kPeopleMouthRough; }      // (the mouth's inside: its occlusion, as the eye's)
+    float skin_spec = 0.5;      // (skin, 4: the specular x cavity beside its roughness - people_gbuf.glsl people_skin_pack)
+    vec3  skin_spec_lit = vec3(0.0);      // (skin: the highlights of the sun, the lamps and the place, kept out of the light under the skin - "THE SKIN'S HIGHLIGHT" at the end)
+    if (material_id == 4) { people_skin_unpack(g1.b, roughness, skin_spec); roughness = max(roughness, 0.05); }
     if (material_id == 15) roughness = bm_setup(N, g1.b);      // (brushed metal: metal_finish_light.glsl)
     // ASPHALT ON A MESH (16; road_mesh.glsl, cube.frag): lit as the road the ground draws - Lambert, and what
     // asphalt mirrors of the sun and the sky by road_sheen (the ground's own formula) in place of the plain highlight.
@@ -755,7 +758,7 @@ void dl_main() {
     const float kLeafWrap = 0.5;
     bool shadow_on = scene.rt_flags.x != 0 &&
                      scene.rt_params.w > 1e-3 &&
-                     (ndl_raw > 0.04 || leafy);
+                     (ndl_raw > 0.04 || leafy || (material_id == 4 && ndl_raw > -0.2));      // (skin: the band its wrap lights - dl_vis.glsl SKIN_BAND_RAY)
     if (shadow_on) {
         if (lv_got && lv_a.x >= 0.0) {      // (traced by the visibility pass)
             shadow = lv_a.x;
@@ -948,7 +951,7 @@ void dl_main() {
     // feet, and how wide) - every figure, not only the few that are in the traced scene; under a roof
     // and in shade it is all that ties a figure to the ground. Floors only, within reach of the feet.
     if (!person && scene.people_info.y < 0.5 && cam_dist < 70.0 && N.y > 0.35) {
-        int nb = int(scene.people_info.x + 0.5);
+        int nb = int(scene.people_info.x + 0.5) & 63;      // (+ 64: the skin blur runs this frame - "THE SKIN'S HIGHLIGHT")
         float shade = 1.0;
         for (int i = 0; i < nb; ++i) {
             vec4 pb = scene.people_blob[i];
@@ -1625,6 +1628,7 @@ void dl_main() {
     float NoV = clamp(dot(N, Vv), 1e-4, 1.0);
     vec3  F0  = mix(vec3(0.04), albedo, metallic);
     if (material_id == 10) F0 = vec3(0.025);          // (the cornea: n 1.376)
+    if (material_id == 4)  F0 = vec3(people_skin_f0(skin_spec));      // (skin: ~0.028, less in the cavities - the map's specular)
     vec3  diff_albedo = albedo * (1.0 - metallic);
     // (CAR PAINT's base: metallic flakes give part of the colour back as a mirror and the paint darkens and
     //  deepens toward grazing angles - the colour's "flop"; the coat's strength by its roughness)
@@ -2060,17 +2064,16 @@ void dl_main() {
         vec3  Hs   = normalize(L + Vv);
         float NoHs = clamp(dot(N, Hs), 0.0, 1.0), VoHs = clamp(dot(Vv, Hs), 0.0, 1.0);
         if (material_id == 4) {
-            float a0 = max(roughness * roughness * 0.56, 0.002), a1 = max(roughness * roughness * 1.69, 0.002);
-            float Fs = f_schlick(vec3(0.028), VoHs).x;
-            float nl = max(ndl, 1e-4);
-            float lobe = 0.85 * d_ggx(NoHs, a0) * v_smith_ggx_correlated(NoV, nl, a0) +
-                         0.15 * d_ggx(NoHs, a1) * v_smith_ggx_correlated(NoV, nl, a1);
+            // (2026-12-08 "skinlit": the lobes and the wrap in people_light.glsl people_skin_spec / people_skin_wrap - the
+            //  lamps and the hand lamp use them too; F0 from the map's specular x cavity instead of a fixed 0.028)
+            float Fs;
+            float lobe = people_skin_spec(N, Vv, L, NoV, roughness, F0.x, Fs);
             // (2026-12-07: 0.32 0.15 0.10 - with skin_blur.frag spreading the light under the skin as well, a thin
             //  ear lit from the side glowed red twice over)
-            vec3  wk   = vec3(0.20, 0.10, 0.07);
-            vec3  wrap = clamp((vec3(ndl_raw) + wk) / (1.0 + wk), 0.0, 1.0);
-            sun_term = sunE * lit * (diff_albedo * (1.0 - Fs) * wrap +
-                                     vec3(lobe * Fs * kPI * ndl * term_fade));
+            vec3  wrap = people_skin_wrap(ndl_raw);
+            vec3  sp_s = sunE * lit * vec3(lobe * kPI * ndl * term_fade);
+            sun_term = sunE * lit * diff_albedo * (1.0 - Fs) * wrap + sp_s;
+            skin_spec_lit += sp_s;
         } else {
             // (the multiple-scattering share: the reference keeps it per material - 0.35 here)
             sun_term = sunE * lit * (people_hair_spec(hair_T, Vv, L, diff_albedo, roughness) * kPI * term_fade +
@@ -2209,18 +2212,24 @@ void dl_main() {
                 point_term += diff_albedo * lc * (w * wmul);
                 continue;
             }
-            float pndl = max(dot(N, ld), 0.0);
+            float pndl_raw = dot(N, ld);
+            float pndl = max(pndl_raw, 0.0);
             // (ASPHALT ON A MESH: a lamp that grazes the road - terrain_rm_main_gi.glsl "LIGHT THAT GRAZES THE GROUND",
             //  KEEP IN STEP: the cosine of the surface without its grain as the light gets low)
             if (road_mesh) pndl = max(road_graze_ndl(dot(N, ld), dot(road_nm, ld), cam_dist), 0.0);      // (road_sheen.glsl: the ground's own rule)
-            if (pndl <= 0.0) continue;
+            // (skin: its diffuse reaches past the terminator - people_skin_wrap - so the band just behind it is lit too)
+            bool skin_band = material_id == 4 && pndl_raw <= 0.04;
+            if (pndl <= 0.0 && !(material_id == 4 && pndl_raw > -0.2)) continue;
             vec3 lpos = Lr.pos_reach.xyz;
             vec3 to = lpos - world_pos;
             if ((lfl & VL_FLAG_SHADOW) != 0) {
                 float tsh;      // (a point on the lamp's disc, the ray ending clear of its fixture: light_list.glsl vl_shadow_ray)
                 vec3 dsh = vl_shadow_ray(world_pos, lpos, lrad, vl_ign(gl_FragCoord.xy, scene.rt_flags.w, 1.0 + float(s) * 3.0),
                                          vl_ign(gl_FragCoord.xy, scene.rt_flags.w * 3, 2.0 + float(s) * 3.0), tsh);
-                if (any_hit_m(wp_safe + N * 0.06, dsh, tsh, 0x01u)) { if (s == vl_pk) vl_pk_vis = false; continue; }
+                // (skin behind its terminator: the ray from the surface would go through the person's own head - it asks
+                //  whether the lamp reaches the person at all, from a point a hand's breadth toward it: SKIN_BAND_RAY)
+                vec3 o_sh = skin_band ? wp_safe + N * 0.02 + dsh * 0.25 : wp_safe + N * 0.06;
+                if (any_hit_m(o_sh, dsh, max(tsh - (skin_band ? 0.25 : 0.0), 0.05), 0x01u)) { if (s == vl_pk) vl_pk_vis = false; continue; }
             }
             // A lamp is not a point (2026-11-27): its highlight is taken from the point of the lamp
             // (a sphere of its radius - a lantern's 17 cm, a candle's 2.5) nearest the reflected ray,
@@ -2239,6 +2248,17 @@ void dl_main() {
             // (people: cloth's sheen and the hair's strand lobes under lamps too - people_light.glsl)
             if (material_id == 11) sl = people_cloth_spec(N, Vv, lsp, diff_albedo, roughness) * kPI;
             if (material_id == 9)  sl = people_hair_spec(hair_T, Vv, lsp, diff_albedo, roughness) * kPI / max(pndl, 0.05);
+            // (skin: its two lobes, widened by the lamp's size as above; the diffuse wrapped past the terminator - the
+            //  factor below is N.L, so the wrap goes in as wrap / N.L)
+            vec3 skin_dw = vec3(1.0);
+            if (material_id == 4) {
+                float Fsk;
+                sl = vec3(people_skin_spec(N, Vv, lsp, NoV, sqrt(a_l), F0.x, Fsk) * lnorm * kPI);
+                Fl = vec3(Fsk);
+                pndl = max(pndl, 1e-3);
+                skin_dw = people_skin_wrap(pndl_raw) / pndl;
+                if (pndl_raw <= 0.0) sl = vec3(0.0);
+            }
             // (brushed metal: the lamp's highlight drawn out across the brush; and a share of the lamp's light as what the
             //  room round it throws back - a reflection ray's hit is lit by the sun and the sky alone, so steel in a lit
             //  room mirrored a dark one)
@@ -2272,7 +2292,8 @@ void dl_main() {
             // nothing more. The lobe: 14 x the diffuse at 0 degrees between lamp and eye, half by 5.
             if (material_id == 14) sl += diff_albedo * (14.0 * pow(max(dot(ld, Vv), 0.0), 180.0));
             if (road_mesh) { sl = vec3(0.0); Fl = vec3(0.0); }
-            point_term += (diff_albedo * (1.0 - Fl) + sl) * lc * (pndl * lamp_pv * wmul);
+            point_term += (diff_albedo * (1.0 - Fl) * skin_dw + sl) * lc * (pndl * lamp_pv * wmul);
+            if (material_id == 4) skin_spec_lit += sl * lc * (pndl * lamp_pv * wmul);
         }
         // (this pixel's pick for the next frame's neighbours: its weight, 0 when its shadow ray was blocked)
         if (vl_ru_on)
@@ -2302,6 +2323,7 @@ void dl_main() {
             }
             if (material_id == 11) sf = people_cloth_spec(N, Vv, fl_dir, diff_albedo, roughness) * kPI;
             if (material_id == 9)  sf = people_hair_spec(hair_T, Vv, fl_dir, diff_albedo, roughness) * kPI / max(fl_ndl, 0.05);
+            if (material_id == 4) { float Fsk; sf = vec3(people_skin_spec(N, Vv, fl_dir, NoV, roughness, F0.x, Fsk) * kPI); Ff = vec3(Fsk); }      // (skin: its two lobes)
             float plant_vis;
             FLASH_PLANT_VIS(u_clutter_shadow, world_pos + N * 0.03, plant_vis)
             // (plants themselves: only a gentle self-shadow, they are thin)
@@ -2310,6 +2332,7 @@ void dl_main() {
             if (material_id == 14) sf += diff_albedo * (14.0 * pow(max(dot(fl_dir, Vv), 0.0), 180.0));      // ([retro], as above: the hand lamp is at the eye)
             if (road_mesh) { sf = vec3(0.0); Ff = vec3(0.0); }
             point_term += (diff_albedo * (1.0 - Ff) + sf) * fl * (fl_ndl * plant_vis);
+            if (material_id == 4) skin_spec_lit += sf * fl * (fl_ndl * plant_vis);
         }
     }
     if (!vl_on()) point_term += diff_albedo * fx_lights_diffuse(world_pos, N);   // tracers (no shadows; in the light list when it is on)
@@ -2346,6 +2369,7 @@ void dl_main() {
     // (people's capsules, pcap: the bounce rays and the sky's fill see no person - they are traced against what stands still)
     vec3 lit = sun_term + point_term +
                (ambient_term + spec_ambient + (sky_fill + diff_albedo * gi_indirect) * pcap) * people_shade;
+    if (material_id == 4) skin_spec_lit += spec_ambient * people_shade;
     // ASPHALT ON A MESH: the ground's last two steps (terrain_rm_main_gi.glsl "Final-colour AO multiplier" and
     // "Contrast" - KEEP IN STEP): the occlusion on the whole pixel by the 'AO final strength', then the raymarched
     // ground's contrast curve about the brightness of average ground under this sun and sky.
@@ -2541,6 +2565,17 @@ void dl_main() {
     if ((scene.lp_flags.x & kGiDbg) != 0) {       // (VIBE_GI_DEBUG: who traces bounce rays, and why - g_gi_dbg)
         const vec3 kYd = vec3(0.2126, 0.7152, 0.0722);
         lit = g_gi_dbg * clamp(2.0 * dot(lit, kYd), 0.5 * dot(scene.ambient.rgb + scene.sky_color.rgb, kYd) + 1e-3, 4.0);
+    }
+    // THE SKIN'S HIGHLIGHT (2026-12-08 "skinlit"): the light under the skin (skin_blur.frag) spreads the DIFFUSE light,
+    // not the oil's highlight on top - blurred with it, the sheen and every pore's glint were smeared, and red more than
+    // the rest (a pinkish haze over the highlight instead of a sharp one). While the blur runs this frame (people_info.x
+    // + 64: descriptors.cpp, skin_blur.cpp) a skin pixel hands it the light WITHOUT its highlight and the highlight's
+    // luminance in alpha; the blur's second pass puts it back after spreading the rest and writes alpha 0 as always.
+    if (material_id == 4 && int(scene.people_info.x + 0.5) >= 64) {
+        vec3  sp = min(skin_spec_lit, lit);
+        float sl = dot(sp, vec3(0.2126, 0.7152, 0.0722));
+        outColor = vec4(lit - sp, max(sl, 0.0));
+        return;
     }
     outColor = vec4(lit, 0.0);   // alpha 0 = geometry (sky coverage, see above)
 }

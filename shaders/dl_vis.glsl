@@ -134,6 +134,12 @@ void dl_sun_trace(DlSurf S, float ndl_raw, out float shadow, out vec3 sun_tint) 
         // near the camera: further out the drawn LOD and the traced shape
         // of a trunk differ by more than this offset.)
         if (bark && cam_dist < 60.0) origin = wp_safe + N * (0.05 + cam_dist * 0.004) + L * 0.04;
+        // SKIN_BAND_RAY (2026-12-08 "skinlit"): skin's diffuse reaches past the terminator (people_light.glsl
+        // people_skin_wrap), up to N.L -0.2 - and no shadow was asked there (N.L under 0.04): a face in the shade of a
+        // wall or a roof kept a red-orange seam of sun along its shaded side. A ray from the surface itself would go
+        // through the person's own head; this one asks whether the sun reaches the person at all, from a point a hand's
+        // breadth toward it (a body's copy met from behind there is carried through, as on every person's pixel).
+        if (material_id == 4 && ndl_raw <= 0.04) origin = wp_safe + N * 0.02 + L * 0.25;
         g_rq_body_faces = pfx;      // (a person's pixel: bodies' copies count by their faces - dl_rays.glsl)
         float base_softness = scene.rt_params.x;
         float kBlockerCone = base_softness * 4.0;
