@@ -7443,6 +7443,63 @@ The open points of stage 2. Fixed where they come from: the take, the guard's ru
 - **Seats looked at** (`VIBE_MH=2`): the diner's counter stool (`mh2b_diner.png`, `VIBE_NPC_CAM=bar,1.9,110,1.25,0.8` from the station):
   on the stool, feet on its ring, hands on the counter; the beach bar's stools (`mh2b_beach.png`). Nothing clearly off - no change.
 
+## Skeleton round (2026-12-08, agent "skel2"): seats, the women's arms, a shoulder, the ragdoll on its own joints, free arms
+
+After the skeleton audit (`vibe_skelaudit`, `tools/anim/skel_audit_main.cpp`: every body's bones against its own mesh - the bones
+are right; five things in OUR files were not). Rules that stay:
+
+- **Seated bodies: the DRAWN hips on the seat** (`engine/build_fit.h seat_shift`, `foot_target`, `player_body.cpp pose_finish /
+  body_push_pose`; tests "[buildfit]"). Two causes put a seated body in its seat. (1) `body_push_pose` carried a build's own hip
+  height (a MetaHuman's hips are 0 - 8.5 cm under the soldier's: shorter legs at the same eye height) into every pose - right
+  standing, wrong on a seat, which holds the buttocks. (2) THE ANSWER TO "before or after the scale": the hips are put on the
+  seat in the pose's model space, and the person's look scale (`people_look` height: 0.88 - 1.035) is applied AFTERWARDS, in
+  the draw matrix, about the model's origin - the floor under a seated clip (`action_warp_full`: stools, chairs: 0.55 m under
+  the hips) and a point one rest hip height (1.0 m) under the hips for the seat pose (`sit()`: car seats, desks, sunbeds,
+  plain chairs). So a person drawn at 0.885 sat another 6 cm (clip seats) or 11.5 cm (seat pose) lower, the MakeHuman women
+  (0.93) 4 - 7 cm. THE RULE: when a pose is on a seat - `in.seated`, a seated loop, or by the warp's own weight while sitting
+  down / getting up / through a car's door - the whole build is moved so that its drawn hips are where the pose's hips are
+  (`clip_hips / drawn - build_hips`), the feet's targets are the world's (the clip's height over the soldier's rest ankle /
+  drawn, the leg may move 25 cm instead of 8) and held hands' targets likewise. The drawn scale reaches the pose through
+  `anim::limb::World::drawn` (`npc_world.cpp` sets it for anybody seated). Every build and the soldier's own body (a scaled
+  person on build 0) get it. Measured offline (audit "Seated", all as drawn, before the limb guard, lowest pelvis / thigh skin
+  against the soldier's in sit_idle): dominic -14.9 -> -5.5 cm, lani -10.8 -> -2.1, grace -10.9 -> -4.3, kelvin -10.8 -> -5.5,
+  victor -9.3 -> -4.5, jorge -9.2 -> -1.6, omari -7.4 -> -1.1; the soles stay where they were (within 0.2 cm). What is left is
+  flesh (thicker thighs than the soldier's): the limb guard's. `VIBE_NO_SEAT_RULE=1`: as before. Not done: a STANDING scaled
+  person's held hands (a counter's top at 1.0 m is 5 cm low for somebody drawn at 0.95: the bartender's own rule handles hers).
+- **The MakeHuman women's arms on the soldier's lines** (`tools/character/make_people.py make_build`). A build's joints are
+  MPFB's rig fitted to that body; the women's forearms hang 6.4 - 7.5 degrees off the soldier's (upper arms 1.7), so the clips'
+  elbow hinge was 7 degrees off their bones' bend plane and 2.7 / 2.1 off square. The export now turns a build's upper arm and
+  forearm onto the soldier's directions at their own lengths (smallest arcs, the hand carried along; the clavicle stays) and
+  the skin with them by its weights BEFORE the garments are fitted - when a build is more than 3 degrees off (the men: 0.3 -
+  0.9, untouched: their files come out byte-identical). After: hinge 1.5 / 0.0 off square, 2 degrees off the bones' plane, rest
+  bend 46 - the soldier's own numbers. The skin's own crease against the clip's hinge stays 13 - 21 degrees - the soldier's is
+  20 - 22: that is the MakeHuman arm mesh, not the bones. **Their eye joints**: the soldier's stood 0.6 cm behind the cornea
+  of the women's heads; a female build's are 0.6 cm further back - the eyeball's centre (1.2 cm behind the cornea). Re-exported:
+  the 72 `people_body_*_b3 / _b4 / _b5*` files (`... make_people.py -- <mh_assets> <out> bodies`, 4 minutes).
+- **A MetaHuman's shoulder pivot on the arm's own line** (`make_mh_people.py` "THE SHOULDER'S PIVOT"). Why three differed:
+  Mateo's is the BODY (broad shoulders, slim arms: the creator's upper arm joint stands 2.4 cm above and outside the bare
+  arm's centre line; everybody else 0.2 - 1.1 cm). Kelvin's and Asha's are their CLOTHES: the audit sees a sleeve as arm (it
+  hangs under the arm), and their bare upper arms are not in the export at all. The cook now measures on the bare body only
+  and moves the joint onto the line when it is more than 1.5 cm off (at most 4): Mateo, both sides (audit: 3.0 - 3.4 -> 0.9 cm,
+  no flags; his upper arm's rest turn 6.0 -> 1.8 degrees). A body whose arm is under a garment is left as made and the cook
+  log says so. `--no-shoulder-fix`: as made.
+- **A ragdoll on the body's own joints** (`people/ragdoll.cpp corpse_spawn` "ON ITS OWN JOINTS", `ragdoll_joints.h box_shift`,
+  test "[ragdoll]"). The parts were made between the SOLDIER's joints and the fallen pose carried onto the build afterwards:
+  the drawn flesh was not where the parts held it up. Now the pose is carried onto the build's joints once, at the moment of
+  death; the capsules run between its own joints, the joint ranges use its own rest directions, what the physics gives back
+  is written without carrying (`body_push_pose(keep, build, on_build)`), and each box (pelvis, trunk, skull, hands, feet) is
+  moved by where the limb guard measured this body's flesh against its own joint, minus the soldier's (the MetaHuman trunk:
+  its spine runs through the middle, the soldier's along the back). `VIBE_RAG_SOLDIER_JOINTS=1`: as before.
+- **A free arm round the body's own trunk** (`build_fit.h Trunk / clear_target`, in `fit_pose`; the trunks from the limb
+  guard's pelvis / belly / chest slabs: `LimbGuardState::trunk`). An arm that is held to nothing is swung out - the elbow about
+  the shoulder, then the wrist about the elbow - until each is as far outside this body's trunk, in the trunk's own measure, as
+  the clip's is outside the soldier's, and never less than an arm's thickness outside its side; out only, near the trunk
+  only, at most 8 cm a joint. Limb-in-body depth before the guard (`vibe_animbench builds_fit`, mean cm over 277 clips /
+  clips over 1 cm): MetaHuman woman 6.15 / 236 -> 4.03 / 229, MetaHuman man 4.29 / 227 -> 3.44 / 222, curvy 3.07 / 183 -> 2.60 /
+  172, heavy 2.82 / 173 -> 2.35 / 141, woman 2.67 -> 2.36, slender 2.61 -> 2.33, average man 2.21 -> 2.03, slim 1.94 -> 1.81.
+  What is left is mostly not the trunk (an arm in a thigh, hands in each other) and the forearm's middle between the two
+  joints: the limb guard's. `VIBE_NO_ARM_CLEAR=1`: without.
+
 ## Water round (2026-12-08, agent "water"): the river's racing waves, the beach's breakers, tyre-mark relief
 
 - **The river's waves raced sideways (2026-12-08; the owner: "a wave effect that is moving super quickly ... sideways ... not

@@ -100,6 +100,12 @@ void VulkanEngine::init_limb_guard() {
         const anim::limb::Skeleton sk{ names, parents, heads, tails };
         if (!anim::limb::fit_body(spec, mv, sk, G.body[b], &why)) { log::warnf("[limbguard] build %d: %s", b, why.c_str()); continue; }
         const anim::limb::Body& B = G.body[b];
+        {      // (the trunk for build_fit's free arms: pelvis, belly, chest - parts 0..2)
+            glm::vec3 c[3]; float hw[3], hd[3];
+            for (int i = 0; i < 3; ++i) { c[i] = B.rest[i].c; hw[i] = B.rest[i].h[0] + B.rest[i].r; hd[i] = B.rest[i].r; }
+            const int jh = body_bone("Hips"), js = body_bone("Spine"), j2 = body_bone("Spine2"), jn = body_bone("Neck");
+            if (B.parts >= 3 && jh >= 0 && js >= 0 && j2 >= 0 && jn >= 0) G.trunk[b] = build_fit::trunk_of(c, hw, hd, heads[size_t(jh)], heads[size_t(js)], heads[size_t(j2)], heads[size_t(jn)]);
+        }
         log::infof("[limbguard] build %d: chest %.2f x %.2f m, belly %.2f x %.2f, upper arm r %.3f, forearm %.3f, thigh %.3f, shin %.3f",
                    b, 2.0f * (B.rest[2].h[0] + B.rest[2].r), 2.0f * B.rest[2].r, 2.0f * (B.rest[1].h[0] + B.rest[1].r), 2.0f * B.rest[1].r,
                    B.rest[5].r, B.rest[6].r, B.rest[11].r, B.rest[12].r);

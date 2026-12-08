@@ -2650,6 +2650,7 @@ void VulkanEngine::npc_pose(float dt) {
         // in - this place's stool, counter, table, desk, sunbed or car seat, as simple boxes where the place has them
         anim::limb::World lw;
         lw.weight = a.lod < 3 ? limb_guard_weight(glm::vec3(rf.model[3]) + glm::vec3(0.0f, 0.9f, 0.0f)) : 0.0f;
+        if (a.lod < 3 && (a.seated || in.action_warp)) lw.drawn = people_look(a.person, a.dress).height;      // (on a seat: the drawn hips on it - build_fit.h seat_shift)
         if (lw.weight > 0.0f) {
             const PersonLook L = people_look(a.person, a.dress);
             limbworld::Into to{ glm::inverse(rf.model * glm::scale(glm::mat4(1.0f), glm::vec3(L.width, L.height, L.width))) };

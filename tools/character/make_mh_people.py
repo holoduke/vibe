@@ -416,6 +416,63 @@ S = CANON[CI["LeftEye"]][2].y / eye_h           # this person's eyes at the sold
 log(f"eye height {eye_h:.4f} m, scale to the canonical model {S:.4f}")
 
 
+# ------------------------------------------------------------------ THE SHOULDER'S PIVOT ON THE ARM'S OWN LINE (2026-12-08, the
+# skeleton audit). The creator places the upper arm joint by the body's skeleton proportions; on a build with broad shoulders
+# and slim arms (Mateo) it stands 2.4 cm off the upper arm's centre line (out and up, in the top of the deltoid) where every
+# other body's is within 0.2 - 1.1 cm: the arm turns about a point outside itself - raised, the whole arm shifts by that.
+# Measured on the BARE body (sections across the upper arm at 25 .. 75 % of the bone, their centres' line carried back to the
+# joint) - never on clothes: a sleeve hangs under the arm and reads as an offset the body does not have (Kelvin's T-shirt,
+# Asha's top: 2.2 - 2.6 cm in the audit, their arms under the cloth are not in the export). Off by more than 1.5 cm, the
+# joint is moved onto the line (at most 4 cm); the elbow stays, the skin keeps its weights (a pivot only).
+def arm_line_offset(s):
+    ob = BODY[min(BODY)]
+    a, b = np.array(JW[f"upperarm_{s}"]), np.array(JW[f"lowerarm_{s}"])
+    d = b - a
+    L = float(np.linalg.norm(d))
+    d /= L
+    gname = {g.index: g.name for g in ob.vertex_groups}
+    trunk = ("spine", "clavicle", "pelvis", "thigh", "neck", "head", "breast", "pec", "scap", "lat")
+    P = []
+    for v in ob.data.vertices:
+        best, bw = "", 0.0
+        for g in v.groups:
+            if g.weight > bw:
+                best, bw = gname[g.group], g.weight
+        if not any(w in best for w in trunk):
+            P.append(ob.matrix_world @ v.co)
+    P = np.array(P)
+    t = (P - a) @ d
+    perp = P - a - np.outer(t, d)
+    near = np.linalg.norm(perp, axis=1) < 0.10
+    cs, ts = [], []
+    for k in range(6):
+        t0 = L * (0.25 + 0.1 * k)
+        m = near & (np.abs(t - t0) < 0.012)
+        if m.sum() < 8:
+            continue
+        q = perp[m]
+        cs.append((q.max(axis=0) + q.min(axis=0)) * 0.5)
+        ts.append(t0)
+    if len(cs) < 4:
+        return None                              # (the arm is under a garment: not in the export)
+    A = np.vstack([np.array(ts), np.ones(len(ts))]).T
+    return -np.linalg.lstsq(A, np.array(cs), rcond=None)[0][1]      # (the joint minus the line at the joint; across the bone)
+
+
+for s in ("l", "r"):
+    off = arm_line_offset(s)
+    if off is None:
+        log(f"shoulder {s}: the upper arm's skin is not in the body export (under a garment) - joint as made")
+        continue
+    n = float(np.linalg.norm(off))
+    if n > 0.015 and "--no-shoulder-fix" not in FLAGS:
+        move = off * (min(n, 0.04) / n)
+        JW[f"upperarm_{s}"] = JW[f"upperarm_{s}"] - Vector(move)
+        log(f"shoulder {s}: the joint was {n * 100:.1f} cm off the bare arm's centre line ({off[0] * 100:+.1f} {off[1] * 100:+.1f} {off[2] * 100:+.1f} cm) - moved onto it")
+    else:
+        log(f"shoulder {s}: {n * 100:.1f} cm off the bare arm's centre line - as made")
+
+
 def jpos(name):
     return Vector(to_game(JW[name])) * S
 

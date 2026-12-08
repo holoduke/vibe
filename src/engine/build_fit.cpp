@@ -55,20 +55,76 @@ float reach(std::span<glm::mat3> R, std::span<glm::vec3> P, const Limb& l, glm::
     return glm::length(moved);
 }
 
+namespace {
+float sstep(float a, float b, float x) { const float t = std::clamp((x - a) / (b - a), 0.0f, 1.0f); return t * t * (3.0f - 2.0f * t); }
+// (the trunk's middle and half sizes at the height y: pelvis below the Spine joint, belly, chest above Spine2)
+void trunk_at(const Trunk& t, float y, glm::vec2& c, glm::vec2& ab) {
+    const float k1 = sstep(-0.06f, 0.06f, y), k2 = sstep(t.y_chest - 0.06f, t.y_chest + 0.06f, y);
+    auto at = [&](float p, float b, float ch) { return glm::mix(glm::mix(p, b, k1), ch, k2); };
+    c = glm::vec2(at(t.c[0].x, t.c[1].x, t.c[2].x), at(t.c[0].z, t.c[1].z, t.c[2].z));
+    ab = glm::max(glm::vec2(at(t.a[0], t.a[1], t.a[2]), at(t.b[0], t.b[1], t.b[2])), glm::vec2(0.02f));
+}
+}  // namespace
+
+float trunk_rho(const Trunk& t, glm::vec3 q) {
+    glm::vec2 c, ab;
+    trunk_at(t, q.y, c, ab);
+    return glm::length((glm::vec2(q.x, q.z) - c) / ab);
+}
+
+glm::vec3 clear_target(const Trunk& clip, const Trunk& own, glm::vec3 q_clip, glm::vec3 q_own, float most) {
+    if (!clip.ok || !own.ok) return q_own;
+    glm::vec2 c, ab;
+    trunk_at(own, q_own.y, c, ab);
+    // (and never inside its own trunk: the joint's middle an arm's thickness outside the side)
+    const float clip_rho = trunk_rho(clip, q_clip), have = trunk_rho(own, q_own);
+    const float want = std::max(clip_rho, 1.0f + own.arm_r / std::max(std::min(ab.x, ab.y), 0.05f));
+    // (near the trunk only: beside or before it - not over the shoulders, not under the hips, not at arm's length)
+    const float w = (1.0f - sstep(1.4f, 2.4f, clip_rho)) * sstep(clip.y_low - 0.10f, clip.y_low, q_clip.y) * (1.0f - sstep(clip.y_top, clip.y_top + 0.12f, q_clip.y));
+    if (w <= 0.0f || have >= want || have < 1e-3f) return q_own;
+    glm::vec2 d = (glm::vec2(q_own.x, q_own.z) - c) * (w * (want / have - 1.0f));
+    if (const float l = glm::length(d); l > most) d *= most / l;
+    return glm::vec3(q_own.x + d.x, q_own.y, q_own.z + d.y);
+}
+
 float fit_pose(std::span<glm::mat3> R, std::span<glm::vec3> Pb, std::span<const glm::vec3> P, std::span<const glm::vec3> rest,
-               std::span<const glm::vec3> g, const Limbs& L, const float hand_w[2]) {
+               std::span<const glm::vec3> g, const Limbs& L, const float hand_w[2], float drawn, float seat) {
     const int n = int(std::min({ R.size(), Pb.size(), P.size(), rest.size(), g.size() }));
     float most = 0.0f;
     for (int s = 0; s < 2; ++s) {
         const int a = L.legs[s].end;
         if (a < 0 || a >= n) continue;
-        const glm::vec3 t = foot_target(Pb[size_t(a)], g[size_t(a)].y, P[size_t(a)].y, rest[size_t(a)].y);
+        const glm::vec3 t = foot_target(Pb[size_t(a)], g[size_t(a)].y, P[size_t(a)].y, rest[size_t(a)].y, 0.08f, drawn, seat);
         most = std::max(most, reach(R, Pb, L.legs[s], t, 1.0f, L.below[s]));
     }
     for (int s = 0; s < 2; ++s) {
         const int h = L.arms[s].end;
         if (h < 0 || h >= n || !hand_w || hand_w[s] <= 0.0f) continue;
-        most = std::max(most, reach(R, Pb, L.arms[s], P[size_t(h)], hand_w[s], L.below[2 + s]));
+        most = std::max(most, reach(R, Pb, L.arms[s], glm::mix(P[size_t(h)], P[size_t(h)] / std::max(drawn, 0.5f), seat), hand_w[s], L.below[2 + s]));
+    }
+    // a free arm round this body's own trunk (see Trunk): the elbow about the shoulder, then the wrist about the elbow
+    if (L.trunk_clip && L.trunk_own && L.trunk_clip->ok && L.trunk_own->ok && L.spine >= 0 && L.spine < n && L.chest >= 0 && L.chest < n) {
+        const glm::mat3 Rt = R[size_t(L.chest)], Rti = glm::transpose(Rt);          // (the same turn for the clip and the build)
+        const glm::vec3 oc = P[size_t(L.spine)], ob = Pb[size_t(L.spine)];
+        for (int s = 0; s < 2; ++s) {
+            const Limb& l = L.arms[s];
+            const float f = 1.0f - (hand_w ? std::clamp(hand_w[s], 0.0f, 1.0f) : 0.0f);
+            if (f <= 0.0f || l.root < 0 || l.mid < 0 || l.end < 0 || l.root >= n || l.mid >= n || l.end >= n) continue;
+            const int piv[2] = { l.root, l.mid }, tip[2] = { l.mid, l.end };
+            for (int k = 0; k < 2; ++k) {
+                const glm::vec3 qo = Rti * (Pb[size_t(tip[k])] - ob);
+                const glm::vec3 qt = glm::mix(qo, clear_target(*L.trunk_clip, *L.trunk_own, Rti * (P[size_t(tip[k])] - oc), qo), f);
+                if (glm::distance(qt, qo) < 1e-5f) continue;
+                const glm::vec3 a = Pb[size_t(piv[k])];
+                const glm::mat3 A = arc(Pb[size_t(tip[k])] - a, ob + Rt * qt - a);
+                auto turn = [&](int j) { R[size_t(j)] = A * R[size_t(j)]; Pb[size_t(j)] = a + A * (Pb[size_t(j)] - a); };
+                R[size_t(piv[k])] = A * R[size_t(piv[k])];
+                if (k == 0) turn(l.mid);
+                turn(l.end);
+                for (int j : L.below[2 + s]) if (j >= 0 && j < n) turn(j);
+                most = std::max(most, glm::distance(qt, qo));
+            }
+        }
     }
     return most;
 }

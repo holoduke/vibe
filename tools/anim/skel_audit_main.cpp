@@ -151,12 +151,9 @@ bool load_person(const Skel& sk, Person& p, const std::string& body, const std::
 // ---------------------------------------------------------------- posing (player_body.cpp body_push_pose)
 struct Pose { std::vector<glm::mat3> R; std::vector<glm::vec3> P; std::vector<glm::vec4> rows; };
 
-// THE PROPOSED SEAT RULE (not in the game; build/trshot/skel_fixes.patch puts it in build_fit.h): how seated a pose is -
-// the hips low against their rest height and the trunk upright (the builds table's test, made smooth)
+// THE SEAT RULE (engine/build_fit.h seat_shift, player_body.cpp body_push_pose): seated, the whole body is moved so that
+// its drawn hips are where the pose's are. g_seat_fix off: the pose as it was before the rule (to compare).
 bool g_seat_fix = false;
-float seated_weight(float hips_share, float upright) {
-    return glm::smoothstep(0.80f, 0.70f, hips_share) * glm::smoothstep(0.45f, 0.65f, upright);
-}
 
 void pose_person(const Skel& sk, const Person& p, std::span<const glm::mat3> Rc, std::span<const glm::vec3> Pc, Pose& out, float hand_w = 0.0f) {
     const int J = sk.J;
@@ -168,12 +165,10 @@ void pose_person(const Skel& sk, const Person& p, std::span<const glm::mat3> Rc,
         const glm::vec3 beyond = Pc[size_t(j)] - Pc[size_t(q)] - Rc[size_t(q)] * (sk.rest[size_t(j)] - sk.rest[size_t(q)]);
         out.P[size_t(j)] = out.P[size_t(q)] + Rc[size_t(q)] * (p.g[size_t(j)] - p.g[size_t(q)]) + beyond;
     }
-    if (g_seat_fix && p.group != "soldier") {      // (the proposed seat rule, build/trshot/skel_fixes.patch: seated, the hips' own height difference is not carried)
-        const int h = sk.bone("Hips"), n = sk.bone("Neck");
-        const glm::vec3 up_v = Pc[size_t(n)] - Pc[size_t(h)];
-        const float w = seated_weight(Pc[size_t(h)].y / std::max(sk.rest[size_t(h)].y, 0.1f), up_v.y / std::max(glm::length(up_v), 1e-4f));
-        const float dy = w * (p.g[size_t(h)].y - sk.rest[size_t(h)].y);
-        for (glm::vec3& x : out.P) x.y -= dy;
+    if (g_seat_fix && p.group != "soldier") {
+        const size_t h = size_t(sk.bone("Hips"));
+        const glm::vec3 d = build_fit::seat_shift(Pc[h], out.P[h], p.s, 1.0f);
+        for (glm::vec3& x : out.P) x += d;
     }
     if (p.group != "soldier") {
         build_fit::Limbs L;
@@ -189,7 +184,7 @@ void pose_person(const Skel& sk, const Person& p, std::span<const glm::mat3> Rc,
             L.below[k] = below[k];
         }
         const float hw[2] = { hand_w, hand_w };
-        build_fit::fit_pose(out.R, out.P, Pc, sk.rest, p.g, L, hw);
+        build_fit::fit_pose(out.R, out.P, Pc, sk.rest, p.g, L, hw, g_seat_fix ? p.s : 1.0f, g_seat_fix ? 1.0f : 0.0f);
     }
     {      // the human joint ranges (the last step on the drawn pose)
         static const anim::limits::Table T = anim::limits::runtime_table();
@@ -866,6 +861,8 @@ int main(int argc, char** argv) {
     std::string md_seat;
     {
         const Sel S_seat = sel_of(sk, { hips, up[0], up[1] });
+        const Sel S_feet = sel_of(sk, { foot[0], foot[1] }, true);
+        std::vector<float> sole_s(8, 0.0f);
         std::vector<int> seat_clips;
         for (const char* n : { "sit_idle", "bar_sit", "table_talk" }) if (const int c = sk.rt->find_clip(n); c >= 0) seat_clips.push_back(c);
         std::vector<float> low_s(seat_clips.size(), 0.0f);
@@ -884,11 +881,14 @@ int main(int argc, char** argv) {
                     g_seat_fix = fix == 1;
                     Pose pq;
                     pose_person(sk, p, R0, P0, pq);
-                    float low = 1e9f;
+                    float low = 1e9f, sole = 1e9f;
+                    for (size_t v = 0; v < p.body.pos.size(); ++v)
+                        if (p.body.dom[v] != 255 && S_feet.on[p.body.dom[v]]) sole = std::min(sole, skin(p.body, v, pq.rows).y);
+                    if (i == 0 && !fix) sole_s[c] = sole;
                     for (size_t v = 0; v < p.body.pos.size(); ++v)
                         if (p.body.dom[v] != 255 && S_seat.on[p.body.dom[v]]) low = std::min(low, skin(p.body, v, pq.rows).y);
                     if (i == 0 && !fix) low_s[c] = low;
-                    std::snprintf(b, sizeof(b), fix ? "%+.1f | " : "%+.1f (drawn %+.1f) | ", double((low - low_s[c]) * 100), double((low * p.s - low_s[c]) * 100));
+                    std::snprintf(b, sizeof(b), "%+.1f (sole %+.1f) | ", double((low * p.s - low_s[c]) * 100), double((sole * p.s - sole_s[c]) * 100));
                     row += b;
                 }
                 g_seat_fix = false;
@@ -897,7 +897,7 @@ int main(int argc, char** argv) {
             md_seat += row + b;
         }
         std::string head = "| body | height cm |", sep = "|---|---:|";
-        for (int c : seat_clips) { head += " " + sk.rt->clip(c).name + " now | " + sk.rt->clip(c).name + " with the seat rule |"; sep += "---|---:|"; }
+        for (int c : seat_clips) { head += " " + sk.rt->clip(c).name + " before | " + sk.rt->clip(c).name + " with the seat rule |"; sep += "---|---|"; }
         md_seat = head + " hip joint vs soldier's |\n" + sep + "---:|\n" + md_seat;
     }
 
@@ -947,7 +947,7 @@ int main(int argc, char** argv) {
     md += "\n## Lengths (cm drawn, in brackets % of height)\n\nShoulder pivot vs chest: the shoulder joint's distance from the middle minus the chest's half width 10 cm under it (+: the pivot is outside the chest wall). Elbow along: the joint against where the mesh's upper arm and forearm centre lines cross (+ toward the hand). Ankle over sole: the joint's height over the lowest skin of the foot. Knee height: % of height.\n\n";
     md += "| body side | upper arm | forearm | wrist to fingertip | shoulder pivot vs chest | elbow along | thigh | shin | ankle over sole | knee height % |\n|---|---|---|---:|---:|---|---|---|---|---:|\n" + md_len;
     md += "\n## Seated (cm): the lowest skin of the pelvis and thighs against the soldier's in the same seated pose (+ = higher, over the seat; - = sunk in)\n\n"
-          "Now: the body as body_push_pose poses it (build_fit, the joint ranges), before the limb guard (which lifts a body out of a seat it is told of, within 30 m and on screen). Drawn: times the drawn scale about the floor - only if the game puts the hips on the seat before the scale. With the seat rule: the proposed change (skel_fixes.patch) - seated, the root does not carry the build's own hip height difference; build_fit then bends the legs to the floor.\n\n" + md_seat;
+          "All numbers as DRAWN (the body times its drawn scale about the model's origin, the floor in these clips), before the limb guard. Before: the pose carried onto the build with its own hip height and the drawn scale (until 2026-12-08). With the seat rule (build_fit.h seat_shift): the drawn hips on the seat, the legs bent to the floor. Sole: the lowest skin of the feet against the soldier's (+ = over the floor, - = in it).\n\n" + md_seat;
     const std::string path = out + "/skel_audit_tables.md";
     if (FILE* f = std::fopen(path.c_str(), "wb")) { std::fwrite(md.data(), 1, md.size(), f); std::fclose(f); }
     std::printf("wrote %s and %zu sheets\n", path.c_str(), people.size());

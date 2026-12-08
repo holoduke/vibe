@@ -64,3 +64,20 @@ TEST_CASE("build fit: the foot's target", "[buildfit]") {
     CHECK(t.z == 0.3f);
     CHECK_THAT(build_fit::foot_target(glm::vec3(0.0f), 0.5f, 0.0f, 0.0f).y, WithinAbs(0.08, 1e-6));      // (at most 8 cm)
 }
+
+TEST_CASE("build fit: seated - the drawn hips on the seat, the drawn ankle on the floor", "[buildfit]") {
+    // the clip's hips on a seat 0.55 m up (model space, the floor at 0); the build's own hips came out 8 cm lower, and the
+    // body is drawn at 0.9 of its size about the origin
+    const glm::vec3 clip_hips(0.02f, 0.55f, 0.08f), build_hips(0.02f, 0.47f, 0.08f);
+    const float drawn = 0.9f;
+    const glm::vec3 d = build_fit::seat_shift(clip_hips, build_hips, drawn, 1.0f);
+    CHECK_THAT(glm::distance((build_hips + d) * drawn, clip_hips), WithinAbs(0.0, 1e-5));
+    CHECK(build_fit::seat_shift(clip_hips, build_hips, drawn, 0.0f) == glm::vec3(0.0f));      // (standing: nothing)
+    CHECK_THAT(build_fit::seat_shift(clip_hips, build_hips, 1.0f, 1.0f).y, WithinAbs(0.08, 1e-6));      // (drawn as made: the hip height difference only)
+    // the clip's ankle on a ring 0.25 m over the soldier's rest ankle; the build's rest ankle 0.10 m up: drawn, its ankle
+    // is on the ring at its own (drawn) height
+    const glm::vec3 t = build_fit::foot_target(glm::vec3(0.0f, 0.50f, 0.0f), 0.10f, 0.33f, 0.08f, 0.08f, drawn, 1.0f);
+    CHECK_THAT(t.y * drawn, WithinAbs(0.25 + 0.10 * 0.9, 1e-5));
+    // (seated the leg may move by up to 25 cm; standing by 8)
+    CHECK_THAT(build_fit::foot_target(glm::vec3(0.0f, 1.0f, 0.0f), 0.0f, 0.0f, 0.0f, 0.08f, 1.0f, 1.0f).y, WithinAbs(0.75, 1e-6));
+}

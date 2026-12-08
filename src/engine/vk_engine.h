@@ -1538,7 +1538,7 @@ private:
     int           body_palette_ = -1;                 // the local body: its first row this frame
     int           body_palette_prev_ = -1;            //   ... and last frame (-1: none)
     std::vector<glm::vec4> body_rows_;
-    int  body_push_pose(std::vector<glm::vec4>* keep = nullptr, int build = 0);     // body_R_ / body_P_ -> palette (on a build's joints: people.h); first row, or -1 when full
+    int  body_push_pose(std::vector<glm::vec4>* keep = nullptr, int build = 0, bool on_build = false);     // body_R_ / body_P_ -> palette (on a build's joints: people.h); first row, or -1 when full
     int  people_body_build(uint32_t person, uint8_t dress) const;    // which build somebody is drawn and posed on (0 when its meshes are missing)
     int  player_build_ = 0;                                          // the local player's body: 0 the soldier, or a MetaHuman's build (settings player_mh; state/people.h kBuildMh)
     bool metahumans_available() const;                               // the MetaHuman files are there (assets/people_mh: player_body.cpp init_people)
@@ -1637,6 +1637,7 @@ private:
         glm::vec3 origin{0.0f};
         std::vector<glm::mat3> R0;                     // per bone at the moment of death (world)
         std::vector<glm::vec3> P0;                     //   (relative to origin)
+        bool      on_build = false;                    // P0 are the body's OWN joints (its build's: ragdoll.cpp "on its own joints"), not the soldier's
         glm::quat q0[kCorpseParts]{};
         glm::vec3 p0[kCorpseParts]{};
         glm::mat4 eye0{1.0f};                          // the head's frame then

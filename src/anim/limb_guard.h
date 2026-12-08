@@ -105,6 +105,8 @@ struct World {
     bool  free_feet = false;             // the feet may be moved (seated, lying): standing feet stay where they are
     uint8_t skip_arms = 0;               // arms left alone (1 left, 2 right): a hand on a rifle, on what it carries
     float weight = 1.0f;                 // 0 .. 1: how much of the correction is applied (near people 1, far 0)
+    float drawn = 1.0f;                  // the height the body is drawn at against the pose's model space (a person's look: the engine
+                                         // draws model * scale) - a seated body is set on its seat by it (engine/build_fit.h seat_shift)
     void add(const Shape& s, uint8_t t) { if (n < kMax) { shape[n] = s; touch[n] = t; ++n; } }
 };
 constexpr uint8_t kArms = 1, kLegs = 2, kCarry = 4;

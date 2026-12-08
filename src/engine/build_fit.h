@@ -13,6 +13,7 @@
 // No Vulkan, no engine: tests/test_build_fit.cpp "[buildfit]".
 #include <glm/glm.hpp>
 
+#include <algorithm>
 #include <span>
 
 namespace vibe::build_fit {
@@ -26,17 +27,65 @@ float reach(std::span<glm::mat3> R, std::span<glm::vec3> P, const Limb& l, glm::
 
 // The foot's target: the build's ankle (Pb_end) at the height over its own rest height (g_y) that the clip's ankle
 // has over the soldier's (clip_y - rest_y); the correction is at most `most` metres (a limb never jumps).
-inline glm::vec3 foot_target(glm::vec3 Pb_end, float g_y, float clip_y, float rest_y, float most = 0.08f) {
-    const float e = (g_y + (clip_y - rest_y)) - Pb_end.y;
+// SEATED (seat 0..1, drawn = the body's drawn height scale; see seat_shift): the clip's height over the soldier's is a
+// place in the world - the floor, a stool's ring - so it is divided by the drawn scale, and the leg may move further
+// (the whole body was lifted onto the seat: up to 25 cm).
+inline glm::vec3 foot_target(glm::vec3 Pb_end, float g_y, float clip_y, float rest_y, float most = 0.08f, float drawn = 1.0f, float seat = 0.0f) {
+    const float k = 1.0f + seat * (1.0f / std::max(drawn, 0.5f) - 1.0f);
+    const float e = (g_y + (clip_y - rest_y) * k) - Pb_end.y;
+    most += seat * 0.17f;
     return glm::vec3(Pb_end.x, Pb_end.y + glm::clamp(e, -most, most), Pb_end.z);
 }
+
+// SEATED (2026-12-08, the skeleton audit: docs/ARCHITECTURE.md "Seated bodies"). A seat holds the buttocks, not the feet.
+// The pose's hips (clip_hips, model space) are where the seat is; the body is drawn at `drawn` times its size about the
+// model's origin, and a build's hips stand at their own height (build_hips: shorter legs put them lower - right
+// standing, wrong on a seat). The whole build is moved by this so that its DRAWN hips are on the seat: `seat` 0..1 is
+// how far the pose is on a seat (the engine knows: the seat pose, a seated loop, sitting down / getting up).
+// Carried instead (until this rule), a MetaHuman with hips 5 - 8.5 cm under the soldier's sat 7 - 14 cm deep in the seat
+// and a small one (drawn 0.88) another 5 - 12 cm. fit_pose then puts the feet back on the floor.
+inline glm::vec3 seat_shift(glm::vec3 clip_hips, glm::vec3 build_hips, float drawn, float seat) {
+    return (clip_hips / std::max(drawn, 0.5f) - build_hips) * std::clamp(seat, 0.0f, 1.0f);
+}
+
+// A FREE ARM ROUND THE BODY'S OWN TRUNK (2026-12-08, the skeleton audit: "forearms in the bellies"). The clips' arm
+// paths were made round the soldier's trunk; on a wider or deeper trunk the same path runs through the flesh, and the
+// limb guard had to push it all out afterwards. Here an arm that is NOT held to anything (hand_w 0) is swung out
+// first: the elbow, then the wrist, as far outside the build's trunk - in the trunk's own measure, 1 on its side - as
+// the clip's is outside the soldier's. Out only (a slimmer body keeps the clip's arms), only near the trunk, at most
+// 8 cm a joint, smooth in everything; the upper arm turns about the shoulder, the forearm about the elbow.
+struct Trunk {                         // a body's trunk at rest against its own Spine joint (rest axes: x right, y up, z)
+    glm::vec3 c[3]{};                  // pelvis, belly, chest: each slab's middle minus the Spine joint
+    float a[3]{}, b[3]{};              // their half widths (x) and half depths (z)
+    float y_chest = 0.2f;              // the Spine2 joint's height over the Spine joint (belly below, chest above)
+    float y_top = 0.45f, y_low = -0.3f;// the Neck joint's and the hips' underside: outside these the trunk is not beside the arm
+    float arm_r = 0.04f;               // half a forearm's thickness
+    bool ok = false;
+};
+// (from the limb guard's three trunk slabs of a body at rest - middles, half widths, half depths - and its joints)
+inline Trunk trunk_of(const glm::vec3 c[3], const float half_w[3], const float half_d[3], glm::vec3 hips, glm::vec3 spine, glm::vec3 spine2, glm::vec3 neck) {
+    Trunk t;
+    for (int i = 0; i < 3; ++i) { t.c[i] = c[i] - spine; t.a[i] = half_w[i]; t.b[i] = half_d[i]; }
+    t.y_chest = spine2.y - spine.y; t.y_top = neck.y - spine.y; t.y_low = hips.y - spine.y - 0.12f;
+    t.ok = half_w[1] > 0.02f && half_d[1] > 0.02f && half_w[2] > 0.02f && half_d[2] > 0.02f && half_w[0] > 0.02f && half_d[0] > 0.02f;
+    return t;
+}
+// How far outside the trunk the point q is (q minus the Spine joint, rest axes): 1 on its side, 2 as far out again.
+float trunk_rho(const Trunk& t, glm::vec3 q);
+// Where the build's joint (q_own) goes so that it is as far outside its trunk as the clip's (q_clip) is outside the soldier's.
+glm::vec3 clear_target(const Trunk& clip, const Trunk& own, glm::vec3 q_clip, glm::vec3 q_own, float most = 0.08f);
 
 // The whole pose: both legs to their feet's targets, both arms to the clip's wrists by hand_w[side] (0 = free).
 // R, Pb: the build's pose (in place); P, rest: the clip's joints and the soldier's at rest; g: the build's at rest.
 // legs / arms: {hip, knee, ankle} / {shoulder, elbow, wrist}; below[0..1] the joints under the ankles, [2..3] under
 // the wrists. Returns the largest move (m).
-struct Limbs { Limb legs[2], arms[2]; std::span<const int> below[4]; };
+// drawn, seat: see seat_shift - seated, the feet's and the held hands' places are the world's (divided by the drawn scale).
+struct Limbs {
+    Limb legs[2], arms[2]; std::span<const int> below[4];
+    int spine = -1, chest = -1;                                  // the Spine and Spine2 joints, and the two trunks (the clip's body, this one):
+    const Trunk *trunk_clip = nullptr, *trunk_own = nullptr;     // a free arm is kept round this body's own trunk (nullptr: not)
+};
 float fit_pose(std::span<glm::mat3> R, std::span<glm::vec3> Pb, std::span<const glm::vec3> P, std::span<const glm::vec3> rest,
-               std::span<const glm::vec3> g, const Limbs& L, const float hand_w[2]);
+               std::span<const glm::vec3> g, const Limbs& L, const float hand_w[2], float drawn = 1.0f, float seat = 0.0f);
 
 }  // namespace vibe::build_fit

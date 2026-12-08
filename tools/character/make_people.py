@@ -37,7 +37,7 @@ import numpy as np
 import os
 import struct
 import sys
-from mathutils import Vector
+from mathutils import Quaternion, Vector
 from mathutils.kdtree import KDTree
 
 argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
@@ -1225,6 +1225,61 @@ def make_build(k, female, mac):
         table.append((OUT_NAME[BONE_INDEX[b.name]], BONE_INDEX[b.parent.name] if b.parent else -1, to_game(h), to_game(t)))
     log("build %d (%s): scale %.3f, hips %.3f, shoulders %.3f apart, knees %.3f" % (
         k, "woman" if female else "man", s, J["pelvis"].z, (J["upperarm_l"] - J["upperarm_r"]).length, J["calf_l"].z))
+    # THE ARMS ON THE SOLDIER'S LINES (2026-12-08, the skeleton audit). The game puts the soldier's pose on a build by
+    # turning each bone as the clip turns the soldier's: a bone that points elsewhere at rest ends elsewhere, and the
+    # elbow's hinge (the clip's) is no longer square to the arm. The women's arms hang 5 degrees off his (elbow bent 40
+    # degrees at rest, his 46; the hinge 7 degrees off the bones' plane, 13 - 19 off the skin's crease). So the build's
+    # upper arm and forearm are turned onto the soldier's directions here, at their own lengths (smallest arcs down the
+    # chain, the hand and fingers carried by the forearm's turn; the clavicle and so the shoulder stay where the body
+    # has them), and the skin goes with its bones by the weights - before any garment is fitted, so the clothes are
+    # fitted to the body as written. Only a build that is off by more than 3 degrees (the men are within 2).
+    SJ = {b.name: RIG.matrix_world @ b.head_local for b in bones}
+    aim = {"upperarm_l": "lowerarm_l", "lowerarm_l": "hand_l", "upperarm_r": "lowerarm_r", "lowerarm_r": "hand_r"}
+    Qr, Gr = {}, {}
+    for b in bones:
+        p = b.parent.name if b.parent else None
+        qp = Qr[p] if p else Quaternion()
+        if b.name in aim:
+            d_b, d_s = qp @ (J[aim[b.name]] - J[b.name]), SJ[aim[b.name]] - SJ[b.name]
+            Qr[b.name] = d_b.normalized().rotation_difference(d_s.normalized()) @ qp
+        else:
+            Qr[b.name] = qp if p and (p in aim or Qr[p].angle > 1e-6) and b.name not in HEADGROUP else Quaternion()
+        Gr[b.name] = J[b.name].copy() if not p else Gr[p] + Qr[p] @ (J[b.name] - J[p])
+    worst = max(math.degrees(Qr[n].angle) for n in aim)
+    if worst > 3.0 and "noarms" not in argv:
+        P = np.array([tuple(mw @ v.co) for v in hm.data.vertices], np.float64)
+        moved = 0
+        for vi, gs in enumerate(CANON_GROUPS):
+            if not any(Qr[n].angle > 1e-6 for n, _ in gs):
+                continue
+            tot = sum(w for _, w in gs)
+            co, acc = Vector(P[vi].tolist()), Vector((0.0, 0.0, 0.0))
+            for n, w in gs:
+                acc += (w / tot) * (Qr[n] @ (co - J[n]) + Gr[n])
+            hm.data.vertices[vi].co = inv @ acc
+            moved += 1
+        hm.data.update()
+        for i, b in enumerate(bones):
+            if Qr[b.name].angle > 1e-6 or (b.parent and Qr[b.parent.name].angle > 1e-6):
+                h0 = J[b.name]
+                t0 = Vector((table[i][3][0] * -1.0, table[i][3][2], table[i][3][1]))          # (to_game's inverse)
+                table[i] = (table[i][0], table[i][1], to_game(Gr[b.name]), to_game(Gr[b.name] + Qr[b.name] @ (t0 - h0)))
+        log("build %d: arms turned onto the soldier's lines - upper arm %.1f / %.1f deg, forearm %.1f / %.1f deg; %d vertices moved" % (
+            k, math.degrees(Qr["upperarm_l"].angle), math.degrees(Qr["upperarm_r"].angle),
+            math.degrees((Qr["lowerarm_l"] @ Qr["upperarm_l"].inverted()).angle), math.degrees((Qr["lowerarm_r"] @ Qr["upperarm_r"].inverted()).angle), moved))
+        J = {n: Gr[n] for n in J}
+    else:
+        log("build %d: arms within %.1f deg of the soldier's lines - as made" % (k, worst))
+    # THE WOMEN'S EYES (the skeleton audit): the builds keep the soldier's head joints, and his eye joints stand 0.6 cm
+    # behind the cornea of the women's heads (people_head_8..12; 2.0 behind his own) - in front of the eyeball's centre,
+    # so a turning eye slid across its socket. Theirs go to the eyeball's centre: 0.6 cm back (Blender +y).
+    if female:
+        for i, b in enumerate(bones):
+            if b.name in ("eye.L", "eye.R"):
+                back = Vector((0.0, 0.006, 0.0))
+                J[b.name] = J[b.name] + back
+                h, t = table[i][2], table[i][3]
+                table[i] = (table[i][0], table[i][1], (h[0], h[1], h[2] + 0.006), (t[0], t[1], t[2] + 0.006))
     # the soldier's weights, vertex for vertex (the garments take theirs from these)
     for g in list(hm.vertex_groups):
         if g.name in BONE_INDEX:

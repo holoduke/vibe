@@ -24,6 +24,7 @@
 #include "engine/vk_engine/people/limb_world.h"
 #include "anim/joint_limits.h"
 #include "anim/limb_guard.h"
+#include "engine/vk_engine/state/limb_guard.h"
 #include "engine/build_fit.h"
 #include "engine/people_caps.h"
 
@@ -46,7 +47,7 @@ namespace {
 
 // A pose of the animator being written (pose_finish -> body_push_pose): how much each hand is held to a point - a build's
 // limbs are then fitted to the clip's contacts (engine/build_fit.h). Per thread: NPCs are posed on the job threads.
-struct BuildFitIn { float hand[2] = { 0.0f, 0.0f }; };
+struct BuildFitIn { float hand[2] = { 0.0f, 0.0f }; float seat = 0.0f, drawn = 1.0f; };      // (seat, drawn: build_fit.h seat_shift)
 thread_local const BuildFitIn* t_build_fit = nullptr;
 
 // THE METAHUMANS: people_mh's mode (settings; VIBE_MH), and each identity's eye height in metres when its files are there (init_people)
@@ -394,7 +395,18 @@ void VulkanEngine::pose_finish(anim::CharacterAnimator& a, const anim::Character
     }
     if (palette) {
         limb_guard_pending_ = world;            // (the limb guard, for this pose only: body_push_pose)
-        const BuildFitIn fit{ { a.hand_pin(0), a.hand_pin(1) } };
+        // (ON A SEAT - build_fit.h seat_shift: the seat pose, a seated loop, or as far as sitting down / getting up / a car's
+        //  door clip has carried the hips to the seat - the animator's own weight of that warp)
+        float seat = in.seated || (in.action_warp && in.action_warp_full && in.action_clip >= 0) ? 1.0f : 0.0f;
+        if (seat == 0.0f && in.action_warp && in.action_clip >= 0) {
+            const float dur = anim_set_.runtime->clip(in.action_clip).duration;
+            const float u = dur > 0.05f ? glm::clamp(in.action_time / dur, 0.0f, 1.0f) : 1.0f;
+            seat = u * u * (3.0f - 2.0f * u);
+            if (in.action_warp_from_start) seat = 1.0f - seat;
+        }
+        static const bool kNoSeat = std::getenv("VIBE_NO_SEAT_RULE") != nullptr;      // VIBE_NO_SEAT_RULE=1: a seated build keeps its own hip height and the drawn scale about the model's origin (as before 2026-12-08, to compare)
+        if (kNoSeat) seat = 0.0f;
+        const BuildFitIn fit{ { a.hand_pin(0), a.hand_pin(1) }, seat, world ? world->drawn : 1.0f };
         t_build_fit = &fit;
         *palette = body_push_pose(keep, build);
         limb_guard_pending_ = nullptr;
@@ -799,11 +811,13 @@ void VulkanEngine::anim_debug_overlay() {
 // whatever the pose moves it by beyond that (the hips' bob and sway over the root, a ragdoll's
 // parts pulling apart a little): the same pose, the limbs their own length, the shoulders and
 // hips their own width. On the soldier's joints this gives back the soldier's pose exactly.
-int VulkanEngine::body_push_pose(std::vector<glm::vec4>* keep, int build) {
+//
+// on_build: body_P_ are the build's own joints already (a ragdoll made on them: people/ragdoll.cpp) - nothing to carry.
+int VulkanEngine::body_push_pose(std::vector<glm::vec4>* keep, int build, bool on_build) {
     const size_t nb = std::min<size_t>(body_bones_.size(), kSkinBones);
     const std::vector<glm::vec3>* g = build > 0 && build < kPeopleBuilds && people_ && people_->build_joints[build].size() >= nb ? &people_->build_joints[build] : nullptr;
     body_Pb_.resize(nb);
-    if (g) {
+    if (g && !on_build) {
         for (size_t i = 0; i < nb; ++i) {
             const int p = body_bones_[i].parent;
             const glm::vec3& h = body_bones_[i].head;
@@ -815,7 +829,17 @@ int VulkanEngine::body_push_pose(std::vector<glm::vec4>* keep, int build) {
     } else for (size_t i = 0; i < nb; ++i) body_Pb_[i] = body_P_[i];
     // ITS OWN LIMBS TO WHAT THE CLIP TOUCHES (engine/build_fit.h; 2026-12-08): the feet on the floor as the clip has them, a
     // hand held to a grip, a carried thing or a counter where the clip's is - for a pose of the animator (pose_finish)
-    if (g && t_build_fit) {
+    // ON A SEAT (build_fit.h seat_shift; 2026-12-08, the skeleton audit): a seat holds the buttocks, not the feet - the whole
+    // body is moved so that its DRAWN hips are where the pose's are (a build's own hip height and a small person's drawn
+    // scale took them 2 - 25 cm under the seat); the legs are then bent to the floor below
+    const float seat = t_build_fit ? t_build_fit->seat : 0.0f, drawn = t_build_fit ? t_build_fit->drawn : 1.0f;
+    static const int kHips = body_bone("Hips");
+    const bool seated = seat > 0.0f && kHips >= 0 && size_t(kHips) < nb && (g || std::abs(drawn - 1.0f) > 1e-3f);
+    if (seated) {
+        const glm::vec3 d = build_fit::seat_shift(body_P_[size_t(kHips)], body_Pb_[size_t(kHips)], drawn, seat);
+        for (size_t i = 0; i < nb; ++i) body_Pb_[i] += d;
+    }
+    if ((g || seated) && t_build_fit) {
         struct Fit { build_fit::Limbs L; std::vector<int> below[4]; };
         static const Fit F = [&] {          // (once; the skeleton is the canonical one for every build)
             Fit f;
@@ -832,11 +856,18 @@ int VulkanEngine::body_push_pose(std::vector<glm::vec4>* keep, int build) {
         }();
         build_fit::Limbs L = F.L;
         for (int k = 0; k < 4; ++k) L.below[k] = F.below[k];
+        // (a free arm round this body's own trunk, not the soldier's: build_fit.h Trunk - VIBE_NO_ARM_CLEAR=1: without, to compare)
+        static const bool kArmClear = !std::getenv("VIBE_NO_ARM_CLEAR");
+        static const int kSpine = body_bone("Spine"), kChest = body_bone("Spine2");
+        if (kArmClear && g && limb_guard_ && build > 0 && build < kPeopleBuilds) {
+            L.spine = kSpine; L.chest = kChest;
+            L.trunk_clip = &limb_guard_->trunk[0]; L.trunk_own = &limb_guard_->trunk[build];
+        }
         thread_local std::vector<glm::vec3> rest;
         rest.resize(nb);
         for (size_t i = 0; i < nb; ++i) rest[i] = body_bones_[i].head;
         build_fit::fit_pose(std::span<glm::mat3>(body_R_.data(), nb), body_Pb_, std::span<const glm::vec3>(body_P_.data(), nb), rest,
-                            std::span<const glm::vec3>(g->data(), nb), L, t_build_fit->hand);
+                            g ? std::span<const glm::vec3>(g->data(), nb) : std::span<const glm::vec3>(rest), L, t_build_fit->hand, drawn, seat);
     }
     // NO LIMB INSIDE A BODY OR WHAT IT TOUCHES (people/limb_guard.cpp): the pose's turns and joints corrected in place
     if (limb_guard_pending_) limb_guard_apply(body_Pb_, build, limb_guard_pending_);

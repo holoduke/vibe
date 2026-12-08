@@ -991,6 +991,16 @@ int builds_table(const anim::AnimationSet& set, const char* out_md, const char* 
             for (int x = sk.parents[size_t(j)]; x >= 0; x = sk.parents[size_t(x)]) if (x == e) { below[k].push_back(j); break; }
         }
     build_fit::Limbs fl{ { legs[0], legs[1] }, { arms[0], arms[1] }, { below[0], below[1], below[2], below[3] } };
+    // (a free arm round each body's own trunk - build_fit.h Trunk, as player_body.cpp body_push_pose; VIBE_NO_ARM_CLEAR=1: without)
+    std::vector<build_fit::Trunk> trunks(kBenchBuilds);
+    const bool arm_clear = !std::getenv("VIBE_NO_ARM_CLEAR");
+    fl.spine = bone("Spine"); fl.chest = bone("Spine2");
+    for (int b = 0; b < kBenchBuilds; ++b) {
+        if (!bs.limb[b].ok || bs.limb[b].parts < 3 || fl.spine < 0 || fl.chest < 0) continue;
+        glm::vec3 c[3]; float hw[3], hd[3];
+        for (int i = 0; i < 3; ++i) { c[i] = bs.limb[b].rest[i].c; hw[i] = bs.limb[b].rest[i].h[0] + bs.limb[b].rest[i].r; hd[i] = bs.limb[b].rest[i].r; }
+        trunks[size_t(b)] = build_fit::trunk_of(c, hw, hd, bs.g[b][size_t(hips)], bs.g[b][size_t(fl.spine)], bs.g[b][size_t(fl.chest)], bs.g[b][size_t(neck)]);
+    }
     int clips = 0;
     for (int c = 0; c < rt.num_clips(); ++c) {
         const anim::ClipInfo& ci = rt.clip(c);
@@ -1018,7 +1028,9 @@ int builds_table(const anim::AnimationSet& set, const char* out_md, const char* 
                 Rq = R;
                 if (fit) {
                     const float hw[2] = { contact_hands ? 1.0f : 0.0f, contact_hands ? 1.0f : 0.0f };
-                    build_fit::fit_pose(Rq, Pb[size_t(b)], P, rest, bs.g[b], fl, hw);
+                    build_fit::Limbs flb = fl;
+                    if (arm_clear && b > 0) { flb.trunk_clip = &trunks[0]; flb.trunk_own = &trunks[size_t(b)]; }
+                    build_fit::fit_pose(Rq, Pb[size_t(b)], P, rest, bs.g[b], flb, hw);
                 }
                 const std::vector<glm::vec3>& g = bs.g[b];
                 const std::vector<glm::vec3>& Q = Pb[size_t(b)];

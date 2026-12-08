@@ -134,9 +134,31 @@ void VulkanEngine::corpse_spawn(const glm::mat4& model, const glm::mat4& view_in
     c->origin = glm::vec3(model[3]);
     c->R0.resize(nb);
     c->P0.resize(nb);
+    // ON ITS OWN JOINTS (2026-12-08, the skeleton audit). The pose is the soldier's (body_P_); a build is drawn with that
+    // pose carried onto ITS joints (body_push_pose). The parts were made between the soldier's joints and the fallen pose
+    // carried over afterwards: a MetaHuman's spine is 5 - 6 cm further forward in its trunk, its hips up to 8.5 cm lower,
+    // its legs shorter - the drawn flesh was not where the parts held it up (a body on its back in the ground, on its
+    // belly over it; feet and hands off the parts' ends). Now the pose is carried here, once, and the parts are made
+    // between the build's joints; what comes back from the physics is already on them (body_push_pose on_build).
+    // VIBE_RAG_SOLDIER_JOINTS=1: as before (to compare).
+    const int bld = from ? int(from->build) : player_build_;
+    static const bool kSoldierJoints = std::getenv("VIBE_RAG_SOLDIER_JOINTS") != nullptr;
+    const std::vector<glm::vec3>* gj = !kSoldierJoints && bld > 0 && bld < kPeopleBuilds && people_ && people_->build_joints[bld].size() >= std::min<size_t>(nb, kSkinBones) ? &people_->build_joints[bld] : nullptr;
+    const size_t ng = gj ? gj->size() : 0;
+    auto rj = [&](int i) -> glm::vec3 { return size_t(i) < ng ? (*gj)[size_t(i)] : body_bones_[size_t(i)].head; };      // (this body's joint at rest)
+    c->on_build = gj != nullptr;
+    std::vector<glm::vec3> pbv(nb);
     for (size_t i = 0; i < nb; ++i) {
         c->R0[i] = Mr * body_R_[i];
-        c->P0[i] = Mr * body_P_[i];
+        glm::vec3 pb = body_P_[i];
+        if (gj) {      // (as body_push_pose carries it: the parent's turn along the build's own bone, plus what the pose moves beyond that)
+            const int p = body_bones_[i].parent;
+            const glm::vec3& h = body_bones_[i].head;
+            if (p < 0 || size_t(p) >= i) pb = body_P_[i] + body_R_[i] * (rj(int(i)) - h);
+            else pb = pbv[size_t(p)] + body_R_[size_t(p)] * (rj(int(i)) - rj(p)) + (body_P_[i] - body_P_[size_t(p)] - body_R_[size_t(p)] * (h - body_bones_[size_t(p)].head));
+        }
+        pbv[i] = pb;
+        c->P0[i] = Mr * pb;
     }
     c->eye0 = view_inv;
     c->eye0[3] = glm::vec4(glm::vec3(view_inv[3]) - c->origin, 1.0f);
@@ -202,8 +224,8 @@ void VulkanEngine::corpse_spawn(const glm::mat4& model, const glm::mat4& view_in
     }
     // EACH BODY'S OWN THICKNESS (2026-12-08; ragdoll_joints.h part_scale): the soldier's fitted sizes times the build's share of
     // his, part by part, from the limb guard's measurements of each build's flesh (none: the soldier's, as before).
-    const int bld = from ? int(from->build) : player_build_;
     ragdoll::PartScale ps = ragdoll::part_scale({}, {});
+    glm::vec3 box_off[kCorpseParts]{};      // (the box's middle against its joint: this build's minus the soldier's, rest axes)
     static const bool kSoldierSizes = std::getenv("VIBE_RAG_SOLDIER_SIZE") != nullptr;      // VIBE_RAG_SOLDIER_SIZE=1: every body on the soldier's part sizes (as before 2026-12-08)
     if (!kSoldierSizes && limb_guard_ && bld > 0 && bld < kPeopleBuilds && limb_guard_->body[bld].ok && limb_guard_->body[0].ok &&
         limb_guard_->body[bld].parts >= ragdoll::kGuardParts && limb_guard_->body[0].parts >= ragdoll::kGuardParts) {
@@ -213,6 +235,23 @@ void VulkanEngine::corpse_spawn(const glm::mat4& model, const glm::mat4& view_in
             gb.r[i] = b.r; gb.half_w[i] = b.h[0] + b.r; gs.r[i] = s.r; gs.half_w[i] = s.h[0] + s.r;
         }
         ps = ragdoll::part_scale(gb, gs);
+        // (and where each build's flesh is against its own joint: ragdoll_joints.h box_shift - the trunk's depth above all)
+        if (gj) {
+            static const char* kGuardBone[ragdoll::kGuardParts] = { "Hips", "Spine", "Spine", "", "Head", "", "", "LeftHand", "", "", "RightHand", "", "", "LeftFoot", "", "", "RightFoot" };
+            ragdoll::GuardCentres cb, cs;
+            for (int i = 0; i < ragdoll::kGuardParts; ++i) {
+                const int b = kGuardBone[i][0] ? body_bone(kGuardBone[i]) : -1;
+                if (b < 0) continue;
+                cb.have[i] = cs.have[i] = true;
+                cb.c[i] = limb_guard_->body[bld].rest[i].c - rj(b);
+                cs.c[i] = limb_guard_->body[0].rest[i].c - body_bones_[size_t(b)].head;
+            }
+            const ragdoll::BoxShift bs = ragdoll::box_shift(cb, cs);
+            for (int k = 0; k < kCorpseParts; ++k) box_off[k] = bs.d[k];
+            log::infof("[ragdoll] build %d on its own joints: the flesh against the joint, vs the soldier's (cm, right / up / forward) - pelvis %+.1f %+.1f %+.1f, torso %+.1f %+.1f %+.1f, foot %+.1f %+.1f %+.1f",
+                       bld, double(bs.d[0].x * 100), double(bs.d[0].y * 100), double(bs.d[0].z * 100), double(bs.d[1].x * 100), double(bs.d[1].y * 100), double(bs.d[1].z * 100),
+                       double(bs.d[9].x * 100), double(bs.d[9].y * 100), double(bs.d[9].z * 100));
+        }
         log::infof("[ragdoll] build %d: its parts x the soldier's - pelvis %.2f, torso depth %.2f width %.2f, head %.2f, upper arm %.2f, forearm %.2f, thigh %.2f, shin %.2f, foot %.2f",
                    bld, double(ps.radius[0]), double(ps.radius[1]), double(ps.box[1].x), double(ps.radius[2]), double(ps.radius[3]), double(ps.radius[5]), double(ps.radius[7]), double(ps.radius[9]), double(ps.box[9].x));
     }
@@ -230,8 +269,10 @@ void VulkanEngine::corpse_spawn(const glm::mat4& model, const glm::mat4& view_in
             const int fb = fit.box_bone[k];
             const glm::mat3& R = c->R0[size_t(fb)];
             p.box = true;
-            p.box_center = c->origin + c->P0[size_t(fb)] + R * (fit.box_c[k] - body_bones_[size_t(fb)].head);
+            p.box_center = c->origin + c->P0[size_t(fb)] + R * (fit.box_c[k] - body_bones_[size_t(fb)].head + box_off[k]);
             p.box_half = fit.box_he[k] * glm::vec3(look.width, look.height, look.width) * body_sc * ps.box[k];
+            // (the trunk's capsule runs along the joints; where the flesh lies off them it must not stand out of the box)
+            if (k <= 1) p.radius = std::max(std::min(p.radius, p.box_half.z - std::abs(box_off[k].z) * look.width * body_sc), 0.04f);
             glm::mat3 Q;            // (R carries the build's scale: its turn alone)
             Q[0] = glm::normalize(R[0]);
             Q[1] = glm::normalize(R[1] - Q[0] * glm::dot(R[1], Q[0]));
@@ -253,7 +294,7 @@ void VulkanEngine::corpse_spawn(const glm::mat4& model, const glm::mat4& view_in
     {
         const int lh = body_bone("LeftUpLeg"), rh = body_bone("RightUpLeg");
         if (lh < 0 || rh < 0) return;
-        const ragdoll::Frame Fr = ragdoll::frame_from(body_bones_[size_t(lh)].head, body_bones_[size_t(rh)].head, glm::vec3(0.0f, 1.0f, 0.0f));
+        const ragdoll::Frame Fr = ragdoll::frame_from(rj(lh), rj(rh), glm::vec3(0.0f, 1.0f, 0.0f));
         // a bone's frame now: the rest frame turned with it (R0 carries the build's scale: re-squared)
         auto frame_now = [&](int bone) {
             ragdoll::Frame F;
@@ -265,7 +306,7 @@ void VulkanEngine::corpse_spawn(const glm::mat4& model, const glm::mat4& view_in
         // a part's capsule direction in the rest pose
         auto rest_dir = [&](int k) {
             const int bf = body_bone(kParts[k].from), bt = kParts[k].to[0] ? body_bone(kParts[k].to) : -1;
-            const glm::vec3 v = bt >= 0 ? body_bones_[size_t(bt)].head - body_bones_[size_t(bf)].head
+            const glm::vec3 v = bt >= 0 ? rj(bt) - rj(bf)
                                         : body_bones_[size_t(bf)].tail - body_bones_[size_t(bf)].head;
             return glm::normalize(v);
         };
@@ -988,7 +1029,7 @@ void VulkanEngine::corpses_update(float dt) {
                 body_P_[i] = c.P0[i];
             }
         }
-        c.av.palette = body_push_pose(&c.av.pose_rows, c.av.build);
+        c.av.palette = body_push_pose(&c.av.pose_rows, c.av.build, c.on_build);
         // the head (drawn as a part of its own, like the other players')
         const glm::mat3 Dh = glm::mat3_cast(dq[2]);
         glm::mat4 e(Dh * glm::mat3(c.eye0));

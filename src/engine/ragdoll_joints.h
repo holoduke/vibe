@@ -197,4 +197,25 @@ inline PartScale part_scale(const GuardSizes& b, const GuardSizes& s) {
     return p;
 }
 
+// WHERE EACH BODY'S FLESH IS AGAINST ITS OWN JOINT (2026-12-08, the skeleton audit). The boxes (pelvis, trunk, skull,
+// hands, feet) are fitted once on the soldier's mesh and hung on a joint. Another body's flesh lies elsewhere against
+// the same joint - a MetaHuman's spine runs through the middle of its trunk (0.5 - 0.65 of its depth from the back), the
+// soldier's along the back (0.33): 5 - 6 cm. The limb guard knows each build's parts at rest (their middles, c[] here
+// MINUS the joint the box hangs on: Hips, Spine, Head, hands, feet): a box is moved by the build's minus the soldier's.
+// The trunk's box holds belly and chest (guard parts 1 and 2): their mean. At most 12 cm a part (a missing or odd measurement).
+struct GuardCentres { glm::vec3 c[kGuardParts]{}; bool have[kGuardParts]{}; };
+struct BoxShift { glm::vec3 d[kParts]{}; };
+inline BoxShift box_shift(const GuardCentres& b, const GuardCentres& s) {
+    BoxShift o;
+    auto diff = [&](int i) { return b.have[i] && s.have[i] ? b.c[i] - s.c[i] : glm::vec3(0.0f); };
+    auto held = [](glm::vec3 v) { const float l = glm::length(v); return l > 0.12f ? v * (0.12f / l) : v; };
+    o.d[0] = held(diff(0));
+    o.d[1] = held((diff(1) + diff(2)) * 0.5f);
+    o.d[2] = held(diff(4));
+    o.d[5] = held(diff(7));  o.d[6] = held(diff(10));
+    o.d[9] = held(diff(13)); o.d[10] = held(diff(16));
+    return o;
+}
+
 }  // namespace vibe::ragdoll
+

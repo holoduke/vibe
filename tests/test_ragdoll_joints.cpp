@@ -135,3 +135,18 @@ TEST_CASE("ragdoll parts: a slimmer build gets thinner parts, a missing measurem
     b.r[11] = 0.5f;                                        // (a thigh ten times the soldier's: held at 1.4)
     REQUIRE(part_scale(b, s).radius[7] == Catch::Approx(1.4f));
 }
+
+TEST_CASE("ragdoll: a box follows its body's flesh against its own joint", "[ragdoll]") {
+    GuardCentres b, s;
+    for (int i : { 0, 1, 2, 13 }) b.have[i] = s.have[i] = true;
+    s.c[1] = glm::vec3(0.0f, 0.10f, 0.03f); s.c[2] = glm::vec3(0.0f, 0.30f, 0.02f);       // the soldier: the trunk's middle in front of the spine
+    b.c[1] = glm::vec3(0.0f, 0.10f, -0.03f); b.c[2] = glm::vec3(0.0f, 0.30f, -0.02f);     // a spine through the middle of the trunk: 5 cm
+    b.c[13] = glm::vec3(0.0f, -0.5f, 0.0f);                                               // (an odd measurement: held to 12 cm)
+    const BoxShift o = box_shift(b, s);
+    CHECK(std::abs(o.d[1].z + 0.05f) < 1e-6f);
+    CHECK(std::abs(o.d[1].y) < 1e-6f);
+    CHECK(o.d[0] == glm::vec3(0.0f));
+    CHECK(o.d[3] == glm::vec3(0.0f));                                                     // (no box: an upper arm)
+    CHECK(std::abs(glm::length(o.d[9]) - 0.12f) < 1e-6f);
+    CHECK(o.d[10] == glm::vec3(0.0f));                                                    // (not measured)
+}
