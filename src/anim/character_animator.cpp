@@ -621,8 +621,10 @@ void CharacterAnimator::action(const CharacterAnimationInput& in) {
     //  begin with one frame of the performer's calibration T-pose - measured on all 69 action takes, frame 0
     //  is 50 - 110 degrees off the take at both shoulders, frame 1 is the motion. Sampled from 0, every start
     //  and every loop of such a clip blended through the T (and the inertialiser took its 40 rad/s jump as
-    //  the motion's speed). The first two cooked frames of a CMU clip are never played.)
-    const float lead = ci.provenance.rfind("CMU", 0) == 0 ? std::min(2.0f / std::max(ci.sample_rate, 1.0f), 0.5f * last) : 0.0f;
+    //  the motion's speed). The first two cooked frames of a CMU clip were never played.)
+    // (2026-12-08, the clip audit: the cook drops those frames now - offline/bvh.cpp parse_bvh, "A CALIBRATION FRAME" -
+    //  and closes the loops' seams on frame 0, so every frame is played again - skipping two would put a two-frame jump at every wrap of a closed loop.)
+    const float lead = 0.0f;
     const float t = std::clamp(in.action_time, lead, last);
     const int hips = rig[Role::Hips];
     auto sample_at = [&](int slot, float tt, std::vector<Transform>& p) {

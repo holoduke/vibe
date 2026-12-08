@@ -85,6 +85,25 @@ struct GallopParams {
     float margin = 0.35f;           // seconds
     float min_keep = 1.0f;          // seconds
 };
+// LOOP SEAM (2026-12-08, the clip audit): an action clip the game plays as a loop (npc_world.cpp: time modulo the clip's
+// length) jumped at the wrap by its last frame against its first - 30 - 170 degrees on the CMU takes. The root's drift (place
+// and turn) is spread evenly over the whole clip; every other joint is eased over the last `window_s` into the first frame,
+// so the last frame IS the first. Returns the biggest joint step the seam had (degrees); a seam over `max_deg` (a joint
+// half a turn from where it began - st_wait's foot, 172) is left as it is and returned negative: spread over the last
+// second and a half it was a foot spinning round.
+float close_loop_seam(RawClip& c, float window_s = 1.5f, float max_deg = 100.0f);
+// SPIKES (2026-12-08, the clip audit: capture takes had joints that flick for a frame or two and come back - a foot turned
+// 175 degrees for a frame in st_wait, wrists 40 - 80): a joint's frames that step at least `min_deg` away and back again
+// (the frames before and after them closer than half that step) are put on the line between those two. A fast move that
+// does not come back is not touched. Returns how many were fixed.
+int remove_spikes(RawClip& c, float min_deg = 6.0f);
+
+// FEET UNDER THE FLOOR (2026-12-08, the clip audit): the generated stand-in-place takes kept their feet 2 - 5 cm under it
+// (the retarget puts the lower ankle's typical height on the floor; their feet roll on to the toes). The whole clip is
+// lifted so that the feet are under the floor in no more than `share` of the frames (ankle and toe against their rest
+// heights). Returns how far it was lifted (metres; 0 = within a centimetre already).
+float lift_to_floor(const SkeletonDef& s, RawClip& c, float share = 0.05f);
+
 std::vector<std::pair<int, int>> gallop_free_spans(const SkeletonDef& s, const RawClip& c, const GallopParams& p = {});
 RawClip sub_clip(const RawClip& c, int first, int end);
 

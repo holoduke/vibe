@@ -380,6 +380,90 @@ std::vector<std::pair<int, int>> gallop_free_spans(const SkeletonDef& s, const R
     return keep;
 }
 
+int remove_spikes(RawClip& c, float min_deg) {
+    const int F = c.frames, J = c.joints;
+    auto ang = [](glm::quat a, glm::quat b) { const glm::quat d = glm::inverse(a) * b; return 2.0f * std::acos(std::min(1.0f, std::fabs(d.w))) * 57.2957795f; };
+    int fixed = 0;
+    for (int pass = 0; pass < 2; ++pass)
+        for (int j = 1; j < J; ++j)
+            for (int len = 1; len <= 2; ++len)
+                for (int f = 1; f + len < F; ++f) {
+                    // frames f .. f + len - 1 off the line from f - 1 to f + len: big steps in and out, the two ends close
+                    const glm::quat a = c.at(f - 1, j).r, b = c.at(f + len, j).r;
+                    const float in = ang(a, c.at(f, j).r), out = ang(c.at(f + len - 1, j).r, b), across = ang(a, b);
+                    if (std::min(in, out) < min_deg || across > 0.5f * std::min(in, out)) continue;
+                    for (int k = 0; k < len; ++k) {
+                        glm::quat bb = b;
+                        if (glm::dot(a, bb) < 0.0f) bb = -bb;
+                        c.at(f + k, j).r = glm::normalize(glm::slerp(a, bb, float(k + 1) / float(len + 1)));
+                        c.at(f + k, j).t = glm::mix(c.at(f - 1, j).t, c.at(f + len, j).t, float(k + 1) / float(len + 1));
+                    }
+                    ++fixed;
+                }
+    return fixed;
+}
+
+float lift_to_floor(const SkeletonDef& s, RawClip& c, float share) {
+    const int ft[4] = { s.find("LeftFoot"), s.find("RightFoot"), s.find("LeftToeBase"), s.find("RightToeBase") };
+    if (ft[0] < 0 || ft[1] < 0 || c.frames < 2) return 0.0f;
+    std::vector<glm::quat> rot;
+    std::vector<glm::vec3> pos;
+    std::vector<float> low(size_t(c.frames));
+    for (int f = 0; f < c.frames; ++f) {
+        clip_fk(s, c, f, rot, pos);
+        float lo = 1e9f;
+        for (int k = 0; k < 4; ++k)
+            if (ft[k] >= 0) lo = std::min(lo, pos[size_t(ft[k])].y - s.rest_pos[size_t(ft[k])].y);
+        low[size_t(f)] = lo;
+    }
+    std::sort(low.begin(), low.end());
+    const float under = -low[std::min(low.size() - 1, size_t(share * float(low.size())))];
+    if (under <= 0.01f) return 0.0f;
+    const int hips = s.find("Hips");      // (the body, not the root: a caller may put the root on the ground itself)
+    if (hips < 0) return 0.0f;
+    for (int f = 0; f < c.frames; ++f) c.at(f, hips).t.y += under;
+    return under;
+}
+
+float close_loop_seam(RawClip& c, float window_s, float max_deg) {
+    const int F = c.frames, J = c.joints;
+    if (F < 4 || J < 2) return 0.0f;
+    float before = 0.0f;
+    for (int j = 1; j < J; ++j) {
+        const glm::quat d = c.at(0, j).r * glm::inverse(c.at(F - 1, j).r);
+        before = std::max(before, 2.0f * std::acos(std::min(1.0f, std::fabs(d.w))) * 57.2957795f);
+    }
+    if (before > max_deg) return -before;      // (not a loop: a joint ends half a turn from where it began)
+    // the root's drift (its place on the ground and its turn), spread evenly over the whole clip
+    {
+        const Transform r0 = c.at(0, 0), rN = c.at(F - 1, 0);
+        glm::quat dq = r0.r * glm::inverse(rN.r);
+        if (dq.w < 0.0f) dq = -dq;
+        const glm::vec3 dp = r0.t - rN.t;
+        for (int f = 1; f < F; ++f) {
+            const float u = float(f) / float(F - 1);
+            Transform& t = c.at(f, 0);
+            t.t += dp * u;
+            t.r = glm::normalize(glm::slerp(glm::quat(1, 0, 0, 0), dq, u) * t.r);
+        }
+    }
+    // the body: the last `window_s` eased into the first frame (so the last frame IS the first)
+    const int W = std::clamp(int(std::lround(window_s * c.info.sample_rate)), 2, std::max(2, (F - 1) / 3));
+    for (int j = 1; j < J; ++j) {
+        glm::quat d = c.at(0, j).r * glm::inverse(c.at(F - 1, j).r);
+        if (d.w < 0.0f) d = -d;
+        const glm::vec3 dt = c.at(0, j).t - c.at(F - 1, j).t;
+        for (int f = F - 1 - W; f < F; ++f) {
+            if (f < 1) continue;
+            const float x = float(f - (F - 1 - W)) / float(W), w = x * x * (3.0f - 2.0f * x);
+            Transform& t = c.at(f, j);
+            t.r = glm::normalize(glm::slerp(glm::quat(1, 0, 0, 0), d, w) * t.r);
+            t.t += dt * w;
+        }
+    }
+    return before;
+}
+
 RawClip sub_clip(const RawClip& c, int first, int end) {
     RawClip o;
     first = std::clamp(first, 0, c.frames);

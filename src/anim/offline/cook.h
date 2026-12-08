@@ -45,6 +45,9 @@ struct TakeSource {
     bool        reversed = false;     // played backward: a forward run becomes a run going backward
     bool        clean_skate = false;  // pin the stance feet and solve the legs (generated takes: clean_foot_skate)
     float       stride_scale = 1.0f;  // != 1: the take's steps made this much longer at its own cadence (stretch_stride, raw_clip.h)
+    bool        close_loop = false;   // played as a loop by the game: the seam closed (close_loop_seam, raw_clip.h; 2026-12-08)
+    bool        despike = false;      // one- and two-frame flicks of a joint taken out (remove_spikes, raw_clip.h; 2026-12-08)
+    SkateCleanupParams skate{};       // with clean_skate: how a stance is found (actions: slower feet only - a shuffling step is no stance)
 };
 // The runs of the CMU Graphics Lab Motion Capture Database (subjects 9, 16, 35): 2.3 - 4.1 m/s,
 // a second or two each. Free to use, also in products (mocap.cs.cmu.edu).

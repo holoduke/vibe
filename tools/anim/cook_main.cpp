@@ -6,6 +6,7 @@
 // to the soldier, validates every clip, compresses them for the runtime and builds the
 // motion-matching database. The raw capture files are not part of the repository: download
 // 100STYLE (CC BY 4.0) from https://www.ianxmason.com/100style/.
+#include "anim/clip_audit.h"
 #include "anim/offline/beat_loop.h"
 #include "anim/offline/bvh.h"
 #include "anim/offline/cook.h"
@@ -21,6 +22,18 @@
 #include <vector>
 
 using namespace vibe;
+
+// An action take (--actions, --cmu-actions; 2026-12-08, the clip audit - docs/animation/actions.md "The clip audit"): its
+// stance feet pinned and the legs solved (the takes slid 8 - 21 cm/s on average while a foot stood), and - unless the game
+// plays it once (clip_audit.h played_once) - its loop seam closed.
+static anim::offline::TakeSource action_source(const std::filesystem::path& p) {
+    anim::offline::TakeSource t{ p.filename().string(), p.stem().string(), anim::kTagAction, false, true };
+    t.close_loop = !anim::audit::played_once(t.name);
+    t.despike = true;               // (a joint that flicks for a frame or two and comes back: capture noise)
+    t.skate.min_speed = 0.25f;      // (a stance: the foot under 25 cm/s - 0.6, made for runs, took a shuffling step for one)
+    t.skate.max_height = 0.05f;
+    return t;
+}
 
 int main(int argc, char** argv) {
     if (argc < 4) {
@@ -78,7 +91,7 @@ int main(int argc, char** argv) {
         std::error_code ec;
         for (const auto& e : std::filesystem::directory_iterator(act_dir, ec)) {
             if (!e.is_regular_file() || e.path().extension() != ".bvh") continue;
-            acts.push_back({ e.path().filename().string(), e.path().stem().string(), anim::kTagAction, false });
+            acts.push_back(action_source(e.path()));
         }
         std::sort(acts.begin(), acts.end(), [](const auto& a, const auto& b) { return a.name < b.name; });
         anim::offline::RetargetParams arp = anim::offline::smplh_params();
@@ -142,7 +155,7 @@ int main(int argc, char** argv) {
         std::error_code ec;
         for (const auto& e : std::filesystem::directory_iterator(cmu_act_dir, ec)) {
             if (!e.is_regular_file() || e.path().extension() != ".bvh") continue;
-            acts.push_back({ e.path().filename().string(), e.path().stem().string(), anim::kTagAction, false });
+            acts.push_back(action_source(e.path()));
         }
         std::sort(acts.begin(), acts.end(), [](const auto& a, const auto& b) { return a.name < b.name; });
         anim::offline::RetargetParams arp = anim::offline::cmu_params();

@@ -2,7 +2,12 @@
 // (World::Impl's functions of this subject; the struct, its state and the map of the files: npc/npc_impl.h.)
 #include "npc/npc_impl.h"
 
+#include <cstdlib>
+
 namespace vibe::npc {
+
+// VIBE_TEST_RESIT=<s>: people on seats get up after <s> seconds and sit straight down again on the same seat (captures)
+static const float kResit = std::getenv("VIBE_TEST_RESIT") ? float(std::atof(std::getenv("VIBE_TEST_RESIT"))) : 0.0f;
 
 void World::Impl::plan_stay(Agent& a, std::vector<Task>& plan, bool is_seat, int idx, float time, Pose pose) {
     const Place& pl = is_seat ? seats[size_t(idx)] : spots[size_t(idx)];
@@ -1140,6 +1145,9 @@ void World::Impl::step_person(Agent& a, float dt) {
             a.act_t += dt;
             if (a.act_t < kActTime[int(Act::StandUp)]) break;
             a.act = 0; a.act_t = 0.0f;
+            // VIBE_TEST_RESIT=<s>: whoever gets up sits straight down again on the same seat and gets up after <s> seconds
+            // seated, over and over (captures of sitting down and getting up - 2026-12-08)
+            if (kResit > 0.0f && t.a >= 0) { t.time = kResit; break; }
             if (a.placed && (a.zone ? zrng : rng).chance(0.75f)) { a.act = uint8_t(Act::PickUp); a.act_t = 0.0f; a.aim = seat_place(t.a, t.p, t.yaw); break; }
             a.placed = 0;
             if (a.seat >= 0 && seats[size_t(a.seat)].user == int(&a - agents.data())) seats[size_t(a.seat)].user = -1;
@@ -1150,12 +1158,13 @@ void World::Impl::step_person(Agent& a, float dt) {
         }
         a.pos = t.p; a.yaw = t.yaw; a.speed = 0.0f;
         t.time -= dt;
+        if (kResit > 0.0f) t.time = std::min(t.time, kResit);
         // ONE COMMITTED STAY (2026-12-02, the owner: "somebody sitting down twice"). What comes next is
         // decided BEFORE getting up: somebody whose next choice would be this same seat again (a local's
         // own seat, a desk worker's desk) stays on it - before, half of all sit-downs at the station and
         // the pavilion were somebody who had just got up sitting straight down again on the same seat
         // (tests/test_npc.cpp "[transitions]"). Who does get up does not sit on it again for kResitGap.
-        if (t.time <= 0.0f && a.tasks.size() == 1 && t.a >= 0) {
+        if (t.time <= 0.0f && a.tasks.size() == 1 && t.a >= 0 && kResit <= 0.0f) {
             float more = 0.0f;
             if (stays_on(a, t.a, more)) t.time = more;
         }

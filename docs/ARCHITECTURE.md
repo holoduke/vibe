@@ -7309,3 +7309,18 @@ and one woman in the game, next to the MakeHuman people, to compare: as the play
   RULE: never turn a world-anchored pattern by a time-varying angle - a slow veer about a far origin is fast motion.
   Hook: `VIBE_TEST_ANIM_FROM=<s>` - the animation clock reads that at the first frame and runs on (a long play without playing;
   1900 lands on the veer's fastest minute). Pictures: `build/trshot/water_river_before/after.png` + `.mp4` (t = 1900 - 1940 s).
+
+## The clip audit and the cook's clean-ups (2026-12-08, agent "animpol")
+The owner: "make the animations perfect"; "when people take a seat they turn a full circle sometimes. same when they stand up".
+Details, numbers and what is left: docs/animation/actions.md "The clip audit".
+- **Measure a clip set**: `vibe_animbench <asset> audit [out.md] [filter]` - every clip ranked by `src/anim/clip_audit.h`
+  (feet, joint ranges, pops, seams, shake, shrug, turn, limbs in the body of every build). Run it after a cook that adds takes;
+  a new take is chosen by its row, not by eye alone. Tests `[audit]`.
+- **The cook cleans action takes** (`tools/anim/cook_main.cpp action_source`, `offline/raw_clip.h`): `remove_spikes`,
+  `clean_foot_skate` (not for an action that travels), and for a clip the game loops (`audit::played_once` is the list of the
+  played-once names - keep it in step with what `npc_world.cpp` plays once) `close_loop_seam` + `lift_to_floor`.
+- **BVH calibration frames** are dropped by the reader (`offline/bvh.cpp parse_bvh`: leading frames that are empty or in whole
+  degrees with a 15 degree jump to the next) - every CMU take had one; the animator no longer skips CMU frames itself.
+- **sit_down / stand_up** are takes of the second generator made with the heading held (no turn) - `C:/Users/gillis/dev/kimodo/vibe_seat.py`.
+- Hook `VIBE_TEST_RESIT=<s>` (`npc/npc_people.cpp`): people on seats get up after <s> seconds and sit straight down again
+  (captures of both); the `[npc] the eye goes to` log line names the person's id for `VIBE_NPC_CAM=id<n>`.

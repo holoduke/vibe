@@ -1474,7 +1474,7 @@ void VulkanEngine::npc_tick(float dt) {
             }
             if (held >= 0) {
                 const npc::View& v = npc_views_[size_t(held)];
-                log::infof("[npc] the eye goes to %s %d (pose %d style %d look %d) at (%.1f, %.1f, %.1f) yaw %.2f", v.kind == npc::Kind::Car ? "car" : "person", held, int(v.pose), int(v.style), int(v.look), v.pos.x, v.pos.y, v.pos.z, v.yaw);
+                log::infof("[npc] the eye goes to %s %d (id %d, pose %d style %d look %d) at (%.1f, %.1f, %.1f) yaw %.2f", v.kind == npc::Kind::Car ? "car" : "person", held, int(v.id), int(v.pose), int(v.style), int(v.look), v.pos.x, v.pos.y, v.pos.z, v.yaw);
             }
         }
         if (held >= 0) {

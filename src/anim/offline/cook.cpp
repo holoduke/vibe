@@ -273,9 +273,27 @@ bool cook_takes(const std::string& dir, const std::vector<TakeSource>& sources, 
         }
         // (2026-12-01) Generated takes: their stance feet slide - pinned and the legs solved in the cook.
         // Every take: contacts from the feet's own motion, the strict rule (raw_clip.h).
-        if (src.clean_skate) {
-            const int n = clean_foot_skate(skel, clip);
+        // (2026-12-08) Not an ACTION that travels (the walks the game plays in place at the body's pace): pinned, their legs
+        // stepped 10 - 28 degrees in a frame where a pin began or ended (the clip audit's pops) - worse than the slide was.
+        if (src.despike) {
+            const int n = remove_spikes(clip);
+            if (n && log) log(src.name + ": " + std::to_string(n) + " flicks taken out");
+        }
+        const glm::vec3 travel = clip.local[size_t(clip.frames - 1) * size_t(clip.joints)].t - clip.local[0].t;
+        const bool travels = std::sqrt(travel.x * travel.x + travel.z * travel.z) / std::max(clip.info.duration, 0.1f) >= 0.25f;
+        if (src.clean_skate && !((src.tags & kTagAction) && travels)) {
+            const int n = clean_foot_skate(skel, clip, src.skate);
             if (log) log(src.name + ": " + std::to_string(n) + " stances pinned (foot-skate cleanup)");
+        }
+        // (2026-12-08) An action the game loops: its seam closed AFTER the feet were cleaned (else the cleanup opens it again) -
+        // the end eases into the start; what a step moved is walked back over that time. Not a clip that travels (the walks:
+        // played in place at the body's pace - their travel is the walk).
+        if (src.close_loop) {
+            if (!travels) {
+                const float seam = close_loop_seam(clip);
+                if (log) { char b[96]; std::snprintf(b, sizeof(b), seam < 0.0f ? ": loop seam %.0f deg NOT closed (no loop)" : ": loop seam %.0f deg closed", double(std::fabs(seam))); log(src.name + b); }
+                if (const float up = lift_to_floor(skel, clip); up > 0.0f && log) { char b[96]; std::snprintf(b, sizeof(b), ": lifted %.1f cm to the floor", double(up) * 100.0); log(src.name + b); }
+            }
         }
         if (src.stride_scale != 1.0f) {
             const int n = stretch_stride(skel, clip, src.stride_scale);

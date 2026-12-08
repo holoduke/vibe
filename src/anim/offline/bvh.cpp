@@ -1,5 +1,6 @@
 #include "anim/offline/bvh.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <fstream>
@@ -83,6 +84,45 @@ bool parse_bvh(const std::string& text, Bvh& out, std::string* why) {
     if (out.data.size() != want) return fail("frame data is shorter than Frames: says");
     for (double v : out.data)
         if (!std::isfinite(v)) return fail("frame data holds a value that is not finite");
+    // A CALIBRATION FRAME (2026-12-08, the clip audit): the CMU files begin with one frame of the actor's T-pose (whole
+    // degrees, -21 / 21 / -16 / 11 / -8 on a few joints, zero elsewhere) before the take. Cooked, it was a T-pose flash on
+    // frame 0 of every CMU clip - a 90 degree pop where an action loops, and a frame the motion search could jump to.
+    // Some follow it with frames of nothing at all (every channel 0, the root at the origin: 4 in 09_10, 79 in the
+    // vacuum take) - the body at the capture's origin, then a jump of metres to where the actor really was.
+    // Rule: leading frames are dropped while each is empty (every channel 0) or in whole degrees with some joint turning
+    // 15 degrees or more to the next frame.
+    {
+        auto whole = [&](int f) {
+            for (const Bvh::Joint& jt : out.joints)
+                for (size_t k = 0; k < jt.channels.size(); ++k) {
+                    if (jt.channels[k].size() < 2 || jt.channels[k][1] == 'p') continue;
+                    const double a = out.at(f, jt.first_channel + int(k));
+                    if (std::fabs(a - std::round(a)) > 1e-6) return false;
+                }
+            return true;
+        };
+        auto empty = [&](int f) {
+            for (int c = 0; c < out.columns; ++c) if (out.at(f, c) != 0.0) return false;
+            return true;
+        };
+        auto jump = [&](int f) {          // the biggest joint turn from frame f to f + 1, degrees
+            double m = 0.0;
+            for (const Bvh::Joint& jt : out.joints)
+                for (size_t k = 0; k < jt.channels.size(); ++k) {
+                    if (jt.channels[k].size() < 2 || jt.channels[k][1] == 'p') continue;
+                    const double d = std::fmod(std::fabs(out.at(f, jt.first_channel + int(k)) - out.at(f + 1, jt.first_channel + int(k))), 360.0);
+                    m = std::max(m, std::min(d, 360.0 - d));
+                }
+            return m;
+        };
+        int n = 0;
+        while (n + 2 < out.frames && (empty(n) || (whole(n) && jump(n) >= 15.0))) ++n;
+        if (n > 0) {
+            out.data.erase(out.data.begin(), out.data.begin() + ptrdiff_t(size_t(n) * size_t(out.columns)));
+            out.frames -= n;
+            out.calibration_dropped = n;
+        }
+    }
     return true;
 }
 

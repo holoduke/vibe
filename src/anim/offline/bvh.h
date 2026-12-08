@@ -22,6 +22,7 @@ struct Bvh {
     int                 columns = 0;                 // channels per frame
     double              frame_time = 0.0;            // seconds
     std::vector<double> data;                        // frames x columns
+    int                 calibration_dropped = 0;     // leading calibration (T-pose) frames removed by parse_bvh
 
     int    find(const std::string& name) const;
     double at(int frame, int column) const { return data[size_t(frame) * size_t(columns) + size_t(column)]; }

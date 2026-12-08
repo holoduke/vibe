@@ -10,6 +10,8 @@
 // a client would have, on one thread and spread over all cores; memory; heap allocations made
 // inside the update. Prints a table for docs/animation/performance.md.
 #include "anim/anim_lod.h"
+#include "anim/clip_audit.h"
+#include "anim/limb_guard.h"
 #include "anim/character_animator.h"
 #include "game/player.h"
 
@@ -18,6 +20,7 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <new>
 #include <random>
 #include <thread>
@@ -742,9 +745,230 @@ void sheet(const anim::AnimationSet& set, const char* clip_name, const char* out
     else std::printf("%s: %d frames over %.2f s of %s (%.2f s long)\n", out, frames, double(dur), clip_name, double(rt.clip(id).duration));
 }
 
+// THE CLIP AUDIT (vibe_animbench <asset> audit [out.md] [name filter]; 2026-12-08, anim/clip_audit.h): every clip
+// sampled frame by frame, measured (feet, joint ranges, pops, seams, shake, shoulders) and the limbs tested against
+// the body of every build (the limb guard's shapes fitted to each build's mesh, as people/limb_guard.cpp does in the
+// game - the pose put on a build's joints as body_push_pose does). Prints the ranked table (worst first) and a
+// summary per source; `out.md` gets the same table.
+struct QcharFile { std::vector<std::string> names; std::vector<int> parents; std::vector<glm::vec3> head, tail, pos; std::vector<uint8_t> bone; };
+bool read_qchar(const std::string& path, float scale, QcharFile& q) {
+    FILE* f = std::fopen(path.c_str(), "rb");
+    if (!f) return false;
+    std::vector<uint8_t> b;
+    uint8_t buf[65536];
+    for (size_t n; (n = std::fread(buf, 1, sizeof(buf), f)) > 0;) b.insert(b.end(), buf, buf + n);
+    std::fclose(f);
+    if (b.size() < 16 || std::memcmp(b.data(), "QCH1", 4) != 0) return false;
+    uint32_t nb = 0, nv = 0;
+    std::memcpy(&nb, b.data() + 4, 4);
+    std::memcpy(&nv, b.data() + 8, 4);
+    if (b.size() < 16 + size_t(nb) * 60 + size_t(nv) * 40) return false;
+    for (uint32_t i = 0; i < nb; ++i) {
+        const uint8_t* p = b.data() + 16 + size_t(i) * 60;
+        char name[33]{};
+        std::memcpy(name, p, 32);
+        std::string s = name;
+        if (const size_t c = s.find(':'); c != std::string::npos) s = s.substr(c + 1);
+        int32_t par;
+        float h[3], t[3];
+        std::memcpy(&par, p + 32, 4); std::memcpy(h, p + 36, 12); std::memcpy(t, p + 48, 12);
+        q.names.push_back(s); q.parents.push_back(par);
+        q.head.push_back(glm::vec3(h[0], h[1], h[2]) * scale); q.tail.push_back(glm::vec3(t[0], t[1], t[2]) * scale);
+    }
+    const size_t at = 16 + size_t(nb) * 60;
+    for (uint32_t i = 0; i < nv; ++i) {
+        const uint8_t* v = b.data() + at + size_t(i) * 40;
+        float p[3];
+        std::memcpy(p, v, 12);
+        q.pos.push_back(glm::vec3(p[0], p[1], p[2]) * scale);
+        const uint8_t* bi = v + 32; const uint8_t* w = v + 36;
+        int best = 0;
+        for (int k = 1; k < 4; ++k) if (w[k] > w[best]) best = k;
+        q.bone.push_back(bi[best]);
+    }
+    return true;
+}
+
+std::string source_of(const anim::ClipInfo& c) {
+    const std::string& p = c.provenance;
+    if (p.rfind("100STYLE", 0) == 0) return "100STYLE";
+    if (p.rfind("CMU", 0) == 0) return (c.tags & anim::kTagAction) ? "CMU actions" : "CMU runs";
+    if (c.name.rfind("dance_", 0) == 0) return "generated dance";
+    if (p.find("loop") != std::string::npos) return "generated loops";
+    if (c.name.rfind("hy_", 0) == 0) return "generated loco";
+    if (c.name.rfind("bar_", 0) == 0 || c.name == "wk_mix" || c.name == "wk_slice") return "generated (bar, 2nd model)";
+    return "generated actions";
+}
+
+int audit_table(const anim::AnimationSet& set, const char* out_md, const char* filter) {
+    const anim::IAnimationRuntime& rt = *set.runtime;
+    const anim::SkeletonDef& sk = rt.skeleton();
+    const int J = sk.size();
+    auto ctx = rt.create_context(1);
+    std::vector<anim::Transform> local(static_cast<size_t>(J));
+    std::vector<glm::mat4> model(static_cast<size_t>(J));
+    std::vector<glm::vec3> rest(static_cast<size_t>(J));
+    {
+        rt.rest_pose(local);
+        rt.local_to_model(*ctx, local, model);
+        for (int j = 0; j < J; ++j) rest[size_t(j)] = glm::vec3(model[size_t(j)][3]);
+    }
+    // ---- the builds' bodies for the limb test ----
+    anim::limb::Body bodies[7];
+    std::vector<glm::vec3> build_joints[7];
+    int nbodies = 0;
+    anim::limb::BodySpec spec;
+    {
+        std::string text, why;
+        if (FILE* f = std::fopen("assets/character/limb_guard.txt", "rb")) {
+            char buf[4096];
+            for (size_t n; (n = std::fread(buf, 1, sizeof(buf), f)) > 0;) text.append(buf, n);
+            std::fclose(f);
+        }
+        QcharFile sold;
+        const int hips = rt.rig()[anim::Role::Hips];
+        if (!text.empty() && anim::limb::parse_spec(text, spec, &why) && read_qchar("assets/character/soldier_fp.qchar", 1.0f, sold) && hips >= 0) {
+            const float scale = rest[size_t(hips)].y / std::max(sold.head[size_t(hips)].y, 0.1f);
+            for (int b = 0; b < 7; ++b) {
+                const bool woman = b >= 3 && b < 6;
+                const std::string body = b == 0 ? "soldier_fp_lod1.qchar" : std::string("people_body_") + (woman ? "bikini" : "swim") + "_b" + std::to_string(b) + "_lod1.qchar";
+                const std::string head = woman ? "people_head_8_lod1.qchar" : "soldier_head_lod1.qchar";
+                QcharFile qb, qh;
+                if (!read_qchar("assets/character/" + body, scale, qb) || !read_qchar("assets/character/" + head, scale, qh) || int(qb.head.size()) != J) {
+                    std::fprintf(stderr, "audit: build %d not read (%s)\n", b, body.c_str());
+                    continue;
+                }
+                const anim::limb::MeshView mv[2] = { { qb.pos, qb.bone }, { qh.pos, qh.bone } };
+                const anim::limb::Skeleton lsk{ qb.names, qb.parents, qb.head, qb.tail };
+                if (!anim::limb::fit_body(spec, mv, lsk, bodies[b], &why)) { std::fprintf(stderr, "audit: build %d: %s\n", b, why.c_str()); continue; }
+                build_joints[b] = qb.head;
+                ++nbodies;
+                {   // (the rest pose, on its own joints: the shapes must not overlap there)
+                    std::vector<glm::mat3> I(static_cast<size_t>(J), glm::mat3(1.0f));
+                    anim::limb::Stats st;
+                    std::vector<glm::vec3> P0 = qb.head;
+                    std::vector<glm::mat3> R0 = I;
+                    anim::limb::guard_pose(bodies[b], R0, P0, anim::limb::World{}, &st);
+                    std::fprintf(stderr, "audit: build %d at rest: deepest %.1f cm (limb %d in part %d)\n", b, double(anim::limb::deepest(bodies[b], I, qb.head, anim::limb::World{})) * 100.0, st.what_limb, st.what_in);
+                }
+            }
+        } else std::fprintf(stderr, "audit: no limb spec / soldier file (run from the repo root): no limb test\n");
+    }
+    // ---- every clip ----
+    std::vector<anim::audit::ClipAudit> rows;
+    std::vector<std::string> srcs;
+    std::vector<glm::mat3> R(static_cast<size_t>(J));
+    std::vector<glm::vec3> Pb(static_cast<size_t>(J));
+    for (int c = 0; c < rt.num_clips(); ++c) {
+        const anim::ClipInfo& ci = rt.clip(c);
+        if (filter && ci.name.find(filter) == std::string::npos) continue;
+        anim::audit::PoseTrack tr;
+        tr.rate = ci.sample_rate;
+        const int F = std::max(2, int(std::lround(ci.duration * ci.sample_rate)) + 1);
+        float limb = 0.0f; int limb_frames = 0, limb_build = -1;
+        std::string limb_what;
+        for (int f = 0; f < F; ++f) {
+            rt.sample(*ctx, 0, c, std::min(float(f) / ci.sample_rate, ci.duration), local);
+            rt.local_to_model(*ctx, local, model);
+            tr.push(model);
+            if (!nbodies) continue;
+            for (int j = 0; j < J; ++j) R[size_t(j)] = glm::mat3(model[size_t(j)]);
+            float deep = 0.0f; int db = -1;
+            for (int b = 0; b < 7; ++b) {
+                if (!bodies[b].ok) continue;
+                const std::vector<glm::vec3>& g = build_joints[b];
+                for (int j = 0; j < J; ++j) {      // (the soldier's pose on this build's joints: body_push_pose)
+                    const int p = sk.parents[size_t(j)];
+                    const glm::vec3 P = glm::vec3(model[size_t(j)][3]);
+                    if (p < 0) { Pb[size_t(j)] = P + R[size_t(j)] * (g[size_t(j)] - rest[size_t(j)]); continue; }
+                    const glm::vec3 beyond = P - glm::vec3(model[size_t(p)][3]) - R[size_t(p)] * (rest[size_t(j)] - rest[size_t(p)]);
+                    Pb[size_t(j)] = Pb[size_t(p)] + R[size_t(p)] * (g[size_t(j)] - g[size_t(p)]) + beyond;
+                }
+                const float d = anim::limb::deepest(bodies[b], R, Pb, anim::limb::World{});
+                if (d > deep) { deep = d; db = b; }
+                if (d > limb && d > 0.01f) {      // (what is in what, at the deepest)
+                    std::vector<glm::mat3> R2 = R; std::vector<glm::vec3> P2 = Pb;
+                    anim::limb::Stats st;
+                    anim::limb::guard_pose(bodies[b], R2, P2, anim::limb::World{}, &st);
+                    static const char* kLimb[4] = { "arm L", "arm R", "leg L", "leg R" };
+                    limb_what = std::string(st.what_limb >= 0 && st.what_limb < 4 ? kLimb[st.what_limb] : "?") + " in " +
+                                (st.what_in >= 0 && size_t(st.what_in) < spec.parts.size() ? spec.parts[size_t(st.what_in)].name : std::string("?"));
+                }
+            }
+            if (deep > limb) { limb = deep; limb_build = db; }
+            limb_frames += deep > 0.01f;
+        }
+        anim::audit::ClipAudit a = anim::audit::audit_track(tr, rt.rig(), sk.parents, rest);
+        a.name = ci.name;
+        a.limb_cm = limb * 100.0f;
+        a.limb_share = float(limb_frames) / float(F);
+        a.limb_build = limb_build;
+        a.limb_what = limb_what;
+        a.loop_played = (ci.tags & anim::kTagAction) && !anim::audit::played_once(ci.name);
+        anim::audit::score(a);
+        if (!a.pop_joint.empty() && a.pop_joint[0] == 'j') {
+            const int j = std::atoi(a.pop_joint.c_str() + 1);
+            const size_t at = a.pop_joint.find(' ');
+            a.pop_joint = sk.names[size_t(j)] + (at == std::string::npos ? std::string() : a.pop_joint.substr(at));
+        }
+        rows.push_back(a);
+        srcs.push_back(source_of(ci));
+    }
+    std::vector<size_t> order(rows.size());
+    for (size_t i = 0; i < order.size(); ++i) order[i] = i;
+    std::sort(order.begin(), order.end(), [&](size_t x, size_t y) { return rows[x].score > rows[y].score; });
+    std::string md;
+    char line[1024];
+    std::snprintf(line, sizeof(line), "| # | clip | source | score | worst | skate cm/s (p95) | sink cm | hover %% | joint past range (%% frames) | pops (deg, where) | seam deg/cm | jitter hips/head mm | shrug cm | T/A %% | limb in body cm (%% frames, build) | lean deg | turn deg |\n"
+                                      "|---:|---|---|---:|---|---|---:|---:|---|---|---|---|---:|---:|---|---:|---:|\n");
+    md += line;
+    int rank = 0;
+    for (size_t i : order) {
+        const anim::audit::ClipAudit& a = rows[i];
+        std::snprintf(line, sizeof(line), "| %d | %s | %s | %.2f | %s | %.1f (%.1f) | %.1f | %.0f | %s (%.0f) | %d (%.0f %s) | %s%.0f / %.1f | %.2f / %.2f | %.1f | %.0f | %.1f (%.0f, b%d %s) | %.0f | %.0f |\n",
+                      ++rank, a.name.c_str(), srcs[i].c_str(), double(a.score), a.worst.empty() ? "-" : a.worst.c_str(), double(a.skate_cms), double(a.skate_p95_cms),
+                      double(a.sink_cm), double(a.float_share * 100.0f), a.worst_limit.empty() ? "-" : a.worst_limit.c_str(), double(a.limit_share * 100.0f), a.pops,
+                      double(a.pop_deg), a.pop_joint.c_str(), a.loop_played ? "" : "(once) ", double(a.seam_deg), double(a.seam_cm), double(a.hips_jitter_mm),
+                      double(a.head_jitter_mm), double(a.shrug_cm), double(a.tpose_share * 100.0f), double(a.limb_cm), double(a.limb_share * 100.0f), a.limb_build, a.limb_what.c_str(),
+                      double(a.lean_deg), double(a.turn_deg));
+        md += line;
+    }
+    // per source: means, and how many clips have each defect
+    struct Sum { int n = 0, bad = 0, skate = 0, ranges = 0, pops = 0, seam = 0, limb = 0, shrug = 0, sink = 0, hover = 0; double score = 0, sk = 0, lb = 0; };
+    std::vector<std::pair<std::string, Sum>> sums;
+    for (size_t i = 0; i < rows.size(); ++i) {
+        auto it = std::find_if(sums.begin(), sums.end(), [&](const auto& s) { return s.first == srcs[i]; });
+        if (it == sums.end()) { sums.push_back({ srcs[i], Sum{} }); it = sums.end() - 1; }
+        Sum& s = it->second;
+        const anim::audit::ClipAudit& a = rows[i];
+        ++s.n; s.score += a.score; s.sk += a.skate_cms; s.lb += a.limb_cm;
+        s.bad += a.score >= 1.0f; s.skate += a.planted_share > 0.05f && a.skate_cms > 3.0f; s.ranges += a.limit_share > 0.0f; s.pops += a.pops > 0;
+        s.seam += a.loop_played && (a.seam_deg > 6.0f || a.seam_cm > 2.0f); s.limb += a.limb_cm > 1.0f; s.shrug += a.shrug_cm > 3.0f;
+        s.sink += a.sink_cm > 2.0f; s.hover += a.float_share > 0.0f;
+    }
+    md += "\n| source | clips | mean score | score >= 1 | skate > 3 cm/s | joint past range | pops | loop seam | limb in body > 1 cm | shrug > 3 cm | sink > 2 cm | hovers | mean skate cm/s | mean limb cm |\n|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|\n";
+    for (const auto& [name, s] : sums) {
+        std::snprintf(line, sizeof(line), "| %s | %d | %.2f | %d | %d | %d | %d | %d | %d | %d | %d | %d | %.1f | %.1f |\n", name.c_str(), s.n, s.score / s.n, s.bad, s.skate, s.ranges,
+                      s.pops, s.seam, s.limb, s.shrug, s.sink, s.hover, s.sk / s.n, s.lb / s.n);
+        md += line;
+    }
+    std::printf("%s", md.c_str());
+    std::printf("\n%zu clips, %d build bodies for the limb test\n", rows.size(), nbodies);
+    if (out_md) {
+        if (FILE* f = std::fopen(out_md, "wb")) { std::fwrite(md.data(), 1, md.size(), f); std::fclose(f); }
+    }
+    return 0;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
+    if (argc > 2 && std::string(argv[2]) == "audit") {
+        anim::AnimationSet sset;
+        std::string swhy;
+        if (!sset.load(argv[1], &swhy)) { std::fprintf(stderr, "%s: %s\n", argv[1], swhy.c_str()); return 1; }
+        return audit_table(sset, argc > 3 && std::string(argv[3]) != "-" ? argv[3] : nullptr, argc > 4 ? argv[4] : nullptr);
+    }
     if (argc < 2) { std::fprintf(stderr, "usage: vibe_animbench <soldier.qanim> [seconds per case | slide]\n"); return 2; }
     if (argc > 2 && std::string(argv[2]) == "slide") {
         anim::AnimationSet sset;

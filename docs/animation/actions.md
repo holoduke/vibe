@@ -353,3 +353,58 @@ bone to the arm: that bone starts at CMU's spine and points 13 - 34 degrees up, 
 `st_*`, the workers' `wk_*`, `ex_*`, the CMU runs) had the shoulders shrugged 7 - 12 cm (docs/ARCHITECTURE.md "Shoulders, and
 no limb inside a body"). Re-cooked with the full cook line above: only the CMU clips change (100STYLE and the SMPL-H takes come
 out as before). Whoever cooks next with a new take gets it by itself - nothing to do.
+
+## The clip audit (2026-12-08, agent "animpol"): every clip measured, the worst fixed where they come from
+
+The owner: "continue working making the animations perfect" (poses "sometimes very unnatural"; "when people take a seat they
+turn a full circle sometimes. same when they stand up"). Measured first, over every cooked clip and every build:
+
+- **The tool**: `vibe_animbench <asset> audit [out.md] [name filter]` (run from the repo root) - per clip: foot skate while a
+  foot is planted (cm/s, mean and 95th percentile; planted = the ankle within 3 cm of that foot's own floor), feet under the
+  floor / hovering, joints past a human range (knee / elbow bent the wrong way or sideways, wrist bend and twist, head against
+  the chest, trunk twist / side bend / bow), pops (a joint step at least 4 degrees and 3 times its neighbours'), peak joint speed
+  and acceleration, the loop seam (last frame against the first; counted for clips the game loops), hips / head shake, the
+  collarbone's rise (shrug), arms left at rest (T/A pose), the trunk's lean, how far the body turns over the clip, and the limb
+  guard's depth (anim/limb_guard.h, the shapes fitted to each build's mesh, the pose put on each build's joints as the game
+  does). A score ranks them (0 = nothing found, one unit a clear defect); a table per source at the end. The rules are
+  `src/anim/clip_audit.h/.cpp` (skeleton-agnostic: Rig roles), tests `tests/anim/test_audit.cpp` `[audit]`. 4.5 s for 277 clips.
+- **What it found** (before -> after, mean score per source; the full tables: `build/trshot/animpol_audit_before.md`,
+  `animpol_audit_after.md` in the shared tree):
+
+  | finding | clips | before | after | fix |
+  |---|---|---|---|---|
+  | `sit_down` turned the body a full circle on its way down | 1 | turn 371 deg | 2 deg | new take (below) |
+  | `stand_up` stepped forward with sliding feet | 1 | skate 48 cm/s, score 27.8 | 1.5 cm/s, 3.4 | new take (below) |
+  | CMU files begin with a calibration T-pose frame (and 09_10 / the vacuum take with 4 / 79 empty frames: the body at the origin, the hips a metre under the floor) | all 125 CMU clips | every one popped 50 - 120 deg at frame 0; 49 of 58 runs "sank" | dropped in the BVH reader | `offline/bvh.cpp` |
+  | loop seams of the action clips the game loops (time modulo the length) | 67 CMU + 20 generated | 30 - 173 deg | 0 (6 not loopable, left) | `close_loop_seam` |
+  | stance feet sliding in the standing actions | CMU actions mean 8.7, generated 16.1 cm/s | | 7.4 / 13.7 | `clean_foot_skate` (slow feet only), not the walks |
+  | feet 2 - 5 cm under the floor in looped actions | 33 + 33 clips | | 6 + 26 (the rest are one-shots: falls, cars) | `lift_to_floor` |
+  | one- and two-frame flicks of a joint (a foot turned 175 deg for a frame) | CMU actions with a pop over 30 deg: 67 | | 22 | `remove_spikes` |
+
+  Per source (mean score): CMU actions 31.5 -> 16.9, CMU runs 35.7 -> 27.1, generated actions 19.9 -> 18.1, the bar's 6.2 ->
+  5.4; 100STYLE, the generated locomotion, the dances and the loops unchanged (not touched).
+- **The cook** (`cook_main.cpp action_source`, every `--actions` / `--cmu-actions` take): flicks out -> stance feet pinned
+  (`clean_foot_skate` with stances under 25 cm/s; not a clip that travels - the walks played in place: pinned, their legs
+  stepped 10 - 28 deg where a pin began) -> for a clip the game loops (`clip_audit.h played_once` says which are played once:
+  sit / stand / car / shot / start / stop / pivot / turn) the seam closed (the root's drift spread over the clip, the last
+  1.5 s eased into frame 0; a seam over 100 deg - a joint half a turn off, st_wait, ex_yoga, look_far, st_stretch_yawn_c,
+  st_wave_b, wk_wash_window - is no loop and left) and the feet lifted to the floor. The cook line is unchanged.
+- **Sitting down and getting up**: made with the second generator (`C:/Users/gillis/dev/kimodo/vibe_seat.py`: the heading held
+  facing forward every 5 frames, the ankles planted, the hips 0.95 m standing -> 0.55 m seated 0.30 m back), chosen by the audit
+  (`sit_down` seed 11 frames 28..105, `stand_up` seed 23 frames 1..78, both with the generator's foot clean-up), converted with
+  `soma_to_smplh.pl`, put in `C:/Users/gillis/dev/mocap/hy_actions` under the clips' names; the old takes in `hy_actions_old`
+  (README there). The NPC engine turns the person to the seat first (`npc_people.cpp turn_to`, shortest way) - the clip no
+  longer turns again. Video: `build/trshot/animpol_sit_stand_before_after.mp4` (the station diner's stools, `VIBE_TEST_RESIT=2`).
+- **The animator**: the CMU lead (`character_animator.cpp action`: the first two frames of a CMU clip skipped) is 0 now - the
+  cook removed those frames; skipping two real frames put a two-frame jump at every wrap of a closed loop.
+- **At run time** (`vibe_animbench <asset> moves` / `slide`, before -> after): stop peak joint rate 23 -> 15 rad/s, walk reverse
+  28 -> 21, strafe flip 25 -> 22, the rest within a few rad/s; the backward sprint now slides 0.11 m/s (2 %, was 0) on a changed
+  CMU run; the stop's worst planted slide 0.38 -> 0.68 m/s (one frame). Turning in place, start / stop, slopes unchanged
+  (procedural, not clip data).
+- **Not done / open**: the locomotion clips' own skate (CMU runs 40 cm/s, 100STYLE 13 cm/s in the clip) is left to the run-time
+  foot locks (the slide table: 0 - 2 % of the speed); "limb in body" is 3 - 10 cm in nearly every clip on the soldier's kit body
+  (b0: the arms against a bulky vest; 0 at rest) - the run-time guard corrects it within 30 m, no cook pass was added (it
+  would be one body's answer for seven builds); toes and wrists still flick 4 - 10 deg at 30 Hz in the capture (3092 small
+  pops in the CMU actions); wrist twist past 75 deg in a few generated clips (walk_phone, car_in_high) and head turns past
+  80 deg in car_in_low, shot_* - not clamped; the six non-loopable CMU takes should leave the standing lists; the provenance
+  string of `--actions` still names the first generator for the second one's takes; nothing judged on a MetaHuman body.
