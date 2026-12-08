@@ -6,7 +6,7 @@ reads (tests, measurements, opt-outs): `VIBE_X=1 build/vibe.exe`, or `VAR=val` a
 file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of them (search the name there).
 `tests/test_hooks.cpp` fails while this table and the code name different hooks.
 
-1063 hooks.
+1064 hooks.
 
 | Hook | Read in (`src/`) | What the code says | Told in `ARCHITECTURE.md` under |
 |---|---|---|---|
@@ -363,7 +363,8 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_MESH_LOD` | `engine/vk_engine/player_body.cpp` |  |  |
 | `VIBE_MESH_LOD_PX` | `engine/vk_engine/part_lod.h` | VIBE_MESH_LOD_PX=<px>: the mesh levels' error allowed on the screen, over the setting mesh_lod_px | World sound and live engines (2026-11-30) |
 | `VIBE_MESH_LOD_SHADOW` | `engine/vk_engine/part_lod.h` | VIBE_MESH_LOD_SHADOW=<x>: the sun map's level tolerance as a multiple of the camera's (1 = the camera's level) | World sound and live engines (2026-11-30) |
-| `VIBE_MH` | `engine/vk_engine/player_body.cpp` | VIBE_MH=<0 none, 1 some, 2 all but uniforms>: MetaHuman people (settings people_mh) | MetaHuman people, stage 1: a man and a woman beside the old people (2026-12-08, agent "mh1") |
+| `VIBE_MH` | `engine/vk_engine/player_body.cpp` | VIBE_MH=<0 none, 1 most, 2 all but uniforms>: MetaHuman people (settings people_mh) | MetaHuman people, stage 1: a man and a woman beside the old people (2026-12-08, agent "mh1") |
+| `VIBE_MH_ID` | `engine/vk_engine/player_body.cpp` | VIBE_MH_ID=<identity>: every MetaHuman person is that one of the cast (the cast sheet's pictures) |  |
 | `VIBE_MOON_GAIN` | `engine/vk_engine/render/lens_fx.cpp` |  | Atmosphere, fog and camera weather after the reference game (2026-11-26) |
 | `VIBE_NAN_SHOW` | `engine/vk_engine/render/bloom.cpp`, `engine/vk_engine/render/frame.cpp` | VIBE_NAN_SHOW=1: a pixel that is not a finite number (NaN, inf) is shown red instead of being dropped - in the lit picture before the TAA (taa.frag) and in t... | Frame time: how to measure it, and the speed settings (state: 2026-11-21) |
 | `VIBE_NEON_LIGHT` | `engine/vk_engine/render/lights.cpp` | at 1 the diner's red tube still turned its whole room red at night | World sound and live engines (2026-11-30) |

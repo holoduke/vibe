@@ -121,8 +121,8 @@ void main() {
     // shell's: out from the skull (an ellipsoid round the head's rest place, model metres - the heads all sit on one
     // neck, make_people.py) and, for long hair below it, out from an upright line down the back - a fifth of the card's
     // own left in for some variation. Region 5 (u in 20..24); VIBE_OLD_PEOPLE_LIGHT=1 (people_info.y 0.25): as before.
-    // (2026-12-08: a MetaHuman's hair cards too - region 16 + 8 x identity + 4, people.glsl people_mh_surface; its head is on the soldier's scale)
-    const bool mh_hair = inUv.x >= 64.0 && int(mod(floor(inUv.x * 0.25) - 16.0, 8.0)) == 4;
+    // (2026-12-08: a MetaHuman's hair cards too - region 20, people.glsl people_mh_surface; its head is on the soldier's scale)
+    const bool mh_hair = inUv.x >= 80.0 && inUv.x < 84.0;
     if (((inUv.x >= 20.0 && inUv.x < 24.0) || mh_hair) && scene.people_info.y < 0.125) {
         const vec3  q = rest.xyz;                                         // (model metres here)
         const vec3  c = vec3(0.0, clamp(q.y, 1.30, 1.775), -0.045);

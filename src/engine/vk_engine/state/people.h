@@ -25,7 +25,7 @@ struct PersonLook {
     int   gear = 0;            // 0 nothing on the head, 1 the helmet, 2 a cap
     float height = 1.0f, width = 1.0f;   // the body drawn this much taller / broader
     bool  female = false;      // a woman: her head (kPeopleFirstWoman ..), her build (kBuildWoman ..), her skin (row 0's a = 2)
-    int   mh = -1;             // a MetaHuman (2026-12-08; engine/mh_people.h): 0 the man, 1 the woman - build kBuildMh + mh, its own head and hair; -1 not
+    int   mh = -1;             // a MetaHuman (engine/mh_people.h): the cast's identity (assets/people_mh/cast.txt) - build kBuildMh + mh, its own head, hair and outfit; -1 not
     glm::vec4 row[6]{};
 };
 
@@ -44,9 +44,9 @@ constexpr int kPeopleOutfits = 14;
 enum : int { kOutfitKit = 0, kOutfitFatigues, kOutfitTee, kOutfitCivil, kOutfitWork, kOutfitJacket, kOutfitBlouse, kOutfitJeans, kOutfitShorts,
              kOutfitSwim, kOutfitSwimTee, kOutfitBar, kOutfitBikini, kOutfitSwimsuit };
 // builds (make_people.py BUILDS): 0 the soldier, 1 slim, 2 heavy; 3 a woman, 4 slender, 5 curvy
-constexpr int kPeopleBuilds = 9;          // 0 the soldier's, 1 slim, 2 heavy, 3..5 women, 6 an average man, 7 and 8 the MetaHuman man and woman
 constexpr int kBuildMh = 7;               // the first MetaHuman build (assets/people_mh: tools/character/make_mh_people.py)
-constexpr int kMhIds = 2;                 // MetaHuman identities: 0 the man, 1 the woman
+constexpr int kMhIds = mhp::kMaxIds;      // MetaHuman identities: the cast (assets/people_mh/cast.txt), one build each
+constexpr int kPeopleBuilds = kBuildMh + kMhIds;   // 0 the soldier's, 1 slim, 2 heavy, 3..5 women, 6 an average man, 7.. the MetaHumans
 inline int mh_of_build(int build) { return build >= kBuildMh && build < kBuildMh + kMhIds ? build - kBuildMh : -1; }
 constexpr int kBuildWoman = 3;
 constexpr int kPeopleHeads = 13;        // (8 .. 12: the women's - make_people.py FACES)
@@ -61,13 +61,15 @@ struct VulkanEngine::PeopleState {
     SkinMesh hair[kPeopleHeads][kBodyLods];
     SkinMesh helmet[kBodyLods];
     SkinMesh cap[kPeopleHeads][kBodyLods];           // a cap for every head: each is fitted to that skull (make_people.py make_cap)
-    // THE METAHUMANS (2026-12-08): each identity's body + outfit is bodies[kBuildMh + k][kOutfitTee]; its head (with teeth, eyes,
-    // lashes, brows) and its hair cards here; the rig's extra joints (engine/mh_people.h); the files' joints at rest,
-    // every row (build_joints holds the first 62, as every build's)
+    // THE METAHUMANS (2026-12-08): each identity's body in its own outfit is bodies[kBuildMh + k][kOutfitTee]; its head (with
+    // teeth, eyes, lashes, brows) and its hair cards here; the rig's extra joints and who it is (engine/mh_people.h: sex,
+    // places, hair colour); the files' joints at rest, every row (build_joints holds the first 62, as every build's)
     SkinMesh mh_head[kMhIds][kBodyLods];
     SkinMesh mh_hair[kMhIds][kBodyLods];
     mhp::Rig mh_rig[kMhIds];
+    std::string mh_name[kMhIds];             // the files' name: assets/people_mh/mh_<name>_*
     bool     mh_ok[kMhIds] = {};
+    int      mh_count = 0;                   // identities in the cast (cast.txt lines; some may have failed to load: mh_ok)
     bool     ok = false;
 };
 

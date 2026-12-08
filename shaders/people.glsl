@@ -308,47 +308,74 @@ void people_in_mouth(float c, inout vec3 alb) {
     g_people_aux = mix(1.0, 0.03, smoothstep(0.08, 0.6, c));
 }
 
-// METAHUMANS (2026-12-08, stage 1; engine/mh_people.h, tools/character/make_mh_people.py). Region 16 + 8 x identity + part,
-// each identity its own atlas (u_albedo / u_normal[kPeopleMhSlot + identity]: colour - coverage in a for cards and lashes;
-// normal xy (+y up the picture), roughness, specular). Parts: 0 the head's skin, 1 the body's, 2 the T-shirt (L3's colour
-// over its occlusion), 3 the shorts (L4's), 4 hair cards (L1's colour), 5 brows, 6 the eyes, 7 the rest by its tile
-// (teeth, lashes, the far hair's helmet). The skin is the MetaHuman's own picture - no tone, no painted hair.
-const int kPeopleMhSlot = 55;                  // (vk_engine.h kTexMetaHuman)
-vec3 people_mh_surface(int region, vec2 uv, int base, inout vec3 N, vec3 pgu, vec3 pgv, vec3 pTv, vec2 pdu1, vec2 pdu2) {
-    int  id = (region - 16) / 8, part = (region - 16) - 8 * id;
-    vec4 c = textureGrad(u_albedo[kPeopleMhSlot + id], uv, pdu1, pdu2);
-    vec4 nm = textureGrad(u_normal[kPeopleMhSlot + id], uv, pdu1, pdu2);
-    vec4 L1 = people_rows[base + kPeopleLookRow + 1], L3 = people_rows[base + kPeopleLookRow + 3], L4 = people_rows[base + kPeopleLookRow + 4];
-    vec2 px = uv * 4096.0;                     // (texels of the atlas, from its top-left: make_mh_people.py TILES)
-    if (part <= 1) {                           // skin: the head's, the body's
+// METAHUMANS (2026-12-08; engine/mh_people.h, tools/character/make_mh_people.py). Region 16 + part. Which identity: the look
+// block's row 0, a (player_body.cpp people_look). Two atlases (vk_engine.h kTexMetaHuman), each colour (+ coverage in a) in
+// u_albedo and normal xy (+y up the picture) / roughness / specular in u_normal:
+//   55 THE SKIN: per identity a tile of 2048 x 1024 texels - its head's picture on the left, its body's on the right - four
+//      tiles to a row, in the cast's order; the files' uv is the tile's own (0..1), placed here.
+//   56 THE WARDROBE: what the cast shares, each once - garments, hair and brow cards, eyes, teeth, lashes; the files' uv
+//      is the atlas' own.
+// Parts: 0 the head's skin, 1 the body's; 2 a garment in the look's top colour (L3) over its own shading, 3 in the bottom
+// colour (L4), 12 in the third (L2); 10 a garment in its own colours, 11 shoes (leather, its own colours); 4 hair cards,
+// 5 brows, 8 lashes (coverage dithered); 6 the eyes; 7 the teeth; 9 the far hair's helmet (the hair's colour).
+// HAIR (2026-12-08, stage 3 - it read grey and noisy): a MetaHuman card atlas draws single strands a pixel or two wide
+// (13 % coverage) and gets its colour from the groom's melanin, not from a picture. Dithered as they were, at the distance
+// people are seen the strands fell between pixels and the temporal filter mixed the background through them: grey
+// frizz. The cook now turns the strands into LOCKS (the coverage spread across the strands of a card, the tips thinning
+// out), puts the strands in the colour (the gaps darker, the roots darker than the tips) and the strand's DIRECTION in the
+// normal atlas (rg; root to tip, smoothed over the strands near it: the highlight runs along the lock, no sparkle); the
+// colour itself is the identity's hair colour (L1, from its melanin). people_gbuf / the deferred pass light it as hair.
+const int kPeopleMhSlot = 55;                  // (vk_engine.h kTexMetaHuman: 55 the skin, 56 the wardrobe)
+const vec2 kMhSkinTile = vec2(2048.0, 1024.0);
+vec3 people_mh_surface(int region, vec2 uv, int base, inout vec3 N, vec3 pgu, vec3 pgv, vec3 pTu, vec3 pTv, vec2 pdu1, vec2 pdu2) {
+    int  part = region - 16;
+    vec4 L0 = people_rows[base + kPeopleLookRow + 0], L1 = people_rows[base + kPeopleLookRow + 1], L2 = people_rows[base + kPeopleLookRow + 2],
+         L3 = people_rows[base + kPeopleLookRow + 3], L4 = people_rows[base + kPeopleLookRow + 4];
+    if (part <= 1) {                           // skin: the head's, the body's - the identity's tile of the skin atlas
+        int  id = int(L0.a + 0.5);
+        vec2 as = vec2(textureSize(u_albedo[kPeopleMhSlot], 0));
+        int  cols = max(int(as.x / kMhSkinTile.x), 1);
+        vec2 s = kMhSkinTile / as;
+        vec2 auv = (vec2(float(id % cols), float(id / cols)) + uv) * s;
+        vec4 c = textureGrad(u_albedo[kPeopleMhSlot], auv, pdu1 * s, pdu2 * s);
+        vec4 nm = textureGrad(u_normal[kPeopleMhSlot], auv, pdu1 * s, pdu2 * s);
         g_people_mat = 4;
         g_people_rough = clamp(nm.b, 0.3, 0.85);
         N = people_tangent_normal(nm.rg, N, pgu, pgv, 1.0);
         return c.rgb;
     }
-    if (part <= 3) {                           // the T-shirt, the shorts: the person's colour over the garment's occlusion
-        g_people_mat = 11;
-        g_people_rough = 0.85;
+    vec4 c = textureGrad(u_albedo[kPeopleMhSlot + 1], uv, pdu1, pdu2);
+    vec4 nm = textureGrad(u_normal[kPeopleMhSlot + 1], uv, pdu1, pdu2);
+    if (part == 2 || part == 3 || part == 12 || part == 10 || part == 11) {     // garments: cloth (the sheen), their own normal map
+        g_people_mat = part == 11 ? 1 : 11;
+        g_people_rough = clamp(nm.b, 0.3, 0.95);
         N = people_tangent_normal(nm.rg, N, pgu, pgv, 1.0);
-        return c.r * 2.0 * (part == 2 ? L3.rgb : L4.rgb);
+        if (part >= 10 && part <= 11) return c.rgb;
+        return c.r * 2.0 * (part == 2 ? L3.rgb : part == 3 ? L4.rgb : L2.rgb);
     }
     float k = people_hash(gl_FragCoord.xy + vec2(float(scene.rt_flags.w & 63) * 3.17, 0.0));
-    bool lash = part == 7 && px.x >= 1536.0 && px.x < 2048.0 && px.y >= 3072.0;
-    if (part == 4 || part == 5 || lash) {      // cards: the coverage dithered (the temporal filter softens it), kept as the mip shrinks
-        float lod = log2(max(max(length(pdu1 * 4096.0), length(pdu2 * 4096.0)), 1.0));
-        // (the MetaHuman card atlases draw single strands at 2K - a head of hair is many layers of them; dithered as they are it
-        //  read as a thin grey frizz with the scalp through it: the coverage x4 for hair, as the layers would add up - thinner, the temporal filter mixed the sky into it: grey hair)
-        if (clamp(c.a * (part == 4 ? 4.0 : 1.0) * (1.0 + 0.25 * lod), 0.0, 1.0) < mix(0.25, 0.75, k)) discard;
+    if (part == 4 || part == 5 || part == 8) {     // cards: the coverage dithered (the temporal filter softens it), kept as the mip shrinks
+        float lod = log2(max(max(length(pdu1 * 8192.0), length(pdu2 * 8192.0)), 1.0));
+        if (clamp(c.a * (1.0 + 0.25 * lod), 0.0, 1.0) < mix(0.25, 0.75, k)) discard;
         if (part == 4) {
             g_people_mat = 9;
             g_people_rough = kPeopleHairRough;
-            vec3 T = pTv - N * dot(pTv, N);          // (the cards' strands run down the atlas: root to tip along v)
+            // (the inside of the hair - a lock's back over the shoulder, the hair behind the neck - turned toward the eye and
+            //  darkened as the head shades it, as the old cards: the cards carry the head shell's normal, cube_skin.vert)
+            float inside = 1.0;
+            vec3 Vh = normalize(scene.camera_pos.xyz - vWorldPos);
+            float nv = dot(N, Vh);
+            if (nv < 0.0) { N = normalize(N - 2.0 * nv * Vh); inside = mix(1.0, 0.62, smoothstep(0.0, 0.4, -nv)); }
+            vec2 d = nm.rg * 2.0 - 1.0;                  // (the strand, root to tip, in the atlas' x right / y down)
+            if (dot(d, d) < 0.04) d = vec2(0.0, 1.0);
+            vec3 T = d.x * pTu + d.y * pTv;
+            T -= N * dot(T, N);
             g_people_T = dot(T, T) > 1e-12 ? normalize(T) : vec3(0.0, -1.0, 0.0);
-            return c.r * 2.0 * L1.rgb;
+            return c.r * 2.0 * L1.rgb * inside;
         }
         g_people_mat = 1;
         g_people_rough = 0.65;
-        return L1.rgb * (lash ? 0.30 : 0.60) + vec3(0.006);
+        return L1.rgb * (part == 8 ? 0.30 : 0.60) + vec3(0.006);
     }
     if (part == 6) {                           // the eyes: the MetaHuman's own iris and white, wet
         g_people_mat = 10;
@@ -356,16 +383,18 @@ vec3 people_mh_surface(int region, vec2 uv, int base, inout vec3 N, vec3 pgu, ve
         g_people_rough = kPeopleCorneaRough;
         return c.rgb;
     }
-    if (px.y < 3072.0) {                       // the far hair's helmet: the hair's colour
+    if (part == 9) {                           // the far hair's helmet: the hair's colour
         g_people_mat = 9;
         g_people_rough = kPeopleHairRough;
         vec3 T = vec3(0.0, -1.0, 0.0) - N * (-N.y);
         g_people_T = dot(T, T) > 1e-6 ? normalize(T) : vec3(1.0, 0.0, 0.0);
-        return L1.rgb * 0.9;
+        return L1.rgb * 0.85;
     }
     g_people_mat = 1;                          // teeth
     g_people_rough = 0.25;
-    return c.rgb * 0.85;
+    vec3 a = c.rgb * 0.85;
+    people_in_mouth(people_cavity(), a);
+    return a;
 }
 
 vec3 people_surface_base(sampler2D atlas, vec2 vuv, int base, inout vec3 N, vec3 p) {
@@ -373,7 +402,7 @@ vec3 people_surface_base(sampler2D atlas, vec2 vuv, int base, inout vec3 N, vec3
     vec2  uv = vec2(vuv.x - 4.0 * float(region), vuv.y);
     vec3  pTu, pTv, pgu, pgv; vec2 pdu1, pdu2;
     people_uv_frame(uv, N, pTu, pTv, pgu, pgv, pdu1, pdu2);
-    if (region >= 16) return people_mh_surface(region, uv, base, N, pgu, pgv, pTv, pdu1, pdu2);
+    if (region >= 16) return people_mh_surface(region, uv, base, N, pgu, pgv, pTu, pTv, pdu1, pdu2);
     vec4  t = texture(atlas, uv);
     g_people_mat = 1;
     g_people_rough = 0.85;

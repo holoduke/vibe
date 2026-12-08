@@ -163,7 +163,7 @@ bool VulkanEngine::settings_window_ui(const float rect[4], float font_scale) {
             static const char* kBodies[] = { "The soldier", "MetaHuman man", "MetaHuman woman" };
             ImGui::Combo("Your body", &game_.player_mh, kBodies, 3);
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("Who you are, seen in third person and by other players (first person: your arms and legs).");
-            static const char* kPeople[] = { "None", "Some (the beach, a few in the streets)", "All but uniforms" };
+            static const char* kPeople[] = { "None", "Most (the beach and the bar, half the town)", "All but uniforms" };
             ImGui::Combo("MetaHuman people", &game_.people_mh, kPeople, 3);
         }
         ImGui::SliderFloat("Mouse sensitivity", &rt_.mouse_sens, 0.2f, 4.0f, "%.2f");

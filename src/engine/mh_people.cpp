@@ -19,6 +19,10 @@ bool parse_rig(std::string_view text, Rig& out, std::string* why) {
         if (!(l >> w)) continue;
         if (w == "mhrig") { int v = 0; l >> v; head = v == 1; continue; }
         if (w == "eye_m") { l >> out.eye_m; continue; }
+        if (w == "sex") { std::string s; l >> s; out.female = s == "f"; continue; }
+        if (w == "places") { std::string s; l >> s; out.places = place_bits(s); continue; }
+        if (w == "hair") { glm::vec3 c; if (l >> c.r >> c.g >> c.b) out.hair = glm::clamp(c, glm::vec3(0.0f), glm::vec3(1.0f)); continue; }
+        if (w == "girth") { float g = 0.0f; if (l >> g && g > 0.5f && g < 2.0f) out.girth = g; continue; }
         if (w != "extra") continue;
         Extra e;
         std::string kind;
@@ -35,6 +39,31 @@ bool parse_rig(std::string_view text, Rig& out, std::string* why) {
     if (!head) { if (why) *why = "not an mhrig 1 file"; return false; }
     out.ok = true;
     return true;
+}
+
+uint32_t place_bits(std::string_view words) {
+    uint32_t b = 0;
+    size_t i = 0;
+    while (i < words.size()) {
+        size_t j = words.find(',', i);
+        if (j == std::string_view::npos) j = words.size();
+        const std::string_view w = words.substr(i, j - i);
+        if (w == "beach") b |= kBeach;
+        else if (w == "beachstaff") b |= kBeachStaff;
+        else if (w == "civil") b |= kCivil;
+        else if (w == "office") b |= kOffice;
+        else if (w == "tech") b |= kTech;
+        i = j + 1;
+    }
+    return b;
+}
+
+int pick_identity(std::span<const Rig> rigs, std::span<const bool> ok, uint32_t place, bool female, uint32_t h) {
+    int fit[kMaxIds];
+    int n = 0;
+    for (size_t k = 0; k < rigs.size() && k < ok.size() && n < kMaxIds; ++k)
+        if (ok[k] && rigs[k].ok && (rigs[k].places & place) && rigs[k].female == female) fit[n++] = int(k);
+    return n ? fit[h % uint32_t(n)] : -1;
 }
 
 glm::quat twist_about(const glm::quat& q, glm::vec3 axis) {

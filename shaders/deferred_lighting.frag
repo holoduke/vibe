@@ -2402,6 +2402,10 @@ void dl_main() {
             float back = clamp(dot(-Vv, L), 0.0, 1.0);
             vec3  sun_e = scene.sun_color.rgb * scene.sun_color.a * sun_gate * sun_tint * (1.0 - shadow);
             vec3  tint = mix(vec3(1.0), diff_albedo * 1.6, material_id == 4 ? 0.35 : 0.6);
+            // (2026-12-08, the MetaHumans' hair - "grey hair": light through hair comes out in the hair's own colour, deepened
+            //  by every strand it crossed - not 40 % white. A bob's crown and sides are all edge seen face-on; with white in the
+            //  tint a brown head of hair read light grey in daylight; with its colour's square root still a light dun.)
+            if (material_id == 9) tint = diff_albedo * 1.6;
             // (2026-12-07: skin takes less of it - its edge is no fibre, and an ear, all outline, glowed by it)
             lit += tint * rim * (ambient_combined * 2.4 + sun_e * 0.30 * back * back) * mix(0.6, 1.0, ao) * pcap * pcap * (material_id == 4 ? 0.4 : 1.0);   // (pcap: no edge light in the hollows people make - between the thighs, under an arm)
         }

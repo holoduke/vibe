@@ -24,6 +24,13 @@
 
 namespace vibe::mhp {
 
+constexpr int kMaxIds = 32;   // identities the engine holds (builds kBuildMh .. kBuildMh + 31; state/people.h)
+
+// THE CAST (2026-12-08, stage 3): where an identity belongs - a bit each. Its outfit is made for that place (the
+// beach's swimwear, the bar's and the street's casual clothes, the offices', the airfield's work clothes).
+enum Place : uint32_t { kBeach = 1u, kBeachStaff = 2u, kCivil = 4u, kOffice = 8u, kTech = 16u };
+uint32_t place_bits(std::string_view words);       // "beach,civil" -> kBeach | kCivil (unknown words ignored)
+
 enum class Kind : uint8_t { Slerp, TwistUp, TwistLo, Rigid };
 
 struct Extra {
@@ -38,11 +45,20 @@ struct Extra {
 struct Rig {
     std::vector<Extra> extras;
     float eye_m = 0.0f;       // the person's eye height as made, metres (NPCs are drawn this tall: people_look)
+    bool  female = false;     // "sex f"
+    uint32_t places = 0;      // Place bits ("places beach,civil"); 0 = nowhere by itself (the player's bodies)
+    glm::vec3 hair{ 0.035f, 0.022f, 0.014f };   // the hair's colour, linear (from the groom's melanin: the cook)
+    float girth = 0.97f;      // how much stouter than the soldier's the trunk and limbs are (people_caps.h girth)
     bool  ok = false;
 };
 
-// The cook's .rig text: "mhrig 1", "eye_m <m>", "extra <row> <kind> <a> <b> <t> <name>" (other lines ignored).
+// The cook's .rig text: "mhrig 1", "eye_m <m>", "extra <row> <kind> <a> <b> <t> <name>", and the cast's "sex m|f",
+// "places <words>", "hair <r> <g> <b>", "girth <g>" (other lines ignored).
 bool parse_rig(std::string_view text, Rig& out, std::string* why = nullptr);
+
+// Which identity somebody is: among those for place `place` and of the sex asked, by the hash h (the same on every
+// machine). -1 when the cast has nobody for it. `rigs`/`ok`: the cast (ok false = not loaded).
+int pick_identity(std::span<const Rig> rigs, std::span<const bool> ok, uint32_t place, bool female, uint32_t h);
 
 // The part of q (a rotation) about the unit axis: q = swing * twist.
 glm::quat twist_about(const glm::quat& q, glm::vec3 axis);

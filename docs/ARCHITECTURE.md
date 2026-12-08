@@ -7329,6 +7329,7 @@ and one woman in the game, next to the MakeHuman people, to compare: as the play
   first-person hands are the MetaHuman's on the soldier's grip (not refitted); no face shapes, no wrinkle maps (the jaw,
   eyes and lids move; the bartender stays a MakeHuman person in mode 1 for her lip sync); one outfit (T-shirt and shorts);
   foot IK, seats, holds and the limb guard's shapes not measured clip by clip on the new bodies; bodies' correctives folded.
+  **Stage 3** (its own section further down) replaced the per-identity atlases, the one outfit and the hair's look.
 
 ## MetaHuman people, stage 2: every clip on the MetaHuman bodies (2026-12-08, agent "mh2")
 The owner: "all npcs recreated as MetaHumans, and animations should be proper on those". No clip is cooked again; what a
@@ -7567,3 +7568,72 @@ Details, numbers and what is left: docs/animation/actions.md "The clip audit".
   the guides were left as they are. NOT checked: frame generation (`dlss_fg = 1` in the owner's settings; the test
   pictures are the rendered frames, never the generated ones in between - artifacts only on screen while turning would
   come from there), a camera that turns in place, the cliff walls close up.
+
+## MetaHuman people, stage 3: the cast, their clothes, the hair (2026-12-08, agent "mh3")
+- **The cast**: up to 32 identities (`engine/mh_people.h kMaxIds`; builds `kBuildMh` 7 .. 38, `state/people.h`), listed in
+  **`assets/people_mh/cast.txt`** ("mh <identity> <who>": the order is each one's tile of the skin atlas; identities 0 and 1
+  are stage 1's man and woman - the player's `player_mh` bodies). Each `mh_<who>.rig` now also says who it is: `sex m|f`,
+  `places beach,beachstaff,civil,office,tech` (`mhp::place_bits`), `hair r g b` (linear, from the groom's melanin), `girth`
+  (people_caps.h `girth()` reads `g_mh_girth` for the MetaHuman builds). The MetaHumans are made outside the repo (the UE
+  project `C:/Users/gillis/dev/mh_project`, `scripts/cast_batch.sh` from `cast.json` - preset, body measurements, hair
+  melanin, outfit items; one person per editor session; raw exports in `C:/Users/gillis/dev/mh_raw/<name>`).
+- **Who is who** (`player_body.cpp people_look`, the MetaHuman block): the dress gives the place (beach - its staff with
+  the staff bit -, office, technician / garrison = tech, else civil); `mhp::pick_identity` takes, by a hash of the person
+  (the same on every machine), one of the cast made for that place and of the person's sex (no one for the place: a
+  civilian, the beach's staff fall back to a beach guest; no one at all: the MakeHuman person as before). **people_mh 1
+  (the default) = most**: everybody at the beach and its bar but the bartender, half the civilians, office people and
+  technicians elsewhere; 2 all but uniforms; soldiers, medics, quarry workers and the bartender (her lip sync is made for
+  the MakeHuman face shapes) never. The look block: row 0's a = the identity (the shader's skin tile), row 1 the identity's
+  hair colour (+-10 %), rows 2-4 the colours drawn as before (the tinted garments: top, bottom, a third). No network change:
+  the identity follows from the person (protocol stays 48).
+- **The cook** (`tools/character/make_mh_people.py`, per identity ~15 s, then `--pack`): every garment the build fitted
+  (`Clothing/*.fbx`; the Fab items' own meshes only when it fitted none) in the body files, per material slot one of: top /
+  bottom / third (tinted by look rows 3 / 4 / 2 over the garment's own occlusion), own (its base-colour picture), shoes
+  (leather), hide (sections the build hides: no textures, `M_Hide`). It reads `<raw>/materials.json` (written by the UE
+  side's `export_materials` step: every slot's texture / vector / scalar parameters) and `<raw>/game.json` (sex, places,
+  hair, overrides `garments`). Beards, moustaches and goatees with cards go into the hair files, below the mouth on the jaw.
+  Hair cards: game level 0 the groom's LOD1 (LOD2 when that is over 20 k triangles), level 1 LOD3 (under 6 k), level 2 the
+  helmet mesh.
+- **Two atlases instead of two per identity** (slots 55 / 56, `kTexMetaHuman`; `world_textures.cpp`): **the skin**
+  (`mh_skin_c.png` / `_n.png`, 8192 wide, 1024 high per four identities: each a 2048 x 1024 tile, head picture left, body
+  right, 1024 each; the files' uv is the tile's own, `people.glsl people_mh_surface` places it by the identity) and **the
+  wardrobe** (`mh_wardrobe_c.png` 8192 x 8192, `_n.png` 4096: garments 1024, hair 1024, brows / beards 512, eyes 512, teeth
+  and lashes 256 - each once for the cast, keyed by its source picture). The places are kept in
+  `C:/Users/gillis/dev/mh_raw/_tiles/wardrobe.json` with the tiles (`.npy`), so a cook of one person never moves another's.
+  Regions: 16 + part (0 head skin, 1 body skin, 2 / 3 / 12 tinted garments, 10 own colours, 11 shoes, 4 hair cards, 5 brows,
+  6 eyes, 7 teeth, 8 lashes, 9 the far helmet); `cube_skin.vert` gives region 20 (hair) the head-shell normal.
+- **The hair** (the owner: "grey and noisy"). Two causes. (1) A MetaHuman card atlas (`CardsAtlas_Attribute`: r the
+  strands' coverage, g / b a per-strand value spread into the gaps, a unused; no colour - it is the groom's melanin) draws
+  single strands a pixel or two wide, 13 % coverage; dithered as they were they fell between pixels and the background
+  showed through. The cook now makes **locks**: the coverage spread across the strands and set against the most of it
+  near by, so each card is a whole lock however sparsely its strands are drawn, the tips thinning; the strands go into the
+  colour (gaps darker, the root third darker, a little per-strand variation, mean 0.5); the strand's direction (the
+  structure tensor of the strands, smoothed; root to tip) into the normal atlas' rg - the lighting's tangent. (2) In daylight
+  the people's edge light (`deferred_lighting.frag` "PEOPLE-6: THE EDGE") added 40 % WHITE light along every surface seen at
+  a grazing angle - a head of hair is nearly all that: brown hair read light grey (`VIBE_PEOPLE_FLAT=1` showed it dark brown).
+  For hair (material 9) the edge light is now in the hair's own colour (x 1.6). Before / after:
+  `build/trshot/mh3_hair_before_stage1.png`, `mh3_hair_after.png`.
+- **Hooks**: `VIBE_MH=<0|1|2>` (people_mh), `VIBE_NPC_CAM=group2|sunbed|bar...` with `VIBE_FACE_CAM` for the pictures.
+  Tests `[mhpeople]`: the rig's cast lines, `pick_identity`.
+- **Levels of detail** (game level = `body_mesh_lod`: 0 above 300 px tall, 1 above 100, 2 below; hysteresis): per person
+  three draws - body with every garment, head, hair. Level 0 ~11-17 k vertices body (the body's LOD1, each garment at most
+  6 000 triangles), ~7-8 k head (LOD1 + brows LOD1), hair cards LOD1 (at most 20 k triangles); level 1 ~5-6 k body
+  (garments at most 1 500), ~1.4-2.8 k head (brows LOD4), cards LOD3 (at most 6 k triangles); level 2 ~1.7-1.9 k body
+  (garments at most 400), 240 head (DNA LOD7), the hair's helmet ~500 - about 2.5 k vertices a person. A garment without
+  levels of its own (some Fab items have only LOD0) or over the limit is collapsed (Blender's Decimate) for that level.
+  Head and body of a level are the pairs whose neck rings meet exactly. Card vertices are shared across their split
+  normals (the shell normal lights them). The ray-traced copy is level 2 (as stage 1).
+  **A fourth, "far" level** (one merged ~800-vertex mesh under 35 px) was built and measured from the car park over the
+  whole beach (people_mh 2): GPU 8.83 ms with it, 8.78 without, the MakeHuman people 8.86 - no gain, so it is not in.
+- **Cost** (measured 2026-12-08, RTX 4080, 1280 x 720, day, the UE editor closed; people_mh 2 against 0 - the MakeHuman
+  people - at the same views): the beach from above the bar (dozens of people, most at level 1-2) GPU sum 7.21 ms vs
+  7.25; the whole beach from the car park 8.72 vs 8.72; at the bar 9 m from the dance floor 7.99 vs 7.88 (+0.1 ms). CPU:
+  update 0.46-0.49 ms and draw build ~2.0 ms either way (the identities change no work of the animation; the 27 extra rows
+  per person as stage 1). Memory for 22 identities: textures 240 MB (skin 2 x 8192 x 6144 BC7 with mips 134 MB, wardrobe
+  8192 colour 85 MB + 4096 normal 21 MB), meshes ~104 MB of the people's 206 MB on the GPU; the ray-traced copies 40 kinds,
+  75 k vertices. The wardrobe atlas is 55 of its 64 M texels full: more garments want a second atlas or 512 tiles.
+- **Open**: faces stage 4 (ARKit shapes, wrinkle maps); the bartender is still MakeHuman; garments that the person's colour
+  tints come from their occlusion only (the garment kits' colour masks - two colours, prints - are not read); some Fab
+  garments' small pieces (a zipper, a drawstring) take the top colour; a few garments show dark specks where their pictures
+  have holes; facial hair only when the groom has cards (stubble styles have none: baked into the skin by the build);
+  `cast.txt` keeps the cast's order - a person's tile moves only when the cast list is rebuilt.

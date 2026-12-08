@@ -7,6 +7,7 @@
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <cmath>
+#include <vector>
 
 using namespace vibe;
 using Catch::Matchers::WithinAbs;
@@ -118,4 +119,35 @@ TEST_CASE("mh people: the forearm's own roll goes along it, none at the elbow", 
     CHECK_THAT(angle_about_x(row_rot(rows, 2)), WithinAbs(0.0, 1e-3));                              // (the elbow: no roll)
     CHECK_THAT(std::abs(angle_about_x(row_rot(rows, 4))), WithinAbs(glm::radians(30.0f), 1e-3));    // (half way: half)
     CHECK_THAT(glm::distance(row_apply(rows, 2, c.g[2]), c.P[2]), WithinAbs(0.0, 1e-5));
+}
+
+TEST_CASE("mh people: the cast's lines in the rig - sex, places, hair, girth", "[mhpeople]") {
+    mhp::Rig r;
+    REQUIRE(mhp::parse_rig("mhrig 1\neye_m 1.62\nsex f\nplaces beachstaff,beach,nowhere\nhair 0.10 0.05 0.01\ngirth 0.93\n", r));
+    CHECK(r.female);
+    CHECK(r.places == (mhp::kBeachStaff | mhp::kBeach));
+    CHECK_THAT(r.hair.r, WithinAbs(0.10, 1e-6));
+    CHECK_THAT(r.girth, WithinAbs(0.93, 1e-6));
+    mhp::Rig s;                                                  // (stage 1's files: none of it - nowhere, a man, the default hair)
+    REQUIRE(mhp::parse_rig("mhrig 1\neye_m 1.73\n", s));
+    CHECK_FALSE(s.female);
+    CHECK(s.places == 0u);
+}
+
+TEST_CASE("mh people: who somebody is - only identities made for the place and of the sex, by the hash", "[mhpeople]") {
+    std::vector<mhp::Rig> cast(4);
+    for (mhp::Rig& r : cast) r.ok = true;
+    cast[0].places = mhp::kCivil;                       // a man in town
+    cast[1].places = mhp::kBeach; cast[1].female = true;
+    cast[2].places = mhp::kBeach | mhp::kCivil;         // a man at the beach and in town
+    cast[3].places = mhp::kBeach; cast[3].female = true;
+    bool ok[4] = { true, true, true, false };           // (the last one's files are missing)
+    for (uint32_t h = 0; h < 16; ++h) {
+        CHECK(mhp::pick_identity(cast, ok, mhp::kBeach, true, h) == 1);
+        CHECK(mhp::pick_identity(cast, ok, mhp::kBeach, false, h) == 2);
+        const int c = mhp::pick_identity(cast, ok, mhp::kCivil, false, h);
+        CHECK((c == 0 || c == 2));
+    }
+    CHECK(mhp::pick_identity(cast, ok, mhp::kCivil, false, 0) != mhp::pick_identity(cast, ok, mhp::kCivil, false, 1));
+    CHECK(mhp::pick_identity(cast, ok, mhp::kOffice, true, 7) == -1);
 }

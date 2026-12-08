@@ -80,7 +80,7 @@ void VulkanEngine::init_limb_guard() {
         // (the build at its barest - its skin is what the limbs meet; the soldier in his kit, as most of his are drawn)
         // (a MetaHuman: its body in its one outfit and its own head - assets/people_mh)
         const int mh = mh_of_build(b);
-        const std::string who = mh == 1 ? "mh_woman" : "mh_man";
+        const std::string who = mh >= 0 ? "mh_" + people_->mh_name[mh] : std::string();
         const std::string body = mh >= 0 ? who + "_body_lod1.qchar" : b == 0 ? std::string("soldier_fp_lod1.qchar") : std::string("people_body_") + (woman ? "bikini" : "swim") + "_b" + std::to_string(b) + "_lod1.qchar";
         const std::string head = mh >= 0 ? who + "_head_lod1.qchar" : woman ? "people_head_8_lod1.qchar" : "soldier_head_lod1.qchar";
         std::vector<glm::vec3> p0, p1;

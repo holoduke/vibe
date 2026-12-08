@@ -1179,19 +1179,22 @@ void VulkanEngine::load_foliage_textures() {
             if (unsigned char* px = stbi_load(p.c_str(), &w, &h, &c, 4)) { put(*q.slot, px, w, h, q.fmt, q.label); stbi_image_free(px); ++loaded; }
         }
     }
-    // METAHUMAN PEOPLE (2026-12-08; tools/character/make_mh_people.py, shaders/people.glsl people_mh_surface): each
-    // identity's atlas - colour (+ coverage of cards and lashes in a), and normal xy / roughness / specular. The folder is
+    // METAHUMAN PEOPLE (2026-12-08; tools/character/make_mh_people.py, shaders/people.glsl people_mh_surface). Two atlases,
+    // colour (+ coverage of cards and lashes in a) and normal xy / roughness / specular each: 55 THE SKIN - each identity's
+    // head and body pictures, a tile of 2048 x 1024 apiece, four to a row in the cast's order; 56 THE WARDROBE - what the
+    // cast shares: garments, hair and brow cards, eyes, teeth, lashes (each once, wherever many wear it). The folder is
     // git-ignored (the MetaHuman licence): without it nobody is a MetaHuman (player_body.cpp init_people).
     for (int k = 0; k < 2; ++k) {
-        const char* who = k == 0 ? "man" : "woman";
+        const char* what = k == 0 ? "skin" : "wardrobe";
         for (int n = 0; n < 2; ++n) {
-            const std::string file = std::string("../people_mh/mh_") + who + (n ? "_n.png" : "_c.png");
+            const std::string file = std::string("../people_mh/mh_") + what + (n ? "_n.png" : "_c.png");
             const std::string p = resolve(file.c_str());
             if (p.empty()) continue;
             int w = 0, h = 0, c = 0;
             if (unsigned char* px = stbi_load(p.c_str(), &w, &h, &c, 4)) {
+                const std::string label = std::string("people_mh/") + what + (n ? "_normal" : "_colour");
                 put(n ? normal_textures_[kTexMetaHuman + k] : albedo_textures_[kTexMetaHuman + k], px, w, h,
-                    n ? VK_FORMAT_R8G8B8A8_UNORM : VK_FORMAT_R8G8B8A8_SRGB, n ? "people_mh/normal" : "people_mh/colour");
+                    n ? VK_FORMAT_R8G8B8A8_UNORM : VK_FORMAT_R8G8B8A8_SRGB, label.c_str());
                 stbi_image_free(px);
                 ++loaded;
             }
