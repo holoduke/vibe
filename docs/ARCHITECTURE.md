@@ -5183,6 +5183,7 @@ Closes what the bomb / security / hit-physics rounds of the same day left open. 
   - **The lorry plug** (traced with `VIBE_TRACE_CAR`): past the hole a lorry looked ahead along the lane it was still in - the other side's, where that side's head waits - and stopped nose to nose with it, its place in the passage run out or held for good; and a car that stands looks 14 m ahead, less than the room it is to keep before a hole, so it crept to 20 m whatever the rule said. Rules: a hole is seen from as far as the room it asks for (38 m at a contraflow, 12 m else); a lorry sets out only when the strip is free 26 m past the hole's end (the room it needs to steer back), else it gives its turn up.
   - **Measured** (the same scene each time: `VIBE_TEST_BOMB=300,1931.3,3952,0.9 VIBE_NPC_FAST=4`, 220 commuters at rush hour, 9000 frames; logs `build/trshot/ai_t1.log` before, `ai1_crater_queue.log` after): ways round with a step backward 19 of 50 -> 1 of 33 (the one car that stood 4 m from the bomb when it fell); search nodes 58494 for 12 asks -> 611 for 18; 15 ms a plan -> 1.3 ms (worst 2.6), worst planner tick 0.6 ms, the square 2.2 ms each (18 of them); the commuters' whole step with 220 cars 0.45 - 0.66 ms. The passage: one side held it up to 290 s -> it changes sides every 41 - 68 s to the end of the run; a file of 15 cars through in 74 s where one car went every 18 s; 37 cars through in the run (28 - 31 before). The queue at rush hour still grows to about 30 (two directions, one strip, 4 - 5 cars a turn): the contraflow's capacity, not a stand-still. With the crater filled in (`VIBE_TEST_FILL`) the queue of 32 was 6 after ten seconds and 2 after twenty.
   - **Open**: `way_choose` is not yet what the head of a queue and the traffic / lorries decide by; a bus or lorry has no planner geometry of its own (they go by the sideways rule); the turns at the contraflow are fixed (8 cars / 40 s), not set by the two queues' lengths; "without a stop" and the look-again were not seen firing in the crater scene (every car there meets a queue) - they are covered by unit tests only; a crater stamped into stored ground stays drawn after it is filled.
+  - **2026-12-08, police cars that stood for good** (the owner: "police cars are sometimes blocking the traffic. They don't drive and are doing nothing"). Traced ONE car (`VIBE_TEST_INCIDENT=600,3,1962,4122 VIBE_NPC_FAST=5 VIBE_LOG_PLAN=1`, a temporary per-frame print of its state): after a scene by the tower's entrance it had to turn round for the way back (`call_route` 5); every planned turn came back "no way" (commuters queued round it) and point (4) above made it wait and plan again - 120 tickets in ten minutes, lights and siren off, in the road. Now (`npc_traffic.cpp` `turn_on`, `route_back`, `step_route`): two rounds of asking in one place (`Agent::turn_tries`), then `route_back` does not ask there again (`turn_fail_p`, 10 m): it DRIVES ON to a road point 25 m ahead and takes the way home from there when that way goes on forwards, else it BACKS UP its way to where the road is wider (`call_route` 6). On the way back a car that has not made 2 m in 90 s looks for its way again from where it is; out of every player's sight it is taken off the road instead (`car_leaves`) - never left in a lane. Same scene after: backed up, drove home, on the course 25 s after the scene. Not covered by a unit test (it needs the road graph and the commuters); the scene's own hold (90 - 180 s with the lights on, by design) is unchanged.
 
 ## The launch site's ground equipment, the apron's rim, brushed metal (2026-12-03)
 
@@ -5757,8 +5758,27 @@ passes 5.07 ms; with the pit, the ring and the seven people: 4.65 and 4.63 ms - 
 difference between two runs. The game's own tick (`up-minigame` in `[cpuprof]`): 0.05 ms idle, 0.56 ms in a race
 (three cage cars at 120 Hz), 0.7 ms for the second in which the ground's grid is filled.
 
-**Hooks.** `VIBE_TEST_RACE=run|quick|results|wreck|armed` (a race driven by an autopilot; pictures without the HUD
+**Hooks.** `VIBE_TEST_RACE=run|quick|results|wreck|armed|leave` (a race driven by an autopilot; pictures without the HUD
 to `build/trshot/race_shot_*.png`), `VIBE_LOG_RACE=1`, `VIBE_NO_MINIGAMES=1`.
+
+**2026-12-08, the AI cars ghosted** (the owner: "AI of dirt cars are ghosting graphically wise sometimes, especially in
+the beginning"). Cause: the three AI cars are posed from their own cage physics, and nothing set `JeepState::body_prev`
+for them - it stayed where `car_settle` had put the car on its slot. Every part was drawn with `xf_prev` = the grid
+pose, so the motion vectors (`castle_mesh.cpp` `prev_mvp`) told the upscaler and frame generation that each car had
+come from the grid: history fetched from there, the cars smeared and doubled, worst just after GO. Rule: **whoever
+poses a car moves `body_prev` to last frame's pose** before `jeep_place` (the shoved cars in `cars_collide` do), and
+to the pose itself across a jump (`RaceCar::jumped`: a cage made, a car put back on the track). `VIBE_LOG_RACE` logs
+the drawn motion against the car's step in the first seconds (equal now); `race_shot_start.png` is the picture.
+
+**2026-12-08, leaving the game's area fails it** (the owner: "When leaving a mini game for a certain distance, end the
+mission. Failed."). `home.minigames` takes `leave <m>` and `grace <s>` (the dirt race: 60 m beyond the track's edge,
+10 s). `minigame::In::outside` in the count and the race; the machine counts the warning (`Out::warn`), clears it
+when the player is back, and fails the game when it runs out (`Out::failed`, `Machine::failed`) - into Resetting as an
+abandoned race: no prize, the AI drivers take their cars home, the crew fetches the player's car once he is out of it
+(while he drives it away the reset waits, as before). The race's area is measured over the whole course line
+(`from_race_area`; `race_track::nearest` answers 64 m at most) and the paddock by the circle. HUD: "RETURN TO THE
+RACE - n s" with the distance, then a RACE FAILED board. Tests: `[minigame]` leave case; `VIBE_TEST_RACE=leave` sets
+the player's car down outside the area. A new kind of game measures its own area and sets `In::outside`.
 
 **Open.** The mini game is single player. The cash is not saved. The drivers and mechanics walk in straight lines
 (through the pit wall's line when it is in their way); the pickup follows the track's centre line and is not a
