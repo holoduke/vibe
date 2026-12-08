@@ -351,7 +351,9 @@ vec3 people_mh_surface(int region, vec2 uv, int base, inout vec3 N, vec3 pgu, ve
         g_people_rough = clamp(nm.b, 0.3, 0.95);
         N = people_tangent_normal(nm.rg, N, pgu, pgv, 1.0);
         if (part >= 10 && part <= 11) return c.rgb;
-        return c.r * 2.0 * (part == 2 ? L3.rgb : part == 3 ? L4.rgb : L2.rgb);
+        // (2026-12-08, mh4c: a tinted garment's a = how much of the person's colour; where it is 0 - a print, a trim,
+        //  stitching, a zipper, buttons - the rgb is the garment's own colour; the cook, make_mh_people.py "THE PERSON'S COLOURS")
+        return mix(c.rgb, c.r * 2.0 * (part == 2 ? L3.rgb : part == 3 ? L4.rgb : L2.rgb), c.a);
     }
     float k = people_hash(gl_FragCoord.xy + vec2(float(scene.rt_flags.w & 63) * 3.17, 0.0));
     if (part == 4 || part == 5 || part == 8) {     // cards: the coverage dithered (the temporal filter softens it), kept as the mip shrinks

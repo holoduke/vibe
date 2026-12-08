@@ -12,7 +12,9 @@
 <raw dir>/game.json (optional; written by hand or by the UE-side cast script, never in the repo):
     {"sex": "m"|"f", "places": "beach,civil" (engine/mh_people.h Place: beach, beachstaff, civil, office, tech),
      "hair": {"melanin": 0..1, "redness": 0..1, "grey": 0..1},
-     "garments": {"<part of a material's name>": "top"|"bottom"|"third"|"own"|"shoes"|"hide", ...}}
+     "garments": {"<part of a material's name>": "top"|"bottom"|"third"|"own"|"shoes"|"hide", ...},
+     "eye_m": <m> (optional: draw the person with the eyes this high - when the build came out shorter than asked),
+     "inset" / "tuck": {"<part of a material's name>": <m>} (optional: push an inner garment in - LAYERS)}
 
 Writes (docs/ARCHITECTURE.md "MetaHuman people"):
   mh_<who>_body_lod{0,1,2}.qchar   the body's skin + every garment (one draw), on the canonical skeleton + MetaHuman joints
@@ -564,6 +566,107 @@ for x0, base, nrm, srmf in ((0, "Head_Basecolor", "Head_Normal", "Head_SRMF"), (
     s = load_px(f"{MAPS}/{srmf}.png", (1024, 1024))
     skin_n[:, x0:x0 + 1024, 2] = s[..., 1]
     skin_n[:, x0:x0 + 1024, 3] = s[..., 0]
+
+
+# --- SHORT HAIR PAINTED ON THE SKIN (2026-12-08, agent mh4c). Grooms with no cards - a buzz cut, stubble - come out of the
+# build as nothing (the engine they are made for draws them as strands). Here they are painted into the head's picture: a
+# mask of where the hair grows, from the head mesh's own vertices by where they are against the eyes (a hairline round the
+# head; the beard's area below the cheeks, round the mouth), drawn into the head's uv, then fine grain in the hair's colour
+# over the skin, a little rougher. The groom names come from the build's asset list.
+GROOMS = sorted(set(re.findall(r"/Grooms/((?:Hair|Beard|Mustache|Goatee)_[A-Za-z]+_[A-Za-z]+)\.", open(f"{RAW}/build_assets.json").read()))) if os.path.exists(f"{RAW}/build_assets.json") else []
+BUZZ = HAIR_NAME is None and any(g.startswith("Hair_") and "buzz" in g.lower() for g in GROOMS)
+STUBBLE = [g for g in GROOMS if not g.startswith("Hair_") and "stubble" in g.lower()]
+
+
+def smooth(e0, e1, x):
+    t = np.clip((x - e0) / (e1 - e0), 0.0, 1.0)
+    return t * t * (3.0 - 2.0 * t)
+
+
+def head_mask(fn):
+    """fn(up, fwd01, side, ...) -> 0..1 per vertex of the head (metres from the eyes' middle; fwd01 0 at the back of the
+    head, 1 at the face) -> a 1024 mask in the head picture (rows from the top), drawn triangle by triangle."""
+    o = FACE[1]
+    me = o.data
+    mw = o.matrix_world
+    E = 0.5 * (JW["FACIAL_L_Eye"] + JW["FACIAL_R_Eye"])
+    P = np.array([tuple(mw @ v.co) for v in me.vertices], np.float32) - np.array(tuple(E), np.float32)
+    up, fwd, side = P[:, 2], -P[:, 1], np.abs(P[:, 0])
+    band = (up > 0.0) & (up < 0.08)
+    f0, f1 = float(fwd[band].min()), float(fwd[band].max())
+    f01 = np.clip((fwd - f0) / max(f1 - f0, 1e-3), 0.0, 1.0)
+    W = float(side[(up > 0.03) & (up < 0.07)].max())
+    m = fn(up, f01, side, W)
+    M = np.zeros((1024, 1024), np.float32)
+    Wt = np.zeros((1024, 1024), np.float32)
+    uvl = me.uv_layers.active.data
+    for poly in me.polygons:
+        if poly.material_index != 0:
+            continue
+        li = list(poly.loop_indices); vi = list(poly.vertices)
+        for k in range(1, len(li) - 1):
+            tri = (0, k, k + 1)
+            xs = [uvl[li[t]].uv[0] * 1024.0 for t in tri]; ys = [(1.0 - uvl[li[t]].uv[1]) * 1024.0 for t in tri]
+            vals = [m[vi[t]] for t in tri]
+            x0, x1 = max(int(min(xs)), 0), min(int(max(xs)) + 2, 1024); y0, y1 = max(int(min(ys)), 0), min(int(max(ys)) + 2, 1024)
+            if x1 <= x0 or y1 <= y0:
+                continue
+            gx, gy = np.meshgrid(np.arange(x0, x1) + 0.5, np.arange(y0, y1) + 0.5)
+            d = (ys[1] - ys[2]) * (xs[0] - xs[2]) + (xs[2] - xs[1]) * (ys[0] - ys[2])
+            if abs(d) < 1e-9:
+                continue
+            l0 = ((ys[1] - ys[2]) * (gx - xs[2]) + (xs[2] - xs[1]) * (gy - ys[2])) / d
+            l1 = ((ys[2] - ys[0]) * (gx - xs[2]) + (xs[0] - xs[2]) * (gy - ys[2])) / d
+            l2 = 1.0 - l0 - l1
+            ins = (l0 >= -0.02) & (l1 >= -0.02) & (l2 >= -0.02)
+            M[y0:y1, x0:x1] = np.where(ins, l0 * vals[0] + l1 * vals[1] + l2 * vals[2], M[y0:y1, x0:x1])
+            Wt[y0:y1, x0:x1] = np.maximum(Wt[y0:y1, x0:x1], ins)
+    # (texels no triangle covers - the uv gaps - take their neighbours' value, so the mips do not pull the edge in)
+    for _ in range(4):
+        g = blur(M * Wt, 2.0, 2.0) / np.maximum(blur(Wt, 2.0, 2.0), 1e-4)
+        M = np.where(Wt > 0, M, g); Wt = np.maximum(Wt, (blur(Wt, 2.0, 2.0) > 0.01).astype(np.float32))
+    return np.clip(blur(M, 0.8, 0.8), 0.0, 1.0)
+
+
+def scalp_fn(up, f, side, W):
+    """The hairline round the head: the forehead's ~7 cm over the eyes, the temples, over the ears, the nape below the ears."""
+    T = np.interp(f, [0.0, 0.25, 0.40, 0.50, 0.62, 0.75, 0.86, 1.0], [-0.085, -0.075, -0.03, 0.022, 0.032, 0.045, 0.068, 0.072])
+    ear = (f > 0.28) & (f < 0.72) & (up < 0.04) & (side > 0.9 * W)
+    return smooth(-0.004, 0.006, up - T) * (~ear)
+
+
+def beard_fn(up, f, side, W):
+    """Stubble: the jaw, the chin, the upper lip and the cheeks below the cheekbones, up the sideburns; not the lips."""
+    mouth = MOUTH_Y_M
+    top = np.interp(f, [0.50, 0.58, 0.68, 0.80, 0.90, 1.0], [0.02, 0.0, -0.035, -0.048, -0.052, -0.052])
+    m = smooth(0.004, -0.004, up - top) * smooth(0.40, 0.55, f) * smooth(mouth - 0.105, mouth - 0.075, up)
+    lips = (np.abs(up - mouth) < 0.011) & (side < MOUTH_W + 0.004) & (f > 0.8)
+    return m * (~lips)
+
+
+def paint_hair(mask, dens, grain, rough):
+    """Fine grain in the hair's colour over the head picture where mask says, `dens` of the skin covered."""
+    rng = np.random.default_rng(int(hashlib.md5(WHO.encode()).hexdigest()[:8], 16))
+    nz = blur(rng.random((1024, 1024)).astype(np.float32), grain, grain)
+    nz = (nz - nz.mean()) / max(float(nz.std()), 1e-6)
+    cover = np.clip(mask * dens * (1.0 + 0.35 * nz), 0.0, 1.0)[..., None]
+    skin = np.power(np.clip(skin_c[:, 0:1024, 0:3], 0.0, 1.0), 2.2)
+    hair = np.array(HAIR_RGB, np.float32) * np.clip(0.75 + 0.25 * nz, 0.4, 1.4)[..., None]
+    skin_c[:, 0:1024, 0:3] = np.power(skin * (1.0 - cover) + hair * cover, 1.0 / 2.2)
+    skin_n[:, 0:1024, 2] = skin_n[:, 0:1024, 2] * (1.0 - cover[..., 0]) + rough * cover[..., 0]
+    skin_n[:, 0:1024, 0:2] += (0.06 * nz * mask)[..., None]
+
+
+LIPS_B = [JW[n] for n in JW if "LipCorner" in n and n.startswith("FACIAL_")]
+_E = 0.5 * (JW["FACIAL_L_Eye"] + JW["FACIAL_R_Eye"])
+MOUTH_Y_M = float(sum(p.z for p in LIPS_B) / len(LIPS_B) - _E.z) if LIPS_B else -0.075
+MOUTH_W = float(max(abs(p.x - _E.x) for p in LIPS_B)) if LIPS_B else 0.025
+if BUZZ:
+    paint_hair(head_mask(scalp_fn), 0.92, 0.7, 0.75)
+    log(f"buzz cut painted on the scalp ({[g for g in GROOMS if g.startswith('Hair_')]})")
+if STUBBLE:
+    paint_hair(head_mask(beard_fn), 0.55, 0.6, 0.65)
+    log(f"stubble painted on the jaw ({STUBBLE}); mouth {MOUTH_Y_M:.3f} m below the eyes, half wide {MOUTH_W:.3f}")
 tile_save(f"skin_{WHO}", u8(skin_c), u8(skin_n))
 WARD = {}                                       # tile key -> (x, y, w, h) in the wardrobe atlas
 
@@ -723,29 +826,37 @@ def beard_weights(co):
 
 
 # --- GARMENTS: per material, its kind and its tile
-def tex_file(asset_path):
+def tex_files(asset_path):
+    """The picture(s) of a texture asset: [file], or for a UDIM texture (<name>.1001.png, .1002 ...: the Fab garments made
+    of several tiles) the tiles along u in order. [] when it was not exported."""
     if not asset_path:
-        return None
+        return []
     rel = asset_path.replace("/Game/MHBuild/", "build/").replace("/MetaHumanCharacter/Optional/", "optional/").replace("/Game/", "game/").lstrip("/")
     for ext in (".png", ".tga"):
         if os.path.exists(f"{FBXROOT}/{rel}{ext}"):
-            return f"{FBXROOT}/{rel}{ext}"
-    return None
+            return [f"{FBXROOT}/{rel}{ext}"]
+    out = []
+    while os.path.exists(f"{FBXROOT}/{rel}.{1001 + len(out)}.png"):
+        out.append(f"{FBXROOT}/{rel}.{1001 + len(out)}.png")
+    return out
 
 
-def find_tex(texs, words, avoid=()):
+def find_tex(texs, words, avoid=(), with_key=False):
+    """The first texture parameter whose name has one of `words` (and none of `avoid`) that was exported: its files."""
     for k, v in texs.items():
         kl = k.lower()
         if any(w in kl for w in words) and not any(a in kl for a in avoid):
-            f = tex_file(v)
-            if f and "placeholder" not in f.lower() and "t_flat_" not in f.lower():
-                return f
-    return None
+            f = tex_files(v)
+            if f and "placeholder" not in f[0].lower() and "t_flat_" not in f[0].lower():
+                return (f, kl) if with_key else f
+    return (None, None) if with_key else None
 
 
 SHOE_WORDS = ("shoe", "sneaker", "boot", "flip", "loafer", "flat", "oxford", "hightop", "sandal", "heel", "footwear")
 BOTTOM_WORDS = ("short", "pant", "jean", "trouser", "skirt", "legging", "bottom", "thong", "brief", "sweatpant",
                 "mdf503")      # (the parametric kits name their items by number: 503 the carpenter trousers)
+COLOUR_WORDS = ("basecolor", "base color", "albedo", "diffuse", "colour", "color", "_bc")
+COLOUR_AVOID = ("detail", "mask", "print", "macro", "pill", "distort", "tint", "multiply")
 
 
 def garment_kind(mat_name, s):
@@ -760,16 +871,126 @@ def garment_kind(mat_name, s):
         return "shoes"
     if any(k.lower() == "tiling" and float(v) > 1.01 for k, v in ((s or {}).get("scalars") or {}).items()):
         return "bottom" if any(w in nl for w in BOTTOM_WORDS) else "top"      # (a tiling cloth from a material library: no picture of the garment - the person's colour)
-    if find_tex(texs, ("basecolor", "base color", "albedo", "diffuse", "_d", "colour", "color"), ("detail", "mask", "print", "macro", "pill", "distort")):
+    if find_tex(texs, COLOUR_WORDS + ("_d",), COLOUR_AVOID):
         return "own"
     return "bottom" if any(w in nl for w in BOTTOM_WORDS) else "top"
 
 
+# THE PERSON'S COLOURS (2026-12-08, agent mh4c). A tinted garment's tile: rgb = the cloth's shade (grey; mean 0.5 over the
+# garment) where the person's colour goes, the garment's own colour where it does not - a second panel, a print, stitching,
+# a zipper, buttons; alpha = how much of the person's colour (people.glsl people_mh_surface: mix(own, shade x 2 x colour, a)).
+# Where the parts are comes from the garment kits' own masks:
+#   the MetaHuman garment kit (M_fabric_simpler...): "Masks" g = part B, b = part C (often metal: zipper pulls, eyelets; on some
+#     garments a trim), the rest part A; colours diffuse_color_1 / B_diffuse_color_1 / C_color
+#   the parametric kit (..._AssetMaster): "Masks 1 - 4" r g b a = parts M1..M4 over the grey "Base Color", tints "M<i> Tint"
+# A textile part that covers much of the garment (>= 15 % of its surface, sampled on the mesh) takes the person's colour,
+# a small one (a trim, a print, stitches, metal) keeps its own.
+# Which colours a person's garment is drawn in: a palette per garment written into the rig ("tint top|bottom|third r g b ..."),
+# picked per person by the engine (player_body.cpp people_look) - natural cloth colours for that kind of garment.
+PALETTES = {      # (linear albedo; x the cloth's shade, whose mean is 1 after the shader's x 2)
+    "tee":   [(0.72, 0.71, 0.68), (0.25, 0.25, 0.25), (0.022, 0.022, 0.024), (0.03, 0.05, 0.12), (0.33, 0.04, 0.04),
+              (0.09, 0.13, 0.06), (0.30, 0.45, 0.60), (0.50, 0.34, 0.06), (0.04, 0.20, 0.22), (0.62, 0.34, 0.40)],
+    "knit":  [(0.22, 0.22, 0.22), (0.05, 0.05, 0.055), (0.03, 0.045, 0.10), (0.20, 0.03, 0.045), (0.05, 0.11, 0.06),
+              (0.58, 0.53, 0.43), (0.38, 0.26, 0.14), (0.02, 0.02, 0.022), (0.16, 0.20, 0.27)],
+    "work":  [(0.34, 0.28, 0.17), (0.12, 0.13, 0.07), (0.06, 0.06, 0.065), (0.025, 0.025, 0.027), (0.42, 0.40, 0.34),
+              (0.17, 0.11, 0.06), (0.05, 0.07, 0.12)],
+    "sweat": [(0.022, 0.022, 0.024), (0.06, 0.06, 0.065), (0.24, 0.24, 0.24), (0.03, 0.04, 0.10), (0.14, 0.05, 0.12),
+              (0.10, 0.12, 0.08)],
+    "denim": [(0.06, 0.09, 0.18), (0.22, 0.30, 0.42), (0.035, 0.035, 0.04), (0.30, 0.25, 0.16), (0.55, 0.52, 0.45),
+              (0.13, 0.14, 0.15)],
+    "shorts": [(0.03, 0.05, 0.12), (0.30, 0.25, 0.15), (0.11, 0.12, 0.07), (0.022, 0.022, 0.024), (0.40, 0.06, 0.05),
+               (0.06, 0.09, 0.18), (0.42, 0.40, 0.34), (0.04, 0.20, 0.22)],
+    "swim":  [(0.02, 0.03, 0.10), (0.022, 0.022, 0.024), (0.45, 0.04, 0.05), (0.03, 0.22, 0.26), (0.70, 0.24, 0.16),
+              (0.68, 0.67, 0.63), (0.38, 0.08, 0.26)],
+}
+
+
+def palette_of(mat_name, kind):
+    n = mat_name.lower()
+    if kind == "top":
+        if any(w in n for w in ("hoodie", "sweater", "jumper", "cardigan")):
+            return "knit"
+        if "mdf492" in n:                      # (the long-sleeved one-piece swimsuit)
+            return "swim"
+        return "tee"
+    if kind == "bottom":
+        if any(w in n for w in ("cargo", "mdf503", "trouser", "chino")):
+            return "work"
+        if any(w in n for w in ("sweatpant", "yoga", "legging", "jogger")):
+            return "sweat"
+        if "arcj_shorts" in n or "jean" in n or "denim" in n:
+            return "denim"
+        return "shorts"
+    return "tee"
+
+
 GKIND = {}                                     # material name -> (kind, tile key)
 GREY = {}                                      # tile key -> the tinted kind a grey "own" picture became
+TINTS = {}                                     # "top" / "bottom" / "third" -> palette name (the rig's tint lines)
+UDIM = {}                                      # tile key -> how many UDIM tiles along u it holds side by side (1: one picture)
 
 
-def garment_tile(mat_name):
+def lin_of(v, floor=0.0):
+    return np.maximum(np.array((v or [0.08, 0.08, 0.08])[:3], np.float32), floor)
+
+
+def load_row(files, size, n, ch=None):
+    """One picture, or a UDIM row of n tiles side by side squeezed into one square (u / n), size x size x 4."""
+    if n == 1:
+        px = load_px(files[0], (size, size))
+    else:
+        w = size // n
+        px = np.zeros((size, size, 4), np.float32)
+        for i in range(n):
+            if i < len(files):
+                px[:, i * w:(i + 1) * w] = load_px(files[i], (w, size))
+        px[:, n * w:] = px[:, n * w - 1:n * w]
+    return px if ch is None else px[..., ch]
+
+
+def fill_empty(px):
+    """A garment picture's empty texels (pure black round the uv islands) take the colour of the islands near them: some
+    small pieces (a fly, a pocket bag) are mapped onto the empty part, which showed as a black patch on the shorts."""
+    empty = (px.max(-1) < 0.002).astype(np.float32)
+    if empty.mean() < 0.01:
+        return px
+    full = 1.0 - empty
+    out = px.copy()
+    for sg in (2.0, 6.0, 18.0, 54.0):
+        w = blur(full, sg, sg)
+        c = blur(px * full[..., None], sg, sg) / np.maximum(w, 1e-6)[..., None]
+        take = (empty > 0) & (w > 1e-3)
+        out[take] = c[take]
+        full = np.maximum(full, take.astype(np.float32)); empty = 1.0 - full
+        px = out
+    return out
+
+
+def mesh_samples(obj, slot, size, n):
+    """Where the garment's surface is in its picture: per polygon of the material slot its uv centre (texel row, column)
+    and its uv area - to measure how much of the garment a mask covers (the picture's empty texels do not count)."""
+    me = obj.data
+    uvl = me.uv_layers.active.data if me.uv_layers.active else None
+    if uvl is None:
+        return None
+    rows, cols, wts = [], [], []
+    for p in me.polygons:
+        if p.material_index != slot:
+            continue
+        us = [uvl[l].uv[0] for l in p.loop_indices]; vs = [uvl[l].uv[1] for l in p.loop_indices]
+        u, v = sum(us) / len(us), sum(vs) / len(vs)
+        if n == 1:
+            u -= math.floor(u)
+        else:
+            u = min(max(u / n, 0.0), 0.9999) * (size // n * n) / size
+        a = 0.5 * abs((us[1] - us[0]) * (vs[2] - vs[0]) - (us[2] - us[0]) * (vs[1] - vs[0])) if len(us) >= 3 else 0.0
+        rows.append(min(int((1.0 - min(max(v, 0.0), 0.9999)) * size), size - 1)); cols.append(min(int(u * size), size - 1)); wts.append(a + 1e-9)
+    if not rows:
+        return None
+    return np.array(rows), np.array(cols), np.array(wts) / sum(wts)
+
+
+def garment_tile(mat_name, obj=None, slot=0):
     if mat_name in GKIND:
         return GKIND[mat_name]
     s = MATS.get(mat_name) or MATS.get(re.sub(r"_[0-9]+$", "", mat_name))      # (Blender numbers a name it has seen: _2, _3 ...)
@@ -777,48 +998,106 @@ def garment_tile(mat_name):
     if kind == "hide":
         GKIND[mat_name] = ("hide", None); return GKIND[mat_name]
     texs = (s or {}).get("textures", {})
+    vecs = (s or {}).get("vectors") or {}
+    parent = ((s or {}).get("parent") or "").split("/")[-1]
     size = 512 if kind == "shoes" else 1024          # (shoes: small on the screen; the wardrobe atlas holds 64 garment tiles of 1024)
-    col = find_tex(texs, ("basecolor", "base color", "albedo", "diffuse", "colour", "color"), ("detail", "mask", "print", "macro", "pill", "distort")) if kind in ("own", "shoes") else None
-    ao = find_tex(texs, ("ao", "occlusion"), ("pill",))
-    nrm = find_tex(texs, ("normal",), ("detail", "pill", "micro"))
+    col = find_tex(texs, COLOUR_WORDS, COLOUR_AVOID)
+    ao, ao_k = find_tex(texs, ("ao", "occlusion"), ("pill",), with_key=True)
+    nrm = find_tex(texs, ("normal",), ("detail", "pill", "micro", "bent", "wrinkle"))
+    masks = find_tex(texs, ("mask",), ("custom", "stitch", "5 - 8", "05to08", "clipping", "wear"))
     if any(k.lower() == "tiling" and float(v) > 1.01 for k, v in ((s or {}).get("scalars") or {}).items()):
-        col = ao = nrm = None                  # (tiling cloth pictures: not the garment's own layout)
+        col = ao = nrm = masks = None          # (tiling cloth pictures: not the garment's own layout)
     if s is None and "DG_" in mat_name:        # (stage 1's raw exports have no materials.json: the default garment's own files)
         shape = mat_name.split("DG_")[1].split("_")[0]
         key = "Shirt" if "Shirt" in mat_name else "Short"
         tex = f"{COMMON}/Optional/Clothing/DefaultGarment/ClothAssets/{shape}/Textures/DG_{shape}_{key}"
-        ao = tex + "_AO.png" if os.path.exists(tex + "_AO.png") else None
-        nrm = tex + "_Normal.png" if os.path.exists(tex + "_Normal.png") else None
-    key = "g_" + (os.path.basename(col or ao or nrm).rsplit(".", 1)[0] if (col or ao or nrm) else re.sub(r"_[0-9]+$", "", mat_name))      # (no picture: one tile for all its levels' materials)
+        ao = [tex + "_AO.png"] if os.path.exists(tex + "_AO.png") else None
+        nrm = [tex + "_Normal.png"] if os.path.exists(tex + "_Normal.png") else None
+    udim = max(len(x) for x in (col, ao, nrm, masks) if x) if any((col, ao, nrm, masks)) else 1
+    if udim > 1 and vecs.get("UDIM Size"):
+        udim = max(1, min(udim, int(round(vecs["UDIM Size"][0]))))      # (the tiles this size of the parametric garment uses)
+    fabric = parent.startswith("M_fabric") and masks is not None
+    khaos = "AssetMaster" in parent and masks is not None
+    first = (col or ao or nrm)
+    base = os.path.basename(first[0]).split(".")[0] if first else re.sub(r"_[0-9]+$", "", mat_name)
+    # (the tile holds the garment's own colours too: one per set of them - the cast's items carry their kit's defaults)
+    sig = hashlib.md5(json.dumps([kind, sorted((k, [round(x, 3) for x in v]) for k, v in vecs.items())]).encode()).hexdigest()[:6]
+    key = f"g_{base}_{sig}"
     if key not in WARD:
-        c = np.zeros((size, size, 4), np.float32); c[..., 3] = 1.0
-        a = load_px(ao, (size, size))[..., 0:1] if ao else np.ones((size, size, 1), np.float32)
+        a = load_row(ao, size, udim, 3 if ao_k and "bent" in ao_k else 0) if ao else np.ones((size, size), np.float32)
+        a = np.clip(a, 0.0, 1.0)
+        smp = mesh_samples(obj, slot, size, udim) if obj is not None else None
+        cover = lambda m: float((m[smp[0], smp[1]] * smp[2]).sum()) if smp is not None else float(m.mean())
+        own = np.zeros((size, size, 3), np.float32)      # (linear: the garment's own colour where it keeps it)
+        tw = np.ones((size, size), np.float32)           # (how much of the person's colour)
+        lum = np.ones((size, size), np.float32)          # (the cloth's own light and dark: a print, a weave - grey)
+        note = ""
         if col:
-            px = load_px(col, (size, size))[..., 0:3]
-            lin = np.power(np.clip(px, 0.0, 1.0), 2.2)
-            sat = float(np.mean(lin.max(-1) - lin.min(-1)) / max(float(np.mean(lin.max(-1))), 1e-4))
-            if kind == "own" and sat < 0.12:     # (a grey picture: the garment is coloured by its material - the person's colour here)
-                kind = "bottom" if any(w in mat_name.lower() for w in BOTTOM_WORDS) else "top"
-                lum = lin.mean(-1, keepdims=True) * a
-                c[..., 0:3] = srgb(0.5 * lum / max(float(lum.mean()), 1e-4))
-                GREY[key] = kind
+            px = fill_empty(np.power(np.clip(load_row(col, size, udim)[..., 0:3], 0.0, 1.0), 2.2))
+            sat = cover(px.max(-1) - px.min(-1)) / max(cover(px.max(-1)), 1e-4)
+            if kind == "own" and sat >= 0.12:
+                own, tw = px, np.zeros_like(tw)
             else:
-                c[..., 0:3] = px * (0.4 + 0.6 * a) ** (1 / 2.2)      # (sRGB colour, darkened in the folds)
-        elif kind in ("own", "shoes"):         # (no picture: its colour parameter, over its occlusion)
-            vecs = (s or {}).get("vectors") or {}
-            v = vecs.get("diffuse_color_1") or next((vv for kk, vv in vecs.items() if "color" in kk.lower() and max(vv[:3]) > 0.01), [0.08, 0.08, 0.08, 1])      # (the primary colour of the garment kits)
-            c[..., 0:3] = srgb(np.array(v[:3], np.float32) * a)
-        else:
-            c[..., 0:3] = srgb(0.5 * a)        # (tinted by the person's colour: its occlusion, normalised to a mean of 0.5)
+                if kind == "own":                # (a grey picture: the garment is coloured by its material - the person's colour here)
+                    kind = "bottom" if any(w in mat_name.lower() for w in BOTTOM_WORDS) else "top"
+                lum = px.mean(-1)
+                own = px
+            note = f"picture sat {sat:.2f}"
+        if fabric and kind != "own":
+            m = load_row(masks, size, udim)
+            pB, pC = np.clip(m[..., 1], 0, 1) * (1.0 - np.clip(m[..., 2], 0, 1)), np.clip(m[..., 2], 0, 1)
+            pA = np.clip(1.0 - pB - pC, 0.0, 1.0)
+            cA, cB, cC = lin_of(vecs.get("diffuse_color_1"), 0.01), lin_of(vecs.get("B_diffuse_color_1"), 0.01), lin_of(vecs.get("C_color"), 0.02)
+            own = pA[..., None] * cA + pB[..., None] * cB + pC[..., None] * cC
+            if kind in ("shoes",):
+                tw = np.zeros_like(tw)
+            else:
+                fA, fB, fC = cover(pA), cover(pB), cover(pC)
+                tw = pA * float(fA >= 0.15 or fA >= fB) + pB * float(fB >= 0.15 or fB > fA) + pC * float(fC >= 0.15)
+            note = f"kit masks: A {cover(pA):.2f} B {cover(pB):.2f} C {cover(pC):.2f}"
+        elif khaos and kind != "own":
+            m = np.clip(load_row(masks, size, udim), 0.0, 1.0)
+            tw = np.zeros_like(tw); keep = []
+            rest = np.ones_like(tw)
+            for i in range(4):
+                f = cover(m[..., i])
+                if i == 0 or f >= 0.15:
+                    tw = np.maximum(tw, m[..., i])
+                else:
+                    own_i = (own if col else np.ones_like(own)) * lin_of(vecs.get(f"M{i + 1} Tint", [1, 1, 1]))
+                    own = own * (1.0 - m[..., i:i + 1]) + own_i * m[..., i:i + 1]
+                    rest = rest * (1.0 - m[..., i]); keep.append(f"M{i + 1} {f:.2f}")
+            tw = np.clip(tw, 0.0, 1.0) * rest
+            note = "kit masks: own " + (", ".join(keep) or "none")
+        elif not col and kind in ("own", "shoes"):      # (no picture: its colour parameter)
+            own = np.broadcast_to(lin_of(vecs.get("diffuse_color_1") or next((vv for kk, vv in vecs.items() if "color" in kk.lower() and max(vv[:3]) > 0.01), None)), own.shape).copy()
+            tw = np.zeros_like(tw)
+        if kind in ("own", "shoes"):
+            tw = np.zeros_like(tw)
+        # the tinted shade: the cloth's own lightness x its occlusion, mean 0.5 over the tinted part of the garment
+        shade = lum * (0.35 + 0.65 * a)
+        wsum = cover(tw)
+        mean = cover(shade * tw) / wsum if wsum > 1e-4 else 1.0
+        shade = np.clip(0.5 * shade / max(mean, 1e-4), 0.0, 1.0)
+        rgb = tw[..., None] * shade[..., None] + (1.0 - tw[..., None]) * own * (0.4 + 0.6 * a[..., None])
+        c = np.zeros((size, size, 4), np.float32)
+        c[..., 0:3] = srgb(rgb)
+        c[..., 3] = tw if kind not in ("own", "shoes") else 1.0
         rough = 0.55 if kind == "shoes" else 0.85
         for kk, vv in ((s or {}).get("scalars") or {}).items():
             if kk.lower() in ("roughness", "rough", "roughness_value"):
                 rough = float(vv)
         n = flat_n(size, size, rough)
         if nrm:
-            n[..., 0:2] = normal_rg(load_px(nrm, (size, size)))
+            n[..., 0:2] = normal_rg(load_row(nrm, size, udim))
         ward(key, c, n)
+        UDIM[key] = udim
+        if kind not in ("own", "shoes"):
+            GREY[key] = kind
+        log(f"  tile {key}: {kind}, udim {udim}, person's colour on {cover(tw) * 100:.0f} % ({note})")
     kind = GREY.get(key, kind)
+    if kind in ("top", "bottom", "third") and kind not in TINTS:
+        TINTS[kind] = palette_of(mat_name, kind)
     GKIND[mat_name] = (kind, key)
     log(f"garment material {mat_name}: {kind}, tile {key}")
     return GKIND[mat_name]
@@ -831,24 +1110,64 @@ def skin_uv(tile, uv):
     return (0.5 * u + (0.0 if tile == "head" else 0.5)) + 4.0 * (16 + PART[tile]), 1.0 - v
 
 
-def ward_uv(part, key, uv):
+def ward_uv(part, key, uv, ut=0):
+    """ut: the polygon's uv tile along u (a material on UDIM 1002 with a picture of its own - a zipper)."""
     x, y, w, h = WARD[key] if key else (0, 0, 64, 64)
-    u = min(max(uv[0], 0.0005), 0.9995)
+    n = UDIM.get(key, 1)
+    u = uv[0] - ut if n == 1 else min(max(uv[0] / n, 0.0), 1.0) * (w // n * n) / w      # (a UDIM row: its tiles side by side, load_row)
+    u = min(max(u, 0.0005), 0.9995)
     v = min(max(uv[1], 0.0005), 0.9995)
     return (x + u * w) / WAT + 4.0 * (16 + PART[part]), (y + (1.0 - v) * h) / WAT
 
 
-def place(role, uv):
+def place(role, uv, ut=0):
     """role: (part, wardrobe key) or a skin tile name."""
     if role in ("head", "body"):
         return skin_uv(role, uv)
-    return ward_uv(role[0], role[1], uv)
+    return ward_uv(role[0], role[1], uv, ut)
 
 
 # ================================================================== meshes
 class Part:
     def __init__(self, obj, role_of_slot, rigid=None, uv_name=None, max_tris=0):
         self.obj, self.role_of_slot, self.rigid, self.uv_name, self.max_tris = obj, role_of_slot, rigid, uv_name, max_tris
+
+
+# LAYERS (2026-12-08, agent mh4c): where the build left an inner garment poking through an outer one, game.json says which
+# to push in: "inset": {"<part of the material name>": metres} - the whole garment in along its normals (a T-shirt under a
+# jacket); "tuck": {"<part of the material name>": metres} - only below the top of the trousers (a blouse tucked in: its
+# hem showed through the trousers as red spots), blended in over 2 cm.
+WAIST = []
+
+
+def waist_top():
+    """The top of the trousers / shorts / skirt (model units): the highest of the bottom garments' vertices at the front."""
+    if not WAIST:
+        ys = []
+        for g in GARMENTS:
+            o = lod_of(g, 1)
+            names = [s_.material.name.lower() for s_ in o.material_slots if s_.material]
+            if not any(any(w in nm_ for w in BOTTOM_WORDS) for nm_ in names):
+                continue
+            for v in o.data.vertices:
+                p = Vector(to_game(o.matrix_world @ v.co)) * S
+                if abs(p.x) < 0.12:
+                    ys.append(p.y)
+        WAIST.append(float(np.percentile(ys, 99.5)) if ys else 1e9)
+        log(f"layers: the trousers' top at {WAIST[0] / S:.3f} m")
+    return WAIST[0]
+
+
+def layer_push(mname):
+    nl = mname.lower()
+    for sub, by in (GAME.get("inset") or {}).items():
+        if sub.lower() in nl:
+            return lambda co, by=float(by): by
+    for sub, by in (GAME.get("tuck") or {}).items():
+        if sub.lower() in nl:
+            top = waist_top()
+            return lambda co, by=float(by), top=top: by * float(smooth(top + 0.005 * S, top - 0.015 * S, co.y))
+    return None
 
 
 def write_qchar(fname, parts):
@@ -878,20 +1197,28 @@ def write_qchar(fname, parts):
         cn = me.corner_normals if hasattr(me, "corner_normals") and len(me.corner_normals) else None
         kept = 0
         roles = {}
+        pushes = {}
         for poly in me.polygons:
             mi = poly.material_index
             if mi not in roles:
                 roles[mi] = part.role_of_slot(mi)
+                mname = obj.material_slots[mi].material.name.split(".")[0] if mi < len(obj.material_slots) and obj.material_slots[mi].material else ""
+                pushes[mi] = layer_push(mname) if part.rigid is None else None
             role = roles[mi]
             if role is None:
                 continue
             kept += 1
+            ut = math.floor(sum(uvl[li].uv[0] for li in poly.loop_indices) / poly.loop_total) if uvl is not None else 0
             for li, v in zip(poly.loop_indices, poly.vertices):
                 co = Vector(to_game(mw @ me.vertices[v].co)) * S
+                if pushes[mi] is not None:      # (an inner layer pushed in along the vertex's own normal: no crack at split normals)
+                    d = pushes[mi](co)
+                    if d > 0.0:
+                        co = co - Vector(to_game((nm @ me.vertices[v].normal).normalized())) * (d * S)
                 n = cn[li].vector if cn is not None else me.loops[li].normal
                 n = Vector(to_game((nm @ n).normalized()))
                 co, n = to_rest(co, n, vw[v][0], vw[v][1])
-                uv = place(role, uvl[li].uv if uvl is not None else (0.5, 0.5))
+                uv = place(role, uvl[li].uv if uvl is not None else (0.5, 0.5), ut)
                 # (cards: one vertex per corner of the card whatever its split normals say - the shader lights them with the head
                 #  shell's normal, cube_skin.vert; the split doubled the hair's vertices)
                 key = (pi_, v, round(uv[0], 5), round(uv[1], 5)) if part.rigid is not None else (pi_, v, round(uv[0], 5), round(uv[1], 5), round(n.x, 3), round(n.y, 3), round(n.z, 3))
@@ -931,7 +1258,7 @@ def garment_roles(obj):
         m = obj.material_slots[si].material.name if si < len(obj.material_slots) and obj.material_slots[si].material else ""
         if not m:
             return None
-        kind, key = garment_tile(m.split(".")[0])
+        kind, key = garment_tile(m.split(".")[0], obj, si)
         return None if kind == "hide" else (kind, key)
     return f
 
@@ -991,14 +1318,31 @@ for game_lod, (bl, fl, ol, hl, brl) in enumerate([(1, 1, 1, 1, 1), (2, 2, 2, 3, 
         head_parts.append(Part(BROWS[brl], lambda si: ("brow", BROW_KEY), rigid=CI["Head"], uv_name="LightMapUV"))
     counts[f"head{sfx}"] = write_qchar(f"mh_{WHO}_head{sfx}.qchar", head_parts)
     if hl is not None and hl in HAIR and HAIR_KEY:
-        cap = 20000 if game_lod == 0 else 6000           # (a groom with dense cards - cornrows: 38 k at LOD1 - one level coarser)
-        while hl + 1 in HAIR and sum(len(p.vertices) - 2 for p in HAIR[hl].data.polygons) > cap:
-            hl += 1
-        hparts = [Part(HAIR[hl], lambda si: ("hair", HAIR_KEY), rigid=CI["Head"], uv_name="UVmap_0")]
+        # (the hair file's triangles - scalp hair, beard, moustache together - at most 20 k at level 0, 6 k at level 1: the
+        #  part with the most triangles one level coarser until it fits; a groom with dense cards - cornrows: 38 k at LOD1;
+        #  a curly fade with a beard and a moustache: 37 k)
+        cap = 20000 if game_lod == 0 else 6000
+        tris = lambda o: sum(len(p.vertices) - 2 for p in o.data.polygons)
+        lv = {None: hl}
+        lv.update({nm: hl for nm, d in FACIAL if nm in FACIAL_KEYS})
+        src = {None: HAIR}
+        src.update({nm: d for nm, d in FACIAL})
+        def part_obj(nm):
+            return src[nm].get(lv[nm]) if nm is None else lod_of(src[nm], lv[nm])
+        # (the scalp hair's share 60 % when there is facial hair, the beard and the moustache the rest between them)
+        for group, budget in (([None], cap * (0.6 if len(lv) > 1 else 1.0)), ([nm for nm in lv if nm is not None], cap * 0.4)):
+            while group and sum(tris(part_obj(nm)) for nm in group if part_obj(nm) is not None) > budget:
+                can = [nm for nm in group if lv[nm] + 1 in src[nm]]
+                if not can:
+                    break
+                big = max(can, key=lambda nm: tris(part_obj(nm)) if part_obj(nm) is not None else 0)
+                lv[big] += 1
+        hparts = [Part(HAIR[lv[None]], lambda si: ("hair", HAIR_KEY), rigid=CI["Head"], uv_name="UVmap_0")]
         for nm, d in FACIAL:
-            o = lod_of(d, hl)
+            o = part_obj(nm) if nm in lv else None
             if o is not None and nm in FACIAL_KEYS:
                 hparts.append(Part(o, lambda si, k=FACIAL_KEYS[nm]: ("hair", k), rigid=beard_weights, uv_name="UVmap_0"))
+        log(f"  hair level {game_lod}: card levels {dict((k or 'hair', v) for k, v in lv.items())}")
         counts[f"hair{sfx}"] = write_qchar(f"mh_{WHO}_hair{sfx}.qchar", hparts)
     elif HELMET is not None:
         counts[f"hair{sfx}"] = write_qchar(f"mh_{WHO}_hair{sfx}.qchar", [Part(HELMET, lambda si: ("helmet", None), rigid=CI["Head"])])
@@ -1028,11 +1372,20 @@ log(f"girth {GIRTH:.3f} (the waist front to back {depth:.3f} model m)")
 # ------------------------------------------------------------------ the joint map and who it is
 with open(os.path.join(OUT, f"mh_{WHO}.rig"), "w") as f:
     f.write("mhrig 1\n")
-    f.write(f"eye_m {eye_h:.4f}\n")
+    # (game.json "eye_m": the height the game draws the person at, when the build came out shorter than the cast asked - the
+    #  creator's body constraints are loose: Grace asked 1.67 m and came out with her eyes at 1.46; the whole person is
+    #  scaled, nothing else changes)
+    eye_game = float(GAME.get("eye_m", eye_h))
+    if abs(eye_game - eye_h) > 1e-4:
+        log(f"drawn with the eyes at {eye_game:.3f} m (made at {eye_h:.3f}: game.json eye_m)")
+    f.write(f"eye_m {eye_game:.4f}\n")
     f.write(f"sex {SEX}\n")
     f.write(f"places {PLACES}\n")
     f.write(f"hair {HAIR_RGB[0]:.4f} {HAIR_RGB[1]:.4f} {HAIR_RGB[2]:.4f}\n")
     f.write(f"girth {GIRTH:.3f}\n")
+    for slot in ("top", "bottom", "third"):        # (the tinted garments' colours: one is picked per person, people_look)
+        if slot in TINTS:
+            f.write(f"tint {slot} " + " ".join(f"{x:.3f}" for c in PALETTES[TINTS[slot]] for x in c) + f"   # {TINTS[slot]}\n")
     for i, q in enumerate(Q):
         f.write(f"turn {i} {q.x:.6f} {q.y:.6f} {q.z:.6f} {q.w:.6f}\n")
     for row, name, kind, a, b, t in extras_out:

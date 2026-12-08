@@ -49,16 +49,21 @@ struct Rig {
     uint32_t places = 0;      // Place bits ("places beach,civil"); 0 = nowhere by itself (the player's bodies)
     glm::vec3 hair{ 0.035f, 0.022f, 0.014f };   // the hair's colour, linear (from the groom's melanin: the cook)
     float girth = 0.97f;      // how much stouter than the soldier's the trunk and limbs are (people_caps.h girth)
+    std::vector<glm::vec3> tint[3];   // "tint top|bottom|third r g b ...": the colours its tinted garments come in (the cook, by garment), linear
     bool  ok = false;
 };
 
 // The cook's .rig text: "mhrig 1", "eye_m <m>", "extra <row> <kind> <a> <b> <t> <name>", and the cast's "sex m|f",
-// "places <words>", "hair <r> <g> <b>", "girth <g>" (other lines ignored).
+// "places <words>", "hair <r> <g> <b>", "girth <g>", "tint <top|bottom|third> <r g b>..." (other lines ignored).
 bool parse_rig(std::string_view text, Rig& out, std::string* why = nullptr);
 
 // Which identity somebody is: among those for place `place` and of the sex asked, by the hash h (the same on every
 // machine). -1 when the cast has nobody for it. `rigs`/`ok`: the cast (ok false = not loaded).
 int pick_identity(std::span<const Rig> rigs, std::span<const bool> ok, uint32_t place, bool female, uint32_t h);
+
+// The colour of an identity's tinted garments (slot 0 top, 1 bottom, 2 third) for a person: one of the rig's "tint" colours by
+// the hash h; `fallback` (the colour drawn as for everybody) when the rig has none for the slot.
+glm::vec3 pick_tint(const Rig& rig, int slot, uint32_t h, glm::vec3 fallback);
 
 // The part of q (a rotation) about the unit axis: q = swing * twist.
 glm::quat twist_about(const glm::quat& q, glm::vec3 axis);

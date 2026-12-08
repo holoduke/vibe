@@ -151,3 +151,17 @@ TEST_CASE("mh people: who somebody is - only identities made for the place and o
     CHECK(mhp::pick_identity(cast, ok, mhp::kCivil, false, 0) != mhp::pick_identity(cast, ok, mhp::kCivil, false, 1));
     CHECK(mhp::pick_identity(cast, ok, mhp::kOffice, true, 7) == -1);
 }
+
+TEST_CASE("mh people: the garments' colours from the rig's tint lines, one per person", "[mhpeople]") {
+    mhp::Rig r;
+    REQUIRE(mhp::parse_rig("mhrig 1\ntint top 0.1 0.2 0.3 0.4 0.5 0.6   # tee\ntint bottom 0.30 0.25 0.15\ntint sideways 1 1 1\n", r));
+    REQUIRE(r.tint[0].size() == 2);
+    REQUIRE(r.tint[1].size() == 1);
+    CHECK(r.tint[2].empty());                                   // (an unknown slot is ignored; no third colour)
+    CHECK_THAT(r.tint[0][1].g, WithinAbs(0.5, 1e-6));
+    const glm::vec3 fb(0.7f, 0.7f, 0.7f);
+    CHECK_THAT(mhp::pick_tint(r, 0, 0, fb).r, WithinAbs(0.1, 1e-6));
+    CHECK_THAT(mhp::pick_tint(r, 0, 1, fb).r, WithinAbs(0.4, 1e-6));
+    CHECK_THAT(mhp::pick_tint(r, 1, 12345, fb).g, WithinAbs(0.25, 1e-6));
+    CHECK_THAT(mhp::pick_tint(r, 2, 3, fb).r, WithinAbs(0.7, 1e-6));    // (none for the slot: the colour drawn as for everybody)
+}

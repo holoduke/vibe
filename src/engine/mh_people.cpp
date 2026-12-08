@@ -23,6 +23,13 @@ bool parse_rig(std::string_view text, Rig& out, std::string* why) {
         if (w == "places") { std::string s; l >> s; out.places = place_bits(s); continue; }
         if (w == "hair") { glm::vec3 c; if (l >> c.r >> c.g >> c.b) out.hair = glm::clamp(c, glm::vec3(0.0f), glm::vec3(1.0f)); continue; }
         if (w == "girth") { float g = 0.0f; if (l >> g && g > 0.5f && g < 2.0f) out.girth = g; continue; }
+        if (w == "tint") {
+            std::string s; l >> s;
+            const int slot = s == "top" ? 0 : s == "bottom" ? 1 : s == "third" ? 2 : -1;
+            glm::vec3 c;
+            while (slot >= 0 && out.tint[slot].size() < 32 && (l >> c.r >> c.g >> c.b)) out.tint[slot].push_back(glm::clamp(c, glm::vec3(0.0f), glm::vec3(1.0f)));
+            continue;
+        }
         if (w != "extra") continue;
         Extra e;
         std::string kind;
@@ -64,6 +71,11 @@ int pick_identity(std::span<const Rig> rigs, std::span<const bool> ok, uint32_t 
     for (size_t k = 0; k < rigs.size() && k < ok.size() && n < kMaxIds; ++k)
         if (ok[k] && rigs[k].ok && (rigs[k].places & place) && rigs[k].female == female) fit[n++] = int(k);
     return n ? fit[h % uint32_t(n)] : -1;
+}
+
+glm::vec3 pick_tint(const Rig& rig, int slot, uint32_t h, glm::vec3 fallback) {
+    if (slot < 0 || slot > 2 || rig.tint[slot].empty()) return fallback;
+    return rig.tint[slot][h % uint32_t(rig.tint[slot].size())];
 }
 
 glm::quat twist_about(const glm::quat& q, glm::vec3 axis) {

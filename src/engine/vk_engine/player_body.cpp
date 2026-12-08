@@ -1311,6 +1311,17 @@ PersonLook people_look(uint32_t person, uint8_t dress) {
             L.row[1] = glm::vec4(g_mh_cast[k].hair * v.range(0.9f, 1.1f), 1.0f);
             L.row[2] = glm::vec4(kTops[v.pick(10)] * v.range(0.85f, 1.15f), 0.0f);      // (a third colour: a jacket, an over-shirt)
             L.row[3].w = L.row[4].w = 0.0f;                       // (no bands: the medic's and the worker's are not MetaHumans)
+            // (2026-12-08, mh4c: the tinted garments in colours made for them - cargo trousers khaki, olive, grey; a hoodie grey,
+            //  navy, burgundy ... - the rig's "tint" lines, one each by a hash of the person and the identity: the same
+            //  person drawn as another identity wears other colours. The beach's staff keep their uniform's colours.)
+            if (!staff) {
+                const uint32_t ht = (person * 0x2C1B3C6Du) ^ (uint32_t(k) * 0x297A2D39u);
+                for (int s = 0; s < 3; ++s) {
+                    glm::vec4& row = L.row[s == 0 ? 3 : s == 1 ? 4 : 2];
+                    const glm::vec3 c = mhp::pick_tint(g_mh_cast[k], s, (ht >> (7 + 5 * s)) ^ (ht * uint32_t(s + 1)), glm::vec3(-1.0f));
+                    if (c.x >= 0.0f) row = glm::vec4(c * v.range(0.9f, 1.1f), row.w);
+                }
+            }
         }
     }
     return L;

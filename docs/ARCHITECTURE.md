@@ -7688,3 +7688,43 @@ The MetaHuman heads move the way the old heads do, with the SAME run-time format
   correctives act inside each unit's pose only; jawOpen is linear deltas (the teeth shrink a little at half open, as the old
   heads'); the bartender stays MakeHuman (her lip sync is untouched); the ray-traced copy and the small shadow map stay
   unshaped (as for the old heads); gains are the rig's own (no per-unit tuning as `tune_face_keys` does for the old heads).
+
+## MetaHuman people, stage 3b: dressed properly, their own colours (2026-12-08, agent "mh4c")
+- **The outfit rule** (the owner: a woman of the cast showed bare below a long-sleeved swimsuit whose kit item has no briefs):
+  `make_mh_people.py` "THE OUTFIT RULE" - every identity must wear a lower-body garment (trousers, jeans, shorts, a skirt,
+  briefs, a one-piece with legs: words in the material names, `BOTTOM_WORDS` / `LOWER_WORDS`, or `game.json` "garments"
+  naming one "bottom"), every woman an upper-body one; else the cook prints `OUTFIT RULE: ...` and exits with code 3
+  before writing meshes or rig. `--check-outfit` runs only the rule. The two swimmers got shorts over the swimsuit (cast
+  re-exported in the UE project); Zuri's places beach,civil (no crop top at the office).
+- **Garment pictures made of tiles** (UDIM: `<name>.1001.png`, `.1002` ... - the parametric kit's blouse, top, trousers): read
+  side by side into one 1024 tile (u / n; `tex_files`, `load_row`, `ward_uv`); before, they were not found at all and the
+  garment was a flat tint. A material on another uv tile with a picture of its own (the jacket's zipper on 1002) is
+  shifted back by its polygon's tile. Kit "Bent Normal/AO" pictures: the occlusion is their alpha (red was read: the dark
+  specks "holes" on the tank tops and blouses).
+- **The person's colours with the kits' masks** (`make_mh_people.py` "THE PERSON'S COLOURS"): a tinted garment's tile keeps
+  rgb = the cloth's grey shade where the person's colour goes and the garment's OWN colour elsewhere (a print, a trim,
+  stitches, metal), alpha = how much of the person's colour; `people.glsl people_mh_surface` mixes them (the only shader
+  change: `mix(c.rgb, c.r * 2 * colour, c.a)`; tiles from before have alpha 1 - unchanged). Parts come from the kits' masks
+  (the MetaHuman garment kit's "Masks" g / b = parts B / C; the parametric kit's "Masks 1 - 4" = M1..M4), a part with 15 %
+  or more of the garment's surface (sampled on the mesh) is tinted, smaller ones keep their colour. Shoes: all three parts
+  in their own colours (before: one). A garment picture with colour (the blouse's burgundy print) stays its own.
+- **Natural colours per garment**: the rig carries `tint top|bottom|third r g b ...` (the cook's `PALETTES`: tee, knit, work
+  trousers, sweat / yoga, denim, shorts, swimwear), `mhp::pick_tint` takes one by a hash of the person AND the identity
+  (`player_body.cpp people_look`; the beach staff keep their uniform colours). Why the old cast sheet was all red: every
+  tile was the same person (`VIBE_MH_ID`), whose colours came from the person only.
+- **Short hair painted on the skin** (`make_mh_people.py` "SHORT HAIR PAINTED ON THE SKIN"): grooms without cards (buzz cut,
+  stubble) were nothing in the game; the cook paints fine grain in the hair's colour into the head picture where a mask
+  from the head mesh says hair grows (a hairline round the head against the eyes; the beard's area below the cheeks,
+  not the lips). Only the skin atlas' head tile changes (no mesh, no face shapes).
+- **Hair cap**: the hair file (scalp hair + beard + moustache) at most 20 k / 6 k triangles at levels 0 / 1, the scalp hair 60 %
+  of it when there is facial hair; the part with most triangles goes a card level coarser until it fits (Omari 37 k -> under 20 k).
+- **Layers** (`make_mh_people.py` "LAYERS"; game.json `"inset"` / `"tuck"`: {material part: metres}): an inner garment the
+  build left poking through an outer one is pushed in along its vertex normals - all of it (Dominic's T-shirt under the
+  jacket, 8 mm), or only below the trousers' top (Grace's and Jelena's blouse tucked in, 15 mm: the "holes" in the blouse
+  and the red spots on the trousers). Garment pictures' empty texels (black round the uv islands) take the islands'
+  colour (`fill_empty`: the shorts' fly piece is mapped there - a black patch).
+- **Height**: game.json `"eye_m"` draws a person at that eye height (the creator's height constraint is loose: Grace asked
+  1.67 m, came out with her eyes at 1.46; now 1.56). The whole person is scaled; the mesh is unchanged.
+- **The black rectangle at the chest** in the cast sheet is the phone of the person the sheet is taken on (`look_phone`,
+  `npc_world.cpp kPhone`, seen from its back) - not a bug.
+- Tests `[mhpeople]`: the tint lines and `pick_tint`.
