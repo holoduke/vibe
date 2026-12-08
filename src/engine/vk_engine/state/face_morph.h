@@ -28,6 +28,17 @@ struct VulkanEngine::FaceMorphState {
     static constexpr int kHeads = kPeopleHeads + kMhIds * kMhLevels;
     static constexpr int mh_head_key(int mh, int level) { return kPeopleHeads + mh * kMhLevels + level; }
     Head heads[kHeads];
+    // FACIAL HAIR (2026-12-08, MetaHumans stage 5): the hair draw of a shaped MetaHuman takes its head's deltas at the skin
+    // vertices each card vertex is bound to (mh_<who>_hair_lod<n>.qfb, engine/face_morph_data.h FaceBind). The bindings of
+    // all identities sit at the START of the output buffer (kBindUints u32, uploaded once: per hair file its first facial
+    // vertex, then one u32 a facial vertex); the slots' regions follow (out_base = kBindVec4 + region x kMaxVerts x 3).
+    // The hair draw's pc.grass_params.w = kHairFlag + region + 16 x its table's start (cube_skin.vert; keep in step).
+    static constexpr uint32_t kBindUints = 262144; // 1 MB: the cast's facial hair, levels 0 + 1, ~150 k vertices
+    static constexpr uint32_t kBindVec4 = kBindUints / 4;
+    static constexpr float kHairFlag = 4194304.0f; // 2^22 (heads' values stay below; region + 16 x table < 2^22: exact in a float)
+    struct Beard { uint32_t table = 0; bool ok = false; };
+    Beard beards[kMhIds * kMhLevels];              // per identity x level (as the heads past kPeopleHeads)
+    size_t bind_uints = 0;                         // (log)
     size_t entries = 0, bytes = 0;                 // all heads' (log)
     VkBuffer      off_buf = VK_NULL_HANDLE, ent_buf = VK_NULL_HANDLE, w_buf = VK_NULL_HANDLE, out_buf = VK_NULL_HANDLE;
     VmaAllocation off_alloc = nullptr, ent_alloc = nullptr, w_alloc = nullptr, out_alloc = nullptr;

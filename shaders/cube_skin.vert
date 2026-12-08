@@ -60,8 +60,29 @@ void main() {
     //  as vObjectNormal's length - its other readers normalise it)
     const float cavity = clamp((length(inNormal) - 1.0) * 0.25, 0.0, 1.0);
     vec4 rest_prev = rest;          // (last frame's rest pose: a shaped face moved in it - the motion vectors)
-    const int fm = int(pc.grass_params.w + 0.5) - 1;
-    if (fm >= 0) {
+    int fm = int(pc.grass_params.w + 0.5) - 1;
+    // A SHAPED METAHUMAN'S FACIAL HAIR (2026-12-08, stage 5; state/face_morph.h "FACIAL HAIR"): pc.grass_params.w =
+    // 2^22 + region + 16 x table. The table (at the buffer's start, as u32) holds the hair file's first facial-hair vertex,
+    // then per such vertex the two head vertices it follows and how far (engine/face_morph_data.h FaceBind): it takes the
+    // head's deltas there, from the head's region of this frame (kBindVec4 + region x kMaxVerts x 3 - keep in step).
+    uint fh = 0xFFFFFFFFu;
+    if (pc.grass_params.w > 4194303.5) {
+        const uint v = uint(pc.grass_params.w - 4194304.0 + 0.5), tb = v >> 4u;
+        const uint first = floatBitsToUint(face_morph[tb >> 2u][tb & 3u]);
+        fm = -1;
+        if (uint(gl_VertexIndex) >= first) {
+            const uint e = tb + 1u + uint(gl_VertexIndex) - first;
+            fh = floatBitsToUint(face_morph[e >> 2u][e & 3u]);
+            if (fh != 0xFFFFFFFFu) fm = 65536 + int(v & 15u) * (12288 * 3);
+        }
+    }
+    if (fm >= 0 && fh != 0xFFFFFFFFu) {
+        // a card: mix(its own skin vertex's delta, its root's) - the normal stays (the cards are lit by the head's shell)
+        const int b0 = fm + int(fh & 16383u) * 3, b1 = fm + int((fh >> 14u) & 16383u) * 3;
+        const float t = float(fh >> 28u) / 15.0;
+        rest.xyz += mix(face_morph[b0].xyz, face_morph[b1].xyz, t);
+        rest_prev.xyz += mix(face_morph[b0 + 2].xyz, face_morph[b1 + 2].xyz, t);
+    } else if (fm >= 0) {
         // a shaped face: its deltas, in the drawn mesh's metres (face_morph.comp), then skinned as everything else.
         // The hand-made pushes below are left out for it: the shapes have the expression.
         const int b = fm + gl_VertexIndex * 3;

@@ -168,3 +168,47 @@ TEST_CASE("face shapes: a section alone (a MetaHuman's .qfm) reads as in a head 
     CHECK_FALSE(parse_face_shapes_section(qfm.data(), qfm.size(), 4, h, &why));
     CHECK_FALSE(why.empty());
 }
+
+TEST_CASE("face shapes: pair correctives - their names find weights 68 .. 71, driven by the product of the two units", "[people][face]") {
+    // (MetaHumans stage 5: tools/character/mh_face_shapes.py PAIRS; an unknown pair name is still dropped)
+    const auto whole = qchar(2, { "pair_jawOpen_mouthPucker", "pair_smileR_stretchR", "pair_jawOpen_mouthSmile" }, { { { 0, 0.004f }, { 2, 0.01f } }, { { 1, -0.002f } } });
+    const size_t at = 16 + 60 + 2 * 40 + 3 * 4;
+    const std::vector<uint8_t> qfm(whole.begin() + std::ptrdiff_t(at), whole.end());
+    HeadShapes h;
+    std::string why;
+    REQUIRE(parse_face_shapes_section(qfm.data(), qfm.size(), 2, h, &why));
+    REQUIRE(h.entries() == 2);
+    CHECK(int(h.packed[0] & 255u) == kPairBase + 0);
+    CHECK(int(h.packed[4] & 255u) == kPairBase + 3);
+    CHECK(kPairBase + kPairKeys <= kWeights);
+    float w[kWeights] = {};
+    w[JawOpen] = 0.5f; w[MouthPucker] = 0.8f; w[MouthSmileLeft] = 1.0f; w[MouthStretchLeft] = 0.25f;
+    pair_weights(w);
+    CHECK(w[kPairBase + 0] == Approx(0.4f));        // jaw x pucker
+    CHECK(w[kPairBase + 1] == Approx(0.0f));        // funnel x pucker (no funnel)
+    CHECK(w[kPairBase + 2] == Approx(0.25f));       // smile x stretch, left
+    CHECK(w[kPairBase + 3] == Approx(0.0f));
+}
+
+TEST_CASE("face shapes: a facial-hair binding reads back, and one made for other meshes is refused", "[people][face]") {
+    // (mh_<who>_hair_lod<n>.qfb, tools/character/mh_beard.py: the hair's last vertices follow the head's)
+    std::vector<uint8_t> b = { 'Q', 'F', 'B', '1' };
+    put<uint32_t>(b, 10); put<uint32_t>(b, 100); put<uint32_t>(b, 7); put<uint32_t>(b, 3);
+    put<uint32_t>(b, 5u | (9u << 14) | (15u << 28));
+    put<uint32_t>(b, 99u | (0u << 14));
+    put<uint32_t>(b, kBindNone);
+    FaceBind fb;
+    std::string why;
+    REQUIRE(parse_face_bind(b.data(), b.size(), 10, 100, fb, &why));
+    CHECK(fb.first == 7);
+    REQUIRE(fb.bind.size() == 3);
+    CHECK(bind_own(fb.bind[0]) == 5);
+    CHECK(bind_root(fb.bind[0]) == 9);
+    CHECK(bind_t(fb.bind[0]) == Approx(1.0f));
+    CHECK(bind_t(fb.bind[1]) == Approx(0.0f));
+    CHECK(fb.bind[2] == kBindNone);
+    CHECK_FALSE(parse_face_bind(b.data(), b.size(), 11, 100, fb, &why));      // the hair cooked since
+    CHECK_FALSE(why.empty());
+    CHECK_FALSE(parse_face_bind(b.data(), b.size(), 10, 99, fb, &why));       // the head cooked since (and 99 is past it)
+    CHECK_FALSE(parse_face_bind(b.data(), b.size() - 4, 10, 100, fb, &why));  // truncated
+}

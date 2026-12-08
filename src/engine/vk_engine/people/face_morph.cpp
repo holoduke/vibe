@@ -22,6 +22,10 @@
 //   VIBE_FACE_TALK=1 | "<viseme>:<s> <viseme>:<s> ..."  a spoken line as visemes, round and round (frame clock, 60 a second)
 //   VIBE_FACE_CURVE=<file.face>[,<frame>]                a recorded line's face curve (assets/voice/<who>/<node>.face), round and round
 //   VIBE_LOG_FACE=1                                      once a second: the shaped faces, their weights' sum, the pass's GPU time
+// FACIAL HAIR AND PAIRS (stage 5, 2026-12-08): a shaped MetaHuman's facial-hair cards follow its face - the hair draw reads
+// the head's deltas at the skin vertices each card vertex is bound to (mh_<who>_hair_lod<n>.qfb, tools/character/mh_beard.py;
+// face_morph_gp_w gives the hair mesh its value too); four pair correctives (weights 68 .. 71, facemorph::pair_weights) are the
+// products of two units' weights.
 #include "engine/vk_engine/internal.h"
 #include "engine/vk_engine/state/face_morph.h"
 #include "engine/face_curve.h"
@@ -93,8 +97,8 @@ void VulkanEngine::face_morph_create_output() {
     if (!F.out_buf) {
         VkBufferCreateInfo bci{};
         bci.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
-        bci.size = sizeof(glm::vec4) * 3ull * FaceMorphState::kMaxVerts * FaceMorphState::kSlots * kFrameOverlap;
-        bci.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+        bci.size = sizeof(glm::vec4) * (FaceMorphState::kBindVec4 + 3ull * FaceMorphState::kMaxVerts * FaceMorphState::kSlots * kFrameOverlap);      // (the facial hair's bindings first)
+        bci.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
         VmaAllocationCreateInfo aci{};
         aci.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
         vk_check(vmaCreateBuffer(allocator_, &bci, &aci, &F.out_buf, &F.out_alloc, nullptr), "face shapes output");
@@ -131,10 +135,14 @@ void VulkanEngine::destroy_face_morph() {
     F.pipe = VK_NULL_HANDLE; F.module = VK_NULL_HANDLE; F.layout = VK_NULL_HANDLE; F.pool = VK_NULL_HANDLE; F.set_layout = VK_NULL_HANDLE;
     F.off_buf = F.ent_buf = F.w_buf = VK_NULL_HANDLE; F.w_map = nullptr;
     for (auto& h : F.heads) h = FaceMorphState::Head{};
+    for (auto& b : F.beards) b = FaceMorphState::Beard{};
+    F.bind_uints = 0;
     for (auto& s : F.slots) s = FaceMorphState::Slot{};
 }
 
 void VulkanEngine::init_face_morph() {
+    // (cube_skin.vert reads the facial hair's table and the heads' regions by these numbers: keep in step)
+    static_assert(FaceMorphState::kBindVec4 == 65536 && FaceMorphState::kMaxVerts == 12288 && FaceMorphState::kSlots * kFrameOverlap <= 16);
     static const bool kOff = std::getenv("VIBE_NO_FACE_SHAPES") != nullptr;      // VIBE_NO_FACE_SHAPES=1: no face shapes (the bones and the shader's pushes, as before 2026-12-07)
     destroy_face_morph();
     if (kOff || !people_ || !people_->ok || !face_morph_ || !face_morph_->out_buf) return;
@@ -237,6 +245,60 @@ void VulkanEngine::init_face_morph() {
     };
     F.off_buf = upload(off, F.off_alloc);
     F.ent_buf = upload(packed, F.ent_alloc);
+    // FACIAL HAIR (stage 5): each shaped MetaHuman level's hair file's facial-hair bindings (mh_<who>_hair_lod<n>.qfb,
+    // tools/character/mh_beard.py) into the start of the output buffer: [first facial vertex, one u32 a facial vertex]
+    {
+        std::vector<uint32_t> table;
+        int beards = 0;
+        for (int k = 0; k < kMhIds; ++k) {
+            if (!people_->mh_ok[k]) continue;
+            for (int l = 0; l < FaceMorphState::kMhLevels; ++l) {
+                if (!F.heads[FaceMorphState::mh_head_key(k, l)].ok) continue;
+                const SkinMesh& hair = people_->mh_hair[k][l];
+                const std::string path = "assets/people_mh/mh_" + people_->mh_name[k] + "_hair_lod" + std::to_string(l) + ".qfb";
+                std::vector<uint8_t> bytes;
+                if (!hair.index_count || !segpack::file_or_packed_exists(path) || !segpack::read_file_or_packed(path, bytes)) continue;
+                FaceBind fb;
+                std::string why;
+                if (!parse_face_bind(bytes.data(), bytes.size(), hair.vertex_count, people_->mh_head[k][l].vertex_count, fb, &why)) {
+                    log::warnf("[face] %s: %s - the facial hair stays on the jaw", path.c_str(), why.c_str());
+                    continue;
+                }
+                if (table.size() + 1 + fb.bind.size() > FaceMorphState::kBindUints) {
+                    log::warnf("[face] %s: no room left for the facial hair's bindings (%u u32) - it stays on the jaw", path.c_str(), FaceMorphState::kBindUints);
+                    continue;
+                }
+                F.beards[k * FaceMorphState::kMhLevels + l] = { uint32_t(table.size()), true };
+                table.push_back(fb.first);
+                table.insert(table.end(), fb.bind.begin(), fb.bind.end());
+                ++beards;
+            }
+        }
+        if (!table.empty()) {
+            const VkDeviceSize size = table.size() * 4;
+            VkBufferCreateInfo bci{};
+            bci.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+            bci.size = size;
+            bci.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
+            VmaAllocationCreateInfo sci{};
+            sci.usage = VMA_MEMORY_USAGE_AUTO_PREFER_HOST;
+            sci.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT;
+            VkBuffer stage = VK_NULL_HANDLE;
+            VmaAllocation stage_a = nullptr;
+            VmaAllocationInfo info{};
+            vk_check(vmaCreateBuffer(allocator_, &bci, &sci, &stage, &stage_a, &info), "facial hair staging");
+            std::memcpy(info.pMappedData, table.data(), size_t(size));
+            vmaFlushAllocation(allocator_, stage_a, 0, VK_WHOLE_SIZE);
+            VmaAllocator al = allocator_;
+            const VkBuffer dst = F.out_buf;
+            gpu_async_submit(device_, graphics_queue_, graphics_queue_family_,
+                [=](VkCommandBuffer cmd) { const VkBufferCopy r{ 0, 0, size }; vkCmdCopyBuffer(cmd, stage, dst, 1, &r); },
+                [al, stage, stage_a]() { vmaDestroyBuffer(al, stage, stage_a); });
+            F.bind_uints = table.size();
+            log::infof("[face] facial hair on the face shapes: %d hair levels bound, %zu u32 (%.2f MB of %.2f)", beards, table.size(),
+                       double(size) / 1048576.0, double(FaceMorphState::kBindUints * 4) / 1048576.0);
+        }
+    }
     void* wm = nullptr;
     F.w_buf = make(sizeof(float) * kWeights * 2 * FaceMorphState::kSlots * kFrameOverlap, true, F.w_alloc, &wm);
     F.w_map = static_cast<float*>(wm);
@@ -299,19 +361,27 @@ void VulkanEngine::init_face_morph() {
     int n = 0;
     for (const auto& h : F.heads) n += h.ok ? 1 : 0;
     log::infof("[face] face shapes on %d heads (%d of them MetaHumans' levels 0 / 1): %zu deltas, %.1f MB on the GPU (+ %.1f MB output), up to %u faces a frame",
-               n, mh_heads, F.entries, double(F.bytes) / 1048576.0, double(sizeof(glm::vec4) * 3ull * FaceMorphState::kMaxVerts * FaceMorphState::kSlots * kFrameOverlap) / 1048576.0,
+               n, mh_heads, F.entries, double(F.bytes) / 1048576.0, double(sizeof(glm::vec4) * (FaceMorphState::kBindVec4 + 3ull * FaceMorphState::kMaxVerts * FaceMorphState::kSlots * kFrameOverlap)) / 1048576.0,
                FaceMorphState::kSlots);
 }
 
 float VulkanEngine::face_morph_gp_w(uint32_t id, const SkinMesh* drawn) const {
     if (!face_morph_ || !id || !drawn || !people_) return 0.0f;
-    for (const auto& s : face_morph_->slots) {
-        if (s.id != id || s.head < 0) continue;
+    for (uint32_t s = 0; s < FaceMorphState::kSlots; ++s) {
+        const FaceMorphState::Slot& S = face_morph_->slots[s];
+        if (S.id != id || S.head < 0) continue;
         // (only the very mesh the shapes were made for: an old head's level 0, a MetaHuman's level 0 or 1)
-        const int h = s.head, m = h - kPeopleHeads;
+        const int h = S.head, hm = h - kPeopleHeads;
         const SkinMesh* mesh = h < kPeopleHeads ? &people_->heads[h][0]
-                                                : &people_->mh_head[m / FaceMorphState::kMhLevels][m % FaceMorphState::kMhLevels];
-        return mesh == drawn ? s.gp_w : 0.0f;
+                                                : &people_->mh_head[hm / FaceMorphState::kMhLevels][hm % FaceMorphState::kMhLevels];
+        if (mesh == drawn) return S.gp_w;
+        if (h < kPeopleHeads || S.gp_w == 0.0f) return 0.0f;
+        // (a MetaHuman's facial hair: the hair file of the very level its head was shaped at, when it has bindings)
+        const int m = S.head - kPeopleHeads;
+        const FaceMorphState::Beard& B = face_morph_->beards[m];
+        if (!B.ok || &people_->mh_hair[m / FaceMorphState::kMhLevels][m % FaceMorphState::kMhLevels] != drawn) return 0.0f;
+        const uint32_t region = uint32_t(frame_number_ % kFrameOverlap) * FaceMorphState::kSlots + s;
+        return FaceMorphState::kHairFlag + float(region + 16u * B.table);
     }
     return 0.0f;
 }
@@ -448,6 +518,7 @@ void VulkanEngine::face_morph_dispatch(VkCommandBuffer cmd) {
             ::talk_face_add(a.person, w);      // (people/talk.cpp: a recorded line's face, for the person talked to)
         }
         for (float& x : w) x = std::clamp(x, 0.0f, 1.0f);
+        pair_weights(w);                   // (the pair correctives: products of two units - MetaHumans)
         if (fresh) std::memcpy(S.w_prev, w, sizeof(w));
         else std::memcpy(S.w_prev, S.w, sizeof(w));
         std::memcpy(S.w, w, sizeof(w));
@@ -457,7 +528,7 @@ void VulkanEngine::face_morph_dispatch(VkCommandBuffer cmd) {
         std::memcpy(dst, S.w, sizeof(S.w));
         std::memcpy(dst + kWeights, S.w_prev, sizeof(S.w_prev));
         const FaceMorphState::Head& H = F.heads[S.head];
-        const uint32_t out_base = region * FaceMorphState::kMaxVerts * 3u;
+        const uint32_t out_base = FaceMorphState::kBindVec4 + region * FaceMorphState::kMaxVerts * 3u;
         struct { uint32_t vbase, count, out_base, wbase; float scale; } pc{ H.vbase, H.vcount, out_base, region * uint32_t(kWeights) * 2u, body_scale_ };
         vkCmdPushConstants(cmd, F.layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
         vkCmdDispatch(cmd, (H.vcount + 63u) / 64u, 1, 1);

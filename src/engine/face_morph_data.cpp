@@ -26,6 +26,23 @@ int key_index(std::string_view name) {
     return -1;
 }
 
+namespace {
+constexpr int kPairOf[kPairKeys][2] = { { JawOpen, MouthPucker }, { MouthFunnel, MouthPucker },
+                                        { MouthSmileLeft, MouthStretchLeft }, { MouthSmileRight, MouthStretchRight } };
+}
+const char* const kPairNames[kPairKeys] = { "pair_jawOpen_mouthPucker", "pair_mouthFunnel_mouthPucker", "pair_smileL_stretchL",
+                                            "pair_smileR_stretchR" };
+
+int pair_index(std::string_view name) {
+    for (int i = 0; i < kPairKeys; ++i)
+        if (name == kPairNames[i]) return kPairBase + i;
+    return -1;
+}
+
+void pair_weights(float w[kWeights]) {
+    for (int i = 0; i < kPairKeys; ++i) w[kPairBase + i] = w[kPairOf[i][0]] * w[kPairOf[i][1]];
+}
+
 float half_to_float(uint16_t h) {
     const uint32_t s = uint32_t(h >> 15) << 31, e = (h >> 10) & 31u, m = h & 1023u;
     uint32_t bits;
@@ -86,6 +103,7 @@ bool parse_face_shapes_section(const uint8_t* data, size_t size, uint32_t nv, He
         char nm[33]{};
         std::memcpy(nm, data + at + size_t(k) * 32, 32);
         map[k] = weight_index(nm);       // (a face unit, or one of the 16 tongue weights: 52 .. 67)
+        if (map[k] < 0) map[k] = pair_index(nm);      // (or a pair corrective: 68 .. 71)
     }
     at += size_t(K) * 32;
     const uint32_t fnv = rd32(data + at), E = rd32(data + at + 4);
@@ -112,6 +130,22 @@ bool parse_face_shapes_section(const uint8_t* data, size_t size, uint32_t nv, He
         }
         out.offsets[v + 1] = uint32_t(out.packed.size() / 4);
     }
+    return true;
+}
+
+bool parse_face_bind(const uint8_t* data, size_t size, uint32_t hair_nv, uint32_t head_nv, FaceBind& out, std::string* why) {
+    out = FaceBind{};
+    auto bad = [&](const char* w) { if (why) *why = w; return false; };
+    if (why) why->clear();
+    if (size < 20 || std::memcmp(data, "QFB1", 4) != 0) return bad("not a facial-hair binding");
+    const uint32_t fnv = rd32(data + 4), fhead = rd32(data + 8), first = rd32(data + 12), n = rd32(data + 16);
+    if (fnv != hair_nv || fhead != head_nv) return bad("made for other meshes (the hair or the head was cooked since)");
+    if (first > fnv || n != fnv - first || size - 20 < uint64_t(n) * 4) return bad("bad facial-hair binding");
+    out.first = first;
+    out.bind.resize(n);
+    std::memcpy(out.bind.data(), data + 20, size_t(n) * 4);
+    for (uint32_t b : out.bind)
+        if (b != kBindNone && (bind_own(b) >= head_nv || bind_root(b) >= head_nv)) { out = FaceBind{}; return bad("a binding past the head's vertices"); }
     return true;
 }
 

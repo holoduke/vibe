@@ -19,12 +19,16 @@ What it does, per identity and game level 0 / 1 (= the head DNA's LOD 3 / 5, the
      written ALONE as mh_<who>_head_lod<n>.qfm (the .qchar is left as it is).
   4. THE MOUTH'S INSIDE (material 17, people.glsl people_in_mouth): its depth goes into the head file's normals' length
      (1 + 4c, as make_people.py mouth_cavity does for the old heads) - the one change made to the .qchar.
+  Stage 5 (2026-12-08): the weak units stronger for everybody (KEY_GAIN), four pair correctives (PAIRS: weights 68 .. 71), and
+  the facial-hair cards of the hair file bound to the skin they grow from (mh_beard.py -> mh_<who>_hair_lod<n>.qfb).
 Licence: MetaHuman files never enter git, and nothing here is used to train or test an AI (docs/ARCHITECTURE.md).
 """
 import os, sys, json, struct, subprocess, glob
 import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import mh_beard
 REPO = os.path.normpath(os.path.join(HERE, "..", ".."))
 BAKE = os.environ.get("VIBE_MH_FACE_BAKE", "C:/Users/gillis/dev/mh_project/tools/mh_face_bake_build/Release/mh_face_bake.exe")
 
@@ -45,6 +49,20 @@ TONGUE = {"tongueTipUp": {"tongueTipUp": 1}, "tongueTipDown": {"tongueTipDown": 
           "tongueIn": {"tongueIn": 1}, "tongueStretch": {"tongueOut": 0.6, "tongueNarrow": 0.5}, "tongueWide": {"tongueWide": 1},
           "tongueNarrow": {"tongueNarrow": 1}}
 LIPS_TOGETHER = {f"mouthLipsTogether{s}": 1 for s in ("UL", "UR", "DL", "DR")}
+# STRENGTH (stage 5, 2026-12-08). The mapping pose already sets each unit's controls to the rig's full range (1.0), and yet
+# some units read mild against the old heads (tools/character/make_people.py KEY_GAIN, measured as the mean of each unit's
+# largest 0.5 % of moves over all heads): smile 20 mm vs 26, frown 8.5 vs 10, brows down 7 vs 10.5, cheek squint 6 vs 11,
+# lips rolled in 6.5 vs 10. The same gain for every person (the rig's delta x gain; normals turned with it):
+KEY_GAIN = {"mouthSmileLeft": 1.3, "mouthSmileRight": 1.3, "mouthFrownLeft": 1.25, "mouthFrownRight": 1.25,
+            "browDownLeft": 1.35, "browDownRight": 1.35, "cheekSquintLeft": 1.5, "cheekSquintRight": 1.5,
+            "mouthRollLower": 1.3, "mouthRollUpper": 1.3, "eyeSquintLeft": 1.15, "eyeSquintRight": 1.15, "browInnerUp": 1.1}
+# PAIR CORRECTIVES (stage 5): the rig's own result for two units at once, less the two alone - weights 68 .. 71 of the face,
+# the product of the two units' weights at run time (engine/face_morph_data.h pair_weights). The four with the largest
+# corrections in speech (measured on the man, DNA LOD 3): jawOpen + mouthPucker 17 mm, mouthFunnel + mouthPucker 13 mm,
+# mouthSmile + mouthStretch 12 mm a side (jaw + smile 3 mm, smile + squint 0.2 - 2.5 mm: left out).
+PAIRS = [("jawOpen", "mouthPucker"), ("mouthFunnel", "mouthPucker"), ("mouthSmileLeft", "mouthStretchLeft"),
+         ("mouthSmileRight", "mouthStretchRight")]
+PAIR_NAMES = ["pair_jawOpen_mouthPucker", "pair_mouthFunnel_mouthPucker", "pair_smileL_stretchL", "pair_smileR_stretchR"]   # (face_morph_data.h kPairNames: a key name is at most 31 characters)
 # game level -> the head DNA's LOD (make_mh_people.py: level 0 = face FBX LOD1 = DNA LOD3, level 1 = DNA LOD5)
 LEVELS = {0: 3, 1: 5}
 # cooked parts (make_mh_people.py PART) -> the DNA meshes they came from
@@ -84,6 +102,12 @@ def poses_from_mapping(mapping_path):
     out.append(("mouthClose", close, "_jawOpen"))
     for k, c in TONGUE.items():
         out.append((k, {"CTRL_expressions_" + n: v for n, v in c.items()}, None))
+    have = {n: c for n, c, _ in out}
+    for (a, b), name in zip(PAIRS, PAIR_NAMES):      # (both units' controls, summed and held in the rig's range)
+        c = dict(have[a])
+        for k, v in have[b].items():
+            c[k] = round(min(c.get(k, 0.0) + v, 1.0), 4)
+        out.append((name, c, None))
     return out
 
 
@@ -254,7 +278,7 @@ def bake_level(q, dna, poses):
     M = dna["meshes"]
     s, R, t = fit(M["head"]["neu"], gp[part == 0])
     pose_i = {n: i for i, n in enumerate(dna["poses"])}
-    keys = [k for k in KEYS] + list(TONGUE)
+    keys = [k for k in KEYS] + list(TONGUE) + PAIR_NAMES
     nv = len(v)
     D = np.zeros((len(keys), nv, 3)); DN = np.zeros((len(keys), nv, 3))
     found = np.zeros(nv, bool)
@@ -309,6 +333,12 @@ def bake_level(q, dna, poses):
             d = pos[pose_i[k]] - neu
             n1 = vertex_normals(pos[pose_i[k]], tri)
             base = poses_minus(k, poses)
+            if k in PAIR_NAMES:          # (the pair's own move less its two units' - those keys come first)
+                a, b = PAIRS[PAIR_NAMES.index(k)]
+                ia, ib = pose_i[a], pose_i[b]
+                D[ki, sel] = s * (d - (pos[ia] - neu) - (pos[ib] - neu))[idx] @ R.T
+                DN[ki, sel] = rotate_onto(n0[idx] @ R.T, n1[idx] @ R.T, gnu[sel]) - gnu[sel] - DN[keys.index(a), sel] - DN[keys.index(b), sel]
+                continue
             if base is not None:
                 d = d - (pos[pose_i[base]] - neu)
                 n0k = vertex_normals(pos[pose_i[base]], tri)
@@ -330,7 +360,10 @@ def bake_level(q, dna, poses):
             w = 1.0 / (np.sqrt(np.maximum(np.take_along_axis(d2, nn, 1), 0.0)) + 1e-4)
             w /= w.sum(1, keepdims=True)
             D[:, bsel[s0:s0 + 1024]] = (D[:, skin[nn]] * w[None, :, :, None]).sum(2)
-    return keys, D, DN, (s, R, t), worst
+    for k, g in KEY_GAIN.items():          # (the units that read mild: stronger for everybody - KEY_GAIN)
+        D[keys.index(k)] *= g
+        DN[keys.index(k)] *= g
+    return keys, D, DN, (s, R, t), worst, found
 
 
 def poses_minus(k, poses):
@@ -399,11 +432,16 @@ def cook(raw, who, out=None, work=None):
         if q["tail"]:
             log(f"{qpath}: {q['tail']} bytes after the indices - left as it is"); continue
         dna = run_bake(dna_path, lod, poses, work)
-        keys, D, DN, (s, R, t), worst = bake_level(q, dna, poses)
+        keys, D, DN, (s, R, t), worst, found = bake_level(q, dna, poses)
         c = mouth_depth(q, dna, s, R, t)
         DN *= (1.0 + 4.0 * c)[None, :, None]          # (the normal is that long in the file: people_cavity)
         write_cavity(q, qpath, c)
         n, size = write_qfm(os.path.join(out, f"mh_{who}_head_lod{lvl}.qfm"), keys, D, DN, q["nv"])
+        # the facial-hair cards follow the skin they grow from (stage 5: mh_beard.py -> mh_<who>_hair_lod<n>.qfb)
+        part = np.floor(q["v"]["uv"][:, 0] * 0.25).astype(int) - 16
+        mh_beard.cook_level(os.path.join(out, f"mh_{who}_hair_lod{lvl}.qchar"), q, (part == 0) & found & (c < 0.05),
+                            os.path.join(os.path.dirname(raw.rstrip("/\\")), "_tiles", "wardrobe.json"),
+                            os.path.join(out, f"mh_{who}_hair_lod{lvl}.qfb"), nearest, read_qchar, log)
         jaw = D[KEYS.index("jawOpen")]
         log(f"{who} level {lvl} (DNA LOD {lod}): {q['nv']} vertices, {n} deltas, {size / 1024:.0f} kB; fit scale {s:.5f}, "
             f"farthest match {worst * 1000:.3f} mm; jawOpen moves the chin {np.linalg.norm(jaw, axis=1).max() * 100:.1f} cm; "

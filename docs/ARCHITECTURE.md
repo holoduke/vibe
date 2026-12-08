@@ -7728,3 +7728,54 @@ The MetaHuman heads move the way the old heads do, with the SAME run-time format
 - **The black rectangle at the chest** in the cast sheet is the phone of the person the sheet is taken on (`look_phone`,
   `npc_world.cpp kPhone`, seen from its back) - not a bug.
 - Tests `[mhpeople]`: the tint lines and `pick_tint`.
+
+## MetaHuman people, stage 5: beards that follow the face, stronger units, pair correctives (2026-12-08, agent "mh5f")
+Stage 4's open points, with its formats kept (QFM1, the 52 + 16 names, `face_morph.comp`, `.face` curves, `talk.cpp`, material 17).
+- **Facial hair on the shapes** (7 of 22 people: beards, moustaches, goatees). Before, the cards sat rigid on the jaw joint, and a
+  shaped face has no jaw joint (`face_morph_drives`): the mouth opened behind a beard that stayed. Now
+  `tools/character/mh_beard.py` (called by `mh_face_shapes.cook()` per level, a file of its own, not the clothing cook) finds the
+  facial-hair run at the END of `mh_<who>_hair_lod<n>.qchar` (make_mh_people.py writes those cards last; by their `fhair_*` tiles in
+  `_tiles/wardrobe.json`), splits it into cards (connected triangles), and binds every card vertex to two head vertices of the same
+  level's skin (outside the mouth): the one it lies on and the one its card's ROOT lies on (the card's vertex nearest the skin), with
+  t = how far it is off the skin (3 mm: its own, 13 mm and more: its root's) -> `mh_<who>_hair_lod<n>.qfb`
+  (`engine/face_morph_data.h FaceBind`; refused with a warning when the hair or head file has another vertex count = cooked since).
+  Run time: the bindings of the whole cast go to the START of the face shapes' output buffer (`state/face_morph.h kBindUints`, 1 MB,
+  uploaded once; the slots' regions follow at `kBindVec4`); `face_morph_gp_w(id, hair mesh)` gives the hair draw of a shaped
+  MetaHuman `2^22 + region + 16 x table`, and `cube_skin.vert` adds `mix(delta[own], delta[root], t)` of the head's output of this
+  frame (position and last frame's: motion vectors; the cards keep the head-shell normal). No extra pass, no extra dispatch.
+  Without a `.qfb` (old cooks, unbound levels, the far level 2) the cards stay on the jaw joint as before.
+- **Strength** (`mh_face_shapes.py KEY_GAIN`, one table for everybody). The mapping pose already sets each unit's rig controls to 1.0
+  (the rig's own top), so the weak units are scaled as deltas: measured as the mean of each unit's largest 0.5 % of moves against the 13
+  old heads (which have make_people.py's own KEY_GAIN): smile 20 vs 26 mm -> x1.3, frown 8.5 vs 10 -> x1.25, brows down 7 vs 10.5 -> x1.35,
+  cheek squint 6 vs 11 -> x1.5, lips rolled in 6.5 vs 10 -> x1.3, eye squint x1.15, brows' inner ends up x1.1. jawOpen (34 vs 38 mm),
+  pucker, funnel, stretch, upper lip up were already at or over the old heads' and stay.
+- **Pair correctives** (weights 68 .. 71 of the 72, unused before): the rig's own pose of two units at once (controls summed, held at
+  1) less the two alone, keys `pair_jawOpen_mouthPucker` (17 mm at most), `pair_mouthFunnel_mouthPucker` (13 mm),
+  `pair_smileL_stretchL` / `pair_smileR_stretchR` (12 mm) in the `.qfm` (`face_morph_data.h kPairNames`, at most 31 characters - a
+  key name is char[32]); `facemorph::pair_weights` sets them to the products of the two units' weights after the clamp (face_morph.cpp).
+  Measured and left out: jaw + smile 3 mm, smile + cheek squint 2.5 mm, smile + eye squint 0.2 mm, jaw + press 9 mm (press is
+  rare in speech). Old heads have no such keys: their weights move nothing.
+- **Wrinkles: not done.** The DNA's three wrinkle normal maps (`Head_Normal_Animated_WM1..3`, 2048) are clearly there per pixel
+  (99th percentile 17 - 26 degrees off the neutral normal at 1024), but at the game head's vertex spacing (DNA LOD 3, ~2.6 k skin
+  vertices; 17 - 33 texels of 1024) they blur away to 2 - 6 degrees - per-vertex normal deltas would not show. Per pixel needs the
+  maps (or one shared set) in the atlases, per-vertex activations passed to the fragment shader (a new varying in `cube.vert`,
+  `cube_skin.vert`, `cube.frag`) and a blend in `people.glsl` - the people's lighting files of another session; left for that.
+- **The dark faces** (stage 4's pictures): not the cook. The skin tile is the export's `Head_Basecolor` texel for texel (sRGB in,
+  `R8G8B8A8_SRGB` atlas; side by side checked), and a MetaHuman and a MakeHuman person at the same spot are lit alike
+  (`VIBE_MH=0` / `2`, `VIBE_NO_BODY_RT`, `VIBE_PEOPLE_FLAT` changed nothing that matters). The stage-4 man stood under the service
+  station's roof, the woman's own albedo is a darker skin and she was lit from behind. The tone curve makes the older man's
+  rosy skin redder than his picture in the export reads. Not changed.
+- **Cost** (RTX 4080, 1280 x 720): the `face_morph` pass 0.014 ms with 4 faces (as before: the compute is unchanged; the pairs add
+  entries only where they move); the people's draw (`w_viewmodel`) 0.11 - 0.12 ms with and without the beard bindings at the diner
+  (4 shaped bearded faces) - below the noise. GPU memory: output 4.5 -> 5.5 MB (the 1 MB table; 0.4 - 0.6 MB of it used by the
+  cast), shapes 41.8 -> 43.4 MB (the pairs). Files: `.qfb` 0.6 MB for the cast, `.qfm` 26.5 -> 28 MB.
+- **Pictures / video** (`build/trshot`): `mh5f_sheet_man_before.png` / `_after.png`, `mh5f_sheet_woman_before.png` / `_after.png`
+  (neutral, jawOpen, smile, frown, blink, aa, O, E, PP, browsup - the diner's bar, `VIBE_MH_ID=13` / `1`), `mh5f_cmp_jaw.png` (the
+  goatee with the jaw open, before / after), `mh5f_talk.mp4` + `mh5f_talk_strip.png` (the bearded man, then the woman, speaking
+  Nadia's lines through their `.face` curves; the man's audio pitched down for the video only). Recipe: `VIBE_MH=2 VIBE_MH_ID=<id>
+  VIBE_NPC_CAM=bar VIBE_FACE_CAM=0.5 VIBE_TEST_WEAPON=3 VIBE_FACE_TEST=seq:40:neutral,jawOpen,... VIBE_SHOT_SEQ=40,9`, player at 2030 26 2700.
+- **The cook**: `python tools/character/mh_face_shapes.py --all C:/Users/gillis/dev/mh_raw <out>` after any cook of heads or hair
+  (it writes the `.qfm` and the `.qfb` together; a hair file cooked without it leaves its `.qfb` refused, the beard rigid).
+- **Open**: wrinkles (above); the ray-traced copy and the small shadow map stay unshaped (as stage 4); a level-1 head's skin is
+  coarse (1-2 cm between vertices), so most of its cards follow their root rigidly; stubble that is in the skin picture moves with
+  the skin anyway.

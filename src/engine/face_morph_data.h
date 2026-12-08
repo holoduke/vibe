@@ -40,6 +40,15 @@ int key_index(std::string_view name);   // the key's number, or -1
 // Left, Right side by side. (2026-12-07: "Left + 1" everywhere closed one eye and looked down with it.)
 constexpr int right_of(int left) { return left < JawForward ? left + (EyeBlinkRight - EyeBlinkLeft) : left + 1; }
 
+// PAIR CORRECTIVES (2026-12-08, MetaHumans stage 5; tools/character/mh_face_shapes.py PAIRS): weights 68 .. 71 - the rig's own
+// result for two units at once less the two alone, driven by the product of the two weights. In a .qfm under the names
+// below (an old head has none: those weights move nothing). pair_weights() sets them from the units' weights (after clamping).
+constexpr int kPairKeys = 4;
+constexpr int kPairBase = kFaceUnitKeys + kTongueKeys;      // 68
+extern const char* const kPairNames[kPairKeys];             // "pair_jawOpen_mouthPucker", "pair_mouthFunnel_mouthPucker", "pair_smileL_stretchL", "pair_smileR_stretchR" (at most 31 characters)
+int pair_index(std::string_view name);                      // its weight (68 .. 71), or -1
+void pair_weights(float w[kWeights]);
+
 // The jaw's opening in radians that jawOpen = 1 gives (the pack's chin comes down 39 mm, ~0.10 m from the hinge).
 constexpr float kJawOpenRadians = 0.38f;
 
@@ -60,6 +69,23 @@ bool parse_qchar_face_shapes(const uint8_t* data, size_t size, HeadShapes& out, 
 // The section alone ("QFM1" at data[0]) for a mesh of `vertex_count` vertices: a MetaHuman head's shapes are a file of their own
 // beside its .qchar (assets/people_mh/mh_<who>_head_lod<n>.qfm, tools/character/mh_face_shapes.py). false and `why` set: bad.
 bool parse_face_shapes_section(const uint8_t* data, size_t size, uint32_t vertex_count, HeadShapes& out, std::string* why);
+
+// FACIAL HAIR ON THE SHAPES (2026-12-08, MetaHumans stage 5): which head vertices each facial-hair card vertex follows -
+// assets/people_mh/mh_<who>_hair_lod<n>.qfb (tools/character/mh_beard.py), beside the hair file whose LAST vertices are the cards:
+//   "QFB1", u32 hair vertices, u32 head vertices, u32 first, u32 count (= hair - first), count x u32:
+//   bits 0..13 the head vertex the card vertex lies on, 14..27 the one its card's root lies on, 28..31 t / 15 (root's share);
+//   0xFFFFFFFF follows nothing. cube_skin.vert: delta = mix(delta[own], delta[root], t) of the head's shaped output.
+struct FaceBind {
+    uint32_t first = 0;
+    std::vector<uint32_t> bind;             // per hair vertex from `first`
+    bool empty() const { return bind.empty(); }
+};
+constexpr uint32_t kBindNone = 0xFFFFFFFFu;
+inline uint32_t bind_own(uint32_t b) { return b & 16383u; }
+inline uint32_t bind_root(uint32_t b) { return (b >> 14) & 16383u; }
+inline float bind_t(uint32_t b) { return float(b >> 28) / 15.0f; }
+// false and `why` set: a bad file, or one made for other meshes (hair / head vertex counts differ: a cook since)
+bool parse_face_bind(const uint8_t* data, size_t size, uint32_t hair_vertices, uint32_t head_vertices, FaceBind& out, std::string* why);
 
 float half_to_float(uint16_t h);
 uint16_t float_to_half(float f);

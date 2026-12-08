@@ -999,7 +999,14 @@ VkCommandBuffer cmd, const glm::mat4& vp, const glm::vec3& cam) {
     if (fm_w > 0.0f) { pc.grass_params.w = fm_w; vkCmdPushConstants(cmd, pipeline_layout_, kPushConstantStages, 0, sizeof(PushConstants), &pc); }
     if (head) draw_mesh(*head, 1u);
     if (fm_w > 0.0f) { pc.grass_params.w = 0.0f; vkCmdPushConstants(cmd, pipeline_layout_, kPushConstantStages, 0, sizeof(PushConstants), &pc); }
-    for (uint32_t xi = 0; xi < 2; ++xi) if (extra[xi]) draw_mesh(*extra[xi], 2u + xi);
+    // (a shaped MetaHuman's facial hair follows its face: the hair draw reads the head's deltas at the skin its cards grow from)
+    const float hair_w = (fm_w > 0.0f && mh >= 0 && extra[0]) ? face_morph_gp_w(mp_->draw->id, extra[0]) : 0.0f;
+    for (uint32_t xi = 0; xi < 2; ++xi) {
+        if (!extra[xi]) continue;
+        if (xi == 0 && hair_w > 0.0f) { pc.grass_params.w = hair_w; vkCmdPushConstants(cmd, pipeline_layout_, kPushConstantStages, 0, sizeof(PushConstants), &pc); }
+        draw_mesh(*extra[xi], 2u + xi);
+        if (xi == 0 && hair_w > 0.0f) { pc.grass_params.w = 0.0f; vkCmdPushConstants(cmd, pipeline_layout_, kPushConstantStages, 0, sizeof(PushConstants), &pc); }
+    }
     // Test hook: VIBE_BODY_CROWD=<n> draws the local body n more times in a block ahead
     // (the same pose): what n skinned characters cost the GPU (gpu-passes: w_viewmodel).
     static const int kCrowd = std::getenv("VIBE_BODY_CROWD") ? std::atoi(std::getenv("VIBE_BODY_CROWD")) : 0;
