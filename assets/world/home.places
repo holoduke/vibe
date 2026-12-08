@@ -97,13 +97,16 @@ place quarry                  # pit and yard (its plan: engine/quarry.h); its ri
 
 # The airfield's ground. Its terrace: three rectangles, level at 66 m east of x = 1000 and rising
 # 1 % to the west (75 m at x = 100), the natural ground back 60 m out.
+# `rough 22` (2026-12-08, the owner: "the corner of mountains near the hangar and landing strip is very straight"):
+# the level reaches up to 22 m further out unevenly and the cut is 36 - 84 m wide - steep and rocky in places, a long
+# grassy slope in others - instead of a band ruled parallel to the rectangles (engine/world_places.h ground_rough).
 place airfield_terrace
   shape rect 100 -410 1455 -250       # the runway's strip
   shape rect 1030 -625 1455 -410      # the base: apron, hangar, tower, operations, car park
   shape rect 1455 -444 1510 -420      # the access road to the coast road (to z -444 for the staff lane: 2026-12-07)
   tag roadside
   tag airfield
-  ground slope 66 at 1000 0 to 75 at 100 0 blend 60
+  ground slope 66 at 1000 0 to 75 at 100 0 blend 60 rough 22
   woods 15 45
 
 # ... and under its paving and its buildings' floors the ground lies 40 cm lower (the slabs

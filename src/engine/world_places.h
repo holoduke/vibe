@@ -94,6 +94,7 @@ struct Stamp {
     std::string feature;                    // Feature: the rule's name
     int      feature_at = -1;               // ... and where it is in the registry's list (-1: no such rule given)
     glm::vec4 side{0.0f};                   // Flat, Woods: the blend toward west, east, north, south when they differ (all 0: `blend` all round)
+    float    rough = 0.0f;                  // Flat, Slope: the level reaches up to this far out unevenly, the blend 0.6 - 1.4 x (ground_rough; 0: a clean edge)
     bool     unseen = false;                // not in the shader's list (the drawn ground does not have it)
     std::vector<StampShape> shapes;
     glm::vec4 box{0.0f};            // x0, z0, x1, z1: outside it the stamp changes nothing
@@ -106,11 +107,25 @@ struct GpuStamps {
     glm::vec4 info{0.0f};                    // x: how many
     glm::vec4 hb[kGpuStamps];                // h (Sink: depth), blend, first shape, shapes
     glm::vec4 p0[kGpuStamps];                // kind, then Slope: h1, a.x, a.z; Sink: e0, e1; Feature: its number
-    glm::vec4 p1[kGpuStamps];                // Slope: b - a (x, z), 1 / |b - a|^2. Woods: 1 / the blend toward w, e, n, s
+    glm::vec4 p1[kGpuStamps];                // Slope: b - a (x, z), 1 / |b - a|^2. Woods, Flat with sides: 1 / the blend toward w, e, n, s (Flat all round: 0)
     glm::vec4 box[kGpuStamps];
     glm::vec4 shape[kGpuShapes];             // c.x, c.z, e.x, e.z
-    glm::vec4 round[kGpuShapes];             // x: the corners' radius
+    glm::vec4 round[kGpuShapes];             // x: the corners' radius, y: its stamp's `rough`
 };
+// THE BROKEN EDGE (`rough <m>`, 2026-12-08; the owner: "the corner of mountains near the hangar and landing strip is
+// very straight ... it looks unrealistic"). A terrace's blend was a band of one width parallel to its outline, so the
+// foot and the crest of a cut into a hill were ruled lines and a concave corner a mitre. With `rough`: two smooth
+// fields over the land (three sines each at 25 - 90 m, directions off the axes) - n1 pushes the level ground out by up to
+// `rough` m (the outline itself never moves: the terrace stays level and drivable), n2 makes the blend 0.6 - 1.4 x its
+// width (a steep rocky cut here - steep ground is drawn as rock and gets cliff walls and scree - a long grassy one
+// there). shaders/world_map.glsl wm_rough - KEEP IN STEP.
+inline glm::vec2 ground_rough(glm::vec2 p) {
+    const float n1 = 0.5f + 0.5f * (0.5f * std::sin(p.x * 0.0389f + p.y * 0.0225f + 1.3f) + 0.3f * std::sin(p.x * -0.0437f + p.y * 0.0671f + 4.1f) +
+                                    0.2f * std::sin(p.x * 0.1193f + p.y * -0.0910f + 2.2f));
+    const float n2 = 0.5f + 0.5f * (0.5f * std::sin(p.x * -0.0178f + p.y * 0.0243f + 0.7f) + 0.3f * std::sin(p.x * 0.0616f + p.y * 0.0333f + 5.3f) +
+                                    0.2f * std::sin(p.x * -0.0771f + p.y * -0.0920f + 3.6f));
+    return glm::vec2(n1, n2);
+}
 
 struct Place {
 

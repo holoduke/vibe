@@ -259,6 +259,15 @@ float wm_height_land(float a, vec2 wp, float wl) {
 // (WM_NO_LEVEL_GROUND: a shader without the scene constants - the planet seen from space,
 //  compose.frag - shows the formula's ground; a terrace is far under a pixel from there.)
 #ifndef WM_NO_LEVEL_GROUND
+// THE BROKEN EDGE of a terrace (`rough <m>`): src/engine/world_places.h ground_rough - KEEP IN STEP.
+// x: how far of `rough` the level reaches out here, y: the blend 0.6 - 1.4 x.
+vec2 wm_rough(vec2 p) {
+    float n1 = 0.5 + 0.5 * (0.5 * sin(p.x * 0.0389 + p.y * 0.0225 + 1.3) + 0.3 * sin(p.x * -0.0437 + p.y * 0.0671 + 4.1) +
+                            0.2 * sin(p.x * 0.1193 + p.y * -0.0910 + 2.2));
+    float n2 = 0.5 + 0.5 * (0.5 * sin(p.x * -0.0178 + p.y * 0.0243 + 0.7) + 0.3 * sin(p.x * 0.0616 + p.y * 0.0333 + 5.3) +
+                            0.2 * sin(p.x * -0.0771 + p.y * -0.0920 + 3.6));
+    return vec2(n1, n2);
+}
 float wm_stamps(float h, vec2 wp) {
     int n = int(scene.stamp_info.x);
     for (int i = 0; i < n; ++i) {
@@ -284,12 +293,26 @@ float wm_stamps(float h, vec2 wp) {
             h -= hb.x * (1.0 - ts * ts * (3.0 - 2.0 * ts));
             continue;
         }
-        float o = 1e9;
-        for (int s = s0; s < s1; ++s) {
-            vec4 sh = scene.stamp_shape[s];
-            o = min(o, max(length(max(abs(wp - sh.xy) - sh.zw, vec2(0.0))) - scene.stamp_round[s].x, 0.0));
+        float o = 1e9, t;
+        vec4 p1s = scene.stamp_p1[i];
+        if (p0.x < 0.5 && p1s.x > 0.0) {      // (a flat ground whose blend differs by side - rects only: 1 / the blend toward w, e, n, s)
+            for (int s = s0; s < s1; ++s) {
+                vec4 sh = scene.stamp_shape[s];
+                vec2 q = max(abs(wp - sh.xy) - sh.zw, vec2(0.0));
+                o = min(o, length(q * vec2(wp.x > sh.x ? p1s.y : p1s.x, wp.y > sh.y ? p1s.w : p1s.z)));
+            }
+            t = clamp(o, 0.0, 1.0);
+        } else {
+            for (int s = s0; s < s1; ++s) {
+                vec4 sh = scene.stamp_shape[s];
+                o = min(o, max(length(max(abs(wp - sh.xy) - sh.zw, vec2(0.0))) - scene.stamp_round[s].x, 0.0));
+            }
+            float rough = scene.stamp_round[s0].y;      // (the broken edge: wm_rough)
+            if (rough > 0.0) {
+                vec2 n = wm_rough(wp);
+                t = clamp(max(o - rough * n.x, 0.0) / (hb.y * (0.6 + 0.8 * n.y)), 0.0, 1.0);
+            } else t = clamp(min(o / hb.y, 1.0), 0.0, 1.0);
         }
-        float t = clamp(min(o / hb.y, 1.0), 0.0, 1.0);
         float lv = hb.x;
         if (p0.x > 0.5) {       // a slope: from hb.x at p0.zw to p0.y along p1.xy
             vec4 p1 = scene.stamp_p1[i];

@@ -38,7 +38,8 @@ namespace airfield {
 constexpr float kRwyZ = -330.0f, kRwyX0 = 180.0f, kRwyX1 = 1380.0f, kRwyHalfW = 22.5f, kBlast = 60.0f;
 // The terrace's level east of kLevelX; rising kRise per metre west of it.
 constexpr float kLevel = 66.0f, kLevelX = 1000.0f, kRise = 0.01f, kLevelXMin = 100.0f;
-constexpr float kBlend = 60.0f;            // natural ground back by here
+constexpr float kBlend = 60.0f;            // natural ground back by here (0.6 - 1.4 x this: the broken edge below)
+constexpr float kRough = 22.0f;            // the broken edge (2026-12-08; home.places airfield_terrace `rough`, world_places.h ground_rough): the level up to this far out
 constexpr float kDip = 0.40f;              // the ground under the paving, below the terrace level
 constexpr float kPaveTop = 0.04f;          // the paving's top over the terrace level
 // The terrace: three rectangles (x0, z0, x1, z1).

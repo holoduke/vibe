@@ -35,12 +35,13 @@ bool fail(std::string* error, int line, const std::string& what) {
 bool Registry::parse(std::string_view text, std::string* error) {
     std::vector<Place> places;
     std::vector<std::string> layer_names;
-    struct GroundStmt { uint32_t place; int line; int kind; float h, blend, h1; glm::vec2 a, b; float e0, e1; std::vector<std::string> with; glm::vec4 side{0.0f}; bool unseen = false; std::string feature; };
-    // (`west 5` .. after a blend: that side's own distance)
+    struct GroundStmt { uint32_t place; int line; int kind; float h, blend, h1; glm::vec2 a, b; float e0, e1; std::vector<std::string> with; glm::vec4 side{0.0f}; bool unseen = false; std::string feature; float rough = 0.0f; };
+    // (`west 5` .. after a blend: that side's own distance; `rough 20`: the broken edge, world_places.h ground_rough)
     const auto side_words = [](std::istringstream& ls, GroundStmt& g, std::string& kw, bool& more) {
         more = bool(ls >> kw);
-        while (more && (kw == "west" || kw == "east" || kw == "north" || kw == "south" || kw == "unseen")) {
+        while (more && (kw == "west" || kw == "east" || kw == "north" || kw == "south" || kw == "unseen" || kw == "rough")) {
             if (kw == "unseen") g.unseen = true;
+            else if (kw == "rough") { if (!(ls >> g.rough) || !(g.rough >= 0.0f)) return false; }
             else {
                 float m = 0.0f;
                 if (!(ls >> m) || !(m > 0.0f)) return false;
@@ -118,8 +119,10 @@ bool Registry::parse(std::string_view text, std::string* error) {
                 if (!(ls >> g.feature)) return fail(error, ln, "ground feature <name>");
             } else return fail(error, ln, "ground '" + kind + "': flat, slope, sink or feature");
             bool more = false;
-            if (!side_words(ls, g, kw, more)) return fail(error, ln, "west | east | north | south <m> (m > 0)");
+            if (!side_words(ls, g, kw, more)) return fail(error, ln, "west | east | north | south <m> (m > 0), rough <m> (m >= 0)");
             if ((g.side != glm::vec4(0.0f)) && g.kind != Stamp::Flat) return fail(error, ln, "a side's own blend: for `ground flat` only");
+            if (g.rough > 0.0f && (g.kind != Stamp::Flat && g.kind != Stamp::Slope)) return fail(error, ln, "rough: for `ground flat` and `ground slope` only");
+            if (g.rough > 0.0f && g.side != glm::vec4(0.0f)) return fail(error, ln, "rough and a side's own blend: one or the other");
             if (more) {
                 if (kw != "with") return fail(error, ln, "'" + kw + "' after the blend: with <place> ...");
                 std::string id;
@@ -133,7 +136,7 @@ bool Registry::parse(std::string_view text, std::string* error) {
             std::string kw;
             bool more = false;
             if (!(ls >> g.h >> g.blend) || g.h < 0.0f || !(g.blend > g.h)) return fail(error, ln, "woods <d0> <d1> (0 <= d0 < d1)");
-            if (!side_words(ls, g, kw, more) || g.unseen || (more && kw != "with")) return fail(error, ln, "woods <d0> <d1> [west | east | north | south <m> ...] [with <place> ...]");
+            if (!side_words(ls, g, kw, more) || g.unseen || g.rough > 0.0f || (more && kw != "with")) return fail(error, ln, "woods <d0> <d1> [west | east | north | south <m> ...] [with <place> ...]");
             if (more) {
                 std::string id;
                 while (ls >> id) g.with.push_back(id);
@@ -166,6 +169,7 @@ bool Registry::parse(std::string_view text, std::string* error) {
         st.tags = places[g.place].tags;
         st.unseen = g.unseen;
         st.feature = g.feature;
+        st.rough = g.rough;
         // (a side without its own distance has the blend's)
         if (g.side != glm::vec4(0.0f)) for (int q = 0; q < 4; ++q) st.side[q] = g.side[q] > 0.0f ? g.side[q] : g.blend;
         std::vector<const Place*> of{ &places[g.place] };
@@ -177,6 +181,7 @@ bool Registry::parse(std::string_view text, std::string* error) {
         }
         glm::vec2 lo(1e30f), hi(-1e30f);
         float grow = (g.kind == Stamp::Sink || g.kind == Stamp::Feature) ? 0.0f : g.blend;      // (a sink and a feature change nothing outside their outline)
+        if (g.rough > 0.0f) grow = g.rough + 1.4f * g.blend;      // (the broken edge: the level up to `rough` out, then up to 1.4 blends)
         for (int q = 0; q < 4; ++q) grow = (std::max)(grow, st.side[q]);
         for (const Place* q : of) {
             std::vector<std::pair<Shape, glm::vec4>> outs{ { q->shape, q->a } };
@@ -287,6 +292,10 @@ static float out_of(const Stamp& s, const glm::vec2& p) {
     if (s.side == glm::vec4(0.0f)) {
         for (const StampShape& sh : s.shapes)
             o = (std::min)(o, (std::max)(glm::length(glm::max(glm::abs(p - sh.c) - sh.e, glm::vec2(0.0f))) - sh.round, 0.0f));
+        if (s.rough > 0.0f && s.kind != Stamp::Woods) {      // (the broken edge: world_places.h ground_rough)
+            const glm::vec2 n = ground_rough(p);
+            return (std::max)(o - s.rough * n.x, 0.0f) / (s.blend * (0.6f + 0.8f * n.y));
+        }
         return o / s.blend;
     }
     for (const StampShape& sh : s.shapes) {
@@ -384,9 +393,10 @@ int Registry::fill_gpu(GpuStamps& out, glm::vec2 near_xz) const {
             out.p0[k] = glm::vec4(3.0f, s.h / s.blend, 0.0f, 0.0f);
             const glm::vec4 sd = s.side == glm::vec4(0.0f) ? glm::vec4(s.blend) : s.side;
             out.p1[k] = glm::vec4(1.0f) / sd;
-        }
+        } else if (s.kind == Stamp::Flat && s.side != glm::vec4(0.0f))      // (2026-12-08: the shader had no sides - it drew such a
+            out.p1[k] = glm::vec4(1.0f) / s.side;                            //  plot's blend at `blend` all round where the CPU stood on the side's own)
         out.box[k] = s.box;
-        for (const StampShape& sh : s.shapes) { out.shape[sk] = glm::vec4(sh.c, sh.e); out.round[sk] = glm::vec4(sh.round, 0.0f, 0.0f, 0.0f); ++sk; }
+        for (const StampShape& sh : s.shapes) { out.shape[sk] = glm::vec4(sh.c, sh.e); out.round[sk] = glm::vec4(sh.round, s.rough, 0.0f, 0.0f); ++sk; }
         ++k;
     }
     out.info.x = float(k);

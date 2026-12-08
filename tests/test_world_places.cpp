@@ -241,6 +241,55 @@ TEST_CASE("places: the shader's list holds all shapes, or the nearest in the fil
     REQUIRE(int(g.info.x) == 1);
     REQUIRE(g.shape[0] == glm::vec4(5.0f, 5.0f, 5.0f, 5.0f));
     REQUIRE(g.box[0] == glm::vec4(-2.0f, -2.0f, 12.0f, 12.0f));
+    REQUIRE(g.p1[0] == glm::vec4(0.0f));                           // (a blend all round: nothing by side)
+    // (2026-12-08) a side's own blend reaches the shader too - it drew `blend` all round before
+    Registry T;
+    REQUIRE(T.parse("place a\n shape rect 0 0 10 10\n ground flat 1 blend 20 north 5\n"));
+    T.fill_gpu(g, glm::vec2(0.0f));
+    REQUIRE(g.p1[0] == glm::vec4(1.0f / 20.0f, 1.0f / 20.0f, 1.0f / 5.0f, 1.0f / 20.0f));
+    REQUIRE(T.ground(50.0f, 5.0f, -6.0f) == 50.0f);              // 6 m north: past its 5 m
+    REQUIRE(T.ground(50.0f, 5.0f, 16.0f) < 50.0f);               // 6 m south: still in its 20 m
+    // ... and the broken edge's number
+    Registry U;
+    REQUIRE(U.parse("place a\n shape rect 0 0 10 10\n ground slope 1 at 0 0 to 2 at 10 0 blend 20 rough 7\n"));
+    U.fill_gpu(g, glm::vec2(0.0f));
+    REQUIRE(g.round[0].y == 7.0f);
+    REQUIRE(g.box[0] == glm::vec4(-35.0f, -35.0f, 45.0f, 45.0f));      // (7 + 1.4 x 20 out)
+}
+
+// THE BROKEN EDGE (`rough`, 2026-12-08: "the corner of mountains near the hangar and landing strip is very straight"):
+// the outline and all inside it stay level; out from it the level reaches 0 .. rough m further, unevenly, and the land
+// comes back over 0.6 - 1.4 blends, without a step; the foot of the cut is no longer a line parallel to the outline.
+TEST_CASE("places: a rough edge keeps the outline level and breaks the line of the cut", "[places]") {
+    Registry R;
+    std::string err;
+    REQUIRE(R.parse("place a\n shape rect 0 0 1000 400\n ground flat 50 blend 60 rough 22\n", &err));
+    uint32_t s = 99u;
+    auto rnd = [&]() { s = s * 1664525u + 1013904223u; return float((s >> 8) & 0xFFFFu) / 65535.0f; };
+    for (int i = 0; i < 20000; ++i) REQUIRE(R.ground(120.0f, rnd() * 1000.0f, rnd() * 400.0f) == 50.0f);      // on and inside: level
+    for (int i = 0; i < 2000; ++i) REQUIRE(R.ground(120.0f, rnd() * 1000.0f, -107.0f - rnd() * 50.0f) == 120.0f);   // past 22 + 1.4 x 60: as it was
+    // along the north side: where the level ends (the cut's foot) and where the land is back (its crest) wander
+    float foot_lo = 1e9f, foot_hi = -1e9f, crest_lo = 1e9f, crest_hi = -1e9f;
+    for (float x = 0.0f; x <= 1000.0f; x += 5.0f) {
+        float foot = 0.0f, crest = 0.0f, prev = 50.0f;
+        for (float d = 0.0f; d < 110.0f; d += 0.25f) {
+            const float g = R.ground(120.0f, x, -d);
+            REQUIRE(g >= prev - 0.1f);                // the cut rises outward (a hollow of a few cm where the edge wanders: allowed)
+            REQUIRE(g - prev < 1.0f);                 // no step (0.25 m apart)
+            if (g <= 50.0f + 1e-4f) foot = d;
+            if (g < 120.0f - 1e-3f) crest = d;
+            prev = g;
+        }
+        foot_lo = std::min(foot_lo, foot); foot_hi = std::max(foot_hi, foot);
+        crest_lo = std::min(crest_lo, crest); crest_hi = std::max(crest_hi, crest);
+    }
+    REQUIRE(foot_hi - foot_lo > 12.0f);
+    REQUIRE(crest_hi - crest_lo > 30.0f);
+    // what the file may not say
+    Registry B;
+    REQUIRE(!B.parse("place a\n shape rect 0 0 1 1\n ground flat 1 blend 2 north 1 rough 3\n", &err));     // sides or rough
+    REQUIRE(!B.parse("place a\n shape rect 0 0 1 1\n ground sink 1 feather -1 0 rough 3\n", &err));
+    REQUIRE(!B.parse("place a\n shape rect 0 0 1 1\n woods 1 2 rough 3\n", &err));
 }
 
 // The terraces as they were typed into terrain.cpp (wm::pad, wm::tower) against home's file.
@@ -300,13 +349,18 @@ TEST_CASE("places: home's file gives the airfield the ground the code gave it", 
     REQUIRE(roadside != 0u);
     REQUIRE(paving != 0u);
     REQUIRE(af != 0u);
+    // (2026-12-08: with the broken edge, `rough 22` in the file - world_places.h ground_rough: the level reaches up to
+    //  kRough further out, the blend is 0.6 - 1.4 x kBlend; the outline itself and the terrace on it are as they were)
     auto was = [](float h, float x, float z, bool no_dip) {
-        if (!airfield::in_box(x, z)) return h;
-        const float d = airfield::terrace_dist(x, z);
-        if (d >= airfield::kBlend) return h;
+        float d = 1e9f;
+        for (int k = 0; k < 3; ++k) d = std::min(d, airfield::rect_out(x, z, airfield::kTerrace[k]));
+        const glm::vec2 n = ground_rough(glm::vec2(x, z));
+        const float band = airfield::kBlend * (0.6f + 0.8f * n.y);
+        const float dr = std::max(d - airfield::kRough * n.x, 0.0f);
+        if (dr >= band) return h;
         float lv = airfield::level(x);
         if (!no_dip && d <= 0.0f) lv -= airfield::kDip * (1.0f - airfield::sstep(-0.8f, -0.3f, airfield::paved_sd(x, z)));
-        return lv + (h - lv) * airfield::sstep(0.0f, airfield::kBlend, d);
+        return lv + (h - lv) * airfield::sstep(0.0f, band, dr);
     };
     uint32_t s = 777u;
     auto rnd = [&]() { s = s * 1664525u + 1013904223u; return float((s >> 8) & 0xFFFFu) / 65535.0f; };

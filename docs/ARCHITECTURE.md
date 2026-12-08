@@ -7368,3 +7368,24 @@ Details, numbers and what is left: docs/animation/actions.md "The clip audit".
 - **sit_down / stand_up** are takes of the second generator made with the heading held (no turn) - `C:/Users/gillis/dev/kimodo/vibe_seat.py`.
 - Hook `VIBE_TEST_RESIT=<s>` (`npc/npc_people.cpp`): people on seats get up after <s> seconds and sit straight down again
   (captures of both); the `[npc] the eye goes to` log line names the person's id for `VIBE_NPC_CAM=id<n>`.
+
+## Rocks and mountains round (2026-12-08)
+
+- **The airfield's mountain corner, a broken edge** (the owner: "the corner of mountains near the hangar and landing
+  strip is very straight ... it looks unrealistic"). The terrace (`home.places airfield_terrace`, a slope stamp with a
+  60 m blend) cut the mountain along its rectangle: a ruled foot and a ruled crest over hundreds of metres. New statement
+  word `rough <m>` on `ground flat` / `ground slope` (not with per-side blends, not on `woods`): the distance the blend
+  starts at is pulled in by up to `rough` metres and the blend's width varies 0.6 - 1.4 x, both from two smooth sine
+  noises of the ground position (`places::ground_rough`, shader twin `wm_rough` in world_map.glsl - KEEP IN STEP; the
+  value rides in `GpuStamps.round.y`). The outline itself is never inside the blend (the field stays level and
+  drivable); the stamp's box grows by `rough + 1.4 blend`. The airfield uses `rough 22` (`airfield.h kRough`). Found on
+  the way: `fill_gpu` never handed a flat stamp's PER-SIDE blends to the shader (the spotting place's `north 12` was
+  drawn with the plain blend while the CPU walked on the other) - `p1` now holds 1 / side and `wm_stamps` reads it.
+  Tests `[places]`: the twin of the airfield's ground, the GPU record, and "a rough edge keeps the outline level and
+  breaks the line of the cut". Pictures: `build/trshot/rk_corner.png` (before) / `rk_corner_after.png`.
+- **Rocks under the sea flickering through from afar** (the owner: "from a distance rocks under water are flickering
+  through. from close up it's ok"). Over an object in the water the water pass keeps `1 - a` of the object
+  (`terrain_rm_main_water.glsl`, the cut-out); the bed beside it is dimmed by the Fresnel reflection and the foam
+  (x (1 - F) x (1 - foam)), the object was not - at a grazing view (far off, F near 1) the stone showed at full strength
+  through water that hid the bed next to it, and with the waves' F changing per pixel and frame it flickered. The object
+  now goes through the same factors. Pictures: `rk_sea_before*.png` / `rk_sea_after*.png` (`_s0..3` four frames).
