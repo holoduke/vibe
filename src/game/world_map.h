@@ -26,7 +26,7 @@ struct View {
     float mpp = 4.0f;           // metres a screen pixel
 };
 constexpr float kMinMpp = 0.25f;     // closest: a quarter metre a pixel (a car is 16 px long)
-constexpr float kMaxMpp = 24.0f;     // farthest
+constexpr float kMaxMpp = 64.0f;     // farthest possible (the world's bounds set the real limit: max_mpp below)
 
 // Screen pixels (relative to the map's middle on screen) <-> world x, z. North (-z) is up, east (+x) right.
 inline glm::vec2 to_screen(const View& v, glm::vec2 w) { return (w - v.centre) / v.mpp; }
@@ -43,6 +43,24 @@ inline void zoom_about(View& v, glm::vec2 px, float factor, float lo = kMinMpp, 
 inline void clamp_view(View& v, glm::vec4 bounds) {
     v.centre.x = std::clamp(v.centre.x, bounds.x, std::max(bounds.x, bounds.z));
     v.centre.y = std::clamp(v.centre.y, bounds.y, std::max(bounds.y, bounds.w));
+}
+// The whole SCREEN kept within the bounds (2026-12-08, the owner: "show much more of the world ... don't allow of
+// course to pan further"): `half_px` is half the screen in pixels; the view's edges stop at the world's edges. Where
+// the bounds are narrower than the screen (cannot happen at max_mpp's limit) the view sits in their middle.
+inline void clamp_view(View& v, glm::vec4 bounds, glm::vec2 half_px) {
+    const glm::vec2 h = half_px * v.mpp;
+    auto axis = [](float c, float lo, float hi, float half) {
+        if (hi - lo <= 2.0f * half) return 0.5f * (lo + hi);
+        return std::clamp(c, lo + half, hi - half);
+    };
+    v.centre.x = axis(v.centre.x, bounds.x, bounds.z, h.x);
+    v.centre.y = axis(v.centre.y, bounds.y, bounds.w, h.y);
+}
+// The farthest zoom for a screen of w x h pixels: the world's bounds still fill the whole screen (no edge of the
+// world, no empty sea beyond it, is ever in sight), within [lo, kMaxMpp].
+inline float max_mpp(glm::vec4 bounds, float w, float h, float lo = 2.0f) {
+    const float m = std::min((bounds.z - bounds.x) / std::max(w, 1.0f), (bounds.w - bounds.y) / std::max(h, 1.0f));
+    return std::clamp(m, lo, kMaxMpp);
 }
 
 // Smooth zoom: the shown scale moves to the wanted one in log space (no overshoot), `rate` per second.
@@ -158,6 +176,14 @@ inline glm::vec4 bounds_of(const std::vector<glm::vec2>& pts, float margin) {
     const glm::vec2 mid = 0.5f * (lo + hi);
     const float half = 0.5f * std::max(hi.x - lo.x, hi.y - lo.y);
     return glm::vec4(mid.x - half, mid.y - half, mid.x + half, mid.y + half);
+}
+// THE WORLD the full map shows (2026-12-08): the content's box (bounds_of: roads, places, spots) and `reach` metres
+// of country and sea round it on every side - the land goes on by the formula, the sea beyond the coast; this is
+// what one can see from the content and fly over in a few minutes. Square, as bounds_of. The overview picture
+// covers it, the view is clamped to it.
+constexpr float kWorldReach = 12000.0f;
+inline glm::vec4 world_bounds(glm::vec4 content, float reach = kWorldReach) {
+    return glm::vec4(content.x - reach, content.y - reach, content.z + reach, content.w + reach);
 }
 
 // ---- labels ---------------------------------------------------------------------------------------

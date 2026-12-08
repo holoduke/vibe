@@ -110,13 +110,14 @@ struct MapState {
     ImVec2 press_at{0.0f, 0.0f};
     float open_t = 0.0f;
     // the pictures
-    Layer base, detail;
+    Layer overview, base, detail;      // (overview: the whole world, coarse - 2026-12-08)
     VkSampler sampler = VK_NULL_HANDLE;
     glm::vec2 detail_focus{1e9f};
     // the world's data
     uint64_t world_sig = 0;
     float sig_t = 1e9f;
-    glm::vec4 bounds{-1000.0f, -1000.0f, 1000.0f, 1000.0f};
+    glm::vec4 bounds{-1000.0f, -1000.0f, 1000.0f, 1000.0f};      // the content and 700 m round it: the base picture
+    glm::vec4 world{-13000.0f, -13000.0f, 13000.0f, 13000.0f};    // the world the full map shows and is clamped to: the overview picture
     std::vector<MapRoad> roads;
     std::vector<PoiPt> pois;
     std::vector<Area> areas;
@@ -224,8 +225,11 @@ void gather(MapState& M, float sea) {
     if (C.ok) for (const glm::vec4& p : C.pts) { M.stream.push_back(glm::vec2(p.x, p.y)); M.stream_w.push_back(2.0f * p.w); }
     // the map's bounds: everything above and 700 m round it (the coast, the sea beyond)
     M.bounds = wm::bounds_of(extent, 700.0f);
-    if (log_on()) log::infof("[map] gathered: %zu roads, %zu points of interest, %zu paved areas, stream %zu points; bounds x %.0f..%.0f z %.0f..%.0f",
-                             M.roads.size(), M.pois.size(), M.areas.size(), M.stream.size(), double(M.bounds.x), double(M.bounds.z), double(M.bounds.y), double(M.bounds.w));
+    // the world beyond: 12 km of the country and the sea round all of it (the full map's limit)
+    M.world = wm::world_bounds(M.bounds);
+    if (log_on()) log::infof("[map] gathered: %zu roads, %zu points of interest, %zu paved areas, stream %zu points; bounds x %.0f..%.0f z %.0f..%.0f; world x %.0f..%.0f z %.0f..%.0f",
+                             M.roads.size(), M.pois.size(), M.areas.size(), M.stream.size(), double(M.bounds.x), double(M.bounds.z), double(M.bounds.y), double(M.bounds.w),
+                             double(M.world.x), double(M.world.z), double(M.world.y), double(M.world.w));
 }
 
 // One band of rows of a layer's picture (a long job). The heights of the rows and one row each side; then a colour
@@ -305,7 +309,7 @@ static void pq_code(std::vector<uint8_t>& px, float paper) {
 
 void VulkanEngine::map_destroy() {
     MapState& M = g_map;
-    for (Layer* L : { &M.base, &M.detail }) {
+    for (Layer* L : { &M.overview, &M.base, &M.detail }) {
         jobs::wait(L->grp);
         L->job.reset();
         if (L->id) { L->id = 0; }                    // (its descriptor set goes with ImGui's pool)
@@ -341,12 +345,12 @@ static void map_upkeep(VulkanEngine& E, MapState& M, float dt, float sea, glm::v
         sci.maxLod = VK_LOD_CLAMP_NONE;
         sci.anisotropyEnable = VK_FALSE;
         if (vkCreateSampler(dev, &sci, nullptr, &M.sampler) != VK_SUCCESS) { M.sampler = VK_NULL_HANDLE; return; }
-        M.base.name = "map/base"; M.detail.name = "map/detail";
+        M.base.name = "map/base"; M.detail.name = "map/detail"; M.overview.name = "map/overview";
     }
     if (!highway::ready()) return;
     // the world's data: every two seconds, is it still what the map was made from?
     M.sig_t += dt;
-    if (M.sig_t > 2.0f && !M.base.busy()) {
+    if (M.sig_t > 2.0f && !M.base.busy() && !M.overview.busy()) {
         M.sig_t = 0.0f;
         const uint64_t sig = world_signature(sea);
         if (sig != M.world_sig) {
@@ -359,6 +363,14 @@ static void map_upkeep(VulkanEngine& E, MapState& M, float dt, float sea, glm::v
             start_bake(M.base, M.bounds, n, n, sea, 7, M.areas);
             M.detail_focus = glm::vec2(1e9f);           // (the detail is made again too)
             if (log_on()) log::infof("[map] base picture: %d x %d px, %.2f m a pixel - baking", n, n, double(mpp));
+            // the overview: the whole world (the content and 12 km round it) at ~20 m a pixel, 1536 px a side
+            // (9 MB here, 12 MB with its mips on the card); five octaves are what that scale resolves
+            {
+                constexpr int kOv = 1536;
+                M.overview.b = M.world; M.overview.w = M.overview.h = kOv;
+                start_bake(M.overview, M.world, kOv, kOv, sea, 5, M.areas);
+                if (log_on()) log::infof("[map] overview picture: %d x %d px, %.1f m a pixel - baking", kOv, kOv, double((M.world.z - M.world.x) / float(kOv)));
+            }
         }
     }
     // the detail round the focus: 1024 px at 0.9 m
@@ -370,7 +382,7 @@ static void map_upkeep(VulkanEngine& E, MapState& M, float dt, float sea, glm::v
         start_bake(M.detail, b, 1024, 1024, sea, 9, M.areas);
     }
     // finished bakes: uploaded
-    for (Layer* L : { &M.base, &M.detail }) {
+    for (Layer* L : { &M.overview, &M.base, &M.detail }) {
         if (L->job && L->job->left.load(std::memory_order_acquire) == 0) {
             jobs::wait(L->grp);
             L->px = std::move(L->job->px);
@@ -678,10 +690,13 @@ void VulkanEngine::draw_minimap() {
         for (int i = 0; i < N; ++i) { dl->PrimWriteIdx(base); dl->PrimWriteIdx(ImDrawIdx(base + 1 + i)); dl->PrimWriteIdx(ImDrawIdx(base + 1 + (i + 1) % N)); }
         dl->PopTexture();
     };
-    disc(M.base, IM_COL32(255, 255, 255, 240));
-    // (the detail only where it covers the whole disc)
-    if (M.detail.ready() && me.x - M.reach * 1.5f > M.detail.b.x && me.x + M.reach * 1.5f < M.detail.b.z &&
-        me.y - M.reach * 1.5f > M.detail.b.y && me.y + M.reach * 1.5f < M.detail.b.w) disc(M.detail, IM_COL32(255, 255, 255, 240));
+    disc(M.overview, IM_COL32(255, 255, 255, 240));      // (under the base: flying far out, the minimap's reach leaves the base's box)
+    // (the base and the detail only where they cover the whole disc: their edge texels would be smeared beyond them)
+    auto covers = [&](const Layer& L) {
+        return L.ready() && me.x - M.reach * 1.5f > L.b.x && me.x + M.reach * 1.5f < L.b.z && me.y - M.reach * 1.5f > L.b.y && me.y + M.reach * 1.5f < L.b.w;
+    };
+    if (covers(M.base) || !M.overview.ready()) disc(M.base, IM_COL32(255, 255, 255, 240));
+    if (covers(M.detail)) disc(M.detail, IM_COL32(255, 255, 255, 240));
     if (!M.base.ready()) {
         const char* t = "MAPPING...";
         const ImVec2 ts = fs->CalcTextSizeA(15.0f * s, 1e9f, 0.0f, t);
@@ -780,8 +795,9 @@ void VulkanEngine::build_map_ui() {
     const ImVec2 mid(0.5f * W, 0.5f * H);
     const bool home = globe::current().home;
     const glm::vec2 me(player_.position.x, player_.position.z);
-    const float side = M.bounds.z - M.bounds.x;
-    const float max_mpp = std::clamp(side / (0.8f * std::min(W, H)), 2.0f, wm::kMaxMpp);
+    // (the farthest zoom: the world - the overview's box - still fills the screen; until 2026-12-08 it was the content's
+    //  box at 80 % of the screen's height, a square of land in an empty blue)
+    const float max_mpp = wm::max_mpp(M.world, W, H);
     M.open_t += dt;
 
     // ---- input (only while open) ----
@@ -824,7 +840,8 @@ void VulkanEngine::build_map_ui() {
         // the smooth zoom, about its anchor
         const float shown = wm::ease_mpp(M.view.mpp, M.want_mpp, dt);
         if (shown != M.view.mpp) wm::zoom_about(M.view, glm::vec2(M.anchor.x, M.anchor.y), shown / M.view.mpp, wm::kMinMpp, max_mpp);
-        wm::clamp_view(M.view, M.bounds);
+        M.view.mpp = std::min(M.view.mpp, max_mpp); M.want_mpp = std::min(M.want_mpp, max_mpp);
+        wm::clamp_view(M.view, M.world, glm::vec2(mid.x, mid.y));      // (the screen's edges stop at the world's)
     }
     const wm::View V = M.view;
     auto to = [&](glm::vec2 w) { const glm::vec2 p = wm::to_screen(V, w); return ImVec2(mid.x + p.x, mid.y + p.y); };
@@ -840,6 +857,7 @@ void VulkanEngine::build_map_ui() {
         const ImVec2 uv0((a.x - L.b.x) / (L.b.z - L.b.x), (a.y - L.b.y) / (L.b.w - L.b.y)), uv1((b.x - L.b.x) / (L.b.z - L.b.x), (b.y - L.b.y) / (L.b.w - L.b.y));
         dl->AddImage(ImTextureRef(static_cast<ImTextureID>(L.id)), to(a), to(b), uv0, uv1, col_a(IM_COL32_WHITE, A));
     };
+    layer(M.overview);
     layer(M.base);
     if (V.mpp < 2.5f) layer(M.detail);
     if (!M.base.ready()) {

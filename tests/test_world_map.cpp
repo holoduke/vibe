@@ -39,6 +39,34 @@ TEST_CASE("map: the view stays on the map; the smooth zoom reaches its aim witho
     CHECK_THAT(m, WithinAbs(1.0, 0.01));
 }
 
+TEST_CASE("map: the whole world is shown; the screen's edges stop at the world's edges", "[map]") {
+    // the world: the content's box and kWorldReach round it
+    const glm::vec4 content(-5000.0f, -4000.0f, 5000.0f, 6000.0f);
+    const glm::vec4 w = world_bounds(content);
+    CHECK(w.x == content.x - kWorldReach);
+    CHECK(w.w == content.w + kWorldReach);
+    // the farthest zoom still fills a 1280 x 720 screen with the world (its shorter fit)
+    const float m = max_mpp(w, 1280.0f, 720.0f);
+    CHECK(m * 1280.0f <= (w.z - w.x) + 1e-2f);
+    CHECK(m * 720.0f <= (w.w - w.y) + 1e-2f);
+    CHECK(m > 20.0f);                                  // (34 km over 1280 px: much more than the old 24 m a pixel's square)
+    CHECK(m <= kMaxMpp);
+    // panned far past a corner: the screen's corner sits on the world's corner, not beyond
+    View v; v.mpp = 10.0f; v.centre = glm::vec2(1e6f, -1e6f);
+    const glm::vec2 half(640.0f, 360.0f);
+    clamp_view(v, w, half);
+    CHECK_THAT(v.centre.x + half.x * v.mpp, WithinAbs(w.z, 1e-2));
+    CHECK_THAT(v.centre.y - half.y * v.mpp, WithinAbs(w.y, 1e-2));
+    // inside: untouched
+    v.centre = glm::vec2(100.0f, 200.0f);
+    clamp_view(v, w, half);
+    CHECK(v.centre == glm::vec2(100.0f, 200.0f));
+    // a view wider than the world sits in its middle
+    v.mpp = 1000.0f;
+    clamp_view(v, w, half);
+    CHECK_THAT(v.centre.x, WithinAbs(0.5f * (w.x + w.z), 1e-2));
+}
+
 TEST_CASE("map: the minimap reaches further the faster one goes, flying furthest", "[map]") {
     CHECK(minimap_reach(Moving::Foot, 0.0f) == minimap_reach(Moving::Foot, 9.0f));
     CHECK(minimap_reach(Moving::Car, 0.0f) > minimap_reach(Moving::Foot, 0.0f));
