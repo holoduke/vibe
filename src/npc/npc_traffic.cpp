@@ -646,7 +646,17 @@ bool World::Impl::turn_on(Agent& c, glm::vec2 line_p, glm::vec2 line_d, float ha
         // (2026-12-04, traced: the police car that left a scene at a crater found no planned turn - a queue stood beside
         //  it -, fell back on the drill, came to a stand in the lane half way through it and was the plug at the head of
         //  thirty cars for the rest of the run. Off the course it waits where it stands, off the lane, and plans again.)
-        if (r == 0 && c.call_route == 5) { c.man_st = 0; c.man_fail = 0; c.man_look = 4.0f; c.pose = Pose::Drive; return true; }
+        // (2026-12-08, traced: a police car leaving a scene by the tower's entrance asked for its turn 120 times in ten
+        //  minutes - "no way" every time, commuters queued round it - and stood in the road with nothing on, the owner's
+        //  "police cars ... don't drive and are doing nothing". Two rounds of asking here; then route_back drives on to a
+        //  road point ahead and home from there, or backs up the way to where the road is wider.)
+        if (r == 0 && c.call_route == 5) {
+            if (++c.turn_tries < 2) { c.man_st = 0; c.man_fail = 0; c.man_look = 4.0f; c.pose = Pose::Drive; return true; }
+            c.turn_tries = 0; c.turn_fail_p = glm::vec2(c.pos.x, c.pos.z);
+            c.turn.on = false; c.reverse = false; c.turn_blocked = false; c.turn_adv = 0.0f; c.man_st = 0; c.man_fail = 0;
+            if (planner.logging()) { char b[160]; std::snprintf(b, sizeof(b), "[plan] %s at (%.0f, %.0f): no turn round here - drives on or backs up instead", VehicleSpace::name(vs_key_of(c)).c_str(), double(c.pos.x), double(c.pos.z)); planner.say(b); }
+            return false;
+        }
         if (r == 2) { c.turn.on = false; c.reverse = false; c.turn_blocked = false; c.turn_adv = 0.0f; c.man_st = 0; return false; }
     }
     const float hl = kCarKind[car_kind(c.look)].half_l, hw = kCarKind[car_kind(c.look)].half_w;
@@ -766,6 +776,27 @@ void World::Impl::route_back(Agent& c) {
     const size_t j = std::min<size_t>(2, pts.size() - 1);
     const glm::vec2 d0 = glm::normalize(glm::vec2(pts[j].x - pts[0].x, pts[j].z - pts[0].z) + glm::vec2(1e-6f, 0.0f));
     if (glm::dot(d0, f) > 0.2f) { route_set(c, pts, 0, 0.0f, false); c.call_route = 4; return; }
+    // (2026-12-08: its turn round could not be planned here - turn_on. Not asked again in the same place: it DRIVES ON
+    //  to a road point ahead and takes the way home from there, when that way goes on forwards; else it backs up its
+    //  way to where the road is wider, as on a narrow road)
+    if (glm::distance(glm::vec2(c.pos.x, c.pos.z), c.turn_fail_p) < 10.0f) {
+        const int ahead = graph.nearest(c.pos + glm::vec3(f.x, 0.0f, f.y) * 25.0f);
+        std::vector<int> fw; bool fw_partial = false;
+        if (ahead >= 0 && ahead != from && graph.route_toward(ahead, c.route_home, fw, fw_partial) && fw.size() >= 2) {
+            const std::vector<glm::vec3> q = graph.lane_points(fw);
+            const size_t j2 = std::min<size_t>(2, q.size() - 1);
+            const glm::vec2 to0(q[0].x - c.pos.x, q[0].z - c.pos.z), on(q[j2].x - q[0].x, q[j2].z - q[0].z);
+            if (q.size() == fw.size() && glm::dot(to0, f) > 3.0f && glm::dot(on, f) > 0.0f) {
+                route_set(c, q, 0, 0.0f, false); c.call_route = 4;
+                if (planner.logging()) { char b[160]; std::snprintf(b, sizeof(b), "[plan] %s at (%.0f, %.0f) drives on: home by a way ahead of it (%zu road points)", VehicleSpace::name(vs_key_of(c)).c_str(), double(c.pos.x), double(c.pos.z), q.size()); planner.say(b); }
+                return;
+            }
+        }
+        route_set(c, pts, 0, 0.0f, false);
+        c.reverse = true; c.speed = 0.0f; c.call_route = 6; c.route_look = 2.0f;
+        if (planner.logging()) { char b[160]; std::snprintf(b, sizeof(b), "[plan] %s at (%.0f, %.0f) backs up its way: no turn round here, no way on ahead", VehicleSpace::name(vs_key_of(c)).c_str(), double(c.pos.x), double(c.pos.z)); planner.say(b); }
+        return;
+    }
     // (it faces away from its way back: round in the road where that is wide enough - a lane each way and a little -
     //  else backwards along the way until it is)
     const RoadGraph::Node& n = graph.node(from);
@@ -798,6 +829,22 @@ void World::Impl::route_call(Agent& c, float dt) {
 void World::Impl::step_route(Agent& c, float dt) {
     if (c.call) route_call(c, dt);
     if (c.cs != OnRoute) return;                                   // (taken off the road: no way back)
+    // (2026-12-08: ON ITS WAY BACK and not 2 m on in 90 s - whatever holds it: it looks for its way again from where it
+    //  stands, turning not asked for here; out of everybody's sight it is taken off the road instead, and the road gets
+    //  its police car back later - never left standing in a lane for good)
+    if (c.call == 0 && c.call_route >= 4) {
+        if (glm::distance(c.pos, c.back_still_p) > 2.0f) { c.back_still_p = c.pos; c.back_still_t = 0.0f; }
+        else if ((c.back_still_t += dt) > 90.0f) {
+            c.back_still_t = 0.0f;
+            if (c.man.on) { planner.show(vs_key_of(c), nullptr); c.man.end(); }
+            if (c.man_ticket) { planner.cancel(c.man_ticket); c.man_ticket = 0; }
+            if (planner.logging()) { char b[160]; std::snprintf(b, sizeof(b), "[plan] %s at (%.0f, %.0f) has not got on its way back for 90 s (route %d)%s", VehicleSpace::name(vs_key_of(c)).c_str(), double(c.pos.x), double(c.pos.z), int(c.call_route), watched(c.pos, 250.0f) ? "" : ": taken off the road"); planner.say(b); }
+            if (!watched(c.pos, 250.0f)) { c.call_route = 0; c.turn.on = false; c.reverse = false; car_leaves(c, 30.0f); return; }
+            c.turn.on = false; c.reverse = false; c.man_st = 0; c.turn_fail_p = glm::vec2(c.pos.x, c.pos.z);
+            route_back(c);
+            return;
+        }
+    } else c.back_still_t = 0.0f;
     if (c.call_route == 5) {                                       // turning round before the way back
         if (!turn_on(c, c.turn_p, c.turn_d, c.turn_half, dt)) route_back(c);      // (round - or as far as it got: route_back looks again)
         return;

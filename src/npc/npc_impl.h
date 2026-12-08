@@ -178,6 +178,9 @@ struct Agent {
     // round before that, 6 backing up a road too narrow to turn in. Where it goes (a road point), how far short of the
     // way's end it stops, where it left the course, and where its officer walks to from the car (call_walks).
     uint8_t call_route = 0; int call_node = -1, route_home = -1; float call_off = 30.0f, route_look = 0.0f, route_held = 0.0f; bool call_slow = false, call_walks = false; glm::vec3 call_walk{0.0f};
+    // (its way back - 2026-12-08: where its turn round could not be planned (route_back then drives on, or backs, instead
+    //  of asking again for ever), the rounds of asking there, and how long it has not made 2 m on its way back: step_route)
+    glm::vec2 turn_fail_p{1e9f}; uint8_t turn_tries = 0; glm::vec3 back_still_p{0.0f}; float back_still_t = 0.0f;
     // (off the course, PAST A QUEUE - step_route: metres right of its lane it drives, where it steers to, when it looks next)
     float route_lat = 0.0f, route_lat_to = 0.0f, route_pass_t = 0.0f, route_back_m = 0.0f;
     int lead_key = -1; float lead_gap = 0.0f;           // what it keeps behind in its lane and how far (logs: describe_road)
