@@ -275,6 +275,32 @@ static float talk_free(const PhysicsWorld* ph, const std::vector<collision::AABB
     return best;
 }
 
+// The place's triangles within the box lo .. hi (what can stand between the film camera and a face: the counter's
+// things, posts, the roof's edge) - film_shot.h "A CLEAR VIEW OF THE FACE".
+static void talk_sight_gather(const std::vector<game::LevelMesh>& meshes, glm::vec3 lo, glm::vec3 hi, std::vector<glm::vec3>& out) {
+    out.clear();
+    for (const game::LevelMesh& m : meshes) {
+        if (m.idx.empty() || m.verts.empty() || glm::any(glm::greaterThan(m.bmin, hi)) || glm::any(glm::lessThan(m.bmax, lo))) continue;
+        for (size_t i = 0; i + 2 < m.idx.size(); i += 3) {
+            const glm::vec3 a = m.verts[m.idx[i]].p, b = m.verts[m.idx[i + 1]].p, c = m.verts[m.idx[i + 2]].p;
+            const glm::vec3 tmin = glm::min(a, glm::min(b, c)), tmax = glm::max(a, glm::max(b, c));
+            if (glm::any(glm::greaterThan(tmin, hi)) || glm::any(glm::lessThan(tmax, lo))) continue;
+            out.push_back(a); out.push_back(b); out.push_back(c);
+        }
+    }
+}
+// The first of those triangles (its first corner's index) the segment a -> b passes through; -1: none.
+static long talk_sight_hit(const std::vector<glm::vec3>& tris, glm::vec3 a, glm::vec3 b) {
+    const glm::vec3 smin = glm::min(a, b), smax = glm::max(a, b);
+    for (size_t i = 0; i + 2 < tris.size(); i += 3) {
+        const glm::vec3 &t0 = tris[i], &t1 = tris[i + 1], &t2 = tris[i + 2];
+        if (glm::any(glm::greaterThan(glm::min(t0, glm::min(t1, t2)), smax)) || glm::any(glm::lessThan(glm::max(t0, glm::max(t1, t2)), smin))) continue;
+        if (game::film::segment_hits_tri(a, b, t0, t1, t2)) return long(i);
+    }
+    return -1;
+}
+static bool talk_sight_clear(const std::vector<glm::vec3>& tris, glm::vec3 a, glm::vec3 b) { return talk_sight_hit(tris, a, b) < 0; }
+
 const TalkPerson* VulkanEngine::talk_person(uint16_t view_id) const {
     if (!talk_ || talk_->person.id == 0xFFFF || talk_->person.id != view_id) return nullptr;
     return &talk_->person;
@@ -384,6 +410,38 @@ bool VulkanEngine::talk_use() {
             }
         }
         T.side = room[1] > room[0] + 0.05f ? -1.0f : 1.0f;
+        // what could stand between the lens and her face: the place's triangles round the two, from below the
+        // counter's top to over the wide shot's lens (film_shot.h "A CLEAR VIEW OF THE FACE")
+        const auto t0 = std::chrono::steady_clock::now();
+        talk_sight_gather(world_.meshes, glm::min(N, P) - glm::vec3(3.8f, 0.7f, 3.8f), glm::max(N, P) + glm::vec3(3.8f, 1.1f, 3.8f), T.sight_tris);
+        T.fix = {}; T.refit = true;
+        // VIBE_TALK_SIGHT_SWEEP=1: which plain shots would see her face blocked if the player stood elsewhere along the
+        // counter (standing and crouched, both sides of the line), and by what (the blocking triangle's middle)
+        if (std::getenv("VIBE_TALK_SIGHT_SWEEP")) {      // VIBE_TALK_SIGHT_SWEEP=1: at a talk's start, the plain shots' view of her face from player stands along the counter, and what blocks it
+            const glm::vec3 feet_p = player_.position - glm::vec3(0.0f, game::Player::kHalfExtents.y, 0.0f);
+            for (float eye_h : { 1.65f, 0.98f })
+                for (float dz = -2.5f; dz <= 2.51f; dz += 0.5f)
+                    for (float dx : { 1.4f, 1.8f }) {
+                        const glm::vec3 Pq(N.x + dx, feet_p.y + eye_h, N.z + dz);
+                        if (glm::length(glm::vec2(Pq.x - N.x, Pq.z - N.z)) > kReach) continue;
+                        std::string row;
+                        for (float sd : { 1.0f, -1.0f })
+                            for (dlg::Shot sh : { dlg::Shot::Ots, dlg::Shot::Close, dlg::Shot::Two, dlg::Shot::Wide }) {
+                                const film::Pose p = film::shot(sh, N, Pq, sd, aspect);
+                                const long h = talk_sight_hit(T.sight_tris, p.eye, p.eye + (N - p.eye) * (1.0f - 0.10f / std::max(glm::distance(N, p.eye), 0.2f)));
+                                char b[96];
+                                if (h < 0) std::snprintf(b, sizeof(b), " %d%c:ok", int(sh), sd > 0 ? '+' : '-');
+                                else {
+                                    const glm::vec3 c = (T.sight_tris[size_t(h)] + T.sight_tris[size_t(h) + 1] + T.sight_tris[size_t(h) + 2]) / 3.0f;
+                                    std::snprintf(b, sizeof(b), " %d%c:HIT(%.2f %.2f %.2f)", int(sh), sd > 0 ? '+' : '-', double(c.x), double(c.y - feet_p.y), double(c.z));
+                                }
+                                row += b;
+                            }
+                        log::infof("[talk] sweep player at +%.1f %+.1f, eye %.2f:%s", double(dx), double(dz), double(eye_h), row.c_str());
+                    }
+        }
+        log::infof("[talk] %zu triangles near the two for the camera's view (%.1f ms)", T.sight_tris.size() / 3,
+                   std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
     }
     if (npc_ && !npc_->replica()) npc_->hold(int(v.id), true, player_.eye_position());
     // her voice: the recordings (loading since the prompt showed), one stream for the whole talk
@@ -624,6 +682,7 @@ void VulkanEngine::talk_tick(float dt) {
         default: break;
         }
         if (want != T.shot) { T.shot = want; T.cut = T.blend >= 0.999f; }
+        T.refit = true;      // (the clear view of her face found again for this line: the heads may have moved)
         if (T.run.phase == dlg::Phase::Line || T.run.phase == dlg::Phase::Choices || T.run.phase == dlg::Phase::Answer || T.run.phase == dlg::Phase::Serve) T.test_shot_wait = 0.0f;
         T.test_shot_tag.clear();
     }
@@ -711,13 +770,72 @@ void VulkanEngine::talk_tick(float dt) {
     T.blend = T.leaving ? std::max(0.0f, T.blend - dt / kBlendS) : std::min(1.0f, T.blend + dt / kBlendS);
     {
         const float aspect = float(swapchain_extent_.width) / float(std::max(1u, swapchain_extent_.height));
-        film::Pose p = film::shot(T.shot, N, P, T.side, aspect);
-        const float full = glm::distance(p.pivot, p.eye);
-        const float fr = talk_free(physics_.get(), tick_aabbs_, tick_static_count_, p.pivot, p.eye);
-        if (fr < full - 1e-3f) {
-            p.eye = p.pivot + (p.eye - p.pivot) / std::max(full, 1e-3f) * std::max(fr - 0.18f, 0.28f);
-            film::reframe(p, aspect);
+        const film::Pose plain = film::shot(T.shot, N, P, T.side, aspect);
+        auto pulled = [&](film::Pose p) {      // (kept in front of walls and the counter: a ray from the head framed to the lens)
+            const float full = glm::distance(p.pivot, p.eye);
+            const float fr = talk_free(physics_.get(), tick_aabbs_, tick_static_count_, p.pivot, p.eye);
+            if (fr < full - 1e-3f) {
+                p.eye = p.pivot + (p.eye - p.pivot) / std::max(full, 1e-3f) * std::max(fr - 0.18f, 0.28f);
+                film::reframe(p, aspect);
+            }
+            return p;
+        };
+        // A CLEAR VIEW OF HER FACE (film_shot.h): at a cut or a new line, the nearest move of the shot from which
+        // nothing on the counter stands between the lens and her eyes and mouth (the reverse: his face; the
+        // over-the-shoulder: his shoulder too)
+        static const bool kNoUnblock = std::getenv("VIBE_TALK_NO_UNBLOCK") != nullptr;      // VIBE_TALK_NO_UNBLOCK=1: the talk's shots as placed, never moved for a clear view of the face (before / after pictures)
+        if (T.refit && !T.leaving && !kNoUnblock) {
+            T.refit = false;
+            const film::Fix before = T.fix;
+            const glm::vec3 up(0.0f, 1.0f, 0.0f);
+            const bool rev = T.shot == dlg::Shot::Reverse;
+            const glm::vec3 face = rev ? P : N;
+            auto blocked = [&](const film::Pose& p) {
+                auto seg = [&](glm::vec3 to, float short_m, bool body = true) {
+                    const glm::vec3 d = to - p.eye; const float l = glm::length(d);
+                    if (l <= short_m + 0.05f) return false;
+                    const glm::vec3 end = p.eye + d * ((l - short_m) / l);
+                    // (and his own head and shoulders, for her face: the over-the-shoulder swung round her can put them in front of it)
+                    if (body && !rev && (film::segment_hits_sphere(p.eye, end, P - up * 0.03f, 0.14f) || film::segment_hits_sphere(p.eye, end, P - up * 0.36f, 0.22f))) return true;
+                    return !talk_sight_clear(T.sight_tris, p.eye, end);
+                };
+                // (the whole face: brow, eyes, mouth, chin, and either cheek a hand's width out - `face` is the head
+                //  joint + 7 cm; a blender lid at her chin hides the face as much in the picture as one at her eyes)
+                const glm::vec3 r = glm::normalize(glm::cross(face - p.eye, up) + glm::vec3(1e-6f)) * 0.10f;
+                int n = 0;
+                for (float dy : { 0.04f, -0.04f, -0.12f, -0.20f }) n += int(seg(face + up * dy, 0.10f));
+                n += int(seg(face - up * 0.08f + r, 0.10f)) + int(seg(face - up * 0.08f - r, 0.10f));
+                if (T.shot == dlg::Shot::Ots) n += int(seg(P - up * 0.22f, 0.18f, false));
+                return n;
+            };
+            // (how close the lens may come: in the over-the-shoulder and the reverse it stays behind the near head)
+            const float min_near = (T.shot == dlg::Shot::Ots || rev) ? 0.82f : 0.5f;
+            static const std::vector<film::Fix> kCands = film::fix_candidates();
+            const auto t0 = std::chrono::steady_clock::now();
+            T.fix = {};
+            int tried = 0;
+            const int blocked0 = blocked(pulled(plain));
+            if (static const bool lg = std::getenv("VIBE_LOG_TALK") != nullptr; lg) {      // (VIBE_LOG_TALK: what the plain shot sees)
+                const film::Pose q = pulled(plain);
+                log::infof("[talk] shot %d: eye (%.2f %.2f %.2f), face (%.2f %.2f %.2f), %d of the face's rays blocked", int(T.shot), double(q.eye.x), double(q.eye.y), double(q.eye.z),
+                           double(face.x), double(face.y), double(face.z), blocked0);
+            }
+            if (blocked0 > 0) {
+                bool found = false;
+                for (const film::Fix& f : kCands) {
+                    if (f.closer < min_near) continue;
+                    const film::Pose q = film::fix_apply(plain, f, aspect);
+                    if (!film::fix_keeps_side(plain, q, S) || glm::distance(q.eye, N) < 0.45f || glm::distance(q.eye, P) < 0.3f) continue;
+                    ++tried;
+                    if (blocked(pulled(q)) == 0) { T.fix = f; found = true; break; }
+                }
+                log::infof("[talk] shot %d: the view of the face was blocked - %s (swing %.0f deg, up %.2f m, x%.2f; %d tried, %.1f ms)", int(T.shot),
+                           found ? "moved" : "NO CLEAR VIEW, as it was", double(glm::degrees(T.fix.swing)), double(T.fix.raise), double(T.fix.closer), tried,
+                           std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+            }
+            if ((T.fix.swing != before.swing || T.fix.raise != before.raise || T.fix.closer != before.closer) && T.blend >= 0.999f) T.cut = true;
         }
+        const film::Pose p = pulled(film::fix_apply(plain, T.fix, aspect));
         T.cam = p;
         if (T.cut) { prev_view_proj_valid_ = false; T.cut = false; }      // (a cut: the upscaler and TAA start their history again)
     }

@@ -16,6 +16,7 @@
 // not in the middle. HANDHELD: a slow drift of a fraction of a degree and a centimetre (drift()).
 #include <algorithm>
 #include <cmath>
+#include <vector>
 
 #include <glm/glm.hpp>
 
@@ -118,6 +119,71 @@ inline Pose shot(Shot s, glm::vec3 N, glm::vec3 P, float side, float aspect) {
 
 // The camera moved (pulled in front of a wall): its view turned again so the subject stays where the shot wants it.
 inline void reframe(Pose& p, float aspect) { p.fwd = frame_dir(p.eye, p.subject, p.fov, aspect, p.fx, p.fy); }
+
+// A CLEAR VIEW OF THE FACE (2026-12-08, the owner: "the camera in the bar scene is in front of some kind of object on
+// the bar, so we don't see the face while she speaks"). The shots are placed from the two heads alone, so a thing
+// on the counter between the lens and her face - the blender, the beer taps, the ice bucket's bottle - could fill the
+// picture. When a shot is placed (a cut, a new line) the lines from the lens to her face (eyes and mouth; for the
+// over-the-shoulder also to the player's shoulder) are tested against the place's triangles near the two (talk.cpp
+// talk_sight), and if one is blocked the nearest pose that sees clear is taken: the lens swung round what it frames
+// (never across the 180-degree line), raised or lowered a little, brought closer - in order of how little the shot
+// changes (fix_cost). None clear: the shot as it was (it is still pulled in front of walls).
+struct Fix { float swing = 0.0f, raise = 0.0f, closer = 1.0f; };      // radians about the vertical through `about`; metres up; x distance
+inline float fix_cost(const Fix& f) {
+    return std::abs(f.swing) / glm::radians(7.0f) + std::abs(f.raise) / 0.08f * 1.2f + (1.0f - f.closer) / 0.15f * 1.5f;
+}
+// The candidates, cheapest first (the plain shot is the first).
+inline std::vector<Fix> fix_candidates() {
+    std::vector<Fix> v;
+    for (float sw : { 0.0f, 7.0f, -7.0f, 14.0f, -14.0f, 21.0f, -21.0f, 28.0f, -28.0f, 36.0f, -36.0f })
+        for (float up : { 0.0f, 0.08f, -0.07f, 0.16f, 0.26f })
+            for (float nr : { 1.0f, 0.82f, 0.66f, 0.5f }) v.push_back(Fix{ glm::radians(sw), up, nr });
+    std::stable_sort(v.begin(), v.end(), [](const Fix& a, const Fix& b) { return fix_cost(a) < fix_cost(b); });
+    return v;
+}
+// What a shot is swung round: what it frames (her face; the player's for the reverse; the middle for two and wide).
+inline glm::vec3 fix_about(const Pose& p) { return p.subject; }
+// The shot moved by `f` (its view turned again to keep the framing).
+inline Pose fix_apply(Pose p, const Fix& f, float aspect) {
+    const glm::vec3 about = fix_about(p);
+    glm::vec3 d = p.eye - about;
+    const float c = std::cos(f.swing), s = std::sin(f.swing);
+    d = glm::vec3(c * d.x - s * d.z, d.y, s * d.x + c * d.z);
+    p.eye = about + d * f.closer + glm::vec3(0.0f, f.raise, 0.0f);
+    reframe(p, aspect);
+    return p;
+}
+// Still on the shot's side of the 180-degree line (S: side_vec of the talk): the lens at least `margin` m to that
+// side of the line through what it is swung round, as the plain shot is (two and wide stand far to the side).
+inline bool fix_keeps_side(const Pose& plain, const Pose& moved, glm::vec3 S, float margin = 0.08f) {
+    const glm::vec3 about = fix_about(plain);
+    const float d0 = glm::dot(plain.eye - about, S), d1 = glm::dot(moved.eye - about, S);
+    return d0 <= margin ? d1 >= d0 - 1e-3f : d1 >= margin;
+}
+// Does the segment a -> b pass through the triangle (t0, t1, t2)? (Moller-Trumbore, both faces.)
+inline bool segment_hits_tri(glm::vec3 a, glm::vec3 b, glm::vec3 t0, glm::vec3 t1, glm::vec3 t2) {
+    const glm::vec3 d = b - a, e1 = t1 - t0, e2 = t2 - t0, pv = glm::cross(d, e2);
+    const float det = glm::dot(e1, pv);
+    if (std::abs(det) < 1e-12f) return false;
+    const float inv = 1.0f / det;
+    const glm::vec3 tv = a - t0;
+    const float u = glm::dot(tv, pv) * inv;
+    if (u < 0.0f || u > 1.0f) return false;
+    const glm::vec3 qv = glm::cross(tv, e1);
+    const float v = glm::dot(d, qv) * inv;
+    if (v < 0.0f || u + v > 1.0f) return false;
+    const float t = glm::dot(e2, qv) * inv;
+    return t > 0.0f && t < 1.0f;
+}
+
+// Does the segment a -> b pass within r of c? (The player's own head and shoulders: not in the place's triangles, and
+// a lens swung round her face can put them in front of it.)
+inline bool segment_hits_sphere(glm::vec3 a, glm::vec3 b, glm::vec3 c, float r) {
+    const glm::vec3 d = b - a;
+    const float t = glm::clamp(glm::dot(c - a, d) / std::max(glm::dot(d, d), 1e-9f), 0.0f, 1.0f);
+    const glm::vec3 q = a + d * t - c;
+    return glm::dot(q, q) < r * r;
+}
 
 // A handheld camera's drift at time t (seconds): small turns (radians) and a shift (metres), slow and never
 // repeating quickly - sums of sines at unrelated rates. `amount` 1 = the talk's (about 0.25 degree, 6 mm).

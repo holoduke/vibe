@@ -228,3 +228,34 @@ TEST_CASE("dialog film: the subject lands on the thirds the shot asks for", "[di
     CHECK(c2.y / c2.w > 0.2f);
     CHECK(c2.y / c2.w < 0.45f);
 }
+
+TEST_CASE("dialog film: a close-up blocked by a thing on the counter moves to the nearest clear view, on its side", "[dialog]") {
+    CHECK(film::segment_hits_tri({ 0, 0, -1 }, { 0, 0, 1 }, { -1, -1, 0 }, { 1, -1, 0 }, { 0, 1, 0 }));
+    CHECK_FALSE(film::segment_hits_tri({ 0, 0, 0.5f }, { 0, 0, 1 }, { -1, -1, 0 }, { 1, -1, 0 }, { 0, 1, 0 }));
+    CHECK_FALSE(film::segment_hits_tri({ 2, 0, -1 }, { 2, 0, 1 }, { -1, -1, 0 }, { 1, -1, 0 }, { 0, 1, 0 }));
+    const glm::vec3 N(2.0f, 1.6f, -1.4f), P(0.2f, 1.65f, 0.3f);
+    const float aspect = 16.0f / 9.0f;
+    const glm::vec3 S = film::side_vec(film::axis(N, P), 1.0f);
+    const film::Pose plain = film::shot(dialog::Shot::Close, N, P, 1.0f, aspect);
+    // a 30 cm square card half way between the lens and her face, facing the lens: blocks the plain shot
+    const glm::vec3 m = 0.5f * (plain.eye + N), d = glm::normalize(N - plain.eye);
+    const glm::vec3 r = glm::normalize(glm::cross(d, glm::vec3(0, 1, 0))) * 0.15f, u(0, 0.15f, 0);
+    const glm::vec3 q0 = m - r - u, q1 = m + r - u, q2 = m + r + u, q3 = m - r + u;
+    auto clear = [&](const film::Pose& p) {
+        return !film::segment_hits_tri(p.eye, N, q0, q1, q2) && !film::segment_hits_tri(p.eye, N, q0, q2, q3);
+    };
+    REQUIRE_FALSE(clear(plain));
+    const std::vector<film::Fix> c = film::fix_candidates();
+    REQUIRE(film::fix_cost(c.front()) == 0.0f);
+    bool found = false;
+    for (const film::Fix& f : c) {
+        const film::Pose p = film::fix_apply(plain, f, aspect);
+        if (!film::fix_keeps_side(plain, p, S) || !clear(p)) continue;
+        found = true;
+        CHECK(glm::dot(p.eye - N, S) >= 0.08f);                          // (never across the 180-degree line)
+        CHECK(film::screen_side(p, N) == film::screen_side(plain, N));    // (she stays where the shot keeps her)
+        CHECK(fix_cost(f) < 6.0f);                                       // (a small move, not the far end of the list)
+        break;
+    }
+    CHECK(found);
+}

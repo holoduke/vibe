@@ -7082,6 +7082,24 @@ over the access road into the junction. **Protocol 47.**
   0.30, smile gain 1.45 with a stronger cheek lift and nasolabial bulge, f/v a little more. Hooks: `VIBE_NO_VOICE=1`
   (no voice, the old rhythm), `VIBE_TEST_TALK_CLOSE=1` (every line in close-up). Pictures: `voice_strip.png`, video
   `voice_talk.mp4` (shared `build/trshot`).
+- (2026-12-08, agent "talkcam") **A clear view of her face** (the owner: "the camera in the bar scene is in front of some
+  kind of object ... we don't see the face while she speaks" - the blender). *Cause*: the shots were placed from the
+  two heads alone and only kept clear of walls by a ray from the framed head to the lens - nothing tested the line
+  from the lens to her face. The bar's deck is 0.4 m up, so the counter top is 1.08 m over her feet and the blender's
+  lid (`make_beach.py`, Blender (8.9, -21.38), beside her spot (8.25, -21.6)) reaches 1.49 m - her chin and mouth
+  height. A player standing straight in front of her has it on the close-up's line (the lid across her face) and
+  next to her chin in the over-the-shoulder. Swept from other stands along the counter (`VIBE_TALK_SIGHT_SWEEP`): the
+  hut's middle front post (10.6, -22.0) behind the player in some over-the-shoulders and two-shots, the hanging-glass
+  rail and roof beams in some wides. *Fix* (`game/film_shot.h` "A CLEAR VIEW OF THE FACE", `people/talk.cpp`): at
+  the talk's start the place's triangles round the two are taken from `world_.meshes` (~21k at the bar, 2 ms); at
+  each cut / new line six rays (brow, eyes, mouth, chin, either cheek; for the over-the-shoulder also the player's
+  shoulder) go from the lens to the face, tested against those triangles and the player's own head and shoulders
+  (spheres - a lens swung round her face put his head in front of it), and if one is blocked the nearest
+  candidate pose that sees clear is taken - swung round the subject up to 36 degrees, raised / lowered, brought
+  closer, cheapest first (`fix_cost`), never across the 180-degree line (`fix_keeps_side`), the wall pull as before.
+  None clear: the shot as it was (logged). Hiding props was not needed. Hooks: `VIBE_TALK_NO_UNBLOCK=1` (the old
+  placement, for before / after pictures), `VIBE_TALK_SIGHT_SWEEP=1`, `VIBE_LOG_TALK` (each shot's rays). Test
+  `[dialog]` "a close-up blocked by a thing on the counter".
 
 ## A closed room is dark (2026-12-07, agent "indoor")
 

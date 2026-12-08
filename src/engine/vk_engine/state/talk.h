@@ -55,6 +55,11 @@ struct VulkanEngine::TalkState {
     bool       cut = false;            // this frame's camera is somewhere else (the upscaler's history starts again)
     glm::vec3  npc_eye{0.0f}, player_eye{0.0f};                // the two heads, eased
     bool       heads_set = false;
+    // a clear view of her face (film_shot.h "A CLEAR VIEW OF THE FACE"): the place's triangles near the two (taken
+    // when the talk begins), the present shot's move, and whether it is to be found again (a cut, a new line)
+    std::vector<glm::vec3> sight_tris;
+    game::film::Fix fix;
+    bool       refit = true;
     // the choices
     int        sel = 0;
     float      sel_anim[game::dialog::kMaxChoices]{};
