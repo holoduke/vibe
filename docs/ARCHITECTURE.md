@@ -7440,3 +7440,11 @@ Details, numbers and what is left: docs/animation/actions.md "The clip audit".
 - **Found on the way, not changed: contact shadows have been off since reversed depth** (2026-11-30):
   `contact_shadow.glsl` reads the raw depth without `dz_std()` while `lp_params` hold the standard depth's terms, so
   its march never finds an occluder.
+- **Fixed (2026-12-08, agent "rocks2"): contact shadows work again.** `contact_shadow.glsl` reads the depth through
+  `dz_std()` (it includes `depth_conv.glsl` itself). Since reversed depth every texel had been taken as a surface at a
+  nonsense distance and the march found nothing. Checked: the terrace at the spotting place, time 8, contact shadows
+  off / on (`rk2_ct0.png` / `rk2_ct1.png`, difference x8 `rk2_ct_diff.png`): a thin darkening along the cars' shadow
+  edges and wheels and the paving's edge, nothing else - small, not overdone. On the raymarched ground (debug view
+  `VIBE_RM_SKIP=402653184`, blue) it fires on a few hundred pixels at the rock pillars (`rk2_cp1d.png`). Cost (1280 x 720,
+  render scale 0.5, RTX 4080, one run each): deferred 0.35 -> 0.37 ms, ground 0.33 -> 0.34 ms. The far shadow ray's
+  switch to a closest hit (the item above) was not measured on its own.

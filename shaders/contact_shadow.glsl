@@ -12,6 +12,7 @@
 // no depth in front of the world by less than a thickness and so never shadows it.
 #ifndef VIBE_CONTACT_SHADOW_GLSL
 #define VIBE_CONTACT_SHADOW_GLSL
+#include "depth_conv.glsl"
 
 // View depth (the clip w) of a depth-picture value.
 float lp_view_depth(float z) { return scene.lp_params.x / (z + scene.lp_params.y); }
@@ -37,7 +38,9 @@ float contact_shadow(sampler2D dep, vec3 p, vec3 L, float len, float jit, out ve
         vec4 c = mix(c0, c1, t);
         vec2 uv = (c.xy / c.w) * 0.5 + 0.5;
         if (uv.x <= 0.0 || uv.y <= 0.0 || uv.x >= 1.0 || uv.y >= 1.0) break;
-        float zs = texelFetch(dep, ivec2(uv * sz), 0).r;
+        // (the buffer's depth runs the other way since 2026-11-30: dz_std, depth_conv.glsl - without it
+        //  every texel read as "sky" and the march never found a blocker)
+        float zs = dz_std(texelFetch(dep, ivec2(uv * sz), 0).r);
         if (zs >= 0.9999999) continue;
         float ws = lp_view_depth(zs);
         float dz = c.w - ws;                          // > 0: the picture's surface is in front of the march
