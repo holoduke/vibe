@@ -1487,7 +1487,7 @@ private:
     void init_face_morph();                           // (init_people) the heads' shapes from their files, the pass
     void destroy_face_morph();
     void face_morph_dispatch(VkCommandBuffer cmd);    // (frame.cpp, after the poses, before any draw) this frame's faces
-    float face_morph_gp_w(uint32_t avatar_id) const;  // pc.grass_params.w for that avatar's level-0 head (0 = not shaped)
+    float face_morph_gp_w(uint32_t avatar_id, const SkinMesh* drawn) const;  // pc.grass_params.w for that avatar's head when `drawn` is the shaped mesh (0 = not shaped)
     bool face_morph_drives(uint32_t avatar_id) const; // its jaw, brows and lids are shapes, not bones (npc_world.cpp)
     // Light under the skin: a screen-space blur of the lit skin pixels (skin_blur.cpp, shaders/skin_blur.frag).
     struct SkinBlurState;

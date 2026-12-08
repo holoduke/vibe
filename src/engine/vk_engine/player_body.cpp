@@ -995,7 +995,7 @@ VkCommandBuffer cmd, const glm::mat4& vp, const glm::vec3& cam) {
     vkCmdPushConstants(cmd, pipeline_layout_, kPushConstantStages, 0, sizeof(PushConstants), &pc);
     draw_mesh(*body, 0u);
     // (a full-detail head among the nearest faces: its face shapes - .w = 1 + its first vec4 in the shapes' output; face_morph.cpp)
-    const float fm_w = (person && head == &people_->heads[look.head][0]) ? face_morph_gp_w(mp_->draw->id) : 0.0f;
+    const float fm_w = (person && head) ? face_morph_gp_w(mp_->draw->id, head) : 0.0f;      // (an old head's level 0; a MetaHuman's level 0 or 1)
     if (fm_w > 0.0f) { pc.grass_params.w = fm_w; vkCmdPushConstants(cmd, pipeline_layout_, kPushConstantStages, 0, sizeof(PushConstants), &pc); }
     if (head) draw_mesh(*head, 1u);
     if (fm_w > 0.0f) { pc.grass_params.w = 0.0f; vkCmdPushConstants(cmd, pipeline_layout_, kPushConstantStages, 0, sizeof(PushConstants), &pc); }

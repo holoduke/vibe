@@ -18,6 +18,7 @@ Writes (docs/ARCHITECTURE.md "MetaHuman people"):
   mh_<who>_body_lod{0,1,2}.qchar   the body's skin + every garment (one draw), on the canonical skeleton + MetaHuman joints
   mh_<who>_head_lod{0,1,2}.qchar   head, teeth, eyes, lashes, brows
   mh_<who>_hair_lod{0,1,2}.qchar   hair cards (rigid on the head), the far helmet
+  mh_<who>_head_lod{0,1}.qfm       the face shapes of levels 0 and 1 (mh_face_shapes.py, called at the end; --no-face skips it)
   mh_<who>.rig                     the joint map (rest-frame turns of the canonical joints, the extra joints' rules) and
                                    who it is: sex, places, hair colour, girth
   mh_skin_c.png, mh_skin_n.png     THE SKIN ATLAS, all identities: a tile of 2048 x 1024 each (head | body), four to a row in
@@ -1003,6 +1004,12 @@ for game_lod, (bl, fl, ol, hl, brl) in enumerate([(1, 1, 1, 1, 1), (2, 2, 2, 3, 
         counts[f"hair{sfx}"] = write_qchar(f"mh_{WHO}_hair{sfx}.qchar", [Part(HELMET, lambda si: ("helmet", None), rigid=CI["Head"])])
 log(f"weights: {STATS['over4']} of {STATS['verts']} vertices had more than 4 influences; weight left out: mean "
     f"{STATS['lost'] / max(STATS['over4'], 1) * 100:.1f} %, max {STATS['lost_max'] * 100:.1f} % (renormalised)")
+
+# ------------------------------------------------------------------ the face shapes of the heads just written (stage 4: mh_face_shapes.py)
+if "--no-face" not in FLAGS:
+    sys.path.insert(0, HERE)
+    import mh_face_shapes
+    mh_face_shapes.cook(RAW, WHO, OUT)
 
 # ------------------------------------------------------------------ girth: the trunk's width at the waist against an average man's
 ys = bind[CI["Spine"]].y

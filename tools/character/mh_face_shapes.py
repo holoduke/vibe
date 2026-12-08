@@ -1,0 +1,436 @@
+"""MetaHuman faces (stage 4): the face shapes of a cooked MetaHuman head, from its own rig.
+
+    <python with numpy> tools/character/mh_face_shapes.py <raw dir> <who> [<out dir>]
+    <python with numpy> tools/character/mh_face_shapes.py --all <raw root> [<out dir>]      (every identity in cast.txt)
+      Blender's own python will do: "C:/Program Files/Blender Foundation/Blender 5.3/5.3/python/bin/python.exe".
+      make_mh_people.py calls cook() itself after it wrote a person's head files (its --no-face flag skips it).
+
+Needs mh_face_bake (tools/character/mh_face_bake, built against OpenRigLogic; VIBE_MH_FACE_BAKE = its exe) and, next to
+the raw exports, _archetype/arkit_mapping.json (the UE mapping pose's curves: which rig controls make each face unit).
+
+What it does, per identity and game level 0 / 1 (= the head DNA's LOD 3 / 5, the levels make_mh_people.py cooks):
+  1. the rig's poses: for each of the 52 face units the rig's raw controls as the mapping pose sets them (mouthClose: the
+     lips together over an open jaw, less the open jaw), tongueOut and the 16 tongue weights from the rig's tongue controls;
+     mh_face_bake evaluates them with RigLogic (joints, PSD correctives) and skins every mesh of that LOD;
+  2. each vertex of the cooked head (mh_<who>_head_lod<n>.qchar: head skin, teeth, eyes, lashes) is found in the DNA's mesh
+     of its part (the same vertices, moved into the game's axes and size: the fit is checked); the brows' cards (a groom,
+     not in the DNA) take the mean move of the skin under them;
+  3. per unit the position delta (and the normal turned as the rig turns it) -> the QFM1 section of engine/face_morph_data.h,
+     written ALONE as mh_<who>_head_lod<n>.qfm (the .qchar is left as it is).
+  4. THE MOUTH'S INSIDE (material 17, people.glsl people_in_mouth): its depth goes into the head file's normals' length
+     (1 + 4c, as make_people.py mouth_cavity does for the old heads) - the one change made to the .qchar.
+Licence: MetaHuman files never enter git, and nothing here is used to train or test an AI (docs/ARCHITECTURE.md).
+"""
+import os, sys, json, struct, subprocess, glob
+import numpy as np
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.normpath(os.path.join(HERE, "..", ".."))
+BAKE = os.environ.get("VIBE_MH_FACE_BAKE", "C:/Users/gillis/dev/mh_project/tools/mh_face_bake_build/Release/mh_face_bake.exe")
+
+# the game's 52 face units (engine/face_morph_data.h kKeyNames) and 16 tongue weights (engine/face_curve.h kTongueNames)
+KEYS = ["eyeBlinkLeft", "eyeLookDownLeft", "eyeLookInLeft", "eyeLookOutLeft", "eyeLookUpLeft", "eyeSquintLeft", "eyeWideLeft",
+        "eyeBlinkRight", "eyeLookDownRight", "eyeLookInRight", "eyeLookOutRight", "eyeLookUpRight", "eyeSquintRight", "eyeWideRight",
+        "jawForward", "jawLeft", "jawRight", "jawOpen", "mouthClose", "mouthFunnel", "mouthPucker", "mouthLeft", "mouthRight",
+        "mouthSmileLeft", "mouthSmileRight", "mouthFrownLeft", "mouthFrownRight", "mouthDimpleLeft", "mouthDimpleRight",
+        "mouthStretchLeft", "mouthStretchRight", "mouthRollLower", "mouthRollUpper", "mouthShrugLower", "mouthShrugUpper",
+        "mouthPressLeft", "mouthPressRight", "mouthLowerDownLeft", "mouthLowerDownRight", "mouthUpperUpLeft", "mouthUpperUpRight",
+        "browDownLeft", "browDownRight", "browInnerUp", "browOuterUpLeft", "browOuterUpRight", "cheekPuff", "cheekSquintLeft",
+        "cheekSquintRight", "noseSneerLeft", "noseSneerRight", "tongueOut"]
+# the tongue weights -> the rig's tongue controls (CTRL_expressions.tongue*)
+TONGUE = {"tongueTipUp": {"tongueTipUp": 1}, "tongueTipDown": {"tongueTipDown": 1}, "tongueTipLeft": {"tongueTipLeft": 1},
+          "tongueTipRight": {"tongueTipRight": 1}, "tongueRollUp": {"tongueBendUp": 1}, "tongueRollDown": {"tongueBendDown": 1},
+          "tongueRollLeft": {"tongueTwistLeft": 1}, "tongueRollRight": {"tongueTwistRight": 1}, "tongueUp": {"tongueUp": 1},
+          "tongueDown": {"tongueDown": 1}, "tongueLeft": {"tongueLeft": 1}, "tongueRight": {"tongueRight": 1},
+          "tongueIn": {"tongueIn": 1}, "tongueStretch": {"tongueOut": 0.6, "tongueNarrow": 0.5}, "tongueWide": {"tongueWide": 1},
+          "tongueNarrow": {"tongueNarrow": 1}}
+LIPS_TOGETHER = {f"mouthLipsTogether{s}": 1 for s in ("UL", "UR", "DL", "DR")}
+# game level -> the head DNA's LOD (make_mh_people.py: level 0 = face FBX LOD1 = DNA LOD3, level 1 = DNA LOD5)
+LEVELS = {0: 3, 1: 5}
+# cooked parts (make_mh_people.py PART) -> the DNA meshes they came from
+PART_MESH = {0: ("head",), 7: ("teeth",), 6: ("eyeLeft", "eyeRight"), 8: ("eyelashes",)}
+BROW_PART = 5
+EPS_P = 1e-4          # (model metres: a delta under 0.1 mm and a normal turn under ~0.6 degrees is left out: -24 % entries)
+EPS_N = 1e-2
+
+
+def log(*a):
+    print("[mh_face]", *a, flush=True)
+
+
+# ------------------------------------------------------------------ the poses
+def poses_from_mapping(mapping_path):
+    """[(name, {control: value}, minus)] - minus: the pose whose result is taken off (mouthClose: the open jaw)."""
+    m = json.load(open(mapping_path))
+    names, curves = m["pose_names"], m["curves"]
+    ctrl = {k[len("ctrl_expressions_"):]: v for k, v in curves.items() if k.startswith("ctrl_expressions_")}
+    out = [("neutral", {}, None)]
+    for key in KEYS:
+        if key == "mouthClose":
+            continue
+        pose = key[0].upper() + key[1:]
+        if pose not in names:
+            log("the mapping has no pose", pose); continue
+        f = names.index(pose)
+        c = {}
+        for n, v in ctrl.items():
+            if f < len(v) and abs(v[f] - v[0]) > 0.05 and ("tongue" not in n or key == "tongueOut"):     # (the curves' tiny leaks into the next poses are left out)
+                c["CTRL_expressions_" + n] = round(v[f], 4)
+        out.append((key, c, None))
+    jaw = dict(next(c for n, c, _ in out if n == "jawOpen"))
+    out.append(("_jawOpen", jaw, None))
+    close = dict(jaw)
+    close.update({"CTRL_expressions_" + k: v for k, v in LIPS_TOGETHER.items()})
+    out.append(("mouthClose", close, "_jawOpen"))
+    for k, c in TONGUE.items():
+        out.append((k, {"CTRL_expressions_" + n: v for n, v in c.items()}, None))
+    return out
+
+
+def run_bake(dna, lod, poses, work):
+    pf = os.path.join(work, f"poses_{lod}.txt")
+    with open(pf, "w") as f:
+        for n, c, _ in poses:
+            f.write(n + "".join(f" {k}:{v}" for k, v in c.items()) + "\n")
+    out = os.path.join(work, f"bake_{lod}.bin")
+    r = subprocess.run([BAKE, dna, str(lod), pf, out], capture_output=True, text=True)
+    if r.returncode != 0:
+        raise RuntimeError(f"mh_face_bake failed: {r.stderr}")
+    for line in r.stderr.splitlines():
+        if "no raw control" in line or "largest change" in line:
+            log(line)
+    return read_bake(out)
+
+
+def read_bake(path):
+    b = open(path, "rb").read()
+    assert b[:4] == b"MHFB", path
+    o = 4
+
+    def u(n):
+        nonlocal o
+        v = struct.unpack_from(f"<{n}I", b, o); o += 4 * n; return v
+
+    def nm():
+        nonlocal o
+        s = b[o:o + 48].split(b"\0")[0].decode(); o += 48; return s
+    ver, lod, nmesh, npose, nj = u(5)
+    poses = [nm() for _ in range(npose)]
+    joints = {}
+    for _ in range(nj):
+        n = nm(); joints[n] = np.frombuffer(b, "<f4", 3, o).astype(np.float64); o += 12
+    meshes = {}
+    for _ in range(nmesh):
+        n = nm(); nv, nt = u(2)
+        neu = np.frombuffer(b, "<f4", nv * 3, o).reshape(-1, 3).astype(np.float64); o += nv * 12
+        tri = np.frombuffer(b, "<u4", nt * 3, o).reshape(-1, 3).astype(np.int64); o += nt * 12
+        nl, = u(1)
+        lay = np.frombuffer(b, np.dtype([("p", "<u4"), ("uv", "<f4", 2)]), nl, o).copy(); o += nl * 12
+        pos = np.frombuffer(b, "<f4", npose * nv * 3, o).reshape(npose, nv, 3).astype(np.float64); o += npose * nv * 12
+        meshes[n.split("_lod")[0]] = dict(neu=neu, tri=tri, pos=pos, lay=lay)
+    return dict(poses=poses, joints=joints, meshes=meshes)
+
+
+def vertex_normals(p, tri):
+    n = np.zeros_like(p)
+    fn = np.cross(p[tri[:, 1]] - p[tri[:, 0]], p[tri[:, 2]] - p[tri[:, 0]])
+    for k in range(3):
+        np.add.at(n, tri[:, k], fn)
+    l = np.linalg.norm(n, axis=1, keepdims=True)
+    return n / np.maximum(l, 1e-12)
+
+
+# ------------------------------------------------------------------ the cooked head
+def read_qchar(path):
+    b = open(path, "rb").read()
+    magic, nb, nv, ni = struct.unpack_from("<4sIII", b, 0)
+    assert magic == b"QCH1", path
+    vo = 16 + nb * 60
+    dt = np.dtype([("p", "<f4", 3), ("n", "<f4", 3), ("uv", "<f4", 2), ("b", "u1", 4), ("w", "u1", 4)])
+    v = np.frombuffer(b, dt, nv, vo).copy()
+    end = vo + nv * 40 + ni * 4
+    return dict(bytes=b, nb=nb, nv=nv, ni=ni, vo=vo, v=v, tail=len(b) - end,
+                idx=np.frombuffer(b, "<u4", ni, vo + nv * 40).astype(np.int64).reshape(-1, 3))
+
+
+def nearest(a, b, chunk=2048):
+    """for each row of a: the index of the nearest row of b and the distance"""
+    idx = np.empty(len(a), np.int64); dist = np.empty(len(a))
+    bb = (b * b).sum(1)
+    for s in range(0, len(a), chunk):
+        x = a[s:s + chunk]
+        d2 = (x * x).sum(1)[:, None] - 2.0 * x @ b.T + bb[None, :]
+        i = d2.argmin(1)
+        idx[s:s + chunk] = i
+        dist[s:s + chunk] = np.sqrt(np.maximum(d2[np.arange(len(x)), i], 0.0))
+    return idx, dist
+
+
+def signed_perms():
+    import itertools
+    for p in itertools.permutations(range(3)):
+        for s in itertools.product((1, -1), repeat=3):
+            R = np.zeros((3, 3))
+            for r in range(3):
+                R[r, p[r]] = s[r]
+            yield R
+
+
+def fit(dna_head, game_head):
+    """DNA (cm, its axes) -> the game's model (metres, scaled to the canonical eye height): g = s R d + t"""
+    gq = np.unique(np.round(game_head, 6), axis=0)
+    cd, cg = dna_head.mean(0), gq.mean(0)
+    s = np.sqrt(((gq - cg) ** 2).sum(1).mean() / ((dna_head - cd) ** 2).sum(1).mean())
+    best = None
+    sub = gq[:: max(len(gq) // 600, 1)]
+    for R in signed_perms():
+        x = s * (dna_head - cd) @ R.T + cg
+        _, d = nearest(sub, x)
+        if best is None or d.mean() < best[0]:
+            best = (d.mean(), R)
+    R = best[1]
+    # (the centroids of two meshes of the same vertices agree; one step of least squares on the pairs tightens s and t)
+    x = (dna_head - cd) @ R.T
+    i, _ = nearest(gq, s * x + cg)
+    A, B = x[i], gq
+    s = ((A - A.mean(0)) * (B - B.mean(0))).sum() / ((A - A.mean(0)) ** 2).sum()
+    t = B.mean(0) - s * A.mean(0) - s * (cd @ R.T)
+    return s, R, t
+
+
+def rotate_onto(n0, n1, v):
+    """v turned by the smallest turn that takes n0 onto n1 (rows)"""
+    ax = np.cross(n0, n1)
+    sn = np.linalg.norm(ax, axis=1, keepdims=True)
+    cs = (n0 * n1).sum(1, keepdims=True)
+    k = ax / np.maximum(sn, 1e-12)
+    out = v * cs + np.cross(k, v) * sn + k * (k * v).sum(1, keepdims=True) * (1.0 - cs)
+    return np.where(sn > 1e-9, out, v)
+
+
+# ------------------------------------------------------------------ the mouth's inside (normals' length)
+def mouth_depth(q, dna, s, R, t):
+    """0..1 a vertex: how deep in the mouth (people.glsl people_cavity). Skin: inside the lips' ring, behind the lips' front;
+    teeth: behind the lips' front (front teeth from 0); everything else 0."""
+    J = dna["joints"]
+    g = lambda n: s * (J[n] @ R.T) + t
+    fwd = s * (np.array([0.0, 0.0, 1.0]) @ R.T); fwd /= np.linalg.norm(fwd)        # (the DNA's +z is the face's front)
+    up = s * (np.array([0.0, 1.0, 0.0]) @ R.T); up /= np.linalg.norm(up)
+    cl, cr = g("FACIAL_L_LipCorner"), g("FACIAL_R_LipCorner")
+    lips = [g(n) for n in J if n.startswith("FACIAL_") and ("LipUpper" in n or "LipLower" in n) and n.count("_") == 2]
+    centre = 0.5 * (cl + cr)
+    half_w = 0.5 * np.linalg.norm(cl - cr)
+    front = max([float((p - centre) @ fwd) for p in lips] + [0.0])
+    part = np.floor(q["v"]["uv"][:, 0] * 0.25).astype(int) - 16
+    p = q["v"]["p"].astype(np.float64)
+    rel = p - centre
+    z = rel @ fwd                                  # (forward of the corners' middle)
+    y = rel @ up
+    side = np.cross(up, fwd)
+    x = rel @ side
+    behind = (front - z)                           # metres behind the lips' front
+    c = np.zeros(len(p))
+    # teeth, gums, tongue: by depth behind the lips' front - the front teeth ~0, the molars and the tongue's root 1
+    tm = part == 7
+    c[tm] = np.clip((behind[tm] - 0.012) / 0.035, 0.0, 1.0)
+    # skin: the lips' inside and the mouth's bag - within the corners across, a band up and down, behind the corners, and
+    # facing back or inward (not the lips' outside)
+    n = q["v"]["n"].astype(np.float64)
+    n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-9)
+    nf = n @ fwd
+    sm = (part == 0) & (np.abs(x) < half_w * 1.05) & (np.abs(y) < 0.022) & (z < 0.004) & (nf < 0.3)
+    c[sm] = np.clip((0.004 - z[sm]) / 0.012, 0.0, 1.0)
+    return c
+
+
+# ------------------------------------------------------------------ one level of one person
+def bake_level(q, dna, poses):
+    v = q["v"]
+    part = np.floor(v["uv"][:, 0] * 0.25).astype(int) - 16
+    gp = v["p"].astype(np.float64)
+    gn = v["n"].astype(np.float64)
+    nlen = np.linalg.norm(gn, axis=1)
+    gnu = gn / np.maximum(nlen[:, None], 1e-9)
+    M = dna["meshes"]
+    s, R, t = fit(M["head"]["neu"], gp[part == 0])
+    pose_i = {n: i for i, n in enumerate(dna["poses"])}
+    keys = [k for k in KEYS] + list(TONGUE)
+    nv = len(v)
+    D = np.zeros((len(keys), nv, 3)); DN = np.zeros((len(keys), nv, 3))
+    found = np.zeros(nv, bool)
+    worst = 0.0
+    for pt, names in PART_MESH.items():
+        sel = np.where(part == pt)[0]
+        if not len(sel):
+            continue
+        neu = np.concatenate([M[n]["neu"] for n in names])
+        off = np.cumsum([0] + [len(M[n]["neu"]) for n in names])
+        tri = np.concatenate([M[n]["tri"] + off[i] for i, n in enumerate(names)])
+        pos = np.concatenate([M[n]["pos"] for n in names], axis=1)
+        idx, dist = nearest(gp[sel], s * neu @ R.T + t)
+        if pt == 0:
+            # THE SKIN by its uv too: the build fitted the neck to the body, so near the neck ring the cooked skin lies up to
+            # ~5 mm off the rig's (the same vertex). Its uv is the head tile's (make_mh_people.py skin_uv: u/2 + 64, 1 - v).
+            uq = np.stack([(v["uv"][sel, 0] - 64.0) / 0.5, 1.0 - v["uv"][sel, 1]], 1).astype(np.float64)
+            lay = M["head"]["lay"]
+            best = None
+            for flip in (False, True):
+                luv = lay["uv"].astype(np.float64).copy()
+                if flip:
+                    luv[:, 1] = 1.0 - luv[:, 1]
+                li, du = nearest(uq, luv)
+                if best is None or np.median(du) < np.median(best[1]):
+                    best = (li, du)
+            li, du = best
+            iuv = lay["p"][li].astype(np.int64)
+            duv = np.linalg.norm(gp[sel] - (s * neu[iuv] @ R.T + t), axis=1)
+            use = (du < 2e-3) & (duv < 0.012)
+            # the fit again from the pairs that agree closely (the neck ring left out)
+            good = use & (duv < 1e-3)
+            A, B = neu[iuv[good]] @ R.T, gp[sel][good]
+            s = ((A - A.mean(0)) * (B - B.mean(0))).sum() / ((A - A.mean(0)) ** 2).sum()
+            t = B.mean(0) - s * A.mean(0)
+            idx, dist = nearest(gp[sel], s * neu @ R.T + t)
+            duv = np.linalg.norm(gp[sel] - (s * neu[iuv] @ R.T + t), axis=1)
+            idx = np.where(use, iuv, idx)
+            dist = np.where(use, duv, dist)
+            log(f"  skin: {int(use.sum())} of {len(sel)} vertices found by uv, the rest by place; off by "
+                f"{np.median(dist) * 1000:.3f} mm (median), {dist.max() * 1000:.2f} mm at most")
+        worst = max(worst, float(dist.max()))
+        ok = dist < (0.012 if pt == 0 else 5e-4)
+        if (~ok).any():
+            log(f"  part {pt}: {int((~ok).sum())} of {len(sel)} vertices not found in the rig's mesh (left unshaped)")
+        sel, idx = sel[ok], idx[ok]
+        found[sel] = True
+        n0 = vertex_normals(neu, tri)
+        for ki, k in enumerate(keys):
+            if k not in pose_i:
+                continue
+            d = pos[pose_i[k]] - neu
+            n1 = vertex_normals(pos[pose_i[k]], tri)
+            base = poses_minus(k, poses)
+            if base is not None:
+                d = d - (pos[pose_i[base]] - neu)
+                n0k = vertex_normals(pos[pose_i[base]], tri)
+            else:
+                n0k = n0
+            D[ki, sel] = s * d[idx] @ R.T
+            a, b = n0k[idx] @ R.T, n1[idx] @ R.T
+            DN[ki, sel] = rotate_onto(a, b, gnu[sel]) - gnu[sel]
+    # brows' cards: the mean move of the nearest skin (4 vertices, by inverse distance)
+    bsel = np.where(part == BROW_PART)[0]
+    skin = np.where((part == 0) & found)[0]
+    if len(bsel) and len(skin):
+        sp = gp[skin]
+        bb = (sp * sp).sum(1)
+        for s0 in range(0, len(bsel), 1024):
+            x = gp[bsel[s0:s0 + 1024]]
+            d2 = (x * x).sum(1)[:, None] - 2.0 * x @ sp.T + bb[None, :]
+            nn = np.argsort(d2, axis=1)[:, :4]
+            w = 1.0 / (np.sqrt(np.maximum(np.take_along_axis(d2, nn, 1), 0.0)) + 1e-4)
+            w /= w.sum(1, keepdims=True)
+            D[:, bsel[s0:s0 + 1024]] = (D[:, skin[nn]] * w[None, :, :, None]).sum(2)
+    return keys, D, DN, (s, R, t), worst
+
+
+def poses_minus(k, poses):
+    for n, _, m in poses:
+        if n == k:
+            return m
+    return None
+
+
+def half_bits(a):
+    return np.asarray(a, np.float16).view(np.uint16)
+
+
+def write_qfm(path, keys, D, DN, nv):
+    mag = np.linalg.norm(D, axis=2)
+    magn = np.linalg.norm(DN, axis=2)
+    keep = (mag > EPS_P) | (magn > EPS_N)                   # [key, vertex]
+    entries = []
+    off = [0]
+    kv = np.argwhere(keep.T)                                # (vertex, key) pairs in vertex order
+    rec = np.zeros(len(kv), np.dtype([("k", "u1"), ("z", "u1"), ("p", "<u2", 3), ("n", "<u2", 3)]))
+    rec["k"] = kv[:, 1]
+    rec["p"] = half_bits(D[kv[:, 1], kv[:, 0]])
+    rec["n"] = half_bits(DN[kv[:, 1], kv[:, 0]])
+    counts = np.bincount(kv[:, 0], minlength=nv)
+    offsets = np.concatenate([[0], np.cumsum(counts)]).astype("<u4")
+    with open(path, "wb") as f:
+        f.write(b"QFM1")
+        f.write(struct.pack("<I", len(keys)))
+        for k in keys:
+            f.write(struct.pack("<32s", k.encode()))
+        f.write(struct.pack("<II", nv, len(rec)))
+        f.write(offsets.tobytes())
+        f.write(rec.tobytes())
+    return len(rec), os.path.getsize(path)
+
+
+def write_cavity(q, path, c):
+    """the head file's normals at length 1 + 4c (people_cavity); nothing else in the file changes"""
+    v = q["v"].copy()
+    n = v["n"].astype(np.float64)
+    n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-9)
+    v["n"] = (n * (1.0 + 4.0 * c)[:, None]).astype(np.float32)
+    b = bytearray(q["bytes"])
+    b[q["vo"]:q["vo"] + q["nv"] * 40] = v.tobytes()
+    open(path, "wb").write(bytes(b))
+
+
+# ------------------------------------------------------------------ one person
+def cook(raw, who, out=None, work=None):
+    out = out or os.path.join(REPO, "assets", "people_mh")
+    name = os.path.basename(raw.rstrip("/\\"))
+    dna_path = os.path.join(raw, "dcc", name, "head.dna")
+    mapping = os.path.join(os.path.dirname(raw.rstrip("/\\")), "_archetype", "arkit_mapping.json")
+    if not os.path.exists(dna_path) or not os.path.exists(mapping) or not os.path.exists(BAKE):
+        log(f"{who}: no face shapes (needs {dna_path}, {mapping}, {BAKE})")
+        return False
+    work = work or os.path.join(os.path.dirname(raw.rstrip("/\\")), "_face", who)
+    os.makedirs(work, exist_ok=True)
+    poses = poses_from_mapping(mapping)
+    for lvl, lod in LEVELS.items():
+        qpath = os.path.join(out, f"mh_{who}_head_lod{lvl}.qchar")
+        if not os.path.exists(qpath):
+            continue
+        q = read_qchar(qpath)
+        if q["tail"]:
+            log(f"{qpath}: {q['tail']} bytes after the indices - left as it is"); continue
+        dna = run_bake(dna_path, lod, poses, work)
+        keys, D, DN, (s, R, t), worst = bake_level(q, dna, poses)
+        c = mouth_depth(q, dna, s, R, t)
+        DN *= (1.0 + 4.0 * c)[None, :, None]          # (the normal is that long in the file: people_cavity)
+        write_cavity(q, qpath, c)
+        n, size = write_qfm(os.path.join(out, f"mh_{who}_head_lod{lvl}.qfm"), keys, D, DN, q["nv"])
+        jaw = D[KEYS.index("jawOpen")]
+        log(f"{who} level {lvl} (DNA LOD {lod}): {q['nv']} vertices, {n} deltas, {size / 1024:.0f} kB; fit scale {s:.5f}, "
+            f"farthest match {worst * 1000:.3f} mm; jawOpen moves the chin {np.linalg.norm(jaw, axis=1).max() * 100:.1f} cm; "
+            f"mouth inside {int((c > 0.08).sum())} vertices")
+    return True
+
+
+def raw_of(root, who):
+    for d in sorted(glob.glob(os.path.join(root, "*"))):
+        b = os.path.basename(d)
+        if os.path.isdir(d) and (b == who or b.endswith("_" + who)) and os.path.exists(os.path.join(d, "dcc")):
+            return d
+    return None
+
+
+if __name__ == "__main__":
+    a = sys.argv[1:]
+    if a and a[0] == "--all":
+        root = a[1]
+        out = a[2] if len(a) > 2 else os.path.join(REPO, "assets", "people_mh")
+        for line in open(os.path.join(out, "cast.txt")):
+            p = line.split()
+            if len(p) >= 3 and p[0] == "mh":
+                r = raw_of(root, p[2])
+                if r:
+                    cook(r, p[2], out)
+                else:
+                    log("no raw export for", p[2])
+    else:
+        cook(a[0], a[1], a[2] if len(a) > 2 else None)

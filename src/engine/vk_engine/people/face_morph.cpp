@@ -9,6 +9,9 @@
 // For those faces the jaw, the brows and the lids of the expression are shapes, not bones (face_morph_drives: npc_world.cpp
 // gives the animator 0 for them; its blinks, breath and a hit's flinch stay bones), and the shader's old hand-made pushes
 // are left out. Further off, the other levels keep the bones and the pushes. The ray-traced copies are level 2: unshaped.
+// METAHUMANS (stage 4, 2026-12-08): their heads' levels 0 AND 1 are shaped the same way, from a file beside the head
+// (assets/people_mh/mh_<who>_head_lod<n>.qfm: the person's own rig evaluated per face unit offline -
+// tools/character/mh_face_shapes.py); the four nearest people of either kind get the slots.
 //
 // Test hooks (on the nearest shaped face):
 //   VIBE_FACE_TEST=<name>[:<weight>][+<name>[:<weight>]...]  a face unit (jawOpen, mouthSmileLeft, ...), a viseme (aa, PP, FF,
@@ -17,11 +20,14 @@
 //   VIBE_FACE_TEST=seq:<frames>:<name>,<name>,...       one after another, the last at the --screenshot frame (with
 //                  VIBE_SHOT_SEQ=<frames>,<count - 1> each gets its own picture)
 //   VIBE_FACE_TALK=1 | "<viseme>:<s> <viseme>:<s> ..."  a spoken line as visemes, round and round (frame clock, 60 a second)
+//   VIBE_FACE_CURVE=<file.face>[,<frame>]                a recorded line's face curve (assets/voice/<who>/<node>.face), round and round
 //   VIBE_LOG_FACE=1                                      once a second: the shaped faces, their weights' sum, the pass's GPU time
 #include "engine/vk_engine/internal.h"
 #include "engine/vk_engine/state/face_morph.h"
+#include "engine/face_curve.h"
 #include "engine/vk_engine/state/people.h"
 #include "engine/seg_pack.h"
+#include "engine/mesh.h"            // (gpu_async_submit)
 #include "engine/log.h"
 #include "engine/vk_pipelines.h"
 
@@ -134,6 +140,32 @@ void VulkanEngine::init_face_morph() {
     if (kOff || !people_ || !people_->ok || !face_morph_ || !face_morph_->out_buf) return;
     FaceMorphState& F = *face_morph_;
     std::vector<uint32_t> off, packed;
+    auto add = [&](int h, const HeadShapes& hs) {
+        const uint32_t ebase = uint32_t(packed.size() / 4);
+        F.heads[h] = { uint32_t(off.size()), hs.vertex_count, true };
+        for (uint32_t o : hs.offsets) off.push_back(ebase + o);
+        packed.insert(packed.end(), hs.packed.begin(), hs.packed.end());
+    };
+    // THE METAHUMANS (stage 4): levels 0 and 1 of each identity, the shapes in a file beside the head's
+    // (assets/people_mh/mh_<who>_head_lod<n>.qfm - tools/character/mh_face_shapes.py, from the person's own rig)
+    int mh_heads = 0;
+    for (int k = 0; k < kMhIds; ++k) {
+        if (!people_->mh_ok[k]) continue;
+        for (int l = 0; l < FaceMorphState::kMhLevels; ++l) {
+            const SkinMesh& m = people_->mh_head[k][l];
+            const std::string path = "assets/people_mh/mh_" + people_->mh_name[k] + "_head_lod" + std::to_string(l) + ".qfm";
+            std::vector<uint8_t> bytes;
+            if (!m.index_count || !segpack::file_or_packed_exists(path) || !segpack::read_file_or_packed(path, bytes)) continue;
+            HeadShapes hs;
+            std::string why;
+            if (!parse_face_shapes_section(bytes.data(), bytes.size(), m.vertex_count, hs, &why) || m.vertex_count > FaceMorphState::kMaxVerts) {
+                log::warnf("[face] %s: %s - no face shapes on it", path.c_str(), why.empty() ? "too many vertices" : why.c_str());
+                continue;
+            }
+            add(FaceMorphState::mh_head_key(k, l), hs);
+            ++mh_heads;
+        }
+    }
     for (int h = 0; h < kPeopleHeads; ++h) {
         const SkinMesh& m = people_->heads[h][0];
         if (!m.index_count) continue;
@@ -154,10 +186,7 @@ void VulkanEngine::init_face_morph() {
             log::warnf("[face] %s: %u vertices in its shapes, %u in its mesh (at most %u) - no face shapes on it", path.c_str(), hs.vertex_count, m.vertex_count, FaceMorphState::kMaxVerts);
             continue;
         }
-        const uint32_t ebase = uint32_t(packed.size() / 4);
-        F.heads[h] = { uint32_t(off.size()), hs.vertex_count, true };
-        for (uint32_t o : hs.offsets) off.push_back(ebase + o);
-        packed.insert(packed.end(), hs.packed.begin(), hs.packed.end());
+        add(h, hs);
     }
     if (packed.empty()) { log::info("[face] no head file has face shapes (tools/character/make_people.py ... faces)"); return; }
     F.entries = packed.size() / 4;
@@ -178,11 +207,32 @@ void VulkanEngine::init_face_morph() {
         if (map) *map = info.pMappedData;
         return b;
     };
+    // The shapes themselves: in video memory, copied there once through a staging buffer (2026-12-08, MetaHuman faces:
+    // 48 MB of them left the mapped kind in memory the GPU reads over the bus - the pass took 0.3 - 0.6 ms, not 0.02).
     auto upload = [&](const std::vector<uint32_t>& src, VmaAllocation& alloc) {
-        void* m = nullptr;
-        VkBuffer dst = make(src.size() * 4, true, alloc, &m);
-        std::memcpy(m, src.data(), src.size() * 4);
-        vmaFlushAllocation(allocator_, alloc, 0, VK_WHOLE_SIZE);
+        const VkDeviceSize size = src.size() * 4;
+        VkBufferCreateInfo bci{};
+        bci.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+        bci.size = size;
+        bci.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+        VmaAllocationCreateInfo aci{};
+        aci.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
+        VkBuffer dst = VK_NULL_HANDLE;
+        vk_check(vmaCreateBuffer(allocator_, &bci, &aci, &dst, &alloc, nullptr), "face shapes buffer");
+        bci.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
+        VmaAllocationCreateInfo sci{};
+        sci.usage = VMA_MEMORY_USAGE_AUTO_PREFER_HOST;
+        sci.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT;
+        VkBuffer stage = VK_NULL_HANDLE;
+        VmaAllocation stage_a = nullptr;
+        VmaAllocationInfo info{};
+        vk_check(vmaCreateBuffer(allocator_, &bci, &sci, &stage, &stage_a, &info), "face shapes staging");
+        std::memcpy(info.pMappedData, src.data(), size_t(size));
+        vmaFlushAllocation(allocator_, stage_a, 0, VK_WHOLE_SIZE);
+        VmaAllocator al = allocator_;
+        gpu_async_submit(device_, graphics_queue_, graphics_queue_family_,
+            [=](VkCommandBuffer cmd) { const VkBufferCopy r{ 0, 0, size }; vkCmdCopyBuffer(cmd, stage, dst, 1, &r); },
+            [al, stage, stage_a]() { vmaDestroyBuffer(al, stage, stage_a); });
         return dst;
     };
     F.off_buf = upload(off, F.off_alloc);
@@ -248,14 +298,21 @@ void VulkanEngine::init_face_morph() {
     vk_check(vkCreateComputePipelines(device_, VK_NULL_HANDLE, 1, &cci, nullptr, &F.pipe), "face shapes pipeline");
     int n = 0;
     for (const auto& h : F.heads) n += h.ok ? 1 : 0;
-    log::infof("[face] face shapes on %d heads: %zu deltas, %.1f MB on the GPU (+ %.1f MB output), up to %u faces a frame",
-               n, F.entries, double(F.bytes) / 1048576.0, double(sizeof(glm::vec4) * 3ull * FaceMorphState::kMaxVerts * FaceMorphState::kSlots * kFrameOverlap) / 1048576.0,
+    log::infof("[face] face shapes on %d heads (%d of them MetaHumans' levels 0 / 1): %zu deltas, %.1f MB on the GPU (+ %.1f MB output), up to %u faces a frame",
+               n, mh_heads, F.entries, double(F.bytes) / 1048576.0, double(sizeof(glm::vec4) * 3ull * FaceMorphState::kMaxVerts * FaceMorphState::kSlots * kFrameOverlap) / 1048576.0,
                FaceMorphState::kSlots);
 }
 
-float VulkanEngine::face_morph_gp_w(uint32_t id) const {
-    if (!face_morph_ || !id) return 0.0f;
-    for (const auto& s : face_morph_->slots) if (s.id == id) return s.gp_w;
+float VulkanEngine::face_morph_gp_w(uint32_t id, const SkinMesh* drawn) const {
+    if (!face_morph_ || !id || !drawn || !people_) return 0.0f;
+    for (const auto& s : face_morph_->slots) {
+        if (s.id != id || s.head < 0) continue;
+        // (only the very mesh the shapes were made for: an old head's level 0, a MetaHuman's level 0 or 1)
+        const int h = s.head, m = h - kPeopleHeads;
+        const SkinMesh* mesh = h < kPeopleHeads ? &people_->heads[h][0]
+                                                : &people_->mh_head[m / FaceMorphState::kMhLevels][m % FaceMorphState::kMhLevels];
+        return mesh == drawn ? s.gp_w : 0.0f;
+    }
     return 0.0f;
 }
 
@@ -275,9 +332,17 @@ void VulkanEngine::face_morph_dispatch(VkCommandBuffer cmd) {
     int nc = 0;
     const glm::vec3 eye = current_frame_view_.eye_pos;
     for (const MpAvatar& a : npc_bodies_) {
-        if (!a.id || !a.drawn || !a.person || a.mesh_lod != 0 || a.palette < 0 || nc >= int(std::size(cand))) continue;
-        const int h = people_look(a.person, a.dress).head;
-        if (h < 0 || h >= kPeopleHeads || !F.heads[h].ok) continue;
+        if (!a.id || !a.drawn || !a.person || a.palette < 0 || nc >= int(std::size(cand))) continue;
+        int h = -1;
+        if (const int mh = mh_of_build(int(a.build)); mh >= 0 && people_->mh_ok[mh]) {      // (a MetaHuman: its own head, levels 0 and 1)
+            if (a.mesh_lod < 0 || a.mesh_lod >= FaceMorphState::kMhLevels) continue;
+            h = FaceMorphState::mh_head_key(mh, a.mesh_lod);
+        } else {
+            if (a.mesh_lod != 0) continue;
+            h = people_look(a.person, a.dress).head;
+            if (h < 0 || h >= kPeopleHeads) continue;
+        }
+        if (!F.heads[h].ok) continue;
         const glm::vec3 d = a.eye - eye;
         cand[nc++] = { glm::dot(d, d), &a, h };
     }
@@ -340,6 +405,29 @@ void VulkanEngine::face_morph_dispatch(VkCommandBuffer cmd) {
         const float t = std::fmod(float(frame_number_ - F.test_start) / 60.0f, std::max(len, 0.1f));
         track_weights(F.talk, t, test_w);
         test_on = true;
+    }
+    static const char* kCurve = std::getenv("VIBE_FACE_CURVE");    // VIBE_FACE_CURVE=<file.face>[,<from frame>]: the nearest shaped face plays a recorded line's face curve (assets/voice/...), round and round, 0.5 s apart, from that frame (a video in step with the line's .ogg) (people/face_morph.cpp)
+    if (kCurve && nc > 0) {
+        static FaceCurve curve;
+        static bool read = false;
+        static std::string file;
+        static long long from = -1;
+        if (!read) {
+            read = true;
+            file = kCurve;
+            if (const size_t c = file.rfind(','); c != std::string::npos) { from = std::atoll(file.c_str() + c + 1); file.resize(c); }
+            std::vector<uint8_t> bytes;
+            std::string err;
+            if (!segpack::read_file_or_packed(file, bytes) ||
+                !parse_face_curve(std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()), curve, err))
+                log::warnf("[face] VIBE_FACE_CURVE %s: %s", kCurve, err.empty() ? "not read" : err.c_str());
+            else log::infof("[face] VIBE_FACE_CURVE %s: %d frames, %.2f s", kCurve, curve.frames(), double(curve.seconds()));
+        }
+        if (!curve.empty()) {
+            if (F.test_start == ~uint64_t(0)) F.test_start = from >= 0 ? uint64_t(from) : frame_number_;
+            if (frame_number_ >= F.test_start) curve.add(std::fmod(float(frame_number_ - F.test_start) / 60.0f, curve.seconds() + 0.5f), test_w);
+            test_on = true;
+        }
     }
 
     // ---- the weights, this frame's region

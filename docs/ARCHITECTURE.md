@@ -7637,3 +7637,54 @@ Details, numbers and what is left: docs/animation/actions.md "The clip audit".
   garments' small pieces (a zipper, a drawstring) take the top colour; a few garments show dark specks where their pictures
   have holes; facial hair only when the groom has cards (stubble styles have none: baked into the skin by the build);
   `cast.txt` keeps the cast's order - a person's tile moves only when the cast list is rebuilt.
+
+## MetaHuman people, stage 4: faces that talk, blink and emote (2026-12-08, agent "mh4f")
+The MetaHuman heads move the way the old heads do, with the SAME run-time formats: the 52 face units + 16 tongue weights,
+`face_morph.comp`, QFM1 deltas, `.face` curves, `talk.cpp`. Before, only their jaw, lids and eyes moved (joints).
+- **The bake (offline, outside the game)**: `tools/character/mh_face_shapes.py` (numpy; Blender's own python will do) runs
+  `tools/character/mh_face_bake` (C++, OpenRigLogic - MIT, not in the repo: `cmake -S tools/character/mh_face_bake -B <dir>
+  -DORL_DIR=<OpenRigLogic>`; exe at `VIBE_MH_FACE_BAKE`, default `dev/mh_project/tools/mh_face_bake_build/Release`). Per face unit
+  the rig's raw controls come from the UE mapping pose's curves (`mh_raw/_archetype/arkit_mapping.json`: the controls whose
+  value at that pose differs from the default pose by more than 0.05, the tongue's only for tongueOut); `mouthClose` = lips
+  together over an open jaw minus the open jaw; the 16 tongue weights from the rig's tongue controls (roll = bend / twist,
+  stretch = out 0.6 + narrow 0.5). RigLogic (scalar, float, quaternions; local turn = neutral x delta) gives the joints with
+  their correctives (PSDs), every mesh of the DNA level is skinned with the DNA's own weights (12 influences). The rig at rest
+  gives the DNA back exactly (0.00000 cm).
+- **Which levels**: game level 0 = DNA LOD 3, level 1 = DNA LOD 5 (the pairs `make_mh_people.py` cooks); level 2 stays bones only.
+- **Matching** the cooked head (`mh_<who>_head_lod<n>.qchar`: deduplicated, reordered, in game axes and size) to the rig's
+  vertices: a signed axis swap + scale + offset fitted on the skin (DNA cm, +z front -> game metres scaled to the canonical eye
+  height, -z front), then the skin by its uv (the head tile's: u/2 + 64, 1 - v) - near the neck ring the build fitted the
+  neck to the body, up to 6 mm off - teeth, eyes and lashes by place (< 0.25 mm). Brows (a groom, not in the DNA) take the mean
+  move of the 4 nearest skin vertices. Median match 0.02 mm, all 22 people, both levels, every vertex found.
+- **Out**: `assets/people_mh/mh_<who>_head_lod{0,1}.qfm` - the QFM1 section ALONE (`face_morph_data.h`
+  `parse_face_shapes_section`; the .qchar's own parser still reads one at its end); deltas under 0.1 mm with a normal turn
+  under ~0.6 degrees left out. Normal deltas: the qchar's normal turned the way the rig turns the smooth normal there.
+- **The mouth's inside** (material 17): the same rule as the old heads - depth into the normal's length (1 + 4c). Skin:
+  between the lip corners, 22 mm up/down, behind the corners, not facing the front - 12 mm in = full; teeth / gums / tongue by
+  depth behind the lips' front (front teeth 0). The ONE change made to the cooked `.qchar` (its normals); idempotent.
+- **The cook**: `make_mh_people.py` calls `mh_face_shapes.cook()` after it wrote a person's heads (`--no-face` skips it);
+  standalone `python tools/character/mh_face_shapes.py --all C:/Users/gillis/dev/mh_raw` (all of cast.txt, ~50 s).
+- **Run time** (`people/face_morph.cpp`, `state/face_morph.h`): heads `kPeopleHeads + 2 x identity + level`
+  (`mh_head_key`) beside the old heads; a MetaHuman (`mh_of_build(a.build)`) is a candidate at level 0 AND 1 (the old heads only
+  at 0); the four nearest of either kind get the slots. `face_morph_gp_w(id, drawn mesh)` shapes only the very mesh the slot was
+  made for. `kMaxVerts` 8192 -> 12288 (a MetaHuman level 0 with brows: up to 8.8 k). Everything else as before: emotions,
+  `talk_face_add`, the tests' hooks; blinks and eye darts stay the lids' and eyes' joints; `face_morph_drives` gives the
+  animator no jaw / brow / lid for a shaped face (this also fixes MetaHumans near the eye, which took an OLD head's slot and so
+  lost their jaw and brows). The tongue's 16 weights now have shapes (MetaHumans only; the parser maps their names).
+  **The shapes' buffers are now in video memory** (copied once through a staging buffer, `gpu_async_submit`): the mapped
+  kind was read over the bus - with 42 MB the pass took 0.3 - 0.6 ms.
+- **Cost** (RTX 4080, 1280 x 720, `VIBE_LOG_FACE=1`): `face_morph` 0.012 - 0.018 ms for 1 - 4 faces (before the staging
+  fix, with the MetaHumans' shapes: 0.3 - 0.6 ms). GPU memory: shapes 41.8 MB (the old heads' 11.8 + the cast's ~30: 22 people x
+  levels 0 + 1, 1.9 M entries x 16 B), output 4.5 MB (was 3.0). Files: 26.5 MB of `.qfm` (level 0 0.6 - 1.4 MB, level 1 0.1 -
+  0.4 MB a person). Bake: ~2 s a person.
+- **Hooks**: `VIBE_FACE_CURVE=<file.face>[,<frame>]` (a recorded line on the nearest shaped face, from that frame: video in step
+  with its .ogg). Pictures / video (`build/trshot`): `mh4f_morph_sheet_man.png`, `mh4f_morph_sheet_woman.png` (neutral, jawOpen,
+  smile, blink, aa, O, E, PP, FF, browsup), `mh4f_talk.mp4` + `mh4f_talk_strip.png` (a MetaHuman woman speaking
+  `voice/nadia/beach` through its .face curve). Recipe: `VIBE_MH=2 VIBE_NPC_CAM=w-group2 VIBE_FACE_CAM=0.55 VIBE_TEST_WEAPON=3
+  VIBE_FACE_CURVE=assets/voice/nadia/beach.face,1500 VIBE_SHOT_SEQ=2,200` (player at the beach, 2030 26 2700), 2000 frames.
+- **Not done / open**: facial hair cards (7 of 22: beards, moustaches, goatees - in the hair file, rigid on the jaw bone) do not
+  follow the shapes: a beard stays when the jaw opens (needs the hair draw shaped too, or the jaw as a bone); no wrinkle maps
+  (the 82 animated maps exist only at DNA LOD 0/1, not the levels the game uses); the format has no pair correctives - RigLogic's
+  correctives act inside each unit's pose only; jawOpen is linear deltas (the teeth shrink a little at half open, as the old
+  heads'); the bartender stays MakeHuman (her lip sync is untouched); the ray-traced copy and the small shadow map stay
+  unshaped (as for the old heads); gains are the rig's own (no per-unit tuning as `tune_face_keys` does for the old heads).

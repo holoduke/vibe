@@ -19,10 +19,15 @@ namespace vibe {
 
 struct VulkanEngine::FaceMorphState {
     static constexpr uint32_t kSlots = 4;          // faces shaped a frame (the nearest)
-    static constexpr uint32_t kMaxVerts = 8192;    // a full-detail head has ~6.5k vertices
+    static constexpr uint32_t kMaxVerts = 12288;   // a full-detail head has ~6.5k vertices, a MetaHuman's level 0 (with its brows) up to 8.8k
     static constexpr uint32_t kBinding = 77;       // in the scene set (descriptors.cpp)
     struct Head { uint32_t vbase = 0, vcount = 0; bool ok = false; };
-    Head heads[kPeopleHeads];
+    // heads 0 .. kPeopleHeads - 1: the old heads' level 0; then per MetaHuman identity its levels 0 and 1 (mh_<who>_head_lod<n>.qfm):
+    // head kPeopleHeads + 2 x identity + level (head_key)
+    static constexpr int kMhLevels = 2;
+    static constexpr int kHeads = kPeopleHeads + kMhIds * kMhLevels;
+    static constexpr int mh_head_key(int mh, int level) { return kPeopleHeads + mh * kMhLevels + level; }
+    Head heads[kHeads];
     size_t entries = 0, bytes = 0;                 // all heads' (log)
     VkBuffer      off_buf = VK_NULL_HANDLE, ent_buf = VK_NULL_HANDLE, w_buf = VK_NULL_HANDLE, out_buf = VK_NULL_HANDLE;
     VmaAllocation off_alloc = nullptr, ent_alloc = nullptr, w_alloc = nullptr, out_alloc = nullptr;

@@ -1,4 +1,5 @@
 #include "engine/face_morph_data.h"
+#include "engine/face_curve.h"          // (weight_index: the tongue weights' names)
 
 #include <algorithm>
 #include <cmath>
@@ -62,14 +63,21 @@ uint16_t rd16(const uint8_t* p) { uint16_t v; std::memcpy(&v, p, 2); return v; }
 
 bool parse_qchar_face_shapes(const uint8_t* data, size_t size, HeadShapes& out, std::string* why) {
     out = HeadShapes{};
-    auto bad = [&](const char* w) { if (why) *why = w; return false; };
     if (why) why->clear();
-    if (size < 16 || std::memcmp(data, "QCH1", 4) != 0) return bad("not a character file");
+    if (size < 16 || std::memcmp(data, "QCH1", 4) != 0) { if (why) *why = "not a character file"; return false; }
     const uint64_t nb = rd32(data + 4), nv = rd32(data + 8), ni = rd32(data + 12);
     const uint64_t at0 = 16 + nb * 60 + nv * 40 + ni * 4;          // (the bone table, the vertices, the indices - player_body.cpp load_skin_mesh)
-    if (at0 > size) return bad("truncated before the face shapes");
+    if (at0 > size) { if (why) *why = "truncated before the face shapes"; return false; }
     if (at0 == size) return false;                                  // (no section: an old file)
-    if (size - at0 < 16 || std::memcmp(data + at0, "QFM1", 4) != 0) return bad("unknown data after the indices");
+    return parse_face_shapes_section(data + at0, size_t(size - at0), uint32_t(nv), out, why);
+}
+
+bool parse_face_shapes_section(const uint8_t* data, size_t size, uint32_t nv, HeadShapes& out, std::string* why) {
+    out = HeadShapes{};
+    auto bad = [&](const char* w) { if (why) *why = w; return false; };
+    if (why) why->clear();
+    const uint64_t at0 = 0;
+    if (size < 16 || std::memcmp(data, "QFM1", 4) != 0) return bad("unknown data after the indices");
     size_t at = size_t(at0) + 4;
     const uint32_t K = rd32(data + at); at += 4;
     if (K == 0 || K > 255 || size - at < size_t(K) * 32 + 8) return bad("bad key table");
@@ -77,7 +85,7 @@ bool parse_qchar_face_shapes(const uint8_t* data, size_t size, HeadShapes& out, 
     for (uint32_t k = 0; k < K; ++k) {
         char nm[33]{};
         std::memcpy(nm, data + at + size_t(k) * 32, 32);
-        map[k] = key_index(nm);
+        map[k] = weight_index(nm);       // (a face unit, or one of the 16 tongue weights: 52 .. 67)
     }
     at += size_t(K) * 32;
     const uint32_t fnv = rd32(data + at), E = rd32(data + at + 4);

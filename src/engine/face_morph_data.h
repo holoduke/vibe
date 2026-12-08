@@ -7,10 +7,11 @@
 //   "QFM1", u32 K, K x char[32] key names, u32 vertex count (the file's), u32 entry count E,
 //   u32 offsets[vertex count + 1] (CSR: vertex v's entries are offsets[v] .. offsets[v + 1]),
 //   E x { u8 key (into the file's names), u8 0, half dpos[3], half dnormal[3] }   (14 bytes; game axes, the model's metres)
-// A file without it loads as before (no face shapes: bones and the shader's pushes only).
+// A file without it loads as before (no face shapes: bones and the shader's pushes only). Key names are the 52 face units
+// and the 16 tongue weights (face_curve.h kTongueNames: weights 52 .. 67); an unknown name's entries are dropped.
 //
 // THE KEYS are the 52 standard face units in their usual order (what a face tracker or an audio-to-face
-// network gives), then 16 for the tongue (reserved: no shapes yet), then 4 unused - 72 weights a face.
+// network gives), then 16 for the tongue (the old heads have no shapes for them; the MetaHumans' do), then 4 unused - 72 weights a face.
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -56,6 +57,9 @@ struct HeadShapes {
 // The section of a whole .qchar file's bytes. false and `why` empty: the file has none (an old file);
 // false and `why` set: a bad section (the head is then drawn without shapes).
 bool parse_qchar_face_shapes(const uint8_t* data, size_t size, HeadShapes& out, std::string* why);
+// The section alone ("QFM1" at data[0]) for a mesh of `vertex_count` vertices: a MetaHuman head's shapes are a file of their own
+// beside its .qchar (assets/people_mh/mh_<who>_head_lod<n>.qfm, tools/character/mh_face_shapes.py). false and `why` set: bad.
+bool parse_face_shapes_section(const uint8_t* data, size_t size, uint32_t vertex_count, HeadShapes& out, std::string* why);
 
 float half_to_float(uint16_t h);
 uint16_t float_to_half(float f);

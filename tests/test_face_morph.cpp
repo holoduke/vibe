@@ -149,3 +149,22 @@ TEST_CASE("face shapes: the game's full-detail heads carry their shapes", "[peop
             CHECK(seen[k]);
     }
 }
+
+TEST_CASE("face shapes: a section alone (a MetaHuman's .qfm) reads as in a head file; tongue weights keep their place", "[people][face]") {
+    // (mh_<who>_head_lod<n>.qfm, tools/character/mh_face_shapes.py: the section without the character file before it)
+    const auto whole = qchar(3, { "jawOpen", "tongueTipUp", "tongueNarrow" }, { { { 0, 0.02f }, { 1, 0.003f } }, {}, { { 2, -0.001f } } });
+    const size_t at = 16 + 60 + 3 * 40 + 3 * 4;
+    const std::vector<uint8_t> qfm(whole.begin() + std::ptrdiff_t(at), whole.end());
+    HeadShapes h;
+    std::string why;
+    REQUIRE(parse_face_shapes_section(qfm.data(), qfm.size(), 3, h, &why));
+    CHECK(why.empty());
+    REQUIRE(h.entries() == 3);
+    CHECK(int(h.packed[0] & 255u) == JawOpen);
+    CHECK(int(h.packed[4] & 255u) == kFaceUnitKeys + 0);          // tongueTipUp: weight 52
+    CHECK(int(h.packed[8] & 255u) == kFaceUnitKeys + 15);         // tongueNarrow: weight 67
+    CHECK(int(h.packed[8] & 255u) < kWeights);
+    // for a mesh of another vertex count: refused with a reason
+    CHECK_FALSE(parse_face_shapes_section(qfm.data(), qfm.size(), 4, h, &why));
+    CHECK_FALSE(why.empty());
+}
