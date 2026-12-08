@@ -394,7 +394,9 @@ vec3 people_mh_surface(int region, vec2 uv, int base, inout vec3 N, vec3 pgu, ve
     }
     g_people_mat = 1;                          // teeth
     g_people_rough = 0.25;
-    vec3 a = c.rgb * 0.85;
+    // (2026-12-08, agent "nadia": the rig's teeth picture is yellow-green; in a talk's close-up under the bar's warm light
+    //  the front teeth read olive - 40 % of its colour taken out)
+    vec3 a = mix(c.rgb, vec3(dot(c.rgb, vec3(0.299, 0.587, 0.114))), 0.4) * 0.85;
     people_in_mouth(people_cavity(), a);
     return a;
 }

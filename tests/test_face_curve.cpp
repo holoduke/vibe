@@ -78,3 +78,20 @@ TEST_CASE("face curve: the barkeeper's lines read, are as long as their recordin
     }
     CHECK(n == 16);
 }
+
+TEST_CASE("face curve: a MetaHuman's mouth is lifted, the soft part most, and p / b / m stay sealed", "[voice]") {
+    float w[kWeights] = {};
+    w[JawOpen] = 0.1f; w[MouthClose] = 0.08f; w[MouthLowerDownLeft] = 0.4f;
+    talk_gain_mh(w);
+    CHECK(w[JawOpen] > 0.17f);                              // (a soft opening lifted by more than half)
+    CHECK(w[MouthClose] / w[JawOpen] == Approx(0.8f));      // (the seal keeps its share of the jaw)
+    CHECK(w[MouthLowerDownLeft] == Approx(0.5f));
+    float big[kWeights] = {};
+    big[JawOpen] = 0.9f;
+    talk_gain_mh(big);
+    CHECK(big[JawOpen] <= 1.0f);
+    CHECK(big[JawOpen] > 0.9f);
+    float none[kWeights] = {};
+    talk_gain_mh(none);
+    for (float x : none) CHECK(x == 0.0f);                  // (a still mouth stays still)
+}

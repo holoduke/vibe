@@ -515,7 +515,10 @@ void VulkanEngine::face_morph_dispatch(VkCommandBuffer cmd) {
         if (test_on && a.id == F.nearest_id) std::memcpy(w, test_w, sizeof(w));
         else {
             emotion_weights(a.face, w);
-            ::talk_face_add(a.person, w);      // (people/talk.cpp: a recorded line's face, for the person talked to)
+            float t[kWeights] = {};
+            ::talk_face_add(a.person, t);      // (people/talk.cpp: a recorded line's face, for the person talked to)
+            if (cand[c].head >= kPeopleHeads) talk_gain_mh(t);      // (a MetaHuman's shapes: the mouth lifted - face_curve.h)
+            for (int k = 0; k < kWeights; ++k) w[k] += t[k];
         }
         for (float& x : w) x = std::clamp(x, 0.0f, 1.0f);
         pair_weights(w);                   // (the pair correctives: products of two units - MetaHumans)

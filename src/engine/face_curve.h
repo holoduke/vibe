@@ -66,6 +66,25 @@ struct FaceCurve {
     }
 };
 
+// A RECORDED LINE ON A METAHUMAN'S FACE (2026-12-08, agent "nadia"). The curves are solved on the network's own face
+// ("Claire"); on a MetaHuman's shapes (tools/character/mh_face_shapes.py: each unit at the rig's full range) the mouth
+// read small - a soft line ("Hello stranger", jawOpen 0.33 at most, 0.08 on average) hardly parted the lips. The jaw is
+// lifted on a curve, the soft part most (0.1 -> 0.19, 0.3 -> 0.46, 0.6 -> 0.80), and mouthClose with it in the same
+// ratio (the rig's mouthClose is "lips together over an open jaw": a p / b / m stays sealed); the lips' own opening
+// (lower lip down, upper lip up) and the rounding of o / u a little. `w`: the line's own weights (the curve alone, not
+// the mood's), changed in place.
+inline void talk_gain_mh(float w[kWeights]) {
+    const float j = w[JawOpen];
+    if (j > 1e-4f) {
+        const float jn = std::min(1.0f, 1.2f * std::pow(j, 0.8f));
+        w[JawOpen] = jn;
+        w[MouthClose] = std::min(w[MouthClose] * (jn / j), jn);
+    }
+    for (int k : { MouthLowerDownLeft, MouthLowerDownRight }) w[k] = std::min(1.0f, w[k] * 1.25f);
+    for (int k : { MouthUpperUpLeft, MouthUpperUpRight }) w[k] = std::min(1.0f, w[k] * 1.15f);
+    for (int k : { MouthFunnel, MouthPucker }) w[k] = std::min(1.0f, w[k] * 1.15f);
+}
+
 // The file's text -> a curve. False and `err` (the line and why) when it cannot be read.
 inline bool parse_face_curve(std::string_view text, FaceCurve& out, std::string& err) {
     out = FaceCurve{};
