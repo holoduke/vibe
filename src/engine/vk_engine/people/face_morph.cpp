@@ -340,7 +340,7 @@ void VulkanEngine::init_face_morph() {
         w[i].pBufferInfo = &bi[i];
     }
     vkUpdateDescriptorSets(device_, 4, w, 0, nullptr);
-    VkPushConstantRange pcr{ VK_SHADER_STAGE_COMPUTE_BIT, 0, 20 };
+    VkPushConstantRange pcr{ VK_SHADER_STAGE_COMPUTE_BIT, 0, 24 };
     VkPipelineLayoutCreateInfo pli{};
     pli.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
     pli.setLayoutCount = 1;
@@ -500,6 +500,11 @@ void VulkanEngine::face_morph_dispatch(VkCommandBuffer cmd) {
         }
     }
 
+    // (the bartender's MetaHuman - the identity of place "bartender", nadia: her talk is tuned on her face alone, 2026-12-08)
+    auto bartender_head = [&](int head) {
+        const int m = head - kPeopleHeads;
+        return m >= 0 && (people_->mh_rig[m / FaceMorphState::kMhLevels].places & mhp::kBartender) != 0u;
+    };
     // ---- the weights, this frame's region
     const uint32_t fslot = uint32_t(frame_number_ % kFrameOverlap);
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, F.pipe);
@@ -517,7 +522,7 @@ void VulkanEngine::face_morph_dispatch(VkCommandBuffer cmd) {
             emotion_weights(a.face, w);
             float t[kWeights] = {};
             ::talk_face_add(a.person, t);      // (people/talk.cpp: a recorded line's face, for the person talked to)
-            if (cand[c].head >= kPeopleHeads) talk_gain_mh(t);      // (a MetaHuman's shapes: the mouth lifted - face_curve.h)
+            if (bartender_head(cand[c].head)) talk_gain_mh(t);      // (her MetaHuman shapes: the mouth lifted - face_curve.h; tuned on nadia alone)
             for (int k = 0; k < kWeights; ++k) w[k] += t[k];
         }
         for (float& x : w) x = std::clamp(x, 0.0f, 1.0f);
@@ -532,7 +537,13 @@ void VulkanEngine::face_morph_dispatch(VkCommandBuffer cmd) {
         std::memcpy(dst + kWeights, S.w_prev, sizeof(S.w_prev));
         const FaceMorphState::Head& H = F.heads[S.head];
         const uint32_t out_base = FaceMorphState::kBindVec4 + region * FaceMorphState::kMaxVerts * 3u;
-        struct { uint32_t vbase, count, out_base, wbase; float scale; } pc{ H.vbase, H.vcount, out_base, region * uint32_t(kWeights) * 2u, body_scale_ };
+        // (2026-12-08, agent "nadia": the bartender MetaHuman's normal deltas are left out - the cook turns each normal as the rig's coarser
+        //  mesh turns, times the unit's gain (KEY_GAIN, cheekSquint x1.5), 10 - 50 degrees off its own mesh at the cheeks: a
+        //  laugh put two brown blots beside the nose. The moved surface keeps its rest normals until the cook makes them from
+        //  the cooked mesh - on her head only for now, the cast is being recooked. VIBE_MH_FACE_NORMALS=1: as cooked.)
+        static const bool kMhNormals = std::getenv("VIBE_MH_FACE_NORMALS") != nullptr;      // VIBE_MH_FACE_NORMALS=1: the bartender MetaHuman's face shapes turn her normals as cooked (off by default: blots at her cheeks)
+        const float nscale = (bartender_head(S.head) && !kMhNormals) ? 0.0f : 1.0f;
+        struct { uint32_t vbase, count, out_base, wbase; float scale, nscale; } pc{ H.vbase, H.vcount, out_base, region * uint32_t(kWeights) * 2u, body_scale_, nscale };
         vkCmdPushConstants(cmd, F.layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
         vkCmdDispatch(cmd, (H.vcount + 63u) / 64u, 1, 1);
         S.gp_w = float(out_base + 1u);

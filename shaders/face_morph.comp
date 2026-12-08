@@ -18,6 +18,7 @@ layout(push_constant) uniform PC {
     uint  out_base;     // its first vec4 in o[]
     uint  wbase;        // its first weight in wts[]
     float scale;        // the model's metres -> the drawn mesh's (player_body.cpp body_scale_)
+    float nscale;       // how much of the normal deltas (people/face_morph.cpp: 0 for the bartender MetaHuman, 1 else)
 } pc;
 
 shared float w_now[72], w_prev[72];
@@ -42,6 +43,6 @@ void main() {
     }
     const uint o0 = pc.out_base + i * 3u;
     o[o0] = vec4(dp * pc.scale, 0.0);
-    o[o0 + 1u] = vec4(dn, 0.0);
+    o[o0 + 1u] = vec4(dn * pc.nscale, 0.0);
     o[o0 + 2u] = vec4(pp * pc.scale, 0.0);
 }
