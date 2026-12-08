@@ -2801,7 +2801,13 @@
         //  The cut-out's own water pixels are marked 0.63 instead: full history, so the pattern resolves.)
         if (wt_ob_t > 0.0 && wt_ob_T > 0.0 && !cam_under) {
             wt_cut = true;
-            float a = 1.0 - wt_ob_T * (1.0 - clamp(wt_dbg_white, 0.0, 1.0));
+            // (2026-12-08, the owner: "from a distance rocks under water are flickering through. from close up it's ok". What of
+            //  the object comes through was T alone - but the bed's light goes through the surface x (1 - F) and under foam not
+            //  at all (col_w above: baseTint x mix(1 - fres_eff, 1, foam_cover), where baseTint is the water's own light). From
+            //  close by F is 0.02 - 0.1 and nothing changed; from far it is 0.5 - 0.88, and a rock a metre under the swell kept
+            //  half its light: it stood through the sea's mirror, and as its few pixels came and went under the jitter and the
+            //  waves it flickered. Now the object takes the bed's own way through the surface: x (1 - F) x (1 - foam).)
+            float a = 1.0 - wt_ob_T * (1.0 - clamp(wt_dbg_white, 0.0, 1.0)) * (1.0 - clamp(fres_eff, 0.0, 1.0)) * (1.0 - clamp(foam_cover, 0.0, 1.0));
             // THE WATER OVER AN OBJECT, BLENDED (2026-12-01; the cut-out below left a cross-hatch round the sea's rocks
             // that no history mark resolved): the water's light and what of the object comes through (1 - a) go into
             // the hit record at this pixel (binding 64: it is not read again this frame), stamped with the frame;
