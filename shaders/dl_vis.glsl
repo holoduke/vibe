@@ -120,8 +120,10 @@ void dl_sun_trace(DlSurf S, float ndl_raw, out float shadow, out vec3 sun_tint) 
         } else {
             bias = 0.005 + 0.02 * (1.0 - ndl_raw);
             // PEOPLE-7: clear of the traced copy (the body's coarsest level of detail: up to 3 cm inside or
-            // outside the drawn skin at a cheek, a brow, a nose)
-            if (pfx) bias = 0.035 + 0.03 * (1.0 - ndl_raw);
+            // outside the drawn skin at a cheek, a brow, a nose). (2026-12-08: a copy met from behind is now
+            // carried through - g_rq_body_faces, dl_rays.glsl - so the start needs no more than a little clearance;
+            // the 3.5 - 6.5 cm before put it inside or past a hand that rests on the hip, which then cast nothing.)
+            if (pfx) bias = 0.01 + 0.02 * (1.0 - ndl_raw);
         }
         // Foliage: start the shadow ray well outside the swaying canopy,
         // toward the sun, so it can't hit its own (static) RT copy.
@@ -132,6 +134,7 @@ void dl_sun_trace(DlSurf S, float ndl_raw, out float shadow, out vec3 sun_tint) 
         // near the camera: further out the drawn LOD and the traced shape
         // of a trunk differ by more than this offset.)
         if (bark && cam_dist < 60.0) origin = wp_safe + N * (0.05 + cam_dist * 0.004) + L * 0.04;
+        g_rq_body_faces = pfx;      // (a person's pixel: bodies' copies count by their faces - dl_rays.glsl)
         float base_softness = scene.rt_params.x;
         float kBlockerCone = base_softness * 4.0;
         float kBlockerTMax = clamp(cam_dist * 4.0, 30.0, 200.0);
@@ -244,6 +247,7 @@ void dl_sun_trace(DlSurf S, float ndl_raw, out float shadow, out vec3 sun_tint) 
             // (the light let through, as a hue of luminance 1: white where no leaf was crossed)
             if (taken > 0 && shadow < 0.999) sun_tint = (sun_vis3 / float(taken)) / (1.0 - shadow);
         }
+        g_rq_body_faces = false;
         shadow *= clamp(scene.rt_params.w, 0.0, 1.0);
         sun_tint = mix(vec3(1.0), sun_tint, clamp(scene.rt_params.w, 0.0, 1.0));
     }

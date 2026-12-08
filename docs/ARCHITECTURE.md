@@ -7934,3 +7934,24 @@ pending until that fence (the TLAS leaves them out until then, as before). Switc
   upload; that PC was shared with another session's test runs then (frames of 0.4 - 1.3 s in physics and present in the same runs)
   and it did not show again (four more flights here and there); the `+map-*` scopes are there to name it if it does.
 - Scripts (outside the tree, the session's scratch): a batch runner for the second PC (cfgs + a .cmd, schtasks, logs back).
+
+## A hand's sun shadow on the body (2026-12-08, agent "handsh")
+- **Seen**: on a moving person the shadow of a hand or arm on the body was speckled or missing (`mh6c_hand_shadow.png`).
+- **Cause**: `dl_rays.glsl any_hit_m` / `closest_hit_m` looked through every hit on a body's ray-traced copy within 15 cm
+  of the ray's start (the 2026-11-29 fix for the coarse copy sticking out of the drawn skin). A hand or forearm a few cm in
+  front of the belly cast nothing; at about 15 cm the answer changed ray by ray (and the rays take the first hit found,
+  not the nearest) - a dither of hit and miss, with only the tree beyond (leaf tint, green) left on the shirt. The 3.5 -
+  6.5 cm start offset for people's pixels (`dl_vis.glsl` PEOPLE-7) also put the start inside or past a hand on the hip.
+- **Fix** (shaders only): `g_rq_body_faces`, set by `dl_sun_trace` for a person's pixels (light_vis.comp and the lighting
+  pass share it). A body's copy counts by its FACE: met from behind (within 30 cm), the ray started inside the coarse copy
+  and is carried on from that face (up to three times); met from the front it is a limb in the way, however close. Those
+  rays find the nearest hit (no terminate-on-first-hit). The start offset for people goes back to 1 - 3 cm + 1 cm. The
+  occlusion rays, the bounce light and every other receiver are unchanged.
+- **Cost** (RTX 4080, 1280 x 720, DLSS-RR, a person filling a third of the screen): none measurable - `deferred_lighting`
+  1.37 - 1.46 ms before, 1.23 - 1.29 after (run to run), frame sum 6.3 - 6.5 ms both.
+- **Pictures** (`build/trshot`): `handsh_before.png` / `handsh_after.png` (five moments of the phone-and-hip clip, the
+  arm and hand now shade the shirt, no speckle), `handsh_sunvis_before.png` / `_after.png` (`VIBE_RM_SKIP=1073741824`: r =
+  the sun's visibility, RR off). Recipe: `VIBE_MH=2 VIBE_MH_ID=0 VIBE_NPC_CAM=group,1.2,20,1.25,1.0 VIBE_TEST_WEAPON=3
+  VIBE_SHOT_SEQ=30,20`, player at 2030 26 2700, sun yaw 170 pitch 40, 1500 frames.
+- **Not checked**: the AMD PC; night lamps (their shadow rays are not changed); a person lying on the ground (the ground
+  receiver keeps the 15 cm rule, so a body's copy right on the ground still casts no contact shadow there - the capsules do).

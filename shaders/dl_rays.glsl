@@ -105,10 +105,17 @@ int rq_leaf_mode() { return scene.season.w > 0.02 ? 0 : ((scene.rt_flags.x >> 2)
 // and shadow in the pattern of the texture, flickering with every step of the camera.
 bool g_rq_from_solid = false;
 bool g_rq_body = false;        // (the last hit was a person's traced copy - rt.cpp tags it with record offset 1)
+// THE SUN ON A PERSON (2026-12-08, "the hand's shadow on the body is speckled"): set by dl_sun_trace for a person's own
+// pixels. A body's copy then counts by its FACE, not by its distance: met from behind, the ray started inside the coarse
+// copy (where it stands out of the drawn skin or cloth) and is carried on from that face; met from the front it is a
+// limb in the way - a hand, an arm - however close. The rays find the NEAREST hit for that (a first-found hit could be
+// the far side of the hand). Before, every body hit within 15 cm of the start was looked through: a hand or arm a few cm
+// off the belly cast nothing, or - at about 15 cm, ray by ray - a dither of hit and miss.
+bool g_rq_body_faces = false;
 bool any_hit_once(vec3 origin, vec3 dir, float t_max, uint mask, out float t_hit, out bool from_behind) {
     rayQueryEXT rq;
     rayQueryInitializeEXT(rq, topLevelAS,
-                          gl_RayFlagsTerminateOnFirstHitEXT | (g_rq_leaf_solid ? gl_RayFlagsOpaqueEXT : 0u),
+                          (g_rq_body_faces ? 0u : gl_RayFlagsTerminateOnFirstHitEXT) | (g_rq_leaf_solid ? gl_RayFlagsOpaqueEXT : 0u),
                           mask, origin, 0.001, dir, t_max);
     while (rayQueryProceedEXT(rq)) {
         if (rayQueryGetIntersectionTypeEXT(rq, false) == gl_RayQueryCandidateIntersectionTriangleEXT &&
@@ -123,6 +130,16 @@ bool any_hit_once(vec3 origin, vec3 dir, float t_max, uint mask, out float t_hit
 }
 bool any_hit_m(vec3 origin, vec3 dir, float t_max, uint mask) {
     float t; bool behind;
+    if (g_rq_body_faces) {      // (a person's pixel, the sun: see g_rq_body_faces)
+        vec3 T0 = g_rq_T;
+        for (int k = 0; k < 3; ++k) {      // (a shoulder's copy inside the chest's: up to three faces from behind)
+            if (!any_hit_once(origin, dir, t_max, mask, t, behind)) return false;
+            if (!(behind && t < 0.30 && (g_rq_body || g_rq_from_solid))) return true;
+            origin += dir * (t + 0.004); t_max = max(t_max - t - 0.004, 0.01);
+            g_rq_T = T0;                   // (the leaves are counted again by the ray carried on)
+        }
+        return any_hit_once(origin, dir, t_max, mask, t, behind);
+    }
     if (!any_hit_once(origin, dir, t_max, mask, t, behind)) return false;
     // (2026-11-29, the owner: "black patches sometimes" on people. A person is traced as its coarsest level
     //  (body_rt.cpp) while drawn finer, with clothes: where the coarse copy stands out of the drawn skin a
@@ -186,6 +203,15 @@ bool closest_hit_m(vec3 origin, vec3 dir, float t_max, uint mask, out float out_
     bool behind;
     g_rq_body = false;
     if (!closest_hit_once(origin, dir, t_max, mask, out_t, behind)) return false;
+    if (g_rq_body_faces) {      // (a person's pixel, the sun: a body's copy counts by its face - g_rq_body_faces)
+        float tb = 0.0;
+        for (int k = 0; k < 3 && behind && out_t < 0.30 && (g_rq_body || g_rq_from_solid); ++k) {
+            tb += out_t + 0.004;
+            if (!closest_hit_once(origin + dir * tb, dir, max(t_max - tb, 0.01), mask, out_t, behind)) return false;
+        }
+        out_t += tb;
+        return true;
+    }
     if (g_rq_body && out_t < 0.15) {      // (a person's coarse traced copy at the ray's start: looked through - any_hit_m)
         float tb = out_t + 0.004, tn;
         if (!closest_hit_once(origin + dir * tb, dir, max(t_max - tb, 0.01), mask, tn, behind) || (g_rq_body && tn < 0.15)) return false;
