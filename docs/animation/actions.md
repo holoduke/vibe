@@ -359,6 +359,10 @@ out as before). Whoever cooks next with a new take gets it by itself - nothing t
 The owner: "continue working making the animations perfect" (poses "sometimes very unnatural"; "when people take a seat they
 turn a full circle sometimes. same when they stand up"). Measured first, over every cooked clip and every build:
 
+- **Per body** (2026-12-08, MetaHuman stage 2): `vibe_animbench <asset> builds [out.md] [filter]` (`builds_fit`: with
+  engine/build_fit.h) - every clip on every build's own body, the MetaHumans included: feet, seats, lying, contact wrists, limbs in
+  the body and in what, flesh sizes; `twist` - how far the limbs roll against their parents (docs/ARCHITECTURE.md "MetaHuman people,
+  stage 2").
 - **The tool**: `vibe_animbench <asset> audit [out.md] [name filter]` (run from the repo root) - per clip: foot skate while a
   foot is planted (cm/s, mean and 95th percentile; planted = the ankle within 3 cm of that foot's own floor), feet under the
   floor / hovering, joints past a human range (knee / elbow bent the wrong way or sideways, wrist bend and twist, head against

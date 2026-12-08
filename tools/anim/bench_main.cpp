@@ -1,6 +1,7 @@
 // vibe_animbench: what animation costs on this machine, for 1 .. 1000 characters.
 //
 //   vibe_animbench <soldier.qanim> [seconds per case]
+//   vibe_animbench <soldier.qanim> builds [out.md] [filter]          (per build: feet, seats, hands, limbs, sizes - MetaHumans too)
 //   vibe_animbench <soldier.qanim> sheet <clip> <out.png> [frames] [seconds]   (a contact sheet of stick figures)
 //
 // Every character is a CharacterAnimator on the real asset, driven by the real character
@@ -14,8 +15,14 @@
 #include "anim/limb_guard.h"
 #include "anim/character_animator.h"
 #include "game/player.h"
+#include "engine/mh_people.h"
+#include "engine/build_fit.h"
+#include "engine/people_caps.h"
 
 #include <algorithm>
+#include <map>
+#include <array>
+#include <span>
 #include <atomic>
 #include <chrono>
 #include <cstdio>
@@ -800,6 +807,326 @@ std::string source_of(const anim::ClipInfo& c) {
     return "generated actions";
 }
 
+// THE BUILDS' BODIES (state/people.h kPeopleBuilds): 0 the soldier, 1 slim, 2 heavy, 3..5 women, 6 an average man - the
+// barest outfit and a head of the sex, as people/limb_guard.cpp measures them - and 7, 8 the MetaHuman man and woman
+// (assets/people_mh, git-ignored: missing in a public clone; engine/mh_people.h). A MetaHuman's own joints (twists,
+// metacarpals, the spine's and neck's between) count as the canonical joint they ride on, as in the game.
+constexpr int kBenchBuilds = 9;
+struct BuildSet {
+    anim::limb::BodySpec spec;
+    anim::limb::Body limb[kBenchBuilds];
+    std::vector<glm::vec3> g[kBenchBuilds];          // the build's canonical joints at rest
+    QcharFile body[kBenchBuilds];                     // its body mesh at rest (bone = the strongest, on a canonical joint)
+    std::string label[kBenchBuilds];
+    int n = 0;
+};
+void load_builds(const anim::IAnimationRuntime& rt, std::span<const glm::vec3> rest, BuildSet& bs) {
+    const int J = rt.skeleton().size();
+    std::string text, why;
+    if (FILE* f = std::fopen("assets/character/limb_guard.txt", "rb")) {
+        char buf[4096];
+        for (size_t n; (n = std::fread(buf, 1, sizeof(buf), f)) > 0;) text.append(buf, n);
+        std::fclose(f);
+    }
+    QcharFile sold;
+    const int hips = rt.rig()[anim::Role::Hips];
+    if (text.empty() || !anim::limb::parse_spec(text, bs.spec, &why) || !read_qchar("assets/character/soldier_fp.qchar", 1.0f, sold) || hips < 0) {
+        std::fprintf(stderr, "builds: no limb spec / soldier file (run from the repo root): no bodies\n");
+        return;
+    }
+    const float scale = rest[size_t(hips)].y / std::max(sold.head[size_t(hips)].y, 0.1f);
+    static const char* kLabel[kBenchBuilds] = { "soldier", "slim", "heavy", "woman", "slender", "curvy", "average man", "MH man", "MH woman" };
+    for (int b = 0; b < kBenchBuilds; ++b) {
+        bs.label[b] = kLabel[b];
+        const bool woman = (b >= 3 && b < 6) || b == 8;
+        const int mh = b >= 7 ? b - 7 : -1;
+        const std::string dir = mh >= 0 ? "assets/people_mh/" : "assets/character/";
+        const std::string who = mh == 1 ? "mh_woman" : "mh_man";
+        const std::string body = mh >= 0 ? who + "_body_lod1.qchar" : b == 0 ? "soldier_fp_lod1.qchar" : std::string("people_body_") + (woman ? "bikini" : "swim") + "_b" + std::to_string(b) + "_lod1.qchar";
+        const std::string head = mh >= 0 ? who + "_head_lod1.qchar" : woman ? "people_head_8_lod1.qchar" : "soldier_head_lod1.qchar";
+        QcharFile qb, qh;
+        if (!read_qchar(dir + body, scale, qb) || !read_qchar(dir + head, scale, qh) || int(qb.head.size()) < J) {
+            std::fprintf(stderr, "builds: build %d not read (%s%s)\n", b, dir.c_str(), body.c_str());
+            continue;
+        }
+        if (mh >= 0) {
+            mhp::Rig rig;
+            std::string rt_text;
+            if (FILE* f = std::fopen((dir + who + ".rig").c_str(), "rb")) {
+                char buf[4096];
+                for (size_t n; (n = std::fread(buf, 1, sizeof(buf), f)) > 0;) rt_text.append(buf, n);
+                std::fclose(f);
+            }
+            if (!mhp::parse_rig(rt_text, rig, &why)) { std::fprintf(stderr, "builds: %s.rig: %s\n", who.c_str(), why.c_str()); continue; }
+            for (QcharFile* q : { &qb, &qh })
+                for (uint8_t& v : q->bone) {
+                    if (v < J) continue;
+                    int to = 44;      // (Head)
+                    for (const mhp::Extra& e : rig.extras) if (e.row == int(v)) { to = e.kind == mhp::Kind::Slerp && e.t > 0.5f ? e.b : e.a; break; }
+                    v = uint8_t(to);
+                }
+            for (QcharFile* q : { &qb, &qh }) { q->names.resize(size_t(J)); q->parents.resize(size_t(J)); q->head.resize(size_t(J)); q->tail.resize(size_t(J)); }
+            // (the files' tails are their heads: the soldier's bone directions, as the game's limb guard takes them)
+            for (int j = 0; j < J; ++j) qb.tail[size_t(j)] = qb.head[size_t(j)] + (sold.tail[size_t(j)] - sold.head[size_t(j)]) * scale;
+        } else if (int(qb.head.size()) != J) { std::fprintf(stderr, "builds: build %d: %zu bones\n", b, qb.head.size()); continue; }
+        const anim::limb::MeshView mv[2] = { { qb.pos, qb.bone }, { qh.pos, qh.bone } };
+        const anim::limb::Skeleton lsk{ qb.names, qb.parents, qb.head, qb.tail };
+        if (!anim::limb::fit_body(bs.spec, mv, lsk, bs.limb[b], &why)) { std::fprintf(stderr, "builds: build %d: %s\n", b, why.c_str()); continue; }
+        bs.g[b] = qb.head;
+        bs.body[b] = std::move(qb);
+        ++bs.n;
+        std::vector<glm::mat3> I(static_cast<size_t>(J), glm::mat3(1.0f));
+        std::fprintf(stderr, "builds: %d %-11s at rest: deepest %.1f cm\n", b, kLabel[b], double(anim::limb::deepest(bs.limb[b], I, bs.g[b], anim::limb::World{})) * 100.0);
+    }
+}
+
+// The pose of the canonical skeleton (R, P: model rotation from rest and position) put on a build's joints g, as
+// player_body.cpp body_push_pose does: each joint carried by its parent's turn along the build's own bone.
+void pose_on_build(std::span<const int> parents, std::span<const glm::vec3> rest, std::span<const glm::vec3> g, std::span<const glm::mat3> R,
+                   std::span<const glm::vec3> P, std::span<glm::vec3> Pb) {
+    for (size_t j = 0; j < P.size(); ++j) {
+        const int p = parents[j];
+        if (p < 0) { Pb[j] = P[j] + R[j] * (g[j] - rest[j]); continue; }
+        const glm::vec3 beyond = P[j] - P[size_t(p)] - R[size_t(p)] * (rest[j] - rest[size_t(p)]);
+        Pb[j] = Pb[size_t(p)] + R[size_t(p)] * (g[j] - g[size_t(p)]) + beyond;
+    }
+}
+
+// THE BUILDS TABLE (vibe_animbench <asset> builds [out.md] [name filter]; 2026-12-08, agent "mh2": MetaHuman stage 2):
+// every clip on every build's own body, measured per BUILD - what changes with the body, not with the clip:
+//   feet      a foot near the floor in the clip (ankle < 5 cm over its rest height): how far the build's ankle is over
+//             (+) or under (-) where the clip has it, against its own rest height (leg proportions) - cm, mean |e|, p95
+//   seat      seated (hips low, trunk upright): the lowest point of the build's pelvis and thighs against the
+//             soldier's in the same pose (+ the build hovers over the seat, - it sinks into it)
+//   lying     trunk level: the lowest point of the back against the soldier's
+//   hands     hands of the bar / carry / hold / box / drive clips: the wrist away from the clip's (cm, 3-D; what reaches a
+//             counter, a box, a wheel the clip was made for)
+//   limbs     the limb guard's depth (any limb in the body), mean over clips and clips > 1 cm
+//   sizes     the limb guard's measured flesh (chest, upper arm, thigh) and the share of the skin inside the light's
+//             capsules (engine/people_caps.h with the build's girth: a capsule poking out of the skin)
+// THE TWISTS (vibe_animbench <asset> twist; 2026-12-08, agent "mh2"): how far each limb bone is turned about its own axis
+// against its parent over all clips (mean and 95th percentile of |twist|, degrees) - where the clips keep the forearm's
+// roll (in the forearm against the upper arm, or in the hand against the forearm) decides how a body with twist joints
+// (the MetaHumans: engine/mh_people.h) has to share it out.
+void twist_table(const anim::AnimationSet& set) {
+    const anim::IAnimationRuntime& rt = *set.runtime;
+    const anim::SkeletonDef& sk = rt.skeleton();
+    const int J = sk.size();
+    auto ctx = rt.create_context(1);
+    std::vector<anim::Transform> local(static_cast<size_t>(J));
+    std::vector<glm::mat4> model(static_cast<size_t>(J));
+    std::vector<glm::vec3> rest(static_cast<size_t>(J));
+    rt.rest_pose(local);
+    rt.local_to_model(*ctx, local, model);
+    for (int j = 0; j < J; ++j) rest[size_t(j)] = glm::vec3(model[size_t(j)][3]);
+    auto bone = [&](const char* n) { for (int j = 0; j < J; ++j) if (sk.names[size_t(j)] == n) return j; return -1; };
+    struct T { const char* name; int b, child; std::vector<float> v; };
+    T ts[] = { { "LeftArm", bone("LeftArm"), bone("LeftForeArm"), {} }, { "LeftForeArm", bone("LeftForeArm"), bone("LeftHand"), {} },
+               { "LeftHand (on the forearm's axis)", bone("LeftHand"), bone("LeftHand"), {} }, { "LeftUpLeg", bone("LeftUpLeg"), bone("LeftLeg"), {} },
+               { "LeftLeg", bone("LeftLeg"), bone("LeftFoot"), {} }, { "LeftFoot (on the shin's axis)", bone("LeftFoot"), bone("LeftFoot"), {} },
+               { "Neck", bone("Neck"), bone("Head"), {} }, { "Head (on the neck's axis)", bone("Head"), bone("Head"), {} } };
+    for (int c = 0; c < rt.num_clips(); ++c) {
+        const anim::ClipInfo& ci = rt.clip(c);
+        const int F = std::max(2, int(std::lround(ci.duration * ci.sample_rate)) + 1);
+        for (int f = 0; f < F; f += 2) {
+            rt.sample(*ctx, 0, c, std::min(float(f) / ci.sample_rate, ci.duration), local);
+            rt.local_to_model(*ctx, local, model);
+            for (T& t : ts) {
+                const int p = sk.parents[size_t(t.b)];
+                // (a hand / foot / head: about its parent's bone - the roll it adds there)
+                const glm::vec3 ax = t.child != t.b ? rest[size_t(t.child)] - rest[size_t(t.b)] : rest[size_t(t.b)] - rest[size_t(p)];
+                const glm::quat rel = glm::quat_cast(glm::transpose(glm::mat3(model[size_t(p)])) * glm::mat3(model[size_t(t.b)]));
+                float sw = 0.0f, tw = 0.0f;
+                anim::audit::swing_twist(rel, glm::normalize(ax), sw, tw);
+                t.v.push_back(std::fabs(tw));
+            }
+        }
+    }
+    std::printf("| bone | mean |twist| deg | p95 | p99 |\n|---|---:|---:|---:|\n");
+    for (T& t : ts) {
+        std::sort(t.v.begin(), t.v.end());
+        double s = 0; for (float x : t.v) s += x;
+        std::printf("| %s | %.1f | %.1f | %.1f |\n", t.name, s / double(t.v.size()), double(t.v[t.v.size() * 95 / 100]), double(t.v[t.v.size() * 99 / 100]));
+    }
+}
+
+int builds_table(const anim::AnimationSet& set, const char* out_md, const char* filter, bool fit) {
+    const anim::IAnimationRuntime& rt = *set.runtime;
+    const anim::SkeletonDef& sk = rt.skeleton();
+    const int J = sk.size();
+    auto ctx = rt.create_context(1);
+    std::vector<anim::Transform> local(static_cast<size_t>(J));
+    std::vector<glm::mat4> model(static_cast<size_t>(J));
+    std::vector<glm::vec3> rest(static_cast<size_t>(J));
+    rt.rest_pose(local);
+    rt.local_to_model(*ctx, local, model);
+    for (int j = 0; j < J; ++j) rest[size_t(j)] = glm::vec3(model[size_t(j)][3]);
+    BuildSet bs;
+    load_builds(rt, rest, bs);
+    if (!bs.n || !bs.limb[0].ok) { std::fprintf(stderr, "builds: the soldier's body is needed\n"); return 1; }
+    auto bone = [&](const char* n) { for (int j = 0; j < J; ++j) if (sk.names[size_t(j)] == n) return j; return -1; };
+    const int hips = bone("Hips"), neck = bone("Neck"), foot[2] = { bone("LeftFoot"), bone("RightFoot") }, hand[2] = { bone("LeftHand"), bone("RightHand") };
+    std::vector<uint8_t> low_bone(static_cast<size_t>(J), 0), back_bone(static_cast<size_t>(J), 0);
+    for (const char* n : { "Hips", "LeftUpLeg", "RightUpLeg" }) low_bone[size_t(bone(n))] = 1;
+    for (const char* n : { "Hips", "Spine", "Spine1", "Spine2", "Neck" }) back_bone[size_t(bone(n))] = 1;
+    struct Acc {
+        std::vector<float> foot, seat, lie, hands, limb;
+        int limb_bad = 0;
+        std::map<std::string, int> what;
+        std::string foot_worst, seat_worst, hands_worst, limb_worst; float fw = 0, sw = 0, hw = 0, lw = 0;
+    } acc[kBenchBuilds];
+    std::vector<glm::mat3> R(static_cast<size_t>(J));
+    std::vector<glm::vec3> P(static_cast<size_t>(J));
+    std::vector<std::vector<glm::vec3>> Pb(kBenchBuilds, std::vector<glm::vec3>(static_cast<size_t>(J)));
+    std::vector<std::vector<glm::mat3>> Rb(kBenchBuilds);
+    const build_fit::Limb legs[2] = { { bone("LeftUpLeg"), bone("LeftLeg"), foot[0] }, { bone("RightUpLeg"), bone("RightLeg"), foot[1] } };
+    const build_fit::Limb arms[2] = { { bone("LeftArm"), bone("LeftForeArm"), hand[0] }, { bone("RightArm"), bone("RightForeArm"), hand[1] } };
+    std::vector<int> below[4];
+    for (int j = 0; j < J; ++j)
+        for (int k = 0; k < 4; ++k) {
+            const int e = k < 2 ? legs[k].end : arms[k - 2].end;
+            for (int x = sk.parents[size_t(j)]; x >= 0; x = sk.parents[size_t(x)]) if (x == e) { below[k].push_back(j); break; }
+        }
+    build_fit::Limbs fl{ { legs[0], legs[1] }, { arms[0], arms[1] }, { below[0], below[1], below[2], below[3] } };
+    int clips = 0;
+    for (int c = 0; c < rt.num_clips(); ++c) {
+        const anim::ClipInfo& ci = rt.clip(c);
+        if (filter && ci.name.find(filter) == std::string::npos) continue;
+        ++clips;
+        const bool contact_hands = ci.name.find("bar") != std::string::npos || ci.name.find("carry") != std::string::npos || ci.name.find("hold") != std::string::npos ||
+                                   ci.name.find("box") != std::string::npos || ci.name.find("drive") != std::string::npos || ci.name.find("wheel") != std::string::npos;
+        const int F = std::max(2, int(std::lround(ci.duration * ci.sample_rate)) + 1);
+        float clip_limb[kBenchBuilds] = {};
+        std::string clip_what[kBenchBuilds];
+        for (int f = 0; f < F; ++f) {
+            rt.sample(*ctx, 0, c, std::min(float(f) / ci.sample_rate, ci.duration), local);
+            local[0].t.x = local[0].t.z = 0.0f;
+            rt.local_to_model(*ctx, local, model);
+            for (int j = 0; j < J; ++j) { R[size_t(j)] = glm::mat3(model[size_t(j)]); P[size_t(j)] = glm::vec3(model[size_t(j)][3]); }
+            const glm::vec3 up_v = P[size_t(neck)] - P[size_t(hips)];
+            const float upright = up_v.y / std::max(glm::length(up_v), 1e-4f);
+            const bool seated = P[size_t(hips)].y < 0.72f * rest[size_t(hips)].y && upright > 0.6f;
+            const bool lying = upright < 0.35f && P[size_t(hips)].y < 0.6f * rest[size_t(hips)].y;
+            float low0 = 0.0f;
+            for (int b = 0; b < kBenchBuilds; ++b) {
+                if (!bs.limb[b].ok) continue;
+                pose_on_build(sk.parents, rest, bs.g[b], R, P, Pb[size_t(b)]);
+                std::vector<glm::mat3>& Rq = Rb[size_t(b)];
+                Rq = R;
+                if (fit) {
+                    const float hw[2] = { contact_hands ? 1.0f : 0.0f, contact_hands ? 1.0f : 0.0f };
+                    build_fit::fit_pose(Rq, Pb[size_t(b)], P, rest, bs.g[b], fl, hw);
+                }
+                const std::vector<glm::vec3>& g = bs.g[b];
+                const std::vector<glm::vec3>& Q = Pb[size_t(b)];
+                Acc& a = acc[b];
+                for (int s = 0; s < 2; ++s) {
+                    const float hc = P[size_t(foot[s])].y - rest[size_t(foot[s])].y;
+                    if (hc > 0.05f) continue;
+                    const float e = (Q[size_t(foot[s])].y - g[size_t(foot[s])].y) - hc;
+                    a.foot.push_back(e);
+                    if (std::fabs(e) > a.fw) { a.fw = std::fabs(e); a.foot_worst = ci.name; }
+                }
+                if (seated || lying) {
+                    const std::vector<uint8_t>& sel = seated ? low_bone : back_bone;
+                    float low = 1e9f;
+                    const QcharFile& m = bs.body[b];
+                    for (size_t v = 0; v < m.pos.size(); ++v) {
+                        const int bb = m.bone[v];
+                        if (bb >= J || !sel[size_t(bb)]) continue;
+                        low = std::min(low, (Rq[size_t(bb)] * (m.pos[v] - g[size_t(bb)]) + Q[size_t(bb)]).y);
+                    }
+                    if (b == 0) low0 = low;
+                    else {
+                        const float d = low - low0;
+                        (seated ? a.seat : a.lie).push_back(d);
+                        if (seated && std::fabs(d) > a.sw) { a.sw = std::fabs(d); a.seat_worst = ci.name; }
+                    }
+                }
+                if (contact_hands)
+                    for (int s = 0; s < 2; ++s) {
+                        const float d = glm::distance(Q[size_t(hand[s])], P[size_t(hand[s])]);
+                        a.hands.push_back(d);
+                        if (d > a.hw) { a.hw = d; a.hands_worst = ci.name; }
+                    }
+                if (const float dl = anim::limb::deepest(bs.limb[b], Rq, Q, anim::limb::World{}); dl > clip_limb[b]) {
+                    clip_limb[b] = dl;
+                    if (dl > 0.01f) {      // (what is in what, at the deepest)
+                        std::vector<glm::mat3> R2 = Rq; std::vector<glm::vec3> P2 = Q;
+                        anim::limb::Stats st;
+                        anim::limb::guard_pose(bs.limb[b], R2, P2, anim::limb::World{}, &st);
+                        static const char* kLimb[4] = { "arm L", "arm R", "leg L", "leg R" };
+                        clip_what[b] = std::string(st.what_limb >= 0 && st.what_limb < 4 ? kLimb[st.what_limb] : "?") + " in " +
+                                       (st.what_in >= 0 && size_t(st.what_in) < bs.spec.parts.size() ? bs.spec.parts[size_t(st.what_in)].name : std::string("?"));
+                    }
+                }
+            }
+        }
+        for (int b = 0; b < kBenchBuilds; ++b) {
+            if (!bs.limb[b].ok) continue;
+            acc[b].limb.push_back(clip_limb[b]);
+            acc[b].limb_bad += clip_limb[b] > 0.01f;
+            if (clip_limb[b] > 0.01f) acc[b].what[clip_what[b]]++;
+            if (clip_limb[b] > acc[b].lw) { acc[b].lw = clip_limb[b]; acc[b].limb_worst = ci.name; }
+        }
+    }
+    auto mean_abs = [](const std::vector<float>& v) { double s = 0; for (float x : v) s += std::fabs(x); return v.empty() ? 0.0 : s / double(v.size()); };
+    auto mean = [](const std::vector<float>& v) { double s = 0; for (float x : v) s += x; return v.empty() ? 0.0 : s / double(v.size()); };
+    auto p95 = [](std::vector<float> v) { for (float& x : v) x = std::fabs(x); if (v.empty()) return 0.0; std::sort(v.begin(), v.end()); return double(v[v.size() * 95 / 100]); };
+    std::string md;
+    char line[1400];
+    std::snprintf(line, sizeof(line), "%d clips%s\n\n| build | feet: ankle off cm, mean abs / p95 / worst (clip) | seat: low point vs soldier cm, mean / p95 abs (worst clip) | lying: back vs soldier cm, mean | contact hands off cm, mean / p95 (worst clip) | limb in body: mean cm / clips > 1 cm (worst clip, cm) |\n|---|---|---|---|---|---|\n",
+                  clips, filter ? (std::string(" matching ") + filter).c_str() : "");
+    md += line;
+    for (int b = 0; b < kBenchBuilds; ++b) {
+        const Acc& a = acc[b];
+        if (!bs.limb[b].ok) continue;
+        std::snprintf(line, sizeof(line), "| %d %s | %.1f / %.1f / %.1f (%s) | %+.1f / %.1f (%s) | %+.1f | %.1f / %.1f (%s) | %.2f / %d (%s, %.1f) |\n", b, bs.label[b].c_str(),
+                      mean_abs(a.foot) * 100.0, p95(a.foot) * 100.0, double(a.fw) * 100.0, a.foot_worst.c_str(), mean(a.seat) * 100.0, p95(a.seat) * 100.0, a.seat_worst.c_str(),
+                      mean(a.lie) * 100.0, mean_abs(a.hands) * 100.0, p95(a.hands) * 100.0, a.hands_worst.c_str(), mean(a.limb) * 100.0, a.limb_bad, a.limb_worst.c_str(), double(a.lw) * 100.0);
+        md += line;
+    }
+    // sizes: the limb guard's flesh, the light's capsules
+    md += "\n| build | chest w x d cm | belly w x d cm | upper arm r cm | forearm r | thigh r | shin r | girth | skin inside the light's capsules % |\n|---|---|---|---:|---:|---:|---:|---:|---:|\n";
+    namespace pk = people_caps;
+    for (int b = 0; b < kBenchBuilds; ++b) {
+        const anim::limb::Body& B = bs.limb[b];
+        if (!B.ok) continue;
+        std::array<glm::vec3, pk::kJoints> jt{};
+        const std::vector<glm::vec3>& g = bs.g[b];
+        for (int k = 0; k < pk::kJoints; ++k) {
+            const int j = bone(std::string(pk::kJointBone[k]).c_str());
+            jt[size_t(k)] = k == pk::HeadTop ? bs.body[0].tail[size_t(j)] : g[size_t(j)];      // (the head's top: the soldier's, as people_caps.cpp)
+        }
+        const auto caps = pk::capsules(jt, pk::girth(b));
+        int in = 0;
+        const QcharFile& m = bs.body[b];
+        for (const glm::vec3& v : m.pos)
+            for (const pk::Capsule& cp : caps) {
+                const glm::vec3 ab = cp.b - cp.a;
+                const float t = glm::dot(ab, ab) > 1e-10f ? std::clamp(glm::dot(v - cp.a, ab) / glm::dot(ab, ab), 0.0f, 1.0f) : 0.0f;
+                if (glm::distance(v, cp.a + ab * t) < cp.r) { ++in; break; }
+            }
+        std::snprintf(line, sizeof(line), "| %d %s | %.0f x %.0f | %.0f x %.0f | %.1f | %.1f | %.1f | %.1f | %.2f | %.1f |\n", b, bs.label[b].c_str(),
+                      200.0 * (B.rest[2].h[0] + B.rest[2].r), 200.0 * B.rest[2].r, 200.0 * (B.rest[1].h[0] + B.rest[1].r), 200.0 * B.rest[1].r,
+                      100.0 * B.rest[5].r, 100.0 * B.rest[6].r, 100.0 * B.rest[11].r, 100.0 * B.rest[12].r, double(pk::girth(b)), 100.0 * double(in) / double(std::max<size_t>(m.pos.size(), 1)));
+        md += line;
+    }
+    md += "\n| build | limb in body > 1 cm: in what (clips) |\n|---|---|\n";
+    for (int b = 0; b < kBenchBuilds; ++b) {
+        if (!bs.limb[b].ok) continue;
+        std::vector<std::pair<int, std::string>> w;
+        for (const auto& [k, v] : acc[b].what) w.push_back({ v, k });
+        std::sort(w.rbegin(), w.rend());
+        std::string s;
+        for (size_t i = 0; i < w.size() && i < 6; ++i) s += (i ? ", " : "") + w[i].second + " (" + std::to_string(w[i].first) + ")";
+        md += "| " + std::to_string(b) + " " + bs.label[b] + " | " + s + " |\n";
+    }
+    std::printf("%s", md.c_str());
+    if (out_md) if (FILE* f = std::fopen(out_md, "wb")) { std::fwrite(md.data(), 1, md.size(), f); std::fclose(f); }
+    return 0;
+}
+
 int audit_table(const anim::AnimationSet& set, const char* out_md, const char* filter) {
     const anim::IAnimationRuntime& rt = *set.runtime;
     const anim::SkeletonDef& sk = rt.skeleton();
@@ -814,46 +1141,12 @@ int audit_table(const anim::AnimationSet& set, const char* out_md, const char* f
         for (int j = 0; j < J; ++j) rest[size_t(j)] = glm::vec3(model[size_t(j)][3]);
     }
     // ---- the builds' bodies for the limb test ----
-    anim::limb::Body bodies[7];
-    std::vector<glm::vec3> build_joints[7];
-    int nbodies = 0;
-    anim::limb::BodySpec spec;
-    {
-        std::string text, why;
-        if (FILE* f = std::fopen("assets/character/limb_guard.txt", "rb")) {
-            char buf[4096];
-            for (size_t n; (n = std::fread(buf, 1, sizeof(buf), f)) > 0;) text.append(buf, n);
-            std::fclose(f);
-        }
-        QcharFile sold;
-        const int hips = rt.rig()[anim::Role::Hips];
-        if (!text.empty() && anim::limb::parse_spec(text, spec, &why) && read_qchar("assets/character/soldier_fp.qchar", 1.0f, sold) && hips >= 0) {
-            const float scale = rest[size_t(hips)].y / std::max(sold.head[size_t(hips)].y, 0.1f);
-            for (int b = 0; b < 7; ++b) {
-                const bool woman = b >= 3 && b < 6;
-                const std::string body = b == 0 ? "soldier_fp_lod1.qchar" : std::string("people_body_") + (woman ? "bikini" : "swim") + "_b" + std::to_string(b) + "_lod1.qchar";
-                const std::string head = woman ? "people_head_8_lod1.qchar" : "soldier_head_lod1.qchar";
-                QcharFile qb, qh;
-                if (!read_qchar("assets/character/" + body, scale, qb) || !read_qchar("assets/character/" + head, scale, qh) || int(qb.head.size()) != J) {
-                    std::fprintf(stderr, "audit: build %d not read (%s)\n", b, body.c_str());
-                    continue;
-                }
-                const anim::limb::MeshView mv[2] = { { qb.pos, qb.bone }, { qh.pos, qh.bone } };
-                const anim::limb::Skeleton lsk{ qb.names, qb.parents, qb.head, qb.tail };
-                if (!anim::limb::fit_body(spec, mv, lsk, bodies[b], &why)) { std::fprintf(stderr, "audit: build %d: %s\n", b, why.c_str()); continue; }
-                build_joints[b] = qb.head;
-                ++nbodies;
-                {   // (the rest pose, on its own joints: the shapes must not overlap there)
-                    std::vector<glm::mat3> I(static_cast<size_t>(J), glm::mat3(1.0f));
-                    anim::limb::Stats st;
-                    std::vector<glm::vec3> P0 = qb.head;
-                    std::vector<glm::mat3> R0 = I;
-                    anim::limb::guard_pose(bodies[b], R0, P0, anim::limb::World{}, &st);
-                    std::fprintf(stderr, "audit: build %d at rest: deepest %.1f cm (limb %d in part %d)\n", b, double(anim::limb::deepest(bodies[b], I, qb.head, anim::limb::World{})) * 100.0, st.what_limb, st.what_in);
-                }
-            }
-        } else std::fprintf(stderr, "audit: no limb spec / soldier file (run from the repo root): no limb test\n");
-    }
+    BuildSet bs;
+    load_builds(rt, rest, bs);
+    anim::limb::Body (&bodies)[kBenchBuilds] = bs.limb;
+    std::vector<glm::vec3> (&build_joints)[kBenchBuilds] = bs.g;
+    const int nbodies = bs.n;
+    const anim::limb::BodySpec& spec = bs.spec;
     // ---- every clip ----
     std::vector<anim::audit::ClipAudit> rows;
     std::vector<std::string> srcs;
@@ -874,7 +1167,7 @@ int audit_table(const anim::AnimationSet& set, const char* out_md, const char* f
             if (!nbodies) continue;
             for (int j = 0; j < J; ++j) R[size_t(j)] = glm::mat3(model[size_t(j)]);
             float deep = 0.0f; int db = -1;
-            for (int b = 0; b < 7; ++b) {
+            for (int b = 0; b < kBenchBuilds; ++b) {
                 if (!bodies[b].ok) continue;
                 const std::vector<glm::vec3>& g = build_joints[b];
                 for (int j = 0; j < J; ++j) {      // (the soldier's pose on this build's joints: body_push_pose)
@@ -963,6 +1256,19 @@ int audit_table(const anim::AnimationSet& set, const char* out_md, const char* f
 }  // namespace
 
 int main(int argc, char** argv) {
+    if (argc > 2 && std::string(argv[2]) == "twist") {
+        anim::AnimationSet sset;
+        std::string swhy;
+        if (!sset.load(argv[1], &swhy)) { std::fprintf(stderr, "%s: %s\n", argv[1], swhy.c_str()); return 1; }
+        twist_table(sset);
+        return 0;
+    }
+    if (argc > 2 && (std::string(argv[2]) == "builds" || std::string(argv[2]) == "builds_fit")) {      // (builds_fit: with engine/build_fit.h, contact hands held)
+        anim::AnimationSet sset;
+        std::string swhy;
+        if (!sset.load(argv[1], &swhy)) { std::fprintf(stderr, "%s: %s\n", argv[1], swhy.c_str()); return 1; }
+        return builds_table(sset, argc > 3 && std::string(argv[3]) != "-" ? argv[3] : nullptr, argc > 4 ? argv[4] : nullptr, std::string(argv[2]) == "builds_fit");
+    }
     if (argc > 2 && std::string(argv[2]) == "audit") {
         anim::AnimationSet sset;
         std::string swhy;

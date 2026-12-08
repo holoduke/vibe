@@ -8,8 +8,9 @@
 // metacarpals. Their palette rows (from row 66, after the look block and the wounds) are worked out here from the
 // canonical pose: no clip is cooked again.
 //   slerp     between joint A and joint B by t (spine_01 between the hips and Spine, neck_02 half way up the neck)
-//   twist_up  on bone A, undoing A's twist about its own axis toward its root by (1 - t) (upper arm, thigh)
-//   twist_lo  on bone A, taking t of B's twist about A's axis (forearm from the hand, calf from the foot)
+//   twist_up  on bone A, with 0.25 + 0.75 t of A's twist about its own axis (upper arm, thigh; A's own row 0.25)
+//   twist_lo  on bone A, taking t of B's twist about A's axis (forearm from the hand, calf from the foot; A's own
+//             roll against its parent moved into that - A's row has none: an elbow is a hinge)
 //   rigid     with A (the metacarpals, with the hand)
 // No Vulkan, no engine: tests/test_mh_people.cpp.
 
@@ -48,7 +49,9 @@ glm::quat twist_about(const glm::quat& q, glm::vec3 axis);
 
 // The extras' palette rows (3 vec4 each, at rows[row * 3]) for a pose: R, P = each canonical joint's turn from rest
 // and its posed place (model space; the build's joints, P after body_push_pose's build path), g = the build's
-// canonical joints at rest, parent = the canonical parents. rows must hold every extra's row.
+// canonical joints at rest, parent = the canonical parents. rows must hold every extra's row. The rows of the joints
+// the twist chains grow from (upper arm, thigh, forearm, shin) are written again with their share of their own
+// twist (mh_people.cpp "THE TWIST SHARES", 2026-12-08).
 void extra_rows(const Rig& rig, std::span<const glm::mat3> R, std::span<const glm::vec3> P, std::span<const glm::vec3> g,
                 std::span<const int> parent, std::span<glm::vec4> rows);
 

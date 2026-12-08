@@ -2,6 +2,7 @@
 #include "engine/mh_people.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <sstream>
 
@@ -56,6 +57,39 @@ glm::quat qpow(const glm::quat& q, float s) {          // (q to the power s: the
 void extra_rows(const Rig& rig, std::span<const glm::mat3> R, std::span<const glm::vec3> P, std::span<const glm::vec3> g,
                 std::span<const int> parent, std::span<glm::vec4> rows) {
     const int n = int(std::min({ R.size(), P.size(), g.size(), parent.size() }));
+    // THE TWIST SHARES (2026-12-08, stage 2, agent "mh2"; docs/ARCHITECTURE.md "MetaHuman people, stage 2"). A limb's roll
+    // goes along it, from none where it grows out to all of it at its end: the skin of the upper arm and the thigh
+    // from kRootTwist of the bone's own twist (its row, the flesh at the shoulder / hip) through the twist joints
+    // (kRootTwist + (1 - kRootTwist) t) to all of it at the elbow / knee; the forearm and the shin from NONE at the
+    // elbow / knee (the forearm row loses its own roll against the upper arm: an elbow is a hinge, what the clips
+    // keep there - 14 degrees on average, 28 at the 95th percentile - is the forearm's roll, which a forearm makes
+    // along its length) through the twist joints (t of the roll of the hand against that) to all of it at the wrist.
+    // Before, the bone's own row carried all of its twist: the flesh at the shoulder turned whole with the upper arm
+    // (63 degrees at the 95th percentile) while a third of the way down only a third did - the shoulder twisted
+    // against the arm. Rows of joints with no twist extras are as written.
+    constexpr float kRootTwist = 0.25f;
+    thread_local std::vector<glm::mat3> Rt;            // (the rows' own turns after the shares; R where nothing changes)
+    Rt.assign(R.begin(), R.begin() + n);
+    std::array<uint8_t, 256> kind_of{};                // (1: the root of a twist_up chain, 2: of a twist_lo one)
+    for (const Extra& e : rig.extras)
+        if (e.a < n && e.b < n && (e.kind == Kind::TwistUp || e.kind == Kind::TwistLo)) kind_of[size_t(e.a)] = e.kind == Kind::TwistUp ? 1 : 2;
+    for (int a = 0; a < n; ++a) {
+        if (!kind_of[size_t(a)]) continue;
+        const int p = parent[size_t(a)];
+        int child = -1;
+        for (const Extra& e : rig.extras) if (e.a == a && (e.kind == Kind::TwistUp || e.kind == Kind::TwistLo)) { child = e.b; break; }
+        const glm::vec3 d = g[size_t(child)] - g[size_t(a)];
+        if (p < 0 || p >= n || glm::dot(d, d) < 1e-10f) continue;
+        const glm::quat tw = twist_about(glm::quat_cast(glm::transpose(R[size_t(p)]) * R[size_t(a)]), glm::normalize(d));
+        Rt[size_t(a)] = R[size_t(a)] * glm::mat3_cast(glm::inverse(qpow(tw, kind_of[size_t(a)] == 1 ? 1.0f - kRootTwist : 1.0f)));
+        if (size_t(a) * 3 + 3 > rows.size()) continue;
+        const glm::mat3& Re = Rt[size_t(a)];
+        const glm::vec3 T = P[size_t(a)] - Re * g[size_t(a)];
+        glm::vec4* r = &rows[size_t(a) * 3];
+        r[0] = glm::vec4(Re[0][0], Re[1][0], Re[2][0], T.x);
+        r[1] = glm::vec4(Re[0][1], Re[1][1], Re[2][1], T.y);
+        r[2] = glm::vec4(Re[0][2], Re[1][2], Re[2][2], T.z);
+    }
     for (const Extra& e : rig.extras) {
         if (e.a >= n || e.b >= n || size_t(e.row) * 3 + 3 > rows.size()) continue;
         const glm::mat3& Ra = R[size_t(e.a)];
@@ -76,12 +110,13 @@ void extra_rows(const Rig& rig, std::span<const glm::mat3> R, std::span<const gl
             const int p = parent[size_t(e.a)];
             const glm::mat3 Rp = p >= 0 && p < n ? R[size_t(p)] : glm::mat3(1.0f);
             const glm::quat rel = glm::quat_cast(glm::transpose(Rp) * Ra);
-            Re = Ra * glm::mat3_cast(glm::inverse(qpow(twist_about(rel, axis), 1.0f - e.t)));
+            Re = Ra * glm::mat3_cast(glm::inverse(qpow(twist_about(rel, axis), 1.0f - (kRootTwist + (1.0f - kRootTwist) * e.t))));
             break;
         }
-        case Kind::TwistLo: {          // (B's twist against A, taken up along A)
-            const glm::quat rel = glm::quat_cast(glm::transpose(Ra) * R[size_t(e.b)]);
-            Re = Ra * glm::mat3_cast(qpow(twist_about(rel, axis), e.t));
+        case Kind::TwistLo: {          // (B's twist against A without A's own roll, taken up along A)
+            const glm::mat3& Ra0 = Rt[size_t(e.a)];
+            const glm::quat rel = glm::quat_cast(glm::transpose(Ra0) * R[size_t(e.b)]);
+            Re = Ra0 * glm::mat3_cast(qpow(twist_about(rel, axis), e.t));
             break;
         }
         }

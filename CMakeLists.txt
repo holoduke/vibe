@@ -394,6 +394,7 @@ add_library(vibe_core STATIC
     src/engine/seg_pack.cpp
     src/engine/face_morph_data.cpp
     src/engine/mh_people.cpp
+    src/engine/build_fit.cpp
     src/engine/frustum.cpp
     src/engine/gpu_particles.cpp
 )

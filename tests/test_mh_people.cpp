@@ -82,8 +82,11 @@ TEST_CASE("mh people: the upper arm's twist joints undo its twist toward the sho
     rig.extras = { { 4, mhp::Kind::TwistUp, 1, 2, 0.0f, { -0.2f, 1.4f, 0.0f }, "up0" }, { 5, mhp::Kind::TwistUp, 1, 2, 0.5f, { -0.35f, 1.4f, 0.0f }, "up1" } };
     std::vector<glm::vec4> rows(6 * 3, glm::vec4(0.0f));
     mhp::extra_rows(rig, c.R, c.P, c.g, c.parent, rows);
-    CHECK_THAT(angle_about_x(row_rot(rows, 4)), WithinAbs(0.0, 1e-3));                       // (at the shoulder: none of it)
-    CHECK_THAT(std::abs(angle_about_x(row_rot(rows, 5))), WithinAbs(glm::radians(30.0f), 1e-3));   // (half way: half)
+    // (2026-12-08, the twist shares: a quarter at the shoulder - the upper arm's own row too - then up to all at the elbow)
+    CHECK_THAT(std::abs(angle_about_x(row_rot(rows, 1))), WithinAbs(glm::radians(15.0f), 1e-3));   // (the bone's own row: a quarter)
+    CHECK_THAT(std::abs(angle_about_x(row_rot(rows, 4))), WithinAbs(glm::radians(15.0f), 1e-3));   // (t 0: a quarter)
+    CHECK_THAT(std::abs(angle_about_x(row_rot(rows, 5))), WithinAbs(glm::radians(37.5f), 1e-3));   // (t 0.5: 0.25 + 0.75 x 0.5)
+    CHECK_THAT(glm::distance(row_apply(rows, 1, c.g[2]), c.P[2]), WithinAbs(0.0, 1e-5));          // (the row still takes the elbow where it is)
     // a pure bend of the upper arm (about z: across the bone) has no twist - the twist joints follow the bone whole
     Chain b;
     b.R[1] = glm::mat3(glm::rotate(glm::mat4(1.0f), glm::radians(40.0f), glm::vec3(0.0f, 0.0f, 1.0f)));
@@ -101,4 +104,18 @@ TEST_CASE("mh people: a spine joint between two turns half of the way", "[mhpeop
     mhp::extra_rows(rig, c.R, c.P, c.g, c.parent, rows);
     const glm::mat3 m = row_rot(rows, 4);
     CHECK_THAT(std::atan2(m[0][1], m[0][0]), WithinAbs(glm::radians(20.0f), 1e-3));
+}
+
+TEST_CASE("mh people: the forearm's own roll goes along it, none at the elbow", "[mhpeople]") {
+    Chain c;
+    // the forearm rolled 60 degrees about its own axis against the upper arm (what the clips keep there), the hand with it
+    const glm::mat3 roll = glm::mat3(glm::rotate(glm::mat4(1.0f), glm::radians(60.0f), glm::vec3(1.0f, 0.0f, 0.0f)));
+    c.R[2] = roll; c.R[3] = roll;
+    mhp::Rig rig;
+    rig.extras = { { 4, mhp::Kind::TwistLo, 2, 3, 0.5f, { -0.625f, 1.4f, 0.0f }, "lo" } };
+    std::vector<glm::vec4> rows(5 * 3, glm::vec4(0.0f));
+    mhp::extra_rows(rig, c.R, c.P, c.g, c.parent, rows);
+    CHECK_THAT(angle_about_x(row_rot(rows, 2)), WithinAbs(0.0, 1e-3));                              // (the elbow: no roll)
+    CHECK_THAT(std::abs(angle_about_x(row_rot(rows, 4))), WithinAbs(glm::radians(30.0f), 1e-3));    // (half way: half)
+    CHECK_THAT(glm::distance(row_apply(rows, 2, c.g[2]), c.P[2]), WithinAbs(0.0, 1e-5));
 }

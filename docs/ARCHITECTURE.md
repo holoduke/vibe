@@ -7330,6 +7330,61 @@ and one woman in the game, next to the MakeHuman people, to compare: as the play
   eyes and lids move; the bartender stays a MakeHuman person in mode 1 for her lip sync); one outfit (T-shirt and shorts);
   foot IK, seats, holds and the limb guard's shapes not measured clip by clip on the new bodies; bodies' correctives folded.
 
+## MetaHuman people, stage 2: every clip on the MetaHuman bodies (2026-12-08, agent "mh2")
+The owner: "all npcs recreated as MetaHumans, and animations should be proper on those". No clip is cooked again; what a
+body changes is measured per BUILD and fixed in the joint map or for every build at once - never per clip.
+- **Measured** (`vibe_animbench assets/character/soldier.qanim builds [out.md] [filter]`, `builds_fit` the same with the fit
+  below, `twist` where the clips keep the limbs' roll; `tools/anim/bench_main.cpp` `load_builds` - builds 0..8, the
+  MetaHumans from `assets/people_mh` when the files are there, their own joints counted as the joint they ride on, as
+  the game's limb guard does). Per build: feet (the ankle over / under where the clip has it, against the build's own
+  rest height), seat (the lowest point of pelvis and thighs against the soldier's when seated), lying (the back's), the
+  wrists of contact clips (bar, carry, hold, box, drive), the limb guard's depth and in what, the measured flesh, the
+  skin inside the light's capsules (`people_caps.h`). `audit` now tests the limbs on the MetaHuman bodies too.
+  The per-clip numbers of `audit` (skate, joint ranges, pops, seams, shrug) are the clip's and the same on every body.
+- **What the MetaHumans differ in** (the man scaled to the soldier's eye height): legs 4 cm shorter (thigh 0.465 + shin
+  0.445 against 0.486 + 0.467), the ankle joint 2 cm higher, the shoulder joint 4 cm nearer the middle (x 0.164 against
+  0.204) with a 3 cm longer upper arm, the neck joint 6 cm and the head joint 5 cm lower (the MetaHuman's are at the
+  neck's root and the skull's base), the spine joints 6 cm further forward (the body's middle, not its back), a fuller
+  belly in the T-shirt (limb guard slab 30 x 23 cm against the average man's 25 x 20).
+- **Feet and holds: `engine/build_fit.h`** (no Vulkan; tests "[buildfit]"). A pose made on the soldier's proportions
+  and put on a build's joints ends its limbs elsewhere. After `body_push_pose` has carried the pose onto the build (and
+  before the limb guard) each leg is bent so its ankle is as high over the build's own rest height as the clip's is over
+  the soldier's (at most 8 cm), and each arm whose hand the animator holds to a point (`CharacterAnimator::hand_pin`:
+  a weapon's grip, a carried thing, a counter) is bent so the wrist is where the clip's is - two bones, the knee /
+  elbow kept on its side, the end keeps its turn, what hangs from it goes along. For a pose of the animator only
+  (`pose_finish`, and the picture strips): not for a ragdoll. Every build gets it (the MakeHuman women's feet and
+  hands were off as well). Measured over 277 clips (builds / builds_fit): ankle off, mean |e| / p95 / worst cm - MH man
+  0.3 / 0.9 / 6.2 -> 0.0 / 0.0 / 0.4, MH woman 0.2 / 0.6 / 4.0 -> 0.0 / 0.0 / 0.3, the MakeHuman women 0.3 - 0.4 /
+  0.7 - 1.0 / 4.3 - 4.7 -> 0.0 / 0.0 - 0.1 / 0.4 - 0.7; contact wrists off (bar, carry, box, drive clips, held), mean / p95 cm: MH
+  man 6.4 / 8.7 -> 0.6 / 4.3, MH woman 6.1 / 7.7 -> 0.4 / 3.0 (the most in drive: as far as the arm reaches), MakeHuman women 3.8 - 4.0 / 5.1 -
+  5.2 -> 0.0 - 0.1 / 0.1 - 1.2, men 0.1 - 1.1 -> 0.0. First person with `player_mh` 1 / 2: the MetaHuman's hands now close on the
+  rifle's grips (before, the MetaHuman's own arm proportions left them beside the grips).
+- **Twist shares** (`mh_people.cpp extra_rows`, "THE TWIST SHARES"). The clips roll the upper arm against the
+  collarbone by 63 degrees at the 95th percentile, the forearm against the upper arm by 28 (`twist`): the forearm's
+  roll is kept in the forearm, not the hand. Before, the upper arm's own row carried all of its roll - the flesh at the
+  shoulder turned whole while a third of the way down a third did (the shoulder twisted against the arm), and the
+  forearm's roll sat whole at the elbow. Now the roll goes along the limb: upper arm / thigh rows 0.25 of their twist,
+  their twist joints 0.25 + 0.75 t, the elbow / knee (the forearm / shin row) none of the forearm's own roll, which is
+  shared out along the forearm's twist joints with the hand's (t of it), all of it at the wrist / ankle.
+- **Limb guard on the MetaHumans**: it measures them on their own meshes (build 7: chest 28 x 20, belly 30 x 23, upper
+  arm r 4.3 cm, thigh 7.2; build 8: belly 28 x 20, thigh 8.4) - the extras count as the joint they ride on, as in
+  `people/limb_guard.cpp`; the bench and the game give the same sizes. Before the guard, the MetaHumans' arms go
+  deeper into the body than the MakeHuman builds' (mean 4.6 / 5.2 cm a clip against 1.9 - 3.4; mostly an arm in the
+  belly: shoulders nearer the middle, fuller belly) - the guard takes them out in the game, as for the heavy build.
+- **Seats, lying, capsules, ragdoll** (measured, not changed): seated, the MetaHumans' pelvis comes 2 cm lower than the
+  soldier's (the MakeHuman builds 0 - 2 cm; table_talk 7.6 cm the most) - the limb guard lifts a
+  body out of a seat it is in (World kCarry); lying, the back 3 - 4.6 cm higher (MakeHuman 1.5 - 4.8); the light's
+  capsules: 21 / 18 % of the skin inside them (MakeHuman 23 - 47 %: girth 0.97 / 0.92 stays). The ragdoll's parts are
+  the soldier's (fitted on him in his kit) for every build, the MetaHumans too - their bodies lie a few cm over the
+  ground as every civilian's does. The local player's own body as a corpse is now his MetaHuman (`corpse_spawn`
+  without an avatar: `player_build_`, was the soldier).
+- **Pictures**: `build/trshot/mh2_clips_<family>.png` (loco, actions, death_carry, bar, dance, seats_car): the soldier,
+  the MetaHuman man and woman with each clip at four moments, as the game shows them (feet fitted, limb guard on);
+  `VIBE_BODY_CLIP` strips now run the fit and the limb guard (`VIBE_NO_LIMB_GUARD=1` to see the clip bare).
+- **Open**: crossed arms (`look_crossed`) on every build: the limb guard lifts the forearms out of each other and the
+  belly well forward (all builds 7 - 9 cm deep before it); the ragdoll's parts per build; seated hands on a wheel or a
+  table are free unless the caller holds them (hold_hands); face, head and talk are stage 4.
+
 ## Water round (2026-12-08, agent "water"): the river's racing waves, the beach's breakers, tyre-mark relief
 
 - **The river's waves raced sideways (2026-12-08; the owner: "a wave effect that is moving super quickly ... sideways ... not

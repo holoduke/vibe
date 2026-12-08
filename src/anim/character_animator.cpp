@@ -244,6 +244,7 @@ void CharacterAnimator::update(const CharacterAnimationInput& in) {
     time_ += dt;
     dbg_.lod = in.lod;
     dbg_.search_ms = 0.0f;
+    grip_pin_[0] = grip_pin_[1] = 0.0f;
     // THE FRAME MOVED under the character (CharacterAnimationInput::frame_shift): what was shown is taken into
     // the new frame, and whatever makes this pose blends from there.
     frame_jump_ = false;
@@ -2090,6 +2091,7 @@ void CharacterAnimator::arms(const CharacterAnimationInput& in) {
             const glm::quat Rf = glm::quat_cast(glm::mat3(model_[size_t(fa)]));
             pose_[size_t(hd)].r = glm::normalize(glm::inverse(Rf) * G);
             dbg_.hand_target[side] = wrist;
+            grip_pin_[side] = 1.0f;
         } else {
             dbg_.hand_target[side] = glm::vec3(model_[size_t(hd)][3]);
         }

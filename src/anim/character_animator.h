@@ -532,7 +532,11 @@ private:
     // How far each hand is on what it carries (0 .. 1; tests, the renderer: an item follows the hand while it comes).
 public:
     float hold_weight(int side) const { return hold_w_[side & 1]; }
+    // How much each hand is held to a point this frame - a weapon's grip, what it carries, a counter (0 .. 1): a body of other
+    // proportions bends its own arm to that point (engine/build_fit.h, player_body.cpp body_push_pose; 2026-12-08)
+    float hand_pin(int side) const { return std::max(grip_pin_[side & 1], std::max(hold_w_[side & 1], rest_k_[side & 1])); }
 private:
+    float grip_pin_[2] = { 0.0f, 0.0f };      // (the hand on the held weapon / torch / tablet: character_animator.cpp)
     void rotate_in_model(int joint, const glm::quat& q);              // turns a joint about model axes (local pose)
     glm::quat model_rotation(int joint) const;                        // from pose_, by walking the parents
     void fit_limb(int a, int b, int c, glm::vec3 target, const glm::vec3* pole, bool from_rest = false);

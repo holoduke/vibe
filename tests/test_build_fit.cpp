@@ -1,0 +1,66 @@
+// A build's limbs fitted to what the clip touches (engine/build_fit.h).
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
+
+#include "engine/build_fit.h"
+
+#include <vector>
+
+using namespace vibe;
+using Catch::Matchers::WithinAbs;
+
+namespace {
+// A leg bent at the knee: 0 hip, 1 knee (forward), 2 ankle, 3 toe.
+struct Leg {
+    std::vector<glm::mat3> R = std::vector<glm::mat3>(4, glm::mat3(1.0f));
+    std::vector<glm::vec3> P{ { 0.0f, 0.9f, 0.0f }, { 0.0f, 0.5f, -0.15f }, { 0.0f, 0.08f, 0.0f }, { 0.0f, 0.02f, -0.14f } };
+    build_fit::Limb l{ 0, 1, 2 };
+    std::vector<int> below{ 3 };
+};
+}  // namespace
+
+TEST_CASE("build fit: the ankle reaches the target, the bones keep their lengths", "[buildfit]") {
+    Leg g;
+    const float l1 = glm::distance(g.P[0], g.P[1]), l2 = glm::distance(g.P[1], g.P[2]);
+    const glm::vec3 toe_off = g.P[3] - g.P[2];
+    const glm::vec3 t(0.0f, 0.12f, 0.02f);
+    build_fit::reach(g.R, g.P, g.l, t, 1.0f, g.below);
+    CHECK_THAT(glm::distance(g.P[2], t), WithinAbs(0.0, 1e-4));
+    CHECK_THAT(glm::distance(g.P[0], g.P[1]), WithinAbs(l1, 1e-4));
+    CHECK_THAT(glm::distance(g.P[1], g.P[2]), WithinAbs(l2, 1e-4));
+    CHECK(g.P[1].z < -0.05f);                                            // (the knee stays forward)
+    CHECK_THAT(glm::distance(g.P[3] - g.P[2], toe_off), WithinAbs(0.0, 1e-5));      // (the toe goes with the ankle)
+    // the rotations carry the rest bones onto the new ones (rest: straight down from the hip, as the joints were turned from)
+}
+
+TEST_CASE("build fit: the turns follow the bones", "[buildfit]") {
+    Leg g;
+    const glm::vec3 up0 = g.P[1] - g.P[0], lo0 = g.P[2] - g.P[1];
+    build_fit::reach(g.R, g.P, g.l, glm::vec3(0.0f, 0.15f, 0.0f), 1.0f, g.below);
+    // (R was identity: the old bone turned by the new R lies along the new bone)
+    CHECK_THAT(glm::distance(glm::normalize(g.R[0] * up0), glm::normalize(g.P[1] - g.P[0])), WithinAbs(0.0, 1e-4));
+    CHECK_THAT(glm::distance(glm::normalize(g.R[1] * lo0), glm::normalize(g.P[2] - g.P[1])), WithinAbs(0.0, 1e-4));
+    CHECK(g.R[2] == glm::mat3(1.0f));                                    // (the foot keeps its turn)
+}
+
+TEST_CASE("build fit: weight, reach and nothing to do", "[buildfit]") {
+    Leg g;
+    const glm::vec3 c0 = g.P[2];
+    CHECK(build_fit::reach(g.R, g.P, g.l, glm::vec3(0.0f, 0.2f, 0.0f), 0.0f, g.below) == 0.0f);
+    CHECK(g.P[2] == c0);
+    build_fit::reach(g.R, g.P, g.l, glm::vec3(0.0f, 0.18f, 0.0f), 0.5f, g.below);
+    CHECK_THAT(g.P[2].y, WithinAbs(0.13, 1e-3));                         // (half way)
+    Leg f;
+    build_fit::reach(f.R, f.P, f.l, glm::vec3(0.0f, -2.0f, 0.0f), 1.0f, f.below);      // (out of reach: as far as the leg goes)
+    CHECK(f.P[2].y > -0.1f);
+    CHECK_THAT(glm::distance(f.P[0], f.P[1]) + glm::distance(f.P[1], f.P[2]), WithinAbs(glm::distance(f.P[0], f.P[2]), 2e-3));
+}
+
+TEST_CASE("build fit: the foot's target", "[buildfit]") {
+    // the clip's ankle 2 cm over the soldier's rest; the build's rest ankle is 10 cm up, its posed ankle at 9 cm
+    const glm::vec3 t = build_fit::foot_target(glm::vec3(0.1f, 0.09f, 0.3f), 0.10f, 0.098f, 0.078f);
+    CHECK_THAT(t.y, WithinAbs(0.12, 1e-5));
+    CHECK(t.x == 0.1f);
+    CHECK(t.z == 0.3f);
+    CHECK_THAT(build_fit::foot_target(glm::vec3(0.0f), 0.5f, 0.0f, 0.0f).y, WithinAbs(0.08, 1e-6));      // (at most 8 cm)
+}

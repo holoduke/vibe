@@ -23,6 +23,7 @@
 #include "engine/vk_engine/state/jeep.h"
 #include "engine/vk_engine/people/limb_world.h"
 #include "anim/limb_guard.h"
+#include "engine/build_fit.h"
 
 #include <GLFW/glfw3.h>
 #include <imgui.h>
@@ -40,6 +41,11 @@
 namespace vibe {
 
 namespace {
+
+// A pose of the animator being written (pose_finish -> body_push_pose): how much each hand is held to a point - a build's
+// limbs are then fitted to the clip's contacts (engine/build_fit.h). Per thread: NPCs are posed on the job threads.
+struct BuildFitIn { float hand[2] = { 0.0f, 0.0f }; };
+thread_local const BuildFitIn* t_build_fit = nullptr;
 
 // THE METAHUMANS: people_mh's mode (settings; VIBE_MH), and each identity's eye height in metres when its files are there (init_people)
 int   g_mh_mode = 1;
@@ -383,8 +389,11 @@ void VulkanEngine::pose_finish(anim::CharacterAnimator& a, const anim::Character
     }
     if (palette) {
         limb_guard_pending_ = world;            // (the limb guard, for this pose only: body_push_pose)
+        const BuildFitIn fit{ { a.hand_pin(0), a.hand_pin(1) } };
+        t_build_fit = &fit;
         *palette = body_push_pose(keep, build);
         limb_guard_pending_ = nullptr;
+        t_build_fit = nullptr;
         skin_ms_ += float(now_ms() - t1);
     }
 }
@@ -648,7 +657,14 @@ void VulkanEngine::update_player_body(float dt) {
             local[0].t.x = local[0].t.z = 0.0f;
             art.local_to_model(*ctx, local, model);
             for (size_t i = 0; i < std::min(nj, body_bones_.size()); ++i) { body_R_[i] = glm::mat3(model[i]); body_P_[i] = glm::vec3(model[i][3]); }
+            // (as the game shows it: the feet fitted - engine/build_fit.h, the hands free, no grip here - and the limb guard on, nothing around)
+            static const BuildFitIn kFeet{};
+            static const anim::limb::World kNothing{};
+            t_build_fit = &kFeet;
+            limb_guard_pending_ = std::getenv("VIBE_NO_LIMB_GUARD") ? nullptr : &kNothing;
             body_palette_ = body_push_pose(nullptr, player_build_);
+            limb_guard_pending_ = nullptr;
+            t_build_fit = nullptr;
             body_model_[3].y = anim_ground_height(body_model_[3].x, body_model_[3].z, body_model_[3].y);      // (on the ground where it stands, not at the camera's feet)
             if (k != shown) { shown = k; log::infof("[body] clip strip: %s pose %d/%d at %.2f s (frame %llu)", art.clip(id).name.c_str(), k % kPoses + 1, kPoses, t, (unsigned long long)frame_number_); }
         }
@@ -792,6 +808,31 @@ int VulkanEngine::body_push_pose(std::vector<glm::vec4>* keep, int build) {
             body_Pb_[i] = body_Pb_[size_t(p)] + Rp * ((*g)[i] - (*g)[size_t(p)]) + beyond;
         }
     } else for (size_t i = 0; i < nb; ++i) body_Pb_[i] = body_P_[i];
+    // ITS OWN LIMBS TO WHAT THE CLIP TOUCHES (engine/build_fit.h; 2026-12-08): the feet on the floor as the clip has them, a
+    // hand held to a grip, a carried thing or a counter where the clip's is - for a pose of the animator (pose_finish)
+    if (g && t_build_fit) {
+        struct Fit { build_fit::Limbs L; std::vector<int> below[4]; };
+        static const Fit F = [&] {          // (once; the skeleton is the canonical one for every build)
+            Fit f;
+            f.L.legs[0] = { body_bone("LeftUpLeg"), body_bone("LeftLeg"), body_bone("LeftFoot") };
+            f.L.legs[1] = { body_bone("RightUpLeg"), body_bone("RightLeg"), body_bone("RightFoot") };
+            f.L.arms[0] = { body_bone("LeftArm"), body_bone("LeftForeArm"), body_bone("LeftHand") };
+            f.L.arms[1] = { body_bone("RightArm"), body_bone("RightForeArm"), body_bone("RightHand") };
+            for (size_t j = 0; j < body_bones_.size(); ++j)
+                for (int k = 0; k < 4; ++k) {
+                    const int e = k < 2 ? f.L.legs[k].end : f.L.arms[k - 2].end;
+                    for (int x = body_bones_[j].parent; x >= 0; x = body_bones_[size_t(x)].parent) if (x == e) { f.below[k].push_back(int(j)); break; }
+                }
+            return f;
+        }();
+        build_fit::Limbs L = F.L;
+        for (int k = 0; k < 4; ++k) L.below[k] = F.below[k];
+        thread_local std::vector<glm::vec3> rest;
+        rest.resize(nb);
+        for (size_t i = 0; i < nb; ++i) rest[i] = body_bones_[i].head;
+        build_fit::fit_pose(std::span<glm::mat3>(body_R_.data(), nb), body_Pb_, std::span<const glm::vec3>(body_P_.data(), nb), rest,
+                            std::span<const glm::vec3>(g->data(), nb), L, t_build_fit->hand);
+    }
     // NO LIMB INSIDE A BODY OR WHAT IT TOUCHES (people/limb_guard.cpp): the pose's turns and joints corrected in place
     if (limb_guard_pending_) limb_guard_apply(body_Pb_, build, limb_guard_pending_);
     body_rows_.resize(nb * 3);
