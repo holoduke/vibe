@@ -7265,7 +7265,7 @@ The owner (2026-12-07): every person is to become a MetaHuman, and the animation
 and one woman in the game, next to the MakeHuman people, to compare: as the player's own body and as some of the NPCs.
 - **Licence rules** (the MetaHuman licence; the repo is public): raw exports (`C:/Users/gillis/dev/mh_raw/<name>`, made by
   the UE project's scripts outside the repo) and everything cooked from them never enter git. The cook lives in the repo,
-  its output in **`assets/people_mh/` (git-ignored)**; `tools/release/stage.sh` ships that folder when the tree has it,
+  its output in **`assets/people_mh/`** (in the repo since 2026-12-08, the four atlases via Git LFS); `tools/release/stage.sh` ships that folder when the tree has it,
   with `METAHUMAN_NOTICE.txt`. MetaHumans and pictures of them are never used to train or test an AI (motion-generator
   comparisons run on the old bodies). Without the folder (a public clone, a fresh worktree) nobody is a MetaHuman and the
   menu does not offer it.

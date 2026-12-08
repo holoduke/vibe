@@ -1,0 +1,23 @@
+# the MetaHuman cast (tools/character/make_mh_people.py): mh <identity> <who> - the identity is the skin atlas' tile
+mh 0 man
+mh 1 woman
+mh 2 mateo
+mh 3 celeste
+mh 4 trey
+mh 5 asha
+mh 6 sunita
+mh 7 isaiah
+mh 8 victor
+mh 9 jelena
+mh 10 lani
+mh 11 omari
+mh 12 tuya
+mh 13 walter
+mh 14 grace
+mh 15 dominic
+mh 16 vivian
+mh 17 orlando
+mh 18 jorge
+mh 19 etta
+mh 20 kelvin
+mh 21 zuri

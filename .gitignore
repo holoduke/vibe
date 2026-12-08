@@ -104,6 +104,6 @@ build_*/
 preview_*.png
 *.blend1
 
-# MetaHuman people (tools/character/make_mh_people.py): cooked from MetaHuman exports - NEVER in the repo (the MetaHuman
-# licence: the public repo carries only the cook script; a release ships the folder, tools/release/stage.sh)
-assets/people_mh/
+# MetaHuman people (tools/character/make_mh_people.py): the cooked files are in the repo (owner 2026-12-08:
+# free test game); the large atlases go through Git LFS (.gitattributes). Only the cook logs stay out.
+assets/people_mh/*.log
