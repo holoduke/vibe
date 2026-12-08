@@ -119,6 +119,7 @@ struct RaceCar {
     float job_t = 0.0f, wait_t = 0.0f, hit_cool = 0.0f;
     race::DriverOut out;               // what its driver wants now
     float s = 0.0f, d = 0.0f; bool on_line = false;
+    bool  jumped = false;              // its own physics was set somewhere new this frame (made, put back): no motion drawn across it
 };
 
 struct Pickup { int phase = 0; std::vector<glm::vec2> path; size_t seg = 0; glm::vec3 pos{0.0f}; float yaw = 0.0f, speed = 0.0f; int crew = -1, car = -1; float wait = 0.0f; glm::vec2 home{0.0f}; float home_yaw = 0.0f; };
@@ -531,7 +532,9 @@ void VulkanEngine::minigame_tick(float dt) {
             const glm::vec3 o = glm::vec3(JS(c).st.body * glm::vec4(JS(c).exit_left, 1.0f));
             P.car = -1; P.pos = o; P.pose = npc::Pose::Stand; P.shown = true;
         }
-        c.who = -1; c.sim.reset();
+        c.who = -1;
+        if (c.sim && !(c.J == jeep_ && jeep_->spawned)) { JeepState& J = JS(c); J.body_prev = J.st.body; jeep_place(J, J.st, 0.0f); }      // (standing from now on: drawn as standing - no motion left in its last frame's parts)
+        c.sim.reset();
         if (JS(c).net_owner == kFakeOwner) { JS(c).net_owner = 0; JS(c).net_driven = false; }
     };
     auto start_reset = [&]() {
@@ -638,7 +641,7 @@ void VulkanEngine::minigame_tick(float dt) {
         }
         const float yaw = yaw_of(dir);
         if (c.J == jeep_ && jeep_->spawned) { p.y = car_ground(p.x, p.z) + 0.35f; physics_->vehicle_teleport(p, -yaw); }
-        else if (c.sim) { p.y = g.G.at(p.x, p.z) + 0.25f; c.sim->teleport(glm::rotate(glm::translate(glm::mat4(1.0f), p), -yaw, glm::vec3(0, 1, 0))); }
+        else if (c.sim) { p.y = g.G.at(p.x, p.z) + 0.25f; c.sim->teleport(glm::rotate(glm::translate(glm::mat4(1.0f), p), -yaw, glm::vec3(0, 1, 0))); c.jumped = true; }
         else car_settle(JS(c), glm::vec3(p.x, 0.0f, p.z), -yaw);
         ++c.prog.resets;
         say("%s put back on the track at %.0f m (%s)", who_name(int(&c - g.car.data())), double(race::wrap(s - g.C.start_s, T.length)), why);
@@ -678,7 +681,7 @@ void VulkanEngine::minigame_tick(float dt) {
             c.sim->init(P, glm::rotate(glm::translate(glm::mat4(1.0f), p), -yaw_of(glm::vec2(f.x, f.z)), glm::vec3(0, 1, 0)));
             const float grip[4] = { kDirtGrip, kDirtGrip, kDirtGrip, kDirtGrip }, drag[4] = { kDirtDrag, kDirtDrag, kDirtDrag, kDirtDrag };
             c.sim->set_surface(grip, drag);
-            c.acc = 0.0f;
+            c.acc = 0.0f; c.jumped = true;
             J.net_owner = kFakeOwner; J.net_driven = true;
         }
         if (!phys && !c.sim) continue;
@@ -774,7 +777,17 @@ void VulkanEngine::minigame_tick(float dt) {
         for (int w = 0; w < 4; ++w) { const auto& Wh = K.wheel(w); J.st.wheel[w] = Wh.xf; J.st.wheel_contact[w] = Wh.contact; J.st.wheel_spin[w] = Wh.spin; J.st.wheel_slip[w] = Wh.slip; J.st.suspension[w] = Wh.len; }
         J.st.steer = K.steer(); J.st.rpm = K.rpm(); J.st.gear = K.gear(); J.st.shifting = K.shifting(); J.st.active = true; J.st.flex = K.flex();
         J.posed = true; J.brake_in = o.brake;
-        jeep_place(J, prev, dt);
+        // WHERE IT WAS DRAWN LAST FRAME (2026-12-08, the owner: "AI of dirt cars are ghosting, especially in the
+        // beginning"): the parts' motion is drawn from body_prev to body (castle_mesh.cpp prev_mvp: the motion vectors
+        // the upscaler and frame generation follow). Nothing set it for these cars - it stayed where car_settle had put
+        // the car on the grid, so every frame of the race said "it came here from its slot": the history was fetched
+        // from the grid and the cars were smeared and doubled, the worst near the start. Last frame's pose, as the
+        // shoved cars do (jeep.cpp cars_collide); none across a jump (made, put back on the track).
+        J.body_prev = c.jumped ? J.st.body : prev.body;
+        jeep_place(J, c.jumped ? J.st : prev, dt);
+        if (log_on() && g.M.phase == mg::Phase::Running && g.race_t < 8.0f && frame_number_ % 30 == 0)
+            say("  %s's car drawn moving %.2f m this frame at %.1f m/s (its step: %.2f m)", who_name(i), double(glm::distance(glm::vec3(J.st.body[3]), glm::vec3(J.body_prev[3]))), double(glm::length(J.st.velocity)), double(glm::length(J.st.velocity) * dt));
+        c.jumped = false;
         // (blows dent it as they dent the player's)
         // (one crash, one blow: the hardest fresh contact of the frame, and none for half a second after it)
         c.hit_cool = std::max(0.0f, c.hit_cool - dt);
@@ -922,6 +935,7 @@ void VulkanEngine::minigame_tick(float dt) {
             g.test_stage = 2; g.test_t = 0.0f;
         } else if (g.test_stage == 2) {
             if (g.M.phase == mg::Phase::Countdown && g.M.count_left < 2.4f) shot(0, "count");
+            if (g.M.phase == mg::Phase::Running && g.race_t > 1.6f) shot(4, "start");      // (the cars just off the grid: where they were drawn smeared - 2026-12-08)
             if (g.M.phase == mg::Phase::Running && g.race_t > 30.0f) shot(1, "mid");
             if (mode == "wreck" && g.M.phase == mg::Phase::Running && g.race_t > 25.0f) {
                 RaceCar& c = g.car[size_t(g.player_car)];
