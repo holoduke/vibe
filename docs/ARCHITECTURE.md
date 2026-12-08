@@ -7972,9 +7972,20 @@ All in the cook (`tools/character/make_mh_people.py`); no engine or shader chang
   Nadia has them too, lighter); `VIBE_NO_SKIN_BLUR=1` shows them as hard-edged shadow shapes. Not found; open. In the talk's
   shots (head up) they do not show. At a held `jawOpen` 1.0 the jaw's underside edge has a thin speckled dark line; in speech
   (jaw under ~0.6) it does not read.
-- **Her body**: in the talk she stands at the barman spot 0.5 m behind the counter's inner edge (`assets/beach/beach.nav`, x 8.25
-  vs the counter's 8.75); her hands rest in front of her belly at about the counter's height (1.08 m), not on it. Her height
-  against the counter is right (1.75 m, the counter at her hip).
+- **Her body**: her height against the counter is right (1.75 m, the counter at her hip). Her hands (2026-12-08, agent "nhands"):
+  the barman spots stood 0.34 m behind the inner edge of the counter's top (x 8.25 vs the top's 8.59, its boards at 8.75); on
+  her body the work clips put the wrists 0.28 - 0.46 m in front of the hips (the clips were made for 0.45: her arms reach
+  less), so half of the "on the top" frames had the hands in the air in front of the edge, and the plain stand of the talk
+  hung them in front of her belly. Now: every barman spot is 0.21 m behind the edge of the top it works on and its aim IS
+  that edge at the top's height (`make_beach.py` / `beach.nav`: x 8.38 at y -21.8 - clear of the blender - and -23.9 -
+  the cutting board under her hands; the back bar's 4.95 against its 0.97 m work top, which was 0.86 m off); feet 0.25 m
+  from the counter's boards, the belly about 5 cm from the top's edge. In the talk's plain stand (no clip, no gesture)
+  `npc_world.cpp` "THE BARTENDER'S HANDS ON THE COUNTER" lays both palms flat on the top, 0.10 m past the edge, 0.40 m apart
+  (the animator's hold layer; a gesture, the glass and the hand put out take them off). Hook `VIBE_LOG_BAR_HANDS=<n>`: her
+  feet, hips and wrists against her spot every n frames. Open: the first second of `wk_mix` and `wk_slice`'s right wrist
+  have the wrists 1 - 4 cm under the top's surface just past the edge on her body (the clip's 1.115 m is 1.04 - 1.07 on
+  hers: the retarget, the other session's); the rest of the serve was not looked at. Pictures
+  `build/trshot/nadiahands_before.png` / `_after.png` (working; the talk's two-shot).
 - Pictures: `build/trshot/nadia_mh_sheet.png` (MakeHuman / MetaHuman, the same frames of one line, and the approach), video
   `build/trshot/nadia_mh_talk.mp4` (five lines in close-up, with her voice laid in by the log's "voice ... from frame" lines).
 

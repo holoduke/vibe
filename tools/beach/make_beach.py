@@ -921,8 +921,13 @@ def bar():
             lathe('reed', (lx, ly, z + 2.351), [(0.05, 0.22), (0.17, 0.12), (0.2, 0.0)], 12, False, False)
             ball('bulb', (lx, ly, z + 2.4), 0.035, 8, 5)
             LIGHT((lx, ly, z + 2.3), 1)
-        # the bartender's places behind the counter, and where a guest stands at its end
-        SPOT('barman', (8.25, -21.6, z), (1, 0), (9.1, -21.6, z + CH)); SPOT('barman', (8.25, -24.3, z), (1, 0), (9.1, -24.3, z + CH)); SPOT('barman', (5.6, -20.0, z), (-1, 0), (4.6, -20.0, z + 1.0))
+        # the bartender's places behind the counter (her work clips: npc_world.cpp style 12), and where a guest stands at its end.
+        # The aim: the inner edge of the top she works on, at its height. (2026-12-08: her hips 0.21 m behind that edge - the
+        # clips put the wrists on the top 0.28 - 0.46 m in front of the hips; at 0.34 m, as before, half of it was in the air
+        # in front of the edge. The first place clear of the blender (her left hand), the second with the board under her hands;
+        # at the back bar its work top, 0.97 m.)
+        SPOT('barman', (CX0 - 0.16 - 0.21, -21.8, z), (1, 0), (CX0 - 0.16, -21.8, z + CH)); SPOT('barman', (CX0 - 0.16 - 0.21, -23.9, z), (1, 0), (CX0 - 0.16, -23.9, z + CH))
+        SPOT('barman', (BAR_X0 + 0.74 + 0.21, -20.0, z), (-1, 0), (BAR_X0 + 0.74, -20.0, z + 0.97))
         NODE('bar_in', (7.4, -22.0, z)); NODE('bar_n', (5.9, -18.6, z), 'bar_in'); NODE('bar_gate', (5.9, -15.4, z), 'bar_n'); NODE('a1', (12.0, -13.0, z), 'bar_gate', 'dn')
         NODE('a2', (12.0, -19.5, z), 'a1'); NODE('a3', (12.0, -22.0, z), 'a2'); NODE('a4', (12.0, -24.8, z), 'a3'); NODE('a5', (12.0, -30.5, z), 'a4')
         NODE('c15', (15.2, -22.0, z), 'a3'); NODE('c18', (18.4, -22.0, z), 'c15'); NODE('c20', (20.4, -22.0, z), 'c18')

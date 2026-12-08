@@ -2607,6 +2607,24 @@ void VulkanEngine::npc_pose(float dt) {
                 in.hold_curl[1] = 0.55f;
                 in.hold_halflife = 0.18f;
             }
+            // THE BARTENDER'S HANDS ON THE COUNTER while she talks in the plain stand (2026-12-08: they hung in front of
+            // her belly): the palms flat on the top, 0.10 m past its inner edge (her spot's aim: beach.nav), 0.40 m apart;
+            // a gesture of the line, the glass in her hand or the hand put out take them off.
+            if (v.style == 12 && !tp->clip && tp->gesture == 0) {
+                const glm::vec3 e = glm::vec3(inv * glm::vec4(v.aim, 1.0f));
+                if (-e.z > 0.1f && -e.z < 0.6f && e.y > 0.8f && e.y < 1.3f) {
+                    for (int hs = 0; hs < 2; ++hs) {
+                        if ((in.hold_hands & (1 << hs)) || (hs == 1 && (tp->cup || tp->reach))) continue;
+                        const float sx = hs ? 1.0f : -1.0f;
+                        in.hold_hands |= uint8_t(1 << hs);
+                        in.hold_grip[hs] = glm::vec3(0.20f * sx, e.y + 0.025f, e.z - 0.10f);
+                        in.hold_fingers[hs] = glm::normalize(glm::vec3(-0.35f * sx, 0.0f, -1.0f));
+                        in.hold_palm[hs] = glm::vec3(0.0f, -1.0f, 0.0f);
+                        in.hold_curl[hs] = 0.15f;
+                    }
+                    in.hold_halflife = 0.25f;
+                }
+            }
         }
         in.teleported = a.fresh_pose && !a.seated;
         in.lod = a.lod;
@@ -2817,6 +2835,25 @@ void VulkanEngine::npc_pose(float dt) {
                                    a.animator->debug().clip >= 0 ? rtx.clip(a.animator->debug().clip).name.c_str() : "none", double(a.animator->debug().clip_time),
                                    double(P(j[0]).y - P(j[2]).y), double(glm::length(glm::vec2(P(j[2]).x - P(j[0]).x, P(j[2]).z - P(j[0]).z))), double(P(j[1]).y - P(j[3]).y), double(glm::length(glm::vec2(P(j[3]).x - P(j[1]).x, P(j[3]).z - P(j[1]).z))), r.rf.model[3].x, r.rf.model[3].y, r.rf.model[3].z, vv ? vv->pos.x : 0.0f, vv ? vv->pos.y : 0.0f, vv ? vv->pos.z : 0.0f, vv ? int(vv->hidden) : -1, vv ? int(vv->car) : -1, vv ? int(vv->seat) : -1);
                     }
+                }
+            }
+            // VIBE_LOG_BAR_HANDS=<n>: every n frames, the beach bar's bartender (style 12): where the feet, the hips and the
+            // wrists are in the world, the hips' and wrists' reach in front of the feet, what plays (her hands against the counter)
+            if (static const int lbh = std::getenv("VIBE_LOG_BAR_HANDS") ? std::max(1, std::atoi(std::getenv("VIBE_LOG_BAR_HANDS"))) : 0;
+                lbh > 0 && frame_number_ % uint64_t(lbh) == 0 && r.view >= 0 && size_t(r.view) < npc_views_.size() && npc_views_[size_t(r.view)].style == 12) {
+                const auto& rig = a.animator->set().runtime->rig();
+                const auto M = a.animator->model();
+                const int j[5] = { rig[anim::Role::Hips], rig[anim::Role::LeftHand], rig[anim::Role::RightHand], rig[anim::Role::LeftFoot], rig[anim::Role::RightFoot] };
+                bool ok = true; for (int q : j) ok = ok && q >= 0 && size_t(q) < M.size();
+                if (ok) {
+                    auto W = [&](int q) { return glm::vec3(r.rf.model * M[size_t(q)][3]); };
+                    const glm::vec3 o(r.rf.model[3]), f = glm::normalize(-glm::vec3(r.rf.model[2]));
+                    auto fw = [&](const glm::vec3& p) { return double(glm::dot(p - o, f)); };
+                    const auto& rtx = *a.animator->set().runtime;
+                    log::infof("[bar-hands] body %u at (%.2f %.2f %.2f) fwd (%.2f %.2f): %s at %.2f s; hips %.2f up %.2f fwd; wrist L %.2f up %.2f fwd, R %.2f up %.2f fwd; feet %.2f / %.2f fwd",
+                               a.id, double(o.x), double(o.y), double(o.z), double(f.x), double(f.z),
+                               r.in.action_clip >= 0 ? rtx.clip(r.in.action_clip).name.c_str() : "the plain stand", double(r.in.action_time),
+                               double(W(j[0]).y - o.y), fw(W(j[0])), double(W(j[1]).y - o.y), fw(W(j[1])), double(W(j[2]).y - o.y), fw(W(j[2])), fw(W(j[3])), fw(W(j[4])));
                 }
             }
             // (VIBE_LOG_NPC: at the bar, where the clip had the wrists against the counter - in front of its edge, over its top - and how much the rest layer moved them)
