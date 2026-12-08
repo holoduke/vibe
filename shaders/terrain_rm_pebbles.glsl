@@ -261,19 +261,35 @@ vec2 track_soil(vec2 p) {
 #else
     if (pfx_trk.d.trk_on < 0.5) return vec2(0.0);
     vec2 uv = (p - vec2(pfx_trk.d.trk_x, pfx_trk.d.trk_z)) * (1.0 / 64.0);
-    // (the window's last 2 m fade out: the ruts do not end on a ruled line where the window has moved on)
-    float e = smoothstep(0.3, 2.0, min(min(uv.x, uv.y), 1.0 - max(uv.x, uv.y)) * 64.0);
+    // (the window's last 8 m hand over to the tiles: the ruts do not end on a line where the window has moved on.
+    //  2026-12-08: was 2 m - with the tiles' rut pressed DOWN beyond it, which the displacement cannot draw, the berms
+    //  stood up out of flat ground as the window came near: the owner's "displacement ... popping in")
+    float e = smoothstep(0.3, 8.0, min(min(uv.x, uv.y), 1.0 - max(uv.x, uv.y)) * 64.0);
     vec2 fine = e > 0.0 ? textureLod(u_tracks, uv, 0.0).zw : vec2(0.0);
     if (e >= 1.0) return fine;
     // [marks2 2026-12-05] beyond the fine window, the world's tiles (track_coarse.comp: 64 m tiles of 25 cm texels, the wear
     // alone): the marks stay in the world for their fade time; near the fine window's edge the two are blended
     float wc = 0.0;
-    {
-        ivec2 tl = trk_tile(p);
-        int slot = trk_tile_slot(trk_table.e[trk_table_index(tl)], tl);
-        if (slot >= 0) wc = trk_tile_wear(u_trk_pool, slot, tl, p);
+    ivec2 tl = trk_tile(p);
+    int slot = trk_tile_slot(trk_table.e[trk_table_index(tl)], tl);
+    if (slot >= 0) wc = trk_tile_wear(u_trk_pool, slot, tl, p);
+    // THE TILES' RELIEF (2026-12-08, the owner: "the tire marks in dirt have displacement with a too-close distance cut-off.
+    // you see it popping in"). Beyond the fine window the tiles gave the rut as a depth (negative height) - the screen-space
+    // displacement only raises the ground, so there it drew nothing and the ruts' berms appeared ~30 m out. Now the tiles
+    // give the SAME shape as the fine window (track_rim.comp: kTrkBermGain x max(blur(depth) - depth, 0)): the blur from
+    // a ring of four taps 30 cm round the place (the tiles' 25 cm texels, bilinear - about the fine window's 25 cm
+    // Gaussian), in the same tile (its edge clamps). Only in a tile that holds marks, so the cost is on tyre marks alone.
+    // Out to the displacement's reach (kSsdmReach), where the berms now fade with the displacement itself.
+    float rel = 0.0;
+    if (slot >= 0 && distance(p, vec2(pfx_trk.d.trk_x, pfx_trk.d.trk_z) + 32.0) < 96.0) {      // (the relief is drawn within 80 m of the eye only)
+        const float r = 0.30;
+        float w1 = trk_tile_wear(u_trk_pool, slot, tl, p + vec2(r, 0.0)), w2 = trk_tile_wear(u_trk_pool, slot, tl, p - vec2(r, 0.0));
+        float w3 = trk_tile_wear(u_trk_pool, slot, tl, p + vec2(0.0, r)), w4 = trk_tile_wear(u_trk_pool, slot, tl, p - vec2(0.0, r));
+        float d0 = track_soil_depth(wc);
+        float bl = (d0 + track_soil_depth(w1) + track_soil_depth(w2) + track_soil_depth(w3) + track_soil_depth(w4)) * 0.2;
+        rel = kTrkBermGain * max(bl - d0, 0.0);
     }
-    return mix(vec2(wc, -track_soil_depth(wc)), fine, e);
+    return mix(vec2(wc, rel), fine, e);
 #endif
 }
 float foot_prints(vec2 p);

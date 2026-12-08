@@ -1039,7 +1039,8 @@ void VulkanEngine::post_fx_tracks(VkCommandBuffer cmd, const std::vector<glm::ve
         const float t = anim_time_;
         glm::vec2 fwd(-current_frame_view_.view[0][2], -current_frame_view_.view[2][2]);
         fwd = glm::dot(fwd, fwd) > 1e-6f ? glm::normalize(fwd) : glm::vec2(0.0f, -1.0f);
-        const glm::vec2 c = glm::vec2(eye.x, eye.z) + fwd * 9.0f;      // (the camera is held in a test)
+        static const float ahead = [] { const char* e = std::getenv("VIBE_TEST_TRACKS_AHEAD"); return e ? float(std::atof(e)) : 9.0f; }();      // VIBE_TEST_TRACKS_AHEAD=<m>: the made-up car's circle that far ahead of the camera (9; 38 puts it across the fine window's edge)
+        const glm::vec2 c = glm::vec2(eye.x, eye.z) + fwd * ahead;      // (the camera is held in a test)
         const float a = t * 0.9f;
         const glm::vec2 pos = c + 4.5f * glm::vec2(std::cos(a), std::sin(a));
         const glm::vec2 fw(-std::sin(a), std::cos(a)), rt(-fw.y, fw.x);

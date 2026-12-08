@@ -7318,6 +7318,41 @@ and one woman in the game, next to the MakeHuman people, to compare: as the play
   RULE: never turn a world-anchored pattern by a time-varying angle - a slow veer about a far origin is fast motion.
   Hook: `VIBE_TEST_ANIM_FROM=<s>` - the animation clock reads that at the first frame and runs on (a long play without playing;
   1900 lands on the veer's fastest minute). Pictures: `build/trshot/water_river_before/after.png` + `.mp4` (t = 1900 - 1940 s).
+- **The beach's breakers: sets, crests that end, a break that peels (2026-12-08; the owner at the beach bar: "sometimes waves
+  connect suddenly over a wide area. also the sides have a hard border. make it really like the reference game")**. THE CAUSE:
+  `water_surf.glsl su_at` ran every front as ONE crest along the whole coast at the same height (only the four fronts' 0.6 - 1
+  pick varied it), and a front's place, shoaling and break go by the depth - on the bay's even 1 in 20 slope the depth is the
+  same all along the beach, so a front rose out of the sea and broke along its whole length in the same instant, and ended
+  where the shelf sank away (`beach_shore.glsl`'s end blend), along a line. THE FIX (`su_wave`, `su_deep_k`, `SuPl`):
+  each wave (n its cycle, j its front) has its place in a SET (m = 4 n + j, one every 5 s; groups of seven, 0.55 - 1.15 of
+  the height), its own CREST along the coast (value noise of ~90 m cells at an offset of its own, cut at a level its set
+  picks: a set's waves are long crests with few gaps, a lull's short pieces; a crest's end tapers to a seventh over 20 - 40 m)
+  and its own outer edge (0.8 - 1.2 x the zone's width). The height along a crest varies, so it breaks first where it is
+  highest (deeper water) and the break runs along the crest toward its ends - it PEELS (no code for the peel: it is the
+  breaking rule on an uneven crest). Small waves (crest ends, lulls) break with little white (`ws`); the deep water's limit
+  for fronts wanders 0.7 - 1.3 along the coast (no straight end). All per-wave numbers are made ONCE a pixel in `su_place`
+  (a struct `SuPl` now; every caller passes the same clock, `scene.water_params.w`) - the hit's search calls `su_at` many
+  times a pixel. CPU twin moved to `engine/surf_wave.h` (`surf::eta`; `water_fx.cpp surf_eta` calls it), tests
+  `tests/test_surf.cpp` `[water]` (crests end, sets, the break's place differs by > 8 m along a crest, the deep limit wanders,
+  finite / none off the zone). COST (1280 x 720, RTX 4080, the bay view): the whole surf 0.15 ms of the water pass + 0.03 of
+  the hit + 0.02 of the sea's grid (against `VIBE_NO_SURF=1`); the old surf was not measured in the same view.
+  Pictures: `build/trshot/water_beach_before_*.png` / `water_beach_after_*.png`, clips `water_beach_before.mp4` /
+  `water_beach_after.mp4` (15 s, real time). NOT DONE: the crests are still straight where the bed is (an even slope gives
+  straight depth lines - no bar or rip channel in the bay's bed); the dark strip of wet sand under the swash at the waterline
+  is as before; foam does not drift along the beach (no longshore current); the reference game's look was not compared side
+  by side.
+- **Tyre marks: no displacement popping in (2026-12-08; the owner: "the tire marks in dirt have displacement with a too-close
+  distance cut-off. you see it popping in")**. THE CAUSE (`terrain_rm_pebbles.glsl track_soil`): the ruts' RELIEF (the berms
+  the screen-space displacement draws; it can only raise ground) exists only in the fine window round the eye (64 m, so
+  32 m ahead along an axis); beyond it the world's tiles gave the rut as a DEPTH (negative), which the displacement cannot draw,
+  and the handover was 2 m wide - the berms stood up out of flat ground as the window came near. THE FIX: the tiles give the
+  same shape as the fine window (`track_rim.comp`'s gain x max(blur(depth) - depth, 0); the blur from a ring of four taps 30 cm
+  round the place, the tiles' 25 cm texels bilinear), only in a marked tile within 96 m of the eye; the handover is 8 m wide.
+  The ruts now fade with the displacement itself (full to 36 m, none at 48 m: `kSsdmReach`, ssdm.cpp). Hook
+  `VIBE_TEST_TRACKS_AHEAD=<m>` puts `VIBE_TEST_TRACKS`'s made-up car further ahead (34: its ring crosses the window's edge).
+  Pictures: `water_marks_before/after.png`, `water_marks_compare.png` (top before, bottom after: the far arc of the ring
+  now has its berms). Cost: the ground pass 0.28 ms in that view, the extra taps only on marked tiles beyond the window (not
+  isolated). Not checked: a real drive with the chase camera; the displacement's own 36 - 48 m fade is unchanged.
 
 ## The clip audit and the cook's clean-ups (2026-12-08, agent "animpol")
 The owner: "make the animations perfect"; "when people take a seat they turn a full circle sometimes. same when they stand up".
