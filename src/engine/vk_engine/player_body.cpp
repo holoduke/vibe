@@ -1349,8 +1349,8 @@ PersonLook people_look(uint32_t person, uint8_t dress) {
     // the street and the bar, the offices, the airfield) and of their sex. people_mh 1 (the default): everybody at the beach
     // and half the civilians, office people and technicians elsewhere; 2 all but uniforms; 0 nobody. Each wears the outfit
     // its identity was made in, the tinted garments in the colours drawn above; its own hair and its colour; drawn as tall
-    // as it was made. Soldiers, medics and quarry workers keep their uniforms (MakeHuman); so does the bartender, whom the
-    // player talks to: her lip sync is made for the MakeHuman heads' face shapes (a MetaHuman's come in stage 4).
+    // as it was made. Soldiers, medics and quarry workers keep their uniforms (MakeHuman). The bartender, whom the player
+    // talks to, is her own identity (nadia, place "bartender") and nobody else's.
     if (const int mode = g_mh_mode; mode > 0 && d != npc::Dress::Soldier && d != npc::Dress::Medic && d != npc::Dress::Worker) {
         const uint32_t hm = ((person * 0xC2B2AE35u) ^ 0x27d4eb2fu) >> 9;
         const uint32_t lk = (person - 1u) & 0xFFu;
@@ -1358,8 +1358,9 @@ PersonLook people_look(uint32_t person, uint8_t dress) {
         const uint32_t place = d == npc::Dress::Beach ? (staff ? mhp::kBeachStaff : mhp::kBeach)
                              : d == npc::Dress::Office ? mhp::kOffice
                              : (d == npc::Dress::Technician || d == npc::Dress::Garrison) ? mhp::kTech : mhp::kCivil;
-        // VIBE_MH_BARTENDER=1: the bartender is the MetaHuman made for her (the identity with "places bartender", nadia); without it she stays MakeHuman
-        static const bool kMhBar = std::getenv("VIBE_MH_BARTENDER") && std::atoi(std::getenv("VIBE_MH_BARTENDER")) != 0;
+        // The bartender is the MetaHuman made for her (the identity with "places bartender", nadia) - the default since
+        // 2026-12-08 (agent "nadia": her lip sync on the MetaHuman face).
+        static const bool kMhBar = !std::getenv("VIBE_MH_BARTENDER") || std::atoi(std::getenv("VIBE_MH_BARTENDER")) != 0;      // VIBE_MH_BARTENDER=0: the bartender stays MakeHuman (by default she is her MetaHuman, nadia)
         const bool pick = talker ? kMhBar : (mode >= 2 || d == npc::Dress::Beach || hm % 2u == 0u);
         const uint32_t hi = ((person * 0x27d4eb2fu) ^ 0x165667b1u) >> 11;
         int k = pick ? mhp::pick_identity(g_mh_cast, g_mh_live, talker ? mhp::kBartender : place, L.female, hi) : -1;

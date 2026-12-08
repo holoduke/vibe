@@ -1001,7 +1001,7 @@ struct GameSettings {
         bool  third_person_strafe = true; // ... the body always faces the view and points the weapon at the crosshair (off: it faces the way it walks)
         // METAHUMANS (2026-12-08, stage 1; engine/mh_people.h - only when assets/people_mh is there, the cook's git-ignored folder)
         int   player_mh        = 0;       // the player's own body: 0 the soldier, 1 the MetaHuman man, 2 the MetaHuman woman (others see it: net PlayerState::body)
-        int   people_mh        = 1;       // people who are MetaHumans: 0 nobody, 1 most (everybody at the beach and its bar but the bartender, half the civilians, office people, technicians), 2 all but uniforms and the bartender
+        int   people_mh        = 1;       // people who are MetaHumans: 0 nobody, 1 most (everybody at the beach and its bar - the bartender as her own identity, nadia -, half the civilians, office people, technicians), 2 all but uniforms
         bool  weapons_enabled  = true;    // the player can shoot / call airstrikes
         // The minimap (bottom left, over the health panel; ui/ui_map.cpp; M opens the full map whatever this says).
         bool  minimap          = true;
