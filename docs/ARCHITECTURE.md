@@ -7464,3 +7464,13 @@ Details, numbers and what is left: docs/animation/actions.md "The clip audit".
   `VIBE_RM_SKIP=402653184`, blue) it fires on a few hundred pixels at the rock pillars (`rk2_cp1d.png`). Cost (1280 x 720,
   render scale 0.5, RTX 4080, one run each): deferred 0.35 -> 0.37 ms, ground 0.33 -> 0.34 ms. The far shadow ray's
   switch to a closest hit (the item above) was not measured on its own.
+- **Looked at, not changed (2026-12-08, agent "rocks2"): rocks under ray reconstruction at a fair resolution.** The same
+  pillars (`171.2 33 377.2`) at 1920 x 1080 with the owner's settings (render scale 0.5, so 960 x 540 in - the owner's
+  window is 1978 x 1112), orbits of 9 m at 20 and 60 degrees a second, motion blur off to see the surface: RR on and off
+  are nearly the same picture, frame for frame (`rk2_orbit_1080_rr_on_vs_off.mp4`, left on; crops `rk2_ob20z.png`,
+  `rk2_ob_strips.png`, `rk2_of_cmp.png`). The smear of the first look was RR at 640 x 360 in (a 1280 x 720 test window).
+  Guide experiments in `rr_guides.comp` (one orbit each, not kept): the lit colour as the albedo guide, the geometric
+  normal from depth instead of the shaded one, no specular albedo and roughness 1 - none changed the rock visibly, so
+  the guides were left as they are. NOT checked: frame generation (`dlss_fg = 1` in the owner's settings; the test
+  pictures are the rendered frames, never the generated ones in between - artifacts only on screen while turning would
+  come from there), a camera that turns in place, the cliff walls close up.
