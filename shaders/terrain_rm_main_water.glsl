@@ -218,7 +218,7 @@
                     //  light and dark stripes with straight edges. Now down the wind, 3 : 1, a soft rim, and
                     //  calmer only to 0.6 of the waves. VIBE_OLD_SEA_STRIPES=1: as before.)
                     if (SW_ON(1048576)) {
-                        vec2 wa = scene.water_wind.xy;
+                        vec2 wa = kWaterAxis;       // (2026-12-08: the fixed axis, not the veering wind - scene_ubo.glsl kWaterAxis)
                         vec2 wqn = vec2(dot(wpos.xz, wa), dot(wpos.xz, vec2(-wa.y, wa.x)));
                         float sl = noise2(wqn * vec2(0.0018, 0.0055) + 21.0) * 0.7 + noise2(wqn * vec2(0.006, 0.017) + 5.0) * 0.3;
                         slick_k = mix(0.60, 1.0, smoothstep(0.22, 0.62, sl));
@@ -2615,7 +2615,7 @@
                     fold_foam  = smoothstep(0.70 - 0.55 * A, 1.02 - 0.50 * A, lace + 0.22 * fizz) * smoothstep(0.08, 0.32, A) * 0.92;
                     far_foam   = cov > 1e-4 ? smoothstep(thr, thr + 0.08, tex) * smoothstep(0.35, 0.65, lace) * 0.7 : 0.0;
                     fold_foam  = max(fold_foam * (1.0 - far_k), far_foam * far_k);
-                    vec2  wa = scene.water_wind.xy, wc = vec2(-wa.y, wa.x);
+                    vec2  wa = kWaterAxis, wc = vec2(-wa.y, wa.x);      // (2026-12-08: fixed axis - scene_ubo.glsl kWaterAxis)
                     vec2  q = vec2(dot(wpos.xz, wa), dot(wpos.xz, wc)) - vec2(dot(dr, wa), dot(dr, wc)) * 0.3;
                     // (the pixel across the wind: the mean of its size and its grazing stretch - the full stretch
                     //  widened every line seen across the wind into a veil)
@@ -2629,7 +2629,7 @@
                     rows *= rk * smoothstep(0.26, 0.58, lace) * (0.55 + 0.45 * smoothstep(0.35, 0.65, tex));
                     fold_foam = max(fold_foam, rows);
                 } else {
-                    vec2  wa = scene.water_wind.xy, wc = vec2(-wa.y, wa.x);
+                    vec2  wa = kWaterAxis, wc = vec2(-wa.y, wa.x);      // (2026-12-08: fixed axis - scene_ubo.glsl kWaterAxis)
                     vec2  q = vec2(dot(wpos.xz, wa), dot(wpos.xz, wc)) - vec2(dot(dr, wa) * 0.3, 0.0);
                     q.y += 9.0 * (noise2(q * vec2(0.004, 0.02)) - 0.5);      // (lanes wander: seen down the wind, straight ones were ruled vertical lines on the screen)
                     float st = 0.6 * noise2(vec2(q.x * 0.02, q.y * 0.9)) + 0.4 * noise2(vec2(q.x * 0.05, q.y * 2.2) + 7.0);

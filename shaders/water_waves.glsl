@@ -137,9 +137,18 @@ vec4 ww_fft_slope_var_sea(vec2 p, vec2 gx, vec2 gy, vec4 w, float dist) {
 // across it, carried with the current as the caller's two phases do) so that their waves run
 // DOWN the current instead of with the wind - the spectrum's wind axis is put along the course.
 // ax: the way the water runs (world, unit); gx, gy: the footprint (world). Slope back in world x z.
+// THE FRAME DOES NOT TURN WITH THE WIND (2026-12-08, agent "water"; the owner: "the river shader has a wave effect that is
+// moving super quickly ... sideways ... not always like that. it changes over time. the direction too"). The frame used to be
+// put on the LIVE wind's axis (scene.water_wind.xy). That axis veers all the time (environment.cpp water_wind_now: up to
+// 0.01 rad/s), and fp.x is metres down the WHOLE course - 1 - 2 km by the lower river and the stream: turning a point 1.5 km
+// from the frame's origin by 0.01 rad/s moves it 15 m/s, so the cascades raced sideways across the water, faster or slower,
+// one way then the other, as the veer went. Now the frame sits on the FIXED axis kWaterAxis (scene_ubo.glsl, the wind's
+// mean way): nothing in it turns, the waves run down the course at the spectrum's own speed. The spectrum itself still
+// follows the live wind, so its waves run within the veer (about +-25 degrees) of the current. RULE: never turn a pattern
+// by a time-varying angle about a far origin (a kilometre lever turns any slow veer into fast motion).
 vec3 ww_fft_slope_flow(vec2 fp, vec2 ax, vec2 gx, vec2 gy, vec4 w) {
     vec2 ay = vec2(-ax.y, ax.x);
-    vec2 wd = scene.water_wind.xy, wp = vec2(-wd.y, wd.x);
+    vec2 wd = kWaterAxis, wp = vec2(-wd.y, wd.x);
     vec2 p  = fp.x * wd + fp.y * wp;                                   // frame -> the cascades' own place
     vec2 fx = vec2(dot(gx, ax), dot(gx, ay)), fy = vec2(dot(gy, ax), dot(gy, ay));
     vec3 s = ww_fft_slope(p, fx.x * wd + fx.y * wp, fy.x * wd + fy.y * wp, w);

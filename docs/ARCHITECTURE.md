@@ -7290,3 +7290,22 @@ and one woman in the game, next to the MakeHuman people, to compare: as the play
   first-person hands are the MetaHuman's on the soldier's grip (not refitted); no face shapes, no wrinkle maps (the jaw,
   eyes and lids move; the bartender stays a MakeHuman person in mode 1 for her lip sync); one outfit (T-shirt and shorts);
   foot IK, seats, holds and the limb guard's shapes not measured clip by clip on the new bodies; bodies' correctives folded.
+
+## Water round (2026-12-08, agent "water"): the river's racing waves, the beach's breakers, tyre-mark relief
+
+- **The river's waves raced sideways (2026-12-08; the owner: "a wave effect that is moving super quickly ... sideways ... not
+  always like that. it changes over time. the direction too")**. THE CAUSE: a KILOMETRE LEVER. The river's and the stream's
+  wind-sea cascades (`water_waves.glsl ww_fft_slope_flow`) are laid in the course's frame - metres down the WHOLE course, 1 - 2 km
+  on the lower river - and that frame was turned onto the LIVE wind's axis (`scene.water_wind.xy`), which veers all the time
+  (`environment.cpp water_wind_now`: up to 0.01 rad/s, the rate itself swinging and changing sign over minutes). Turning a point
+  1.5 km from the frame's origin by 0.01 rad/s moves it 15 m/s: the ripples slid sideways across the water, faster, slower, one
+  way then the other. Not the clock (`anim_time_` wraps at 3600 s; every phase that uses it has a period that divides 3600, and
+  its float spacing there is 0.2 ms). THE SAME BUG elsewhere, fixed with it: the sea's swell (`terrain_rm_water.glsl wt_swell` +
+  its CPU twin `water_fx.cpp water_swell_height` - 3 km out at the beach: up to 30 m/s sideways, its crests reversing), the
+  lakes' wave trains (`waterNormal`), the sea's slicks and wind rows (`terrain_rm_main_water.glsl`). THE FIX: those patterns are
+  laid along `kWaterAxis` (`scene_ubo.glsl`; CPU twin in `water_fx.cpp`), FIXED - the wind's mean way, 0.337 rad. The FFT
+  spectrum still follows the live wind (it rotates amplitudes of fixed wave vectors: no lever), so the river's waves run within the
+  veer (~+-25 degrees) of the current. Pure translations (`water_drift`, the wind summed over time) were never a problem.
+  RULE: never turn a world-anchored pattern by a time-varying angle - a slow veer about a far origin is fast motion.
+  Hook: `VIBE_TEST_ANIM_FROM=<s>` - the animation clock reads that at the first frame and runs on (a long play without playing;
+  1900 lands on the veer's fastest minute). Pictures: `build/trshot/water_river_before/after.png` + `.mp4` (t = 1900 - 1940 s).

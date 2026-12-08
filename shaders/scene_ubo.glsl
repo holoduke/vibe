@@ -268,6 +268,12 @@ layout(set = 0, binding = 0) uniform SceneUBO {
 } scene;
 
 #define SW_ON(bit) ((int(scene.water_wet.x + 0.5) & (bit)) != 0)
+// The water's FIXED pattern axis (2026-12-08): the wind's mean way (environment.h water_wind's default, 0.337 rad from +x
+// toward +z; CPU twin water_fx.cpp kWaterAxis). Patterns laid along the wind in WORLD coordinates (the swell's crests, the
+// sea's slicks and wind rows, the lakes' wave trains, the river's cascades) take this, not scene.water_wind.xy: the live
+// wind veers (up to 0.01 rad/s) and turning a world-anchored pattern about the world's origin moves a point r metres out by
+// r x the veer's rate - 30 m/s at the beach 3 km out: patterns raced sideways and turned round as the wind veered.
+const vec2 kWaterAxis = vec2(0.94375, 0.33063);
 
 // The "shading test" (Graphics tab; gfx_quality.cpp apply_shade_test): measuring switches.
 // A part that is "flat" is its own colour times one light for the whole picture - no

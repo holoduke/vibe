@@ -238,8 +238,9 @@ vec3 lakeWaterNormal(vec2 worldXZ, float uv_scale, float strength,
 
 vec3 waterNormal(vec2 worldXZ, float t, float strength, float scale) {
     // Wind axis biased on +X — most lakes have a dominant direction.
-    // (the weather's wind: scene.water_wind; the cross trains keep their angles to it)
-    vec2 wind  = scene.water_wind.xy;
+    // (the wind's mean way, kWaterAxis - scene_ubo.glsl: the live wind's veer turned these trains about the world's origin
+    //  and sent them sideways; the cross trains keep their angles to it)
+    vec2 wind  = kWaterAxis;
     vec2 cross1 = vec2(0.7071 * (wind.x + wind.y), 0.7071 * (wind.y - wind.x));
     vec2 cross2 = vec2(-0.5 * wind.x - 0.85 * wind.y, 0.85 * wind.x - 0.5 * wind.y) / 0.9862;
 
@@ -435,7 +436,7 @@ float wt_swell_noise(vec2 x) {
     return abs(s * 1.032258);
 }
 vec3 wt_swell(vec2 x, float t) {
-    vec2 wd = scene.water_wind.xy;
+    vec2 wd = kWaterAxis;       // (2026-12-08: not the live wind - its veer turned the crests about the world's origin, 3 km off at the beach: scene_ubo.glsl kWaterAxis)
     float n = wt_swell_noise(x);
     float h = 0.0;
     vec2 g = vec2(0.0);

@@ -307,7 +307,10 @@ float VulkanEngine::water_swell_height(float x, float z) const {
     const float kf = fft_b > 0.0f ? sea_k * std::min(dk, glm::smoothstep(0.0f, 1.0f, depth / (0.5f + 3.0f * fft_b))) : 0.0f;
     const float hf = kf > 0.0f ? kf * water_fft_height(x, z) : 0.0f;
     if (k <= 0.0f) return hf + su;
-    const glm::vec2 wd(W.x, W.y), p(x, z);
+    // (2026-12-08: the crests on the FIXED axis kWaterAxis, not the veering wind W.xy - shaders/scene_ubo.glsl kWaterAxis: the
+    //  veer turned them about the world's origin, sideways at up to 30 m/s by the beach 3 km out)
+    constexpr glm::vec2 kWaterAxis(0.94375f, 0.33063f);
+    const glm::vec2 wd = kWaterAxis, p(x, z);
     const float t = anim_time_;
     const float n = swell_noise(p, env_->water_drift);
     float h = 0.0f;

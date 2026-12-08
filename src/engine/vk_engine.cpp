@@ -949,7 +949,9 @@ void VulkanEngine::run(const RunOptions& opts) {
               if (gm_at >= 0 && frame_number_ == uint64_t(gm_at)) gpu_map_selftest(); }
             cpuprof::end_frame();
             CPU_SCOPE("loop-tail");       // (what follows belongs to the next frame's time: logs, the quality steps)
-            anim_time_ = static_cast<float>(std::fmod(glfwGetTime(), 3600.0));
+            { static const char* af = std::getenv("VIBE_TEST_ANIM_FROM");      // VIBE_TEST_ANIM_FROM=<seconds>: the animation clock reads that at the first game frame and runs on (a long play's water, wind and clouds without playing an hour)
+              static const double from = af ? std::atof(af) - glfwGetTime() : 0.0;
+              anim_time_ = static_cast<float>(std::fmod(glfwGetTime() + from, 3600.0)); }
             // VIBE_TEST_ANIM_TIME=<seconds>: the animation clock stands still at that time (water,
             // wind, clouds the same in every capture: pictures of two builds can be compared).
             { static const char* at = std::getenv("VIBE_TEST_ANIM_TIME"); if (at) anim_time_ = static_cast<float>(std::atof(at)); }
