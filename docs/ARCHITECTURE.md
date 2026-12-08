@@ -7945,6 +7945,39 @@ All in the cook (`tools/character/make_mh_people.py`); no engine or shader chang
 - **Open**: her lip sync on the MetaHuman face (the other session); the switch becomes the default (and the exception goes) when
   that is in; the `.rig`'s hair colour is the groom's melanin as cooked (0.5 / 0.3).
 
+## Nadia speaks as a MetaHuman (2026-12-08, agent "nadia")
+- **The default now**: the bartender is identity 22 ("nadia") unless `VIBE_MH_BARTENDER=0` (`player_body.cpp people_look`, the
+  talker's pick; her files missing or `people_mh 0`: the MakeHuman woman as before).
+- **What was checked in a real talk** (`VIBE_TEST_TALK`, `VIBE_TEST_TALK_CLOSE`, bursts of every frame): the `.face` curves drive
+  her `.qfm` shapes through the same 72 weights (ARKit 52 + tongue 16 by name, `face_curve.h weight_index`) - jaw, lips, p / b / m
+  sealed by mouthClose, f / v, o / u rounding, the tongue in the open mouth, the mouth's inside dark (material 17), the lid bones
+  blink (the MetaHuman head is skinned to `*UpperLid` / `*LowerLid` like the old heads), the mood's emotion under the line.
+  The camera: her eyes at 1.636 m (her `.rig`), the close-up's lens 4 cm under them; the clear-view search (`film_shot.h`)
+  finds her face on every cut (0 of 6 rays blocked at the counter's middle).
+- **Mouth too small on soft lines**: the curves are solved on the network's own face; on her shapes (each unit at the rig's
+  full range) "Hello stranger" (jawOpen 0.33 at most, 0.08 on average) hardly parted the lips. `face_curve.h talk_gain_mh`
+  lifts the line's own weights (not the mood's) on a MetaHuman head only: jawOpen `1.2 j^0.8` (0.1 -> 0.19, 0.6 -> 0.80),
+  mouthClose in the same ratio (the rig's mouthClose is "lips together over an open jaw"), lower lip down x1.25, upper lip up and
+  funnel / pucker x1.15 (`face_morph.cpp`; test `[voice]`). On her head alone (the identity of place `bartender`): the rest of
+  the cast is being recooked by the other session; the MakeHuman heads are unchanged.
+- **Brown blots beside her nose in a laugh**: the `.qfm` normal deltas. The cook (`mh_face_shapes.py bake_level`) turns each
+  normal as the rig's coarser DNA mesh turns and then multiplies the delta by the unit's gain (`KEY_GAIN`, cheekSquint x1.5):
+  at the cheeks 10 - 50 degrees off the normals of the moved cooked mesh itself (measured against normals made from its own
+  triangles). Her normal deltas are left out (`face_morph.comp` `nscale` 0, from `face_morph.cpp`): the moved skin keeps its
+  rest normals - clean in a laugh, jawOpen and the visemes. `VIBE_MH_FACE_NORMALS=1`: as cooked. The right fix is in the cook:
+  the deltas from the cooked mesh's own triangles after the move (and the gain on positions only).
+- **Teeth**: the rig's teeth picture read olive in the bar's warm close-up light: 40 % of its colour taken out (`people.glsl`).
+- **Not lip sync, seen while looking**: dark smears on her cheeks and jaw when her head is bowed over the counter under the sun -
+  there with `VIBE_NO_FACE_SHAPES=1`, `VIBE_NO_BODY_RT=1`, `VIBE_NO_PEOPLE_CAPS=1`, `VIBE_LP_CONTACT=0` alike (the MakeHuman
+  Nadia has them too, lighter); `VIBE_NO_SKIN_BLUR=1` shows them as hard-edged shadow shapes. Not found; open. In the talk's
+  shots (head up) they do not show. At a held `jawOpen` 1.0 the jaw's underside edge has a thin speckled dark line; in speech
+  (jaw under ~0.6) it does not read.
+- **Her body**: in the talk she stands at the barman spot 0.5 m behind the counter's inner edge (`assets/beach/beach.nav`, x 8.25
+  vs the counter's 8.75); her hands rest in front of her belly at about the counter's height (1.08 m), not on it. Her height
+  against the counter is right (1.75 m, the counter at her hip).
+- Pictures: `build/trshot/nadia_mh_sheet.png` (MakeHuman / MetaHuman, the same frames of one line, and the approach), video
+  `build/trshot/nadia_mh_talk.mp4` (five lines in close-up, with her voice laid in by the log's "voice ... from frame" lines).
+
 ## Frame time round, 2026-12-08 (agent "fps1"): where a frame goes per scene, the trees, two kinds of hitch
 
 The owner: "Is our ground shader maybe too heavy? Or do we have other long fps issues?", then "can we also optimize leaves of
