@@ -7389,3 +7389,24 @@ Details, numbers and what is left: docs/animation/actions.md "The clip audit".
   (x (1 - F) x (1 - foam)), the object was not - at a grazing view (far off, F near 1) the stone showed at full strength
   through water that hid the bed next to it, and with the waves' F changing per pixel and frame it flickered. The object
   now goes through the same factors. Pictures: `rk_sea_before*.png` / `rk_sea_after*.png` (`_s0..3` four frames).
+- **Found, not changed: the "artifact" over the spotting place** (the owner: "just near the airstrip where the spotters
+  are there is a weird artifact of the mountains"; terrace at `1069 98 -181`, looking ESE). A pale vertical band with a
+  ruled edge down the whole slope below the crag at about `1125 120 -160`. It is the crag's cliff walls' ray-traced sun
+  shadow at the morning sun (time 8: the sun low behind the mountain, grazing the slope): the shadow's side, a plane
+  through a wall's upright edge and the sun, is seen nearly edge-on from the terrace and so draws as a straight line.
+  Gone with `VIBE_NO_CLIFF_WALLS=1`, `VIBE_RM_SKIP=32` (no terrain RT shadow) and at noon (`rk_spot_noon.png`);
+  contact shadows ruled out. Lifting the soft shadow ray's origin with the distance was tried and changed nothing
+  (reverted). What would make it read right is the open question: only the walls cast long shadows here - the mountain
+  itself is not in the shadow rays (`any_hit_no_terrain`), so the crag's shadow lies on a slope the ridge does not
+  shade. Pictures: `rk_spot_e.png` / `rk_spot_e_cmp.png`.
+- **Found, not changed: rocks close up while the camera turns** (the owner: "close up there are quite some artifacts when
+  rotating around it"). An orbit 11 m round the pillars at `171.2 33 377.2` (`VIBE_SHOT_CAM=orbit,2000,171.2,33,377.2,11,3,0,60
+  VIBE_SHOT_SEQ=3,80`, the owner's settings: DLSS ray reconstruction at render scale 0.5): the stone goes smeared and
+  blotchy in motion. With `VIBE_NO_SSDM=1` it is the same (SSDM ruled out); with `dlss_rr = 0` the stone is crisp
+  (`rk_ponr_ab44.png`: top RR, bottom no RR; clips `rk_orbit_rr_on.mp4` / `rk_orbit_rr_off.mp4` / `rk_orbit_no_ssdm.mp4`).
+  So it is the ray reconstruction's handling of the rock in motion - at 1280 x 720 x 0.5 (640 x 360 in) much worse
+  than at the owner's resolution. Not checked: what the rock formations hand it as guides (rr_guides.comp takes
+  gbuffer0's albedo, material 1).
+- **Found on the way, not changed: contact shadows have been off since reversed depth** (2026-11-30):
+  `contact_shadow.glsl` reads the raw depth without `dz_std()` while `lp_params` hold the standard depth's terms, so
+  its march never finds an occluder.
