@@ -279,6 +279,9 @@ bool cook_takes(const std::string& dir, const std::vector<TakeSource>& sources, 
             const int n = remove_spikes(clip);
             if (n && log) log(src.name + ": " + std::to_string(n) + " flicks taken out");
         }
+        if (src.separate_arms) {
+            if (const float d = separate_arms(skel, clip); d > 0.0f && log) { char b[96]; std::snprintf(b, sizeof(b), ": arms %.1f cm in each other - the front one moved out", double(d) * 100.0); log(src.name + b); }
+        }
         const glm::vec3 travel = clip.local[size_t(clip.frames - 1) * size_t(clip.joints)].t - clip.local[0].t;
         const bool travels = std::sqrt(travel.x * travel.x + travel.z * travel.z) / std::max(clip.info.duration, 0.1f) >= 0.25f;
         if (src.clean_skate && !((src.tags & kTagAction) && travels)) {

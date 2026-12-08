@@ -120,3 +120,18 @@ TEST_CASE("ragdoll joints: twist is measured after the swing", "[ragdoll]") {
     const glm::vec3 r20 = ref * std::cos(20.0f * kDeg) + b * std::sin(20.0f * kDeg);
     REQUIRE(twist_of(c, axis, r20) == Catch::Approx(20.0f * kDeg).margin(1e-3));
 }
+
+TEST_CASE("ragdoll parts: a slimmer build gets thinner parts, a missing measurement keeps the soldier's", "[ragdoll]") {
+    GuardSizes s, b;
+    for (int i = 0; i < kGuardParts; ++i) { s.r[i] = 0.05f; s.half_w[i] = 0.10f; b.r[i] = 0.04f; b.half_w[i] = 0.09f; }
+    const PartScale p = part_scale(b, s);
+    for (int k = 0; k < kParts; ++k) REQUIRE(p.radius[k] == Catch::Approx(0.8f));
+    REQUIRE(p.box[1].x == Catch::Approx(0.9f));           // (the torso's width by the slabs' widths)
+    REQUIRE(p.box[1].y == Catch::Approx(1.0f));           // (its height as the soldier's)
+    REQUIRE(p.box[1].z == Catch::Approx(0.8f));
+    REQUIRE(p.box[9].x == Catch::Approx(0.8f));           // (the foot by its radius)
+    const PartScale same = part_scale({}, s);              // (no measurement of the build)
+    for (int k = 0; k < kParts; ++k) REQUIRE(same.radius[k] == Catch::Approx(1.0f));
+    b.r[11] = 0.5f;                                        // (a thigh ten times the soldier's: held at 1.4)
+    REQUIRE(part_scale(b, s).radius[7] == Catch::Approx(1.4f));
+}

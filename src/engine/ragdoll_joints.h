@@ -165,4 +165,36 @@ inline float flexion(glm::vec3 parent_dir, glm::vec3 child_dir, glm::vec3 axis) 
     return signed_angle(glm::normalize(parent_dir), glm::normalize(child_dir), axis);
 }
 
+// EACH BODY'S OWN THICKNESS (2026-12-08, MetaHuman stage 2b). The parts' sizes are fitted once on the soldier's mesh in
+// his kit (ragdoll.cpp); a civilian or a MetaHuman is slimmer, so its corpse lay a few cm over the ground on the
+// soldier's thickness. The limb guard measures every build's flesh the same way (limb_guard.txt's parts, in that file's
+// order: pelvis, belly, chest, neck, head, upper arm / forearm / hand L, the same R, thigh / shin / foot L, the same R) -
+// the ragdoll takes each part's size times the build's share of the soldier's: radius by radius (the torso by the deeper of belly and chest), a box's width (x) and
+// depth (z) by the slab's, the hand / foot / skull box by its part's radius. Shares outside 0.6 .. 1.4 (a missing
+// measurement) are held there.
+constexpr int kGuardParts = 17;
+struct GuardSizes { float r[kGuardParts]{}, half_w[kGuardParts]{}; };      // radius (a slab: half its depth), half its width
+struct PartScale { float radius[kParts]; glm::vec3 box[kParts]; };
+inline PartScale part_scale(const GuardSizes& b, const GuardSizes& s) {
+    auto q = [](float x, float y) { return y > 1e-4f && x > 1e-4f ? std::clamp(x / y, 0.6f, 1.4f) : 1.0f; };
+    PartScale p;
+    for (int k = 0; k < kParts; ++k) { p.radius[k] = 1.0f; p.box[k] = glm::vec3(1.0f); }
+    p.radius[0] = q(b.r[0], s.r[0]);
+    p.box[0] = glm::vec3(q(b.half_w[0], s.half_w[0]), 1.0f, p.radius[0]);
+    p.radius[1] = q(std::max(b.r[1], b.r[2]), std::max(s.r[1], s.r[2]));          // (the torso's box holds belly and chest: the deeper, the wider)
+    p.box[1] = glm::vec3(q(std::max(b.half_w[1], b.half_w[2]), std::max(s.half_w[1], s.half_w[2])), 1.0f, p.radius[1]);
+    p.radius[2] = q(b.r[4], s.r[4]);
+    p.box[2] = glm::vec3(p.radius[2]);
+    const int arm[2] = { 5, 8 }, leg[2] = { 11, 14 };
+    for (int side = 0; side < 2; ++side) {
+        p.radius[3 + side] = q(b.r[arm[side]], s.r[arm[side]]);
+        p.radius[5 + side] = q(b.r[arm[side] + 1], s.r[arm[side] + 1]);
+        p.box[5 + side] = glm::vec3(q(b.r[arm[side] + 2], s.r[arm[side] + 2]));     // (the hand)
+        p.radius[7 + side] = q(b.r[leg[side]], s.r[leg[side]]);
+        p.radius[9 + side] = q(b.r[leg[side] + 1], s.r[leg[side] + 1]);
+        p.box[9 + side] = glm::vec3(q(b.r[leg[side] + 2], s.r[leg[side] + 2]));     // (the foot)
+    }
+    return p;
+}
+
 }  // namespace vibe::ragdoll

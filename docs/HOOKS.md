@@ -6,7 +6,7 @@ reads (tests, measurements, opt-outs): `VIBE_X=1 build/vibe.exe`, or `VAR=val` a
 file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of them (search the name there).
 `tests/test_hooks.cpp` fails while this table and the code name different hooks.
 
-1062 hooks.
+1063 hooks.
 
 | Hook | Read in (`src/`) | What the code says | Told in `ARCHITECTURE.md` under |
 |---|---|---|---|
@@ -724,6 +724,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_QUARRY_TEST_TIP` | `engine/vk_engine/places/quarry.cpp` |  | The sandstone quarry and its lorries (2026-12-01) |
 | `VIBE_RAGDOLL_DEBUG` | `engine/vk_engine/people/ragdoll.cpp` |  | Ragdolls (`vk_engine/people/ragdoll.cpp`, `PhysicsWorld::add_ragdoll`) |
 | `VIBE_RAG_FIELD_CLOSE` | `engine/vk_engine/people/ragdoll.cpp` |  | Doors, asphalt on a mesh, feet on the drawn land (2026-12-04) |
+| `VIBE_RAG_SOLDIER_SIZE` | `engine/vk_engine/people/ragdoll.cpp` | VIBE_RAG_SOLDIER_SIZE=1: every body on the soldier's part sizes (as before 2026-12-08) | MetaHuman people, stage 2b: crossed arms, each body's ragdoll, seats and the wheel (2026-12-08, agent "mh2b") |
 | `VIBE_READY` | `engine/vk_engine/player_body.cpp` | VIBE_READY="x,y,z": where the weapon is held when NOT aiming, in the player's own view - right, up, towards the eye |  |
 | `VIBE_READY_TP` | `engine/vk_engine/player/tps.cpp` | VIBE_READY_TP="x,y,z": another place for the butt at the low ready, from the shoulder's offset - right, up, back | Character animation (`src/anim`, `docs/animation/`) |
 | `VIBE_REGIONS_HOME_FULL` | `engine/vk_engine/terrain/regions.cpp` | VIBE_REGIONS_HOME_FULL=1: a change over home makes the whole grid again (texture, physics, mesh), as before 2026-12-05 | World sound and live engines (2026-11-30) |

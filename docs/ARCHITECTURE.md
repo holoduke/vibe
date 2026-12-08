@@ -7385,6 +7385,44 @@ body changes is measured per BUILD and fixed in the joint map or for every build
   belly well forward (all builds 7 - 9 cm deep before it); the ragdoll's parts per build; seated hands on a wheel or a
   table are free unless the caller holds them (hold_hands); face, head and talk are stage 4.
 
+## MetaHuman people, stage 2b: crossed arms, each body's ragdoll, seats and the wheel (2026-12-08, agent "mh2b")
+The open points of stage 2. Fixed where they come from: the take, the guard's rule, each body's measured flesh - never per clip.
+- **Crossed arms** (`look_crossed`): the generated take had the two forearms 6.3 cm inside each other (an X in one plane before
+  the chest) and the limb guard lifted them far forward on every body. Two causes, two fixes:
+  - **the take** - `anim/offline/raw_clip.h separate_arms` (the cook, every `--actions` / `--cmu-actions` take: `TakeSource::separate_arms`,
+    `cook_main.cpp action_source`): where the forearms' cores (elbow to 3/4 of the way to the wrist - hands that meet on a tool, a
+    phone, a clap are no crossing) come closer than 7 cm, the arm in front at the crossing (one for the whole take, by a vote) is
+    moved out along the body's forward by a two-bone fit of its wrist; the arm behind stays on the body. It changed three clips:
+    `look_crossed` 6.3 cm, `shot_spin` 5.6, `st_cold` 2.4 (the cook prints "arms .. in each other"). soldier.qanim recooked with the
+    full line (docs/animation/actions.md); test `[audit]` "crossed forearms".
+  - **the guard's rule** (`anim/limb_guard.cpp measure`): a point of a forearm / shin in something was taken out by the END alone, by
+    depth / t (t its place along the bone, from 0.35): a forearm in a full belly near its elbow threw the wrist up to 3x as far as it
+    was deep. Now such a point moves the end by its depth and the middle joint by min(1, 2 (1 - t)) of it - the bone carried out
+    nearly whole - and a third pass runs where the second still found a limb 0.6 - 2 cm deep (faded in with that depth: no pops;
+    most people never run it). The guard's unit test (a forearm 13 cm in the chest) leaves 1.4 cm instead of 1.2 (limit 1.6).
+  - **Measured** (`vibe_animbench <asset> builds - look_crossed`; the new column "the limb guard moves the wrists" and "a limb left in
+    after it"): how far the guard moves the wrists in `look_crossed`, mean / p95 cm - MH man 14.7 / 24.4 -> 5.2 / 6.8, MH woman
+    17.0 / 24.8 -> 5.9 / 7.1, average man 11.8 / 19.2 -> 7.0 / 11.0, soldier 14.7 / 19.5 -> 11.3 / 15.5 (the take alone: MH man 9.9 /
+    16.1). Over all 277 clips the new rule moves the wrists a little less (MH man mean 3.4 -> 3.2 cm) and leaves less in (slim
+    0.41 / 3.0 -> 0.33 / 2.1 cm, average man 0.35 / 2.5 -> 0.28 / 1.8, the rest within 0.03); its single worst frame per build is 1 - 4 cm
+    bigger on some builds (slim 35.8 -> 38.8). Picture: `build/trshot/mh2b_crossed.png` (before | after on the MH man | after, another
+    moment | the MH woman).
+- **Each body's ragdoll** (`engine/ragdoll_joints.h part_scale`, `people/ragdoll.cpp corpse_spawn`): the parts are fitted once on the
+  soldier's mesh in his kit; every build now takes them times its share of his, from the limb guard's measurements of each build's
+  flesh (`vk_engine/state/limb_guard.h`, the guard's state now in its own header): radius by radius, the torso by the deeper / wider of
+  belly and chest, the hand / foot / skull box by its part's radius, held within 0.6 .. 1.4. The MetaHuman man: pelvis 1.04, torso depth
+  0.82 width 0.79, head 0.83, upper arm 0.64, forearm 0.66, thigh 0.80, shin 0.66 (logged once per corpse: "[ragdoll] build N: its parts
+  x the soldier's"). Not with the guard off (`VIBE_NO_LIMB_GUARD`): the soldier's sizes. `VIBE_RAG_SOLDIER_SIZE=1`: as before. Test
+  `[ragdoll]` "a slimmer build gets thinner parts". **Not measured in the game**: how much lower the bodies now lie (the test scenes
+  tried - the body in front at the station, the beach deck - put the corpse into a slope or a deck; the kills at the station lay their
+  lowest part on another body); by the sizes a body on its back comes down by about the torso's half depth x (1 - share), 2 - 4 cm, a
+  limb by 2 - 3.5 cm.
+- **Hands on the wheel** (`character_animator.cpp seated`): a hand the seat pose puts on a wheel's rim is a held hand now
+  (`grip_pin_` -> `hand_pin`), so `engine/build_fit.h` bends each build's own arm to it - the MetaHumans' 3 cm longer upper arms left
+  the hands off the rim. Seen: `build/trshot/mh2b_driver.png` (`VIBE_NPC_CAM=driver,1.7,25,1.35,0.9`); not measured.
+- **Seats looked at** (`VIBE_MH=2`): the diner's counter stool (`mh2b_diner.png`, `VIBE_NPC_CAM=bar,1.9,110,1.25,0.8` from the station):
+  on the stool, feet on its ring, hands on the counter; the beach bar's stools (`mh2b_beach.png`). Nothing clearly off - no change.
+
 ## Water round (2026-12-08, agent "water"): the river's racing waves, the beach's breakers, tyre-mark relief
 
 - **The river's waves raced sideways (2026-12-08; the owner: "a wave effect that is moving super quickly ... sideways ... not

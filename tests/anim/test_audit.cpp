@@ -176,3 +176,51 @@ TEST_CASE("audit: a joint's one- and two-frame flicks are taken out, a fast turn
     CHECK(std::fabs(c.at(20, head).r.w) > 0.9999f);
     CHECK(std::fabs(c.at(45, sp).r.w - std::cos(glm::radians(20.0f))) < 1e-4f);      // (the turn is kept)
 }
+
+TEST_CASE("audit: crossed forearms in each other - the front arm is moved out, the one behind stays", "[anim][audit]") {
+    const SkeletonDef s = fx::make_skeleton();
+    RawClip c = fx::make_clip(s, "crossed", 10, 30.0f, 0.0f);
+    // each arm folded across the chest: the elbow down at the side, the wrist in front of the other side - an X in one plane
+    const char* side[2] = { "Left", "Right" };
+    std::vector<glm::quat> rot;
+    std::vector<glm::vec3> pos;
+    auto wrist = [&](int k) { clip_fk(s, c, 0, rot, pos); return pos[size_t(s.find((std::string(side[k]) + "Hand").c_str()))]; };
+    auto core_gap = [&]() {      // closest approach of the two forearms (elbow -> 3/4 of the way to the wrist), sampled
+        clip_fk(s, c, 0, rot, pos);
+        float best = 1e9f;
+        for (int i = 0; i <= 20; ++i)
+            for (int j = 0; j <= 20; ++j) {
+                const glm::vec3 a = glm::mix(pos[size_t(s.find("LeftForeArm"))], pos[size_t(s.find("LeftHand"))], 0.75f * float(i) / 20.0f);
+                const glm::vec3 b = glm::mix(pos[size_t(s.find("RightForeArm"))], pos[size_t(s.find("RightHand"))], 0.75f * float(j) / 20.0f);
+                best = std::min(best, glm::distance(a, b));
+            }
+        return best;
+    };
+    // a bone aimed in model space: its local turn from its parent's model turn
+    auto aim = [&](int f, int j, int child, glm::vec3 want) {
+        clip_fk(s, c, f, rot, pos);
+        const glm::quat m = quat_from_to(glm::normalize(pos[size_t(child)] - pos[size_t(j)]), glm::normalize(want)) * rot[size_t(j)];
+        c.at(f, j).r = glm::normalize(glm::inverse(rot[size_t(s.parents[size_t(j)])]) * m);
+    };
+    for (int f = 0; f < c.frames; ++f)
+        for (int k = 0; k < 2; ++k) {
+            const std::string S = side[k];
+            const int ar = s.find((S + "Arm").c_str()), fa = s.find((S + "ForeArm").c_str()), hd = s.find((S + "Hand").c_str());
+            const float x = k == 0 ? -1.0f : 1.0f;      // (the fixture's left is -x)
+            // the upper arm down by the side, the forearm up across the body to the other side: the two forearms mirror
+            // images of each other in one plane before the chest - an X
+            aim(f, ar, fa, glm::vec3(0.0f, -1.0f, -0.15f));
+            aim(f, fa, hd, glm::vec3(-x, 0.3f, 0.0f));
+        }
+    const float before = core_gap();
+    REQUIRE(before < 0.03f);                          // (they cross)
+    const glm::vec3 wl = wrist(0), wr = wrist(1);
+    const float deep = separate_arms(s, c, 0.07f);
+    CHECK(deep > 0.05f);
+    CHECK(core_gap() > 0.065f);                        // (apart by about two forearms' thickness)
+    // one arm moved, the other where it was
+    const float ml = glm::distance(wrist(0), wl), mr = glm::distance(wrist(1), wr);
+    CHECK(std::min(ml, mr) < 1e-4f);
+    CHECK(std::max(ml, mr) > 0.03f);
+    CHECK(separate_arms(s, c, 0.07f) < 0.004f);      // (nothing left to do)
+}

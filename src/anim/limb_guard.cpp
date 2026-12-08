@@ -243,10 +243,14 @@ Push measure(const Body& body, const Body::Chain& ch, const Shape* parts, const 
     const float ru = parts[ch.part[0]].r, rl = parts[ch.part[1]].r, re = parts[ch.part[2]].r;
     glm::vec3 ea, eb;
     ends(parts[ch.part[2]], ea, eb);
-    struct Smp { glm::vec3 p; float r, lever; bool end; };
+    // (a point along the lower bone - a forearm, a shin - at t from the middle joint is taken out by moving BOTH: the end by
+    //  its depth, the middle joint by min(1, 2 (1 - t)) of it - the bone carried out nearly whole. Until 2026-12-08 the end
+    //  alone took it, by depth / t: a forearm lying in the belly near its elbow - crossed arms on a full belly - threw the
+    //  wrist up to 3 times as far as it was deep, the hands far out in front.)
+    struct Smp { glm::vec3 p; float r, lever; bool end; float t = -1.0f; };
     const Smp smp[9] = {
         { S + (E - S) * 0.55f, ru, 0.55f, false }, { S + (E - S) * 0.8f, ru, 0.8f, false }, { E, rl * 1.1f, 1.0f, false },
-        { E + (W - E) * 0.35f, rl, 0.35f, true }, { E + (W - E) * 0.7f, rl, 0.7f, true }, { W, rl * 0.9f, 1.0f, true },
+        { E + (W - E) * 0.35f, rl, 1.0f, true, 0.35f }, { E + (W - E) * 0.7f, rl, 1.0f, true, 0.7f }, { W, rl * 0.9f, 1.0f, true },
         { ea, re, 1.0f, true }, { (ea + eb) * 0.5f, re, 1.0f, true }, { eb, re, 1.0f, true } };
     (void)body;
     for (int o = 0; o < ob.n; ++o) {
@@ -258,6 +262,12 @@ Push measure(const Body& body, const Body::Chain& ch, const Shape* parts, const 
             ++r.tests;
             if (d >= 0.0f) continue;
             if (-d > r.deep) { r.deep = -d; r.in = ob.s[o]; }
+            if (s.t >= 0.0f) {
+                const float ne = -d, nm = -d * std::min(1.0f, 2.0f * (1.0f - s.t));
+                if (ne > de) { de = ne; ve = dir; }
+                if (nm > dm) { dm = nm; vm = dir; }
+                continue;
+            }
             const float need = -d / std::max(s.lever, 0.35f);
             if (s.end) { if (need > de) { de = need; ve = dir; } }
             else if (need > dm) { dm = need; vm = dir; }
@@ -382,7 +392,17 @@ void guard_pose(const Body& body, std::span<glm::mat3> R, std::span<glm::vec3> P
         }
     }
     // 2. each limb, the legs first (they make the lap the hands lie on); twice over (one limb moved can be in another)
-    for (int pass = 0; pass < 2; ++pass)
+    // (a third pass where the second still found a limb in deep - 1 .. 2 cm and more: fading in with that depth, so the
+    //  pose stays a smooth function; the light corrections of most people never run it)
+    float deep_now = 0.0f;      // (the deepest the pass found)
+    for (int pass = 0; pass < 3; ++pass) {
+        float pw = wgt;
+        if (pass == 2) {
+            const float k = std::clamp((deep_now - 0.006f) / 0.014f, 0.0f, 1.0f);
+            pw *= k * k * (3.0f - 2.0f * k);
+            if (pw <= 0.0f) break;
+        }
+        deep_now = 0.0f;
         for (int leg = 1; leg >= 0; --leg)
             for (int ci = 0; ci < body.chains; ++ci) {
                 const Body::Chain& ch = body.chain[ci];
@@ -398,13 +418,15 @@ void guard_pose(const Body& body, std::span<glm::mat3> R, std::span<glm::vec3> P
                         stats->what_in = p.in >= parts && p.in < parts + body.parts ? int(p.in - parts) : p.in ? 100 + int(p.in - world.shape) : -1;
                     }
                 }
+                deep_now = std::max(deep_now, p.deep);
                 if (p.deep <= 0.0f) continue;
-                const glm::vec3 mid = cap(p.mid * wgt, 0.25f), end = cap(p.end * wgt, 0.25f);
+                const glm::vec3 mid = cap(p.mid * pw, 0.25f), end = cap(p.end * pw, 0.25f);
                 const bool end_free = !ch.leg || world.free_feet;
                 if (glm::dot(mid, mid) > 1e-8f) fix_mid(ch, R, P, mid, end_free);
                 if (end_free && glm::dot(end, end) > 1e-8f) fix_end(ch, R, P, end);
                 if (stats) ++stats->moved;
             }
+    }
 }
 
 float deepest(const Body& body, std::span<const glm::mat3> R, std::span<const glm::vec3> P, const World& world) {

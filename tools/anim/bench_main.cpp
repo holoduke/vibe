@@ -970,7 +970,7 @@ int builds_table(const anim::AnimationSet& set, const char* out_md, const char* 
     for (const char* n : { "Hips", "LeftUpLeg", "RightUpLeg" }) low_bone[size_t(bone(n))] = 1;
     for (const char* n : { "Hips", "Spine", "Spine1", "Spine2", "Neck" }) back_bone[size_t(bone(n))] = 1;
     struct Acc {
-        std::vector<float> foot, seat, lie, hands, limb;
+        std::vector<float> foot, seat, lie, hands, limb, guard_move, guard_left;      // (guard_move: how far the limb guard takes the wrists, the frame's larger)
         int limb_bad = 0;
         std::map<std::string, int> what;
         std::string foot_worst, seat_worst, hands_worst, limb_worst; float fw = 0, sw = 0, hw = 0, lw = 0;
@@ -1049,6 +1049,16 @@ int builds_table(const anim::AnimationSet& set, const char* out_md, const char* 
                         a.hands.push_back(d);
                         if (d > a.hw) { a.hw = d; a.hands_worst = ci.name; }
                     }
+                {      // the guard's own work on this pose: how far it moves the wrists (a crossing it has to undo lifts them)
+                    float mv = 0.0f;
+                    if (anim::limb::deepest(bs.limb[b], Rq, Q, anim::limb::World{}) > 0.002f) {
+                        std::vector<glm::mat3> R2 = Rq; std::vector<glm::vec3> P2 = Q;
+                        anim::limb::guard_pose(bs.limb[b], R2, P2, anim::limb::World{});
+                        for (int s = 0; s < 2; ++s) mv = std::max(mv, glm::distance(P2[size_t(hand[s])], Q[size_t(hand[s])]));
+                        a.guard_left.push_back(anim::limb::deepest(bs.limb[b], R2, P2, anim::limb::World{}));
+                    }
+                    a.guard_move.push_back(mv);
+                }
                 if (const float dl = anim::limb::deepest(bs.limb[b], Rq, Q, anim::limb::World{}); dl > clip_limb[b]) {
                     clip_limb[b] = dl;
                     if (dl > 0.01f) {      // (what is in what, at the deepest)
@@ -1110,6 +1120,17 @@ int builds_table(const anim::AnimationSet& set, const char* out_md, const char* 
         std::snprintf(line, sizeof(line), "| %d %s | %.0f x %.0f | %.0f x %.0f | %.1f | %.1f | %.1f | %.1f | %.2f | %.1f |\n", b, bs.label[b].c_str(),
                       200.0 * (B.rest[2].h[0] + B.rest[2].r), 200.0 * B.rest[2].r, 200.0 * (B.rest[1].h[0] + B.rest[1].r), 200.0 * B.rest[1].r,
                       100.0 * B.rest[5].r, 100.0 * B.rest[6].r, 100.0 * B.rest[11].r, 100.0 * B.rest[12].r, double(pk::girth(b)), 100.0 * double(in) / double(std::max<size_t>(m.pos.size(), 1)));
+        md += line;
+    }
+    md += "\n| build | the limb guard moves the wrists (every frame): mean / p95 / max cm | a limb left in after it (frames it worked on): mean / p95 cm |\n|---|---|---|\n";
+    for (int b = 0; b < kBenchBuilds; ++b) {
+        if (!bs.limb[b].ok) continue;
+        std::vector<float> v = acc[b].guard_move, lv = acc[b].guard_left;
+        std::sort(v.begin(), v.end());
+        std::sort(lv.begin(), lv.end());
+        std::snprintf(line, sizeof(line), "| %d %s | %.1f / %.1f / %.1f | %.2f / %.1f |\n", b, bs.label[b].c_str(), mean(v) * 100.0,
+                      v.empty() ? 0.0 : double(v[v.size() * 95 / 100]) * 100.0, v.empty() ? 0.0 : double(v.back()) * 100.0,
+                      mean(lv) * 100.0, lv.empty() ? 0.0 : double(lv[lv.size() * 95 / 100]) * 100.0);
         md += line;
     }
     md += "\n| build | limb in body > 1 cm: in what (clips) |\n|---|---|\n";

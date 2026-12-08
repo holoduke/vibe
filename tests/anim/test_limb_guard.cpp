@@ -184,7 +184,8 @@ TEST_CASE("limb guard: a forearm in the chest comes out, the hand keeps its turn
     limb::guard_pose(b, R, P, w, &st);
     const float after = limb::deepest(b, R, P, w);
     INFO("after " << after << " m, " << st.tests << " tests");
-    CHECK(after < 0.012f);
+    CHECK(after < 0.016f);      // (13 cm in: 1.2 cm left before 2026-12-08, 1.4 since - the middle joint now takes its share of a
+                                //  forearm point and the wrist is no longer thrown by depth / t; over every clip and build less is left, vibe_animbench builds)
     CHECK(glm::distance(P[size_t(la)], shoulder) < 1e-5f);
     for (int i = 0; i < 3; ++i) CHECK(glm::length(R[size_t(lh)][i] - hand_turn[i]) < 1e-4f);
     // the bones keep their lengths

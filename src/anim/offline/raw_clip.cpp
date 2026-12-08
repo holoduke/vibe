@@ -425,6 +425,82 @@ float lift_to_floor(const SkeletonDef& s, RawClip& c, float share) {
     return under;
 }
 
+namespace {
+// The closest points of segments [p0, p1] and [q0, q1]: their parameters (0..1) and the distance.
+float seg_seg(glm::vec3 p0, glm::vec3 p1, glm::vec3 q0, glm::vec3 q1, float& s, float& t) {
+    const glm::vec3 d1 = p1 - p0, d2 = q1 - q0, r = p0 - q0;
+    const float a = glm::dot(d1, d1), e = glm::dot(d2, d2), f = glm::dot(d2, r);
+    const float c = glm::dot(d1, r), b = glm::dot(d1, d2), den = a * e - b * b;
+    s = den > 1e-9f ? std::clamp((b * f - c * e) / den, 0.0f, 1.0f) : 0.0f;
+    t = e > 1e-9f ? (b * s + f) / e : 0.0f;
+    if (t < 0.0f) { t = 0.0f; s = a > 1e-9f ? std::clamp(-c / a, 0.0f, 1.0f) : 0.0f; }
+    else if (t > 1.0f) { t = 1.0f; s = a > 1e-9f ? std::clamp((b - c) / a, 0.0f, 1.0f) : 0.0f; }
+    return glm::length((p0 + d1 * s) - (q0 + d2 * t));
+}
+}  // namespace
+
+float separate_arms(const SkeletonDef& s, RawClip& c, float gap) {
+    const char* side[2] = { "Left", "Right" };
+    int A[2], B[2], C[2];
+    for (int k = 0; k < 2; ++k) {
+        const std::string S = side[k];
+        A[k] = s.find((S + "Arm").c_str()); B[k] = s.find((S + "ForeArm").c_str()); C[k] = s.find((S + "Hand").c_str());
+        if (A[k] < 0 || B[k] < 0 || C[k] < 0) return 0.0f;
+    }
+    const int hips = s.find("Hips"), neck = s.find("Neck"), ul = s.find("LeftUpLeg"), ur = s.find("RightUpLeg"), ft = s.find("LeftFoot"), toe = s.find("LeftToeBase");
+    if (hips < 0 || neck < 0 || ul < 0 || ur < 0) return 0.0f;
+    // the body's forward from its hips and its back (the sign from the rest pose's toes: the skeleton's own convention)
+    auto fwd_of = [&](const std::vector<glm::vec3>& p) { return glm::cross(p[size_t(ul)] - p[size_t(ur)], p[size_t(neck)] - p[size_t(hips)]); };
+    float sign = 1.0f;
+    if (ft >= 0 && toe >= 0) sign = glm::dot(fwd_of(s.rest_pos), s.rest_pos[size_t(toe)] - s.rest_pos[size_t(ft)]) < 0.0f ? -1.0f : 1.0f;
+    std::vector<glm::quat> rot;
+    std::vector<glm::vec3> pos;
+    // one frame's closest approach of the two forearms' cores - elbow to `kCore` of the way to the wrist: hands that meet
+    // (a tool held in both, a phone, clapped hands) bring the wrists together, not the forearms' middles - the overlap
+    // (gap - distance), the way apart (across both cores - for an X, forward / back - turned to the body's forward), how
+    // far the left arm is in front along it, and the lever of each arm's point (half way down the forearm: half the wrist's move)
+    constexpr float kCore = 0.75f;
+    struct Near { float deficit = 0.0f, ahead = 0.0f, lever[2]{ 1.0f, 1.0f }; glm::vec3 n{0.0f}; };
+    auto measure = [&](int f) {
+        Near r;
+        clip_fk(s, c, f, rot, pos);
+        glm::vec3 e[2], w[2];
+        for (int k = 0; k < 2; ++k) { e[k] = pos[size_t(B[k])]; w[k] = glm::mix(e[k], pos[size_t(C[k])], kCore); }
+        float bs = 0.0f, bt = 0.0f;
+        r.deficit = gap - seg_seg(e[0], w[0], e[1], w[1], bs, bt);
+        if (r.deficit <= 0.0f) return r;
+        glm::vec3 fwd = fwd_of(pos) * sign;
+        fwd = glm::length(fwd) > 1e-6f ? glm::normalize(fwd) : glm::vec3(0, 0, 1);
+        glm::vec3 n = glm::cross(w[0] - e[0], w[1] - e[1]);
+        n = glm::length(n) > 1e-6f ? glm::normalize(n) : fwd;
+        if (glm::dot(n, fwd) < 0.0f) n = -n;
+        r.n = n;
+        r.ahead = glm::dot(glm::mix(e[0], w[0], bs) - glm::mix(e[1], w[1], bt), n);
+        r.lever[0] = std::max(bs * kCore, 0.5f);
+        r.lever[1] = std::max(bt * kCore, 0.5f);
+        return r;
+    };
+    // which arm is in front: ONE for the whole take (by the overlap-weighted vote), so it never changes sides mid-take
+    float deepest = 0.0f, vote = 0.0f;
+    for (int f = 0; f < c.frames; ++f) {
+        const Near r = measure(f);
+        if (r.deficit <= 0.0f) continue;
+        deepest = std::max(deepest, r.deficit);
+        vote += r.ahead * r.deficit;
+    }
+    if (deepest <= 0.002f) return 0.0f;
+    const int front = vote >= 0.0f ? 0 : 1;
+    for (int f = 0; f < c.frames; ++f)
+        for (int it = 0; it < 4; ++it) {          // (moving the wrist moves the elbow: measured again)
+            const Near r = measure(f);
+            if (r.deficit <= 0.002f) break;
+            // (n points the body's way: the front arm goes further forward)
+            const glm::vec3 move = r.n * std::min(r.deficit / r.lever[front], 0.15f);
+            solve_leg(s, c, f, A[front], B[front], C[front], pos[size_t(C[front])] + move, rot, pos);     // (two bones: an arm as a leg)
+        }
+    return deepest;
+}
+
 float close_loop_seam(RawClip& c, float window_s, float max_deg) {
     const int F = c.frames, J = c.joints;
     if (F < 4 || J < 2) return 0.0f;

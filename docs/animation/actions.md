@@ -359,6 +359,9 @@ out as before). Whoever cooks next with a new take gets it by itself - nothing t
 The owner: "continue working making the animations perfect" (poses "sometimes very unnatural"; "when people take a seat they
 turn a full circle sometimes. same when they stand up"). Measured first, over every cooked clip and every build:
 
+- **Arms through each other** (2026-12-08, stage 2b): the cook also takes crossed forearms out of each other in every action
+  take (`separate_arms`, raw_clip.h: the front arm moved out; changed `look_crossed`, `shot_spin`, `st_cold`); recooked with the
+  full line. docs/ARCHITECTURE.md "MetaHuman people, stage 2b".
 - **Per body** (2026-12-08, MetaHuman stage 2): `vibe_animbench <asset> builds [out.md] [filter]` (`builds_fit`: with
   engine/build_fit.h) - every clip on every build's own body, the MetaHumans included: feet, seats, lying, contact wrists, limbs in
   the body and in what, flesh sizes; `twist` - how far the limbs roll against their parents (docs/ARCHITECTURE.md "MetaHuman people,

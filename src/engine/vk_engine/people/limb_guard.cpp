@@ -7,6 +7,7 @@
 // (the player's car seat, third person), multiplayer.cpp (other players).
 #include "engine/vk_engine.h"
 #include "engine/vk_engine/state/people.h"
+#include "engine/vk_engine/state/limb_guard.h"
 #include "engine/seg_pack.h"
 #include "anim/limb_guard.h"
 #include "engine/log.h"
@@ -18,13 +19,6 @@
 #include <cstring>
 
 namespace vibe {
-
-struct VulkanEngine::LimbGuardState {
-    anim::limb::Body body[kPeopleBuilds];
-    bool on = false;
-    // cost (VIBE_LOG_LIMBS=1: once every 600 frames)
-    double ms = 0.0; int calls = 0, moved = 0; uint64_t frame = 0; float deepest = 0.0f; int worst_build = 0, worst_limb = -1, worst_in = -1, worst_world = 0;
-};
 
 namespace {
 

@@ -104,6 +104,16 @@ int remove_spikes(RawClip& c, float min_deg = 6.0f);
 // heights). Returns how far it was lifted (metres; 0 = within a centimetre already).
 float lift_to_floor(const SkeletonDef& s, RawClip& c, float share = 0.05f);
 
+// ARMS THROUGH EACH OTHER (2026-12-08, MetaHuman stage 2b): the generated take of crossed arms (look_crossed) had the
+// forearms 7 - 9 cm inside each other - both in one plane, an X - and the run-time limb guard, which can only push them
+// apart, lifted them far forward on every body. Here the take itself is fixed: where the forearms' cores
+// (elbow to 3/4 of the way to the wrist - hands that meet on a tool or a phone are no crossing) come closer than `gap`
+// (core to core: two forearms' thickness, a civilian's skin - the guard measures 2 x 3.1 cm), the arm in FRONT at the crossing (along the body's forward; one arm for the
+// whole take) is moved out of the other, by a two-bone fit of its wrist (the elbow keeps its side, the hand its turn); the
+// arm behind stays where the take has it, on the body. The move is a smooth function of the pose (no pops where arms
+// only brush). Returns the deepest overlap found (metres; 0 = none).
+float separate_arms(const SkeletonDef& s, RawClip& c, float gap = 0.07f);
+
 std::vector<std::pair<int, int>> gallop_free_spans(const SkeletonDef& s, const RawClip& c, const GallopParams& p = {});
 RawClip sub_clip(const RawClip& c, int first, int end);
 

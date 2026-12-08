@@ -549,6 +549,7 @@ void CharacterAnimator::seated(const CharacterAnimationInput& in) {
         const glm::quat la = pose_[size_t(a)].r, lb = pose_[size_t(b)].r, lc = pose_[size_t(c)].r;
         fit_limb(a, b, c, wrist[s], &pole, grip[s]);
         rt.local_to_model(*ctx_, pose_, model_);
+        if (grip[s]) grip_pin_[s] = 1.0f;          // (a hand on the wheel: every build's own arm reaches this wrist - engine/build_fit.h)
         if (grip[s]) {
             // The hand round the rim (its rest frame on to the grip's, as arms() does), the fingers closed.
             const AnimationSet::Hand& H = set_.hand[s];

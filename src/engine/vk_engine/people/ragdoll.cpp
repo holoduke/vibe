@@ -11,6 +11,7 @@
 #include "npc/npc.h"
 #include "engine/vk_engine/state/multiplayer.h"
 #include "engine/vk_engine/state/people.h"
+#include "engine/vk_engine/state/limb_guard.h"
 #include "engine/vk_engine/state/jeep.h"
 #include "npc/hit_physics.h"
 #include "engine/cpu_prof.h"
@@ -199,6 +200,22 @@ void VulkanEngine::corpse_spawn(const glm::mat4& model, const glm::mat4& view_in
                    fit.box_he[0].x * 200.0, fit.box_he[0].y * 200.0, fit.box_he[0].z * 200.0, fit.box_he[9].x * 200.0, fit.box_he[9].y * 200.0, fit.box_he[9].z * 200.0,
                    fit.box_he[5].x * 200.0, fit.box_he[5].y * 200.0, fit.box_he[5].z * 200.0);
     }
+    // EACH BODY'S OWN THICKNESS (2026-12-08; ragdoll_joints.h part_scale): the soldier's fitted sizes times the build's share of
+    // his, part by part, from the limb guard's measurements of each build's flesh (none: the soldier's, as before).
+    const int bld = from ? int(from->build) : player_build_;
+    ragdoll::PartScale ps = ragdoll::part_scale({}, {});
+    static const bool kSoldierSizes = std::getenv("VIBE_RAG_SOLDIER_SIZE") != nullptr;      // VIBE_RAG_SOLDIER_SIZE=1: every body on the soldier's part sizes (as before 2026-12-08)
+    if (!kSoldierSizes && limb_guard_ && bld > 0 && bld < kPeopleBuilds && limb_guard_->body[bld].ok && limb_guard_->body[0].ok &&
+        limb_guard_->body[bld].parts >= ragdoll::kGuardParts && limb_guard_->body[0].parts >= ragdoll::kGuardParts) {
+        ragdoll::GuardSizes gb, gs;
+        for (int i = 0; i < ragdoll::kGuardParts; ++i) {
+            const anim::limb::Shape &b = limb_guard_->body[bld].rest[i], &s = limb_guard_->body[0].rest[i];
+            gb.r[i] = b.r; gb.half_w[i] = b.h[0] + b.r; gs.r[i] = s.r; gs.half_w[i] = s.h[0] + s.r;
+        }
+        ps = ragdoll::part_scale(gb, gs);
+        log::infof("[ragdoll] build %d: its parts x the soldier's - pelvis %.2f, torso depth %.2f width %.2f, head %.2f, upper arm %.2f, forearm %.2f, thigh %.2f, shin %.2f, foot %.2f",
+                   bld, double(ps.radius[0]), double(ps.radius[1]), double(ps.box[1].x), double(ps.radius[2]), double(ps.radius[3]), double(ps.radius[5]), double(ps.radius[7]), double(ps.radius[9]), double(ps.box[9].x));
+    }
     PhysicsWorld::RagdollPart parts[kCorpseParts];
     for (int k = 0; k < kCorpseParts; ++k) {
         const PartDef& d = kParts[k];
@@ -208,13 +225,13 @@ void VulkanEngine::corpse_spawn(const glm::mat4& model, const glm::mat4& view_in
         p.a = c->origin + c->P0[bf];
         p.b = bt >= 0 ? c->origin + c->P0[bt]
                       : p.a + c->R0[bf] * (body_bones_[bf].tail - body_bones_[bf].head) * 2.2f;      // (the head: neck to crown)
-        p.radius = fit.radius[k] * look.width * body_sc;
+        p.radius = fit.radius[k] * look.width * body_sc * ps.radius[k];
         if (fit.box[k] && fit.box_bone[k] >= 0) {
             const int fb = fit.box_bone[k];
             const glm::mat3& R = c->R0[size_t(fb)];
             p.box = true;
             p.box_center = c->origin + c->P0[size_t(fb)] + R * (fit.box_c[k] - body_bones_[size_t(fb)].head);
-            p.box_half = fit.box_he[k] * glm::vec3(look.width, look.height, look.width) * body_sc;
+            p.box_half = fit.box_he[k] * glm::vec3(look.width, look.height, look.width) * body_sc * ps.box[k];
             glm::mat3 Q;            // (R carries the build's scale: its turn alone)
             Q[0] = glm::normalize(R[0]);
             Q[1] = glm::normalize(R[1] - Q[0] * glm::dot(R[1], Q[0]));
