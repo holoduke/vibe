@@ -466,6 +466,10 @@ target_link_libraries(vibe_animcook PRIVATE vibe_anim_offline)
 add_executable(vibe_animbench tools/anim/bench_main.cpp)
 target_link_libraries(vibe_animbench PRIVATE vibe_anim)
 target_include_directories(vibe_animbench PRIVATE ${tinygltf_SOURCE_DIR})   # (stb_image_write: the contact sheet)
+# Are the bones where the body is? Every body against its own skeleton (tools/anim/skel_audit_main.cpp).
+add_executable(vibe_skelaudit tools/anim/skel_audit_main.cpp)
+target_link_libraries(vibe_skelaudit PRIVATE vibe_anim)
+target_include_directories(vibe_skelaudit PRIVATE ${tinygltf_SOURCE_DIR})
 
 # Release packing (tools/release/stage.sh): textures to BC7 .vtex (src/engine/tex_pack.h, the
 # encoder is tools/third_party/bc7enc, MIT), .mesh text to .pmesh (src/game/mesh_pack.h).
