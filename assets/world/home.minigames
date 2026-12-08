@@ -3,9 +3,11 @@
 #
 #   minigame <id> "<Name>" kind <kind> at <x> <z> | place <place of home.places> [offset <dx> <dz>]
 #            [radius <m>] [laps <n>] [countdown <s>] [prize <1st> [<2nd> [<3rd> [<4th>]]]] [note "<one line>"]
+#            [leave <m>] [grace <s>]   (how far from the game's area the player may go while it counts down or runs -
+#                                       the race: beyond the track's edge -, and how long the warning counts before FAILED)
 #
 # No height: the ring lies on the ground as it is drawn. `kind` says which game the engine runs there (race: the dirt
 # track's - the four cars on its grid, three AI drivers, the pit crew that puts the cars back).
 
 # THE DIRT TRACK'S RACE: the circle beside the starting grid, on the paddock's side (east) of the start straight.
-minigame dirt_race "Dirt Track Race" kind race place track_grid offset 11.5 5.5 radius 2.6 laps 3 countdown 5 prize 500 200 75 0 note "Get in a car to race"
+minigame dirt_race "Dirt Track Race" kind race place track_grid offset 11.5 5.5 radius 2.6 laps 3 countdown 5 prize 500 200 75 0 leave 60 grace 10 note "Get in a car to race"

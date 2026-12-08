@@ -72,11 +72,12 @@ namespace race = game::race;
 
 bool log_on() { static const bool on = std::getenv("VIBE_LOG_RACE") != nullptr; return on; }      // VIBE_LOG_RACE=1: the mini game's phases, every lap, a car put back, the crew's steps, the results
 bool off() { static const bool o = std::getenv("VIBE_NO_MINIGAMES") != nullptr; return o; }      // VIBE_NO_MINIGAMES=1: no start circle, no pit, no race (the track as before 2026-12-06)
-// VIBE_TEST_RACE=run | quick | results | wreck | armed  (a test): the player is put in the circle, then (all but
+// VIBE_TEST_RACE=run | quick | results | wreck | armed | leave  (a test): the player is put in the circle, then (all but
 // `armed`) in a car that an autopilot races; `quick`: one lap; `results`: one lap, and he stays at the results board;
-// `wreck`: 25 s after the start his car is thrown on its roof beside the track and he gets out.
-// Pictures on the way: build/trshot/race_shot_<count|mid|results|crew>.png (without the HUD)
-const char* test_mode() { static const char* m = std::getenv("VIBE_TEST_RACE"); return m; }      // VIBE_TEST_RACE=run|quick|results|wreck|armed: a race run by hooks (see above)
+// `wreck`: 25 s after the start his car is thrown on its roof beside the track and he gets out. `leave`: 4 s after GO
+// his car is set down outside the race's area and stands there: the warning, then RACE FAILED (2026-12-08).
+// Pictures on the way: build/trshot/race_shot_<count|start|mid|results|crew|leave_warn|leave_failed>.png (without the HUD)
+const char* test_mode() { static const char* m = std::getenv("VIBE_TEST_RACE"); return m; }      // VIBE_TEST_RACE=run|quick|results|wreck|armed|leave: a race run by hooks (see above)
 
 const glm::vec3 kAway(0.0f, -20000.0f, 0.0f);
 // WHERE THE PIT STANDS: about here - east of the start straight, past the line, on the paddock's terrace; its long side
@@ -156,9 +157,10 @@ struct RaceGame {
     bool  have_result = false;
     int   lights = 0; float toast_t = 0.0f; std::string toast;
     float pay_t = 0.0f;
+    float warn = -1.0f, from_area = 0.0f, fail_t = 0.0f;      // left the race's area: the warning's seconds left, how far out; the FAILED board's time
     race::Driver auto_drv;             // the test's autopilot
     bool  test_use = false;
-    int   test_stage = 0; float test_t = 0.0f; bool test_shot[5]{};
+    int   test_stage = 0; float test_t = 0.0f; bool test_shot[8]{};
 };
 RaceGame g;
 
@@ -242,6 +244,20 @@ int lane_index(const race_track::Track& T, glm::vec2 p) {
     int best = -1; float bd = 12.0f * 12.0f;
     for (size_t i = 0; i < T.pit_line.size(); ++i) { const glm::vec2 d = glm::vec2(T.pit_line[i].x, T.pit_line[i].z) - p; if (glm::dot(d, d) < bd) { bd = glm::dot(d, d); best = int(i); } }
     return best;
+}
+
+// THE RACE'S AREA (Def::leave, 2026-12-08): how far p is beyond the track's edge - 0 on it - or beyond the start
+// circle, whichever is nearer (the paddock by the grid is in). The whole line: race_track::nearest answers 64 m at most.
+float from_race_area(const race_track::Track& T, glm::vec2 p) {
+    float best = 1e18f;
+    for (size_t i = 0; i + 1 < T.line.size(); ++i) {
+        const glm::vec2 a(T.line[i].x, T.line[i].z), ab = glm::vec2(T.line[i + 1].x, T.line[i + 1].z) - a;
+        const float t = std::clamp(glm::dot(p - a, ab) / std::max(glm::dot(ab, ab), 1e-6f), 0.0f, 1.0f);
+        const glm::vec2 dv = p - (a + ab * t);
+        best = std::min(best, glm::dot(dv, dv));
+    }
+    const float track = std::max(0.0f, std::sqrt(best) - race_track::half_width(T));
+    return std::min(track, std::max(0.0f, glm::distance(p, g.circle) - g.def.radius));
 }
 
 // a person walks toward a point; true when there
@@ -406,7 +422,7 @@ void VulkanEngine::minigame_drive(float dt) {
         RaceCar& c = g.car[size_t(i)];
         if (c.J != jeep_) continue;
         const bool player = jeep_->driving;
-        const bool autopilot = player && test_mode() && g.M.phase == mg::Phase::Running && g.hold_t <= 0.0f && !c.prog.finished;
+        const bool autopilot = player && test_mode() && g.M.phase == mg::Phase::Running && g.hold_t <= 0.0f && !c.prog.finished && g.test_stage != 5;
         // (held: the count, or just put back on the track)
         if (player && (g.M.phase == mg::Phase::Countdown || g.hold_t > 0.0f)) { physics_->vehicle_input(0.0f, 0.0f, 1.0f, 1.0f, dt, 0.0f); return; }
         if (player && test_mode() && c.prog.finished && g.hold_t <= 0.0f) { physics_->vehicle_input(0.0f, 0.0f, 0.8f, 0.0f, dt, 0.0f); return; }      // (a test: over the line, the autopilot stops)
@@ -500,6 +516,10 @@ void VulkanEngine::minigame_tick(float dt) {
         const bool at_wheel = driven == g.player_car;
         g.out_t = (at_wheel || car_entry_busy()) ? 0.0f : g.out_t + dt;
         in.left = g.out_t > 6.0f;
+        // (gone too far from the race: the machine warns `grace` seconds, then fails it - minigame.h Def::leave)
+        const glm::vec3 me = jeep_->driving ? glm::vec3(jeep_->st.body[3]) : pp;
+        g.from_area = from_race_area(T, xz(me));
+        in.outside = g.from_area > g.def.leave;
     }
     if (before == mg::Phase::Running) {
         const race::Progress& P = g.car[size_t(g.player_car)].prog;
@@ -515,6 +535,8 @@ void VulkanEngine::minigame_tick(float dt) {
     if (before == mg::Phase::Idle && solo && g.g_ok && !ready && driven < 0 && away < 60.0f) { g.M.phase = mg::Phase::Resetting; g.M.t = 0.0f; }
     mg::Out out = g.M.phase == before ? g.M.step(in, g.def, g.cfg, dt) : mg::Out{};
     if (g.M.phase != before) { out.entered = true; say("%s -> %s (frame %d)", mg::phase_name(before), mg::phase_name(g.M.phase), int(frame_number_)); }
+    if (out.warn >= 0.0f && (g.warn < 0.0f || int(std::ceil(out.warn)) != int(std::ceil(g.warn)))) say("outside the race's area: %.0f m beyond it (leave %.0f m) - %d s to come back", double(g.from_area), double(g.def.leave), int(std::ceil(out.warn)));
+    g.warn = out.warn;
     if (log_on() && (g.M.phase == mg::Phase::Countdown || (g.M.phase == mg::Phase::Running && g.race_t < 6.0f)) && frame_number_ % 20 == 0)
         for (int i = 0; i < race::kCars; ++i) { const JeepState& J = JS(g.car[size_t(i)]); say("  car %d%s at (%.1f, %.1f, %.1f) up %.2f speed %.1f who %d sim %d", i, &J == jeep_ ? " (physics)" : "", double(J.st.body[3].x), double(J.st.body[3].y), double(J.st.body[3].z), double(glm::mat3(J.st.body)[1].y), double(glm::length(J.st.velocity)), g.car[size_t(i)].who, g.car[size_t(i)].sim ? 1 : 0); }
     const glm::vec3 circle3(g.circle.x, people_ground(g.circle.x, g.circle.y) + 1.5f, g.circle.y);
@@ -583,7 +605,8 @@ void VulkanEngine::minigame_tick(float dt) {
         break;
     }
     case mg::Phase::Resetting:
-        if (out.aborted) { toast("RACE ABANDONED", 4.0f); say("abandoned"); }
+        if (out.failed) { g.fail_t = 7.0f; g.toast_t = 0.0f; log::infof("[race] FAILED: the player left the race's area (%.0f m beyond it for %.0f s)", double(g.from_area), double(g.def.grace)); }
+        else if (out.aborted) { toast("RACE ABANDONED", 4.0f); say("abandoned"); }
         for (int r = 0; r < kRacers; ++r) g.people[size_t(r)].task = -1;
         start_reset();
         break;
@@ -595,7 +618,7 @@ void VulkanEngine::minigame_tick(float dt) {
     default: break;
     }
     g.hold_t = std::max(0.0f, g.hold_t - dt);
-    g.toast_t = std::max(0.0f, g.toast_t - dt); g.pay_t = std::max(0.0f, g.pay_t - dt);
+    g.toast_t = std::max(0.0f, g.toast_t - dt); g.pay_t = std::max(0.0f, g.pay_t - dt); g.fail_t = std::max(0.0f, g.fail_t - dt);
     if (g.M.phase == mg::Phase::Running) { g.race_t += dt; g.go_t += dt; }
     const bool racing = g.M.phase == mg::Phase::Running || g.M.phase == mg::Phase::Finished;
 
@@ -661,7 +684,7 @@ void VulkanEngine::minigame_tick(float dt) {
             const glm::mat3 R(J.st.body);
             g.flip_t = (player && R[1].y < 0.35f) ? g.flip_t + dt : 0.0f;
             if (g.flip_t > 4.0f) { g.flip_t = 0.0f; put_on_track(c, race::wrap(c.s - 6.0f, T.length), c.d, "on its roof"); g.hold_t = 2.0f; toast("BACK ON TRACK", 2.0f); }
-            if (player && test_mode()) {
+            if (player && test_mode() && g.test_stage != 5) {
                 std::vector<race::Other> others;
                 for (int j = 0; j < race::kCars; ++j) if (j != i) others.push_back(where[size_t(j)]);
                 static const race::DriverTune you{ "YOU", 0.560f, 0.40f, 0.2f, 0.4f, { 1.0f, 1.0f, 1.0f } };
@@ -946,8 +969,22 @@ void VulkanEngine::minigame_tick(float dt) {
                 say("the test: the player's car thrown on its roof beside the track, the player out");
                 g.test_stage = 3; g.test_t = 0.0f;
             }
+            if (mode == "leave" && g.M.phase == mg::Phase::Running && g.race_t > 4.0f) {
+                // (2026-12-08) the player's car set down well outside the race's area, and left standing there
+                RaceCar& c = g.car[size_t(g.player_car)];
+                glm::vec2 dir; glm::vec3 p = race_track::at(T, c.s, &dir);
+                const float out_m = hw + g.def.leave + 40.0f;
+                p.x += dir.y * out_m; p.z -= dir.x * out_m; p.y = car_ground(p.x, p.z) + 0.4f;
+                physics_->vehicle_teleport(p, -yaw_of(dir));
+                say("the test: the player's car set down %.0f m beside the track, outside the race's area (%.0f m from it)", double(out_m), double(from_race_area(T, xz(p))));
+                g.test_stage = 5; g.test_t = 0.0f;
+            }
             if (g.M.phase == mg::Phase::Finished && g.M.t > 2.0f) shot(2, "results");
             if (g.M.phase == mg::Phase::Finished && g.M.t > 5.0f && jeep_->driving && mode != "results") { g.test_use = true; g.test_stage = 3; g.test_t = 0.0f; }
+        } else if (g.test_stage == 5) {
+            if (g.warn > 0.0f && g.warn < 6.0f) shot(5, "leave_warn");
+            if (g.fail_t > 0.0f && g.fail_t < 6.0f) shot(6, "leave_failed");
+            if (g.M.phase == mg::Phase::Resetting && g.test_t > 25.0f && jeep_->driving) { g.test_use = true; g.test_stage = 3; g.test_t = 0.0f; }      // (out: the crew fetches it)
         } else if (g.test_stage == 3) {
             bool work = false; for (const Person& P : g.people) work = work || (P.pose == npc::Pose::Work && P.shown);
             if (g.M.phase == mg::Phase::Resetting && work) shot(3, "crew");
@@ -1001,7 +1038,7 @@ void VulkanEngine::minigame_hud() {
     static const bool no_hud = std::getenv("VIBE_SHOT_NO_HUD") != nullptr;
     if (no_hud) return;
     const float away = glm::distance(xz(player_.position), g.circle);
-    if (away > 900.0f && g.cash == mg::kPocketMoney) return;
+    if (away > 900.0f && g.cash == mg::kPocketMoney && g.warn < 0.0f && g.fail_t <= 0.0f) return;
     ImDrawList* dl = ImGui::GetForegroundDrawList();
     const ImVec2 disp = ImGui::GetIO().DisplaySize;
     const float s = hud::scale(disp.y);
@@ -1101,6 +1138,25 @@ void VulkanEngine::minigame_hud() {
         }
         const char* warn = P.wrong_way ? "WRONG WAY" : P.missed ? "MISSED CHECKPOINT - GO BACK" : g.out_t > 1.0f ? "GET BACK IN THE CAR" : nullptr;
         if (warn && std::fmod(g.race_t, 0.8f) < 0.55f) centred(f1, 46.0f * s, cx, disp.y * 0.26f, red, warn);
+    }
+    // LEFT THE RACE'S AREA (2026-12-08): the warning with its count, then the FAILED board
+    if (g.warn >= 0.0f && (ph == mg::Phase::Countdown || ph == mg::Phase::Running)) {
+        std::snprintf(b, sizeof(b), "RETURN TO THE RACE - %d s", int(std::ceil(g.warn)));
+        char sub[96]; std::snprintf(sub, sizeof(sub), "You are %.0f m from the track", double(g.from_area));
+        const ImVec2 t1 = size_of(f1, 44.0f * s, b), t2 = size_of(f0, 22.0f * s, sub);
+        const float w = std::max(t1.x, t2.x) + 64.0f * s, y = disp.y * 0.34f;
+        hud::panel(dl, ImVec2(cx - 0.5f * w, y), ImVec2(cx + 0.5f * w, y + t1.y + t2.y + 34.0f * s), s, 1.0f, IM_COL32(10, 12, 16, 205));
+        centred(f1, 44.0f * s, cx, y + 12.0f * s, std::fmod(g.warn, 1.0f) > 0.35f ? red : white, b);
+        centred(f0, 22.0f * s, cx, y + 20.0f * s + t1.y, dim, sub);
+    }
+    if (g.fail_t > 0.0f) {
+        const float a = std::min(1.0f, g.fail_t / 0.6f);
+        const char* sub = "You left the race - the crew takes the cars back to the grid";
+        const ImVec2 t1 = size_of(f1, 72.0f * s, "RACE FAILED"), t2 = size_of(f0, 22.0f * s, sub);
+        const float w = std::max(t1.x, t2.x) + 72.0f * s, y = disp.y * 0.26f;
+        hud::panel(dl, ImVec2(cx - 0.5f * w, y), ImVec2(cx + 0.5f * w, y + t1.y + t2.y + 40.0f * s), s, a, IM_COL32(10, 12, 16, 215));
+        hud::text_c(dl, f1, 72.0f * s, cx, y + 14.0f * s, red, "RACE FAILED", a);
+        hud::text_c(dl, f0, 22.0f * s, cx, y + 24.0f * s + t1.y, dim, sub, a);
     }
     if (g.toast_t > 0.0f && !(ph == mg::Phase::Running && g.go_t < 1.6f)) centred(f1, 56.0f * s, cx, disp.y * 0.20f, white, g.toast.c_str());
     // THE RESULTS

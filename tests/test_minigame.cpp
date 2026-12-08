@@ -159,6 +159,57 @@ TEST_CASE("minigame: walking away disarms; giving up aborts without a reward; th
     }
 }
 
+TEST_CASE("minigame: leaving the area warns for `grace` seconds, coming back clears it, staying out fails the game", "[minigame]") {
+    std::vector<minigame::Def> defs; std::string err;
+    REQUIRE(minigame::parse("minigame a \"A\" kind race at 1 2 leave 80 grace 4\n", defs, &err));
+    CHECK(defs[0].leave == 80.0f);
+    CHECK(defs[0].grace == 4.0f);
+    CHECK_FALSE(minigame::parse("minigame a \"A\" kind race at 1 2 leave 1\n", defs, &err));
+    CHECK_FALSE(minigame::parse("minigame a \"A\" kind race at 1 2 grace 0\n", defs, &err));
+    minigame::Def def = race_def(); def.grace = 10.0f;
+    const minigame::Config cfg;
+    const float dt = 0.1f;
+    for (bool in_count : { true, false }) {
+        minigame::Machine m; minigame::In in; in.in_circle = true;
+        m.step(in, def, cfg, dt);
+        in.joined = true; in.nearby = true;
+        m.step(in, def, cfg, dt);
+        REQUIRE(m.phase == minigame::Phase::Countdown);
+        if (!in_count) for (int i = 0; i < 60 && m.phase != minigame::Phase::Running; ++i) m.step(in, def, cfg, dt);
+        const minigame::Phase ph = m.phase;
+        // out for 6 s: the warning counts 10 .. 4; back in: gone, and the next time it starts from 10 again
+        in.outside = true;
+        minigame::Out o;
+        for (int i = 0; i < 60; ++i) o = m.step(in, def, cfg, dt);
+        CHECK(m.phase == (in_count ? minigame::Phase::Running : ph));      // (the count ran on meanwhile)
+        CHECK_THAT(o.warn, WithinAbs(4.0f, 0.15f));
+        CHECK_FALSE(o.aborted);
+        in.outside = false;
+        o = m.step(in, def, cfg, dt);
+        CHECK(o.warn < 0.0f);
+        in.outside = true;
+        o = m.step(in, def, cfg, dt);
+        CHECK_THAT(o.warn, WithinAbs(9.9f, 0.05f));
+        // out for the whole grace: failed, nothing paid, the crew resets
+        int steps = 1;
+        for (; steps < 200 && !o.failed; ++steps) o = m.step(in, def, cfg, dt);
+        CHECK(o.failed);
+        CHECK(o.aborted);
+        CHECK(o.pay == 0);
+        CHECK_THAT(float(steps) * dt, WithinAbs(10.0f, 0.15f));
+        CHECK(m.failed);
+        CHECK(m.phase == minigame::Phase::Resetting);
+        CHECK(m.games == 0);
+        // the next game starts unfailed
+        in = minigame::In{}; in.reset_done = true;
+        for (int i = 0; i < 30; ++i) m.step(in, def, cfg, dt);
+        in.in_circle = true; m.step(in, def, cfg, dt);
+        in.joined = true; m.step(in, def, cfg, dt);
+        CHECK(m.phase == minigame::Phase::Countdown);
+        CHECK_FALSE(m.failed);
+    }
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 TEST_CASE("race: laps count by gates in order; a short cut is a missed gate; backwards is the wrong way", "[minigame][race]") {
     race::Course c; c.length = 1200.0f; c.start_s = 100.0f; c.gates = 8;

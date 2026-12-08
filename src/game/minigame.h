@@ -16,9 +16,14 @@
 //
 //   minigame <id> "<Name>" kind <kind> at <x> <z> | place <place id> [offset <dx> <dz>]
 //            [radius <m>] [laps <n>] [countdown <s>] [prize <1st> [<2nd> [<3rd> [<4th>]]]] [note "<one line>"]
+//            [leave <m>] [grace <s>]
 //
 // `kind`: which game the engine starts there (today: race). `place`: a place of the level's registry
 // (engine/world_places.h), moved by `offset`. No heights: the ring lies on the ground as it is drawn.
+// `leave`: how far the player may go from the game's AREA while it counts down or runs (the race: metres beyond the
+// track's edge; a game without a course of its own: from its circle) - further out, a warning counts `grace` seconds
+// down ("Return to the race - 10 s") and then the game ends as FAILED (2026-12-08, the owner: "When leaving a mini
+// game for a certain distance, end the mission. Failed.").
 // `#` starts a comment; a line that is not understood refuses the file with its number.
 #pragma once
 
@@ -50,6 +55,8 @@ struct Def {
     int   laps = 3;
     float countdown = 5.0f;            // seconds from joining to GO
     int   prize[4] = { 500, 200, 75, 0 };      // cash by place, 1st first
+    float leave = 60.0f;               // metres beyond the game's area before the warning counts (`leave`)
+    float grace = 10.0f;               // seconds of the warning before the game is failed (`grace`)
 };
 
 // Text -> the level's mini games. False (and `error` with the line's number) when a line is not understood.
@@ -130,6 +137,12 @@ inline bool parse(std::string_view text, std::vector<Def>& out, std::string* err
                 while (n < 4 && num(i + 1 + size_t(n), v)) { if (v < 0.0f) return fail(line_no, "a prize under 0"); d.prize[n++] = int(v); }
                 if (n == 0) return fail(line_no, "prize <1st> [<2nd> [<3rd> [<4th>]]]");
                 i += 1 + size_t(n);
+            } else if (k == "leave") {
+                if (!num(i + 1, d.leave) || d.leave < 5.0f || d.leave > 2000.0f) return fail(line_no, "leave <5 .. 2000 m>");
+                i += 2;
+            } else if (k == "grace") {
+                if (!num(i + 1, d.grace) || d.grace < 1.0f || d.grace > 60.0f) return fail(line_no, "grace <1 .. 60 s>");
+                i += 2;
             } else if (k == "note") {
                 if (i + 1 >= w.size() || !quoted[i + 1]) return fail(line_no, "note \"<one line>\"");
                 d.note = w[i + 1]; i += 2;
@@ -193,6 +206,7 @@ struct In {
     bool joined = false;         // the player did what begins the game (the race: sits at the wheel of a race car)
     bool ready = true;           // the world is ready for a start (the race: every car on its slot, as new)
     bool left = false;           // the player gave up (got out of the car, went away, died)
+    bool outside = false;        // Countdown / Running: the player is further than Def::leave from the game's area
     bool done = false;           // Running: the game has its result
     int  place = -1;             // ... the player's place (0 = first), -1: did not finish
     bool dismissed = false;      // Finished: the player has seen the results (a key, or walked off)
@@ -205,6 +219,8 @@ struct Out {
     int   beep = 0;              // Countdown: a second went by - how many whole seconds are left (5, 4 .. 1)
     bool  go = false;            // the countdown reached 0: the game runs
     bool  aborted = false;       // given up before a result
+    bool  failed = false;        // ... because the player stayed outside the game's area for its `grace` (aborted too)
+    float warn = -1.0f;          // outside the area: the seconds left before the game is failed (-1: inside)
     int   pay = 0;               // cash won, once, in the step that leaves Running with a result
 };
 
@@ -224,8 +240,19 @@ struct Machine {
     int   paid = 0;                  // ... and what it paid
     int   games = 0;                 // results so far
     bool  must_leave = false;        // Idle after a game: the circle arms again once the player has stepped out of it
+    float outside_t = 0.0f;          // Countdown / Running: seconds outside the game's area without coming back
+    bool  failed = false;            // the last game was failed for leaving its area (the HUD's word) - until the next one starts
 
     void enter(Phase p, Out& o) { phase = p; t = 0.0f; o.entered = true; }
+    // Outside the area: the warning counts; true when its time is up (the game is failed).
+    bool away(const In& in, const Def& def, float dt, Out& o) {
+        if (!in.outside) { outside_t = 0.0f; return false; }
+        outside_t += dt;
+        if (outside_t >= def.grace) return true;
+        o.warn = def.grace - outside_t;
+        return false;
+    }
+    void fail(Out& o) { o.aborted = o.failed = true; failed = true; place = -1; paid = 0; outside_t = 0.0f; enter(Phase::Resetting, o); }
 
     Out step(const In& in, const Def& def, const Config& cfg, float dt) {
         Out o;
@@ -238,7 +265,7 @@ struct Machine {
         case Phase::Armed:
             if (!in.ready) { enter(Phase::Resetting, o); break; }           // (a car was driven off or wrecked meanwhile)
             if (in.joined) {
-                count_left = cfg.countdown; enter(Phase::Countdown, o);
+                count_left = cfg.countdown; outside_t = 0.0f; failed = false; enter(Phase::Countdown, o);
                 o.beep = int(std::ceil(count_left));                        // (the first light: "5")
                 if (count_left <= 0.0f) { o.beep = 0; o.go = true; enter(Phase::Running, o); }
                 break;
@@ -248,6 +275,7 @@ struct Machine {
             break;
         case Phase::Countdown: {
             if (in.left) { o.aborted = true; place = -1; paid = 0; enter(Phase::Resetting, o); break; }
+            if (away(in, def, dt, o)) { fail(o); break; }
             const float before = count_left;
             count_left = std::max(0.0f, count_left - dt);
             // (a beep as each whole second begins: 5 when it starts - the step that entered -, then 4, 3, 2, 1)
@@ -263,6 +291,7 @@ struct Machine {
                 ++games;
                 enter(Phase::Finished, o);
             } else if (in.left) { o.aborted = true; place = -1; paid = 0; enter(Phase::Resetting, o); }
+            else if (away(in, def, dt, o)) fail(o);
             break;
         case Phase::Finished:
             if ((in.dismissed && t >= cfg.results_min) || t >= cfg.results_max) enter(Phase::Resetting, o);
