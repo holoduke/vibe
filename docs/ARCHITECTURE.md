@@ -7440,6 +7440,22 @@ Details, numbers and what is left: docs/animation/actions.md "The clip audit".
 - **Found on the way, not changed: contact shadows have been off since reversed depth** (2026-11-30):
   `contact_shadow.glsl` reads the raw depth without `dz_std()` while `lp_params` hold the standard depth's terms, so
   its march never finds an occluder.
+- **Fixed (2026-12-08, agent "rocks2"): the band over the spotting place was the SKY FILL, not the sun.** The sun-term
+  debug view (`VIBE_RM_SKIP=402653184`: r the ground's own march, g the traced object shadow) at time 8.2 showed the
+  whole face below the crag in the mountain's own shade (the face turns from the morning sun), and the cliff walls'
+  traced shadow over a large part of it. The sun term was the same on both sides; the difference was the "shadow of a
+  canopy" rule in `terrain_rm_main_gi.glsl`: every traced object shadow took 70 % of the sky fill - right for a
+  crown a few metres up, wrong for a crag 50 m up a slope that cannot even see the part of the sky the crag stands in.
+  Now the sky fill takes `rm_canopy` (`terrain_rm_main_light.glsl`): the traced shadow weighed by the blocker's
+  distance (`g_rm_block_t`, set by every path of `rm_rt_sun_shadow`: the blocker search's mean, the quad / lone
+  paths, and the far ray, now a closest hit instead of any hit) - full under 3 m and gone past 10 m where the
+  ground faces from the sun (macro normal, `dif_macro`), full under 10 m and gone past 40 m where it faces the sun.
+  Unknown distance (the low-resolution pass, the cached far ground) keeps the old rule. The sun's own shadow of the
+  walls is untouched (on lit ground it is a real shadow; its penumbra is PCSS as before). Pictures
+  `rk2_spot_before_after.png` (left before, right after; top time 8.2, bottom 8.6), the debug views `rk2_t82d.png`,
+  `rk2_t86d.png`, the time sweep that found the moment `rk2_sweep_sheet.png`. In this round's build the band showed
+  at 8.2 and not at 8.0 (the first report's time; why it moved was not looked into - the airfield corner's new blend,
+  dbc431a7, changed ground nearby). Cost: see the contact-shadow bullet below (one measurement for both).
 - **Fixed (2026-12-08, agent "rocks2"): contact shadows work again.** `contact_shadow.glsl` reads the depth through
   `dz_std()` (it includes `depth_conv.glsl` itself). Since reversed depth every texel had been taken as a surface at a
   nonsense distance and the march found nothing. Checked: the terrace at the spotting place, time 8, contact shadows

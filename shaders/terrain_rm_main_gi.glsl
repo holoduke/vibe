@@ -243,7 +243,8 @@
     // rock read as a hole in the ground rather than as shade.
     // Under trees / beside objects the sky is partly covered as well: the
     // shadow of a canopy takes most of the sky fill with it (a forest
-    // floor is dark, an open slope in the shade of a hill is not).
+    // floor is dark, an open slope in the shade of a hill is not). Only a NEAR blocker's shadow counts
+    // (rm_canopy, terrain_rm_main_light.glsl: by the blocker's distance and which way the ground faces).
     // (2026-12-01, fourth pass: in the white sandstone country the lower half of a sloping face's
     //  hemisphere is the warm sand ground, not more sky - the fill there takes the sand's light by
     //  the share of the hemisphere the ground fills (0 flat .. 0.5 upright), the sky's brightness
@@ -257,10 +258,10 @@
             rm_fill = mix(rm_fill, kSandBounce * (skl / dot(kSandBounce, vec3(0.299, 0.587, 0.114))), sfw);
         }
     }
-    lin += amb * rm_fill * 0.75 * ao_shaped * mix(1.0, 0.30, dyn_shadow);
+    lin += amb * rm_fill * 0.75 * ao_shaped * mix(1.0, 0.30, rm_canopy);
     lin += fre * scene.sky_color.rgb * 0.25 * ao_shaped;
     vec3 prb_sun = dif * sha * cl_sh * scene.sun_color.rgb * scene.sun_color.a * g_rm_sun_tint;      // (road_probe.glsl)
-    vec3 prb_fill = amb * rm_fill * 0.75 * ao_shaped * mix(1.0, 0.30, dyn_shadow) + fre * scene.sky_color.rgb * 0.25 * ao_shaped;
+    vec3 prb_fill = amb * rm_fill * 0.75 * ao_shaped * mix(1.0, 0.30, rm_canopy) + fre * scene.sky_color.rgb * 0.25 * ao_shaped;
     vec3 prb_sheen = vec3(0.0);
 
     // Dynamic point light (muzzle flash or the brightest explosion, same UBO

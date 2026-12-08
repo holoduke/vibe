@@ -480,6 +480,11 @@ bool leaf_tint_candidate(rayQueryEXT rq) {      // true: confirm (the ray is blo
 // The hue of the sun the leaves let by, at this pixel (rm_rt_sun_shadow; luminance 1, white
 // where no leaf was crossed).
 vec3 g_rm_sun_tint = vec3(1.0);
+// How far off the sun's blocker is, at this pixel (rm_rt_sun_shadow: the blocker search's mean
+// distance, or the far ray's hit; -1 = not known - the low-resolution pass, the cached far ground).
+// It says whether the shadow is a CANOPY that also covers the sky (terrain_rm_main_gi.glsl, the sky
+// fill) or the shadow of something far off - a crag 50 m up the slope - that covers none of it.
+float g_rm_block_t = -1.0;
 
 #ifndef VIBE_WATER
 // Slab-test ray vs AABB. Used to check sun occlusion through the voxel
@@ -910,6 +915,7 @@ float rm_sun_shadow_quad(bool want, vec3 origin, uvec3 seed_base, float base_sof
     bool on = want && hits > 0;
     float penumbra = 0.0;
     if (on) {
+        g_rm_block_t = sum_t / float(hits);
         float scale = pow(max(sum_t / float(hits) * 0.1, 0.0), mix(1.0, 3.0, clamp(scene.rt_params2.w, 0.0, 1.0)));
         penumbra = clamp(base_softness * scale * 0.6, base_softness * 0.25, base_softness * 6.0);
     }
@@ -950,6 +956,7 @@ float rm_sun_shadow_lone(vec3 origin, uvec3 seed_base, float base_softness, vec3
     int q = rm_lone_q();
     float bt = rm_blocker_ray(origin, seed_base, q, base_softness, tan_u, tan_v, sunDir);
     if (bt < 0.0) return 0.0;
+    g_rm_block_t = bt;
     float scale = pow(max(bt * 0.1, 0.0), mix(1.0, 3.0, clamp(scene.rt_params2.w, 0.0, 1.0)));
     float penumbra = clamp(base_softness * scale * 0.6, base_softness * 0.25, base_softness * 6.0);
     int q_s = q % clamp(N_s, 1, 4);
@@ -1072,6 +1079,7 @@ float rm_rt_sun_shadow(vec3 pos, vec3 nor, vec3 sunDir, float self_shadow) {
         if (hits > 0) {
             // 2. Penumbra estimate (cube.frag formulation).
             float avg_t = sum_t / float(hits);
+            g_rm_block_t = avg_t;
             float t_norm = avg_t * 0.1;
             float curve_exp = mix(1.0, 3.0,
                                    clamp(scene.rt_params2.w, 0.0, 1.0));
@@ -1134,7 +1142,10 @@ float rm_rt_sun_shadow(vec3 pos, vec3 nor, vec3 sunDir, float self_shadow) {
         else {
         vec3  fo = pos + nor * (0.15 + cam_dist_pos * 0.002) + sunDir * (0.3 + cam_dist_pos * 0.002);
         g_rq_leaf_solid = scene.season.w <= 0.02 && ((scene.rt_flags.x >> 2) & 3) >= 1;
-        far_sh = any_hit_no_terrain(fo, sunDir, 220.0) ? scene.rt_params.w * far_w : 0.0;
+        // (the nearest hit, not the first found: its distance tells a canopy from a far crag - g_rm_block_t)
+        float far_t;
+        far_sh = closest_hit_no_terrain(fo, sunDir, 220.0, far_t) ? scene.rt_params.w * far_w : 0.0;
+        if (far_sh > 0.0 && g_rm_block_t < 0.0) g_rm_block_t = far_t;
         g_rq_leaf_solid = false;
         }
         dyn_shadow = mix(far_sh, dyn_shadow, rt_lod_t);

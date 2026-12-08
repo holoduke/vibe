@@ -130,6 +130,20 @@
     //  pattern of light and dark over the ripples.)
     // (`RMDBG` 65536: only where the ground faces the sun, as it was - to compare)
     if (dif > 0.0 || !RMDBG(65536)) dyn_shadow = lo_ok ? lo_sh.y : rm_rt_sun_shadow(pos, nor, sunDir, self_shadow);
+    // [rocks2 2026-12-08] How much of this shadow also takes the SKY's light (terrain_rm_main_gi.glsl, the
+    // shadow of a canopy). A blocker covers the sky only when it is near: a crown a few metres over the
+    // ground does, a crag 50 m up the slope does not - and ground turned away from the sun cannot see the
+    // part of the sky the blocker stands in at all. Before, every object shadow took 70 % of the sky fill:
+    // at the spotting place at a morning sun the cliff walls' shadow lay on a face the mountain itself
+    // already shaded, and its side - a plane through a wall's edge, seen edge-on - drew a ruled line down
+    // the whole slope, darker sky fill on one side. Near (under 3 - 10 m) it counts in full whichever
+    // way the ground faces; ground facing the sun keeps it to 10 - 40 m. Blocker distance unknown
+    // (low-resolution pass, cached far ground): as before.
+    float rm_canopy = dyn_shadow;
+    if (!lo_ok && g_rm_block_t >= 0.0) {
+        float f_sun = smoothstep(-0.05, 0.15, dif_macro);
+        rm_canopy *= 1.0 - smoothstep(mix(3.0, 10.0, f_sun), mix(10.0, 40.0, f_sun), g_rm_block_t);
+    }
     // The stones cast shadows on the soil and on each other: a short walk
     // toward the sun over the stone heights.
     if (t < 6.0 && sunDir.y > 0.03 && self_shadow < 0.98 && peb0_h > -0.5) {
