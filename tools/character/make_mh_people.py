@@ -330,12 +330,23 @@ for p in garment_files:
         continue
     GARMENTS.append(lods(objs))
     log("garment", os.path.relpath(p, FBXROOT), "lods", sorted(GARMENTS[-1]))
-hair_files = sorted(glob.glob(f"{B}/Grooms/Hair_*_CardsMesh_Group0_LOD*.fbx"))
+def join_groups(objs):
+    """A groom's card GROUPS of one level as one mesh. (2026-12-08, mh7: only Group0 was read - a long style keeps its
+    back and sides in Group1, an updo its fringe: Celeste was bare from behind. The groups share the one card atlas.)"""
+    if len(objs) > 1:
+        with bpy.context.temp_override(active_object=objs[0], selected_objects=objs, selected_editable_objects=objs):
+            bpy.ops.object.join()
+    return objs[0]
+
+
+hair_files = sorted(glob.glob(f"{B}/Grooms/Hair_*_CardsMesh_Group*_LOD*.fbx"))
 HAIR = {}
 HAIR_NAME = None
 for p in hair_files:
-    HAIR[int(p[-5])] = imp_mesh(p)
+    HAIR.setdefault(int(p[-5]), []).append(imp_mesh(p))
     HAIR_NAME = os.path.basename(p).split("_CardsMesh")[0]
+HAIR_GROUPS = max([len(v) for v in HAIR.values()] or [0])
+HAIR = {l: join_groups(v) for l, v in HAIR.items()}
 helmet = sorted(glob.glob(f"{B}/Grooms/Hair_*_Helmet_LOD5.fbx") + glob.glob(f"{B}/Grooms/Hair_*_Mesh_LOD5.fbx"))
 HELMET = imp_mesh(helmet[0]) if helmet else None
 BROWS = {}
@@ -1429,6 +1440,8 @@ for game_lod, (bl, fl, ol, hl, brl) in enumerate([(1, 1, 1, 1, 1), (2, 2, 2, 3, 
         #  part with the most triangles one level coarser until it fits; a groom with dense cards - cornrows: 38 k at LOD1;
         #  a curly fade with a beard and a moustache: 37 k)
         cap = 20000 if game_lod == 0 else 6000
+        if HAIR_GROUPS > 1:         # (a groom in several groups, mh7: 15 % more, so the groups together stay at the card level
+            cap *= 1.15             #  one alone had - the long straight hair 22.1 k / 6.7 k, the updo with its fringe 18.0 k / 6.4 k)
         tris = lambda o: sum(len(p.vertices) - 2 for p in o.data.polygons)
         lv = {None: hl}
         lv.update({nm: hl for nm, d in FACIAL if nm in FACIAL_KEYS})
