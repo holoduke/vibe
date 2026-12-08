@@ -1,0 +1,239 @@
+{
+ "name": "linen_shorts",
+ "about": "Loose linen shorts with an elastic waist: one panel a leg (the side has no seam), sewn at the inseam and down the front and back rise, gathered into a waistband that sits on the hips (pinned: it does not move). y is the height above the floor (cm); x 0 the side line, the front to -x on the left leg.",
+ "kind": "bottom",
+ "palette": "linen",
+ "fabric": {
+  "res": 1.4,
+  "mass": 0.15,
+  "tension": 60,
+  "shear": 20,
+  "bending": 1.0,
+  "frames": 70,
+  "sew_frames": 70,
+  "self": false,
+  "gap_mm": 5,
+  "thick_mm": 2.5,
+  "sew_force": 2.0,
+  "air": 3.0,
+  "friction": 6.0
+ },
+ "weight_smooth": 6,
+ "lods": [
+  4000,
+  1100,
+  320
+ ],
+ "vars": [
+  [
+   "fw",
+   "hip / 4 + 2"
+  ],
+  [
+   "bw",
+   "hip / 4 + 4"
+  ],
+  [
+   "fe",
+   "hip / 16 + 0.5"
+  ],
+  [
+   "be",
+   "hip / 8 + 1"
+  ],
+  [
+   "y_w",
+   "z_belt + 2"
+  ],
+  [
+   "y_c",
+   "z_crotch - 2.5"
+  ],
+  [
+   "y_h",
+   "z_crotch - 20"
+  ],
+  [
+   "wl",
+   "belt + 4"
+  ],
+  [
+   "wh",
+   "3.5"
+  ]
+ ],
+ "panels": [
+  {
+   "name": "leg_l",
+   "mirror": "leg_r",
+   "place": {
+    "wrap": "torso",
+    "centre": 90,
+    "x0": "(bw - fw) / 2",
+    "circ": "2 * (fw + bw)",
+    "fold": [
+     "-fw",
+     "bw"
+    ],
+    "env": "body",
+    "margin": 2.0
+   },
+   "outline": [
+    {
+     "p": [
+      "-(fw + fe) + 1.5",
+      "y_h"
+     ],
+     "edge": "hem",
+     "hem": 2.5
+    },
+    {
+     "p": [
+      "bw + be - 2",
+      "y_h"
+     ],
+     "edge": "inseam_b"
+    },
+    {
+     "p": [
+      "bw + be",
+      "y_c"
+     ],
+     "edge": "rise_b",
+     "c": [
+      "bw + 0.5",
+      "y_c + 1"
+     ]
+    },
+    {
+     "p": [
+      "bw - 1.5",
+      "y_w + 2.5"
+     ],
+     "edge": "waist"
+    },
+    {
+     "p": [
+      "-fw + 0.5",
+      "y_w"
+     ],
+     "edge": "rise_f",
+     "c": [
+      "-fw - 0.3",
+      "y_c + 1"
+     ]
+    },
+    {
+     "p": [
+      "-(fw + fe)",
+      "y_c"
+     ],
+     "edge": "inseam_f"
+    }
+   ]
+  },
+  {
+   "name": "band",
+   "pin": true,
+   "place": {
+    "wrap": "torso",
+    "centre": 0,
+    "circ": "wl",
+    "margin": 0.6,
+    "env": "body"
+   },
+   "outline": [
+    {
+     "p": [
+      "-wl / 2",
+      "y_w"
+     ],
+     "edge": "bot_r"
+    },
+    {
+     "p": [
+      0,
+      "y_w"
+     ],
+     "edge": "bot_l"
+    },
+    {
+     "p": [
+      "wl / 2",
+      "y_w"
+     ],
+     "edge": "end_p"
+    },
+    {
+     "p": [
+      "wl / 2",
+      "y_w + wh"
+     ],
+     "edge": "top",
+     "hem": 2.0
+    },
+    {
+     "p": [
+      "-wl / 2",
+      "y_w + wh"
+     ],
+     "edge": "end_m"
+    }
+   ]
+  }
+ ],
+ "seams": [
+  [
+   "leg_l.inseam_f",
+   "leg_l.inseam_b"
+  ],
+  [
+   "leg_r.inseam_f",
+   "leg_r.inseam_b"
+  ],
+  [
+   "leg_l.rise_f",
+   "leg_r.rise_f"
+  ],
+  [
+   "leg_l.rise_b",
+   "leg_r.rise_b"
+  ],
+  [
+   "leg_l.waist",
+   "band.bot_l",
+   "g"
+  ],
+  [
+   "leg_r.waist",
+   "band.bot_r",
+   "g"
+  ],
+  [
+   "band.end_p",
+   "band.end_m"
+  ]
+ ],
+ "print": {
+  "kind": "linen",
+  "seed": 5,
+  "slub": 1.0,
+  "rough": 0.9,
+  "bump": 0.16,
+  "overlays": [
+   {
+    "panel": "band",
+    "type": "band",
+    "from": [
+     "-wl / 2",
+     "y_w"
+    ],
+    "to": [
+     "wl / 2",
+     "y_w + wh"
+    ],
+    "shade": 0.95
+   }
+  ]
+ }
+}

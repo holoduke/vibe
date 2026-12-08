@@ -9,3 +9,6 @@ set(ORL_DIR "C:/Users/gillis/dev/mh_project/tools/OpenRigLogic" CACHE PATH "Open
 add_subdirectory(${ORL_DIR} orl EXCLUDE_FROM_ALL)
 add_executable(mh_face_bake mh_face_bake.cpp)
 target_link_libraries(mh_face_bake PRIVATE riglogic4)
+# mh_body_dump: a MetaHuman's whole body out of body.dna, for the made garments (tools/character/garments/sew.py).
+add_executable(mh_body_dump mh_body_dump.cpp)
+target_link_libraries(mh_body_dump PRIVATE riglogic4)

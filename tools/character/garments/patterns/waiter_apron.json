@@ -1,0 +1,191 @@
+{
+ "name": "waiter_apron",
+ "about": "A waiter's waist apron: a band tied round the waist (it does not move: pinned), the apron sewn to its front, a stitched pocket. Worn over the shirt and the shorts. y is the height above the floor (cm).",
+ "kind": "third",
+ "palette": "apron",
+ "fabric": {
+  "res": 1.5,
+  "mass": 0.2,
+  "tension": 80,
+  "shear": 25,
+  "bending": 2.0,
+  "frames": 70,
+  "sew_frames": 70,
+  "self": false,
+  "gap_mm": 5,
+  "thick_mm": 2.5,
+  "sew_force": 2.0,
+  "air": 3.0,
+  "friction": 6.0
+ },
+ "weight_smooth": 10,
+ "lods": [
+  1600,
+  500,
+  160
+ ],
+ "vars": [
+  [
+   "blen",
+   "belt + 16"
+  ],
+  [
+   "bh",
+   "4.5"
+  ],
+  [
+   "aw",
+   "belt * 0.62"
+  ],
+  [
+   "y_b",
+   "z_belt + 3"
+  ],
+  [
+   "y_e",
+   "z_knee + 9"
+  ]
+ ],
+ "panels": [
+  {
+   "name": "band",
+   "pin": true,
+   "place": {
+    "wrap": "torso",
+    "centre": 0,
+    "circ": "blen",
+    "margin": 0.5
+   },
+   "outline": [
+    {
+     "p": [
+      "-blen / 2",
+      "y_b"
+     ],
+     "edge": "bot_m"
+    },
+    {
+     "p": [
+      "-aw / 2",
+      "y_b"
+     ],
+     "edge": "join"
+    },
+    {
+     "p": [
+      "aw / 2",
+      "y_b"
+     ],
+     "edge": "bot_p"
+    },
+    {
+     "p": [
+      "blen / 2",
+      "y_b"
+     ],
+     "edge": "end_p"
+    },
+    {
+     "p": [
+      "blen / 2",
+      "y_b + bh"
+     ],
+     "edge": "top"
+    },
+    {
+     "p": [
+      "-blen / 2",
+      "y_b + bh"
+     ],
+     "edge": "end_m"
+    }
+   ]
+  },
+  {
+   "name": "apron",
+   "place": {
+    "plane": "front",
+    "margin": 5
+   },
+   "outline": [
+    {
+     "p": [
+      "-aw / 2",
+      "y_e"
+     ],
+     "edge": "bottom",
+     "hem": 2.0
+    },
+    {
+     "p": [
+      "aw / 2",
+      "y_e"
+     ],
+     "edge": "side_p",
+     "hem": 1.5
+    },
+    {
+     "p": [
+      "aw / 2",
+      "y_b"
+     ],
+     "edge": "top"
+    },
+    {
+     "p": [
+      "-aw / 2",
+      "y_b"
+     ],
+     "edge": "side_m",
+     "hem": 1.5
+    }
+   ]
+  }
+ ],
+ "seams": [
+  [
+   "band.end_p",
+   "band.end_m"
+  ],
+  [
+   "band.join",
+   "apron.top"
+  ]
+ ],
+ "print": {
+  "kind": "canvas",
+  "seed": 9,
+  "slub": 0.5,
+  "rough": 0.9,
+  "bump": 0.14,
+  "overlays": [
+   {
+    "panel": "apron",
+    "type": "box",
+    "from": [
+     -13,
+     "y_b - 24"
+    ],
+    "to": [
+     13,
+     "y_b - 9"
+    ],
+    "shade": 0.93
+   },
+   {
+    "panel": "apron",
+    "type": "band",
+    "from": [
+     -0.4,
+     "y_b - 24"
+    ],
+    "to": [
+     0.4,
+     "y_b - 9"
+    ],
+    "shade": 0.85
+   }
+  ]
+ },
+ "collide_over": false
+}

@@ -7986,3 +7986,69 @@ pending until that fence (the TLAS leaves them out until then, as before). Switc
   VIBE_SHOT_SEQ=30,20`, player at 2030 26 2700, sun yaw 170 pitch 40, 1500 frames.
 - **Not checked**: the AMD PC; night lamps (their shadow rays are not changed); a person lying on the ground (the ground
   receiver keeps the 15 cm rule, so a body's copy right on the ground still casts no contact shadow there - the capsules do).
+
+## Made garments: our own clothes for the MetaHuman cast, from sewing patterns (2026-12-08, agent "cloth1")
+The owner: make our OWN clothing, everything free. A garment is a sewing pattern in a text file; a script drafts it to a
+body's measurements, sews and drapes it on that body with Blender's cloth simulation, finishes it and saves it for the cook.
+Nothing is modelled by hand, nothing bought; the prints are drawn by formula. A trial of four garments on three of the cast.
+- **Files** (`tools/character/garments/`): `sew.py` (the whole pipeline, headless Blender), `prints.py` (the tiles: prints,
+  weaves, stitching, buttons), `mh_body.py` (a person's WHOLE body out of `body.dna`), `patterns/*.json` (beach_shirt,
+  linen_shorts, sundress, waiter_apron), `make_outfits.sh` (the trial: `sew`, then `cook`). `tools/character/mh_face_bake/
+  mh_body_dump.cpp` (OpenRigLogic, MIT; built with mh_face_bake's CMake file; `VIBE_MH_BODY_DUMP` = the exe, default
+  `C:/Users/gillis/dev/mh_project/tools/mh_body_dump/mh_body_dump.exe`).
+  `blender -b --python tools/character/garments/sew.py -- <pattern.json> <raw dir> <out dir> [--over a.blend,b.blend]
+  [--preview] [--lint]` writes `<garment>_<name>.blend` (objects `<garment>_LOD1/2/3` = the cook's garment levels for the
+  game's 0/1/2, a vertex group a MetaHuman joint, material `made_<garment>`, uv = the panels), `<garment>_c.png / _n.png`
+  (the tile, the same for every body), a log, and with `--preview` a picture front / back / side without the game.
+- **Why the whole body**: the build's body FBX has the skin under ITS outfit cut away (Jorge in hoodie and cargo trousers:
+  10.9 k of 32.3 k vertices left; only Mateo, in shorts, is whole). `mh_body_dump <body.dna> <lod> <out>` writes positions,
+  uv, faces and skin weights of a level; `mh_body.py` lays it on the FBX's (checked: under a millimetre on the vertices the
+  FBX kept; uv identical). The cloth collides with it, the measurements are taken on it, and the cook draws it.
+- **The pattern file**: `vars` (expressions over the body's measurements, cm: chest, waist, belly, hip, belt, thigh, neck,
+  shoulder, bicep, heights `z_hps z_sh z_armpit z_waist z_belt z_crotch z_knee`, the neck `nk_half nk_y`, and `front_extra /
+  back_extra` - how much longer a taut tape from the shoulder over the chest / the shoulder blades is than the plain height:
+  a pattern drawn in heights alone comes out that much too short and its neck opening is pulled shut), `panels` (an outline
+  of points; an edge may be a curve `"c"`, a hem `"hem": cm`, carry an `"anchor"`; `"mirror"` makes the other side; `L('panel.
+  edge')` is the length of an edge drafted before - a sleeve's cap from the armhole it is sewn to), `seams` (pairs of edges;
+  "g" gathered - the longer one is eased in; "r" / "s" force the direction), `fabric`, `print`, `kind` (own / top / bottom /
+  third: the cook's tile kinds) and `palette`. `--lint` prints every seam's two lengths.
+- **What `sew.py` does**. MEASURE the body (hull girths of slices, rays for the neck and the shoulder line). PANELS: every
+  outline triangulated (constrained Delaunay, `res` cm; sewn edges get the same number of vertices). PLACE each panel
+  WITHOUT stretching it and clear of the body: `"plane"` front / back, `"wrap"` on a round cylinder about the trunk or an arm
+  wide enough to clear it (`"fold"`: a crotch's extensions turn in toward the axis), a panel pinned as a whole (`"pin"`: a
+  waistband) round the body's outline - it never moves, the garment hangs from it. ANCHORS: outline points the garment hangs
+  from (`"top"` the shoulder's ridge, `"limb"` a sleeve's hem on the arm) are led to their place on the body while the seams
+  close and stay there. SEW + DRAPE: the seams are sewing springs, their force keyframed from gentle to firm over
+  `sew_frames` without gravity, then `frames` with gravity; the body, the head and (unless `"collide_over": false`) the
+  garments under it collide. FINISH: seams welded, nothing closer to the skin than `gap_mm`, set outside the garments under
+  it, `"lay"` panels (a collar) laid over the draped cloth from their sewn edge, weights from the nearest point of the body
+  (the trunk's only for panels of the trunk; smoothed where the cloth hangs free), hems folded back for thickness at the
+  first level, three levels by Decimate, the tile.
+- **Lessons** (each cost a failed drape): (1) Blender's "rest shape key" does nothing in a background run (5.3) and
+  "dynamic mesh" makes pins useless - so panels must be LAID without stretch (flat or on a cylinder), the laid shape is the
+  rest shape. (2) Scene gravity and the sewing force must be KEYFRAMED; a value set between frames never reaches the
+  simulation. (3) Sewing at full force flings a panel 20 cm at the body: the cloth crumples for good or passes through.
+  (4) The cloth collisions alone do not hold a shirt on the shoulders - anchors do. (5) Two vertices in one place (a
+  clamped fold) stop the whole simulation without a word; `sew.py` asserts that the cloth moved. (6) The body is made with
+  its arms 35 degrees out: an armhole ring must fit round the arm's root THERE (a ring too small sits on the upper arm and
+  drags the neck open; a sleeve narrower than the arm's root crumples at the shoulder). (7) A shirt's hem catches on a
+  gathered waistband: draped as on the body, set outside the shorts afterwards.
+- **The cook** (`make_mh_people.py` "MADE GARMENTS"; flags `--tiles=<dir>`, `--game=<file>`): game.json `"made": [{"blend",
+  "tile", "kind", "palette"}]` brings the garments in beside the build's, of which only those in `"keep"` are still worn (the
+  shoes); the body is then the whole one, and `"under": {"mi_body": [...]}` leaves out the skin our garments cover
+  (`"under_out"`: how far outside, per inner material - 3 cm for the skin: only where the cloth lies close). A made tile
+  goes into the wardrobe atlas as it is (prints.py writes the tiles' own form: the person's colour where alpha is 1, the
+  garment's own colours where 0). New palettes `linen`, `sundress`, `apron`. An outfit is cooked as an identity of its own
+  (`<who>_shirt`, `<who>_dress`, `<who>_waiter`: the same raw export, another `--game` file) - no engine change.
+- **Atlas**: four tiles of 1024 (62 of 67 M texels now). A full wardrobe needs a second wardrobe atlas (a texture slot, the
+  region's high bit or the tile's v > 1 to pick it - not built) or 512 tiles for small garments.
+- **Cost** (measured, this PC): drafting + draping one garment on one body 15 s (apron) - 2 min (shirt on the heavy man;
+  typical 1 min: 5 - 11 k triangles simulated at 1.4 - 1.5 cm for 140 - 160 frames), the cook ~40 s an identity with its
+  face shapes. In the game a made garment is 1.6 - 6 k triangles at level 0, 0.5 - 1.5 k at level 1, 160 - 400 at level 2,
+  as the bought ones (the cook's caps).
+- **Open**: an outfit is an IDENTITY (its own skin tile, head and hair files again: fine for a trial, wasteful for a
+  wardrobe - `P.bodies[build][outfit][lod]` already has the outfit axis; per-outfit body files + tint lines are the next
+  step); the cast has 32 places; the collar is laid, not simulated, its points rough; no buttons / pockets as geometry
+  (drawn in the tile); the apron has no ties at the back; garments are draped arms-out (draping arms-down tangles in the
+  armpit); skirt weights are the body's, smoothed - legs come through a skirt in a long stride (the next step there is a
+  few own joints or a run-time cloth); `assets/people_mh` in the repo is NOT changed by this work.

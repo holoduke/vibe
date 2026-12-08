@@ -8,6 +8,9 @@
                the folder when it is there, tools/release/stage.sh)
     blender -b --python tools/character/make_mh_people.py -- --pack <raw root> [<out dir>]
       only the atlases and the cast list again, from the tiles every cook left in <raw root>/_tiles
+    --tiles=<dir>   the atlases' pieces and their places there instead of <raw root>/_tiles (a trial cook that must not move
+                    the cast's own wardrobe)
+    --game=<file>   that file instead of <raw dir>/game.json (the same person in another outfit: cook it under another <who>)
 
 <raw dir>/game.json (optional; written by hand or by the UE-side cast script, never in the repo):
     {"sex": "m"|"f", "places": "beach,civil" (engine/mh_people.h Place: beach, beachstaff, civil, office, tech),
@@ -16,7 +19,12 @@
      "eye_m": <m> (optional: draw the person with the eyes this high - when the build came out shorter than asked),
      "inset" / "tuck": {"<part of a material's name>": <m>} (optional: push an inner garment in - LAYERS),
      "under": {"<part of the inner garment's material name>": ["<part of an outer one's>", ...]} (optional: leave out the
-              inner garment's triangles the outer one covers - COVERED LAYERS)}
+              inner garment's triangles the outer one covers - COVERED LAYERS; "mi_body": the skin itself, MADE GARMENTS),
+     "under_out": {"<part of the inner material's name>": <m>} (optional: how far outside the outer garment may lie, default 0.06),
+     "made": [{"blend": "<garment>_<name>.blend", "tile": "<path>/<garment>" (its _c.png / _n.png), "kind": "own"|"top"|"bottom"|
+               "third", "palette": "<a PALETTES name>"}, ...] (optional: garments of our own - tools/character/garments/sew.py -
+               worn instead of the build's; the body is then the WHOLE one from body.dna - MADE GARMENTS),
+     "keep": ["<part of a material's name>", ...] (with "made": the build's garments still worn - the shoes)}
 
 Writes (docs/ARCHITECTURE.md "MetaHuman people"):
   mh_<who>_body_lod{0,1,2}.qchar   the body's skin + every garment (one draw), on the canonical skeleton + MetaHuman joints
@@ -51,6 +59,7 @@ from mathutils import Vector, Matrix, Quaternion
 argv = sys.argv[sys.argv.index("--") + 1:]
 FLAGS = [a for a in argv if a.startswith("--") and a != "--pack"]
 argv = [a for a in argv if a not in FLAGS]
+OPT = {a.split("=", 1)[0]: a.split("=", 1)[1] for a in FLAGS if "=" in a}
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.normpath(os.path.join(HERE, "..", ".."))
 PACK_ONLY = argv[0] == "--pack"
@@ -62,7 +71,7 @@ else:
     WHO = argv[1]
     OUT = argv[2] if len(argv) > 2 else os.path.join(REPO, "assets", "people_mh")
     RAW_ROOT = os.path.dirname(RAW)
-TILES = os.path.join(RAW_ROOT, "_tiles")          # (outside the repo, outside the release: the atlases' pieces)
+TILES = OPT.get("--tiles") or os.path.join(RAW_ROOT, "_tiles")      # (outside the repo, outside the release: the atlases' pieces)
 os.makedirs(OUT, exist_ok=True)
 os.makedirs(TILES, exist_ok=True)
 LOG = []
@@ -205,7 +214,9 @@ if PACK_ONLY:
     sys.exit(0)
 
 # ================================================================== who this is in the game
-GAME = json.load(open(f"{RAW}/game.json")) if os.path.exists(f"{RAW}/game.json") else {}
+GAME_PATH = OPT.get("--game") or f"{RAW}/game.json"
+GAME = json.load(open(GAME_PATH)) if os.path.exists(GAME_PATH) else {}
+MADE = {"made_" + os.path.basename(m["tile"]): m for m in GAME.get("made", [])}      # material name -> the made garment
 SEX = GAME.get("sex", "f" if WHO == "woman" else "m")
 PLACES = GAME.get("places", "civil")
 
@@ -330,6 +341,29 @@ for p in garment_files:
         continue
     GARMENTS.append(lods(objs))
     log("garment", os.path.relpath(p, FBXROOT), "lods", sorted(GARMENTS[-1]))
+# MADE GARMENTS (2026-12-08, agent cloth1; docs/ARCHITECTURE.md "Made garments"). game.json "made": garments sewn and draped on
+# this body by tools/character/garments/sew.py (a .blend each: objects <garment>_LOD1/2/3, a vertex group a MetaHuman joint,
+# material made_<garment>, uv = the pattern's panels in the garment's own tile). They come in beside the build's garments,
+# of which only those named in "keep" are still worn (the shoes). The build's body mesh has the skin under ITS outfit cut
+# away - a garment of ours covers other places - so the body is taken whole from the person's body.dna (garments/mh_body.py),
+# and what our garments cover is left out by the "under" rule ("mi_body": [...]).
+if MADE:
+    sys.path.insert(0, os.path.join(HERE, "garments"))
+    import mh_body
+    for m in GAME["made"]:
+        with bpy.data.libraries.load(m["blend"]) as (src, dst):
+            dst.objects = [n for n in src.objects if "_LOD" in n]
+        for o in dst.objects:
+            bpy.context.scene.collection.objects.link(o)
+        GARMENTS.append(lods(dst.objects))
+        log("made garment", os.path.basename(m["blend"]), "lods", sorted(GARMENTS[-1]))
+    for l in sorted(BODY):
+        d = mh_body.dump(RAW, l)
+        Mx, worst = mh_body.align(d, BODY[l])
+        assert worst < 0.01, f"the DNA's body does not lie on the FBX's (level {l}: {worst:.4f} m)"
+        whole = mh_body.build(f"whole_body_LOD{l}", d, Mx)
+        log(f"whole body level {l}: {len(whole.data.vertices)} vertices (the build's: {len(BODY[l].data.vertices)})")
+        BODY[l] = whole
 def join_groups(objs):
     """A groom's card GROUPS of one level as one mesh. (2026-12-08, mh7: only Group0 was read - a long style keeps its
     back and sides in Group1, an updo its fringe: Celeste was bare from behind. The groups share the one card atlas.)"""
@@ -911,6 +945,10 @@ COLOUR_AVOID = ("detail", "mask", "print", "macro", "pill", "distort", "tint", "
 
 
 def garment_kind(mat_name, s):
+    if mat_name in MADE:
+        return MADE[mat_name].get("kind", "own")
+    if MADE and not any(k.lower() in mat_name.lower() for k in GAME.get("keep", [])):
+        return "hide"                             # (a made outfit: of the build's garments only those kept - the shoes)
     for sub, kind in GAME.get("garments", {}).items():
         if sub.lower() in mat_name.lower():
             return kind
@@ -953,6 +991,12 @@ PALETTES = {      # (linear albedo; x the cloth's shade, whose mean is 1 after t
                (0.06, 0.09, 0.18), (0.42, 0.40, 0.34), (0.04, 0.20, 0.22)],
     "swim":  [(0.02, 0.03, 0.10), (0.022, 0.022, 0.024), (0.45, 0.04, 0.05), (0.03, 0.22, 0.26), (0.70, 0.24, 0.16),
               (0.68, 0.67, 0.63), (0.38, 0.08, 0.26)],
+    # (the made garments': natural linen; a summer dress; a waiter's apron)
+    "linen": [(0.62, 0.58, 0.48), (0.72, 0.71, 0.67), (0.42, 0.36, 0.25), (0.05, 0.08, 0.16), (0.16, 0.20, 0.13),
+              (0.48, 0.20, 0.12), (0.30, 0.42, 0.52)],
+    "sundress": [(0.72, 0.52, 0.10), (0.55, 0.10, 0.10), (0.10, 0.25, 0.42), (0.62, 0.30, 0.38), (0.12, 0.34, 0.26),
+                 (0.70, 0.68, 0.60), (0.40, 0.18, 0.40), (0.78, 0.36, 0.16)],
+    "apron": [(0.022, 0.022, 0.024), (0.05, 0.10, 0.07), (0.20, 0.03, 0.045), (0.03, 0.045, 0.10), (0.30, 0.25, 0.17)],
 }
 
 
@@ -1043,6 +1087,21 @@ def mesh_samples(obj, slot, size, n):
 
 def garment_tile(mat_name, obj=None, slot=0):
     if mat_name in GKIND:
+        return GKIND[mat_name]
+    if mat_name in MADE:                           # (a made garment: its tile is drawn already, in the tiles' own form - prints.py)
+        m = MADE[mat_name]
+        kind = m.get("kind", "own")
+        key = f"made_{os.path.basename(m['tile'])}_{file_hash(m['tile'] + '_c.png')}"
+        if key not in WARD:
+            c = load_px(m["tile"] + "_c.png", (1024, 1024))
+            if kind == "own":
+                c[..., 3] = 1.0
+            ward(key, c, load_px(m["tile"] + "_n.png", (1024, 1024)))
+            UDIM[key] = 1
+        if kind in ("top", "bottom", "third") and kind not in TINTS:
+            TINTS[kind] = m.get("palette") or palette_of(mat_name, kind)
+        GKIND[mat_name] = (kind, key)
+        log(f"garment material {mat_name}: made, {kind}, tile {key}")
         return GKIND[mat_name]
     s = MATS.get(mat_name) or MATS.get(re.sub(r"_[0-9]+$", "", mat_name))      # (Blender numbers a name it has seen: _2, _3 ...)
     kind = garment_kind(mat_name, s)
@@ -1263,14 +1322,14 @@ def cover_tree(objs, words):
     return BVHTree.FromPolygons(vs, ps) if ps else None
 
 
-def covered_verts(me, mw, tree):
-    """Per vertex of `me`: is the outer garment (tree) on its normal's line, within COVER_IN inside .. COVER_OUT outside."""
+def covered_verts(me, mw, tree, cover_out=COVER_OUT):
+    """Per vertex of `me`: is the outer garment (tree) on its normal's line, within COVER_IN inside .. cover_out outside."""
     nm = mw.to_3x3().inverted().transposed()
     out = []
     for v in me.vertices:
         p = mw @ v.co
         n = (nm @ v.normal).normalized()
-        hit = tree.ray_cast(p - n * COVER_IN, n, COVER_IN + COVER_OUT)
+        hit = tree.ray_cast(p - n * COVER_IN, n, COVER_IN + cover_out)
         out.append(hit[0] is not None)
     return out
 
@@ -1317,7 +1376,8 @@ def write_qchar(fname, parts):
                 if words:
                     if words not in trees:
                         t = cover_tree(part.others, words)
-                        trees[words] = covered_verts(me, mw, t) if t is not None else None
+                        co_ = next((float(v_) for k_, v_ in (GAME.get("under_out") or {}).items() if k_.lower() in mname.lower()), COVER_OUT)
+                        trees[words] = covered_verts(me, mw, t, co_) if t is not None else None
                     unders[mi] = trees[words]
             role = roles[mi]
             if role is None:
@@ -1424,8 +1484,8 @@ counts = {}
 # game level: (body, face, garment, hair cards, brows) - the hair one level finer than stage 1 (cards LOD1: more layers)
 for game_lod, (bl, fl, ol, hl, brl) in enumerate([(1, 1, 1, 1, 1), (2, 2, 2, 3, 4), (3, 3, 3, None, None)]):
     sfx = f"_lod{game_lod}"
-    parts = [Part(BODY[bl], lambda si: "body")]
     level = [lod_of(g, ol) for g in GARMENTS]
+    parts = [Part(BODY[bl], lambda si: "body", others=[x for x in level if x is not None] if MADE else None)]
     for o in level:
         if o is not None:
             parts.append(Part(o, garment_roles(o), max_tris=(6000, 1500, 400)[game_lod], others=[x for x in level if x is not None and x is not o]))

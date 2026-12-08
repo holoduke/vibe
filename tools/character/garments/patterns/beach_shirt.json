@@ -1,0 +1,629 @@
+{
+ "name": "beach_shirt",
+ "about": "A printed short-sleeved camp shirt: two fronts sewn down the centre below an open V, a back, two sleeves, a collar that lies flat. y is the height above the floor (cm), x from the centre line. The fronts and the back are longer at the centre by the cloth's way over the chest and the shoulder blades (front_extra, back_extra).",
+ "kind": "own",
+ "fabric": {
+  "res": 1.4,
+  "mass": 0.15,
+  "tension": 60,
+  "shear": 15,
+  "bending": 0.4,
+  "frames": 70,
+  "sew_frames": 70,
+  "self": false,
+  "gap_mm": 5,
+  "thick_mm": 2.5,
+  "sew_force": 2.0,
+  "air": 3.0,
+  "friction": 6.0,
+  "sew_force_end": 150
+ },
+ "weight_smooth": 8,
+ "lods": [
+  5000,
+  1300,
+  380
+ ],
+ "vars": [
+  [
+   "ease",
+   "16"
+  ],
+  [
+   "cw",
+   "(chest + ease) / 4"
+  ],
+  [
+   "hw",
+   "max(cw, (max(hip, belly) + 22) / 4)"
+  ],
+  [
+   "y_hem",
+   "z_crotch - 2"
+  ],
+  [
+   "y_arm",
+   "z_armpit - 3"
+  ],
+  [
+   "shx",
+   "shoulder / 2 + 2"
+  ],
+  [
+   "y_sht",
+   "z_sh + 0.5"
+  ],
+  [
+   "nw",
+   "nk_half + 2.5"
+  ],
+  [
+   "y_hps",
+   "z_hps + 0.5"
+  ],
+  [
+   "y_v",
+   "y_hps - 12 - 0.8 * front_extra"
+  ],
+  [
+   "y_hf",
+   "y_hem - front_extra"
+  ],
+  [
+   "y_hb",
+   "y_hem - back_extra"
+  ]
+ ],
+ "panels": [
+  {
+   "name": "front_l",
+   "mirror": "front_r",
+   "place": {
+    "plane": "front",
+    "margin": 3
+   },
+   "outline": [
+    {
+     "p": [
+      0,
+      "y_hf"
+     ],
+     "edge": "hem",
+     "hem": 2.0,
+     "c": [
+      "hw * 0.6",
+      "y_hf"
+     ]
+    },
+    {
+     "p": [
+      "hw",
+      "y_hem"
+     ],
+     "edge": "side"
+    },
+    {
+     "p": [
+      "cw",
+      "y_arm"
+     ],
+     "edge": "arm",
+     "c": [
+      "shx - 2.5",
+      "y_arm + 2"
+     ]
+    },
+    {
+     "p": [
+      "shx",
+      "y_sht"
+     ],
+     "edge": "shoulder"
+    },
+    {
+     "p": [
+      "nw",
+      "y_hps"
+     ],
+     "edge": "neck_a",
+     "anchor": "top"
+    },
+    {
+     "p": [
+      "nw - 1.2",
+      "y_hps - 6.5"
+     ],
+     "edge": "neck_b",
+     "hem": 1.5
+    },
+    {
+     "p": [
+      0,
+      "y_v"
+     ],
+     "edge": "cf"
+    }
+   ]
+  },
+  {
+   "name": "back",
+   "place": {
+    "plane": "back",
+    "margin": 3
+   },
+   "outline": [
+    {
+     "p": [
+      "-hw",
+      "y_hem"
+     ],
+     "edge": "hem_a",
+     "hem": 2.0,
+     "c": [
+      "-hw * 0.4",
+      "y_hb"
+     ]
+    },
+    {
+     "p": [
+      0,
+      "y_hb"
+     ],
+     "edge": "hem_b",
+     "hem": 2.0,
+     "c": [
+      "hw * 0.4",
+      "y_hb"
+     ]
+    },
+    {
+     "p": [
+      "hw",
+      "y_hem"
+     ],
+     "edge": "side_p"
+    },
+    {
+     "p": [
+      "cw",
+      "y_arm"
+     ],
+     "edge": "arm_p",
+     "c": [
+      "shx - 2.5",
+      "y_arm + 2"
+     ]
+    },
+    {
+     "p": [
+      "shx",
+      "y_sht"
+     ],
+     "edge": "sh_p"
+    },
+    {
+     "p": [
+      "nw",
+      "y_hps"
+     ],
+     "edge": "neck",
+     "c": [
+      0,
+      "y_hps - 5"
+     ],
+     "anchor": "top"
+    },
+    {
+     "p": [
+      "-nw",
+      "y_hps"
+     ],
+     "edge": "sh_m",
+     "anchor": "top"
+    },
+    {
+     "p": [
+      "-shx",
+      "y_sht"
+     ],
+     "edge": "arm_m",
+     "c": [
+      "-(shx - 2.5)",
+      "y_arm + 2"
+     ]
+    },
+    {
+     "p": [
+      "-cw",
+      "y_arm"
+     ],
+     "edge": "side_m"
+    }
+   ]
+  },
+  {
+   "name": "sleeve_l",
+   "mirror": "sleeve_r",
+   "vars": [
+    [
+     "ch",
+     "5"
+    ],
+    [
+     "sl",
+     "12"
+    ],
+    [
+     "bf",
+     "sqrt(max((L('front_l.arm') / 1.03) ** 2 - ch ** 2, 25))"
+    ],
+    [
+     "bb",
+     "sqrt(max((L('back.arm_m') / 1.03) ** 2 - ch ** 2, 25))"
+    ]
+   ],
+   "place": {
+    "wrap": "arm_l",
+    "centre": 0,
+    "circ": "bf + bb",
+    "margin": 2.0,
+    "y0": "ch",
+    "z0": -9
+   },
+   "outline": [
+    {
+     "p": [
+      "-(bf - 1.5)",
+      "-sl"
+     ],
+     "edge": "hem_f",
+     "hem": 2.0
+    },
+    {
+     "p": [
+      0,
+      "-sl"
+     ],
+     "edge": "hem_b",
+     "hem": 2.0,
+     "anchor": "limb",
+     "anchor_up": 5,
+     "anchor_cm": 2.5
+    },
+    {
+     "p": [
+      "bb - 1.5",
+      "-sl"
+     ],
+     "edge": "under_b"
+    },
+    {
+     "p": [
+      "bb",
+      0
+     ],
+     "edge": "cap_b",
+     "c": [
+      "bb * 0.5",
+      "ch"
+     ]
+    },
+    {
+     "p": [
+      0,
+      "ch"
+     ],
+     "edge": "cap_f",
+     "c": [
+      "-bf * 0.5",
+      "ch"
+     ]
+    },
+    {
+     "p": [
+      "-bf",
+      0
+     ],
+     "edge": "under_f"
+    }
+   ]
+  },
+  {
+   "name": "collar",
+   "vars": [
+    [
+     "ca",
+     "L('front_l.neck_a')"
+    ],
+    [
+     "cb",
+     "L('back.neck')"
+    ],
+    [
+     "cwd",
+     "6.5"
+    ],
+    [
+     "th",
+     "radians(200)"
+    ],
+    [
+     "lt",
+     "2 * ca + cb"
+    ],
+    [
+     "ri",
+     "lt / th"
+    ],
+    [
+     "ro",
+     "ri + cwd"
+    ],
+    [
+     "t0",
+     "-th / 2"
+    ],
+    [
+     "t1",
+     "t0 + th * ca / lt"
+    ],
+    [
+     "t2",
+     "t1 + th * cb / lt"
+    ],
+    [
+     "t3",
+     "th / 2"
+    ]
+   ],
+   "place": {
+    "flat": [
+     0,
+     "nk_y",
+     "z_hps + 4"
+    ]
+   },
+   "outline": [
+    {
+     "p": [
+      "ri * sin(t0)",
+      "-ri * cos(t0)"
+     ],
+     "edge": "nk_r",
+     "c": [
+      "ri / cos((t1 - (t0)) / 2) * sin((t0 + t1) / 2)",
+      "-ri / cos((t1 - (t0)) / 2) * cos((t0 + t1) / 2)"
+     ]
+    },
+    {
+     "p": [
+      "ri * sin(t1)",
+      "-ri * cos(t1)"
+     ],
+     "edge": "nk_b",
+     "c": [
+      "ri / cos((t2 - (t1)) / 2) * sin((t1 + t2) / 2)",
+      "-ri / cos((t2 - (t1)) / 2) * cos((t1 + t2) / 2)"
+     ]
+    },
+    {
+     "p": [
+      "ri * sin(t2)",
+      "-ri * cos(t2)"
+     ],
+     "edge": "nk_l",
+     "c": [
+      "ri / cos((t3 - (t2)) / 2) * sin((t2 + t3) / 2)",
+      "-ri / cos((t3 - (t2)) / 2) * cos((t2 + t3) / 2)"
+     ]
+    },
+    {
+     "p": [
+      "ri * sin(t3)",
+      "-ri * cos(t3)"
+     ],
+     "edge": "end_l",
+     "hem": 1.0
+    },
+    {
+     "p": [
+      "ro * sin(t3 + 0.12)",
+      "-ro * cos(t3 + 0.12)"
+     ],
+     "edge": "fall0",
+     "hem": 1.0,
+     "c": [
+      "ro / cos((t3 / 2 - (t3 + 0.12)) / 2) * sin((t3 + 0.12 + t3 / 2) / 2)",
+      "-ro / cos((t3 / 2 - (t3 + 0.12)) / 2) * cos((t3 + 0.12 + t3 / 2) / 2)"
+     ]
+    },
+    {
+     "p": [
+      "ro * sin(t3 / 2)",
+      "-ro * cos(t3 / 2)"
+     ],
+     "edge": "fall1",
+     "hem": 1.0,
+     "c": [
+      "ro / cos((0 - (t3 / 2)) / 2) * sin((t3 / 2 + 0) / 2)",
+      "-ro / cos((0 - (t3 / 2)) / 2) * cos((t3 / 2 + 0) / 2)"
+     ]
+    },
+    {
+     "p": [
+      "ro * sin(0)",
+      "-ro * cos(0)"
+     ],
+     "edge": "fall2",
+     "hem": 1.0,
+     "c": [
+      "ro / cos((-t3 / 2 - (0)) / 2) * sin((0 + -t3 / 2) / 2)",
+      "-ro / cos((-t3 / 2 - (0)) / 2) * cos((0 + -t3 / 2) / 2)"
+     ]
+    },
+    {
+     "p": [
+      "ro * sin(-t3 / 2)",
+      "-ro * cos(-t3 / 2)"
+     ],
+     "edge": "fall3",
+     "hem": 1.0,
+     "c": [
+      "ro / cos((t0 - 0.12 - (-t3 / 2)) / 2) * sin((-t3 / 2 + t0 - 0.12) / 2)",
+      "-ro / cos((t0 - 0.12 - (-t3 / 2)) / 2) * cos((-t3 / 2 + t0 - 0.12) / 2)"
+     ]
+    },
+    {
+     "p": [
+      "ro * sin(t0 - 0.12)",
+      "-ro * cos(t0 - 0.12)"
+     ],
+     "edge": "end_r",
+     "hem": 1.0
+    }
+   ],
+   "about": "A collar that lies flat is a piece of a ring: its outer edge is longer than the edge sewn to the neck (th the ring's angle).",
+   "lay": true
+  }
+ ],
+ "seams": [
+  [
+   "front_l.side",
+   "back.side_m"
+  ],
+  [
+   "front_r.side",
+   "back.side_p"
+  ],
+  [
+   "front_l.shoulder",
+   "back.sh_m"
+  ],
+  [
+   "front_r.shoulder",
+   "back.sh_p"
+  ],
+  [
+   "front_l.cf",
+   "front_r.cf"
+  ],
+  [
+   "sleeve_l.cap_f",
+   "front_l.arm"
+  ],
+  [
+   "sleeve_l.cap_b",
+   "back.arm_m"
+  ],
+  [
+   "sleeve_r.cap_f",
+   "front_r.arm"
+  ],
+  [
+   "sleeve_r.cap_b",
+   "back.arm_p"
+  ],
+  [
+   "sleeve_l.under_f",
+   "sleeve_l.under_b"
+  ],
+  [
+   "sleeve_r.under_f",
+   "sleeve_r.under_b"
+  ],
+  [
+   "collar.nk_r",
+   "front_r.neck_a",
+   "r"
+  ],
+  [
+   "collar.nk_b",
+   "back.neck",
+   "s"
+  ],
+  [
+   "collar.nk_l",
+   "front_l.neck_a",
+   "s"
+  ]
+ ],
+ "print": {
+  "kind": "tropical",
+  "seed": 11,
+  "rough": 0.8,
+  "overlays": [
+   {
+    "panel": "front_l",
+    "type": "band",
+    "from": [
+     0,
+     "y_hem"
+    ],
+    "to": [
+     2.8,
+     "y_v"
+    ],
+    "shade": 0.92
+   },
+   {
+    "panel": "front_l",
+    "type": "button",
+    "at": [
+     1.4,
+     "y_v - 3"
+    ],
+    "r": 0.6
+   },
+   {
+    "panel": "front_l",
+    "type": "button",
+    "at": [
+     1.4,
+     "y_v - 12"
+    ],
+    "r": 0.6
+   },
+   {
+    "panel": "front_l",
+    "type": "button",
+    "at": [
+     1.4,
+     "y_v - 21"
+    ],
+    "r": 0.6
+   },
+   {
+    "panel": "front_l",
+    "type": "button",
+    "at": [
+     1.4,
+     "y_v - 30"
+    ],
+    "r": 0.6
+   },
+   {
+    "panel": "front_l",
+    "type": "button",
+    "at": [
+     1.4,
+     "y_v - 39"
+    ],
+    "r": 0.6
+   },
+   {
+    "panel": "front_l",
+    "type": "box",
+    "from": [
+     9,
+     "y_arm - 13"
+    ],
+    "to": [
+     20,
+     "y_arm - 1"
+    ],
+    "shade": 0.95
+   }
+  ]
+ },
+ "collide_over": false
+}
