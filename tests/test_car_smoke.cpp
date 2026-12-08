@@ -1161,3 +1161,26 @@ TEST_CASE("dust tracers are heavier than smoke: the rooster tail arcs and falls,
     const DustTune k;
     CHECK(k.dilute > 1.0f); CHECK(k.settle > 0.0f); CHECK(kDustMass >= 1.0f);
 }
+
+// A car's body turning in the smoke's grids (2026-12-08): the air inside goes round with it, and the turning is read
+// from its nose a frame apart.
+TEST_CASE("a turning car body carries the air round with it", "[smoke]") {
+    smokevol::Box b;
+    b.c = glm::vec3(10.0f, 1.0f, 5.0f); b.vel = glm::vec3(2.0f, 0.0f, 0.0f); b.spin = 1.5f;
+    // (at its middle: its travel only; 2 m behind the middle along z: the travel plus 1.5 x 2 m/s sideways)
+    REQUIRE(glm::length(smokevol::body_velocity(b, b.c) - b.vel) < 1e-5f);
+    const glm::vec3 v = smokevol::body_velocity(b, b.c + glm::vec3(0.0f, 0.0f, 2.0f));
+    REQUIRE(v.x == Approx(2.0f + 3.0f));
+    REQUIRE(v.z == Approx(0.0f));
+    // (the velocity is at right angles to the arm: a rotation, not a push outward)
+    const glm::vec3 arm(1.3f, 0.0f, -0.7f);
+    REQUIRE(glm::dot(smokevol::body_velocity(b, b.c + arm) - b.vel, arm) == Approx(0.0f).margin(1e-5));
+    // the turning from the nose: 0.05 rad in 1/60 s is 3 rad/s; its sign agrees with body_velocity's
+    const float a = 0.05f;
+    const glm::vec3 f0(0.0f, 0.0f, -1.0f), f1(-std::sin(a), 0.0f, -std::cos(a));       // (turned about +y by a)
+    const float w = smokevol::yaw_rate(f0, f1, 1.0f / 60.0f);
+    REQUIRE(w == Approx(3.0f).epsilon(0.01));
+    smokevol::Box t; t.spin = w;
+    // (a point at the nose's tip moves the way the nose turns)
+    REQUIRE(glm::dot(smokevol::body_velocity(t, t.c + f0 * 2.0f), f1 - f0) > 0.0f);
+}

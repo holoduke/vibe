@@ -89,7 +89,17 @@ struct Lamp { glm::vec3 pos{0.0f}; float reach = 3.0f; glm::vec3 color{0.0f}; gl
 //  and the body showed as orange patches through the cloud -; `inner` the half width in its lowest kBoxSill metres, between
 //  the wheels: the tyres and their arches stay outside the box. 0: half.x all the way down.)
 constexpr float kBoxSill = 0.32f;
-struct Box { glm::vec3 c{0.0f}, x{1.0f, 0.0f, 0.0f}, z{0.0f, 0.0f, 1.0f}, half{1.0f}, vel{0.0f}; float inner = 0.0f; };
+// `spin`: its turning (rad/s about the world's up; 2026-12-08): the air inside goes with the body as a turning body's does -
+//  vel + spin x (p - c) (body_velocity) -, so a car going round in a doughnut stirs the smoke round with it.
+struct Box { glm::vec3 c{0.0f}, x{1.0f, 0.0f, 0.0f}, z{0.0f, 0.0f, 1.0f}, half{1.0f}, vel{0.0f}; float inner = 0.0f; float spin = 0.0f; };
+// The body's velocity at p (smoke_fluid.comp box_velocity: keep in step).
+inline glm::vec3 body_velocity(const Box& b, glm::vec3 p) { const glm::vec3 d = p - b.c; return b.vel + glm::vec3(b.spin * d.z, 0.0f, -b.spin * d.x); }
+// A body's turning from its forward axis now and a frame ago (rad/s about the world's up, right-handed: the sign body_velocity takes).
+inline float yaw_rate(glm::vec3 fwd_prev, glm::vec3 fwd_now, float dt) {
+    if (dt <= 0.0f) return 0.0f;
+    const float a = std::atan2(fwd_prev.z * fwd_now.x - fwd_prev.x * fwd_now.z, fwd_prev.x * fwd_now.x + fwd_prev.z * fwd_now.z);
+    return a / dt;
+}
 // whether p is inside a car's body box (smoke_fluid.comp in_box, the finest grid: keep in step)
 inline bool in_body(const Box& b, glm::vec3 p) {
     const glm::vec3 d = p - b.c, y = glm::cross(b.z, b.x);

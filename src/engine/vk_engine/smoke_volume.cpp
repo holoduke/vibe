@@ -80,6 +80,7 @@ struct In {
     glm::vec4 w_puff[kMaxSources];                                                     // x a source's puff now (eighth round: the CPU's clock)
     glm::vec4 roll_pos_g[kMaxRolls], roll_axis_r[kMaxRolls], roll_vel_l[kMaxRolls];   // the rolls (engine/smoke_volume.h Roll)
     glm::vec4 kinds;                                                                   // the kinds of smoke (engine/smoke_volume.h KindTune): x settle, y sink, z dust's dilution, w -
+    glm::vec4 box_spin[kMaxBoxes];                                                     // x a body's turning (rad/s about up: engine/smoke_volume.h Box::spin)
     float hgt[kFloorN * kFloorN];
 };
 static_assert(kMaxSources == 16 && kMaxBoxes == 4 && kMaxLamps == 4 && kMaxRolls == 24, "smoke_fluid.comp In's arrays");
@@ -89,6 +90,7 @@ struct MarchU {
     glm::mat4 inv_vp, prev_vp;
     glm::vec4 org, ext, fwd, par, look, look2, wind_int, wind, albedo, sun_k, lamp_dir, fade, org2, ext2, misc, org3, ext3, fade3, seed, look3, torg, text;
     glm::vec4 kinds, dust_col, soot_col;        // x 1 = the grids hold dust or soot (2026-12-04); the dust's and the soot's albedo
+    glm::vec4 cab_c[kMaxBoxes], cab_x[kMaxBoxes], cab_z[kMaxBoxes], cab_y[kMaxBoxes];      // THE CARS' BODIES (2026-12-08): no smoke is drawn inside one (smoke_march.frag sv_in_car)
 };
 
 // The numbers of the look and of the motion (VIBE_SMOKE_TUNE="rate=..,sigma=.." changes them for a run).
@@ -705,6 +707,7 @@ glm::vec4 VulkanEngine::smoke_volume_update(VkCommandBuffer cmd, uint32_t slot, 
             u.box_x[i] = glm::vec4(b.x, b.half.x);
             u.box_z[i] = glm::vec4(b.z, b.half.z);
             u.box_vel[i] = glm::vec4(b.vel, b.half.y);
+            u.box_spin[i] = glm::vec4(b.spin, 0.0f, 0.0f, 0.0f);
         }
         u.floor_pl = glm::vec4(in.floor_n, in.floor_d);
         u.par2 = glm::vec4(T.rate, T.sigma, float(nl), G.clock);
@@ -950,6 +953,16 @@ glm::vec4 VulkanEngine::smoke_volume_update(VkCommandBuffer cmd, uint32_t slot, 
         m.kinds = glm::vec4(G.kinds_idle <= rest_after + 1.0f ? 1.0f : 0.0f, kind_view ? 1.0f : 0.0f, T.flame.glow, 0.0f);      // (z: the flame's glow - smoke_march.frag sv_flame)
         m.dust_col = glm::vec4(glm::dot(in.dust_col, in.dust_col) > 0.0f ? in.dust_col : T.kinds.dust, 0.0f);      // (the ground's own colour: car_smoke.cpp)
         m.soot_col = glm::vec4(T.kinds.soot, 0.0f);
+        // (the cars' bodies in the grids - the same boxes the simulation keeps the smoke out of: what interpolation and the
+        //  particle layer's splats would still put inside a cabin is not drawn - the owner, 2026-12-08: "smoke ... should
+        //  never be inside cars")
+        for (size_t i = 0; i < std::min(in.boxes.size(), size_t(kMaxBoxes)); ++i) {
+            const Box& b = in.boxes[i];
+            m.cab_c[i] = glm::vec4(b.c, b.inner > 0.0f ? b.inner : b.half.x);
+            m.cab_x[i] = glm::vec4(b.x, b.half.x);
+            m.cab_z[i] = glm::vec4(b.z, b.half.z);
+            m.cab_y[i] = glm::vec4(glm::cross(b.z, b.x), b.half.y);
+        }
         m.org3 = glm::vec4(org3, kCellField);
         m.ext3 = glm::vec4(extent_field(), T.step3);
         m.fade3 = glm::vec4(kFieldFadeSide, kFieldFadeTop, 0.0f, 0.0f);

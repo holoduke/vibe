@@ -37,6 +37,10 @@ layout(std140, set = 1, binding = 5) uniform MarchU {
     vec4 kinds;         // THE KINDS OF SMOKE (2026-12-04; engine/smoke_volume.h KindTune): x 1 = the grids may hold dust, soot or flame, z the flame's glow (FlameTune::glow)
     vec4 dust_col;      // rgb dust's albedo
     vec4 soot_col;      // rgb soot's albedo
+    vec4 cab_c[4];      // THE CARS' BODIES (smoke_volume.cpp, kMaxBoxes): xyz the middle, w the half width in its lowest 0.32 m (between the wheels)
+    vec4 cab_x[4];      // xyz its right, w its half width
+    vec4 cab_z[4];      // xyz its back, w its half length (w 0: no car)
+    vec4 cab_y[4];      // xyz its up, w its half height
 } SV;
 layout(set = 1, binding = 6) uniform sampler2D u_sv_half;    // the marched picture (premultiplied colour, coverage)
 layout(set = 1, binding = 7) uniform sampler2D u_sv_aux;     // x the smoke's coverage, y its mean distance, z the view depth it was drawn against, w the ground's shade

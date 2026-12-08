@@ -118,6 +118,7 @@ layout(std140, set = 0, binding = 18) uniform In {
     vec4 roll_axis_r[24];   // xyz its axis (unit), w its core radius (m)
     vec4 roll_vel_l[24];    // xyz its travel (m/s, world), w half its length (m)
     vec4 kinds;             // THE KINDS OF SMOKE (engine/smoke_volume.h KindTune): x dust's fall (m/s), y dust's weight (m/s2 per density), z dust's dilution (rate x 1 + this), w the FLAME's burning-out rate (1/s; engine/smoke_volume.h FlameTune)
+    vec4 box_spin[4];       // x a car body's turning (rad/s about up; engine/smoke_volume.h Box::spin)
     vec4 hgt[256];          // the ground's height at the lattice's 32 x 32 points
 } U;
 // (a source's kind and an engine's soot share: w_puff.w, engine/smoke_volume.h pack_kind)
@@ -213,6 +214,8 @@ vec3 wind_at(vec3 p) {
 bool nb_floor(vec3 p, vec3 hg, ivec3 o) { vec3 d = vec3(o) * pc.grid.x; return p.y + d.y < hg.x + dot(hg.yz, d.xz); }
 // A car's body (in the coarser grids, whose cells are as large as a car, it reaches half a cell further: it is
 // there to drag the air along, not to be gone round)
+// The velocity of car body b at p: its travel and its turning (engine/smoke_volume.h body_velocity: keep in step)
+vec3 box_velocity(int b, vec3 p) { vec3 d = p - U.box_c[b].xyz; return U.box_vel[b].xyz + U.box_spin[b].x * vec3(d.z, 0.0, -d.x); }
 bool in_box(int b, vec3 p) {
     vec3 d = p - U.box_c[b].xyz;
     vec3 by = cross(U.box_z[b].xyz, U.box_x[b].xyz);
@@ -257,7 +260,7 @@ vec4 solids(ivec3 i, vec4 v) {
     if (h < 0.0) return vec4(-W, 0.0);
     vec3 wv;
     for (int s = 0; s < pc.cnt.y; ++s) if (wheel_in(s, p, wv) > 0.0) return vec4(wv - W, v.w);
-    for (int b = 0; b < pc.cnt.z; ++b) if (in_box(b, p)) return vec4(U.box_vel[b].xyz - W, level() > 0 ? v.w : 0.0);
+    for (int b = 0; b < pc.cnt.z; ++b) if (in_box(b, p)) return vec4(box_velocity(b, p) - W, level() > 0 ? v.w : 0.0);
     if (h < pc.grid.x) {
         // (on the road: the air cannot go down into it)
         v.y = max(v.y, -W.y);

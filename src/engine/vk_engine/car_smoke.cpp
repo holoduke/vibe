@@ -55,6 +55,8 @@ struct CarFx {
     glm::vec3 prev{0.0f};           // (NPC cars: where it was, for its speed)
     float prev_speed = 0.0f;
     bool has_prev = false, boost_was = false;
+    glm::vec3 prev_fwd{0.0f};       // (its nose a frame ago: its turning, for the smoke's grids - smokevol::Box::spin)
+    float spin = 0.0f;              // (that turning, rad/s about up, smoothed over a few frames)
     float shimmer = 0.0f;
     float pop_t = 0.0f;             // seconds of afterfire light left
     float flame_acc = 0.0f, wake_acc = 0.0f;
@@ -397,12 +399,21 @@ void VulkanEngine::car_smoke_tick(float dt) {
             sn.half_len = std::max(std::abs(0.5f * (c->tail[0].z + c->tail[1].z)), 1.2f);
             float track = 0.75f;
             for (int w = 0; w < 4; ++w) track = std::max(track, std::abs(c->wheel_pos[w].x));
-            sn.box.c = p0 + up * 0.80f; sn.box.x = glm::normalize(glm::vec3(B[0])); sn.box.z = fwd;
+            // (2026-12-08, "smoke ... should never be inside cars": up to the ROOF - the top of its collision boxes -, not to
+            //  1.25 m: smoke went through the cabin over the doors' sills and was drawn behind the windows)
+            float top = 1.25f;
+            for (const auto& bx : c->boxes) top = std::max(top, bx.center.y + bx.half_extents.y);
+            top = std::min(top, 4.0f);
+            sn.box.c = p0 + up * (0.5f * (0.35f + top)); sn.box.x = glm::normalize(glm::vec3(B[0])); sn.box.z = fwd;
             // (eighth round: as wide as the body from the arches up - smoke inside the panels was hidden and the body showed
             //  through the cloud in patches -, between the wheels in its lowest part: engine/smoke_volume.h Box)
             sn.box.inner = std::max(track - 0.5f * c->wheel_width - 0.12f, 0.4f);
-            sn.box.half = glm::vec3(std::max(track + 0.5f * c->wheel_width + 0.03f, sn.box.inner), 0.45f, sn.half_len);
+            sn.box.half = glm::vec3(std::max(track + 0.5f * c->wheel_width + 0.03f, sn.box.inner), 0.5f * (top - 0.35f), sn.half_len);
             sn.box.vel = vel;
+            // (its turning: a car going round in a doughnut stirs the air - and the smoke - round with it)
+            if (F.has_prev && glm::dot(F.prev_fwd, F.prev_fwd) > 0.5f) F.spin += (smokevol::yaw_rate(F.prev_fwd, fwd, dt) - F.spin) * std::min(1.0f, dt * 12.0f);
+            F.prev_fwd = fwd;
+            sn.box.spin = std::clamp(F.spin, -6.0f, 6.0f);
             g_seen.push_back(sn);
         }
         // ---- the exhaust

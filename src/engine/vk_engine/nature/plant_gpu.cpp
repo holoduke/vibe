@@ -15,6 +15,7 @@
 #include "engine/veg_lod.h"
 #include "engine/vk_engine/state/plant_gpu.h"
 #include "engine/vk_engine/state/environment.h"
+#include "engine/vk_engine/state/jeep.h"
 #include "engine/vk_pipelines.h"
 #include "engine/vk_initializers.h"
 #include "engine/log.h"
@@ -50,6 +51,11 @@ const float kSeaShape[5][4] = { { 0.9f, 0.0f, 0.5f, 0.0f }, { 1.6f, 0.0f, 0.8f, 
 // A BOMB'S CRATERS near the eye, after the sea's rows (tuft_place.comp P_PIX.zw: nothing grows or lies in one or on
 // the earth thrown round it): xy its middle, z its bowl radius.
 constexpr int kCraterRows = 16;
+// THE CARS near the eye, after the craters (tuft_place.comp car_cut; 2026-12-08, the owner: "grass should never be inside
+// cars"): no clump grows within a car's footprint. Two rows a car, the 8 nearest within 300 m: [0] xy its middle (world
+// x, z), zw the way it faces (unit x, z); [1] x half its width, y half its length (the union of its collision boxes, 15 cm
+// more), z its underside, w its top (world y). x = 0: no more cars.
+constexpr int kCarRows = 16;
 constexpr int kSeaN = 20;
 constexpr float kSeaStep = 24.0f;
 constexpr int kSeaRows = 1 + kSeaN * kSeaN / 2;
@@ -127,7 +133,7 @@ void VulkanEngine::init_plant_gpu() {
     if (mp) std::memcpy(mp, tmpl.data(), size_t(cmd_bytes));
     vmaFlushAllocation(allocator_, pg_->tmpl_alloc, 0, VK_WHOLE_SIZE);
     // (in GPU memory, refreshed each frame with vkCmdUpdateBuffer: the shader reads it per plant)
-    pg_->spec_buf = pg_buffer(allocator_, sizeof(glm::vec4) * (ScatterSet::kPlantSpecies + kGrassKinds * kGrassParams + kSeaRows + kCraterRows), ssbo | VK_BUFFER_USAGE_TRANSFER_DST_BIT, false, pg_->spec_alloc, nullptr);
+    pg_->spec_buf = pg_buffer(allocator_, sizeof(glm::vec4) * (ScatterSet::kPlantSpecies + kGrassKinds * kGrassParams + kSeaRows + kCraterRows + kCarRows), ssbo | VK_BUFFER_USAGE_TRANSFER_DST_BIT, false, pg_->spec_alloc, nullptr);
     pg_->spec_mapped = this;       // (only says: the path is up)
     pg_->inst_buf = pg_buffer(allocator_, VkDeviceSize(total) * sizeof(ScatterInstance), ssbo | VK_BUFFER_USAGE_TRANSFER_DST_BIT, false, pg_->inst_alloc, nullptr);
     pg_->inst_gen = 0;
@@ -388,7 +394,7 @@ void VulkanEngine::cull_plants(VkCommandBuffer cmd) {
     // numbers of each kind of grass tuft_place.comp places.
     uint32_t grass_pts[kGrassKinds] = {};
     {
-        glm::vec4 spec[ScatterSet::kPlantSpecies + kGrassKinds * kGrassParams + kSeaRows + kCraterRows] = {};
+        glm::vec4 spec[ScatterSet::kPlantSpecies + kGrassKinds * kGrassParams + kSeaRows + kCraterRows + kCarRows] = {};
         for (int sp = 0; sp < ScatterSet::kPlantSpecies; ++sp)
             spec[sp] = glm::vec4(float(scatter_.plant_first[sp]), float(scatter_.plant_count[sp]), plant_max_d(sp), 0.0f);
         // The numbers the game keeps per kind of plant and per quality setting (they are not in
@@ -531,6 +537,37 @@ void VulkanEngine::cull_plants(VkCommandBuffer cmd) {
             }
             std::sort(near_c.begin(), near_c.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
             for (const auto& c : near_c) { if (n_craters >= kCraterRows) break; spec[SB + kSeaRows + n_craters++] = glm::vec4(c.second.x, c.second.z, c.second.w, 0.0f); }
+        }
+        // (the cars near the eye: kCarRows above - the players' and parked cars, and the traffic's that have a model)
+        {
+            std::vector<std::pair<float, const JeepState*>> near_cars;
+            auto consider = [&](const JeepState* c) {
+                if (!c || !c->posed || c->boxes.empty()) return;
+                const glm::mat4& B = c->st.body;
+                if (B[1].y < 0.5f) return;                     // (on its side or its roof: its boxes do not stand on the ground)
+                const float d = glm::distance(glm::vec2(B[3].x, B[3].z), glm::vec2(fv.eye_pos.x, fv.eye_pos.z));
+                if (d < 300.0f) near_cars.push_back({ d, c });
+            };
+            for (const JeepState* c : jeep_all_) consider(c);
+            for (const NpcCar& nc : npc_cars_) if (nc.agent >= 0 && std::find(jeep_all_.begin(), jeep_all_.end(), nc.car) == jeep_all_.end()) consider(nc.car);
+            std::sort(near_cars.begin(), near_cars.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+            int n_cars = 0;
+            for (const auto& nc : near_cars) {
+                if (n_cars >= kCarRows / 2) break;
+                const JeepState& c = *nc.second;
+                glm::vec3 lo(1e9f), hi(-1e9f);
+                for (const auto& b : c.boxes) { lo = glm::min(lo, b.center - b.half_extents); hi = glm::max(hi, b.center + b.half_extents); }
+                const glm::mat4& B = c.st.body;
+                const glm::vec3 mid = glm::vec3(B * glm::vec4(0.5f * (lo + hi), 1.0f));
+                glm::vec2 fw(-B[2].x, -B[2].z);
+                const float fl = glm::length(fw);
+                if (fl < 1e-3f) continue;
+                fw /= fl;
+                const float half_h = 0.5f * (hi.y - lo.y) * B[1].y;
+                spec[SB + kSeaRows + kCraterRows + 2 * n_cars]     = glm::vec4(mid.x, mid.z, fw.x, fw.y);
+                spec[SB + kSeaRows + kCraterRows + 2 * n_cars + 1] = glm::vec4(0.5f * (hi.x - lo.x) + 0.15f, 0.5f * (hi.z - lo.z) + 0.15f, mid.y - half_h - 0.6f, mid.y + half_h);
+                ++n_cars;
+            }
         }
         for (int k = 0; k < kGrassKinds; ++k) {
             const Kind& K = kinds[k];

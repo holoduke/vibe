@@ -193,8 +193,21 @@ float sv_trc_w(vec3 p, out vec3 q) {
     float t = clamp(s, 0.0, 1.0);
     return t * t * (3.0 - 2.0 * t);
 }
+// Inside a car's body (2026-12-08; engine/smoke_volume.h in_body: keep in step): no smoke - the simulation keeps it
+// out, this takes what the grids' interpolation and the particle layer still put through a cabin's windows.
+bool sv_in_car(vec3 p) {
+    for (int b = 0; b < 4; ++b) {
+        if (SV.cab_z[b].w <= 0.0) continue;
+        vec3 d = p - SV.cab_c[b].xyz;
+        float h = dot(d, SV.cab_y[b].xyz);
+        float hw = h < -SV.cab_y[b].w + 0.32 ? SV.cab_c[b].w : SV.cab_x[b].w;
+        if (abs(dot(d, SV.cab_x[b].xyz)) < hw && abs(dot(d, SV.cab_z[b].xyz)) < SV.cab_z[b].w && abs(h) < SV.cab_y[b].w) return true;
+    }
+    return false;
+}
 float sv_density(vec3 p, float grain, out At A, out float smooth_d) {
     float d = sv_density_grid(p, grain, A, smooth_d);
+    if (sv_in_car(p)) { smooth_d = 0.0; return 0.0; }
     vec3 q;
     float wt = sv_trc_w(p, q);
     g_trc_w = wt; g_trc_q = q;
