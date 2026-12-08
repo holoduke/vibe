@@ -743,7 +743,8 @@ def find_tex(texs, words, avoid=()):
 
 
 SHOE_WORDS = ("shoe", "sneaker", "boot", "flip", "loafer", "flat", "oxford", "hightop", "sandal", "heel", "footwear")
-BOTTOM_WORDS = ("short", "pant", "jean", "trouser", "skirt", "legging", "bottom", "thong", "brief", "sweatpant")
+BOTTOM_WORDS = ("short", "pant", "jean", "trouser", "skirt", "legging", "bottom", "thong", "brief", "sweatpant",
+                "mdf503")      # (the parametric kits name their items by number: 503 the carpenter trousers)
 
 
 def garment_kind(mat_name, s):
@@ -951,6 +952,28 @@ def face_role(r, si):
 E, T, L = ("eyes", EYES_KEY), ("teeth", TEETH_KEY), ("lash", LASH_KEY)
 FACE_ROLES = {0: ["head", T, None, E, E, None, L, None, None], 1: ["head", T, E, E, None, L, None],
               2: ["head", T, E, E], 3: ["head", T, E, E]}
+# ------------------------------------------------------------------ THE OUTFIT RULE (2026-12-08, the owner): nobody is ever
+# bare below the waist, and no woman bare above it. A garment for the lower body (trousers, jeans, shorts, a skirt, briefs,
+# a one-piece outfit that has legs) must be among the person's garments - else the cook stops here, loudly, and writes no
+# files. A long-sleeved swimsuit whose kit item has no briefs (the parametric swimsuit's top) does NOT count: it needs shorts.
+LOWER_WORDS = BOTTOM_WORDS + ("jumpsuit", "overall", "dress", "everyday_casual")      # (everyday_casual: one mesh, shirt and trousers)
+UPPER_WORDS = ("shirt", "top", "tee", "hoodie", "sweater", "blouse", "jacket", "swim", "mdf322", "mdf379", "mdf492", "crop", "bra",
+               "bikini", "dress", "everyday_casual", "valvet", "jumpsuit", "overall")
+WORN = sorted({(s.material.name.split(".")[0] if s.material else "") for g in GARMENTS for o in g.values() for s in o.material_slots} - {""})
+WORN = [m for m in WORN if garment_kind(re.sub(r"_[0-9]+$", "", m), MATS.get(m) or MATS.get(re.sub(r"_[0-9]+$", "", m))) not in ("hide", "shoes")]
+has_lower = any(any(w in m.lower() for w in LOWER_WORDS) for m in WORN) or any(v == "bottom" for v in GAME.get("garments", {}).values())
+has_upper = any(any(w in m.lower() for w in UPPER_WORDS) for m in WORN) or any(v == "top" for v in GAME.get("garments", {}).values())
+log(f"outfit: {WORN} - lower body {'covered' if has_lower else 'BARE'}, upper body {'covered' if has_upper else 'bare'}")
+if not has_lower or (SEX == "f" and not has_upper):
+    msg = (f"OUTFIT RULE: {WHO} has no garment for the " + ("lower body" if not has_lower else "upper body") +
+           f" ({WORN}). Add trousers / shorts / a skirt (cast.json wardrobe) and export again, or name the garment in "
+           f"game.json \"garments\": {{\"<part of its material name>\": \"bottom\"}} if it is one.")
+    print("[mh] ERROR", msg)
+    sys.stderr.write(msg + "\n")
+    sys.exit(3)
+if "--check-outfit" in FLAGS:      # (only the outfit rule: tools/character/make_mh_people.py -- <raw> <who> --check-outfit)
+    sys.exit(0)
+
 counts = {}
 # game level: (body, face, garment, hair cards, brows) - the hair one level finer than stage 1 (cards LOD1: more layers)
 for game_lod, (bl, fl, ol, hl, brl) in enumerate([(1, 1, 1, 1, 1), (2, 2, 2, 3, 4), (3, 3, 3, None, None)]):
