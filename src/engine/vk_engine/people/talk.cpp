@@ -41,6 +41,7 @@
 #include "engine/vk_engine.h"
 #include "engine/vk_engine/internal.h"
 #include "engine/vk_engine/state/talk.h"
+#include "engine/talk_calm.h"
 #include "engine/vk_engine/state/tps.h"
 #include "engine/vk_engine/state/people.h"
 #include "engine/vk_engine/state/lights.h"
@@ -386,7 +387,7 @@ bool VulkanEngine::talk_use() {
     T.name = D.name; T.role = D.role;
     T.run = dlg::Runner{};
     T.run.start(D, player_cash());
-    T.t = 0.0; T.line_t = 0.0f; T.seen_entered = -1; T.seen_phase = dlg::Phase::Done;
+    T.t = 0.0; T.line_t = 0.0f; T.calm_seq = 0; T.calm_at = -100.0; T.seen_entered = -1; T.seen_phase = dlg::Phase::Done;
     T.blend = 0.0f; T.leaving = false; T.heads_set = false; T.cut = false;
     T.was_tps = tps_ && tps_->on;
     T.start_eye = T.was_tps ? tps_->cam : player_.eye_position();
@@ -642,6 +643,7 @@ void VulkanEngine::talk_tick(float dt) {
         case dlg::Phase::Line:
             want = n.shot == dlg::Shot::Auto ? dlg::Shot::Close : n.shot;
             if (static const bool kClose = std::getenv("VIBE_TEST_TALK_CLOSE") != nullptr; kClose) want = dlg::Shot::Close;      // VIBE_TEST_TALK_CLOSE=1: every line of a talk in the close-up (pictures of her mouth)
+            if (static const bool kTwo = std::getenv("VIBE_TEST_TALK_TWO") != nullptr; kTwo) want = dlg::Shot::Two;      // VIBE_TEST_TALK_TWO=1: every line of a talk in the two-shot (her arms in the picture)
             // her recording of it: it begins once the talk's stream has run kVoiceLead (the first line waits that long)
             {
                 Voices& Vo = V();
@@ -898,8 +900,27 @@ void VulkanEngine::talk_tick(float dt) {
             const uint32_t seq = 9000u + uint32_t(T.run.entered) * 4u;
             switch (n.gesture) {
             case dlg::Gesture::Nod: tp.look.y -= 0.17f * env(lt, 0.05f, 0.62f); break;
-            case dlg::Gesture::Talk: tp.gesture = int(anim::Gesture::Talk); tp.gesture_seq = seq + (lt > 2.8f ? 1u : 0u); break;
-            case dlg::Gesture::Point: tp.gesture = int(anim::Gesture::Point); tp.gesture_seq = seq; tp.point_at = N - S * 2.5f + a * 0.6f - glm::vec3(0.0f, 0.15f, 0.0f); break;
+            case dlg::Gesture::Talk:
+            case dlg::Gesture::Point: {
+                if (talkcalm::off()) {      // (as before 2026-12-08)
+                    if (n.gesture == dlg::Gesture::Talk) { tp.gesture = int(anim::Gesture::Talk); tp.gesture_seq = seq + (lt > 2.8f ? 1u : 0u); }
+                    else { tp.gesture = int(anim::Gesture::Point); tp.gesture_seq = seq; tp.point_at = N - S * 2.5f + a * 0.6f - glm::vec3(0.0f, 0.15f, 0.0f); }
+                    break;
+                }
+                // CALM TALK (engine/talk_calm.h, 2026-12-08): one small, slow arm gesture a line - a little after its first
+                // word, none within talkcalm::kMinGap of the last - the hand lifted part of the way, in and out over 1.5 s;
+                // the head nods with it. (Before: the talking hand went up at once and stirred at full size and pace.)
+                const bool talk = n.gesture == dlg::Gesture::Talk;
+                const talkcalm::GestureStyle gs = talkcalm::line_gesture(talk ? talkcalm::kTalk : talkcalm::kPoint);
+                tp.gesture_amp = gs.amp; tp.gesture_rate = gs.rate; tp.gesture_blend = gs.blend;
+                if (T.calm_seq != seq && talkcalm::line_gesture_due(lt, T.t, T.calm_at)) { T.calm_seq = seq; T.calm_at = T.t; }
+                if (T.calm_seq == seq) {
+                    tp.hand_env = talkcalm::hand_env(float(T.t - T.calm_at));
+                    tp.gesture = int(talk ? anim::Gesture::Talk : anim::Gesture::Point); tp.gesture_seq = seq;
+                    if (!talk) tp.point_at = N - S * 2.5f + a * 0.6f - glm::vec3(0.0f, 0.15f, 0.0f);
+                }
+                if (talk) tp.look.y -= 0.10f * env(lt, 0.25f, 0.95f);
+                break; }
             case dlg::Gesture::Shrug: tp.gesture = int(anim::Gesture::Shift); tp.gesture_seq = seq; tp.brow += 0.55f * env(lt, 0.1f, 1.4f); break;
             case dlg::Gesture::Wave:      // (no one-armed wave: the owner, 2026-12-07 - "super bad"; a nod instead)
                 tp.look.y -= 0.17f * env(lt, 0.05f, 0.62f); break;

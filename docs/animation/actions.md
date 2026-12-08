@@ -449,3 +449,11 @@ head's look" (`src/anim/joint_limits.h`, `offline/raw_clip.h spread_pops / limit
   steps next to another big step (a hit, a head whipped back - shot_run's Neck 20 deg is that, left on purpose). st_wait's
   frame at 6.0 s is broken capture (a foot spun 176 deg; now the thigh 169): no loop, should leave the standing lists.
 - **Cost at run time**: 0.84 us per person (the clamp, with the quaternions out of and back into the pose).
+
+## Calm talk (2026-12-08, agent "calm")
+
+No clip was added or cooked. How talk plays the existing ones is calmer: one small, slow arm gesture a line at most
+(`character_animator.h` `gesture_amp` / `gesture_rate` / `gesture_blend`), Nadia's gestures as a hand turn on the counter,
+the bar's groups' turns 9 - 14 s with the talking loop at 0.75 x and half of `grp_listen`'s arms over it, and the standing
+talkers elsewhere on `grp_talk_a` / `grp_talk_b` / `grp_listen` instead of the acted capture clips. Rules and numbers:
+`engine/talk_calm.h`, docs/ARCHITECTURE.md "Calm talk"; measured with `VIBE_LOG_TALK_ARMS=<m>`.

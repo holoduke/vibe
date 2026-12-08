@@ -49,6 +49,8 @@ namespace vibe { glm::vec3 places_origin_power(); }      // (power_station.cpp)
 #include "engine/vk_engine/ground_close.h"
 #include "engine/vk_engine/npc_anim_log.h"
 #include "engine/vk_engine/people/limb_world.h"
+#include "engine/vk_engine/people/talk_arms_log.h"
+#include "engine/talk_calm.h"
 #include "anim/limb_guard.h"
 
 #include <algorithm>
@@ -1746,6 +1748,7 @@ void VulkanEngine::npc_pose(float dt) {
         const char* loop_nm = nullptr;
         float bc_time = -1.0f;          // (THE BAR'S CROWD: where in its clip a dancer or a laugh is - set, not run on; -1: the loop's own clock)
         bool bc_group = false;           // (... one of a group at the bar: its clips are not played left for right)
+        bool bc_calm_arms = false;       // (... its talker: the listening loop's arms laid over half - engine/talk_calm.h)
         bool loop_seat = false, loop_walk = false;
         // WHO IT IS (anim/person_style.h): where in a loop this person starts, how fast it is
         // played, whether left for right, and - in the animator - a posture, a breath and a
@@ -1897,12 +1900,19 @@ void VulkanEngine::npc_pose(float dt) {
                     static const char* kMil[] = { "st_still", "st_wait_strong", "st_at_ease", "st_look_sky", "st_at_ease" };
                     static const char* kTech[] = { "st_still", "st_wait_strong", "st_look_sky", "st_wait_strong" };
                     // (no st_wave: the owner, 2026-12-07 - "the npc waving movement is weird ... with one arm waving. super bad")
-                    static const char* kTalkers[] = { "st_laugh_c", "st_happy", "st_handshake", "st_upset", "st_explain", "st_buy" };
+                    // (2026-12-08, calm talk - engine/talk_calm.h: the talkers' list was acted capture - a handshake, a purchase,
+                    //  somebody upset, a big laugh, explaining with both arms - at full size, a new one every 13 s, with the
+                    //  talking hand on top every 7 - 10 s. Now the generated talking and listening loops of the bar's groups.)
+                    static const char* kTalkersCalm[] = { "grp_talk_a", "grp_listen", "grp_talk_b", "grp_listen" };
+                    static const char* kTalkersOld[] = { "st_laugh_c", "st_happy", "st_handshake", "st_upset", "st_explain", "st_buy" };
+                    const bool calm_have = !talkcalm::off() && have("grp_talk_a") && have("grp_listen");
+                    const char* const* kTalkers = calm_have ? kTalkersCalm : kTalkersOld;
+                    const uint32_t n_talkers = calm_have ? 4u : 6u;
                     const uint32_t slot = uint32_t((life_clock + double(v.id) * 3.7) / 13.0);
                     const uint32_t pickn = uint32_t(v.id) * 11u + slot * 7u;
                     const int dress = (v.look >> 4) & 7;
                     const char* extra = nullptr;
-                    if (v.style == 6) { if ((pickn / 3u) % 2u == 0u) extra = kTalkers[pickn % (sizeof(kTalkers) / sizeof(kTalkers[0]))]; }
+                    if (v.style == 6) { if ((pickn / 3u) % 2u == 0u) extra = kTalkers[pickn % n_talkers]; }
                     else if (v.style >= 8) { }
                     else if (v.style < 5 && (slot + v.id) % 2u == 1u) {
                         extra = dress <= 1 ? kMil[pickn % (sizeof(kMil) / sizeof(kMil[0]))]
@@ -1946,6 +1956,8 @@ void VulkanEngine::npc_pose(float dt) {
                 const barcrowd::Doing d = bc_role[k].doing;
                 const char* nm = d == barcrowd::Doing::Talk ? (bc_role[k].variant ? "grp_talk_b" : "grp_talk_a") : d == barcrowd::Doing::Laugh ? "grp_laugh" : "grp_listen";
                 if (have(nm)) { loop_nm = nm; bc_group = true; if (d == barcrowd::Doing::Laugh) bc_time = bc_role[k].t; }
+                // (calm talk, engine/talk_calm.h: the talker's arms half the listening loop's - half the swing of the talking hands)
+                if (d == barcrowd::Doing::Talk && bc_group && !talkcalm::off() && have("grp_listen")) { layer_nm = "grp_listen"; layer_mask = anim::LayerMask::Arms; bc_calm_arms = true; }
             }
             if (tp && !tp->own_clip) { loop_nm = have(tp->clip) ? tp->clip : nullptr; bc_time = -1.0f; bc_group = false; }      // (talked to: the plain stand, or the serve's clip)
             // (a second turn with a period of its own, so the two do not change together):
@@ -2219,6 +2231,7 @@ void VulkanEngine::npc_pose(float dt) {
             // (this person's own place in the loop and own pace - a walk's pace is its feet's -
             //  and, where the clip has no side that matters, left for right)
             if (!loop_walk) rate *= who.rate;
+            if (bc_group && bc_role[k].doing == barcrowd::Doing::Talk && !talkcalm::off()) rate *= talkcalm::kTalkRate;      // (calm talk: the talking loop slower)
             if (a.fresh_pose) a.npc_phase = who.phase * dur;
             a.npc_phase = std::fmod(a.npc_phase + dt * rate, dur);
             if (bc_time >= 0.0f) a.npc_phase = std::min(bc_time, dur - 0.02f);      // (THE BAR'S CROWD: on the beat, or a laugh from its start)
@@ -2431,6 +2444,13 @@ void VulkanEngine::npc_pose(float dt) {
                 in.layer_clip = rtm0.find_clip(layer_nm);
                 in.layer_mask = layer_mask;
                 in.layer_rate = who.rate;
+                if (bc_calm_arms && in.layer_clip >= 0) {
+                    // (on the caller's clock - the animator's own lets the layer go for a moment at each wrap, and the arms
+                    //  would swing out to the talking loop's there)
+                    const float ld = std::max(rtm0.clip(in.layer_clip).duration, 0.1f);
+                    in.layer_weight = talkcalm::kTalkArmsCalm;
+                    in.layer_time = float(std::fmod(life_now * double(who.rate) + double(who.phase) * double(ld), double(ld)));
+                }
             }
         }
         if (!kNoLife && stays && !run) {
@@ -2510,7 +2530,8 @@ void VulkanEngine::npc_pose(float dt) {
                 in.gesture = anim::Gesture::Point; in.gesture_seq = 1000u + uint32_t((life_now + double(a.id) * 1.7) / 6.5);
                 in.gesture_at = glm::vec3(glm::inverse(rf.model) * glm::vec4(v.aim, 1.0f));
             } else if ((stands_here && v.style == 6) || (at_desk && desk_do == 3)) {
-                in.gesture = anim::Gesture::Talk; in.gesture_seq = 2000u + uint32_t((life_now + double(a.id) * 2.9) / (7.0 + double(a.id % 4u)));
+                in.gesture = anim::Gesture::Talk; in.gesture_seq = 2000u + uint32_t((life_now + double(a.id) * 2.9) / (talkcalm::off() ? 7.0 + double(a.id % 4u) : talkcalm::kHandEvery + talkcalm::kHandSpread * double(a.id % 4u) / 3.0));
+                if (!talkcalm::off()) { const talkcalm::GestureStyle gs = talkcalm::line_gesture(talkcalm::kTalk); in.gesture_amp = gs.amp; in.gesture_rate = gs.rate; in.gesture_blend = gs.blend; }      // (calm talk)
                 if (at_desk) in.fidget_arms = 2;                 // (the right hand: the left is on the mouse)
             }
             if (kGesture > 0) { in.gesture = anim::Gesture(kGesture); in.gesture_seq = uint32_t(life_now / 5.0 + double(a.id) * 0.37); }
@@ -2597,6 +2618,7 @@ void VulkanEngine::npc_pose(float dt) {
             in.has_look_at = true; in.look_at = glm::vec3(inv * glm::vec4(tp->look, 1.0f));
             in.look_weight = tp->look_w; in.look_id = tp->look_id;
             in.gesture = anim::Gesture(std::clamp(tp->gesture, 0, int(anim::Gesture::Count) - 1)); in.gesture_seq = tp->gesture_seq;
+            in.gesture_amp = tp->gesture_amp; in.gesture_rate = tp->gesture_rate; in.gesture_blend = tp->gesture_blend;
             in.gesture_at = glm::vec3(inv * glm::vec4(tp->point_at, 1.0f));
             in.fidgets = 0.0f;
             if (tp->reach && !(in.hold_hands & 2)) {
@@ -2610,17 +2632,24 @@ void VulkanEngine::npc_pose(float dt) {
             // THE BARTENDER'S HANDS ON THE COUNTER while she talks in the plain stand (2026-12-08: they hung in front of
             // her belly): the palms flat on the top, 0.10 m past its inner edge (her spot's aim: beach.nav), 0.40 m apart;
             // a gesture of the line, the glass in her hand or the hand put out take them off.
-            if (v.style == 12 && !tp->clip && tp->gesture == 0) {
+            // (CALM TALK, 2026-12-08 - engine/talk_calm.h: a line's gesture no longer takes the hands off the top; the right
+            //  hand turns (about 55 degrees, the palm toward her other hand) and lifts a few centimetres toward the player - to the side for "over there" - and lies down
+            //  again, over 4 s: talk.cpp hand_env. VIBE_NO_CALM_TALK=1: the gesture takes them off, as before.)
+            const bool calm_hands = !talkcalm::off();
+            if (v.style == 12 && !tp->clip && (tp->gesture == 0 || calm_hands)) {
                 const glm::vec3 e = glm::vec3(inv * glm::vec4(v.aim, 1.0f));
                 if (-e.z > 0.1f && -e.z < 0.6f && e.y > 0.8f && e.y < 1.3f) {
+                    const float pt = tp->gesture == int(anim::Gesture::Point) ? 1.0f : 0.0f;
                     for (int hs = 0; hs < 2; ++hs) {
                         if ((in.hold_hands & (1 << hs)) || (hs == 1 && (tp->cup || tp->reach))) continue;
                         const float sx = hs ? 1.0f : -1.0f;
+                        const float lift = hs == 1 && calm_hands && tp->gesture != 0 ? std::clamp(tp->hand_env, 0.0f, 1.0f) : 0.0f;
                         in.hold_hands |= uint8_t(1 << hs);
-                        in.hold_grip[hs] = glm::vec3(0.20f * sx, e.y + 0.025f, e.z - 0.10f);
-                        in.hold_fingers[hs] = glm::normalize(glm::vec3(-0.35f * sx, 0.0f, -1.0f));
-                        in.hold_palm[hs] = glm::vec3(0.0f, -1.0f, 0.0f);
-                        in.hold_curl[hs] = 0.15f;
+                        in.hold_grip[hs] = glm::vec3(0.20f * sx + 0.07f * pt * lift, e.y + 0.025f + 0.06f * lift, e.z - 0.10f - 0.05f * lift);
+                        in.hold_fingers[hs] = glm::normalize(glm::vec3(-0.35f * sx + 0.7f * pt * lift, 0.25f * lift, -1.0f));
+                        in.hold_palm[hs] = glm::normalize(glm::mix(glm::vec3(0.0f, -1.0f, 0.0f), glm::vec3(-0.8f, -0.55f, -0.15f), lift));
+                        in.hold_curl[hs] = 0.15f + 0.15f * lift;
+                        if (hs == 1 && calm_hands && (tp->gesture == int(anim::Gesture::Talk) || pt > 0.0f)) in.gesture = anim::Gesture::None;      // (the arm stays the hold's; a shrug is the weight)
                     }
                     in.hold_halflife = 0.25f;
                 }
@@ -2787,6 +2816,8 @@ void VulkanEngine::npc_pose(float dt) {
             // (VIBE_LOG_NPC_ANIM: the transition log - npc_anim_log.h)
             if (npc_anim_log::on() && r.person && r.view >= 0 && size_t(r.view) < npc_views_.size())
                 npc_anim_log::get().body(a.id, npc_views_[size_t(r.view)], r.in, r.rf.model, *a.animator, life_now, r.in.dt);
+            if (const float tr = talkarms::radius(); tr > 0.0f && !r.skip && a.lod <= 1 && r.in.dt > 1e-4f && !r.in.seated && glm::length(r.in.velocity) < 0.2f && glm::distance(glm::vec3(r.rf.model[3]), player_.position) < tr)
+                talkarms::frame(a.id, *a.animator, r.in, a.fresh_pose, frame_number_, glm::vec3(r.rf.model[3]));      // VIBE_LOG_TALK_ARMS=<metres>: arm joint speeds, clip changes and gestures per minute of who stands near (people/talk_arms_log.h)
             if (static const float arms_r = std::getenv("VIBE_LOG_NPC_ARMS") ? float(std::atof(std::getenv("VIBE_LOG_NPC_ARMS"))) : 0.0f;
                 arms_r > 0.0f && r.in.dt > 1e-4f && !r.in.seated && glm::length(r.in.velocity) < 0.2f && glm::distance(glm::vec3(r.rf.model[3]), player_.position) < arms_r) {
                 static std::unordered_map<uint32_t, std::pair<glm::vec3, glm::vec3>> last;

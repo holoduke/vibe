@@ -273,11 +273,14 @@ void CharacterAnimator::gesture_layer(const CharacterAnimationInput& in, float d
     if (!alive) gest_dur_ = std::min(gest_dur_, gest_t_ + 0.3f);            // (something came up: let go)
     // (2026-12-01, "people weirdly waving their arms when waiting": in over 0.5 s and out over 0.55 s the hand
     //  went from the hip to the head at 3.5 - 4 m/s (VIBE_LOG_NPC_ARMS) - a fling. A second each way: under 2 m/s.)
-    const float g_in = gest_ == Gesture::Shift ? 0.5f : 1.0f, g_out = gest_ == Gesture::Shift ? 0.55f : 1.0f;
+    // (2026-12-08, calm talk: the caller may ask for a slower way in and out - gesture_blend - a smaller gesture -
+    //  gesture_amp - and a slower stir of the hand - gesture_rate; character_animator.h)
+    const float calm_in = in.gesture_blend > 0.0f && gest_ != Gesture::Shift ? std::max(in.gesture_blend, 0.3f) : 0.0f;
+    const float g_in = calm_in > 0.0f ? calm_in : gest_ == Gesture::Shift ? 0.5f : 1.0f, g_out = calm_in > 0.0f ? calm_in : gest_ == Gesture::Shift ? 0.55f : 1.0f;
     const float env = gest_t_ >= gest_dur_ ? 0.0f : smooth01(gest_t_ / g_in) * smooth01((gest_dur_ - gest_t_) / g_out);
     gest_w_ += std::clamp(env - gest_w_, -2.0f * dt, 2.0f * dt);            // (never a jump, whatever cut it short)
     if (gest_t_ >= gest_dur_ && gest_w_ < 1e-3f) { gest_ = Gesture::None; gest_w_ = 0.0f; return; }
-    const float w = gest_w_, t = gest_t_;
+    const float w = gest_w_ * (gest_ == Gesture::Shift ? 1.0f : std::clamp(in.gesture_amp, 0.0f, 1.0f)), t = gest_t_ * (gest_ == Gesture::Shift ? 1.0f : std::clamp(in.gesture_rate, 0.1f, 2.0f));
     const float sx = gest_side_ == 0 ? -1.0f : 1.0f;
 
     if (gest_ == Gesture::Shift) {

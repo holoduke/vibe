@@ -6,7 +6,7 @@ reads (tests, measurements, opt-outs): `VIBE_X=1 build/vibe.exe`, or `VAR=val` a
 file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of them (search the name there).
 `tests/test_hooks.cpp` fails while this table and the code name different hooks.
 
-1077 hooks.
+1081 hooks.
 
 | Hook | Read in (`src/`) | What the code says | Told in `ARCHITECTURE.md` under |
 |---|---|---|---|
@@ -182,6 +182,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_LOG_AIRFIELD` | `engine/vk_engine/places/airfield.cpp` |  | The airfield: a military airbase in the green valley north of the river (2026-11-27) |
 | `VIBE_LOG_AMBIENT` | `engine/vk_engine/sound_env.cpp` |  | World sound and live engines (2026-11-30) |
 | `VIBE_LOG_AUDIO_COST` | `engine/vk_engine/jeep.cpp` |  | The station's life, round two (2026-11-25, v0.4.0) |
+| `VIBE_LOG_BAR_HANDS` | `engine/vk_engine/npc_world.cpp` |  | Nadia speaks as a MetaHuman (2026-12-08, agent "nadia") |
 | `VIBE_LOG_BEACH` | `engine/vk_engine/places/beach.cpp`, `engine/vk_engine/npc_world.cpp`, `engine/vk_engine/places/beach_music.cpp` | what was placed; with the NPC world: who is on the beach and what they do | Second pass (2026-12-06, evening): cars, lying down, music, the night, detail |
 | `VIBE_LOG_BIG_ALLOC` | `engine/big_alloc_log.cpp` |  | Video memory and RAM: the report, BC7 at run time, the budget (2026-12-01) |
 | `VIBE_LOG_BLAST` | `engine/vk_engine/terrain/blast_dirt.cpp` |  | World sound and live engines (2026-11-30) |
@@ -326,6 +327,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_LOG_SUN_HZ` | `engine/vk_engine/render/sun_horizon.cpp` |  | White water as lace, the stream's banks, the bed from scanned sets (2026-11-26, late) |
 | `VIBE_LOG_SURF_WEIGHT` | `engine/vk_engine/water/water_fx.cpp` |  | Materials at the water, a wider stream, the sea's projected grid (2026-11-26, night) |
 | `VIBE_LOG_TALK` | `engine/vk_engine/people/talk.cpp` | VIBE_LOG_TALK: what the plain shot sees | Talking to people (2026-12-07) |
+| `VIBE_LOG_TALK_ARMS` | `engine/vk_engine/people/talk_arms_log.h` | VIBE_LOG_TALK_ARMS=<metres>: arm joint speeds (peak, p95), clip changes and gestures per minute of who stands still that near, every 5 s | Calm talk (2026-12-08, agent "calm") |
 | `VIBE_LOG_TAXI` | `engine/vk_engine/people/taxi_world.cpp` |  | World sound and live engines (2026-11-30) |
 | `VIBE_LOG_TERRAIN_BAKE` | `engine/vk_engine/terrain/terrain_bake.cpp` | VIBE_LOG_TERRAIN_BAKE: the running hash after each group of inputs, so a change can be NAMED | Levels of detail and shader builds |
 | `VIBE_LOG_TERRAIN_PATCHES` | `engine/vk_engine/terrain/terrain_patches.cpp` |  | Levels of detail and shader builds |
@@ -370,7 +372,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_MESH_LOD_SHADOW` | `engine/vk_engine/part_lod.h` | VIBE_MESH_LOD_SHADOW=<x>: the sun map's level tolerance as a multiple of the camera's (1 = the camera's level) | World sound and live engines (2026-11-30) |
 | `VIBE_MH` | `engine/vk_engine/player_body.cpp` | VIBE_MH=<0 none, 1 most, 2 all but uniforms>: MetaHuman people (settings people_mh) | MetaHuman people, stage 1: a man and a woman beside the old people (2026-12-08, agent "mh1") |
 | `VIBE_MH_BARTENDER` | `engine/vk_engine/player_body.cpp` | VIBE_MH_BARTENDER=0: the bartender stays MakeHuman (by default she is her MetaHuman, nadia) | MetaHuman people, stage 3d: hair in several groups, the bartender "nadia" (2026-12-08, agent "mh7") |
-| `VIBE_MH_FACE_NORMALS` | `engine/vk_engine/people/face_morph.cpp` | VIBE_MH_FACE_NORMALS=1: the bartender MetaHuman's face shapes turn her normals as cooked (off by default: blots at her cheeks) |  |
+| `VIBE_MH_FACE_NORMALS` | `engine/vk_engine/people/face_morph.cpp` | VIBE_MH_FACE_NORMALS=1: the bartender MetaHuman's face shapes turn her normals as cooked (off by default: blots at her cheeks) | Nadia speaks as a MetaHuman (2026-12-08, agent "nadia") |
 | `VIBE_MH_ID` | `engine/vk_engine/player_body.cpp` | VIBE_MH_ID=<identity>: every MetaHuman person is that one of the cast (the cast sheet's pictures) | MetaHuman people, stage 3b: dressed properly, their own colours (2026-12-08, agent "mh4c") |
 | `VIBE_MOON_GAIN` | `engine/vk_engine/render/lens_fx.cpp` |  | Atmosphere, fog and camera weather after the reference game (2026-11-26) |
 | `VIBE_NAN_SHOW` | `engine/vk_engine/render/bloom.cpp`, `engine/vk_engine/render/frame.cpp` | VIBE_NAN_SHOW=1: a pixel that is not a finite number (NaN, inf) is shown red instead of being dropped - in the lit picture before the TAA (taa.frag) and in t... | Frame time: how to measure it, and the speed settings (state: 2026-11-21) |
@@ -404,6 +406,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_NO_BRIDGES` | `engine/highway.cpp` |  | Round of 2026-11-22, evening: car park, bridge, lights, screens, quality levels |
 | `VIBE_NO_BUS_BAY` | `engine/highway.cpp` |  | Highways: roads from a line (2026-11-22) |
 | `VIBE_NO_CALM_MARGIN` | `engine/vk_engine/water/water_wet.cpp` | terrain_rm_main_water.glsl: flow and ripples calm toward the bank | Shores: bank strip, shore kit, calm margins; shaded grass; the stream's seam (2026-11-26, night 2) |
+| `VIBE_NO_CALM_TALK` | `engine/talk_calm.h` | VIBE_NO_CALM_TALK=1: talk as before 2026-12-08 (the old gestures, turns, talkers' clips - to compare) | Calm talk (2026-12-08, agent "calm") |
 | `VIBE_NO_CARRY` | `engine/vk_engine/jeep.cpp` |  | Cars, the round of 2026-12-04: who sits in a car, calipers, brake lamps, lorries that steer |
 | `VIBE_NO_CAR_COLLIDE` | `engine/vk_engine/jeep.cpp` |  | Cars strike cars; traffic that follows and overtakes; the military police (2026-11-25, night) |
 | `VIBE_NO_CAR_DAMAGE` | `engine/vk_engine/car_damage.cpp`, `engine/vk_engine/car_shot.cpp` |  | Cars: off-road springs, grip by the ground; damage - scratches, pieces that come off, dents (2026-11-27) |
@@ -1027,6 +1030,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_TEST_TALK_CLOSE` | `engine/vk_engine/people/talk.cpp` | VIBE_TEST_TALK_CLOSE=1: every line of a talk in the close-up (pictures of her mouth) | Talking to people (2026-12-07) |
 | `VIBE_TEST_TALK_PICK` | `engine/vk_engine/people/talk.cpp` | VIBE_TEST_TALK_PICK=2,1: the choices taken in turn (1 = the first), 1.8 s after they show; when the list runs out, the first | Talking to people (2026-12-07) |
 | `VIBE_TEST_TALK_SHOTS` | `engine/vk_engine/people/talk.cpp` | VIBE_TEST_TALK_SHOTS=<tag>: pictures build/trshot/talk_<tag>_NN_<what>.png of the talk (with its HUD); the game closes after the end | Talking to people (2026-12-07) |
+| `VIBE_TEST_TALK_TWO` | `engine/vk_engine/people/talk.cpp` | VIBE_TEST_TALK_TWO=1: every line of a talk in the two-shot (her arms in the picture) | Calm talk (2026-12-08, agent "calm") |
 | `VIBE_TEST_TEMP` | `engine/vk_engine/render/environment.cpp` |  | Atmosphere, fog and camera weather after the reference game (2026-11-26) |
 | `VIBE_TEST_TOD_JUMP` | `engine/vk_engine/render/light_port.cpp` |  | Lighting ports: techniques of the reference game's lighting (2026-11-26) |
 | `VIBE_TEST_TPS` | `engine/vk_engine/player/tps.cpp` |  | Character animation (`src/anim`, `docs/animation/`) |

@@ -14,7 +14,7 @@
 //                     loop at a beat of his own; the programme says how hard (warm-up, peak, closing: level_share);
 //                     a dancer never has the same dance as one within kNeighbour metres.
 //   THE GROUPS        plan_groups: people standing together (within kGroupReach of each other, a chain) are a group.
-//                     It turns them to face its middle; one talks at a time (turns of 5 .. 8 s, the talker by the
+//                     It turns them to face its middle; one talks at a time (turns of 9 .. 14 s, the talker by the
 //                     group's own dice), the others listen - nod, sip, look at the talker - and laugh when a turn
 //                     begins with a laugh; now and then a toast (everybody with a glass; the rest look on); who has
 //                     just joined greets the nearest one of the group (a handshake, or a hug) and the two face each
@@ -23,6 +23,8 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+
+#include "engine/talk_calm.h"
 
 namespace barcrowd {
 
@@ -197,8 +199,8 @@ inline void plan_groups(const Member* m, int n, double clock, Role* out, float t
         float cx = 0.0f, cz = 0.0f;
         for (int q = 0; q < k; ++q) { cx += m[idx[q]].x; cz += m[idx[q]].z; }
         cx /= float(k); cz /= float(k);
-        // the talker: turns of 5 .. 8 s by the group's own clock
-        const double T = 5.0 + 3.0 * double(hash01(key, 31u));
+        // the talker: turns of 9 .. 14 s by the group's own clock (5 .. 8 until 2026-12-08: engine/talk_calm.h)
+        const double T = talkcalm::off() ? 5.0 + 3.0 * double(hash01(key, 31u)) : talkcalm::kTurnMin + talkcalm::kTurnSpread * double(hash01(key, 31u));
         const double tc = clock + double(hash01(key, 32u)) * 100.0;
         const long turn = long(std::floor(tc / T));
         const float in_turn = float(tc - double(turn) * T);

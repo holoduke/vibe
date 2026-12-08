@@ -8173,3 +8173,54 @@ Nothing is modelled by hand, nothing bought; the prints are drawn by formula. A 
   (drawn in the tile); the apron has no ties at the back; garments are draped arms-out (draping arms-down tangles in the
   armpit); skirt weights are the body's, smoothed - legs come through a skirt in a long stride (the next step there is a
   few own joints or a run-time cloth); `assets/people_mh` in the repo is NOT changed by this work.
+
+## Calm talk (2026-12-08, agent "calm")
+
+The owner: "when people talk, don't let the arms move so erratically. Do it like the reference RPG's dialogue scenes. Calm
+movements." The rules and their numbers are one file, `engine/talk_calm.h` (tests `tests/test_talk_calm.cpp`, tag
+`[talkcalm]`); `VIBE_NO_CALM_TALK=1` plays talk as before (the comparisons below were made with it).
+
+- **Measured first** (`VIBE_LOG_TALK_ARMS=<m>`, `people/talk_arms_log.h`: per body that stands still that near, every 5 s,
+  the peak and 95th-percentile angular speed of the shoulder, elbow and wrist joints, the hands' speed against the chest,
+  clip changes and gestures a minute, the clips played; a joint over 720 deg/s in a frame is logged with what played).
+  - *Nadia*: a `gesture talk` line put the forearm up at once (in over 1 s) and stirred the hand at full size on three
+    sines (3.3 / 4.6 / 2.7 rad/s, 4 - 6 cm); `gesture point` threw the whole arm out; and since the palms-on-the-counter
+    change of the same day any arm gesture took BOTH hands off the top (hold half-life 0.25 s) for the whole line.
+  - *The bar's groups* (`bar_crowd.h`): the talker changed every 5 - 8 s, so everybody in a group changed clip
+    (`grp_talk_a/b` <-> `grp_listen` <-> `grp_laugh`) 8 - 10 times a minute; the talking loops' arms alone reach
+    elbow 120 - 240 deg/s at the 95th percentile.
+  - *Standing talkers elsewhere* (spot style 6, not beach dress): acted capture clips (`st_handshake`, `st_buy`,
+    `st_upset`, `st_explain`, a big laugh) at full size, a new one every 13 s, plus the talking hand every 7 - 10 s.
+  - Not the cause: the clip seams (closed by the cook) and the change blends (0.3 s half-life for 1.5 s, `calm_blend_`).
+- **Changed**:
+  - The animator (`character_animator.h`): `gesture_amp` (how far the arm goes toward the gesture, the stir with it),
+    `gesture_rate` (the stir's pace), `gesture_blend` (seconds in and out); defaults = as before (`life_layers.cpp
+    gesture_layer`).
+  - Nadia (`talk.cpp`): one arm gesture a line, 0.35 s after it begins, none within 6 s of the last; the talking hand at
+    0.45 of its size and pace, in and out over 1.5 s; a slow nod with it. With her hands on the counter
+    (`npc_world.cpp` "THE BARTENDER'S HANDS ON THE COUNTER") the gesture stays ON the top: the right hand turns about 55
+    degrees and lifts 6 cm toward the player (to her right for "over there") over 1.2 s, holds 1.8 s, lies down over
+    1.3 s (`talk_calm.h hand_env`); the left hand never leaves the top; a shrug is the weight shift with the hands on.
+  - The bar's groups: turns of 9 - 14 s; the talker's loop at 0.75 x; half of `grp_listen`'s arms laid over the
+    talker's (layer clip on the caller's clock, `in.layer_time`, so it is never let go at the wrap).
+  - Standing talkers elsewhere: `grp_talk_a` / `grp_talk_b` / `grp_listen` instead of the acted clips; the talking hand
+    every 14 - 20 s, at the calm size, pace and blend.
+- **Numbers** (same camera, same frames; whole scene, 20 s of talk / 46 - 55 s of the group):
+
+  | who | clip changes / min | shoulder peak / p95 deg/s | elbow peak / p95 | wrist peak / p95 | hands peak / p95 m/s |
+  |---|---|---|---|---|---|
+  | Nadia, before | 0 (6 gestures / min) | 142 / 75 | 376 / 78 | 293 / 38 | 1.76 / 0.61 |
+  | Nadia, after | 0 (0 arm gestures; 2 hand turns on the top) | 142 / 13 | 102 / 18 | 176 / 71 | 0.79 / 0.07 |
+  | group talker A, before | 8.7 | 595 / 98 | 598 / 126 | 586 / 97 | 3.57 / 0.79 |
+  | group talker A, after | 6.6 | 123 / 71 | 172 / 80 | 171 / 65 | 1.05 / 0.47 |
+  | group talker B, before | 10.4 | 1855 / 94 | 2071 / 242 | 1559 / 209 | 12.30 / 0.83 |
+  | group talker B, after | 5.2 | 683 / 84 | 1429 / 89 | 705 / 121 | 1.71 / 0.33 |
+
+  Videos: `build/trshot/calmtalk_before.mp4` / `calmtalk_after.mp4` (shared tree; Nadia's two lines "The Tideline? ..."
+  and "Up the stairs ..." in the two-shot, `VIBE_TEST_TALK_TWO=1`; then a group at the bar at 19:12).
+- **Open** (src/anim, the other session's): group talker B's right elbow still jumps 25 - 50 degrees in one or two frames
+  about every 2 s whatever clip plays (`grp_talk_b`, `grp_listen`; 700 - 1430 deg/s) - not in the clips (talker A plays the
+  same ones without it); most likely the hold layer's elbow (a glass in that hand) - the "peak" column's rest. Not looked at:
+  the seated talkers (`bar_talk`, `table_talk`), the laugh clip, other dialogues than Nadia's, and how it reads to the eye
+  beyond the two videos.
+- Hooks: `VIBE_LOG_TALK_ARMS=<m>`, `VIBE_TEST_TALK_TWO=1`, `VIBE_NO_CALM_TALK=1`.

@@ -385,6 +385,12 @@ struct CharacterAnimationInput {
     Gesture   gesture = Gesture::None;
     uint32_t  gesture_seq = 0;
     glm::vec3 gesture_at{0.0f, 1.2f, -1.0f};   // model space: what Gesture::Point points at
+    // CALM TALK (2026-12-08, the owner: "when people talk, don't let the arms move so erratically ... calm movements"):
+    // gesture_amp: how far the arm goes from where it was toward the gesture's place (1 all the way; 0.4: a hand lifted a
+    // little), and the size of the hand's stir within it; gesture_rate: the pace of that stir (1 as made, 0.5 half as
+    // fast); gesture_blend: seconds the arm takes to go in and to come out again (0: the gesture's own, about 1 s).
+    // Read when a gesture begins and while it plays; the defaults are the gestures as before.
+    float     gesture_amp = 1.0f, gesture_rate = 1.0f, gesture_blend = 0.0f;
     // AT A DESK (with `seated`, not at a wheel): seat_hand_* are the wrists over a keyboard, a
     // mouse or the desk - the hands lie flat, fingers forward. seat_typing 0 .. 1: how busily
     // the fingers go.

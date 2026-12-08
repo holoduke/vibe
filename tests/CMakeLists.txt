@@ -101,6 +101,7 @@ add_executable(vibe_tests
     test_beach.cpp
     test_people_caps.cpp
     test_bar_crowd.cpp
+    test_talk_calm.cpp
     test_station_music.cpp
     test_road_signs.cpp
     test_prop_break.cpp

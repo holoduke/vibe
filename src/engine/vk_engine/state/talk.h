@@ -20,6 +20,8 @@ struct TalkPerson {
     uint32_t  look_id = 0;
     int       gesture = 0;             // anim::Gesture's number
     uint32_t  gesture_seq = 0;
+    float     gesture_amp = 1.0f, gesture_rate = 1.0f, gesture_blend = 0.0f;      // (calm talk: engine/talk_calm.h; character_animator.h)
+    float     hand_env = 0.0f;         // (calm talk: the line's gesture as the right hand turning up on the counter, 0 .. 1 - talk_calm.h hand_env)
     glm::vec3 point_at{0.0f};          // Gesture::Point's target
     int       emotion = 1;             // npc_world.cpp kEmotions (= game/dialog.h kMoods)
     float     jaw = 0.0f, wide = 0.0f, brow = 0.0f;      // added to the face: the mouth while speaking, the brows' lift
@@ -86,6 +88,8 @@ struct VulkanEngine::TalkState {
     std::string paid_text; float paid_t = -10.0f;
     // what she does this frame
     TalkPerson person;
+    uint32_t   calm_seq = 0;           // the line whose arm gesture has begun (engine/talk_calm.h)
+    double     calm_at = -100.0;       // when it began (seconds on the talk's clock t)
     // the test hook (VIBE_TEST_TALK / _PICK / _SHOTS)
     int        test_at = -1;
     std::vector<int> test_picks;
