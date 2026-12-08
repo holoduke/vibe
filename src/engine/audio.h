@@ -34,7 +34,7 @@ enum class ClipID : uint8_t {
     RocketRoar, // the launch: 8 s of engine roar with a Hann envelope, overlapped like the rain (assets/sounds/rocket_roar.wav, synthesised)
     Beep,       // the count's tick (assets/sounds/beep.wav, synthesised)
     Land,       // landing after a fall (assets/sounds/land.ogg)
-    Siren,      // a police siren: wail and yelp, 16 s that loop (assets/sounds/siren_wail.wav, synthesised: engine/siren_synth.h)
+    Siren,      // a police siren: wail and yelp, 16 s that loop (assets/sounds/siren_police.wav, synthesised: engine/siren_synth.h)
     GlassCrack1, GlassCrack2,   // a bolt through a pane (assets/sounds/glass_crack_*.wav, synthesised: engine/glass_synth.h)
     GlassShatter,               // a pane coming down (assets/sounds/glass_shatter.wav, synthesised: engine/glass_synth.h)
     River,                      // running water, 8 s that loop (assets/sounds/river_loop.wav, synthesised: engine/river_synth.h)
@@ -51,6 +51,7 @@ enum class ClipID : uint8_t {
     TyreRoll,                   // tyres rolling on a road at speed, 4 s that loop (assets/sounds/tyre_roll.wav, synthesised: engine/tyre_synth.h make_roll)
     Scream1, Scream2, Scream3,  // somebody frightened: two screams and a shout (assets/sounds/scream_*.wav, synthesised: engine/scream_synth.h) - the crowd, npc_world.cpp
     Door1, Door2, Door3, Door4, Door5,   // a door: opened, shut, a locked one tried, an automatic one sliding, a garage door rolling (assets/sounds/door_<n>.wav, synthesised: engine/door_synth.h)
+    SirenAmbulance,             // an ambulance's two-tone hi-lo, 16 s that loop (assets/sounds/siren_ambulance.wav, synthesised: engine/siren_synth.h)
     Count
 };
 

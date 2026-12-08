@@ -3432,13 +3432,16 @@ void VulkanEngine::car_audio_tick(float dt) {
             if (c.d < (ws && ws->live ? 200.0f : 150.0f)) { live = true; --live_left; }
         }
         CPU_SCOPE("+ca-voice");
-        const AudioEngine::Heard heard = world_sound_->engine_update(it->second, pos, J.snd_vel, J.snd_rpm, J.snd_load, level, ridden_hz, J.snd_far, live);       // (simulated as it sounds: live_engine.h)
+        // (2026-12-08: a one-time 160 ms "+ca-voice" in a release smoke test - its parts are named, so the next one says where)
+        AudioEngine::Heard heard;
+        { CPU_SCOPE("+ca-engine"); heard = world_sound_->engine_update(it->second, pos, J.snd_vel, J.snd_rpm, J.snd_load, level, ridden_hz, J.snd_far, live); }       // (simulated as it sounds: live_engine.h)
         J.snd_vol = heard.gain;       // (the loudness its voice has now: followed by the spatialiser, never jumps)
         // ITS TYRES (2026-11-30): a passing car was engine only - at speed it is mostly tyres. A second
         // source at the car (tyre_synth.h make_roll, a loop): silent under 5 m/s, then with the speed
         // to the power 1.7 (tyre noise grows about 10 dB a doubling), a little higher the faster. The
         // driven car has its own (road_synth.h). Let go with the engine's voice.
         if (!own && g_roll_clip >= 0) {
+            CPU_SCOPE("+ca-tyres");
             auto rt = g_roll.find(&J);
             const float want = c.wanted && sp > 5.0f ? 0.40f * std::pow(std::min(sp / 30.0f, 1.5f), 1.7f) * kGain : 0.0f;
             if (rt == g_roll.end() && want > 0.0f) {
@@ -5969,8 +5972,8 @@ void VulkanEngine::police_place(float dt) {
 //     on (the spatialiser brings it up in a tenth of a second).
 //   stops: switched off, the car taken or gone - source_stop fades it where it was and frees
 //     it; driven out of hearing - it has faded to nothing by the distance law before that.
-// The clip (engine/siren_synth.h, 16 s) loops; each car begins at another place in it. It is
-// written to assets/sounds/siren_wail.wav the first time it is needed and not there.
+// The clips (engine/siren_synth.h, 16 s: the police's wail and yelp, the ambulance's two-tone hi-lo) loop;
+// each car begins at another place in its clip. Tracked files: assets/sounds/siren_police.wav, siren_ambulance.wav.
 // (Before 2026-11-25 this was a tracked voice a roof-bar slot with its own law - half at 40 m,
 // by the square of the distance: 41 dB down at 300 m - that only sounded while the car was
 // drawn and changed car when the bars were dealt out anew.)
@@ -6007,6 +6010,22 @@ void VulkanEngine::siren_audio_tick(float dt) {
             return;                                     // (the listener is there from the next frame)
         }
     }
+    // (the two sounds: the police's wail and yelp, the ambulance's two-tone - engine/siren_synth.h; tracked files,
+    //  written here only when one is missing; loaded the first time a siren of that kind is to be heard)
+    auto clip_of = [](int kind) { return kind == 1 ? ClipID::SirenAmbulance : ClipID::Siren; };
+    auto clip_ready = [&](int kind) {
+        int& st = X.siren_clip[kind];
+        if (st == 0) {
+            const siren::Kind k = kind == 1 ? siren::Kind::Ambulance : siren::Kind::Police;
+            const char* path = siren::siren_path(k);
+            std::error_code ec;
+            const bool made = !std::filesystem::exists(path, ec) && siren::write_siren_wav(path, k);
+            st = std::filesystem::exists(path, ec) ? 1 : -1;
+            if (st > 0) audio_->load_clip(clip_of(kind), path);
+            log::infof("[traffic] the %s siren's sound: %s%s", kind == 1 ? "ambulance" : "police", st > 0 ? path : "could not be written - none", made ? " (made now: 16 s, engine/siren_synth.h)" : "");
+        }
+        return st > 0;
+    };
     const glm::vec3 eye = player_.eye_position();
     std::vector<uint8_t> seen(npc_views_.size(), 0);       // (every view: the ambulances' come after the NPC world's - medic_world.cpp)
     if (!off && globe::current().home) {
@@ -6021,18 +6040,11 @@ void VulkanEngine::siren_audio_tick(float dt) {
             if (it != X.sirens.end() && glm::distance(pos, it->second.pos) > 60.0f) { world_sound_->source_stop(it->second.src); X.sirens.erase(it); it = X.sirens.end(); }
             if (it == X.sirens.end()) {
                 if (d >= S.hear_m) continue;
-                if (X.siren_clip == 0) {
-                    const char* path = "assets/sounds/siren_wail.wav";
-                    std::error_code ec;
-                    const bool made = !std::filesystem::exists(path, ec) && siren::write_siren_wav(path);
-                    X.siren_clip = std::filesystem::exists(path, ec) ? 1 : -1;
-                    if (X.siren_clip > 0) audio_->load_clip(ClipID::Siren, path);
-                    log::infof("[traffic] the siren's sound: %s%s", X.siren_clip > 0 ? path : "could not be written - no siren", made ? " (made now: 16 s, engine/siren_synth.h)" : "");
-                }
-                if (X.siren_clip <= 0) continue;
-                const uint32_t h = world_sound_->source_start(ClipID::Siren, S, true, float(i % 7) * 2.3f);
+                const int kind = (v.style & npc::kCarAmbulance) ? 1 : 0;
+                if (!clip_ready(kind)) continue;
+                const uint32_t h = world_sound_->source_start(clip_of(kind), S, true, float(i % 7) * 2.3f);
                 if (!h) continue;
-                CarTrafficState::Siren s; s.src = h;
+                CarTrafficState::Siren s; s.src = h; s.kind = kind;
                 it = X.sirens.emplace(int(i), s).first;
                 if (lg) log::infof("[traffic] siren of police car %d: begins to sound, %.0f m from the eye", int(i), double(d));
             } else if (d > S.hear_m + 60.0f) {          // (silent since hear_m: let go, with a margin so that it is not started and stopped at the edge)
@@ -6060,7 +6072,7 @@ void VulkanEngine::siren_audio_tick(float dt) {
     }
     // (the players' ambulances with the siren on - car_work_tick: key 100000 + its number in jeep_all_)
     std::vector<int> pseen;
-    if (!off && globe::current().home && X.siren_clip >= 0)
+    if (!off && globe::current().home && X.siren_clip[1] >= 0)
         for (size_t pi = 0; pi < jeep_all_.size(); ++pi) {
             const JeepState& J = *jeep_all_[pi];
             if (!J.posed || !J.siren || dir_kind(J.dir) != npc::kAmbulance) continue;
@@ -6069,17 +6081,10 @@ void VulkanEngine::siren_audio_tick(float dt) {
             auto it = X.sirens.find(key);
             if (it == X.sirens.end()) {
                 if (glm::distance(pos, eye) >= S.hear_m) continue;
-                if (X.siren_clip == 0) {
-                    const char* path = "assets/sounds/siren_wail.wav";
-                    std::error_code ec;
-                    if (!std::filesystem::exists(path, ec)) siren::write_siren_wav(path);
-                    X.siren_clip = std::filesystem::exists(path, ec) ? 1 : -1;
-                    if (X.siren_clip > 0) audio_->load_clip(ClipID::Siren, path);
-                }
-                if (X.siren_clip <= 0) continue;
-                const uint32_t h = world_sound_->source_start(ClipID::Siren, S, true, float(pi % 7) * 2.3f);
+                if (!clip_ready(1)) continue;
+                const uint32_t h = world_sound_->source_start(clip_of(1), S, true, float(pi % 7) * 2.3f);
                 if (!h) continue;
-                CarTrafficState::Siren s; s.src = h;
+                CarTrafficState::Siren s; s.src = h; s.kind = 1;
                 it = X.sirens.emplace(key, s).first;
             }
             pseen.push_back(key);

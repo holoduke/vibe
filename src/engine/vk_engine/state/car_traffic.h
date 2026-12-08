@@ -39,9 +39,10 @@ struct VulkanEngine::CarTrafficState {
         uint32_t  src = 0;
         glm::vec3 pos{0.0f};                             // where it was last frame (an agent's number given to another car: not the same siren)
         float     log_t = 0.0f;                          // VIBE_LOG_TRAFFIC: a line every half second
+        int       kind = 0;                              // siren::Kind: which clip it plays
     };
     std::unordered_map<int, Siren> sirens;
-    int   siren_clip = 0;                                // 0 not asked for yet, 1 there, -1 none
+    int   siren_clip[2] = { 0, 0 };                      // police, ambulance (siren::Kind): 0 not asked for yet, 1 there, -1 none
     bool  siren_test_placed = false;                     // VIBE_TEST_SIREN=stay: the eye was put by the road
     // The driven car's tyres squealing (jeep.cpp car_tyre_audio): its source, the clip (0 not asked for,
     // 1 there, -1 none), the level it sounds at now.

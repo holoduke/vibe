@@ -1,4 +1,5 @@
 #include "engine/audio.h"
+#include "engine/cpu_prof.h"
 #include "engine/log.h"
 #include "engine/jobs.h"
 #include "engine/sound_dsp.h"
@@ -376,7 +377,7 @@ AudioEngine::Heard AudioEngine::Impl::spatial_update(Spatial& s, glm::vec3 pos, 
             const float t = std::clamp((std::log10((std::max)(heard_now, 1.0e-6f)) + 2.5f) / 2.0f, 0.0f, 1.0f);       // (-50 dB .. -10 dB)
             s.occ_wait = kOccFarS + (kOccNearS - kOccFarS) * t;
             sound_occl::Result r;
-            if (occlusion && dg > 0.0f && level > 0.0f) r = occlusion(ear, pos);
+            if (occlusion && dg > 0.0f && level > 0.0f) { CPU_SCOPE("+snd-occl"); r = occlusion(ear, pos); }
             s.occ_target = r.blocked; s.occ_gain_t = r.gain; s.occ_lhz_t = std::log(std::clamp(r.cutoff_hz, 100.0f, 20000.0f)); s.between = r.what;
             if (!s.occ_known) { s.occ = s.occ_target; s.occ_gain = s.occ_gain_t; s.occ_lhz = s.occ_lhz_t; s.occ_known = true; }       // (the first look: taken as found)
             static const bool lg = std::getenv("VIBE_LOG_SOUND_OCCL") != nullptr;

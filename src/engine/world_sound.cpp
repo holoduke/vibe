@@ -301,9 +301,11 @@ AudioEngine::Heard WorldSound::engine_update(uint32_t id, glm::vec3 pos, glm::ve
 
     // (equal power through the change-over)
     const float g_loops = std::cos(e.live_mix * 1.5707963f), g_live = std::sin(e.live_mix * 1.5707963f);
-    AudioEngine::Heard h = audio_.engine_update(e.h, pos, vel, rpm, load, own_wait ? 0.0f : level * g_loops, ridden_hz, simple);
+    AudioEngine::Heard h;
+    { CPU_SCOPE("+snd-eng-loops"); h = audio_.engine_update(e.h, pos, vel, rpm, load, own_wait ? 0.0f : level * g_loops, ridden_hz, simple); }
     if (e.stream) {
-        const AudioEngine::Heard hl = audio_.stream_update(e.stream, pos, vel, level * g_live * kLiveGain, ridden_hz);
+        AudioEngine::Heard hl;
+        { CPU_SCOPE("+snd-stream-upd"); hl = audio_.stream_update(e.stream, pos, vel, level * g_live * kLiveGain, ridden_hz); }
         const float out = std::sqrt(h.out_rms * h.out_rms + hl.out_rms * hl.out_rms);      // (the loops' voice and the live one's, as energy)
         if (e.live_mix <= 0.0f && hl.gain < sound_space::kFloor) {       // back on its loops, and silent: the engine rests
             { CPU_SCOPE("+snd-stream-stop"); audio_.stream_stop(e.stream); } e.stream = 0;
