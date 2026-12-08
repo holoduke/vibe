@@ -852,9 +852,43 @@ void VulkanEngine::airfield_jets_tick(float dt) {
         if (f.mode == JetMode::Base && f.base_phase != 2 && f.base_phase != 3) runway_busy = true;
     }
     A.based = based;
+    // THE AIR TRAFFIC's movements of this field (2026-12-08, game/air_traffic.h; spacejets.cpp puts them in
+    // field_moves when they are due): an ARRIVAL appears out over the sea and comes in on the approach (phase 3)
+    // - after its landing it turns round, waits and leaves again; a DEPARTURE lines up when the runway is free (a
+    // departure that waited 4 minutes for it is dropped). Until then a new aircraft lined up every 70 - 120 s.
+    auto& Z = *spacejet_;
     A.next_departure -= dt;
-    if (A.next_departure > 0.0f || based >= 2 || runway_busy || taxi_runway_held()) return;
-    A.next_departure = 70.0f + 50.0f * float((spacejet_->next_id * 2654435761u) >> 24) / 255.0f;
+    if (A.next_departure <= 0.0f && soon) { Z.field_moves.push_back({ game::air::Sortie{ game::air::Kind::Depart, game::air::kField, -1, Z.air_t, 1, 77u }, Z.air_t }); A.next_departure = 1e9f; }
+    for (size_t i = 0; i < Z.field_moves.size();) {
+        const auto& m = Z.field_moves[i];
+        if (m.s.kind == game::air::Kind::Arrive) {
+            SpacejetFlight f{};
+            f.home_base = true; f.mode = JetMode::Base; f.base_phase = 3; f.base_s = 0.0f; f.scale = kJetScale;
+            const glm::vec2 p = game::air::arrival_spawn(Z.coast, m.s.seed);
+            f.pos = glm::vec3(p.x, std::max(sample_terrain_height(p.x, p.y), rt_.water_level) + 380.0f, p.y);
+            const glm::vec2 to = glm::normalize(glm::vec2(airfield::kRwyX1 + 10000.0f, airfield::kRwyZ) - p + glm::vec2(1e-3f, 0.0f));
+            f.fwd = glm::vec3(to.x, 0.0f, to.y); f.up = glm::vec3(0.0f, 1.0f, 0.0f);
+            f.speed = 115.0f; f.sortie_max = 1000; f.gear_up = 1.0f; f.id = ++spacejet_->next_id;
+            f.prev_pos = f.pos; f.prev_fwd = f.fwd; f.prev_up = f.up;
+            spacejet_->flights.push_back(f);
+            VulkanEngine::SpacejetState::Route r;
+            r.id = f.id; r.seed = m.s.seed; r.kind = game::air::Kind::Arrive; r.sortie = m.s.k;
+            Z.routes.push_back(r);
+            log::infof("[jets] t=%.0f airfield sortie %d: aircraft %u arrives - out over the sea at (%.0f, %.0f), on its way to the approach of runway 27",
+                       Z.air_t, m.s.k, f.id, double(p.x), double(p.y));
+            Z.field_moves.erase(Z.field_moves.begin() + long(i));
+            continue;
+        }
+        if (Z.air_t - m.since > 240.0) {
+            log::infof("[jets] t=%.0f airfield sortie %d: the departure waited 4 minutes for the runway - dropped", Z.air_t, m.s.k);
+            Z.field_moves.erase(Z.field_moves.begin() + long(i));
+            continue;
+        }
+        ++i;
+    }
+    if (Z.field_moves.empty() || based >= 3 || runway_busy || taxi_runway_held()) return;
+    const game::air::Sortie dep = Z.field_moves.front().s;
+    Z.field_moves.erase(Z.field_moves.begin());
     SpacejetFlight f{};
     f.home_base = true;
     f.mode = JetMode::Base;
@@ -869,7 +903,14 @@ void VulkanEngine::airfield_jets_tick(float dt) {
     f.id = ++spacejet_->next_id;
     f.prev_pos = f.pos; f.prev_fwd = f.fwd; f.prev_up = f.up;
     spacejet_->flights.push_back(f);
-    log::infof("[airfield] aircraft %u lined up on runway 09", f.id);
+    {
+        const game::air::Route d = game::air::departure_route(Z.coast, dep.seed);
+        VulkanEngine::SpacejetState::Route r;
+        r.id = f.id; r.seed = dep.seed; r.kind = game::air::Kind::Depart; r.sortie = dep.k;
+        r.wps = d.wps; r.exit_dir = d.exit_dir; r.speed = d.speed;
+        Z.routes.push_back(r);
+    }
+    log::infof("[jets] t=%.0f airfield sortie %d: aircraft %u lined up on runway 09 to leave", Z.air_t, dep.k, f.id);
 }
 
 // THE FLYABLE AIRCRAFT's stands (pilot.cpp): EVERY stand of the field (up to net::kMaxPlanes, the
@@ -958,7 +999,7 @@ void VulkanEngine::airfield_fly(SpacejetFlight& f, float dt) {
             f.mode = JetMode::Ingress; f.mode_t = 0.0f;
             f.target = glm::vec3(3000.0f, 0.0f, -600.0f);           // (out over the sea; from there the patrol AI chooses)
             f.base_phase = -1;
-            if (af_log()) log::infof("[airfield] aircraft %u climbed out at (%.0f, %.0f, %.0f), %.0f m/s: on patrol", f.id, f.pos.x, f.pos.y, f.pos.z, f.speed);
+            if (af_log()) log::infof("[airfield] aircraft %u climbed out at (%.0f, %.0f, %.0f), %.0f m/s: on its route", f.id, f.pos.x, f.pos.y, f.pos.z, f.speed);
             return;
         }
         break; }

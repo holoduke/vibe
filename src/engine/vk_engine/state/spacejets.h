@@ -6,6 +6,7 @@
 // whole engine. Created and freed in vk_engine/private_state.cpp.
 
 #include "engine/vk_engine.h"
+#include "game/air_traffic.h"
 
 namespace vibe {
 
@@ -25,6 +26,29 @@ struct VulkanEngine::SpacejetState {
     std::vector<glm::vec3> zones;
     glm::vec2 zone_mid{0.0f};
     float     zone_reach = 1350.0f;   // waves come in from this far beyond the middle
+
+    // THE AIR TRAFFIC (2026-12-08; game/air_traffic.h): the schedule's clock and where it stands, the coast the routes
+    // are made from, each flight's route (by its id), and the airfield's movements waiting for the runway.
+    game::air::Coast coast;
+    bool      coast_ready = false;
+    double    air_t = 0.0;            // the schedule's clock (s): the session's clock in multiplayer, else the game's
+    uint32_t  air_seed = 0;
+    game::air::Clock air_clock;
+    struct Route {
+        uint32_t id = 0;              // the flight that flies it (its leader)
+        uint32_t seed = 0;
+        game::air::Kind kind = game::air::Kind::Patrol;
+        int      sortie = -1;         // the schedule's number (for the log)
+        std::vector<game::air::Wp> wps;
+        size_t   next = 0;
+        glm::vec2 exit_dir{1.0f, 0.0f};
+        float    speed = 125.0f;
+        bool     leaving = false;
+    };
+    std::vector<Route> routes;
+    Route* route_of(uint32_t id) { for (Route& r : routes) if (r.id == id) return &r; return nullptr; }
+    struct FieldMove { game::air::Sortie s; double since = 0.0; };
+    std::vector<FieldMove> field_moves;      // the airfield's arrivals and departures due (airfield.cpp airfield_jets_tick)
 };
 
 } // namespace vibe

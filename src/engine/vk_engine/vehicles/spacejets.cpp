@@ -1,6 +1,8 @@
 // The patrol aircraft (the "spacejets"): the model and its break-up chunks (init_spacejet), the
 // jet AI and flight core (tick_spacejet), the mid-air break-up and its falling debris, and the
-// predictive fly-by audio. State: state/spacejets.h. The airfield's own aircraft (take-off,
+// predictive fly-by audio. Since 2026-12-08 WHAT flies WHEN is the air traffic's schedule (game/air_traffic.h:
+// the airfield's movements, patrols from the sea along the coast and round the area, alone or in groups), each
+// flight following its route (SpacejetState::routes) through choose_next. State: state/spacejets.h. The airfield's own aircraft (take-off,
 // landing, taxi) are airfield.cpp's; they are SpacejetFlights flown by that file in JetMode::Base.
 // Split out of props.cpp (2026-11-27 review).
 #include "engine/vk_engine/internal.h"
@@ -12,12 +14,18 @@
 #include "engine/airfield.h"
 #include "engine/jet_roar.h"
 #include "engine/log.h"
+#include "engine/net/net.h"
+#include "engine/world_places.h"
+#include "game/air_traffic.h"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <ctime>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -237,6 +245,46 @@ void VulkanEngine::tick_spacejet(float dt) {
                    Z.zones[1].x, Z.zones[1].y, found ? "" : " (no sea found)", Z.zone_mid.x, Z.zone_mid.y, Z.zone_reach);
         if (found) log::infof("[jets] patrol area over the sea at (%.0f, %.0f)", sea.x, sea.y);
     }
+    // THE COAST the air traffic's routes are made from (game/air_traffic.h Coast), once: the middle of every place of
+    // the level (and the airfield), the radius that holds them, and on 24 bearings round that middle how far the land
+    // goes before 400 m in a row lie under the water line (up to 20 km; the same ground formula on every machine).
+    if (!Z.coast_ready) {
+        Z.coast_ready = true;
+        std::vector<glm::vec2> pts;
+        for (const places::Place& p : places::home().all()) {
+            if (p.id == "home_tile") continue;
+            glm::vec2 c(0.0f);
+            if (p.has_at) c = glm::vec2(p.at.x, p.at.z);
+            else if (p.shape == places::Shape::Rect) c = glm::vec2(0.5f * (p.a.x + p.a.z), 0.5f * (p.a.y + p.a.w));
+            else if (p.shape == places::Shape::Disc) c = glm::vec2(p.a.x, p.a.y);
+            else continue;
+            pts.push_back(c);
+        }
+        pts.push_back(glm::vec2(0.5f * (airfield::kRwyX0 + airfield::kRwyX1), airfield::kRwyZ));
+        pts.push_back(glm::vec2(0.0f));                      // (the castle)
+        glm::vec2 lo(1e9f), hi(-1e9f);
+        for (const glm::vec2& p : pts) { lo = glm::min(lo, p); hi = glm::max(hi, p); }
+        game::air::Coast& C = Z.coast;
+        C.mid = 0.5f * (lo + hi);
+        float r = 0.0f;
+        for (const glm::vec2& p : pts) r = std::max(r, glm::distance(p, C.mid));
+        C.area_r = std::clamp(r, 1500.0f, 8000.0f);
+        C.d.assign(24, -1.0f);
+        int seas = 0;
+        for (int i = 0; i < 24; ++i) {
+            const glm::vec2 d = C.dir(i);
+            int wet = 0;
+            for (float s = 100.0f; s < 20000.0f; s += 50.0f) {
+                const glm::vec2 p = C.mid + d * s;
+                if (sample_terrain_height(p.x, p.y) < rt_.water_level - 1.0f) { if (++wet >= 8) { C.d[size_t(i)] = s - 350.0f; ++seas; break; } }
+                else wet = 0;
+            }
+        }
+        std::string sea_list;
+        for (int i = 0; i < 24; ++i) if (C.d[size_t(i)] >= 0.0f) { char b[32]; std::snprintf(b, sizeof(b), " %d:%.0f", i * 15, double(C.d[size_t(i)])); sea_list += b; }
+        log::infof("[jets] air traffic: the area's middle (%.0f, %.0f), radius %.0f m; the sea on %d of 24 bearings (deg:m)%s",
+                   double(C.mid.x), double(C.mid.y), double(C.area_r), seas, sea_list.c_str());
+    }
     // (an area by chance: the castle a little more often - the guns and the bombs are there)
     auto pick_zone = [&]() -> const glm::vec3& {
         const float u = frand(R);
@@ -253,6 +301,35 @@ void VulkanEngine::tick_spacejet(float dt) {
     auto choose_next = [&](SpacejetFlight& f) {
         f.mode_t = 0.0f;
         ++f.sorties;
+        // A FLIGHT OF THE AIR TRAFFIC (game/air_traffic.h): the next waypoint of its route; after the last, away.
+        if (SpacejetState::Route* rt = Z.route_of(f.id)) {
+            if (rt->kind == game::air::Kind::Arrive) {       // (it landed, turned round and took off again: now it leaves)
+                const game::air::Route d = game::air::departure_route(Z.coast, rt->seed + 1u);
+                rt->kind = game::air::Kind::Depart; rt->wps = d.wps; rt->next = 0; rt->exit_dir = d.exit_dir; rt->speed = d.speed;
+                log::infof("[jets] t=%.0f id %u: the arrival of sortie %d leaves again, out to sea toward (%.0f, %.0f)",
+                           Z.air_t, f.id, rt->sortie, double(d.wps.back().xz.x), double(d.wps.back().xz.y));
+            }
+            if (rt->next < rt->wps.size()) {
+                const game::air::Wp& w = rt->wps[rt->next++];
+                if (w.bomb && game_.aircraft_bombs) {          // (a pass over the castle with bombs: the old bomb run)
+                    f.mode = JetMode::BombRun;
+                    f.bomb_dropped = false;
+                    const float a = frand(R) * 6.2831853f, d = frand_range(R, 60.0f, 500.0f);
+                    f.target = glm::vec3(std::cos(a) * d, 0.0f, std::sin(a) * d);
+                    f.target.y = ground_h(f.target.x, f.target.z);
+                    return;
+                }
+                f.mode = JetMode::Ingress;
+                f.target = glm::vec3(w.xz.x, 0.0f, w.xz.y);
+                f.cruise_alt = w.agl;
+                return;
+            }
+            if (!rt->leaving) log::infof("[jets] t=%.0f id %u: %s sortie %d leaves at (%.0f, %.0f)", Z.air_t, f.id, game::air::kind_name(rt->kind), rt->sortie, double(f.pos.x), double(f.pos.z));
+            rt->leaving = true;
+            f.mode = JetMode::Egress;
+            f.target = f.pos + glm::vec3(rt->exit_dir.x, 0.0f, rt->exit_dir.y) * 30000.0f;
+            return;
+        }
         if (f.sorties > f.sortie_max) {
             if (airfield_take_home(f)) return;           // (an aircraft of the airfield's: home to land - airfield.cpp)
             f.mode = JetMode::Egress;
@@ -302,27 +379,45 @@ void VulkanEngine::tick_spacejet(float dt) {
     if (!game_.aircraft_enabled)
         for (auto& f : spacejet_->flights)
             if (!f.strike && !f.flyable && f.taxi < 0 && !f.dead && !f.destroying && f.id != test_pass_id) { f.dead = true; f.trail.clear(); }
-    spacejet_->spawn_timer -= dt;
-    if (game_.aircraft_enabled && spacejet_->spawn_timer <= 0.0f && alive < 14) {
-        spacejet_->spawn_timer = frand_range(R, 3.5f, 8.0f);
-        int wave = 2 + int(xorshift32(R) % 3u);              // 2..4 jets
-        float bearing = frand(R) * 6.2831853f;
-        glm::vec3 from(std::cos(bearing), 0.0f, std::sin(bearing));
+    // THE AIR TRAFFIC'S SCHEDULE (2026-12-08, game/air_traffic.h; until then a wave of 2 - 4 every 3.5 - 8 s, up to
+    // 14 in the air - the owner: "way too many planes"). Its clock: the session's in multiplayer (so every machine flies
+    // the same sorties at the same moments from the same seed), else the game's own time (it stands while paused).
+    {
+        const bool session = net_ && (net_->role() == net::Role::Host || net_->role() == net::Role::Client || net_->role() == net::Role::Connecting);
+        if (Z.air_seed == 0) {
+            static const char* fixed = std::getenv("VIBE_AIR_SEED");       // VIBE_AIR_SEED=<n>: the air traffic's schedule from this seed (alone; a session always uses the shared one)
+            Z.air_seed = session ? 0x5EEDA1u : fixed ? uint32_t(std::strtoul(fixed, nullptr, 10)) | 1u
+                                                     : game::air::hash(uint32_t(std::time(nullptr)), 0xA1u) | 1u;
+            log::infof("[jets] air traffic: seed %u%s", Z.air_seed, session ? " (the session's)" : "");
+        }
+        if (session && net_->clock_known()) Z.air_t = net_->session_ms() / 1000.0;
+        else Z.air_t += double(dt);
+    }
+    if (!game_.aircraft_enabled) Z.field_moves.clear();
+    auto launch_patrol = [&](const game::air::Sortie& s) {
+        const game::air::Route rt = game::air::patrol_route(Z.coast, s.seed, game_.aircraft_bombs);
+        if (rt.wps.empty()) return;
         SpacejetFlight lead{};
-        lead.cruise_alt = frand_range(R, 110.0f, 170.0f);
-        lead.pos = glm::vec3(Z.zone_mid.x, 0.0f, Z.zone_mid.y) + from * Z.zone_reach;
+        lead.cruise_alt = rt.agl;
+        lead.pos = glm::vec3(rt.spawn.x, 0.0f, rt.spawn.y);
         lead.pos.y = ground_h(lead.pos.x, lead.pos.z) + lead.cruise_alt;
-        lead.target = point_in(pick_zone(), 0.35f);       // (into one of the patrol areas)
-        lead.fwd = glm::normalize(glm::vec3(lead.target.x, 0, lead.target.z) - glm::vec3(lead.pos.x, 0, lead.pos.z));
+        lead.target = glm::vec3(rt.wps[0].xz.x, 0.0f, rt.wps[0].xz.y);
+        lead.fwd = glm::normalize(glm::vec3(lead.target.x, 0, lead.target.z) - glm::vec3(lead.pos.x, 0, lead.pos.z) + glm::vec3(1e-3f, 0.0f, 0.0f));
         lead.up = glm::vec3(0, 1, 0);
-        lead.speed = frand_range(R, 105.0f, 125.0f);
+        lead.speed = rt.speed;
         lead.scale = 1.0f + frand_range(R, -0.1f, 0.3f);
-        lead.sortie_max = 3 + int(xorshift32(R) % 3u);
+        lead.sortie_max = 1000;
+        lead.mode = JetMode::Ingress;
         lead.id = ++spacejet_->next_id;
         lead.prev_pos = lead.pos; lead.prev_fwd = lead.fwd; lead.prev_up = lead.up;
         spacejet_->flights.push_back(lead);
+        SpacejetState::Route r;
+        r.id = lead.id; r.seed = s.seed; r.kind = game::air::Kind::Patrol; r.sortie = s.k;
+        r.wps = rt.wps; r.next = 1; r.exit_dir = rt.exit_dir; r.speed = rt.speed;
+        Z.routes.push_back(r);
+        // the group: in formation on the leader (a vic, then one in the slot behind)
         const glm::vec3 slots[3] = { {-20.0f, -2.0f, -16.0f}, {20.0f, -3.0f, -16.0f}, {0.0f, -5.0f, -34.0f} };
-        for (int i = 1; i < wave; ++i) {
+        for (int i = 1; i < s.group; ++i) {
             SpacejetFlight w = lead;
             w.trail.clear();
             w.id = ++spacejet_->next_id;
@@ -334,9 +429,38 @@ void VulkanEngine::tick_spacejet(float dt) {
             w.scale = 1.0f + frand_range(R, -0.1f, 0.3f);
             spacejet_->flights.push_back(w);
         }
-        log::infof("[jets] wave of %d inbound from %.0f deg, alt %.0f m",
-                   wave, glm::degrees(bearing), lead.cruise_alt);
+        const glm::vec2 from = rt.spawn - Z.coast.mid;
+        int bombs = 0; for (const auto& w : rt.wps) bombs += w.bomb ? 1 : 0;
+        log::infof("[jets] t=%.0f patrol sortie %d: %s (id %u) in from the sea at %.0f deg (%.0f, %.0f), %.0f m up, %.0f m/s, %zu waypoints%s",
+                   Z.air_t, s.k, s.group == 1 ? "a single aircraft" : s.group == 2 ? "a pair" : s.group == 3 ? "a group of 3" : "a group of 4",
+                   lead.id, double(glm::degrees(std::atan2(from.y, from.x))), double(rt.spawn.x), double(rt.spawn.y), double(rt.agl), double(rt.speed),
+                   rt.wps.size(), bombs ? ", a bombing pass over the castle" : "");
+        {
+            std::string w;
+            for (const auto& p : rt.wps) { char b[48]; std::snprintf(b, sizeof(b), " (%.0f,%.0f)", double(p.xz.x), double(p.xz.y)); w += b; }
+            log::infof("[jets]   its route:%s", w.c_str());
+        }
+    };
+    if (game_.aircraft_enabled && Z.coast_ready) {
+        std::vector<game::air::Sortie> due;
+        game::air::due(Z.air_seed, std::clamp(game_.air_traffic, 1, 3), Z.air_t, Z.air_clock, due);
+        // VIBE_AIR_SOON=<n>: a patrol of n aircraft (1..4) at once, 5 s in (a test of the routes and the formation)
+        static int soon = [] { const char* e = std::getenv("VIBE_AIR_SOON"); return e ? std::clamp(std::atoi(e), 1, 4) : 0; }();
+        if (soon > 0 && Z.air_t > 5.0) {
+            game::air::Sortie s = game::air::sortie(Z.air_seed, game::air::kPatrol, 9999, 600.0f);
+            s.group = soon; s.start = Z.air_t;
+            due.push_back(s);
+            soon = 0;
+        }
+        for (const game::air::Sortie& s : due) {
+            if (s.kind == game::air::Kind::Patrol) launch_patrol(s);
+            else if (airfield_) {
+                Z.field_moves.push_back({ s, Z.air_t });           // (the airfield takes it when its runway is free: airfield.cpp)
+                log::infof("[jets] t=%.0f airfield sortie %d: %s is due", Z.air_t, s.k, s.kind == game::air::Kind::Arrive ? "an arrival" : "a departure");
+            }
+        }
     }
+    (void)alive;
 
     auto find_by_id = [&](uint32_t id) -> SpacejetFlight* {
         if (id == 0) return nullptr;
@@ -491,15 +615,25 @@ void VulkanEngine::tick_spacejet(float dt) {
         } else {
             SpacejetFlight* lead = find_by_id(f.leader_id);
             if (f.leader_id != 0 && !lead) {
-                f.leader_id = 0;                 // promoted to leader
+                // promoted to leader (its leader shot down): it flies the rest of the leader's route, if it had one
+                const SpacejetState::Route* old = Z.route_of(f.leader_id);
+                f.leader_id = 0;
                 f.mode = JetMode::Ingress;
                 f.target = glm::vec3(0.0f);
                 f.mode_t = 0.0f;
+                if (old) {
+                    SpacejetState::Route r = *old;
+                    r.id = f.id;
+                    Z.routes.push_back(r);
+                    choose_next(f);
+                }
             }
             glm::vec3 desired = f.fwd;
             bool hold_alt = true;
             float max_g = 6.0f;
             float speed_cmd = 115.0f;
+            const SpacejetState::Route* my_route = Z.route_of(lead ? lead->id : f.id);
+            if (my_route) speed_cmd = my_route->speed;
             if (lead) {
                 // ---- Wingman: fly the slot, lead it slightly ----
                 glm::vec3 lr = glm::normalize(glm::cross(lead->fwd, lead->up));
@@ -663,7 +797,16 @@ void VulkanEngine::tick_spacejet(float dt) {
                     glm::vec3 to = f.target - f.pos; to.y = 0.0f;
                     desired = glm::normalize(to + glm::vec3(1e-3f, 0, 0));
                     glm::vec2 hp(f.pos.x, f.pos.z);
-                    if (glm::length(hp - Z.zone_mid) > Z.zone_reach + 400.0f && f.id != test_pass_id) { f.dead = true; f.trail.clear(); }
+                    if (my_route) {
+                        // (the air traffic's: gone once well out beyond the area and far from the player - its group with it)
+                        const glm::vec3 eye = current_frame_view_.eye_pos;
+                        if (glm::length(hp - Z.coast.mid) > Z.coast.area_r + 5000.0f && glm::distance(glm::vec2(eye.x, eye.z), hp) > 6000.0f) {
+                            log::infof("[jets] t=%.0f id %u: %s sortie %d gone at (%.0f, %.0f) after %.0f s", Z.air_t, f.id, game::air::kind_name(my_route->kind),
+                                       my_route->sortie, double(f.pos.x), double(f.pos.z), double(f.t));
+                            f.dead = true; f.trail.clear();
+                            for (auto& o : spacejet_->flights) if (o.leader_id == f.id) { o.dead = true; o.trail.clear(); }
+                        }
+                    } else if (glm::length(hp - Z.zone_mid) > Z.zone_reach + 400.0f && f.id != test_pass_id) { f.dead = true; f.trail.clear(); }
                     break;
                 }
                 default: break;
@@ -722,7 +865,7 @@ void VulkanEngine::tick_spacejet(float dt) {
             f.speed = glm::clamp(f.speed, 70.0f, 185.0f);
             f.pos += f.fwd * f.speed * dt;
             if (f.pos.y < gh_here + 25.0f) f.pos.y = gh_here + 25.0f;   // hard floor
-            if (f.t > 300.0f && !f.home_base && !f.flyable) { f.dead = true; }
+            if (f.t > (my_route ? 1800.0f : 300.0f) && !f.home_base && !f.flyable) { f.dead = true; }      // (a route round the whole area takes 5 - 8 minutes)
         }
 
         // Exhaust trail sample.
@@ -737,21 +880,59 @@ void VulkanEngine::tick_spacejet(float dt) {
         (void)half_len;
     }
 
+    // VIBE_AIR_CHASE=<behind>,<up>,<side> (metres): a test picture of a patrol group - from 20 s into the first patrol
+    // with wingmen, the eye rides that far behind / over / beside its leader, looking at it; the picture 4 s later.
+    if (static const char* chase = std::getenv("VIBE_AIR_CHASE"); chase) {      // VIBE_AIR_CHASE=<behind>,<up>,<side>: the eye rides with the first patrol group from 20 s into it, the picture 4 s later
+        static float cb = 70.0f, cu = 14.0f, cs = 25.0f;
+        static bool read = false, shot = false;
+        if (!read) { read = true; std::sscanf(chase, "%f,%f,%f", &cb, &cu, &cs); }
+        for (const auto& f : spacejet_->flights) {
+            if (f.dead || f.destroying || f.leader_id != 0 || f.t < 20.0f || !Z.route_of(f.id) || Z.route_of(f.id)->kind != game::air::Kind::Patrol) continue;
+            bool group = false;
+            for (const auto& o : spacejet_->flights) if (!o.dead && o.leader_id == f.id) group = true;
+            if (!group) continue;
+            const glm::vec3 hf = glm::normalize(glm::vec3(f.fwd.x, 0.0f, f.fwd.z) + glm::vec3(1e-4f));
+            const glm::vec3 rgt(-hf.z, 0.0f, hf.x);
+            const glm::vec3 eye = f.pos - hf * cb + glm::vec3(0.0f, cu, 0.0f) + rgt * cs;
+            const float eye_h = player_.eye_position().y - player_.position.y;
+            fly_mode_ = true;
+            player_.position = eye - glm::vec3(0.0f, eye_h, 0.0f);
+            const glm::vec3 d = f.pos - hf * 10.0f - eye;
+            player_.yaw = std::atan2(d.x, -d.z);
+            player_.pitch = std::atan2(d.y, glm::length(glm::vec2(d.x, d.z)));
+            player_.velocity = glm::vec3(0.0f);
+            prev_player_position_ = player_.position;
+            if (!shot) {
+                shot = true;
+                opts_.screenshot_after_frames = int(frame_number_) + 240;
+                if (opts_.max_frames >= 0) opts_.max_frames = opts_.screenshot_after_frames + 20;
+                log::infof("[jets] VIBE_AIR_CHASE: riding with patrol leader %u at (%.0f, %.0f, %.0f), the picture in 240 frames", f.id, f.pos.x, f.pos.y, f.pos.z);
+            }
+            break;
+        }
+    }
     // Periodic AI trace (every 10 s) - cheap, helps tune behaviour.
     static float ai_log_t = 0.0f;
     ai_log_t += dt;
-    if (ai_log_t > 10.0f) {
+    static const float trace_every = [] { const char* e = std::getenv("VIBE_LOG_JETS_EVERY"); return e ? std::max(0.5f, float(std::atof(e))) : 10.0f; }();      // VIBE_LOG_JETS_EVERY=<s>: the [jets] trace of every aircraft in the air this often (default 10 s)
+    if (ai_log_t > trace_every) {
         ai_log_t = 0.0f;
         static const char* kModeName[] = { "ingress", "orbit", "bombrun", "loop", "turn", "egress", "crash", "base", "player", "taxi" };      // (JetMode, in order)
         for (const auto& f : spacejet_->flights) {
             if (f.dead) continue;
-            log::infof("[jets] id %u %s%s pos (%.0f, %.0f, %.0f) agl %.0f spd %.0f g %.1f",
-                       f.id, f.leader_id ? "wing " : "lead ", kModeName[int(f.mode)],
+            if ((f.flyable && f.pilot == 0) || (f.taxi >= 0 && f.taxi_ground)) continue;      // (parked, or on the ground taxiing)
+            const SpacejetState::Route* rt = Z.route_of(f.leader_id ? f.leader_id : f.id);
+            log::infof("[jets] t=%.0f id %u %s%s pos (%.0f, %.0f, %.0f) agl %.0f spd %.0f g %.1f%s%s",
+                       Z.air_t, f.id, f.leader_id ? "wing " : "lead ", kModeName[int(f.mode)],
                        f.pos.x, f.pos.y, f.pos.z,
                        f.pos.y - std::max(sample_terrain_height(f.pos.x, f.pos.z), rt_.water_level),
-                       f.speed, f.turn_g);
+                       f.speed, f.turn_g, rt ? " " : "", rt ? game::air::kind_name(rt->kind) : "");
         }
     }
+    // routes of flights no longer here
+    Z.routes.erase(std::remove_if(Z.routes.begin(), Z.routes.end(), [&](const SpacejetState::Route& r) {
+        for (const auto& f : spacejet_->flights) if (f.id == r.id) return false;
+        return true; }), Z.routes.end());
     tick_jet_audio(dt);
     tick_jet_debris(dt);
     for (auto& f : spacejet_->flights)   // voices of removed jets stop with them

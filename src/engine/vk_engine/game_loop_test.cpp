@@ -306,7 +306,7 @@ void VulkanEngine::loop_test_input(InputFrame& in, float frame_dt, bool autodemo
         // VIBE_TEST_HOLD=1: pin the camera at the restored settings
         // pose (no gravity) for aerial / overview captures.
         // (not with VIBE_TEST_STEP_OUT: that hook puts the player on the road, and the hold put him back the same frame)
-        static const bool test_hold = std::getenv("VIBE_TEST_HOLD") != nullptr && std::getenv("VIBE_TEST_STEP_OUT") == nullptr && std::getenv("VIBE_TEST_CARRY") == nullptr && std::getenv("VIBE_TEST_FLY") == nullptr && std::getenv("VIBE_TEST_RACE") == nullptr;      // VIBE_TEST_RACE=run|quick|results|wreck|armed: a race at the dirt track run by hooks (places/race_game.cpp); the camera's hold is off with it
+        static const bool test_hold = std::getenv("VIBE_TEST_HOLD") != nullptr && std::getenv("VIBE_TEST_STEP_OUT") == nullptr && std::getenv("VIBE_TEST_CARRY") == nullptr && std::getenv("VIBE_TEST_FLY") == nullptr && std::getenv("VIBE_TEST_RACE") == nullptr && std::getenv("VIBE_AIR_CHASE") == nullptr;      // (VIBE_AIR_CHASE: spacejets.cpp rides with a patrol) VIBE_TEST_RACE=run|quick|results|wreck|armed: a race at the dirt track run by hooks (places/race_game.cpp); the camera's hold is off with it
         static bool hold_init = false;
         static glm::vec3 hold_pos{0.0f};
         // VIBE_TEST_BOOM=<metres>: ground explosion that far ahead of

@@ -745,6 +745,7 @@ void VulkanEngine::visit_settings(Self& s, F&& f) {
     f("spark_scale", s.game_.spark_scale);
     f("aircraft_enabled", s.game_.aircraft_enabled);
     f("aircraft_bombs", s.game_.aircraft_bombs);
+    f("air_traffic", s.game_.air_traffic);              // (1 low, 2 normal, 3 busy: game/air_traffic.h density)
     f("aa_enabled", s.game_.aa_enabled);
     f("weapons_enabled", s.game_.weapons_enabled);
     f("player_body", s.game_.player_body);
@@ -993,6 +994,7 @@ void VulkanEngine::load_settings() {
     clampf(input_.pad_deadzone, 0.02f, 0.5f);
     clampf(input_.pad_curve, 1.0f, 3.5f);
     clampi(input_.pad_aim_assist, 0, 3);
+    clampi(game_.air_traffic, 1, 3);
     for (int i = 0; i < kActionCount; ++i) {
         clampi(input_.key[i], -1, InputBindings::kMouseBase + 7);
         clampi(input_.pad[i], -1, InputBindings::kPadRT);

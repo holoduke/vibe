@@ -31,6 +31,7 @@ add_executable(vibe_tests
     test_menu_nav.cpp
     test_dialog.cpp
     test_world_map.cpp
+    test_air_traffic.cpp
     test_sleep.cpp
     test_spotting.cpp
     test_officer_scene.cpp

@@ -993,6 +993,7 @@ struct GameSettings {
         // What is going on in the world. Off = a quiet landscape.
         bool  aircraft_enabled = false;   // enemy jets fly sorties over the map, the airfield's aircraft take off (off by default since 2026-12-07: the owner)
         bool  aircraft_bombs   = false;    // ... and drop bombs (off: fly-overs only)
+        int   air_traffic      = 2;        // how much flies with 'Aircraft' on: 1 low, 2 normal, 3 busy (game/air_traffic.h density; 2026-12-08)
         bool  aa_enabled       = false;    // (off by default since 2026-12-07: the owner) anti-aircraft guns and missile launchers fire (on since 2026-12-04: they fire at a players aircraft that attacks or flies into restricted air - air_combat.cpp)
         bool  player_body      = true;    // you see your own body, arms and legs
         bool  third_person     = false;   // T: the camera over the shoulder, behind the body (tps.cpp)

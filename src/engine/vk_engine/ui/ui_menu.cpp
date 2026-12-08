@@ -98,8 +98,16 @@ bool VulkanEngine::settings_window_ui(const float rect[4], float font_scale) {
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("Enemy jets fly sorties over the map. Off: the sky is empty. Your own airstrike aircraft still comes when called.");
         if (!game_.aircraft_enabled) ImGui::BeginDisabled();
         ImGui::Checkbox("Aircraft drop bombs", &game_.aircraft_bombs);
-        if (!game_.aircraft_enabled) ImGui::EndDisabled();
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("Off: the jets only fly over.");
+        {
+            const char* const lv[] = { "Low", "Normal", "Busy" };
+            int k = std::clamp(game_.air_traffic, 1, 3) - 1;
+            ImGui::SetNextItemWidth(160.0f);
+            if (ImGui::Combo("Air traffic", &k, lv, 3)) game_.air_traffic = k + 1;
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                ImGui::SetTooltip("How often aircraft fly. Normal: an airfield movement about every 5 minutes, a patrol (alone or 2 - 4 together) about every 10. Low: half that, Busy: twice.");
+        }
+        if (!game_.aircraft_enabled) ImGui::EndDisabled();
         ImGui::Checkbox("Anti-aircraft fire", &game_.aa_enabled);
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("The gun vehicles and missile launchers engage aircraft. Off: they stay parked and hold fire.");
         ImGui::Checkbox("Visible body", &game_.player_body);
