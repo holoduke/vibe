@@ -157,7 +157,7 @@ layout(set = 0, binding = 25, std430) readonly buffer VoxShapeDir {
 const uint kVoxEmpty = 0xFFFFFFFFu;
 
 // Bound texture arrays (must match kTextureCount on the C++ side).
-const int kTextureCount = 55;     // +1 for kTexProcGrass (slot 12)
+const int kTextureCount = 57;     // +1 for kTexProcGrass (slot 12); 55, 56: the MetaHuman identities (vk_engine.h kTexMetaHuman)
 // Procedurally-baked terrain material slots (see bake_terrain_materials
 // in world.cpp). Must match kTexRock/.. in vk_engine.h.
 const int kMatRock  = 7;

@@ -86,8 +86,11 @@ DROP_RE='(\.qtc$|\.vtex$|\.pmesh$|\.tmp$|\.blend1$|\.blend$|/src/|/preview_|_pre
 
 cd "$REPO"
 LIST=$(mktemp)
+# (assets/people_mh: the MetaHuman people, git-ignored - the licence keeps them out of the public repo - cooked here by
+#  tools/character/make_mh_people.py; a release ships them when this tree has them, with the notice below)
 { git ls-files assets docs/screenshots LICENSE README.md
-  (cd "$PREV" && find assets -type f) ; } | sort -u > "$LIST"
+  (cd "$PREV" && find assets -type f)
+  if [ -d assets/people_mh ]; then find assets/people_mh -type f ! -name "*.log"; fi ; } | sort -u > "$LIST"
 mkdir -p "$DEST"
 n_copy=0; n_drop=0; n_mesh=0
 while IFS= read -r f; do
@@ -126,6 +129,13 @@ cp -p $BLD/vibe.exe "$DEST/build/"
 cp -p $BLD/shaders/*.spv "$DEST/build/shaders/"
 cp -p "$PREV"/build/*.dll "$DEST/build/"
 cp -p "$PREV/Vibe.cmd" "$DEST/"
+if [ -d "$DEST/assets/people_mh" ]; then
+  cat > "$DEST/METAHUMAN_NOTICE.txt" <<'NOTICE'
+Some of the people in Vibe are MetaHumans, made with MetaHuman Creator (Epic Games, Inc.) and used under the
+Unreal Engine End User License Agreement. MetaHuman is a trademark or registered trademark of Epic Games, Inc. in the
+United States of America and elsewhere. The MetaHuman files in assets/people_mh may not be used to train or test any AI.
+NOTICE
+fi
 echo "copied $n_copy, packed $n_mesh models / characters / rock kits and $n_tex textures, left out $n_drop"
 du -sh "$DEST" | sed 's/^/install size: /'
 

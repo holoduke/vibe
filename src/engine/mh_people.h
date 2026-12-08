@@ -1,0 +1,55 @@
+#pragma once
+// METAHUMAN PEOPLE (2026-12-08, stage 1; docs/ARCHITECTURE.md "MetaHuman people"). A MetaHuman identity is a BUILD
+// of the canonical skeleton (state/people.h): its files (tools/character/make_mh_people.py, assets/people_mh/ -
+// git-ignored, the MetaHuman licence) carry the soldier's 62 joints at the person's own places, the mesh already
+// turned into the soldier's rest pose (A-pose, forearms forward: the cook's "rest-frame turns"), so the pose goes on
+// them as on any build (player_body.cpp body_push_pose). What a build has not got are the MetaHuman joints with no
+// canonical twin - two more spine joints, the second neck joint, the twist joints of the arms and legs, the
+// metacarpals. Their palette rows (from row 66, after the look block and the wounds) are worked out here from the
+// canonical pose: no clip is cooked again.
+//   slerp     between joint A and joint B by t (spine_01 between the hips and Spine, neck_02 half way up the neck)
+//   twist_up  on bone A, undoing A's twist about its own axis toward its root by (1 - t) (upper arm, thigh)
+//   twist_lo  on bone A, taking t of B's twist about A's axis (forearm from the hand, calf from the foot)
+//   rigid     with A (the metacarpals, with the hand)
+// No Vulkan, no engine: tests/test_mh_people.cpp.
+
+#include <glm/glm.hpp>
+#include <glm/gtc/quaternion.hpp>
+
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace vibe::mhp {
+
+enum class Kind : uint8_t { Slerp, TwistUp, TwistLo, Rigid };
+
+struct Extra {
+    int   row = 0;            // the palette row (the joint's index in the file's bone table)
+    Kind  kind = Kind::Rigid;
+    int   a = 0, b = 0;       // canonical joints
+    float t = 0.0f;
+    glm::vec3 rest{ 0.0f };   // where it is in the rest pose (the file's bone table; model units after the engine's scale)
+    std::string name;
+};
+
+struct Rig {
+    std::vector<Extra> extras;
+    float eye_m = 0.0f;       // the person's eye height as made, metres (NPCs are drawn this tall: people_look)
+    bool  ok = false;
+};
+
+// The cook's .rig text: "mhrig 1", "eye_m <m>", "extra <row> <kind> <a> <b> <t> <name>" (other lines ignored).
+bool parse_rig(std::string_view text, Rig& out, std::string* why = nullptr);
+
+// The part of q (a rotation) about the unit axis: q = swing * twist.
+glm::quat twist_about(const glm::quat& q, glm::vec3 axis);
+
+// The extras' palette rows (3 vec4 each, at rows[row * 3]) for a pose: R, P = each canonical joint's turn from rest
+// and its posed place (model space; the build's joints, P after body_push_pose's build path), g = the build's
+// canonical joints at rest, parent = the canonical parents. rows must hold every extra's row.
+void extra_rows(const Rig& rig, std::span<const glm::mat3> R, std::span<const glm::vec3> P, std::span<const glm::vec3> g,
+                std::span<const int> parent, std::span<glm::vec4> rows);
+
+}  // namespace vibe::mhp

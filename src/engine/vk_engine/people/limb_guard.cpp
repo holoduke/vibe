@@ -31,7 +31,7 @@ namespace {
 // A character file's vertices at rest (x scale) and each one's strongest bone - what the fit measures.
 bool read_mesh(const std::string& file, float scale, std::vector<glm::vec3>& pos, std::vector<uint8_t>& bone) {
     std::vector<uint8_t> b;
-    if (!segpack::read_file_or_packed("assets/character/" + file, b) || b.size() < 16 || std::memcmp(b.data(), "QCH1", 4) != 0) return false;
+    if (!segpack::read_file_or_packed((file.rfind("mh_", 0) == 0 ? "assets/people_mh/" : "assets/character/") + file, b) || b.size() < 16 || std::memcmp(b.data(), "QCH1", 4) != 0) return false;
     uint32_t nb = 0, nv = 0;
     std::memcpy(&nb, b.data() + 4, 4);
     std::memcpy(&nv, b.data() + 8, 4);
@@ -84,11 +84,23 @@ void VulkanEngine::init_limb_guard() {
         if (b > 0 && !own) continue;
         for (size_t i = 0; i < nb; ++i) heads[i] = own ? people_->build_joints[b][i] : body_bones_[i].head;
         // (the build at its barest - its skin is what the limbs meet; the soldier in his kit, as most of his are drawn)
-        const std::string body = b == 0 ? std::string("soldier_fp_lod1.qchar") : std::string("people_body_") + (woman ? "bikini" : "swim") + "_b" + std::to_string(b) + "_lod1.qchar";
-        const std::string head = woman ? "people_head_8_lod1.qchar" : "soldier_head_lod1.qchar";
+        // (a MetaHuman: its body in its one outfit and its own head - assets/people_mh)
+        const int mh = mh_of_build(b);
+        const std::string who = mh == 1 ? "mh_woman" : "mh_man";
+        const std::string body = mh >= 0 ? who + "_body_lod1.qchar" : b == 0 ? std::string("soldier_fp_lod1.qchar") : std::string("people_body_") + (woman ? "bikini" : "swim") + "_b" + std::to_string(b) + "_lod1.qchar";
+        const std::string head = mh >= 0 ? who + "_head_lod1.qchar" : woman ? "people_head_8_lod1.qchar" : "soldier_head_lod1.qchar";
         std::vector<glm::vec3> p0, p1;
         std::vector<uint8_t> b0, b1;
         if (!read_mesh(body, body_scale_, p0, b0) || !read_mesh(head, body_scale_, p1, b1)) { log::warnf("[limbguard] build %d: %s or %s not read", b, body.c_str(), head.c_str()); continue; }
+        if (mh >= 0) {          // (a MetaHuman's own joints - twists, metacarpals, the spine's and neck's between - count as the joint they ride on)
+            for (std::vector<uint8_t>* bs : { &b0, &b1 })
+                for (uint8_t& v : *bs) {
+                    if (v < nb) continue;
+                    int to = body_bone("Head");
+                    for (const mhp::Extra& e : people_->mh_rig[mh].extras) if (e.row == int(v)) { to = e.kind == mhp::Kind::Slerp && e.t > 0.5f ? e.b : e.a; break; }
+                    v = uint8_t(std::max(to, 0));
+                }
+        }
         // (a head file's bones are the body's - the same skeleton, written whole)
         const anim::limb::MeshView mv[2] = { { p0, b0 }, { p1, b1 } };
         const anim::limb::Skeleton sk{ names, parents, heads, tails };

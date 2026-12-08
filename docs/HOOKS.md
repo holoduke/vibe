@@ -6,7 +6,7 @@ reads (tests, measurements, opt-outs): `VIBE_X=1 build/vibe.exe`, or `VAR=val` a
 file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of them (search the name there).
 `tests/test_hooks.cpp` fails while this table and the code name different hooks.
 
-1052 hooks.
+1054 hooks.
 
 | Hook | Read in (`src/`) | What the code says | Told in `ARCHITECTURE.md` under |
 |---|---|---|---|
@@ -358,6 +358,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_MESH_LOD` | `engine/vk_engine/player_body.cpp` |  |  |
 | `VIBE_MESH_LOD_PX` | `engine/vk_engine/part_lod.h` | VIBE_MESH_LOD_PX=<px>: the mesh levels' error allowed on the screen, over the setting mesh_lod_px | World sound and live engines (2026-11-30) |
 | `VIBE_MESH_LOD_SHADOW` | `engine/vk_engine/part_lod.h` | VIBE_MESH_LOD_SHADOW=<x>: the sun map's level tolerance as a multiple of the camera's (1 = the camera's level) | World sound and live engines (2026-11-30) |
+| `VIBE_MH` | `engine/vk_engine/player_body.cpp` | VIBE_MH=<0 none, 1 some, 2 all but uniforms>: MetaHuman people (settings people_mh) | MetaHuman people, stage 1: a man and a woman beside the old people (2026-12-08, agent "mh1") |
 | `VIBE_MOON_GAIN` | `engine/vk_engine/render/lens_fx.cpp` |  | Atmosphere, fog and camera weather after the reference game (2026-11-26) |
 | `VIBE_NAN_SHOW` | `engine/vk_engine/render/bloom.cpp`, `engine/vk_engine/render/frame.cpp` | VIBE_NAN_SHOW=1: a pixel that is not a finite number (NaN, inf) is shown red instead of being dropped - in the lit picture before the TAA (taa.frag) and in t... | Frame time: how to measure it, and the speed settings (state: 2026-11-21) |
 | `VIBE_NEON_LIGHT` | `engine/vk_engine/render/lights.cpp` | at 1 the diner's red tube still turned its whole room red at night | World sound and live engines (2026-11-30) |
@@ -703,6 +704,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_PLACE_PACKAGES` | `engine/place_package.cpp` | VIBE_PLACE_PACKAGES=<folder>[;<folder>...]: place packages from outside assets/ (engine/place_package.h) | 3. Places as packages, read through one resource layer |
 | `VIBE_PLANTS_FIRST` | `engine/vk_engine/render/frame.cpp` | VIBE_PLANTS_FIRST=0/1: the small plants drawn after the ground as before (0) / before it (1), whatever the setting | Woods, third round (2026-12-06, "forest3"): the frame at render scale 0.5; the small plants go first; pixels that are not the ground's |
 | `VIBE_PLANT_SKIP` | `engine/veg_lod.h` |  | Levels of detail and shader builds |
+| `VIBE_PLAYER_MH` | `engine/vk_engine/player_body.cpp` | VIBE_PLAYER_MH=<0 the soldier, 1 the MetaHuman man, 2 the woman>: the player's body (settings player_mh) | MetaHuman people, stage 1: a man and a woman beside the old people (2026-12-08, agent "mh1") |
 | `VIBE_POWER_FAR_ONLY` | `engine/vk_engine/places/power_station.cpp` | VIBE_POWER_FAR_ONLY=1: the power station's far version also from close by (to look at it) | The power station and the power lines (2026-12-06) |
 | `VIBE_POWER_WIRES_THIN` | `engine/vk_engine/places/power_lines.cpp` | VIBE_POWER_WIRES_THIN=1: the wires at their true width at every distance, opaque (the crawl the ribbons' rule takes away) | The power station and the power lines (2026-12-06) |
 | `VIBE_PRESENT_IMMEDIATE` | `engine/vk_engine/core/setup.cpp` |  |  |
@@ -916,7 +918,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_TEST_KNOCK` | `engine/vk_engine/places/roadside_break.cpp` | VIBE_TEST_KNOCK=<frame>[,<km/h>]: the nearest lamp and sign knocked over as by a car (a still test) | What breaks beside the road: signs, lamps, posts, the track's boards and bales (2026-12-04) |
 | `VIBE_TEST_LAMPS` | `engine/vk_engine/car_lamps.cpp` |  | World sound and live engines (2026-11-30) |
 | `VIBE_TEST_LAMP_STILL` | `engine/vk_engine/render/lights.cpp` |  | Post effects after the reference game (2026-11-26) |
-| `VIBE_TEST_LAND` | `engine/vk_engine/car_damage.cpp` | <frame>,<what>,<km/h>[;<what>,<km/h>...]: the driven car off the race track's kicker / table, or dropped (drop<h>, nose<h>), its landing logged | Landings: what a jump costs (2026-12-05) |
+| `VIBE_TEST_LAND` | `engine/vk_engine/car_damage.cpp` | <frame>,<what>,<km/h>[;<what>,<km/h>...]: the driven car off the race track's kicker / table, or dropped (drop<h>, nose<h>, side<h>), its landing logged | Landings: what a jump costs (2026-12-05) |
 | `VIBE_TEST_LIGHTNING` | `engine/vk_engine/render/environment.cpp` | VIBE_TEST_LIGHTNING=1: a strike every ~0.7 s, 500 m straight ahead (captures). | Working on it |
 | `VIBE_TEST_LOADER_HOLD` | `engine/vk_engine/loader_screen.cpp` |  | The loading screen (2026-12-03) |
 | `VIBE_TEST_LOOK_CAM` | `engine/vk_engine/npc_world.cpp` | VIBE_TEST_LOOK_CAM=1: everybody near keeps looking at the camera (eye and face captures) | People who look like people; what people carry (2026-11-27) |

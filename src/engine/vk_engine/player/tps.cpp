@@ -466,6 +466,7 @@ void VulkanEngine::tps_after_pose(glm::vec3 eye, float yaw, float pitch) {
     a.fire_offset = body_fire_offset_;
     a.mesh_lod = 0;
     a.person = 0;
+    a.build = uint8_t(player_build_);       // (the own body: the soldier or a MetaHuman - settings player_mh)
     a.corpse = a.seated = false;
     a.unarmed = holstered_ && !flashlight_on_;      // (empty hands: game/weapon_select.h)
     a.face_pack = 0.0f;

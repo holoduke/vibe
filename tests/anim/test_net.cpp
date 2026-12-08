@@ -181,7 +181,7 @@ void combat_script(float t, Sender& s) {
 }  // namespace
 
 TEST_CASE("net: wire form of a player state", "[net]") {
-    CHECK(sizeof(PackedState) == 38);      // (protocol 16: the lean byte; 37: the key of the car ridden in)
+    CHECK(sizeof(PackedState) == 39);      // (protocol 16: the lean byte; 37: the key of the car ridden in; 48: the body)
     std::mt19937 rng(5);
     std::uniform_real_distribution<float> ang(-20.0f, 20.0f), pit(-1.55f, 1.55f), pos(-90000.0f, 90000.0f), vel(-2000.0f, 2000.0f);
     float worst_yaw = 0.0f, worst_pitch = 0.0f;
@@ -527,13 +527,13 @@ TEST_CASE("net: a player's soldier is smaller than the model, its eyes at its ca
 }
 
 TEST_CASE("net: what is sent holds no pose - bytes per player per second", "[net]") {
-    // State: 38 bytes (protocol 37: the key of the car ridden in), 30 times a second from each client; the host relays 60 snapshots a second.
+    // State: 39 bytes (protocol 37: the key of the car ridden in; 48: the body), 30 times a second from each client; the host relays 60 snapshots a second.
     // (ENet adds its own headers; these are payload sizes, the ones Session::stats() counts.)
     const size_t state_msg = 1 + 4 + 4 + sizeof(PackedState);
     const size_t snap_entry = 4 + 4 + sizeof(PackedState);
-    CHECK(state_msg == 47);
-    CHECK(snap_entry == 46);
-    CHECK(state_msg * 30 == 1410);                // bytes a client sends per second
+    CHECK(state_msg == 48);
+    CHECK(snap_entry == 47);
+    CHECK(state_msg * 30 == 1440);                // bytes a client sends per second
     CHECK(sizeof(Event) == 43);
     // no field of the state or of an event can carry a bone: the largest is three floats
     CHECK(sizeof(PackedState) < 53 * 4);          // less than one float per joint

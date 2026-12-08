@@ -7220,3 +7220,73 @@ around it are part of it. also do something about weird pose of shoulders of peo
   flat belly rests a little in front of it); deep crossings (a forearm half through the chest) need more than the two passes
   and may end crossed the other way; two people touching each other (a hug, a dance partner) are not tested against each other;
   the collarbone does not rise when the arm goes over the head in the CMU clips (it never did: CMU does not turn it).
+
+## MetaHuman people, stage 1: a man and a woman beside the old people (2026-12-08, agent "mh1")
+The owner (2026-12-07): every person is to become a MetaHuman, and the animations must be right on them. Stage 1 puts one man
+and one woman in the game, next to the MakeHuman people, to compare: as the player's own body and as some of the NPCs.
+- **Licence rules** (the MetaHuman licence; the repo is public): raw exports (`C:/Users/gillis/dev/mh_raw/<name>`, made by
+  the UE project's scripts outside the repo) and everything cooked from them never enter git. The cook lives in the repo,
+  its output in **`assets/people_mh/` (git-ignored)**; `tools/release/stage.sh` ships that folder when the tree has it,
+  with `METAHUMAN_NOTICE.txt`. MetaHumans and pictures of them are never used to train or test an AI (motion-generator
+  comparisons run on the old bodies). Without the folder (a public clone, a fresh worktree) nobody is a MetaHuman and the
+  menu does not offer it.
+- **The cook** `tools/character/make_mh_people.py` (Blender): `blender -b --python tools/character/make_mh_people.py --
+  C:/Users/gillis/dev/mh_raw/mh0_man man` (and `mh1_woman woman`), ~10 s each. Reads the assembled build's FBX (body,
+  face, outfit, hair and brow cards) and the DCC export's maps; writes per identity `mh_<who>_body_lod{0,1,2}.qchar`
+  (the skin with the outfit, one draw), `_head_lod*` (head, teeth, eyes, lashes, brows), `_hair_lod*` (cards; the far
+  level the helmet mesh), `mh_<who>.rig`, `mh_<who>_c.png` / `_n.png` (a 4096 atlas each: colour + card coverage in a;
+  normal xy - flipped to +y up, the maps are DirectX's - roughness, specular) and `mh_<who>_cook.log`.
+  - **Levels**: the pairs whose neck rings meet exactly (stage-0 facts): game level 0 = face FBX LOD1 (head DNA LOD3) +
+    body LOD1 + outfit LOD1 + hair cards LOD2 + brows LOD2; level 1 = head LOD5 + body LOD2 + cards LOD4; level 2 = head
+    LOD7 + body LOD3 + the hair's helmet. The body FBX is closed at the neck (no cap needed) and has the skin under the
+    outfit cut away already.
+  - **Skeleton**: the bone table is the soldier's 62 joints in his order at the person's own places, 4 padding rows
+    (62..65: the look block and the wounds of the palette), then 27 MetaHuman joints the canonical skeleton has no joint
+    for: spine_01, spine_05, neck_02, the twist joints of upper arm, forearm, thigh and calf, the four metacarpals.
+    Canonical -> MetaHuman: Hips pelvis, Spine/Spine1/Spine2 spine_02/03/04, Neck neck_01, Head head, Shoulder clavicle,
+    Arm upperarm, ForeArm lowerarm, Hand hand, fingers *_01..03, UpLeg thigh, Leg calf, Foot foot, ToeBase ball; Jaw,
+    eyes and lids the face's joints (the lower lip, lower teeth and tongue folded onto the jaw, 40 % of the lip corners).
+    Every other joint (the body's ~230 correctives, the face's ~800) is folded into the nearest joint kept; top 4
+    weights, renormalised (the log says how much is dropped: 2 - 3.4 % on the 20 % of vertices that had more).
+  - **Rest frames**: MetaHuman bones are not at identity rest and the bind pose differs (straight A-pose arms against the
+    soldier's forearms forward): per joint a turn Q (a chain of smallest arcs, the hand also rolled so the knuckles lie as
+    the soldier's) takes the person's bone onto the soldier's rest direction; the mesh is written in that aligned rest
+    (each vertex by its weighted turns: under 20 degrees, so the second blend in the game costs nothing seen) and the bone
+    table holds the aligned joints. The person is scaled so the eyes are at the soldier's model eye height; the true eye
+    height goes to the rig (`eye_m`), NPCs are drawn that tall (`people_look`: height = eye_m / 1.73).
+- **The engine**: a MetaHuman is a BUILD (`state/people.h`: `kBuildMh` 7 the man, 8 the woman; `kPeopleBuilds` 9), so
+  every clip, the motion matching, the limb guard, the capsules, the ragdoll, wounds and talk work on it as on the
+  MakeHuman builds - no clip cooked again, nothing changed in `src/anim`. The joint map is `engine/mh_people.h/.cpp`
+  (no Vulkan; `tests/test_mh_people.cpp` "[mhpeople]"): `body_push_pose` writes the 62 rows as for any build and then the
+  extras' rows from the canonical pose: `slerp` between two joints (spine_01 between hips and Spine, spine_05 a fifth of the
+  way to the neck, neck_02 half way), `twist_up` (upper arm / thigh: their twist about their own axis undone toward the
+  root), `twist_lo` (forearm / calf: the hand's / foot's twist about the bone taken up along it), `rigid` (metacarpals with
+  the hand). The palette's character stride `kSkinBones` 66 -> 96 (rows 66..92 the extras). Files `mh_*` are read from
+  `assets/people_mh` (`load_skin_mesh`: the first 62 bones must be the canonical ones). Textures: slots 55 / 56
+  (`kTexMetaHuman`; `kTextureCount` 55 -> 57, in `cube.frag`, `deferred_lighting.frag` LP_TEX_COUNT, `lsd_capture.frag`,
+  `nm_height.glsl`, `part_imp_bake.frag`). Shading: `shaders/people.glsl` `people_mh_surface` - region 16 + 8 x identity +
+  part (head skin, body skin, T-shirt in the look's top colour over its occlusion, shorts in the bottom colour, hair cards
+  in the look's hair colour, brows, eyes, teeth / lashes / helmet); skin is the MetaHuman's own picture, material 4 with
+  its normal and roughness maps; cards' coverage dithered as the old cards; the hair cards get the head-shell normal in
+  `cube_skin.vert` as the old ones. The hand-made face pushes of the old heads are off for them; the jaw, lids and eyes
+  are joints (blinks, jaw work); no face shapes yet (stage 4).
+- **Who is one** (settings, menu "Controls"; only when the files are there): `people_mh` 0 nobody, **1 some** (the default:
+  a third of the beach's guests, the lifeguards and one civilian in eight elsewhere - not the bartender, whom the player talks to: her lip sync is made for the MakeHuman heads' face shapes; by a
+  hash of their own, the same on every machine that has the files), 2 all but uniforms (soldiers, medics, workers keep
+  theirs). They wear the MetaHuman T-shirt and shorts in the colours their look draws, no headgear, their own hair.
+  `player_mh` 0 the soldier, 1 the man, 2 the woman: the player's body in first person (arms, legs - no head) and third
+  person; **protocol 48**: `PlayerState::body` (PackedState 39 bytes) - the others draw that body (the soldier on a
+  machine without the files). Hooks `VIBE_MH=<0|1|2>`, `VIBE_PLAYER_MH=<0|1|2>`.
+- **Ray-traced copies, limb guard**: each identity a kind of its own (body + outfit level 2 + head level 2); the limb
+  guard measures its shapes on body level 1 + head level 1 (the extra joints count as the joint they ride on).
+- **Cost** (measured 2026-12-08, RTX 4080, 1280x720): meshes 8.5 MB on the GPU for both (the people's 102 -> 110 MB),
+  textures 4 x 4096 BC7 ~85 MB (the first start after a cook uploads them uncompressed, 4 x 85 MB, and makes the BC7
+  copies for the next - engine/tex_cache.h). Level 0: body + outfit 19.5k, head + brows 8.3k, hair cards 11 - 15.5k
+  triangles (about twice an old person's head-and-hair). Two people in view at the beach bar: gpu-passes sum 7.00 ms with
+  them as MetaHumans, 7.00 without (below the noise); a crowd was not measured. CPU: the extras' rows are 27 slerps / swing-
+  twist splits per person posed (well under a microsecond each).
+- **Open (stage 2/3)**: hair reads lighter and greyer than its colour in daylight (MetaHuman card atlases draw single
+  strands; the coverage is x4 in `people_mh_surface` - the layers of level-0 cards, or real strand shading, next); the
+  first-person hands are the MetaHuman's on the soldier's grip (not refitted); no face shapes, no wrinkle maps (the jaw,
+  eyes and lids move; the bartender stays a MakeHuman person in mode 1 for her lip sync); one outfit (T-shirt and shorts);
+  foot IK, seats, holds and the limb guard's shapes not measured clip by clip on the new bodies; bodies' correctives folded.

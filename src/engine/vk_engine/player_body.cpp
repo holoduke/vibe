@@ -41,6 +41,10 @@ namespace vibe {
 
 namespace {
 
+// THE METAHUMANS: people_mh's mode (settings; VIBE_MH), and each identity's eye height in metres when its files are there (init_people)
+int   g_mh_mode = 1;
+float g_mh_eye[kMhIds] = {};
+
 float env_float(const char* name, float def) {
     const char* s = std::getenv(name);
     return s ? float(std::atof(s)) : def;
@@ -64,7 +68,10 @@ int VulkanEngine::body_bone(const char* name) const {
 // puts the model's eyes at the player's eye height); every other file must be on that skeleton.
 bool VulkanEngine::load_skin_mesh(const char* file, SkinMesh& out, bool with_bones, bool rt_part, std::vector<glm::vec3>* joints) {
     std::string path;
-    for (const char* dir : { "assets/character/", "../assets/character/" }) {
+    // (a MetaHuman's files, mh_*: assets/people_mh - git-ignored, tools/character/make_mh_people.py)
+    const bool mh = std::strncmp(file, "mh_", 3) == 0;
+    static const char* const kDirs[2][2] = { { "assets/character/", "../assets/character/" }, { "assets/people_mh/", "../assets/people_mh/" } };
+    for (const char* dir : kDirs[mh ? 1 : 0]) {
         if (segpack::file_or_packed_exists(std::string(dir) + file)) { path = std::string(dir) + file; break; }
     }
     if (path.empty()) return false;
@@ -126,8 +133,9 @@ bool VulkanEngine::load_skin_mesh(const char* file, SkinMesh& out, bool with_bon
         for (BodyBone& b : body_bones_) { b.head *= body_scale_; b.tail *= body_scale_; }
         log::infof("[body] soldier: %u bones, scale %.3f (model eye %.3f m)", nb, body_scale_, model_eye);
     } else {
-        bool same = bones.size() == body_bones_.size();
-        for (size_t i = 0; same && i < bones.size(); ++i) same = bones[i].name == body_bones_[i].name && bones[i].parent == body_bones_[i].parent;
+        // (a MetaHuman's: the 62 first, then the look block's rows and its own extra joints - engine/mh_people.h)
+        bool same = bones.size() == body_bones_.size() || (mh && bones.size() > body_bones_.size() && bones.size() <= kSkinBones);
+        for (size_t i = 0; same && i < body_bones_.size(); ++i) same = bones[i].name == body_bones_[i].name && bones[i].parent == body_bones_[i].parent;
         if (!same) {
             log::warnf("[body] %s is on another skeleton than the body: not used (export the character again)", file);
             return false;
@@ -394,6 +402,14 @@ void VulkanEngine::update_player_body(float dt) {
     // The cosmetic reload runs out by itself; firing ends it at once (combat.cpp).
     if (body_reload_left_ > 0.0f) body_reload_left_ = std::max(0.0f, body_reload_left_ - glm::clamp(dt, 0.0f, 0.1f));
     if (!gun_in_hand()) body_reload_left_ = 0.0f;
+    // (the MetaHumans: who the NPC world shows as one, and the player's own body - settings people_mh, player_mh;
+    //  VIBE_MH=<0|1|2> and VIBE_PLAYER_MH=<0|1|2> for test pictures)
+    {
+        static const int kMh = std::getenv("VIBE_MH") ? std::atoi(std::getenv("VIBE_MH")) : -1;            // VIBE_MH=<0 none, 1 some, 2 all but uniforms>: MetaHuman people (settings people_mh)
+        static const int kPmh = std::getenv("VIBE_PLAYER_MH") ? std::atoi(std::getenv("VIBE_PLAYER_MH")) : -1;   // VIBE_PLAYER_MH=<0 the soldier, 1 the MetaHuman man, 2 the woman>: the player's body (settings player_mh)
+        g_mh_mode = kMh >= 0 ? kMh : game_.people_mh;
+        player_build_ = player_mh_build(kPmh >= 0 ? kPmh : game_.player_mh);
+    }
     if (body_bones_.empty() || !body_animator_ || (!game_.player_body && !tps_active())) return;
     CPU_SCOPE("player body");
     dt = glm::clamp(dt, 0.0f, 0.05f);
@@ -569,7 +585,7 @@ void VulkanEngine::update_player_body(float dt) {
         }
         PoseJob job{ body_animator_.get(), &in, S };
         pose_update_all(&job, 1);
-        pose_finish(*body_animator_, in, &body_palette_, nullptr, 0, &lw);
+        pose_finish(*body_animator_, in, &body_palette_, nullptr, player_build_, &lw);
     }
     if (entering) car_entry_after_pose(*body_animator_, body_model_);
     if (lying) sleep_body(body_model_);
@@ -596,7 +612,7 @@ void VulkanEngine::update_player_body(float dt) {
     }
     if (kRest) {
         for (size_t i = 0; i < body_bones_.size(); ++i) { body_R_[i] = glm::mat3(1.0f); body_P_[i] = body_bones_[i].head; }
-        body_palette_ = body_push_pose();
+        body_palette_ = body_push_pose(nullptr, player_build_);
     }
     // VIBE_BODY_CLIP="<clip>,<clip>,..." (with VIBE_BODY_FRONT): picture strips of action clips as cooked - each clip sampled straight
     // (no blending, no feet fitted, no life layers) at VIBE_BODY_CLIP_POSES=<n> (6) even moments from its first frame to its last, each
@@ -632,7 +648,7 @@ void VulkanEngine::update_player_body(float dt) {
             local[0].t.x = local[0].t.z = 0.0f;
             art.local_to_model(*ctx, local, model);
             for (size_t i = 0; i < std::min(nj, body_bones_.size()); ++i) { body_R_[i] = glm::mat3(model[i]); body_P_[i] = glm::vec3(model[i][3]); }
-            body_palette_ = body_push_pose();
+            body_palette_ = body_push_pose(nullptr, player_build_);
             body_model_[3].y = anim_ground_height(body_model_[3].x, body_model_[3].z, body_model_[3].y);      // (on the ground where it stands, not at the camera's feet)
             if (k != shown) { shown = k; log::infof("[body] clip strip: %s pose %d/%d at %.2f s (frame %llu)", art.clip(id).name.c_str(), k % kPoses + 1, kPoses, t, (unsigned long long)frame_number_); }
         }
@@ -786,6 +802,20 @@ int VulkanEngine::body_push_pose(std::vector<glm::vec4>* keep, int build) {
         body_rows_[i * 3 + 1] = glm::vec4(R[0][1], R[1][1], R[2][1], T.y);
         body_rows_[i * 3 + 2] = glm::vec4(R[0][2], R[1][2], R[2][2], T.z);
     }
+    // A METAHUMAN (engine/mh_people.h): its own joints beyond the canonical ones - the spine's and the neck's between
+    // them, the twist joints, the metacarpals - from this pose, in the rows after the look block and the wounds
+    if (const int mh = mh_of_build(build); mh >= 0 && g && people_->mh_ok[mh]) {
+        const mhp::Rig& rig = people_->mh_rig[mh];
+        size_t rows = nb;
+        for (const mhp::Extra& e : rig.extras) rows = std::max(rows, size_t(e.row) + 1);
+        rows = std::min<size_t>(rows, kSkinBones);
+        body_rows_.resize(rows * 3, glm::vec4(0.0f));        // (rows 62..65: the look block and wounds, written when drawn)
+        thread_local std::vector<int> parents;
+        parents.resize(nb);
+        for (size_t i = 0; i < nb; ++i) parents[i] = body_bones_[i].parent;
+        mhp::extra_rows(rig, std::span<const glm::mat3>(body_R_.data(), nb), std::span<const glm::vec3>(body_Pb_.data(), nb),
+                        std::span<const glm::vec3>(g->data(), nb), parents, body_rows_);
+    }
     if (keep) *keep = body_rows_;
     return body_push_rows(body_rows_);
 }
@@ -833,9 +863,19 @@ VkCommandBuffer cmd, const glm::mat4& vp, const glm::vec3& cam) {
     const SkinMesh* head = (mp_->draw || body_front_ || (car_entry_busy() ? t_entry_cam : (body_seated_ && !jeep_cockpit() && (jeep_ride_ < 0 || t_ride_cam)))) ? level(head_lod_) : nullptr;      // (and on the driver, seen from behind the car - not from his own seat)
     // PEOPLE (below): somebody of the NPC world is somebody - an outfit, a face, hair, headgear.
     const bool person = mp_->draw && mp_->draw->person != 0 && people_ && people_->ok;
-    const PersonLook look = person ? people_look(mp_->draw->person, mp_->draw->dress) : people_soldier_look();
+    PersonLook look = person ? people_look(mp_->draw->person, mp_->draw->dress) : people_soldier_look();
     const SkinMesh* extra[2] = { nullptr, nullptr };
-    if (person) {
+    // A METAHUMAN (engine/mh_people.h): by the build it was posed on - somebody of the NPC world, a player who chose one,
+    // the local player's own body (player_mh). Its body in its outfit, its head and its hair; the colours of its look.
+    const int pbuild = mp_->draw ? int(mp_->draw->build) : player_build_;
+    const int mh = people_ ? mh_of_build(pbuild) : -1;
+    if (mh >= 0 && people_->mh_ok[mh]) {
+        if (!person) look = people_mh_player_look(mh);      // (a player: drawn at the soldier's size - the eyes at the camera)
+        if (const SkinMesh* b = level(people_->bodies[pbuild][kOutfitTee])) body = b;
+        const bool own_view = head == nullptr;      // (the player's own eyes: no head, no hair)
+        head = own_view ? nullptr : level(people_->mh_head[mh]);
+        extra[0] = own_view ? nullptr : level(people_->mh_hair[mh]);
+    } else if (person) {
         // (the build its pose was put on: the same choice, made when it was posed)
         const int build = mp_->draw->build;
         if (build > 0 || look.outfit > 0) if (const SkinMesh* b = level(people_->bodies[build][look.outfit])) body = b;
@@ -905,7 +945,8 @@ VkCommandBuffer cmd, const glm::mat4& vp, const glm::vec3& cam) {
     pc.tex_params = glm::vec4(float(kTexSoldier), -8.0f, float(palette), 0.0f);
     // .y: first palette row; .z: 1 + last frame's (cube_skin.vert: the limbs' own motion)
     // (.x: the face's expression, packed and NEGATIVE - cube_skin.vert shapes the mouth, the cheeks and the brows by it; 0 = none)
-    pc.grass_params = glm::vec4(mp_->draw ? -mp_->draw->face_pack : 0.0f, float(palette), palette_prev >= 0 ? float(palette_prev + 1) : 0.0f, 0.0f);
+    pc.grass_params = glm::vec4(mp_->draw && mh < 0 ? -mp_->draw->face_pack : 0.0f,      // (a MetaHuman: no hand-made pushes - other landmarks; its jaw and lids are joints)
+                                 float(palette), palette_prev >= 0 ? float(palette_prev + 1) : 0.0f, 0.0f);
     vkCmdPushConstants(cmd, pipeline_layout_, kPushConstantStages, 0, sizeof(PushConstants), &pc);
     draw_mesh(*body, 0u);
     // (a full-detail head among the nearest faces: its face shapes - .w = 1 + its first vec4 in the shapes' output; face_morph.cpp)
@@ -1001,6 +1042,19 @@ PersonLook people_soldier_look() {
     L.row[3] = glm::vec4(0.11f, 0.12f, 0.06f, 0.0f);
     L.row[4] = glm::vec4(0.06f, 0.06f, 0.05f, 0.25f);
     L.row[5] = glm::vec4(0.10f, 0.16f, 0.26f, 0.0f);
+    return L;
+}
+
+PersonLook people_mh_player_look(int mh) {
+    PersonLook L = people_soldier_look();
+    L.mh = mh;
+    L.build = kBuildMh + mh;
+    L.outfit = kOutfitTee;
+    L.hair = true;
+    L.female = mh == 1;
+    L.row[1] = mh == 1 ? glm::vec4(0.07f, 0.045f, 0.028f, 1.0f) : glm::vec4(0.035f, 0.022f, 0.014f, 1.0f);
+    L.row[3] = mh == 1 ? glm::vec4(0.78f, 0.78f, 0.75f, 0.0f) : glm::vec4(0.12f, 0.13f, 0.07f, 0.0f);      // (her T-shirt white, his olive)
+    L.row[4] = mh == 1 ? glm::vec4(0.04f, 0.06f, 0.16f, 0.0f) : glm::vec4(0.30f, 0.26f, 0.17f, 0.0f);      // (her shorts navy, his khaki)
     return L;
 }
 
@@ -1174,6 +1228,30 @@ PersonLook people_look(uint32_t person, uint8_t dress) {
         if (L.female ? woman_has : man_has) L.outfit = uint8_t(fo);
         if (!L.female && fo >= kOutfitSwim && L.build == 0) L.build = 6;          // (the beach outfits are made for the builds 1, 2 and 6)
     }
+    // METAHUMANS (2026-12-08, stage 1: the owner compares them with the people above; engine/mh_people.h). Who is one is
+    // chosen by a hash of their own, as every draw above (the same on every machine that has the files and the setting):
+    // at the beach a third of the guests and its staff, elsewhere among civilians one in eight (people_mh 1, the
+    // default); everybody but those in a uniform (2); nobody (0). They wear the MetaHuman's T-shirt and shorts in the
+    // colours drawn above, no headgear, their own hair; drawn as tall as they were made.
+    if (const int mode = g_mh_mode; mode > 0 && d != npc::Dress::Soldier && d != npc::Dress::Medic && d != npc::Dress::Worker) {
+        const int k = L.female ? 1 : 0;
+        const uint32_t hm = ((person * 0xC2B2AE35u) ^ 0x27d4eb2fu) >> 9;
+        // (the bartender, whom the player talks to, keeps her MakeHuman head in 1: her face shapes and lip sync are made for
+        //  those heads - a MetaHuman's come in stage 4; the lifeguards are MetaHumans)
+        const uint32_t lk = (person - 1u) & 0xFFu;
+        const bool staff = d == npc::Dress::Beach && (lk & 0x80u) != 0, talker = staff && (lk & 0x08u) != 0;
+        const bool pick = mode >= 2 || (staff && !talker) || (!staff && (d == npc::Dress::Beach ? hm % 3u == 0u : (d == npc::Dress::Civilian && hm % 8u == 0u)));
+        if (pick && g_mh_eye[k] > 0.0f) {
+            L.mh = k;
+            L.build = kBuildMh + k;
+            L.outfit = kOutfitTee;
+            L.gear = 0;
+            L.hair = true;
+            L.height = L.width = g_mh_eye[k] / 1.73f;            // (the man's eyes at 1.73 m: everybody drawn on the soldier's scale)
+            L.row[3].w = L.row[4].w = 0.0f;                       // (no bands: the medic's and the worker's are not MetaHumans)
+            L.row[1] = k ? glm::vec4(0.07f, 0.045f, 0.028f, 1.0f) : glm::vec4(0.035f, 0.022f, 0.014f, 1.0f);      // (their hair as made: hers brown, his dark brown)
+        }
+    }
     return L;
 }
 
@@ -1220,6 +1298,15 @@ void VulkanEngine::avatar_wound(MpAvatar& a, glm::vec3 hit, glm::vec3 dir) {
     w.size = 1.0f;
 }
 
+bool VulkanEngine::metahumans_available() const {
+    return people_ && (people_->mh_ok[0] || people_->mh_ok[1]);
+}
+
+int VulkanEngine::player_mh_build(int choice) const {
+    const int k = choice - 1;
+    return k >= 0 && k < kMhIds && people_ && people_->mh_ok[k] ? kBuildMh + k : 0;
+}
+
 // The build somebody is posed and drawn on: theirs, when its body in their outfit is there
 // (else the soldier's - the files of the builds are missing).
 int VulkanEngine::people_body_build(uint32_t person, uint8_t dress) const {
@@ -1261,6 +1348,40 @@ void VulkanEngine::init_people() {
     for (int l = 0; l < 2; ++l) load(std::string("people_helmet") + kLod[l], P.helmet[l]);
     for (int h = 0; h < kPeopleHeads; ++h) load("people_cap_" + std::to_string(h), P.cap[h][0]);
     P.ok = P.heads[0][0].index_count > 0;
+    // THE METAHUMANS (2026-12-08; engine/mh_people.h, tools/character/make_mh_people.py): assets/people_mh is git-ignored
+    // (the MetaHuman licence) - without it nobody is one. Each identity: the body in its outfit, the head, the hair, three
+    // levels each, and its rig (the extra joints). The build's joints are the files' first 62; the extras' rest places
+    // the rows after them.
+    for (int k = 0; k < kMhIds; ++k) {
+        g_mh_eye[k] = 0.0f;
+        const std::string who = k == 0 ? "mh_man" : "mh_woman";
+        std::vector<glm::vec3> joints;
+        const int b = kBuildMh + k;
+        bool all = load(who + "_body_lod0", P.bodies[b][kOutfitTee][0], &joints);
+        for (int l = 1; l < kBodyLods && all; ++l) load(who + "_body" + kLod[l], P.bodies[b][kOutfitTee][l]);
+        for (int l = 0; l < kBodyLods && all; ++l) {
+            all = all && load(who + "_head" + (l ? kLod[l] : "_lod0"), P.mh_head[k][l]);
+            load(who + "_hair" + (l ? kLod[l] : "_lod0"), P.mh_hair[k][l]);
+        }
+        std::vector<uint8_t> text;
+        std::string why;
+        if (all && (!segpack::read_file_or_packed("assets/people_mh/" + who + ".rig", text) ||
+                    !mhp::parse_rig(std::string_view(reinterpret_cast<const char*>(text.data()), text.size()), P.mh_rig[k], &why))) {
+            log::warnf("[people] %s.rig: %s - not a MetaHuman", who.c_str(), why.empty() ? "missing" : why.c_str());
+            all = false;
+        }
+        for (mhp::Extra& e : P.mh_rig[k].extras)
+            if (size_t(e.row) < joints.size()) e.rest = joints[size_t(e.row)];
+            else all = false;
+        if (!all || joints.size() < body_bones_.size()) { P.build_joints[b].clear(); continue; }
+        joints.resize(body_bones_.size());
+        P.build_joints[b] = std::move(joints);
+        P.mh_ok[k] = true;
+        g_mh_eye[k] = P.mh_rig[k].eye_m;
+        log::infof("[people] the MetaHuman %s: body %u / %u / %u triangles, head %u, hair %u, %zu extra joints, eyes at %.2f m", who.c_str() + 3,
+                   P.bodies[b][kOutfitTee][0].index_count / 3, P.bodies[b][kOutfitTee][1].index_count / 3, P.bodies[b][kOutfitTee][2].index_count / 3,
+                   P.mh_head[k][0].index_count / 3, P.mh_hair[k][0].index_count / 3, P.mh_rig[k].extras.size(), double(g_mh_eye[k]));
+    }
     // THE RAY-TRACED COPIES, one kind for each build (state/body_rt_kinds.h; body_rt.cpp): the build at its barest - what
     // every outfit of it lies on or outside of - and a head, level of detail 2. Read once more into the ray tracer's lists.
     {
@@ -1269,14 +1390,18 @@ void VulkanEngine::init_people() {
         static const bool kOld = std::getenv("VIBE_BODY_RT_ONE") != nullptr;      // VIBE_BODY_RT_ONE=1: everybody's ray-traced copy is the soldier in his kit, as before 2026-12-06 (to compare)
         for (int b = 0; b < kPeopleBuilds && P.ok && !kOld && !body_rt_idx_.empty(); ++b) {
             const bool woman = b >= kBuildWoman && b < kBuildWoman + 3;
-            const std::string body = b == 0 ? std::string("people_body_tee_lod2.qchar")
+            const int mh = mh_of_build(b);       // (a MetaHuman: its body in its one outfit, its own head)
+            const std::string body = mh >= 0 ? std::string(mh ? "mh_woman" : "mh_man") + "_body_lod2.qchar"
+                                   : b == 0 ? std::string("people_body_tee_lod2.qchar")
                                             : std::string("people_body_") + (woman ? "bikini" : "swim") + "_b" + std::to_string(b) + "_lod2.qchar";
+            const std::string head = mh >= 0 ? std::string(mh ? "mh_woman" : "mh_man") + "_head_lod2.qchar" : woman ? "people_head_8_lod2.qchar" : "soldier_head_lod2.qchar";
+            if (mh >= 0 && !P.mh_ok[mh]) { kinds.push_back(RtBodyKind{}); continue; }
             RtBodyKind k{ uint32_t(body_rt_rest_.size()), 0u, uint32_t(body_rt_idx_.size()), 0u };
             SkinMesh tmp{};
             auto kill = [&](SkinMesh& m) { destroy_mesh(allocator_, m.rest); destroy_mesh(allocator_, m.skin); m = SkinMesh{}; };
             if (load_skin_mesh(body.c_str(), tmp, false, true)) {
                 kill(tmp);
-                if (load_skin_mesh(woman ? "people_head_8_lod2.qchar" : "soldier_head_lod2.qchar", tmp, false, true)) kill(tmp);
+                if (load_skin_mesh(head.c_str(), tmp, false, true)) kill(tmp);
                 k.vcount = uint32_t(body_rt_rest_.size()) - k.vfirst;
                 k.icount = uint32_t(body_rt_idx_.size()) - k.ifirst;
                 for (uint32_t i = k.ifirst; i < k.ifirst + k.icount; ++i) body_rt_idx_[i] -= k.vfirst;      // (from the kind's first vertex)

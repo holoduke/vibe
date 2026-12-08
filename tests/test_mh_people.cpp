@@ -1,0 +1,104 @@
+// MetaHuman people (engine/mh_people.h): the cook's rig file, and the extra joints' rows worked out from the canonical pose.
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
+
+#include "engine/mh_people.h"
+
+#include <glm/gtc/matrix_transform.hpp>
+
+#include <cmath>
+
+using namespace vibe;
+using Catch::Matchers::WithinAbs;
+
+namespace {
+// A small chain: 0 root, 1 the upper arm (from 0), 2 the forearm, 3 the hand - along -x at rest (as a left arm).
+struct Chain {
+    std::vector<glm::vec3> g{ { 0.0f, 1.4f, 0.0f }, { -0.2f, 1.4f, 0.0f }, { -0.5f, 1.4f, 0.0f }, { -0.75f, 1.4f, 0.0f } };
+    std::vector<int> parent{ -1, 0, 1, 2 };
+    std::vector<glm::mat3> R = std::vector<glm::mat3>(4, glm::mat3(1.0f));
+    std::vector<glm::vec3> P = g;
+};
+glm::vec3 row_apply(const std::vector<glm::vec4>& rows, int row, glm::vec3 v) {
+    const glm::vec4* r = &rows[size_t(row) * 3];
+    return { glm::dot(glm::vec3(r[0]), v) + r[0].w, glm::dot(glm::vec3(r[1]), v) + r[1].w, glm::dot(glm::vec3(r[2]), v) + r[2].w };
+}
+glm::mat3 row_rot(const std::vector<glm::vec4>& rows, int row) {
+    const glm::vec4* r = &rows[size_t(row) * 3];
+    return glm::mat3(glm::vec3(r[0].x, r[1].x, r[2].x), glm::vec3(r[0].y, r[1].y, r[2].y), glm::vec3(r[0].z, r[1].z, r[2].z));
+}
+float angle_about_x(const glm::mat3& m) { return std::atan2(m[1][2], m[1][1]); }      // (a turn about x: where y goes)
+}  // namespace
+
+TEST_CASE("mh people: the rig file", "[mhpeople]") {
+    mhp::Rig rig;
+    std::string why;
+    REQUIRE(mhp::parse_rig("mhrig 1\neye_m 1.7305\nturn 6 0 0 0 1\nextra 66 slerp 1 2 0.36 spine_01\nextra 69 twist_up 6 7 0.33 upperarm_twist_01_l\n"
+                           "extra 77 rigid 8 8 0 index_metacarpal_l\n", rig, &why));
+    REQUIRE(rig.extras.size() == 3);
+    CHECK_THAT(rig.eye_m, WithinAbs(1.7305, 1e-4));
+    CHECK(rig.extras[1].kind == mhp::Kind::TwistUp);
+    CHECK(rig.extras[1].row == 69);
+    CHECK(rig.extras[2].name == "index_metacarpal_l");
+    CHECK_FALSE(mhp::parse_rig("extra 66 slerp 1 2 0.5 x\n", rig, &why));            // (no header)
+    CHECK_FALSE(mhp::parse_rig("mhrig 1\nextra 66 bend 1 2 0.5 x\n", rig, &why));     // (an unknown kind)
+}
+
+TEST_CASE("mh people: at rest every extra row is no move at all", "[mhpeople]") {
+    Chain c;
+    mhp::Rig rig;
+    rig.extras = { { 4, mhp::Kind::Slerp, 1, 2, 0.5f, { -0.35f, 1.4f, 0.0f }, "a" }, { 5, mhp::Kind::TwistUp, 1, 2, 0.3f, { -0.29f, 1.4f, 0.0f }, "b" },
+                   { 6, mhp::Kind::TwistLo, 2, 3, 0.7f, { -0.67f, 1.4f, 0.0f }, "c" }, { 7, mhp::Kind::Rigid, 3, 3, 0.0f, { -0.8f, 1.35f, 0.02f }, "d" } };
+    std::vector<glm::vec4> rows(8 * 3, glm::vec4(0.0f));
+    mhp::extra_rows(rig, c.R, c.P, c.g, c.parent, rows);
+    for (int r = 4; r < 8; ++r) {
+        const glm::vec3 v(0.1f * float(r), 1.2f, -0.3f);
+        const glm::vec3 w = row_apply(rows, r, v);
+        CHECK_THAT(glm::distance(v, w), WithinAbs(0.0, 1e-5));
+    }
+}
+
+TEST_CASE("mh people: the forearm's twist joints share the hand's turn about the forearm", "[mhpeople]") {
+    Chain c;
+    // the hand turned 90 degrees about the forearm's own axis (x); the forearm itself not at all
+    c.R[3] = glm::mat3(glm::rotate(glm::mat4(1.0f), glm::radians(90.0f), glm::vec3(1.0f, 0.0f, 0.0f)));
+    mhp::Rig rig;
+    rig.extras = { { 4, mhp::Kind::TwistLo, 2, 3, 0.25f, { -0.5625f, 1.4f, 0.0f }, "lo1" }, { 5, mhp::Kind::TwistLo, 2, 3, 0.75f, { -0.6875f, 1.4f, 0.0f }, "lo2" } };
+    std::vector<glm::vec4> rows(6 * 3, glm::vec4(0.0f));
+    mhp::extra_rows(rig, c.R, c.P, c.g, c.parent, rows);
+    // (about the bone's axis: the axis is -x here, so the sign flips)
+    CHECK_THAT(std::abs(angle_about_x(row_rot(rows, 4))), WithinAbs(glm::radians(22.5f), 1e-3));
+    CHECK_THAT(std::abs(angle_about_x(row_rot(rows, 5))), WithinAbs(glm::radians(67.5f), 1e-3));
+    // the joint stays on the forearm's line where it was
+    CHECK_THAT(glm::distance(row_apply(rows, 4, rig.extras[0].rest), rig.extras[0].rest), WithinAbs(0.0, 1e-5));
+}
+
+TEST_CASE("mh people: the upper arm's twist joints undo its twist toward the shoulder; a bend is no twist", "[mhpeople]") {
+    Chain c;
+    const glm::mat3 twist = glm::mat3(glm::rotate(glm::mat4(1.0f), glm::radians(60.0f), glm::vec3(1.0f, 0.0f, 0.0f)));
+    c.R[1] = twist;
+    c.R[2] = twist; c.R[3] = twist;
+    mhp::Rig rig;
+    rig.extras = { { 4, mhp::Kind::TwistUp, 1, 2, 0.0f, { -0.2f, 1.4f, 0.0f }, "up0" }, { 5, mhp::Kind::TwistUp, 1, 2, 0.5f, { -0.35f, 1.4f, 0.0f }, "up1" } };
+    std::vector<glm::vec4> rows(6 * 3, glm::vec4(0.0f));
+    mhp::extra_rows(rig, c.R, c.P, c.g, c.parent, rows);
+    CHECK_THAT(angle_about_x(row_rot(rows, 4)), WithinAbs(0.0, 1e-3));                       // (at the shoulder: none of it)
+    CHECK_THAT(std::abs(angle_about_x(row_rot(rows, 5))), WithinAbs(glm::radians(30.0f), 1e-3));   // (half way: half)
+    // a pure bend of the upper arm (about z: across the bone) has no twist - the twist joints follow the bone whole
+    Chain b;
+    b.R[1] = glm::mat3(glm::rotate(glm::mat4(1.0f), glm::radians(40.0f), glm::vec3(0.0f, 0.0f, 1.0f)));
+    mhp::extra_rows(rig, b.R, b.P, b.g, b.parent, rows);
+    const glm::mat3 d = glm::transpose(b.R[1]) * row_rot(rows, 4);
+    CHECK_THAT(glm::length(d[0] - glm::vec3(1, 0, 0)) + glm::length(d[1] - glm::vec3(0, 1, 0)), WithinAbs(0.0, 1e-4));
+}
+
+TEST_CASE("mh people: a spine joint between two turns half of the way", "[mhpeople]") {
+    Chain c;
+    c.R[2] = glm::mat3(glm::rotate(glm::mat4(1.0f), glm::radians(40.0f), glm::vec3(0.0f, 0.0f, 1.0f)));
+    mhp::Rig rig;
+    rig.extras = { { 4, mhp::Kind::Slerp, 1, 2, 0.5f, { -0.35f, 1.4f, 0.0f }, "s" } };
+    std::vector<glm::vec4> rows(5 * 3, glm::vec4(0.0f));
+    mhp::extra_rows(rig, c.R, c.P, c.g, c.parent, rows);
+    const glm::mat3 m = row_rot(rows, 4);
+    CHECK_THAT(std::atan2(m[0][1], m[0][0]), WithinAbs(glm::radians(20.0f), 1e-3));
+}

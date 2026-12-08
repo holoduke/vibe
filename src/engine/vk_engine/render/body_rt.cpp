@@ -235,7 +235,7 @@ void VulkanEngine::record_body_rt(VkCommandBuffer cmd) {
         if (d2 > kRange * kRange) return;
         cand[nc++] = { d2, model, prev, palette, person, dress, build };
     };
-    if (body_drawn_) add(body_model_, body_model_, body_palette_);      // (at the wheel the player is not where the camera is: no body, no shadow of one)
+    if (body_drawn_) add(body_model_, body_model_, body_palette_, 0u, 0u, uint8_t(player_build_));      // (at the wheel the player is not where the camera is: no body, no shadow of one)
     if (net_)
         for (const MpAvatar& a : mp_->avatars)
             if (a.id && a.drawn) add(a.model, a.prev_model, a.palette, a.person, a.dress, a.build);
@@ -270,8 +270,9 @@ void VulkanEngine::record_body_rt(VkCommandBuffer cmd) {
     for (uint32_t k = 0; k < n; ++k) {
         const Cand& c = cand[k];
         size_t ki = 0;
-        if (c.person && people_ && people_->ok)
-            ki = c.build > 0 ? 1u + c.build : (people_look(c.person, c.dress).outfit != kOutfitKit ? 1u : 0u);
+        if (c.build > 0 && people_ && people_->ok) ki = 1u + c.build;      // (a player on a MetaHuman body too: person 0)
+        else if (c.person && people_ && people_->ok)
+            ki = people_look(c.person, c.dress).outfit != kOutfitKit ? 1u : 0u;
         if (ki >= kinds.size() || kinds[ki].vcount == 0 || kinds[ki].icount == 0) ki = 0;
         kind[k] = kinds[ki];
         static const int kHeadBone = body_bone("Head"), kFaceLast = body_bone("RightBrow");      // (the face's front pulled in deeper - skin_rt.comp)

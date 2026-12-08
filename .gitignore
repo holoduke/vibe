@@ -103,3 +103,7 @@ build_*/
 # render previews the model scripts write, and Blender backup copies: never read by the game
 preview_*.png
 *.blend1
+
+# MetaHuman people (tools/character/make_mh_people.py): cooked from MetaHuman exports - NEVER in the repo (the MetaHuman
+# licence: the public repo carries only the cook script; a release ships the folder, tools/release/stage.sh)
+assets/people_mh/

@@ -103,6 +103,7 @@ add_executable(vibe_tests
     test_tyre_wall.cpp
     test_asset_pack.cpp
     test_face_morph.cpp
+    test_mh_people.cpp
     test_face_curve.cpp
     test_gpu_particles.cpp
     test_car_smoke.cpp

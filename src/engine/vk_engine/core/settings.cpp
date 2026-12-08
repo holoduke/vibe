@@ -751,6 +751,8 @@ void VulkanEngine::visit_settings(Self& s, F&& f) {
     f("third_person", s.game_.third_person);
     f("third_person_left", s.game_.third_person_left);
     f("third_person_strafe", s.game_.third_person_strafe);
+    f("player_mh", s.game_.player_mh);
+    f("people_mh", s.game_.people_mh);
     f("minimap", s.game_.minimap);
     f("dev_editor", s.game_.dev_editor);          // (the world editor for a developer: settings_types.h editor_allowed)
     f("player_pos_x", s.player_.position.x);

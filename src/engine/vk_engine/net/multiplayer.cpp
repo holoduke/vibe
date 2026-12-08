@@ -11,6 +11,7 @@
 #include "engine/vk_engine/state/multiplayer.h"
 #include "engine/vk_engine/state/spacejets.h"
 #include "engine/vk_engine/state/jeep.h"      // (the cars' keys: a passenger's car by its key)
+#include "engine/vk_engine/state/people.h"    // (a player on a MetaHuman body: kBuildMh)
 #include "engine/net/net.h"
 #include "engine/net/net_anim.h"
 #include "engine/net/join_state.h"
@@ -102,6 +103,7 @@ void VulkanEngine::mp_update(float dt) {
     ls.move = net::move_bits(last_pin_);
     ls.shot_seq = uint16_t(body_shot_seq_);
     ls.lean = uint8_t(std::lround(glm::clamp(jeep_ride_ >= 0 ? ride_lean_ : 0.0f, 0.0f, 1.0f) * 255.0f));      // (a passenger leaning out: car_entry.cpp)
+    ls.body = uint8_t(player_build_ >= kBuildMh ? player_build_ - kBuildMh + 1 : 0);      // (protocol 48: who this player is drawn as - settings player_mh)
     // VIBE_LOG_CAR_TRUTH=1: where this player on foot IS, every frame, on the PC's steady clock (the receiver: SH lines)
     if (static const bool tr = std::getenv("VIBE_LOG_CAR_TRUTH") != nullptr; tr && jeep_ride_ < 0 && !(jeep_ && jeep_->driving)) {      // where this player on foot is, every frame (tools/dev/car_truth.pl, as "car" 900)
         const double wall = (frame_clock_s_ > 0.0 ? frame_clock_s_ : glfwGetTime()) * 1000.0 + (std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count() - glfwGetTime() * 1000.0);
@@ -463,7 +465,8 @@ void VulkanEngine::mp_pose_avatars(float dt) {
             lw.weight = a.lod < 3 ? limb_guard_weight(glm::vec3(model[3]) + glm::vec3(0.0f, 0.9f, 0.0f)) : 0.0f;
             if (in.held != anim::HeldItem::None || in.seated) lw.skip_arms = 3;
             lw.free_feet = in.seated;
-            pose_finish(*a.animator, in, a.lod >= 3 ? nullptr : &a.palette, &a.pose_rows, 0, &lw);
+            a.build = uint8_t(player_mh_build(s.body));      // (protocol 48: the soldier, or the MetaHuman this player chose - when this machine has its files)
+            pose_finish(*a.animator, in, a.lod >= 3 ? nullptr : &a.palette, &a.pose_rows, a.build, &lw);
             a.weapon_offset = net::held_offset_scaled(a.animator->weapon_offset());
             a.fire_offset = net::held_offset_scaled(a.animator->weapon_fire_offset());
         }

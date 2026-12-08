@@ -151,6 +151,13 @@ bool VulkanEngine::settings_window_ui(const float rect[4], float font_scale) {
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("The camera over the shoulder, behind your soldier. Middle mouse swaps the shoulder. In a vehicle its own cameras stay.");
         ImGui::Checkbox("Third person: face the view", &game_.third_person_strafe);
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("On: your soldier always faces where you look and points the weapon at the crosshair, walking sideways and backwards; right mouse raises it to the shoulder. Off: he turns to the way he walks.");
+        if (metahumans_available()) {      // (the MetaHuman files are there: assets/people_mh - player_body.cpp)
+            static const char* kBodies[] = { "The soldier", "MetaHuman man", "MetaHuman woman" };
+            ImGui::Combo("Your body", &game_.player_mh, kBodies, 3);
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Who you are, seen in third person and by other players (first person: your arms and legs).");
+            static const char* kPeople[] = { "None", "Some (the beach, a few in the streets)", "All but uniforms" };
+            ImGui::Combo("MetaHuman people", &game_.people_mh, kPeople, 3);
+        }
         ImGui::SliderFloat("Mouse sensitivity", &rt_.mouse_sens, 0.2f, 4.0f, "%.2f");
         ImGui::Checkbox("Invert mouse up / down", &input_.invert_mouse_y);
 

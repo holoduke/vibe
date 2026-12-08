@@ -393,6 +393,7 @@ add_library(vibe_core STATIC
     tools/third_party/bc7enc/rgbcx.cpp
     src/engine/seg_pack.cpp
     src/engine/face_morph_data.cpp
+    src/engine/mh_people.cpp
     src/engine/frustum.cpp
     src/engine/gpu_particles.cpp
 )

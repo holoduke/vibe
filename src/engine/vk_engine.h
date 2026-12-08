@@ -794,7 +794,8 @@ private:
     static constexpr int kTexGoods           = 47;    // the mart's goods: one atlas of every product's print (assets/shop/goods.png; tools/shop/make_goods.py, shop_goods.cpp)
     static constexpr int kTexInterior        = 48;    // room surfaces, 48..52: painted plaster, ceiling tiles, leather, painted metal, veneer (assets/airfield/tex; tools/airfield/make_interior_tex.py)
     static constexpr int kTexPeople          = 53;    // people (2026-12-07; tools/character/make_people.py, shaders/people.glsl): 53 albedo the faces (people_face.jpg), 53 normal their relief / roughness (people_face_n.jpg), 54 normal the atlas' normal maps (people_atlas_n.png)
-    static constexpr int kTerrainMatCount    = 48;    // +ProcGrass, Roof, Road, Leaf atlas, Bark
+    static constexpr int kTexMetaHuman       = 55;    // the MetaHuman identities (2026-12-08; tools/character/make_mh_people.py, assets/people_mh/ - git-ignored): 55 the man, 56 the woman - albedo the colour atlas (+ coverage), normal its normal xy, roughness, specular (shaders/people.glsl people_mh_surface)
+    static constexpr int kTerrainMatCount    = 50;    // +ProcGrass, Roof, Road, Leaf atlas, Bark
     static constexpr int kTextureCount       = kFileTextureCount +
                                                kTerrainMatCount;   // 20
     // Albedo/normal-array indices of the baked terrain materials.
@@ -1526,7 +1527,7 @@ private:
     // The bone palette: three rows (a 3x4 matrix, rest -> posed, model space) per bone, for every
     // character drawn this frame, one region per frame in flight. Binding 33 of the scene set.
     // (a character's region of the palette: 62 bones, the look block (6 rows), its wounds (6 rows) - people.h)
-    static constexpr uint32_t kSkinBones = 66, kSkinCharacters = 48;
+    static constexpr uint32_t kSkinBones = 96, kSkinCharacters = 48;      // (bones: the 62 + the look block and wounds (rows 62..65) + a MetaHuman build's extra joints from 66: engine/mh_people.h)
     // Regions of the palette: a frame reads its own and the one before (motion vectors) while the
     // next frame's is being written - one more than the frames in flight.
     static constexpr uint32_t kPaletteSlots = kFrameOverlap + 1;
@@ -1539,6 +1540,9 @@ private:
     std::vector<glm::vec4> body_rows_;
     int  body_push_pose(std::vector<glm::vec4>* keep = nullptr, int build = 0);     // body_R_ / body_P_ -> palette (on a build's joints: people.h); first row, or -1 when full
     int  people_body_build(uint32_t person, uint8_t dress) const;    // which build somebody is drawn and posed on (0 when its meshes are missing)
+    int  player_build_ = 0;                                          // the local player's body: 0 the soldier, or a MetaHuman's build (settings player_mh; state/people.h kBuildMh)
+    bool metahumans_available() const;                               // the MetaHuman files are there (assets/people_mh: player_body.cpp init_people)
+    int  player_mh_build(int choice) const;                          // settings player_mh (0 soldier, 1 man, 2 woman) -> the build, 0 when its files are missing
     struct MpAvatar;
     void avatar_wound(MpAvatar& a, glm::vec3 hit, glm::vec3 dir);      // a bullet hole in somebody drawn (player_body.cpp): it stays on the body
     int  body_push_rows(const std::vector<glm::vec4>& rows);

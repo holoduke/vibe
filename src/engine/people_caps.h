@@ -42,10 +42,10 @@ inline constexpr std::string_view kJointBone[kJoints] = {
 struct Capsule { glm::vec3 a{0.0f}, b{0.0f}; float r = 0.0f; };
 
 // How much stouter than the soldier's a build's trunk and limbs are (state/people.h kPeopleBuilds: 0 the soldier,
-// 1 slim, 2 heavy, 3 a woman, 4 slender, 5 curvy, 6 an average man).
+// 1 slim, 2 heavy, 3 a woman, 4 slender, 5 curvy, 6 an average man; 7, 8 the MetaHuman man and woman: engine/mh_people.h).
 inline float girth(int build) {
-    static constexpr float k[7] = { 1.0f, 0.90f, 1.22f, 0.93f, 0.87f, 1.0f, 0.97f };
-    return build >= 0 && build < 7 ? k[build] : 1.0f;
+    static constexpr float k[9] = { 1.0f, 0.90f, 1.22f, 0.93f, 0.87f, 1.0f, 0.97f, 0.97f, 0.92f };
+    return build >= 0 && build < 9 ? k[build] : 1.0f;
 }
 
 // The capsules of one pose (joints in any one space; radii in metres of that space, x g = girth(build)). Sizes

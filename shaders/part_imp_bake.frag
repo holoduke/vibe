@@ -10,7 +10,7 @@ layout(location = 2) in vec2 vUv;
 layout(location = 3) flat in ivec2 vTile;
 layout(location = 0) out vec4 outCol;
 layout(location = 1) out vec4 outAux;
-layout(set = 0, binding = 3) uniform sampler2D u_albedo[55];      // (cube.frag kTextureCount)
+layout(set = 0, binding = 3) uniform sampler2D u_albedo[57];      // (cube.frag kTextureCount)
 layout(push_constant) uniform PC {
     mat4 model;
     vec4 cr;
@@ -32,7 +32,7 @@ void main() {
     if (dot(n, f) < 0.0) n = -n;                  // (a face seen from behind: lit from this side)
     int ai = int(pc.tex.x + 0.5);
     vec3 c = pc.color.rgb;
-    if (pc.tex.x > -0.5 && ai < 55) {
+    if (pc.tex.x > -0.5 && ai < 57) {
         float s = max(pc.tex.y, 0.001);
         if (pc.tex.z > 0.5) {
             vec3 wp = (vQ + pc.cr.xyz) * s;
