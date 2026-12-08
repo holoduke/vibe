@@ -6,7 +6,7 @@ reads (tests, measurements, opt-outs): `VIBE_X=1 build/vibe.exe`, or `VAR=val` a
 file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of them (search the name there).
 `tests/test_hooks.cpp` fails while this table and the code name different hooks.
 
-1057 hooks.
+1058 hooks.
 
 | Hook | Read in (`src/`) | What the code says | Told in `ARCHITECTURE.md` under |
 |---|---|---|---|
@@ -207,6 +207,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_LOG_ENTRY` | `engine/vk_engine/car_entry.cpp` |  | Getting in and out of a car; a passenger who shoots (2026-11-27) |
 | `VIBE_LOG_ENV` | `engine/vk_engine/render/environment.cpp` | VIBE_LOG_ENV=1: what the light is made of, every 60 frames (to find what differs between runs). | World sound and live engines (2026-11-30) |
 | `VIBE_LOG_EXPOSURE` | `engine/vk_engine/render/post_fx.cpp` |  | Post effects after the reference game (2026-11-26) |
+| `VIBE_LOG_EYE` | `engine/vk_engine/render/world_render.cpp` | VIBE_LOG_EYE=1: every frame the eye as drawn (x, y), the body's lerped centre, the step ease and the feet's camera bob - stairs' smoothness (docs/ARCHITECTUR... | Stairs: the eye over steps, the ground under the way down (2026-12-08) |
 | `VIBE_LOG_FACE` | `engine/vk_engine/people/face_morph.cpp` | VIBE_LOG_FACE=1: once a second the shaped faces, their weights, the pass's GPU time (people/face_morph.cpp) | People who look like people; what people carry (2026-11-27) |
 | `VIBE_LOG_FEET` | `engine/vk_engine/game_loop_test.cpp`, `engine/vk_engine/places/world.cpp` |  | The hospital and the ambulances (2026-12-01) |
 | `VIBE_LOG_FLOAT` | `engine/vk_engine/water/water_fx.cpp` |  |  |
@@ -1022,7 +1023,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_TEST_TYRES` | `engine/vk_engine/places/tyre_walls.cpp` | VIBE_TEST_TYRES=<frame>[,<km/h>[,<cam>]]: the car driven square into the tyre wall nearest the eye (cam 1: the eye put beside it) | The race track's tyre walls: loose tyres (2026-12-05, protocol 38) |
 | `VIBE_TEST_USE` | `engine/vk_engine/jeep.cpp` | VIBE_TEST_USE=<frame>,<frame>: twice - in, and out again | The station's life, round two (2026-11-25, v0.4.0) |
 | `VIBE_TEST_VRS_NEAR` | `engine/vk_engine/render/world_render.cpp` | tests: the distance itself | The ground's shading rate (2026-11-23, night) |
-| `VIBE_TEST_WALK` | `engine/vk_engine/game_loop_test.cpp`, `engine/vk_engine/core/settings.cpp` |  | Remote cars: where they really are, which car it is, whose sky (2026-12-05) |
+| `VIBE_TEST_WALK` | `engine/vk_engine/game_loop_test.cpp`, `engine/vk_engine/core/settings.cpp` | VIBE_TEST_WALK=run: sprinting straight on (the stairs' test: docs/ARCHITECTURE.md "Stairs"); =walk: a walk (the stick pushed 45 %: 1.8 m/s) | Remote cars: where they really are, which car it is, whose sky (2026-12-05) |
 | `VIBE_TEST_WATER_WIND` | `engine/vk_engine/render/environment.cpp` |  | World sound and live engines (2026-11-30) |
 | `VIBE_TEST_WEAPON` | `engine/vk_engine/core/game_loop.cpp` | tests: which weapon is in the hand; 3 = empty hands | People who look like people; what people carry (2026-11-27) |
 | `VIBE_TEST_WEATHER_SCALE` | `engine/vk_engine/render/environment.cpp` |  | Atmosphere, fog and camera weather after the reference game (2026-11-26) |
