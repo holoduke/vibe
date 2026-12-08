@@ -7779,3 +7779,35 @@ Stage 4's open points, with its formats kept (QFM1, the 52 + 16 names, `face_mor
 - **Open**: wrinkles (above); the ray-traced copy and the small shadow map stay unshaped (as stage 4); a level-1 head's skin is
   coarse (1-2 cm between vertices), so most of its cards follow their root rigidly; stubble that is in the skin picture moves with
   the skin anyway.
+
+## MetaHuman people, stage 3c: the close-up flaws of the cast (2026-12-08, agent "mh6c")
+All in the cook (`tools/character/make_mh_people.py`); no engine or shader change, no new draw, the levels' triangle caps as before.
+- **Bare skin in bands** (Mateo's chest; every person's arms and legs): the MetaHuman body meshes' uv lies on UDIM 1002 (u 1.01 ..
+  1.99) and `skin_uv` clamped it to the tile's right edge - every body texel came from ONE column of the body picture, so the skin
+  changed only with height (horizontal bands, no pores, no shading detail). Now the polygon's uv tile is taken off (`skin_uv(..., ut)`,
+  as the wardrobe's `ward_uv` did already). The head is on 1001 and unchanged.
+- **COVERED LAYERS** (game.json `"under": {"<part of the inner garment's material name>": ["<part of an outer one's>"]}`): the build fits
+  a garment worn under another to the BODY, so the two lie in the same place; Dominic's T-shirt came through his jacket everywhere
+  (its colour in patches, a speckle where the two fought for the pixel, a dark rim round the jacket's outline, its hem under the
+  jacket's) and his jeans' fly through the jacket's front. The inner garment's triangles whose three vertices have the outer garment on
+  their normal's line (4 cm inside .. 6 cm outside, a BVH of the outer garment's polygons of that level) are left out; what shows (a
+  collar in the V, a hem below) stays. Dominic: tee and jeans under the jacket (5.4 k of the tee's 6 k triangles at level 0 gone);
+  Grace and Jelena: the ruffled top under the trousers / jeans (it is tucked in: the "slits" at the trouser pockets were the top
+  coming through the trousers where `tuck` had not pushed it far enough). `"inset"` / `"tuck"` stay as they were. The keys are written
+  by `mh_project/scripts/cast_batch.sh` from `cast.json` with the others.
+- **The grey straps at the shoulders** were not a lining: the MetaHuman body picture has grey underwear painted on it (a sports
+  top, briefs). A halter or string-strap top leaves its wide straps free. For women the sports top's texels (unsaturated, in the top
+  40 % of the body's uv; and the bottom 15 % of the head picture, which reaches over the shoulders) take the skin round them -
+  colour, normal, roughness (`unpaint_top`). The briefs stay.
+- **Pocket "slits"**: see covered layers; and the garments' baked occlusion is now at least 0.5 (pocket bags, waistband insides and
+  linings were baked near black).
+- **Short hair painted on the skin** (buzz cuts, stubble): the hairline and the beard's line on the cheeks thin out irregularly over
+  ~1.5 cm (a coarse noise breaks the mask's edge) instead of a painted line; the grain a little stronger.
+- **The dark smudge at the hand** in the stage-3b sheet: not a prop. The sheet's person (one agent of a group, `VIBE_MH_ID`) stands
+  with a hand on the hip in front of the belly; the smudge is that hand's sun shadow, ray traced against the body's coarse copy
+  (`VIBE_NO_BODY_SHADOW=1`, the small shadow map, leaves it; `VIBE_NO_PEOPLE_CAPS=1` too), the stochastic penumbra not settled on
+  a moving person. The phone that agent holds part of the time is drawn right (`npc_world.cpp kPhone`). Not changed (the people's
+  lighting is another session's); the new sheet is taken with `VIBE_NPC_NO_CARRY=1`.
+- **Recook**: `make_mh_people.py` for every identity (`--no-pack --no-face`), `--pack`, then `mh_face_shapes.py --all` (the `.qfm`
+  and `.qfb`). Pictures (`build/trshot`): `mh6c_cast_sheet.png` (after; before: `mh4c_cast_sheet_after.png`), `mh6c_dominic.png`,
+  `mh6c_grace.png` (straps), `mh6c_grace_pockets.png` (the slits; before the straps fix), `mh6c_mateo.png`, `mh6c_stubble.png`, `mh6c_hand_shadow.png` (the hand-on-hip moment of the phone clip), `mh6c_cast_sheet_upper.png` (face cam, every identity).

@@ -14,7 +14,9 @@
      "hair": {"melanin": 0..1, "redness": 0..1, "grey": 0..1},
      "garments": {"<part of a material's name>": "top"|"bottom"|"third"|"own"|"shoes"|"hide", ...},
      "eye_m": <m> (optional: draw the person with the eyes this high - when the build came out shorter than asked),
-     "inset" / "tuck": {"<part of a material's name>": <m>} (optional: push an inner garment in - LAYERS)}
+     "inset" / "tuck": {"<part of a material's name>": <m>} (optional: push an inner garment in - LAYERS),
+     "under": {"<part of the inner garment's material name>": ["<part of an outer one's>", ...]} (optional: leave out the
+              inner garment's triangles the outer one covers - COVERED LAYERS)}
 
 Writes (docs/ARCHITECTURE.md "MetaHuman people"):
   mh_<who>_body_lod{0,1,2}.qchar   the body's skin + every garment (one draw), on the canonical skeleton + MetaHuman joints
@@ -568,6 +570,39 @@ for x0, base, nrm, srmf in ((0, "Head_Basecolor", "Head_Normal", "Head_SRMF"), (
     skin_n[:, x0:x0 + 1024, 3] = s[..., 0]
 
 
+# --- THE BODY PICTURE'S SPORTS TOP (2026-12-08, agent mh6c). The MetaHuman body picture has grey underwear painted on it (a
+# sports top, briefs). Where a woman's garment leaves the shoulders free - a halter top, string straps, a tank - its wide grey
+# straps showed (Grace: "grey straps at the shoulders", which looked like a lining). The top's texels (grey, unsaturated,
+# in the upper part of the body's uv: the briefs are lower and stay) take the skin round them, colour, normal and roughness.
+def unpaint_top(x0, r0, r1):
+    """x0: the tile's column (1024 the body, 0 the head - its picture reaches down over the shoulders); rows r0 .. r1 (0..1)."""
+    pic = skin_c[:, x0:x0 + 1024, 0:3]
+    mx, mn = pic.max(-1), pic.min(-1)
+    grey = ((mx - mn) / np.maximum(mx, 1e-3) < 0.12).astype(np.float32)
+    grey[:int(r0 * 1024)] = 0.0
+    grey[int(r1 * 1024):] = 0.0                          # (the body's rows below 0.4: the briefs and the legs' pieces)
+    grey = (blur(grey, 2.0, 2.0) > 0.02).astype(np.float32)      # (and the darker seams round it)
+    if grey.mean() < 0.002:
+        return 0.0
+    full = 1.0 - grey
+    for arr, sl in ((skin_c, slice(0, 3)), (skin_n, slice(0, 4))):
+        px = arr[:, x0:x0 + 1024, sl].copy()
+        f = full.copy()
+        for sg in (3.0, 8.0, 20.0, 60.0):
+            w = blur(f, sg, sg)
+            c = blur(px * f[..., None], sg, sg) / np.maximum(w, 1e-6)[..., None]
+            take = (f < 0.5) & (w > 1e-3)
+            px[take] = c[take]
+            f = np.maximum(f, take.astype(np.float32))
+        arr[:, x0:x0 + 1024, sl] = px
+    return float(grey.mean())
+
+
+if SEX == "f":
+    log(f"body picture: the painted sports top replaced by skin ({unpaint_top(1024, 0.0, 0.40) * 100:.1f} % of the body's texels, "
+        f"{unpaint_top(0, 0.85, 1.0) * 100:.1f} % of the head's)")
+
+
 # --- SHORT HAIR PAINTED ON THE SKIN (2026-12-08, agent mh4c). Grooms with no cards - a buzz cut, stubble - come out of the
 # build as nothing (the engine they are made for draws them as strands). Here they are painted into the head's picture: a
 # mask of where the hair grows, from the head mesh's own vertices by where they are against the eyes (a hairline round the
@@ -632,14 +667,14 @@ def scalp_fn(up, f, side, W):
     """The hairline round the head: the forehead's ~7 cm over the eyes, the temples, over the ears, the nape below the ears."""
     T = np.interp(f, [0.0, 0.25, 0.40, 0.50, 0.62, 0.75, 0.86, 1.0], [-0.085, -0.075, -0.03, 0.022, 0.032, 0.045, 0.068, 0.072])
     ear = (f > 0.28) & (f < 0.72) & (up < 0.04) & (side > 0.9 * W)
-    return smooth(-0.004, 0.006, up - T) * (~ear)
+    return smooth(-0.008, 0.010, up - T) * (~ear)
 
 
 def beard_fn(up, f, side, W):
     """Stubble: the jaw, the chin, the upper lip and the cheeks below the cheekbones, up the sideburns; not the lips."""
     mouth = MOUTH_Y_M
     top = np.interp(f, [0.50, 0.58, 0.68, 0.80, 0.90, 1.0], [0.02, 0.0, -0.035, -0.048, -0.052, -0.052])
-    m = smooth(0.004, -0.004, up - top) * smooth(0.40, 0.55, f) * smooth(mouth - 0.105, mouth - 0.075, up)
+    m = smooth(0.008, -0.008, up - top) * smooth(0.40, 0.55, f) * smooth(mouth - 0.110, mouth - 0.070, up)
     lips = (np.abs(up - mouth) < 0.011) & (side < MOUTH_W + 0.004) & (f > 0.8)
     return m * (~lips)
 
@@ -649,7 +684,12 @@ def paint_hair(mask, dens, grain, rough):
     rng = np.random.default_rng(int(hashlib.md5(WHO.encode()).hexdigest()[:8], 16))
     nz = blur(rng.random((1024, 1024)).astype(np.float32), grain, grain)
     nz = (nz - nz.mean()) / max(float(nz.std()), 1e-6)
-    cover = np.clip(mask * dens * (1.0 + 0.35 * nz), 0.0, 1.0)[..., None]
+    # (2026-12-08, mh6c: the edge - a hairline, the beard's line on the cheeks - broken up by a coarser noise, so it thins out
+    #  irregularly over a centimetre instead of a painted line; the grain itself a little stronger)
+    nc = blur(rng.random((1024, 1024)).astype(np.float32), 4.0, 4.0)
+    nc = (nc - nc.mean()) / max(float(nc.std()), 1e-6)
+    m = np.clip(mask + 0.9 * nc * mask * (1.0 - mask), 0.0, 1.0)
+    cover = np.clip(m * dens * (1.0 + 0.5 * nz), 0.0, 1.0)[..., None]
     skin = np.power(np.clip(skin_c[:, 0:1024, 0:3], 0.0, 1.0), 2.2)
     hair = np.array(HAIR_RGB, np.float32) * np.clip(0.75 + 0.25 * nz, 0.4, 1.4)[..., None]
     skin_c[:, 0:1024, 0:3] = np.power(skin * (1.0 - cover) + hair * cover, 1.0 / 2.2)
@@ -1025,7 +1065,10 @@ def garment_tile(mat_name, obj=None, slot=0):
     key = f"g_{base}_{sig}"
     if key not in WARD:
         a = load_row(ao, size, udim, 3 if ao_k and "bent" in ao_k else 0) if ao else np.ones((size, size), np.float32)
-        a = np.clip(a, 0.0, 1.0)
+        # (2026-12-08, mh6c: the occlusion at least 0.5 - a pocket's bag, the inside of a waistband or a lining is baked near
+        #  black, and seen through a pocket's opening it was a black slit; the game shades the folds and openings itself, the
+        #  people's own occlusion and capsules)
+        a = np.clip(a, 0.5, 1.0)
         smp = mesh_samples(obj, slot, size, udim) if obj is not None else None
         cover = lambda m: float((m[smp[0], smp[1]] * smp[2]).sum()) if smp is not None else float(m.mean())
         own = np.zeros((size, size, 3), np.float32)      # (linear: the garment's own colour where it keeps it)
@@ -1104,8 +1147,10 @@ def garment_tile(mat_name, obj=None, slot=0):
 
 
 # ================================================================== the uv each part writes
-def skin_uv(tile, uv):
-    u = min(max(uv[0], 0.0005), 0.9995)
+def skin_uv(tile, uv, ut=0):
+    """ut: the polygon's uv tile along u. (2026-12-08, mh6c: the body meshes' uv is on UDIM 1002 - u 1.01 .. 1.99 - and was
+    clamped to the tile's right edge: every body sampled one column of its picture, bands by height on all bare skin.)"""
+    u = min(max(uv[0] - ut, 0.0005), 0.9995)
     v = min(max(uv[1], 0.0005), 0.9995)
     return (0.5 * u + (0.0 if tile == "head" else 0.5)) + 4.0 * (16 + PART[tile]), 1.0 - v
 
@@ -1123,14 +1168,15 @@ def ward_uv(part, key, uv, ut=0):
 def place(role, uv, ut=0):
     """role: (part, wardrobe key) or a skin tile name."""
     if role in ("head", "body"):
-        return skin_uv(role, uv)
+        return skin_uv(role, uv, ut)
     return ward_uv(role[0], role[1], uv, ut)
 
 
 # ================================================================== meshes
 class Part:
-    def __init__(self, obj, role_of_slot, rigid=None, uv_name=None, max_tris=0):
+    def __init__(self, obj, role_of_slot, rigid=None, uv_name=None, max_tris=0, others=None):
         self.obj, self.role_of_slot, self.rigid, self.uv_name, self.max_tris = obj, role_of_slot, rigid, uv_name, max_tris
+        self.others = others        # (the other garments of this level: what may cover it - COVERED LAYERS)
 
 
 # LAYERS (2026-12-08, agent mh4c): where the build left an inner garment poking through an outer one, game.json says which
@@ -1170,6 +1216,54 @@ def layer_push(mname):
     return None
 
 
+# COVERED LAYERS (2026-12-08, agent mh6c): game.json "under": {"<part of the inner garment's material name>": ["<part of an outer
+# one's>", ...]}. The build fits a garment worn under another (Dominic's T-shirt under his jacket) to the body, not to the
+# outer garment: the two lie in the same place, and in the game the inner one came through the outer everywhere - its colour
+# in patches, a speckle where the two surfaces fought for the pixel, a dark rim round the jacket's outline. "inset" pushing
+# it in helped only where the build left it close. Now the inner garment's triangles that the outer one covers are left out:
+# a vertex is covered when a ray along its normal meets the outer garment between 4 cm inside and 6 cm outside it (in model
+# metres); a triangle goes when all three of its vertices are covered (so the inner garment stays where it shows - a collar
+# in a V-neck, a hem below a jacket - and its edge stays one row under the outer). Fewer triangles too.
+COVER_IN, COVER_OUT = 0.04, 0.06
+
+
+def under_of(mname):
+    """The material-name parts of the garments that cover this one (game.json "under"), or []."""
+    nl = mname.lower()
+    for sub, outs in (GAME.get("under") or {}).items():
+        if sub.lower() in nl:
+            return [o.lower() for o in ([outs] if isinstance(outs, str) else outs)]
+    return []
+
+
+def cover_tree(objs, words):
+    """A BVH (blender metres, world) of the polygons of `objs` whose material name has one of `words`."""
+    from mathutils.bvhtree import BVHTree
+    vs, ps = [], []
+    for o in objs:
+        ev = o.evaluated_get(dg); me = ev.to_mesh(); mw = o.matrix_world
+        base = len(vs)
+        vs += [mw @ v.co for v in me.vertices]
+        for p in me.polygons:
+            ms = o.material_slots[p.material_index].material if p.material_index < len(o.material_slots) else None
+            if ms is not None and any(w in ms.name.lower() for w in words):
+                ps.append([base + i for i in p.vertices])
+        ev.to_mesh_clear()
+    return BVHTree.FromPolygons(vs, ps) if ps else None
+
+
+def covered_verts(me, mw, tree):
+    """Per vertex of `me`: is the outer garment (tree) on its normal's line, within COVER_IN inside .. COVER_OUT outside."""
+    nm = mw.to_3x3().inverted().transposed()
+    out = []
+    for v in me.vertices:
+        p = mw @ v.co
+        n = (nm @ v.normal).normalized()
+        hit = tree.ray_cast(p - n * COVER_IN, n, COVER_IN + COVER_OUT)
+        out.append(hit[0] is not None)
+    return out
+
+
 def write_qchar(fname, parts):
     out_v, out_i, vmap = [], [], {}
     for pi_, part in enumerate(parts):
@@ -1198,14 +1292,27 @@ def write_qchar(fname, parts):
         kept = 0
         roles = {}
         pushes = {}
+        unders = {}                 # material slot -> per vertex covered by an outer garment (COVERED LAYERS), or None
+        trees = {}
+        dropped = 0
         for poly in me.polygons:
             mi = poly.material_index
             if mi not in roles:
                 roles[mi] = part.role_of_slot(mi)
                 mname = obj.material_slots[mi].material.name.split(".")[0] if mi < len(obj.material_slots) and obj.material_slots[mi].material else ""
                 pushes[mi] = layer_push(mname) if part.rigid is None else None
+                words = tuple(under_of(mname)) if part.rigid is None and part.others else ()
+                unders[mi] = None
+                if words:
+                    if words not in trees:
+                        t = cover_tree(part.others, words)
+                        trees[words] = covered_verts(me, mw, t) if t is not None else None
+                    unders[mi] = trees[words]
             role = roles[mi]
             if role is None:
+                continue
+            if unders[mi] is not None and all(unders[mi][v] for v in poly.vertices):
+                dropped += 1
                 continue
             kept += 1
             ut = math.floor(sum(uvl[li].uv[0] for li in poly.loop_indices) / poly.loop_total) if uvl is not None else 0
@@ -1228,7 +1335,7 @@ def write_qchar(fname, parts):
                     out_v.append((tuple(co), tuple(n), uv, vw[v][0], vw[v][1]))
                 out_i.append(idx)
         ev.to_mesh_clear()
-        log(f"  {fname}: {obj.name} tris {kept}")
+        log(f"  {fname}: {obj.name} tris {kept}" + (f" ({dropped} covered by an outer garment left out)" if dropped else ""))
         if dec is not None:
             obj.modifiers.remove(dec)
     with open(os.path.join(OUT, fname), "wb") as f:
@@ -1307,10 +1414,10 @@ counts = {}
 for game_lod, (bl, fl, ol, hl, brl) in enumerate([(1, 1, 1, 1, 1), (2, 2, 2, 3, 4), (3, 3, 3, None, None)]):
     sfx = f"_lod{game_lod}"
     parts = [Part(BODY[bl], lambda si: "body")]
-    for g in GARMENTS:
-        o = lod_of(g, ol)
+    level = [lod_of(g, ol) for g in GARMENTS]
+    for o in level:
         if o is not None:
-            parts.append(Part(o, garment_roles(o), max_tris=(6000, 1500, 400)[game_lod]))
+            parts.append(Part(o, garment_roles(o), max_tris=(6000, 1500, 400)[game_lod], others=[x for x in level if x is not None and x is not o]))
     counts[f"body{sfx}"] = write_qchar(f"mh_{WHO}_body{sfx}.qchar", parts)
     roles = FACE_ROLES[fl]
     head_parts = [Part(FACE[fl], lambda si, r=roles: face_role(r, si))]
