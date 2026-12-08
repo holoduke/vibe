@@ -70,9 +70,24 @@ std::unique_ptr<ozz::animation::Skeleton, void (*)(ozz::animation::Skeleton*)> m
     return Ptr(sk.release(), del);
 }
 
+// Every cooked clip, last (2026-12-08, agent "anim2"): single-frame pops eased (raw_clip.h spread_pops), then the human joint
+// ranges (limit_joints); one log line when it changed something.
+void limit_and_log(const SkeletonDef& skel, RawClip& clip, const CompressParams& cp, const std::string& name, const CookLog& log) {
+    if (!cp.limit_joints) return;
+    const int pops = spread_pops(skel, clip);
+    if (pops && log) log(name + ": " + std::to_string(pops) + " single-frame pops eased");
+    const limits::Stats st = limit_joints(skel, clip);
+    if (st.changed && log) {
+        char b[160];
+        std::snprintf(b, sizeof(b), ": joint ranges - %d of %d frames eased, at most %.0f deg (%s)", st.changed, st.frames, double(st.worst_deg), st.worst);
+        log(name + b);
+    }
+}
+
 }  // namespace
 
-bool build_runtime_skeleton(const SkeletonDef& s, std::vector<uint8_t>& blob, std::string* why) {
+bool build_runtime_skeleton(
+const SkeletonDef& s, std::vector<uint8_t>& blob, std::string* why) {
     auto sk = make_skeleton(s, why);
     if (!sk) return false;
     if (!write_blob(*sk, blob)) { if (why) *why = "cannot serialize the skeleton"; return false; }
@@ -192,6 +207,7 @@ bool cook_style100(const std::string& dir, const SkeletonDef& skel, const std::v
             if (kind.rfind("TR", 0) == 0 && (src.tags & kTagLocomotion)) clip.info.tags |= kTagTransition;
             clip.info.provenance = "100STYLE " + file + " frames " + c0 + ".." + c1;
             clip.info.licence = "CC BY 4.0 - 100STYLE dataset, Ian Mason, Sebastian Starke, Taku Komura";
+            limit_and_log(skel, clip, cp, clip.info.name, log);
             relabel_contacts_strict(skel, clip);          // (2026-12-01: feet that really stand - raw_clip.h)
             // (2026-12-02: the sideways gallops cut out of the standing and crouched locomotion - raw_clip.h
             //  gallop_free_spans; what is left of a take goes in as pieces <name>_p<k>)
@@ -302,6 +318,7 @@ bool cook_takes(const std::string& dir, const std::vector<TakeSource>& sources, 
             const int n = stretch_stride(skel, clip, src.stride_scale);
             if (log) log(src.name + ": steps x" + std::to_string(src.stride_scale) + ", hips lowered up to " + std::to_string(n) + " mm (stride stretch)");
         }
+        limit_and_log(skel, clip, cp, src.name, log);     // (after every pass that moves joints)
         relabel_contacts_strict(skel, clip);
         clip.info.name = src.name;
         clip.info.loop = false;

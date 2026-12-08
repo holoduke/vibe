@@ -14,6 +14,7 @@ struct CompressParams {
     float tolerance = 0.001f;     // metres of error allowed at `distance` from a joint
     float distance = 0.10f;
     bool  optimize = true;        // remove keys the tolerance does not need
+    bool  limit_joints = true;    // every clip softly clamped into the human joint ranges first (raw_clip.h limit_joints; 2026-12-08)
 };
 bool build_runtime_clip(const SkeletonDef& s, const RawClip& c, const CompressParams& p, std::vector<uint8_t>& blob,
                         std::string* why = nullptr);

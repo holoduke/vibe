@@ -1,6 +1,7 @@
 #pragma once
 // An uncompressed clip on the character's own skeleton (offline only): what the importers
 // produce and what the cook step turns into runtime clips and motion-database frames.
+#include "anim/joint_limits.h"
 #include "anim/skeleton_def.h"
 
 namespace vibe::anim::offline {
@@ -113,6 +114,18 @@ float lift_to_floor(const SkeletonDef& s, RawClip& c, float share = 0.05f);
 // arm behind stays where the take has it, on the body. The move is a smooth function of the pose (no pops where arms
 // only brush). Returns the deepest overlap found (metres; 0 = none).
 float separate_arms(const SkeletonDef& s, RawClip& c, float gap = 0.07f);
+
+// HUMAN JOINT RANGES (2026-12-08, agent "anim2"; anim/joint_limits.h): every frame of the clip softly clamped into the
+// table - knees and elbows never bent backward or sideways past it (the foot / hand kept where it was), the head never
+// turned past it against the chest (the excess to the spine), wrists within their twist and bend, the trunk within its
+// twist / bow / side bend. A continuous function of each pose, so it adds no pops. Run after every pass that moves joints.
+limits::Stats limit_joints(const SkeletonDef& s, RawClip& c, const limits::Table& t = {});
+// SINGLE-FRAME POPS (2026-12-08, agent "anim2"; the clip audit's pops: toes, feet, wrists, a neck stepping 4 - 30 degrees
+// in one frame against neighbours a third of that - capture noise, a generator's jump). A joint's step that is at least
+// `min_deg` and `ratio` times the median of the three steps on either side (the audit's own rule) is not taken at once: its
+// excess over the steps beside it is eased in over `half` frames before and after. Only an ISOLATED jump is touched - a hit
+// that sets the body moving fast is followed by more fast steps and stays as crisp as it was. Returns how many were spread.
+int spread_pops(const SkeletonDef& s, RawClip& c, float min_deg = 4.0f, float ratio = 3.0f, int half = 3);
 
 std::vector<std::pair<int, int>> gallop_free_spans(const SkeletonDef& s, const RawClip& c, const GallopParams& p = {});
 RawClip sub_clip(const RawClip& c, int first, int end);

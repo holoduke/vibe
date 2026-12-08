@@ -162,6 +162,12 @@ struct AnimTuning {
     // How far a look may turn the head from the way the chest faces (radians; the eyes do the
     // rest), what is added by the look included to what the clip already has.
     float look_yaw_max = 1.05f, look_pitch_up = 0.45f, look_pitch_down = 0.60f;
+    // HOW the head gets there (2026-12-08, agent "anim2": "no snapping or whipping necks"): a head turns at most
+    // look_speed_max radians a second (200 deg/s; busy - an aim, a shot - look_speed_busy) and speeds up by at most
+    // look_accel_max rad/s^2 (no jerk at the start of a turn; braking is the spring's). The eyes are there first
+    // (face_layer). Beyond look_chest_from radians the chest takes look_chest_share of the rest of a turn.
+    float look_speed_max = 3.5f, look_speed_busy = 7.0f, look_accel_max = 30.0f;
+    float look_chest_from = 0.55f, look_chest_share = 0.35f;
     float layer_halflife = 0.16f;        // seconds: a clip over part of the body comes and goes this fast
     float lod_halflife = 0.12f;          // seconds: a change of the level of detail (feet, fingers, life layers on or off) is carried over this fast
     float head_to_sights = 1.0f;         // seen from outside: the head leans to the stock (0 = stays upright)

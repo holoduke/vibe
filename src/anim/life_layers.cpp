@@ -462,8 +462,11 @@ void CharacterAnimator::look_layer(const CharacterAnimationInput& in, float dt, 
     const float half = busy ? 0.09f : gaze_half_;
     gaze_want_yaw_ = ty;
     gaze_want_pitch_ = tp;
-    spring_to(gaze_yaw_, gaze_yaw_v_, ty, half, dt);
-    spring_to(gaze_pitch_, gaze_pitch_v_, tp, half * 1.15f, dt);
+    // (a head is heavy: its speed and how fast that grows are a body's - AnimTuning::look_speed_max / look_accel_max -
+    //  so a quick look does not whip the neck round, and a new target does not jerk it off; the eyes get there first)
+    const float vmax = busy ? tuning.look_speed_busy : tuning.look_speed_max, amax = tuning.look_accel_max * (busy ? 2.0f : 1.0f);
+    spring_to_limited(gaze_yaw_, gaze_yaw_v_, ty, half, vmax, amax, dt);
+    spring_to_limited(gaze_pitch_, gaze_pitch_v_, tp, half * 1.15f, 0.7f * vmax, amax, dt);
     // (the clip turns the head the same way while the look is still on its way back: the limit holds all the same)
     if (gaze_yaw_ < y_lo || gaze_yaw_ > y_hi) { gaze_yaw_ = std::clamp(gaze_yaw_, y_lo, y_hi); gaze_yaw_v_ = 0.0f; }
     if (gaze_pitch_ < p_lo || gaze_pitch_ > p_hi) { gaze_pitch_ = std::clamp(gaze_pitch_, p_lo, p_hi); gaze_pitch_v_ = 0.0f; }
@@ -472,9 +475,13 @@ void CharacterAnimator::look_layer(const CharacterAnimationInput& in, float dt, 
         // up and down is about the head's own side-to-side axis as the layers below left it
         const glm::quat pitch_ax = glm::angleAxis(-base_yaw, kY);
         auto turn = [&](float yaw, float pitch) { return glm::angleAxis(-yaw, kY) * pitch_ax * rot_x(pitch) * glm::inverse(pitch_ax); };
-        rotate_in_model(rig[Role::Spine2], glm::angleAxis(-0.12f * gaze_yaw_, kY));
-        rotate_in_model(rig[Role::Neck], turn(0.33f * gaze_yaw_, 0.35f * gaze_pitch_));
-        rotate_in_model(head, turn(0.55f * gaze_yaw_, 0.65f * gaze_pitch_));
+        // (a big turn is not all neck: past look_chest_from the chest comes round too - AnimTuning::look_chest_share of the rest)
+        const float big = std::max(0.0f, std::abs(gaze_yaw_) - tuning.look_chest_from) * (gaze_yaw_ < 0.0f ? -1.0f : 1.0f);
+        const float chest = 0.12f * gaze_yaw_ + tuning.look_chest_share * big, rest = gaze_yaw_ - chest;
+        rotate_in_model(rig[Role::Spine1], glm::angleAxis(-0.35f * chest, kY));
+        rotate_in_model(rig[Role::Spine2], glm::angleAxis(-0.65f * chest, kY));
+        rotate_in_model(rig[Role::Neck], turn(0.375f * rest, 0.35f * gaze_pitch_));
+        rotate_in_model(head, turn(0.625f * rest, 0.65f * gaze_pitch_));
     }
 }
 

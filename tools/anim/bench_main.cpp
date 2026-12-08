@@ -2,6 +2,8 @@
 //
 //   vibe_animbench <soldier.qanim> [seconds per case]
 //   vibe_animbench <soldier.qanim> builds [out.md] [filter]          (per build: feet, seats, hands, limbs, sizes - MetaHumans too)
+//   vibe_animbench <soldier.qanim> audit [out.md] [filter]           (every clip: feet, joint ranges, pops, seams, shake, limbs)
+//   vibe_animbench <soldier.qanim> limits                            (the run-time joint clamp's cost per person: anim/joint_limits.h)
 //   vibe_animbench <soldier.qanim> sheet <clip> <out.png> [frames] [seconds]   (a contact sheet of stick figures)
 //
 // Every character is a CharacterAnimator on the real asset, driven by the real character
@@ -12,6 +14,7 @@
 // inside the update. Prints a table for docs/animation/performance.md.
 #include "anim/anim_lod.h"
 #include "anim/clip_audit.h"
+#include "anim/joint_limits.h"
 #include "anim/limb_guard.h"
 #include "anim/character_animator.h"
 #include "game/player.h"
@@ -1248,7 +1251,7 @@ int audit_table(const anim::AnimationSet& set, const char* out_md, const char* f
         md += line;
     }
     // per source: means, and how many clips have each defect
-    struct Sum { int n = 0, bad = 0, skate = 0, ranges = 0, pops = 0, seam = 0, limb = 0, shrug = 0, sink = 0, hover = 0; double score = 0, sk = 0, lb = 0; };
+    struct Sum { int n = 0, bad = 0, skate = 0, ranges = 0, pops = 0, seam = 0, limb = 0, shrug = 0, sink = 0, hover = 0, pop_n = 0; double score = 0, sk = 0, lb = 0, jh = 0, jd = 0, rf = 0; };
     std::vector<std::pair<std::string, Sum>> sums;
     for (size_t i = 0; i < rows.size(); ++i) {
         auto it = std::find_if(sums.begin(), sums.end(), [&](const auto& s) { return s.first == srcs[i]; });
@@ -1256,14 +1259,15 @@ int audit_table(const anim::AnimationSet& set, const char* out_md, const char* f
         Sum& s = it->second;
         const anim::audit::ClipAudit& a = rows[i];
         ++s.n; s.score += a.score; s.sk += a.skate_cms; s.lb += a.limb_cm;
+        s.pop_n += a.pops; s.jh += a.hips_jitter_mm; s.jd += a.head_jitter_mm; s.rf += a.limit_share;
         s.bad += a.score >= 1.0f; s.skate += a.planted_share > 0.05f && a.skate_cms > 3.0f; s.ranges += a.limit_share > 0.0f; s.pops += a.pops > 0;
         s.seam += a.loop_played && (a.seam_deg > 6.0f || a.seam_cm > 2.0f); s.limb += a.limb_cm > 1.0f; s.shrug += a.shrug_cm > 3.0f;
         s.sink += a.sink_cm > 2.0f; s.hover += a.float_share > 0.0f;
     }
-    md += "\n| source | clips | mean score | score >= 1 | skate > 3 cm/s | joint past range | pops | loop seam | limb in body > 1 cm | shrug > 3 cm | sink > 2 cm | hovers | mean skate cm/s | mean limb cm |\n|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|\n";
+    md += "\n| source | clips | mean score | score >= 1 | skate > 3 cm/s | joint past range | pops | loop seam | limb in body > 1 cm | shrug > 3 cm | sink > 2 cm | hovers | mean skate cm/s | mean limb cm | pops (all) | mean frames past range % | mean jitter hips / head mm |\n|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|\n";
     for (const auto& [name, s] : sums) {
-        std::snprintf(line, sizeof(line), "| %s | %d | %.2f | %d | %d | %d | %d | %d | %d | %d | %d | %d | %.1f | %.1f |\n", name.c_str(), s.n, s.score / s.n, s.bad, s.skate, s.ranges,
-                      s.pops, s.seam, s.limb, s.shrug, s.sink, s.hover, s.sk / s.n, s.lb / s.n);
+        std::snprintf(line, sizeof(line), "| %s | %d | %.2f | %d | %d | %d | %d | %d | %d | %d | %d | %d | %.1f | %.1f | %d | %.1f | %.2f / %.2f |\n", name.c_str(), s.n, s.score / s.n, s.bad, s.skate, s.ranges,
+                      s.pops, s.seam, s.limb, s.shrug, s.sink, s.hover, s.sk / s.n, s.lb / s.n, s.pop_n, 100.0 * s.rf / s.n, s.jh / s.n, s.jd / s.n);
         md += line;
     }
     std::printf("%s", md.c_str());
@@ -1271,6 +1275,65 @@ int audit_table(const anim::AnimationSet& set, const char* out_md, const char* f
     if (out_md) {
         if (FILE* f = std::fopen(out_md, "wb")) { std::fwrite(md.data(), 1, md.size(), f); std::fclose(f); }
     }
+    return 0;
+}
+
+// THE RUN-TIME JOINT CLAMP'S COST (vibe_animbench <asset> limits; 2026-12-08, anim/joint_limits.h): every frame of every clip
+// put on each build's joints and clamped as player_body.cpp body_push_pose does it (model mat3 -> quaternions, the clamp
+// with the run-time table, back to mat3 when it changed) - microseconds per person and how many poses it changed.
+int limits_cost(const anim::AnimationSet& set) {
+    const anim::IAnimationRuntime& rt = *set.runtime;
+    const anim::SkeletonDef& sk = rt.skeleton();
+    const int J = sk.size();
+    auto ctx = rt.create_context(1);
+    std::vector<anim::Transform> local(static_cast<size_t>(J));
+    std::vector<glm::mat4> model(static_cast<size_t>(J));
+    std::vector<glm::vec3> rest(static_cast<size_t>(J));
+    rt.rest_pose(local);
+    rt.local_to_model(*ctx, local, model);
+    for (int j = 0; j < J; ++j) rest[size_t(j)] = glm::vec3(model[size_t(j)][3]);
+    BuildSet bs;
+    load_builds(rt, rest, bs);
+    const anim::limits::Joints jt = anim::limits::joints_of(rt.rig());
+    const anim::limits::Table T = anim::limits::runtime_table();
+    anim::limits::Scratch scratch;
+    std::vector<glm::mat3> R(static_cast<size_t>(J)), R0(static_cast<size_t>(J));
+    std::vector<glm::vec3> P(static_cast<size_t>(J)), Pb(static_cast<size_t>(J));
+    std::vector<glm::quat> q(static_cast<size_t>(J));
+    double us = 0.0, us_changed = 0.0;
+    long poses = 0, changed = 0, body_n[kBenchBuilds] = {}, body_ch[kBenchBuilds] = {}, big = 0;
+    double fix_sum = 0.0;
+    for (int c = 0; c < rt.num_clips(); ++c) {
+        const anim::ClipInfo& ci = rt.clip(c);
+        const int F = std::max(2, int(std::lround(ci.duration * ci.sample_rate)) + 1);
+        for (int f = 0; f < F; f += 2) {
+            rt.sample(*ctx, 0, c, std::min(float(f) / ci.sample_rate, ci.duration), local);
+            rt.local_to_model(*ctx, local, model);
+            for (int j = 0; j < J; ++j) { R0[size_t(j)] = glm::mat3(model[size_t(j)]); P[size_t(j)] = glm::vec3(model[size_t(j)][3]); }
+            for (int b = 0; b < kBenchBuilds; ++b) {
+                if (b > 0 && !bs.limb[b].ok) continue;
+                if (b == 0 || bs.g[b].empty()) Pb = P;
+                else pose_on_build(sk.parents, rest, bs.g[b], R0, P, Pb);
+                R = R0;
+                const auto t0 = std::chrono::steady_clock::now();
+                for (int j = 0; j < J; ++j) q[size_t(j)] = glm::normalize(glm::quat_cast(R[size_t(j)]));
+                anim::limits::Stats st;
+                const bool ch = anim::limits::clamp_pose(q, Pb, sk.parents, jt, T, scratch, &st);
+                if (ch) for (int j = 0; j < J; ++j) R[size_t(j)] = glm::mat3_cast(q[size_t(j)]);
+                const double d = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count();
+                us += d; ++poses;
+                if (ch) { us_changed += d; ++changed; fix_sum += st.worst_deg; big += st.worst_deg > 2.0f; ++body_ch[b]; }
+                ++body_n[b];
+            }
+        }
+    }
+    std::printf("run-time joint clamp: %ld poses (every 2nd frame of %d clips on %d bodies), %.2f us per person mean, "
+                "%.1f %% of poses changed (%.2f us each)\n", poses, rt.num_clips(), std::max(bs.n, 1), us / double(std::max(poses, 1L)),
+                100.0 * double(changed) / double(std::max(poses, 1L)), us_changed / double(std::max(changed, 1L)));
+    std::printf("  the largest correction in a changed pose: %.2f deg mean; %.2f %% of all poses corrected by more than 2 deg\n  changed per body:",
+                fix_sum / double(std::max(changed, 1L)), 100.0 * double(big) / double(std::max(poses, 1L)));
+    for (int b = 0; b < kBenchBuilds; ++b) if (body_n[b]) std::printf(" %s %.1f %%", bs.label[b].empty() ? "soldier" : bs.label[b].c_str(), 100.0 * double(body_ch[b]) / double(body_n[b]));
+    std::printf("\n");
     return 0;
 }
 
@@ -1289,6 +1352,12 @@ int main(int argc, char** argv) {
         std::string swhy;
         if (!sset.load(argv[1], &swhy)) { std::fprintf(stderr, "%s: %s\n", argv[1], swhy.c_str()); return 1; }
         return builds_table(sset, argc > 3 && std::string(argv[3]) != "-" ? argv[3] : nullptr, argc > 4 ? argv[4] : nullptr, std::string(argv[2]) == "builds_fit");
+    }
+    if (argc > 2 && std::string(argv[2]) == "limits") {
+        anim::AnimationSet sset;
+        std::string swhy;
+        if (!sset.load(argv[1], &swhy)) { std::fprintf(stderr, "%s: %s\n", argv[1], swhy.c_str()); return 1; }
+        return limits_cost(sset);
     }
     if (argc > 2 && std::string(argv[2]) == "audit") {
         anim::AnimationSet sset;

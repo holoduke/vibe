@@ -22,6 +22,7 @@
 #include "engine/seg_pack.h"
 #include "engine/vk_engine/state/jeep.h"
 #include "engine/vk_engine/people/limb_world.h"
+#include "anim/joint_limits.h"
 #include "anim/limb_guard.h"
 #include "engine/build_fit.h"
 #include "engine/people_caps.h"
@@ -839,6 +840,35 @@ int VulkanEngine::body_push_pose(std::vector<glm::vec4>* keep, int build) {
     }
     // NO LIMB INSIDE A BODY OR WHAT IT TOUCHES (people/limb_guard.cpp): the pose's turns and joints corrected in place
     if (limb_guard_pending_) limb_guard_apply(body_Pb_, build, limb_guard_pending_);
+    // HUMAN JOINT RANGES (anim/joint_limits.h; 2026-12-08): the very last step on the pose that is drawn - after the look,
+    // the aim, the IKs, build_fit and the limb guard - so no layer leaves a knee bent backward, an elbow sideways or a head
+    // turned past the shoulder. Soft (nothing changes inside the ranges), the ankles and wrists kept where they are.
+    static const bool kLimits = !std::getenv("VIBE_NO_JOINT_LIMITS");      // VIBE_NO_JOINT_LIMITS=1: the drawn pose is not clamped into the human joint ranges (to compare)
+    if (kLimits) {
+        static const anim::limits::Joints J = [&] {
+            anim::limits::Joints j;
+            j.hips = body_bone("Hips"); j.spine[0] = body_bone("Spine"); j.spine[1] = body_bone("Spine1"); j.spine[2] = body_bone("Spine2");
+            j.neck = body_bone("Neck"); j.head = body_bone("Head");
+            const char* side[2] = { "Left", "Right" };
+            for (int k = 0; k < 2; ++k) {
+                const std::string s = side[k];
+                j.shoulder[k] = body_bone((s + "Shoulder").c_str()); j.arm[k] = body_bone((s + "Arm").c_str());
+                j.fore[k] = body_bone((s + "ForeArm").c_str()); j.hand[k] = body_bone((s + "Hand").c_str());
+                j.up[k] = body_bone((s + "UpLeg").c_str()); j.leg[k] = body_bone((s + "Leg").c_str()); j.foot[k] = body_bone((s + "Foot").c_str());
+            }
+            for (int* x : { &j.hips, &j.spine[0], &j.spine[1], &j.spine[2], &j.neck, &j.head }) if (*x >= int(nb)) *x = -1;
+            return j;
+        }();
+        static const anim::limits::Table T = anim::limits::runtime_table();
+        thread_local std::vector<glm::quat> q;
+        thread_local std::vector<int> par;
+        thread_local anim::limits::Scratch scratch;
+        q.resize(nb);
+        par.resize(nb);
+        for (size_t i = 0; i < nb; ++i) { q[i] = glm::normalize(glm::quat_cast(body_R_[i])); par[i] = body_bones_[i].parent; }
+        if (anim::limits::clamp_pose(q, std::span<glm::vec3>(body_Pb_.data(), nb), par, J, T, scratch))
+            for (size_t i = 0; i < nb; ++i) body_R_[i] = glm::mat3_cast(q[i]);
+    }
     body_rows_.resize(nb * 3);
     for (size_t i = 0; i < nb; ++i) {
         const glm::mat3& R = body_R_[i];

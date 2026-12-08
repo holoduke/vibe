@@ -403,6 +403,96 @@ int remove_spikes(RawClip& c, float min_deg) {
     return fixed;
 }
 
+int spread_pops(const SkeletonDef& s, RawClip& c, float min_deg, float ratio, int half) {
+    const int F = c.frames;
+    if (F < 2 * half + 4) return 0;
+    const Rig rig = make_rig(s);
+    // (not the hips and the legs above the ankle: easing their turn moves the feet - a planted foot would slide)
+    std::vector<int> js;
+    for (int r = 0; r < int(Role::Count); ++r) {
+        const Role ro = Role(r);
+        if (ro == Role::Root || ro == Role::Hips || ro == Role::LeftUpLeg || ro == Role::RightUpLeg || ro == Role::LeftLeg || ro == Role::RightLeg) continue;
+        if (rig.role[r] >= 0) js.push_back(rig.role[r]);
+    }
+    int fixed = 0;
+    auto lg = [](glm::quat a, glm::quat b) { return quat_to_scaled_axis(glm::inverse(a) * b); };     // (the step a -> b, in a's frame)
+    auto ease = [](float u) { u = std::clamp(u, 0.0f, 1.0f); return u * u * (3.0f - 2.0f * u); };
+    std::vector<float> step(size_t(F - 1));
+    for (int pass = 0; pass < 2; ++pass)
+        for (int j : js) {
+            for (int f = 0; f + 1 < F; ++f) step[size_t(f)] = glm::length(lg(c.at(f, j).r, c.at(f + 1, j).r)) * 57.2957795f;
+            for (int f = half; f + 1 + half < F; ++f) {
+                if (step[size_t(f)] < min_deg) continue;
+                float nb[6];
+                int n = 0;
+                for (int g = f - 3; g <= f + 3; ++g)
+                    if (g != f && g >= 0 && g + 1 < F) nb[n++] = step[size_t(g)];
+                std::sort(nb, nb + n);
+                if (step[size_t(f)] < ratio * std::max(nb[n / 2], 0.5f)) continue;
+                // (a step beside it nearly as big: a flick out and back, or a burst of real motion - not an isolated jump)
+                if (std::max(step[size_t(f - 1)], step[size_t(f + 1)]) > 0.5f * step[size_t(f)]) continue;
+                // (the parent - or a child - stepping back by as much in the same frame: the two cancel, nothing pops on the
+                //  body (a spine split differently between its joints for a frame) - easing one of them alone would make a zigzag)
+                bool cancels = false;
+                const int pj = s.parents[size_t(j)];
+                auto comb_step = [&](int a, int b) {        // a parent's and its child's turns together, frame f -> f + 1
+                    return glm::length(lg(c.at(f, a).r * c.at(f, b).r, c.at(f + 1, a).r * c.at(f + 1, b).r)) * 57.2957795f;
+                };
+                if (pj > 0 && comb_step(pj, j) < 0.5f * step[size_t(f)]) cancels = true;
+                for (int k = 0; k < c.joints && !cancels; ++k)
+                    if (s.parents[size_t(k)] == j && comb_step(j, k) < 0.5f * step[size_t(f)]) cancels = true;
+                if (cancels) continue;
+                // the step's excess over the steps beside it, eased in over [f - half + 1, f + half] instead of taken at once
+                const glm::vec3 E = lg(c.at(f, j).r, c.at(f + 1, j).r) - 0.5f * (lg(c.at(f - 1, j).r, c.at(f, j).r) + lg(c.at(f + 1, j).r, c.at(f + 2, j).r));
+                for (int g = f - half + 1; g <= f + half; ++g) {
+                    const float r = ease((float(g - f + half) - 0.5f) / float(2 * half));
+                    const glm::vec3 corr = E * (g <= f ? r : r - 1.0f);
+                    c.at(g, j).r = glm::normalize(c.at(g, j).r * quat_from_scaled_axis(corr));
+                }
+                for (int g = std::max(0, f - half); g <= std::min(F - 2, f + half); ++g)
+                    step[size_t(g)] = glm::length(lg(c.at(g, j).r, c.at(g + 1, j).r)) * 57.2957795f;
+                ++fixed;
+            }
+        }
+    // the toes besides: a light low-pass (binomial, 5 frames). At 30 frames a second the capture's toes flick 10 - 30 degrees
+    // in a frame at every push-off and back - the most of the audit's pops; nothing stands on a toe's turn (the feet are
+    // planted by the ankle), so nothing slides. (Not frames 0, 1 and the last two: a loop's ends stay one pose.)
+    for (Role ro : { Role::LeftToe, Role::RightToe }) {
+        const int j = rig[ro];
+        if (j < 0) continue;
+        std::vector<glm::quat> q(static_cast<size_t>(F));
+        for (int f = 0; f < F; ++f) q[size_t(f)] = c.at(f, j).r;
+        const float w[5] = { 1.0f, 4.0f, 6.0f, 4.0f, 1.0f };
+        for (int f = 2; f + 2 < F; ++f) {
+            glm::vec4 acc(0.0f);
+            for (int k = -2; k <= 2; ++k) {
+                glm::quat x = q[size_t(f + k)];
+                if (glm::dot(x, q[size_t(f)]) < 0.0f) x = -x;
+                acc += w[k + 2] * glm::vec4(x.x, x.y, x.z, x.w);
+            }
+            c.at(f, j).r = glm::normalize(glm::quat(acc.w, acc.x, acc.y, acc.z));
+        }
+    }
+    return fixed;
+}
+
+limits::Stats limit_joints(const SkeletonDef& s, RawClip& c, const limits::Table& t) {
+    limits::Stats st;
+    const limits::Joints jt = limits::joints_of(make_rig(s));
+    limits::Scratch scratch;
+    std::vector<glm::quat> rot;
+    std::vector<glm::vec3> pos;
+    for (int f = 0; f < c.frames; ++f) {
+        clip_fk(s, c, f, rot, pos);
+        if (!limits::clamp_pose(rot, pos, s.parents, jt, t, scratch, &st)) continue;
+        for (int j = 0; j < c.joints; ++j) {
+            const int p = s.parents[size_t(j)];
+            c.at(f, j).r = glm::normalize(p < 0 ? rot[size_t(j)] : glm::inverse(rot[size_t(p)]) * rot[size_t(j)]);
+        }
+    }
+    return st;
+}
+
 float lift_to_floor(const SkeletonDef& s, RawClip& c, float share) {
     const int ft[4] = { s.find("LeftFoot"), s.find("RightFoot"), s.find("LeftToeBase"), s.find("RightToeBase") };
     if (ft[0] < 0 || ft[1] < 0 || c.frames < 2) return 0.0f;

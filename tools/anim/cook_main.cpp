@@ -49,6 +49,7 @@ int main(int argc, char** argv) {
     for (int i = 4; i < argc; ++i) {
         if (!std::strcmp(argv[i], "--rate") && i + 1 < argc) rp.out_rate = float(std::atof(argv[++i]));
         else if (!std::strcmp(argv[i], "--no-optimize")) cp.optimize = false;
+        else if (!std::strcmp(argv[i], "--no-limits")) cp.limit_joints = false;      // (the human joint ranges left out: to compare)
         else if (!std::strcmp(argv[i], "--cmu") && i + 1 < argc) cmu_dir = argv[++i];
         else if (!std::strcmp(argv[i], "--actions") && i + 1 < argc) act_dir = argv[++i];
         else if (!std::strcmp(argv[i], "--cmu-actions") && i + 1 < argc) cmu_act_dir = argv[++i];
@@ -194,6 +195,7 @@ int main(int argc, char** argv) {
             if (!anim::offline::retarget_bvh(bvh, 0, bvh.frames, skel, arp, raw, &why)) { std::fprintf(stderr, "%s: %s\n", fp.string().c_str(), why.c_str()); return 1; }
             anim::offline::LoopReport lr;
             if (!anim::offline::make_loop(skel, raw, lp, clip, lr, &why)) { std::fprintf(stderr, "%s: %s\n", fp.string().c_str(), why.c_str()); return 1; }
+            if (cp.limit_joints) { anim::offline::spread_pops(skel, clip); anim::offline::limit_joints(skel, clip); }      // (pops eased, human joint ranges: raw_clip.h; frame 0 and the last stay one pose)
             clip.info.name = (pass == 0 ? "dance_" : "") + fp.stem().string();
             clip.info.tags = anim::kTagAction;
             char prov[160];

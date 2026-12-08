@@ -415,3 +415,37 @@ turn a full circle sometimes. same when they stand up"). Measured first, over ev
   pops in the CMU actions); wrist twist past 75 deg in a few generated clips (walk_phone, car_in_high) and head turns past
   80 deg in car_in_low, shot_* - not clamped; the six non-loopable CMU takes should leave the standing lists; the provenance
   string of `--actions` still names the first generator for the second one's takes; nothing judged on a MetaHuman body.
+
+## Human joint ranges (2026-12-08, agent "anim2")
+
+The owner: "Do we have nice animations and not weird neck movements, impossible flexes etc?" - not everywhere: the audit
+still found knees bent backward 17 - 33 deg, knees bent sideways 20 - 43, a head turned 143 deg against the chest (car_in_low),
+heads up / down 77 / 76, a wrist twisted 145 (car_in_high), bent 89 (car_out_high), a trunk twisted 102 (shot_front), and
+thousands of one-frame pops. The table, the clamp and where they run: docs/ARCHITECTURE.md "Human joint ranges, pops, the
+head's look" (`src/anim/joint_limits.h`, `offline/raw_clip.h spread_pops / limit_joints`, tests `[limits]`).
+
+- **Numbers** (`vibe_animbench <asset> audit`, mean per source; before = the asset of 2a0539c1..9542fad1; tables
+  `build/trshot/anim2_audit_before.md` (old shake measure), `anim2_audit_before_newjitter.md`, `anim2_audit_after.md`):
+
+  | source | clips | mean score | frames past a joint range % | pops (all) | shake hips / head mm (new measure) |
+  |---|---:|---|---|---|---|
+  | 100STYLE | 52 | 12.88 -> 11.83 | 5.4 -> 0 | 6153 -> 2362 | 0.34 / 0.48 (same) |
+  | CMU runs | 58 | 22.91 -> 22.47 | 0 -> 0 | 978 -> 608 | 1.02 / 1.78 -> 1.02 / 2.01 |
+  | generated actions | 48 | 16.79 -> 13.82 | 40.6 -> 0.2 | 41 -> 40 | 0.22 / 0.40 -> 0.22 / 0.45 |
+  | generated loco | 22 | 16.54 -> 13.42 | 23.2 -> 0 | 144 -> 135 | 0.35 / 0.40 -> 0.35 / 0.44 |
+  | CMU actions | 67 | 17.13 -> 14.70 | 21.9 -> 0 | 3104 -> 2041 | 0.29 / 0.83 (same) |
+  | generated dance | 21 | 7.17 -> 5.72 | 29.1 -> 0 | 60 -> 66 | 0.33 / 0.43 -> 0.33 / 0.48 |
+  | generated loops | 4 | 9.84 -> 7.06 | 46.7 -> 0 | 0 -> 0 | 0.08 / 0.17 |
+
+  The named clips: st_wait / hy_run_start_s23 / hy_sprint_start_s23 / st_stretch_yawn_c (knee backward 18 / 33 / 30 / 17), shot_run
+  / shot_walk / shot_spin (knee sideways 20 / 24 / 43), car_in_low (head 143), shot_leg (head up 77), st_mope (head down 76),
+  car_in_high (wrist twist 145), car_out_high (wrist bend 89): all 0 frames past range now. shot_front's trunk "twist" of 102 is
+  left in 9 % of its frames (was 23 %): the trunk is bowed 75+ deg there and its twist is not defined (the clamp fades yaw out
+  toward a pitch of 90). Foot skate, the builds' feet / seats / hands / limbs (`builds` table, all 9 bodies) unchanged.
+- **Shake of the shot clips** (12 - 18 mm hips / head in the old measure) was their FALL: hips and head hitting the ground in 3 - 5
+  frames, smooth accelerations, no sign flipping frame to frame. With the 4th-difference measure it is 0.3 - 1.2 / 0.5 - 3 mm. Not
+  smoothed (a hit has to stay crisp).
+- **Pops left**: mostly feet and shins at heel strike in the runs (a 20 - 40 deg step at 30 frames a second is the motion), and
+  steps next to another big step (a hit, a head whipped back - shot_run's Neck 20 deg is that, left on purpose). st_wait's
+  frame at 6.0 s is broken capture (a foot spun 176 deg; now the thigh 169): no loop, should leave the standing lists.
+- **Cost at run time**: 0.84 us per person (the clamp, with the quaternions out of and back into the pose).

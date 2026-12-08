@@ -7493,6 +7493,32 @@ Details, numbers and what is left: docs/animation/actions.md "The clip audit".
 - Hook `VIBE_TEST_RESIT=<s>` (`npc/npc_people.cpp`): people on seats get up after <s> seconds and sit straight down again
   (captures of both); the `[npc] the eye goes to` log line names the person's id for `VIBE_NPC_CAM=id<n>`.
 
+## Human joint ranges, pops, the head's look (2026-12-08, agent "anim2")
+The owner: "do we have nice animations and not weird neck movements, impossible flexes etc?". Details and numbers:
+docs/animation/actions.md "Human joint ranges".
+- **One table** (`src/anim/joint_limits.h` `limits::Table`): knee / elbow hinge (backward 5 / 6 deg, sideways 12 / 25, elbow
+  bend 150), wrist bend 78 / twist 68 (the forearm takes up to 60 of a twist first), neck + head against the chest (turn 78,
+  up 55, down 60, tilt 36), chest against the hips (twist 42, side 32, bow 75, back 30). Measured exactly as the clip audit
+  measures (every limit inside `audit::Limits`), so a clamped pose audits clean. Change a range there, nowhere else.
+- **Soft and continuous** (`clamp_pose`): nothing changes up to `limit - width`, eased to the limit beyond; the excess goes
+  where a body puts it - a head's turn to the spine (half of a nod / tilt), a sideways knee / elbow to the thigh's / upper
+  arm's roll (nothing moves), a knee bent backward is turned over to bent forward with the ankle kept where it was, the foot /
+  hand keeps its turn in the world. Yaw / roll fade out toward a pitch of 90 (their split jumps there). Rule: a change to
+  `clamp_pose` must keep it a continuous function of the pose (`[limits]` sweep test) - a jump there is a pop in every clip.
+- **Cook** (`offline/cook.cpp limit_and_log`, every clip of every source, last before the contacts; loops in `cook_main.cpp`):
+  `spread_pops` (an isolated one-frame jump eased over +-3 frames - never the hips / thighs / shins: the feet would slide;
+  never a step that has a big step beside it: a hit stays crisp; plus a 5-tap low-pass on the toes) then `limit_joints`.
+  `vibe_animcook ... --no-limits` cooks without both (gives the 2026-12-08 asset before this byte for byte).
+- **Run time** (`player_body.cpp body_push_pose`, after build_fit and the limb guard - the last step on every drawn pose, NPCs,
+  players, ragdolls): `limits::runtime_table()` - every limit 2 deg past the cook's with a 2 deg soft zone, so a cooked pose is
+  never touched again; trunk twist 64 (the aim's hips warp is 60 by design). 0.84 us per person mean (`vibe_animbench <asset>
+  limits`: every 2nd frame of every clip on all 9 bodies), 2.5 % of poses changed. Hook `VIBE_NO_JOINT_LIMITS=1` switches it off.
+- **The look** (`life_layers.cpp look_layer`): the head's spring has a top speed (3.5 rad/s, 7 busy) and a top acceleration
+  (30 rad/s^2) - `spring_to_limited` (types.h); past 0.55 rad the chest (Spine1 + Spine2) takes 35 % of the rest of a turn.
+  `AnimTuning::look_speed_max / look_speed_busy / look_accel_max / look_chest_from / look_chest_share`.
+- **The audit's shake** is now the 4th difference (frame-to-frame noise); the old high-pass counted the shot clips' falls hitting
+  the ground as 12 - 18 mm of shake.
+
 ## Rocks and mountains round (2026-12-08)
 
 - **The airfield's mountain corner, a broken edge** (the owner: "the corner of mountains near the hangar and landing

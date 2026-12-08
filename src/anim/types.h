@@ -65,6 +65,9 @@ void decay_spring(float& x, float& v, float halflife, float dt);
 // Critically damped spring toward a target.
 void spring_to(float& x, float& v, float target, float halflife, float dt);
 void spring_to(glm::vec3& x, glm::vec3& v, glm::vec3 target, float halflife, float dt);
+// spring_to with a body's limits (2026-12-08): the speed never over vmax, and it grows by at most amax a second (no
+// jerk when a move starts); slowing down is the spring's own, so it never overshoots.
+void spring_to_limited(float& x, float& v, float target, float halflife, float vmax, float amax, float dt);
 
 bool is_finite(const glm::vec3& v);
 bool is_finite(const glm::quat& q);

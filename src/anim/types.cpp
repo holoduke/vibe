@@ -66,6 +66,18 @@ void spring_to(glm::vec3& x, glm::vec3& v, glm::vec3 target, float halflife, flo
     x = target + d;
 }
 
+void spring_to_limited(float& x, float& v, float target, float halflife, float vmax, float amax, float dt) {
+    if (dt <= 0.0f) return;
+    const float x0 = x, v0 = v;
+    spring_to(x, v, target, halflife, dt);
+    float vn = (x - x0) / dt;
+    if (std::abs(vn) > std::abs(v0) && vn * v0 >= 0.0f) vn = v0 + std::clamp(vn - v0, -amax * dt, amax * dt);       // (speeding up)
+    else if (vn * v0 < 0.0f) vn = std::clamp(vn, -amax * dt, amax * dt);                                         // (turning round: from rest)
+    vn = std::clamp(vn, -vmax, vmax);
+    x = x0 + vn * dt;
+    v = vn;
+}
+
 bool is_finite(const glm::vec3& v) { return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z); }
 bool is_finite(const glm::quat& q) { return std::isfinite(q.x) && std::isfinite(q.y) && std::isfinite(q.z) && std::isfinite(q.w); }
 bool is_finite(const glm::mat4& m) {

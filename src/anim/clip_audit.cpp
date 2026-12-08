@@ -242,14 +242,16 @@ ClipAudit audit_track(const PoseTrack& t, const Rig& rig, std::span<const int> p
         if (hips >= 0) a.seam_cm = glm::length(root_frame(F - 1, hips) - root_frame(0, hips)) * 100.0f;
     }
 
-    // ---- shake: what a 5-tap binomial smoothing takes away (RMS, mm) ----
+    // ---- shake: frame-to-frame noise (RMS, mm) - the 4th difference / 16 ([1 -4 6 -4 1]: a sign that flips every frame
+    //      passes whole, a smooth push - a fall hitting the ground, a hit - hardly at all). (2026-12-08, agent "anim2": it was
+    //      what a 5-tap binomial smoothing takes away, which counted the shot clips' falls - their hips and head hitting the
+    //      ground in 3 - 5 frames, smooth accelerations - as 12 - 18 mm of shake.) ----
     auto jitter = [&](int j) {
         if (j < 0 || F < 5) return 0.0f;
         double s = 0.0;
         int n = 0;
         for (int f = 2; f + 2 < F; ++f) {
-            const glm::vec3 sm = (root_frame(f - 2, j) + 4.0f * root_frame(f - 1, j) + 6.0f * root_frame(f, j) + 4.0f * root_frame(f + 1, j) + root_frame(f + 2, j)) / 16.0f;
-            const glm::vec3 r = root_frame(f, j) - sm;
+            const glm::vec3 r = (root_frame(f - 2, j) - 4.0f * root_frame(f - 1, j) + 6.0f * root_frame(f, j) - 4.0f * root_frame(f + 1, j) + root_frame(f + 2, j)) / 16.0f;
             s += double(glm::dot(r, r));
             ++n;
         }
