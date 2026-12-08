@@ -947,6 +947,7 @@ float raymarch_far_impl(vec3 ro, vec3 rd, float t_end, bool whole) {
     if (rd.y > -1e-4 && (ro.y > maxH || rd.y > 0.35)) return -1.0;
     float t = (ro.y > maxH) ? (ro.y - maxH) / (-rd.y) : (whole ? 0.05 : 1400.0);      // (the normal march has done the near part)
     float t_prev = t;
+    float h_prev = 0.0;                     // (the height above the ground at t_prev: the root search below)
     // From the ground a level ray runs a long way close over the land: more steps, and strides
     // that lengthen with distance (the bisection below catches what a stride steps into).
     int n_steps = (whole && ro.y <= maxH) ? 300 : 160;
@@ -969,13 +970,28 @@ float raymarch_far_impl(vec3 ro, vec3 rd, float t_end, bool whole) {
                 // (to the millimetre: the stride that stepped in can be metres long, and six halvings
                 // of that left centimetres - enough for the ground's fine grain to show each ray's
                 // error as a streak along the line of sight)
-                float ta = t_prev, tb = t;
-                for (int k = 0; k < 14; ++k) {
+                // Two halvings (the stride may cross more than one fold of the ground: they keep
+                // the first), then the false position on the two heights with the Illinois rule -
+                // the ground over a quarter stride is close to a straight line, and this closes on
+                // the crossing as fast as the heights let it: 6 evaluations of the formula where 14
+                // halvings took 14 (2026-12-08; the same picture. Measured: docs/ARCHITECTURE.md
+                // "The terrain in passes").
+                float ta = t_prev, tb = t, ha = h_prev, hb = h;
+                for (int k = 0; k < 2; ++k) {
                     float tm = 0.5 * (ta + tb);
                     vec3  pm = ro + tm * rd;
-                    if (pm.y - terrainM_lod(pm.xz, tm) > 0.0) ta = tm; else tb = tm;
+                    float hm = pm.y - terrainM_lod(pm.xz, tm);
+                    if (hm > 0.0) { ta = tm; ha = hm; } else { tb = tm; hb = hm; }
                 }
-                return 0.5 * (ta + tb);
+                int side = 0;
+                for (int k = 0; k < 4; ++k) {
+                    float tm = (ta * hb - tb * ha) / min(hb - ha, -1e-6);
+                    vec3  pm = ro + tm * rd;
+                    float hm = pm.y - terrainM_lod(pm.xz, tm);
+                    if (hm > 0.0) { ta = tm; ha = hm; if (side > 0) hb *= 0.5; side = 1; }
+                    else          { tb = tm; hb = hm; if (side < 0) ha *= 0.5; side = -1; }
+                }
+                return (ta * hb - tb * ha) / min(hb - ha, -1e-6);
             }
             // Accepted a little above the ground (within the tolerance): walk the rest of the way
             // down. Left as it was, each ray stopped at its own height above the surface and the
@@ -987,7 +1003,7 @@ float raymarch_far_impl(vec3 ro, vec3 rd, float t_end, bool whole) {
             }
             return t;
         }
-        t_prev = t;
+        t_prev = t; h_prev = h;
         t += max(h * 0.55 * (1.0 + min(t * 0.006, 2.5)), 0.0025 * t);
     }
     // Out of steps. Just above the ground: that is where it is (never a hole to the water
