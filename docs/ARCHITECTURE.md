@@ -7856,3 +7856,81 @@ All in the cook (`tools/character/make_mh_people.py`); no engine or shader chang
 - **Recook**: `make_mh_people.py` for every identity (`--no-pack --no-face`), `--pack`, then `mh_face_shapes.py --all` (the `.qfm`
   and `.qfb`). Pictures (`build/trshot`): `mh6c_cast_sheet.png` (after; before: `mh4c_cast_sheet_after.png`), `mh6c_dominic.png`,
   `mh6c_grace.png` (straps), `mh6c_grace_pockets.png` (the slits; before the straps fix), `mh6c_mateo.png`, `mh6c_stubble.png`, `mh6c_hand_shadow.png` (the hand-on-hip moment of the phone clip), `mh6c_cast_sheet_upper.png` (face cam, every identity).
+
+## Frame time round, 2026-12-08 (agent "fps1"): where a frame goes per scene, the trees, two kinds of hitch
+
+The owner: "Is our ground shader maybe too heavy? Or do we have other long fps issues?", then "can we also optimize leaves of
+foliage, trees mainly?". The ground's ray march itself was handed to agent "gperf" in the middle of this round (its notes there);
+this round measured the scenes, the trees, and fixed the long frames of the frame thread.
+
+**How it was measured.** The owner played on the main PC (his game took 45 - 70 % of the GPU: every pass time there doubled at
+random), so the numbers are from the second PC (garage430, RX 9070 XT, FSR 3 at the 0.77 floor = 986 x 554 drawn, 1280 x 720
+window), the owner's own settings file copied (frame generation off), 14:00, held views of 3000 frames, the median of each pass
+over the run's `gpu-passes` lines. Scenes (x y z yaw pitch): station 1640 42 548 -1.45 -0.03 (the service station, 806 NPC agents
+of whom 537 people); beach 2030 26 2700 1.57 -0.08; forest 139.4 30 -3.2 0 -0.05; drive = the coast highway dolly from
+1660 45 300 at 30 m/s 2.2 m over the ground (`VIBE_TEST_DOLLY=3.7,0,29.8 VIBE_TEST_DOLLY_GROUND=2.2`); airfield 1300 70 -480
+-1.57; flying 300 m (100 300 400), 700 m (1600 700 600), 1.5 km (1600 1500 600); flymove = 85 m/s at 320 m
+(`VIBE_TEST_DOLLY=60,0,-60` from 400 320 800).
+
+| scene | GPU sum | the largest passes (ms) |
+|---|---|---|
+| station (people) | 7.70 | deferred lighting 2.43, light_vis 0.86, w_castle 0.60, terrain patches 0.45, sky fill 0.31, ground 0.27, terrain_hit 0.24 |
+| beach | 6.47 | deferred lighting 1.82, light_vis 0.62, ground 0.58, sky fill 0.49, patches 0.39, terrain_hit 0.31 |
+| forest | 12.43 | deferred lighting 2.76, **w_veg 2.53**, light_vis 1.99, w_scatter 0.77, ground 0.75, **d_veg 0.69**, patches 0.38 |
+| drive 30 m/s | 8.67 | light_vis 1.18, w_veg 1.18, deferred 0.86, water 0.69, w_scatter 0.65, ground 0.49, terrain_hit 0.42 |
+| airfield | 5.75 | deferred 1.00, w_castle 0.74, light_vis 0.63, patches 0.47, terrain_hit 0.38 |
+| fly 300 m | 6.27 | **terrain_hit 1.98**, ground 0.85, sky fill 0.47, water 0.41, deferred 0.39 |
+| fly 700 m | 6.13 | **terrain_hit 1.83**, ground 1.12, sky fill 0.43 |
+| fly 1.5 km | 4.63 | terrain_hit 1.21, ground 0.87 |
+
+- **The ground shader**: on the ground it is not the heavy part (hit + ground 0.5 - 1.2 ms of 6 - 12; the patch terrain and the baked
+  ground texture took that cost away). From the air it is: hit + ground are 45 - 50 % of the frame at 300 - 700 m - the far march
+  for every pixel (it starts at the top of the landscape's slab and ends in 14 halvings). That is gperf's item now.
+- **The trees** (forest): trees 2.53 (colour) + 0.69 (depth pre-pass) of 12.4 ms. Both passes draw the same 2.8 - 2.9 M triangles
+  (`VIBE_LOG_PRIMS`): the colour pass's extra ~1.8 ms is per pixel (the leaf material at depth EQUAL). Their culling, levels (nine
+  index ranges with a triangle budget), occlusion and baked far cards are already in place (2026-12-07 "Levels of detail ..."). The
+  sweep (`VIBE_PROF_SWEEP_ONLY=trees` / `light`) shows what is left is the owner's own picture settings: leaf cards solid for the
+  rays (foliage_ray_mode 2) -2.39 ms (the settings file has 0, every leaf tested); tree detail 0.45 instead of the file's 1.5 -1.56 ms;
+  late impostors and the draw distance under 0.05 ms. Nothing is free there.
+  - *Tried and not kept: baked far cards for the wild bushes too* (they had none: under the card size a bush drew its coarsest
+    mesh, the log's estimate said 1.8 M triangles for 4 500 bushes). Built (bake rows for bushes, kind 3 evergreen, a bush card at
+    0.6 of a tree's size): the real count fell only 2.83 -> 2.67 M (colour) and 2.87 -> 2.71 M (pre-pass) - the far bushes were
+    already small - and w_veg did not move outside the spread (4.33 / 4.21 with, 4.38 / 4.16 without, under load). Taken out:
+    a fifth more atlas (4608 x 6144) and 0.4 s more bake for nothing measurable.
+- **CPU**: the frame thread does 3 - 4 ms of its own; every scene waits for the GPU (`fence-wait`). Workers: `+horizon-job` 1.5 - 2 ms
+  a frame on average and 30 - 50 ms when it runs, `+flags-job` 0.7 - 0.9: both off the frame thread.
+
+**Fix 1 - the map's pictures were uploaded with the whole GPU drained** (`ui/ui_map.cpp map_upload / map_swap_in`,
+`texture.h upload_texture_from_pixels_async`, `mesh.h gpu_async_adopt`). The minimap's detail layer (1 m a pixel round the player)
+is baked again every 230 m: in flight every second or so, driving every few seconds. Its upload did `vkDeviceWaitIdle` for the old
+picture and a queue wait for the new one: `imgui 8 - 15 ms` in the `[hitch]` lines (15 times in 40 s of the 85 m/s flight). Now the
+new picture is uploaded without a wait (its own fence, tracked by the async-submit list), shown once the GPU has written it, and
+the old one freed 8 frames later. A layer that has a picture on its way bakes nothing new. The `+ui-*` / `+map-*` scopes say which
+part of the UI a long `imgui` frame is.
+
+**Fix 2 - a roadside stretch made in one submit** (`mesh.h GpuAsyncBatch`, `castle_mesh.cpp build_mesh_part_blas`,
+`highway_furniture.cpp hw_chunk_remake`, the place streamer's `+place-load`). Putting a coast-road stretch in (`+hw-commit`) cost
+the frame thread 4 - 22 ms: each of its few hundred parts made a command pool, a command buffer, a fence and a `vkQueueSubmit` for
+its vertex upload, and again (with its own scratch buffer) for its BLAS. Now: while a `GpuAsyncBatch` lives on the thread, every
+`gpu_async_submit` for that queue is recorded into ONE command buffer (each followed by the same barrier as before, so a BLAS build
+sees the vertices copied just before it) and submitted once, with one fence, when the batch ends; the parts' BLAS builds are one
+`vkCmdBuildAccelerationStructuresKHR` per 64 with one scratch buffer (each build its own 256-byte-aligned slice). All the handles are
+pending until that fence (the TLAS leaves them out until then, as before). Switches: `VIBE_ASYNC_NO_BATCH=1`, `VIBE_BLAS_PER_PART=1`.
+
+**Measured** (second PC, old = origin/main's build, new = this round's, run in turn):
+
+| run | | mean | 1 % worst | 0.1 % worst | hitches | worst frame | the frame thread's part |
+|---|---|---|---|---|---|---|---|
+| drive 30 m/s, 2400 frames | old (two runs) | 9.59 / 9.61 | 17.5 / 17.3 | 22.2 / 20.9 | 23 / 19 | 30.4 / 32.6 | `+hw-commit` 8.2 - 8.6 ms (max 18.4) 7 times, `imgui` 9.6 - 9.8 6 - 7 times |
+| | new (two runs) | 9.53 / 9.71 | 16.7 / 17.2 | 18.6 / 19.7 | 9 / 8 | 18.9 / 21.1 | `+hw-commit` 0.5 ms, no `imgui` |
+| flight 85 m/s at 320 m | old | 5.63 | 9.40 | 13.9 | 21 | 17.4 | `imgui` 8.4 ms 15 times |
+| | new | 5.56 | 7.25 | 9.15 | 2 | 10.3 | none |
+
+- *The main PC* (the owner's path, DLSS + Ray Reconstruction; one build, the old ways by `VIBE_ASYNC_NO_BATCH=1 VIBE_BLAS_PER_PART=1
+  VIBE_MAP_UPLOAD_WAIT=1`; other copies of the game were running beside it, so the frame times are not clean - the scopes are):
+  the map's upload `+map-upload` 8.4 - 9 ms a time (9 - 240 ms while another game used the GPU: the drain waits for it too) ->
+  2 - 8 ms, mostly 2 - 3 (what is left is the staging buffer and the image being allocated on the frame thread).
+- *Not settled*: one run of the new build on the second PC had a single 2.95 s frame inside the HUD (`+ui-hud`) right after a detail
+  upload; that PC was shared with another session's test runs then (frames of 0.4 - 1.3 s in physics and present in the same runs)
+  and it did not show again (four more flights here and there); the `+map-*` scopes are there to name it if it does.
+- Scripts (outside the tree, the session's scratch): a batch runner for the second PC (cfgs + a .cmd, schtasks, logs back).

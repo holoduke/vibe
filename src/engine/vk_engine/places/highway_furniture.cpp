@@ -1117,6 +1117,7 @@ void VulkanEngine::hw_chunk_remake(int want) {
     const bool quick = !pre && present && !sign_cell;      // (made again after a break: no levels now - g_hw_relod)
     std::vector<CastleMeshGpu> parts;
     CPU_SCOPE("+hw-remake-parts");
+    GpuAsyncBatch upload_batch(device_, graphics_queue_, graphics_queue_family_);      // (mesh.h: the parts' uploads and BLAS builds in one submit - 2026-12-08)
     static const bool no_lod = std::getenv("VIBE_NO_MESH_LOD") != nullptr;
     auto asks_levels = [&](const game::LevelMesh& lm) { return !no_lod && !lm.sway && lm.tex_albedo != -3; };      // (make_mesh_part's test: a stash it would not take must not be left)
     for (size_t k = 0; k < lms.size(); ++k) {

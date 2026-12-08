@@ -70,6 +70,23 @@ void gpu_async_submit(VkDevice device, VkQueue queue, uint32_t queue_family,
                       const std::function<void(VkCommandBuffer)>& record,
                       std::function<void()> release, uint64_t pending_as = 0,
                       std::vector<uint64_t> pending_bufs = {});
+// Work submitted by the caller with its own fence (and command pool): tracked as a submit of its own - the fence
+// and the pool destroyed and `release` run once the fence has signalled (gpu_async_reap). Main thread.
+void gpu_async_adopt(VkDevice device, VkFence fence, VkCommandPool pool, std::function<void()> release);
+// A BATCH (2026-12-08): while one lives on this thread, gpu_async_submit for that queue records into ONE
+// command buffer (each record followed by the same barrier as before, so later records see earlier writes)
+// and the batch is submitted once, with one fence, when it goes out of scope. For work that makes many small
+// uploads and builds in one go - a roadside stretch of hundreds of parts was hundreds of pools, fences and
+// submits on the frame thread. Nested batches join the outer one. VIBE_ASYNC_NO_BATCH=1: no batching.
+class GpuAsyncBatch {
+public:
+    GpuAsyncBatch(VkDevice device, VkQueue queue, uint32_t queue_family);
+    ~GpuAsyncBatch();
+    GpuAsyncBatch(const GpuAsyncBatch&) = delete;
+    GpuAsyncBatch& operator=(const GpuAsyncBatch&) = delete;
+private:
+    void* mine_ = nullptr;
+};
 // Frees what finished submits borrowed; wait_all: first wait for every one (shutdown, or
 // before destroying a queue's resources wholesale).
 void gpu_async_reap(VkDevice device, bool wait_all);

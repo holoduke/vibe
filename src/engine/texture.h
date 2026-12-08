@@ -46,6 +46,12 @@ Texture2D upload_texture_from_pixels(VkDevice device, VmaAllocator alloc,
                                      const unsigned char* pixels,
                                      int w, int h, VkFormat format,
                                      const char* label, bool compress = true);
+// The same (plain RGBA8, mips made on the GPU), NOT waited for: *done turns true once the GPU has written it
+// (mesh.h gpu_async_reap, once a frame) - only then may it be sampled. Main thread. For pictures made while
+// playing (the map's layers: their upload drained the GPU twice, 8 - 10 ms of the frame - 2026-12-08).
+Texture2D upload_texture_from_pixels_async(VkDevice device, VmaAllocator alloc, VkQueue queue, uint32_t queue_family,
+                                           const unsigned char* pixels, int w, int h, VkFormat format,
+                                           const char* label, std::shared_ptr<std::atomic<bool>> done);
 
 void destroy_texture_2d(VkDevice device, VmaAllocator alloc, Texture2D& t);
 

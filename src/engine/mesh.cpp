@@ -4,6 +4,7 @@
 
 #include <atomic>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <mutex>
 #include <stdexcept>
@@ -72,9 +73,84 @@ std::atomic<size_t> g_async_as_n{0};         // (its size: the TLAS asks per par
 std::atomic<uint64_t> g_async_as_done{0};    // (BLAS builds finished so far: the TLAS's change signature takes it - rt.cpp)
 } // namespace
 
+// The batch of this thread (GpuAsyncBatch): submits for its queue are recorded into one command buffer.
+namespace {
+struct AsyncBatch {
+    VkDevice device = VK_NULL_HANDLE;
+    VkQueue queue = VK_NULL_HANDLE;
+    uint32_t family = 0;
+    VkCommandPool pool = VK_NULL_HANDLE;
+    VkCommandBuffer cmd = VK_NULL_HANDLE;
+    std::vector<std::function<void()>> release;
+    std::vector<uint64_t> pending;          // (all its handles; the first BLAS counts as the op's `as`)
+    uint64_t as = 0;
+};
+thread_local AsyncBatch* t_batch = nullptr;
+}
+
+GpuAsyncBatch::GpuAsyncBatch(VkDevice device, VkQueue queue, uint32_t queue_family) {
+    static const bool off = std::getenv("VIBE_ASYNC_NO_BATCH") != nullptr;      // VIBE_ASYNC_NO_BATCH=1: one submit per upload / build, as before
+    if (off || t_batch) return;                     // (nested: the outer batch takes it all)
+    auto* b = new AsyncBatch;
+    b->device = device; b->queue = queue; b->family = queue_family;
+    t_batch = b;
+    mine_ = b;
+}
+
+GpuAsyncBatch::~GpuAsyncBatch() {
+    auto* b = static_cast<AsyncBatch*>(mine_);
+    if (!b) return;
+    t_batch = nullptr;
+    if (b->cmd) {
+        AsyncOp op;
+        op.pool = b->pool;
+        op.as = b->as;
+        op.bufs = std::move(b->pending);
+        auto rel = std::move(b->release);
+        op.release = [rel = std::move(rel)]() { for (const auto& r : rel) if (r) r(); };
+        vk_check(vkEndCommandBuffer(b->cmd), "async batch end");
+        const VkFenceCreateInfo fci{ VK_STRUCTURE_TYPE_FENCE_CREATE_INFO, nullptr, 0 };
+        vk_check(vkCreateFence(b->device, &fci, nullptr, &op.fence), "async batch fence");
+        VkSubmitInfo si{};
+        si.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+        si.commandBufferCount = 1;
+        si.pCommandBuffers = &b->cmd;
+        vk_check(vkQueueSubmit(b->queue, 1, &si, op.fence), "async batch submit");
+        std::lock_guard<std::mutex> lk(g_async_mu);
+        g_async.push_back(std::move(op));          // (its handles went into the pending set as they were recorded)
+    }
+    delete b;
+}
+
 void gpu_async_submit(VkDevice device, VkQueue queue, uint32_t queue_family,
                       const std::function<void(VkCommandBuffer)>& record,
                       std::function<void()> release, uint64_t pending_as, std::vector<uint64_t> pending_bufs) {
+    if (AsyncBatch* b = t_batch; b && b->queue == queue && b->device == device) {
+        if (!b->cmd) {
+            const VkCommandPoolCreateInfo pci{ VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO, nullptr,
+                                               VK_COMMAND_POOL_CREATE_TRANSIENT_BIT, b->family };
+            vk_check(vkCreateCommandPool(device, &pci, nullptr, &b->pool), "async batch pool");
+            const VkCommandBufferAllocateInfo ai{ VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, nullptr,
+                                                  b->pool, VK_COMMAND_BUFFER_LEVEL_PRIMARY, 1 };
+            vk_check(vkAllocateCommandBuffers(device, &ai, &b->cmd), "async batch cmd");
+            const VkCommandBufferBeginInfo bi{ VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, nullptr,
+                                               VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT, nullptr };
+            vk_check(vkBeginCommandBuffer(b->cmd, &bi), "async batch begin");
+        }
+        record(b->cmd);
+        // (the same barrier as a submit of its own ends in: what the next record reads - a BLAS build
+        //  over the vertices just copied - sees this one's writes)
+        VkMemoryBarrier mb{ VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr, VK_ACCESS_MEMORY_WRITE_BIT,
+                            VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT };
+        vkCmdPipelineBarrier(b->cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+                             0, 1, &mb, 0, nullptr, 0, nullptr);
+        if (release) b->release.push_back(std::move(release));
+        std::lock_guard<std::mutex> lk(g_async_mu);
+        if (pending_as) { if (!b->as) b->as = pending_as; else b->pending.push_back(pending_as); g_async_as.insert(pending_as); }
+        for (uint64_t h : pending_bufs) { b->pending.push_back(h); g_async_as.insert(h); }
+        g_async_as_n = g_async_as.size();
+        return;
+    }
     AsyncOp op;
     op.release = std::move(release);
     op.as = pending_as;
@@ -107,6 +183,16 @@ void gpu_async_submit(VkDevice device, VkQueue queue, uint32_t queue_family,
     if (op.as) g_async_as.insert(op.as);
     for (uint64_t b : op.bufs) g_async_as.insert(b);
     g_async_as_n = g_async_as.size();
+    g_async.push_back(std::move(op));
+}
+
+void gpu_async_adopt(VkDevice device, VkFence fence, VkCommandPool pool, std::function<void()> release) {
+    (void)device;
+    AsyncOp op;
+    op.fence = fence;
+    op.pool = pool;
+    op.release = std::move(release);
+    std::lock_guard<std::mutex> lk(g_async_mu);
     g_async.push_back(std::move(op));
 }
 

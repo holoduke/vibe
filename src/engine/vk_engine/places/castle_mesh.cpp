@@ -178,6 +178,22 @@ void VulkanEngine::build_mesh_part_blas(std::vector<CastleMeshGpu>& parts) {
     const uint32_t shared_families[2] = { graphics_queue_family_, compute_queue_family_ };
     const VkSharingMode rt_sharing = compute_queue_distinct_
         ? VK_SHARING_MODE_CONCURRENT : VK_SHARING_MODE_EXCLUSIVE;
+    // ONE SUBMIT FOR ALL THE PARTS (2026-12-08, agent fps1). Each part used to get its own command pool,
+    // command buffer, scratch buffer, fence and vkQueueSubmit: a coast-road stretch of a few hundred parts
+    // spent 2.6 - 12.5 ms of the frame thread here (`+hw-remake-blas` in the [hitch] lines while driving).
+    // Now the parts' builds go into one command buffer with one scratch buffer (each build its own aligned
+    // slice of it, so they need no barrier between them), all their structures pending until its one fence.
+    // VIBE_BLAS_PER_PART=1: one submit per part, as before (to compare).
+    static const bool per_part = std::getenv("VIBE_BLAS_PER_PART") != nullptr;
+    struct Build {
+        VkAccelerationStructureGeometryKHR geom{};
+        VkAccelerationStructureBuildGeometryInfoKHR bgi{};
+        VkAccelerationStructureBuildRangeInfoKHR range{};
+        VkDeviceSize scratch_off = 0;
+    };
+    std::vector<Build> builds;
+    builds.reserve(parts.size());
+    VkDeviceSize scratch_total = 0;
     for (auto& g : parts) {
         if (g.blas || !g.mesh.vertex_buffer) continue;      // (no buffers: a place's part that is not in - state/place_stream.h)
         const uint32_t tri_count = g.mesh.index_count / 3;
@@ -232,6 +248,17 @@ void VulkanEngine::build_mesh_part_blas(std::vector<CastleMeshGpu>& parts) {
         ci.type = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;
         vk_check(g_rt.create_as(device_, &ci, nullptr, &g.blas), "castle mesh blas");
         bgi.dstAccelerationStructure = g.blas;
+        g.blas_addr = as_device_address(device_, g.blas);
+        if (!per_part) {
+            Build b;
+            b.geom = geom;
+            b.bgi = bgi;
+            b.range.primitiveCount = tri_count;
+            b.scratch_off = scratch_total;
+            scratch_total += (sizes.buildScratchSize + kAsScratchPad - 1) & ~(kAsScratchPad - 1);
+            builds.push_back(b);
+            continue;
+        }
 
         VkBuffer scratch = VK_NULL_HANDLE;
         VmaAllocation scratch_alloc = nullptr;
@@ -262,8 +289,46 @@ void VulkanEngine::build_mesh_part_blas(std::vector<CastleMeshGpu>& parts) {
             },
             [al, scratch, scratch_alloc]() { vmaDestroyBuffer(al, scratch, scratch_alloc); },
             (uint64_t)g.blas);
-        g.blas_addr = as_device_address(device_, g.blas);
     }
+    if (builds.empty()) return;
+    VkBuffer scratch = VK_NULL_HANDLE;
+    VmaAllocation scratch_alloc = nullptr;
+    {
+        VkBufferCreateInfo bci{};
+        bci.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+        bci.size = scratch_total + kAsScratchPad;
+        bci.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
+        bci.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+        VmaAllocationCreateInfo aci{};
+        aci.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
+        vk_check(vmaCreateBuffer(allocator_, &bci, &aci, &scratch, &scratch_alloc, nullptr), "mesh part blas scratch");
+    }
+    const VkDeviceAddress base = scratch_device_address(device_, scratch);
+    std::vector<uint64_t> pending;
+    pending.reserve(builds.size());
+    for (Build& b : builds) {
+        b.bgi.pGeometries = &b.geom;
+        b.bgi.scratchData.deviceAddress = base + b.scratch_off;
+        pending.push_back(uint64_t(b.bgi.dstAccelerationStructure));
+    }
+    const uint64_t first = pending.front();
+    pending.erase(pending.begin());
+    VmaAllocator al = allocator_;
+    gpu_async_submit(device_, graphics_queue_, graphics_queue_family_,
+        [&](VkCommandBuffer cb) {
+            // (in groups: the driver takes the infos as arrays)
+            constexpr size_t kGroup = 64;
+            std::vector<VkAccelerationStructureBuildGeometryInfoKHR> infos;
+            std::vector<const VkAccelerationStructureBuildRangeInfoKHR*> ranges;
+            for (size_t i = 0; i < builds.size(); i += kGroup) {
+                const size_t n = std::min(kGroup, builds.size() - i);
+                infos.clear(); ranges.clear();
+                for (size_t k = 0; k < n; ++k) { infos.push_back(builds[i + k].bgi); ranges.push_back(&builds[i + k].range); }
+                g_rt.cmd_build_as(cb, uint32_t(n), infos.data(), ranges.data());
+            }
+        },
+        [al, scratch, scratch_alloc]() { vmaDestroyBuffer(al, scratch, scratch_alloc); },
+        first, std::move(pending));
 }
 
 // Every static mesh part there is to draw or trace now: home's, and the site's while the
@@ -846,6 +911,7 @@ void VulkanEngine::PlaceStreamState::tick(VulkanEngine& E) {
             if (d > S.r_out) { give_back(E, P); break; }
             CPU_SCOPE("+place-load");
             bool any = false;
+            GpuAsyncBatch upload_batch(E.device_, E.graphics_queue_, E.graphics_queue_family_);      // (mesh.h: this frame's parts in one submit - 2026-12-08)
             while (P.next < P.parts.size() && budget > 0 && (no_time || !loaded_one || !fb.spent())) {
                 const size_t t = E.world_.meshes[size_t(P.lmi[P.next])].idx.size() / 3;
                 if (load_part(E, P, P.next)) { any = true; loaded_one = true; }

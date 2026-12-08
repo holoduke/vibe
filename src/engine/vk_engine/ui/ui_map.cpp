@@ -33,6 +33,7 @@
 #include "engine/vk_engine/ui/hud_style.h"
 
 #include "engine/airfield.h"
+#include "engine/cpu_prof.h"
 #include "engine/globe.h"
 #include "engine/highway.h"
 #include "engine/jobs.h"
@@ -92,10 +93,14 @@ struct Layer {
     Texture2D tex{};
     uint64_t id = 0;                   // ImTextureID
     bool hdr = false;                  // uploaded PQ-coded
+    // the next picture on its way to the card (not waited for - 2026-12-08): shown once the GPU has written it
+    Texture2D next_tex{};
+    std::shared_ptr<std::atomic<bool>> next_done;
+    bool next_hdr = false;
     std::shared_ptr<Bake> job;
     jobs::Group grp;
     bool ready() const { return id != 0; }
-    bool busy() const { return job != nullptr; }
+    bool busy() const { return job != nullptr || next_done != nullptr; }
 };
 
 struct MapState {
@@ -111,6 +116,8 @@ struct MapState {
     float open_t = 0.0f;
     // the pictures
     Layer overview, base, detail;      // (overview: the whole world, coarse - 2026-12-08)
+    struct Retired { int frames; Texture2D tex; uint64_t id; };
+    std::vector<Retired> retired;      // (pictures replaced: freed once the frames that may draw them are done)
     VkSampler sampler = VK_NULL_HANDLE;
     glm::vec2 detail_focus{1e9f};
     // the world's data
@@ -314,24 +321,49 @@ void VulkanEngine::map_destroy() {
         L->job.reset();
         if (L->id) { L->id = 0; }                    // (its descriptor set goes with ImGui's pool)
         if (L->tex.ok) destroy_texture_2d(device_, allocator_, L->tex);
+        if (L->next_tex.ok) destroy_texture_2d(device_, allocator_, L->next_tex);      // (shutdown: the device is idle)
+        L->next_done.reset();
     }
+    for (auto& r : M.retired) if (r.tex.ok) destroy_texture_2d(device_, allocator_, r.tex);
+    M.retired.clear();
     if (M.sampler) { vkDestroySampler(device_, M.sampler, nullptr); M.sampler = VK_NULL_HANDLE; }
 }
 
+// (2026-12-08, agent fps1) NOT WAITED FOR. It drained the whole GPU twice (vkDeviceWaitIdle for the old picture,
+// a queue wait for the new one's upload): 8 - 10 ms of the frame thread each time the detail layer moved on - every
+// second or so in flight, every few seconds driving (the `imgui` share of the [hitch] lines). Now the new picture is
+// uploaded without waiting and shown once the GPU has written it (map_swap_in); the old one is freed when the frames
+// that may still draw it are done. A layer is busy() - no new bake - while its picture is on its way.
 static void map_upload(VulkanEngine& E, Layer& L, VkDevice dev, VmaAllocator alloc, VkQueue q, uint32_t qf, VkSampler smp, bool hdr, float paper) {
     (void)E;
-    std::vector<uint8_t> px = L.px;
-    if (hdr) pq_code(px, paper);
-    if (L.id || L.tex.ok) {
-        vkDeviceWaitIdle(dev);              // (a frame on its way may still draw the old one; rare: a new picture)
-        if (L.id) ImGui_ImplVulkan_RemoveTexture(reinterpret_cast<VkDescriptorSet>(static_cast<uintptr_t>(L.id)));
-        L.id = 0;
-        if (L.tex.ok) destroy_texture_2d(dev, alloc, L.tex);
+    std::vector<uint8_t> px;
+    if (hdr) { px = L.px; pq_code(px, paper); }      // (SDR: uploaded from the layer's own pixels, no 4 MB copy)
+    const uint8_t* src = hdr ? px.data() : L.px.data();
+    static const bool wait_old = std::getenv("VIBE_MAP_UPLOAD_WAIT") != nullptr;      // VIBE_MAP_UPLOAD_WAIT=1: the old upload - the GPU drained, waited for (to compare)
+    if (wait_old) {
+        if (L.id || L.tex.ok) {
+            vkDeviceWaitIdle(dev);
+            if (L.id) ImGui_ImplVulkan_RemoveTexture(reinterpret_cast<VkDescriptorSet>(static_cast<uintptr_t>(L.id)));
+            L.id = 0;
+            if (L.tex.ok) destroy_texture_2d(dev, alloc, L.tex);
+        }
+        L.tex = upload_texture_from_pixels(dev, alloc, q, qf, src, L.w, L.h, VK_FORMAT_R8G8B8A8_UNORM, L.name, /*compress=*/false);
+        if (L.tex.ok) L.id = uint64_t(reinterpret_cast<uintptr_t>(ImGui_ImplVulkan_AddTexture(smp, L.tex.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)));
+        L.hdr = hdr;
+        return;
     }
-    L.tex = upload_texture_from_pixels(dev, alloc, q, qf, px.data(), L.w, L.h, VK_FORMAT_R8G8B8A8_UNORM, L.name, /*compress=*/false);
-    texture_upload_batch_sync(dev, alloc, q);
-    if (L.tex.ok) L.id = uint64_t(reinterpret_cast<uintptr_t>(ImGui_ImplVulkan_AddTexture(smp, L.tex.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)));
-    L.hdr = hdr;
+    L.next_done = std::make_shared<std::atomic<bool>>(false);
+    L.next_hdr = hdr;
+    L.next_tex = upload_texture_from_pixels_async(dev, alloc, q, qf, src, L.w, L.h, VK_FORMAT_R8G8B8A8_UNORM, L.name, L.next_done);
+}
+// The picture on its way, once written: in the layer's place; the old one retired.
+static void map_swap_in(MapState& M, Layer& L, VkSampler smp) {
+    if (!L.next_done || !L.next_done->load(std::memory_order_acquire)) return;
+    L.next_done.reset();
+    if (L.id || L.tex.ok) M.retired.push_back({ 8, L.tex, L.id });       // (the frames in flight and more: upkeep may run twice a frame with the full map open)
+    L.tex = L.next_tex; L.next_tex = Texture2D{};
+    L.id = L.tex.ok ? uint64_t(reinterpret_cast<uintptr_t>(ImGui_ImplVulkan_AddTexture(smp, L.tex.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL))) : 0;
+    L.hdr = L.next_hdr;
 }
 
 // Once a frame from both maps: the world's data looked at, bakes started and finished.
@@ -351,6 +383,7 @@ static void map_upkeep(VulkanEngine& E, MapState& M, float dt, float sea, glm::v
     // the world's data: every two seconds, is it still what the map was made from?
     M.sig_t += dt;
     if (M.sig_t > 2.0f && !M.base.busy() && !M.overview.busy()) {
+        CPU_SCOPE("+map-sig");
         M.sig_t = 0.0f;
         const uint64_t sig = world_signature(sea);
         if (sig != M.world_sig) {
@@ -381,6 +414,15 @@ static void map_upkeep(VulkanEngine& E, MapState& M, float dt, float sea, glm::v
         M.detail.b = b; M.detail.w = M.detail.h = 1024;
         start_bake(M.detail, b, 1024, 1024, sea, 9, M.areas);
     }
+    CPU_SCOPE("+map-swap");
+    // pictures written on the card: shown; replaced ones freed when no frame in flight can draw them
+    for (Layer* L : { &M.overview, &M.base, &M.detail }) map_swap_in(M, *L, M.sampler);
+    for (size_t i = 0; i < M.retired.size();) {
+        if (--M.retired[i].frames > 0) { ++i; continue; }
+        if (M.retired[i].id) ImGui_ImplVulkan_RemoveTexture(reinterpret_cast<VkDescriptorSet>(static_cast<uintptr_t>(M.retired[i].id)));
+        if (M.retired[i].tex.ok) destroy_texture_2d(dev, alloc, M.retired[i].tex);
+        M.retired[i] = M.retired.back(); M.retired.pop_back();
+    }
     // finished bakes: uploaded
     for (Layer* L : { &M.overview, &M.base, &M.detail }) {
         if (L->job && L->job->left.load(std::memory_order_acquire) == 0) {
@@ -389,9 +431,10 @@ static void map_upkeep(VulkanEngine& E, MapState& M, float dt, float sea, glm::v
             L->b = L->job->b; L->w = L->job->w; L->h = L->job->h;
             const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - L->job->t0).count();
             L->job.reset();
+            CPU_SCOPE("+map-upload");
             map_upload(E, *L, dev, alloc, q, qf, M.sampler, hdr, paper);
             log::infof("[map] %s: %d x %d px baked in %.0f ms (background)", L->name, L->w, L->h, ms);
-        } else if (L->ready() && L->hdr != hdr && !L->px.empty()) {
+        } else if (L->ready() && !L->next_done && L->hdr != hdr && !L->px.empty()) {
             map_upload(E, *L, dev, alloc, q, qf, M.sampler, hdr, paper);
         }
     }
@@ -649,6 +692,7 @@ void VulkanEngine::draw_minimap() {
     M.reach = wm::ease_reach(M.reach, wm::minimap_reach(mv, M.speed), dt);
 
     const bool home = globe::current().home;
+    CPU_SCOPE("+map-upkeep");
     map_upkeep(*this, M, dt, rt_.water_level, glm::vec2(eye.x, eye.z), home && M.reach < 260.0f, device_, allocator_, graphics_queue_, graphics_queue_family_,
                hdr_active_, std::max(80.0f, rt_.hdr_paper_nits));
     if (!game_.minimap || state_ != State::Playing || M.open || !home) return;

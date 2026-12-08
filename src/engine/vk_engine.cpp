@@ -776,25 +776,23 @@ void VulkanEngine::run(const RunOptions& opts) {
                 ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad;
             else
                 ImGui::GetIO().ConfigFlags &= ~ImGuiConfigFlags_NavEnableGamepad;
-            ImGui_ImplVulkan_NewFrame();
-            ImGui_ImplGlfw_NewFrame();
-            ImGui::NewFrame();
-            build_hud_ui();
-            mp_hud();
-            jeep_hud();
-            minigame_hud();                    // (a mini game's label, lights, places and results: places/race_game.cpp)
-            talk_hud();                        // (people/talk.cpp: the [E] TALK prompt; in a talk the letterbox, subtitles, choices)
+            { CPU_SCOPE("+ui-new"); ImGui_ImplVulkan_NewFrame(); ImGui_ImplGlfw_NewFrame(); ImGui::NewFrame(); }
+            { CPU_SCOPE("+ui-hud"); build_hud_ui(); }      // (the "+ui-*" scopes: which part of the UI a long `imgui` is - 2026-12-08)
+            { CPU_SCOPE("+ui-mp"); mp_hud(); }
+            { CPU_SCOPE("+ui-jeep"); jeep_hud(); }
+            { CPU_SCOPE("+ui-minigame"); minigame_hud(); }                    // (a mini game's label, lights, places and results: places/race_game.cpp)
+            { CPU_SCOPE("+ui-talk"); talk_hud(); }                        // (people/talk.cpp: the [E] TALK prompt; in a talk the letterbox, subtitles, choices)
             world_sound_hud();                 // (F9: the list of the world's sounds)
-            pilot_hud();                       // (an aircraft's HUD, or the prompt at one: pilot.cpp)
-            site_labels_hud();                 // the sites' names, from high up (sites.cpp)
+            { CPU_SCOPE("+ui-pilot"); pilot_hud(); }                       // (an aircraft's HUD, or the prompt at one: pilot.cpp)
+            { CPU_SCOPE("+ui-sites"); site_labels_hud(); }                 // the sites' names, from high up (sites.cpp)
             anim_debug_overlay();
             // First start after a shader or driver change: what is compiling, how far, how long
             // (loader_screen.cpp; from the background build queue, vk_pipelines.cpp).
             draw_compile_notice();
             hot::draw_notice();          // (engine/shader_hot.h: VIBE_HOT=1 - what was reloaded, or the compile error)
             loader_fade_draw_();               // (the loading screen fading away over the first frames: loader_screen.cpp)
-            build_map_ui();                    // the full map on M (ui/ui_map.cpp; over the HUD, under the menu and its fade)
-            build_menu_ui();
+            { CPU_SCOPE("+ui-map"); build_map_ui(); }                    // the full map on M (ui/ui_map.cpp; over the HUD, under the menu and its fade)
+            { CPU_SCOPE("+ui-menu"); build_menu_ui(); }
             // VIBE_TEST_SCALE_UI="300:0.72,600:0.5": the render scale changed at those frames from
             // here, where the menu changes it (in the middle of a frame: the targets
             // are re-allocated at the next frame, settings.cpp - rebuilt on the spot, as before 2026-11-23, the device was lost).
@@ -811,7 +809,7 @@ void VulkanEngine::run(const RunOptions& opts) {
                     if (*p == ',') ++p;
                 }
             }
-            ImGui::Render();
+            { CPU_SCOPE("+ui-render"); ImGui::Render(); }
         }
 
         // Frame body wrapped in a try/catch so any vk_check throw from a

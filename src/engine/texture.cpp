@@ -161,6 +161,8 @@ uint32_t mip_levels_for(int w, int h) {
 namespace {
 struct PendingUpload { VkCommandPool pool; VkBuffer buf; VmaAllocation alloc; };
 bool g_upload_batch = false;
+// Set by upload_texture_from_pixels_async: the upload is not waited for; this turns true when the GPU is done (2026-12-08).
+std::shared_ptr<std::atomic<bool>> g_upload_async_done;
 std::vector<PendingUpload> g_pending_uploads;
 VkDeviceSize g_pending_bytes = 0;
 void flush_pending(VkDevice device, VmaAllocator alloc, VkQueue queue) {
@@ -650,9 +652,18 @@ static Texture2D upload_rgba8_core(VkDevice device, VmaAllocator alloc,
                      .pWaitDstStageMask = nullptr,
                      .commandBufferCount = 1, .pCommandBuffers = &cb,
                      .signalSemaphoreCount = 0, .pSignalSemaphores = nullptr };
-    vk_check(vkQueueSubmit(queue, 1, &si, VK_NULL_HANDLE), "tex submit");
+    VkFence async_fence = VK_NULL_HANDLE;
+    if (g_upload_async_done) {
+        const VkFenceCreateInfo fci{ VK_STRUCTURE_TYPE_FENCE_CREATE_INFO, nullptr, 0 };
+        vk_check(vkCreateFence(device, &fci, nullptr, &async_fence), "tex async fence");
+    }
+    vk_check(vkQueueSubmit(queue, 1, &si, async_fence), "tex submit");
     const auto t_sub = std::chrono::steady_clock::now();
-    if (g_upload_batch) {
+    if (async_fence) {
+        // (not waited for: mesh.h gpu_async_adopt frees the pool and the staging once the fence signals, and says so)
+        auto done = g_upload_async_done;
+        gpu_async_adopt(device, async_fence, pool, [alloc, stage_buf, stage_alloc, done]() { vmaDestroyBuffer(alloc, stage_buf, stage_alloc); done->store(true); });
+    } else if (g_upload_batch) {
         g_pending_uploads.push_back({ pool, stage_buf, stage_alloc });
         g_pending_bytes += bytes;
         if (g_pending_bytes > (VkDeviceSize(768) << 20)) flush_pending(device, alloc, queue);   // cap staging RAM
@@ -870,6 +881,16 @@ Texture2D upload_texture_from_pixels(VkDevice device, VmaAllocator alloc,
     // math, and upload_rgba8_core leaves them zero.
     r.width  = w;
     r.height = h;
+    return r;
+}
+
+Texture2D upload_texture_from_pixels_async(VkDevice device, VmaAllocator alloc, VkQueue queue, uint32_t qf,
+                                           const unsigned char* pixels, int w, int h, VkFormat format,
+                                           const char* label, std::shared_ptr<std::atomic<bool>> done) {
+    g_upload_async_done = std::move(done);
+    Texture2D r = upload_texture_from_pixels(device, alloc, queue, qf, pixels, w, h, format, label, /*compress=*/false);
+    if (!r.ok && g_upload_async_done) g_upload_async_done->store(true);      // (nothing to wait for)
+    g_upload_async_done.reset();
     return r;
 }
 
