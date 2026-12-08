@@ -109,6 +109,7 @@ static bool in_shoreside(float x, float z) {
     if (x > 2080.0f - 12.0f && x < 2220.0f + 12.0f && z > 2600.0f - 12.0f && z < 2820.0f + 12.0f) return true;      // (and its shoreface, place beach_shore 2026-12-07: clear rocks 12)
     if (x > 1932.0f - 24.0f && x < 1954.0f + 24.0f && z > 2628.0f - 24.0f && z < 2656.0f + 24.0f) return true;      // (and Shoreside's car park's north end, place shoreside_park 2026-12-07: woods 24, blend 20)
     if (x > 2018.0f - 45.0f && x < 2165.0f + 45.0f && z > 2617.0f - 45.0f && z < 2803.0f + 45.0f) return true;
+    if (x > 1951.2f - 2.0f && x < 1990.0f + 2.0f && z > 2664.45f - 2.0f && z < 2669.55f + 2.0f) return true;      // (and the ground under the beach's way down, place beach_stairway 2026-12-08: a sink, no claims)
     return x > 1862.0f - 45.0f && x < 1970.0f + 45.0f && z > 2655.0f - 45.0f && z < 2775.0f + 45.0f;
 }
 

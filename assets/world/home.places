@@ -196,6 +196,16 @@ place beach_shore
   clear props 2
   ground feature beach_shore
 
+# ... and under the way down to it - the plank path from the car park and the upper half of the timber stairway
+# (make_beach.py stairway) - the ground lies 35 cm lower (2026-12-08, the owner: "at the top of the stairs, terrain
+# is coming through the stairs"): the quarter's terrace holds the bench at 48.5 m over the stair head (its blend
+# runs 28 m out) and the treads were laid on a line 10 - 15 cm over it, the plank path 2 cm - the ground as drawn,
+# its relief and grit, came up through both. The ground AS DRAWN under a walk is under its boards (the walk is
+# the place's, the ground the level's: a sink, as under the paving). Feathered over 1.3 m beside the stairs.
+place beach_stairway
+  shape rect 1951.2 2664.45 1990 2669.55
+  ground sink 0.35 feather -1.6 -0.3
+
 # The road works depot (engine/works_depot.h; tools/works/make_depot.py; the repair teams: npc/works.h):
 # a yard on a terrace in the hollow east of the south highway, 300 m south of the interchange. Its road
 # comes in from the west (highway.cpp), so the terrace gives way sooner there.
