@@ -380,7 +380,7 @@ TEST_CASE("the beach bar's tracks: the index file names one for every slot, and 
         if (!bp::parse_track(line.c_str(), t)) continue;
         seen |= 1 << int(t.slot); bpms[t.slot] = t.true_bpm();
         CHECK(!t.title.empty());
-        CHECK(t.seconds() >= 75.0); CHECK(t.seconds() <= 185.0);
+        CHECK(t.seconds() >= 75.0); CHECK(t.seconds() <= 300.0);  // (the day's lounge track is ~220 s: 28 MB of PCM, held only near the bar)
         CHECK(std::abs(t.true_bpm() - double(t.bpm)) < 0.6);       // the samples have the tempo the index says
         CHECK(std::ifstream(std::string(VIBE_SOURCE_DIR "/assets/music/") + t.file, std::ios::binary).good());
         // the place in the loop follows the clock everybody shares, and wraps

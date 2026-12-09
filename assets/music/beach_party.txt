@@ -1,7 +1,7 @@
-# The beach bar's music through the day and the evening (tools/music/make_party_music.py made every note: nothing recorded, nothing copied).
+# The beach bar's music through the day and the evening (the evening's: tools/music/make_party_music.py made every note, nothing recorded, nothing copied; the day's: a finished song made a loop by tools/music/bar_day_track.py).
 # track <slot> <file> <true bpm> <bars> <lead samples> <loop samples> <rate> <channels> <title>
 #   the game plays samples [lead, lead + loop) of the file round and round; beat phase = (pos - lead) / rate * bpm / 60, bar = 4 beats
-track day low_tide_bossa.wav 102.0000 36 7200 2032941 24000 1 Low Tide Bossa
+track day lounge_day.ogg 117.9952 108 16000 7029440 32000 2 Generated Lounge Track
 track sunset amber_hour.ogg 83.3333 48 16000 4423680 32000 2 Amber Hour
 track tropical papaya_parade.ogg 107.1429 64 16000 4587520 32000 2 Papaya Parade
 track funk boardwalk_strut.ogg 117.1875 64 16000 4194304 32000 2 Boardwalk Strut
@@ -9,7 +9,9 @@ track house undertow.ogg 123.4568 72 16000 4478976 32000 2 Undertow
 track closing last_lantern.ogg 71.4286 40 16000 4300800 32000 2 Last Lantern
 #
 # What each is, measured (nobody listened):
-#   low_tide_bossa as a loop (the file unchanged, 2052141 samples): the step at the wrap -15.8 dB re RMS, but the loop's last half second is -6.1 dB re RMS and its first -0.8 dB - the file's 1.2 s fade-out begins 0.70 s before the loop's end and no tail comes round: NOT seamless, the player should cross-fade about 1 s over the wrap
+#   lounge_day: the day's lounge track (tools/music/bar_day_track.py from lounge_a.mp3), 219.7 s, 108 bars at 117.9952 bpm, peak -2.9 dBFS, RMS -16.5 dBFS, energy below 200 Hz 80 %, above 2 kHz 1 %, centre of the spectrum 204 Hz, left/right correlation 0.93
+#   lounge_day beat: an onset autocorrelation of the loop finds 117.6 bpm; the loop ends where its next two bars sound most like its first two (similarity 0.958) and that bar is laid over its first
+#   lounge_day file: 3299462 bytes Ogg Vorbis, 32000 Hz, 2 channels, 7077440 samples (asked 7077440), coding error -23.0 dB under the signal; the cut: a step of -25.8 dB re RMS at the wrap (the loop's 99.9th percentile step -0.3 dB), 50 ms either side of it 6.8 dB apart; the half second after the loop against its first: correlation 0.9975
 #   amber_hour: 138.2 s, 48 bars at 83.3333 bpm, peak -2.1 dBFS, RMS -16.5 dBFS, energy below 200 Hz 21 %, 200 Hz - 2 kHz 78 %, above 1 %, centre of the spectrum 420 Hz, left/right correlation 0.78, DC 0.00005; A major
 #   amber_hour beat: the onsets folded at the beat peak 13.2 ms from the grid (2.4 x the mean), strongest beat of the bar 0.02; an onset autocorrelation finds 176.5 bpm (x 0.5 = 88.2); 60 kicks, none more than 0.00 ms off the half-beat grid, in the mix the level rises fastest 10.4 ms after a kick (median; 90 % within 14.0 ms)
 #   amber_hour file: 1702685 bytes Ogg Vorbis, 32000 Hz, 2 channels, 4471680 samples (asked 4471680); read back: 0 samples off the source, coding error -26.6 dB under the signal; the cut: a step of -17.5 dB re RMS at the wrap (the step the uncut signal makes there -17.5 dB; the loop's 99.9th percentile step -0.6 dB), worst step in the 20 ms across it -5.2 dB; the second after the loop against its first second: correlation 1.0000

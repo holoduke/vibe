@@ -459,13 +459,17 @@ if __name__ == '__main__':
         for l in notes[S.name]: print('PARTY', l[4:])
         table.append((S.name, m['bpm'], m['cen'], m['low'], m['high'], m['corr'], m['len'], size))
         sys.stdout.flush()
-    dl, di = day_track()
+    # (the day slot is tools/music/bar_day_track.py's since 2026-12-10: its line and notes are kept as they are;
+    #  the old bossa is the day track only when no other file holds the slot)
+    day_other = [k for k, v in tracks.items() if v.split()[1] == 'day' and k != 'low_tide_bossa']
+    dl, di = day_track() if not day_other else (None, None)
     if dl: tracks['low_tide_bossa'] = dl; notes['low_tide_bossa'] = ['#   ' + di]; print('PARTY', di)
+    elif day_other: tracks.pop('low_tide_bossa', None); notes.pop('low_tide_bossa', None)
     with open(index, 'w', newline='\n') as f:
-        f.write('# The beach bar\'s music through the day and the evening (tools/music/make_party_music.py made every note: nothing recorded, nothing copied).\n')
+        f.write('# The beach bar\'s music through the day and the evening (the evening\'s: tools/music/make_party_music.py made every note, nothing recorded, nothing copied; the day\'s: a finished song made a loop by tools/music/bar_day_track.py).\n')
         f.write('# track <slot> <file> <true bpm> <bars> <lead samples> <loop samples> <rate> <channels> <title>\n')
         f.write('#   the game plays samples [lead, lead + loop) of the file round and round; beat phase = (pos - lead) / rate * bpm / 60, bar = 4 beats\n')
-        order = ['low_tide_bossa'] + [fn.__name__ for _, fn in songs]
+        order = ['low_tide_bossa'] + day_other + [fn.__name__ for _, fn in songs]
         names = {'amber': 'amber_hour', 'papaya': 'papaya_parade', 'strut': 'boardwalk_strut', 'undertow': 'undertow', 'lantern': 'last_lantern'}
         order = [names.get(o, o) for o in order]
         for o in order:

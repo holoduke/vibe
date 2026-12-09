@@ -2,12 +2,13 @@
 // has the rules, tests/test_beach.cpp [beach] holds them).
 //
 // What plays: the track of the hour (beachparty::slot_at over the clock the beach's people keep): by day the
-// lounge bossa, quiet; from a quarter to seven the DJ's set - sunset, tropical, funk, house - loud; the last
-// hour slow; nothing once the bar is closed. In the rain the stage is not played from: the lounge track stays.
+// lounge track (relaxed electronic jazz house, quiet, and quieter away from the bar); from a quarter to seven the
+// DJ's set - sunset, tropical, funk, house - loud; the last hour slow; nothing once the bar is closed. In the rain the stage is not played from: the lounge track stays.
 // The tracks are tools/music/make_party_music.py's (every note synthesised; assets/music/beach_party.txt names
 // them, their tempo and their loop in samples) - stereo OGG files, decoded on a worker when they are needed
-// (this track, and the next one a minute before its hour) and let go again; the day's track is the mono WAV
-// of the second pass.
+// (this track, and the next one a minute before its hour) and let go again. The day's track (2026-12-10) is a
+// generated lounge track made a seamless stereo OGG loop by tools/music/bar_day_track.py; the old mono WAV of the
+// second pass is the fallback when the index is missing.
 //
 // How it is heard: TWO streams of the spatialiser, one from each of the stage's speakers (the file's left
 // channel from the east one, its right from the west one) - loudness by distance (full on the dance floor,
@@ -122,6 +123,7 @@ struct Music {
     uint32_t snd[2] = { 0, 0 };
     bp::Deck deck;
     float fade = 0.0f;             // in and out with the distance
+    float lounge = 1.0f;           // the day track's own fall-off away from the bar (1 = none)
     double local_s = 0.0, check_t = 0.0;
     BeachPartyNow now;
 };
@@ -239,6 +241,12 @@ void beach_music_tick(WorldSound* ws, bool there, glm::vec3 place, glm::vec3 eye
     // ---- the two streams
     const bool audible = d < kShape.hear_m + 15.0f && (S.deck.a != bp::Off || S.deck.fading);
     S.fade = glm::clamp(S.fade + (audible ? dt : -dt) / 2.0f, 0.0f, 1.0f);
+    {   // THE LOUNGE TRACK STAYS AT THE BAR (2026-12-10): by day the music is for the bar's guests - beyond 18 m of the
+        // speakers it sinks a further 8 dB by 60 m (on top of the shape every track has); the DJ's set carries as before.
+        const float k = glm::clamp((d - 18.0f) / 42.0f, 0.0f, 1.0f);
+        const float want = S.deck.a == bp::Day && !S.deck.fading ? std::pow(10.0f, -8.0f * k / 20.0f) : 1.0f;
+        S.lounge += (want - S.lounge) * glm::clamp(dt / 1.0f, 0.0f, 1.0f);
+    }
     const Loaded* A = S.deck.a != bp::Off && S.loaded[S.deck.a] ? S.loaded[S.deck.a].get() : nullptr;
     const Loaded* B = S.deck.b != bp::Off && S.loaded[S.deck.b] ? S.loaded[S.deck.b].get() : nullptr;
     auto frames_at = [&](const Loaded* L) { return L ? double(bp::loop_pos(clock, L->t)) : 0.0; };
@@ -268,7 +276,7 @@ void beach_music_tick(WorldSound* ws, bool there, glm::vec3 place, glm::vec3 eye
     }
     if (S.snd[0]) {
         for (int c = 0; c < 2; ++c)
-            ws->stream_update(S.snd[c], place + glm::vec3(c == 0 ? kSpeakerHalf : -kSpeakerHalf, 0.0f, 0.0f), glm::vec3(0.0f), kLevel * 0.7071f * S.deck.level() * S.fade);
+            ws->stream_update(S.snd[c], place + glm::vec3(c == 0 ? kSpeakerHalf : -kSpeakerHalf, 0.0f, 0.0f), glm::vec3(0.0f), kLevel * 0.7071f * S.deck.level() * S.fade * S.lounge);
         // where the playing track should be by the clock: looked at every two seconds (a stream runs by the sound card's clock)
         if (A && clock > S.check_t && !S.deck.fading) {
             S.check_t = clock + 2.0;
