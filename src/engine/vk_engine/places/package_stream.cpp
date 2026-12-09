@@ -820,6 +820,10 @@ void VulkanEngine::pkg_stream_poll() {
                         auto drawn_by = [&](const std::vector<place_package::DrawRef>& dr) { for (const auto& r : dr) if (r.stream == int(si) && (r.set == "*" || r.set == it.set)) return true; return false; };
                         for (size_t l = 0; l < pk.levels.size(); ++l) if (drawn_by(pk.levels[l].draw)) mask |= 1u << l;
                         for (size_t l = 0; l < pk.details.size(); ++l) if (drawn_by(pk.details[l].draw)) mask |= 1u << (8 + l);
+                        // (said, not silent: a group no level draws is in memory and never seen; one with no material line is grey)
+                        static int told = 0;
+                        if (mask == 0 && told < 24) { ++told; log::warnf("[packages] %s: the group %s.%s of %s is drawn by no level or detail line - never shown", pk.id.c_str(), it.set.c_str(), it.mat.c_str(), M.file.c_str()); }
+                        if (!it.mt && told < 24) { ++told; log::warnf("[packages] %s: the group %s.%s of %s has no material line - drawn grey", pk.id.c_str(), it.set.c_str(), it.mat.c_str(), M.file.c_str()); }
                     }
                     T.building.push_back({ one[0], mask, it.car, it.mat == "s_paint", it.night >= 0 ? it.night : it.mt ? it.mt->night : 0, glm::vec3(one[0].emissive), it.night >= 0 ? it.night_v : it.mt ? it.mt->night_v : glm::vec3(0.0f) });
                     if (it.design >= 0) { auto& B = T.building.back(); B.design = it.design; B.mirror = it.mirror; B.role = it.role; B.mat = it.mat; }

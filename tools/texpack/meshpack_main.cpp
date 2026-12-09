@@ -52,11 +52,13 @@ int main(int argc, char** argv) {
     const auto t0 = std::chrono::steady_clock::now();
     std::vector<meshpack::SoupGroup> text, back;
     int dec[8];
-    if (!meshpack::read_text(in.c_str(), text) || !meshpack::text_decimals(in.c_str(), dec)) {
+    int parts = 0;      // (a model in parts: the first part's count goes into its packed copy)
+    if (!meshpack::read_text(in.c_str(), text, &parts) || !meshpack::text_decimals(in.c_str(), dec)) {
         std::fprintf(stderr, "vibe_meshpack: cannot read %s\n", in.c_str());
         return 1;
     }
-    if (!meshpack::write_packed(out.c_str(), text, dec)) { std::fprintf(stderr, "vibe_meshpack: cannot write %s\n", out.c_str()); return 1; }
+    if (std::string why; !meshcook::parts_whole(in.c_str(), &why)) { std::fprintf(stderr, "vibe_meshpack: %s\n", why.c_str()); return 1; }
+    if (!meshpack::write_packed(out.c_str(), text, dec, parts)) { std::fprintf(stderr, "vibe_meshpack: cannot write %s\n", out.c_str()); return 1; }
     const auto t1 = std::chrono::steady_clock::now();
     if (!meshpack::read_packed(out.c_str(), back) || back.size() != text.size()) { std::fprintf(stderr, "vibe_meshpack: %s does not read back\n", out.c_str()); return 1; }
     const auto t2 = std::chrono::steady_clock::now();

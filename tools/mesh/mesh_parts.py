@@ -12,6 +12,7 @@
 #
 # An existing file is cut the same way by tools/mesh/split_mesh.pl.
 import os
+import shutil
 
 LIMIT = 40 * 1024 * 1024
 
@@ -42,6 +43,14 @@ class MeshParts:
 
     def close(self):
         self.f.close()
+        # A model in parts SAYS HOW MANY in its first line ("parts <n>", src/game/mesh_pack.h): a part that
+        # goes missing later is then reported by the game and refused by the tests, not read as a smaller model.
+        if self.part > 1:
+            tmp = self.path + '.tmp'
+            with open(tmp, 'w', newline='\n') as o, open(self.path, 'r', newline='\n') as i:
+                o.write('parts %d\n' % self.part)
+                shutil.copyfileobj(i, o, 1 << 22)
+            os.replace(tmp, self.path)
         k = self.part + 1
         while os.path.exists(part_path(self.path, k)):
             os.remove(part_path(self.path, k))

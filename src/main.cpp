@@ -1,6 +1,7 @@
 #include "engine/crash_handler.h"
 #include "engine/log.h"
 #include "engine/vk_engine.h"
+#include "game/mesh_pack.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -74,6 +75,7 @@ int main(int argc, char** argv) {
     if (!parse_args(argc, argv, args)) return 2;
 
     vibe::log::open(args.log_path);
+    vibe::game::meshcook::set_report([](const char* line) { vibe::log::errorf("[mesh] %s", line); });      // (a model with a part missing: game/mesh_pack.h)
     vibe::crash::install();
     vibe::crash::hang_watchdog();
     vibe::log::infof("Vibe startup (argc=%d)", argc);

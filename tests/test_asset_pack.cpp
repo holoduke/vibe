@@ -277,3 +277,87 @@ TEST_CASE("mesh parts: x.mesh goes on in x.2.mesh, read as one model; the key co
     meshcook::Key k0;
     CHECK_FALSE(meshcook::source_key(p1.c_str(), k0));
 }
+
+// THE FIRST PART SAYS HOW MANY (mesh_pack.h): a part that goes missing is told, not read as a smaller model.
+TEST_CASE("mesh parts: the first part names their number - a missing part is told, a stale one not read", "[asset_pack][mesh_cook]") {
+    const std::string p1 = tmp_file("vibe_test_named.mesh"), p2 = meshcook::part_path(p1.c_str(), 2), p3 = meshcook::part_path(p1.c_str(), 3);
+    auto put = [](const std::string& f, const char* head, const char* name) {
+        FILE* fp = std::fopen(f.c_str(), "w");
+        REQUIRE(fp);
+        std::fprintf(fp, "%smesh %s 1\n", head, name);
+        for (int k = 0; k < 3; ++k) std::fprintf(fp, "%.4f 0.0000 %.4f 0.000 1.000 0.000 0.0000 0.0000\n", double(k), double(k == 1 ? 1.0f : 0.0f));
+        std::fclose(fp);
+    };
+    std::filesystem::remove(p2); std::filesystem::remove(p3);
+    std::vector<meshpack::SoupGroup> soup;
+    std::string why;
+    // one file, no count: whole
+    put(p1, "", "one");
+    CHECK(meshcook::parts_whole(p1.c_str(), &why));
+    // two files and the first does not say so: told (the writers put the count there)
+    put(p2, "", "two");
+    CHECK_FALSE(meshcook::parts_whole(p1.c_str(), &why));
+    CHECK(why.find("parts 2") != std::string::npos);
+    // named and there: whole, read as one, and the count comes back
+    put(p1, "parts 2\n", "one");
+    CHECK(meshcook::parts_whole(p1.c_str(), &why));
+    int named = 0;
+    REQUIRE(meshpack::read_text(p1.c_str(), soup, &named));
+    CHECK(named == 2); CHECK(soup.size() == 1);
+    REQUIRE(meshpack::read_any(p1.c_str(), soup));
+    CHECK(soup.size() == 2);
+    // a stale third part is not more of the model
+    put(p3, "", "three");
+    REQUIRE(meshpack::read_any(p1.c_str(), soup));
+    CHECK(soup.size() == 2);
+    CHECK(meshcook::parts_whole(p1.c_str(), &why));
+    std::filesystem::remove(p3);
+    // THE CASE OF 2026-12-09: the second part deleted. What is left still loads, and it is told.
+    std::filesystem::remove(p2);
+    REQUIRE(meshpack::read_any(p1.c_str(), soup));
+    CHECK(soup.size() == 1);
+    CHECK_FALSE(meshcook::parts_whole(p1.c_str(), &why));
+    CHECK(why.find("INCOMPLETE") != std::string::npos);
+    // the packed copy carries the count (a release has no text)
+    const std::string packed = meshpack::packed_path(p1.c_str());
+    int dec[8];
+    REQUIRE(meshpack::read_text(p1.c_str(), soup, &named));
+    REQUIRE(meshpack::text_decimals(p1.c_str(), dec));
+    REQUIRE(meshpack::write_packed(packed.c_str(), soup, dec, named));
+    std::filesystem::remove(p1);
+    named = 0;
+    REQUIRE(meshpack::read_packed(packed.c_str(), soup, &named));
+    CHECK(named == 2); CHECK(soup.size() == 1);
+    CHECK_FALSE(meshcook::parts_whole(p1.c_str(), &why));
+    std::filesystem::remove(packed);
+}
+
+// EVERY MODEL OF THE REPOSITORY IS WHOLE: a model in parts has all the parts its first part names, and no part
+// file lies about without a first part that counts it.
+TEST_CASE("mesh parts: every model under assets has all its parts", "[asset_pack][mesh_cook]") {
+    namespace fs = std::filesystem;
+    int models = 0, in_parts = 0;
+    for (const fs::directory_entry& e : fs::recursive_directory_iterator(VIBE_SOURCE_DIR "/assets")) {
+        if (!e.is_regular_file() || e.path().extension() != ".mesh") continue;
+        const std::string f = e.path().generic_string();
+        // ("x.2.mesh": a part - its model is checked through "x.mesh", which must be there and count it)
+        const std::string stem = e.path().stem().string();
+        const size_t dot = stem.rfind('.');
+        const bool part = dot != std::string::npos && dot + 1 < stem.size() && stem.find_first_not_of("0123456789", dot + 1) == std::string::npos;
+        INFO(f);
+        if (part) {
+            const std::string first = (e.path().parent_path() / (stem.substr(0, dot) + ".mesh")).generic_string();
+            CHECK(fs::exists(first));
+            continue;
+        }
+        std::string why;
+        const bool whole = meshcook::parts_whole(f.c_str(), &why);
+        INFO(why);
+        CHECK(whole);
+        ++models;
+        meshcook::Key k;
+        if (meshcook::source_key(f.c_str(), k) && k.parts > 1) ++in_parts;
+    }
+    CHECK(models > 50);
+    CHECK(in_parts >= 3);      // (the launch site, the service station, the beach)
+}

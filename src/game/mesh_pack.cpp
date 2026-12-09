@@ -16,6 +16,7 @@ namespace vibe::game::meshpack {
 
 namespace {
 constexpr char kMagic[4] = { 'P', 'M', 'S', '1' };
+constexpr char kPartsMagic[4] = { 'P', 'R', 'T', '1' };
 constexpr size_t kStride = 8 * sizeof(int32_t);
 
 struct Key { int32_t q[8]; bool operator==(const Key& o) const { return std::memcmp(q, o.q, sizeof(q)) == 0; } };
@@ -29,12 +30,16 @@ struct KeyHash {
 double pow10i(int d) { double s = 1.0; for (int i = 0; i < d; ++i) s *= 10.0; return s; }
 }  // namespace
 
-bool read_text(const char* path, std::vector<SoupGroup>& out) {
+bool read_text(const char* path, std::vector<SoupGroup>& out, int* parts) {
     out.clear();
+    if (parts) *parts = 0;
     FILE* fp = std::fopen(path, "r");
     if (!fp) return false;
     char name[32];
     int tris = 0;
+    // (a model in parts: "parts <n>" is the first part's first line - mesh_pack.h. A file that
+    // begins with "mesh" gives its 'm' back to the stream.)
+    if (int n = 0; std::fscanf(fp, " parts %d", &n) == 1 && parts) *parts = n;
     while (std::fscanf(fp, " mesh %31s %d", name, &tris) == 2) {
         SoupGroup g;
         g.name = name;
@@ -57,7 +62,7 @@ bool text_decimals(const char* path, int dec[8]) {
     char line[512];
     bool any = false;
     while (std::fgets(line, sizeof(line), fp)) {
-        if (std::strncmp(line, "mesh", 4) == 0) continue;
+        if (std::strncmp(line, "mesh", 4) == 0 || std::strncmp(line, "parts", 5) == 0) continue;
         int col = 0;
         for (char* p = line; *p && col < 8;) {
             while (*p == ' ' || *p == '\t') ++p;
@@ -78,7 +83,7 @@ bool text_decimals(const char* path, int dec[8]) {
     return any;
 }
 
-bool write_packed(const char* path, const std::vector<SoupGroup>& groups, const int dec_in[8]) {
+bool write_packed(const char* path, const std::vector<SoupGroup>& groups, const int dec_in[8], int parts) {
     int dec[8];
     for (int c = 0; c < 8; ++c) dec[c] = dec_in[c] < 0 ? 0 : dec_in[c] > 6 ? 6 : dec_in[c];
     // A column whose largest value does not fit an int32 at its precision loses a decimal.
@@ -122,6 +127,8 @@ bool write_packed(const char* path, const std::vector<SoupGroup>& groups, const 
         put(vb.data(), vb.size());
         put(ib.data(), ib.size());
     }
+    // (a model in parts: how many, after the groups - an older reader stops before it)
+    if (parts > 0) { put(kPartsMagic, 4); put32(uint32_t(parts)); }
     const std::string tmp = std::string(path) + ".tmp";
     FILE* fp = std::fopen(tmp.c_str(), "wb");
     if (!fp) return false;
@@ -133,8 +140,9 @@ bool write_packed(const char* path, const std::vector<SoupGroup>& groups, const 
     return ok;
 }
 
-bool read_packed(const char* path, std::vector<SoupGroup>& out) {
+bool read_packed(const char* path, std::vector<SoupGroup>& out, int* parts) {
     out.clear();
+    if (parts) *parts = 0;
     FILE* fp = std::fopen(path, "rb");
     if (!fp) return false;
     std::vector<uint8_t> blob;
@@ -176,6 +184,10 @@ bool read_packed(const char* path, std::vector<SoupGroup>& out) {
         }
         out.push_back(std::move(g));
     }
+    if (char pm[4]; parts && get(pm, 4) && std::memcmp(pm, kPartsMagic, 4) == 0) {
+        uint32_t n = 0;
+        if (get32(n) && n < 64u) *parts = int(n);
+    }
     return true;
 }
 
@@ -188,17 +200,19 @@ std::string packed_path(const char* text_path) {
 }
 
 namespace {
-bool read_one(const char* text_path, std::vector<SoupGroup>& out) {
+bool read_one(const char* text_path, std::vector<SoupGroup>& out, int* parts = nullptr) {
     std::error_code ec;
-    if (std::filesystem::exists(text_path, ec)) return read_text(text_path, out);
-    return read_packed(packed_path(text_path).c_str(), out);
+    if (std::filesystem::exists(text_path, ec)) return read_text(text_path, out, parts);
+    return read_packed(packed_path(text_path).c_str(), out, parts);
 }
 }  // namespace
 
-// (a source in parts - "x.mesh", "x.2.mesh", ... : mesh_pack.h "cooked models" - is read as one)
+// (a source in parts - "x.mesh", "x.2.mesh", ... : mesh_pack.h "cooked models" - is read as one,
+// no more parts than the first one names. A part that is missing: meshcook::parts_whole says so.)
 bool read_any(const char* text_path, std::vector<SoupGroup>& out) {
-    if (!read_one(text_path, out)) return false;
-    for (int part = 2; part < 64; ++part) {
+    int named = 0;
+    if (!read_one(text_path, out, &named)) return false;
+    for (int part = 2; part < (named > 0 ? named + 1 : 64); ++part) {
         std::vector<SoupGroup> more;
         if (!read_one(meshcook::part_path(text_path, part).c_str(), more)) break;
         for (SoupGroup& g : more) out.push_back(std::move(g));
@@ -236,6 +250,53 @@ bool source_key(const char* text_path, Key& out) {
         ++out.parts;
     }
     return out.parts > 0;
+}
+
+namespace {
+// What the first part says: the text's first line, a packed copy's last 8 bytes. 0: it does not say.
+int named_parts(const char* text_path) {
+    std::error_code ec;
+    int n = 0;
+    if (std::filesystem::exists(text_path, ec)) {
+        if (FILE* fp = std::fopen(text_path, "r")) { if (std::fscanf(fp, " parts %d", &n) != 1) n = 0; std::fclose(fp); }
+        return n;
+    }
+    if (FILE* fp = std::fopen(meshpack::packed_path(text_path).c_str(), "rb")) {
+        char tail[8];
+        if (_fseeki64(fp, -8, SEEK_END) == 0 && std::fread(tail, 1, 8, fp) == 8 && std::memcmp(tail, "PRT1", 4) == 0) {
+            uint32_t u = 0; std::memcpy(&u, tail + 4, 4);
+            if (u < 64u) n = int(u);
+        }
+        std::fclose(fp);
+    }
+    return n;
+}
+void (*g_report)(const char*) = nullptr;
+}  // namespace
+
+bool parts_whole(const char* text_path, std::string* why) {
+    Key k;
+    if (!source_key(text_path, k)) return true;
+    const int named = named_parts(text_path);
+    if (named == 0 && k.parts <= 1) return true;
+    if (named > 0 && int(k.parts) >= named) return true;      // (parts beyond the number are not read: read_any)
+    if (why) {
+        char b[600];
+        if (named > 0)
+            std::snprintf(b, sizeof(b), "%s names %d parts and only %u are there: THE MODEL IS INCOMPLETE - %s is missing (deleted, or not shipped)",
+                          text_path, named, k.parts, part_path(text_path, int(k.parts) + 1).c_str());
+        else
+            std::snprintf(b, sizeof(b), "%s goes on in %u more file(s) and does not say so: its first line must be \"parts %u\" (tools/mesh/split_mesh.pl writes it)",
+                          text_path, k.parts - 1, k.parts);
+        *why = b;
+    }
+    return false;
+}
+
+void set_report(void (*fn)(const char*)) { g_report = fn; }
+void report(const char* line) {
+    if (g_report) g_report(line);
+    else std::fprintf(stderr, "%s\n", line);
 }
 
 std::string cooked_path(const char* text_path) {

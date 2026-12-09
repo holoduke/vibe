@@ -929,6 +929,8 @@ std::vector<MeshGroup> load_mesh_groups(const char* path) {
     auto took = [&] { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count(); };
     meshcook::Key key;
     const bool keyed = !no_cache && meshcook::source_key(path, key);
+    // (a model in parts with a part gone is said at EVERY load - it would otherwise read as a smaller model: mesh_pack.h)
+    if (std::string why; !meshcook::parts_whole(path, &why)) meshcook::report(why.c_str());
     const std::string cooked = meshcook::cooked_path(path);
     if (keyed) {
         std::vector<meshcook::Group> cg;

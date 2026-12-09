@@ -23,14 +23,16 @@ struct SoupGroup {
 
 // The text file. Stops at the first line it does not understand (the group being read is
 // dropped, the ones before it kept - as the game's readers always did). False: nothing read.
-bool read_text(const char* path, std::vector<SoupGroup>& out);
+// A model in parts (below, "a source in parts") SAYS HOW MANY in its first part: the text's first
+// line "parts <n>", a packed copy's last 8 bytes. `parts`: that number, 0 when the file does not say.
+bool read_text(const char* path, std::vector<SoupGroup>& out, int* parts = nullptr);
 // How many decimals each of the eight columns was written with (the most seen, at most 6).
 bool text_decimals(const char* path, int dec[8]);
 
 // dec: decimals per column (the text's). A value too large for its column's precision lowers
 // that column's precision (never seen with the game's models). False on a write failure.
-bool write_packed(const char* path, const std::vector<SoupGroup>& groups, const int dec[8]);
-bool read_packed(const char* path, std::vector<SoupGroup>& out);
+bool write_packed(const char* path, const std::vector<SoupGroup>& groups, const int dec[8], int parts = 0);
+bool read_packed(const char* path, std::vector<SoupGroup>& out, int* parts = nullptr);
 
 // "dir/x.mesh" -> "dir/x.pmesh"
 std::string packed_path(const char* text_path);
@@ -52,6 +54,12 @@ bool read_any(const char* text_path, std::vector<SoupGroup>& out);
 // A SOURCE IN PARTS: "x.mesh" may go on in "x.2.mesh", "x.3.mesh" ... (a new part begins at a
 // group's start, so that no file of the repository passes the host's 50 MB advice:
 // tools/mesh/split_mesh.pl). meshpack::read_any reads all parts; the key covers all of them.
+// THE FIRST PART SAYS HOW MANY PARTS THERE ARE ("parts <n>", its first line; both writers put it
+// there). On 2026-12-09 `beach.2.mesh` was deleted as "an unused model": half the beach - the bar's
+// floor, the pier, the stairway - was gone and nothing said so, because a missing part read as a
+// shorter model. Now `parts_whole` tells (the loader reports it at every load, and
+// tests/test_asset_pack.cpp checks every model of the repository), and parts beyond the number
+// are not read (a stale part is no longer "more of the model").
 namespace vibe::game::meshcook {
 
 constexpr uint32_t kVersion = 2;
@@ -66,6 +74,12 @@ struct Group {
 
 // "dir/x.mesh", 2 -> "dir/x.2.mesh" (part 1 is the path itself).
 std::string part_path(const char* text_path, int part);
+// Are the parts the first part names all there, and is a model in parts named as one? False: `why`
+// says what is wrong, in words for the log. A model that is not there at all: true (not its business).
+bool parts_whole(const char* text_path, std::string* why = nullptr);
+// Where a loader's complaint goes: stderr until the game points it at its log (main.cpp).
+void set_report(void (*fn)(const char* line));
+void report(const char* line);
 // The source's key: the text's parts when the text is there, else the packed copy's. False: no source.
 bool source_key(const char* text_path, Key& out);
 // <cache>/mesh/<hash>.vmk

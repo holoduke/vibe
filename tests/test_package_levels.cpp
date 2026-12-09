@@ -321,8 +321,14 @@ TEST_CASE("package levels: every shipped package is whole - files there, a mater
         for (const place_package::Stream& s : p.streams) if (!s.file.empty()) models.push_back(s.file);
         for (const place_package::Design& d : p.designs) { models.push_back(d.model); if (!d.rooms.empty()) models.push_back(d.rooms); }
         for (const std::string& file : models) {
-            struct { const std::string& file; } s{ file };
+            // (a model in parts, "x.mesh" + "x.2.mesh" ..: all of them - the beach's second part was deleted as
+            //  "unused" on 2026-12-09 and nothing said so. tests/test_asset_pack.cpp checks that no part is missing.)
+            int stream = -1;
+            for (size_t si = 0; si < p.streams.size(); ++si) if (p.streams[si].kind == place_package::Stream::kFile && p.streams[si].file == file) stream = int(si);
+            for (int part = 1; part < 64; ++part) {
+            struct { std::string file; } s{ part == 1 ? file : file.substr(0, file.rfind('.')) + "." + std::to_string(part) + file.substr(file.rfind('.')) };
             std::ifstream m(dir + "/" + s.file);
+            if (!m.good()) break;
             std::string l;
             while (std::getline(m, l)) {
                 if (l.rfind("mesh ", 0) != 0) continue;
@@ -332,7 +338,16 @@ TEST_CASE("package levels: every shipped package is whole - files there, a mater
                 if (const size_t a = mat.find('@'); a != std::string::npos) mat.resize(a);
                 if (mat.rfind("sway_", 0) == 0) mat = mat.substr(5);
                 INFO(s.file << ": " << name);
-                REQUIRE(p.material(dot == std::string::npos ? std::string() : name.substr(0, dot), mat) != nullptr);
+                const std::string set = dot == std::string::npos ? std::string() : name.substr(0, dot);
+                REQUIRE(p.material(set, mat) != nullptr);
+                // EVERY GROUP OF A STREAM IS DRAWN SOMEWHERE: some level or detail names its set (or `*`). A set no
+                // line draws would be read, kept in memory and never seen.
+                if (stream < 0) continue;      // (a design's model: its sets are the plot rules')
+                bool drawn = false;
+                for (const place_package::Level& lv : p.levels) for (const place_package::DrawRef& d : lv.draw) drawn = drawn || (d.stream == stream && (d.set == "*" || d.set == set));
+                for (const place_package::Detail& dt : p.details) for (const place_package::DrawRef& d : dt.draw) drawn = drawn || (d.stream == stream && (d.set == "*" || d.set == set));
+                REQUIRE(drawn);
+            }
             }
         }
     }
