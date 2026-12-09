@@ -144,7 +144,7 @@ TEST_CASE("the beach's bed curves away into the deep: no platform, no wall, neve
 TEST_CASE("the beach's people: there by day, at the bar in the evening, gone at night - and nobody vanishes on the sand", "[beach]") {
     npc::World w;
     REQUIRE(w.load_site_text(kFirst, glm::vec3(0.0f)));
-    REQUIRE(w.add_site(VIBE_SOURCE_DIR "/assets/beach/beach.nav", kAt));
+    REQUIRE(w.add_site(VIBE_SOURCE_DIR "/assets/places/beach/beach.nav", kAt));
     w.populate(7);
     REQUIRE(w.agent_count() <= npc::kMaxAgents);
     const glm::vec3 town = kAt + glm::vec3(-65.5f, 25.6f, 0.0f);       // (beach.nav: bch_town)
@@ -273,7 +273,7 @@ TEST_CASE("the beach guests' cars: which bays a car can use, the turn in and the
 TEST_CASE("the beach guests' cars: they stand in bays by day, drive off in the evening and come back in the morning - nobody vanishes at the car park", "[beach]") {
     npc::World w;
     REQUIRE(w.load_site_text(kFirst, glm::vec3(0.0f)));
-    REQUIRE(w.add_site(VIBE_SOURCE_DIR "/assets/beach/beach.nav", kAt));
+    REQUIRE(w.add_site(VIBE_SOURCE_DIR "/assets/places/beach/beach.nav", kAt));
     const npc::BeachCarSetup S = car_setup();
     w.set_beach_cars(S);
     w.populate(7, 0);
@@ -524,7 +524,7 @@ TEST_CASE("the beach bar's crowd: it builds after sunset, peaks at half past nin
     // in the world: at the evening's height people stand on the dance floor (style 13), the DJ at his decks (14)
     npc::World w;
     REQUIRE(w.load_site_text(kFirst, glm::vec3(0.0f)));
-    REQUIRE(w.add_site(VIBE_SOURCE_DIR "/assets/beach/beach.nav", kAt));
+    REQUIRE(w.add_site(VIBE_SOURCE_DIR "/assets/places/beach/beach.nav", kAt));
     w.populate(7);
     REQUIRE(w.agent_count() <= npc::kMaxAgents);
     w.set_eyes({ kAt + glm::vec3(20.0f, 0.0f, 20.0f) });

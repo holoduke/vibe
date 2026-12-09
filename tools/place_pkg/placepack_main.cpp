@@ -67,6 +67,7 @@ int main(int argc, char** argv) {
             if (!drawn) continue;
             std::string mat = dot == std::string::npos ? g.name : g.name.substr(dot + 1);
             game::LevelMesh& m = g.mesh;
+            if (mat.rfind("sway_", 0) == 0) continue;      // (cloth in the wind: not in a far stand-in)
             if (const size_t at = mat.find('@'); at != std::string::npos) { m.show_m = float(std::atof(mat.c_str() + at + 1)); mat.resize(at); }
             else if (set.size() > 2 && set[0] == 'd' && set[1] >= '0' && set[1] <= '9') m.show_m = float(std::atof(set.c_str() + 1));
             const place_package::Material* mt = p.material(set, mat);

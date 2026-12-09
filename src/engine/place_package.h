@@ -49,6 +49,8 @@
 //   parked take <far> <near> with <stream>
 //                                parked cars on the sidecar's `bay x y z yaw toward` lines: the share of bays
 //                                taken where `toward` is 0 and where it is 1; their models are read with <stream>
+//   lamps code                   the sidecar's `light` lines are not lanterns of the loader: the place's own code (hooked
+//                                by its id) reads them and lights them its way
 //   roomlights <fade0> <fade1> [from <box>]
 //                                the sidecar's `lightin x y z [strength]` lamps, day and night, while the nearest
 //                                level is drawn: each fades out between the two distances
@@ -117,6 +119,7 @@ struct Package {
     std::vector<Level> levels;
     std::vector<Detail> details;
     Parked parked;
+    bool  lamps_code = false;                 // `lamps code`: the sidecar's `light` lines are lit by the place's own code, not as lanterns
     bool  roomlights = false; float room_fade0 = 60.0f, room_fade1 = 90.0f; int room_box = 0;
     bool implicit = false;                                    // its streams were made from `model` lines (no far stand-in)
     bool streamed() const { return !streams.empty(); }

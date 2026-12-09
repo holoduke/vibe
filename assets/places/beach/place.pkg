@@ -1,0 +1,111 @@
+# SHORESIDE'S BEACH AND ITS BAR - a place package (engine/place_package.h, format 2; a working copy: no checksums).
+# Made by tools/beach/make_beach.py, bar_roof.py, make_party.py (Blender). The model, its colliders, roofs, walks and
+# plants are streamed by the one loader (vk_engine/places/package_stream.cpp). What is BEHAVIOUR stays code, hooked to
+# the place by its id (vk_engine/places/beach.cpp, beach_music.cpp): its lamps as small lights of their kinds and the
+# neon signs (`lamps code`), the evening at the bar (party.col, party_dyn.mesh: the show's moving heads), the music.
+# ITS GROUND is in assets/world/home.places (`beach`, `beach_shore`, `beach_stairway`): the sand is a `ground slope`
+# tied to Shoreside's terrace there, and the shore's bed a rule in code (`ground feature beach_shore`).
+# Its far stand-in beach_far.mesh: `vibe_placepack assets/places/beach --far 640` (again after a script wrote a model).
+vibe-place 2
+id beach
+version 1
+col beach.col
+nav beach.nav
+lamps code
+
+# The model within 640 m of the sand (the stairway and the pier reach 130 m beyond it), its far stand-in from 6 km.
+stream far   beach_far.mesh read 6000 free 7000
+stream main  beach.mesh     read 700  free 860
+stream roof  bar_roof.mesh  read 700  free 860
+stream party party.mesh     read 700  free 860
+level near in 560 out 640 draw main:* roof:* party:*
+level far                 draw far:*
+
+# MATERIALS. Slots: 7 rock, 10 sand, 17 weathered timber, 26 oak boards, 29 woven fabric, 47 the goods atlas (the
+# bottles' labels); -1 painted, -2 steel, -3 glass, -4 chrome, -30 / -31 / -33 thatch (shaders/thatch_finish.glsl).
+# A group `sway_<material>` is cloth in the wind: the loader paints it in the material's colour.
+material wood_w      17 1.90 1.78 1.60 tile 1.3
+material wood_d      17 1.00 0.84 0.66 tile 1.3
+material wood_o      26 1.25 1.05 0.80 tile 1.4
+material drift       17 1.25 1.22 1.15 tile 0.6
+material thatch      29 0.62 0.50 0.27 tile 0.35
+material thatch_d    29 0.47 0.37 0.20 tile 0.35
+material reed        29 1.00 0.84 0.54 tile 0.25
+material straw      -33 0.60 0.44 0.20
+material straw_s    -32 0.62 0.48 0.24
+material straw_u    -30 0.42 0.32 0.16
+material straw_end  -31 0.60 0.49 0.28
+material bamboo      17 1.75 1.45 0.80 tile 0.5
+material sand        -1 0.58 0.52 0.40
+material sand_w      10 0.72 0.69 0.64 tile 0.8
+material rock         7 0.78 0.76 0.72 tile 2.4
+material rope        29 0.70 0.58 0.38 tile 0.06
+material cork        -1 0.52 0.36 0.20
+material soil        -1 0.10 0.075 0.05
+material weed        -1 0.035 0.055 0.022
+material peb_a       -1 0.36 0.35 0.33
+material peb_b       -1 0.55 0.50 0.42
+material peb_c       -1 0.20 0.19 0.19
+material shell       -1 0.80 0.74 0.66
+material shell_p     -1 0.78 0.56 0.50
+material net         -1 0.05 0.05 0.055
+material net_g       -1 0.10 0.22 0.13
+material steel       -2 0.62 0.63 0.65
+material steel_d     -1 0.050 0.052 0.058
+material chrome      -4 0.80 0.81 0.83
+material brass       -4 0.78 0.57 0.22
+material mirror      -4 0.70 0.72 0.74
+material glass_c     -3 0.055 0.085 0.095
+material glass_g     -3 0.020 0.085 0.030
+material glass_a     -3 0.130 0.060 0.012
+material glass_b     -3 0.015 0.040 0.130
+material glass_r     -3 0.130 0.018 0.022
+material glass_k     -3 0.022 0.014 0.008
+material glass_o     -3 0.150 0.045 0.006
+material label       47 1.0 1.0 1.0
+material chalk       -1 0.022 0.026 0.024
+material ink_w       -1 0.86 0.85 0.80 own 0.05 0.05 0.045
+material ink_y       -1 0.90 0.66 0.16 own 0.05 0.035 0.01
+material truss       -2 0.62 0.63 0.65
+material ember       -1 0.03 0.025 0.02
+material glow        -1 0.05 0.05 0.05
+material bulb        -1 1.00 0.74 0.40 glow 2.2 1.25 0.42
+material fairy       -1 1.00 0.70 0.34 glow 1.5 0.8 0.24
+material lantern     -1 1.00 0.72 0.36 glow 4.2 2.3 0.8
+material paper       -1 0.92 0.80 0.60 glow 1.55 0.95 0.42
+material fridge_in   -1 0.80 0.90 1.00 glow 0.55 0.68 0.8
+material screen      -1 0.20 0.60 0.70 glow 0.5 1.6 1.9
+material neon_p      -1 1.00 0.42 0.66 glow 1.70 0.30 0.80
+material neon_c      -1 0.50 0.92 1.00 glow 0.18 1.05 1.40
+material neon_a      -1 1.00 0.78 0.40 glow 1.50 0.78 0.18
+material neon_p_h1   -1 0.03 0.05 0.14 glow 0.50 0.07 0.24
+material neon_p_h2   -1 0.03 0.05 0.14 glow 0.17 0.025 0.085
+material neon_c_h1   -1 0.03 0.05 0.14 glow 0.04 0.30 0.42
+material neon_c_h2   -1 0.03 0.05 0.14 glow 0.015 0.10 0.14
+material neon_a_h1   -1 0.03 0.05 0.14 glow 0.45 0.22 0.05
+material neon_a_h2   -1 0.03 0.05 0.14 glow 0.15 0.075 0.017
+material f_white     29 1.55 1.50 1.40 tile 0.5
+material f_sand      29 1.15 0.98 0.72 tile 0.5
+material f_red       29 1.30 0.16 0.12 tile 0.5
+material f_blue      29 0.14 0.42 1.15 tile 0.5
+material f_navy      29 0.07 0.13 0.34 tile 0.5
+material f_teal      29 0.10 0.78 0.74 tile 0.5
+material f_yellow    29 1.50 1.05 0.14 tile 0.5
+material f_orange    29 1.50 0.52 0.10 tile 0.5
+material f_pink      29 1.40 0.38 0.55 tile 0.5
+material f_green     29 0.22 0.80 0.26 tile 0.5
+material f_seam      -1 0.30 0.29 0.27
+material p_white     -1 0.84 0.84 0.82
+material p_cream     -1 0.80 0.72 0.56
+material p_red       -1 0.66 0.05 0.04
+material p_coral     -1 0.80 0.27 0.20
+material p_orange    -1 0.85 0.30 0.03
+material p_yellow    -1 0.86 0.62 0.05
+material p_lime      -1 0.36 0.62 0.06
+material p_green     -1 0.07 0.34 0.12
+material p_teal      -1 0.05 0.44 0.44
+material p_blue      -1 0.05 0.20 0.62
+material p_navy      -1 0.03 0.06 0.18
+material p_pink      -1 0.82 0.25 0.38
+material p_grey      -1 0.30 0.31 0.32
+material p_black     -1 0.022 0.022 0.025

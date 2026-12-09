@@ -1,6 +1,6 @@
 #pragma once
 // THE DAY ON THE BEACH: who is there at which hour (npc.cpp populate, npc_people.cpp "THE BEACH";
-// the place itself: engine/beach.h, assets/beach/beach.nav; the hour is the game's clock, World::set_time_of_day). Everybody has hours of his
+// the place itself: engine/beach.h, assets/places/beach/beach.nav; the hour is the game's clock, World::set_time_of_day). Everybody has hours of his
 // own, from a hash of his number - so the sand fills through the morning, is fullest from noon to
 // four, empties toward seven, and the bar keeps its evening guests until it closes.
 // Pure: tests/test_beach.cpp, tag [beach].

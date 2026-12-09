@@ -123,6 +123,10 @@ bool parse(std::string_view text, Package& out, std::string* error) {
             if (!mat_ok(m.name)) return fail("material: `" + m.name + "` is not a name (a word, or <set>.<word>)");
             if (p.material(m.name)) return fail("material " + m.name + " given twice");
             p.materials.push_back(m);
+        } else if (kw == "lamps") {
+            std::string w;
+            if (!(ls >> w) || w != "code") return fail("lamps code");
+            p.lamps_code = true;
         } else if (kw == "box" || kw == "stream" || kw == "level" || kw == "detail" || kw == "parked" || kw == "roomlights") {
             if (p.format < 2) return fail("`" + kw + "` needs `vibe-place 2`");
             std::string w;

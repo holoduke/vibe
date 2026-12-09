@@ -8955,3 +8955,39 @@ measurably (12.37 s both). The terrace seen from 40 m and from 870 m: 6.83 / 9.8
 - The shader's list holds 40 shapes: with more near, the farthest are flat on the GPU only (the log warns). Step 4.
 - A package's road is built at start-up with the network (two junction records each).
 - Places are drawn in home's chart only.
+
+### The packed index and lazy sidecars: the plan (not built)
+
+Asked for after step 2; left as a plan because it does not stay simple. What it takes, in order:
+1. **One file, `cache:places.index`**, written by `vibe_placepack --index <places folder>` (and by the game when it
+   is missing or older than a `place.pkg`): per package its id, version, folder, box, reach, its places text and its
+   collider boxes. Start-up reads that one file; `place_package::active()` becomes a list of these records, and a
+   package's manifest is parsed when the index first returns it (`place_index::Index::within`), on a worker.
+   Touches: `discover()` (today every manifest is parsed and the small files checked), `highway.cpp
+   build_package_roads` (needs each package's roads at start-up: the index must carry the road lines too) and the
+   tests of `[package]`.
+2. **Colliders from the index, as a set of the packages' own** (`pkg_colliders()`), handed to the consumers that
+   take the airfield's set today (`jeep.cpp` car_ground, `medic_world.cpp`, `security_world.cpp` twice,
+   `props.cpp`, `roadside_break.cpp`, `air_combat.cpp`, `pilot.cpp`, `game_loop_test.cpp`) and to the static cells
+   (`game_loop.cpp`: `full.assign(world_.aabbs...)`). They cannot go into `world_.aabbs` late: its tail is the
+   vegetation's and is cut off and written again at every replant (`veg_zones.cpp`).
+3. **The other sidecar lines when the package comes within reach**: roofs and pads are read every frame (late
+   entries are fine); no-grass boxes are picked up by the grass when their count changes (`grass_trail.cpp`); the
+   GARDEN is turned into vegetation instances only at a replant (`veg_zones.cpp`) - a package with planting needs a
+   replant of its cell when it arrives; `rocket.cpp` takes the roofs once at start-up for the launch site's rain.
+Until then a real package costs its manifest, places file and sidecar at start-up (the mall: 0.5 ms).
+
+### Step 3: the hand-written loaders become packages
+
+**The beach** (`assets/places/beach/`, was `assets/beach/`; patch pkg_3_beach). The loader `place_beach` put three
+models (60 MB of text) into the level's meshes at start-up. Now: `place.pkg` (85 materials - the table `kBMats` of
+`beach.cpp` -, three files in the near level, the far stand-in `beach_far.mesh` made by `vibe_placepack`: 59 950 of
+506 444 triangles in 61 parts), the sidecar read by the loader. Two general features came with it: a group
+`sway_<material>` is cloth in the wind (the loader paints it; no index levels, not in a far stand-in), and
+`lamps code` in a manifest leaves the sidecar's `light` lines to the place's own code.
+**Stayed code** (`places/beach.cpp`, hooked by the id `beach`): the lamps as small lights of five kinds and the neon
+signs (how each kind shines and when the bar closes is behaviour), the two lamps over the counter, the evening's
+rig and its moving parts (`party.col`, `party_dyn.mesh`, dressed by the manifest's materials), the music.
+**Its ground stayed in `home.places`** (`beach`, `beach_shore`, `beach_stairway`): the sand is tied to Shoreside's
+terrace there and the shore's bed is a rule in code - moving the blocks would change the order the shapes are laid in.
+`VIBE_NO_BEACH=1` now means no people, no evening, no lamps of its own; the model goes with `VIBE_NO_PLACE=beach`.

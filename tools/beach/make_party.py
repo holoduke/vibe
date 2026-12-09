@@ -1,6 +1,6 @@
 # The beach bar's party kit (2026-12-06, evening): run in Blender -
 #   blender -b --python tools/beach/make_party.py              (add `-- preview` for pictures in build/trshot/party_model_*.png)
-# Writes into assets/beach/ (the bar itself is make_beach.py's; same space, same helpers - beach_lib.py):
+# Writes into assets/places/beach/ (the bar itself is make_beach.py's; same space, same helpers - beach_lib.py):
 #   party.mesh      what stands still: the truss rig over the stage with the moving heads' bases and the PAR cans,
 #                   the mirror ball's arm and chain, the DJ's things, sub cabinets, LED strip channels, the dance
 #                   floor's border, tiki torches and fire bowls on the sand, storm lanterns, the twinkle lights' wires
@@ -17,7 +17,7 @@ from mathutils import Vector, Matrix
 _here = os.path.dirname(os.path.abspath(__file__))
 exec(open(os.path.join(_here, 'beach_lib.py')).read())
 ROOT = os.path.dirname(os.path.dirname(_here))
-OUT = os.path.join(ROOT, 'assets', 'beach')
+OUT = os.path.join(ROOT, 'assets', 'places', 'beach')
 PREVIEW = '--' in sys.argv and 'preview' in sys.argv[sys.argv.index('--') + 1:]
 
 SLOPE = 11.6 / 232.0             # (make_beach.py SLOPE - 1 in 20 since 2026-12-07)

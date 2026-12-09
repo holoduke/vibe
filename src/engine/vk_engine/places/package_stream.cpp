@@ -96,6 +96,11 @@ void p_dress(const Package& pk, PItem& it, const std::string& name, glm::vec3 ba
     float show = 0.0f;
     const size_t at = mat.find('@'); if (at != std::string::npos) { show = float(std::atof(mat.c_str() + at + 1)); mat.resize(at); }
     else if (it.set.size() > 2 && it.set[0] == 'd' && it.set[1] >= '0' && it.set[1] <= '9') show = float(std::atof(it.set.c_str() + 1));      // (the older spelling: a zone `d<metres>_<name>` is fine detail)
+    // A material `sway_<material>` is cloth that moves in the wind (a parasol's hanging edge, a flag): cube.vert sways it
+    // by the weight in its uv, so it has no texture - the cloth's colour as paint (a textured material's tint is its
+    // texture's multiplier: toned down) - and its uv is left as the model has it.
+    const bool sway = mat.rfind("sway_", 0) == 0;
+    if (sway) mat = mat.substr(5);
     it.mat = mat;
     static const Material kDefault{ "", -1, glm::vec3(0.5f), glm::vec3(0.0f), 1.0f };
     const Material* mt = pk.material(it.set, mat);
@@ -105,9 +110,15 @@ void p_dress(const Package& pk, PItem& it, const std::string& name, glm::vec3 ba
     m.tex_albedo = m.tex_normal = mt->tex;
     m.tint = mt->tint; m.fallback = mt->tex >= 0 ? mt->tint * 0.5f : mt->tint;
     m.emissive = mt->glow; m.full_emissive = mt->full; m.lit_by_day = mt->by_day;
+    if (sway) {
+        m.sway = true; m.tex_albedo = m.tex_normal = -1;
+        m.tint = m.fallback = mt->tex >= 0 ? glm::min(mt->tint * 0.46f, glm::vec3(0.86f)) : mt->tint;
+        if (mt->tex == -33) m.tex_albedo = m.tex_normal = -32;      // (thatch on a course -> its hanging stalks: the pair of finishes of shaders/thatch_finish.glsl)
+    }
     m.relief = 0.0f; m.show_m = show;
     m.bmin = glm::vec3(1e9f); m.bmax = glm::vec3(-1e9f);
-    for (auto& v : m.verts) { v.p += base; v.u /= mt->tile; v.v /= mt->tile; m.bmin = glm::min(m.bmin, v.p); m.bmax = glm::max(m.bmax, v.p); }
+    const float tile = sway ? 1.0f : mt->tile;
+    for (auto& v : m.verts) { v.p += base; v.u /= tile; v.v /= tile; m.bmin = glm::min(m.bmin, v.p); m.bmax = glm::max(m.bmax, v.p); }
 }
 // The levels of detail on the reading worker (as residential.cpp r_make_lods: not on the frame thread).
 void p_make_lods(std::vector<PItem>& items) {
@@ -275,7 +286,7 @@ void VulkanEngine::pkg_stream_init() {
                 glm::vec3 p, q; float h0 = 0.0f, h1 = 0.0f, yaw = 0.0f, toward = 0.0f, clear = 0.0f;
                 if (std::sscanf(line, "box %f %f %f %f %f %f", &p.x, &p.y, &p.z, &q.x, &q.y, &q.z) == 6) { world_.aabbs.push_back({ b + glm::min(p, q), b + glm::max(p, q) }); ++boxes; }
                 else if (std::sscanf(line, "lightin %f %f %f %f", &p.x, &p.y, &p.z, &h0) >= 3) P.room_lights.push_back(glm::vec4(b + p, h0 > 0.0f ? h0 : 0.8f));
-                else if (std::sscanf(line, "light %f %f %f", &p.x, &p.y, &p.z) == 3) P.lamps.push_back(b + p);
+                else if (std::sscanf(line, "light %f %f %f", &p.x, &p.y, &p.z) == 3) { if (!pk.lamps_code) P.lamps.push_back(b + p); }      // (`lamps code`: the place's own code lights them - the beach's lamps are small lights of their kinds)
                 else if (std::sscanf(line, "shelter %f %f %f %f %f %f", &p.x, &p.z, &q.x, &q.z, &h0, &clear) >= 5) { shelters_.push_back({ glm::vec2(b.x + p.x, b.z + p.z), glm::vec2(b.x + q.x, b.z + q.z), b.y + h0, clear }); ++shelters; }
                 else if (std::sscanf(line, "pad %f %f %f %f %f %f", &p.x, &p.z, &q.x, &q.z, &h0, &h1) == 6) {
                     drive_pads_.push_back({ b.x + p.x, b.z + p.z, b.x + q.x, b.z + q.z, b.y + h0, b.y + h1 }); ++pads;
@@ -345,6 +356,14 @@ void VulkanEngine::pkg_stream_poll() {
         it = S.retired.erase(it);
     }
     if (!scene_desc_set_) return;
+    {   // (the test of give-back and re-read: jumps as the travel menu makes them)
+        static const char* trips = std::getenv("VIBE_TEST_TRAVEL");      // VIBE_TEST_TRAVEL=<frame>:<spot>[,<frame>:<spot>..]: at each frame the player travels to that travel spot (its number in assets/world/home.travel, from 0) as the menu does - what streams by distance is given back and read again
+        for (const char* c = trips; c && *c;) {
+            int f = 0, sp = 0;
+            if (std::sscanf(c, "%d:%d", &f, &sp) == 2 && uint64_t(f) == frame_number_) { const bool ok = menu_travel_to(sp); log::infof("[test] frame %d: travel to spot %d%s", f, sp, ok ? "" : " REFUSED"); }
+            c = std::strchr(c, ','); if (c) ++c;
+        }
+    }
     const auto t_poll = std::chrono::steady_clock::now();
     const bool in_home = globe::current().home;
     const glm::vec3 eye = player_.eye_position();

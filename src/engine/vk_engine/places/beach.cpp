@@ -1,15 +1,15 @@
 // SHORESIDE'S BEACH in the game (2026-12-06; the owner: "a nice beach near the sea near the residential town.
 // Also with a cocktail bar. People on the beach (during the day; they leave in the evening)").
 // Where it lies and its numbers: engine/beach.h and the place `beach` of assets/world/home.places (its sand is a
-// `ground slope`; shaders/beach_place.glsl paints it). The model: tools/beach/make_beach.py -> assets/beach/
+// `ground slope`; shaders/beach_place.glsl paints it). The model: tools/beach/make_beach.py -> assets/places/beach/
 // beach.mesh, .col, .nav. Its people are the NPC world's: beach.nav is an added site (npc_world.cpp; the day's
 // rule: beach.h `present`, npc/npc_people.cpp "THE BEACH").
 //
-//   place_beach        at start-up (rocket.cpp place_launch_site, after the station): the model's groups into the
-//                      level's meshes - A REGISTERED PLACE'S PARTS STREAM (state/place_stream.h: read on a worker
-//                      within 420 m, given back beyond 560 m; mesh_lod.h makes their levels) - and beach.col: the
-//                      colliders, the lamps (lit from dusk: the light list), the bar's roof (rain stays out), the
-//                      palms in the deck's tubs and the marram grass on the dunes (garden_world.cpp)
+//   place_beach        at start-up (rocket.cpp place_launch_site, after the station): only what is BEHAVIOUR. Since
+//                      2026-12-09 the beach is a place package (assets/places/beach/place.pkg): its model, colliders,
+//                      roofs, walks and plants are streamed by package_stream.cpp, its materials are the manifest's.
+//                      Here: the lamps as small lights of their kinds (`lamps code` in the manifest), the neon signs'
+//                      boxes, the speakers' place, the evening's rig (party.col).
 //
 // A group of the model is `<zone>.<material>`: the zone only cuts the model into parts of a few metres to some
 // tens of metres (each part is culled and given its level of detail by itself); a zone `d<metres>_<name>` is fine
@@ -23,6 +23,7 @@
 #include "engine/beach.h"
 #include "engine/ground_cover.h"
 #include "engine/world_places.h"
+#include "engine/place_package.h"
 #include "engine/log.h"
 #include "engine/vk_engine/state/lights.h"
 #include "engine/vk_engine/state/environment.h"
@@ -41,121 +42,13 @@
 namespace vibe {
 namespace {
 
-constexpr int kLabelTex = 47;      // = VulkanEngine::kTexGoods, the goods atlas (private there: place_beach checks the two agree)
-struct BMat {
-    const char* name;
-    int tex;                 // albedo / normal slot; negative: a finish of cube_surface_helpers.glsl (-1 painted, -2 steel, -3 glass, -4 chrome)
-    glm::vec3 tint;
-    float tile;              // metres per texture repeat
-    glm::vec3 emissive;
-    bool full_emissive;      // a lamp's own light: dimmed by day (castle_mesh.cpp), full from dusk
-};
-// Slots (no new ones: all 53 are taken): 7 rock, 10 sand, 17 weathered timber, 26 oak boards, 29 woven fabric.
-const BMat kBMats[] = {
-    { "wood_w",   17, { 1.90f, 1.78f, 1.60f }, 1.3f, {}, false },      // sun-bleached boards: walks, deck, sunbeds
-    { "wood_d",   17, { 1.00f, 0.84f, 0.66f }, 1.3f, {}, false },      // posts, bearers, the bar's frame
-    { "wood_o",   26, { 1.25f, 1.05f, 0.80f }, 1.4f, {}, false },      // oiled: the counter, the furniture
-    { "drift",    17, { 1.25f, 1.22f, 1.15f }, 0.6f, {}, false },
-    { "thatch",   29, { 0.62f, 0.50f, 0.27f }, 0.35f, {}, false },
-    { "thatch_d", 29, { 0.47f, 0.37f, 0.20f }, 0.35f, {}, false },
-    { "reed",     29, { 1.00f, 0.84f, 0.54f }, 0.25f, {}, false },
-    // the bar's roof (tools/beach/bar_roof.py -> bar_roof.mesh): straw worked out in the shader, no texture
-    // (shaders/thatch_finish.glsl: -30 stalks from the uv in metres, -33 the same on a course, -31 their cut ends; `sway_straw` becomes -32)
-    { "straw",    -33, { 0.60f, 0.44f, 0.20f }, 1.0f, {}, false },     // a course's bundles (each bundle's own tone is the shader's)
-    { "straw_s",  -32, { 0.62f, 0.48f, 0.24f }, 1.0f, {}, false },     // loose stalks lying on the roof (each its own tone, as the fringe)
-    { "straw_u",  -30, { 0.42f, 0.32f, 0.16f }, 1.0f, {}, false },     // the underside, out of the sun
-    { "straw_end", -31, { 0.60f, 0.49f, 0.28f }, 1.0f, {}, false },
-    { "bamboo",   17, { 1.75f, 1.45f, 0.80f }, 0.5f, {}, false },
-    { "sand",     -1, { 0.58f, 0.52f, 0.40f }, 1.0f, {}, false },      // the dunes: the colour the ground's own dry sand has at their foot (2026-12-07: 0.36, 0.305, 0.215 drew them as a brown bank against it)
-    { "sand_w",   10, { 0.72f, 0.69f, 0.64f }, 0.8f, {}, false },      // damp: sandcastles
-    { "rock",      7, { 0.78f, 0.76f, 0.72f }, 2.4f, {}, false },
-    { "rope",     29, { 0.70f, 0.58f, 0.38f }, 0.06f, {}, false },
-    { "cork",     -1, { 0.52f, 0.36f, 0.20f }, 1.0f, {}, false },
-    { "soil",     -1, { 0.10f, 0.075f, 0.05f }, 1.0f, {}, false },
-    { "weed",     -1, { 0.035f, 0.055f, 0.022f }, 1.0f, {}, false },
-    { "peb_a",    -1, { 0.36f, 0.35f, 0.33f }, 1.0f, {}, false },
-    { "peb_b",    -1, { 0.55f, 0.50f, 0.42f }, 1.0f, {}, false },
-    { "peb_c",    -1, { 0.20f, 0.19f, 0.19f }, 1.0f, {}, false },
-    { "shell",    -1, { 0.80f, 0.74f, 0.66f }, 1.0f, {}, false },
-    { "shell_p",  -1, { 0.78f, 0.56f, 0.50f }, 1.0f, {}, false },
-    { "net",      -1, { 0.05f, 0.05f, 0.055f }, 1.0f, {}, false },
-    { "net_g",    -1, { 0.10f, 0.22f, 0.13f }, 1.0f, {}, false },      // (2026-12-07: a fisherman's green nylon net - its cords)
-    { "steel",    -2, { 0.62f, 0.63f, 0.65f }, 1.0f, {}, false },
-    { "steel_d",  -1, { 0.050f, 0.052f, 0.058f }, 1.0f, {}, false },
-    { "chrome",   -4, { 0.80f, 0.81f, 0.83f }, 1.0f, {}, false },
-    { "brass",    -4, { 0.78f, 0.57f, 0.22f }, 1.0f, {}, false },
-    { "mirror",   -4, { 0.70f, 0.72f, 0.74f }, 1.0f, {}, false },
-    { "glass_c",  -3, { 0.055f, 0.085f, 0.095f }, 1.0f, {}, false },
-    { "glass_g",  -3, { 0.020f, 0.085f, 0.030f }, 1.0f, {}, false },
-    { "glass_a",  -3, { 0.130f, 0.060f, 0.012f }, 1.0f, {}, false },
-    { "glass_b",  -3, { 0.015f, 0.040f, 0.130f }, 1.0f, {}, false },
-    { "glass_r",  -3, { 0.130f, 0.018f, 0.022f }, 1.0f, {}, false },
-    { "glass_k",  -3, { 0.022f, 0.014f, 0.008f }, 1.0f, {}, false },      // (dark: coffee liqueur, black rum, red wine)
-    { "glass_o",  -3, { 0.150f, 0.045f, 0.006f }, 1.0f, {}, false },      // (orange liqueur)
-    // the bottles' labels (tools/beach/labels.py): their prints are cells of the goods atlas, read by the label's own uv
-    { "label",    kLabelTex, { 1.0f, 1.0f, 1.0f }, 1.0f, {}, false },
-    { "chalk",    -1, { 0.022f, 0.026f, 0.024f }, 1.0f, {}, false },
-    { "ink_w",    -1, { 0.86f, 0.85f, 0.80f }, 1.0f, { 0.05f, 0.05f, 0.045f }, false },
-    { "ink_y",    -1, { 0.90f, 0.66f, 0.16f }, 1.0f, { 0.05f, 0.035f, 0.01f }, false },
-    // the evening's kit (make_party.py): the truss, bamboo torches, charred logs; `glow` is lit from code (THE EVENING, below)
-    { "truss",   -2, { 0.62f, 0.63f, 0.65f }, 1.0f, {}, false },
-    { "bamboo",  -1, { 0.55f, 0.42f, 0.18f }, 1.0f, {}, false },
-    { "ember",   -1, { 0.03f, 0.025f, 0.02f }, 1.0f, {}, false },
-    { "glow",    -1, { 0.05f, 0.05f, 0.05f }, 1.0f, {}, false },
-    { "mirror",  -2, { 0.80f, 0.82f, 0.86f }, 1.0f, {}, false },       // (the mirror ball's facets)
-    // what glows from dusk: the string lights' bulbs, the lanterns' flames, the fridges, the till
-    // (pass 2: the bulbs are 4 cm and glow a warm 2.2 - at 4.0 on 6.4 cm they burnt out to white blobs with a wide bloom)
-    { "bulb",     -1, { 1.00f, 0.74f, 0.40f }, 1.0f, { 2.2f, 1.25f, 0.42f }, true },
-    { "fairy",    -1, { 1.00f, 0.70f, 0.34f }, 1.0f, { 1.5f, 0.8f, 0.24f }, true },
-    { "lantern",  -1, { 1.00f, 0.72f, 0.36f }, 1.0f, { 4.2f, 2.3f, 0.8f }, true },
-    { "paper",    -1, { 0.92f, 0.80f, 0.60f }, 1.0f, { 1.55f, 0.95f, 0.42f }, true },      // (2026-12-07: the way-down lanterns' paper shades - a glow, not a flame)
-    { "fridge_in", -1, { 0.80f, 0.90f, 1.00f }, 1.0f, { 0.55f, 0.68f, 0.8f }, true },
-    { "screen",   -1, { 0.20f, 0.60f, 0.70f }, 1.0f, { 0.5f, 1.6f, 1.9f }, true },
-    // the neon signs (2026-12-07, dressing.py): glass tubes - pink, cyan, amber - and the glow each paints on its board
-    // (`_h1` a 5 cm band, `_h2` a 13 cm one: the letters read from afar by these, a tube is under a pixel from 20 m).
-    // How bright: beach_bar_lamps by the sign's box (they strike at dusk). The cores stay under ~1.7: brighter, the
-    // tone mapping took them to white.
-    { "neon_p",    -1, { 1.00f, 0.42f, 0.66f }, 1.0f, { 1.70f, 0.30f, 0.80f }, true },
-    { "neon_c",    -1, { 0.50f, 0.92f, 1.00f }, 1.0f, { 0.18f, 1.05f, 1.40f }, true },
-    { "neon_a",    -1, { 1.00f, 0.78f, 0.40f }, 1.0f, { 1.50f, 0.78f, 0.18f }, true },
-    { "neon_p_h1", -1, { 0.03f, 0.05f, 0.14f }, 1.0f, { 0.50f, 0.07f, 0.24f }, true },
-    { "neon_p_h2", -1, { 0.03f, 0.05f, 0.14f }, 1.0f, { 0.17f, 0.025f, 0.085f }, true },
-    { "neon_c_h1", -1, { 0.03f, 0.05f, 0.14f }, 1.0f, { 0.04f, 0.30f, 0.42f }, true },
-    { "neon_c_h2", -1, { 0.03f, 0.05f, 0.14f }, 1.0f, { 0.015f, 0.10f, 0.14f }, true },
-    { "neon_a_h1", -1, { 0.03f, 0.05f, 0.14f }, 1.0f, { 0.45f, 0.22f, 0.05f }, true },
-    { "neon_a_h2", -1, { 0.03f, 0.05f, 0.14f }, 1.0f, { 0.15f, 0.075f, 0.017f }, true },
-    // cloth (the woven fabric's scan, tinted)
-    { "f_white",  29, { 1.55f, 1.50f, 1.40f }, 0.5f, {}, false },
-    { "f_sand",   29, { 1.15f, 0.98f, 0.72f }, 0.5f, {}, false },
-    { "f_red",    29, { 1.30f, 0.16f, 0.12f }, 0.5f, {}, false },
-    { "f_blue",   29, { 0.14f, 0.42f, 1.15f }, 0.5f, {}, false },
-    { "f_navy",   29, { 0.07f, 0.13f, 0.34f }, 0.5f, {}, false },
-    { "f_teal",   29, { 0.10f, 0.78f, 0.74f }, 0.5f, {}, false },
-    { "f_yellow", 29, { 1.50f, 1.05f, 0.14f }, 0.5f, {}, false },
-    { "f_orange", 29, { 1.50f, 0.52f, 0.10f }, 0.5f, {}, false },
-    { "f_pink",   29, { 1.40f, 0.38f, 0.55f }, 0.5f, {}, false },
-    { "f_green",  29, { 0.22f, 0.80f, 0.26f }, 0.5f, {}, false },
-    { "f_seam",   -1, { 0.30f, 0.29f, 0.27f }, 1.0f, {}, false },
-    // paint and plastic
-    { "p_white",  -1, { 0.84f, 0.84f, 0.82f }, 1.0f, {}, false },
-    { "p_cream",  -1, { 0.80f, 0.72f, 0.56f }, 1.0f, {}, false },
-    { "p_red",    -1, { 0.66f, 0.05f, 0.04f }, 1.0f, {}, false },
-    { "p_coral",  -1, { 0.80f, 0.27f, 0.20f }, 1.0f, {}, false },
-    { "p_orange", -1, { 0.85f, 0.30f, 0.03f }, 1.0f, {}, false },
-    { "p_yellow", -1, { 0.86f, 0.62f, 0.05f }, 1.0f, {}, false },
-    { "p_lime",   -1, { 0.36f, 0.62f, 0.06f }, 1.0f, {}, false },
-    { "p_green",  -1, { 0.07f, 0.34f, 0.12f }, 1.0f, {}, false },
-    { "p_teal",   -1, { 0.05f, 0.44f, 0.44f }, 1.0f, {}, false },
-    { "p_blue",   -1, { 0.05f, 0.20f, 0.62f }, 1.0f, {}, false },
-    { "p_navy",   -1, { 0.03f, 0.06f, 0.18f }, 1.0f, {}, false },
-    { "p_pink",   -1, { 0.82f, 0.25f, 0.38f }, 1.0f, {}, false },
-    { "p_grey",   -1, { 0.30f, 0.31f, 0.32f }, 1.0f, {}, false },
-    { "p_black",  -1, { 0.022f, 0.022f, 0.025f }, 1.0f, {}, false },
-};
 glm::vec3 g_sound(0.0f);
 void party_read(glm::vec3 base, std::vector<collision::AABB>& boxes);
-const BMat* find_bmat(const std::string& n) {
-    for (const auto& m : kBMats) if (n == m.name) return &m;
+// THE MATERIALS ARE THE PACKAGE'S (assets/places/beach/place.pkg `material` lines; until 2026-12-09 a table here).
+// The model itself is streamed by the one loader of all packages (package_stream.cpp); only the evening's moving
+// parts (party_dyn.mesh) are dressed here, by the same lines.
+const place_package::Package* beach_pkg() {
+    for (const place_package::Package& p : place_package::active()) if (p.id == "beach") return &p;
     return nullptr;
 }
 // Dresses a loaded group: material, uv tile, and its place in the world.
@@ -165,8 +58,9 @@ bool b_dress(game::LevelMesh& m, const std::string& group, glm::vec3 base) {
     if (dot != std::string::npos && group.size() > 2 && group[0] == 'd' && group[1] >= '0' && group[1] <= '9') m.show_m = float(std::atof(group.c_str() + 1));
     const bool sway = name.rfind("sway_", 0) == 0;
     if (sway) name = name.substr(5);
-    const BMat* mt = find_bmat(name);
-    static const BMat kDefault{ "", -1, { 0.5f, 0.5f, 0.5f }, 1.0f, {}, false };
+    const place_package::Package* pk = beach_pkg();
+    const place_package::Material* mt = pk ? pk->material(name) : nullptr;
+    static const place_package::Material kDefault{ "", -1, glm::vec3(0.5f), glm::vec3(0.0f), 1.0f };
     const bool known = mt != nullptr;
     if (!mt) mt = &kDefault;
     m.tex_albedo = m.tex_normal = mt->tex;
@@ -176,7 +70,7 @@ bool b_dress(game::LevelMesh& m, const std::string& group, glm::vec3 base) {
         m.tint = m.fallback = mt->tex >= 0 ? glm::min(mt->tint * 0.46f, glm::vec3(0.86f)) : mt->tint;
         if (mt->tex == -33) m.tex_albedo = m.tex_normal = -32;      // (the thatch's hanging stalks: thatch_finish.glsl tones each by the key in its uv)
     }
-    m.emissive = mt->emissive; m.full_emissive = mt->full_emissive;
+    m.emissive = mt->glow; m.full_emissive = mt->full;
     m.relief = 0.0f;
     m.bmin = glm::vec3(1e9f); m.bmax = glm::vec3(-1e9f);
     for (auto& v : m.verts) {
@@ -227,62 +121,43 @@ void beach_lights_add_(glm::vec3 eye, float night_all) {
 }
 
 void VulkanEngine::place_beach() {
-    static_assert(kLabelTex == kTexGoods, "the bottle labels are cells of the goods atlas");
-    if (std::getenv("VIBE_NO_BEACH")) return;                           // no beach model and no beach people (the sand stays: it is the ground)
+    if (std::getenv("VIBE_NO_BEACH")) return;                           // no beach people, no evening at the bar and none of its own lamps (the model and the sand stay: VIBE_NO_PLACE=beach takes the package away)
     const bool lg = std::getenv("VIBE_LOG_BEACH") != nullptr;           // what was placed; with the NPC world: who is on the beach and what they do
-    auto groups = game::load_mesh_groups(res::where("asset:beach/beach.mesh").c_str());
-    if (groups.empty()) { log::warnf("[beach] assets/beach/beach.mesh missing - no beach (blender -b --python tools/beach/make_beach.py)"); return; }
-    for (auto& g : game::load_mesh_groups(res::where("asset:beach/bar_roof.mesh").c_str())) groups.push_back(std::move(g));      // (the bar's thatched roof, a model of its own: tools/beach/bar_roof.py)
+    const place_package::Package* pk = beach_pkg();
+    if (!pk) { log::warnf("[beach] no place package `beach` (assets/places/beach) - no beach bar's lamps, no evening"); return; }
     const glm::vec3 base = places::home().origin("beach", glm::vec3(beach::kOriginX, beach::kOriginY, beach::kOriginZ));      // (assets/world/home.places)
-    size_t tris = 0; int parts = 0, unknown = 0;
-    for (auto& g : groups) {
-        tris += g.mesh.idx.size() / 3;
-        if (!b_dress(g.mesh, g.name, base)) { ++unknown; log::warnf("[beach] no material for group %s", g.name.c_str()); }
-        world_.meshes.push_back(std::move(g.mesh)); ++parts;
-    }
-    // THE EVENING's kit (make_party.py): what stands still is part of the place; party.col says where its lamps are
-    for (auto& g : game::load_mesh_groups(res::where("asset:beach/party.mesh").c_str())) {
-        tris += g.mesh.idx.size() / 3;
-        if (!b_dress(g.mesh, g.name, base)) { ++unknown; log::warnf("[beach] no material for group %s", g.name.c_str()); }
-        world_.meshes.push_back(std::move(g.mesh)); ++parts;
-    }
+    // THE EVENING's kit (make_party.py): party.col says where its lamps are; what stands still of it is the package's
     party_read(base, world_.aabbs);
-    int boxes = 0, lights = 0, roofs = 0, plants = 0;
-    std::vector<cover::Strip> decks;        // what is laid on the ground to be walked on: no grass on it (engine/ground_cover.h)
-    if (FILE* fp = std::fopen(res::where("asset:beach/beach.col").c_str(), "r")) {
-        char line[200];
-        while (std::fgets(line, sizeof(line), fp)) {
-            glm::vec3 a, b; float top = 0.0f;
-            if (std::sscanf(line, "box %f %f %f %f %f %f", &a.x, &a.y, &a.z, &b.x, &b.y, &b.z) == 6) {
-                world_.aabbs.push_back({ base + glm::min(a, b), base + glm::max(a, b) });
-                ++boxes;
-            } else if (std::sscanf(line, "light %f %f %f", &a.x, &a.y, &a.z) == 3) {
-                // THE BEACH'S LAMPS ARE ITS OWN LIGHTS (pass 2, "a pale halo round the bar's roof and the lamps"): as
-                // lanterns of the old kind (lamp_lights_) each of the twenty shone at a road lantern's 5 out to 34 m,
-                // and the air's share of that (froxel_fog.comp local_lights) was a pale blocky cloud over the whole bar.
-                // Now each is a small warm light of its kind (beach_lights_add below): short reach, a law that falls
-                // off from a metre or two - a pool under each lamp, hardly anything in the air.
-                { int kind = 0; float kx, ky, kz; if (std::sscanf(line, "light %f %f %f %d", &kx, &ky, &kz, &kind) < 4) kind = 0;
-                  g_lamps.push_back(glm::vec4(base + a, float(kind))); }
-                // (the two lamps over the counter burn by day too - a room's lamps, descriptors.cpp: under the deep thatch the bar is in shade at noon)
-                if (a.y > 2.6f && a.y < 2.7f && a.x > 9.0f && a.x < 10.5f) room_lights_.push_back(glm::vec4(base + a, 0.7f));
-                ++lights;
-            } else if (std::sscanf(line, "shelter %f %f %f %f %f", &a.x, &a.z, &b.x, &b.z, &top) == 5) {
-                shelters_.push_back({ glm::vec2(base.x + a.x, base.z + a.z), glm::vec2(base.x + b.x, base.z + b.z), base.y + top, 0.0f });
-                ++roofs;
-            } else if (std::sscanf(line, "neon %f %f %f %f %f %f", &a.x, &a.y, &a.z, &b.x, &b.y, &b.z) == 6) {
-                g_neon.push_back({ base + glm::min(a, b), base + glm::max(a, b) });      // (a neon sign: what is lit inside it follows g_neon_k)
-            } else if (std::sscanf(line, "sound %f %f %f", &a.x, &a.y, &a.z) == 3) {
-                g_sound = base + a;                      // (the stage's speakers: where the bar's music would play)
-            } else if (cover::Strip st; cover::parse_line(line, base, st)) {
-                decks.push_back(st);                     // (`deck`: the stairway, the walks, the bar's deck, the pier - beach_lib.py DECK)
-            } else if (garden_line(line, base)) ++plants;      // (the tubs' palms, the dunes' marram grass: garden_world.cpp)
+    int lights = 0;
+    const res::Blob col = res::read(pk->uri("beach.col"));
+    const std::string_view t = col.ok ? col.text() : std::string_view();
+    for (size_t at = 0; at < t.size();) {
+        size_t e = t.find('\n', at);
+        if (e == std::string_view::npos) e = t.size();
+        const std::string ln(t.substr(at, e - at));
+        at = e + 1;
+        const char* line = ln.c_str();
+        glm::vec3 a, b;
+        if (std::sscanf(line, "light %f %f %f", &a.x, &a.y, &a.z) == 3) {
+            // THE BEACH'S LAMPS ARE ITS OWN LIGHTS (pass 2, "a pale halo round the bar's roof and the lamps"): as
+            // lanterns of the old kind (lamp_lights_) each of the twenty shone at a road lantern's 5 out to 34 m,
+            // and the air's share of that (froxel_fog.comp local_lights) was a pale blocky cloud over the whole bar.
+            // Now each is a small warm light of its kind (beach_lights_add below): short reach, a law that falls
+            // off from a metre or two - a pool under each lamp, hardly anything in the air. (The manifest says
+            // `lamps code`: the loader leaves the `light` lines to this.)
+            { int kind = 0; float kx, ky, kz; if (std::sscanf(line, "light %f %f %f %d", &kx, &ky, &kz, &kind) < 4) kind = 0;
+              g_lamps.push_back(glm::vec4(base + a, float(kind))); }
+            // (the two lamps over the counter burn by day too - a room's lamps, descriptors.cpp: under the deep thatch the bar is in shade at noon)
+            if (a.y > 2.6f && a.y < 2.7f && a.x > 9.0f && a.x < 10.5f) room_lights_.push_back(glm::vec4(base + a, 0.7f));
+            ++lights;
+        } else if (std::sscanf(line, "neon %f %f %f %f %f %f", &a.x, &a.y, &a.z, &b.x, &b.y, &b.z) == 6) {
+            g_neon.push_back({ base + glm::min(a, b), base + glm::max(a, b) });      // (a neon sign: what is lit inside it follows g_neon_k)
+        } else if (std::sscanf(line, "sound %f %f %f", &a.x, &a.y, &a.z) == 3) {
+            g_sound = base + a;                      // (the stage's speakers: where the bar's music would play)
         }
-        std::fclose(fp);
     }
-    cover::home().set("beach", decks);
-    if (lg) log::infof("[beach] at (%.0f, %.1f, %.0f): %d parts, %zu triangles, %d colliders, %d lamps, %d roofs, %d plants, %zu footprints%s",
-                       base.x, base.y, base.z, parts, tris, boxes, lights, roofs, plants, decks.size(), unknown ? " - SOME GROUPS WITHOUT A MATERIAL" : "");
+    if (lg) log::infof("[beach] at (%.0f, %.1f, %.0f): %d lamps of its own, %zu neon signs - its model, colliders, roofs, walks and plants are the package's (package_stream.cpp)",
+                       base.x, base.y, base.z, lights, g_neon.size());
 }
 
 // (the stage's speakers, for the bar's music: beach_music.cpp. False: no beach in this world)
@@ -294,7 +169,7 @@ bool beach_sound_place(glm::vec3& p) { p = g_sound; return g_sound != glm::vec3(
 // lighting effects"). The rules are engine/beach_party.h (the programme, the beat, colours, where a head points);
 // the music and the beat of this frame are places/beach_music.cpp's (beach_party_now()).
 //
-// THE KIT is tools/beach/make_party.py's: assets/beach/party.mesh (what stands still: the truss over the stage,
+// THE KIT is tools/beach/make_party.py's: assets/places/beach/party.mesh (what stands still: the truss over the stage,
 // the lamps' housings, the DJ's things, tiki torches and two fire bowls on the sand - read by place_beach with the
 // beach's own model), party_dyn.mesh (what moves or changes colour: a moving head and its lens, the mirror ball,
 // each PAR's lens, the LED strips' faces, four groups of little bulbs, the embers, the lanterns' flames) and
@@ -470,10 +345,10 @@ void VulkanEngine::beach_party_tick(float dt) {
     Parts* parts = static_cast<Parts*>(R.parts);
     const float d_rig = glm::distance(eye, floor_mid);
     if (!parts && d_rig < 450.0f) {
-        auto groups = game::load_mesh_groups(res::where("asset:beach/party_dyn.mesh").c_str());
+        auto groups = game::load_mesh_groups(res::resolve("pkg:beach/party_dyn.mesh").c_str());
         if (groups.empty()) {
             static bool warned = false;
-            if (!warned) log::warnf("[beach] assets/beach/party_dyn.mesh missing - the bar's rig has no moving lamps (blender -b --python tools/beach/make_party.py)");
+            if (!warned) log::warnf("[beach] assets/places/beach/party_dyn.mesh missing - the bar's rig has no moving lamps (blender -b --python tools/beach/make_party.py)");
             warned = true;
         } else {
             parts = new Parts; R.parts = parts; R.use.clear();
@@ -655,8 +530,8 @@ void beach_party_fx(glm::vec3 eye, const std::function<void(glm::vec3, glm::vec3
 namespace {
 void party_read(glm::vec3 base, std::vector<collision::AABB>& boxes) {
     Rig& R = rig();
-    FILE* fp = std::fopen(res::where("asset:beach/party.col").c_str(), "r");
-    if (!fp) { log::warnf("[beach] assets/beach/party.col missing - the bar has no evening rig (blender -b --python tools/beach/make_party.py)"); return; }
+    FILE* fp = std::fopen(res::resolve("pkg:beach/party.col").c_str(), "r");
+    if (!fp) { log::warnf("[beach] assets/places/beach/party.col missing - the bar has no evening rig (blender -b --python tools/beach/make_party.py)"); return; }
     R.base = base; R.read = true;
     char line[200];
     while (std::fgets(line, sizeof(line), fp)) {

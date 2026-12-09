@@ -277,3 +277,36 @@ TEST_CASE("package levels: the shopping centre's package - manifest, place, road
             REQUIRE(std::count(sets_seen.begin(), sets_seen.end(), p.streams[size_t(d.stream)].name + ":" + d.set) > 0);
         }
 }
+
+// EVERY SHIPPED PACKAGE (assets/places/*): its manifest parses, every file it names is there, and every group of
+// every model it streams has a material in the manifest (`sway_<material>`: the cloth's material).
+TEST_CASE("package levels: every shipped package is whole - files there, a material for every group", "[package][pkglevels]") {
+    const std::vector<std::string> dirs = place_package::folders(VIBE_SOURCE_DIR "/assets/places");
+    REQUIRE(dirs.size() >= 3);
+    for (const std::string& dir : dirs) {
+        INFO(dir);
+        place_package::Package p;
+        std::string err;
+        REQUIRE(place_package::parse(slurp(dir + "/place.pkg"), p, &err));
+        REQUIRE(p.streamed());
+        for (const std::string& f : p.named_files()) { INFO(f); REQUIRE(std::ifstream(dir + "/" + f).good()); }
+        for (const place_package::Stream& s : p.streams) {
+            std::ifstream m(dir + "/" + s.file);
+            std::string l;
+            while (std::getline(m, l)) {
+                if (l.rfind("mesh ", 0) != 0) continue;
+                const std::string name = l.substr(5, l.find(' ', 5) - 5);
+                const size_t dot = name.find('.');
+                std::string mat = dot == std::string::npos ? name : name.substr(dot + 1);
+                if (const size_t a = mat.find('@'); a != std::string::npos) mat.resize(a);
+                if (mat.rfind("sway_", 0) == 0) mat = mat.substr(5);
+                INFO(s.file << ": " << name);
+                REQUIRE(p.material(dot == std::string::npos ? std::string() : name.substr(0, dot), mat) != nullptr);
+            }
+        }
+    }
+    place_package::Package p;
+    REQUIRE(place_package::parse("vibe-place 2\nid demo\nlamps code\n", p));
+    REQUIRE(p.lamps_code);
+    REQUIRE_FALSE(place_package::parse("vibe-place 2\nid demo\nlamps off\n", p));
+}

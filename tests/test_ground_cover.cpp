@@ -169,12 +169,12 @@ TEST_CASE("cover: a site's file declares footprints", "[cover]") {
     CHECK(d.objects.size() == 1);
 }
 
-TEST_CASE("cover: the beach's model declares its walks (assets/beach/beach.col)", "[cover]") {
+TEST_CASE("cover: the beach's model declares its walks (assets/places/beach/beach.col)", "[cover]") {
     // The stairway from Shoreside's car park down the bluff is the walk that had grass through it: its strip must be
     // in the file the model's script writes (tools/beach/make_beach.py DECK).
-    FILE* fp = std::fopen("assets/beach/beach.col", "r");
-    if (!fp) fp = std::fopen("../assets/beach/beach.col", "r");
-    if (!fp) fp = std::fopen("../../assets/beach/beach.col", "r");
+    FILE* fp = std::fopen("assets/places/beach/beach.col", "r");
+    if (!fp) fp = std::fopen("../assets/places/beach/beach.col", "r");
+    if (!fp) fp = std::fopen("../../assets/places/beach/beach.col", "r");
     REQUIRE(fp != nullptr);
     cover::Footprints F;
     std::vector<cover::Strip> strips;

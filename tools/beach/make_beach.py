@@ -1,6 +1,6 @@
 # Shoreside's beach (2026-12-06): run in Blender -
 #   blender -b --python tools/beach/make_beach.py
-# Writes assets/beach/beach.mesh (the stairway down the bluff, boardwalks, the beach bar on its deck,
+# Writes assets/places/beach/beach.mesh (the stairway down the bluff, boardwalks, the beach bar on its deck,
 # sunbeds and parasols, the lifeguard's tower, cabins, showers, the volleyball court, the pier, boats,
 # rocks, dunes and all the small things), beach.col (colliders, the walks' and decks' footprints, lamps, the bar's roof, plants),
 # beach.nav (where its people walk, sit and stand: src/npc) and beach.blend.
@@ -18,7 +18,7 @@ _here = os.path.dirname(os.path.abspath(__file__))
 exec(open(os.path.join(_here, 'beach_lib.py')).read())
 exec(open(os.path.join(_here, 'bar_roof.py')).read())                                   # (the bar's thatched roof: bar_roof(), write_bar_roof())
 exec(open(os.path.join(os.path.dirname(_here), 'signs', 'sign_lib.py')).read())      # (text(): lettering as geometry)
-OUT = os.path.join(os.path.dirname(os.path.dirname(_here)), 'assets', 'beach')
+OUT = os.path.join(os.path.dirname(os.path.dirname(_here)), 'assets', 'places', 'beach')
 os.makedirs(OUT, exist_ok=True)
 R = random.Random(20261206)
 
@@ -732,7 +732,7 @@ def bar():
         ez = z + EAVE - 0.28
         ry0, ry1 = BAR_Y0 + 1.6, BAR_Y1 - 1.6
         # the roof itself - rafters, purlins, lashings, the thatch in courses, its fringe, the ridge's roll - is a
-        # model of its own (tools/beach/bar_roof.py -> assets/beach/bar_roof.mesh)
+        # model of its own (tools/beach/bar_roof.py -> assets/places/beach/bar_roof.mesh)
         bar_roof(z, ex0, ex1, ey0, ey1, ez, cx, ry0, ry1, z + RIDGE)
         SHELTERS.append((ex0, ey0, ex1, ey1, RIDGE + z))
         # the back wall (west): boards with gaps; and half walls at the ends
