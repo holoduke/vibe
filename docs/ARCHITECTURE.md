@@ -9995,5 +9995,5 @@ can fetch their car from it".
   and event of a car taken from the traffic: `npc_car_make` + `pack_taken`, so every machine has it) while two bays stay
   free for the players (`tow_yard_bay`), else scrapped. Cars in the yard are ordinary players' cars: they stay, and
   anyone gets in and drives out. The bays are the sidecar's `towbay x y z yaw` lines (8), `towgate` the spot used when
-  all are full. Hooks: `VIBE_TOW_LEFT=<s>`, `VIBE_TOW_AWAY=<m>` (tests). The terrain shader's ground-shape list grew to
+  all are full. Hooks: `VIBE_TOW_LEFT=<s>`, `VIBE_TOW_AWAY=<m>`, `VIBE_TEST_TOW=<frame>[,<m>]` (puts the players' car nearest the player in a lane that far away; tests). The terrain shader's ground-shape list grew to
   48 stamps / 112 shapes (`world_places.h kGpuStamps`, `scene_ubo.glsl` in step) so the yard's two blocks fit.

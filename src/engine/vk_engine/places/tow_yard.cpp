@@ -18,7 +18,8 @@
 //                       bay - while two bays stay free for the players' cars (tow_yard_bay); else it goes for scrap.
 // Cars in the yard stay there: they are players' cars like any other, standing where they were put - get in and drive
 // out. A bay counts as taken while any players' car stands within 2 m of it.
-// Hooks: VIBE_TOW_LEFT=<seconds> (a players' car is towed after that long instead of 120 s - tests),
+// Hooks: VIBE_TEST_TOW=<frame>[,<m>] (a players' car is put in a lane that far from the player - the test),
+//        VIBE_TOW_LEFT=<seconds> (a players' car is towed after that long instead of 120 s - tests),
 //        VIBE_TOW_AWAY=<metres> (the players must be that far from it instead of 150 m - tests).
 #include "engine/vk_engine.h"
 #include "engine/vk_engine/internal.h"
@@ -96,6 +97,47 @@ void VulkanEngine::tow_yard_scan(float dt, npc::Works& M, std::vector<uint32_t>&
     Y.left.resize(jeep_all_.size(), 0.0f);
     static const float left_after = env_f("VIBE_TOW_LEFT", npc::kTowLeft);      // VIBE_TOW_LEFT=<s>: a players' car left in a lane is towed after that long (default 120 s; tests)
     static const float away = env_f("VIBE_TOW_AWAY", npc::kTowAway);            // VIBE_TOW_AWAY=<m>: ... with every player that far from it (default 150 m; tests)
+    // VIBE_TEST_TOW=<frame>[,<metres>]: at that frame the players' car nearest the player that nobody drives is put in a lane of the road nearest to a point that far (70 m) from him - tests with VIBE_TOW_LEFT / VIBE_TOW_AWAY
+    if (static const char* tt = std::getenv("VIBE_TEST_TOW"); tt) {      // VIBE_TEST_TOW=<frame>[,<metres>]: a players' car is put in a road lane that far from the player (the tow's test)
+        static bool done = false;
+        int at = 600; float far_m = 70.0f;
+        std::sscanf(tt, "%d,%f", &at, &far_m);
+        if (!done && int(frame_number_) >= at) {
+            done = true;
+            const glm::vec3 me = player_.position;
+            int best = -1; float bd = 1e9f;
+            for (size_t i = 0; i < jeep_all_.size(); ++i) {
+                const JeepState& J = *jeep_all_[i];
+                if (!J.posed || J.driving || J.net_driven || jeep_ride_ == int(i)) continue;
+                const float dd = glm::distance(glm::vec3(J.st.body[3]), me);
+                if (dd < bd) { bd = dd; best = int(i); }
+            }
+            glm::vec3 put(0.0f); float pd = 1e9f, gx = 0.0f, gz = 0.0f;
+            for (int x = -60; x <= 60; ++x)
+                for (int z = -60; z <= 60; ++z) {
+                    const float px = me.x + float(x) * 2.0f, pz = me.z + float(z) * 2.0f;
+                    float d = 0.0f, h = 0.0f, s = 0.0f;
+                    if (!highway::nearest(px, pz, 24.0f, d, h, s) || std::abs(std::abs(d) - 1.9f) > 0.4f) continue;
+                    const float off = std::abs(glm::distance(glm::vec2(px, pz), glm::vec2(me.x, me.z)) - far_m);
+                    if (off < pd) { pd = off; put = glm::vec3(px, h, pz); }
+                }
+            if (best >= 0 && pd < 20.0f) {
+                float d0 = 0.0f, d1 = 0.0f, d2 = 0.0f, h = 0.0f, s = 0.0f;
+                highway::nearest(put.x, put.z, 24.0f, d0, h, s); highway::nearest(put.x + 0.5f, put.z, 24.0f, d1, h, s); highway::nearest(put.x, put.z + 0.5f, 24.0f, d2, h, s);
+                gx = d1 - d0; gz = d2 - d0;
+                const float heading = std::atan2(gz, gx);      // (along the road: across the gradient of the distance; forward = (sin, -cos))
+                JeepState& J = *jeep_all_[size_t(best)];
+                if (&J == jeep_ && J.spawned && physics_) {
+                    if (J.patch_busy && J.patch_job.valid()) J.patch_job.wait();
+                    J.patch_busy = false;
+                    physics_->vehicle_remove();
+                    J.spawned = false;
+                }
+                car_settle(J, put, -heading);
+                log::infof("[tow] test: players' car %d (%s) put in a lane at (%.1f, %.1f, %.1f), %.0f m from the player", best, J.dir.c_str(), double(put.x), double(put.y), double(put.z), double(glm::distance(put, me)));
+            } else log::warnf("[tow] test: no car (%d) or no lane near %.0f m (%.1f off)", best, double(far_m), double(pd));
+        }
+    }
     std::vector<glm::vec3> players(1, player_.position);
     if (mp_) for (const MpAvatar& a : mp_->avatars) if (a.id && a.present) players.push_back(glm::vec3(a.st.px, a.st.py, a.st.pz));
     for (size_t i = 0; i < jeep_all_.size(); ++i) {
@@ -106,7 +148,7 @@ void VulkanEngine::tow_yard_scan(float dt, npc::Works& M, std::vector<uint32_t>&
         for (const glm::vec3& q : players) nearest = std::min(nearest, glm::distance(glm::vec2(p.x, p.z), glm::vec2(q.x, q.z)));
         // (in a lane: within the asphalt of a road line, short of its edge strip - not on the verge, not in a car park)
         float d = 0.0f, h = 0.0f, s = 0.0f; int line = -1;
-        const bool in_lane = highway::nearest(p.x, p.z, 24.0f, d, h, s, line) && line >= 0 && d < highway::kPaved * highway::line_width(line) - 1.0f;
+        const bool in_lane = highway::nearest(p.x, p.z, 24.0f, d, h, s, line) && line >= 0 && std::abs(d) < highway::kPaved - 1.0f / std::max(highway::line_width(line), 0.1f);      // (d: signed, in the road's own measure - metres / its width)
         const bool occupied = J.driving || (J.net_owner && J.net_driven) || jeep_ride_ == int(i);
         const float speed = glm::length(glm::vec2(J.st.velocity.x, J.st.velocity.z));
         // (the clock in the scan's steps; scaled so that VIBE_TOW_LEFT counts as the rule's two minutes)
