@@ -50,6 +50,8 @@ Writes (docs/ARCHITECTURE.md "MetaHuman people"):
   mh_<who>_body_lod{0,1,2}.qchar   the body's skin + every garment (one draw), on the canonical skeleton + MetaHuman joints
   mh_<who>_head_lod{0,1,2}.qchar   head, teeth, eyes, lashes, brows
   mh_<who>_hair_lod{0,1,2}.qchar   hair cards (rigid on the head), the far helmet
+  mh_<who>_body[_<outfit>].sway    the spring-bone chains of the outfit's loose cloth, mh_<who>_hair.sway the long hair's (SWAY, below;
+                                   only for who has any; --no-sway: none, everything rigid; game.json "sway" / "hair_sway")
   mh_<who>_head_lod{0,1}.qfm       the face shapes of levels 0 and 1 (mh_face_shapes.py, called at the end; --no-face skips it)
   mh_<who>.rig                     the joint map (rest-frame turns of the canonical joints, the extra joints' rules) and
                                    who it is: sex, places, hair colour, girth
@@ -1674,10 +1676,11 @@ def place(role, uv, ut=0):
 
 # ================================================================== meshes
 class Part:
-    def __init__(self, obj, role_of_slot, rigid=None, uv_name=None, max_tris=0, others=None, cut=None):
+    def __init__(self, obj, role_of_slot, rigid=None, uv_name=None, max_tris=0, others=None, cut=None, sway=None):
         self.obj, self.role_of_slot, self.rigid, self.uv_name, self.max_tris = obj, role_of_slot, rigid, uv_name, max_tris
         self.others = others        # (the other garments of this level: what may cover it - COVERED LAYERS)
         self.cut = cut              # (cut(rest position) -> True: a triangle whose three corners are cut is left out - hair under a helmet)
+        self.sway = sway            # (("body", n) a garment, ("hair", 0) the hair: what of it hangs free is skinned to spring bones - SWAY)
 
 
 # LAYERS (2026-12-08, agent mh4c): where the build left an inner garment poking through an outer one, game.json says which
@@ -1809,6 +1812,272 @@ def soften_folds(me, mw, nm):
     return out
 
 
+# ================================================================== SWAY (2026-12-09, agent sway; docs/ARCHITECTURE.md "Sway";
+# engine/sway.h). Loose cloth and long hair are carried by SPRING BONES: chains of joints the engine simulates for the people
+# near the eye and lays on the body's own skinning for everybody else. The cook finds what hangs free, lays the chains down
+# it and skins its vertices to them:
+#   - A SKIRT (a dress, a skirt, an apron with its ties): a garment with cloth BETWEEN the legs - vertices under the crotch
+#     that are one piece from leg to leg (trousers' legs are two). Free from just above the hip joints down, more with every
+#     centimetre of the first SWAY band; chains every 36 degrees round the hips where there is cloth, a joint every ~13 cm.
+#   - A HEM (a T-shirt, a shirt worn out, a hoodie): a top whose lower edge hangs over the trousers AND stands off what is
+#     under it (median gap over 1.2 cm in its lowest 6 cm) or hangs 10 cm and more over them (a long T-shirt); a fitted top
+#     stays rigid. One or two short bones per chain.
+#   - HAIR: the cards (and the far helmet) below the head joint - what lies on the neck, the shoulders and the back; a pony
+#     tail is the chain(s) at the back. Short hair has nothing there and gets no chains.
+#   game.json "sway": {"<part of a material's name>": "skirt" | "hem" | "off"} overrules the garment's kind; "hair_sway": false.
+# A chain joint remembers the joints the cloth there rode on (the mean of its vertices' weights): that is its TARGET, where
+# the rigid skinning had it. A free vertex is skinned to the bones of the two chains it lies between (by its angle round
+# the body) and to the two along it, times its free weight; what is left stays on its old joints; the four largest kept.
+# Rows 96 .. 127 are an outfit's chain bones, 128 .. 151 the hair's (kSkinBones 152); a file's bone table is only made
+# longer when its vertices use them - every other file comes out byte for byte as before. The chains themselves:
+# mh_<who>_body[_<outfit>].sway, mh_<who>_hair.sway (text). --no-sway: nothing of this.
+SWAY_OFF = "--no-sway" in FLAGS
+SWAY_FIRST = {"body": 96, "hair": 128}
+SWAY_ROOM = {"body": 32, "hair": 24}
+SWAY_KIND = {  # sectors round the axis, a bone's length, bones at most, the band the free weight rises over (model m); the engine's numbers
+    "skirt": dict(sectors=10, seg=0.13, levels=3, band=0.07, stiff=38.0, zeta=0.30, wind=0.7, limit=0.22, radius=0.030, caps=61441),   # hips, thighs, shins
+    "hem":   dict(sectors=8, seg=0.10, levels=2, band=0.05, stiff=55.0, zeta=0.35, wind=0.6, limit=0.09, radius=0.010, caps=12291),    # hips, belly, thighs
+    "hair":  dict(sectors=8, seg=0.09, levels=3, band=0.05, min_len=0.07, stiff=28.0, zeta=0.26, wind=0.8, limit=0.20, radius=0.015, caps=60),       # chest, shoulders, neck, head
+}
+SWAY_STIFF_WORDS = ("sweater", "hoodie", "jacket", "vest", "valvet")      # (tops whose hem is a ribbed band or stiff cloth: never a free hem)
+SWAY_CHAINS = {"body": [], "hair": []}          # what goes into the .sway files
+SWAY_SPECS = {}                                 # part key -> its chains and how its vertices are bound (made at the first level), or False
+_LEG = [set(), set()]
+_ARM = set()
+for _n, _r in list(CI.items()) + list(EI.items()):
+    _l = _n.lower()
+    for _k, _side in enumerate((("left", "_l"), ("right", "_r"))):
+        if (_l.startswith(_side[0]) or _l.endswith(_side[1])) and any(w in _l for w in ("upleg", "leg", "foot", "toe", "thigh", "calf")):
+            _LEG[_k].add(_r)
+    if any(w in _l for w in ("arm", "hand", "metacarpal")) and "shoulder" not in _l:
+        _ARM.add(_r)
+
+
+def _wsum(bw, rows):
+    return sum(w for b, w in zip(bw[0], bw[1]) if b in rows) / 255.0
+
+
+def sway_kind(obj, me, mw, P, vw, others):
+    """What of a garment hangs free: ("skirt" | "hem", the height it is held at), or None."""
+    names = " ".join(s.material.name.lower() for s in obj.material_slots if s.material)
+    forced = next((v for k, v in (GAME.get("sway") or {}).items() if k.lower() in names), None)
+    if forced == "off" or any(w in names for w in SHOE_WORDS):
+        return None
+    hip = G[CI["LeftUpLeg"]].y
+    crotch = hip - 0.085
+    trunk = [i for i in range(len(P)) if _wsum(vw[i], _ARM) < 0.3]
+    if len(trunk) < 30:
+        return None
+    ys = np.array([P[i].y for i in trunk])
+    low, top = float(np.percentile(ys, 2)), float(np.percentile(ys, 99))
+    # cloth BETWEEN the legs: under the crotch a skirt is one piece that reaches from one leg to the other; trousers' and
+    # shorts' legs are two pieces there (cut at that height, by the mesh's own edges)
+    cut = {i for i in trunk if P[i].y < crotch - 0.06}
+    root = {i: i for i in cut}
+    def find(i):
+        while root[i] != i:
+            root[i] = root[root[i]]; i = root[i]
+        return i
+    for e in me.edges:
+        a, b = e.vertices
+        if a in cut and b in cut:
+            root[find(a)] = find(b)
+    comp = {}
+    for i in cut:
+        comp.setdefault(find(i), []).append(P[i].x - G[CI["Hips"]].x)
+    both = max((len(xs) for xs in comp.values() if min(xs) < -0.04 and max(xs) > 0.04), default=0)
+    if forced == "skirt" or (forced is None and both >= 6):
+        hold = min(hip + 0.03, top - 0.03)
+        log(f"  sway: {obj.name} is a skirt ({both} vertices in one piece under the crotch, from leg to leg): free below {hold / S:.3f} m, down to {low / S:.3f} m")
+        return ("skirt", hold) if hold - low > 0.06 else None
+    if forced != "hem" and (any(w in names for w in BOTTOM_WORDS) or both or low < crotch - 0.10 or top < G[CI["Spine1"]].y):
+        log(f"  sway: {obj.name}: trousers / shorts ({low / S:.3f} .. {top / S:.3f} m, crotch {crotch / S:.3f}) - rigid")
+        return None                             # (trousers, shorts; anything that is not a top)
+    if forced != "hem" and any(w in names for w in SWAY_STIFF_WORDS):
+        log(f"  sway: {obj.name}: a ribbed or stiff hem (sweater, hoodie, jacket, vest) - rigid")
+        return None
+    tucked = any(k.lower() in names for k in (GAME.get("tuck") or {})) or any(
+        k.lower() in names and any(b in w.lower() for w in ws for b in BOTTOM_WORDS) for k, ws in (GAME.get("under") or {}).items())
+    if forced != "hem" and tucked:
+        log(f"  sway: {obj.name}: a top tucked into the trousers (game.json tuck / under) - rigid")
+        return None
+    wt = waist_top()
+    if forced != "hem" and (wt > 1e8 or low > wt - 0.04):
+        log(f"  sway: {obj.name}: a top tucked in or ending above the trousers - rigid")
+        return None                             # (tucked in, or cropped above the trousers)
+    # its lowest 6 cm against what is under it (the other garments and the body, blender metres)
+    from mathutils.bvhtree import BVHTree
+    vs, ps = [], []
+    for o in list(others or []) + [BODY[1]]:
+        if o is obj:
+            continue
+        ev = o.evaluated_get(dg); m2 = ev.to_mesh(); w2 = o.matrix_world
+        base = len(vs)
+        vs += [w2 @ v.co for v in m2.vertices]
+        ps += [[base + i for i in p.vertices] for p in m2.polygons]
+        ev.to_mesh_clear()
+    tree = BVHTree.FromPolygons(vs, ps) if ps else None
+    over_tree = cover_tree([o for o in (others or []) if o is not obj], BOTTOM_WORDS)      # (the trousers / shorts / skirt alone: is the hem INSIDE them)
+    gaps, under, band_n = [], 0, 0
+    nm_ = mw.to_3x3().inverted().transposed()
+    for i in trunk:
+        if P[i].y < low + 0.06 and tree is not None:
+            pw = mw @ me.vertices[i].co
+            hit = tree.find_nearest(pw)
+            if hit[0] is not None:
+                gaps.append(hit[3])
+            n_ = (nm_ @ me.vertices[i].normal).normalized()
+            band_n += 1
+            under += over_tree is not None and over_tree.ray_cast(pw + n_ * 0.002, n_, 0.20)[0] is not None
+    if forced != "hem" and band_n and under > 0.6 * band_n:
+        log(f"  sway: {obj.name}: a top whose lower edge is worn INSIDE the trousers ({under} of {band_n} hem vertices covered) - rigid")
+        return None
+    gap = float(np.median(gaps)) if gaps else 0.0
+    hold = min(max(low + 0.14, hip + 0.03), (wt if wt < 1e8 else low + 0.14) + 0.02)      # (a long one: from the hips down)
+    loose = forced == "hem" or gap >= 0.012 or wt - low >= 0.10 * S      # (a long T-shirt - 10 cm and more over the shorts - is cut loose whatever the build's fit says: a "T-shirt dress")
+    log(f"  sway: {obj.name} is a top with its hem {(wt - low) / S * 100:.0f} cm over the trousers, {gap * 100:.1f} cm off what is under it: " + ("a free hem" if loose else "fitted - rigid"))
+    return ("hem", hold) if loose and hold - low > 0.05 else None
+
+
+def sway_build(key, kind, hold, P, vw, axis, free_ok):
+    """The chains of one part (at its first level). P: rest positions, vw: (bones, weights) per vertex; axis: (x, z) the
+    sectors turn about; free_ok(i): may vertex i hang free. Returns the spec sway_bind reads, or False."""
+    K = SWAY_KIND[kind]
+    room = SWAY_ROOM[key[0]] - sum(c["bones"] for c in SWAY_CHAINS[key[0]])
+    idx = [i for i in range(len(P)) if free_ok(i) and P[i].y < hold + 0.03]
+    if len(idx) < 12 or room < 1:
+        return False
+    for sectors, levels in [(K["sectors"], l) for l in range(K["levels"], 0, -1)] + [(K["sectors"] // 2, 1)]:
+        width = 2.0 * math.pi / sectors
+        ang = {i: math.atan2(P[i].x - axis[0], P[i].z - axis[1]) % (2.0 * math.pi) for i in idx}
+        chains = []
+        for s in range(sectors):
+            mid = (s + 0.5) * width
+            mine = [i for i in idx if abs((ang[i] - mid + math.pi) % (2.0 * math.pi) - math.pi) <= width * 0.5]
+            below = [i for i in mine if P[i].y < hold - 0.01]
+            if len(below) < 5:
+                continue
+            low = float(np.percentile([P[i].y for i in below], 3))
+            length = hold - low
+            if length < K.get("min_len", 0.045):
+                continue
+            n = max(1, min(levels, int(round(length / K["seg"]))))
+            pts = []
+            for k in range(n + 1):
+                y = hold - length * k / n
+                half = max(length / n * 0.5, 0.02)
+                near = [i for i in mine if abs(P[i].y - y) <= half] or sorted(mine, key=lambda i: abs(P[i].y - y))[:6]
+                c = sum((P[i] for i in near), Vector()) / len(near)
+                c.y = y
+                acc = {}
+                for i in near:
+                    for b, w in zip(*vw[i]):
+                        if w:
+                            acc[b] = acc.get(b, 0.0) + w
+                ws = sorted(((w, b) for b, w in acc.items()), reverse=True)[:4]
+                tot = sum(w for w, _ in ws)
+                pts.append((c, [(b, w / tot) for w, b in ws]))
+            chains.append(dict(mid=mid, hold=hold, length=length, bones=n, pts=pts, kind=kind))
+        if chains and sum(c["bones"] for c in chains) <= room:
+            break
+    else:
+        return False
+    row = SWAY_FIRST[key[0]] + sum(c["bones"] for c in SWAY_CHAINS[key[0]])
+    for c in chains:
+        c["row"] = row
+        row += c["bones"]
+    SWAY_CHAINS[key[0]] += chains
+    log(f"  sway: {key[0]} {kind}: {len(chains)} chains, {sum(c['bones'] for c in chains)} bones (rows {chains[0]['row']} .. {row - 1}), "
+        f"{sum(1 for i in idx if P[i].y < hold)} free vertices at the first level, the longest {max(c['length'] for c in chains) / S * 100:.0f} cm")
+    return dict(kind=kind, hold=hold, axis=axis, chains=chains, width=2.0 * math.pi / sectors, band=K["band"])
+
+
+def sway_bind(spec, p, bw):
+    """A vertex's (bones, weights) with its share of the chains' bones; None when it does not hang free."""
+    d = spec["hold"] - p.y
+    if d <= 0.0:
+        return None
+    f = min(d / spec["band"], 1.0)
+    f = f * f * (3.0 - 2.0 * f)
+    a = math.atan2(p.x - spec["axis"][0], p.z - spec["axis"][1]) % (2.0 * math.pi)
+    near = sorted(((abs((a - c["mid"] + math.pi) % (2.0 * math.pi) - math.pi), k) for k, c in enumerate(spec["chains"])))[:2]
+    near = [(dist, k) for dist, k in near if dist < spec["width"] * 1.5]
+    if not near:
+        return None
+    if len(near) == 2 and near[0][0] + near[1][0] > 1e-6:
+        share = [(near[1][0] / (near[0][0] + near[1][0]), near[0][1]), (near[0][0] / (near[0][0] + near[1][0]), near[1][1])]
+        if near[0][0] + near[1][0] > spec["width"] * 1.25:      # (not between them: beside the last chain of an open row - an apron's edge)
+            share = [(1.0, near[0][1])]
+    else:
+        share = [(1.0, near[0][1])]
+    acc = {}
+    for b, w in zip(*bw):
+        if w:
+            acc[b] = acc.get(b, 0.0) + (1.0 - f) * w / 255.0
+    for sc, k in share:
+        c = spec["chains"][k]
+        u = min(max(d / c["length"], 0.0), 1.0) * c["bones"]
+        j = min(int(u), c["bones"] - 1)
+        t = u - j
+        if t < 0.5 and j > 0:
+            parts = [(j - 1, 0.5 - t), (j, 0.5 + t)]
+        elif t >= 0.5 and j < c["bones"] - 1:
+            parts = [(j, 1.5 - t), (j + 1, t - 0.5)]
+        else:
+            parts = [(j, 1.0)]
+        for jb, wb in parts:
+            acc[c["row"] + jb] = acc.get(c["row"] + jb, 0.0) + f * sc * wb
+    ws = sorted(((w, b) for b, w in acc.items() if w > 1e-4), reverse=True)[:4]
+    return quant(ws)
+
+
+def sway_part(part, obj, me, mw, vw):
+    """The (bones, weights) of every vertex of a part that sways (None: as it was), or None for a part that does not."""
+    if SWAY_OFF or part.sway is None:
+        return None
+    if part.sway[0] == "body" and all(part.role_of_slot(si) is None for si in range(max(len(obj.material_slots), 1))):
+        return None                             # (a garment of the build that is not worn - MADE GARMENTS "keep")
+    P = [to_rest(Vector(to_game(mw @ v.co)) * S, Vector((0.0, 1.0, 0.0)), vw[i][0], vw[i][1])[0] for i, v in enumerate(me.vertices)]
+    key = part.sway
+    if key not in SWAY_SPECS:
+        if key[0] == "hair":
+            if GAME.get("hair_sway") is False:
+                SWAY_SPECS[key] = False
+            else:
+                h = G[CI["Head"]]
+                SWAY_SPECS[key] = sway_build(key, "hair", h.y + SWAY_HAIR_HOLD, P, vw, (h.x, h.z), lambda i: True)
+        else:
+            k = sway_kind(obj, me, mw, P, vw, part.others)
+            hp = G[CI["Hips"]]
+            SWAY_SPECS[key] = sway_build(key, k[0], k[1], P, vw, (hp.x, hp.z), lambda i: _wsum(vw[i], _ARM) < 0.3) if k else False
+    spec = SWAY_SPECS[key]
+    if not spec:
+        return None
+    arm_free = key[0] == "hair"
+    return [sway_bind(spec, P[i], vw[i]) if arm_free or _wsum(vw[i], _ARM) < 0.3 else None for i in range(len(P))]
+
+
+SWAY_HAIR_HOLD = 0.0        # (from the head joint - the skull's base: what is below hangs on the neck and the back)
+
+
+def sway_write(key, fname):
+    path = os.path.join(OUT, fname)
+    chains = SWAY_CHAINS[key]
+    if not chains:
+        if os.path.exists(path):
+            os.remove(path)
+        return
+    with open(path, "w") as f:
+        f.write("sway 1\n# chain <first row> <bones> <stiff> <zeta> <wind> <limit> <radius> <capsules>; p <rest x y z> <joint weight> x 4 (engine/sway.h)\n")
+        for c in chains:
+            K = SWAY_KIND[c["kind"]]
+            f.write(f"chain {c['row']} {c['bones']} {K['stiff']:.1f} {K['zeta']:.2f} {K['wind']:.2f} {K['limit']:.3f} {K['radius']:.3f} {K['caps']}\n")
+            for p, ws in c["pts"]:
+                ws = ws + [(0, 0.0)] * (4 - len(ws))
+                f.write(f"p {p.x:.5f} {p.y:.5f} {p.z:.5f} " + " ".join(f"{b} {w:.4f}" for b, w in ws) + "\n")
+    log(f"{fname}: {len(chains)} chains, {sum(c['bones'] for c in chains)} bones")
+
+
 def write_qchar(fname, parts, kit_level=None):
     out_v, out_i, vmap = [], [], {}
     for pi_, part in enumerate(parts):
@@ -1833,6 +2102,7 @@ def write_qchar(fname, parts, kit_level=None):
             vw = [quant([(1.0, part.rigid)]) for _ in me.vertices]
         else:
             vw = [quant(w) for w in vert_weights(obj, me)]
+        sw = sway_part(part, obj, me, mw, vw)
         cn = me.corner_normals if hasattr(me, "corner_normals") and len(me.corner_normals) else None
         folds = soften_folds(me, mw, nm) if part.rigid is None and part.others is not None else {}      # (garments, and the skin among them)
         kept = 0
@@ -1882,7 +2152,8 @@ def write_qchar(fname, parts, kit_level=None):
                 idx = vmap.get(key)
                 if idx is None:
                     idx = len(out_v); vmap[key] = idx
-                    out_v.append((tuple(co), tuple(n), uv, vw[v][0], vw[v][1]))
+                    bw_ = sw[v] if sw is not None and sw[v] is not None else vw[v]
+                    out_v.append((tuple(co), tuple(n), uv, bw_[0], bw_[1]))
                 out_i.append(idx)
         ev.to_mesh_clear()
         log(f"  {fname}: {obj.name} tris {kept}" + (f" ({dropped} covered by an outer garment left out)" if dropped else "")
@@ -1918,6 +2189,9 @@ def write_qchar(fname, parts, kit_level=None):
             table.append((f"_row{len(CANON) + k}", -1, Vector()))
         for row, name, kind, a, b, t in extras_out:
             table.append((name, a, ROW_G[row]))
+        top_row = max((b_ for v_ in out_v for b_, w_ in zip(v_[3], v_[4]) if w_), default=0)
+        while top_row >= len(table):               # (SWAY: the chain bones this file's vertices ride on - rows the engine works out, engine/sway.h)
+            table.append((f"_sway{len(table)}", -1, Vector()))
         f.write(b"QCH1")
         f.write(struct.pack("<III", len(table), len(out_v), len(out_i)))
         for name, parent, head in table:
@@ -2006,9 +2280,9 @@ for game_lod, (bl, fl, ol, hl, brl) in enumerate([(1, 1, 1, 1, 1), (2, 2, 2, 3, 
     sfx = f"_lod{game_lod}"
     level = [lod_of(g, ol) for g in GARMENTS]
     parts = [Part(BODY[bl], lambda si: "body", others=[x for x in level if x is not None] if MADE else None)]
-    for o in level:
+    for gi_, o in enumerate(level):
         if o is not None:
-            parts.append(Part(o, garment_roles(o), max_tris=(6000, 1500, 400)[game_lod], others=[x for x in level if x is not None and x is not o]))
+            parts.append(Part(o, garment_roles(o), max_tris=(6000, 1500, 400)[game_lod], others=[x for x in level if x is not None and x is not o], sway=("body", gi_)))
     counts[f"body{sfx}"] = write_qchar(f"mh_{WHO}_body{'_' + OUTFIT if OUTFIT else ''}{sfx}.qchar", parts, kit_level=game_lod if (UNIFORM or DOGTAGS) else None)
     if OUTFIT:                                 # (another outfit: the body files only)
         continue
@@ -2040,7 +2314,7 @@ for game_lod, (bl, fl, ol, hl, brl) in enumerate([(1, 1, 1, 1, 1), (2, 2, 2, 3, 
                     break
                 big = max(can, key=lambda nm: tris(part_obj(nm)) if part_obj(nm) is not None else 0)
                 lv[big] += 1
-        hparts = [Part(HAIR[lv[None]], lambda si: ("hair", HAIR_KEY), rigid=CI["Head"], uv_name="UVmap_0", cut=hcut)]
+        hparts = [Part(HAIR[lv[None]], lambda si: ("hair", HAIR_KEY), rigid=CI["Head"], uv_name="UVmap_0", cut=hcut, sway=("hair", 0))]
         for nm, d in FACIAL:
             o = part_obj(nm) if nm in lv else None
             if o is not None and nm in FACIAL_KEYS:
@@ -2048,7 +2322,10 @@ for game_lod, (bl, fl, ol, hl, brl) in enumerate([(1, 1, 1, 1, 1), (2, 2, 2, 3, 
         log(f"  hair level {game_lod}: card levels {dict((k or 'hair', v) for k, v in lv.items())}")
         counts[f"hair{sfx}"] = write_qchar(f"mh_{WHO}_hair{sfx}.qchar", hparts)
     elif HELMET is not None:
-        counts[f"hair{sfx}"] = write_qchar(f"mh_{WHO}_hair{sfx}.qchar", [Part(HELMET, lambda si: ("helmet", None), rigid=CI["Head"], cut=hcut)])
+        counts[f"hair{sfx}"] = write_qchar(f"mh_{WHO}_hair{sfx}.qchar", [Part(HELMET, lambda si: ("helmet", None), rigid=CI["Head"], cut=hcut, sway=("hair", 0))])
+sway_write("body", f"mh_{WHO}_body{'_' + OUTFIT if OUTFIT else ''}.sway")
+if not OUTFIT:
+    sway_write("hair", f"mh_{WHO}_hair.sway")
 log(f"weights: {STATS['over4']} of {STATS['verts']} vertices had more than 4 influences; weight left out: mean "
     f"{STATS['lost'] / max(STATS['over4'], 1) * 100:.1f} %, max {STATS['lost_max'] * 100:.1f} % (renormalised)")
 

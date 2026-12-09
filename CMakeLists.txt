@@ -394,6 +394,7 @@ add_library(vibe_core STATIC
     src/engine/seg_pack.cpp
     src/engine/face_morph_data.cpp
     src/engine/mh_people.cpp
+    src/engine/sway.cpp
     src/engine/build_fit.cpp
     src/engine/frustum.cpp
     src/engine/gpu_particles.cpp
@@ -641,6 +642,7 @@ add_library(vibe_engine STATIC
     src/engine/vk_engine/people/medic_world.cpp
     src/engine/vk_engine/people/people_caps.cpp
     src/engine/vk_engine/people/limb_guard.cpp
+    src/engine/vk_engine/people/sway_people.cpp
     src/engine/vk_engine/people/vehicle_space_world.cpp
     src/engine/vk_engine/places/quarry.cpp
     src/engine/vk_engine/places/works_depot.cpp

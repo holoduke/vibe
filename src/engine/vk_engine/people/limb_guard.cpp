@@ -11,6 +11,7 @@
 #include "engine/seg_pack.h"
 #include "anim/limb_guard.h"
 #include "engine/log.h"
+#include "engine/sway.h"
 
 #include <glm/gtc/matrix_transform.hpp>
 
@@ -88,6 +89,11 @@ void VulkanEngine::init_limb_guard() {
         std::vector<glm::vec3> p0, p1;
         std::vector<uint8_t> b0, b1;
         if (!read_mesh(body, body_scale_, p0, b0) || !read_mesh(head, body_scale_, p1, b1)) { log::warnf("[limbguard] build %d: %s or %s not read", b, body.c_str(), head.c_str()); continue; }
+        {   // (SWAY - engine/sway.h: vertices on a chain bone are loose cloth, not the body: left out of what the shapes are fitted to)
+            size_t n = 0;
+            for (size_t i = 0; i < b0.size(); ++i) if (int(b0[i]) < sway::kFirstRow) { p0[n] = p0[i]; b0[n] = b0[i]; ++n; }
+            p0.resize(n); b0.resize(n);
+        }
         if (mh >= 0) {          // (a MetaHuman's own joints - twists, metacarpals, the spine's and neck's between - count as the joint they ride on)
             for (std::vector<uint8_t>* bs : { &b0, &b1 })
                 for (uint8_t& v : *bs) {

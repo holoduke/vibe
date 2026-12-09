@@ -11,6 +11,7 @@
 #include "npc/npc.h"
 #include "engine/vk_engine/state/multiplayer.h"
 #include "engine/vk_engine/state/people.h"
+#include "engine/vk_engine/state/sway.h"
 #include "engine/vk_engine/state/limb_guard.h"
 #include "engine/vk_engine/state/jeep.h"
 #include "npc/hit_physics.h"
@@ -1046,7 +1047,11 @@ void VulkanEngine::corpses_update(float dt) {
                 body_P_[i] = c.P0[i];
             }
         }
+        // (SWAY: a fallen body's loose cloth and hair are carried by the body - in the outfit it wears; key 0: not simulated)
+        SwayCtx sway_c;
+        if (sway_ctx(0, c.av.build, c.av.person, c.av.dress, c.av.model, 0.0f, false, sway_c)) sway_pending_ = &sway_c;
         c.av.palette = body_push_pose(&c.av.pose_rows, c.av.build, c.on_build);
+        sway_pending_ = nullptr;
         // the head (drawn as a part of its own, like the other players')
         const glm::mat3 Dh = glm::mat3_cast(dq[2]);
         glm::mat4 e(Dh * glm::mat3(c.eye0));

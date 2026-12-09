@@ -13,6 +13,7 @@
 #include "anim/character_animator.h"
 #include "engine/vk_engine/state/multiplayer.h"
 #include "engine/vk_engine/state/people.h"
+#include "engine/vk_engine/state/sway.h"
 #include "engine/vk_engine/state/body_rt_kinds.h"
 #include "engine/net/net_anim.h"
 #include "npc/npc.h"
@@ -199,6 +200,7 @@ void VulkanEngine::init_player_body() {
     // (the ray-traced copies: kind 0 is the soldier as just read; init_people adds a kind for each build - state/body_rt_kinds.h)
     rt_body_kinds().assign(1, RtBodyKind{ 0u, uint32_t(body_rt_rest_.size()), 0u, uint32_t(body_rt_idx_.size()) });
     init_people();
+    sway_init();
     init_body_rt();
     log::infof("[body] triangles by level of detail: body %u / %u / %u, head %u / %u / %u (0 = file missing: the level before is drawn)",
                body_lod_[0].index_count / 3, body_lod_[1].index_count / 3, body_lod_[2].index_count / 3,
@@ -641,7 +643,11 @@ void VulkanEngine::update_player_body(float dt) {
         }
         PoseJob job{ body_animator_.get(), &in, S };
         pose_update_all(&job, 1);
+        // (SWAY - people/sway_people.cpp: the player's own loose cloth and long hair, on a MetaHuman body that has any)
+        SwayCtx sway_c;
+        if (sway_ctx(0xFFFFFFF0u, player_build_, 0, 0, body_model_, in.dt, true, sway_c)) sway_pending_ = &sway_c;
         pose_finish(*body_animator_, in, &body_palette_, nullptr, player_build_, &lw);
+        sway_pending_ = nullptr;
     }
     if (entering) car_entry_after_pose(*body_animator_, body_model_);
     if (lying) sleep_body(body_model_);
@@ -961,6 +967,8 @@ int VulkanEngine::body_push_pose(std::vector<glm::vec4>* keep, int build, bool o
         for (size_t i = 0; i < nb; ++i) parents[i] = body_bones_[i].parent;
         mhp::extra_rows(rig, std::span<const glm::mat3>(body_R_.data(), nb), std::span<const glm::vec3>(body_Pb_.data(), nb),
                         std::span<const glm::vec3>(g->data(), nb), parents, body_rows_);
+        // SWAY (people/sway_people.cpp): the chain bones of its loose cloth and long hair, in the rows after those
+        sway_rows(build, body_rows_);
     }
     if (keep) *keep = body_rows_;
     return body_push_rows(body_rows_);
@@ -1205,6 +1213,10 @@ PersonLook people_mh_player_look(int mh) {
     L.mh = mh;
     L.build = kBuildMh + mh;
     L.outfit = kOutfitTee;
+    // VIBE_PLAYER_MH_OUTFIT=<k>: the player's MetaHuman body wears outfit k of its identity (pictures of an outfit on a body one can steer; its colours stay the player's)
+    if (static const int kFit = std::getenv("VIBE_PLAYER_MH_OUTFIT") ? std::atoi(std::getenv("VIBE_PLAYER_MH_OUTFIT")) : 0;
+        kFit > 0 && mh >= 0 && mh < kMhIds && g_mh_live[mh] && size_t(kFit) <= g_mh_cast[mh].outfits.more.size() && g_mh_cast[mh].outfits.more[size_t(kFit) - 1].weight > 0.0f)
+        L.outfit = mh_outfit_slot(kFit);
     L.hair = true;
     L.female = mh >= 0 && mh < kMhIds && g_mh_live[mh] ? g_mh_cast[mh].female : mh == 1;
     L.row[0] = glm::vec4(0.0f, 0.0f, 0.0f, float(mh >= 0 && mh < kMhIds ? g_mh_tile[mh] : mh));          // (the identity: people.glsl people_mh_surface)
@@ -1690,6 +1702,7 @@ void VulkanEngine::destroy_people() {
     for (auto& o : P.cap) for (SkinMesh& m : o) kill(m);
     for (auto& o : P.mh_head) for (SkinMesh& m : o) kill(m);      // (the MetaHumans' heads and hair were left at shutdown before 2026-12-08)
     for (auto& o : P.mh_hair) for (SkinMesh& m : o) kill(m);
+    sway_shutdown();
     delete people_;
     people_ = nullptr;
 }

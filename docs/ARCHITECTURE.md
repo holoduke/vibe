@@ -9702,3 +9702,121 @@ rule as a name does - every `_` came back a space - so `assets/places/works_depo
 `%20` (`server/level.cpp path_word / path_name`; the round-trip test `[server]` has a path with a space and one
 with an underscore). `vibe_server assets/world/home.server.level 10 3`: 160 entities, three
 clients told, "the NPC world took 100 steps and is sane".
+
+## Sway: loose cloth and long hair on spring bones (2026-12-09, agent "sway")
+The owner: "the clothing of some people is not having physics - the women with these t-shirt dresses; they are not really
+moving". Until now every garment and every hair card was skinned rigidly to the body's joints (a lengthened pony tail
+stuck out when the head turned). Now what hangs loose - a skirt, a dress, an apron with its ties, a long T-shirt's hem, a
+shirt worn out, long hair, a pony tail - hangs, lags, swings and settles on the people near the eye, takes the wind and
+stays out of the person's own legs, neck and shoulders. Tight clothes are untouched.
+- **Files**: `engine/sway.h/.cpp` (the solver and the file's parser: no Vulkan; `tests/test_sway.cpp`, tag `[sway]`),
+  `vk_engine/people/sway_people.cpp` + `vk_engine/state/sway.h` (the engine's side), the cook `tools/character/
+  make_mh_people.py` "SWAY". New cooked files in `assets/people_mh`: `mh_<who>_body.sway`, `mh_<who>_body_<outfit>.sway`,
+  `mh_<who>_hair.sway` (text, 1 - 3 KB; only for who has something loose - a release ships the folder as it is).
+- **The method: spring bones, and why.** The cook lays CHAINS of joints down each loose part (a ring of up to ten round
+  a skirt, one every 45 degrees down long hair, two down a pony tail; a bone every 9 - 13 cm, three at most) and skins the
+  part's free vertices to the chains' bones. The bones are ordinary palette rows: 96 .. 127 an outfit's, 128 .. 151 the
+  hair's (`kSkinBones` 96 -> 152; `sway::kFirstRow`, `kHairRow`, `kRows`). So NO shader changed, the vertex format and the
+  `.qchar` version did not change (a vertex still has four influences), and everything that reads the palette agrees by
+  itself: the drawn mesh, last frame's rows for the motion vectors, the small shadow map (`skin_shadow.vert`) and the
+  ray-traced copy (`skin_rt.comp`: the outfit's level-2 body file, skinned to the same chain bones - the hair is not in
+  that copy, as before). The other shape that was weighed - a GPU pass over the free vertices with last frame's positions
+  - needs a second vertex stream, a compute pass per person and level, its own copy for the shadow map and the ray
+  tracer, and collision in the shader; chains cost microseconds and need none of that. What chains cannot do: folds and
+  wrinkles that form and go (the cloth between two chains is a smooth blend).
+- **A chain joint's TARGET** is where the body's own skinning would carry it: its rest place through the (up to four)
+  joints the cloth around it rode on before - the cook stores them with the joint. With every joint ON its target the
+  part is drawn as it always was (exactly so for hair, which rode on the head alone; within a chain's piecewise fit
+  for cloth that blended several joints). That is the RIGID mode - VIBE_NO_SWAY, everybody beyond the near people,
+  ragdolls, other players: a few blends and a row per bone, no state.
+- **Near the eye** (`sway::step`) the joints below a chain's root are particles: a spring to the target (38 / s^2 a skirt,
+  55 a hem, 28 hair: a swing of 0.85 - 1.2 s), damping against the TARGET's motion (ratio 0.26 - 0.35: it settles in about a
+  swing and a half, and does not trail behind a steady walk), the wind's push, GRAVITY AS FAR AS THE BODY IS TILTED out of
+  its rest attitude (`g - R g`, R the turn of the joint it rides on: upright the rest shape is its own balance - no sag,
+  nothing to tune per garment; bent over or lying, hair and hems fall toward the ground), then the constraints, root to
+  tip: the bone's own length from the joint above, OUTSIDE THE PERSON'S CAPSULES (`engine/people_caps.h`, the same
+  eighteen the light uses, 12 % stouter; a skirt against hips, thighs and shins, a hem against hips, belly and thighs,
+  hair against chest, shoulders, neck and head), and never further from the target than a limit that grows down the
+  chain (22 cm at a skirt's hem, 9 cm a T-shirt's, 20 cm hair) - whatever the input, it cannot explode. `fit_clearance`
+  (once, at load): where the rest pose already has a joint nearer a capsule's axis than the capsule is thick - a hem
+  lying on the thigh, hair on the skull - the capsule counts that much thinner for it, so nothing is thrown off the
+  body at rest.
+- **Frame rate, jumps, levels.** A frame is cut into sub-steps of at most 1/90 s (six at most), the targets led from
+  last frame's to this one's across them: the same swing at 30, 60 and 144 frames a second (tested: within 1.5 cm after
+  1.5 s of a swaying walk in wind). A root that moved more than 1.2 m in a frame, a frame over 0.3 s, a first frame, or
+  four frames without a pose: back on the targets, speed zero, and eased in again over 0.35 s. Simulated: NPCs at
+  animation level 0 (`anim_lod.h`; within ~12 m) and the local player's own body; someone who leaves level 0 is eased
+  back onto the targets over 0.35 s and then has no state; states not posed for 4 s are forgotten. Deterministic for a
+  given pose sequence and clock, but each machine simulates its own view: sway is a look, not replicated - NO protocol
+  change.
+- **The wind** is the game's (`wind_vel_`, the flags'), x 0.5 (`VIBE_SWAY_WIND=<x>`), in gusts that travel along it and a
+  little across, stronger down the chain. It does not know about walls (indoors it blows as outside - open).
+- **Who says who it is**: `body_push_pose` works out the chains' rows right after a MetaHuman's extra joints
+  (`sway_rows`). A caller that knows the person sets `sway_pending_` round it (`SwayCtx`: an id, the outfit worn, the
+  drawn model matrix, the time step, near or not): `npc_world.cpp` (the NPCs), `player_body.cpp` (the player's own body),
+  `ragdoll.cpp` (the outfit only: a fallen body is rigid). Without it: the first outfit, rigid.
+- **The cook** ("SWAY" in `make_mh_people.py`; `--no-sway`: nothing of it; game.json `"sway": {"<part of a material
+  name>": "skirt" | "hem" | "off"}`, `"hair_sway": false`). What hangs free is found by SHAPE, not by name (the bought
+  garments' names say nothing):
+  - a SKIRT (dress, skirt, apron, its ties): under the crotch the garment is ONE piece from leg to leg (cut there, by the
+    mesh's own edges; trousers' and shorts' legs are two pieces). Free from 3 cm above the hip joints down.
+  - a HEM: a top (not trousers; not a sweater, hoodie, jacket or vest: ribbed or stiff) whose lower edge hangs over the
+    trousers and either stands 1.2 cm off what is under it (median over its lowest 6 cm) or hangs 10 cm and more over
+    them - the long T-shirts the owner meant: the build fits them skin-tight, a real one is loose. Free for the lowest
+    14 cm (a long one: from the hips). A tucked or cropped top, a fitted tank top: rigid.
+  - HAIR: cards and the far helmet below the head joint (what lies on the neck, the shoulders, the back; the pony tail);
+    chains shorter than 7 cm are not made, so short cuts and bobs stay rigid. Beards, brows: never.
+  - the FREE WEIGHT of a vertex rises smoothly over the first 5 - 7 cm below the line it is held at (0 at the waistband,
+    the seams above, the roots); arms' cloth (sleeves) is never free. A free vertex goes to the two chains it lies
+    between by its angle round the hips / the head and to the two bones along each, times its free weight; the rest
+    stays on its old joints; the four largest are kept. All three levels of detail are bound by the same rule from the
+    chains made at the first, so the levels, the shadow and the ray-traced copy move alike.
+  - a file's bone table is only made longer (rows `_sway<n>`) when its vertices use chain bones: every file of a person
+    with nothing loose comes out BYTE FOR BYTE as before (checked on the hero: body and hair files identical), heads
+    are never touched. A file WITH chain bones needs this engine (the old one refuses a table over 96 rows: "on another
+    skeleton" - and the person is not a MetaHuman there); the new engine reads old files as before.
+- **Hooks**: `VIBE_NO_SWAY=1` (rigid, to compare), `VIBE_SWAY_WIND=<x>`, `VIBE_LOG_SWAY=1` (every 300 frames: people
+  simulated / carried, CPU ms), `VIBE_PLAYER_MH_OUTFIT=<k>` (the player's MetaHuman body in outfit k: pictures of an
+  outfit on a body one can steer; with `VIBE_PLAYER_MH=<identity + 1>` any of the cast).
+- **Cost** (measured 2026-12-09, this PC, `VIBE_LOG_SWAY`): the solver alone, ten people each with a skirt of ten chains x three
+  bones against five capsules, a frame of 1/60 s: **0.094 ms a frame** (9.4 us a person; `vibe_tests "[.swaybench]"`,
+  the owner's game running beside it). In the game at the beach bar (1280 x 720): one to two people simulated and
+  one to two carried, 0.020 - 0.035 ms a frame all together - 10 - 17 us a simulated person with the capsules and the
+  matrices, a carried one about a microsecond (the worst single frames 0.04 - 0.2 ms, one of 0.96 ms once). Ten near
+  people IN THE GAME were not measured (the run was called off when the owner started playing).
+
+  GPU: nothing new is drawn or dispatched; the palette is 56 rows longer a character (the buffer 0.66 -> 1.05 MB), a
+  free vertex has the same four influences. Memory: a simulated person's state is three vectors a joint (under 2 KB).
+- **Recooked in the trial copy** (`mh_raw/_cooked/people_mh_sway`; `assets/people_mh` in the repo is NOT changed by the
+  patch): the cook was run on the cast's women, Nadia in both outfits and the hero. What
+  came out swaying: **celeste** (the long T-shirt's hem, 8 bones; long loose hair, 8 chains / 22 bones), **asha** and
+  **jelena** (the long T-shirt's hem), **woman** (a loose top's hem; her bob), **nadia** (the pony tail, 2 chains / 4
+  bones; outfit `bar`: the apron and its ties 6 chains / 10 bones + the shirt's tail 8 / 10), **lena** (long hair),
+  **etta**, **sanne** (bobs, one bone a chain), **harper_off** (a short pony tail). Rigid by the rules, files byte for
+  byte as before: **hero** (a sweater), grace (her top is tucked in: game.json `tuck`), tessa, zuri, vivian, riley_off.
+  Files that differ from the master: those people's `_body_lod{0,1,2}.qchar` / `_body_bar_lod*` / `_hair_lod{0,1,2}
+  .qchar` and the new `.sway` files - nothing else (heads, `.qfm`, rigs, outfits lists, atlases, `cast.txt` are the
+  master's; cook with `--no-face --no-pack` and the heads are not rewritten - the face step is what turns their
+  normals). The bought cast has NO skirt or dress; the skirt kind was tried on round 1's sundress as an outfit of zuri
+  in a second copy (`people_mh_sway_dress`: 10 chains / 30 bones; not for merging - it adds a wardrobe tile). A FULL
+  recook is not needed for the engine (old files work), but only recooked people sway: the men and the uniforms were
+  not run (open shirts, loose shorts' hems are not a kind yet - they would come out rigid).
+
+- **Not good yet**: (1) the swing is modest by design (the limit, the spring): a hem moves a few centimetres, a
+  skirt's hem up to ~20; no folds form. (2) Between two chains the cloth is a blend: a thigh can still show through a
+  skirt in a long stride or seated (the particles are kept out of the capsules, the triangles between them are not), and
+  a hem's corner can pull to a point. (3) The rigid mode is the chains' piecewise fit of the old skinning, not the old
+  skinning itself: for cloth that blended several joints it differs by millimetres to a centimetre (hair: identical).
+  (4) Wide shorts' and trousers' hems, open shirts, long fringes, a high pony tail (above the head joint) are not
+  found by the cook. (5) Indoors the wind blows as outside. (6) The limb guard's shapes leave chain-bound vertices out
+  (`limb_guard.cpp`); `tools/anim/bench_main.cpp` still counts them as the head's. (7) A player's body sways only as
+  the local player's own (other players' bodies, and every ragdoll, are rigid); a body that dies while its dress is
+  mid-swing snaps to rigid. (8) The clips' "before" is this engine with VIBE_NO_SWAY on the recooked files, not the old
+  files. (9) Seen in the clips only from behind (the scripted third-person camera); sitting and the bar's talk scenes
+  were not looked at. (10) One test run of the game stood still for eight minutes while the textures loaded (20:16, a
+  unit-test build was running beside it; not seen again in the runs after it; cause not found). (11) The last build - the limb guard leaving chain vertices
+  out, the cook's final rules (tucked tops, the skirt particles' 3 cm) - was compiled and unit-tested but not run in the
+  game: the owner began to play. The clips: `sway_dress_walk.mp4` (the sundress; the skirt particles still 1.2 cm),
+  `sway_ponytail_turn.mp4` (Nadia, outfit `bar`), strips `sway_*_strip.png` (the long-hair one with the first, stiffer
+  springs); left half rigid, right half sway. No clip of the long T-shirt's hem alone and none in wind only.
+

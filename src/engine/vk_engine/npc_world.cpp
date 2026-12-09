@@ -33,6 +33,7 @@ namespace vibe { glm::vec3 places_origin_power(); }      // (power_station.cpp)
 #include "engine/cpu_prof.h"
 #include "anim/anim_lod.h"
 #include "engine/vk_engine/state/people.h"
+#include "engine/vk_engine/state/sway.h"
 #include "engine/vk_engine/state/car_damage.h"     // (THE CROWD: a crash heard - CarDamageState::crash_seq)
 #include "engine/audio.h"
 #include "engine/world_sound.h"
@@ -2784,7 +2785,11 @@ void VulkanEngine::npc_pose(float dt) {
         MpAvatar& a = *r.a;
         if (r.skip) a.palette = body_push_rows(a.pose_rows);
         else {
+            // (SWAY - people/sway_people.cpp: whose pose this is, so that loose cloth and long hair swing on the people near the eye)
+            SwayCtx sway_c;
+            if (a.lod < 3 && sway_ctx(a.id, a.build, a.person, a.dress, r.rf.model, r.in.dt, a.lod == 0 && !a.die, sway_c)) sway_pending_ = &sway_c;
             pose_finish(*a.animator, r.in, a.lod >= 3 ? nullptr : &a.palette, &a.pose_rows, a.build, &r.lw);
+            sway_pending_ = nullptr;
             // VIBE_LOG_TABLE_HANDS=1: who sits or stands at a top (a table, a counter, a desk) near the eye - the largest move of a DRAWN wrist in one frame (after the build's
             // fit, the limb guard and the joint limits: body_push_pose), every 300 frames. A snap shows as centimetres.
             if (static const bool lth = std::getenv("VIBE_LOG_TABLE_HANDS") != nullptr; lth && a.lod <= 1 && a.palette >= 0 && [&] {      // (who has a top before him: a table, a counter, a desk; the bar's keeper and who rests his hands also with the guard off)

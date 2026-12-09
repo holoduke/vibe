@@ -1476,6 +1476,14 @@ private:
     // what they carry; chosen per person from its number (people_look).
     struct PeopleState;
     PeopleState* people_ = nullptr;
+    // SWAY (people/sway_people.cpp, engine/sway.h): loose cloth and long hair of the MetaHuman cast on spring bones
+    struct SwayState;
+    SwayState* sway_ = nullptr;
+    const struct SwayCtx* sway_pending_ = nullptr;      // (round body_push_pose: whose pose it is - state/sway.h)
+    void sway_init();
+    void sway_shutdown();
+    bool sway_ctx(uint32_t key, int build, uint32_t person, uint8_t dress, const glm::mat4& model, float dt, bool near_eye, struct SwayCtx& out) const;
+    void sway_rows(int build, std::vector<glm::vec4>& rows);
     void init_people();
     void destroy_people();
     // Face shapes (people/face_morph.cpp, state/face_morph.h; 2026-12-07): the nearest full-detail heads reshaped by
@@ -1527,7 +1535,7 @@ private:
     // The bone palette: three rows (a 3x4 matrix, rest -> posed, model space) per bone, for every
     // character drawn this frame, one region per frame in flight. Binding 33 of the scene set.
     // (a character's region of the palette: 62 bones, the look block (6 rows), its wounds (6 rows) - people.h)
-    static constexpr uint32_t kSkinBones = 96, kSkinCharacters = 48;      // (bones: the 62 + the look block and wounds (rows 62..65) + a MetaHuman build's extra joints from 66: engine/mh_people.h)
+    static constexpr uint32_t kSkinBones = 152, kSkinCharacters = 48;     // (rows 96 .. 151: the chain bones of loose cloth and long hair - engine/sway.h kRows; bones: the 62 + the look block and wounds (rows 62..65) + a MetaHuman build's extra joints from 66: engine/mh_people.h)
     // Regions of the palette: a frame reads its own and the one before (motion vectors) while the
     // next frame's is being written - one more than the frames in flight.
     static constexpr uint32_t kPaletteSlots = kFrameOverlap + 1;
