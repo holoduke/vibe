@@ -17,6 +17,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <string>
 
 namespace vibe {
 
@@ -35,8 +36,17 @@ struct GameHudMemo {
     float delta_t = -100.0f;
 };
 GameHudMemo& memo() { static GameHudMemo m; return m; }
+// THE NOTICE (2026-12-09): one short line under the crosshair for a few seconds ("POLICE VEHICLE - LOCKED", a car
+// towed) - hud_notice from anywhere on the main thread; the newest replaces the one shown.
+struct Notice { std::string text; float until = -1.0f; };
+Notice& notice() { static Notice n; return n; }
 constexpr float kBarShow = 3.0f, kBarFade = 0.6f, kDeltaShow = 2.2f;
 }  // namespace
+
+void hud_notice(const char* text, float seconds) {
+    notice().text = text ? text : "";
+    notice().until = static_cast<float>(glfwGetTime()) + seconds;
+}
 
 void VulkanEngine::draw_game_hud() {
     ImGuiIO& io = ImGui::GetIO();
@@ -187,6 +197,13 @@ void VulkanEngine::draw_game_hud() {
             const float lw = hud::spaced_w(fs, 15.0f * s, sub);
             hud::spaced(dl, fs, 15.0f * s, ImVec2(0.5f * (W - lw), 0.5f * H + 40.0f * s), sub_col, sub);
         }
+    }
+
+    // ---------------- the notice (hud_notice), lower under the crosshair; fades out in its last half second ----------------
+    if (const Notice& n = notice(); !n.text.empty() && now < n.until) {
+        const float a = glm::clamp((n.until - now) / 0.5f, 0.0f, 1.0f);
+        const float lw = hud::spaced_w(fs, 17.0f * s, n.text.c_str());
+        hud::spaced(dl, fs, 17.0f * s, ImVec2(0.5f * (W - lw), 0.5f * H + 72.0f * s), hud::fade(hud::kText, a), n.text.c_str());
     }
 
     // ---------------- frame rate, clock, weather (top left) ----------------

@@ -88,6 +88,8 @@
 
 namespace vibe {
 
+void hud_notice(const char* text, float seconds);      // (ui/ui_gamehud.cpp: a short line under the crosshair)
+
 
 namespace {
 // The tyres of the cars that are heard (car_audio_tick): each one's source, by the car; the clip (0 not asked for, 1 there, -1 none).
@@ -4371,6 +4373,7 @@ bool VulkanEngine::npc_take_car(float reach) {
         if (v.kind != npc::Kind::Car || v.hidden || (v.style & npc::kCarBus)) return false;
         int k = -1;
         if (const int sv = npc_service_of(agent, k); sv != 0) {
+        if (npc::car_locked(v.style)) return false;      // (POLICE CARS ARE LOCKED: npc.h car_locked)
             if (sv == 1 && !medic_->sim->replica()) return medic_->sim->can_take(k);
             if (sv == 2 && !quarry_->sim->replica()) return quarry_->sim->can_take(k);
             if (sv == 3 && !works_->sim->replica()) return works_->sim->can_take(k);
@@ -4424,12 +4427,32 @@ bool VulkanEngine::npc_take_car(float reach) {
         }
     if (best < 0 && best_bus < 0) return false;
     // (not when one of the players' own cars is nearer: that one is meant)
+    // (POLICE CARS ARE LOCKED: a police car nearer than anything that can be taken - and than the players' own cars -
+    //  says so instead of nothing happening)
+    {
+        float pd = bd;
+        bool police = false;
+        for (const NpcCar& c : npc_cars_) {
+            if (c.agent < 0 || size_t(c.agent) >= npc_views_.size() || !c.car->posed) continue;
+            const npc::View& v = npc_views_[size_t(c.agent)];
+            if (v.kind != npc::Kind::Car || v.hidden || !npc::car_locked(v.style)) continue;
+            const float dd = car_reach(*c.car, player_.eye_position());
+            if (dd < pd) { pd = dd; police = true; }
+        }
+        if (police) {
+            bool own_nearer = false;
+            for (const JeepState* c : jeep_all_)
+                if (c->posed && glm::distance(player_.eye_position(), glm::vec3(c->st.body[3]) + glm::vec3(0.0f, 1.0f, 0.0f)) < pd) own_nearer = true;
+            if (!own_nearer) { hud_notice("POLICE VEHICLE - LOCKED", 2.5f); log::infof("[jeep] a police car: locked"); return false; }
+        }
+    }
     for (const JeepState* c : jeep_all_)
         if (c->posed && glm::distance(player_.eye_position(), glm::vec3(c->st.body[3]) + glm::vec3(0.0f, 1.0f, 0.0f)) < bd) return false;
     const int agent = best_bus >= 0 ? best_bus : npc_cars_[size_t(best)].agent;
     int sk = -1;
     const int sv = npc_service_of(agent, sk);
     // (a client never numbers a car itself, even while its copy of the world is not the host's yet - the moment after
+    if (v.kind == npc::Kind::Car && npc::car_locked(v.style)) return false;      // (POLICE CARS ARE LOCKED - a client's ask too)
     //  joining: the number would be the host's for another car. A CAR'S KEY)
     const bool authority = (sv == 1 ? !medic_->sim->replica() : sv == 2 ? !quarry_->sim->replica() : sv == 3 ? !works_->sim->replica() : !replica) &&
                            !(net_ && net_->role() == net::Role::Client);
@@ -4732,7 +4755,10 @@ void VulkanEngine::car_work_tick(JeepState& J, float dt, bool driven, bool key) 
 }
 
 // VIBE_TEST_ENTER=<kind>[,<frame>[,<throttle>[,<frames>]]] (tests: "drive every car"). kind: car (a car of the
-// NPC world's traffic or the station's), commuter (a commuter's car that is parked), ambulance, tipper, bus. At
+// NPC world's traffic or the station's), commuter (a commuter's car that is parked), ambulance, tipper, bus,
+// police (2026-12-09: a police car that stands - at a scene: VIBE_TEST_INCIDENT_NEAR_POLICE - is NOT taken: "[enter] OK
+// police: locked" when it stays the world's and "POLICE VEHICLE - LOCKED" was shown; a picture 20 frames after the press
+// when VIBE_TEST_ENTER_SHOT=<path.png> is given). At
 // <frame> (300) the player is put 9 m beside the nearest vehicle of that kind that stands (anywhere in the
 // world), 70 frames later at its driver's door, and presses Use (the whole way in: car_entry.cpp); once at the
 // wheel he drives <throttle> (0.7) straight on for <frames> (300) frames - an ambulance with its siren on, a
@@ -4763,6 +4789,11 @@ void VulkanEngine::npc_enter_test(InputFrame& in) {
         const npc::View& v = npc_views_[i];
         if (v.kind != npc::Kind::Car || v.hidden) return false;
         int k = -1;
+    if (phase == 5) {      // (police: the picture with the notice on screen)
+        in.fwd = in.back = in.left = in.right = in.jump = false; in.move_x = in.move_y = 0.0f;
+        if (int(frame_number_) >= t0 + 20 && pending_screenshot_path_.empty()) { pending_screenshot_path_ = std::getenv("VIBE_TEST_ENTER_SHOT"); phase = 4; }
+        return;
+    }
         const int sv = npc_service_of(int(i), k);
         if (kind == "bus") return (v.style & npc::kCarBus) != 0;
         if (v.style & npc::kCarBus) return false;
@@ -4782,6 +4813,8 @@ void VulkanEngine::npc_enter_test(InputFrame& in) {
         }
         if (best < 0) { if (int(frame_number_) == at) log::infof("[enter] no %s that stands yet - waiting", kind.c_str()); if (int(frame_number_) > at + 1800) fail("none stood anywhere"); return; }
         target = best; t0 = int(frame_number_);
+        if (kind == "police") return i < size_t(npc::kMaxAgents) && npc::car_locked(v.style);
+        if (npc::car_locked(v.style)) return false;
         const npc::View& v = npc_views_[size_t(best)];
         const glm::vec3 left(-std::cos(v.yaw), 0.0f, -std::sin(v.yaw));
         glm::vec3 p = v.pos + left * 9.0f;
@@ -4839,6 +4872,13 @@ void VulkanEngine::npc_enter_test(InputFrame& in) {
                        jeep_->entry_variant, double(jeep_->tune.mass), jeep_->tune.gears.size(), jeep_->tune.cage ? "driven by its cage" : "rigid");
             phase = 3;
         } else if (int(frame_number_) > t0 + 900) fail("never got to the wheel");
+        if (kind == "police") {      // (POLICE CARS ARE LOCKED: it must stay the world's)
+            if (jeep_all_.size() == cars && !jeep_driving() && !car_entry_busy()) log::infof("[enter] OK police: locked - view %d is still the world's, nobody got in", target);
+            else fail("a police car was taken");
+            if (const char* shot = std::getenv("VIBE_TEST_ENTER_SHOT")) { phase = 5; t0 = int(frame_number_); (void)shot; }      // VIBE_TEST_ENTER_SHOT=<path.png>: (VIBE_TEST_ENTER=police) a picture 20 frames after Use was pressed at the police car
+            else phase = 4;
+            return;
+        }
         return;
     }
     // phase 3: away

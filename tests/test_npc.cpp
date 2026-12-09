@@ -746,14 +746,31 @@ TEST_CASE("npc traffic: a police car taken and come back still has its officer a
     };
     to_scene();
     REQUIRE(w.state()[size_t(car)].pose == npc::Pose::Park);          // nobody at the wheel: he is out
-    REQUIRE(w.take_car(car));                                          // taken from the scene, the officer still out
-    run(w, 200.0f);                                                    // ... and a police car again on the road later
-    to_scene();
-    REQUIRE(w.state()[size_t(car)].pose == npc::Pose::Park);          // its officer got out again
+    // (2026-12-09: POLICE CARS ARE LOCKED - it stands empty at the scene and still cannot be taken)
+    REQUIRE(std::abs(w.state()[size_t(car)].speed) <= npc::kTakeSpeed);
+    REQUIRE(npc::car_locked(w.state()[size_t(car)].style));
+    REQUIRE_FALSE(w.can_take_car(car));
+    REQUIRE_FALSE(w.take_car(car));
     bool back = false;
     for (float t = 0.0f; t < 120.0f && !back; t += 1.0f) { run(w, 1.0f); back = unit_state() == 0; }
     REQUIRE(back);
     REQUIRE(w.state()[size_t(car)].pose == npc::Pose::Drive);         // ... and drove on with him in it
+}
+
+// POLICE CARS ARE LOCKED (2026-12-09): a police car that stands is not taken; a plain car beside it is.
+TEST_CASE("npc traffic: a police car can never be taken, a plain one can", "[npc][traffic][police]") {
+    npc::World w;
+    w.set_road(oval_road());
+    w.populate(3, 0);
+    const int police = w.add_car(300.0f, 1, 0.0f, npc::kCarPolice);
+    const int plain = w.add_car(500.0f, 1, 0.0f);
+    run(w, 3.0f);
+    REQUIRE(npc::car_locked(w.state()[size_t(police)].style));
+    REQUIRE_FALSE(npc::car_locked(w.state()[size_t(plain)].style));
+    REQUIRE_FALSE(npc::car_locked(npc::kCarSiren | npc::kCarBus));
+    REQUIRE_FALSE(w.can_take_car(police));
+    REQUIRE_FALSE(w.take_car(police));
+    REQUIRE_FALSE(w.state()[size_t(police)].hidden);
 }
 
 TEST_CASE("npc traffic: a car that is struck is pushed, and drives on", "[npc][traffic]") {

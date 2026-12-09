@@ -9943,3 +9943,20 @@ stays out of the person's own legs, neck and shoulders. Tight clothes are untouc
   `sway_ponytail_turn.mp4` (Nadia, outfit `bar`), strips `sway_*_strip.png` (the long-hair one with the first, stiffer
   springs); left half rigid, right half sway. No clip of the long T-shirt's hem alone and none in wind only.
 
+
+
+## Traffic round 2026-12-09 (agent "traffic"): police cars locked, another route out of a long queue, the tow yard
+
+The owner: "Police cars can't be taken by the player" - "Cars waiting in a long queue still don't plan an alternative
+route" - "cars that stand in the middle of the highway for a long time get towed away ... a tow centre ... the player
+can fetch their car from it".
+
+- **Police cars are locked** (`npc/npc.h car_locked(style)`: the view's `kCarPolice` bit; tests `[police]`): ONE rule on
+  every machine. `World::can_take_car` says no for a police car (so does `npc_host_take`, which a client's
+  `NpcCarTake` ask goes through - the host refuses it whatever the client thought); `jeep.cpp npc_take_car` never picks
+  one, and when the nearest car within reach is a police car (nearer than anything that can be taken and than the
+  players' own cars) it shows **"POLICE VEHICLE - LOCKED"** for 2.5 s. The line is the HUD's new **notice**
+  (`ui/ui_gamehud.cpp hud_notice(text, seconds)`: one short line under the crosshair, the newest replaces the one
+  shown; declare it where it is used). The old test that took a police car from its scene now checks that it cannot.
+  Taken police cars from before (`net::kTakenPolice`) are still drawn as they were: the wire is unchanged.
+  Test: `VIBE_TEST_ENTER=police,<frame>` (with `VIBE_TEST_INCIDENT_NEAR_POLICE` so a unit stands at a scene) logs `[enter] OK police: locked`.

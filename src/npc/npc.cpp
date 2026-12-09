@@ -656,7 +656,7 @@ bool World::can_take_car(int id) const {
     if (w.is_replica || id < 0 || size_t(id) >= w.agents.size()) return false;
     const Agent& c = w.agents[size_t(id)];
     // (whatever it is doing and whoever sits in it: a car that stands, or barely rolls - the shuttle bus too: bus_taken)
-    return c.kind == Kind::Car && c.gone <= 0.0f && std::abs(c.speed) <= kTakeSpeed;
+    return c.kind == Kind::Car && c.gone <= 0.0f && std::abs(c.speed) <= kTakeSpeed && c.cls != Police;      // (a police car: never - car_locked)
 }
 
 void World::set_walkers(const std::vector<glm::vec3>& feet) { d_->walkers = feet; }
