@@ -6,7 +6,7 @@ reads (tests, measurements, opt-outs): `VIBE_X=1 build/vibe.exe`, or `VAR=val` a
 file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of them (search the name there).
 `tests/test_hooks.cpp` fails while this table and the code name different hooks.
 
-1094 hooks.
+1096 hooks.
 
 | Hook | Read in (`src/`) | What the code says | Told in `ARCHITECTURE.md` under |
 |---|---|---|---|
@@ -502,6 +502,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_NO_LIGHT_REUSE` | `engine/vk_engine/render/lights.cpp` |  | Lighting ports: techniques of the reference game's lighting (2026-11-26) |
 | `VIBE_NO_LIGHT_TREE` | `engine/vk_engine/render/lights.cpp` |  | Lighting ports: techniques of the reference game's lighting (2026-11-26) |
 | `VIBE_NO_LIMB_GUARD` | `engine/vk_engine/people/limb_guard.cpp`, `engine/vk_engine/player_body.cpp` | VIBE_NO_LIMB_GUARD=1: limbs as the animation has them (to compare) | Shoulders, and no limb inside a body or what it touches (2026-12-07, agent "limbs") |
+| `VIBE_NO_LIMP_TOPPLE` | `engine/vk_engine/people/ragdoll.cpp` | VIBE_NO_LIMP_TOPPLE=1: without (as before, to compare). | Animation round 4 (2026-12-09, agent "anim4"): into and out of a high cab, a shot body that ended squatting |
 | `VIBE_NO_LIVE_ENGINE` | `engine/world_sound.cpp` |  | World sound and live engines (2026-11-30) |
 | `VIBE_NO_LOD_FADE` | `engine/vk_engine/render/mesh_part_cull.cpp` | Batched parts only, and only with the pre-pass's dither shader. VIBE_NO_LOD_FADE=1: none. | World sound and live engines (2026-11-30) |
 | `VIBE_NO_LOW_PRIORITY` | `engine/jobs.cpp` | VIBE_NO_LOW_PRIORITY=1: the loaders at normal priority, as before 2026-12-01 - to compare | World sound and live engines (2026-11-30) |
@@ -992,6 +993,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_TEST_PLAY` | `engine/vk_engine/core/game_loop.cpp`, `engine/vk_engine/game_loop_test.cpp` | VIBE_TEST_PLAY="<frame>:<keys>[,<turn>[,<pitch>]];...": a scripted player - W S A D, B sprint, J jump, F fire, R aim, 1 2 3 0 weapons, E use, T third person,... |  |
 | `VIBE_TEST_RACE` | `engine/vk_engine/game_loop_test.cpp`, `engine/vk_engine/places/race_game.cpp` | VIBE_TEST_RACE=run/quick/results/wreck/armed: a race at the dirt track run by hooks (places/race_game.cpp); the camera's hold is off with it (and off with VI... | Mini games: the start circle, and the dirt track's race with its pit and crew (2026-12-06) |
 | `VIBE_TEST_RAGDOLL` | `engine/vk_engine/player_body.cpp` |  | Ragdolls (`vk_engine/people/ragdoll.cpp`, `PhysicsWorld::add_ragdoll`) |
+| `VIBE_TEST_RAGDOLL_N` | `engine/vk_engine/player_body.cpp` | VIBE_TEST_RAGDOLL_N=<n> (at most 6): that many bodies in a row across the view, 2.6 m apart (a fallen body must not land on its neighbour), each shot from an... | Animation round 4 (2026-12-09, agent "anim4"): into and out of a high cab, a shot body that ended squatting |
 | `VIBE_TEST_RAGDOLL_POWER` | `engine/vk_engine/player_body.cpp` |  |  |
 | `VIBE_TEST_RAGDOLL_Y` | `engine/vk_engine/player_body.cpp` |  |  |
 | `VIBE_TEST_RAIN_LENS` | `engine/vk_engine/render/lens_fx.cpp` |  | Atmosphere, fog and camera weather after the reference game (2026-11-26) |

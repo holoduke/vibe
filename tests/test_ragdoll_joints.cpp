@@ -150,3 +150,36 @@ TEST_CASE("ragdoll: a box follows its body's flesh against its own joint", "[rag
     CHECK(std::abs(glm::length(o.d[9]) - 0.12f) < 1e-6f);
     CHECK(o.d[10] == glm::vec3(0.0f));                                                    // (not measured)
 }
+
+TEST_CASE("ragdoll: a limp trunk that stands is leant sideways, one that lies or still falls is left alone", "[ragdoll]") {
+    using namespace vibe::ragdoll;
+    const glm::vec3 right(1, 0, 0);
+    // upright on folded legs, at rest: sideways, level, the way it already leans - or the side given
+    const glm::vec3 a = limp_topple(glm::vec3(0.1f, 0.9f, -0.3f), right, 0.2f, 0.1f, 1.0f, false);
+    CHECK(a.x > 0.5f);
+    CHECK(a.y == 0.0f);
+    CHECK(std::abs(a.z) < 1e-4f);
+    CHECK(limp_topple(glm::vec3(-0.1f, 0.9f, -0.3f), right, 0.2f, 0.1f, 1.0f, true).x < 0.0f);
+    CHECK(limp_topple(glm::vec3(0.0f, 1.0f, 0.0f), right, 0.2f, 0.1f, 1.0f, true).x > 0.0f);
+    CHECK(limp_topple(glm::vec3(0.0f, 1.0f, 0.0f), right, 0.2f, 0.1f, 1.0f, false).x < 0.0f);
+    // lying (the trunk under 25 degrees, the hips low), still falling, or just handed over: nothing
+    CHECK(glm::length(limp_topple(glm::vec3(0.0f, 0.4f, -0.9f), right, 0.2f, 0.1f, 1.0f, true)) == 0.0f);
+    CHECK(glm::length(limp_topple(glm::vec3(0.0f, 1.0f, 0.0f), right, 0.2f, 5.0f, 1.0f, true)) == 0.0f);
+    CHECK(glm::length(limp_topple(glm::vec3(0.0f, 1.0f, 0.0f), right, 0.2f, 0.1f, 0.1f, true)) == 0.0f);
+    // no step where it begins: next to nothing just over the angle
+    CHECK(glm::length(limp_topple(glm::vec3(0.0f, 0.43f, -0.9028f), right, 0.2f, 0.1f, 1.0f, true)) < 0.1f);
+    // kneeling, bent far forward: the trunk nearly level, the hips half a metre up - pulled as well
+    CHECK(glm::length(limp_topple(glm::vec3(0.0f, 0.3f, -0.95f), right, 0.55f, 0.1f, 1.0f, true)) > 0.9f);
+    // the pelvis on its side under an upright trunk: still a level push across the trunk
+    const glm::vec3 b = limp_topple(glm::vec3(0.0f, 0.9f, -0.3f), glm::vec3(0.0f, 1.0f, 0.0f), 0.2f, 0.1f, 1.0f, true);
+    CHECK(glm::length(b) > 0.5f);
+    CHECK(b.y == 0.0f);
+}
+
+TEST_CASE("ragdoll: the pull on a trunk that stands grows with the time it has stood", "[ragdoll]") {
+    using namespace vibe::ragdoll;
+    CHECK(limp_pull(0.0f) == kLimpWeight);
+    CHECK(limp_pull(0.5f) > limp_pull(0.1f));
+    CHECK(limp_pull(5.0f) == limp_pull(1.0f));
+    CHECK(limp_pull(1.0f) <= 3.0f * kLimpWeight);
+}

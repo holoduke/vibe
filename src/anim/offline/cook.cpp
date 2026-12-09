@@ -291,6 +291,10 @@ bool cook_takes(const std::string& dir, const std::vector<TakeSource>& sources, 
         // Every take: contacts from the feet's own motion, the strict rule (raw_clip.h).
         // (2026-12-08) Not an ACTION that travels (the walks the game plays in place at the body's pace): pinned, their legs
         // stepped 10 - 28 degrees in a frame where a pin began or ended (the clip audit's pops) - worse than the slide was.
+        if (src.climb != 0) {
+            const float up = fix_climb(skel, clip, src.climb < 0);
+            if (log) { char b[96]; std::snprintf(b, sizeof(b), ": a climb %s - moved %+.1f cm onto its ground", src.climb < 0 ? "down (its height made again)" : "up", double(up) * 100.0); log(src.name + b); }
+        }
         if (src.despike) {
             const int n = remove_spikes(clip);
             if (n && log) log(src.name + ": " + std::to_string(n) + " flicks taken out");

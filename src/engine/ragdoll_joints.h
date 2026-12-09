@@ -217,5 +217,46 @@ inline BoxShift box_shift(const GuardCentres& b, const GuardCentres& s) {
     return o;
 }
 
+// A LIMP BODY DOES NOT STAND, SQUAT OR KNEEL (2026-12-09; the owner: "ragdoll very unrealistic", shot bodies that ended
+// squatting or kneeling, the hips 0.3 - 0.55 m up). The eleven parts have no ankles (a foot is a box on its shin) and
+// their joints stop at their limits: a body that buckles straight down comes to rest ON those limits - the knees
+// folded as far as they go, the trunk leaning forward against the hips' flexion limit, two flat feet or two shins
+// under it - a frame as stiff as a stool, with nothing sideways to bring it down. A dead body has no muscle that holds it.
+// So while the body is held up - its trunk's axis more than kLimpUp over the level, or its pelvis more than kLimpHips
+// over the ground (kneeling, bent far forward: the trunk is nearly level, the hips half a metre up) - and is not flying
+// (its pelvis slower than kLimpSlow), the trunk is pulled SIDEWAYS - the way it already leans, else the side given - as
+// hard as its own weight pulls it down, and harder the longer it has stood (limp_pull: the chest's and head's weight at
+// first - most go over within 0.2 s of that - three times that after a second; one body stood 2.5 s under the weight
+// alone). The frame tips over its feet and the body lies on its side, knees bent. For kLimpMost seconds a body at most:
+// one that lies over a bench or a bonnet with its hips up is not dragged along it for good.
+// (Tried first: a couple - the chest one way, the pelvis the other, a third of the weight. The hips' cone has no room
+// sideways at the end of its flexion, the frame stayed: 3 of 6 bodies still squatted.)
+// Returns the pull's direction times its share 0 .. 1 (level; zero: nothing to do). trunk_up: from the spine's base to
+// the neck; right: the pelvis's left hip to right; pelvis_up: the pelvis's middle over the ground, metres.
+constexpr float kLimpUp = 0.42f;       // sin of 25 degrees
+constexpr float kLimpHips = 0.40f;     // m (lying on its side a pelvis is 0.18 - 0.26 m up, over its own folded legs 0.37)
+constexpr float kLimpSlow = 3.0f;      // m/s (a body thrown through the air is left alone)
+constexpr float kLimpFrom = 0.35f;     // s after the hand-over (a fall from standing is under way by then)
+constexpr float kLimpMost = 1.6f;      // s of pulling, a body
+constexpr float kLimpWeight = 1.0f;    // of the chest's and head's weight, sideways, to begin with
+inline float limp_pull(float stood) { return kLimpWeight * (1.0f + 2.0f * std::clamp(stood, 0.0f, 1.0f)); }
+inline glm::vec3 limp_topple(glm::vec3 trunk_up, glm::vec3 right, float pelvis_up, float pelvis_speed, float age, bool to_right) {
+    const float lu = glm::length(trunk_up);
+    if (age < kLimpFrom || pelvis_speed > kLimpSlow || lu < 1e-4f) return glm::vec3(0.0f);
+    // (full while it is well up, fading out as it comes down: no kick at the edge)
+    const float k = std::max(std::clamp((trunk_up.y / lu - kLimpUp) / 0.15f, 0.0f, 1.0f), std::clamp((pelvis_up - kLimpHips) / 0.08f, 0.0f, 1.0f));
+    if (k <= 0.0f) return glm::vec3(0.0f);
+    glm::vec3 side(right.x, 0.0f, right.z);
+    const float ls = glm::length(side);
+    if (ls < 0.3f * glm::length(right) || ls < 1e-4f) {      // (the pelvis on its side under an upright trunk: any level way across the trunk)
+        side = glm::cross(glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3(trunk_up.z, 0.0f, -trunk_up.x));
+        side = glm::dot(side, side) > 1e-6f ? side : glm::vec3(1.0f, 0.0f, 0.0f);
+    }
+    side = glm::normalize(side);
+    const float lean = glm::dot(trunk_up, side) / lu;
+    const float sign = std::abs(lean) > 0.03f ? (lean > 0.0f ? 1.0f : -1.0f) : (to_right ? 1.0f : -1.0f);
+    return side * (sign * k);
+}
+
 }  // namespace vibe::ragdoll
 

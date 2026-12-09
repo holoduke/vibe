@@ -515,6 +515,47 @@ float lift_to_floor(const SkeletonDef& s, RawClip& c, float share) {
     return under;
 }
 
+float fix_climb(const SkeletonDef& s, RawClip& c, bool down, float max_height) {
+    const int hips = s.find("Hips");
+    const int feet[2] = { s.find("LeftFoot"), s.find("RightFoot") };
+    const int legs[2][2] = { { s.find("LeftUpLeg"), s.find("LeftLeg") }, { s.find("RightUpLeg"), s.find("RightLeg") } };
+    if (hips < 0 || feet[0] < 0 || feet[1] < 0 || legs[0][0] < 0 || legs[0][1] < 0 || legs[1][0] < 0 || legs[1][1] < 0 || c.frames < 8) return 0.0f;
+    std::vector<glm::quat> rot;
+    std::vector<glm::vec3> pos;
+    // the ground: where the lower ankle is at the end the take stands on it (its lowest in a fifth of a second)
+    const int n = c.frames, span = std::min(6, n);
+    float low = 1e9f;
+    for (int i = 0; i < span; ++i) {
+        clip_fk(s, c, down ? n - 1 - i : i, rot, pos);
+        low = std::min({ low, pos[size_t(feet[0])].y - s.rest_pos[size_t(feet[0])].y, pos[size_t(feet[1])].y - s.rest_pos[size_t(feet[1])].y });
+    }
+    for (int f = 0; f < n; ++f) c.at(f, hips).t.y -= low;
+    if (!down) return -low;
+    // getting down: the hips' height made again - from at most max_height over where they end, down to it, by the
+    // curve the animator's own warp has (smooth01 of the clip's share): warped to a seat, the hips go from the seat's
+    // height to standing on one smooth path
+    const float end = c.at(n - 1, hips).t.y, top = end + std::clamp(c.at(0, hips).t.y - end, 0.0f, max_height);
+    for (int f = 0; f < n; ++f) {
+        const float u = float(f) / float(n - 1), k = u * u * (3.0f - 2.0f * u);
+        // (a foot that stood on the ground in the take stays there; one in the air goes with the hips; none under the ground)
+        clip_fk(s, c, f, rot, pos);
+        const float was = c.at(f, hips).t.y, now = top + (end - top) * k;
+        glm::vec3 want[2];
+        for (int g = 0; g < 2; ++g) {
+            want[g] = pos[size_t(feet[g])];
+            const float floor = s.rest_pos[size_t(feet[g])].y, up = want[g].y - floor;
+            const float carried = std::clamp((up - 0.06f) / 0.19f, 0.0f, 1.0f);
+            want[g].y = std::max(want[g].y + (now - was) * carried * carried * (3.0f - 2.0f * carried), floor);
+        }
+        c.at(f, hips).t.y = now;
+        for (int g = 0; g < 2; ++g) {
+            clip_fk(s, c, f, rot, pos);
+            if (glm::distance(pos[size_t(feet[g])], want[g]) > 1e-4f) solve_leg(s, c, f, legs[g][0], legs[g][1], feet[g], want[g], rot, pos);
+        }
+    }
+    return -low;
+}
+
 namespace {
 // The closest points of segments [p0, p1] and [q0, q1]: their parameters (0..1) and the distance.
 float seg_seg(glm::vec3 p0, glm::vec3 p1, glm::vec3 q0, glm::vec3 q1, float& s, float& t) {

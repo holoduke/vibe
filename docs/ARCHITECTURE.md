@@ -8338,6 +8338,80 @@ Smudges on the bartender's neck, shoulders and shirt with her head bowed over th
   (the arm's own shade from the lamp over the counter - PEOPLE-10). No tiling or seam in a 25 cm close-up. Pictures
   `build/trshot/peoplelit_recook_talk.png` (top before, bottom after), `peoplelit_recook_bowed.png`, `peoplelit_micro_close.png`.
 
+## Animation round 4 (2026-12-09, agent "anim4"): into and out of a high cab, a shot body that ended squatting
+
+- **Getting into a high vehicle, the legs 0.7 m in the road; getting out, the head over the roof and then the hips under
+  the road** (`car_in_high`, `car_out_high`: the SUV, the pickup, the van, the bus, the lorries; both bodies). The car code
+  was right (seat height, the feet's place); both faults were in the CLIPS, and two different ones:
+  1. *The ground of a take that climbs.* The retarget puts a take on the ground by the lower ankle's MIDDLE height over
+     the take (`RetargetParams::ground_percentile` 0.5: right for takes that stand or walk). `car_in_high` stands on the
+     road for two fifths of its time and up on the cab's step for the rest - the step became the ground, and the part on
+     the road was cooked 83 cm under it. In the game the body came out of the walk (hips 0.77 m) and was blended down
+     into that within the first 0.15 of the clip.
+  2. *A generated root height that is nonsense.* `car_out_high` begins 1.4 m over where it ends and rises a metre more in
+     its first fifth (hips at 2.2 - 3.2 - 0.9 m in the source file). The animator's warp takes the START's height to the
+     seat and lets go on a smooth curve: the hump stayed (hips at 1.81 m, the head over the roof), and what followed lay
+     as far under the road as the warp had lowered it.
+  The fix is in the cook (`anim/offline/raw_clip.h fix_climb`, `TakeSource::climb`, set for these two names in
+  `tools/anim/cook_main.cpp action_source`): the ground is where the take stands at its ground end (the lowest ankle of
+  its first frames going up, of its last coming down). Coming down, the hips' height is also made again: from at most
+  0.55 m over where they end, on the curve the animator's warp has (`smooth01` of the clip's share) - so warped to any
+  seat the hips go from the seat to standing on one smooth path, whatever height the take began at; a foot that stood on
+  the ground in the take stays there, one in the air goes with the hips, none goes under the ground (the legs solved to
+  that with the cook's two-bone fit). Going up only the ground is put right: the take's own rise onto the step is real.
+  Nothing in the animator, the warp or `car_entry.cpp` changed. Cooked with the whole line of docs/animation/actions.md
+  (277 clips; only these two takes go through the new step: +82.8 cm and +92.0 cm onto their ground). Test "[audit]" "a
+  climb's ground ...". Seen on the SUV with the MetaHuman player: in - the feet on the road, a foot up on the sill, the
+  hips up a little over standing and down on the seat; out - from the seat down to standing, the head under the door's
+  frame, the feet on the road. Pictures `build/trshot/anim4_enter_high_strip.png`, `anim4_exit_high_strip.png`. Left:
+  `car_out_high` is still the generator's idea of climbing down - both hands over the head as on a ladder, the knees
+  drawn up while the body comes down; a new take ("steps down out of a high cab, a hand on the door frame") would look
+  better than any repair of this one. Not looked at: the soldier body after the fix (the same clip data), the lorries'
+  cab (variant 4: the same clips, a higher seat).
+- **A shot body that ended squatting or kneeling, the hips 0.3 - 0.55 m up** (`engine/ragdoll_joints.h limp_topple`,
+  `limp_pull`; `people/ragdoll.cpp corpses_update`; the owner: "ragdoll very unrealistic, make ragdolls nicer"). THE
+  CAUSE: the eleven parts have no ankles (a foot is a box on its shin) and their joints stop at their limits. A body that
+  buckles straight down comes to rest ON those limits - the knees folded to their 150 degrees, the trunk leaning forward
+  against the hips' flexion limit, two flat feet (a squat: hips 30 cm up, the trunk 50 degrees over the level) or two
+  shins (a kneel: hips 56 cm up, the trunk bent forward to 30 degrees) under it - a frame as stiff as a stool with
+  nothing sideways to bring it down. It was not the shapes' thickness, the friction, a motor (there is none) or the
+  sleep threshold: the frame is at rest and stays there awake. And it is chance which body does it: of six bodies in the
+  same pose, shot from six sides (`VIBE_TEST_RAGDOLL_N`, below), 0 to 5 squatted from one run to the next.
+  A dead body has no muscle that holds it: while a body is held up - its trunk's axis more than 25 degrees over the level,
+  or its pelvis more than 0.40 m over the ground (lying on its side a pelvis is 0.18 - 0.26 m up) - and is not flying
+  (pelvis under 3 m/s, from 0.35 s after the hand-over), the trunk is pulled SIDEWAYS, the way it already leans: with the
+  chest's and head's weight at first, three times that after a second of standing, for 1.6 s a body at most (one that
+  lies over a bench or a bonnet is not dragged along it for good). The frame tips over its feet and the body lies on its
+  side with its knees bent. Not for a body held in a car's seat. `VIBE_NO_LIMP_TOPPLE=1`: as before. The log says it
+  with "fell within": "it was held up on its own folded legs for 0.22 s: pulled over sideways".
+  Tried and dropped: a couple (the chest one way, the pelvis the other, a third of the weight: no push on the body as a
+  whole) - the hips' cone has no room sideways at the end of its flexion, the frame stayed, 3 of 6 still squatted; the
+  chest's weight alone, constant - one body stood 2.5 s under it; the trunk's angle alone as the sign - a kneel's trunk
+  is nearly level.
+  Seen (Shoreside, the paved garden behind the car park, the body buckling as a killed player's does): the MetaHuman
+  player 8 of 8 lying on the side after 0.20 - 0.25 s of pull, the pelvis 21 cm up; the soldier 2 of 2 after 0.30 - 0.37 s,
+  24 - 27 cm up (his kit is thicker). Before, on the same spot: 2 of 6 MetaHumans squatting (hips 30 cm), a soldier
+  kneeling (56 cm). What the pull costs: the pelvis ends 0.8 - 0.9 m from where the body stood (0.3 m when it squatted,
+  0.8 m when it fell over by itself, before), top speed 3.8 - 4.3 m/s (2.9). Pictures `build/trshot/
+  anim4_ragdoll_before_soldier.png`, `anim4_ragdoll_strip_hero.png` / `_soldier.png` (every 8th frame, then at rest),
+  `anim4_ragdoll_rest_hero.png` / `_soldier.png`. NOT seen: somebody of the NPC world shot on his feet (a reaction clip
+  first, then this - the two crowds tried sat in a diner and in a bus), a body on a slope, on stairs, against a wall.
+  Six soldiers 1.7 m apart fell onto each other (bodies meet bodies) and were pulled for the whole 1.6 s: the test's
+  row is 2.6 m apart now.
+- **`VIBE_TEST_RAGDOLL_N=<n>`** (`player_body.cpp`, with `VIBE_TEST_RAGDOLL`): up to six bodies in a row, 2.6 m apart, each
+  shot from another side - one body in one run said nothing about a fault that comes and goes.
+- **The 560 - 620 ms frame three seconds after a death** (`ragdoll.cpp`, "THE DRAWN BODY"): the measurement that skins
+  the whole body on the CPU and asks the ground under every vertex ran in every test run (`--frames`), not in a game
+  somebody plays - on a MetaHuman body it is 130 000 vertices. It was the test's own hitch, not the game's; now only
+  with `VIBE_LOG_LIE=1` (with six bodies and that switch: one frame of 4.3 s). Without it the corpse step is 0.9 -
+  1.5 ms a frame with six bodies falling; the frame a body is handed over costs about 12 ms (its height field of the
+  ground, 64 x 64 heights) - as before, not touched.
+- **Open** (not started this round): the bar group's talker whose elbow jumps every 2 s; the keeper's wrists 3 cm in her
+  counter in `wk_mix` / `wk_slice`; `guard_pose` picking one way out per limb. Seen and left: with `VIBE_BODY_FRONT` on
+  the pavilion's concrete the dying player's legs go 26 cm under the paving before the hand-over (the feet's ground there
+  is not what people stand on; on Shoreside's paving the same pose squats on it as it should) - the ragdoll's raise
+  covers it, the 23 frames before do not.
+
 ## Animation round 3 (2026-12-09, agent "anim3"): an arm that snapped under a table, shot people "flying", the player in a talk
 
 - **The limb guard's correction is eased in time** (`anim/limb_guard.h ease_correction`, `people/limb_guard.cpp

@@ -457,3 +457,12 @@ No clip was added or cooked. How talk plays the existing ones is calmer: one sma
 the bar's groups' turns 9 - 14 s with the talking loop at 0.75 x and half of `grp_listen`'s arms over it, and the standing
 talkers elsewhere on `grp_talk_a` / `grp_talk_b` / `grp_listen` instead of the acted capture clips. Rules and numbers:
 `engine/talk_calm.h`, docs/ARCHITECTURE.md "Calm talk"; measured with `VIBE_LOG_TALK_ARMS=<m>`.
+
+## A take that climbs (2026-12-09, agent "anim4")
+`car_in_high` / `car_out_high` (into and out of a high cab) were cooked with the wrong ground and, coming down, a root
+height the generator made up (docs/ARCHITECTURE.md "Animation round 4"). Rule for any new take that goes up or down a
+step, a ladder or a sill: give its name a `climb` in `tools/anim/cook_main.cpp action_source` (+1 it ends higher than it
+begins, -1 lower) - the cook then takes the ground from the end that stands on it (`raw_clip.h fix_climb`) instead of
+the lower ankle's middle height over the take, and for a climb down makes the hips' height again on the curve the
+animator's warp has. The cook's log says "a climb up / down - moved ... onto its ground". A take that stays on one level
+needs nothing.

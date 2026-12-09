@@ -224,3 +224,37 @@ TEST_CASE("audit: crossed forearms in each other - the front arm is moved out, t
     CHECK(std::max(ml, mr) > 0.03f);
     CHECK(separate_arms(s, c, 0.07f) < 0.004f);      // (nothing left to do)
 }
+
+TEST_CASE("audit: a climb's ground is where it stands on the ground, and a climb down gets a smooth height", "[anim][audit]") {
+    const SkeletonDef s = fx::make_skeleton();
+    const int hips = s.find("Hips"), lf = s.find("LeftFoot"), rf = s.find("RightFoot");
+    std::vector<glm::quat> rot;
+    std::vector<glm::vec3> pos;
+    auto low_ankle = [&](const RawClip& c, int f) {
+        clip_fk(s, c, f, rot, pos);
+        return std::min(pos[size_t(lf)].y - s.rest_pos[size_t(lf)].y, pos[size_t(rf)].y - s.rest_pos[size_t(rf)].y);
+    };
+    // up: two fifths on the ground, then half a metre up on the step - and the retarget took the step for the ground
+    RawClip up = fx::make_clip(s, "up", 60, 30.0f, 0.0f);
+    const float stand = up.at(0, hips).t.y;
+    for (int f = 0; f < up.frames; ++f) up.at(f, hips).t.y += (f >= 24 ? 0.5f : 0.0f) - 0.5f;
+    CHECK_THAT(fix_climb(s, up, false), WithinAbs(0.5, 0.005));
+    CHECK_THAT(up.at(0, hips).t.y, WithinAbs(stand, 0.005));
+    CHECK_THAT(up.at(59, hips).t.y, WithinAbs(stand + 0.5f, 0.005));
+    CHECK(std::fabs(low_ankle(up, 0)) < 0.005f);
+    // down: it begins 1.4 m over where it ends and rises a metre more on the way
+    RawClip dn = fx::make_clip(s, "down", 60, 30.0f, 0.0f);
+    for (int f = 0; f < dn.frames; ++f) {
+        const float u = float(f) / 59.0f;
+        dn.at(f, hips).t.y += 1.4f * (1.0f - u) + (u < 0.4f ? 1.0f * std::sin(u / 0.4f * 3.14159f) : 0.0f) + 0.3f;      // (and 30 cm off the ground as a whole)
+    }
+    fix_climb(s, dn, true, 0.55f);
+    CHECK_THAT(dn.at(59, hips).t.y, WithinAbs(stand, 0.005));
+    CHECK_THAT(dn.at(0, hips).t.y, WithinAbs(stand + 0.55f, 0.005));
+    for (int f = 1; f < dn.frames; ++f) {
+        CHECK(dn.at(f, hips).t.y <= dn.at(f - 1, hips).t.y + 1e-5f);      // down all the way: no rise
+        CHECK(dn.at(f - 1, hips).t.y - dn.at(f, hips).t.y < 0.02f);      // and no drop in one frame
+        CHECK(low_ankle(dn, f) > -0.005f);                                // no foot under the ground
+    }
+    CHECK(std::fabs(low_ankle(dn, 59)) < 0.005f);
+}

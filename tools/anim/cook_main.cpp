@@ -33,6 +33,7 @@ static anim::offline::TakeSource action_source(const std::filesystem::path& p) {
     t.separate_arms = true;         // (crossed arms: the forearms of a generated take went through each other - look_crossed)
     t.skate.min_speed = 0.25f;      // (a stance: the foot under 25 cm/s - 0.6, made for runs, took a shuffling step for one)
     t.skate.max_height = 0.05f;
+    t.climb = t.name == "car_in_high" ? 1 : t.name == "car_out_high" ? -1 : 0;      // (a high cab: raw_clip.h fix_climb)
     return t;
 }
 

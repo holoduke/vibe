@@ -79,6 +79,7 @@ RagWatch rag_watch_[6];
 // drawn, and what a height field of that land would miss there.
 struct LieState { float lift = 0.0f, want = 0.0f; glm::vec3 eye{1e9f}; };
 LieState lie_[6];
+float limp_[6]{};      // (seconds each body's upright trunk was leant over: ragdoll_joints.h limp_topple; said with "fell within")
 
 float seg_dist(glm::vec3 p, glm::vec3 a, glm::vec3 b) {
     const glm::vec3 ab = b - a;
@@ -434,7 +435,7 @@ void VulkanEngine::corpse_spawn(const glm::mat4& model, const glm::mat4& view_in
     const int blow_kind = blow ? blow->kind : 0;
     c->blow = uint8_t(blow_kind); c->fate = blow ? int8_t(blow->fate) : int8_t(-1);
     c->walk = blow && blow_kind == 0 ? blow->walk : glm::length(glm::vec2(velocity.x, velocity.z));
-    c->held = 0.0f; c->expect = 0.0f;
+    c->held = 0.0f; c->expect = 0.0f; limp_[size_t(c - corpses_.data())] = 0.0f;
     // (it was in the middle of a movement: each part goes on as it went - a SHOT body no faster than a body
     //  falls, its middle no faster along the ground than it walked and a toppling body's own: npc/hit_physics.h.
     //  The reactions' clips move a body at up to 7 m/s along the ground at the moment the physics takes over.)
@@ -783,8 +784,23 @@ void VulkanEngine::corpses_update(float dt) {
                 }
             }
         }
+        // A LIMP BODY DOES NOT STAND, SQUAT OR KNEEL (engine/ragdoll_joints.h limp_topple): a body held up on its own folded
+        // legs is pulled over sideways until it lies. Not a body held in a car's seat.
+        // VIBE_NO_LIMP_TOPPLE=1: without (as before, to compare).
+        if (static const bool no_limp = std::getenv("VIBE_NO_LIMP_TOPPLE") != nullptr; !no_limp && !c.car_pin && limp_[size_t(&c - corpses_.data())] < ragdoll::kLimpMost && dt > 0.0f) {
+            glm::vec3 pp0 = c.p0[0], pp1 = c.p0[1]; glm::quat q0 = c.q0[0], q1 = c.q0[1];
+            if (physics_->ragdoll_part(c.rag, 0, pp0, q0) && physics_->ragdoll_part(c.rag, 1, pp1, q1)) {
+                const glm::vec3 a = ragdoll::limp_topple((q1 * glm::inverse(c.q0[1])) * c.half0[1], (q0 * glm::inverse(c.q0[0])) * c.half0[0], pp0.y - people_ground(pp0.x, pp0.z),
+                                                         glm::length(physics_->ragdoll_part_velocity(c.rag, 0)), c.age, ((&c - corpses_.data()) & 1) != 0);
+                if (glm::dot(a, a) > 0.0f) {
+                    physics_->ragdoll_impulse(c.rag, 1, a * (ragdoll::limp_pull(limp_[size_t(&c - corpses_.data())]) * physics_->gravity() * (c.mass[1] + c.mass[2]) * std::min(dt, 0.05f)), pp1);      // (it wakes a body that fell asleep standing)
+                    limp_[size_t(&c - corpses_.data())] += dt;
+                }
+            }
+        }
         if (!c.told && c.age >= 3.0f) {
             c.told = true;
+            if (const float lt = limp_[size_t(&c - corpses_.data())]; lt > 0.0f) log::infof("[ragdoll] it was held up on its own folded legs for %.2f s: pulled over sideways (limp_topple)", double(lt));
             if (c.held > 0.0f) log::warnf("[ragdoll] a shot body was pushed to %.1f m/s by what it stood or sat in: held to a fall's speed", double(c.held));
             if (c.car_pin) log::infof("[ragdoll] a body in a car went %.1f m with it from (%.1f, %.1f, %.1f), top speed %.1f m/s", double(c.went), c.p0[0].x, c.p0[0].y, c.p0[0].z, double(c.fastest));
             else if (c.blow != 0) log::infof("[ragdoll] %s: it went %.1f m from (%.1f, %.1f, %.1f) (about %.1f m expected), top speed %.1f m/s", c.blow == 1 ? "struck by a car" : "thrown by a blast", double(c.went), c.p0[0].x, c.p0[0].y, c.p0[0].z, double(c.expect), double(c.fastest));
@@ -857,8 +873,9 @@ void VulkanEngine::corpses_update(float dt) {
                 // the flesh reaches below the capsules there (the flesh the shapes do not hold up)
                 // (a measurement for test runs and VIBE_LOG_LIE only, since 2026-12-06: skinning the whole mesh here and
                 //  asking the ground under every vertex was a 22 - 62 ms frame three seconds after every death -
-                //  "[hitch] +pose-corpses" in the owner's sessions)
-                if ((log_lie || opts_.max_frames > 0) && !c.av.pose_rows.empty() && body_rt_rest_.size() == body_rt_skin_.size()) {
+                //  "[hitch] +pose-corpses" in the owner's sessions. 2026-12-09: VIBE_LOG_LIE only - in every test run it was a
+                //  560 - 620 ms frame three seconds after a death on a MetaHuman body, 130 000 vertices: a hitch that looked like the game's)
+                if (log_lie && !c.av.pose_rows.empty() && body_rt_rest_.size() == body_rt_skin_.size()) {
                     const std::vector<glm::vec4>& R = c.av.pose_rows;
                     const size_t nbr = std::min(R.size() / 3, body_bones_.size());
                     const int bld = int(c.av.build);

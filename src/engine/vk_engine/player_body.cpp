@@ -740,7 +740,17 @@ void VulkanEngine::update_player_body(float dt) {
             const glm::vec3 base = glm::vec3(bm[3]);
             const glm::vec3 hp = base + glm::vec3(0.0f, env_float("VIBE_TEST_RAGDOLL_Y", 1.25f), 0.0f);
             const glm::mat4 vi = bm * glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, eye_h, -back) / S) * glm::scale(glm::mat4(1.0f), glm::vec3(1.0f / S));
-            corpse_spawn(bm, vi, in.velocity, hp, glm::normalize(hp - eye), env_float("VIBE_TEST_RAGDOLL_POWER", 1.0f));
+            // VIBE_TEST_RAGDOLL_N=<n> (at most 6): that many bodies in a row across the view, 2.6 m apart (a fallen body must not land on its neighbour), each shot from another side (60 degrees on) - how a body falls must not hang on one lucky direction
+            const int rn = std::clamp(int(env_float("VIBE_TEST_RAGDOLL_N", 1.0f)), 1, 6);
+            const glm::vec3 shot = glm::normalize(hp - eye), across = glm::normalize(glm::cross(glm::vec3(shot.x, 0.0f, shot.z), glm::vec3(0.0f, 1.0f, 0.0f)));
+            for (int k = 0; k < rn; ++k) {
+                const glm::vec3 off = across * (2.6f * (float(k) - 0.5f * float(rn - 1)));
+                glm::mat4 bk = bm, vk = vi;
+                bk[3] += glm::vec4(off, 0.0f); vk[3] += glm::vec4(off, 0.0f);
+                bk[3].y = people_ground(bk[3].x, bk[3].z); vk[3].y += bk[3].y - bm[3].y;
+                const glm::vec3 dk = glm::vec3(glm::rotate(glm::mat4(1.0f), glm::radians(60.0f * float(k)), glm::vec3(0.0f, 1.0f, 0.0f)) * glm::vec4(shot, 0.0f));
+                corpse_spawn(bk, vk, in.velocity, hp + off, dk, env_float("VIBE_TEST_RAGDOLL_POWER", 1.0f));
+            }
         }
     }
     body_drawn_ = body_palette_ >= 0 && !(lying && !tps);      // (in a bed, first person: the eye is in the head - nothing of the body is drawn)
