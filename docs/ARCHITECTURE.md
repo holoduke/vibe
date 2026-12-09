@@ -9731,9 +9731,20 @@ What "The packed index and lazy sidecars: the plan" above asked for, built:
 - **One file for a folder of packages**: `<folder>/places.index`, written by **`vibe_placepack --index <folder>`**
   (a head line; per package a line of numbers and its two texts as they are). A game that finds it reads that one
   file and opens NO package's folder at start-up. A folder without it is scanned as before - home's own nine
-  packages are (they are working copies being authored; `assets/places/places.index` is not shipped by this step:
-  a release's staging should write it). `VIBE_PLACE_INDEX=0`: never used. A manifest whose version differs from
-  the index's says so in the log when it is opened.
+  packages are (working copies being authored: no index lies in the tree). `VIBE_PLACE_INDEX=0`: never used.
+  **A release ships it** (2026-12-09, agent "shapes"): `tools/release/stage.sh` runs `vibe_placepack --index` over the
+  STAGED `assets/places` and then `--check`; an index lying in the tree is never copied.
+  **A stale index is not used** (`place_package::index_fresh`, format 2; before, only a manifest's VERSION was compared,
+  and only when the package was opened - the level's ground and roads had come from the old index by then). At
+  start-up the index is held to its folder: the same package folders (none added, none gone), each manifest's bytes
+  (a signature in its record), each places and roads file the text the record carries - one to three small files a
+  package read as they are, nothing parsed, no model or sidecar opened. Anything else: a line in the log saying what
+  differs, and the folders are read one by one as if there were no index (an index of format 1 likewise). So an
+  out-of-date index costs start-up time, never a wrong level. Cost: home's 9 packages 2.4 ms; the 5 000 of
+  `make_bench.pl` 0.9 s (0.19 ms a package) on top of the 0.12 s below - where reading their folders costs 4.2 s.
+  `vibe_placepack --check <folder>` asks the same question from the command line. Tests
+  `tests/test_place_index_stale.cpp` (`[packed]`): a places file edited in as many bytes, a road, a manifest, a
+  package that came, one that went, the old format.
 - **A manifest is opened when it is first wanted** (`place_package::open(id)`, any thread, kept): by the worker
   that reads the package's sidecar, or by the place's own code (`open("airfield")`). `active()` - every package
   opened - is left for nobody in the engine.

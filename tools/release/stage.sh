@@ -11,10 +11,14 @@
 #   - every .mesh as its packed copy only (.pmesh - game/mesh_pack.h, build/vibe_meshpack.exe,
 #     which reads it back and compares it with the text before it is kept); every .qchar and
 #     .rockf as its losslessly packed .vpk only (engine/seg_pack.h, checked byte for byte);
+#   - the place packages' packed index, assets/places/places.index, written here from the STAGED packages
+#     (build/vibe_placepack.exe --index; engine/place_package.h "THE PACKED INDEX"): the game reads that one file at
+#     start-up instead of every package's manifest. One lying in the tree is never copied (it may be out of date;
+#     the game would notice and read the folders - place_package::index_fresh - but a release ships a fresh one);
 #   - the exe and build/shaders/*.spv (from build_ship/ when it exists, else build/), the upscaler / latency DLLs and Vibe.cmd from the
 #     previous staging folder; docs/screenshots, LICENSE, README.md.
 # --zip: one zip beside the folder (Windows tar), Vibe-<version>-windows-x64.zip.
-# Build first (vibe, vibe_texpack, vibe_meshpack). Run from anywhere; nothing in the tree changes.
+# Build first (vibe, vibe_texpack, vibe_meshpack, vibe_placepack). Run from anywhere; nothing in the tree changes.
 set -e
 VER=""; PREV=""; ZIP=0
 while [ $# -gt 0 ]; do
@@ -36,7 +40,9 @@ echo "the exe and shaders come from $BLD/"
 TEXPACK="$REPO/$BLD/vibe_texpack.exe"; MESHPACK="$REPO/$BLD/vibe_meshpack.exe"
 [ -x "$TEXPACK" ] || TEXPACK="$REPO/build/vibe_texpack.exe"
 [ -x "$MESHPACK" ] || MESHPACK="$REPO/build/vibe_meshpack.exe"
-for t in "$TEXPACK" "$MESHPACK" "$REPO/$BLD/vibe.exe"; do [ -x "$t" ] || { echo "missing $t - build first"; exit 1; }; done
+PLACEPACK="$REPO/$BLD/vibe_placepack.exe"
+[ -x "$PLACEPACK" ] || PLACEPACK="$REPO/build/vibe_placepack.exe"
+for t in "$TEXPACK" "$MESHPACK" "$PLACEPACK" "$REPO/$BLD/vibe.exe"; do [ -x "$t" ] || { echo "missing $t - build first"; exit 1; }; done
 # (an exe built where external/FidelityFX-SDK is empty has no FSR in it and no FSR DLLs beside it: on a non-NVIDIA
 #  card it then enlarges a small picture by plain filtering - the AMD test machine, 2026-12-06)
 [ -f "$REPO/$BLD/amd_fidelityfx_loader_vk.dll" ] || { echo "$BLD has no FSR DLLs: built without external/FidelityFX-SDK (git submodule update --init) - not staged"; exit 1; }
@@ -82,7 +88,7 @@ assets/rocky_terrain/rocky-rugged-terrain-bl/rocky-rugged-terrain_1_height.png
 #  - Bricks078 / Tiles130 Displacement: their _SSDM.png replaced them (kWorldSpomPaths);
 #  - Bricks067, Bricks076A, PaintedPlaster017, PavingStones131: named only in comments;
 #  - the texture packs' previews, metallic maps, thumbnails, the rocky ground's AO.
-DROP_RE='(\.qtc$|\.vtex$|\.pmesh$|\.tmp$|\.blend1$|\.blend$|/src/|/preview_|_preview\.|_metallic\.png$|^assets/level1_heights\.bin$|^assets/tex/(Bricks078|Tiles130)/.*_Displacement|^assets/tex/(Bricks067|Bricks076A|PaintedPlaster017)/|^assets/terrain_pbr/PavingStones131/|^assets/terrain_pbr/([A-Za-z0-9]+)/\4\.png$|rocky-rugged-terrain_1_ao\.png$)'
+DROP_RE='(/places\.index$|\.qtc$|\.vtex$|\.pmesh$|\.tmp$|\.blend1$|\.blend$|/src/|/preview_|_preview\.|_metallic\.png$|^assets/level1_heights\.bin$|^assets/tex/(Bricks078|Tiles130)/.*_Displacement|^assets/tex/(Bricks067|Bricks076A|PaintedPlaster017)/|^assets/terrain_pbr/PavingStones131/|^assets/terrain_pbr/([A-Za-z0-9]+)/\4\.png$|rocky-rugged-terrain_1_ao\.png$)'
 
 cd "$REPO"
 LIST=$(mktemp)
@@ -123,6 +129,13 @@ for f in $PACK_TEX; do
   if echo "$line" | grep -q " RGBA8 "; then rm -f "$DEST/$f.vtex"; cp -p "$f" "$DEST/$f"; echo "    (the source ships instead)"; fi
   n_tex=$((n_tex + 1))
 done
+
+# The place packages' packed index, from the packages as they were staged (their files ship as they are, above).
+if [ -d "$DEST/assets/places" ]; then
+  "$PLACEPACK" --index "$DEST/assets/places" | sed "s|^.*/assets/|  assets/|"
+  "$PLACEPACK" --check "$DEST/assets/places" | sed "s|^.*/assets/|  assets/|"
+  [ "${PIPESTATUS[0]}" = 0 ] || { echo "the places' packed index was not written, or is not what the staged packages hold - not staged"; exit 1; }
+fi
 
 mkdir -p "$DEST/build/shaders"
 cp -p $BLD/vibe.exe "$DEST/build/"

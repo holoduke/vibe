@@ -126,6 +126,7 @@ add_executable(vibe_tests
     test_bake_octaves.cpp
     test_place_package.cpp
     test_place_index.cpp
+    test_place_index_stale.cpp
     test_far_model.cpp
     test_power_line.cpp
     test_window_place.cpp

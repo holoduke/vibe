@@ -16,13 +16,20 @@
 // THE PACKED INDEX (2026-12-09; engine/place_package.h "THE PACKED INDEX AND LAZY MANIFESTS"): one file,
 // <folder>/places.index, with every package's record - id, version, folder, plot, reach, its level-file blocks and its
 // roads. A game that finds it reads that one file at start-up and opens no package's folder until the player comes
-// within reach. Run it again when a package of the folder changed (the game warns when a manifest it opens has
-// another version than the index says).
+// within reach. Run it again when a package of the folder changed, came or went: the game holds the index to the
+// folder at start-up (place_package::index_fresh - the folders, each manifest's bytes, each places and roads file) and
+// reads the folders one by one, with a line in the log, when it is out of date. tools/release/stage.sh writes it into
+// a release.
+//
+// vibe_placepack --check <folder of packages>
+//
+// Says whether the folder's index is still what the folder holds, as the game asks at start-up, and how long asking took.
 #include "engine/far_model.h"
 #include "engine/place_package.h"
 #include "engine/resource.h"
 #include "game/level.h"
 
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -33,7 +40,7 @@
 using namespace vibe;
 
 int main(int argc, char** argv) {
-    if (argc < 2) { std::fprintf(stderr, "vibe_placepack <package folder> [--far <metres>] [--out <file>]\nvibe_placepack --index <folder of packages>\n"); return 2; }
+    if (argc < 2) { std::fprintf(stderr, "vibe_placepack <package folder> [--far <metres>] [--out <file>]\nvibe_placepack --index <folder of packages>\nvibe_placepack --check <folder of packages>\n"); return 2; }
     if (!std::strcmp(argv[1], "--index")) {
         if (argc < 3) { std::fprintf(stderr, "vibe_placepack --index <folder of packages>\n"); return 2; }
         size_t n = 0;
@@ -41,6 +48,20 @@ int main(int argc, char** argv) {
         if (!place_package::write_index(argv[2], &n, &err)) { std::fprintf(stderr, "%s\n", err.c_str()); return 1; }
         std::printf("%s/%s written: %zu packages\n", argv[2], place_package::kIndexFile, n);
         return 0;
+    }
+    if (!std::strcmp(argv[1], "--check")) {      // is the folder's index still what the folder holds? (what the game asks at start-up)
+        if (argc < 3) { std::fprintf(stderr, "vibe_placepack --check <folder of packages>\n"); return 2; }
+        const std::string dir = argv[2];
+        std::vector<place_package::Record> recs;
+        std::string err;
+        const auto t0 = std::chrono::steady_clock::now();
+        if (!place_package::read_index(dir + "/" + place_package::kIndexFile, dir, recs, &err)) { std::printf("%s/%s: not read - %s\n", dir.c_str(), place_package::kIndexFile, err.c_str()); return 1; }
+        const auto t1 = std::chrono::steady_clock::now();
+        const bool fresh = place_package::index_fresh(dir, recs, &err);
+        const auto t2 = std::chrono::steady_clock::now();
+        std::printf("%s/%s: %zu records read in %.1f ms, held to the folder in %.1f ms: %s\n", dir.c_str(), place_package::kIndexFile, recs.size(),
+                    std::chrono::duration<double, std::milli>(t1 - t0).count(), std::chrono::duration<double, std::milli>(t2 - t1).count(), fresh ? "up to date" : err.c_str());
+        return fresh ? 0 : 1;
     }
     const std::string folder = argv[1];
     float far_m = place_package::kModelFree;

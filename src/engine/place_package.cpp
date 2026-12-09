@@ -5,6 +5,7 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <algorithm>
 #include <deque>
 #include <memory>
@@ -487,6 +488,7 @@ struct Store {
 };
 Store& store() { static Store s; return s; }
 bool index_on() { const char* e = std::getenv("VIBE_PLACE_INDEX"); return !(e && e[0] == '0'); }      // VIBE_PLACE_INDEX=0: a package folder's packed index (places.index) is not used - every manifest is read at start-up, as before step F
+uint64_t sig_of(std::string_view bytes) { uint64_t k = 1469598103934665603ull; for (const char ch : bytes) { k ^= uint64_t(static_cast<unsigned char>(ch)); k *= 1099511628211ull; } return k; }
 void record_of(const Package& p, Record& r) {
     r.id = p.id; r.version = p.version; r.root = p.root;
     r.has_box = p.plot_given;
@@ -495,9 +497,9 @@ void record_of(const Package& p, Record& r) {
     for (const Stream& s : p.streams) r.reach = std::max(r.reach, s.free_m);
     r.doors = false;
     for (const Plot& q : p.plots) r.doors = r.doors || !p.designs[size_t(q.design)].doors.empty();
-    r.places_text.clear(); r.roads_text.clear();
-    if (!p.places.empty()) { const res::Blob b = res::read("file:" + p.root + "/" + p.places); if (b.ok) r.places_text = std::string(b.text()); }
-    if (const std::string f = p.file_of("roads"); !f.empty()) { const res::Blob b = res::read("file:" + p.root + "/" + f); if (b.ok) r.roads_text = std::string(b.text()); }
+    r.places_text.clear(); r.roads_text.clear(); r.places_file.clear(); r.roads_file.clear();
+    if (!p.places.empty()) { const res::Blob b = res::read("file:" + p.root + "/" + p.places); if (b.ok) { r.places_text = std::string(b.text()); r.places_file = p.places; } }
+    if (const std::string f = p.file_of("roads"); !f.empty()) { const res::Blob b = res::read("file:" + p.root + "/" + f); if (b.ok) { r.roads_text = std::string(b.text()); r.roads_file = f; } }
 }
 void make_records() {
     Store& S = store();
@@ -525,7 +527,7 @@ void make_records() {
         const std::string file = dir + "/" + kIndexFile;
         std::error_code ec;
         if (index_on() && std::filesystem::is_regular_file(std::filesystem::u8path(file), ec)) {
-            if (read_index(file, dir, from_index, &err)) {
+            if (read_index(file, dir, from_index, &err) && index_fresh(dir, from_index, &err)) {
                 for (Record& r : from_index) {
                     if (hook_names(std::getenv("VIBE_NO_PLACE"), r.id)) continue;
                     const auto it = best.find(r.id);
@@ -537,7 +539,7 @@ void make_records() {
                 log::infof("[packages] %s: %zu records from its packed index - no manifest read", dir.c_str(), from_index.size());
                 continue;
             }
-            log::warnf("[packages] %s: %s - its folders are read one by one", file.c_str(), err.c_str());
+            log::warnf("[packages] %s is not used: %s - its folders are read one by one (vibe_placepack --index writes it again)", file.c_str(), err.c_str());
         }
         for (const std::string& folder : folders(dir)) {
             auto p = std::make_unique<Package>();
@@ -618,6 +620,7 @@ bool make_record(const std::string& folder, Record& out, std::string* error) {
     if (!parse(m.text(), p, error)) return false;
     p.root = folder;
     record_of(p, out);
+    out.sig = sig_of(m.text());
     return true;
 }
 
@@ -630,9 +633,10 @@ bool write_index(const std::string& places_folder, size_t* count, std::string* e
         std::string err;
         if (!make_record(folder, r, &err)) { if (error) *error = folder + ": " + err; return false; }
         const std::string name = std::filesystem::u8path(folder).filename().generic_string();
-        char line[512];
-        std::snprintf(line, sizeof(line), "package %s %d %s %.3f %d %.3f %.3f %.3f %.3f %d %zu %zu\n", r.id.c_str(), r.version, name.c_str(), double(r.reach), r.has_box ? 1 : 0,
-                      double(r.box.x), double(r.box.y), double(r.box.z), double(r.box.w), r.doors ? 1 : 0, r.places_text.size(), r.roads_text.size());
+        char line[900];
+        std::snprintf(line, sizeof(line), "package %s %d %s %.3f %d %.3f %.3f %.3f %.3f %d %zu %zu %016llx %s %s\n", r.id.c_str(), r.version, name.c_str(), double(r.reach), r.has_box ? 1 : 0,
+                      double(r.box.x), double(r.box.y), double(r.box.z), double(r.box.w), r.doors ? 1 : 0, r.places_text.size(), r.roads_text.size(),
+                      static_cast<unsigned long long>(r.sig), r.places_file.empty() ? "-" : r.places_file.c_str(), r.roads_file.empty() ? "-" : r.roads_file.c_str());
         out += line; out += r.places_text; out += "\n"; out += r.roads_text; out += "\n";
         ++n;
     }
@@ -659,11 +663,13 @@ bool read_index(const std::string& file, const std::string& places_folder, std::
         const std::string line(t.substr(a, e - a));
         a = e + 1;
         if (line.empty()) continue;
-        char id[80] = {}, name[160] = {};
-        Record r; int has_box = 0, doors = 0; size_t np = 0, nr = 0;
-        if (std::sscanf(line.c_str(), "package %79s %d %159s %f %d %f %f %f %f %d %zu %zu", id, &r.version, name, &r.reach, &has_box, &r.box.x, &r.box.y, &r.box.z, &r.box.w, &doors, &np, &nr) != 12 ||
+        char id[80] = {}, name[160] = {}, pf[200] = {}, rf[200] = {};
+        Record r; int has_box = 0, doors = 0; size_t np = 0, nr = 0; unsigned long long sig = 0;
+        if (std::sscanf(line.c_str(), "package %79s %d %159s %f %d %f %f %f %f %d %zu %zu %llx %199s %199s", id, &r.version, name, &r.reach, &has_box, &r.box.x, &r.box.y, &r.box.z, &r.box.w, &doors, &np, &nr, &sig, pf, rf) != 15 ||
             a + np + 1 + nr + 1 > t.size()) { if (error) *error = "a record is cut short (after " + std::to_string(v.size()) + " records)"; return false; }
-        r.id = id; r.root = places_folder + "/" + name; r.has_box = has_box != 0; r.doors = doors != 0;
+        r.id = id; r.root = places_folder + "/" + name; r.has_box = has_box != 0; r.doors = doors != 0; r.sig = sig;
+        if (std::strcmp(pf, "-")) r.places_file = pf;
+        if (std::strcmp(rf, "-")) r.roads_file = rf;
         r.places_text = std::string(t.substr(a, np)); a += np + 1;
         r.roads_text = std::string(t.substr(a, nr)); a += nr + 1;
         v.push_back(std::move(r));
@@ -672,7 +678,30 @@ bool read_index(const std::string& file, const std::string& places_folder, std::
     return true;
 }
 
+bool index_fresh(const std::string& places_folder, const std::vector<Record>& recs, std::string* why) {
+    const auto no = [&](const std::string& w) { if (why) *why = "out of date - " + w; return false; };
+    // (by the folders' names: the two paths may be written with different slashes)
+    const auto name = [](const std::string& p) { return std::filesystem::u8path(p).filename().generic_string(); };
+    std::vector<std::string> have, said;
+    for (const std::string& f : folders(places_folder)) have.push_back(name(f));
+    for (const Record& r : recs) said.push_back(name(r.root));
+    std::sort(have.begin(), have.end()); std::sort(said.begin(), said.end());
+    if (have != said) {
+        for (const std::string& f : have) if (!std::binary_search(said.begin(), said.end(), f)) return no("the package folder " + f + " is not in it");
+        for (const std::string& f : said) if (!std::binary_search(have.begin(), have.end(), f)) return no("its package folder " + f + " is gone");
+        return no("the package folders are not the ones it lists");
+    }
+    for (const Record& r : recs) {
+        const res::Blob m = res::read("file:" + r.root + "/place.pkg");
+        if (!m.ok || sig_of(m.text()) != r.sig) return no(r.id + ": its manifest has changed");
+        if (!r.places_file.empty()) { const res::Blob b = res::read("file:" + r.root + "/" + r.places_file); if (!b.ok || b.text() != r.places_text) return no(r.id + ": " + r.places_file + " has changed"); }
+        if (!r.roads_file.empty()) { const res::Blob b = res::read("file:" + r.root + "/" + r.roads_file); if (!b.ok || b.text() != r.roads_text) return no(r.id + ": " + r.roads_file + " has changed"); }
+    }
+    return true;
+}
+
 const Record* add_folder(const std::string& folder, std::string* error) {
+
     Record r;
     if (!make_record(folder, r, error)) return nullptr;
     Store& S = store();

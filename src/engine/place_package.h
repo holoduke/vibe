@@ -245,8 +245,10 @@ struct Record {
     float reach = 0.0f;                     // the largest `free` of its streams
     bool doors = false;                     // it has designs with doors (they are hung at start-up: places/doors.cpp)
     std::string places_text, roads_text;    // its level-file blocks, its roads file ("" none)
+    std::string places_file, roads_file;    // ... and the files they were read from, in its folder ("" none)
+    uint64_t sig = 0;                       // its manifest's bytes as one number (FNV-1a): what index_fresh holds the folder to
 };
-constexpr int kIndexFormat = 1;
+constexpr int kIndexFormat = 2;             // (1 until 2026-12-09: no signature, no file names - such a file is not used, the folders are read)
 constexpr const char* kIndexFile = "places.index";
 // Every package of this run, as records (once; any thread after).
 const std::vector<Record>& records();
@@ -260,6 +262,14 @@ bool make_record(const std::string& folder, Record& out, std::string* error = nu
 // `places_folder`/places.index from the package folders under it. False: it could not be written.
 bool write_index(const std::string& places_folder, size_t* count = nullptr, std::string* error = nullptr);
 bool read_index(const std::string& file, const std::string& places_folder, std::vector<Record>& out, std::string* error = nullptr);
+// A STALE INDEX IS NOT USED (2026-12-09). Whether the records still say what the folder holds: the same package folders
+// (none added, none gone), each manifest's bytes the ones the index was written from (its signature), each places and
+// roads file the text the record carries. One to three small files a package are read as they are - no manifest is
+// parsed, no model or sidecar is opened or checked. False, and what differs: the caller reads the folders one by one,
+// as if there were no index - an out-of-date index costs start-up time and a line in the log, never a wrong level.
+// (Before: only a manifest's VERSION was compared, and only when the package was opened - a level whose ground and
+//  roads came from an old index stood until somebody read the log.)
+bool index_fresh(const std::string& places_folder, const std::vector<Record>& recs, std::string* why = nullptr);
 // A package that arrives while the game runs (a server's, fetched into `folder`): mounted, a record made and added.
 // nullptr: refused, or its id is one of this run's already.
 const Record* add_folder(const std::string& folder, std::string* error = nullptr);
