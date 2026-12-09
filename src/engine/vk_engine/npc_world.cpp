@@ -812,7 +812,20 @@ void VulkanEngine::npc_dying_pose(float dt) {
         }
         d.av.palette_prev = d.av.palette;
         d.av.palette = -1;
-        pose_character(*d.av.animator, in, &d.av.palette, &d.av.pose_rows);
+        // ON THE BODY IT IS DRAWN WITH (2026-12-09, the owner: "when shooting someone the person is flying through the air").
+        // The reaction was posed with pose_character: the SOLDIER's joints (build 0) - and drawn with the person's own
+        // mesh. On a build the skin hung off the wrong joints for the whole reaction (0.4 - 1.8 s), and a MetaHuman's own
+        // rows (twists, the spine's and neck's joints between) were never written: whatever lay in the palette there - the
+        // body lay stretched out flat in the air a metre up until the physics took it. Now as the living pose is made
+        // (npc_pose): on its build, the limb guard on. VIBE_TEST_DYING_BUILD0=1: as before, to show the fault.
+        {
+            static const bool kBuild0 = std::getenv("VIBE_TEST_DYING_BUILD0") != nullptr;
+            static const anim::limb::World kAlone{};
+            PoseJob job{ d.av.animator.get(), &in, 1.0f };
+            pose_update_all(&job, 1);
+            if (kBuild0) pose_finish(*d.av.animator, in, &d.av.palette, &d.av.pose_rows);
+            else pose_finish(*d.av.animator, in, &d.av.palette, &d.av.pose_rows, d.av.build, limb_guard_weight(glm::vec3(d.model[3]) + glm::vec3(0.0f, 0.9f, 0.0f)) > 0.0f ? &kAlone : nullptr);
+        }
         glm::vec3 now[kCorpseParts];
         const bool have = corpse_part_centres(d.model, now);
         if (have && d.hit_part < 0) {        // (the part the shot struck, in the first pose: it is followed from here)
@@ -2725,7 +2738,7 @@ void VulkanEngine::npc_pose(float dt) {
                 if (in.rest_hands) {
                     const glm::vec3 e = v.aim;
                     const float floor = v.pos.y - float(npc::kSeatHeightCm[1]) * 0.01f, top = e.y;
-                    to.box(lw, e + fwd * 0.30f - up * 0.03f, glm::vec3(1.2f, 0.03f, 0.30f), right, up, -fwd, lb::kArms | lb::kLegs);
+                    to.box(lw, e + fwd * 0.30f - up * 0.03f, glm::vec3(1.2f, 0.03f, 0.30f), right, up, -fwd, lb::kArms | lb::kLegs | lb::kTop);      // (kTop: hands only come UP out of a top - anim/limb_guard.h)
                     const float ph = std::max(top - 0.06f - floor, 0.1f) * 0.5f;
                     to.box(lw, glm::vec3(e.x, floor + ph, e.z) + fwd * 0.42f, glm::vec3(1.2f, ph, 0.20f), right, up, -fwd, lb::kArms | lb::kLegs);
                 }
@@ -2733,10 +2746,10 @@ void VulkanEngine::npc_pose(float dt) {
                 // at a table: the places do not say where its edge is - a diner's table (0.75 m high, its near edge a
                 // forearm in front of the seat: 0.32 m) is taken; only its top (the hands, the knees under it)
                 to.box(lw, v.pos - up * 0.05f, glm::vec3(0.19f, 0.025f, 0.19f), right, up, -fwd, lb::kLegs);      // (the chair's seat)
-                to.box(lw, v.pos + fwd * 0.67f + up * 0.275f, glm::vec3(0.6f, 0.025f, 0.35f), right, up, -fwd, lb::kArms | lb::kLegs);
+                to.box(lw, v.pos + fwd * 0.67f + up * 0.275f, glm::vec3(0.6f, 0.025f, 0.35f), right, up, -fwd, lb::kArms | lb::kLegs | lb::kTop);
             } else if (at_desk) {
                 // the desk under the keyboard (`aim`: the middle of its top), its edge a hand in front of it
-                to.box(lw, v.aim + fwd * 0.20f - up * 0.04f, glm::vec3(0.7f, 0.025f, 0.35f), right, up, -fwd, lb::kArms | lb::kLegs);
+                to.box(lw, v.aim + fwd * 0.20f - up * 0.04f, glm::vec3(0.7f, 0.025f, 0.35f), right, up, -fwd, lb::kArms | lb::kLegs | lb::kTop);
             } else if (v.pose == npc::Pose::Sit && (v.style == 5 || v.style == 6) && !loop_seat) {
                 // lying: a towel on the ground, or a sunbed's mattress (flat to the feet, the back raised 32 degrees from
                 // its hinge 0.22 m behind the seat point - make_beach.py sunbed); they carry the body
@@ -2749,6 +2762,12 @@ void VulkanEngine::npc_pose(float dt) {
                     const glm::vec3 along = -fwd * c32 + up * s32, n = up * c32 + fwd * s32;
                     to.box(lw, hinge + along * 0.40f - n * 0.05f, glm::vec3(0.33f, 0.40f, 0.05f), right, along, n, all);
                 }
+            } else if (v.style == 12 && v.pose != npc::Pose::Sit) {
+                // the beach bar's keeper at her work (wk_mix, wk_slice: made without a counter - her wrists dipped 1 - 4 cm
+                // into its top; 2026-12-09): the counter's top from its inner edge (her spot's aim, beach.nav) on, as a top
+                const float ahead = glm::dot(v.aim - v.pos, fwd), over = v.aim.y - v.pos.y;
+                if (ahead > 0.1f && ahead < 0.6f && over > 0.8f && over < 1.3f)
+                    to.box(lw, v.aim + fwd * 0.30f - up * 0.03f, glm::vec3(1.2f, 0.03f, 0.30f), right, up, -fwd, lb::kArms | lb::kTop);
             } else if (loop_seat || (a.seated && !at_desk)) {
                 to.box(lw, v.pos - up * 0.05f, glm::vec3(0.19f, 0.025f, 0.19f), right, up, -fwd, lb::kLegs);     // (a chair's seat, under the thighs)
             }
@@ -2767,6 +2786,29 @@ void VulkanEngine::npc_pose(float dt) {
         if (r.skip) a.palette = body_push_rows(a.pose_rows);
         else {
             pose_finish(*a.animator, r.in, a.lod >= 3 ? nullptr : &a.palette, &a.pose_rows, a.build, &r.lw);
+            // VIBE_LOG_TABLE_HANDS=1: who sits or stands at a top (a table, a counter, a desk) near the eye - the largest move of a DRAWN wrist in one frame (after the build's
+            // fit, the limb guard and the joint limits: body_push_pose), every 300 frames. A snap shows as centimetres.
+            if (static const bool lth = std::getenv("VIBE_LOG_TABLE_HANDS") != nullptr; lth && a.lod <= 1 && a.palette >= 0 && [&] {      // (who has a top before him: a table, a counter, a desk; the bar's keeper and who rests his hands also with the guard off)
+                    for (int i = 0; i < r.lw.n; ++i) if (r.lw.touch[i] & anim::limb::kTop) return true;
+                    return r.in.rest_hands != 0 || (r.view >= 0 && size_t(r.view) < npc_views_.size() && npc_views_[size_t(r.view)].style == 12); }()) {
+                struct Seen { glm::vec3 w[2]{}; float worst = 0.0f, sum = 0.0f; int n = 0; uint64_t frame = 0; };
+                static std::map<uint32_t, Seen> seen;
+                static const int kH[2] = { body_bone("LeftHand"), body_bone("RightHand") };
+                Seen& t = seen[a.id];
+                if (kH[0] >= 0 && kH[1] >= 0 && size_t(std::max(kH[0], kH[1])) < body_Pb_.size()) {
+                    for (int s = 0; s < 2; ++s) {
+                        const glm::vec3 w = body_Pb_[size_t(kH[s])];
+                        if (t.frame + 1 == frame_number_) { const float d = glm::distance(w, t.w[s]); t.worst = std::max(t.worst, d); t.sum += d; ++t.n; }
+                        t.w[s] = w;
+                    }
+                    t.frame = frame_number_;
+                    if (frame_number_ % 300 == 0 && t.n > 0) {
+                        log::infof("[table-hands] body %u (style %d): the largest step of a drawn wrist %.1f cm in a frame, mean %.2f cm, over %d frames; wrists now %.2f / %.2f m over the seat's frame",
+                                   a.id, r.view >= 0 && size_t(r.view) < npc_views_.size() ? int(npc_views_[size_t(r.view)].style) : -1, double(t.worst * 100.0f), double(t.sum / float(t.n) * 100.0f), t.n / 2, double(t.w[0].y), double(t.w[1].y));
+                        t.worst = t.sum = 0.0f; t.n = 0;
+                    }
+                }
+            }
             {   // (where the chest is: what is carried is held from it next frame)
                 carry::Shown& sh = g_carry_shown[size_t(&a - npc_bodies_.data())];
                 const int sp2 = anim_set_.runtime->rig()[anim::Role::Spine2];

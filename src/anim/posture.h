@@ -60,4 +60,23 @@ inline glm::quat turn_share(const glm::quat& q, float k) {
     return glm::slerp(glm::quat(1.0f, 0.0f, 0.0f, 0.0f), q.w < 0.0f ? -q : q, std::clamp(k, 0.0f, 1.0f));
 }
 
+// STANDING TALL (2026-12-09, the owner: "make sure our player's posture when talking to an NPC is more upright. He
+// looks a bit down now. Make it also a stronger character."). The idle takes stand as tired people do: the back a
+// little round, the shoulders forward, the head carried in front of the chest. `presence` 0 .. 1 (the caller's: a
+// talk's film camera is on him) puts a small constant correction on whatever is played: the back straightened from
+// the bottom up and the chest opened (extension, radians per joint), the neck drawn back over the shoulders, the
+// shoulder girdle back; the head is turned DOWN again by all the back and neck gave, less a little for the chin - so
+// the eyes stay where the look has them, level. Far inside every joint's range (joint_limits.h: the spine extends
+// 25 - 30 degrees; this is 11 over three joints).
+struct Upright { float spine = 0.0f, spine1 = 0.0f, spine2 = 0.0f, neck = 0.0f, head = 0.0f, shoulders_back = 0.0f; };
+inline Upright upright_turns(float presence) {
+    const float k = std::clamp(presence, 0.0f, 1.0f);
+    Upright u;
+    u.spine = 0.05f * k; u.spine1 = 0.07f * k; u.spine2 = 0.07f * k;       // (about 3, 4 and 4 degrees back)
+    u.neck = 0.06f * k;                                                     // (the neck over the shoulders)
+    u.head = -(u.spine + u.spine1 + u.spine2 + u.neck) + 0.045f * k;        // (level again, the chin 2.5 degrees up)
+    u.shoulders_back = 0.11f * k;                                           // (6 degrees: the shoulder joints 1.5 - 2 cm back)
+    return u;
+}
+
 }  // namespace vibe::anim

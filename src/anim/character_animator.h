@@ -377,6 +377,9 @@ struct CharacterAnimationInput {
     //   round and round and let go for a moment where it wraps.
     // action_mirror: the action clip is played left for right.
     float     individuality = 0.0f;
+    // presence 0 .. 1: standing tall (posture.h upright_turns) - a straight back, an open chest, the shoulders back, the
+    //   chin level - on top of whatever is played. The local player in a talk; 0 = as the takes stand.
+    float     presence = 0.0f;
     bool      life_on_clip = false;
     float     look_weight = 1.0f;
     uint32_t  look_id = 0;

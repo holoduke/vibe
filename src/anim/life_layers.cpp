@@ -168,9 +168,23 @@ void CharacterAnimator::life_layers(const CharacterAnimationInput& in, int base)
 // a: the person's own posture. Constant, so it is there at every level of detail and through
 // every clip - somebody does not straighten up to sit down.
 void CharacterAnimator::posture_layer(const CharacterAnimationInput& in, bool sitting) {
+    const Rig& rig = set_.runtime->rig();
+    // STANDING TALL (posture.h upright_turns): the back straight, the chest open, the shoulders back, the chin level
+    if (in.presence > 0.0f && !sitting) {
+        const Upright u = upright_turns(in.presence);
+        rotate_in_model(rig[Role::Spine], rot_x(u.spine));
+        rotate_in_model(rig[Role::Spine1], rot_x(u.spine1));
+        rotate_in_model(rig[Role::Spine2], rot_x(u.spine2));
+        rotate_in_model(rig[Role::Neck], rot_x(u.neck));
+        rotate_in_model(rig[Role::Head], rot_x(u.head));
+        // (the girdle back about the up axis; the arms hang as they did - the shoulders' turn taken out again)
+        rotate_in_model(rig[Role::LeftShoulder], glm::angleAxis(u.shoulders_back, kY));
+        rotate_in_model(rig[Role::RightShoulder], glm::angleAxis(-u.shoulders_back, kY));
+        rotate_in_model(rig[Role::LeftArm], glm::angleAxis(-u.shoulders_back, kY));
+        rotate_in_model(rig[Role::RightArm], glm::angleAxis(u.shoulders_back, kY));
+    }
     const float k = std::clamp(in.individuality, 0.0f, 1.5f);
     if (k <= 0.0f) return;
-    const Rig& rig = set_.runtime->rig();
     const PersonStyle& p = style_;
     // The back: rounded from the bottom up, the neck forward with it, the head lifted again by
     // half of that (somebody who slouches still looks ahead, a little from under the brows).

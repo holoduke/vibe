@@ -16,7 +16,9 @@
 
 #include <chrono>
 #include <cstdlib>
+#include <cmath>
 #include <cstring>
+#include <iterator>
 
 namespace vibe {
 
@@ -138,7 +140,31 @@ void VulkanEngine::limb_guard_apply(std::vector<glm::vec3>& joints, int build, c
     if (!B.ok) return;
     const auto t0 = std::chrono::steady_clock::now();
     anim::limb::Stats st;
+    // (the pose as it comes, for the easing below)
+    static const bool kNoEase = std::getenv("VIBE_NO_GUARD_EASE") != nullptr;      // VIBE_NO_GUARD_EASE=1: the limb guard's correction as each frame's pose gives it, not eased in time (as before 2026-12-09, to compare)
+    thread_local std::vector<glm::mat3> R_in;
+    thread_local std::vector<glm::vec3> P_in;
+    const size_t nj = std::min({ body_R_.size(), joints.size(), body_bones_.size() });
+    const bool ease = !kNoEase && G.key != nullptr && nj > 0;
+    if (ease) { R_in.assign(body_R_.begin(), body_R_.begin() + ptrdiff_t(nj)); P_in.assign(joints.begin(), joints.begin() + ptrdiff_t(nj)); }
     anim::limb::guard_pose(B, std::span<glm::mat3>(body_R_.data(), body_R_.size()), std::span<glm::vec3>(joints.data(), joints.size()), *world, &st);
+    // THE CORRECTION EASED IN TIME (anim/limb_guard.h ease_correction; 2026-12-09): what the guard changed goes from last
+    // frame's to this frame's over about a fifth of a second - a body posed last frame or the one before (a far body is
+    // posed every other frame); anybody else starts with the guard's own pose
+    if (ease) {
+        LimbGuardState::Kept& K = G.kept[G.key];
+        const uint64_t gap = frame_number_ - K.frame;
+        if (K.frame == 0 || gap == 0 || gap > 3) K.e.have = false;
+        K.frame = frame_number_;
+        thread_local std::vector<int> parents;
+        parents.resize(nj);
+        for (size_t i = 0; i < nj; ++i) parents[i] = body_bones_[i].parent;
+        const float dt = glm::clamp(last_frame_dt_, 0.001f, 0.05f) * float(std::max<uint64_t>(gap, 1));
+        anim::limb::ease_correction(R_in, P_in, std::span<glm::mat3>(body_R_.data(), nj), std::span<glm::vec3>(joints.data(), nj), parents, K.e, 1.0f - std::exp(-dt / 0.07f));
+        // (bodies that are gone: forgotten now and then)
+        if (frame_number_ % 1800 == 0)
+            for (auto it = G.kept.begin(); it != G.kept.end();) it = frame_number_ - it->second.frame > 600 ? G.kept.erase(it) : std::next(it);
+    }
     G.ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     ++G.calls;
     G.moved += st.moved > 0;

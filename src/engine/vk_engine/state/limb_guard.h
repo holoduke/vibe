@@ -8,6 +8,7 @@
 #include "engine/build_fit.h"
 
 #include <cstdint>
+#include <unordered_map>
 
 namespace vibe {
 
@@ -15,6 +16,11 @@ struct VulkanEngine::LimbGuardState {
     anim::limb::Body body[kPeopleBuilds];
     build_fit::Trunk trunk[kPeopleBuilds];      // each body's trunk for build_fit's free arms ("a free arm round the body's own trunk")
     bool on = false;
+    // THE CORRECTION EASED IN TIME (anim/limb_guard.h ease_correction): per body - by its animator, set by pose_finish for the
+    // pose being written - what the guard changed last time, and the frame that was
+    struct Kept { anim::limb::Eased e; uint64_t frame = 0; };
+    std::unordered_map<const void*, Kept> kept;
+    const void* key = nullptr;
     // cost (VIBE_LOG_LIMBS=1: once every 600 frames)
     double ms = 0.0; int calls = 0, moved = 0; uint64_t frame = 0; float deepest = 0.0f; int worst_build = 0, worst_limb = -1, worst_in = -1, worst_world = 0;
 };

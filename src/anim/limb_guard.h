@@ -16,8 +16,9 @@
 //     stays where it is - or, on a limb that is nearly straight, the limb is turned at its root;
 //   - its end (wrist, ankle) is moved out by a two-bone fit, the hand / foot keeping its turn;
 //   - shapes that CARRY the body (a seat, a sunbed's mattress) lift the whole body out of them first.
-// The correction is a smooth function of the pose (depths, not yes/no), so nothing pops as it comes and goes;
-// `weight` fades it in and out with distance. No state, no allocation per call.
+// The correction grows with the depth (depths, not yes/no) and `weight` fades it in and out with distance; guard_pose
+// itself has no state and allocates nothing. Where its answer still jumps from one pose to the next (the way out of a
+// shape changes side) the caller eases what it changed from frame to frame: ease_correction, below.
 #include <glm/glm.hpp>
 #include <glm/gtc/quaternion.hpp>
 
@@ -110,6 +111,32 @@ struct World {
     void add(const Shape& s, uint8_t t) { if (n < kMax) { shape[n] = s; touch[n] = t; ++n; } }
 };
 constexpr uint8_t kArms = 1, kLegs = 2, kCarry = 4;
+// A TOP (2026-12-09, the owner: "the arm goes below and up the table very quickly"). A table's, a counter's or a desk's
+// top is what hands lie ON: a thin box, and a box sends what is in it out through its NEAREST face - a wrist a
+// centimetre over the board's middle went up, a centimetre under it DOWN through the underside; and of a limb's samples
+// the deepest one says which way, so one of them a little lower turned the whole forearm round. An arm that rests at
+// about the top's height snapped 10 - 15 cm between the two as it breathed. With kTop the shape's u[1] is its up and an
+// ARM only ever comes UP out of it, onto its top face - every sample the same way; the lift fades out for what is well
+// under the board (a hand in the lap under a table is left alone: kTopFull .. kTopNone under its UNDERSIDE) and over
+// its edges. The legs meet it as the plain box it is.
+constexpr uint8_t kTop = 8;
+constexpr float kTopFull = 0.05f, kTopNone = 0.13f;
+// How far the point p (a sample of radius r) is over the top face of a kTop shape (negative: lift it by that along dir).
+float top_distance(const Shape& s, glm::vec3 p, float r, glm::vec3& out_dir);
+
+// THE CORRECTION EASED IN TIME (2026-12-09). guard_pose is a function of ONE pose, and not a smooth one everywhere: a
+// sample that passes the middle of what it is in goes out the other way, the deepest of a limb's samples decides for all
+// of them, a nearly straight limb is turned another way than a bent one. Each is right for its pose and a jump between
+// two frames - measured on the bar's keeper working over her counter: a drawn wrist moved up to 25 cm in a frame with
+// the guard on, 1.6 cm with it off. So what the guard CHANGED - per joint its turn against the pose it was given, and the
+// whole body's shift - is eased from frame to frame (`alpha`: the share of the way to this frame's correction, 1 - exp(-dt
+// / tau)) and the pose is made again from the eased turns, every bone carried by its parent (rigid). A correction that
+// holds is reached exactly; one that flips arrives over a few frames; one that flickers settles between. `e`: one per
+// body, kept by the caller; `have` false = a body not seen last frame (the first pose is the guard's own).
+struct Eased { std::vector<glm::quat> dq; glm::vec3 shift{0.0f}; bool have = false; };
+// R_in / P_in: the pose before guard_pose; R / P: after it (eased in place). parents: before children.
+void ease_correction(std::span<const glm::mat3> R_in, std::span<const glm::vec3> P_in, std::span<glm::mat3> R, std::span<glm::vec3> P,
+                     std::span<const int> parents, Eased& e, float alpha);
 
 // (what_*: the deepest one - the limb (chain index) and what it was in: a part of the body, or 100 + a World shape)
 struct Stats { int tests = 0; float deepest = 0.0f; int moved = 0; int what_limb = -1, what_in = -1; };

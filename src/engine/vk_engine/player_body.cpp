@@ -395,6 +395,7 @@ void VulkanEngine::pose_finish(anim::CharacterAnimator& a, const anim::Character
     }
     if (palette) {
         limb_guard_pending_ = world;            // (the limb guard, for this pose only: body_push_pose)
+        if (limb_guard_) limb_guard_->key = &a;      // (whose pose: its correction is eased from its own last one - people/limb_guard.cpp)
         // (ON A SEAT - build_fit.h seat_shift: the seat pose, a seated loop, or as far as sitting down / getting up / a car's
         //  door clip has carried the hips to the seat - the animator's own weight of that warp)
         float seat = in.seated || (in.action_warp && in.action_warp_full && in.action_clip >= 0) ? 1.0f : 0.0f;
@@ -410,6 +411,7 @@ void VulkanEngine::pose_finish(anim::CharacterAnimator& a, const anim::Character
         t_build_fit = &fit;
         *palette = body_push_pose(keep, build);
         limb_guard_pending_ = nullptr;
+        if (limb_guard_) limb_guard_->key = nullptr;
         t_build_fit = nullptr;
         skin_ms_ += float(now_ms() - t1);
     }
@@ -444,6 +446,23 @@ void VulkanEngine::update_player_body(float dt) {
     float yaw = player_.yaw, pitch = player_.pitch;
     float tps_aim_yaw = 0.0f;                          // (third person: the aim's yaw from the hips - the chest twists to it)
     const bool tps = tps_body_frame(yaw, pitch, tps_aim_yaw);       // third person: the body faces and aims its own way (tps.cpp)
+    // IN A TALK THE BODY LOOKS AT WHO IT TALKS TO (2026-12-09, the owner: "our player's posture when talking to an NPC ...
+    // He looks a bit down now"). The cause: seen from outside the body aims where the CAMERA's crosshair lies
+    // (tps_body_frame: aim_smooth - the third-person camera's ray), and in a talk the camera is the film's: over a
+    // shoulder, on her hands, on the counter. The trunk bent forward and the head went down after whatever the shot
+    // framed. In a talk the aim is the player's own view instead - talk.cpp turns that to her head - eased in and out
+    // with the talk; `talk_w` is also how tall he stands (anim/posture.h upright_turns, below).
+    // VIBE_NO_TALK_PRESENCE=1: as before (to compare).
+    static float talk_w = 0.0f;
+    {
+        static const bool kNoTall = std::getenv("VIBE_NO_TALK_PRESENCE") != nullptr;      // VIBE_NO_TALK_PRESENCE=1: in a talk the player's body aims after the film camera and stands as the idle take has him (as before 2026-12-09, to compare)
+        talk_w += ((talk_active() && !kNoTall ? 1.0f : 0.0f) - talk_w) * (1.0f - std::exp(-glm::clamp(dt, 0.0f, 0.05f) / 0.35f));
+        if (talk_w < 1e-3f) talk_w = 0.0f;
+        if (tps && talk_w > 0.0f) {
+            pitch = glm::mix(pitch, glm::clamp(player_.pitch, -0.35f, 0.35f), talk_w);
+            tps_aim_yaw = glm::mix(tps_aim_yaw, glm::clamp(float(std::remainder(player_.yaw - yaw, 6.2831853f)), -1.0f, 1.0f), talk_w);
+        }
+    }
     const glm::vec3 fwd(std::sin(yaw), 0.0f, -std::cos(yaw)), right(std::cos(yaw), 0.0f, std::sin(yaw));
     // (the keys move the player along the VIEW, whichever way the body faces)
     const glm::vec3 view_fwd(std::sin(player_.yaw), 0.0f, -std::cos(player_.yaw)), view_right(std::cos(player_.yaw), 0.0f, std::sin(player_.yaw));
@@ -533,6 +552,14 @@ void VulkanEngine::update_player_body(float dt) {
     in.hit_seq = body_hit_seq_;
     in.hit_dir = dir_to_model(body_hit_dir_);
     in.reloading = body_reload_left_ > 0.0f;
+    in.presence = talk_w;      // (standing tall in a talk: anim/posture.h upright_turns - the back straight, the chest open, the chin level)
+    // (and his eyes on who he talks to: the head goes to the view's line - talk.cpp keeps that on her head - and stays
+    //  there, instead of the idle's looking about, at the ground now and then: CharacterAnimator look_layer, weight 4)
+    if (talk_w > 0.5f && tps) {
+        in.has_look_at = true;
+        in.look_at = to_model(player_.eye_position() + player_.forward() * 1.6f);
+        in.look_weight = 4.0f; in.look_id = 4243u;
+    }
     // A respawn or a jump to another place: nothing remembered in world space survives it.
     static glm::vec3 last_feet(1e9f);
     in.teleported = glm::length(feet - last_feet) > 6.0f + 2.0f * glm::length(player_.velocity) * dt;

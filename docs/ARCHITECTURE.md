@@ -8283,3 +8283,73 @@ Smudges on the bartender's neck, shoulders and shirt with her head bowed over th
   1.20 -> 1.15 (run to run; no cost). Pictures `build/trshot/peoplelit_bowed.png` (before / after, bowed at the counter),
   `peoplelit_faces.png` (a face in sun and in shade, before / after). Recipe: `VIBE_MH=2 VIBE_NPC_CAM=bartender
   VIBE_FACE_CAM=0.55 VIBE_TEST_WEAPON=3 VIBE_SHOT_SEQ=150,8`, 3000 frames, the skinlit `a_f1_sun.cfg` (beach, 13 h).
+
+## Animation round 3 (2026-12-09, agent "anim3"): an arm that snapped under a table, shot people "flying", the player in a talk
+
+- **The limb guard's correction is eased in time** (`anim/limb_guard.h ease_correction`, `people/limb_guard.cpp
+  limb_guard_apply`, `LimbGuardState::kept`; the owner: "people sitting at a table now don't clip with the table ..., but
+  now the arm goes below and up the table very quickly"). THE CAUSE: `guard_pose` is a function of ONE pose and not a
+  smooth one everywhere - a sample that passes the middle of what it is in goes out the other way; of a limb's samples the
+  DEEPEST decides the way for all of them; a nearly straight limb is turned another way than a bent one. Each answer is
+  right for its pose and a jump between two frames. (It was not the "free arm round the trunk" rule of the round before:
+  that one is smooth and only swings arms out from the body.) Measured on the beach bar (`VIBE_LOG_TABLE_HANDS=1`: the
+  largest move of a DRAWN wrist in one frame, per 5 s): the keeper working over her counter 24.7 / 8.5 / 3.3 / 12.2 cm with
+  the guard as it was, 1.6 cm with the guard off; a guest on a stool 12.1 cm. Now what the guard CHANGED - per joint its
+  turn against the pose it was given, and the whole body's shift - goes from last frame's to this frame's with a time
+  constant of 0.07 s, and the pose is made again from the eased turns, every bone carried by its parent (rigid). A
+  correction that holds is reached exactly; one that flips arrives over a few frames. One small state per body, keyed by
+  its animator (`pose_finish` sets it); a body not posed for more than 3 frames starts with the guard's own pose. After:
+  the keeper 5.9 / 3.4 / 2.8 / 3.6 cm, the guest 3.3. `VIBE_NO_GUARD_EASE=1`: as before. Test "[limbguard]" "a correction
+  that flips is eased ...".
+- **A top is one-sided for an arm** (`anim/limb_guard.h kTop`, `limb_guard.cpp top_distance`). A table's, a counter's or a
+  desk's top is a thin box (5 - 6 cm), and a box sends what is in it out through its NEAREST face: a wrist a centimetre
+  over the board's middle went up onto it, a centimetre under the middle DOWN through the underside - a hand that rests
+  at about the top's height crosses that middle as the body breathes. A shape flagged `kTop` (its `u[1]` is up) only ever
+  lifts an ARM sample, onto its top face - every sample the same way: by its depth under the face plus its own radius,
+  fading out over the top's edge and for what is well under the board's UNDERSIDE (`kTopFull` .. `kTopNone` = 5 .. 13 cm:
+  a hand in the lap under a table is left alone). Legs meet the same shape as the plain box it is. Flagged: the diner /
+  beach tables, the bar counters' tops, the desks (`npc_world.cpp` "THE LIMB GUARD"). Test "[limbguard]" "a hand at a table
+  top's height lies on it and never snaps under it": a top rising 3 mm a frame through a resting forearm - as a top the
+  wrist's largest step is under 1.2 cm and it is never under the face; as a plain box it snaps more than 4 cm.
+  `VIBE_NO_TABLE_TOP=1`: a plain box again (to compare). The rule alone was not enough in the game (the keeper's wrists
+  still jumped 6 - 16 cm over its edge and where it fades): the easing above is what took the jumps out.
+- **The beach bar's keeper has her counter** (same place): standing at her work (`wk_mix`, `wk_slice`: clips made without a
+  counter) she had nothing around her and her wrists dipped 1 - 4 cm into the top. She now gets the counter's top from
+  its inner edge on (her spot's aim, `beach.nav`), as a top: her wrists were 9 - 15 cm over her feet's 1.08 m top in three
+  of four samples and 3 cm under it in one (a moment of the easing) - mostly, not always, out of it.
+- **Shot people "flying through the air"** (`npc_world.cpp npc_dying_pose`; the owner: "when shooting someone the person is
+  flying through the air. Ragdoll very unrealistic"). THE CAUSE was not the physics: a shot person on his feet first plays a
+  reaction clip (0.4 - 1.8 s) and only then becomes a ragdoll, and that reaction was posed with `pose_character` - on the
+  SOLDIER's joints (build 0) - while it was drawn with the person's own mesh. On a build the skin hung off the wrong
+  joints for the whole reaction, and a MetaHuman's own rows (twist joints, the spine's and neck's joints between) were
+  never written: whatever lay in the palette there. Seen on the beach: the body stretched out flat a metre up in the air,
+  the legs thin and long, for 1.2 s - then the ragdoll began from the right pose, kneeling. The reaction is now posed as
+  the living body is (its build, the limb guard on). `VIBE_TEST_DYING_BUILD0=1`: as before, to show the fault. What the
+  physics does was measured on the same six people before and after and is unchanged: each fell within 0.2 - 0.8 m of
+  where it stood, pelvis top speed 2.7 - 7 m/s, the lowest part within 1 cm of the ground (a bullet is 3.6 kg m/s on the
+  part it struck, the parts weigh 80 kg together, no part meets another of the same body, a shot body is held to a
+  fall's speed for 1.5 s: `npc/hit_physics.h`, `people/ragdoll.cpp` - as they were). A soldier of the NPC world (build 0)
+  never had the fault. Pictures `build/trshot/anim3_ragdoll_before.png` / `_after.png` (every 8th frame from the shot).
+- **The player in a talk stands tall and looks at who he talks to** (`player_body.cpp update_player_body`,
+  `anim/posture.h upright_turns`, `CharacterAnimationInput::presence`; the owner: "our player's posture when talking to an NPC
+  ... He looks a bit down now. Make it also a stronger character."). Three causes: (1) seen from outside the body AIMS where
+  the third-person camera's crosshair lies (`tps_body_frame`), and in a talk the camera is the film's - over a shoulder,
+  on the counter: the trunk bent forward after whatever the shot framed. In a talk the aim is now the player's own view
+  (which `talk.cpp` keeps on her head). (2) The head did the idle's looking about (the ground now and then) on a take that
+  carries it low: it now goes to the view's line and stays there (`look_layer`, weight 4). (3) The idle takes stand a
+  little round: `presence` 0 .. 1 puts a constant correction on whatever is played - the back straightened 3 + 4 + 4 degrees
+  from the bottom up, the neck back 3.4, the head turned down again by all of that less 2.5 for the chin (the eyes stay
+  level), the shoulder girdle 6 degrees back with the arms hanging as they did - eased in and out over 0.35 s with the
+  talk. In the animator's posture layer, so every body (the soldier, the MetaHuman man and woman) gets the same; far
+  inside the joint ranges. Nothing in `talk.cpp`, `talk_calm.h`, the cameras or the lip sync was touched.
+  `VIBE_NO_TALK_PRESENCE=1`: as before. Test "[posture]" "standing tall ...". Pictures
+  `build/trshot/anim3_talk_posture_before.png` / `_after.png` / `_after_woman.png` (the reverse shot of the answer).
+- **Open**: the bar group's talker whose elbow jumps 25 - 50 degrees every 2 s was not found. Two things learned:
+  `VIBE_LOG_TALK_ARMS` measures the ANIMATOR's pose (before the build's fit, the limb guard and the joint limits), so the
+  jump is made inside the animator; and it did not show in two 25 s runs at 19:12 (the talkers in reach played `bar_talk` /
+  `bar_idle`, one spike of 744 deg/s at a clip's start). A roll of the held arm's upper bone onto the elbow's plane was
+  tried and taken out again: no measured change. Somebody whose hands rest ON a diner or beach table was not caught on
+  camera (the diner's one sitter in view ate with her hands in the air): the numbers are the bar counter's. The guard's
+  own flips are still there under the easing (it hides them over 0.2 s; 3 - 6 cm in a frame is left against 1.6 cm with
+  the guard off): making `guard_pose` itself smooth - one way out per limb and obstacle instead of the deepest sample's -
+  is the next step if arms still look restless at tables.

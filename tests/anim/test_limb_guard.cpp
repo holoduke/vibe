@@ -284,3 +284,93 @@ TEST_CASE("limb guard: hands come up out of a counter, knees apart, standing fee
         CHECK(P[size_t(hips)].y < y0 + 0.12f);
     }
 }
+
+// THE TABLE'S TOP (2026-12-09, the owner: "the arm goes below and up the table very quickly"): a thin top rising through
+// a resting forearm a few millimetres a frame. As a plain box the hand went DOWN out of it while its middle was under
+// the top's own middle and jumped up onto it after; as a top (kTop) it only ever comes up, a little each frame.
+TEST_CASE("limb guard: a hand at a table top's height lies on it and never snaps under it", "[anim][limbguard]") {
+    Made m;
+    const limb::Body b = m.fit();
+    const int lh = m.s.find("LeftHand"), lf = m.s.find("LeftForeArm"), la = m.s.find("LeftArm");
+    auto sweep = [&](uint8_t touch, float& worst_step, float& lowest) {
+        worst_step = 0.0f; lowest = 1e9f;
+        float last = 0.0f;
+        for (int f = 0; f <= 60; ++f) {
+            std::vector<glm::mat3> R;
+            std::vector<glm::vec3> P;
+            m.rest(R, P);
+            m.turn(R, P, la, quat_from_to(glm::normalize(P[size_t(lf)] - P[size_t(la)]), glm::vec3(0, -1, 0)));
+            m.turn(R, P, lf, quat_from_to(glm::normalize(P[size_t(lh)] - P[size_t(lf)]), glm::vec3(0, 0, -1)));
+            const float top = P[size_t(lh)].y - 0.08f + 0.003f * float(f);      // (from 8 cm under the wrist to 10 cm over it)
+            limb::World w;
+            w.add(limb::box({ 0.0f, top - 0.025f, P[size_t(lf)].z - 0.12f - 0.35f }, { 0.6f, 0.025f, 0.35f }), touch);
+            limb::guard_pose(b, R, P, w);
+            const float over = P[size_t(lh)].y - top;
+            if (f > 0) worst_step = std::max(worst_step, std::abs(over - last));
+            last = over;
+            lowest = std::min(lowest, over);
+        }
+    };
+    float step = 0.0f, low = 0.0f, step_box = 0.0f, low_box = 0.0f;
+    sweep(limb::kArms | limb::kTop, step, low);
+    sweep(limb::kArms, step_box, low_box);
+    INFO("as a top: the wrist's largest step against the top " << step << " m, its lowest " << low << " m over it; as a plain box: " << step_box << " m, " << low_box << " m");
+    CHECK(step < 0.012f);          // (the top rises 3 mm a frame)
+    CHECK(low > 0.0f);             // (the wrist's middle never under the top's face)
+    CHECK(step_box > 0.04f);       // (the fault: the snap from under the top onto it)
+    // well under the board - a hand in the lap under the table - it is left alone
+    glm::vec3 dir;
+    const limb::Shape t = limb::box({ 0.0f, 0.725f, 0.0f }, { 0.6f, 0.025f, 0.35f });
+    CHECK(limb::top_distance(t, { 0.0f, 0.70f - limb::kTopNone - 0.01f, 0.0f }, 0.04f, dir) >= 0.0f);
+    CHECK_THAT(limb::top_distance(t, { 0.0f, 0.74f, 0.0f }, 0.04f, dir), WithinAbs(-0.05f, 1e-5));       // (1 cm under the face, 4 cm thick: up by 5)
+    CHECK_THAT(dir.y, WithinAbs(1.0f, 1e-5));
+    CHECK(limb::top_distance(t, { 0.0f, 0.74f, 0.35f + 0.05f }, 0.04f, dir) >= 0.0f);                     // (beside it)
+}
+
+// THE CORRECTION EASED IN TIME: a guard that flips between two answers every frame (a forearm pushed out of the chest to
+// one side, then the other) moves the hand a little a frame; one that holds is reached exactly; the bones stay rigid.
+TEST_CASE("limb guard: a correction that flips is eased from frame to frame, one that holds is reached", "[anim][limbguard]") {
+    Made m;
+    const int la = m.s.find("LeftArm"), lf = m.s.find("LeftForeArm"), lh = m.s.find("LeftHand");
+    std::vector<glm::mat3> R0;
+    std::vector<glm::vec3> P0;
+    m.rest(R0, P0);
+    m.turn(R0, P0, la, quat_from_to(glm::normalize(P0[size_t(lf)] - P0[size_t(la)]), glm::vec3(0, -1, 0)));
+    // two corrections of the same pose: the upper arm swung 25 degrees forward, or 25 back; the whole body lifted 4 cm with the first
+    auto corrected = [&](int which, std::vector<glm::mat3>& R, std::vector<glm::vec3>& P) {
+        R = R0; P = P0;
+        m.turn(R, P, la, glm::angleAxis(glm::radians(which ? 25.0f : -25.0f), glm::vec3(1, 0, 0)));
+        if (which) for (glm::vec3& p : P) p.y += 0.04f;
+    };
+    limb::Eased e;
+    std::vector<glm::mat3> R;
+    std::vector<glm::vec3> P;
+    glm::vec3 last(0.0f);
+    float worst = 0.0f, raw = 0.0f;
+    for (int f = 0; f < 60; ++f) {
+        corrected(f & 1, R, P);
+        const glm::vec3 hand_raw = P[size_t(lh)];
+        limb::ease_correction(R0, P0, R, P, m.parents, e, 0.15f);
+        if (f > 0) worst = std::max(worst, glm::distance(P[size_t(lh)], last));
+        if (f == 1) raw = glm::distance(hand_raw, last);
+        last = P[size_t(lh)];
+        // rigid: the bones their lengths
+        CHECK_THAT(glm::distance(P[size_t(la)], P[size_t(lf)]), WithinAbs(glm::distance(P0[size_t(la)], P0[size_t(lf)]), 1e-4));
+        CHECK_THAT(glm::distance(P[size_t(lf)], P[size_t(lh)]), WithinAbs(glm::distance(P0[size_t(lf)], P0[size_t(lh)]), 1e-4));
+    }
+    INFO("the hand: " << raw << " m between the two corrections, " << worst << " m the largest eased step");
+    CHECK(raw > 0.15f);
+    CHECK(worst < 0.25f * raw);
+    // a correction that holds: reached
+    for (int f = 0; f < 80; ++f) { corrected(1, R, P); limb::ease_correction(R0, P0, R, P, m.parents, e, 0.15f); }
+    std::vector<glm::mat3> Rw;
+    std::vector<glm::vec3> Pw;
+    corrected(1, Rw, Pw);
+    for (size_t i = 0; i < P.size(); ++i) CHECK(glm::distance(P[i], Pw[i]) < 1e-3f);
+    // a body not seen before: the guard's own pose, at once
+    limb::Eased fresh;
+    corrected(0, R, P);
+    limb::ease_correction(R0, P0, R, P, m.parents, fresh, 0.15f);
+    corrected(0, Rw, Pw);
+    for (size_t i = 0; i < P.size(); ++i) CHECK(glm::distance(P[i], Pw[i]) < 1e-6f);
+}

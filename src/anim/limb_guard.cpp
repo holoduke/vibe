@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <sstream>
 
 namespace vibe::anim::limb {
@@ -51,6 +52,48 @@ float distance(const Shape& s, glm::vec3 p, glm::vec3& dir) {
     if (best < 0) { dir = glm::vec3(0.0f, 1.0f, 0.0f); return -s.r; }
     dir = s.u[best] * (q[best] >= 0.0f ? 1.0f : -1.0f);
     return -m - s.r;
+}
+
+float top_distance(const Shape& s, glm::vec3 p, float r, glm::vec3& dir) {
+    const glm::vec3 d = p - s.c;
+    const float q0 = glm::dot(d, s.u[0]), q1 = glm::dot(d, s.u[1]), q2 = glm::dot(d, s.u[2]);
+    const float ox = std::max(std::abs(q0) - s.h[0], 0.0f), oz = std::max(std::abs(q2) - s.h[2], 0.0f);
+    const float R = std::max(r + s.r, 1e-4f), o2 = (ox * ox + oz * oz) / (R * R);
+    dir = s.u[1];
+    if (o2 >= 1.0f) return R;                                        // (beside it)
+    const float under = s.h[1] - q1;                                 // (the point's depth under the top face)
+    const float need = (under + R) * std::sqrt(1.0f - o2);           // (to lie on it; less over its edge, none beside it)
+    if (need <= 0.0f) return -need;
+    // (how far under the board's own UNDERSIDE: a hand under a table is in the lap)
+    const float k = std::clamp((under - 2.0f * s.h[1] - kTopFull) / (kTopNone - kTopFull), 0.0f, 1.0f);
+    return -need * (1.0f - k * k * (3.0f - 2.0f * k));
+}
+
+void ease_correction(std::span<const glm::mat3> R_in, std::span<const glm::vec3> P_in, std::span<glm::mat3> R, std::span<glm::vec3> P,
+                     std::span<const int> parents, Eased& e, float alpha) {
+    const size_t n = std::min({ R_in.size(), P_in.size(), R.size(), P.size(), parents.size() });
+    if (n == 0) return;
+    const glm::vec3 shift = P[0] - P_in[0];
+    if (!e.have || e.dq.size() != n) {                               // (the first pose: as the guard has it)
+        e.dq.resize(n);
+        for (size_t j = 0; j < n; ++j) e.dq[j] = glm::normalize(glm::quat_cast(R[j] * glm::transpose(R_in[j])));
+        e.shift = shift;
+        e.have = true;
+        return;
+    }
+    alpha = std::clamp(alpha, 0.0f, 1.0f);
+    e.shift = glm::mix(e.shift, shift, alpha);
+    for (size_t j = 0; j < n; ++j) {
+        glm::quat now = glm::normalize(glm::quat_cast(R[j] * glm::transpose(R_in[j])));
+        if (glm::dot(now, e.dq[j]) < 0.0f) now = -now;
+        e.dq[j] = glm::normalize(glm::slerp(e.dq[j], now, alpha));
+    }
+    // the pose again, from the eased turns: every bone carried by its parent's (rigid, as the guard's own pose is)
+    for (size_t j = 0; j < n; ++j) {
+        const int p = parents[j];
+        R[j] = glm::mat3_cast(e.dq[j]) * R_in[j];
+        P[j] = p >= 0 && size_t(p) < j ? P[size_t(p)] + glm::mat3_cast(e.dq[size_t(p)]) * (P_in[j] - P_in[size_t(p)]) : P_in[j] + e.shift;
+    }
 }
 
 // ---------------------------------------------------------------------------------------------- the spec
@@ -230,7 +273,7 @@ Shape posed(const Body& body, int i, std::span<const glm::mat3> R, std::span<con
 // The core segment of a capsule part (its ends).
 void ends(const Shape& s, glm::vec3& a, glm::vec3& b) { a = s.c - s.u[1] * s.h[1]; b = s.c + s.u[1] * s.h[1]; }
 
-struct Obst { const Shape* s[kMaxParts + World::kMax]; int n = 0; };
+struct Obst { const Shape* s[kMaxParts + World::kMax]; bool top[kMaxParts + World::kMax]; int n = 0; };
 
 // What a limb must be moved by: its middle joint (from the upper bone and the joint itself) and its end (from
 // the lower bone, the joint at its end and the hand / foot), each the sum over the things it is in of the
@@ -258,7 +301,7 @@ Push measure(const Body& body, const Body::Chain& ch, const Shape* parts, const 
         glm::vec3 vm(0.0f), ve(0.0f);
         for (const Smp& s : smp) {
             glm::vec3 dir;
-            const float d = distance(*ob.s[o], s.p, dir) - s.r;
+            const float d = ob.top[o] ? top_distance(*ob.s[o], s.p, s.r, dir) : distance(*ob.s[o], s.p, dir) - s.r;
             ++r.tests;
             if (d >= 0.0f) continue;
             if (-d > r.deep) { r.deep = -d; r.in = ob.s[o]; }
@@ -351,9 +394,10 @@ void pose_parts(const Body& body, std::span<const glm::mat3> R, std::span<const 
 
 Obst obstacles(const Body& body, const Body::Chain& ch, const Shape* parts, const World& w) {
     Obst ob;
-    for (int i = 0; i < body.parts; ++i) if (!(ch.ignore & (1u << i))) ob.s[ob.n++] = &parts[i];
+    for (int i = 0; i < body.parts; ++i) if (!(ch.ignore & (1u << i))) { ob.top[ob.n] = false; ob.s[ob.n++] = &parts[i]; }
     const uint8_t want = ch.leg ? kLegs : kArms;
-    for (int i = 0; i < w.n; ++i) if (w.touch[i] & want) ob.s[ob.n++] = &w.shape[i];
+    static const bool kNoTop = std::getenv("VIBE_NO_TABLE_TOP") != nullptr;      // VIBE_NO_TABLE_TOP=1: a table's, counter's or desk's top is a plain box for the arms too - out through its nearest face, the underside included (as before 2026-12-09, to compare)
+    for (int i = 0; i < w.n; ++i) if (w.touch[i] & want) { ob.top[ob.n] = !kNoTop && !ch.leg && (w.touch[i] & kTop); ob.s[ob.n++] = &w.shape[i]; }      // (kTop: an arm only comes up out of it)
     return ob;
 }
 

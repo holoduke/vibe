@@ -235,3 +235,24 @@ TEST_CASE("real asset: a steady walk plays a walk - no start or stop take, no cl
     // (an asset cooked before kTagTransition has none tagged: this part then says nothing)
     CHECK(transition_frames < frames / 10);
 }
+
+TEST_CASE("posture: standing tall straightens the back and keeps the eyes level", "[anim][posture]") {
+    const Upright none = upright_turns(0.0f), full = upright_turns(1.0f), over = upright_turns(3.0f);
+    CHECK(none.spine == 0.0f);
+    CHECK(none.head == 0.0f);
+    CHECK(none.shoulders_back == 0.0f);
+    // the back and the neck go back, each joint a few degrees: far inside a spine's 25 - 30 degrees of extension
+    const float back = full.spine + full.spine1 + full.spine2;
+    CHECK(back > glm::radians(8.0f));
+    CHECK(back < glm::radians(15.0f));
+    for (float a : { full.spine, full.spine1, full.spine2, full.neck }) { CHECK(a > 0.0f); CHECK(a < glm::radians(6.0f)); }
+    // the head comes down again by what they gave: what is left is the chin, a little up (1 - 4 degrees) - the look stays level
+    const float chin = back + full.neck + full.head;
+    CHECK(chin > glm::radians(1.0f));
+    CHECK(chin < glm::radians(4.0f));
+    CHECK(full.shoulders_back > glm::radians(3.0f));
+    CHECK(full.shoulders_back < glm::radians(10.0f));
+    // no more than all of it
+    CHECK(over.spine1 == full.spine1);
+    CHECK(std::abs(upright_turns(0.5f).spine2 - 0.5f * full.spine2) < 1e-6f);
+}
