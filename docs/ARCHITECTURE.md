@@ -8723,6 +8723,65 @@ that reads glossy / wet, a harsh hairline, a stippled dark patch on the side of 
   card is within reach); brows' paint was looked at on three people; the face camera hook (`VIBE_FACE_CAM`) and
   `VIBE_NPC_CAM` miss the head of the smaller women when `VIBE_MH_ID` gives everybody their identity (seen with 3).
 
+## Hair paint only where hair grows: card roots, the brows per texel, THE PAINT RULE (2026-12-09, agent "hairfix")
+The scalp and brow paint of the section above landed on skin that grows no hair. Only the cook changed
+(`tools/character/make_mh_people.py`); of the cooked files only the two skin atlases (`mh_skin_c.png`, `mh_skin_n.png`).
+- **What was wrong** (measured on the head pictures of the cast, paint = the picture against the one before the paint):
+  - *The scalp paint took every card vertex.* A head vertex within 1 cm of ANY card vertex counted as under hair, inside a
+    zone 2 cm wider than a buzz cut's hairline. A lock's LENGTH lies within a centimetre of skin that grows nothing: under
+    the four layered bobs the paint ran down the side of the neck behind the jaw (51 - 63 thousand texels each of
+    1 M), under the long straight hair and the curly bob down the nape, and on some men's foreheads it stood as loose
+    patches below the hairline where a fringe's tips touch the skin.
+  - *The brow shade was worked out per VERTEX of the head.* The head's triangles there are 5 - 8 mm wide, so a brow a few
+    mm high became a blob over the upper lid, and for the men with heavy brows one bar across the nose's bridge.
+  - Against today's zones 24 of the 25 identities with hair cards had paint outside them (8 texels on one, 11 thousand on
+    the worst); the audit is `painted before & not a zone` over the `--paint-mask` maps.
+- **The picture that started it** (`build/trshot/hairlit_backlit_crop_pair.png`: identity 1, the bob, the sun behind
+  her) shows two things, and NEITHER is the paint. Her head picture had 8 texels of paint outside today's zones, at the
+  hairline - nothing on a cheek or the jaw; the hair files and the wardrobe atlas (the hair tiles) are byte for byte what
+  they were before the paint came. *One side of the hair pale, the other dark*: it is the same hair in the sun and out
+  of it. Her hair is a mid brown (melanin 0.72: linear 0.10 / 0.05 / 0.01), which the sun turns straw-coloured and shade
+  leaves near black, and between the two there is no soft step: `people_hair_through` (people_light.glsl) is
+  exp(-32 (-N.L)) on the SHELL's normal - 4 % of the sun 6 degrees past the terminator - and a side parting is a ridge of
+  the shell, so the line runs along the parting. With the sun turned to her left or right the pale half changes sides
+  (`build/trshot/hairfix_sun_from_side_bodyrt_on_off.png`); `VIBE_PEOPLE_FLAT=1` gives the hair another look altogether
+  (`build/trshot/hairfix_backlit_default_nobodyrt_flat.png`); `VIBE_NO_BODY_RT=1` changes nothing in it. The lighting's:
+  a wider step into the shade for hair, and shaded hair not that much darker than lit hair. *The dark smear over the
+  cheek and jaw* was NOT reproduced here (six views of her, the sun from four sides, with and without the traced
+  bodies) and its cause is open: not paint (above); a lock's traced shadow or the skin blur at the hair's edge are the
+  candidates - the lighting's owner has the view it shows in.
+- **The scalp now** (`scalp_under_cards`): paint = under cards at all (as before) x NEAR A CARD'S ROOT x the scalp's zone.
+  A card is its own piece of the mesh and its strands run down the atlas, so a vertex's place from root to tip is its v
+  within its piece (`card_roots`: pieces by flooding the edges); the first 30 % is the root. Full paint within 6 mm of a
+  root vertex, none past 14, holes of ~2.5 cm closed as before. The cook checks that the uv's top IS the root (the roots
+  stand 7 - 12 mm off the head, the tips 10 - 50; were it the other way round it takes the other end and says so).
+  `scalp_zone` is anatomy only: the buzz cut's line widened 2 cm at the forehead and the temples (grooms' hairlines
+  differ - the roots draw the real one), 1 cm at the nape and behind the ears, never the ears.
+- **The brows now** (`brow_under_cards`): per TEXEL. `head_draw` draws any per-vertex value into the head picture
+  (`head_mask` is built on it); with the vertices' own places it gives each texel its place on the head (`head_pos`), and
+  the shade is that texel's distance to the brow cards' vertices, edge middles and face centres (full within 1.3 mm, none
+  past 3.7). Only inside `brow_zone`: the face's front, 3 mm - 7.5 cm from the middle line, above the upper lid (6 - 8 mm
+  over the eyes' middle, coming down to the eyes' height at the temple, where a brow's tail ends), below 5 cm. The log
+  says what share of the brow cards lies inside the zone (93 - 100 % for the cast) and warns under 85 %.
+- **THE PAINT RULE** (an automatic check in every cook, as the outfit rule is): after all painting - buzz cut, stubble,
+  scalp, brows - the head picture is compared with what it was before. A texel a triangle of the head covers that changed
+  outside every zone in use (`PAINT_ZONES`: `scalp_fn`, `beard_fn`, `scalp_zone`, `brow_zone` - anatomy of the head,
+  nothing of the groom's cards in them; 2 texels of slack) is paint where it must not be: the cook prints
+  `PAINT RULE: ...`, exits with 4 and writes no files. The log's line `paint rule: <n> texels painted, 0 outside the zones
+  hair grows in` is there for everybody. `--paint-mask=<file.npy>` writes the map (1 painted, 2 painted outside, +4 a
+  zone) - the sheet `build/trshot/hairfix_heads_paint_sheet.png` is made from those (every head picture: the master, its
+  paint in red, the fixed one with the paint taken away in blue, the fixed picture).
+- **What the rule does not see**: paint inside a zone that is still wrong for a groom (a zone is anatomy, 1 - 2 cm wide of
+  the buzz cut's hairline); the normal picture's grain (only colour is compared); a head whose proportions put the zones'
+  fixed distances from the eyes in the wrong place (the cast's 30 heads were looked at on the sheet).
+- **Recook**: the 30 identities with a skin tile were cooked again (`--no-face`), the atlases packed. Every mesh comes out
+  byte for byte as before; mind that a cook with `--no-face` leaves the head files WITHOUT the mouth's depth in the
+  normals (mh_face_shapes.py step 4), so the face step must run after it - and running it a second time on a head file
+  changes the `.qfm` (the normals it reads are no longer unit length): the `.qfm` of the master were kept.
+  The paint lives in the skin TILES (`<raw root>/_tiles/skin_<who>_c.npy`, `_n.npy`, 30 people): a later `--pack` builds
+  the atlases from those. In the game four people were looked at, master against fixed
+  (`build/trshot/hairfix_faces_before_after.png`); the rule's failing branch (exit 4) was not exercised - nobody breaks it.
+
 ## The ground close up: material layers (2026-12-09, agent "ground2")
 The owner: "work on terrain ground close-up. We need much better quality. How is the reference game doing this ... the
 rocky terrain, grass terrain. So not the foliage but the terrain itself."

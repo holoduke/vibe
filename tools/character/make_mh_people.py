@@ -10,6 +10,8 @@
       only the atlases and the cast list again, from the tiles every cook left in <raw root>/_tiles
     --tiles=<dir>   the atlases' pieces and their places there instead of <raw root>/_tiles (a trial cook that must not move
                     the cast's own wardrobe)
+    --paint-mask=<file.npy>   the head picture's hair paint as a 1024 x 1024 map (THE PAINT RULE: 1 painted, 2 painted outside
+                    the zones hair grows in, +4 a zone) - for a sheet of the cast's heads
     --game=<file>   that file instead of <raw dir>/game.json (the same person in another outfit: cook it under another <who>)
     --outfit=<name> ANOTHER OUTFIT OF THE SAME IDENTITY (2026-12-09, agent cloth2; with --game=<the outfit's file>): only the body
                     files are written - mh_<who>_body_<name>_lod{0,1,2}.qchar - and the outfit is entered in mh_<who>.outfits
@@ -796,21 +798,26 @@ def smooth(e0, e1, x):
     return t * t * (3.0 - 2.0 * t)
 
 
-def head_mask(fn):
-    """fn(up, fwd01, side, ...) -> 0..1 per vertex of the head (metres from the eyes' middle; fwd01 0 at the back of the
-    head, 1 at the face) -> a 1024 mask in the head picture (rows from the top), drawn triangle by triangle."""
+def head_frame():
+    """The head's vertices against the eyes' middle (metres): P (x side, -y forward, z up), up, fwd01 (0 at the back of
+    the head, 1 at the face), |side|, W the head's half width over the ears, (f0, f1) fwd01's ends in metres."""
     o = FACE[1]
-    me = o.data
     mw = o.matrix_world
     E = 0.5 * (JW["FACIAL_L_Eye"] + JW["FACIAL_R_Eye"])
-    P = np.array([tuple(mw @ v.co) for v in me.vertices], np.float32) - np.array(tuple(E), np.float32)
+    P = np.array([tuple(mw @ v.co) for v in o.data.vertices], np.float32) - np.array(tuple(E), np.float32)
     up, fwd, side = P[:, 2], -P[:, 1], np.abs(P[:, 0])
     band = (up > 0.0) & (up < 0.08)
     f0, f1 = float(fwd[band].min()), float(fwd[band].max())
     f01 = np.clip((fwd - f0) / max(f1 - f0, 1e-3), 0.0, 1.0)
     W = float(side[(up > 0.03) & (up < 0.07)].max())
-    m = fn(up, f01, side, W)
-    M = np.zeros((1024, 1024), np.float32)
+    return P, up, f01, side, W, (f0, f1)
+
+
+def head_draw(vals):
+    """Per-vertex values of the head (n x k) -> the head picture (1024 x 1024 x k, rows from the top), drawn triangle by
+    triangle, and the texels a triangle covers."""
+    me = FACE[1].data
+    M = np.zeros((1024, 1024, vals.shape[1]), np.float32)
     Wt = np.zeros((1024, 1024), np.float32)
     uvl = me.uv_layers.active.data
     for poly in me.polygons:
@@ -820,7 +827,7 @@ def head_mask(fn):
         for k in range(1, len(li) - 1):
             tri = (0, k, k + 1)
             xs = [uvl[li[t]].uv[0] * 1024.0 for t in tri]; ys = [(1.0 - uvl[li[t]].uv[1]) * 1024.0 for t in tri]
-            vals = [m[vi[t]] for t in tri]
+            v0, v1, v2 = (vals[vi[t]] for t in tri)
             x0, x1 = max(int(min(xs)), 0), min(int(max(xs)) + 2, 1024); y0, y1 = max(int(min(ys)), 0), min(int(max(ys)) + 2, 1024)
             if x1 <= x0 or y1 <= y0:
                 continue
@@ -832,8 +839,17 @@ def head_mask(fn):
             l1 = ((ys[2] - ys[0]) * (gx - xs[2]) + (xs[0] - xs[2]) * (gy - ys[2])) / d
             l2 = 1.0 - l0 - l1
             ins = (l0 >= -0.02) & (l1 >= -0.02) & (l2 >= -0.02)
-            M[y0:y1, x0:x1] = np.where(ins, l0 * vals[0] + l1 * vals[1] + l2 * vals[2], M[y0:y1, x0:x1])
+            M[y0:y1, x0:x1] = np.where(ins[..., None], l0[..., None] * v0 + l1[..., None] * v1 + l2[..., None] * v2, M[y0:y1, x0:x1])
             Wt[y0:y1, x0:x1] = np.maximum(Wt[y0:y1, x0:x1], ins)
+    return M, Wt
+
+
+def head_mask(fn):
+    """fn(up, fwd01, side, ...) -> 0..1 per vertex of the head (metres from the eyes' middle; fwd01 0 at the back of the
+    head, 1 at the face) -> a 1024 mask in the head picture (rows from the top), drawn triangle by triangle."""
+    _P, up, f01, side, W, _f = head_frame()
+    M, Wt = head_draw(np.asarray(fn(up, f01, side, W), np.float32)[:, None])
+    M = M[..., 0]
     # (texels no triangle covers - the uv gaps - take their neighbours' value, so the mips do not pull the edge in)
     for _ in range(4):
         g = blur(M * Wt, 2.0, 2.0) / np.maximum(blur(Wt, 2.0, 2.0), 1e-4)
@@ -879,70 +895,205 @@ LIPS_B = [JW[n] for n in JW if "LipCorner" in n and n.startswith("FACIAL_")]
 _E = 0.5 * (JW["FACIAL_L_Eye"] + JW["FACIAL_R_Eye"])
 MOUTH_Y_M = float(sum(p.z for p in LIPS_B) / len(LIPS_B) - _E.z) if LIPS_B else -0.075
 MOUTH_W = float(max(abs(p.x - _E.x) for p in LIPS_B)) if LIPS_B else 0.025
+_SKIN_UNPAINTED = skin_c[:, 0:1024, 0:3].copy()
+PAINT_ZONES = []                                # (where hair may be painted, per kind: THE PAINT RULE below)
 if BUZZ:
-    paint_hair(head_mask(scalp_fn), 0.92, 0.7, 0.75)
+    PAINT_ZONES.append(head_mask(scalp_fn))
+    paint_hair(PAINT_ZONES[-1], 0.92, 0.7, 0.75)
     log(f"buzz cut painted on the scalp ({[g for g in GROOMS if g.startswith('Hair_')]})")
 if STUBBLE:
-    paint_hair(head_mask(beard_fn), 0.55, 0.6, 0.65)
+    PAINT_ZONES.append(head_mask(beard_fn))
+    paint_hair(PAINT_ZONES[-1], 0.55, 0.6, 0.65)
     log(f"stubble painted on the jaw ({STUBBLE}); mouth {MOUTH_Y_M:.3f} m below the eyes, half wide {MOUTH_W:.3f}")
 
 
-# --- THE SCALP UNDER THE HAIR (2026-12-09, agent nadia2). The engine the grooms are made for draws strands over the cards and
-# shades the scalp under them; here the cards stand alone on bare skin: the hairline was a hard edge of cards on a pale
-# forehead, and where a short cut's cards are thin (the sides over the ears) the skin showed through as a bald patch. So the
-# head picture is painted where the CARDS are: a head vertex within SCALP_REACH of a card vertex is under hair (full within 4 mm, none past 13: a wider reach
-# drew a band of stubble on the forehead below the cards) (inside the
-# hairline's region, widened: not the face, not the ears; a long groom's locks on the neck do not count), holes in that
-# smaller than ~2.5 cm closed (thin cards), then the hair's colour, a little darker, over the skin - thinning out over a
-# centimetre at the hairline with the same broken edge as a buzz cut's. game.json "scalp": 0 turns it off, a number is the
-# share of the skin covered (default 0.85).
+# --- THE SCALP UNDER THE HAIR (2026-12-09, agent nadia2; made again the same day, agent hairfix). The engine the grooms are
+# made for draws strands over the cards and shades the scalp under them; here the cards stand alone on bare skin: the
+# hairline was a hard edge of cards on a pale forehead, and where a short cut's cards are thin (the sides over the ears)
+# the skin showed through as a bald patch. So the head picture is painted in the hair's colour WHERE HAIR GROWS:
+#   - near a card's ROOT (its first SCALP_ROOT from the root end, by the card's own uv: card_roots) - full within 6 mm of a
+#     root vertex, none past 14. A card's LENGTH does not count: a bob's lock hanging along the cheek, a fringe lying on
+#     the forehead, long hair on the neck lie within a centimetre of skin that grows no hair (the first version took every
+#     card vertex: paint down the side of the neck and the jaw's corner under each bob, a band under a fringe);
+#   - under cards at all (within SCALP_REACH of any card vertex: full within 4 mm, none past 13);
+#   - inside the hairline's zone of the head (scalp_zone: anatomy, not the groom - never the face, the ears, the neck);
+# holes smaller than ~2.5 cm closed (thin cards), then the hair's colour, a little darker, over the skin - thinning out with
+# the same broken edge as a buzz cut's. game.json "scalp": 0 turns it off, a number is the share of the skin covered.
 SCALP_REACH = 0.010
+SCALP_ROOT = 0.30
+SCALP_ROOT_REACH = (0.006, 0.014)
 SCALP_DENS = float(GAME.get("scalp", 0.85))
 
 
-def scalp_under_cards(cards, reach=SCALP_REACH, brow=False):
+def card_roots(cards):
+    """Each card vertex's root-to-tip place (0 the root): a card is its own piece of the mesh and its strands run down
+    the atlas (card_bands), so the place is the vertex's v within its piece's. Pieces by flooding the edges."""
+    me = cards.data
+    n = len(me.vertices)
+    ed = np.zeros(len(me.edges) * 2, np.int32); me.edges.foreach_get("vertices", ed); ed = ed.reshape(-1, 2)
+    lab = np.arange(n)
+    while True:
+        new = lab.copy()
+        np.minimum.at(new, ed[:, 0], lab[ed[:, 1]]); np.minimum.at(new, ed[:, 1], lab[ed[:, 0]])
+        new = new[new]
+        if (new == lab).all():
+            break
+        lab = new
+    uvl = me.uv_layers.get("UVmap_0") or me.uv_layers.active
+    uv = np.zeros(len(me.loops) * 2, np.float32); uvl.data.foreach_get("uv", uv)
+    lv = np.zeros(len(me.loops), np.int32); me.loops.foreach_get("vertex_index", lv)
+    v = np.zeros(n, np.float32); v[lv] = uv[1::2]
+    hi = np.full(n, -1e9, np.float32); lo = np.full(n, 1e9, np.float32)
+    np.maximum.at(hi, lab, v); np.minimum.at(lo, lab, v)
+    return (hi[lab] - v) / np.maximum(hi[lab] - lo[lab], 1e-5), len(np.unique(lab))
+
+
+def scalp_zone(up, f, side, W):
+    """Where a head grows hair at all: the buzz cut's line (scalp_fn) widened by 2 cm at the forehead and the temples
+    (grooms' hairlines differ; the roots draw the real one), by 1 cm at the nape and behind the ears (below that is neck).
+    Not the ears."""
+    T = np.interp(f, [0.0, 0.25, 0.40, 0.50, 0.62, 0.75, 0.86, 1.0], [-0.095, -0.085, -0.04, 0.002, 0.012, 0.025, 0.048, 0.052])
+    ear = (f > 0.28) & (f < 0.72) & (up < 0.04) & (side > 0.9 * W)
+    return smooth(-0.008, 0.010, up - T) * (~ear)
+
+
+def scalp_under_cards(cards, reach=SCALP_REACH):
     from mathutils import kdtree
     cw = cards.matrix_world
-    kd = kdtree.KDTree(len(cards.data.vertices))
-    for i, v in enumerate(cards.data.vertices):
-        kd.insert(cw @ v.co, i)
-    kd.balance()
+    C = [cw @ v.co for v in cards.data.vertices]
+    t, pieces = card_roots(cards)
     o = FACE[1]
     P = [o.matrix_world @ v.co for v in o.data.vertices]
-    d = np.array([kd.find(p)[2] for p in P], np.float32)
-    cov = smooth(reach + 0.003, reach - 0.006, d) if not brow else smooth(reach + 0.002, reach - 0.002, d)
-    if brow:                        # (the brow as its cards lie: no region, no holes to close)
-        return head_mask(lambda up, f, side, W: cov), float((d < reach).mean())
     hk = kdtree.KDTree(len(P))
     for i, p in enumerate(P):
         hk.insert(p, i)
     hk.balance()
-    near = [[j for _, j, _ in hk.find_range(p, 0.025)] for p in P]
-    for _ in range(2):              # (holes closed: a vertex most of whose neighbourhood is under hair is under hair)
-        mean = np.array([cov[n].mean() if n else 0.0 for n in near], np.float32)
-        cov = np.maximum(cov, smooth(0.55, 0.8, mean))
+    # (the check that the uv's top IS the root: the roots stand on the scalp, the tips mostly do not)
+    dc = np.array([hk.find(c)[2] for c in C], np.float32)
+    d_root, d_tip = float(dc[t < SCALP_ROOT].mean()), float(dc[t > 0.7].mean())
+    if d_root > d_tip + 0.004:
+        log(f"WARNING scalp: the cards' uv tops are not their roots ({d_root * 1000:.1f} mm from the head against the tips' "
+            f"{d_tip * 1000:.1f}) - the other end taken")
+        t = 1.0 - t
+    def near(idx):
+        kd = kdtree.KDTree(len(idx))
+        for i in idx:
+            kd.insert(C[i], i)
+        kd.balance()
+        return np.array([kd.find(p)[2] for p in P], np.float32)
+    d = near(range(len(C)))
+    dr = near(np.nonzero(t < SCALP_ROOT)[0])
+    cov = smooth(reach + 0.003, reach - 0.006, d)
+    rooted = smooth(SCALP_ROOT_REACH[1], SCALP_ROOT_REACH[0], dr)
+    nb = [[j for _, j, _ in hk.find_range(p, 0.025)] for p in P]
+    def close(c):                   # (holes closed: a vertex most of whose neighbourhood is under hair is under hair)
+        for _ in range(2):
+            mean = np.array([c[n].mean() if n else 0.0 for n in nb], np.float32)
+            c = np.maximum(c, smooth(0.55, 0.8, mean))
+        return c
+    cov, rooted = close(cov), close(rooted)
+    m = head_mask(lambda up, f, side, W: cov * rooted * scalp_zone(up, f, side, W))
+    return m, {"cards": float((d < reach).mean()), "rooted": float(((d < reach) & (dr < SCALP_ROOT_REACH[1])).mean()),
+               "pieces": pieces, "d_root": d_root, "d_tip": d_tip}
 
-    def fn(up, f, side, W):
-        T = np.interp(f, [0.0, 0.25, 0.40, 0.50, 0.62, 0.75, 0.86, 1.0], [-0.105, -0.095, -0.05, 0.002, 0.012, 0.025, 0.048, 0.052])
-        ear = (f > 0.28) & (f < 0.72) & (up < 0.04) & (side > 0.9 * W)
-        return cov * smooth(-0.008, 0.010, up - T) * (~ear)
-    return head_mask(fn), float((d < reach).mean())
 
-
-if HAIR_NAME and 1 in HAIR and SCALP_DENS > 0.0:
-    _m, _share = scalp_under_cards(HAIR[1])
-    paint_hair(_m, SCALP_DENS, 0.7, 0.72)
-    log(f"scalp under the hair painted ({HAIR_NAME}: {_share * 100:.0f} % of the head's vertices within {SCALP_REACH * 100:.1f} cm of a card; "
-        f"{float(_m.mean()) * 100:.1f} % of the head picture)")
 # THE BROWS likewise (2026-12-09, nadia2): a brow's cards are a few dozen single hairs; dithered at a talk's distance they
 # were a scribbled outline round bare skin. The skin under them takes the brow's colour (the shader draws brow cards at 0.6
 # of the hair's), half covered, soft-edged: a filled brow with the cards' hairs over it. It moves with the skin, as the
 # cards do (mh_face_shapes.py binds them to it). game.json "brow_paint": 0 turns it off.
+# (hairfix: the shade is worked out per TEXEL of the head picture now - each texel's own place on the head against the
+#  cards' triangles - and only in the brows' zone of the face. Per vertex of the head, as the scalp is, it spread over the
+#  head's coarse triangles: onto the upper lids, and across the nose's bridge into one brow.)
 BROW_DENS = float(GAME.get("brow_paint", 0.5))
+BROW_REACH = 0.0025
+
+
+def brow_zone(up, f, side):
+    """Where brows are, on the face's front: from 3 mm off the face's middle line to 7.5 cm out, up to 5 cm above the
+    eyes' middle, and not on the upper lid - above 6 - 8 mm over the eyes' middle as far as the eye goes, coming down to
+    the eyes' height at the temple, where a brow's tail ends (the cast's brow cards: -0.2 .. 30.5 mm up, 0 .. 67.5 out)."""
+    low = np.interp(side, [0.0, 0.012, 0.045, 0.060, 0.075], [0.006, 0.008, 0.008, 0.0, -0.004])
+    return (up > low) & (up < 0.050) & (side > 0.003) & (side < 0.075) & (f > 0.70)
+
+
+_HEAD_POS = None
+
+
+def head_pos():
+    """Each head texel's place on the head (metres from the eyes' middle), the texels a triangle covers, its up / fwd01 / side."""
+    global _HEAD_POS
+    if _HEAD_POS is None:
+        P, _up, _f01, _side, _W, (f0, f1) = head_frame()
+        pos, wt = head_draw(P)
+        _HEAD_POS = (pos, wt > 0, pos[..., 2], np.clip((-pos[..., 1] - f0) / max(f1 - f0, 1e-3), 0.0, 1.0), np.abs(pos[..., 0]))
+    return _HEAD_POS
+
+
+def brow_under_cards(cards, reach=BROW_REACH):
+    from mathutils import kdtree
+    E = 0.5 * (JW["FACIAL_L_Eye"] + JW["FACIAL_R_Eye"])
+    cw = cards.matrix_world
+    me = cards.data
+    pts = [cw @ v.co - E for v in me.vertices] + [cw @ p.center - E for p in me.polygons]
+    for e in me.edges:
+        pts.append(0.5 * (pts[e.vertices[0]] + pts[e.vertices[1]]))
+    kd = kdtree.KDTree(len(pts))
+    for i, p in enumerate(pts):
+        kd.insert(p, i)
+    kd.balance()
+    pos, drawn, up, f, side = head_pos()
+    zone = drawn & brow_zone(up, f, side)
+    A = np.array([tuple(p) for p in pts], np.float32)
+    inside = float(brow_zone(A[:, 2], np.ones(len(A)), np.abs(A[:, 0])).mean())
+    log(f"  brow cards: up {A[:, 2].min() * 1000:.1f} .. {A[:, 2].max() * 1000:.1f} mm over the eyes' middle, "
+        f"{np.abs(A[:, 0]).min() * 1000:.1f} .. {np.abs(A[:, 0]).max() * 1000:.1f} mm from the middle line")
+    box = np.all((pos > A.min(0) - 0.006) & (pos < A.max(0) + 0.006), axis=2)
+    ys, xs = np.nonzero(zone & box)
+    d = np.array([kd.find(pos[y, x])[2] for y, x in zip(ys, xs)], np.float32)
+    m = np.zeros((1024, 1024), np.float32)
+    m[ys, xs] = smooth(reach + 0.0012, reach - 0.0012, d)
+    return np.clip(blur(m, 0.8, 0.8), 0.0, 1.0) * zone, inside
+
+
+if HAIR_NAME and 1 in HAIR and SCALP_DENS > 0.0:
+    _m, _s = scalp_under_cards(HAIR[1])
+    PAINT_ZONES.append(head_mask(scalp_zone))
+    paint_hair(_m, SCALP_DENS, 0.7, 0.72)
+    log(f"scalp under the hair painted ({HAIR_NAME}, {_s['pieces']} cards: {_s['cards'] * 100:.0f} % of the head's vertices within "
+        f"{SCALP_REACH * 100:.1f} cm of a card, {_s['rooted'] * 100:.0f} % also near a root - roots {_s['d_root'] * 1000:.1f} mm off the "
+        f"head, tips {_s['d_tip'] * 1000:.1f}; {float(_m.mean()) * 100:.1f} % of the head picture)")
 if BROW_NAME and 1 in BROWS and BROW_DENS > 0.0:
-    _m, _share = scalp_under_cards(BROWS[1], 0.003, brow=True)
+    _m, _in = brow_under_cards(BROWS[1])
+    PAINT_ZONES.append(head_pos()[1] & brow_zone(*head_pos()[2:5]))
     paint_hair(_m, BROW_DENS, 0.7, 0.7, tone=0.6, speckle=0.3)
-    log(f"brows painted under their cards ({BROW_NAME}: {float(_m.mean()) * 100:.2f} % of the head picture)")
+    log(f"brows painted under their cards ({BROW_NAME}: {float(_m.mean()) * 100:.2f} % of the head picture; {_in * 100:.0f} % of "
+        f"the cards inside the brows' zone)")
+    if _in < 0.85:
+        log(f"WARNING brows: {100 - _in * 100:.0f} % of the brow cards lie outside the brows' zone of the face (brow_zone) - not shaded there")
+
+
+# ------------------------------------------------------------------ THE PAINT RULE (2026-12-09, agent hairfix): hair is
+# painted on the skin only where that kind of hair grows - the scalp's zone, the brows' zone, a buzz cut's and a stubble's
+# own masks (PAINT_ZONES; anatomy of the head, nothing of the groom's cards in them). After all the painting the head
+# picture is compared with what it was before: a texel of the head's triangles that changed outside every zone in use
+# (2 texels of slack for the masks' blur) is paint where it must not be - a smear on a cheek, a jaw, a neck, an ear. The
+# cook stops, loudly, and writes no files. The count of such texels is 0 for everybody of the cast.
+if PAINT_ZONES:
+    _ok = np.zeros((1024, 1024), np.float32)
+    for _z in PAINT_ZONES:
+        _ok = np.maximum(_ok, (np.asarray(_z, np.float32) > 0.002).astype(np.float32))
+    _ok = blur(_ok, 1.0, 1.0) > 0.02
+    _ch = np.abs(skin_c[:, 0:1024, 0:3] - _SKIN_UNPAINTED).max(2) > 2.5 / 255.0
+    _bad = _ch & head_pos()[1] & ~_ok
+    log(f"paint rule: {int(_ch.sum())} texels of the head picture painted, {int(_bad.sum())} outside the zones hair grows in")
+    if "--paint-mask" in OPT:       # (--paint-mask=<file.npy>: 0 not painted, 1 painted, 2 painted outside the zones, +4 a zone)
+        np.save(OPT["--paint-mask"], (_ch.astype(np.uint8) + _bad.astype(np.uint8) + 4 * _ok.astype(np.uint8)))
+    if _bad.any():
+        msg = (f"PAINT RULE: {WHO} has {int(_bad.sum())} texels of hair paint outside the scalp, the brows and the beard "
+               f"(scalp_zone, brow_zone, beard_fn in make_mh_people.py; game.json \"scalp\": 0 / \"brow_paint\": 0 leave a paint out).")
+        print("[mh] ERROR", msg)
+        sys.stderr.write(msg + "\n")
+        sys.exit(4)
 if not SKIN_OF and not OUTFIT:
     tile_save(f"skin_{WHO}", u8(skin_c), u8(skin_n))
 _so = json.load(open(SKIN_OF_PATH)) if os.path.exists(SKIN_OF_PATH) else {}
