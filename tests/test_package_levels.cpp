@@ -148,7 +148,8 @@ TEST_CASE("package levels: the manifest's streamed statements, and what is refus
     REQUIRE_FALSE(parses("stream a a.mesh read 100 free 200\nlevel l draw a:*\ndetail d in 150 out 160 with l draw a:*\n"));                            // the same for a detail
     REQUIRE_FALSE(parses("stream a a.mesh read 100 free 200\nlevel l draw a:*\nmodel m.mesh\n"));                    // streamed OR in the level's meshes
     REQUIRE_FALSE(parses("stream a a.mesh read 100 free 200 from yard\nlevel l draw a:*\n"));                        // no such box
-    REQUIRE_FALSE(parses("box plot 0 0 1 1\n"));                                                                     // `plot` is the outline's
+    REQUIRE_FALSE(parses("box plot 0 0 1 1\nbox plot 0 0 2 2\n"));                                                   // `plot` once: the manifest's own (a place whose outline is a rule in code)
+    { place_package::Package q; REQUIRE(place_package::parse("vibe-place 2\nid demo\nbox plot -180 -40 90 90\n", q)); REQUIRE(q.plot_given); REQUIRE(q.boxes.size() == 1); REQUIRE(q.boxes[0].x0 == -180.0f); REQUIRE(q.boxes[0].z1 == 90.0f); }
     REQUIRE_FALSE(parses("stream a a.mesh read 100 free 200\nlevel l draw a:*\nparked take 0.2 0.5 with b\n"));
     REQUIRE_FALSE(parses("material lamp -1 1 1 1 night disco 1 2 3\n"));
     REQUIRE(parses("stream a a.mesh read 100 free 200\nlevel l draw a:*\n"));                                        // the least: one file, one level
@@ -308,5 +309,7 @@ TEST_CASE("package levels: every shipped package is whole - files there, a mater
     place_package::Package p;
     REQUIRE(place_package::parse("vibe-place 2\nid demo\nlamps code\n", p));
     REQUIRE(p.lamps_code);
+    REQUIRE(place_package::parse("vibe-place 2\nid demo\nroomlights 110 150 night\n", p));
+    REQUIRE(p.room_night); REQUIRE(p.room_fade1 == 150.0f);
     REQUIRE_FALSE(place_package::parse("vibe-place 2\nid demo\nlamps off\n", p));
 }

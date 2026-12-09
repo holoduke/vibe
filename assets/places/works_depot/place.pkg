@@ -1,0 +1,71 @@
+# THE ROAD WORKS DEPOT - a place package (engine/place_package.h), made by tools/works/make_depot.py (a working copy:
+# no checksums). Streamed in two levels: the model within 900 m of the yard, beyond that its far stand-in
+# works_depot_far.mesh, made by `vibe_placepack assets/places/works_depot --far 1000` (run it again when make_depot.py has
+# written a new model). Its ground (the terrace, the sunk paving) is the level file's `works_depot` /
+# `works_depot_paving`. Its behaviour - the repair teams and recovery trucks that work from its bays and gate
+# (depot.col `bay x y z yaw`, `gate`), its road off the south highway, its people (depot.nav), its doors
+# (depot.doors) - is code hooked to the place by its id: vk_engine/places/works_depot.cpp, people/works_world.cpp.
+vibe-place 2
+id works_depot
+version 1
+stream far  works_depot_far.mesh read 6000 free 7000
+stream main depot.mesh     read 900  free 1300
+level near in 800 out 1000 draw main:*
+level far                  draw far:*
+col depot.col
+nav depot.nav
+roomlights 110 150 night
+# the depot's own materials (slots: 24 concrete; -1 painted, -2 bare steel)
+material w_asphalt    24 0.30 0.30 0.31 tile 3.0
+material w_line       -1 0.85 0.85 0.80
+material w_fence      -2 0.55 0.57 0.58
+material w_render     24 1.25 1.18 1.02 tile 3.0
+material w_wall_in    -1 0.86 0.86 0.83
+material w_floor      -1 0.30 0.36 0.40
+material w_ceiling    -1 0.90 0.90 0.88
+material w_roof       -1 0.20 0.22 0.24
+material w_millings   24 0.16 0.16 0.17 tile 0.7
+material w_cone       -1 0.95 0.30 0.03
+material w_map        -1 0.78 0.82 0.68
+# the yards' shared set (the quarry's package has the same lines)
+material q_steel      -2 0.40 0.41 0.43
+material q_steel_y    -1 0.78 0.58 0.06
+material q_paint_g    -1 0.12 0.26 0.16
+material q_paint_y    -1 0.84 0.62 0.05
+material q_paint_b    -1 0.05 0.11 0.28
+material q_paint_w    -1 0.82 0.82 0.80
+material q_paint_r    -1 0.60 0.05 0.04
+material q_paint_k    -1 0.03 0.03 0.03
+material q_guard      -1 0.80 0.60 0.05
+material q_grate      -2 0.34 0.35 0.36
+material q_rubber     -1 0.022 0.022 0.024
+material q_sand       24 1.70 1.30 0.86 tile 1.2
+material q_gravel     24 1.35 1.22 1.04 tile 0.7
+material q_sand_c     24 1.80 1.48 1.04 tile 1.4
+material q_spoil      -1 0.44 0.36 0.27
+material q_block      24 1.00 0.86 0.64 tile 2.0
+material q_block_raw  24 0.92 0.78 0.58 tile 3.0
+material q_concrete   24 0.95 0.95 0.92 tile 4.0
+material q_cabin      40 0.86 0.86 0.82 tile 2.0
+material q_cabin_d    -1 0.22 0.24 0.25
+material q_clad       40 0.70 0.72 0.70 tile 2.0
+material q_cont       40 0.12 0.32 0.60 tile 2.0
+material q_cont_d     -1 0.07 0.20 0.40
+material q_glass      -3 0.055 0.085 0.095
+material q_screen     -1 0.5 0.7 0.9 glow 0.30 0.50 0.70 day
+material q_desk       -1 0.62 0.55 0.45
+material q_seat       -1 0.05 0.05 0.055
+material q_wood       26 0.92 0.82 0.66
+material q_tank       -1 0.10 0.26 0.13
+material q_drum       -1 0.06 0.18 0.40
+material q_plate      -2 0.38 0.39 0.40
+material q_galv       -2 0.60 0.61 0.62
+material q_yellow     -1 0.86 0.60 0.04
+material q_black      -1 0.020 0.020 0.022
+material q_chrome     -4 0.70 0.71 0.73
+material q_tyre       -1 0.020 0.020 0.021
+material q_track      -2 0.16 0.15 0.14
+material q_lamp_w     -1 1.0 0.97 0.90 glow 3.4 3.3 3.0 night lamp 4 4
+material q_lamp_r     -1 1.0 0.10 0.06 glow 3.4 0.30 0.20 day
+material q_lamp_g     -1 0.2 1.0 0.35 glow 0.5 6.5 1.2 day
+material q_lamp_a     -1 1.0 0.55 0.05 glow 3.0 1.6 0.15 day

@@ -2618,29 +2618,22 @@ private:
     bool      stdet_use();                          // E at the jukebox: the next record
     void      stdet_hud();
     // The sandstone quarry west of the castle (vk_engine/quarry.cpp, state/quarry.h; its ground: engine/quarry.h;
-    // its lorries: npc/quarry.h): the works streamed in near it, colliders, floodlights, the lorries.
+    // its lorries: npc/quarry.h): the lorries, the crusher's sound. The works themselves are the place package `quarry`.
     struct QuarryState;
     QuarryState* quarry_ = nullptr;
     void      quarry_init();
-    void      quarry_poll();
-    void      quarry_parts(std::vector<const CastleMeshGpu*>& out) const;
     void      quarry_destroy();
-    const std::vector<collision::AABB>& quarry_colliders() const;
-    void      quarry_lamps_near(glm::vec3 eye, float reach, std::vector<glm::vec3>& out) const;
     void      quarry_tick(float dt, float fast);                        // (npc_tick) the lorries: made, stepped, sent; the crusher's sound; dust
     void      quarry_views(std::vector<npc::View>& views);              // (npc_tick) the lorries after the NPC world's and the ambulances' views
     void      quarry_place_loads();                                     // (npc_tick) the heap in each body
     void      quarry_obstacles(std::vector<npc::Obstacle>& obs) const;  // (jeep.cpp) the traffic keeps clear of them
     // The road works (vk_engine/works_depot.cpp, works_world.cpp, state/works.h; the depot's place: engine/works_depot.h;
-    // the teams: npc/works.h): the depot streamed in near it, colliders, floodlights; the repair teams.
+    // the teams: npc/works.h): the repair teams. The depot itself is the place package `works_depot`.
     struct WorksState;
     WorksState* works_ = nullptr;
     void      works_init();
-    void      works_poll();
     void      works_parts(std::vector<const CastleMeshGpu*>& out) const;
     void      works_destroy();
-    const std::vector<collision::AABB>& works_colliders() const;
-    void      works_lamps_near(glm::vec3 eye, float reach, std::vector<glm::vec3>& out) const;
     // The nuclear power station and the power lines (vk_engine/places/power_station.cpp, power_lines.cpp, state/power.h;
     // the station's place: engine/power_station.h; the lines' rules: engine/power_line.h).
     struct PowerState;

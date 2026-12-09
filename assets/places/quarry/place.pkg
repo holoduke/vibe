@@ -1,0 +1,60 @@
+# THE SANDSTONE QUARRY'S WORKS - a place package (engine/place_package.h), made by tools/quarry/make_quarry.py (a
+# working copy: no checksums). Streamed in two levels: the model within 1.6 km of the yard and pit (`box plot`: the
+# place's outline is a rule in code - engine/quarry.h -, so the manifest says the box distances count from), beyond
+# that its far stand-in quarry_far.mesh, made by `vibe_placepack assets/places/quarry --far 1700`. Its ground (the pit,
+# the benches, the yard) is engine/quarry.h and its shader twin. Its behaviour - the lorries' loop, the crusher's
+# sound and dust (quarry.col `noise`), its haul road, its people (quarry.nav), its doors (quarry.doors) - is code
+# hooked to the place by its id: vk_engine/places/quarry.cpp.
+vibe-place 2
+id quarry
+version 1
+box plot -180 -40 90 90
+stream far  quarry_far.mesh read 8000 free 9000
+stream main quarry.mesh     read 1600 free 2100
+level near in 1400 out 1700 draw main:*
+level far                   draw far:*
+col quarry.col
+nav quarry.nav
+roomlights 110 150 night
+# slots: 24 concrete, 26 oak, 40 ribbed cladding; -1 painted, -2 bare steel, -3 glass, -4 chrome
+material q_steel      -2 0.40 0.41 0.43
+material q_steel_y    -1 0.78 0.58 0.06
+material q_paint_g    -1 0.12 0.26 0.16
+material q_paint_y    -1 0.84 0.62 0.05
+material q_paint_b    -1 0.05 0.11 0.28
+material q_paint_w    -1 0.82 0.82 0.80
+material q_paint_r    -1 0.60 0.05 0.04
+material q_paint_k    -1 0.03 0.03 0.03
+material q_guard      -1 0.80 0.60 0.05
+material q_grate      -2 0.34 0.35 0.36
+material q_rubber     -1 0.022 0.022 0.024
+material q_sand       24 1.70 1.30 0.86 tile 1.2
+material q_gravel     24 1.35 1.22 1.04 tile 0.7
+material q_sand_c     24 1.80 1.48 1.04 tile 1.4
+material q_spoil      -1 0.44 0.36 0.27
+material q_block      24 1.00 0.86 0.64 tile 2.0
+material q_block_raw  24 0.92 0.78 0.58 tile 3.0
+material q_concrete   24 0.95 0.95 0.92 tile 4.0
+material q_cabin      40 0.86 0.86 0.82 tile 2.0
+material q_cabin_d    -1 0.22 0.24 0.25
+material q_clad       40 0.70 0.72 0.70 tile 2.0
+material q_cont       40 0.12 0.32 0.60 tile 2.0
+material q_cont_d     -1 0.07 0.20 0.40
+material q_glass      -3 0.055 0.085 0.095
+material q_screen     -1 0.5 0.7 0.9 glow 0.30 0.50 0.70 day
+material q_desk       -1 0.62 0.55 0.45
+material q_seat       -1 0.05 0.05 0.055
+material q_wood       26 0.92 0.82 0.66
+material q_tank       -1 0.10 0.26 0.13
+material q_drum       -1 0.06 0.18 0.40
+material q_plate      -2 0.38 0.39 0.40
+material q_galv       -2 0.60 0.61 0.62
+material q_yellow     -1 0.86 0.60 0.04
+material q_black      -1 0.020 0.020 0.022
+material q_chrome     -4 0.70 0.71 0.73
+material q_tyre       -1 0.020 0.020 0.021
+material q_track      -2 0.16 0.15 0.14
+material q_lamp_w     -1 1.0 0.97 0.90 glow 3.4 3.3 3.0 night lamp 4 4
+material q_lamp_r     -1 1.0 0.10 0.06 glow 3.4 0.30 0.20 day
+material q_lamp_g     -1 0.2 1.0 0.35 glow 0.5 6.5 1.2 day
+material q_lamp_a     -1 1.0 0.55 0.05 glow 3.0 1.6 0.15 day

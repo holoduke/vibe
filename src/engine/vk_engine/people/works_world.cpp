@@ -109,7 +109,7 @@ void VulkanEngine::works_tick(float dt, float fast) {
         if (!highway::ready()) return;
         W.tried = true;
         const int road = highway::depot_road_line();
-        if (road < 0 || !W.col_ok || W.bays.size() < size_t(W_::kVehicles)) { log::warnf("[works] no depot road or no bays (assets/works/depot.col) - no repair teams"); return; }
+        if (road < 0 || !W.col_ok || W.bays.size() < size_t(W_::kVehicles)) { log::warnf("[works] no depot road or no bays (the package works_depot: depot.col) - no repair teams"); return; }
         npc::WorksSite S;
         S.bays = W.bays;
         S.gate = W.gate;

@@ -37,6 +37,8 @@
 //   box <name> <x0> <z0> <x1> <z1> [top <y>]
 //                                a box on the ground in the place's own frame (from its `at`; `top`: its roof, so
 //                                that the distance counts height over it). `plot` is always there: the outline's box
+//                                (`box plot ..` in a manifest replaces it: a place whose outline is a rule in code - a
+//                                pit, an airfield - says the box its distances count from)
 //   stream <name> <file> read <m> free <m> [from <box>] [after <stream>]
 //                                a model file: read on a worker when the eye is within `read` of the box (default
 //                                plot), given back beyond `free`; `after`: only while that stream is in
@@ -51,9 +53,10 @@
 //                                taken where `toward` is 0 and where it is 1; their models are read with <stream>
 //   lamps code                   the sidecar's `light` lines are not lanterns of the loader: the place's own code (hooked
 //                                by its id) reads them and lights them its way
-//   roomlights <fade0> <fade1> [from <box>]
+//   roomlights <fade0> <fade1> [from <box>] [night]
 //                                the sidecar's `lightin x y z [strength]` lamps, day and night, while the nearest
 //                                level is drawn: each fades out between the two distances
+//                                (`night`: only at night, as lanterns within <fade1> - a yard's cabins, where nobody walks in by day)
 // A streamed package's sidecar also takes: `lightin`, `bay`, `nograss x0 z0 x1 z1`, `planter` / `pot` / `plant`
 // (garden.h), and a sixth number on `shelter` (metres of paving round it kept clear of snow).
 //   file <path> <bytes> <fnv1a64>
@@ -120,7 +123,8 @@ struct Package {
     std::vector<Detail> details;
     Parked parked;
     bool  lamps_code = false;                 // `lamps code`: the sidecar's `light` lines are lit by the place's own code, not as lanterns
-    bool  roomlights = false; float room_fade0 = 60.0f, room_fade1 = 90.0f; int room_box = 0;
+    bool  roomlights = false, room_night = false; float room_fade0 = 60.0f, room_fade1 = 90.0f; int room_box = 0;
+    bool plot_given = false;                                  // `box plot ..`: the manifest's own, not the outline's
     bool implicit = false;                                    // its streams were made from `model` lines (no far stand-in)
     bool streamed() const { return !streams.empty(); }
     bool is_model(std::string_view file) const { for (const Stream& s : streams) if (s.file == file) return true; return false; }

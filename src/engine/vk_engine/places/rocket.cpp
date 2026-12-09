@@ -505,9 +505,9 @@ void VulkanEngine::place_launch_site() {
     place_castle_parking();
     airfield_init();                     // (the airfield north of the river: its roofs, pads, colliders - its model is streamed: airfield.cpp)
     resi_init();                         // (Shoreside, the residential quarter: its colliders, pads, gardens - its models are streamed: residential.cpp)
-    quarry_init();                       // (the sandstone quarry west of the castle: its colliders, floodlights, roofs - its model is streamed: quarry.cpp)
+    quarry_init();                       // (the sandstone quarry west of the castle: what its behaviour needs of the package `quarry` - quarry.cpp)
     power_init();                        // (the nuclear power station on the north coast and the power lines: colliders, lights, the lines' towers as numbers - its model is streamed: power_station.cpp, power_lines.cpp)
-    works_init();                        // (the road works depot by the interchange: its colliders, floodlights, bays - its model is streamed: works_depot.cpp)
+    works_init();                        // (the road works depot by the interchange: the teams' bays and gate from the package `works_depot` - works_depot.cpp)
     place_race_track();                  // (the dirt race track: its walls, boards, gantry, paddock - streamed as the level's meshes - and its ground's finer shape: places/race_track.cpp)
 
     launch_pad_ = pad;

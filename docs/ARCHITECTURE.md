@@ -8803,7 +8803,9 @@ id <word>                         its name: its files are pkg:<id>/<file>; its p
 version <n>                       of two copies of an id the higher stands (a tie: the fetched one)
 places <file>   col <file>   roads <file>   nav <file>
 box <name> <x0> <z0> <x1> <z1> [top <y>]
-                                  a box on the ground in the place's frame; `plot` is always there (the outline)
+                                  a box on the ground in the place's frame; `plot` is always there (the outline).
+                                  `box plot ..` gives it in the manifest: for a place whose outline is a rule in
+                                  code (`shape code`: a pit, an airfield), the box its distances count from
 stream <name> <file> read <m> free <m> [from <box>] [after <stream>]
                                   a model file: read on a worker within `read` of the box, given back beyond `free`
 level <name> [in <m> out <m>] draw <stream>:<set>[,<set>..] .. [cars] [carboxes]
@@ -8812,8 +8814,8 @@ detail <name> in <m> out <m> [from <box>] with <level> draw <stream>:<set>..
                                   more on top of a level (a building's dressing), by the distance to its own box
 parked take <far> <near> with <stream>
                                   the game's car models on the sidecar's bays (the share taken: far rows .. by the doors)
-roomlights <fade0> <fade1> [from <box>]
-                                  the sidecar's `lightin` lamps while the nearest level is drawn
+roomlights <fade0> <fade1> [from <box>] [night]
+                                  the sidecar's `lightin` lamps while the nearest level is drawn (`night`: only at night, as lanterns within fade1)
 material <name> <slot> <r> <g> <b> [tile <m>] [glow <r> <g> <b>] [own <r> <g> <b>] [day] [nolod]
          [night window <r> <g> <b> | room <r> <g> <b> | lamp <off> <on>]
 file <path> <bytes> <fnv1a64>     with these the package is SEALED: every file must match, or none of it is used
@@ -8991,3 +8993,30 @@ rig and its moving parts (`party.col`, `party_dyn.mesh`, dressed by the manifest
 **Its ground stayed in `home.places`** (`beach`, `beach_shore`, `beach_stairway`): the sand is tied to Shoreside's
 terrace there and the shore's bed is a rule in code - moving the blocks would change the order the shapes are laid in.
 `VIBE_NO_BEACH=1` now means no people, no evening, no lamps of its own; the model goes with `VIBE_NO_PLACE=beach`.
+
+**The road works depot and the quarry's works** (`assets/places/works_depot/`, `assets/places/quarry/`; were
+`assets/works/depot.*`, `assets/quarry/`; patches pkg_3_depot, pkg_3_quarry). Each had its own streaming loader - a
+copy of the same state machine - that read the whole model on a worker AT START-UP to make a far stand-in, and a
+collider set of its own handed to eight consumers. Now:
+
+| was code | is data |
+|---|---|
+| `works_poll` / `quarry_poll` (Out - Reading - Building - In, 900 / 1300 m and 1600 / 2100 m) | `stream` / `level` lines |
+| the far stand-in made in the game at every start (the 12 MB model read for it) | `works_depot_far.mesh` (18 223 of 66 511 triangles), `quarry_far.mesh` (25 268 of 71 441), made by `vibe_placepack` |
+| `kWMats`, `kQMats`, the floodlight faces' four-fold glow | `material` lines (`q_lamp_w .. glow 3.4 3.3 3.0 night lamp 4 4`) |
+| `works_colliders()` / `quarry_colliders()` and their lines in jeep, props, medic, security, roadside_break | the sidecar's `box` lines in the level's colliders, as every package's (so also in the static cells) |
+| `works_lamps_near` / `quarry_lamps_near` | the sidecar's `light` lines; the rooms' lamps by `roomlights 110 150 night` (`night` is new: by day they cost 0.3 ms of lighting in the yard for rooms nobody looks into) |
+| the depot's slab as a drive pad, its no-grass box (`works_depot.h` half sizes) | `pad` and `nograss` lines of `depot.col` (written by `make_depot.py`) |
+| the quarry's box for distances (`kSiteBox`) | `box plot -180 -40 90 90` - new: a manifest may give the plot, for a place whose outline is `shape code` |
+
+**Stayed code**, hooked by the place's id: the repair teams and recovery trucks (`works_world.cpp`; `works_depot.cpp`
+is 60 lines now: the teams' bays and gate from the package's sidecar, the asphalt patches), the quarry's lorries,
+crusher sound and dust (`quarry.cpp`: `noise` lines of the sidecar; the sound no longer waits for the model, only
+for the distance), both roads (the depot's leaves the SOUTH highway and the teams drive it by its line number; the
+quarry's haul road is a least-cost search over the land - the roads format knows only "leaves the main road by given
+points"), the people (`.nav`: an NPC site, see "not data yet"), the doors (`doors.cpp kSites` names the file), and
+the quarry's GROUND (`engine/quarry.h` + `shaders/quarry_region.glsl`: a pit is not a shape the ground blocks have).
+`kQMats` stays in `quarry.cpp` for the race track's and the tyre walls' code-built parts (`quarry_dress`); the two
+manifests each carry the yards' set (a package is whole in itself).
+**Changed on purpose**: `VIBE_NO_WORKS_DEPOT` / `VIBE_NO_QUARRY` no longer take the model away: that is
+`VIBE_NO_PLACE=works_depot` / `quarry`. `VIBE_LOG_WORKS` no longer logs the depot's streaming (`VIBE_LOG_PLACE`).

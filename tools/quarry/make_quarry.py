@@ -2,7 +2,7 @@
 # site office, the weighbridge, the fuel tank, floodlight masts, a tracked excavator, a wheel loader,
 # a rigid haul truck, cut blocks on pallets, spoil heaps - in Blender and exports it for the game:
 #   "C:\Program Files\Blender Foundation\Blender 5.3\blender.exe" -b --python tools/quarry/make_quarry.py
-# Output (assets/quarry/):
+# Output (assets/places/quarry/ - the place package; its manifest place.pkg is written by hand):
 #   quarry.mesh   everything, one block per material ("mesh <name> <triangles>", then position,
 #                 normal, uv in metres per vertex - the format of tools/airfield, tools/gasstation)
 #   quarry.col    colliders ("box"), the floodlights ("light"), lamps in the cabins ("lightin"),
@@ -21,7 +21,7 @@ import bpy, math, os, random
 from mathutils import Vector
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
-OUT = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), 'assets', 'quarry')
+OUT = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), 'assets', 'places', 'quarry')
 os.makedirs(OUT, exist_ok=True)
 TAU = 2.0 * math.pi
 
@@ -959,7 +959,7 @@ with open(os.path.join(OUT, 'quarry.col'), 'w') as f:
         f.write('box %.3f %.3f %.3f %.3f %.3f %.3f\n' % (lo[0], lo[2], -hi[1], hi[0], hi[2], -lo[1]))
     for p in LIGHTS: f.write('light %.3f %.3f %.3f\n' % (p[0], p[2], -p[1]))
     for p in LIGHTS_IN: f.write('lightin %.3f %.3f %.3f %.2f\n' % (p[0], p[2], -p[1], p[3] if len(p) > 3 else 1.0))
-    for (x0, y0, x1, y1, top) in SHELTERS: f.write('shelter %.3f %.3f %.3f %.3f %.3f\n' % (x0, -y1, x1, -y0, top))
+    for (x0, y0, x1, y1, top) in SHELTERS: f.write('shelter %.3f %.3f %.3f %.3f %.3f 10\n' % (x0, -y1, x1, -y0, top))
     for (k, x, y, z) in NOISES: f.write('noise %s %.3f %.3f %.3f\n' % (k, x, z, -y))
 with open(os.path.join(OUT, 'quarry.nav'), 'w') as f:
     f.write('# quarry: where its people sit, stand and walk - game space (x east, y up, z south), from its origin (engine/quarry.h)\n')

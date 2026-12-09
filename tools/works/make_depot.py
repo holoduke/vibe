@@ -2,7 +2,7 @@
 # sliding gate, the office (a real interior), the vehicle shed, an asphalt plant, material bays with heaps,
 # parked machines and stores, floodlights, six marked bays for the works vehicles - in Blender, for the game:
 #   "C:\Program Files\Blender Foundation\Blender 5.3\blender.exe" -b --python tools/works/make_depot.py
-# Output (assets/works/):
+# Output (assets/places/works_depot/ - the place package; its manifest place.pkg is written by hand):
 #   depot.mesh    everything, one block per material ("mesh <name> <triangles>", then position, normal,
 #                 uv in metres per vertex - the format of tools/quarry/make_quarry.py)
 #   depot.col     colliders ("box"), floodlights and wall lamps ("light"), lamps in the rooms ("lightin"),
@@ -26,7 +26,7 @@ GATE_SIDE = os.environ.get('DEPOT_GATE', GATE_SIDE)       # (a test: DEPOT_GATE=
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-OUT = os.environ.get('DEPOT_OUT', os.path.join(ROOT, 'assets', 'works'))
+OUT = os.environ.get('DEPOT_OUT', os.path.join(ROOT, 'assets', 'places', 'works_depot'))
 os.makedirs(OUT, exist_ok=True)
 TAU = 2.0 * math.pi
 MIRROR = GATE_SIDE == 'east'
@@ -1373,7 +1373,10 @@ with open(os.path.join(OUT, 'depot.col'), 'w') as f:
     for p in LIGHTS_IN: f.write('lightin %.3f %.3f %.3f %.2f\n' % (mx(p[0]), p[2], -p[1], p[3] if len(p) > 3 else 1.0))
     for (x0, y0, x1, y1, top) in SHELTERS:
         xa, xb = sorted((mx(x0), mx(x1)))
-        f.write('shelter %.3f %.3f %.3f %.3f %.3f\n' % (xa, -y1, xb, -y0, top))
+        f.write('shelter %.3f %.3f %.3f %.3f %.3f 10\n' % (xa, -y1, xb, -y0, top))        # (10: metres of paving round it kept clear of snow)
+    # the yard's slab is what stands on it (a drive pad, solid), and no grass comes through it: the package loader's lines
+    f.write('pad %.3f %.3f %.3f %.3f %.3f %.3f\n' % (-PX, -PY, PX, PY, TOP, TOP))
+    f.write('nograss %.3f %.3f %.3f %.3f\n' % (-PX - 0.4, -PY - 0.4, PX + 0.4, PY + 0.4))
     for (x, y) in sorted(BAYS, key=lambda b: mx(b[0])): f.write('bay %.3f %.3f %.3f %.4f\n' % (mx(x), TOP, -y, 0.0))
     f.write('gate %.3f %.3f %.3f\n' % (mx(-FX), TOP, 0.0))
     f.write('officedoor %.3f %.3f %.3f %.4f\n' % (mx(OFFICE_DOOR[0]), OFFICE_DOOR[2], -OFFICE_DOOR[1], yaw(0.0, -1.0)))

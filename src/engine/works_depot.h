@@ -3,7 +3,7 @@
 // intersection from which the repair teams are dispatched"). Where it stands - numbers only, for the road
 // that leads to it (highway.cpp build_south_highway), the place's record (assets/world/home.places
 // `works_depot`: keep in step) and the model's loader (vk_engine/works_world.cpp). The model itself:
-// tools/works/make_depot.py -> assets/works/depot.mesh|.col|.nav, its origin at the plot's middle, the
+// tools/works/make_depot.py -> assets/places/works_depot/ (the place package), its origin at the plot's middle, the
 // gate in the middle of its west edge. The teams: npc/works.h.
 //
 // The plot lies east of the south highway, 300 m south of where the interchange's ramps have come together,

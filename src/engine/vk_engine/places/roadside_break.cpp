@@ -775,7 +775,7 @@ void VulkanEngine::rbreak_tick(float dt) {
                         std::vector<PhysicsWorld::OrientedBox> near_b; hw_rail_boxes(ct.point, 12.0f, near_b);      // (12: a rail is found by its road's centre line, 6.35 m from it)
                         const size_t n_road = near_b.size();
                         std::vector<std::pair<const char*, const std::vector<collision::AABB>*>> lists = { { "level", &world_.aabbs }, { "objects", &obj_cols_ }, { "trees", &wv_cols_ },
-                            { "airfield", &airfield_colliders() }, { "residential", &resi_colliders() }, { "quarry", &quarry_colliders() }, { "works", &works_colliders() } };
+                            { "airfield", &airfield_colliders() }, { "residential", &resi_colliders() } };
                         std::vector<const char*> from(n_road, "road (rails, posts, lamps, track)");
                         for (const auto& L : lists) for (const auto& a : *L.second) { near_b.push_back({ 0.5f * (a.min + a.max), 0.5f * (a.max - a.min), 0.0f }); from.push_back(L.first); }
                         for (size_t bi = 0; bi < near_b.size(); ++bi) {

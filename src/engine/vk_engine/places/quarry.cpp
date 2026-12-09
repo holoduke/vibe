@@ -1,31 +1,26 @@
-// THE SANDSTONE QUARRY in the game (2026-12-01). Its place and ground: engine/quarry.h (+ the shader twin
-// shaders/quarry_region.glsl); its haul road: engine/highway.cpp build_quarry_road; the model:
-// tools/quarry/make_quarry.py -> assets/quarry/quarry.mesh, .col, .nav; its lorries' loop: npc/quarry.h.
+// THE SANDSTONE QUARRY's behaviour in the game (2026-12-01; a place package since 2026-12-09). The works themselves -
+// the model in two levels, colliders, floodlights, cabin lamps, roofs, materials - are DATA: assets/places/quarry/
+// (place.pkg; made by tools/quarry/make_quarry.py), streamed by the one loader of all packages (package_stream.cpp).
+// Its place and ground: engine/quarry.h (+ the shader twin shaders/quarry_region.glsl); its haul road:
+// engine/highway.cpp build_quarry_road; its lorries' loop: npc/quarry.h.
 //
-//   quarry_init        at start-up, from quarry.col (a few kilobytes): colliders, floodlights, cabin
-//                      lamps, roofs (rain stays out), what makes a noise
-//   quarry_poll        every frame: THE MODEL IS STREAMED (as the airfield's) - read on a worker when the
-//                      eye comes within 1.6 km of the yard (home's chart only), made into GPU parts four a
-//                      frame, swapped in; given back beyond 2.1 km (12 frames for the frames in flight)
-//   quarry_parts / quarry_colliders / quarry_lamps_near   drawn and traced; a walker's and a car's boxes;
-//                      the floodlights at night (descriptors.cpp: the lamp list)
+//   quarry_init        at start-up: what makes a noise, from the package's sidecar (`noise <kind> x y z`)
 //   quarry_tick        the lorries (npc/quarry.h): made once the roads are built, stepped as fast as the
 //                      NPC world, sent by the host (kMsgQuarry); the crusher's sound; dust
 //   quarry_views       the lorries as NPC cars of the kind kTipper after the NPC world's and the ambulances'
 //                      views (jeep.cpp lends them the tipper's model, orange)
 //   quarry_place_loads the heap in each body (one drawn part a lorry, on the lent model's body)
 //   quarry_obstacles   the traffic keeps clear of them
-// The workers are the NPC world's: assets/quarry/quarry.nav is an added site ("dress worker": high-vis and
+// The workers are the NPC world's: the package's quarry.nav is an added site ("dress worker": high-vis and
 // hard hats - npc::Dress::Worker), so they are there only while a player is near.
 //
-// Hooks: VIBE_NO_QUARRY=1 (no model, lorries or people; the ground and the haul road stay),
-// VIBE_LOG_QUARRY=1 (streaming; every 5 s every lorry's phase, place, load, drive left),
+// Hooks: VIBE_NO_QUARRY=1 (no lorries, sound or people; the ground and the haul road stay; the model goes with VIBE_NO_PLACE=quarry),
+// VIBE_LOG_QUARRY=1 (every 5 s every lorry's phase, place, load, drive left),
 // VIBE_QUARRY_LORRIES=<n> (how many, at most npc::Quarry::kFleet).
 #include "engine/vk_engine/internal.h"
 #include "engine/resource.h"
 #include "engine/vk_engine/server_world.h"
 #include "engine/jobs.h"
-#include "engine/far_model.h"
 #include "engine/world_places.h"
 #include "engine/vk_engine/state/quarry.h"
 #include "engine/vk_engine/state/jeep.h"
@@ -89,7 +84,6 @@ struct CrusherSynth {
 
 namespace {
 size_t crusher_read(void* u, float* out, size_t n) { return static_cast<CrusherSynth*>(u)->read(out, n); }
-constexpr float kIn = 1600.0f, kOut = 2100.0f;        // metres from the yard and pit: streamed in / given back
 constexpr float kSiteBox[4] = { -600.0f, 350.0f, -330.0f, 480.0f };
 const glm::vec3 kAway(0.0f, -20000.0f, 0.0f);
 bool q_off() { static const bool off = std::getenv("VIBE_NO_QUARRY") != nullptr; return off; }
@@ -157,7 +151,7 @@ void q_dress(game::LevelMesh& m, const std::string& name, glm::vec3 base) {
     }
 }
 }  // namespace
-// (the yards' shared materials, for the road works depot too: works_depot.cpp)
+// (the yards' shared materials, for the race track's and the tyre walls' code-built parts; a package names its own in its manifest)
 void quarry_dress(game::LevelMesh& m, const std::string& name, glm::vec3 base) { q_dress(m, name, base); }
 namespace {
 float box_dist(glm::vec3 eye) {
@@ -174,144 +168,26 @@ void VulkanEngine::quarry_init() {
     quarry_ = new QuarryState();
     QuarryState& Q = *quarry_;
     Q.base = places::home().origin("quarry", glm::vec3(quarry::kOriginX, quarry::kF, quarry::kOriginZ));      // (assets/world/home.places)
-    FILE* fp = std::fopen(res::where("asset:quarry/quarry.col").c_str(), "r");
-    if (!fp) { log::warnf("[quarry] assets/quarry/quarry.col missing - no works at the quarry (blender -b --python tools/quarry/make_quarry.py)"); return; }
-    char line[200];
-    int shelters = 0;
+    // (the works themselves - model, colliders, floodlights, roofs - are the package `quarry`: package_stream.cpp.
+    //  Here only what the behaviour needs of its sidecar: what makes a noise.)
+    const res::Blob blob = res::read("pkg:quarry/quarry.col");
+    if (!blob.ok) { log::warnf("[quarry] the package quarry has no quarry.col - no sound at the works (blender -b --python tools/quarry/make_quarry.py)"); return; }
     const glm::vec3 b = Q.base;
-    while (std::fgets(line, sizeof(line), fp)) {
-        glm::vec3 p, q; float t = 0.0f; char kind[32] = {};
-        if (std::sscanf(line, "box %f %f %f %f %f %f", &p.x, &p.y, &p.z, &q.x, &q.y, &q.z) == 6) Q.cols.push_back({ b + glm::min(p, q), b + glm::max(p, q) });
-        else if (std::sscanf(line, "lightin %f %f %f %f", &p.x, &p.y, &p.z, &t) >= 3) Q.room_lights.push_back(glm::vec4(b + p, t > 0.0f ? t : 1.0f));
-        else if (std::sscanf(line, "light %f %f %f", &p.x, &p.y, &p.z) == 3) Q.lamps.push_back(b + p);
-        else if (std::sscanf(line, "shelter %f %f %f %f %f", &p.x, &p.z, &q.x, &q.z, &t) == 5) { shelters_.push_back({ glm::vec2(b.x + p.x, b.z + p.z), glm::vec2(b.x + q.x, b.z + q.z), b.y + t, 10.0f }); ++shelters; }
-        else if (std::sscanf(line, "noise %31s %f %f %f", kind, &p.x, &p.y, &p.z) == 4) Q.noises.push_back({ kind, b + p });
+    const std::string_view t = blob.text();
+    for (size_t a = 0; a < t.size();) {
+        size_t e = t.find('\n', a);
+        if (e == std::string_view::npos) e = t.size();
+        const std::string ln(t.substr(a, e - a));
+        a = e + 1;
+        glm::vec3 p; char kind[32] = {};
+        if (std::sscanf(ln.c_str(), "noise %31s %f %f %f", kind, &p.x, &p.y, &p.z) == 4) Q.noises.push_back({ kind, b + p });
     }
-    std::fclose(fp);
-    log::infof("[quarry] at (%.0f, %.0f, %.0f): %zu colliders, %zu floodlights, %zu cabin lamps, %d roofs, %zu noises (the model is streamed in within %.0f m)",
-               b.x, b.y, b.z, Q.cols.size(), Q.lamps.size(), Q.room_lights.size(), shelters, Q.noises.size(), double(kIn));
-}
-
-void VulkanEngine::quarry_poll() {
-    if (!quarry_) return;
-    QuarryState& Q = *quarry_;
-    for (auto it = Q.retired.begin(); it != Q.retired.end();) {
-        if (--it->first > 0) { ++it; continue; }
-        destroy_mesh_parts(it->second);
-        it = Q.retired.erase(it);
-    }
-    if (!scene_desc_set_) return;
-    // THE FAR STAND-IN (engine/far_model.h, 2026-12-07; VIBE_NO_FAR_STANDIN=1: none, as before): read and made on a worker
-    // once, from the first frame; drawn while the model is not in (quarry_parts below).
-    if (!Q.far_asked && !std::getenv("VIBE_NO_FAR_STANDIN")) {      // VIBE_NO_FAR_STANDIN=1: the airfield, the quarry and the works depot are not drawn at all beyond their model's reach (before 2026-12-07)
-        Q.far_asked = true;
-        const glm::vec3 base = Q.base;
-        Q.far_job = std::async(std::launch::async, [base]() { jobs::Background bg;
-            std::vector<game::LevelMesh> ms;
-            for (auto& g : game::load_mesh_groups(res::where("asset:quarry/quarry.mesh").c_str())) {
-                q_dress(g.mesh, g.name, base);
-                ms.push_back(std::move(g.mesh));
-            }
-            // (shown beyond kOut: an error of a thousandth of the distance is under half a pixel there; what is smaller than
-            //  about a pixel across is left out)
-            far_model::Stats st;
-            std::vector<game::LevelMesh> fm = far_model::build(ms, 0.001f * kOut, 0.0015f * kOut, &st);
-            log::infof("[quarry] far stand-in: %zu of %zu groups, %zu of %zu triangles, in %zu parts (one a material)", st.groups_kept, st.groups_in, st.tris_out, st.tris_in, fm.size());
-            return fm;
-        });
-    } else if (Q.far_job.valid() && Q.far_job.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
-        for (const game::LevelMesh& m : Q.far_job.get()) Q.far_parts.push_back(make_mesh_part(m));
-        build_mesh_part_blas(Q.far_parts);
-        ++hw_gen_;
-    }
-    const bool home = globe::current().home;
-    const float d = home ? box_dist(player_.eye_position()) : 1e9f;
-    switch (Q.stage) {
-    case QuarryState::Out:
-        if (d < kIn) {
-            const glm::vec3 base = Q.base;
-            Q.job = std::async(std::launch::async, [base]() { jobs::Background bg;
-                std::vector<game::MeshGroup> g = game::load_mesh_groups(res::where("asset:quarry/quarry.mesh").c_str());
-                for (auto& m : g) q_dress(m.mesh, m.name, base);
-                return g;
-            });
-            Q.stage = QuarryState::Reading;
-            if (q_log()) log::infof("[quarry] reading the model (%.0f m from the yard)", double(d));
-        }
-        break;
-    case QuarryState::Reading:
-        if (Q.job.valid() && Q.job.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
-            Q.groups = Q.job.get();
-            if (Q.groups.empty()) {
-                if (!Q.warned) log::warnf("[quarry] assets/quarry/quarry.mesh missing - the quarry is bare ground (blender -b --python tools/quarry/make_quarry.py)");
-                Q.warned = true;
-                Q.stage = QuarryState::In;
-                break;
-            }
-            Q.next = 0; Q.building.clear(); Q.tris = 0;
-            Q.stage = QuarryState::Building;
-        }
-        break;
-    case QuarryState::Building: {
-        if (d > kOut) { destroy_mesh_parts(Q.building); Q.groups.clear(); Q.stage = QuarryState::Out; break; }
-        for (int k = 0; k < 4 && Q.next < Q.groups.size(); ++k, ++Q.next) {
-            const game::LevelMesh& lm = Q.groups[Q.next].mesh;
-            if (lm.idx.empty()) continue;
-            std::vector<CastleMeshGpu> one;
-            one.push_back(make_mesh_part(lm));
-            // (the floodlights' faces: four times as bright, and still dimmed by day - castle_mesh.cpp reads .a 1.25 so)
-            if (Q.groups[Q.next].name == "q_lamp_w") one[0].emissive = glm::vec4(glm::vec3(one[0].emissive) * 4.0f, 1.25f);
-            build_mesh_part_blas(one);
-            Q.building.push_back(one[0]);
-            Q.tris += lm.idx.size() / 3;
-        }
-        if (Q.next < Q.groups.size()) break;
-        Q.parts = std::move(Q.building); Q.building.clear(); Q.groups.clear(); Q.groups.shrink_to_fit();
-        Q.stage = QuarryState::In;
-        ++hw_gen_;
-        log::infof("[quarry] the model is in: %zu parts, %zu triangles (%.0f m from the yard)", Q.parts.size(), Q.tris, double(d));
-        break; }
-    case QuarryState::In:
-        if (d > kOut) {
-            if (!Q.parts.empty()) { Q.retired.emplace_back(12, std::move(Q.parts)); Q.parts.clear(); ++hw_gen_; }
-            Q.stage = QuarryState::Out;
-            log::infof("[quarry] the model given back (%.0f m from the yard)", double(d));
-        }
-        break;
-    }
-}
-
-void VulkanEngine::quarry_parts(std::vector<const CastleMeshGpu*>& out) const {
-    if (!quarry_ || !globe::current().home) return;
-    if (quarry_->stage != QuarryState::In) { for (const CastleMeshGpu& p : quarry_->far_parts) out.push_back(&p); return; }      // (its far stand-in: engine/far_model.h)
-    for (const CastleMeshGpu& p : quarry_->parts) out.push_back(&p);
-}
-
-const std::vector<collision::AABB>& VulkanEngine::quarry_colliders() const {
-    static const std::vector<collision::AABB> none;
-    // (2026-12-07, the engine round: COLLISION BEFORE THE PICTURE - the boxes are read at start-up from the
-    //  sidecar and do not depend on the model being on the card. They were given only while the model was in,
-    //  so a car set down there by the travel menu, the NPC systems' paths while the player was far, and the
-    //  server module had no buildings here. Only a model found missing (a broken install) takes them away.)
-    if (!quarry_ || quarry_->warned || !globe::current().home) return none;
-    return quarry_->cols;
-}
-
-void VulkanEngine::quarry_lamps_near(glm::vec3 eye, float reach, std::vector<glm::vec3>& out) const {
-    if (!quarry_ || quarry_->stage != QuarryState::In || quarry_->parts.empty() || !globe::current().home) return;
-    for (const glm::vec3& p : quarry_->lamps) if (glm::distance(p, eye) < reach) out.push_back(p);
-    for (const glm::vec4& p : quarry_->room_lights) if (glm::distance(glm::vec3(p), eye) < std::min(reach, 150.0f)) out.push_back(glm::vec3(p));
+    log::infof("[quarry] at (%.0f, %.0f, %.0f): %zu noises (the works are the package quarry)", b.x, b.y, b.z, Q.noises.size());
 }
 
 void VulkanEngine::quarry_destroy() {
     if (!quarry_) return;
     if (quarry_->snd && world_sound_) world_sound_->stream_stop(quarry_->snd);
-    if (quarry_->job.valid()) quarry_->job.wait();
-    if (quarry_->far_job.valid()) quarry_->far_job.wait();
-    destroy_mesh_parts(quarry_->far_parts);
-    destroy_mesh_parts(quarry_->parts);
-    destroy_mesh_parts(quarry_->building);
-    for (auto& r : quarry_->retired) destroy_mesh_parts(r.second);
     delete quarry_;
     quarry_ = nullptr;
 }
@@ -455,13 +331,13 @@ void VulkanEngine::quarry_tick(float dt, float fast) {
     if (world_sound_ && !Q.noises.empty()) {
         const glm::vec3 at = Q.noises.front().at;
         const float de = glm::distance(eye, at);
-        if (!Q.snd && de < 600.0f && Q.stage == QuarryState::In) {
+        if (!Q.snd && de < 600.0f) {
             if (!Q.synth) Q.synth = std::make_unique<CrusherSynth>();
             Q.snd = world_sound_->stream_start("crusher", crusher_read, Q.synth.get(), CrusherSynth::kRate, sound_space::Shape{ 14.0f, 6000.0f, 900.0f });
         }
         if (Q.snd) {
             world_sound_->stream_update(Q.snd, at, glm::vec3(0.0f), 1.1f);
-            if (de > 700.0f || Q.stage != QuarryState::In) { world_sound_->stream_stop(Q.snd); Q.snd = 0; }
+            if (de > 700.0f) { world_sound_->stream_stop(Q.snd); Q.snd = 0; }
         }
     }
     // ---- DUST (GPU particles): the lorries' wheels on the yard's and the pit's ground, the loader's bucket
@@ -518,7 +394,7 @@ void VulkanEngine::quarry_tick(float dt, float fast) {
             }
         }
     }
-    if (Q.stage == QuarryState::In && box_dist(eye) < 400.0f) {
+    if (box_dist(eye) < 400.0f) {
         for (const QuarryState::Noise& n : Q.noises) {
             if (n.kind != "crusher" && n.kind != "screen") continue;
             if (const uint32_t cnt = gpup::take_rate(Q.plant_dust, 10.0f, dt * 0.5f)) {

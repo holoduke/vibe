@@ -376,11 +376,10 @@ const std::vector<const VulkanEngine::CastleMeshGpu*>& VulkanEngine::mesh_parts_
     src("Shoreside");
     pkg_stream_parts(mesh_parts_now_);                                                                       // (the streamed place packages, what is drawn of each now: package_stream.cpp)
     src("place packages");
-    quarry_parts(mesh_parts_now_);                                                                           // (the quarry's works, while they are in: quarry.cpp)
     src("quarry");
     power_parts(mesh_parts_now_);                                                                            // (the power station - its model or its far version - and the nearest wires: power_station.cpp)
     src("power station");
-    works_parts(mesh_parts_now_);                                                                            // (the road works depot, while it is in: works_depot.cpp)
+    works_parts(mesh_parts_now_);                                                                            // (the patches of fresh asphalt the repair teams laid: works_depot.cpp)
     src("works depot");
     stdet_parts(mesh_parts_now_);                                                                            // (the service station's fine detail, the zones shown now: station_detail.cpp)
     src("station's detail");

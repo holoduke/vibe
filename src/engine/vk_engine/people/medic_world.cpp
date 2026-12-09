@@ -195,7 +195,7 @@ void VulkanEngine::medic_tick(float dt, float fast) {
             static std::vector<collision::AABB> near_boxes;
             static glm::vec3 near_at(1e9f);
             static size_t near_sig = 0;
-            const size_t sig = world_.aabbs.size() + wv_cols_.size() * 31u + airfield_colliders().size() * 13u + quarry_colliders().size() * 17u + obj_cols_.size() * 19u;
+            const size_t sig = world_.aabbs.size() + wv_cols_.size() * 31u + airfield_colliders().size() * 13u + obj_cols_.size() * 19u;
             if (sig != near_sig || glm::distance(glm::vec2(p.x, p.z), glm::vec2(near_at.x, near_at.z)) > 80.0f) {
                 near_sig = sig; near_at = p;
                 near_boxes.clear();
@@ -205,7 +205,6 @@ void VulkanEngine::medic_tick(float dt, float fast) {
                 for (const auto& a : world_.aabbs) take(a);
                 for (const auto& a : wv_cols_) take(a);
                 for (const auto& a : airfield_colliders()) take(a);
-                for (const auto& a : quarry_colliders()) take(a);
                 for (const auto& a : obj_cols_) take(a);
             }
             for (const auto& a : near_boxes) if (hit(a)) return true;

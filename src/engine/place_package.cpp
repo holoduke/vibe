@@ -133,9 +133,10 @@ bool parse(std::string_view text, Package& out, std::string* error) {
             if (kw == "box") {
                 Box b;
                 if (!(ls >> b.name >> b.x0 >> b.z0 >> b.x1 >> b.z1) || !word_ok(b.name) || !(b.x1 >= b.x0) || !(b.z1 >= b.z0)) return fail("box <name> <x0> <z0> <x1> <z1> [top <y>]");
-                if (p.box_at(b.name) >= 0) return fail("box " + b.name + " given twice (`plot` is the outline's)");
+                const bool plot = b.name == "plot" && !p.plot_given;      // (`box plot`: the manifest's own plot, once)
+                if (!plot && p.box_at(b.name) >= 0) return fail("box " + b.name + " given twice");
                 while (ls >> w) { if (w == "top" && (ls >> b.top)) b.has_top = true; else return fail("box: `" + w + "` is not known"); }
-                p.boxes.push_back(b);
+                if (plot) { p.boxes[0] = b; p.plot_given = true; } else p.boxes.push_back(b);
             } else if (kw == "stream") {
                 Stream s;
                 if (!(ls >> s.name >> s.file) || !word_ok(s.name) || !path_ok(s.file)) return fail("stream <name> <file> read <m> free <m> [from <box>] [after <stream>]");
@@ -197,9 +198,12 @@ bool parse(std::string_view text, Package& out, std::string* error) {
                     return fail("parked take <far> <near> with <stream>");
                 p.parked.on = true;
             } else {
-                if (!(ls >> p.room_fade0 >> p.room_fade1) || !(p.room_fade1 > p.room_fade0)) return fail("roomlights <fade0> <fade1> [from <box>]");
+                if (!(ls >> p.room_fade0 >> p.room_fade1) || !(p.room_fade1 > p.room_fade0)) return fail("roomlights <fade0> <fade1> [from <box>] [night]");
                 std::string v;
-                if (ls >> w) { if (w != "from" || !(ls >> v) || (p.room_box = p.box_at(v)) < 0) return fail("roomlights: from <box>"); }
+                while (ls >> w) {
+                    if (w == "night") p.room_night = true;
+                    else if (w != "from" || !(ls >> v) || (p.room_box = p.box_at(v)) < 0) return fail("roomlights: from <box> | night");
+                }
                 p.roomlights = true;
             }
         } else if (kw == "file") {

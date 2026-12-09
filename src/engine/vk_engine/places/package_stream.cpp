@@ -255,8 +255,8 @@ void VulkanEngine::pkg_stream_init() {
     for (const Package& pk : place_package::active()) {
         if (!pk.streamed()) continue;
         const places::Place* pl = places::home().find(pk.id);
-        if (!pl || !pl->has_at || (pl->shape != places::Shape::Rect && pl->shape != places::Shape::Disc)) {
-            log::warnf("[packages] %s: no place `%s` with an `at` and a rect or disc outline in its places file - not placed", pk.id.c_str(), pk.id.c_str());
+        if (!pl || !pl->has_at || (!pk.plot_given && pl->shape != places::Shape::Rect && pl->shape != places::Shape::Disc)) {
+            log::warnf("[packages] %s: no place `%s` with an `at` and a rect or disc outline (or a `box plot` in the manifest) - not placed", pk.id.c_str(), pk.id.c_str());
             continue;
         }
         PackageStreamState::Pkg P;
@@ -265,7 +265,7 @@ void VulkanEngine::pkg_stream_init() {
         if (P.force >= int(pk.levels.size())) P.force = int(pk.levels.size()) - 1;
         const glm::vec3 b = P.base;
         for (const place_package::Box& B : pk.boxes) P.boxes.push_back(glm::vec4(b.x + B.x0, b.z + B.z0, b.x + B.x1, b.z + B.z1));
-        P.boxes[0] = pl->shape == places::Shape::Rect ? pl->a : glm::vec4(pl->a.x - pl->a.z, pl->a.y - pl->a.z, pl->a.x + pl->a.z, pl->a.y + pl->a.z);
+        if (!pk.plot_given) P.boxes[0] = pl->shape == places::Shape::Rect ? pl->a : glm::vec4(pl->a.x - pl->a.z, pl->a.y - pl->a.z, pl->a.x + pl->a.z, pl->a.y + pl->a.z);
         P.streams.resize(pk.streams.size());
         for (size_t i = 0; i < pk.streams.size(); ++i) P.streams[i].path = res::resolve(pk.uri(pk.streams[i].file));
         int shelters = 0, pads = 0, plants = 0, cuts = 0; size_t boxes = 0;
@@ -590,8 +590,11 @@ void VulkanEngine::pkg_stream_lamps_near(glm::vec3 eye, float reach, std::vector
     if (!pkgs_ || !globe::current().home) return;
     for (const uint32_t k : pkgs_->active) {
         const auto& P = pkgs_->pkgs[k];
-        if (P.lamps.empty() || PackageStreamState::box_distance(P, 0, eye) > reach) continue;
+        if (PackageStreamState::box_distance(P, 0, eye) > reach) continue;
         for (const glm::vec3& p : P.lamps) if (glm::distance(p, eye) < reach) out.push_back(p);
+        // (`roomlights .. night`: the lamps inside as lanterns, only at night, while the nearest level is drawn - a yard's cabins)
+        if (P.p->roomlights && P.p->room_night && P.drawn == 0)
+            for (const glm::vec4& p : P.room_lights) if (glm::distance(glm::vec3(p), eye) < std::min(reach, P.p->room_fade1)) out.push_back(glm::vec3(p));
     }
 }
 
@@ -603,7 +606,7 @@ bool VulkanEngine::pkg_stream_room_lights(glm::vec3 eye, std::vector<glm::vec4>&
     for (const uint32_t k : pkgs_->active) {
         const auto& P = pkgs_->pkgs[k];
         const Package& pk = *P.p;
-        if (!pk.roomlights || P.drawn != 0 || P.room_lights.empty()) continue;
+        if (!pk.roomlights || P.drawn != 0 || P.room_lights.empty() || pk.room_night) continue;      // (`night`: they are lanterns - pkg_stream_lamps_near)
         const glm::vec4 b = P.boxes[size_t(pk.room_box)];
         if (pkg_levels::rect_distance(eye.x, eye.z, b.x, b.y, b.z, b.w) > pk.room_fade1) continue;
         for (const glm::vec4& l : P.room_lights) {
