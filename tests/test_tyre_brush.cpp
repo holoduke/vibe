@@ -393,14 +393,22 @@ Bench bench(int kind, int tyre_model) {
     Bench b;
     {   // 0-100, the top speed, the brakes
         Driver D; D.init(kind, tyre_model);
-        const auto t0 = std::chrono::steady_clock::now();
+        // (the cost of a step: the BEST of chunks of 200 steps - 2026-12-09: the mean over the whole run failed the
+        //  check below whenever other builds or games ran on the machine; the quickest chunk is the code's own cost)
+        auto t0 = std::chrono::steady_clock::now();
         int steps = 0;
+        double best = 1e30;
         const float ts = D.t;
         while (D.t - ts < 45.0f) {
             D.drive(1.0f, 0.0f, 0.0f); ++steps;
             if (b.t100 < 0.0f && D.speed() * 3.6f >= 100.0f) b.t100 = D.t - ts;
+            if (steps % 200 == 0) {
+                const auto t1 = std::chrono::steady_clock::now();
+                best = std::min(best, std::chrono::duration<double, std::micro>(t1 - t0).count() / 200.0);
+                t0 = t1;
+            }
         }
-        b.us_per_step = float(std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count() / double(steps));
+        b.us_per_step = float(best < 1e29 ? best : 0.0);
         b.top = D.speed() * 3.6f;
         b.finite = b.finite && D.car.finite();
     }

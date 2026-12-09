@@ -678,12 +678,19 @@ bool World::push_car(int id, glm::vec3 dv, float spin) {
     const float hit = glm::length(d);
     if (hit > 30.0f) d *= 30.0f / hit;
     const glm::vec2 f(std::sin(c.yaw), -std::cos(c.yaw));
-    if (c.cs == Cruise || c.cs == Approach || c.cs == OnPath || c.cs == OnRoute) {
-        // (what goes along it is its speed; a car that reverses is not thrown forward)
+    if ((c.cs == Cruise || c.cs == Approach || c.cs == OnPath || c.cs == OnRoute) && std::abs(c.speed) > 1.5f) {
+        // (what goes along it is its speed; a car that reverses is not thrown forward. 2026-12-09: what the blow takes
+        //  past a stand is not lost - a car struck head-on is thrown back, it does not stop dead - it slides)
         const float along = glm::dot(d, f);
-        c.speed = c.reverse ? std::min(0.0f, c.speed + along) : std::max(0.0f, c.speed + along);
-        d -= f * along;
+        const float to = c.speed + along;
+        if (c.reverse ? to <= 0.0f : to >= 0.0f) { c.speed = to; d -= f * along; }
+        else { d += f * (to - along); c.speed = 0.0f; }       // (stopped, and the rest of the blow along it slides it on)
+    } else if (c.cs == Cruise || c.cs == Approach || c.cs == OnPath || c.cs == OnRoute) {
+        // (standing or at a crawl - waiting at a light, in a queue, leaned on by a player: the blow is all slide, its
+        //  driver's speed nothing; it rolls with its brakes let go a moment - npc/car_slide.h)
+        c.speed = 0.0f;
     }
+    c.knock_loose = car_slide::kLooseTime;
     c.knock += d;
     c.knock_w = std::clamp(c.knock_w + spin, -2.5f, 2.5f);
     if (hit > 3.0f && (c.cs == Cruise || c.cs == Approach)) c.shaken = std::max(c.shaken, std::min(2.0f + hit * 0.4f, 7.0f));

@@ -432,6 +432,22 @@ void VulkanEngine::minigame_drive(float dt) {
     }
 }
 
+// A BLOW OR A PUSH FROM ANOTHER CAR (jeep.cpp cars_collide, 2026-12-09). An AI car's cage meets the other cars as boxes
+// that move whatever it does (race_cars.h Solid) and the driven car's physics meets it as such a box too: each side
+// took the other as of endless mass - rammed from behind the AI car went off at the striker's speed while the striker
+// stopped as at a wall (a rubber swap of speeds), and a car leaned on could not be moved. The blow between the two is
+// now solved once with both masses (car_crash.h) and each cage given its share; the boxes then only meet what is left.
+bool VulkanEngine::race_car_impulse(JeepState& J, glm::vec3 impulse, glm::vec3 at, bool blow) {
+    for (RaceCar& c : g.car) {
+        if (c.J != &J || !c.sim) continue;
+        if (!std::isfinite(impulse.x + impulse.y + impulse.z) || glm::dot(impulse, impulse) < 1e-12f) return true;      // (none: only asked whether it is one)
+        if (blow) { c.sim->local_impulse(impulse, at, 1.4f); c.hit_cool = std::max(c.hit_cool, 0.5f); }
+        else c.sim->impulse(impulse, at);
+        return true;
+    }
+    return false;
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // AFTER THE PHYSICS: the game
 void VulkanEngine::minigame_tick(float dt) {

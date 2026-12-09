@@ -15,7 +15,7 @@ struct VulkanEngine::CarTrafficState {
     // A players' car that nobody simulates and that was struck: it slides and turns, less and
     // less (cars_collide). `cool`: not struck again by the same blow. `claim`: this machine
     // took it over a moment ago - what another machine still says of it meanwhile is old.
-    struct Shove { glm::vec2 v{0.0f}; float w = 0.0f, cool = 0.0f, claim = 0.0f; };
+    struct Shove { glm::vec2 v{0.0f}; float w = 0.0f, cool = 0.0f, claim = 0.0f, loose = 0.0f; };      // (loose: its brakes let go this long yet - npc/car_slide.h)
     std::unordered_map<const void*, Shove> shove;        // by the car (a JeepState*)
     float npc_cool[npc::kMaxAgents] = {};                            // an NPC car: not pushed again by the same blow (one per agent: it was 100 after the world grew to 200, so agents N and N + 100 shared one)
     int   strikes = 0;                                   // (tests: how many blows this machine has dealt)

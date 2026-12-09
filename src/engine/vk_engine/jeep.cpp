@@ -60,6 +60,7 @@
 #include "engine/cage_car.h"                // (cage_car::key_lock: the key's steering lock)
 #include "engine/banger.h"                  // (the banger's race number and where bangers stand)
 #include "npc/car_ride.h"
+#include "npc/car_slide.h"
 #include "npc/medic.h"
 #include "npc/quarry.h"
 #include "npc/works.h"
@@ -5530,7 +5531,9 @@ void VulkanEngine::cars_collide(float dt) {
     };
 
     // ---- everything that has an outline here: the players' cars, and the NPC cars that are shown
-    struct Car { JeepState* J = nullptr; int agent = -1; uint32_t key = 0; glm::vec2 v{0.0f}; Box2 box; bool mover = false, target = false; bool reversing = false; float mass = 1500.0f; };
+    // (race: an AI car of the dirt track's race - its own cage car, race_game.cpp; struck or leaned on, it is given
+    //  its share as an impulse there: race_car_impulse)
+    struct Car { JeepState* J = nullptr; int agent = -1; uint32_t key = 0; glm::vec2 v{0.0f}; Box2 box; bool mover = false, target = false; bool reversing = false, race = false; float mass = 1500.0f; };
     std::vector<Car> cars;
     // (a staged crash watched on foot: round the one who watches, not round the car he left somewhere)
     const glm::vec3 at = (sim && !(crash_log && !me.driving)) ? glm::vec3(me.st.body[3]) : player_.position;
@@ -5545,6 +5548,7 @@ void VulkanEngine::cars_collide(float dt) {
         k.mover = mine_sim || (c->net_owner != 0 && c->net_driven) || slides;
         // (to be moved here: nobody simulates it, and it is this machine's - or nobody's)
         k.target = !mine_sim && !c->driving && !(c == jeep_ && c->spawned) && (c->net_mine || c->net_owner == 0);
+        k.race = !mine_sim && c->net_driven && race_car_impulse(*c, glm::vec3(0.0f), glm::vec3(c->st.body[3]), false);
         cars.push_back(k);
     }
     for (const NpcCar& nc : npc_cars_) {
@@ -5615,18 +5619,22 @@ void VulkanEngine::cars_collide(float dt) {
             // (2026-12-03: two cars of the traffic strike each other too - the host's to say, each pair once -, and a
             //  traffic car that runs into the simulated one dents both; else as before: an NPC car is struck by this
             //  machine's own car, a standing players' car by whatever moves)
+            //  2026-12-09: the race's AI cars - struck by the simulated car (the pair seen once, from its side: it is always
+            //  a mover), and by each other (each pair once)
             if (t_npc && A.agent >= 0) { if (T.mover && b < a) continue; }
+            else if (A.race && T.race) { if (b < a) continue; }
             else if (t_mine) { if (A.agent < 0) continue; }
+            else if (T.race) { if (!a_mine) continue; }
             else if (t_npc ? !a_mine : !T.target) continue;
             if (glm::distance(A.box.c, T.box.c) > 9.0f || std::abs(A.J->st.body[3].y - T.J->st.body[3].y) > 2.5f) continue;
             glm::vec2 n(0.0f);
             const float gap = box_gap(A.box, T.box, n);
             if (gap > 0.14f + glm::length(A.v - T.v) * dt * 2.0f) continue;      // (out of reach this step and the next; the sweep below says whether they meet)
             // (nobody's car: the machine whose car struck it takes it over)
-            const bool a_ours = a_mine || A.agent >= 0 || A.J->net_mine;
+            const bool a_ours = a_mine || A.agent >= 0 || A.J->net_mine || A.race;
             if (!t_npc && !T.J->net_mine && !a_ours) continue;
             auto take_over = [&](CarTrafficState::Shove& S) {
-                if (T.J->net_mine) return;
+                if (T.J->net_mine || T.race) return;
                 T.J->net_mine = true; T.J->net_owner = 0; T.J->net_driven = false; T.J->net_send = 0.0f;
                 S.claim = 1.5f;
             };
@@ -5663,6 +5671,7 @@ void VulkanEngine::cars_collide(float dt) {
                     b.w = k.J->st.angular_velocity.y;
                     if (const float iy = physics_ ? physics_->vehicle_cage_yaw_inertia() : 0.0f; iy > 0.0f) b.inertia = iy;      // (the cage's own, not the plate's: 2026-12-04 round 4)
                 }
+                else if (k.race) b.w = k.J->st.angular_velocity.y;      // (a race car turns as its own cage does)
                 else if (const auto it = X.shove.find(k.J); it != X.shove.end()) b.w = it->second.w;
                 if (cdmg_) if (auto* c = cdmg_->car(*k.J, false); c && c->model) b.toughness = c->model->toughness;
                 return b;
@@ -5693,27 +5702,31 @@ void VulkanEngine::cars_collide(float dt) {
                         net_->send_event(e);
                     }
                 };
+                const glm::vec3 p3(hit_p.x, 0.5f * (A.J->st.body[3].y + T.J->st.body[3].y) + 0.6f, hit_p.y), n3(n.x, 0.0f, n.y);
+                const glm::vec3 imp_t = n3 * R.jn + glm::vec3(R.tangent.x, 0.0f, R.tangent.y) * R.jt;      // (on the struck car; minus it on the striker)
                 if (t_npc) { X.npc_cool[ta] = cool; if (!scrape) push_npc(T.agent, dv, spin); }
+                else if (T.race) { X.shove[T.J].cool = cool - 0.05f; if (!scrape) race_car_impulse(*T.J, imp_t, p3, true); }
                 else if (!t_mine) {
                     CarTrafficState::Shove& S = X.shove[T.J];
                     take_over(S);
                     S.v += dv; S.w = std::clamp(S.w + spin, -2.5f, 2.5f); S.cool = cool - 0.05f;
+                    if (!scrape) S.loose = npc::car_slide::kLooseTime;      // (its handbrake does not hold against a blow: it rolls a moment)
                     T.v = S.v;
                 }
                 // (the striker: an NPC car slows and turns by its own share - it was not touched before; a car that
-                //  slides after a blow likewise. The simulated car: below, at the place it struck)
+                //  slides after a blow likewise; a race car by its own cage. The simulated car: below, at the place it struck)
                 if (A.agent >= 0) { X.npc_cool[aa] = cool; if (!scrape) push_npc(A.agent, dva, spin_a); }
+                else if (A.race) { if (!scrape) race_car_impulse(*A.J, -imp_t, p3, true); }
                 else if (!a_mine && !scrape) if (const auto it = X.shove.find(A.J); it != X.shove.end()) { it->second.v += dva; it->second.w = std::clamp(it->second.w + spin_a, -2.5f, 2.5f); }
                 ++X.strikes;
                 // (THE DAMAGE, car_damage.cpp: both cars at the point of contact, each by ITS share of the energy as
                 //  a speed into a wall; a side-swipe hands on the sliding speed - a long shallow scrape as the
                 //  point moves along the flank. NPC cars: car_npc_impact tells the other machines the blow.)
-                const glm::vec3 p3(hit_p.x, 0.5f * (A.J->st.body[3].y + T.J->st.body[3].y) + 0.6f, hit_p.y), n3(n.x, 0.0f, n.y);
                 const float slide = (scrape || R.kind == car_crash::SideSwipe) ? std::abs(R.slide) : 0.0f;
                 if (cdmg_) {
                     cdmg_->struck_t = 0.3f;      // (this blow is dealt here: car_damage_tick does not deal the driven car's loss of speed again)
                     if (t_npc) { if (R.ebs_b >= 1.0f) car_npc_impact(T.agent, p3, -n3, R.ebs_b, true); else if (slide > 0.0f) cdmg_->hit(*T.J, p3, -n3, 0.0f, slide, "was scraped"); }
-                    else if (t_mine || T.J->net_mine) { if (cdmg_->hit(*T.J, p3, -n3, R.ebs_b, slide, "was struck")) if (auto* tc = cdmg_->car(*T.J, false)) tc->placed_dirty = true; }
+                    else if (t_mine || T.J->net_mine || T.race) { if (cdmg_->hit(*T.J, p3, -n3, R.ebs_b, slide, "was struck")) if (auto* tc = cdmg_->car(*T.J, false)) tc->placed_dirty = true; }
                     if (A.agent >= 0) { if (R.ebs_a >= 1.0f) car_npc_impact(A.agent, p3, n3, R.ebs_a, true); else if (slide > 0.0f) cdmg_->hit(*A.J, p3, n3, 0.0f, slide, "scraped a car"); }
                     else if (a_ours) cdmg_->hit(*A.J, p3, n3, R.ebs_a, slide, "struck a car");
                 }
@@ -5739,15 +5752,27 @@ void VulkanEngine::cars_collide(float dt) {
                                    A.J->dir.c_str(), a_mine ? " (simulated here)" : A.agent >= 0 ? " (NPC)" : "", glm::dot(A.v, A.v) < glm::dot(T.v, T.v) * 0.25f ? "was struck by" : "struck", T.J->dir.c_str(), t_npc ? " (NPC)" : t_mine ? " (simulated here)" : "", scrape ? "a scrape" : car_crash::kind_name(R.kind),
                                    double(R.closing), double(R.slide), double(gap), double(R.jn), double(R.jt), double(glm::length(dv)), double(spin), double(glm::length(dva)), double(R.energy * 0.001f), double(R.ebs_a * 3.6f), double(R.ebs_b * 3.6f));
             }
-            else if (a_mine && !t_npc && gap < 0.10f && me.driving && me.throttle_in > 0.2f) {
-                // (leaning on it under power: it gives way slowly)
+            else if (a_mine && gap < 0.10f && me.driving && me.throttle_in > 0.2f && !(t_npc && (!authority || !npc_))) {
+                // LEANING ON IT UNDER POWER (2026-12-09, the owner: "the player must be able to push other cars better"):
+                // the drive force moves both cars - the pair speeds up by it over both masses (npc/car_slide.h push_accel),
+                // the pushed car's brakes let go while it is pushed. Every kind of car: a players' car that stands, a car
+                // of the traffic or a commuter's (the host's NPC engine), a race car (its own cage). Before: a players'
+                // car only, at 9 m/s2 up to 1.8 m/s whatever the masses, and the NPC and race cars were walls.
                 glm::vec3 f = -glm::vec3(me.st.body[2]);
                 if (me.st.gear < 0) f = -f;
                 if (glm::dot(glm::vec2(f.x, f.z), n) < 0.5f) continue;
-                CarTrafficState::Shove& S = X.shove[T.J];
-                take_over(S);
-                if (glm::dot(S.v, n) < 1.8f) S.v += n * (9.0f * dt);
-                T.v = S.v;
+                const float acc = npc::car_slide::push_accel(me.throttle_in, A.mass, T.mass);
+                const float cap = std::max(glm::dot(A.v, n), 0.0f) + 1.0f;      // (it is pushed, not thrown: never more than a step ahead of the pusher)
+                if (glm::dot(T.v, n) >= cap) continue;
+                if (t_npc) npc_->push_car(T.agent, glm::vec3(n.x, 0.0f, n.y) * (acc * dt), 0.0f);
+                else if (T.race) race_car_impulse(*T.J, glm::vec3(n.x, 0.0f, n.y) * (T.mass * acc * dt), glm::vec3(T.J->st.body * glm::vec4(0.0f, T.J->tune.com_height, 0.0f, 1.0f)), false);
+                else {
+                    CarTrafficState::Shove& S = X.shove[T.J];
+                    take_over(S);
+                    S.v += n * (acc * dt); S.loose = npc::car_slide::kLooseTime;
+                    T.v = S.v;
+                }
+                if (lg && frame_number_ % 30 == 0) log::infof("[cars] %s leans on %s%s (%.0f kg on %.0f kg): %.2f m/s2, it moves at %.2f m/s", A.J->dir.c_str(), T.J->dir.c_str(), t_npc ? " (NPC)" : T.race ? " (race)" : "", double(A.mass), double(T.mass), double(acc), double(glm::dot(T.v, n)));
             }
         }
     }
@@ -5803,8 +5828,11 @@ void VulkanEngine::cars_collide(float dt) {
         c->body_prev = prev.body;
         jeep_place(*c, prev, dt);
         const float left = glm::length(S.v);
-        S.v = left > 6.0f * dt ? S.v * ((left - 6.0f * dt) / left) : glm::vec2(0.0f);
-        S.w = std::abs(S.w) > 4.0f * dt ? S.w - (S.w > 0.0f ? 4.0f : -4.0f) * dt : 0.0f;
+        {   // (2026-12-09: on its tyres - it rolls along its axis while its brakes are let go, scrubs across it; it lost
+            //  6 m/s every second whichever way before, as on four locked wheels: npc/car_slide.h)
+            const glm::vec3 fw = -glm::vec3(c->st.body[2]);
+            npc::car_slide::step(S.v, S.w, glm::vec2(fw.x, fw.z), S.loose, dt);
+        }
         if (lg && frame_number_ % 30 == 0) log::infof("[cars] %s slides: at (%.1f, %.2f, %.1f), %.1f m/s", c->dir.c_str(), p1.x, p1.y, p1.z, double(left));
         ++it;
     }

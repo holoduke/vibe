@@ -10,6 +10,7 @@
 #include "npc/tow_rule.h"
 #include "npc/traffic_centre.h"
 #include "npc/car_kinds.h"
+#include "npc/car_slide.h"
 #include "npc/vehicle_space.h"
 
 #include <algorithm>
@@ -226,6 +227,7 @@ struct Car {
     float man_alt_s[3] = { 0.0f, 0.0f, 0.0f }; float man_re = 0.0f, man_fresh = 0.0f;
     std::shared_ptr<const Plan> man_pend; float man_pend_t = 0.0f; uint8_t trace_st = 255; bool man_roll = false;
     glm::vec2 knock{0.0f}; float knock_w = 0.0f, shaken = 0.0f; bool was_struck = false;      // (STRUCK: Commute::push)
+    float knock_loose = 0.0f;            // (its brakes let go this long yet after a blow: npc/car_slide.h)
     bool own_none = false;                           // (it found no way round for ITSELF where the road is not closed: it may turn - note_block)
     float ppl_look = 0.0f, ppl_cap = 1e9f, ppl_held = 0.0f;           // (PEOPLE FIRST: step_drive)
     float re_look = 0.0f, early_cool = 0.0f, early_t = 0.0f; bool turn_early = false; int early_fail = 0; glm::vec3 early_at{0.0f};      // (A ROAD CLOSED FURTHER ON: step_drive)
@@ -2122,9 +2124,7 @@ struct Commute::Impl {
             if (space && !space->may_move(box_of(c))) { c.pos = p0; c.yaw = y0; c.knock = glm::vec2(0.0f); c.knock_w = 0.0f; }
             const glm::vec2 f = fwd_of(c.yaw);
             c.rear = c.pos - glm::vec3(f.x, 0.0f, f.y) * (kWheelbase * 0.5f);
-            const float kn = glm::length(c.knock);
-            c.knock = kn > 5.0f * dt ? c.knock * ((kn - 5.0f * dt) / kn) : glm::vec2(0.0f);
-            c.knock_w = std::abs(c.knock_w) > 3.0f * dt ? c.knock_w - (c.knock_w > 0.0f ? 3.0f : -3.0f) * dt : 0.0f;
+            car_slide::step(c.knock, c.knock_w, f, c.knock_loose, dt);      // (rolls along its axis while its brakes are let go, scrubs across)
             c.v = std::max(0.0f, c.v - 7.0f * dt);
             publish(c);
             return false;
@@ -3297,10 +3297,14 @@ bool Commute::push(int k, glm::vec3 dv, float spin) {
     glm::vec2 d(dv.x, dv.z);
     const float hit = glm::length(d);
     if (hit > 30.0f) d *= 30.0f / hit;
-    const glm::vec2 f = fwd_of(c.yaw);
+    const glm::vec2 f = (c.path && c.path->rev) ? -fwd_of(c.yaw) : fwd_of(c.yaw);      // (the way it moves: backing out of a bay, its tail)
     const float along = glm::dot(d, f);
-    c.v = std::max(0.0f, c.v + along);                    // (what goes along it is its speed)
-    c.knock += d - f * along;
+    // (what goes along it is its speed - from a crawl on, and only down to a stand: past that the blow slides it,
+    //  2026-12-09 - a car struck head-on is thrown back, not stopped dead; a standing one rolls, brakes let go)
+    if (c.v > 1.5f && c.v + along >= 0.0f) { c.v += along; d -= f * along; }
+    else { d += f * c.v; c.v = 0.0f; }                   // (its own speed and the blow, all of it a slide)
+    c.knock_loose = car_slide::kLooseTime;
+    c.knock += d;
     c.knock_w = std::clamp(c.knock_w + spin, -2.5f, 2.5f);
     if (hit > 3.0f) c.shaken = std::max(c.shaken, std::min(2.0f + hit * 0.4f, 7.0f));
     if (hit >= 16.0f) c.dead = true;                      // (a wreck: it stands for good where it stops, as a car whose driver was shot)

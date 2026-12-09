@@ -199,3 +199,41 @@ TEST_CASE("a square shunt from behind, a hand's breadth off the middle: the cont
     CHECK(std::abs(r.dw_b) < 0.25f);                           // (it was 2.5 rad/s and more with the corner)
     CHECK(glm::length(r.dv_b) > 7.0f);
 }
+
+// ---- a struck car nobody steers, on its tyres; leaning on a car under power (npc/car_slide.h, 2026-12-09)
+#include "npc/car_slide.h"
+
+TEST_CASE("crash: a struck car rolls along its axis while its brakes are let go, scrubs across it", "[crash]") {
+    namespace cs = vibe::npc::car_slide;
+    const glm::vec2 fwd(0.0f, -1.0f);
+    auto run = [&](glm::vec2 v, float loose, float secs, float& dist) {
+        float w = 0.0f; dist = 0.0f;
+        for (float t = 0.0f; t < secs; t += 1.0f / 60.0f) { dist += glm::length(v) / 60.0f; cs::step(v, w, fwd, loose, 1.0f / 60.0f); }
+        return v;
+    };
+    float d_along = 0.0f, d_side = 0.0f;
+    const glm::vec2 along = run(fwd * 4.0f, cs::kLooseTime, 1.0f, d_along);       // shunted from behind at 4 m/s
+    const glm::vec2 side = run(glm::vec2(4.0f, 0.0f), cs::kLooseTime, 1.0f, d_side); // thrown sideways at 4 m/s
+    CHECK(glm::length(along) == Catch::Approx(4.0f - cs::kRollLoose).margin(0.05f));  // (a second later: rolling still)
+    CHECK(glm::length(side) < 0.01f);                                                 // (the tyres scrubbed it to a stop)
+    CHECK(d_along > 2.0f * d_side);
+    // brakes back on once the loose time is over: a car shunted at 4 m/s stands within ~3 s, not after 7
+    float d_all = 0.0f;
+    CHECK(glm::length(run(fwd * 4.0f, cs::kLooseTime, 3.0f, d_all)) < 0.01f);
+    CHECK(d_all > 5.0f);
+    CHECK(d_all < 8.0f);
+    // spin dies away
+    glm::vec2 v(0.0f); float w = 2.0f, loose = 0.0f;
+    for (int i = 0; i < 30; ++i) cs::step(v, w, fwd, loose, 1.0f / 60.0f);
+    CHECK(std::abs(w) == Catch::Approx(2.0f - 0.5f * cs::kSpinDecay).margin(0.05f));
+    for (int i = 0; i < 60; ++i) cs::step(v, w, fwd, loose, 1.0f / 60.0f);
+    CHECK(w == 0.0f);
+}
+
+TEST_CASE("crash: leaning on a car - the pair speeds up by the pusher's drive over both masses", "[crash]") {
+    namespace cs = vibe::npc::car_slide;
+    CHECK(cs::push_accel(1.0f, 1500.0f, 1500.0f) == Catch::Approx(cs::kDriveAccel * 0.5f));
+    CHECK(cs::push_accel(1.0f, 3000.0f, 1000.0f) > cs::push_accel(1.0f, 1000.0f, 3000.0f) * 2.5f);      // (a heavy car pushes a light one far easier)
+    CHECK(cs::push_accel(0.0f, 1500.0f, 1500.0f) == 0.0f);
+    CHECK(cs::push_accel(0.5f, 1500.0f, 0.0f) == 0.0f);
+}

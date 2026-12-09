@@ -2861,6 +2861,7 @@ private:
     void jeep_positions(std::vector<glm::vec3>& out) const;    // where the posed cars stand (grass_trail.cpp)
     JeepState* jeep_load(const std::string& dir, const std::string& json, const glm::vec3* paint = nullptr);
     void      jeep_park(JeepState& J, glm::vec3 pos, float yaw);
+    bool      race_car_impulse(JeepState& J, glm::vec3 impulse, glm::vec3 at, bool blow);      // an AI race car (its own cage, race_game.cpp) struck or leaned on: false when J is none (blow: its own contact deals no dent for 0.5 s)
     void      jeep_marks(JeepState& J, float dt);
     bool      jeep_driver(glm::mat4& hip, glm::vec3& hand_l, glm::vec3& hand_r, float& legs, anim::SeatExtras* more = nullptr) const;     // the driver's seat and the wheel's rim, world (player_body.cpp)
     void      jeep_place(JeepState& J, const PhysicsWorld::VehicleState& prev, float dt);

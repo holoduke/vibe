@@ -155,13 +155,15 @@ void World::Impl::step_car(Agent& c, float dt) {
     const int me = int(&c - agents.data());
     // Struck (push_car): it slides and turns, less and less.
     if (glm::dot(c.knock, c.knock) > 1e-4f || std::abs(c.knock_w) > 1e-3f) {
+        const glm::vec3 p0 = c.pos; const float y0 = c.yaw;
         c.pos.x += c.knock.x * dt; c.pos.z += c.knock.y * dt;
         c.yaw = wrap_pi(c.yaw + c.knock_w * dt);
+        // (2026-12-09: never into anything - the guard, as for the commuters' cars; it stops there)
+        if (space && !space->may_move(vs_box_of(c))) { c.pos = p0; c.yaw = y0; c.knock = glm::vec2(0.0f); c.knock_w = 0.0f; }
         const glm::vec2 f(std::sin(c.yaw), -std::cos(c.yaw));
         c.rear = c.pos - glm::vec3(f.x, 0.0f, f.y) * (kWheelbase * 0.5f);
-        const float k = glm::length(c.knock);
-        c.knock = k > 5.0f * dt ? c.knock * ((k - 5.0f * dt) / k) : glm::vec2(0.0f);
-        c.knock_w = std::abs(c.knock_w) > 3.0f * dt ? c.knock_w - (c.knock_w > 0.0f ? 3.0f : -3.0f) * dt : 0.0f;
+        // (it rolls along its axis while its brakes are let go, scrubs across it: npc/car_slide.h)
+        car_slide::step(c.knock, c.knock_w, f, c.knock_loose, dt);
     }
     // Its driver was shot (World::kill): it rolls to a stop where it is going (the branches
     // below, with no speed asked for); once it stands the others get out, and two minutes
