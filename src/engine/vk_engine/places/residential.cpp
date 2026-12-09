@@ -482,6 +482,16 @@ std::vector<Item> r_read_rooms(std::vector<resi::Plot> plots) {
 }
 }  // namespace
 
+// (mall.cpp: the shopping centre's car park has the same parked cars) A car kind whole in its own frame, one dressed
+// mesh a material; how many kinds there are; a kind's half length.
+int   resi_car_kinds() { return int(std::size(kCarDirs)); }
+float resi_car_half_length(int kind) { return kCarHalfL[std::clamp(kind, 0, int(std::size(kCarHalfL)) - 1)]; }
+void  resi_read_car_parts(int kind, std::vector<std::pair<std::string, game::LevelMesh>>& out) {
+    std::vector<Item> v;
+    r_read_car(std::clamp(kind, 0, int(std::size(kCarDirs)) - 1), v);
+    for (Item& it : v) out.emplace_back(it.mat, std::move(it.mesh));
+}
+
 void VulkanEngine::resi_init() {
     if (r_off() || resi_) return;
     resi_ = new ResiState();

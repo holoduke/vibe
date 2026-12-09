@@ -6,7 +6,7 @@ reads (tests, measurements, opt-outs): `VIBE_X=1 build/vibe.exe`, or `VAR=val` a
 file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of them (search the name there).
 `tests/test_hooks.cpp` fails while this table and the code name different hooks.
 
-1087 hooks.
+1092 hooks.
 
 | Hook | Read in (`src/`) | What the code says | Told in `ARCHITECTURE.md` under |
 |---|---|---|---|
@@ -253,6 +253,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_LOG_LOD_AUDIT` | `engine/vk_engine/render/part_impostor.cpp` | VIBE_LOG_LOD_AUDIT=1: every 1200 frames, per building / list: parts, levels, triangles whole and coarsest, far-card candidates | World sound and live engines (2026-11-30) |
 | `VIBE_LOG_LOOK` | `engine/vk_engine/game_loop_test.cpp` | VIBE_LOG_LOOK=<metres>: the spacing of the grid of ground heights; 20 m when it is just set | The service station on the coast highway (2026-11-24) |
 | `VIBE_LOG_LP` | `engine/vk_engine/render/light_port.cpp` |  | Lighting ports: techniques of the reference game's lighting (2026-11-26) |
+| `VIBE_LOG_MALL` | `engine/vk_engine/places/mall.cpp` | VIBE_LOG_MALL=1: the shopping centre's streaming and every change of what is drawn of it, with part and triangle counts | Kestrel Court: the shopping centre by the interchange (2026-12-09) |
 | `VIBE_LOG_MAP` | `engine/vk_engine/ui/ui_map.cpp` | VIBE_LOG_MAP=1: the map's bakes (how long, how large) and what it gathered from the world | The map: a minimap and the full map on M (2026-12-07) |
 | `VIBE_LOG_MEDIC` | `engine/vk_engine/people/medic_world.cpp` | VIBE_LOG_MEDIC / VIBE_LOG_ROADFIT: every line end and what it joins, and the check that every edge lies on asphalt | The hospital and the ambulances (2026-12-01) |
 | `VIBE_LOG_MEM` | `engine/vk_engine.cpp`, `engine/vk_engine/places/world.cpp` | VIBE_LOG_MEM=<n>, n >= 30: every n frames instead. | First start: shaders compile while you play |
@@ -365,6 +366,9 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_LV_LAMPS` | `engine/vk_engine/render/light_vis.cpp` | 0: the lamps' pick not in the visibility pass - every pixel of the lighting pass chooses its lights itself (as before 2026-12-05 evening) | The visibility pass (2026-12-05): shadow and occlusion rays before the lighting, by tiles, at the quarter rate |
 | `VIBE_LV_QUARTER` | `engine/vk_engine/render/light_vis.cpp` | 0 / 1: the visibility pass at the quarter rate (one pixel of each 2 x 2 a frame) off / on, whatever the setting lv_quarter | Frame time: how to measure it, and the speed settings (state: 2026-11-21) |
 | `VIBE_LV_TILES` | `engine/vk_engine/render/light_vis.cpp` | 0: the visibility pass off altogether (the lighting traces in its own pixels, as before 2026-12-05); 1: on at the full rate unless the quarter rate is on | The visibility pass (2026-12-05): shadow and occlusion rays before the lighting, by tiles, at the quarter rate |
+| `VIBE_MALL_LOD` | `engine/vk_engine/places/mall.cpp` | VIBE_MALL_LOD=0/1/2: the shopping centre at that level whatever the distance (near, mid, far) | Kestrel Court: the shopping centre by the interchange (2026-12-09) |
+| `VIBE_MALL_NO_CARS` | `engine/vk_engine/places/mall.cpp` | VIBE_MALL_NO_CARS=1: no parked cars in the shopping centre's car park | Kestrel Court: the shopping centre by the interchange (2026-12-09) |
+| `VIBE_MALL_NO_INSIDE` | `engine/vk_engine/places/mall.cpp` | VIBE_MALL_NO_INSIDE=1: the shops' dressing is never read | Kestrel Court: the shopping centre by the interchange (2026-12-09) |
 | `VIBE_MAP_UPLOAD_WAIT` | `engine/vk_engine/ui/ui_map.cpp` | VIBE_MAP_UPLOAD_WAIT=1: the old upload - the GPU drained, waited for (to compare) | Frame time round, 2026-12-08 (agent "fps1"): where a frame goes per scene, the trees, two kinds of hitch |
 | `VIBE_MEADOW_MIN_PX` | `engine/veg_lod.h` |  | Levels of detail and shader builds |
 | `VIBE_MEDIC_CAM` | `engine/vk_engine/people/medic_world.cpp` | VIBE_MEDIC_CAM=hold: the service stands still once the eye has been put by the work - a still to look at | The hospital and the ambulances (2026-12-01) |
@@ -502,10 +506,11 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_NO_LIVE_ENGINE` | `engine/world_sound.cpp` |  | World sound and live engines (2026-11-30) |
 | `VIBE_NO_LOD_FADE` | `engine/vk_engine/render/mesh_part_cull.cpp` | Batched parts only, and only with the pre-pass's dither shader. VIBE_NO_LOD_FADE=1: none. | World sound and live engines (2026-11-30) |
 | `VIBE_NO_LOW_PRIORITY` | `engine/jobs.cpp` | VIBE_NO_LOW_PRIORITY=1: the loaders at normal priority, as before 2026-12-01 - to compare | World sound and live engines (2026-11-30) |
+| `VIBE_NO_MALL` | `engine/highway.cpp`, `engine/vk_engine/places/mall.cpp` | VIBE_NO_MALL=1: no shopping centre and no road to it (the terrace stays) | Kestrel Court: the shopping centre by the interchange (2026-12-09) |
 | `VIBE_NO_MEADOW` | `engine/vk_engine/core/descriptors.cpp`, `engine/vk_engine/nature/plant_gpu.cpp` |  | Levels of detail and shader builds |
 | `VIBE_NO_MEDIC` | `engine/vk_engine/people/medic_world.cpp` |  | The hospital and the ambulances (2026-12-01) |
 | `VIBE_NO_MESH_CACHE` | `game/level.cpp` |  | Start-up: the timeline and what was done about it (2026-12-04) |
-| `VIBE_NO_MESH_LOD` | `engine/vk_engine/places/castle_mesh.cpp`, `engine/vk_engine/places/highway_furniture.cpp`, `engine/vk_engine/render/mesh_part_cull.cpp` +3 | VIBE_NO_MESH_LOD=1: none; VIBE_LOG_MESH_LOD=1: every 2 s, the parts and triangles by level. | World sound and live engines (2026-11-30) |
+| `VIBE_NO_MESH_LOD` | `engine/vk_engine/places/castle_mesh.cpp`, `engine/vk_engine/places/highway_furniture.cpp`, `engine/vk_engine/render/mesh_part_cull.cpp` +4 | VIBE_NO_MESH_LOD=1: none; VIBE_LOG_MESH_LOD=1: every 2 s, the parts and triangles by level. | World sound and live engines (2026-11-30) |
 | `VIBE_NO_MINE_STOP` | `engine/highway.cpp` |  | Highways: roads from a line (2026-11-22) |
 | `VIBE_NO_MINIGAMES` | `engine/vk_engine/places/race_game.cpp` | VIBE_NO_MINIGAMES=1: no start circle, no pit, no race (the track as before 2026-12-06) | Mini games: the start circle, and the dirt track's race with its pit and crew (2026-12-06) |
 | `VIBE_NO_MORE_JEEPS` | `engine/vk_engine/jeep.cpp` | VIBE_NO_MORE_JEEPS=1: no third players' jeep (the SUVs shown as jeeps stay) | Remote cars: where they really are, which car it is, whose sky (2026-12-05) |

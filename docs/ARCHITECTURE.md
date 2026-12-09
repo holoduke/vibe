@@ -196,6 +196,7 @@ its local variables and are not self-contained.
 | Anti-aircraft vehicles | `aa.cpp` |
 | The AI air traffic: how often what flies, patrol routes (from the sea, along the coast, round the area), groups, the airfield's arrivals and departures | rules: `game/air_traffic.h` (tests `[air]`, `tests/test_air_traffic.cpp`); engine: `vehicles/spacejets.cpp` (the schedule, routes followed in `choose_next`), `places/airfield.cpp airfield_jets_tick` (the movements on the runway); setting "Air traffic" ("Air traffic: a plane once in a while", 2026-12-08) |
 | Aircraft that taxi (parked aircraft that start up, taxi to the hangar / fuel / another stand / the runway, fly a circuit) | sim: `npc/taxi.h/.cpp` (network, ways, steering, reservations, runway token, circuit; `tests/test_taxi.cpp` "[taxi]"); data + paint: `tools/airfield/make_taxi.py` -> `assets/airfield/taxi.net`, `taxi_marks.mesh`; game: `vk_engine/people/taxi_world.cpp` (flights of `JetMode::Taxi`, the shared space, runway busy, lights, hooks `VIBE_*TAXI*`); wheels / exhaust / sound of them: `airfield.cpp airfield_jet_state`, `pilot.cpp pilot_audio_tick` |
+| The shopping centre by the interchange, Kestrel Court (the mall, its shops and signs, the car park, parked cars, the pylon sign; its place, road, levels of detail) | model: `tools/mall/make_mall.py` (one script, three levels); place and distances: `engine/mall.h` + `mall` / `mall_paving` in `assets/world/home.places`; engine: `vk_engine/places/mall.cpp` (materials `kMMats`, three streamed files, what is drawn, the night); its road: `highway.cpp build_mall_road`; tests `[mall]` - section "Kestrel Court: the shopping centre by the interchange" |
 | The nuclear power station (cooling towers, reactors, hall, switchyard, fences, the gate's lock; its place, road, steam, guards) | model: `tools/power/make_station.py` (+ `power_lib.py`); place: `engine/power_station.h` + `power_station` in `assets/world/home.places`; engine: `vk_engine/places/power_station.cpp` (materials `kPMats`, streaming, `power_fx`); its road: `highway.cpp build_power_road`; its booms: `gates.cpp`; its people: `assets/power/station.nav` - section "The power station and the power lines" |
 | A power line (where it runs, a new line, a substation); the towers' rule, spans, clearances; how wires are drawn | data: `assets/world/home.powerlines`; rules: `engine/power_line.h` (`parse`, `place`, `Catenary`, `rule_of`; tests `[power]`); towers, yards: `tools/power/make_pylons.py`; engine: `vk_engine/places/power_lines.cpp` (`power_lines_fx`: the ribbons; `kWirePx`, `kWireReach`), `shaders/fx_ribbon.frag` kind 16 |
 | The airfield (runway, hangar, tower, operations building, gate, fence; its ground, people, based aircraft) | model: `tools/airfield/make_airfield.py`; place and ground: `engine/airfield.h` + `shaders/world_map.glsl wm_airfield` (keep in step); engine: `vk_engine/places/airfield.cpp` - section "The airfield" |
@@ -8581,3 +8582,114 @@ swirls as soon as the blades thin out); between turf and rock there was nothing 
   still use the one forest-floor scan. (5) Seen at 640 x 360 inside only; not seen in rain, snow, autumn, at night, in
   the white sandstone country, on the heath or at the beach (the layers stand back there by `getMaterial`'s own
   order, unchecked). (6) No textures were generated: the three sets needed were already in the tree.
+
+## Kestrel Court: the shopping centre by the interchange (2026-12-09)
+
+The owner: "Can you make a shopping center at the place where I am now. Near the intersection, big one. Make high
+quality one. Use Blender. Make various quality levels. And optimize it for large levels." (agent "mall"). All shop
+names are invented.
+
+- **Where, and why there** (`engine/mall.h`, numbers only; tests `[mall]`). The owner stood at (1206, 1601): a hollow at
+  60 - 67 m, 60 m south of the coast road just west of the interchange, under the power line (x 1250). Right east of
+  it lies the one level piece of land by the interchange - a plateau at 68 - 74 m between the power line, the ramp
+  that leaves the coast road for the south highway (it curves round the plateau's north-east) and the south highway
+  (`VIBE_DUMP_MAP` showed it). The plot is that plateau: **156 m x 162 m, origin (1350, 70.5, 1685)**, its nearest
+  edge 66 m from where the owner stood, 30 m clear of the ramp, 22 m of the power line, on no road, water or other
+  place. Places `mall` (`ground flat 70.5 blend 30`, sooner toward the ramp; rocks, props, trees and woods kept off)
+  and `mall_paving` (40 cm lower under the paving: the plot is paved from edge to edge). The building stands along the
+  south edge and looks NORTH over its car park to the coast road and the interchange; the pylon sign stands at the
+  north-east corner, toward the highways.
+- **Its road** (`highway.cpp build_mall_road`; `highway::mall_road_line()`): two narrow lanes drawn by the field, as
+  every side road - from the coast road's south side at (1209, 1549), 70 m west of the ramp's nose, square off it,
+  then up and round to the east through `mall::kRoadVia` (clear of the power line's tower) to the gate at the plot's
+  north-west corner, 92 m at 6.8 %. Two junction records: a `kSideMouth` on the coast road and a `kEnd` at the
+  plot (its asphalt is a mesh), 18 of 32 in use. No traffic is routed onto it.
+- **The model** is made by `tools/mall/make_mall.py` (Blender) into `assets/mall/`. The script's frame has the front
+  toward -Y; the game's is that turned half round (game x = -X, z = Y). **One code path makes all three levels**
+  (`LOD`; `upto(n)`: also in the coarser models up to n; `only(n)`), so the coarse models are the same walls with less
+  on them:
+  - *near* (`mall.mesh`, groups `s.<material>[@<metres>]` and `p.`): the mall of 120 m x 64 m - a brick base and
+    ribbed cladding, pilasters, a parapet with a coping, a glass porch 9.5 m high under a sign wall with the centre's
+    name, a canopy on steel posts along the front, six shop windows with shallow dressed displays and sign panels over
+    the canopy, two anchor stores with their names on the front and the side walls, a loading dock at the back
+    (platform, three roller doors, canopy, steps, bumpers, bins, pallets), the roof with its long glazed roof light,
+    six air handling units with ducts, a chiller compound, vents; INSIDE (the shell's): the entrance hall, a concourse
+    88 m long under the roof light, twelve shop fronts (glass either side of an open doorway, a sign panel over it),
+    the anchors' fronts across the concourse's ends, the food court open to it. The car park (`p.`): 284 marked bays in
+    six rows, kerbed islands with trees and 17 lamp masts, eight trolley shelters with nested trolleys, arrows, a
+    crossing, wide bays with a blue field by the doors, the plaza's bollards, benches, bins, planters, bike stands and
+    flag poles; the pylon sign (17 m, the name lit, four panels). 18 600 + 9 700 triangles in 84 parts. A group's
+    `@<metres>` is `LevelMesh::show_m`: bay lines 150 m, kerbs 220, masts 260, glazing bars 200, trolleys 70 ...
+  - *mid* (`l1.`, in the same file): plain walls, the glazing as quads that glow at night, the canopy, the roof's
+    large boxes, the big signs as letters and the shops' as lit bars, the asphalt and the islands as sheets, the
+    lamp heads, the pylon; the parked cars as two boxes each, merged by paint (made at load: `m_car_boxes`). 7 600
+    triangles in 36 parts.
+  - *far* (`mall_far.mesh`, `l2.`): the building as a box under its roof, the front's glass as two lit bands, the
+    porch, the sign wall, the canopy, the asphalt, the pylon. **100 triangles in 7 parts.**
+  - *the shops' dressing* (`mall_in.mesh`, `i.`): shelving with goods, tables, counters with tills, clothes rails,
+    mannequins, the displays in the windows, the food court (three counters with lit menu boards, twelve tables,
+    48 chairs), the cafe kiosk in the hall, the concourse's benches round planters, pots, banners, an information
+    stand, the lamps, every shop's lit name. 48 300 triangles in 66 parts.
+  - `mall.col`: 514 colliders, 36 lamps outside and 27 inside, 5 roofs, 3 pads, the planting (`plant tree`,
+    `planter`, `pot`: the garden rule fills them), the bays (`bay x y z yaw toward`), `building`, `gate`.
+    `mall.nav`: seats, nodes and group spots for shoppers (not used yet: below).
+  - No texture of its own: every surface is a slot the game has (brick 37, cladding 40, asphalt 38, pavers 41,
+    checker tile 39, plaster 48, ceiling tile 49 ...; glass is the game's glass, -3). Signs are letters of
+    Blender's font as geometry.
+- **In the game**: `vk_engine/places/mall.cpp`. **Nothing of the models is made at start-up** - only `mall.col` is
+  read (42 kB): the colliders go into the level's own list (a walker, a car and the server find the place solid at any
+  distance), lamps, roofs, pads, the grass cut, the planting, and which bays have a car. Three files, each read on a
+  worker (`jobs::Background`, the levels of detail made there too) and made into GPU parts six a frame within 2 ms:
+  the far model within 7 km (given back beyond 8), the near and mid models within 900 m (1 150), the dressing within
+  180 m of the building (260). **What is drawn** goes by the distance to the plot's box with slack both ways
+  (`mall::pick_level`): near within 170 m (out 195), mid to 650 m (720), far beyond; the dressing within 75 m of the
+  building (90). What is not drawn is not in the ray-tracing structure (`++hw_gen_` on a change). The far cards
+  (`part_impostor.cpp`) see its parts as every place's.
+- **Parked cars**: about two bays in five (`mall::bay_taken`: 18 % in the far rows to 60 % by the doors, the same
+  every run; 96 cars) hold one of the game's car models - copies of a kind's parts as at Shoreside (`resi_read_car_parts`
+  hands a kind over), solid, in the one space of all vehicles as parked (`VSys::Hazard` keys from 0x810000) while the
+  model is in. All of them are drawn with the near model (measured: the 31 beyond 60 m cost 0.07 ms - index levels and
+  the batcher).
+- **Night**: the signs are self-lit parts (the renderer dims a lit part to a coloured panel by day; the ones inside
+  are as bright by day); the masts and wall lamps are real lamps (`mall_lamps_near`), the lamps inside too, day and
+  night, each fading out between 60 and 90 m (`mall_room_lights`); the coarse models' glass glows, the walls, floors
+  and ceilings inside take a warm glow, the lamp heads go from a pale lens to their night strength.
+- **Shoppers: left out.** People are agents of the NPC world, whose table (`npc::kMaxAgents`) has been raised with the
+  protocol every time a site got people; a site for the mall needs the same. `assets/mall/mall.nav` is written and
+  ready for that round.
+- **Measured** (RTX 4080, 1280 x 720, `gpu-passes` sum, the median of the last 12 lines, `VIBE_NO_NPC=1`, 13:00, one
+  run each, against the same view with `VIBE_NO_MALL=1`; another agent's test runs shared the machine):
+
+  | view | with | without | what is drawn |
+  |---|---|---|---|
+  | the car park's middle, looking at the front | 6.54 | 4.54 | near: 84 parts + the dressing 66 + 96 cars |
+  | 150 m north, across the interchange | 5.57 | 5.24 | near |
+  | 300 m | 8.37 | 8.30 | mid: 36 parts, 7 600 triangles |
+  | 600 m | 12.35 | 12.35 | mid |
+  | 2 km north, from 190 m up (four runs each) | 12.95 - 13.42 | 12.62 - 12.89 | far: 7 parts, 100 triangles (+0.02 in the mesh pass) |
+
+  From close most of the difference is not the model's triangles: the view is full of mesh surfaces, which take
+  shadow and occlusion rays (`light_vis` 1.6 against 0.25 ms on bare ground) and lighting (1.0 against 0.4). The
+  trees were the largest single item: 102 of them cost 1.5 ms (rays through leaves; `VIBE_NO_GARDEN=1`: 5.36 against
+  6.88), so the script plants 57. The parked cars: 0.24 ms for all 96.
+  **Found at 2 km: a junction record costs the terrain's march about 0.2 ms in a view that is all land from the
+  air**, wherever the junction is. The far model is 0.02 ms there; the 0.3 - 0.5 ms are `terrain_hit` (7.3 -> 7.8),
+  and they follow the number of junction records, not the mall: with `VIBE_NO_SIDE_MOUTH=1` (13 records with and
+  without the mall) the sums were 12.08 with and 12.54 without; 16 records (no mall) 12.62 - 12.89; 18 (the mall's
+  mouth and end) 12.95 - 13.42. `road_field.glsl` walks every record at every evaluation of the road's ground - the
+  same shape as the ground shapes' list (the engine round, section 2). **Plan** (not done here: the terrain shader
+  and its bake's key, `highway_jn_key.h`): give the shader only the records near the camera, or a cell look-up.
+  In the 600 m view from the ground (woods, `terrain_hit` 1.1 ms) the centre costs nothing that can be measured.
+- **Rules**: (1) the numbers in `engine/mall.h`, `home.places` and `make_mall.py` are held together by the tests
+  `[mall]` (the place's origin and rectangle, the building's box, the gate, every bay on the asphalt and apart, every
+  collider on the plot); (2) a thin strip (bay lines) gets NO index levels - a simplifier folds it away at the first
+  level; its own distance cuts it (`m_make_lods`); (3) `max` is a macro where windows.h came first: `(std::max)` in a
+  header the engine includes.
+- Hooks: `VIBE_NO_MALL=1` (no centre and no road; the terrace stays), `VIBE_LOG_MALL=1` (streaming and every change
+  of what is drawn, with part and triangle counts), `VIBE_MALL_LOD=0|1|2` (near, mid, far whatever the distance),
+  `VIBE_MALL_NO_INSIDE=1`, `VIBE_MALL_NO_CARS=1`. New asset folder: **`assets/mall/`** (a release must ship it).
+  Pictures `build/trshot/mall_*.png`.
+- **Not done / not checked**: no doors that move (the entrance stands open); no walk test of the inside as Shoreside's
+  houses have (the concourse, two shops and the food court were looked at, not walked by the hook); the anchors and
+  the shops are dressed rooms 6 - 8 m deep, not whole stores; one storey; no people; the second machine (AMD) not
+  run; seen from the coast road the plot lies 6 m higher, so the car park is hidden there and the signs carry it.

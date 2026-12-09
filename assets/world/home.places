@@ -263,6 +263,28 @@ place power_sub_shoreside
   ground flat 57.5 blend 12
   woods 3 12
 
+# KESTREL COURT, THE SHOPPING CENTRE (2026-12-09; engine/mall.h - keep kOrigin and the plot in step; its model:
+# tools/mall/make_mall.py): on the plateau south of the coast road just west of the interchange, between the power
+# line (x 1250) and the ramp to the south highway. One terrace at 70.5 m; toward the ramp (north and east) the
+# natural ground is back sooner. Its road comes in at the north-west corner (highway.cpp build_mall_road).
+place mall
+  shape rect 1272 1604 1428 1766
+  clear rocks 10
+  clear props 4
+  clear trees 8
+  at 1350 70.5 1685
+  tag roadside
+  ground flat 70.5 blend 30 north 18 east 20 west 18
+  woods 8 30
+
+# ... and under its paving the ground lies 40 cm lower (the plot is paved from edge to edge: nothing of the ground's
+# relief or its plants comes up through it).
+place mall_paving
+  shape rect 1272.4 1604.4 1427.6 1765.6
+  tag roadside
+  tag paving
+  ground sink 0.40 feather -0.8 -0.3
+
 # THE DIRT RACE TRACK (2026-12-04; engine/race_track.h - the track itself is assets/world/home.track: its loop and
 # access road are dirt lines of the road system, its banks, berms and jumps height tiles made from that file). Its
 # ground is the road system's; these places are what stands round it and where the race cars go.

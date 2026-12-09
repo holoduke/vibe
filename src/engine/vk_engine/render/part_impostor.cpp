@@ -411,6 +411,7 @@ void VulkanEngine::part_imp_frame(VkCommandBuffer cmd) {
         v.clear(); landmark_parts(v); line("landmarks", v);
         v.clear(); airfield_parts(v); line("airfield", v);
         v.clear(); resi_parts(v); line("Shoreside", v);
+        v.clear(); mall_parts(v); line("mall", v);
         v.clear(); quarry_parts(v); line("quarry", v);
         v.clear(); works_parts(v); line("works depot", v);
         v.clear(); stdet_parts(v); line("station detail", v);

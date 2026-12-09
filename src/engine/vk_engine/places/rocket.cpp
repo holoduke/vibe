@@ -505,6 +505,7 @@ void VulkanEngine::place_launch_site() {
     place_castle_parking();
     airfield_init();                     // (the airfield north of the river: its roofs, pads, colliders - its model is streamed: airfield.cpp)
     resi_init();                         // (Shoreside, the residential quarter: its colliders, pads, gardens - its models are streamed: residential.cpp)
+    mall_init();                         // (Kestrel Court, the shopping centre by the interchange: its colliders, pads, planting, parked cars - its models are streamed: mall.cpp)
     quarry_init();                       // (the sandstone quarry west of the castle: its colliders, floodlights, roofs - its model is streamed: quarry.cpp)
     power_init();                        // (the nuclear power station on the north coast and the power lines: colliders, lights, the lines' towers as numbers - its model is streamed: power_station.cpp, power_lines.cpp)
     works_init();                        // (the road works depot by the interchange: its colliders, floodlights, bays - its model is streamed: works_depot.cpp)

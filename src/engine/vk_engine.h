@@ -2596,6 +2596,16 @@ private:
     bool      resi_room_lights(glm::vec3 eye, std::vector<glm::vec4>& out) const;      // (appends; true if it added any)
     void      resi_test_walk(InputFrame& in);                                           // VIBE_TEST_RESI_WALK: the player walks a house's tour (residential.cpp)
     const std::vector<glm::vec4>& resi_bays(int* drives) const;                         // (where cars stand: the drives first, then the car park)
+    // Kestrel Court, the shopping centre by the interchange (vk_engine/places/mall.cpp; its place and the rules of
+    // what is drawn at which distance: engine/mall.h): three files streamed by distance, three levels, parked cars.
+    struct MallState;
+    MallState* mall_ = nullptr;
+    void      mall_init();
+    void      mall_poll();
+    void      mall_parts(std::vector<const CastleMeshGpu*>& out) const;
+    void      mall_destroy();
+    void      mall_lamps_near(glm::vec3 eye, float reach, std::vector<glm::vec3>& out) const;
+    bool      mall_room_lights(glm::vec3 eye, std::vector<glm::vec4>& out) const;      // (appends; true if it added any)
     // The service station's fine detail (a second model layer shown by zone and distance) and its music - the
     // diner's jukebox, the shop's radio (vk_engine/station_detail.cpp; engine/station_music.h).
     struct StationDetailState;

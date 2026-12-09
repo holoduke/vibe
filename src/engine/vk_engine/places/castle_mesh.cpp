@@ -374,6 +374,8 @@ const std::vector<const VulkanEngine::CastleMeshGpu*>& VulkanEngine::mesh_parts_
     src("airfield");
     resi_parts(mesh_parts_now_);                                                                             // (Shoreside's houses and streets, what is drawn of them now: residential.cpp)
     src("Shoreside");
+    mall_parts(mesh_parts_now_);                                                                             // (the shopping centre, what is drawn of it now: mall.cpp)
+    src("mall");
     quarry_parts(mesh_parts_now_);                                                                           // (the quarry's works, while they are in: quarry.cpp)
     src("quarry");
     power_parts(mesh_parts_now_);                                                                            // (the power station - its model or its far version - and the nearest wires: power_station.cpp)
@@ -476,6 +478,7 @@ void VulkanEngine::destroy_castle_meshes() {
     garden_destroy();
     airfield_destroy();
     resi_destroy();
+    mall_destroy();
     quarry_destroy();
     works_destroy();
     power_destroy();

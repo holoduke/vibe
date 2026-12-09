@@ -885,6 +885,7 @@ void VulkanEngine::loop_upkeep(InputFrame& in, float frame_dt) {
     spot_tick();                                                    // (the spotters' caravan: VIBE_TEST_SPOT_BUY - spotting.cpp)
     { CPU_SCOPE("airfield"); airfield_poll(); }                         // (the airfield's model streamed in near it: airfield.cpp)
     { CPU_SCOPE("shoreside"); resi_poll(); }                          // (the residential quarter: streamed, and what is drawn of each house - residential.cpp)
+    { CPU_SCOPE("mall"); mall_poll(); }                               // (the shopping centre: three files streamed by distance, what is drawn of it - mall.cpp)
     { CPU_SCOPE("quarry"); quarry_poll(); }                             // (the quarry's works streamed in near it: quarry.cpp)
     { CPU_SCOPE("power"); power_poll(); }                             // (the power station streamed in near it, the lines' nearest wires: power_station.cpp, power_lines.cpp)
     { CPU_SCOPE("works-depot"); works_poll(); }                        // (the road works depot streamed in near it: works_depot.cpp)
