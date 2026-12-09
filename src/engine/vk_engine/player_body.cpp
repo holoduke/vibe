@@ -736,7 +736,7 @@ void VulkanEngine::update_player_body(float dt) {
         static const int kRag = int(env_float("VIBE_TEST_RAGDOLL", -1.0f));
         if (kRag >= 0 && int(frame_number_) == kRag) {
             glm::mat4 bm = body_model_;
-            bm[3].y = sample_terrain_height(bm[3].x, bm[3].z);          // (standing on the ground there)
+            bm[3].y = people_ground(bm[3].x, bm[3].z);          // (standing on the ground there: what feet stand on - a car park's or a pad's paving too, not the terrain under it; 2026-12-09: on the beach car park the body began 0.46 m into the paving and lay with its legs in it)
             const glm::vec3 base = glm::vec3(bm[3]);
             const glm::vec3 hp = base + glm::vec3(0.0f, env_float("VIBE_TEST_RAGDOLL_Y", 1.25f), 0.0f);
             const glm::mat4 vi = bm * glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, eye_h, -back) / S) * glm::scale(glm::mat4(1.0f), glm::vec3(1.0f / S));
