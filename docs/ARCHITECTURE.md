@@ -8325,6 +8325,16 @@ Smudges on the bartender's neck, shoulders and shirt with her head bowed over th
   1.20 -> 1.15 (run to run; no cost). Pictures `build/trshot/peoplelit_bowed.png` (before / after, bowed at the counter),
   `peoplelit_faces.png` (a face in sun and in shade, before / after). Recipe: `VIBE_MH=2 VIBE_NPC_CAM=bartender
   VIBE_FACE_CAM=0.55 VIBE_TEST_WEAPON=3 VIBE_SHOT_SEQ=150,8`, 3000 frames, the skinlit `a_f1_sun.cfg` (beach, 13 h).
+- **After the army recook (0c32b86f)**: the bartender's special case went (`face_morph.cpp` nscale 0 for her head, hook
+  `VIBE_MH_FACE_NORMALS`, the push constant in `face_morph.comp`): a unit turns a skin normal 20 degrees at most now, every
+  head takes its normal deltas in full. The skin's micro detail is on: `people.glsl kMhMicroRect` = the wardrobe normal
+  atlas' top-left 1/16 (256 texels of 4096, no gutter: it tiles by itself); the fade counts the atlas' texels (it assumed
+  512). The skin atlas as the shader reads it: 8192 x 8192, tiles of 2048 x 1024, four to a row, 30 tiles for 40
+  identities (cast.txt's third column, `g_mh_tile`); normal b = roughness, a = specular (0.5 the usual, no cavity).
+  Looked at: her talk (`beach.face`) - jaw, lips and teeth open and close cleanly, no blots; `talk_gain_mh` left as it is.
+  The dark band under the bust is GONE with the recook (the cook's folds); the shade on the shirt's side under her arm stays
+  (the arm's own shade from the lamp over the counter - PEOPLE-10). No tiling or seam in a 25 cm close-up. Pictures
+  `build/trshot/peoplelit_recook_talk.png` (top before, bottom after), `peoplelit_recook_bowed.png`, `peoplelit_micro_close.png`.
 
 ## Animation round 3 (2026-12-09, agent "anim3"): an arm that snapped under a table, shot people "flying", the player in a talk
 

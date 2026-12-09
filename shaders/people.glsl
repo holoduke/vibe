@@ -335,15 +335,17 @@ const vec2 kMhSkinTile = vec2(2048.0, 1024.0);
 // each half of a skin tile (head picture, body picture), laid over the picture's normal close by and faded out before
 // it is under two pixels (no sparkle). Where it is in the WARDROBE's normal atlas (slot 56): kMhMicroRect = u0, v0, du,
 // dv in that atlas' uv (game v: 0 at the image's top), rg the normal as every normal there (+y up the picture). du = 0:
-// not cooked yet - nothing is added.
-const vec4  kMhMicroRect  = vec4(0.0);
+// nothing is added. (2026-12-09, "peoplelit": cooked - the atlas' top-left 1/16, 256 texels of the 4096 atlas, no
+// gutter: it tiles by itself, so fract() wraps it without a seam; the fade counts the atlas' own texels.)
+const vec4  kMhMicroRect  = vec4(0.0, 0.0, 0.0625, 0.0625);
 const float kMhMicroTiles = 24.0;              // repeats over a 1024-texel half of a skin tile (a head: ~1.2 cm a repeat)
 const float kMhMicroK     = 0.6;               // its strength against the picture's normal
 vec3 people_mh_micro(vec2 uv, vec3 N, vec3 gu, vec3 gv, vec2 du1, vec2 du2) {
     if (kMhMicroRect.z <= 0.0) return N;
     vec2  t  = uv * vec2(2.0, 1.0) * kMhMicroTiles;              // (each half of the tile its own repeats)
     vec2  g1 = du1 * vec2(2.0, 1.0) * kMhMicroTiles, g2 = du2 * vec2(2.0, 1.0) * kMhMicroTiles;
-    float fw = max(length(g1 * 512.0), length(g2 * 512.0));     // (the micro tile's texels a pixel covers - 512 a repeat)
+    vec2  tx = vec2(textureSize(u_normal[kPeopleMhSlot + 1], 0)) * kMhMicroRect.zw;      // (the micro tile's texels a repeat)
+    float fw = max(length(g1 * tx), length(g2 * tx));           // (... the texels a pixel covers)
     float fade = 1.0 - smoothstep(0.5, 2.0, fw);
     if (fade <= 0.0) return N;
     vec2  muv = kMhMicroRect.xy + fract(t) * kMhMicroRect.zw;
@@ -364,8 +366,8 @@ vec3 people_mh_surface(int region, vec2 uv, int base, inout vec3 N, vec3 pgu, ve
         vec4 nm = textureGrad(u_normal[kPeopleMhSlot], auv, pdu1 * s, pdu2 * s);
         g_people_mat = 4;
         g_people_rough = clamp(nm.b, 0.3, 0.85);
-        // (2026-12-08 "skinlit": the map's SPECULAR - a, the MetaHuman material's Specular, with the cavity in it once the
-        //  cook folds it in - into the G-buffer: the deferred pass takes skin's reflectance from it, people_skin_f0)
+        // (2026-12-08 "skinlit": the map's SPECULAR - a, the MetaHuman material's Specular, 0.5 the usual; the cook puts no
+        //  cavity in it - into the G-buffer: the deferred pass takes skin's reflectance from it, people_skin_f0)
         g_people_spec = nm.a;
         N = people_tangent_normal(nm.rg, N, pgu, pgv, 1.0);
         N = people_mh_micro(uv, N, pgu, pgv, pdu1, pdu2);
