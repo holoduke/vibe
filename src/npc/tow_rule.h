@@ -1,0 +1,53 @@
+#pragma once
+// THE TOW RULES (2026-12-09, the owner: "cars that stand in the middle of the highway for a long time get towed away
+// ... also tow NPC cars that block the road with people inside and are stuck ... the player's own car is towed only if
+// the player isn't near it"). The recovery trucks (npc/works.h Tow) take what is REPORTED as a wreck; these rules say
+// what else is one. Towed cars are parked in the tow yard (the place package `tow_yard`, vk_engine/places/tow_yard.cpp)
+// and stay there. Pure numbers: tests/test_tow_rule.cpp "[tow]".
+#include <cmath>
+#include <vector>
+
+namespace vibe::npc {
+
+// ---- an NPC car that is stuck in a lane with its people in it
+// It has stood kTowStuck seconds in a lane where it should drive, not by the rules (a red light, a boom, giving way,
+// somebody on foot), and it is the HEAD of what stands there: not behind a queue that stands (the head goes first;
+// then the next moves up) and not behind a wreck (that one is towed). Its people get out and walk; the car is a wreck
+// for the recovery truck. The police are never towed (they have their own way back: npc_traffic.cpp route_back), nor
+// a bus.
+constexpr float kTowStuck = 240.0f;
+struct TowSeen {
+    float stood = 0.0f;            // seconds since it last made two metres
+    bool  in_lane = true;          // on a road where it should drive (not in a bay, a car park's aisle at walking pace)
+    bool  by_rule = false;         // waiting by the rules
+    bool  behind_queue = false;    // something that stands in the queue is close ahead of it (it is not the head)
+    bool  behind_wreck = false;    // a wreck is close ahead (that one is towed first)
+    bool  exempt = false;          // the police, a bus, an ambulance: never towed by this rule
+};
+inline bool tow_stuck(const TowSeen& s) {
+    return s.in_lane && !s.by_rule && !s.behind_queue && !s.behind_wreck && !s.exempt && s.stood >= kTowStuck;
+}
+
+// ---- a player's car left in a lane
+// Nobody in it, standing, in a lane, every player more than kTowAway metres from it: the clock runs; anybody near, or
+// in it, or it moves - the clock is back at 0. Due after kTowLeft seconds.
+constexpr float kTowLeft = 120.0f, kTowAway = 150.0f;
+inline float tow_left_clock(float t, float dt, bool in_lane, bool occupied, float speed, float nearest_player) {
+    return (in_lane && !occupied && std::abs(speed) < 0.5f && nearest_player > kTowAway) ? t + dt : 0.0f;
+}
+inline bool tow_left_due(float t) { return t >= kTowLeft; }
+
+// ---- a bay in the tow yard
+// `taken`: which of the yard's bays has a car standing in it. A player's car takes the first free bay (-1: the yard
+// is full - it stands at the yard's gate); an NPC car only while kYardKeepFree bays stay free after it (the players'
+// cars always find room; an NPC car that finds none goes for scrap - it leaves the world, as before).
+constexpr int kYardKeepFree = 2;
+inline int tow_yard_bay(const std::vector<bool>& taken, bool players_car) {
+    int free = 0, first = -1;
+    for (size_t i = 0; i < taken.size(); ++i) if (!taken[i]) { if (first < 0) first = int(i); ++free; }
+    if (first < 0) return -1;
+    if (!players_car && free <= kYardKeepFree) return -1;
+    return first;
+}
+
+}  // namespace vibe::npc

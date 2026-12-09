@@ -1,0 +1,26 @@
+# the tow yard's sidecar (engine/place_package.h; the .col syntax of the places) - from its `at`, game space.
+# Written by tools/towyard/make_towyard.pl. `towbay x y z yaw`: where a towed car is parked (yaw: forward = (sin yaw, -cos yaw));
+# read by vk_engine/places/tow_yard.cpp (the package's own `bay` lines would fill it with parked cars of the loader's).
+box -14.060 0.000 11.940 14.060 2.000 12.060
+box -14.060 0.000 -12.060 -13.940 2.000 12.060
+box 13.940 0.000 -12.060 14.060 2.000 12.060
+box -14.060 0.000 -12.060 -3.940 2.000 -11.940
+box 3.940 0.000 -12.060 14.060 2.000 -11.940
+box -4.090 0.000 -12.090 -3.910 2.500 -11.910
+box 3.910 0.000 -12.090 4.090 2.500 -11.910
+box 4.200 0.000 -11.800 8.000 1.850 -11.640
+box -12.100 0.000 -13.390 -12.000 2.450 -13.290
+box -8.400 0.000 -13.390 -8.300 2.450 -13.290
+pad -14.000 -12.000 14.000 12.000 0.050 0.050
+pad -5.000 -15.200 5.000 -12.000 0.050 0.050
+nograss -14.300 -12.300 14.300 12.300
+nograss -5.000 -15.200 5.000 -12.000
+towbay -11.200 0.050 7.000 3.14159
+towbay -8.000 0.050 7.000 3.14159
+towbay -4.800 0.050 7.000 3.14159
+towbay -1.600 0.050 7.000 3.14159
+towbay 1.600 0.050 7.000 3.14159
+towbay 4.800 0.050 7.000 3.14159
+towbay 8.000 0.050 7.000 3.14159
+towbay 11.200 0.050 7.000 3.14159
+towgate 0.000 0.050 -6.000 3.14159

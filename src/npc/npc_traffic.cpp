@@ -2,6 +2,7 @@
 // (World::Impl's functions of this subject; the struct, its state and the map of the files: npc/npc_impl.h.)
 #include "npc/npc_impl.h"
 #include "npc/officer_scene.h"
+#include "npc/tow_rule.h"
 
 namespace vibe::npc {
 
@@ -1143,6 +1144,24 @@ float World::Impl::traffic(Agent& c, float dt, float& lat_want) {
                 c.round_on = true; c.park_on = true; c.round_st = 0; c.round_fail = 0; c.man_look = 0.0f; c.ov = 0;
                 c.round_key = -1; c.round_at_s = lead ? lead->s : c.s; c.round_s = c.s;
                 if (planner.logging()) { char b[220]; std::snprintf(b, sizeof(b), "[jam] traffic %d at (%.0f, %.0f) stood %.0f s (patience %.2f), no turn here (%s): plans a place off the lane to park", int(&c - agents.data()), double(c.pos.x), double(c.pos.z), double(c.still_t), double(js.patience), turn_no); planner.say(b); }
+                lat_want = c.lat;
+                return 0.0f;
+            }
+        }
+        // THE TOW RULE (2026-12-09, npc/tow_rule.h; the owner: "also tow NPC cars that block the road with people inside and
+        // are stuck"): the head of what stands - no queue close before it, no wreck (that is towed first) - four minutes
+        // in its lane: left as a wreck where it stands (driverless: whoever rides gets out, npc_step.cpp), the recovery
+        // truck takes it to the tow yard. Never the police (route_back has its own way out), never a bus.
+        {
+            TowSeen ts;
+            ts.stood = c.still_t;
+            ts.in_lane = may && c.ov != 1 && !c.turning && !c.round_on && me_v < 0.3f;
+            ts.behind_wreck = lead && lead->forgood && lead_r.gap < 25.0f;
+            ts.behind_queue = lead && !lead->forgood && lead_r.gap < 15.0f;
+            ts.exempt = c.bus || c.cls == Police || c.siren || c.call;
+            if (tow_stuck(ts)) {
+                c.driverless = true; c.speed = 0.0f; c.park_fail = 0;
+                clog << "[tow] traffic " << int(&c - agents.data()) << " stuck in its lane at (" << int(c.pos.x) << ", " << int(c.pos.z) << ") for " << int(c.still_t) << " s, the head of what stands: its people get out, the car is towed\n";
                 lat_want = c.lat;
                 return 0.0f;
             }

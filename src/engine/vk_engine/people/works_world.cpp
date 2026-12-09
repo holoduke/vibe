@@ -215,6 +215,7 @@ void VulkanEngine::works_tick(float dt, float fast) {
                 const bool known = std::find(W.wrecks_told.begin(), W.wrecks_told.end(), id) != W.wrecks_told.end();
                 if (const uint32_t job = M.report_wreck(id, r.pos, r.yaw, r.hl, r.hw, r.look)) { now.push_back(id); if (!known) log::infof("[works] a wreck on the road at (%.0f, %.0f) (view %d) is tow job %u", double(r.pos.x), double(r.pos.z), r.view, job); }
             }
+            tow_yard_scan(1.0f, M, now);      // (2026-12-09: the players' cars left in a lane - places/tow_yard.cpp)
             for (uint32_t id : W.wrecks_told) if (std::find(now.begin(), now.end(), id) == now.end()) M.cancel_wreck(id);
             W.wrecks_told = std::move(now);
         }
@@ -238,6 +239,9 @@ void VulkanEngine::works_tick(float dt, float fast) {
     // (2026-12-05) A WRECK ON A WINCH (the authority's events): out of the NPC world at once; the model lent to it - its
     // dents and all - goes over to the view that shows it on the truck (works_views), and its old view is not drawn again
     for (const W_::Event& e : M.take_events()) {      // (what they do to the ground is worked out from the states, below: the same on a copy)
+        // (2026-12-09, THE TOW YARD: a towed car is parked there - places/tow_yard.cpp; a players' car at once)
+        if (e.what == W_::Event::WreckGone && e.hole != 0) { tow_yard_delivered(e.hole); continue; }
+        if (e.what == W_::Event::WreckTaken && e.hole != 0 && tow_yard_winched(e.hole, int(e.hole) - 1)) continue;
         if (e.what != W_::Event::WreckTaken || !npc_ || e.hole == 0) continue;
         const int view = int(e.hole) - 1;
         const bool out = npc_->tow_wreck(view);

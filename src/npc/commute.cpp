@@ -7,6 +7,7 @@
 #include "npc/manoeuvre.h"
 #include "npc/way_choice.h"
 #include "npc/queue_reroute.h"
+#include "npc/tow_rule.h"
 #include "npc/traffic_centre.h"
 #include "npc/car_kinds.h"
 #include "npc/vehicle_space.h"
@@ -235,10 +236,10 @@ struct Car {
     // on foot - the car stands there, parked, until nobody sees it
     float jl_look = 0.0f, jl_no_turn = 0.0f, jl_no_back = 0.0f, jl_no_park = 0.0f; bool jl_backed = false, abandoned = false, jl_room = false; uint8_t jl_said = 0; uint8_t jl_park_fail = 0, jl_park_try = 0;
     glm::vec3 still_p{0.0f}; float still_t = 0.0f;      // (where it last made two metres, and how long ago)
-    float p_side = 0.0f;                 // on foot: metres right of his walk, going round a vehicle in his way (walk_on_clear)
     // ANOTHER ROUTE OUT OF A LONG QUEUE (npc/queue_reroute.h, step_drive): seconds it has crawled, when it looks again, the
     // routes it took out of a queue on this trip, and the commuter it followed last step (-1: none - the queue's chain)
     float rr_slow = 0.0f, rr_cool = 0.0f; uint8_t rr_n = 0, rr_said = 0; int q_by = -1;
+    float p_side = 0.0f;                 // on foot: metres right of his walk, going round a vehicle in his way (walk_on_clear)
     float backed = 0.0f;                 // metres it has backed up to let somebody on foot by (reset once it drives on)
     bool off_logged = false, wrong_logged = false; float wrong_t = 0.0f;
     // the driver on foot
@@ -1068,8 +1069,8 @@ struct Commute::Impl {
         c.bay = -1; c.present = false; c.phase = Home; c.timer = home_stay(); c.path.reset(); c.next.reset();
         c.p_hidden = true; c.p_in_car = false; c.act = Act::None; c.dead = c.pdead = false; c.v = 0.0f; c.ghost = 0.0f; c.stand = 0.0f;
         c.abandoned = false; c.jl_backed = false; c.jl_room = false; c.jl_no_turn = c.jl_no_back = c.jl_no_park = 0.0f; c.jl_said = 0; c.jl_park_fail = c.jl_park_try = 0;
-        if (count_trip) ++n_trips;
         c.rr_slow = c.rr_cool = 0.0f; c.rr_n = 0; c.q_by = -1;
+        if (count_trip) ++n_trips;
     }
     void start_path(Car& c, std::shared_ptr<Path> P, float s = 0.0f) {
         if (man) { if (c.man_ticket) man->cancel(c.man_ticket); if (c.man.on) man->show(key_of(c), nullptr); }
@@ -1739,8 +1740,8 @@ struct Commute::Impl {
         return false;
     }
     int n_planned = 0, n_plan_fail = 0, n_plan_end = 0, n_rerouted = 0, n_early = 0;
-    int n_chose_wait = 0;                        // (cars that weighed another route against a busy passage's queue and stayed)
     int n_queue_reroute = 0;      // (ANOTHER ROUTE OUT OF A LONG QUEUE)
+    int n_chose_wait = 0;                        // (cars that weighed another route against a busy passage's queue and stayed)
     int n_reassessed = 0, n_joined = 0;          // (plans changed for the direct way while driven; plans begun without a stop)
     static inline const bool kNoReassess = std::getenv("VIBE_NO_REASSESS") != nullptr;      // (VIBE_NO_REASSESS=1: a plan is driven as it was made, and asked standing - for a count without)
     static inline const bool kNoLadder = std::getenv("VIBE_NO_LADDER") != nullptr;      // VIBE_NO_LADDER=1: the jam ladder off (turn / back up / park and walk by patience) - for a count without it
@@ -2269,7 +2270,6 @@ struct Commute::Impl {
                 }
             }
         } else c.turn_early = false;
-        if (c.back_hold > 0.0f) c.back_hold -= dt;
         // ANOTHER ROUTE OUT OF A LONG QUEUE (2026-12-09, npc/queue_reroute.h; the owner: "cars waiting in a long queue still
         // don't plan an alternative route"). Above, a car takes another way only round a place KNOWN closed or busy. Here a
         // car that has stood 25 s (x its driver's patience) in a queue of any cause - or crawled 40 s behind six or more -
@@ -2330,6 +2330,7 @@ struct Commute::Impl {
                 }
             }
         }
+        if (c.back_hold > 0.0f) c.back_hold -= dt;
         if (c.dead || c.back_left > 0.0f || c.back_hold > 0.0f || (c.man_ticket && !c.man_roll) || c.man_again) vt = 0.0f;      // (... or it waits for its plan - standing; one asked while it rolls up is driven up to)
         // (how long since it last made two metres: what "a long while in a queue" is measured by - c.stand runs down
         //  only slowly while a queue creeps)
@@ -2340,8 +2341,8 @@ struct Commute::Impl {
         // what is on the path ahead
         bool held_wreck = false, held_hole = false; float held_hl = 0.0f, held_hw = 0.0f, held_along = 0.0f;
         int held_by = -1; float held_gap = 0.0f; int held_kind = 0; glm::vec3 held_at(0.0f);      // (held_kind: 1 a commuter, 2 another vehicle - the world's, a player's -, 3 somebody on foot)
-        if (c.ghost <= 0.0f) {
         c.q_by = -1;      // (set below to the commuter it follows: ANOTHER ROUTE OUT OF A LONG QUEUE walks the chain)
+        if (c.ghost <= 0.0f) {
             const float range = std::min(14.0f + c.v * 2.5f + c.v * c.v / (2.0f * 2.4f), 140.0f);
             const bool slow_pt = P.pts[path_idx(P, c.s)].v <= kParkV + 0.1f || P.rev;
             const int cx0 = int(std::floor((c.pos.x - range) / kCell)), cx1 = int(std::floor((c.pos.x + range) / kCell));
@@ -2432,8 +2433,8 @@ struct Commute::Impl {
         //  from where they stood - seven at once on the grass, each in the other's way; and asking the queue to back up
         //  car by car - the whole queue stood holding for one another.)
         c.at_hole = held_hole && held_wreck && !c.passing && !P.rev;
-        // A SIREN (npc/vehicle_space.h): an emergency vehicle behind it on its way, or coming toward it - over to
         c.q_by = held_kind == 1 ? held_by : -1;
+        // A SIREN (npc/vehicle_space.h): an emergency vehicle behind it on its way, or coming toward it - over to
         // the right (c.yl) and slowly, stopped once it is close and the car is over; then on again. (Not backing
         // out of a bay, nor where the path is slow: the car park.) It does not STOP while it is still in the siren's
         // way (the ambulance's look met it: in_way) - it rolls on, moving over - nor for a siren that stands itself
@@ -2673,6 +2674,26 @@ struct Commute::Impl {
                     if (ask_park(c, k)) { c.jl_room = false; say("parks off the lane - the driver will walk"); }
                     else { c.jl_no_park = 10.0f; c.jl_park_fail = uint8_t(std::min(255, c.jl_park_fail + 1)); }
                 }
+            }
+        }
+        // THE TOW RULE (2026-12-09, npc/tow_rule.h; the owner: "also tow NPC cars that block the road with people inside and
+        // are stuck"): the HEAD of what stands - held by nothing it follows (the guard, a car of another system across its
+        // way), not behind a queue, not behind a wreck - that has stood four minutes in a lane where it should drive, not
+        // by the rules: its people get out and walk (begin_on_foot), the car is a wreck for the recovery truck, which takes
+        // it to the tow yard. Two that hold each other: the lower number goes. (Out of sight it was taken off the road long
+        // before: the rule matters where somebody sees it.)
+        if (!c.dead && !P.rev && !c.passing && !c.turning && !c.man.on && !c.man_ticket && !c.man_again) {
+            TowSeen ts;
+            ts.stood = c.still_t;
+            ts.in_lane = c.v < 0.2f && v_path > 2.5f && P.pts[path_idx(P, c.s)].v > kParkV + 1.5f;
+            ts.by_rule = c.waiting || held_kind == 3 || (held_kind == 2 && bar_at(held_at));
+            ts.behind_wreck = held_wreck;
+            const bool mutual = held_kind == 1 && held_by >= 0 && size_t(held_by) < cars.size() && cars[size_t(held_by)].q_by == k;
+            ts.behind_queue = !held_wreck && (held_kind == 2 || (held_kind == 1 && (!mutual || held_by < k)));
+            if (tow_stuck(ts)) {
+                char b[220]; std::snprintf(b, sizeof(b), "[tow] commuter %d stuck in its lane at (%.0f, %.0f) for %.0f s, the head of what stands: its people get out, the car is towed", k, double(c.pos.x), double(c.pos.z), double(c.still_t)); log << b << '\n';
+                begin_on_foot(c, k, true);
+                return false;
             }
         }
         // (stood where it should drive: nothing may stand for good - but nothing drives THROUGH anything either.

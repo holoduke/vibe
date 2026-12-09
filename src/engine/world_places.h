@@ -109,7 +109,7 @@ struct Stamp {
 // (2026-12-06: 24 / 48 -> 32 / 96. Home's file had grown to 57 outlines - a `woods` line counts its place's outlines
 //  again - and the farthest places were silently not drawn. tests/test_world_places.cpp asks that home's file fits.)
 constexpr float kGpuStride = 16.0f;       // fill_gpu picks the nearest shapes again when the camera has moved this far (m)
-constexpr int kGpuStamps = 40, kGpuShapes = 104;      // (32 / 96 until 2026-12-07: the beach's shoreface and the car park's north end with the place packages did not fit - shaders/scene_ubo.glsl stamp_* in step)
+constexpr int kGpuStamps = 48, kGpuShapes = 112;      // (40 / 104 until 2026-12-09: the tow yard did not fit with a test's pavilion; 32 / 96 until 2026-12-07: the beach's shoreface and the car park's north end with the place packages did not fit - shaders/scene_ubo.glsl stamp_* in step)
 struct GpuStamps {
     glm::vec4 info{0.0f};                    // x: how many
     glm::vec4 hb[kGpuStamps];                // h (Sink: depth), blend, first shape, shapes

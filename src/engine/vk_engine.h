@@ -50,7 +50,7 @@
 #include "npc/limits.h"         // (npc::kMaxViews. NOT npc/npc.h since 2026-12-03 - forward declarations below; the files that use the NPC world include it)
 
 struct ImFont;      // Dear ImGui (HUD fonts)
-namespace vibe::npc { class World; struct View; struct Obstacle; class VehicleSpace; }
+namespace vibe::npc { class World; struct View; struct Obstacle; class VehicleSpace; class Works; }
 namespace vibe::anim { struct AnimationSet; class CharacterAnimator; struct CharacterAnimationInput; struct AnimTuning; struct WeaponDef; struct SeatExtras; }
 namespace vibe::anim::limb { struct World; }
 
@@ -2939,6 +2939,14 @@ private:
     void      rocket_net_send();                       // (rocket.cpp) ours, to the others: on the button, then every 2 s while it counts or flies
     bool      npc_host_take(int agent, uint32_t taker);              // (jeep.cpp) the authority lets the car go and tells everybody
     bool      npc_car_make(const net::NpcCarTaken& t);               // (jeep.cpp) ... and every machine makes it one of the players' cars
+    void      npc_taken_record(int agent, net::NpcCarTaken& t) const;  // (jeep.cpp) what a taken car's record says of it (kind, look, paint, where it stands)
+    int       car_wire_kind(const JeepState& J) const;                // (jeep.cpp) what kind a players' car is (npc/car_kinds.h; -1 none)
+    // THE TOW YARD (places/tow_yard.cpp, 2026-12-09): the players' cars left in a lane are reported to the recovery
+    // trucks (tow_yard_scan, the authority, every second); a towed car is parked in the yard (tow_yard_winched: a
+    // players' car at once, an NPC car's record kept; tow_yard_delivered: the NPC car made a players' car in a free bay)
+    void      tow_yard_scan(float dt, npc::Works& works, std::vector<uint32_t>& reported);
+    bool      tow_yard_winched(uint32_t wreck, int view);             // true: the wreck was a players' car
+    void      tow_yard_delivered(uint32_t wreck);
     int       npc_service_of(int agent, int& k) const;              // (jeep.cpp) a view that is an ambulance (1) or a quarry lorry (2), its number k; 0 neither
     void      car_work_tick(JeepState& J, float dt, bool driven, bool key = false);   // (jeep.cpp) the vehicle function key (G, Action::Vehicle): an ambulance's siren, a tipper's body; its load
     void      npc_enter_test(InputFrame& in);                       // (jeep.cpp) VIBE_TEST_ENTER=<kind>: to the nearest vehicle of that kind, in, and away

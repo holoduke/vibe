@@ -1,0 +1,19 @@
+# THE TOW YARD - a place package (engine/place_package.h; a working copy: no checksums), made by
+# tools/towyard/make_towyard.pl: a fenced gravel yard with a sign by the road works depot's access road, where the
+# recovery trucks' towed cars are parked (2026-12-09). One model, small: drawn within 700 m. Its behaviour - which
+# car stands in which bay (tow_yard.col `towbay`), the players' cars and the NPC cars towed there - is
+# vk_engine/places/tow_yard.cpp, hooked to the place by its id.
+vibe-place 2
+id tow_yard
+version 1
+places tow_yard.places
+stream main tow_yard.mesh read 700 free 900
+level near draw main:*
+col tow_yard.col
+material gravel 33 1.10 1.04 0.94 tile 2.2
+material white -1 0.88 0.88 0.85
+material steel -2 0.55 0.57 0.58
+material post -2 0.42 0.43 0.45
+material gatepaint -1 0.80 0.58 0.06
+material sign_b -1 0.04 0.12 0.36
+material letters -1 0.92 0.92 0.90

@@ -221,16 +221,17 @@ TEST_CASE("places: a ground shape levels its outline and gives the ground back o
 
 TEST_CASE("places: the shader's list holds all shapes, or the nearest in the file's order", "[places]") {
     std::ostringstream f;
-    for (int i = 0; i < 40; ++i) f << "place p" << i << "\n shape disc " << i * 1000 << " 0 50\n ground flat " << i << " blend 10\n";
+    const int n = kGpuStamps + 16;      // (more than the list holds; the eye in their middle - 2026-12-09: was 40 places, the list 40)
+    for (int i = 0; i < n; ++i) f << "place p" << i << "\n shape disc " << i * 1000 << " 0 50\n ground flat " << i << " blend 10\n";
     Registry R;
     REQUIRE(R.parse(f.str()));
     GpuStamps g;
-    REQUIRE(R.fill_gpu(g, glm::vec2(20000.0f, 0.0f)) == 40 - kGpuStamps);
+    REQUIRE(R.fill_gpu(g, glm::vec2(float(n / 2) * 1000.0f, 0.0f)) == n - kGpuStamps);
     REQUIRE(int(g.info.x) == kGpuStamps);
     float last = -1.0f;
     for (int k = 0; k < kGpuStamps; ++k) {
         REQUIRE(g.hb[k].x > last);                                 // the file's order
-        REQUIRE(std::abs(g.hb[k].x - 20.0f) <= 0.5f * float(kGpuStamps) + 0.5f);      // the nearest to x = 20 km
+        REQUIRE(std::abs(g.hb[k].x - float(n / 2)) <= 0.5f * float(kGpuStamps) + 0.5f);      // the nearest to the eye
         REQUIRE(int(g.hb[k].z) == k);                              // its outline's place in the list
         REQUIRE(g.shape[k].x == g.hb[k].x * 1000.0f);
         REQUIRE(g.round[k].x == 50.0f);
@@ -565,7 +566,7 @@ TEST_CASE("places: home's ground is what it was before the packages' blocks move
     size_t n = 0;
     const uint64_t print = ground_print(R, &n);
     INFO("the ground's print over " << n << " points: " << print << "ull");
-    CHECK(print == 2073456741266315749ull);
+    CHECK(print == 12620106412877264775ull);      // (2026-12-09: + the tow yard, assets/places/tow_yard - on purpose)
     // the files in the other order: the same shapes in the same sequence, the same ground
     REQUIRE(R.stamps().size() == Rr.stamps().size());
     for (size_t i = 0; i < R.stamps().size(); ++i) REQUIRE(R.all()[R.stamps()[i].place].id == Rr.all()[Rr.stamps()[i].place].id);

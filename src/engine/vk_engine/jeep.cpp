@@ -4345,6 +4345,8 @@ glm::vec3 npc_paint_of(uint8_t look, bool police, bool ambulance, int& tex) {
 // from npc::kMaxAgents), an ambulance (npc::Medic::take: its case goes back to the dispatcher) and a quarry
 // lorry (npc::Quarry::take: with its load) are taken the same three steps. Which of the services a view is
 // (`service`): 1 an ambulance (k), 2 a lorry (k), 0 neither. The shuttle bus is not (npc::World::can_take_car).
+int VulkanEngine::car_wire_kind(const JeepState& J) const { return dir_kind(J.dir); }      // (the tow yard: what kind a players' car is - npc/car_kinds.h; -1 none)
+
 int VulkanEngine::npc_service_of(int agent, int& k) const {
     k = -1;
     if (agent < npc::kMaxViews) return 0;
@@ -4371,9 +4373,9 @@ bool VulkanEngine::npc_take_car(float reach) {
         if (agent < 0 || size_t(agent) >= npc_views_.size()) return false;
         const npc::View& v = npc_views_[size_t(agent)];
         if (v.kind != npc::Kind::Car || v.hidden || (v.style & npc::kCarBus)) return false;
+        if (npc::car_locked(v.style)) return false;      // (POLICE CARS ARE LOCKED: npc.h car_locked)
         int k = -1;
         if (const int sv = npc_service_of(agent, k); sv != 0) {
-        if (npc::car_locked(v.style)) return false;      // (POLICE CARS ARE LOCKED: npc.h car_locked)
             if (sv == 1 && !medic_->sim->replica()) return medic_->sim->can_take(k);
             if (sv == 2 && !quarry_->sim->replica()) return quarry_->sim->can_take(k);
             if (sv == 3 && !works_->sim->replica()) return works_->sim->can_take(k);
@@ -4425,8 +4427,6 @@ bool VulkanEngine::npc_take_car(float reach) {
             const float dd = glm::distance(eye, a + (b - a) * u);
             if (dd < bd) { bd = dd; best_bus = agent; best = -1; }
         }
-    if (best < 0 && best_bus < 0) return false;
-    // (not when one of the players' own cars is nearer: that one is meant)
     // (POLICE CARS ARE LOCKED: a police car nearer than anything that can be taken - and than the players' own cars -
     //  says so instead of nothing happening)
     {
@@ -4446,13 +4446,14 @@ bool VulkanEngine::npc_take_car(float reach) {
             if (!own_nearer) { hud_notice("POLICE VEHICLE - LOCKED", 2.5f); log::infof("[jeep] a police car: locked"); return false; }
         }
     }
+    if (best < 0 && best_bus < 0) return false;
+    // (not when one of the players' own cars is nearer: that one is meant)
     for (const JeepState* c : jeep_all_)
         if (c->posed && glm::distance(player_.eye_position(), glm::vec3(c->st.body[3]) + glm::vec3(0.0f, 1.0f, 0.0f)) < bd) return false;
     const int agent = best_bus >= 0 ? best_bus : npc_cars_[size_t(best)].agent;
     int sk = -1;
     const int sv = npc_service_of(agent, sk);
     // (a client never numbers a car itself, even while its copy of the world is not the host's yet - the moment after
-    if (v.kind == npc::Kind::Car && npc::car_locked(v.style)) return false;      // (POLICE CARS ARE LOCKED - a client's ask too)
     //  joining: the number would be the host's for another car. A CAR'S KEY)
     const bool authority = (sv == 1 ? !medic_->sim->replica() : sv == 2 ? !quarry_->sim->replica() : sv == 3 ? !works_->sim->replica() : !replica) &&
                            !(net_ && net_->role() == net::Role::Client);
@@ -4466,18 +4467,15 @@ bool VulkanEngine::npc_take_car(float reach) {
     return false;                                              // (not ours yet: the host's answer puts us in it)
 }
 
-// The authority's part. `taker`: the player who gets in (this machine's id, or a client's).
-bool VulkanEngine::npc_host_take(int agent, uint32_t taker) {
-    if (!npc_ || npc_cars_.empty() || jeep_all_.size() >= size_t(net::kMaxCars) || jeep_all_.size() < 4) return false;
-    if (agent < 0 || size_t(agent) >= npc_views_.size()) return false;
-    int sk = -1;
-    const int sv = npc_service_of(agent, sk);
-    if (sv == 1 ? (medic_->sim->replica() || !medic_->sim->can_take(sk)) : sv == 2 ? (quarry_->sim->replica() || !quarry_->sim->can_take(sk)) : sv == 3 ? (works_->sim->replica() || !works_->sim->can_take(sk))
-                : (npc_->replica() || agent >= npc::kMaxViews || !npc_->can_take_car(agent))) return false;
-    const npc::View v = npc_views_[size_t(agent)];              // (before it is let go: that moves it away)
-    net::NpcCarTaken t;
-    t.agent = uint16_t(agent); t.car = uint8_t(jeep_all_.size()); t.look = v.look; t.kind = uint8_t(npc::car_kind(v.look));
-    t.p[0] = v.pos.x; t.p[1] = v.pos.y; t.p[2] = v.pos.z; t.yaw = -v.yaw; t.taker = taker;
+// What a taken car's record says of it - its kind on the wire, look, paint, where its body stands - from its view and
+// the model it is shown with (npc_host_take; the tow yard keeps a towed NPC car by the same record: places/tow_yard.cpp).
+// t.car and t.taker are the caller's.
+void VulkanEngine::npc_taken_record(int agent, net::NpcCarTaken& t) const {
+    t = net::NpcCarTaken{};
+    if (agent < 0 || size_t(agent) >= npc_views_.size()) return;
+    const npc::View v = npc_views_[size_t(agent)];
+    t.agent = uint16_t(agent); t.look = v.look; t.kind = uint8_t(npc::car_kind(v.look));
+    t.p[0] = v.pos.x; t.p[1] = v.pos.y; t.p[2] = v.pos.z; t.yaw = -v.yaw;
     if (v.style & npc::kCarBus) t.kind = uint8_t(npc::kBus);      // (the shuttle: its own car model, bus_model_)
     if ((v.style & npc::kCarPolice) && v.kind == npc::Kind::Car) t.paint |= net::kTakenPolice;      // (its paint is decided here, once: npc_car_make)
     // (the model it is shown with here says what kind it is: the look only asks for one)
@@ -4494,6 +4492,21 @@ bool VulkanEngine::npc_host_take(int agent, uint32_t taker) {
             // (where its body stands now - on its wheels, on the ground - rather than its lane's centre line)
             const glm::vec3 p(c.car->st.body[3]); t.p[0] = p.x; t.p[1] = p.y; t.p[2] = p.z;
         }
+}
+
+// The authority's part. `taker`: the player who gets in (this machine's id, or a client's).
+bool VulkanEngine::npc_host_take(int agent, uint32_t taker) {
+    if (!npc_ || npc_cars_.empty() || jeep_all_.size() >= size_t(net::kMaxCars) || jeep_all_.size() < 4) return false;
+    if (agent < 0 || size_t(agent) >= npc_views_.size()) return false;
+    int sk = -1;
+    const int sv = npc_service_of(agent, sk);
+    if (sv == 1 ? (medic_->sim->replica() || !medic_->sim->can_take(sk)) : sv == 2 ? (quarry_->sim->replica() || !quarry_->sim->can_take(sk)) : sv == 3 ? (works_->sim->replica() || !works_->sim->can_take(sk))
+                : (npc_->replica() || agent >= npc::kMaxViews || !npc_->can_take_car(agent))) return false;
+    const npc::View v = npc_views_[size_t(agent)];              // (before it is let go: that moves it away)
+    if (v.kind == npc::Kind::Car && npc::car_locked(v.style)) return false;      // (POLICE CARS ARE LOCKED - a client's ask too)
+    net::NpcCarTaken t;
+    npc_taken_record(agent, t);
+    t.car = uint8_t(jeep_all_.size()); t.taker = taker;
     if (sv == 3 && sk >= 2 * npc::Works::kTeams + npc::Works::kTows) {      // (a roller: its own wire kind; where it stands is the works' - its view is its driver's)
         const size_t team = size_t(sk - 2 * npc::Works::kTeams - npc::Works::kTows);
         if (!g_roller_model || team >= works_->units.size()) return false;
@@ -4776,6 +4789,11 @@ void VulkanEngine::npc_enter_test(InputFrame& in) {
         std::sscanf(spec, "%31[^,],%d,%f,%d", k, &at, &throttle, &drive_n);
         kind = k[0] ? k : "car";
     }
+    if (phase == 5) {      // (police: the picture with the notice on screen)
+        in.fwd = in.back = in.left = in.right = in.jump = false; in.move_x = in.move_y = 0.0f;
+        if (int(frame_number_) >= t0 + 20 && pending_screenshot_path_.empty()) { pending_screenshot_path_ = std::getenv("VIBE_TEST_ENTER_SHOT"); phase = 4; }
+        return;
+    }
     if (phase >= 4) return;
     const float half = game::Player::kHalfExtents.y;
     auto put = [&](glm::vec3 feet) {
@@ -4789,17 +4807,14 @@ void VulkanEngine::npc_enter_test(InputFrame& in) {
         const npc::View& v = npc_views_[i];
         if (v.kind != npc::Kind::Car || v.hidden) return false;
         int k = -1;
-    if (phase == 5) {      // (police: the picture with the notice on screen)
-        in.fwd = in.back = in.left = in.right = in.jump = false; in.move_x = in.move_y = 0.0f;
-        if (int(frame_number_) >= t0 + 20 && pending_screenshot_path_.empty()) { pending_screenshot_path_ = std::getenv("VIBE_TEST_ENTER_SHOT"); phase = 4; }
-        return;
-    }
         const int sv = npc_service_of(int(i), k);
         if (kind == "bus") return (v.style & npc::kCarBus) != 0;
         if (v.style & npc::kCarBus) return false;
         if (kind == "ambulance") return sv == 1;
         if (kind == "tipper") return sv == 2;
         if (kind == "commuter") return i >= size_t(npc::kMaxAgents) && i < size_t(npc::kMaxViews) && v.pose == npc::Pose::Park;
+        if (kind == "police") return i < size_t(npc::kMaxAgents) && npc::car_locked(v.style);
+        if (npc::car_locked(v.style)) return false;
         return i < size_t(npc::kMaxAgents);
     };
     if (phase == 0) {
@@ -4813,8 +4828,6 @@ void VulkanEngine::npc_enter_test(InputFrame& in) {
         }
         if (best < 0) { if (int(frame_number_) == at) log::infof("[enter] no %s that stands yet - waiting", kind.c_str()); if (int(frame_number_) > at + 1800) fail("none stood anywhere"); return; }
         target = best; t0 = int(frame_number_);
-        if (kind == "police") return i < size_t(npc::kMaxAgents) && npc::car_locked(v.style);
-        if (npc::car_locked(v.style)) return false;
         const npc::View& v = npc_views_[size_t(best)];
         const glm::vec3 left(-std::cos(v.yaw), 0.0f, -std::sin(v.yaw));
         glm::vec3 p = v.pos + left * 9.0f;
@@ -4859,6 +4872,13 @@ void VulkanEngine::npc_enter_test(InputFrame& in) {
         const bool used = jeep_use();
         log::infof("[enter] %s: at the door of view %d (%s) at (%.1f, %.1f, %.1f): use -> %d, players' cars %zu -> %zu, getting in %d", kind.c_str(), target, J.dir.c_str(),
                    door.x, door.y, door.z, int(used), cars, jeep_all_.size(), int(car_entry_busy()));
+        if (kind == "police") {      // (POLICE CARS ARE LOCKED: it must stay the world's)
+            if (jeep_all_.size() == cars && !jeep_driving() && !car_entry_busy()) log::infof("[enter] OK police: locked - view %d is still the world's, nobody got in", target);
+            else fail("a police car was taken");
+            if (const char* shot = std::getenv("VIBE_TEST_ENTER_SHOT")) { phase = 5; t0 = int(frame_number_); (void)shot; }      // VIBE_TEST_ENTER_SHOT=<path.png>: (VIBE_TEST_ENTER=police) a picture 20 frames after Use was pressed at the police car
+            else phase = 4;
+            return;
+        }
         if (jeep_all_.size() == cars && !jeep_driving()) { fail("not taken (it moved, or is not takeable)"); return; }
         phase = 2; t0 = int(frame_number_);
         return;
@@ -4872,13 +4892,6 @@ void VulkanEngine::npc_enter_test(InputFrame& in) {
                        jeep_->entry_variant, double(jeep_->tune.mass), jeep_->tune.gears.size(), jeep_->tune.cage ? "driven by its cage" : "rigid");
             phase = 3;
         } else if (int(frame_number_) > t0 + 900) fail("never got to the wheel");
-        if (kind == "police") {      // (POLICE CARS ARE LOCKED: it must stay the world's)
-            if (jeep_all_.size() == cars && !jeep_driving() && !car_entry_busy()) log::infof("[enter] OK police: locked - view %d is still the world's, nobody got in", target);
-            else fail("a police car was taken");
-            if (const char* shot = std::getenv("VIBE_TEST_ENTER_SHOT")) { phase = 5; t0 = int(frame_number_); (void)shot; }      // VIBE_TEST_ENTER_SHOT=<path.png>: (VIBE_TEST_ENTER=police) a picture 20 frames after Use was pressed at the police car
-            else phase = 4;
-            return;
-        }
         return;
     }
     // phase 3: away

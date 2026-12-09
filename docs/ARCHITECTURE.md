@@ -9977,3 +9977,23 @@ can fetch their car from it".
   **The traffic of the course** (`npc_traffic.cpp`) has no goal - it drives the loop - so it is not re-routed; the
   police off the course and the services (ambulances, lorries, works) already plan again from where they stand.
   Hook `VIBE_NO_REROUTE=1`: off.
+- **The tow yard and the tow rules** (`npc/tow_rule.h`, tests `[tow]`; `vk_engine/places/tow_yard.cpp`; the place
+  `assets/places/tow_yard/`, made by `tools/towyard/make_towyard.pl`): a fenced gravel yard with a blue "TOW YARD" sign,
+  world x 1510..1538, z 2031..2055 (centre 1524, 2043), just south of the road works depot's access road and west of its
+  gate - the depot's two recovery trucks (`npc/works.h Tow`) do the towing. What becomes a wreck for them:
+  - **an NPC car stuck in its lane with its people in it**: 240 s standing in a lane where it should drive, not by the
+    rules, and the HEAD of what stands (not behind a standing queue, not behind a wreck; police, buses, sirens exempt):
+    `tow_stuck`. Commuters (`commute.cpp` "THE TOW RULE": its people get out and walk, `begin_on_foot`) and the course's
+    traffic (`npc_traffic.cpp`: `driverless`, its people put out) - both then are the wrecks the trucks already fetch.
+  - **a players' car left in a lane**: nobody in it, standing in a road lane (`highway::nearest` within the paved
+    width), every player more than 150 m away, for 120 s (`tow_left_clock`; `tow_yard_scan`, the authority, every
+    second from `works_tick`). Its wreck id is `0x40000000 + its number`. A player back within 150 m before the winch
+    has it: the job is called off.
+  At the winch (`WreckTaken`) a players' car is put in the first free bay of the yard at once (`car_settle`; the truck
+  carries a stand-in of its kind back to the DEPOT, not into the yard) and "YOUR CAR WAS TOWED TO THE TOW YARD" shows; an
+  NPC car's record is kept and, when the truck is back (`WreckGone`), it is made a players' car in a free bay (the record
+  and event of a car taken from the traffic: `npc_car_make` + `pack_taken`, so every machine has it) while two bays stay
+  free for the players (`tow_yard_bay`), else scrapped. Cars in the yard are ordinary players' cars: they stay, and
+  anyone gets in and drives out. The bays are the sidecar's `towbay x y z yaw` lines (8), `towgate` the spot used when
+  all are full. Hooks: `VIBE_TOW_LEFT=<s>`, `VIBE_TOW_AWAY=<m>` (tests). The terrain shader's ground-shape list grew to
+  48 stamps / 112 shapes (`world_places.h kGpuStamps`, `scene_ubo.glsl` in step) so the yard's two blocks fit.
