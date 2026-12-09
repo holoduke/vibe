@@ -4,3 +4,7 @@ outfit bar 1.000
 tint top 0.720 0.720 0.700 0.700 0.690 0.640   # bar_shirt
 tint bottom 0.030 0.030 0.035 0.220 0.190 0.130   # bar_shorts
 tint third 0.022 0.022 0.024 0.035 0.030 0.030   # bar_apron
+outfit bar_bib 0.500
+tint top 0.720 0.720 0.700 0.700 0.690 0.640   # bar_shirt
+tint bottom 0.030 0.030 0.035 0.220 0.190 0.130   # bar_shorts
+tint third 0.022 0.022 0.024 0.035 0.030 0.030   # bar_apron

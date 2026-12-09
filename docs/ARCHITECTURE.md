@@ -8312,6 +8312,117 @@ follow the body, and the first step from "an outfit is an identity" to "any body
   the large-busted bodies; in the game the shirt's lower hem follows the thighs when sitting; one outfit per body is
   draped over ONE set of under garments (`$MADE/<outfit>/`); no bib apron.
 
+## Made garments, round 3: a real collar, the armpit, a bib apron, buttons (2026-12-09, agent "cloth3")
+The owner on round 2: put them in, and fix the rest - the collar's back edge was ragged, the open front pleated with a dark
+smudge, the armpit tore with the arms up, the sleeve's underside lay in the ribs with the arms hanging.
+- **Files** (`tools/character/garments/`): `sew.py` (most of this round), `patterns/fitted_shirt.json` (ring, collar, armpits,
+  variants `rolled` and `long`, buttons), new `patterns/bib_apron.json`, `wardrobe.json` / `wardrobe.py` (a garment's
+  `"variant"`, outfits `bar_bib` and `shirt_rolled`), `pose_sheet.py` (`--close armpit`). No engine change, no shader change.
+- **THE RAGGED COLLAR'S CAUSE** (and round 2's "uneven back edge", and the smudge at the open front): the finish sets every
+  vertex "no closer to the skin than the gap" - against the BODY's mesh alone. That mesh ends in an open rim at the base
+  of the neck, under the head mesh's skin. A collar vertex beside the neck has that buried rim as its nearest point of
+  the body, reads as "inside" it, and was set ONTO the rim - under the skin, a few centimetres from where it was laid.
+  The fall's edge zigzagged, single triangles of it dived into the shirt, and at the open front skin showed between the
+  collar's ends (the brown patch: skin in shade, not a shadow fault and not an inside face). Now every skin test in the
+  finish asks the body and the head TOGETHER and takes the nearer (`skin_sd`; `tree_head`): the gap pass, the crumple
+  pass, the armpits, the hanging-arms pass, the pass after the smoothing.
+- **The collar** (`"lay": "stand"`, rewritten): a GRID over (the way along the neckline, the way from it) instead of a
+  nearest point per vertex. A column every 4 mm of neckline: its seam point, its direction away from the neck's axis, the
+  stand up the neck to 7 mm off it (never out past the neckline, `stand` cm high at the back and the sides and
+  `stand_front` of that at the centre front), then the fall MARCHED down that column's plane - over the fold, then along
+  the cloth and the body `fall_off_mm` off them (a step goes along the surface and is then set off it; set off first and
+  made whole again, a column stalled where the chest slopes forward), never in through its own stand, and at the front
+  ends out to the side (`spread`: the points lie apart on the fronts). The grid is evened out along the neckline (less
+  toward the front ends, where the columns fan out), set clear of the cloth as an envelope (a point moves at least as far
+  as the mean of the columns round it), and a vertex takes its place from it. Every vertex of the collar takes the SKIN
+  WEIGHTS of the seam point it stands over (nearest points gave the fall a clavicle here and the spine there).
+  Laid panels (collar, strap, patches) are left alone by the later passes that even cloth out.
+- **The neck ring** (`"ring": "front" | "back"` on the neckline's edges; pattern keys `ring_off_mm`, `neck_smooth`,
+  `neck_unfold`). Round 2 anchored two corners; the neckline hung in a swag between them, the fronts pleated under it.
+  Now the WHOLE neckline is led, as the seams close, to a ring round the neck's base and held there: from the shoulder's
+  high point (the `top` rule at `nk_w`) to the centre front / the nape at the PATTERN'S heights (new measurements `nk_w`,
+  `z_nk`; the pattern draws `y_hps = z_nk`, the centre front 6.5 cm under it). `ring_curve`: rays from a point inside the
+  neck through the skin, their slope going from the one that meets the shoulder point to the one that meets the centre
+  line (a cone; a plane through the shoulder points cuts 12 cm wide of the neck - the collar bones lie in it). Then "ROUND
+  THE NECK": the cloth within `neck_smooth` cm of the ring is evened out - how far it stands off the body, not where it
+  lies along it (so the print stays; a few free passes first take folds out) - and seams the simulation left open are
+  closed before anything is laid on the cloth.
+  The neck's base is a saddle: no flat pattern has both the ring's length and its heights. Tried, in this order, and why
+  each went: a neck drafted to the ring's LENGTH (the front pulled up into a dent under the top button, the back into a
+  tent between the shoulder blades); the same with the hem let down (a cowl); a ring only set after the drape (the pleats
+  stay); heights true and the edge left 25 - 60 % short (it is stretched along the ring, which shows nowhere - it is under
+  the collar - but the cloth round it is pulled onto the skin: hence "ROUND THE NECK"). The last is what is in.
+- **The armpit** - three causes, three fixes. (1) TOO MANY JOINTS: the body's skin hangs on twist and corrective joints
+  too; the game keeps four a vertex, and a cloth vertex between trunk and arm spread over seven kept another four than
+  its neighbour. Every joint is folded into the nearest of the main chain above it before the weights are evened out
+  (spine, neck, clavicle, upper arm, forearm, hand, thigh, calf, foot - cloth does not need the twist). (2) ONE NEAREST
+  POINT: a sleeve vertex that hung nearer the ribs took the trunk's weights and its neighbour the arm's. Weights are now a
+  FIELD: the mean of the 24 body vertices round the cloth vertex, each by how little farther it is than the nearest; round
+  the underarm points (`"armpits"`) evened out a further 30 passes. (3) CRUMPLES: the sleeve's cap eased into the armhole
+  lies folded, 13 mm edges 2 mm long; any move unfolds them and reads as "stretched 15 x". Where an edge is under 0.4 of
+  its pattern length the cloth is evened out (`"uncrumple"`, on by default) and round the underarm points 16 more passes.
+  The armhole is 3 cm under the armpit (3.5).
+- **Arms hanging** (`"hang_fix": degrees`): the garment and the body are taken to that pose by their own weights, what is
+  closer to the body there than the gap is set outside it (the move shared with the cloth round it), and the garment is
+  taken back. Draping with the arms lower was not needed.
+- **Buttons as geometry** (`"button_geo"`): every button of an overlay list becomes an 8-sided disc with a rim, a patch on
+  the fronts, in the nearest level only (22 triangles each; 154 on a shirt); its uv is its place in the placket's cell, so
+  the tile's drawn button lies on it, and it is put at the same share of the placket as the reference draft has it (the
+  tile is drawn once, for the reference body). Farther levels show the drawn button.
+- **The bib apron** (`bib_apron.json`): the bar apron's pinned band, tails and bow; an apron to mid thigh; a bib from the
+  band to the upper chest whose top corners are anchored on the body; and a NECK STRAP laid along a path (`"lay": "path"`,
+  `"from"` / `"to"`): from one corner over the shoulder beside the neck, round the back of the neck and down to the other,
+  over the shirt and its collar (what is worn under it is read from `--over`).
+- **Sleeves**: variant `rolled` (to above the elbow with a 4.5 cm band) drapes and is worn. Variant `long` (to the wrist,
+  6 cm cuff) is DRAFTED AND DRAPED BUT NOT USABLE: the cast's arms are made bent about 35 degrees at the elbow, and between
+  the elbow and the cuff the sleeve closes over the forearm instead of round it. Done for it and kept: the sleeve is laid
+  round the arm's two lines (`Frame.lower`), every row on a circle of its own width (`"taper"`), the whole cuff pinned on
+  the wrist (`anchor_cm` / `anchor_up` are expressions now; new measurement `forearm`). What it still needs: the under-arm
+  seam closed in the pattern (a tube laid round the arm, no seam to sew there) or the arm straightened for the drape.
+- **`sew.py` besides**: `SEW_CACHE=<file.npy>` keeps the simulated cloth for work on the finish; `SEW_DEBUG` prints the
+  collar's columns and how far its fall lies off the cloth after each pass; `"taper"`, `"seg1"`, `"uv_of"`, `"level0"`
+  on panels; "outside what is worn under it" runs again after the passes that even cloth out (a hem went back in under
+  the shorts' band).
+- **Measured** (pose_sheet.py, level 0, round 2 -> round 3; nadia, cole, harper, mateo, zuri):
+  vertices in the body, arms hanging 138 / 153 / 172 / 95 / 172 -> 48 / 31 / 50 / 25 / 43 (deepest 19 - 35 mm -> 15 - 26);
+  triangles over 1.5 x, arms hanging 60 / 140 / 49 / 82 / 93 -> 14 / 33 / 11 / 17 / 28; arms up (105 degrees over the made
+  pose) 486 / 718 / 499 / 487 / 597 -> 376 / 461 / 386 / 477 / 396, the worst 31 / 19 / 16 / 34 / 22 x -> 6.8 / 8.6 / 11.5 /
+  9.9 / 10.0 x. What is left with the arms up is the turn itself: an edge between a vertex that goes with the arm and one
+  that stays grows by 1.6 x its distance from the shoulder joint whatever the weights - the body's own skin does it too.
+  WORSE: as made 12 - 30 vertices lie in the body (round 2: 4 - 14; up to 20 mm) - the price of the passes that even cloth
+  out; the cook's `"under"` rule leaves the skin under the shirt out, so it does not show.
+- **The outfits now** (the cooked COPY `mh_raw/_cooked/people_mh_cloth3`, tiles `_tiles_cloth3`): the five of round 2
+  cooked again with the fixed shirt; nadia has a second further outfit `bar_bib` (shorts, blouse, bib apron; weights own 0,
+  bar 1, bar_bib 0.5 - one bartender, so the hash picks ONE of the two for good); walter has `shirt_rolled` (rolled
+  sleeves, palette `shirt`, over his own trousers; own 1, outfit 0: cooked, NOT worn - see "Not good yet"). Shirt at level 0 / 1 / 2: 5 520 - 5 690 / 1 500 / 400
+  triangles with the buttons; the bib apron 2 990 / 800 / 240. Two new tiles (fitted_shirt_rolled.plain 1024, bib_apron
+  512): the wardrobe atlas is at 65.7 of 67.1 M texels - ONE more 1024 tile fits; the second wardrobe atlas is due.
+- **Cooked with sway** (main's 9c493ba9; no `--no-sway`): every outfit here has its `mh_<who>_body_<outfit>.sway` - the shirt's
+  tail is a free hem (8 chains, 10 - 11 bones, 400 - 500 free vertices, the longest 15 - 16 cm), the bib apron a skirt
+  below 0.99 m (6 chains, 10 bones, 854 vertices), the shorts rigid. The cook finds this by its own rules from the mesh;
+  nothing in the patterns says it yet.
+- **For secondary motion** (the "sway" work): FREE - the shirt's tail (below the waist; the cook's weights there are the
+  pelvis's and the thighs'), a short sleeve's hem and band, the apron's skirt below the band (both aprons), the tie's two
+  tails and the bow's loops, the collar's points (a little). HELD - the collar's stand and fall along the neckline, the
+  yoke and shoulders, the armhole, the placket and buttons, the chest pocket, the aprons' band, the bib's top edge and the
+  neck strap, the shorts' waistband.
+- **A player body with further outfits** - not built; it is not a small change. A player's look is `people_mh_player_look`
+  (first outfit, fixed colours); another outfit needs (1) a setting and a place in the menu, (2) the choice sent to the
+  other machines with the player's state (a protocol bump - an NPC's outfit is a hash, a player's is a choice), (3)
+  outfits cooked for the two player identities (`mh0_man`, `mh1_woman` have none), (4) a look at the first-person arms
+  (a sleeve's band at the eye).
+- **Not good yet**: IN THE GAME walter's rolled shirt shows a hand's width of skin on both shoulders beside the collar when
+  he shrugs in a laugh (the cloth there lies 6 mm off the skin and its weights are not the skin's; a few specks at the
+  same place on cole) - why the cook's `"under"` rule keeps that skin was not found; his outfit's weight is 0 until it is.
+  On the bartender's back the shirt is streaked dark in the bar's shade (not looked into: the traced copy is the
+  coarsest level and the shirt now lies closer to the body). The long sleeve (above); the shirt hugs a muscular back and chest round the neck (the range of "ROUND
+  THE NECK" stands 6 - 17 mm off the skin: the hollow between the shoulder blades shows through); the top button is drawn
+  a little tall where the cloth was unfolded; a fold over the apron's band on the bartender's belly; the armhole seam is
+  2 - 3 cm open after the drape on the women (the ring draws the shoulder seam's end in; closed by the weld); arms up
+  the armpit still stretches (above); the strap lies ON the collar at the nape, not under it; sitting, the tail and the
+  aprons still go with the thighs. On this PC a stray folder `C:\192.168.2.74` (a copy of `assets`, 2.1 GB, a mistyped
+  network path) could not be removed by the agent: delete it by hand.
+
 ## Calm talk (2026-12-08, agent "calm")
 
 The owner: "when people talk, don't let the arms move so erratically. Do it like the reference RPG's dialogue scenes. Calm

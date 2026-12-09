@@ -7,6 +7,10 @@
             "gap_mm": 5, "thick_mm": 2.5, "sew_force": 2.0, "air": 3.0, "friction": 2.0, "sew_force_end": 150},
  "weight_smooth": 8,
  "collide_over": false,
+ "hang_fix": 10,
+ "neck_smooth": 17,
+ "ring_off_mm": [7, 17, 12],
+ "armpits": ["sleeve_l.under_f", "sleeve_r.under_f"],
  "lods": [5600, 1500, 400],
  "vars": [
   ["ease", "12"],
@@ -16,11 +20,11 @@
   ["ww", "(max(waist, belly - 7) + 9 + 4 * female) / 4"],
   ["hw", "(max(hip, belly) + 11) / 4"],
   ["y_hem", "z_crotch + 5"],
-  ["y_arm", "z_armpit - 3.5"],
+  ["y_arm", "z_armpit - 3.0"],
   ["shx", "shoulder / 2 + 0.5"],
   ["y_sht", "z_sh + 0.5"],
-  ["nw", "nk_half + 1.4"],
-  ["y_hps", "z_hps + 0.5"],
+  ["nw", "nk_w"],
+  ["y_hps", "z_nk"],
   ["y_w", "z_waist"],
   ["y_d", "max(min(z_chest - 4, y_arm - 5), y_w + 4)"],
   ["dw", "female * min(max((chest - underbust - 6) * 0.3, 1.0), 2.8)"],
@@ -28,13 +32,20 @@
   ["x_d", "ww + (cwf - ww) * kd"],
   ["x_db", "ww + (cwb - ww) * kd"],
   ["xa", "cwf * 0.42 + 3"],
-  ["y_fn", "y_hps - 7.5 - 0.1 * front_extra + 1.2 * female"],
+  ["y_fn", "y_hps - 6.5"],
   ["y_hf", "y_hem - front_extra * (1 - 0.45 * female)"],
   ["y_hb", "y_hem - 0.6 * back_extra"],
   ["ch", "8"],
-  ["sl", "9"]
+  ["sl", "9"],
+  ["cb", "3.0"],
+  ["au", "4"],
+  ["ac", "2.5"]
  ],
- "variants": {"long": {"vars": {"sl": "uparm * 1.72"}}},
+ "variants": {
+  "long": {"about": "Sleeves to the wrist with a 6 cm cuff.", "vars": {"sl": "uparm + forearm - 11", "cb": "6.0", "au": "9.5", "ac": "13"}},
+  "rolled": {"about": "Sleeves rolled up to above the elbow: a thick 4.5 cm band.", "vars": {"sl": "uparm * 0.72", "cb": "4.5", "au": "6"}}
+ },
+ "button_geo": {"overlay": "buttons", "uv_of": "placket", "on": ["front_l", "front_r"], "lift": 0.45, "sides": 8, "rim": 0.12},
  "panels": [
   {"name": "front_l", "mirror": "front_r", "place": {"plane": "front", "margin": 3},
    "outline": [
@@ -46,8 +57,8 @@
     {"p": ["x_d", "y_d"], "edge": "side_hi"},
     {"p": ["cwf", "y_arm"], "edge": "arm", "c": ["shx - 3 - 1.8 * female", "y_arm + 2.5"]},
     {"p": ["shx", "y_sht"], "edge": "shoulder"},
-    {"p": ["nw", "y_hps"], "edge": "neck", "anchor": "top", "c": ["nw", "y_fn"]},
-    {"p": [0, "y_fn"], "edge": "cf", "anchor": "front", "anchor_cm": 2.0}
+    {"p": ["nw", "y_hps"], "edge": "neck", "anchor": "top", "ring": "front", "c": ["nw", "y_fn"]},
+    {"p": [0, "y_fn"], "edge": "cf"}
    ]},
   {"name": "back", "place": {"plane": "back", "margin": 3},
    "outline": [
@@ -58,7 +69,7 @@
     {"p": ["x_db", "y_d"], "edge": "side_hi_p"},
     {"p": ["cwb", "y_arm"], "edge": "arm_p", "c": ["shx - 2.5", "y_arm + 2"]},
     {"p": ["shx", "y_sht"], "edge": "sh_p"},
-    {"p": ["nw", "y_hps"], "edge": "neck", "c": [0, "y_hps - 4"], "anchor": "top"},
+    {"p": ["nw", "y_hps"], "edge": "neck", "c": [0, "y_hps + 2.4"], "anchor": "top", "ring": "back"},
     {"p": ["-nw", "y_hps"], "edge": "sh_m", "anchor": "top"},
     {"p": ["-shx", "y_sht"], "edge": "arm_m", "c": ["-(shx - 2.5)", "y_arm + 2"]},
     {"p": ["-cwb", "y_arm"], "edge": "side_hi_m"},
@@ -73,23 +84,23 @@
     ["hf", "bf * kk"],
     ["hb", "bb * kk"]
    ],
-   "place": {"wrap": "arm_l", "centre": 0, "circ": "bf + bb", "margin": 2.0, "y0": "ch", "z0": -9},
+   "place": {"wrap": "arm_l", "centre": 0, "circ": "bf + bb", "margin": 2.0, "y0": "ch", "z0": -9, "taper": true},
    "outline": [
     {"p": ["-hf", "-sl"], "edge": "hem_f", "hem": 1.5},
-    {"p": [0, "-sl"], "edge": "hem_b", "hem": 1.5, "anchor": "limb", "anchor_up": 4, "anchor_cm": 2.5},
+    {"p": [0, "-sl"], "edge": "hem_b", "hem": 1.5, "anchor": "limb", "anchor_up": "au", "anchor_cm": "ac"},
     {"p": ["hb", "-sl"], "edge": "under_b"},
     {"p": ["bb", 0], "edge": "cap_b", "c": ["bb * 0.5", "ch"]},
     {"p": [0, "ch"], "edge": "cap_f", "c": ["-bf * 0.5", "ch"]},
     {"p": ["-bf", 0], "edge": "under_f"}
    ]},
-  {"name": "collar", "lay": "stand", "stand": 2.8,
+  {"name": "collar", "lay": "stand", "stand": 2.8, "stand_front": 0.45, "fall_off_mm": 7,
    "about": "A shirt collar: y 0 the neckline, up to `stand` the stand, beyond it the fall (folded over); x along the neckline from the right front to the left front.",
    "vars": [
     ["Lf", "L('front_l.neck')"],
     ["Lb", "L('back.neck')"],
     ["Lh", "Lf + Lb / 2"],
     ["cs", "2.8"],
-    ["ff", "6.0"],
+    ["ff", "5.6"],
     ["fk", "4.4"]
    ],
    "place": {"flat": [0, "nk_y", "z_hps + 6"]},
@@ -98,10 +109,10 @@
     {"p": ["-Lb / 2", 0], "edge": "nk_b"},
     {"p": ["Lb / 2", 0], "edge": "nk_l"},
     {"p": ["Lh", 0], "edge": "end_l"},
-    {"p": ["Lh", "cs"], "edge": "pt_l", "hem": 0.3},
-    {"p": ["Lh - 1.2", "cs + ff"], "edge": "fall_l", "hem": 0.3, "c": ["Lh * 0.45", "cs + fk"]},
+    {"p": ["Lh", "cs"], "edge": "pt_l"},
+    {"p": ["Lh - 3.2", "cs + ff"], "edge": "fall_l", "hem": 0.3, "c": ["Lh * 0.45", "cs + fk"]},
     {"p": [0, "cs + fk"], "edge": "fall_r", "hem": 0.3, "c": ["-Lh * 0.45", "cs + fk"]},
-    {"p": ["-(Lh - 1.2)", "cs + ff"], "edge": "pt_r", "hem": 0.3},
+    {"p": ["-(Lh - 3.2)", "cs + ff"], "edge": "pt_r"},
     {"p": ["-Lh", "cs"], "edge": "end_r"}
    ]},
   {"name": "placket", "on": ["front_l", "front_r"], "lift": 0.25,
@@ -122,7 +133,6 @@
    ]},
   {"name": "cuff_l", "mirror": "cuff_r", "on": ["sleeve_l"], "lift": 0.25,
    "about": "The sleeve's band: a strip laid over its hem.",
-   "vars": [["cb", "3.0"]],
    "outline": [
     {"p": ["-hf", "-sl - 0.2"], "edge": "bot"},
     {"p": ["hb", "-sl - 0.2"], "edge": "e1"},

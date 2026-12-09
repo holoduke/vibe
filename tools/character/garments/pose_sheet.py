@@ -5,8 +5,9 @@ garment under it, which triangles stretch).
                                                                   [--close collar|placket|ties,...] [--lod N]
       garments   innermost first (<made dir>/<garment>_<name>.blend, its tile <garment>[.<print>]_c.png; r,g,b: the person's
                  colour for a tinted tile, linear)
-      --close    close-ups after the poses: collar (the neck from the front and the side), placket (the chest), ties (the
-                 waist from behind)
+      --close    close-ups after the poses: collar (the neck from the front, the side and behind, the chest), armpit (the left
+                 one with the arms up, from the front and from behind, and with the arms hanging), placket (the chest),
+                 ties (the waist from behind)
       --lod      the garment level looked at (1, 2 or 3; default 1 = the game's nearest)
 
 The sheet's columns: as made (front, side, back), arms hanging (front), arms up (front), sitting (three-quarter), bowing
@@ -229,6 +230,10 @@ for c in [c for c in opt.get("--close", "").split(",") if c]:
     pose("hang")
     if c == "collar":
         shot(0.0, z=zn - 0.03, scale=0.42); shot(55.0, z=zn - 0.03, scale=0.42); shot(180.0, z=zn - 0.03, scale=0.42); shot(0.0, z=zn - 0.30, scale=0.55)
+    elif c == "armpit":                            # (the armpit with the arms up, from the front and from behind, and with the arms hanging)
+        za = J["upperarm_l"].z - 0.06; xa = J["upperarm_l"].x
+        pose("up"); shot(20.0, z=za, scale=0.5, x=xa); shot(160.0, z=za, scale=0.5, x=xa)
+        pose("hang"); shot(20.0, z=za - 0.04, scale=0.5, x=xa)
     elif c == "placket":
         shot(60.0, z=zn - 0.20, scale=0.55)
     elif c == "ties":

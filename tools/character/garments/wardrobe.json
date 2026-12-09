@@ -1,5 +1,5 @@
 {
- "about": "THE WARDROBE (round 2): outfits made of our own garments, and who of the cast wears them - tools/character/garments/wardrobe.py reads this. An outfit: the garments innermost first (pattern, print = which of the pattern's tiles, tint = the colour pose_sheet.py draws it in, kind = the cook's tile kind, palette = the colours it comes in - make_mh_people.py PALETTES, size = its tile's side in the atlas, over = what it is draped over: a pattern of this outfit or kit:<word> = the build's own garment with that word in a material name), keep = the build's garments still worn (parts of material names), under / under_out = the cook's covered-layer rule, weight / own_weight = how often the outfit and the identity's first one are worn. $name in an outfit is filled from the wearer's \"set\".",
+ "about": "THE WARDROBE (round 2): outfits made of our own garments, and who of the cast wears them - tools/character/garments/wardrobe.py reads this. An outfit: the garments innermost first (pattern, variant = one of the pattern's \"variants\" - the garment is then <pattern>_<variant> -, print = which of the pattern's tiles, tint = the colour pose_sheet.py draws it in, kind = the cook's tile kind, palette = the colours it comes in - make_mh_people.py PALETTES, size = its tile's side in the atlas, over = what it is draped over: a pattern of this outfit or kit:<word> = the build's own garment with that word in a material name), keep = the build's garments still worn (parts of material names), under / under_out = the cook's covered-layer rule, weight / own_weight = how often the outfit and the identity's first one are worn. $name in an outfit is filled from the wearer's \"set\".",
  "outfits": {
   "bar": {
    "weight": 1, "own_weight": 0,
@@ -11,6 +11,28 @@
    ],
    "under": {"mi_body": ["made_", "_shs_", "shoes"], "linen_shorts": ["fitted_shirt", "bar_apron"], "fitted_shirt": ["bar_apron"]},
    "under_out": {"mi_body": 0.03, "linen_shorts": 0.03, "fitted_shirt": 0.02}
+  },
+  "bar_bib": {
+   "about": "The bar's second outfit (round 3): the same shorts and blouse under a bib apron with a neck strap.",
+   "weight": 0.5, "own_weight": 0,
+   "keep": ["_shs_", "shoes"],
+   "garments": [
+    {"pattern": "linen_shorts", "kind": "bottom", "palette": "bar_shorts", "tint": "0.03,0.03,0.035"},
+    {"pattern": "fitted_shirt", "print": "plain", "kind": "top", "palette": "bar_shirt", "tint": "0.72,0.72,0.70", "over": ["linen_shorts"]},
+    {"pattern": "bib_apron", "kind": "third", "palette": "bar_apron", "tint": "0.022,0.022,0.024", "size": 512, "over": ["fitted_shirt", "linen_shorts"]}
+   ],
+   "under": {"mi_body": ["made_", "_shs_", "shoes"], "linen_shorts": ["fitted_shirt", "bib_apron"], "fitted_shirt": ["bib_apron"]},
+   "under_out": {"mi_body": 0.03, "linen_shorts": 0.03, "fitted_shirt": 0.02}
+  },
+  "shirt_rolled": {
+   "about": "The fitted shirt with its long sleeves rolled up to above the elbow (round 3), over the wearer's own trousers. Weight 0 - cooked but not worn - until the skin that shows at the shoulders in a shrug is fixed.",
+   "weight": 0, "own_weight": 1,
+   "keep": ["_shs_", "shoes", "$bottom"],
+   "garments": [
+    {"pattern": "fitted_shirt", "variant": "rolled", "print": "$print", "kind": "top", "palette": "$palette", "over": ["kit:$bottom"]}
+   ],
+   "under": {"mi_body": ["made_", "_shs_", "shoes", "$bottom"], "$bottom": ["fitted_shirt"]},
+   "under_out": {"mi_body": 0.03, "$bottom": 0.03}
   },
   "shirt": {
    "weight": 1, "own_weight": 1,
@@ -24,6 +46,8 @@
  },
  "wear": [
   {"who": "nadia", "raw": "c_nadia3", "outfit": "bar"},
+  {"who": "nadia", "raw": "c_nadia3", "outfit": "bar_bib"},
+  {"who": "walter", "raw": "c_walter", "outfit": "shirt_rolled", "set": {"bottom": "cargopants", "print": "plain", "palette": "shirt", "tint": "0.35,0.42,0.55"}},
   {"who": "cole_off", "raw": "c_cole", "outfit": "shirt", "set": {"bottom": "cargopants", "print": "plain", "palette": "mil_shirt", "tint": "0.30,0.27,0.17"}},
   {"who": "harper_off", "raw": "c_harper", "outfit": "shirt", "set": {"bottom": "cargopants", "print": "plain", "palette": "mil_shirt", "tint": "0.30,0.27,0.17"}},
   {"who": "mateo", "raw": "c_mateo", "outfit": "shirt", "set": {"bottom": "arcj_shorts", "print": "stripe", "palette": "shirt", "tint": "0.10,0.25,0.42"}},

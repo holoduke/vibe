@@ -46,7 +46,8 @@ for w in W["wear"]:
     o, raw = outfit_of(w), f"{RAW}/{w['raw']}"
     made = f"{MADE}/{w['outfit']}"
     os.makedirs(made, exist_ok=True)
-    blend = lambda g: f"{made}/{g['pattern']}_{w['raw']}.blend"
+    gname = lambda g: g["pattern"] + ("_" + g["variant"] if g.get("variant") else "")      # (a variant of a pattern is a garment of its own: fitted_shirt_long)
+    blend = lambda g: f"{made}/{gname(g)}_{w['raw']}.blend"
     pat = lambda g: os.path.join(HERE, "patterns", g["pattern"] + ".json")
     if step in ("sew", "all"):
         for g in o["garments"]:
@@ -54,16 +55,17 @@ for w in W["wear"]:
             if os.path.exists(blend(g)) and os.path.getmtime(blend(g)) > new:
                 continue
             over = [x if x.startswith("kit:") else f"{made}/{x}_{w['raw']}.blend" for x in g.get("over", [])]
-            print(f"[wardrobe] sew {g['pattern']} on {w['raw']} ({w['outfit']})", flush=True)
-            bad += run([os.path.join(HERE, "sew.py"), "--", pat(g), raw, made] + (["--over", ",".join(over)] if over else []), ("SEAM", "in all", "LOD")) != 0
+            print(f"[wardrobe] sew {gname(g)} on {w['raw']} ({w['outfit']})", flush=True)
+            bad += run([os.path.join(HERE, "sew.py"), "--", pat(g), raw, made] + (["--over", ",".join(over)] if over else [])
+                       + (["--variant", g["variant"]] if g.get("variant") else []), ("SEAM", "in all", "LOD")) != 0
     if step in ("sheet", "all"):
-        specs = [g["pattern"] + ":" + g.get("print", "") + ":" + g.get("tint", (w.get("set") or {}).get("tint", "0.45,0.50,0.55")) for g in o["garments"]]
+        specs = [gname(g) + ":" + g.get("print", "") + ":" + g.get("tint", (w.get("set") or {}).get("tint", "0.45,0.50,0.55")) for g in o["garments"]]
         print(f"[wardrobe] sheet {w['who']}", flush=True)
-        run([os.path.join(HERE, "pose_sheet.py"), "--", raw, made, f"{made}/sheet_{w['raw']}.png"] + specs + ["--close", "collar,ties" if len(specs) > 1 else "collar"], ("[pose]",))
+        run([os.path.join(HERE, "pose_sheet.py"), "--", raw, made, f"{made}/sheet_{w['raw']}.png"] + specs + ["--close", "collar,armpit,ties" if len(specs) > 1 else "collar,armpit"], ("[pose]",))
     if step in ("cook", "all"):
         game = json.load(open(f"{raw}/game.json")) if os.path.exists(f"{raw}/game.json") else {}
         game.update({k: o[k] for k in ("keep", "under", "under_out", "weight", "own_weight") if k in o})
-        game["made"] = [dict({"blend": blend(g), "tile": f"{made}/{g['pattern']}" + ("." + g["print"] if g.get("print") else ""), "kind": g.get("kind", "own")},
+        game["made"] = [dict({"blend": blend(g), "tile": f"{made}/{gname(g)}" + ("." + g["print"] if g.get("print") else ""), "kind": g.get("kind", "own")},
                              **{k: g[k] for k in ("palette", "size") if k in g}) for g in o["garments"]]
         gp = f"{made}/{w['who']}.json"
         json.dump(game, open(gp, "w"), indent=1)

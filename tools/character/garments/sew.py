@@ -32,6 +32,7 @@ import bpy, bmesh, sys, os, json, math, time, struct, zlib
 import numpy as np
 from mathutils import Vector, geometry, kdtree
 from mathutils.bvhtree import BVHTree
+from mathutils.kdtree import KDTree
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -50,9 +51,9 @@ def log(*a):
 # ================================================================== the reference body (the uv layout and the print)
 # An average man, cm. The tile's layout and print are drawn for this body; a graded panel is fitted into its cell.
 REF = {"chest": 100.0, "waist": 82.0, "belly": 92.0, "hip": 99.0, "belt": 90.0, "thigh": 55.0, "knee": 38.0, "neck": 40.0,
-       "shoulder": 45.0, "bicep": 30.0, "uparm": 30.0, "z_hps": 156.0, "z_sh": 153.0, "z_armpit": 139.0, "z_chest": 134.0,
+       "shoulder": 45.0, "bicep": 30.0, "uparm": 30.0, "forearm": 26.0, "z_hps": 156.0, "z_sh": 153.0, "z_armpit": 139.0, "z_chest": 134.0,
        "z_waist": 118.0, "z_belt": 104.0, "z_hip": 92.0, "z_crotch": 84.0, "z_knee": 51.0, "z_neck": 156.0, "nk_half": 7.0,
-       "nk_back": 4.0, "nk_front": 9.0, "nk_y": 0.5, "front_extra": 9.0, "back_extra": 6.0, "female": 0.0, "underbust": 96.0}
+       "nk_back": 4.0, "nk_front": 9.0, "nk_y": 0.5, "nk_w": 8.0, "z_nk": 157.0, "front_extra": 9.0, "back_extra": 6.0, "female": 0.0, "underbust": 96.0}
 ARM_WORDS = ("upperarm", "lowerarm", "hand", "index", "middle", "ring", "pinky", "thumb", "wrist", "elbow", "palm")
 
 
@@ -118,6 +119,7 @@ def measure(P, arm, J, H, armw):
     M["z_sh"] = top(sx)[0] * 100.0
     a, b = np.array(J["upperarm_l"]), np.array(J["lowerarm_l"])
     M["uparm"] = float(np.linalg.norm(b - a)) * 100.0
+    M["forearm"] = float(np.linalg.norm(np.array(J["hand_l"]) - b)) * 100.0 if "hand_l" in J else 0.86 * M["uparm"]
     u = (b - a) / np.linalg.norm(b - a)
     Aa = P[arm & (P[:, 0] > 0)]
     t = (Aa - a) @ u
@@ -207,8 +209,9 @@ class Panel:
     pass
 
 
-def draft(pat, M):
-    """The pattern drafted for the measurements M: [Panel] (outline polylines per edge, cm) and the namespace."""
+def draft(pat, M, ref=None):
+    """The pattern drafted for the measurements M: [Panel] (outline polylines per edge, cm) and the namespace. ref: the
+    reference draft (panels, namespace) - what is placed by the TILE's own drawing (buttons) is put where the tile has it."""
     ns = dict(FUNCS); ns.update(M)
     panels = {}
     def L(name):                                  # (the length of an edge already drafted: "panel.edge")
@@ -252,6 +255,32 @@ def draft(pat, M):
             if Q.place.get("wrap", "").endswith("_l"):
                 Q.place["wrap"] = Q.place["wrap"][:-2] + "_r"
             panels[Q.name] = Q; out.append(Q)
+    # BUTTONS AS GEOMETRY ("button_geo": {"overlay": <name of a list in "overlays">, "uv_of": <the panel they are drawn on>, "on":
+    # [host panels], "lift": cm, "sides": 8, "rim": cm}; round 3): every button of that list becomes a small disc - a patch
+    # of its own on the hosts' draped cloth, its rim folded down, the nearest level only (farther off the tile's drawn
+    # button does). Its uv is its place in the panel the buttons are DRAWN on, so the drawn button lies on the disc; and
+    # as the tile is drawn for the reference body, the disc is put at the same share of that panel's box as there.
+    bg = pat.get("button_geo")
+    if bg and bg.get("uv_of") in panels:
+        host = panels[bg["uv_of"]]
+        hb = panel_box(host)
+        rb, rev_ = hb, ev
+        if ref is not None:
+            rb = panel_box(next(p_ for p_ in ref[0] if p_.name == bg["uv_of"]))
+            rev_ = lambda x, _n=ref[1]: float(eval(x, {"__builtins__": {}}, _n)) if isinstance(x, str) else float(x)
+        nside = int(bg.get("sides", 8))
+        for k, o in enumerate([o for o in pat.get("overlays", {}).get(bg["overlay"], []) if o.get("type") == "button"]):
+            fx, fy = (rev_(o["at"][0]) - rb[0]) / rb[2], (rev_(o["at"][1]) - rb[1]) / rb[3]
+            cx, cy_ = hb[0] + fx * hb[2], hb[1] + fy * hb[3]
+            rx, ry = rev_(o.get("r", 0.55)) * hb[2] / rb[2] * 0.95, rev_(o.get("r", 0.55)) * hb[3] / rb[3] * 0.95
+            P = Panel()
+            P.name = f"button{k}"
+            P.j = {"name": P.name, "on": list(bg["on"]), "lift": bg.get("lift", 0.45), "uv_of": bg["uv_of"], "seg1": True, "level0": True}
+            P.edges, P.order, P.flags, P.on, P.place, P.mirror = {}, [], {}, list(bg["on"]), {}, False
+            ring = [(cx + rx * math.cos(2 * math.pi * i / nside), cy_ + ry * math.sin(2 * math.pi * i / nside)) for i in range(nside)]
+            for i in range(nside):
+                P.edges[f"e{i}"] = np.array([ring[i], ring[(i + 1) % nside]], np.float64); P.order.append(f"e{i}"); P.flags[f"e{i}"] = {"hem": float(bg.get("rim", 0.12))}
+            panels[P.name] = P; out.append(P)
     ns["_seams"] = [s for s in pat["seams"] if len(s) < 4 or ev(s[3]) > 0.0]      # (a seam's 4th entry: a condition, as a point's "if")
     return out, ns
 
@@ -300,7 +329,7 @@ def mesh_panels(pat, panels, res):
     nseg = {}
     for p in panels:
         for e in p.order:
-            nseg[(p.name, e)] = max(2, int(round(poly_len(p.edges[e]) / res)))
+            nseg[(p.name, e)] = max(1 if p.j.get("seg1") else 2, int(round(poly_len(p.edges[e]) / res)))
     for _ in range(4):
         for s in pat["seams"]:
             a, b = tuple(s[0].split(".")), tuple(s[1].split("."))
@@ -483,7 +512,8 @@ def main():
         pat["name"] = pat["name"] + "_" + opt["--variant"]
     name = pat["name"]
     import prints
-    refp, refns = draft(pat, REF)
+    refp_all, refns = draft(pat, REF)
+    refp = [p_ for p_ in refp_all if not p_.j.get("uv_of")]      # (a panel that takes its uv from another - a button - has no cell of its own)
     cells, tile_cm = layout(refp)
     if "--lint" in flags:
         log(f"pattern {name} at the reference body: tile {tile_cm:.0f} cm wide ({1024 / tile_cm:.1f} texels a cm)")
@@ -528,6 +558,7 @@ def main():
             out += below(c_.name)
         return out
     ARMS = {s_: set(below(f"upperarm_{s_}")) for s_ in ("l", "r")}
+    PAR = {b.name: (b.parent.name if b.parent else None) for b in arm_o.data.bones}
     d = mh_body.dump(raw, 0)
     Mx, worst = mh_body.align(d, fbx0)
     assert worst < 0.01, f"the DNA's body does not lie on the FBX's ({worst:.4f} m)"
@@ -588,6 +619,7 @@ def main():
         return P
     aw_ = arm_w(d["joints"], BW)
     M = measure(BP, is_arm, J, np.array([tuple(v.co) for v in head.data.vertices]), aw_["l"] + aw_["r"])
+    BP_made = BP.copy()
     BP = pose(BP, aw_)
     body.data.vertices.foreach_set("co", BP.ravel()); body.data.update()
     for s_ in ("l", "r"):
@@ -645,11 +677,22 @@ def main():
                     gw[v.index, g_.group] = g_.weight
             co = pose(np.array([tuple(v.co) for v in o.data.vertices]), arm_w([g_.name for g_ in o.vertex_groups], gw))
             o.data.vertices.foreach_set("co", co.ravel()); o.data.update()
+    def skin_sd(q, trees, maxd):
+        """The nearest point of several surfaces together, its normal, and how far q lies outside it. (One surface at a time
+        is wrong at the neck: the head's skin goes on under the body's - a point just outside the body is "inside" that
+        buried rim and was set onto it, under the skin.)"""
+        best = (None, None, 0.0, 1e9)
+        for tr_ in trees:
+            loc, nrm, _, dist = tr_.find_nearest(Vector(q), maxd)
+            if loc is not None and dist < best[3]:
+                best = (np.array(loc), np.array(nrm), float((Vector(q) - loc).dot(nrm)), dist)
+        return best[:3]
     ov_verts, ov_tris = list(bverts), [t for t in btris if not (is_arm[t[0]] and is_arm[t[1]] and is_arm[t[2]])]
     nb0 = len(ov_verts)
     ov_verts += [v.co.copy() for v in head.data.vertices]
     ov_tris += [[nb0 + i for i in p_.vertices] for p_ in head.data.polygons]
     tree_body_torso = tree_torso
+    tree_head = BVHTree.FromPolygons([v.co.copy() for v in head.data.vertices], [list(p_.vertices) for p_ in head.data.polygons])
     tree_torso = BVHTree.FromPolygons(ov_verts, ov_tris)      # (the outline the panels are laid round: torso, legs, neck and head)
     nhead = len(ov_verts)
     for o in over:
@@ -666,8 +709,61 @@ def main():
     game = json.load(open(f"{raw}/game.json")) if os.path.exists(f"{raw}/game.json") else {}
     M["female"] = 1.0 if game.get("sex") == "f" else 0.0
     measure_neck(M, tree_torso, J)
+    def top_at(xw):
+        best = None
+        for y in np.arange(-0.14, 0.16, 0.004):
+            h_ = tree_torso.ray_cast(Vector((xw, y, J["head"][2] - 0.07)), Vector((0.0, 0.0, -1.0)), 0.5)
+            if h_[0] is not None and (best is None or h_[0].z > best.z):
+                best = h_[0]
+        return None if best is None else np.array(best) + np.array([0.0, 0.0, 0.006])
+    nkj = [np.array(J[n_]) for n_ in ("spine_05", "neck_01", "neck_02", "head") if n_ in J]
+    def neck_centre(z):
+        zs_ = [q_[2] for q_ in nkj]
+        return np.array([float(np.interp(z, zs_, [q_[0] for q_ in nkj])), float(np.interp(z, zs_, [q_[1] for q_ in nkj])), z])
+    RING_OFF = [float(x) / 1000.0 for x in pat.get("ring_off_mm", [6.0, 6.0, 6.0])]      # (mm off the skin: at the shoulder, the centre front, the nape)
+    def ring_curve(A, front, zE, n=48):
+        """A ring round the neck's base from A (a shoulder's high point) to the centre front or the nape at height zE: n + 1
+        points off the skin. Rays from a point inside the neck, 4 cm over A's height, through the body's skin: their slope
+        goes evenly from the one that meets A to the one that meets the centre line at zE - a cone through those points.
+        (A level or tilted PLANE through the shoulder points does not do: the collar bones and the shoulder's slope lie
+        nearly in it, and its cut ran 12 cm wide of the neck; level rays from the neck's axis run inside the shoulder.)"""
+        cy = 0.5 * (BP[~is_arm][:, 1].min() + BP[~is_arm][:, 1].max())
+        E = np.array([0.0, cy, zE])
+        h_ = tree_torso.ray_cast(Vector((0.0, cy + (-0.6 if front else 0.6), E[2])), Vector((0.0, 1.0 if front else -1.0, 0.0)), 0.6)
+        if h_[0] is not None:
+            E[1] = h_[0].y
+        apex = neck_centre(A[2] + 0.04)
+        def ang(q):
+            r = q - apex
+            return math.atan2(r[0], -r[1]), math.atan2(-r[2], math.hypot(r[0], r[1])), float(np.linalg.norm(r))
+        phi0, el0, r0 = ang(A)
+        phi1, el1, r1 = ang(E)
+        phi1 = 0.0 if front else math.copysign(math.pi, phi0)
+        pts = []
+        for u in np.linspace(0.0, 1.0, n + 1):
+            phi = phi0 + (phi1 - phi0) * u
+            k_ = u if front else u * u * (3.0 - 2.0 * u)      # (the front goes down evenly from the shoulder to the pit of the throat)
+            el = el0 + (el1 - el0) * k_
+            d_ = np.array([math.sin(phi) * math.cos(el), -math.cos(phi) * math.cos(el), -math.sin(el)])
+            h_ = tree_torso.ray_cast(Vector(apex), Vector(d_), 0.4)
+            pts.append(apex + d_ * (h_[3] if h_[0] is not None else r0 + (r1 - r0) * k_))
+        pts = np.array(pts)
+        u = np.linspace(0.0, 1.0, n + 1)[:, None]
+        pts = pts + (1.0 - u) ** 3 * (A - np.array([0.0, 0.0, 0.006]) - pts[0]) + u ** 3 * (E - pts[-1])
+        for _ in range(3):
+            pts[1:-1] = 0.25 * pts[:-2] + 0.5 * pts[1:-1] + 0.25 * pts[2:]
+        out_ = pts - apex; out_[:, 2] = 0.0; out_ /= np.maximum(np.linalg.norm(out_, axis=1, keepdims=True), 1e-9)
+        k_ = (u * u * (3.0 - 2.0 * u))
+        off = (RING_OFF[0] + (RING_OFF[1 if front else 2] - RING_OFF[0]) * k_)      # (off the skin: out and up)
+        pts = pts + off * (0.7 * out_ + np.array([0.0, 0.0, 0.7]))
+        pts[-1][0] = 0.0
+        return pts
+    # (for a pattern with a neck ring: `nk_w` - the neckline's half width at the shoulder seam, 1 cm outside the neck's - and
+    #  `z_nk`, the height of the shoulder's high point there: the ring's own start)
+    M["nk_w"] = M["nk_half"] + 1.0
+    M["z_nk"] = float(top_at(M["nk_w"] / 100.0)[2]) * 100.0 - 0.6
     log(f"{who}: " + ", ".join(f"{k} {v:.1f}" for k, v in M.items()))
-    panels, ns = draft(pat, M)
+    panels, ns = draft(pat, M, ref=(refp_all, refns))
     pat = dict(pat, seams=ns["_seams"])
     byname = {p.name: p for p in panels}
     lint(pat, byname)
@@ -681,6 +777,11 @@ def main():
     for s in ("l", "r"):
         a, b = np.array(J[f"upperarm_{s}"]), np.array(J[f"lowerarm_{s}"])
         frames[f"arm_{s}"] = Frame(a, a - b, (0, 0, 1))
+        # (a long sleeve: past the elbow the arm has another line - a sleeve laid round the upper arm's line all the way had
+        #  the forearm outside it and never got round it)
+        if f"hand_{s}" in J:
+            frames[f"arm_{s}"].Lu = float(np.linalg.norm(a - b))
+            frames[f"arm_{s}"].lower = Frame(b, b - np.array(J[f"hand_{s}"]), (0, 0, 1))
 
     # ---- place: every panel WITHOUT stretching it (the cloth's rest shape is the flat pattern: a panel laid stretched or
     # squeezed springs back in one step, through the body) and clear of the body:
@@ -756,9 +857,24 @@ def main():
             Rp = max(Rn, float(renv.max()) + margin)
             fold = [ev(a_) for a_ in pl["fold"]] if "fold" in pl else None
             side = 1.0 if math.sin(centre) >= 0 else -1.0
+            # ("taper": true - a sleeve that narrows to the wrist: every row on a circle of its OWN width, a cone. On one
+            #  cylinder as wide as the sleeve's top the wrist's row spans half the circle; the seam closing under the arm
+            #  from that far went through the thin forearm, and the arm hung outside its sleeve)
+            Rrow = None
+            if limb and pl.get("taper"):
+                yb = np.round(V2[idx, 1]).astype(int)
+                ys_ = np.unique(yb)
+                wd_ = np.array([float(V2[idx[yb == y_], 0].max() - V2[idx[yb == y_], 0].min()) for y_ in ys_]) / 100.0
+                for _ in range(2):
+                    wd_[1:-1] = np.maximum(wd_[1:-1], 0.5 * (wd_[:-2] + wd_[2:]))
+                Rrow = lambda y_: max(float(np.interp(y_, ys_, wd_)) / (2.0 * math.pi) * 1.04, 0.042)
             for v, h in zip(idx, hh):
                 x = float(V2[v, 0])
                 inw = 0.0
+                if Rrow is not None:               # (below the underarm line only: the cap's rows narrow to its top and belong on the wide circle)
+                    Rbig = max(Rn, float(renv.max()) + margin)
+                    kt_ = min(max(-(float(V2[v, 1]) - y0 + ev(pl.get("taper_from", 0.0))) / 6.0, 0.0), 1.0)
+                    Rp = Rbig + kt_ * (min(Rrow(float(V2[v, 1])), Rbig) - Rbig)
                 if fold is not None and not (fold[0] <= x <= fold[1]):
                     xc = min(max(x, fold[0]), fold[1])
                     inw = abs(x - xc) / 100.0; x = xc
@@ -766,7 +882,10 @@ def main():
                 r = Rp - inw
                 if inw > 0.0:                    # (not into the body: but never two vertices in one place - a spring of no length
                     r = max(r, table_at(tab, h, phi) + 0.015 - 0.3 * inw)      #  stops the simulation)
-                P3[v] = fr.O + fr.u * h + fr.dir(phi) * r + (fr.S * side * 0.004 if inw > 0.0 else 0.0)
+                if limb and hasattr(fr, "lower") and h < -fr.Lu:
+                    P3[v] = fr.lower.O + fr.lower.u * (h + fr.Lu) + fr.lower.dir(phi) * r
+                else:
+                    P3[v] = fr.O + fr.u * h + fr.dir(phi) * r + (fr.S * side * 0.004 if inw > 0.0 else 0.0)
             p.frame = fr
             if os.environ.get("SEW_DEBUG"):
                 log(f"  {p.name}: on a cylinder of {Rp * 100:.1f} cm (the pattern's own {Rn * 100:.1f}, the body's widest {renv.max() * 100:.1f})")
@@ -815,14 +934,16 @@ def main():
             if not kind:
                 continue
             v0 = chains[(p.name, e)][0]
-            near = idx[np.linalg.norm(V2[idx] - V2[v0], axis=1) < float(p.flags[e].get("anchor_cm", 1.6))]
+            near = idx[np.linalg.norm(V2[idx] - V2[v0], axis=1) < ev(p.flags[e].get("anchor_cm", 1.6))]
             for v in near:
                 xw, z = sgn * V2[v, 0] / 100.0, V2[v, 1] / 100.0
                 hit = None
                 if kind == "limb":                 # (a sleeve's hem: on the arm, the sleeve as far up as it will sit - "anchor_up" cm)
                     fr = p.frame
+                    if hasattr(fr, "lower") and float((P3[v] - fr.O) @ fr.u) < -fr.Lu:
+                        fr = fr.lower
                     rel = P3[v] - fr.O
-                    h_ = float(rel @ fr.u) + float(p.flags[e].get("anchor_up", 5.0)) / 100.0
+                    h_ = float(rel @ fr.u) + ev(p.flags[e].get("anchor_up", 5.0)) / 100.0
                     rad = rel - fr.u * float(rel @ fr.u); rad /= max(np.linalg.norm(rad), 1e-6)
                     c_ = fr.O + fr.u * h_
                     hh_ = tree_all.ray_cast(Vector(c_), Vector(rad), 0.12)
@@ -840,6 +961,42 @@ def main():
                     hit = None if h_[0] is None else np.array(h_[0]) + np.array([0.0, d_ * 0.006, 0.0])
                 if hit is not None:
                     target[v] = hit; pin[v] = 1.0; n_anchor += 1
+    # THE NECK RING ("ring": "front" | "back" on a neckline edge; round 3). Two anchored corners left the neckline to the
+    # simulation: it hung in a swag between them, the fronts pleated under it and a collar laid on it was as uneven (its
+    # back edge ragged). Now the WHOLE neckline is led to a ring round the base of the neck (ring_curve) and stays there:
+    # from the shoulder's high point to the centre front / the nape AT THE PATTERN'S HEIGHTS, every vertex at its pattern's
+    # share of the way. The pattern draws its neck in true heights from `z_nk`, half width `nk_w`.
+    # The neck's base is a saddle: no flat pattern has both the ring's length and its heights (tried: drafted to the ring's
+    # LENGTH the front is pulled up into a dent under the top button and the back into a tent between the shoulder blades;
+    # drafted WIDER to make up the length it hangs in a cowl; a ring only set after the drape leaves the pleats). With true
+    # heights the edge is 25 - 60 % shorter than the ring and stretched along it - under the collar - and the cloth round it
+    # is pulled onto the skin: "ROUND THE NECK" below evens that out.
+    ring_t = {}
+    for pi, p in enumerate(panels):
+        sgn = -1.0 if p.place.get("plane") == "back" else 1.0
+        for e in p.order:
+            kind = p.flags[e].get("ring")
+            if not kind:
+                continue
+            ch_ = [c_ for c_ in chains[(p.name, e)]]
+            v2 = V2[ch_]
+            arc = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(v2, axis=0), axis=1))]) / 100.0
+            want = float(arc[-1])
+            if kind == "front":                    # (from the shoulder to the centre front; the chain may run either way)
+                if abs(v2[0, 0]) < abs(v2[-1, 0]):
+                    ch_ = ch_[::-1]; arc = arc[-1] - arc[::-1]
+                A = top_at(sgn * V2[ch_[0], 0] / 100.0)
+                c = ring_curve(A, True, V2[ch_[-1], 1] / 100.0)
+            else:                                  # (the back: from one shoulder over the nape to the other)
+                A0, A1 = top_at(sgn * V2[ch_[0], 0] / 100.0), top_at(sgn * V2[ch_[-1], 0] / 100.0)
+                zn_ = float(V2[ch_[len(ch_) // 2], 1]) / 100.0
+                c = np.concatenate([ring_curve(A0, False, zn_), ring_curve(A1, False, zn_)[::-1][1:]])
+            s3 = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(c, axis=0), axis=1))])
+            for v, a_ in zip(ch_, arc):
+                k_ = a_ / max(want, 1e-6) * s3[-1]
+                ring_t[int(v)] = np.array([np.interp(k_, s3, c[:, i]) for i in range(3)])
+                target[v] = ring_t[int(v)]; pin[v] = 1.0; n_anchor += 1
+            log(f"  neck ring {p.name}.{e}: pattern {want * 100:.1f} cm, the ring {s3[-1] * 100:.1f} cm; from {np.round(c[0] * 100, 1).tolist()} to {np.round(c[-1] * 100, 1).tolist()}")
     # ---- sew and drape. The cloth's rest shape is the panels as they were laid (flat, or round a cylinder: laid without
     # stretch, so the pattern's own lengths).
     body.modifiers.new("col", "COLLISION")
@@ -920,7 +1077,14 @@ def main():
     log(f"sewing: {len(sp)} seam pairs, {n_anchor} anchored vertices, {int(pin[vi].sum())} pinned in all")
     X = P3.copy()
     t_sim = time.time()
-    for f in range(1, nfr + 1):
+    # (SEW_CACHE=<file.npy>: the simulated cloth is kept there and taken from there the next time - for work on the finish)
+    cache_ = os.environ.get("SEW_CACHE")
+    if cache_ and os.path.exists(cache_) and np.load(cache_).shape == X.shape:
+        X = np.load(cache_); nfr_run = 0
+        log(f"the simulated cloth from {cache_}")
+    else:
+        nfr_run = nfr
+    for f in range(1, nfr_run + 1):
         scene.frame_set(f)
         if f % 10 == 0 or f == nfr:
             ev_ = ob.evaluated_get(bpy.context.evaluated_depsgraph_get())
@@ -933,6 +1097,62 @@ def main():
                     if tn:
                         log(f"    {tn}: {np.round(X[chain(tn)[0]], 3).tolist()}")
     assert np.isfinite(X).all(), "the simulation blew up"
+    if cache_ and nfr_run:
+        np.save(cache_, X)
+    # (a seam the simulation left open - a shoulder seam 2 - 3 cm, where the ring draws the neckline out - is closed HERE, both
+    #  sides to their middle, as the weld will: what is laid on the cloth after this - a collar - must be laid on the cloth as
+    #  it will be; laid on the open seam, the weld then took the cloth up through the collar's fall)
+    for a_, b_ in sew_pairs:
+        if vm[a_] and vm[b_]:
+            X[a_] = X[b_] = 0.5 * (X[a_] + X[b_])
+    # ROUND THE NECK ("neck_smooth": cm, with a neck ring; round 3): the cloth within that way of the ring is evened out
+    # between the ring and the cloth farther off - how far it stands off the body, not where it lies along it (whole
+    # within the range, fading over its last 6 cm; anchors hold, a seam's two sides stay together) - and set off the body. Without it the cloth round the
+    # ring, pulled along the ring, lies on the skin and lets go in a shelf across the chest and a bump under the nape.
+    neck_v = sorted(ring_t)
+    if neck_v and float(pat.get("neck_smooth", 0.0)) > 0.0:
+        rs_ = float(pat["neck_smooth"]) / 100.0
+        rk = KDTree(len(neck_v))
+        for i_, v in enumerate(neck_v):
+            rk.insert(Vector(X[v]), i_)
+        rk.balance()
+        wgt = np.zeros(nv)
+        for v in vi:
+            k_ = min(max((rs_ - rk.find(Vector(X[v]))[2]) / 0.06, 0.0), 1.0)
+            wgt[v] = 0.0 if pin[v] > 0 else k_ * k_ * (3.0 - 2.0 * k_) * 1.4
+        log(f"round the neck: {int((wgt > 0).sum())} vertices within {rs_ * 100:.0f} cm of the ring evened out")
+        nrm_b = np.zeros((nv, 3))
+        for v in np.where(wgt > 0.0)[0]:
+            best = (None, 1e9)
+            for tr_ in (tree_all, tree_torso):
+                loc, nrm, _, dist = tr_.find_nearest(Vector(X[v]), 0.15)
+                if loc is not None and dist < best[1]:
+                    best = (np.array(nrm), dist)
+            nrm_b[v] = best[0] if best[0] is not None else (0.0, 0.0, 0.0)
+        unf_ = [int(x) for x in pat.get("neck_unfold", [12, 90])]      # (free passes: in front - where the buttons are -, at the back)
+        unf_n = np.where(X[:, 1] < M["nk_y"] / 100.0, unf_[0], unf_[1])
+        sa = np.array([t for t in st_]); ea_ = np.concatenate([sa[:, 0], sa[:, 1], sa[:, 2]]); eb_ = np.concatenate([sa[:, 1], sa[:, 2], sa[:, 0]])
+        spa = np.array(sp) if sp else np.zeros((0, 2), int)
+        for it in range(int(pat.get("neck_smooth_n", 150))):
+            acc = np.zeros((nv, 3)); cn_ = np.zeros(nv)
+            np.add.at(acc, ea_, X[eb_]); np.add.at(acc, eb_, X[ea_]); np.add.at(cn_, ea_, 1.0); np.add.at(cn_, eb_, 1.0)
+            if len(spa):                           # (a seam's two sides are one vertex: each hears the other's neighbours)
+                a2_, c2_ = acc.copy(), cn_.copy()
+                np.add.at(acc, spa[:, 0], a2_[spa[:, 1]]); np.add.at(acc, spa[:, 1], a2_[spa[:, 0]])
+                np.add.at(cn_, spa[:, 0], c2_[spa[:, 1]]); np.add.at(cn_, spa[:, 1], c2_[spa[:, 0]])
+            avg = acc / np.maximum(cn_, 1.0)[:, None]
+            # (only toward and away from the body: a vertex that also slid ALONG the cloth took the print with it - the top
+            #  button was drawn 3 x as tall. The first `neck_unfold` passes move it freely: that is what takes a fold out -
+            #  few in front, many at the back, where the back's short neck edge is drawn out round the neck and tents.)
+            free_ = it < unf_n
+            stp_ = np.where(free_[:, None], (0.5 * np.minimum(wgt, 1.0))[:, None] * (avg - X),
+                            (0.6 * wgt)[:, None] * np.einsum("ij,ij->i", avg - X, nrm_b)[:, None] * nrm_b)
+            X += stp_
+            if it % 3 == 2 or it == int(pat.get("neck_smooth_n", 150)) - 1:
+                for v in np.where(wgt > 0.0)[0]:
+                    loc, nrm, sd = skin_sd(X[v], (tree_all, tree_head), 0.06)
+                    if loc is not None and sd < 0.006:
+                        X[v] = loc + nrm * 0.006
     # ---- LAID panels ("lay": true - a collar that lies flat): not simulated. Its sewn edge takes the draped seam's place, the
     # rest is laid outward from there over the draped cloth and the body, a step at a time, 5 mm off the surface.
     is_patch = np.array([bool(p.on) for p in panels])
@@ -958,57 +1178,184 @@ def main():
                 elif VP[b] == pi and VP[a] != pi:
                     partner[b] = a
             ev_ = np.array(sorted(partner))
+            if p.j.get("lay") == "path":
+                # A STRAP ("lay": "path", "from" / "to": edges whose first points are its two ends, "lift": cm; round 3): a strip
+                # from the one end over the shoulder beside the neck, round the back of the neck and down to the other end,
+                # laid over the cloth of this garment, the body and what is worn under it (a bib apron's neck strap over
+                # the shirt and its collar). The pattern's x is the way along it, y across it.
+                lvo = [Vector(x) for x in X[dm_]] + [Vector(v_) for v_ in ov_verts]
+                lto = [[int(rm_[i]) for i in t] for t in tris if dm_[t[0]] and dm_[t[1]] and dm_[t[2]]] + [[int(dm_.sum()) + i for i in t] for t in ov_tris]
+                so_ = BVHTree.FromPolygons(lvo, lto)
+                lift = float(p.j.get("lift", 0.4)) / 100.0
+                e0, e1 = X[chain(p.j["from"])[0]].copy(), X[chain(p.j["to"])[0]].copy()
+                cL, cR = (e0, e1) if e0[0] > e1[0] else (e1, e0)
+                def shoulder(sg_):
+                    best = None
+                    for y in np.arange(-0.10, 0.12, 0.004):
+                        h_ = so_.ray_cast(Vector((sg_ * (M["nk_half"] + 2.6) / 100.0, y, J["head"][2] - 0.05)), Vector((0.0, 0.0, -1.0)), 0.5)
+                        if h_[0] is not None and (best is None or h_[0].z > best.z):
+                            best = h_[0]
+                    return np.array(best)
+                SL, SR = shoulder(1.0), shoulder(-1.0)
+                line = [cL + (SL - cL) * u for u in np.linspace(0.0, 1.0, 14)]
+                zc_ = 0.5 * (SL[2] + SR[2])
+                def ph(q):
+                    c_ = neck_centre(q[2]); return math.atan2(q[0] - c_[0], -(q[1] - c_[1]))
+                pL, pR = ph(SL), ph(SR)
+                if pL < 0: pL += 2 * math.pi
+                if pR > 0: pR -= 2 * math.pi
+                for phi in list(np.linspace(pL, math.pi, 9)[1:]) + list(np.linspace(-math.pi, pR, 9)[1:-1]):
+                    z = zc_ + 0.012 * (1.0 - abs(abs(phi) - math.pi) / (math.pi / 2))
+                    d_ = np.array([math.sin(phi), -math.cos(phi), 0.0]); c_ = neck_centre(z)
+                    h_ = so_.ray_cast(Vector(c_ + d_ * 0.25), Vector(-d_), 0.25)
+                    line.append(np.array(h_[0]) if h_[0] is not None else c_ + d_ * 0.07)
+                line += [SR + (cR - SR) * u for u in np.linspace(0.0, 1.0, 14)]
+                line = np.array(line)
+                def off(q):
+                    loc, nrm, _, dist = so_.find_nearest(Vector(q), 0.3)
+                    return (np.array(loc + nrm * lift), np.array(nrm)) if loc is not None else (np.array(q), np.array([0.0, -1.0, 0.0]))
+                for _ in range(4):
+                    line = np.array([off(q)[0] for q in line])
+                    line[1:-1] = 0.25 * line[:-2] + 0.5 * line[1:-1] + 0.25 * line[2:]
+                line = np.array([off(q)[0] for q in line])
+                s3 = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(line, axis=0), axis=1))])
+                x0_, x1_ = float(V2[idx, 0].min()), float(V2[idx, 0].max())
+                ym_ = 0.5 * float(V2[idx, 1].min() + V2[idx, 1].max())
+                for v in idx:
+                    k_ = (V2[v, 0] - x0_) / max(x1_ - x0_, 1e-6) * s3[-1]
+                    c_ = np.array([np.interp(k_, s3, line[:, i]) for i in range(3)])
+                    t_ = np.array([np.interp(min(k_ + 0.01, s3[-1]), s3, line[:, i]) - np.interp(max(k_ - 0.01, 0.0), s3, line[:, i]) for i in range(3)])
+                    n_ = off(c_)[1]
+                    w_ = np.cross(t_, n_); w_ /= max(np.linalg.norm(w_), 1e-9)
+                    q = c_ + w_ * (V2[v, 1] - ym_) / 100.0
+                    loc, nrm, _, dist = so_.find_nearest(Vector(q), 0.3)
+                    X[v] = np.array(loc + nrm * lift) if loc is not None and (Vector(q) - loc).dot(nrm) < lift else q
+                for ti in np.where(VP[tris[:, 0]] == pi)[0]:
+                    a_, b_, c_ = X[tris[ti, 0]], X[tris[ti, 1]], X[tris[ti, 2]]
+                    if np.cross(b_ - a_, c_ - a_) @ off((a_ + b_ + c_) / 3.0)[1] < 0.0:
+                        tris[ti] = tris[ti][[0, 2, 1]]
+                log(f"  strap {p.name}: {s3[-1] * 100:.1f} cm from {np.round(cL * 100, 1).tolist()} over {np.round(SL * 100, 1).tolist()} round the neck to {np.round(cR * 100, 1).tolist()}")
+                continue
             if p.j.get("lay") == "stand":
-                # A SHIRT COLLAR ("lay": "stand", "stand": cm): the pattern's y is the way from the sewn edge - first up the
-                # neck (the stand: from the neckline in to 7 mm off the neck), then folded over and down outside it (the fall),
-                # onto the shoulders and the chest where it is longer than the stand.
+                # A SHIRT COLLAR ("lay": "stand", "stand": cm; built by rule, round 3). The pattern's y is the way from the sewn
+                # edge: up the neck (the STAND: from the neckline in to 7 mm off the neck), then over the fold and down outside
+                # (the FALL). Round 2 set every vertex by its own nearest point of the cloth: the back edge came out ragged. Now
+                # the collar is a GRID over (the way along the neckline, the way from it): a column per 4 mm of neckline - its
+                # seam point, its direction away from the neck, its stand, then the fall marched down in that column's plane, off
+                # the cloth and the body - then the grid is evened out ALONG the neckline, and a vertex takes its place from it.
+                # The stand is full at the back and the sides and goes down to `stand_front` of it at the centre front (an
+                # open collar lies down on the fronts there, its points on the chest).
                 sh = float(ev(p.j.get("stand", 3.0))) / 100.0
-                nk = [np.array(J[n_]) for n_ in ("neck_01", "neck_02", "head") if n_ in J]
-                def centre(z):
-                    zs_ = [q_[2] for q_ in nk]
-                    return np.array([float(np.interp(z, zs_, [q_[0] for q_ in nk])), float(np.interp(z, zs_, [q_[1] for q_ in nk])), z])
+                sfr = float(p.j.get("stand_front", 0.4))
+                clr = float(p.j.get("fall_off_mm", 5.0)) / 1000.0
+                centre = neck_centre
                 def neck_r(z, d_):
                     c_ = centre(z)
                     h_ = tree_torso.ray_cast(Vector(c_), Vector(d_), 0.25)
                     return (h_[3] if h_[0] is not None else 0.06)
-                def stand_at(q0, t):
-                    """The stand's point t up from the seam point q0, and its outward direction."""
-                    d_ = q0 - centre(q0[2]); d_[2] = 0.0
-                    r0 = float(np.linalg.norm(d_)); d_ /= max(r0, 1e-6)
-                    z = q0[2] + t
-                    k_ = min(t / 0.012, 1.0); k_ = k_ * k_ * (3.0 - 2.0 * k_)
-                    r = max((1.0 - k_) * r0 + k_ * (neck_r(z, d_) + 0.007), neck_r(z, d_) + 0.005)
-                    return centre(z) + d_ * r, d_
+                order = ev_[np.argsort(V2[ev_, 0])]
+                sx_ = V2[order, 0]
+                SQ = np.array([X[partner[k]] for k in order])
+                for _ in range(2):
+                    SQ[1:-1] = 0.25 * SQ[:-2] + 0.5 * SQ[1:-1] + 0.25 * SQ[2:]
+                xs = np.linspace(sx_[0], sx_[-1], max(8, int((sx_[-1] - sx_[0]) / 0.4)) + 1)
+                Q0 = np.stack([np.interp(xs, sx_, SQ[:, i]) for i in range(3)], 1)
+                D = Q0 - np.array([centre(z) for z in Q0[:, 2]]); D[:, 2] = 0.0
+                for _ in range(6):
+                    D[1:-1] = 0.25 * D[:-2] + 0.5 * D[1:-1] + 0.25 * D[2:]
+                R0 = np.linalg.norm(D, axis=1); D /= np.maximum(R0, 1e-6)[:, None]
+                xb = float(ev(p.j.get("back_half", "Lb / 2")))
+                fr_ = np.clip((np.abs(xs) - xb) / max(float(np.abs(xs).max()) - xb, 1e-6), 0.0, 1.0)
+                k_ = np.clip((fr_ - 0.25) / 0.75, 0.0, 1.0); k_ = k_ * k_ * (3.0 - 2.0 * k_)
+                Hs = sh * (1.0 - (1.0 - sfr) * k_)
+                # (the stand's TOP is an even line whatever the neckline under it does - it hangs in a swag between its anchors:
+                #  the top's height is the seam's plus the stand's, evened out far along the neckline; where the seam hangs
+                #  lower the stand is that much taller)
+                Zt = Q0[:, 2] + Hs
+                for _ in range(int(p.j.get("even_top", 6))):
+                    Zt[1:-1] = 0.25 * Zt[:-2] + 0.5 * Zt[1:-1] + 0.25 * Zt[2:]
+                Zt = np.maximum(Zt, Q0[:, 2] + 0.4 * Hs)
+                ymax = float(V2[idx, 1].max()) / 100.0
+                ys = np.arange(0.0, ymax + 0.0026, 0.0025)
+                G = np.zeros((len(xs), len(ys), 3))
+                for i in range(len(xs)):
+                    q0, d_, r0, h = Q0[i], D[i], float(np.linalg.norm((Q0[i] - centre(Q0[i][2]))[:2])), float(Hs[i])
+                    def stand_pt(t):
+                        z = q0[2] + t / max(h, 1e-6) * (Zt[i] - q0[2])
+                        kk = min(t / 0.012, 1.0); kk = kk * kk * (3.0 - 2.0 * kk)
+                        nr = neck_r(z, d_)
+                        r = max((1.0 - kk) * r0 + kk * (nr + 0.007), nr + 0.005)
+                        r = min(r, r0 + 0.004)        # (never out past the neckline: a stand leans to the neck)
+                        return centre(z) + d_ * max(r, nr + 0.005)
+                    top = stand_pt(h)
+                    # (down, a little out - and at the front ends out to the side: a collar's points lie apart on the fronts)
+                    sp_k = float(np.clip((fr_[i] - 0.45) / 0.45, 0.0, 1.0)) * float(p.j.get("spread", 0.6))
+                    dn = np.array([0.0, 0.0, -1.0]) + 0.28 * d_ + np.array([math.copysign(sp_k, xs[i]), 0.0, 0.0]); dn /= np.linalg.norm(dn)
+                    q, s_done, last = top.copy(), 0.0, None
+                    for j, t in enumerate(ys):
+                        if t <= h:
+                            G[i, j] = stand_pt(t); continue
+                        s_ = t - h
+                        while s_done < s_ - 1e-9:      # (the fall: over the fold - out by the cloth's own thickness and a little - then down)
+                            st_ = min(0.0025, s_ - s_done)
+                            roll = min(s_done / 0.006, 1.0)
+                            dir_ = (1.0 - roll) * (d_ + np.array([0.0, 0.0, 0.3])) + roll * dn
+                            dir_ /= np.linalg.norm(dir_)
+                            qn = q + dir_ * st_
+                            loc, nrm, _, dist = surf.find_nearest(Vector(qn), 0.2)
+                            if loc is not None and (Vector(qn) - loc).dot(nrm) < clr:
+                                # (on the cloth: the step goes ALONG it - down the surface - and then off it by the clearance;
+                                #  set off it first and the step made whole again, a column stalled where the chest slopes forward)
+                                n_ = np.array(nrm)
+                                dt_ = dir_ - (dir_ @ n_) * n_
+                                if np.linalg.norm(dt_) > 0.2:
+                                    qn = q + dt_ / np.linalg.norm(dt_) * st_
+                                loc, nrm, _, dist = surf.find_nearest(Vector(qn), 0.2)
+                                if loc is not None and (Vector(qn) - loc).dot(nrm) < clr:
+                                    qn = np.array(loc + nrm * clr)
+                            rr = qn - centre(qn[2]); rr[2] = 0.0   # (and never in through the stand: outside it at its own height)
+                            if q0[2] - 0.004 < qn[2] < top[2] + 0.004:
+                                ts_ = min(max((qn[2] - q0[2]) / max(top[2] - q0[2], 1e-6), 0.0), 1.0) * h
+                                sp_ = stand_pt(ts_)
+                                rmin = float(np.linalg.norm((sp_ - centre(sp_[2]))[:2])) + 0.005 * roll
+                                if np.linalg.norm(rr) < rmin:
+                                    qn[:2] = (centre(qn[2]) + rr / max(np.linalg.norm(rr), 1e-6) * rmin)[:2]
+                            q = qn; s_done += st_
+                        G[i, j] = q
+                # (evened out along the neckline - the seam row stays - the more the farther down the fall; then every point is
+                #  moved out along its column's direction until it is clear of the cloth and the body, and THAT move is taken
+                #  as an envelope: the most of the columns round it, evened out - the fall rides on the cloth's folds, it does
+                #  not follow them)
+                fall_m = ys[None, :] > Hs[:, None] + 0.004
+                kx_ = (1.0 - 0.9 * np.clip((fr_ - 0.15) / 0.5, 0.0, 1.0))[:, None, None]
+                for it in range(int(p.j.get("even", 24))):
+                    k2 = np.clip((ys - 0.5 * sh) / max(sh, 1e-6), 0.15, 1.0)[None, :, None] if it >= 4 else 1.0
+                    Gn = G.copy()
+                    Gn[1:-1, 1:] = 0.25 * G[:-2, 1:] + 0.5 * G[1:-1, 1:] + 0.25 * G[2:, 1:]
+                    G = G + k2 * kx_ * (Gn - G)   # (less toward the front ends: there the columns fan out to the points - evened, they shrink)
+                for rnd in range(3):
+                    Dv = np.zeros_like(G)
+                    for i in range(len(xs)):
+                        for j in range(1, len(ys)):
+                            if fall_m[i, j]:
+                                loc, nrm, _, dist = surf.find_nearest(Vector(G[i, j]), 0.2)
+                                if loc is not None and (Vector(G[i, j]) - loc).dot(nrm) < clr:
+                                    Dv[i, j] = np.array(loc + nrm * clr) - G[i, j]
+                    if rnd < 2:                        # (the envelope: a point moves at least as far as the mean of the columns round it)
+                        Ds = Dv.copy()
+                        for _ in range(6):
+                            Ds[1:-1] = 0.25 * Ds[:-2] + 0.5 * Ds[1:-1] + 0.25 * Ds[2:]
+                        big = (np.linalg.norm(Ds, axis=2) > np.linalg.norm(Dv, axis=2))[:, :, None]
+                        Dv = np.where(big, Ds * 1.3, Dv) * fall_m[:, :, None]
+                    G = G + Dv
                 for v in idx:
-                    dd = np.abs(V2[ev_, 0] - V2[v, 0])
-                    k = ev_[int(np.argmin(dd))]
-                    t = float(V2[v, 1] - V2[k, 1]) / 100.0
-                    q0 = X[partner[k]].copy()
-                    if t <= sh:
-                        X[v] = stand_at(q0, max(t, 0.0))[0]
-                    else:
-                        s_ = t - sh
-                        q, d_ = stand_at(q0, max(sh - 0.92 * s_, -0.0))
-                        q = q + d_ * (0.006 + 0.22 * s_) + np.array([0.0, 0.0, min(sh - 0.92 * s_, 0.0)])
-                        loc, nrm, _, dist = surf.find_nearest(Vector(q), 0.2)
-                        if loc is not None and (Vector(q) - loc).dot(nrm) < 0.006:
-                            q = np.array(loc + nrm * 0.006)
-                        X[v] = q
-                    if t < 1e-5:
-                        X[v] = q0
-                # (the fall evened out along itself - each point was set by its own; then clear of the cloth again)
-                pt = np.array([t_ for t_ in tris if VP[t_[0]] == pi])
-                fv = np.array([v for v in idx if V2[v, 1] / 100.0 > sh + 0.008])
-                for _ in range(4):
-                    acc = np.zeros((nv, 3)); cnt_ = np.zeros(nv)
-                    for a_, b_ in ((0, 1), (1, 2), (2, 0)):
-                        np.add.at(acc, pt[:, a_], X[pt[:, b_]]); np.add.at(acc, pt[:, b_], X[pt[:, a_]])
-                        np.add.at(cnt_, pt[:, a_], 1.0); np.add.at(cnt_, pt[:, b_], 1.0)
-                    X[fv] = 0.5 * X[fv] + 0.5 * acc[fv] / np.maximum(cnt_[fv], 1.0)[:, None]
-                for v in fv:
-                    loc, nrm, _, dist = surf.find_nearest(Vector(X[v]), 0.2)
-                    if loc is not None and (Vector(X[v]) - loc).dot(nrm) < 0.006:
-                        X[v] = np.array(loc + nrm * 0.006)
+                    fi = float(np.interp(V2[v, 0], xs, np.arange(len(xs))))
+                    fj = min(max(V2[v, 1] / 100.0 / 0.0025, 0.0), len(ys) - 1.0)
+                    i0_, j0_ = min(int(fi), len(xs) - 2), min(int(fj), len(ys) - 2)
+                    a_, b_ = fi - i0_, fj - j0_
+                    X[v] = ((1 - a_) * (1 - b_) * G[i0_, j0_] + a_ * (1 - b_) * G[i0_ + 1, j0_] + (1 - a_) * b_ * G[i0_, j0_ + 1] + a_ * b_ * G[i0_ + 1, j0_ + 1])
+                for k in ev_:
+                    X[k] = X[partner[k]]
                 # (every face of it looks away from the neck: the stand's outside, the fall's upper side)
                 for ti in np.where(VP[tris[:, 0]] == pi)[0]:
                     a_, b_, c_ = X[tris[ti, 0]], X[tris[ti, 1]], X[tris[ti, 2]]
@@ -1016,6 +1363,21 @@ def main():
                     d_ = cen_ - centre(cen_[2]); d_[2] = 0.0; d_ = d_ / max(np.linalg.norm(d_), 1e-6) + np.array([0.0, 0.0, 0.4])
                     if np.cross(b_ - a_, c_ - a_) @ d_ < 0.0:
                         tris[ti] = tris[ti][[0, 2, 1]]
+                if os.environ.get("SEW_DEBUG"):
+                    sd_ = []
+                    for v in idx:
+                        if V2[v, 1] / 100.0 > sh + 0.01:
+                            loc, nrm, _, dist = surf.find_nearest(Vector(X[v]), 0.2)
+                            sd_.append((Vector(X[v]) - loc).dot(nrm))
+                    sd_ = np.array(sd_)
+                    log(f"  collar fall off the surface: min {sd_.min() * 1000:.1f} mm, median {np.median(sd_) * 1000:.1f}, max {sd_.max() * 1000:.1f}; back centre column: " + " ".join(str(np.round(q_ * 100, 1).tolist()) for q_ in G[len(xs) // 2][::4]))
+                    log("  fall's last row, every 4th column (x, z cm; out from the neck's axis cm): " + " ".join(f"{G[i__, -1][0] * 100:.0f},{G[i__, -1][2] * 100:.0f};{np.linalg.norm((G[i__, -1] - centre(G[i__, -1][2]))[:2]) * 100:.0f}" for i__ in range(0, len(xs), 4)))
+                    ee_ = sorted([(float(V2[v, 0]), float(V2[v, 1]), X[v]) for v in idx if V2[v, 1] > float(V2[idx, 1].max()) - 1.6 and abs(V2[v, 0]) < 9.0])
+                    log("  fall's edge vertices at the back (pattern x y -> x y z cm): " + " ".join(f"{a_:.1f} {b_:.1f}->{c_[0] * 100:.1f},{c_[1] * 100:.1f},{c_[2] * 100:.1f};" for a_, b_, c_ in ee_))
+                    log("  stand's top row: " + " ".join(f"{Zt[i__] * 100:.0f}" for i__ in range(0, len(xs), 4)) + "; seam: " + " ".join(f"{Q0[i__][2] * 100:.0f}" for i__ in range(0, len(xs), 4)))
+                    i_ = int(np.argmin(np.abs(xs - (xs[-1] - float(os.environ.get("SEW_COL", "6"))))))
+                    log(f"  column 6 cm from the front end: stand {Hs[i_] * 100:.1f} cm, top {Zt[i_] * 100:.1f}, rows to {ys[-1] * 100:.1f} cm: " + " ".join(str(np.round(q_ * 100, 1).tolist()) for q_ in G[i_][::4]))
+                p.col_seam = {int(v): int(partner[ev_[int(np.argmin(np.abs(V2[ev_, 0] - V2[v, 0])))]]) for v in idx}
                 continue
             for v in idx:
                 dd = np.linalg.norm(V2[ev_] - V2[v], axis=1)
@@ -1109,8 +1471,8 @@ def main():
     UV = np.zeros((nv, 2))
     for pi, p in enumerate(panels):
         idx = np.where(VP == pi)[0]
-        bx = panel_box(p)
-        cu, cv, cw, ch = cells[p.name]
+        bx = panel_box(byname[p.j["uv_of"]] if p.j.get("uv_of") else p)
+        cu, cv, cw, ch = cells[p.j.get("uv_of", p.name)]
         UV[idx, 0] = cu + (V2[idx, 0] - bx[0]) / bx[2] * cw
         UV[idx, 1] = 1.0 - (cv + (1.0 - (V2[idx, 1] - bx[1]) / bx[3]) * ch)
     # stretch: how far the draped cloth is from the pattern's lengths
@@ -1132,6 +1494,21 @@ def main():
             log(f"  panel {p.name}: draped stretch median {np.median(st[m]):.2f} 98 % {np.percentile(st[m], 98):.2f}; placed stretch median {np.median(p3):.2f} 98 % {np.percentile(p3, 98):.2f}; placed inside the body: {inside_n} of {len(np.where(VP == pi)[0][::3])}")
     log(f"draped in {t_sim:.0f} s: cloth lengths against the pattern: median {np.median(st):.3f}, 2 % {np.percentile(st, 2):.2f}, 98 % {np.percentile(st, 98):.2f}")
 
+    def dbg_fall(tag):
+        if not os.environ.get("SEW_DEBUG"):
+            return
+        for pi_, p_ in enumerate(panels):
+            if p_.j.get("lay") == "stand":
+                low = [t for t in ftri[~laid[VP[ptri[:, 0]]]]]
+                tr_ = BVHTree.FromPolygons([Vector(q_) for q_ in W3], [[int(i) for i in t] for t in low])
+                sd_ = []
+                for v in np.where(VP == pi_)[0]:
+                    if V2[v, 1] > 4.5:
+                        loc, nrm, _, dist = tr_.find_nearest(Vector(W3[inv[v]]), 0.2)
+                        sd_.append((Vector(W3[inv[v]]) - loc).dot(nrm))
+                sd_ = np.array(sd_)
+                log(f"  [{tag}] collar fall off the cloth: min {sd_.min() * 1000:.1f} mm, median {np.median(sd_) * 1000:.1f}, under it {int((sd_ < 0).sum())} of {len(sd_)}")
+    dbg_fall("welded")
     # nothing closer to the skin (and to the garments under it) than the gap; a little smoothing of what was moved
     gap = float(fab.get("gap_mm", 5.0)) / 1000.0
     nb_ = [[] for _ in range(len(W3))]
@@ -1143,16 +1520,19 @@ def main():
             if tr is None:
                 continue
             for v in range(len(W3)):
-                loc, nrm, _, dist = tr.find_nearest(Vector(W3[v]), 0.06)
+                # (the body and the head together: the body's mesh ends in a rim under the neck's skin - against the body
+                #  alone a collar's vertex was "inside" that rim and set onto it; round 2's ragged collar)
+                loc, nrm, sd = skin_sd(W3[v], (tr, tree_head) if tr is tree_all else (tr,), 0.06)
                 if loc is None:
                     continue
-                sd = (Vector(W3[v]) - loc).dot(nrm)
                 if sd < gp_:
-                    W3[v] = np.array(loc + nrm * gp_); moved_n += 1 if it == 0 else 0
+                    W3[v] = loc + nrm * gp_; moved_n += 1 if it == 0 else 0
     # OUTSIDE WHAT IS WORN UNDER IT: a vertex of the trunk's panels that has the under garment farther out on its line from the
     # body's axis (within 6 cm) is set 6 mm outside it - the nearest-point rule above misses a hem that hangs free of the
     # body (a shirt's over shorts: the apron lay inside it in patches).
-    if tree_over_only is not None:
+    def outside_over(W3, say=True):
+        if tree_over_only is None:
+            return W3
         trunk_v = np.zeros(len(W3), bool)
         for pi, p in enumerate(panels):
             if not p.on and p.place.get("wrap", "torso") == "torso":
@@ -1177,8 +1557,65 @@ def main():
                 q = 0.5 * W3[v] + 0.5 * avg[v]
                 if tree_over_only.ray_cast(Vector(q), Vector(d_), 0.06)[0] is None and (q - W3[v]) @ d_ > 0.0:
                     W3[v] = q
-        log(f"finish: {out_n} vertices set outside the garments under it")
+        if say:
+            log(f"finish: {out_n} vertices set outside the garments under it")
+        return W3
+    W3 = outside_over(W3)
     log(f"finish: {moved_n} of {len(W3)} vertices pushed out to {gap * 1000:.0f} mm off the skin")
+    dbg_fall("gap")
+    # CRUMPLES ("uncrumple": false to leave them): where an edge lies shorter than 0.4 of its pattern length the cloth is folded
+    # on itself (an eased seam, a sleeve's cap in its armhole); its vertices and the ones beside them are evened out until
+    # none is left - a crumple unfolds at the first move of the body and reads as a triangle stretched many times.
+    if pat.get("uncrumple", True):
+        ea_ = np.concatenate([ftri[:, 0], ftri[:, 1], ftri[:, 2]]); eb_ = np.concatenate([ftri[:, 1], ftri[:, 2], ftri[:, 0]])
+        pa_ = np.concatenate([ptri[:, 0], ptri[:, 1], ptri[:, 2]]); pb_ = np.concatenate([ptri[:, 1], ptri[:, 2], ptri[:, 0]])
+        l2 = np.linalg.norm(V2[pa_] - V2[pb_], axis=1) / 100.0
+        sim_e = ~laid[VP[pa_]]
+        dg_n = np.zeros(len(W3)); np.add.at(dg_n, ea_, 1.0); np.add.at(dg_n, eb_, 1.0)
+        laid_w = np.zeros(len(W3), bool); laid_w[inv[np.where(laid[VP])[0]]] = True
+        laid_w[inv[np.where(~laid[VP])[0]]] = False      # (a welded seam's vertex is the cloth's)
+        n_cr = 0
+        for it in range(12):
+            l3 = np.linalg.norm(W3[ea_] - W3[eb_], axis=1)
+            bad_e = sim_e & (l3 < 0.4 * l2)
+            if not bad_e.any():
+                break
+            k_ = np.zeros(len(W3)); k_[ea_[bad_e]] = 0.6; k_[eb_[bad_e]] = 0.6
+            nb2 = np.zeros(len(W3)); np.maximum.at(nb2, ea_, k_[eb_]); np.maximum.at(nb2, eb_, k_[ea_])
+            k_ = np.maximum(k_, 0.5 * nb2)
+            k_[laid_w] = 0.0                       # (a collar, a strap, a patch stay as they were laid)
+            n_cr = max(n_cr, int(bad_e.sum()) // 2)
+            for _ in range(3):
+                acc = np.zeros_like(W3)
+                np.add.at(acc, ea_, W3[eb_]); np.add.at(acc, eb_, W3[ea_])
+                W3 = W3 + k_[:, None] * (acc / np.maximum(dg_n, 1.0)[:, None] - W3)
+            for v in np.where(k_ > 0.0)[0]:
+                loc, nrm, sd = skin_sd(W3[v], (tree_all, tree_head), 0.06)
+                if loc is not None and sd < gap:
+                    W3[v] = loc + nrm * gap
+        l3 = np.linalg.norm(W3[ea_] - W3[eb_], axis=1)
+        log(f"finish: {n_cr} crumpled edges (under 0.4 of their length) evened out, {int((sim_e & (l3 < 0.4 * l2)).sum()) // 2} left")
+    dbg_fall("uncrumple")
+    # (round the underarm points - "armpits" - the cloth itself is evened out first: the sleeve's cap eased into the armhole
+    #  crumples there, edges of 13 mm lie 2 mm long, and any move of the arm unfolds them - "stretched 15 x")
+    for en in pat.get("armpits", []):
+        pn_, e_ = en.split(".")
+        if (pn_, e_) not in chains:
+            continue
+        c0 = W3[inv[chains[(pn_, e_)][0]]].copy()
+        rr_ = float(pat.get("armpit_cm", 9.0)) / 100.0
+        k_ = np.clip(1.0 - np.linalg.norm(W3 - c0, axis=1) / rr_, 0.0, 1.0); k_ = (k_ * k_ * (3.0 - 2.0 * k_))[:, None] * 0.6
+        ea_ = np.concatenate([ftri[:, 0], ftri[:, 1], ftri[:, 2]]); eb_ = np.concatenate([ftri[:, 1], ftri[:, 2], ftri[:, 0]])
+        dg_n = np.zeros(len(W3)); np.add.at(dg_n, ea_, 1.0); np.add.at(dg_n, eb_, 1.0)
+        for it in range(int(pat.get("armpit_even", 16))):
+            acc = np.zeros_like(W3)
+            np.add.at(acc, ea_, W3[eb_]); np.add.at(acc, eb_, W3[ea_])
+            W3 = (1.0 - k_) * W3 + k_ * acc / np.maximum(dg_n, 1.0)[:, None]
+            if it % 4 == 3:
+                for v in np.where(k_[:, 0] > 0.0)[0]:
+                    loc, nrm, sd = skin_sd(W3[v], (tree_all, tree_head), 0.06)
+                    if loc is not None and sd < gap:
+                        W3[v] = loc + nrm * gap
     # PATCHES ("on": [host panels], "lift": cm): a panel drawn in its host's pattern coordinates and laid on the host's draped
     # cloth, a little off it - a button placket, a pocket, a cuff, a bow. Not simulated, not sewn: it rides on the host.
     if is_patch.any():
@@ -1234,6 +1671,7 @@ def main():
             if loc is not None and (Vector(W3[v]) - loc).dot(nrm) < 0.004:
                 W3[v] = np.array(loc + nrm * 0.004)
 
+    W3 = outside_over(W3, False)                   # (again: the evening-out above took a hem back in under the shorts' band)
     # ---- skin weights from the body: the nearest point's (the torso's only for panels round the torso), smoothed
     bw_tri = np.array(btris)
     Wg = np.zeros((len(W3), nj), np.float32)
@@ -1242,13 +1680,39 @@ def main():
         if (byname[p.on[0]] if p.on else p).place.get("wrap", "torso") != "torso":
             limb_v[inv[np.where(VP == pi)[0]]] = True
     tt = np.array(torso_tris)
+    # THE BODY'S WEIGHTS AS A FIELD (round 3). Round 2 took the ONE nearest point's weights: under the arm a sleeve's vertex
+    # that hung nearer the ribs took the trunk's and its neighbour the arm's - with the arm up those triangles stretched 10 -
+    # 30 x. Now a vertex takes the mean of the body's vertices round it, each by how little farther it is than the nearest
+    # (a wider mean the farther the cloth hangs off the body): one smooth field through the armpit. A trunk panel still
+    # hears only the trunk's vertices, a sleeve the whole body's.
+    kd_all, kd_tr = KDTree(len(bverts)), KDTree(int((~is_arm).sum()))
+    tr_ids = np.where(~is_arm)[0]
+    for i_, v_ in enumerate(bverts):
+        kd_all.insert(v_, i_)
+    for i_, v_ in enumerate(tr_ids):
+        kd_tr.insert(bverts[v_], i_)
+    kd_all.balance(); kd_tr.balance()
     for v in range(len(W3)):
-        tr, tl = (tree_all, bw_tri) if limb_v[v] else (tree_torso_w, tt)
-        loc, nrm, fi, dist = tr.find_nearest(Vector(W3[v]))
-        t3 = tl[fi]
-        w = np.array(geometry.barycentric_transform(loc, bverts[t3[0]], bverts[t3[1]], bverts[t3[2]], Vector((1, 0, 0)), Vector((0, 1, 0)), Vector((0, 0, 1))))
-        w = np.clip(w, 0.0, 1.0); w /= w.sum()
-        Wg[v] = w[0] * BW[t3[0]] + w[1] * BW[t3[1]] + w[2] * BW[t3[2]]
+        near_ = (kd_all if limb_v[v] else kd_tr).find_n(Vector(W3[v]), 24)
+        ids = np.array([n_[1] for n_ in near_]); ds = np.array([n_[2] for n_ in near_])
+        if not limb_v[v]:
+            ids = tr_ids[ids]
+        sg = 0.012 + 0.6 * float(ds.min())
+        g_ = np.exp(-((ds - ds.min()) / sg) ** 2)
+        Wg[v] = (g_[:, None] * BW[ids]).sum(0) / g_.sum()
+    # FEWER JOINTS (round 3): the body's skin hangs on twist and corrective joints too (an upper arm: itself, two twists, the
+    # correctives). The game keeps four joints a vertex; a cloth vertex between the trunk and the arm that is spread over
+    # seven keeps another four than its neighbour, and that edge tears. Cloth does not need the twist: every joint is
+    # folded into the nearest of the main chain above it (spine, neck, clavicle, upper arm, forearm, hand, thigh, calf, foot).
+    import re as _re
+    main_j = _re.compile(r"^(pelvis|spine_0[1-5]|neck_0[12]|head|(clavicle|upperarm|lowerarm|hand|thigh|calf|foot|ball)_[lr])$")
+    jn_ = list(d["joints"]); ji_ = {n_: i_ for i_, n_ in enumerate(jn_)}
+    for j_, n_ in enumerate(jn_):
+        k_ = n_
+        while k_ is not None and not main_j.match(k_):
+            k_ = PAR.get(k_)
+        if k_ is not None and k_ != n_ and k_ in ji_:
+            Wg[:, ji_[k_]] += Wg[:, j_]; Wg[:, j_] = 0.0
     ea = np.concatenate([ftri[:, 0], ftri[:, 1], ftri[:, 2]]); eb = np.concatenate([ftri[:, 1], ftri[:, 2], ftri[:, 0]])
     deg = np.zeros(len(W3)); np.add.at(deg, ea, 1.0); np.add.at(deg, eb, 1.0)
     # (how free the cloth hangs: its distance to the body - close cloth keeps the body's own weights, free cloth is smoothed)
@@ -1258,6 +1722,38 @@ def main():
         acc = np.zeros_like(Wg)
         np.add.at(acc, ea, Wg[eb]); np.add.at(acc, eb, Wg[ea])
         Wg = (1.0 - amt) * Wg + amt * acc / np.maximum(deg, 1.0)[:, None]
+    # THE ARMPITS ("armpits": [edges that begin at an underarm point], "armpit_cm", "armpit_smooth"; round 3): with the arm
+    # 105 degrees up from where the garment was made, an edge between a vertex that goes with the arm and one that stays with
+    # the trunk grows by 1.6 x its distance from the shoulder joint - 10 x and more in one triangle. Round the underarm point
+    # the weights are evened out much further than elsewhere, so the turn is shared by the cloth 8 - 10 cm round it.
+    for en in pat.get("armpits", []):
+        pn_, e_ = en.split(".")
+        if (pn_, e_) not in chains:
+            continue
+        c0 = W3[inv[chains[(pn_, e_)][0]]]
+        dd_ = np.linalg.norm(W3 - c0, axis=1)
+        rr_ = float(pat.get("armpit_cm", 9.0)) / 100.0
+        k_ = np.clip(1.0 - dd_ / rr_, 0.0, 1.0); k_ = (k_ * k_ * (3.0 - 2.0 * k_))[:, None] * 0.7
+        for _ in range(int(pat.get("armpit_smooth", 30))):
+            acc = np.zeros_like(Wg)
+            np.add.at(acc, ea, Wg[eb]); np.add.at(acc, eb, Wg[ea])
+            Wg = (1.0 - k_) * Wg + k_ * acc / np.maximum(deg, 1.0)[:, None]
+    # (a collar on a stand moves as ONE with its neckline: every vertex takes the weights of the seam point it stands over -
+    #  nearest points gave the fall a clavicle here and the spine there, and its edge tore when a shoulder moved)
+    for pi, p in enumerate(panels):
+        cs_ = getattr(p, "col_seam", None)
+        if cs_:
+            src = Wg.copy()
+            for v, k in cs_.items():
+                Wg[inv[v]] = src[inv[k]]
+            ci = np.unique(inv[np.array(list(cs_))])
+            cm_ = np.zeros(len(W3), bool); cm_[ci] = True
+            ce = cm_[ea] & cm_[eb]
+            for _ in range(10):
+                acc = np.zeros_like(Wg); dg2 = np.zeros(len(W3))
+                np.add.at(acc, ea[ce], Wg[eb[ce]]); np.add.at(acc, eb[ce], Wg[ea[ce]])
+                np.add.at(dg2, ea[ce], 1.0); np.add.at(dg2, eb[ce], 1.0)
+                Wg[ci] = 0.5 * Wg[ci] + 0.5 * acc[ci] / np.maximum(dg2[ci], 1.0)[:, None]
     top = np.argsort(-Wg, axis=1)[:, :4]
     Wt = np.take_along_axis(Wg, top, 1); Wt /= Wt.sum(1, keepdims=True)
 
@@ -1266,8 +1762,48 @@ def main():
     np.put_along_axis(Wfull, top, Wt, 1)
     gaw = arm_w(d["joints"], Wfull)
     W3_posed = W3.copy()
+    laid_all = np.zeros(len(W3), bool); laid_all[inv[np.where(laid[VP])[0]]] = True
+    laid_all[inv[np.where(~laid[VP])[0]]] = False      # (a welded seam's vertex is the cloth's)
     W3 = pose(W3, gaw, back=True)
+    # ARMS HANGING ("hang_fix": degrees from the vertical, round 3). The garment is draped with the arms out; with the arms
+    # hanging a sleeve's underside turned with the arm into the ribs (95 - 172 vertices, 2 - 3.5 cm deep). So the garment and
+    # the body are taken to that pose by their own weights, what is in the body there is set `gap` outside it (the move
+    # evened out over the cloth round it), and the garment is taken back: the made shape now fits with the arms down.
+    if pat.get("hang_fix") is not None:
+        HP = {}
+        for s_ in ("l", "r"):
+            a_, b_ = np.array(J[f"upperarm_{s_}"]), np.array(J[f"lowerarm_{s_}"])
+            now = math.atan2(abs(b_[0] - a_[0]), a_[2] - b_[2])
+            ang = max(now - math.radians(float(pat["hang_fix"])), 0.0) * (-1.0 if s_ == "l" else 1.0)
+            ca, sa = math.cos(ang), math.sin(ang)
+            HP[s_] = (a_, np.array([[ca, 0.0, -sa], [0.0, 1.0, 0.0], [sa, 0.0, ca]]))
+        keep_pose = dict(POSE); POSE.update(HP)
+        bh_ = pose(BP_made, aw_)
+        th_ = BVHTree.FromPolygons([Vector(q_) for q_ in bh_], btris)
+        G3 = pose(W3, gaw)
+        n_in0 = None
+        for it in range(4):
+            mv = np.zeros_like(G3); hit_ = np.zeros(len(G3), bool)
+            for v in range(len(G3)):
+                loc, nrm, sd = skin_sd(G3[v], (th_, tree_head), 0.05)
+                if loc is not None and sd < gap:
+                    mv[v] = loc + nrm * gap - G3[v]; hit_[v] = True
+            if n_in0 is None:
+                n_in0 = int(hit_.sum())
+            sm_ = mv.copy()
+            for _ in range(2):                     # (the cloth round a moved vertex goes a part of the way with it)
+                acc = np.zeros_like(mv)
+                np.add.at(acc, ea, sm_[eb]); np.add.at(acc, eb, sm_[ea])
+                sm_ = np.where(hit_[:, None], mv, 0.5 * acc / np.maximum(deg, 1.0)[:, None])
+            sm_[laid_all & ~hit_] = 0.0           # (a collar, a strap, a patch stay as they were laid)
+            G3 += sm_
+        W3 = pose(G3, gaw, back=True)
+        POSE.clear(); POSE.update(keep_pose)
+        if all(abs(POSE[s_][1][0, 2]) < 1e-9 for s_ in ("l", "r")):      # (draped as made: what is worn under it lies where it was)
+            W3 = outside_over(W3, False)
+        log(f"finish: arms hanging at {float(pat['hang_fix']):.0f} degrees: {n_in0} vertices were closer than {gap * 1000:.0f} mm to the body there, set outside it")
 
+    dbg_fall("hang")
     # ---- the garment's mesh: welded positions, the panels' own uv
     gme = bpy.data.meshes.new(name)
     gme.from_pydata([tuple(p) for p in W3], [], [tuple(int(i) for i in t) for t in ftri])
@@ -1306,12 +1842,28 @@ def main():
     for pi, p in enumerate(panels):
         if p.on:
             pg.add([int(i) for i in inv[np.where(VP == pi)[0]]], 1.0, "REPLACE")
+    l0g = go.vertex_groups.new(name="_l0")         # (the nearest level's own: buttons)
+    for pi, p in enumerate(panels):
+        if p.j.get("level0"):
+            l0g.add([int(i) for i in inv[np.where(VP == pi)[0]]], 1.0, "REPLACE")
     bpy.context.view_layer.objects.active = go
     if os.environ.get("SEW_RAW"):                  # (SEW_RAW=1: the preview shows the cloth as simulated - no smoothing, no levels)
         raw_o = go.copy(); raw_o.data = go.data.copy(); raw_o.name = name + "_rawview"; scene.collection.objects.link(raw_o)
     if int(fab.get("smooth", 1)):
         sm = go.modifiers.new("sm", "CORRECTIVE_SMOOTH"); sm.iterations = int(fab.get("smooth", 1)); sm.factor = 0.5; sm.use_only_smooth = True
+        if go.vertex_groups.get("_dec") and (laid & ~is_patch).any():
+            sm.vertex_group = "_dec"               # (the simulated cloth only: smoothing drew a collar's fall into the cloth under it)
         bpy.ops.object.modifier_apply(modifier="sm")
+        # (and clear of the skin again as made: the smoothing takes cloth over a ridge - the shoulder beside the neck - into it)
+        tm_ = BVHTree.FromPolygons([Vector(q_) for q_ in BP_made], btris)
+        co_ = np.array([tuple(v.co) for v in go.data.vertices])
+        n_cl = 0
+        for v in range(len(co_)):
+            loc, nrm, sd = skin_sd(co_[v], (tm_, tree_head), 0.04)
+            if loc is not None and sd < 0.003:
+                co_[v] = loc + nrm * 0.004; n_cl += 1
+        go.data.vertices.foreach_set("co", co_.ravel()); go.data.update()
+        log(f"finish: {n_cl} vertices set clear of the skin after the smoothing")
 
     def make_lod(lod, max_tris, lips):
         o = go.copy(); o.data = go.data.copy(); o.name = f"{name}_LOD{lod + 1}"      # (the cook takes garment level 1 for the game's level 0, as the build's)
@@ -1325,6 +1877,14 @@ def main():
             bm_.to_mesh(o.data); bm_.free()
         if pg_ is not None:
             o.vertex_groups.remove(pg_)
+        l0_ = o.vertex_groups.get("_l0")
+        if l0_ is not None and lod >= 1:
+            bm_ = bmesh.new(); bm_.from_mesh(o.data)
+            dl_ = bm_.verts.layers.deform.active
+            bmesh.ops.delete(bm_, geom=[v for v in bm_.verts if dl_ and l0_.index in v[dl_]], context="VERTS")
+            bm_.to_mesh(o.data); bm_.free()
+        if l0_ is not None:
+            o.vertex_groups.remove(l0_)
         nt = len(o.data.polygons)
         budget = max_tris
         if lips:
