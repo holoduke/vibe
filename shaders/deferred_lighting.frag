@@ -759,7 +759,7 @@ void dl_main() {
     const float kLeafWrap = 0.5;
     bool shadow_on = scene.rt_flags.x != 0 &&
                      scene.rt_params.w > 1e-3 &&
-                     (ndl_raw > 0.04 || leafy || (material_id == 4 && ndl_raw > -0.2));      // (skin: the band its wrap lights - dl_vis.glsl SKIN_BAND_RAY)
+                     (ndl_raw > 0.04 || leafy || ((material_id == 4 || material_id == 9) && ndl_raw > -0.2));      // (skin, hair: the band their wrap lights - dl_vis.glsl SKIN_BAND_RAY)
     if (shadow_on) {
         if (lv_got && lv_a.x >= 0.0) {      // (traced by the visibility pass)
             shadow = lv_a.x;
@@ -2097,11 +2097,13 @@ void dl_main() {
             skin_spec_lit += sp_s;
         } else {
             // (the multiple-scattering share: the reference keeps it per material - 0.35 here)
-            // (HAIRLIT 2026-12-09: x people_hair_through - the light that reaches a strand on the shell's side away from the
-            //  sun had to cross the head and the hair; no shadow ray is asked there, it was lit in full)
-            sun_term = sunE * lit * people_hair_through(ndl_raw) *
-                       (people_hair_spec(hair_T, Vv, L, diff_albedo, roughness) * kPI * term_fade +
-                        people_hair_multi(hair_T, Vv, L, diff_albedo, lit) * 0.35);
+            // (HAIRLIT 2026-12-09: the light that reaches a strand on the shell's side away from the sun had to cross the head
+            //  and the hair - it was lit in full. HAIR2 2026-12-09: people_hair_sun, the lobes and the scattering each
+            //  with its own width of step into shade, in place of a hard exp(-32 (-N.L)) on both)
+            vec2 hs = people_hair_sun(ndl_raw);
+            sun_term = sunE * lit *
+                       (people_hair_spec(hair_T, Vv, L, diff_albedo, roughness) * kPI * hs.x +
+                        people_hair_multi(hair_T, Vv, L, diff_albedo, lit) * 0.35 * hs.y);
         }
     }
     // Light thrown up by the water onto what stands over it and faces it (refl_caustic above).

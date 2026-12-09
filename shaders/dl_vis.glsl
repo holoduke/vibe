@@ -139,7 +139,9 @@ void dl_sun_trace(DlSurf S, float ndl_raw, out float shadow, out vec3 sun_tint) 
         // wall or a roof kept a red-orange seam of sun along its shaded side. A ray from the surface itself would go
         // through the person's own head; this one asks whether the sun reaches the person at all, from a point a hand's
         // breadth toward it (a body's copy met from behind there is carried through, as on every person's pixel).
-        if (material_id == 4 && ndl_raw <= 0.04) origin = wp_safe + N * 0.02 + L * 0.25;
+        // (hair, 9, since 2026-12-09 "hair2": its multiple scattering reaches past the shell's terminator as well -
+        //  people_light.glsl people_hair_sun)
+        if ((material_id == 4 || material_id == 9) && ndl_raw <= 0.04) origin = wp_safe + N * 0.02 + L * 0.25;
         g_rq_body_faces = pfx;      // (a person's pixel: bodies' copies count by their faces - dl_rays.glsl)
         float base_softness = scene.rt_params.x;
         float kBlockerCone = base_softness * 4.0;

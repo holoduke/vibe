@@ -50,7 +50,21 @@ vec3 people_hair_spec(vec3 T, vec3 V, vec3 L, vec3 base, float rough) {
 // depth h on a head of radius R, entered at angle a below the tangent, is ~2 R sin a = 2 R (-N.L) (cut off by the scalp
 // beyond); hair as dense as a card head of hair lets ~1/e through every 0.6 cm: exp(-2 x 9.5 cm / 0.6 cm x (-N.L))
 // ~ exp(-32 (-N.L)). A strand a few degrees round the silhouette keeps a rim of light, the face side of the crown none.
-float people_hair_through(float ndl_shell) { return exp(-32.0 * max(-ndl_shell, 0.0)); }
+// (people_hair_through, that exp, was replaced by people_hair_sun below: its step into shade was too hard.)
+// THE STEP INTO SHADE (2026-12-09 "hair2"). exp(-32 (-N.L)) left ~4 % of the sun 6 degrees past the terminator: a hard
+// line across the hair, mid-brown hair straw in the sun and near black beside it, the pale half swapping sides with
+// the sun. A head of hair is a volume, not a shell: toward the terminator the light reaches fewer of the strands one
+// sees (those further in are behind others), and past it the outer layer still takes it from the side and scatters
+// it on. Hence two widths, x = the shell's N.L:
+//  .x the strand lobes (R, TT, TRT: the colourless sheen): from 0 at the terminator to full at N.L 0.3 - none past it,
+//     the face side of the crown with the sun behind keeps no pale sheen (the win of "hairlit");
+//  .y the multiple scattering (the hair's own colour): from N.L -0.2 to full at 0.4 - about 35 degrees of the head
+//     instead of 6. In that band the sun's shadow ray is asked (dl_vis.glsl SKIN_BAND_RAY), so hair in the shade of a
+//     wall or a roof does not take it.
+// And the scattering in the hair's colour to the power 0.75, not its square root (people_hair_multi).
+vec2 people_hair_sun(float ndl_shell) {
+    return vec2(smoothstep(0.0, 0.3, ndl_shell), smoothstep(-0.2, 0.4, ndl_shell));
+}
 // The light of the place (sky, ground) reflected by the strands. A fibre mirrors the view into a CONE about its axis (the
 // directions with L.T = -V.T); of it the direction nearest the shell's outside is taken (`Rc`, where the env is read).
 // What it reflects is the cuticle's Fresnel at the angle the view makes with the fibre's cross-section (thetaD = asin V.T),
@@ -76,7 +90,9 @@ vec3 people_hair_multi(vec3 T, vec3 V, vec3 L, vec3 base, float lit) {
     float kk = 1.0 - abs(dot(T, L));
     float luma = max(dot(base, vec3(0.2126, 0.7152, 0.0722)), 1e-3);
     vec3  tint = pow(max(base / luma, vec3(1e-3)), vec3(1.0 - lit));
-    return sqrt(max(base, vec3(0.0))) * mix(wrapped, kk, 0.33) * tint;
+    // (2026-12-09 "hair2": base^0.75, was its square root - mid-brown (0.1) took 3.2 x its colour in the sun against 1 x in
+    //  the light of the place: straw in the sun beside near black in the shade; now 1.8 x)
+    return pow(max(base, vec3(1e-4)), vec3(0.75)) * mix(wrapped, kk, 0.33) * tint;
 }
 
 // CLOTH: the reference's cloth class lights the sheen with an inverted-Gaussian distribution
