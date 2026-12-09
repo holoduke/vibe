@@ -721,10 +721,20 @@
                 pc0 = mix(pc0, ps, smoothstep(0.1, 0.5, peb_sw));
             }
             pc0 *= mix(0.85, 1.15, tile_noise2(pos.xz, 140.0, vec2(id * 50.0)));                    // speckle
-            pc0 *= mix(0.40, 1.0, smoothstep(0.0, 0.22, k));                               // sits in the soil
-            peb_cover = smoothstep(0.0, 0.12, k) * pw;
+            // IN THE SOIL (2026-12-09, agent "stones"; terrain_rm_pebbles.glsl "A STONE IN THE SOIL"): k is the stone's
+            // height over the soil here (0 where it goes in, < 0 on the soil banked round it). Its lower part wears
+            // the soil it lies in - the colour of the ground under it, a little darker, fading out up its side - and
+            // only the last few millimetres at the line are in shade; the soil round it takes the contact shade.
+            // (Was: a stone's own rim darkened to 0.40, on soil of the ground's colour: a dark outline drawn round
+            //  a picture laid on the ground.)
+            vec3 soil = mate;
+            float foot = 1.0 - smoothstep(0.0, 0.30, k);
+            pc0 = mix(pc0, soil * 0.80, foot * 0.75);
+            pc0 *= mix(0.72, 1.0, smoothstep(0.0, 0.08, k));
+            peb_cover = smoothstep(0.0, 0.05, k) * pw;
             mate = mix(mate, pc0, peb_cover);
         }
+        if (pw > 0.01) mate *= 1.0 - 0.45 * g_pebN_ao * (1.0 - peb_cover) * min(pw * 1.5, 1.0);      // (the contact shade round a stone: g_peb_ao)
     }
     // Roots across the forest floor (their height: terrain_rm_main_ground.glsl gnd_root): bark-dark, paler along the top.
     if (gnd_root > 0.01) mate = mix(mate, vec3(0.060, 0.044, 0.030) * mix(0.8, 1.5, smoothstep(0.5, 1.0, gnd_root)), smoothstep(0.25, 0.6, gnd_root));

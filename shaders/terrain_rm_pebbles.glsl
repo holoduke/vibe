@@ -34,6 +34,25 @@ float peb_shape(vec2 u, vec3 r, out float k, out vec2 g) {
     }
     return h;
 }
+// A STONE IN THE SOIL (2026-12-09, agent "stones"; the owner: "blend the stones with the terrain better close up").
+// A loose stone is not set ON the ground: it lies a little way IN it, and the soil it pressed aside is banked up
+// round its foot. So a stone's height is its shape let down by kPebBury of its own height and joined to the ground
+// by a soft fillet (a polynomial smooth max with 0 over kPebFillet): no crease where stone and soil meet - the
+// normal turns over from the soil's to the stone's within the fillet. peb_soil gives the height, peb_soil_d its
+// slope by sh. The fillet lies outside the stone's outline (k < 0) and is drawn as soil (terrain_rm_main_light.glsl
+// "Pebbles"). g_peb_ao_l: the stone's contact shade on the soil round it, 0 .. 1 (strongest at its foot, gone a
+// third of its radius out) - the dark ring of a stone lying in the ground; the stones are a height formula, too
+// small for the traced AO to see.
+const float kPebBury = 0.14, kPebFillet = 0.16;
+float peb_soil(float sh) {
+    float a = sh - kPebBury;
+    return a >= kPebFillet ? a : (a <= -kPebFillet ? 0.0 : (a + kPebFillet) * (a + kPebFillet) / (4.0 * kPebFillet));
+}
+float peb_soil_d(float sh) { return clamp((sh - kPebBury + kPebFillet) / (2.0 * kPebFillet), 0.0, 1.0); }
+// (the contact shade kept inside the cheap reject's circle - peb_layer - so no cell's edge shows in it)
+float peb_ring(float k, vec2 o, float rr) { return smoothstep(-0.30, 0.0, k) * (1.0 - smoothstep(1.15, 1.55, dot(o, o) / (rr * rr))); }
+float g_peb_ao_l = 0.0;  // (peb_layer / peb_layer_g: the contact shade of their layer at the last query)
+float g_peb_ao   = 0.0;  // (rm_pebbles / rm_pebbles_g: of all layers, weighted as their stones are)
 float g_peb_id = 0.0;    // random 0..1 of the stone at the last query
 float g_peb_k  = 0.0;    // 0 at its rim .. 1 at its centre (0 = bare soil)
 float g_peb_sz = 0.0;    // its layer: 1 pebble, 2 gravel, 3 grit, 4 big cobble
@@ -44,6 +63,7 @@ float peb_layer(vec2 p, float cell, float dens, float layer_id, float hf, inout 
     vec2 q  = p * (pn / kTile);
     vec2 ip = floor(q), fq = fract(q);
     float h = 0.0;
+    g_peb_ao_l = 0.0;
     // A stone reaches at most 0.9 cell from its cell centre, so only the
     // 2x2 cells on this point's side of its own cell can cover it.
     vec2 gb = step(vec2(0.5), fq) - 1.0;
@@ -65,6 +85,9 @@ float peb_layer(vec2 p, float cell, float dens, float layer_id, float hf, inout 
             sh = k * (1.75 - 0.75 * k);
         } else {
             sh = peb_shape(d / rr, r3, k, sg);                   // (a broken piece: facets and edges)
+            g_peb_ao_l = max(g_peb_ao_l, peb_ring(k, o, rr));
+            k = sh - kPebBury;                                   // (for the colour: its height over the soil - 0 where it goes in, < 0 on the fillet)
+            sh = peb_soil(sh);                                   // (let into the soil, a fillet round its foot)
         }
         if (sh <= 0.0) continue;
         float hh = hf * cell * rr * mix(0.55, 1.05, fract(r3.x * 7.7)) * sh;
@@ -120,7 +143,7 @@ float peb_vnoise(vec2 wp, float k, vec2 off) {
 // silhouette, near the camera), 2 = shadow walk (no grit), -1 = off.
 int g_peb_mode = 0;
 // The stone under the pixel being shaded (left by calcNormal's centre tap).
-float g_pebN_h = 0.0, g_pebN_id = 0.0, g_pebN_k = 0.0, g_pebN_sz = 0.0;
+float g_pebN_h = 0.0, g_pebN_id = 0.0, g_pebN_k = 0.0, g_pebN_sz = 0.0, g_pebN_ao = 0.0;      // (_ao: g_peb_ao there)
 // Height of the stones at wp (metres). t = distance along the view ray.
 float rm_pebbles(vec2 wp, float t) {
     g_peb_k = 0.0; g_peb_sz = 0.0;
@@ -166,6 +189,7 @@ float peb_layer_g(vec2 p, float cell, float dens, float layer_id, float hf, inou
     vec2 q  = p * (pn / kTile);
     vec2 ip = floor(q), fq = fract(q);
     float h = 0.0;
+    g_peb_ao_l = 0.0;
     grad = vec2(0.0);
     vec2 gb = step(vec2(0.5), fq) - 1.0;
     for (int j = 0; j <= 1; ++j)
@@ -180,8 +204,12 @@ float peb_layer_g(vec2 p, float cell, float dens, float layer_id, float hf, inou
         float ca = cos(a), sa = sin(a), sy = mix(1.0, 1.75, r3.y);
         vec2  d  = vec2(ca * o.x + sa * o.y, (-sa * o.x + ca * o.y) * sy);
         float k; vec2 sg;
-        float sh = peb_shape(d / rr, r3, k, sg);
+        float sh0 = peb_shape(d / rr, r3, k, sg);
+        g_peb_ao_l = max(g_peb_ao_l, peb_ring(k, o, rr));
+        float sh = peb_soil(sh0);                                // (as peb_layer: in the soil, the fillet's slope soft at the foot)
         if (sh <= 0.0) continue;
+        sg *= peb_soil_d(sh0);
+        k = sh0 - kPebBury;
         float amp = hf * cell * rr * mix(0.55, 1.05, fract(r3.x * 7.7));
         float hh = amp * sh;
         if (hh > h) {
@@ -197,6 +225,7 @@ float peb_layer_g(vec2 p, float cell, float dens, float layer_id, float hf, inou
 // rm_pebbles as the shading sees it (mode 0), with the slope of the stones' surface.
 float rm_pebbles_g(vec2 wp, float t, out vec2 grad) {
     g_peb_k = 0.0; g_peb_sz = 0.0;
+    g_peb_ao = 0.0;
     grad = vec2(0.0);
     if (t > 26.0) return 0.0;
     float fp = max(t, 0.05) * 2.0 * scene.viewport.w;
@@ -207,14 +236,16 @@ float rm_pebbles_g(vec2 wp, float t, out vec2 grad) {
     vec2 g;
     if (wA + wB + wC > 0.0) {
         float dens = smoothstep(0.30, 0.75, peb_vnoise(wp, 0.45, vec2(7.1)));
-        if (wA > 0.0) { float l = wA * peb_layer_g(wp, 0.110, 0.05 + 0.38 * dens, 1.0, 1.0, best, g); if (l > h) { h = l; grad = wA * g; } }
-        if (wB > 0.0) { float l = wB * peb_layer_g(wp + 3.7, 0.034, 0.10 + 0.45 * dens, 2.0, 1.0, best, g); if (l > h) { h = l; grad = wB * g; } }
+        if (wA > 0.0) { float l = wA * peb_layer_g(wp, 0.110, 0.05 + 0.38 * dens, 1.0, 1.0, best, g); if (l > h) { h = l; grad = wA * g; } g_peb_ao = max(g_peb_ao, wA * g_peb_ao_l); }
+        if (wB > 0.0) { float l = wB * peb_layer_g(wp + 3.7, 0.034, 0.10 + 0.45 * dens, 2.0, 1.0, best, g); if (l > h) { h = l; grad = wB * g; } g_peb_ao = max(g_peb_ao, wB * 0.8 * g_peb_ao_l); }
         if (wC > 0.0) { float l = wC * peb_layer_g(wp + 9.1, 0.010, 0.45 + 0.40 * dens, 3.0, 1.0, best, g); if (l > h) { h = l; grad = wC * g; } }
+        // (grit, the third size: too small for a ring of its own)
     }
     {
         float d2 = 0.03 + 0.30 * smoothstep(0.45, 0.80, peb_vnoise(wp, 0.30, vec2(31.7)));
         float sid = g_peb_id, sk = g_peb_k, ssz = g_peb_sz, bb = 0.0;
         float hb = peb_layer_g(wp + 17.3, 0.420, d2, 4.0, 0.78, bb, g);
+        g_peb_ao = max(g_peb_ao, g_peb_ao_l);
         if (hb > h) { h = hb; grad = g; }
         else { g_peb_id = sid; g_peb_k = sk; g_peb_sz = ssz; }
     }

@@ -90,7 +90,7 @@ void build_debris(std::vector<Vertex>& v, std::vector<uint32_t>& ix, int kind) {
     // 2 pebbles
     if (kind == 2) for (int i = 0; i < 4; ++i) {
         float r = 0.018f + 0.02f * u01(rng);
-        debris_blob(v, ix, glm::vec3(u01(rng) * 0.16f - 0.08f, r * 0.3f, u01(rng) * 0.16f - 0.08f), glm::vec3(r, r * 0.55f, r * (0.8f + 0.4f * u01(rng))), 22.0f, 100u + uint32_t(i));
+        debris_blob(v, ix, glm::vec3(u01(rng) * 0.16f - 0.08f, r * 0.12f, u01(rng) * 0.16f - 0.08f), glm::vec3(r, r * 0.55f, r * (0.8f + 0.4f * u01(rng))), 22.0f, 100u + uint32_t(i));
     }
     // 3 needles: 40 thin cards over 0.35 m
     // (a low heap, thickest in the middle, the needles crossing at slants: it reads as a mat of
@@ -135,10 +135,11 @@ void build_debris(std::vector<Vertex>& v, std::vector<uint32_t>& ix, int kind) {
         float r = 0.008f + 0.016f * u01(rng) * u01(rng);
         debris_blob(v, ix, glm::vec3(u01(rng) * 0.45f - 0.225f, r * 0.2f, u01(rng) * 0.45f - 0.225f), glm::vec3(r, r * 0.6f, r), 26.0f, 300u + uint32_t(i));
     }
-    // 7 stones: two or three fist-sized
+    // 7 stones: two or three fist-sized (2026-12-09: the pebbles and stones two fifths of their height in the ground, was a quarter -
+    //  they sat on the soil; scatter.frag "STONES LIE IN THE GROUND")
     if (kind == 7) for (int i = 0; i < 3; ++i) {
         float r = 0.045f + 0.06f * u01(rng);
-        debris_blob(v, ix, glm::vec3(u01(rng) * 0.3f - 0.15f, r * 0.35f, u01(rng) * 0.3f - 0.15f), glm::vec3(r, r * 0.7f, r * (0.8f + 0.3f * u01(rng))), 27.0f, 400u + uint32_t(i));
+        debris_blob(v, ix, glm::vec3(u01(rng) * 0.3f - 0.15f, r * 0.12f, u01(rng) * 0.3f - 0.15f), glm::vec3(r, r * 0.7f, r * (0.8f + 0.3f * u01(rng))), 27.0f, 400u + uint32_t(i));
     }
     // THE STRAND LINE (2026-12-01; tuft_place.comp places them along the sea's high-water mark):
     // 8 wrack: a heap of washed-up seaweed ~0.6 m across - strap fronds crossing at all angles,

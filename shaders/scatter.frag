@@ -103,8 +103,11 @@ void main() {
         vec3 no = rock_detail_normal(vObj, ngo, seed, fine, 0.0, max(fp * 0.7, 0.0025), stone_cav);
         N = normalize(vec3(rc * no.x - rsn * no.z, no.y, rsn * no.x + rc * no.z));
         tex_n = normalize(vec3(rc * ngo.x - rsn * ngo.z, ngo.y, rsn * ngo.x + rc * ngo.z));
-        // Foot of the stone: soil-stained, normal eased toward the ground.
-        stone_ground = 1.0 - smoothstep(0.02, 0.30, (wpos.y - vInst.y) / sc);
+        // Foot of the stone: soil-stained, normal eased toward the ground. (2026-12-09, agent "stones": the band
+        // was 0.02 - 0.30 of the scale over the instance's base - but the base lies 0.18 of it (scree: 0.12 - 0.54)
+        // under the ground, so all but a sliver of the band was buried and the stone stood on the soil with a
+        // clean foot. Now from the ground line, 0.15, up to 0.55.)
+        stone_ground = 1.0 - smoothstep(0.15, 0.55, (wpos.y - vInst.y) / sc);
         N = normalize(mix(N, vec3(0.0, 1.0, 0.0), stone_ground * 0.5));
     }
 
@@ -133,13 +136,23 @@ void main() {
             vec3 tm = textureLod(u_albedo[7], vec2(0.5), 12.0).rgb;
             vec3 grain = tex / max(tm, vec3(0.02));
             float gl = dot(gc, vec3(0.333));
-            vec3 tone = mix(vec3(gl), gc, 0.55) * 1.15;          // (the hue toned down: green turf under a stone does not make it green)
+            vec3 tone = mix(vec3(gl), gc, 0.55) * 0.95;          // (the hue toned down: green turf under a stone does not make it green; 0.95, was 1.15 - on the quarry's pale floor the stones stood out chalk-white)
             albedo = mix(albedo, clamp(grain, vec3(0.5), vec3(1.6)) * tone * vColor, 0.7);
         }
     }
     if (!plant) {
         albedo *= 1.0 - 0.5 * clamp(stone_cav, 0.0, 1.0);
-        albedo = mix(albedo, albedo * vec3(0.52, 0.47, 0.38), stone_ground * 0.85);
+        // (the stain is the ground's own colour where the baked ground texture is read - the soil the stone
+        //  lies in, with the stone's grain - a fixed brown beyond it: grey sand, green turf and red earth each
+        //  leave their own on a stone)
+        vec3 gsoil;
+        if (stone_ground > 0.001 && sc_ground_colour(vInst.xz, vDistToCam, gsoil)) {
+            vec3 grain = clamp(tex / max(textureLod(u_albedo[7], vec2(0.5), 12.0).rgb, vec3(0.02)), vec3(0.6), vec3(1.5));
+            albedo = mix(albedo, gsoil * mix(vec3(1.0), grain, 0.5) * 0.85, stone_ground * stone_ground * 0.9);
+            albedo *= 1.0 - 0.35 * smoothstep(0.75, 1.0, stone_ground);      // (and darker in the crease where it goes into the ground: the contact the ground cannot shade)
+        } else {
+            albedo = mix(albedo, albedo * vec3(0.52, 0.47, 0.38), stone_ground * 0.85);
+        }
         // What LIES on a stone's up faces - snow above the snow line on every stone, dust on
         // scree (rot > 4 pi: scatter.cpp) - there or not (the reference's accumulation: binary by
         // slope, its edge broken by the detail normal, kept off the raised grain's flanks).
@@ -527,6 +540,23 @@ void main() {
             albedo = mix(albedo, gcl, 0.35 * rb * rb);
         }
         if (part != 8) albedo *= mix(1.0, 0.72, rb);       // (a tuft's blade is shaded toward its root already)
+    }
+    // STONES LIE IN THE GROUND (2026-12-09, agent "stones"; the owner: "blend the stones with the terrain better close
+    // up"). The debris' pebbles, gravel and stones (parts 22, 26, 27: tuft_place.comp gives them one plain grey) were
+    // the same grey on chalk, sand and red earth - and on a pale quarry floor they stood out chalk-white, with a clean
+    // foot. Now a piece is the rock of the ground it lies on (the baked ground under it, as the streamed scree's tone:
+    // the piece's own grey kept as its variation, the hue toned down), its lower part takes the soil, and the crease
+    // where it goes into the ground is darker (the contact the ground cannot shade: the pieces are not in the TLAS).
+    if (plant && (part == 22 || part == 26 || part == 27)) {
+        vec3 gcl;
+        if (sc_ground_colour(vInst.xz, vDistToCam, gcl)) {
+            float hgt  = max(wpos.y - vInst.y, 0.0);                          // (over the piece's base, metres)
+            float foot = 1.0 - smoothstep(0.004, part == 27 ? 0.045 : 0.018, hgt);
+            vec3  tone = mix(vec3(dot(gcl, vec3(0.333))), gcl, 0.55);
+            albedo = mix(albedo, tone * (albedo / 0.34) * 0.9, 0.65);            // (0.34: the grey tuft_place.comp gives them)
+            albedo = mix(albedo, gcl * 0.8, foot * foot * 0.8);
+            albedo *= 1.0 - 0.35 * smoothstep(0.6, 1.0, foot);
+        }
     }
     // Half-Lambert wrap (same reason as grass.frag): hard Lambert on
     // randomly-rotated faceted rocks floors half the faces to black.

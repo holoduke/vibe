@@ -85,7 +85,7 @@ vec3 calcNormal(vec3 pos, float t) {
         lawn = grassEligibility(pos.xz, pos.y);
         g_rm_relief_lite = lawn > 0.80;
     }
-    g_pebN_h = -1.0; g_pebN_k = 0.0;   // -1: no stones looked up for this pixel
+    g_pebN_h = -1.0; g_pebN_k = 0.0; g_pebN_ao = 0.0;   // -1: no stones looked up for this pixel
     g_peb_mode = -1;
     // (the landscape and the relief on it apart: see terrainB_lod_pw)
     float bC, bR, bU;
@@ -131,7 +131,7 @@ vec3 calcNormal(vec3 pos, float t) {
                 // (one look-up: the stone's slope comes from its formula - rm_pebbles_g)
                 vec2 pg;
                 float pC = rm_pebbles_g(pos.xz, t, pg);
-                g_pebN_h = pC; g_pebN_id = g_peb_id; g_pebN_k = g_peb_k; g_pebN_sz = g_peb_sz;
+                g_pebN_h = pC; g_pebN_id = g_peb_id; g_pebN_k = g_peb_k; g_pebN_sz = g_peb_sz; g_pebN_ao = g_peb_ao * pw;
                 gN.xz -= pg * pw;
             }
         }
