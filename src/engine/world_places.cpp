@@ -15,6 +15,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <fstream>
 #include <mutex>
 #include <sstream>
@@ -283,9 +284,6 @@ void Registry::index() {
 
 void Registry::index_stamps() {
     sg_.clear(); sg_nx_ = sg_nz_ = 0;
-    gpu_at_ = glm::vec2(1e30f); gpu_pick_.clear(); gpu_left_ = 0;
-    seen_stamps_ = seen_shapes_ = 0;
-    for (const Stamp& s : stamps_) if (!s.unseen) { ++seen_stamps_; seen_shapes_ += int(s.shapes.size()); }
     if (stamps_.empty()) return;
     glm::vec2 lo(1e30f), hi(-1e30f);
     for (const Stamp& s : stamps_) { lo = glm::min(lo, glm::vec2(s.box.x, s.box.y)); hi = glm::max(hi, glm::vec2(s.box.z, s.box.w)); }
@@ -382,78 +380,232 @@ uint32_t Registry::tag(std::string_view name) const {
     return 0u;
 }
 
-int Registry::fill_gpu(GpuStamps& out, glm::vec2 near_xz) const {
-    out = GpuStamps{};
-    // WHICH FIT: all, or the nearest (by their boxes) - then in the file's order again.
-    // (2026-12-09: this sorted EVERY shape of the level by distance every frame. Now: all of them without a sort
-    //  while they fit - home's level; else the nearest found through the grid, rings of cells outward from the camera
-    //  until no ring farther out can hold a nearer one - and only when the camera has moved kGpuStride.)
-    if (glm::distance(near_xz, gpu_at_) > kGpuStride) {
-        gpu_at_ = near_xz;
-        std::vector<uint32_t>& pick = gpu_pick_;
-        pick.clear();
-        const int seen = seen_stamps_;
-        if (seen_stamps_ <= kGpuStamps && seen_shapes_ <= kGpuShapes) {
-            for (uint32_t i = 0; i < stamps_.size(); ++i) if (!stamps_[i].unseen) pick.push_back(i);
-            gpu_left_ = 0;
-        } else {
-            auto dist = [&](uint32_t i) {
-                const glm::vec4 b = stamps_[i].box;
-                return glm::distance(near_xz, glm::clamp(near_xz, glm::vec2(b.x, b.y), glm::vec2(b.z, b.w)));
-            };
-            auto nearer = [&](uint32_t a, uint32_t b) { const float da = dist(a), db = dist(b); return da < db || (da == db && a < b); };
-            const int cx = std::clamp(int(std::floor((near_xz.x - sg_box_.x) / sg_cell_)), 0, sg_nx_ - 1), cz = std::clamp(int(std::floor((near_xz.y - sg_box_.y) / sg_cell_)), 0, sg_nz_ - 1);
-            const int rings = (std::max)((std::max)(cx, sg_nx_ - 1 - cx), (std::max)(cz, sg_nz_ - 1 - cz));
-            size_t n = 0;
-            for (int r = 0; r <= rings; ++r) {
-                const size_t before = pick.size();
-                for (int z = cz - r; z <= cz + r; ++z) {
-                    if (z < 0 || z >= sg_nz_) continue;
-                    const int step = (z == cz - r || z == cz + r) ? 1 : 2 * r;      // (the ring's top and bottom rows whole, of the others the two ends)
-                    for (int x = cx - r; x <= cx + r; x += (std::max)(step, 1)) {
-                        if (x < 0 || x >= sg_nx_) continue;
-                        for (const uint32_t i : sg_[size_t(z) * size_t(sg_nx_) + size_t(x)]) if (!stamps_[i].unseen) pick.push_back(i);
-                    }
-                }
-                if (pick.size() == before && r < rings) continue;
-                std::sort(pick.begin(), pick.end());
-                pick.erase(std::unique(pick.begin(), pick.end()), pick.end());
-                std::sort(pick.begin(), pick.end(), nearer);
-                size_t ns = 0;
-                n = 0;
-                while (n < pick.size() && n < size_t(kGpuStamps) && ns + stamps_[pick[n]].shapes.size() <= size_t(kGpuShapes)) ns += stamps_[pick[n++]].shapes.size();
-                // (full, and nothing in a ring farther out can be nearer than the last one kept: a cell of ring r + 1 is at least r cells away)
-                if (n > 0 && n < pick.size() && dist(pick[n - 1]) <= float(r) * sg_cell_) break;
-            }
-            gpu_left_ = seen - int(n);
-            pick.resize(n);
-            std::sort(pick.begin(), pick.end());
+// ---- THE SHADER'S COPY: the shapes by cell round the camera (world_places.h GpuGround) ----
+namespace {
+// (a cell's number: floor(position / size), the sizes powers of two - exact in floats, the shader's line)
+inline int gg_cell_of(float x, float inv) { return int(std::floor(x * inv)); }
+inline int gg_snap(int c) { return int(std::floor(float(c) / float(kGgSnap) + 0.5f)) * kGgSnap - kGgWin / 2; }
+}  // namespace
+
+void GpuGround::pack(void* to) const {
+    unsigned char* p = static_cast<unsigned char*>(to);
+    std::memcpy(p, org, sizeof(org)); std::memcpy(p + sizeof(org), lvl, sizeof(lvl));
+    if (cell.size() * 4 == kCellBytes) std::memcpy(p + kHeadBytes, cell.data(), kCellBytes);
+    else std::memset(p + kHeadBytes, 0, kCellBytes);
+    if (!v.empty()) std::memcpy(p + kHeadBytes + kCellBytes, v.data(), v.size() * 16);
+}
+
+bool Registry::gpu_grid_stale(const GpuGround& g, glm::vec2 cam) const {
+    if (g.of != this) return true;
+    for (int l = 0; l < kGgLevels; ++l) {
+        const float inv = 1.0f / kGgCell[l];
+        const int dx = gg_cell_of(cam.x, inv) - (g.org[l].x + kGgWin / 2), dz = gg_cell_of(cam.y, inv) - (g.org[l].y + kGgWin / 2);
+        if (std::abs(dx) > kGgHold || std::abs(dz) > kGgHold) return true;
+    }
+    return false;
+}
+
+void Registry::fill_gpu_grid(GpuGround& g, glm::vec2 cam, size_t max_v) const {
+    const size_t kCells = size_t(kGgWin) * size_t(kGgWin);
+    g.of = this;
+    g.shapes = g.dropped = g.left_out = 0;
+    for (int l = 0; l < kGgLevels; ++l) {
+        const float inv = 1.0f / kGgCell[l];
+        g.org[l] = glm::ivec4(gg_snap(gg_cell_of(cam.x, inv)), gg_snap(gg_cell_of(cam.y, inv)), 0, 0);
+        g.lvl[l] = glm::vec4(inv, 0.0f, 0.0f, 0.0f);
+    }
+    // WHICH SHAPES: those whose box touches the widest window, found through the registry's grid; in the laying order.
+    std::vector<uint32_t> cand;
+    if (!sg_.empty()) {
+        glm::vec2 lo(1e30f), hi(-1e30f);
+        for (int l = 0; l < kGgLevels; ++l) {
+            lo = glm::min(lo, glm::vec2(g.org[l]) * kGgCell[l]);
+            hi = glm::max(hi, glm::vec2(g.org[l] + kGgWin) * kGgCell[l]);
         }
+        const int x0 = (std::max)(0, int(std::floor((lo.x - sg_box_.x) / sg_cell_))), x1 = (std::min)(sg_nx_ - 1, int(std::floor((hi.x - sg_box_.x) / sg_cell_)));
+        const int z0 = (std::max)(0, int(std::floor((lo.y - sg_box_.y) / sg_cell_))), z1 = (std::min)(sg_nz_ - 1, int(std::floor((hi.y - sg_box_.y) / sg_cell_)));
+        for (int z = z0; z <= z1; ++z)
+            for (int x = x0; x <= x1; ++x)
+                for (const uint32_t i : sg_[size_t(z) * size_t(sg_nx_) + size_t(x)])
+                    if (!stamps_[i].unseen) cand.push_back(i);
+        std::sort(cand.begin(), cand.end());
+        cand.erase(std::unique(cand.begin(), cand.end()), cand.end());
     }
-    const std::vector<uint32_t>& pick = gpu_pick_;
-    const int left = gpu_left_;
-    int k = 0, sk = 0;
-    for (const uint32_t i : pick) {
-        const Stamp& s = stamps_[i];
-        out.hb[k] = glm::vec4(s.h, s.blend, float(sk), float(s.shapes.size()));
-        if (s.kind == Stamp::Slope) {
-            const glm::vec2 ab = s.b - s.a;
-            out.p0[k] = glm::vec4(1.0f, s.h1, s.a.x, s.a.y);
-            out.p1[k] = glm::vec4(ab, 1.0f / glm::dot(ab, ab), 0.0f);
-        } else if (s.kind == Stamp::Sink) out.p0[k] = glm::vec4(2.0f, s.e0, s.e1, 0.0f);
-        else if (s.kind == Stamp::Feature) out.p0[k] = glm::vec4(4.0f, s.feature_at >= 0 ? float(features_[size_t(s.feature_at)].number) : 0.0f, 0.0f, 0.0f);
-        else if (s.kind == Stamp::Woods) {
-            out.p0[k] = glm::vec4(3.0f, s.h / s.blend, 0.0f, 0.0f);
-            const glm::vec4 sd = s.side == glm::vec4(0.0f) ? glm::vec4(s.blend) : s.side;
-            out.p1[k] = glm::vec4(1.0f) / sd;
-        } else if (s.kind == Stamp::Flat && s.side != glm::vec4(0.0f))      // (2026-12-08: the shader had no sides - it drew such a
-            out.p1[k] = glm::vec4(1.0f) / s.side;                            //  plot's blend at `blend` all round where the CPU stood on the side's own)
-        out.box[k] = s.box;
-        for (const StampShape& sh : s.shapes) { out.shape[sk] = glm::vec4(sh.c, sh.e); out.round[sk] = glm::vec4(sh.round, s.rough, 0.0f, 0.0f); ++sk; }
-        ++k;
+    // (the cells of level l a box touches, cut to the window: x0, z0, x1, z1 - nothing when x1 < x0)
+    const auto span = [&](const glm::vec4& b, int l) {
+        const float inv = 1.0f / kGgCell[l];
+        return glm::ivec4((std::max)(gg_cell_of(b.x, inv) - g.org[l].x, 0), (std::max)(gg_cell_of(b.y, inv) - g.org[l].y, 0),
+                          (std::min)(gg_cell_of(b.z, inv) - g.org[l].x, kGgWin - 1), (std::min)(gg_cell_of(b.w, inv) - g.org[l].y, kGgWin - 1));
+    };
+    for (int levels = kGgLevels; ; --levels) {      // (all windows; when that does not fit the buffer, without the coarse one; then nothing)
+        g.cell.assign(size_t(kGgLevels) * kCells, 0u);
+        g.v.clear();
+        g.shapes = g.dropped = 0;
+        g.left_out = kGgLevels - levels;
+        for (int l = levels; l < kGgLevels; ++l) g.lvl[l].x = 0.0f;
+        if (levels == 0) return;
+        // 1. how many shapes a cell
+        std::vector<uint32_t> used;          // the shapes that reach a window that is kept
+        size_t rec = 0;
+        for (const uint32_t i : cand) {
+            bool any = false;
+            for (int l = 0; l < levels; ++l) {
+                const glm::ivec4 s = span(stamps_[i].box, l);
+                if (s.z < s.x || s.w < s.y) continue;
+                any = true;
+                for (int z = s.y; z <= s.w; ++z)
+                    for (int x = s.x; x <= s.z; ++x) ++g.cell[size_t(l) * kCells + size_t(z) * kGgWin + size_t(x)];
+            }
+            if (any) { used.push_back(i); rec += 4 + 2 * stamps_[i].shapes.size(); }
+        }
+        // 2. each cell's run in the list (a float an entry), the records after the lists
+        size_t entries = 0;
+        for (uint32_t& c : g.cell) {
+            const uint32_t n = (std::min)(c, uint32_t(kGgCellMost));
+            g.dropped += int(c - n);
+            c = uint32_t(entries) << 8;           // (the count is put back as the entries are written)
+            entries += n;
+        }
+        const size_t lists = (entries + 3) / 4;
+        if (lists + rec > max_v || lists + rec >= (size_t(1) << 22)) continue;      // (a cell's word has 24 bits for the entry's place)
+        g.v.assign(lists + rec, glm::vec4(0.0f));
+        // 3. the records, and each into the lists of the cells its box touches
+        size_t at = lists;
+        for (const uint32_t i : used) {
+            const Stamp& s = stamps_[i];
+            const size_t b = at;
+            g.v[b] = s.box;
+            g.v[b + 1] = glm::vec4(s.h, s.blend, float(b + 4), float(s.shapes.size()));
+            glm::vec4 p0(0.0f), p1(0.0f);
+            if (s.kind == Stamp::Slope) {
+                const glm::vec2 ab = s.b - s.a;
+                p0 = glm::vec4(1.0f, s.h1, s.a.x, s.a.y);
+                p1 = glm::vec4(ab, 1.0f / glm::dot(ab, ab), 0.0f);
+            } else if (s.kind == Stamp::Sink) p0 = glm::vec4(2.0f, s.e0, s.e1, 0.0f);
+            else if (s.kind == Stamp::Feature) p0 = glm::vec4(4.0f, s.feature_at >= 0 ? float(features_[size_t(s.feature_at)].number) : 0.0f, 0.0f, 0.0f);
+            else if (s.kind == Stamp::Woods) {
+                p0 = glm::vec4(3.0f, s.h / s.blend, 0.0f, 0.0f);
+                p1 = glm::vec4(1.0f) / (s.side == glm::vec4(0.0f) ? glm::vec4(s.blend) : s.side);
+            } else if (s.kind == Stamp::Flat && s.side != glm::vec4(0.0f))      // (2026-12-08: the shader had no sides - it drew such a
+                p1 = glm::vec4(1.0f) / s.side;                                   //  plot's blend at `blend` all round where the CPU stood on the side's own)
+            g.v[b + 2] = p0; g.v[b + 3] = p1;
+            at += 4;
+            for (const StampShape& sh : s.shapes) { g.v[at] = glm::vec4(sh.c, sh.e); g.v[at + 1] = glm::vec4(sh.round, s.rough, 0.0f, 0.0f); at += 2; }
+            for (int l = 0; l < levels; ++l) {
+                const glm::ivec4 sp = span(s.box, l);
+                for (int z = sp.y; z <= sp.w; ++z)
+                    for (int x = sp.x; x <= sp.z; ++x) {
+                        uint32_t& c = g.cell[size_t(l) * kCells + size_t(z) * kGgWin + size_t(x)];
+                        const uint32_t n = c & 255u;
+                        if (n >= uint32_t(kGgCellMost)) continue;
+                        const size_t e = size_t(c >> 8) + n;
+                        g.v[e >> 2][int(e & 3)] = float(b);
+                        ++c;
+                    }
+            }
+            ++g.shapes;
+        }
+        return;
     }
-    out.info.x = float(k);
-    return left;
+}
+
+namespace {
+// (the shader's wm_gs_cell: the cell's word at a point - the fine window's when the point is in it, else the coarse one's)
+uint32_t gg_word(const GpuGround& g, glm::vec2 wp) {
+    if (g.cell.empty()) return 0u;
+    for (int l = 0; l < kGgLevels; ++l) {
+        const glm::ivec2 c = glm::ivec2(glm::floor(wp * g.lvl[l].x)) - glm::ivec2(g.org[l]);
+        if (c.x < 0 || c.y < 0 || c.x >= kGgWin || c.y >= kGgWin) continue;
+        return g.cell[(size_t(l) * kGgWin + size_t(c.y)) * kGgWin + size_t(c.x)];
+    }
+    return 0u;
+}
+}  // namespace
+
+// (shaders/world_map.glsl wm_stamps, line by line over the buffer's words)
+float Registry::ground_gpu(const GpuGround& g, float h, float x, float z) const {
+    const glm::vec2 wp(x, z);
+    const uint32_t cw = gg_word(g, wp), n = cw & 255u, f = cw >> 8;
+    for (uint32_t k = 0; k < n; ++k) {
+        const uint32_t e = f + k;
+        const int i = int(g.v[e >> 2][int(e & 3u)]);
+        const glm::vec4 b = g.v[size_t(i)];
+        if (wp.x < b.x || wp.y < b.y || wp.x > b.z || wp.y > b.w) continue;
+        const glm::vec4 hb = g.v[size_t(i) + 1], p0 = g.v[size_t(i) + 2];
+        if (p0.x > 3.5f) {
+            const int num = int(p0.y + 0.5f);
+            for (const Feat& ft : features_) if (ft.number == num) { h = ft.fn(h, x, z); break; }
+            continue;
+        }
+        if (p0.x > 2.5f) continue;
+        const int s0 = int(hb.z), s1 = s0 + 2 * int(hb.w);
+        if (p0.x > 1.5f) {
+            float sd = 1e9f;
+            for (int s = s0; s < s1; s += 2) {
+                const glm::vec4 sh = g.v[size_t(s)];
+                const glm::vec2 q = glm::abs(wp - glm::vec2(sh.x, sh.y)) - glm::vec2(sh.z, sh.w);
+                const float m = (std::max)(q.x, q.y);
+                sd = (std::min)(sd, (m > 0.0f ? glm::length(glm::max(q, glm::vec2(0.0f))) : m) - g.v[size_t(s) + 1].x);
+            }
+            const float ts = std::clamp((sd - p0.y) / (p0.z - p0.y), 0.0f, 1.0f);
+            h -= hb.x * (1.0f - ts * ts * (3.0f - 2.0f * ts));
+            continue;
+        }
+        float o = 1e9f, t;
+        const glm::vec4 p1 = g.v[size_t(i) + 3];
+        if (p0.x < 0.5f && p1.x > 0.0f) {
+            for (int s = s0; s < s1; s += 2) {
+                const glm::vec4 sh = g.v[size_t(s)];
+                const glm::vec2 q = glm::max(glm::abs(wp - glm::vec2(sh.x, sh.y)) - glm::vec2(sh.z, sh.w), glm::vec2(0.0f));
+                o = (std::min)(o, glm::length(q * glm::vec2(wp.x > sh.x ? p1.y : p1.x, wp.y > sh.y ? p1.w : p1.z)));
+            }
+            t = std::clamp(o, 0.0f, 1.0f);
+        } else {
+            for (int s = s0; s < s1; s += 2) {
+                const glm::vec4 sh = g.v[size_t(s)];
+                o = (std::min)(o, (std::max)(glm::length(glm::max(glm::abs(wp - glm::vec2(sh.x, sh.y)) - glm::vec2(sh.z, sh.w), glm::vec2(0.0f))) - g.v[size_t(s) + 1].x, 0.0f));
+            }
+            const float rough = g.v[size_t(s0) + 1].y;
+            if (rough > 0.0f) {
+                const glm::vec2 nz = ground_rough(wp);
+                t = std::clamp((std::max)(o - rough * nz.x, 0.0f) / (hb.y * (0.6f + 0.8f * nz.y)), 0.0f, 1.0f);
+            } else t = std::clamp((std::min)(o / hb.y, 1.0f), 0.0f, 1.0f);
+        }
+        float lv = hb.x;
+        if (p0.x > 0.5f) lv = hb.x + (p0.y - hb.x) * std::clamp(glm::dot(wp - glm::vec2(p0.z, p0.w), glm::vec2(p1.x, p1.y)) * p1.z, 0.0f, 1.0f);
+        h = glm::mix(lv, h, t * t * (3.0f - 2.0f * t));
+    }
+    return h;
+}
+
+// (shaders/world_map.glsl wm_level_woods, line by line)
+float Registry::woods_gpu(const GpuGround& g, float x, float z) const {
+    const glm::vec2 wp(x, z);
+    const uint32_t cw = gg_word(g, wp), n = cw & 255u, f = cw >> 8;
+    float w = 1.0f;
+    for (uint32_t k = 0; k < n; ++k) {
+        const uint32_t e = f + k;
+        const int i = int(g.v[e >> 2][int(e & 3u)]);
+        const glm::vec4 b = g.v[size_t(i)];
+        if (wp.x < b.x || wp.y < b.y || wp.x > b.z || wp.y > b.w) continue;
+        const glm::vec4 p0 = g.v[size_t(i) + 2];
+        if (p0.x < 2.5f || p0.x > 3.5f) continue;
+        const glm::vec4 hb = g.v[size_t(i) + 1], p1 = g.v[size_t(i) + 3];
+        float o = 1e9f;
+        const int s0 = int(hb.z), s1 = s0 + 2 * int(hb.w);
+        for (int s = s0; s < s1; s += 2) {
+            const glm::vec4 sh = g.v[size_t(s)];
+            const float rd = g.v[size_t(s) + 1].x;
+            if (rd > 0.0f) o = (std::min)(o, (std::max)(glm::length(glm::max(glm::abs(wp - glm::vec2(sh.x, sh.y)) - glm::vec2(sh.z, sh.w), glm::vec2(0.0f))) - rd, 0.0f) * p1.x);
+            else {
+                const glm::vec2 q = glm::max(glm::abs(wp - glm::vec2(sh.x, sh.y)) - glm::vec2(sh.z, sh.w), glm::vec2(0.0f));
+                o = (std::min)(o, glm::length(q * glm::vec2(wp.x > sh.x ? p1.y : p1.x, wp.y > sh.y ? p1.w : p1.z)));
+            }
+        }
+        const float t = std::clamp(((std::min)(o, 1.0f) - p0.y) / (1.0f - p0.y), 0.0f, 1.0f);
+        w *= t * t * (3.0f - 2.0f * t);
+    }
+    return w;
 }
 
 int Registry::layer(std::string_view name) const {

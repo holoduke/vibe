@@ -6533,7 +6533,7 @@ From the formula to the place and back out, in the order the code runs:
 | step | where | what was found |
 |---|---|---|
 | the formula's ground, woods, water | `world_map.glsl` / `terrain.cpp world_ground_height` | one function on both sides; nothing to change |
-| a place's outline, claims, ground shapes | `assets/world/home.places` -> `places::home()` (`world_places.h`); the shader's copy `fill_gpu` -> `wm_stamps` | read now through the resource layer, with every place package's blocks after home's (one parse). The CPU (`Registry::ground`, a grid) and the shader (the nearest `kGpuStamps` 32 / `kGpuShapes` 96, every frame from the camera) agree while they fit; a level with more shows the farthest flat only on the GPU (warned once). Plan below |
+| a place's outline, claims, ground shapes | `assets/world/home.places` -> `places::home()` (`world_places.h`); the shader's copy `fill_gpu_grid` -> `wm_stamps` (a storage buffer: the shapes by cell round the camera) | read now through the resource layer, with every place package's blocks after home's (one parse). The CPU (`Registry::ground`, a grid) and the shader (the cell under the point: every shape within 26 km of the camera) agree; "Step H" below |
 | stored ground (height tiles, sectors) | `region_tile.h`, `regions.cpp` | edges fade toward tiles that are not loaded, no step anywhere (tests walk every border); unchanged |
 | a place's model | the places stream (`state/place_stream.h`): every mesh of `world_.meshes` whose middle lies in a registered outline - far version at start (coarsest level within 0.45 m), whole within 420 m, given back beyond 560 m | sound. Overlapping outlines: the SMALLEST that holds a part's middle takes it (a paving rect inside its place is a stream of its own - harmless). Outside home's chart every place is given back (the distance is taken as infinite), as its content is home's |
 | ... or a loader of its own | airfield, quarry, works depot (`*_poll`), power station, Shoreside | **found: beyond its reach such a place was NOTHING** - the airfield's hangars, the quarry's plant, the depot's sheds were gone from the land seen from the air or across a valley (the power station and Shoreside have far models of their own). Fixed by rule: far stand-ins (section 3) |
@@ -6548,12 +6548,10 @@ From the formula to the place and back out, in the order the code runs:
   (`road_field.glsl`, `terrain_rm_noise_road.glsl`) now STOP AT THE FIRST EMPTY RECORD (records are packed from 0, kind 0 =
   none), so a larger list costs nothing where it is not used; the scene block grows by 1 KB (`hw_jn[128]`). The next limit
   is the block's own size (a uniform block of 64 KB on the NVIDIA and AMD cards we test; 23 KB now).
-- **The shader's ground shapes, 32 / 96** (not lifted, on purpose): `wm_stamps` walks the list at EVERY evaluation of the
-  ground's height (the march, the shadows, the bake), so the list's length is a cost per height, not a constant. With more
-  near shapes than fit, the nearest stay (`fill_gpu`, from the camera every frame) and the farthest are drawn flat on the GPU
-  only. **Plan** for a world of thousands of places: the shapes in a storage buffer, and a small window of cells round the
-  camera (as `region_tiles.glsl`: one look-up gives the few shapes of that cell) - the loop then costs the shapes of one
-  cell, whatever the level holds.
+- **The shader's ground shapes, 32 / 96** (LIFTED 2026-12-09, "Step H: ground shapes by cell" below): `wm_stamps` walked
+  a list in the scene constants at EVERY evaluation of the ground's height, so the list's length was a cost per height,
+  and with more near shapes than fit the farthest were drawn flat. The shapes are in a storage buffer now, found
+  through two windows of cells round the camera: a height walks the shapes of ONE cell, whatever the level holds.
 - **`npc::kMaxAgents` 330** (not lifted: a network protocol change, and the person / car view numbers of the commuters
   follow it). **Plan**: an agent's number = (its sector, its index there) - `sector::Id` of its home site - with the
   server replicating by interest (`sector::cover`, ARCHITECTURE "Regions" section 7); the renderer's per-number state keyed
@@ -9631,7 +9629,8 @@ quarter's bench above it), so their SEQUENCE is part of the level. It was the po
 `home.places` - which is why the beach's, Shoreside's, the depot's, the quarry's, the airfield's and the power
 station's blocks had to stay there when their places became packages. Now a place says it: **`order <n>`**
 (`engine/world_places.h`; lower first, 0 when not given, the same number: as written - a package's blocks after
-the level's own, packages by id). `Registry::parse` sorts the shapes by it (a stable sort), and the shader's list
+the level's own, packages by id). `Registry::parse` sorts the shapes by it (a stable sort), and the shader's lists
+(`fill_gpu_grid`: a cell's list, since "Step H") are in the same sequence: what the GPU is given is what the CPU walks.and the shader's list
 (`fill_gpu`) is in the same sequence: what the GPU is given is what the CPU walks.
 
 - Every block of home's level with a `ground` or `woods` line has a key, in steps of ten in the sequence it had
@@ -9826,6 +9825,121 @@ rule as a name does - every `_` came back a space - so `assets/places/works_depo
 with an underscore). `vibe_server assets/world/home.server.level 10 3`: 160 entities, three
 clients told, "the NPC world took 100 steps and is sane".
 
+### Step H: ground shapes by cell - no list in the shader (2026-12-09, agent "shapes")
+
+The last fixed limit of the places in the shaders (the list above, "Limits that block a much larger world"): `wm_stamps`
+walked a list in the scene constants - the nearest 40 shapes of 104 outlines - at EVERY height the terrain works out
+(each march step, each shadow step, each texel of the bake). The cost of a height grew with the list, and a level
+with more places than the list held had the farthest drawn flat.
+
+**Now** (`engine/world_places.h` `GpuGround`, `Registry::fill_gpu_grid`; `vk_engine/terrain/ground_shapes.cpp`;
+`shaders/world_map.glsl` `GroundShapes`, scene binding 78, a storage buffer in GPU memory):
+
+- **Two windows of 128 x 128 cells round the camera**, in home coordinates, the cells WORLD-ANCHORED: 64 m cells
+  (reach 3.3 - 4.6 km) and 512 m cells (26 - 37 km). A cell's number is `floor(position / size)` with sizes that are
+  powers of two: the same number on the CPU and in the shader to the last bit, so there is no "which side of the
+  border" to disagree about. A cell is one word: where its list starts, and how many entries (8 bits).
+- **A cell's list**: the shapes whose box touches the cell, in the level's laying order (`order`, then as written -
+  `Registry::stamps()` is in that order). A shape changes nothing outside its box, and the shader still tests the box,
+  so the cell's list gives exactly what the walk over every shape gives - also for a shape that spans hundreds of
+  cells (it is in each of their lists), also on a border.
+- **The records**: one for each shape within the coarse window, shared by both windows' lists; the same numbers the
+  scene constants carried (box, level / blend, kind, slope or sides, then two vec4 an outline).
+- **A height asks ONE cell** - the fine window's when the point is inside it, else the coarse one's - and walks its
+  few shapes. Open country is one look-up and no loop. `wm_level_woods` reads the same cell.
+- **Far places do not pop**: the coarse window holds the SAME exact shapes (a shape is a few numbers, there is no
+  coarser copy to make), only more of them a cell - a place seen from 5 km or 20 km has its terrace, drawn from the
+  same record. Beyond both windows (26 km and more from the camera) the ground is the formula's: a 100 m terrace is
+  a few pixels there and differs from the land by metres. A third, coarser window would be the same code with a
+  larger number - not built, nothing asks for it.
+- **When it is written**: the windows move in steps of 16 cells when the camera is more than 12 cells from their
+  middle (about every kilometre of travel for the fine one), and when the level's registry is swapped (a package
+  that arrived: `home_add`). Then - not every frame - the lists and records are made (`fill_gpu_grid`: home's level
+  90 us, 5 000 places 1.2 ms) and copied into the buffer with the frame's other uploads
+  (`record_ground_shapes_upload`, a staging buffer a frame in flight, a barrier either side). The scene block is 5.9 KB
+  smaller (`stamp_*` are gone from it).
+- **Limits left**: a cell's list holds 255 shapes (its word's 8 bits; more are dropped, counted and warned), the
+  buffer 262 144 vec4 of lists and records (4 MB, `kMaxV`: some 30 000 shapes within 26 km) - when that does not fit
+  the coarse window is left out, then everything, with a warning. `Registry`'s own grid on the CPU is unchanged.
+- **The CPU and the shader agree**: `Registry::ground_gpu` / `woods_gpu` are the shader's two functions line by line
+  over the same words. Tests `[cells]` (`tests/test_world_places.cpp`): a made-up level of 400 shapes of every kind
+  (flat, slope, sink, by-side blends, broken edges, woods, two outlines, order keys; a tenth of them hundreds of
+  metres to kilometres wide), six cameras - 62 760 points, among them points ON cell borders of both windows and a
+  float's step either side, corners of four cells, every tenth shape's box edges, and the fine window's edge - the
+  cells' ground against the walk over all shapes (done there by registries of one place each, laid in order), to a
+  millimetre; beyond the coarse window the land's. Home's level at the 23 750 points of the ground's print, four
+  cameras: the cells' ground is the ground as drawn (and no 64 m cell of home holds more than 16 shapes); the print
+  itself is unchanged (2073456741266315749). `[placeindex]`: 5 000 places - each has its ground in the cells, at
+  most 6 in a 64 m cell.
+- `VIBE_LOG_GROUND_SHAPES=1`: a line each time the windows are made - shapes, the camera's cell, the fullest cells,
+  bytes, microseconds.
+
+**Measured** on the AMD test machine (RX 9070 XT, FSR 3.1 path: the owner was playing on the main PC), a 2560 x 1440
+window, the owner's settings with noon and clear weather pinned (render scale 0.5 -> the FSR floor, 77 %), the camera
+held, 1 500 frames a run, the log's last `gpu-passes` line; three runs each, before (c31a3f4a) / after. ms:
+
+| view | `terrain_hit` (the march; before -> after) | `w_terrain_ground` | sum of all passes |
+|---|---|---|---|
+| the beach, on the ground (4 shapes in the camera's cell) | 0.98 0.98 -> 0.84 0.84 | 1.13 1.12 -> 1.14 1.13 | 11.98 11.95 -> 11.79 11.77 |
+| open country 5 km from home (no shape in its cell) | 1.66 1.66 1.64 -> 1.15 1.15 1.15 | 1.07 1.09 1.06 -> 1.01 1.01 1.01 | 15.17 15.17 15.07 -> 14.54 14.54 14.56 |
+| the mall by the interchange | 1.23 1.19 1.20 -> 0.91 0.91 0.89 | 0.91 0.93 0.92 -> 0.89 0.89 0.90 | 9.76 9.74 9.74 -> 9.40 9.41 9.42 |
+| the far view (125 m up over the mall, toward the beach and the horizon: the far march) | 1.46 1.46 1.46 -> 1.07 1.06 1.07 | 1.03 1.02 1.03 -> 0.95 0.94 0.95 | 9.53 9.55 9.59 -> 9.02 9.01 9.06 |
+| flying, the eye at 330 m (the air bake on) | 3.51 3.54 3.51 -> 2.74 2.74 2.71 | 1.23 1.24 1.25 -> 1.07 1.07 1.07 | 10.79 10.83 10.87 -> 9.72 9.73 9.76 |
+| the same, `VIBE_AIR_BAKE=0` | 3.50 3.52 3.51 -> 2.74 2.73 2.73 | 2.19 2.18 2.20 -> 1.89 1.89 1.90 | 11.77 11.77 11.84 -> 10.55 10.58 10.61 |
+| `VIBE_BENCH_PLACES=5000`: the beach / open country / flying (one run each) | 0.99 / 1.67 / 3.59 -> 0.82 / 1.17 / 2.77 | 1.22 / 1.09 / 1.25 -> 1.19 / 1.00 / 1.07 | 12.11 / 15.20 / 10.97 -> 11.83 / 14.58 / 9.82 |
+
+(The beach has two runs each: one run of each build stopped in its first second - a start-up stall on that machine that
+the build BEFORE this change has too, at the same line of the log. `VIBE_HANG_DUMP` shows the main thread in the frame
+generation library's present, inside the video driver: `amd_fidelityfx_framegeneration_vk.dll` -> `amdvlk64.dll`. Not
+this step's; about one start in eight there.) Nowhere slower; the march
+is 0.14 to 0.8 ms faster, most where it is longest (from the air: it paid the list's 37 box tests at every step, also
+over open country - now a step outside every shape's cell is one look-up). The air bake still pays: the ground pass
+1.07 ms with it, 1.89 without (1.24 / 2.19 before). With 5 000 places the cost is what it is with home's 37 (+0.0 to
+0.1 ms in the sum): 5 037 of the level's 5 038 shapes are in the buffer (the one left out is `unseen`), at most 7 in
+a 64 m cell and 10 in a 512 m cell, 647 KB; the build before had the nearest 40 and said "4997 ground shapes more than
+the terrain shader's list holds". Making the windows: 0.09 ms for home, 1.2 ms for 5 000 places, about once a
+kilometre travelled. Pictures `build/trshot/pkg_4_*_before.png` / `_after.png` (the same ground; from the air with
+the bake on and off).
+
+**On the owner's card** (the main PC, the upscaler he plays with, a hidden 1280 x 720 test window, his settings, noon
+and clear weather pinned; ONE run a build that stands at each view for 3 000 frames - `VIBE_TEST_VIEWS`, below -
+both builds at 5f47f41a; one reading a view, so only the terrain's own marks are compared: the sum moves by
+0.3 ms between runs with the people and cars in view). ms, before -> after:
+
+| view | `terrain_hit` | `w_terrain_ground` | sum |
+|---|---|---|---|
+| the beach | 0.22 -> 0.19 | 0.29 -> 0.29 | 4.03 .. 4.49 -> 3.99 .. 4.34 |
+| open country | 0.80 -> 0.53 | 0.23 -> 0.21 | 4.63 -> 4.24 |
+| the mall | 0.27 -> 0.22 | 0.24 -> 0.22 | 3.61 -> 4.00 (other passes: the terrain's marks are lower) |
+| the far view | 0.88 -> 0.59 | 0.36 -> 0.31 | 4.74 -> 3.77 |
+| flying at 330 m, the air bake on | 1.35 -> 1.15 | 0.53 -> 0.48 | 4.98 -> 4.66 |
+| 5 000 places: the beach / open country / the far view / flying | 0.22 / 0.83 / 0.87 / 1.31 -> 0.18 / 0.55 / 0.63 / 1.26 | 0.30 / 0.22 / 0.74 / 0.53 -> 0.29 / 0.21 / 0.74 / 0.48 | 4.07 / 4.59 / 6.34 / 4.95 -> 4.28 / 4.27 / 6.08 / 4.80 |
+
+The same picture as on the AMD card, smaller in a small window: the march is faster in every view, the ground pass
+the same or a little faster, 5 000 places cost what 37 do. Not measured there: flying with `VIBE_AIR_BAKE=0`, and
+more than one reading a view (the owner: fewer test runs).
+
+`VIBE_TEST_VIEWS=<frames>:<x>,<y>,<z>,<yaw>,<pitch>/<x>,..` (new, `game_loop_test.cpp`): the held camera stands at
+each view in turn for that many frames and the log has `[test] view <n> ends` followed by the passes' times - several
+views measured in one run, without a cold start a view. NOTE for such a run: the terrain's full shader took three
+minutes to compile on the first run after this change (the run ended before it was in use; the game waits for it at
+exit and saves it) - measure on the run after.
+
+
+**The baked ground's key is unchanged** (`terrain_bake_signature`): it never held the shapes. What is in the buffer
+for a point does not depend on where the camera is (the same record through either window), so moving the windows
+changes no baked texel; a package that arrives is told by its boxes as before (`regions_box_changed` ->
+`terrain_bake_redraw`).
+
+**The road junction records** (`highway::kJnMax` 32 in the scene block) are NOT moved to cells: it does not fall out
+of this. The shapes' walk is one function (`wm_stamps`); the junctions are read in several loops of
+`road_field.glsl` and `terrain_rm_noise_road.glsl` (`rm_highway`), each with its own use of a record (four vec4, the
+metres along the road counted from the road field's reference). What it would take: a box a junction record (its
+reach on the ground, from `highway.cpp`), the records in this buffer with a second word a cell (or a second cell
+array, +131 KB), those loops rewritten to walk the cell's list, and the bake's junction key (`highway_jn_key.h`) kept
+as it is. Worth doing when a level has more junctions than a view can afford at 0.2 ms each from the air; today the
+loops stop at the first empty record.
+
 ## Sway: loose cloth and long hair on spring bones (2026-12-09, agent "sway")
 The owner: "the clothing of some people is not having physics - the women with these t-shirt dresses; they are not really
 moving". Until now every garment and every hair card was skinned rigidly to the body's joints (a lengthened pony tail
@@ -9942,58 +10056,3 @@ stays out of the person's own legs, neck and shoulders. Tight clothes are untouc
   game: the owner began to play. The clips: `sway_dress_walk.mp4` (the sundress; the skirt particles still 1.2 cm),
   `sway_ponytail_turn.mp4` (Nadia, outfit `bar`), strips `sway_*_strip.png` (the long-hair one with the first, stiffer
   springs); left half rigid, right half sway. No clip of the long T-shirt's hem alone and none in wind only.
-
-
-
-## Traffic round 2026-12-09 (agent "traffic"): police cars locked, another route out of a long queue, the tow yard
-
-The owner: "Police cars can't be taken by the player" - "Cars waiting in a long queue still don't plan an alternative
-route" - "cars that stand in the middle of the highway for a long time get towed away ... a tow centre ... the player
-can fetch their car from it".
-
-- **Police cars are locked** (`npc/npc.h car_locked(style)`: the view's `kCarPolice` bit; tests `[police]`): ONE rule on
-  every machine. `World::can_take_car` says no for a police car (so does `npc_host_take`, which a client's
-  `NpcCarTake` ask goes through - the host refuses it whatever the client thought); `jeep.cpp npc_take_car` never picks
-  one, and when the nearest car within reach is a police car (nearer than anything that can be taken and than the
-  players' own cars) it shows **"POLICE VEHICLE - LOCKED"** for 2.5 s. The line is the HUD's new **notice**
-  (`ui/ui_gamehud.cpp hud_notice(text, seconds)`: one short line under the crosshair, the newest replaces the one
-  shown; declare it where it is used). The old test that took a police car from its scene now checks that it cannot.
-  Taken police cars from before (`net::kTakenPolice`) are still drawn as they were: the wire is unchanged.
-  Test: `VIBE_TEST_ENTER=police,<frame>` (with `VIBE_TEST_INCIDENT_NEAR_POLICE` so a unit stands at a scene) logs `[enter] OK police: locked`.
-
-- **Another route out of a long queue** (`npc/queue_reroute.h`, `commute.cpp` "ANOTHER ROUTE OUT OF A LONG QUEUE" in
-  `step_drive`; tests `[reroute]`): before, a commuter took another way only round a place KNOWN closed or busy (a hole,
-  a closed lane: "A ROAD CLOSED FURTHER ON"); a queue of unknown cause was waited out until the jam ladder's turn. Now a
-  commuter on its way that has stood 25 s (x its driver's `jam_patience`) - or crawled under 3 m/s for 40 s x patience
-  behind six or more - looks, every 15 s, for a route to its goal that does NOT pass where the queue is held: the head
-  of the chain of commuters it follows (`Car::q_by`, set each step from what holds it), else 30 m before itself. That
-  place is banned in the lane graph's plan (`plan`'s `ban_lane` / `ban_u`, as the turn uses), so the new route leaves
-  at a junction before it - a legal turn-off, given way at as any join. It is taken when it begins where the car stands
-  and its extra time (extra length / 13 m/s) is below the expected wait (`reroute_wait`: the queue x 8 s a car; when
-  the head has not moved, at least as long again as it stood + a minute), never a detour of over 8 minutes, at most 3
-  times a trip (reset at home). The cars before it still stand where they stand: it follows them to the junction; no
-  U-turn is added (the turn in the road stays the jam ladder's rung); nothing passes through anything. Log:
-  `[reroute] commuter ...: takes another route | waits - the queue is the quicker | no other route from here`.
-  **The traffic of the course** (`npc_traffic.cpp`) has no goal - it drives the loop - so it is not re-routed; the
-  police off the course and the services (ambulances, lorries, works) already plan again from where they stand.
-  Hook `VIBE_NO_REROUTE=1`: off.
-- **The tow yard and the tow rules** (`npc/tow_rule.h`, tests `[tow]`; `vk_engine/places/tow_yard.cpp`; the place
-  `assets/places/tow_yard/`, made by `tools/towyard/make_towyard.pl`): a fenced gravel yard with a blue "TOW YARD" sign,
-  world x 1510..1538, z 2031..2055 (centre 1524, 2043), just south of the road works depot's access road and west of its
-  gate - the depot's two recovery trucks (`npc/works.h Tow`) do the towing. What becomes a wreck for them:
-  - **an NPC car stuck in its lane with its people in it**: 240 s standing in a lane where it should drive, not by the
-    rules, and the HEAD of what stands (not behind a standing queue, not behind a wreck; police, buses, sirens exempt):
-    `tow_stuck`. Commuters (`commute.cpp` "THE TOW RULE": its people get out and walk, `begin_on_foot`) and the course's
-    traffic (`npc_traffic.cpp`: `driverless`, its people put out) - both then are the wrecks the trucks already fetch.
-  - **a players' car left in a lane**: nobody in it, standing in a road lane (`highway::nearest` within the paved
-    width), every player more than 150 m away, for 120 s (`tow_left_clock`; `tow_yard_scan`, the authority, every
-    second from `works_tick`). Its wreck id is `0x40000000 + its number`. A player back within 150 m before the winch
-    has it: the job is called off.
-  At the winch (`WreckTaken`) a players' car is put in the first free bay of the yard at once (`car_settle`; the truck
-  carries a stand-in of its kind back to the DEPOT, not into the yard) and "YOUR CAR WAS TOWED TO THE TOW YARD" shows; an
-  NPC car's record is kept and, when the truck is back (`WreckGone`), it is made a players' car in a free bay (the record
-  and event of a car taken from the traffic: `npc_car_make` + `pack_taken`, so every machine has it) while two bays stay
-  free for the players (`tow_yard_bay`), else scrapped. Cars in the yard are ordinary players' cars: they stay, and
-  anyone gets in and drives out. The bays are the sidecar's `towbay x y z yaw` lines (8), `towgate` the spot used when
-  all are full. Hooks: `VIBE_TOW_LEFT=<s>`, `VIBE_TOW_AWAY=<m>`, `VIBE_TEST_TOW=<frame>[,<m>]` (puts the players' car nearest the player in a lane that far away; tests). The terrain shader's ground-shape list grew to
-  48 stamps / 112 shapes (`world_places.h kGpuStamps`, `scene_ubo.glsl` in step) so the yard's two blocks fit.

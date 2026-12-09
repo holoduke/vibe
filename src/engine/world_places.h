@@ -68,7 +68,7 @@
 // streamed grid would not be loaded there). Free-form ground - sculpting, craters - is the
 // other kind: stored samples (engine/region_tile.h), streamed round the viewer.
 // The CPU's rule (Registry::ground) and the shader's (shaders/world_map.glsl wm_stamps) are the
-// same lines over the same numbers (GpuStamps: what the shader gets).
+// same lines over the same numbers (GpuGround: what the shader gets - the shapes by cell round the camera).
 // No engine types here: the logic is unit-tested (tests/test_world_places.cpp).
 
 #include <glm/glm.hpp>
@@ -105,19 +105,45 @@ struct Stamp {
     std::vector<StampShape> shapes;
     glm::vec4 box{0.0f};            // x0, z0, x1, z1: outside it the stamp changes nothing
 };
-// What the shader reads (the scene constants' stamp_* fields; std140: every member a vec4).
-// (2026-12-06: 24 / 48 -> 32 / 96. Home's file had grown to 57 outlines - a `woods` line counts its place's outlines
-//  again - and the farthest places were silently not drawn. tests/test_world_places.cpp asks that home's file fits.)
-constexpr float kGpuStride = 16.0f;       // fill_gpu picks the nearest shapes again when the camera has moved this far (m)
-constexpr int kGpuStamps = 48, kGpuShapes = 112;      // (40 / 104 until 2026-12-09: the tow yard did not fit with a test's pavilion; 32 / 96 until 2026-12-07: the beach's shoreface and the car park's north end with the place packages did not fit - shaders/scene_ubo.glsl stamp_* in step)
-struct GpuStamps {
-    glm::vec4 info{0.0f};                    // x: how many
-    glm::vec4 hb[kGpuStamps];                // h (Sink: depth), blend, first shape, shapes
-    glm::vec4 p0[kGpuStamps];                // kind, then Slope: h1, a.x, a.z; Sink: e0, e1; Feature: its number
-    glm::vec4 p1[kGpuStamps];                // Slope: b - a (x, z), 1 / |b - a|^2. Woods, Flat with sides: 1 / the blend toward w, e, n, s (Flat all round: 0)
-    glm::vec4 box[kGpuStamps];
-    glm::vec4 shape[kGpuShapes];             // c.x, c.z, e.x, e.z
-    glm::vec4 round[kGpuShapes];             // x: the corners' radius, y: its stamp's `rough`
+// What the shader reads: THE GROUND SHAPES IN CELLS (2026-12-09; shaders/world_map.glsl GroundShapes, scene binding 78).
+// Until then the shader had a list in the scene constants - the nearest 40 shapes of 104 outlines - and walked ALL of
+// it at EVERY height it worked out (each march step, each shadow step, each texel of the bake): the cost of a height
+// grew with the list, and a level with more places than the list held had the farthest flat on the GPU.
+// Now: a storage buffer with
+//   - two WINDOWS of kGgWin x kGgWin cells round the camera, in home coordinates, the cells world-anchored (cell
+//     number = floor(position / cell size), the sizes powers of two: the same number on the CPU and in the shader to
+//     the last bit, whatever the float): 64 m cells (reach 3.3 - 4.6 km) and 512 m cells (26 - 37 km). A cell is one
+//     word: where its list starts and how many entries it has;
+//   - the cells' LISTS: the shapes whose box touches the cell, in the level's laying order (stamps() is in that
+//     order: `order`, then as written) - a shape changes nothing outside its box, so the cell's list gives exactly
+//     what the walk over all shapes gives;
+//   - the shapes' RECORDS, one for each shape within the coarse window, shared by both windows' lists.
+// A height asks one cell (the fine window's when the point is inside it, else the coarse one's) and walks its few
+// shapes; open country is one look-up. A far place keeps its terrace: the coarse window holds the same exact shapes,
+// only more of them a cell. Beyond the coarse window (26 km and more) the ground is the formula's: a 100 m terrace is
+// a few pixels there and its level differs from the land's by metres.
+// The windows move in steps of kGgSnap cells, when the camera is more than kGgHold cells from the middle; the buffer
+// is written only then (and when the level's registry is swapped: a package that arrived).
+constexpr int   kGgWin = 128, kGgLevels = 2, kGgSnap = 16, kGgHold = 12;
+constexpr float kGgCell[kGgLevels] = { 64.0f, 512.0f };
+constexpr int   kGgCellMost = 255;                  // a cell's list holds this many shapes (8 bits of its word)
+struct GpuGround {
+    // (as the shader's block, std430: org, lvl, cell, v - Registry::fill_gpu_grid writes them, gpu_bytes packs them)
+    glm::ivec4 org[kGgLevels]{};            // xy: the window's first cell (in cells of that level)
+    glm::vec4  lvl[kGgLevels]{};            // x: 1 / the cell's size (0: this window is empty)
+    std::vector<uint32_t>  cell;            // kGgLevels x kGgWin x kGgWin: (first entry in v, counted in floats) << 8 | entries
+    std::vector<glm::vec4> v;               // the lists (a float an entry: its record's place in v), then the records:
+                                            //   box; h (Sink: depth), blend, first outline (its place in v), outlines;
+                                            //   p0: kind, then Slope: h1, a.x, a.z; Sink: e0, e1; Feature: its number;
+                                            //   p1: Slope: b - a (x, z), 1 / |b - a|^2. Woods, Flat with sides: 1 / the blend toward w, e, n, s;
+                                            //   then per outline: c.x, c.z, e.x, e.z; the corners' radius, its stamp's `rough`
+    int   shapes = 0;                       // records written
+    int   dropped = 0;                      // list entries left out (a cell with more than kGgCellMost shapes)
+    int   left_out = 0;                     // 0: all; 1: the coarse window did not fit `max_v`; 2: nothing did
+    const void* of = nullptr;               // the registry it was made from
+    static constexpr size_t kHeadBytes = 32 * kGgLevels, kCellBytes = size_t(kGgLevels) * kGgWin * kGgWin * 4;
+    size_t bytes() const { return kHeadBytes + kCellBytes + v.size() * 16; }
+    void   pack(void* to) const;            // the block's bytes
 };
 // THE BROKEN EDGE (`rough <m>`, 2026-12-08; the owner: "the corner of mountains near the hangar and landing strip is
 // very straight ... it looks unrealistic"). A terrace's blend was a band of one width parallel to its outline, so the
@@ -192,9 +218,16 @@ public:
     // A tag's bit (0: no place has that tag).
     uint32_t tag(std::string_view name) const;
     const std::vector<Stamp>& stamps() const { return stamps_; }
-    // The shapes for the shader: all of them while they fit, else the nearest to `near_xz`
-    // (in the file's order either way). Returns how many were left out.
-    int fill_gpu(GpuStamps& out, glm::vec2 near_xz) const;
+    // THE SHADER'S COPY (GpuGround above). Whether the windows of `g` must be made again for a camera at `cam`
+    // (home coordinates): another registry, or the camera has left the windows' middle.
+    bool gpu_grid_stale(const GpuGround& g, glm::vec2 cam) const;
+    // Makes it. `max_v`: how many vec4 the buffer holds - when the records and lists do not fit, the coarse window is
+    // left out, then everything (g.left_out says which).
+    void fill_gpu_grid(GpuGround& g, glm::vec2 cam, size_t max_v = ~size_t(0)) const;
+    // THE SHADER'S WALK ON THE CPU, over the same words (wm_stamps, wm_level_woods line by line): what the GPU draws.
+    // For the tests - the game asks ground() / woods().
+    float ground_gpu(const GpuGround& g, float h, float x, float z) const;
+    float woods_gpu(const GpuGround& g, float x, float z) const;
 
 private:
     struct Entry { uint32_t place; float margin; };            // one claim of one place
@@ -219,11 +252,6 @@ private:
     float     sg_cell_ = 1.0f;
     int       sg_nx_ = 0, sg_nz_ = 0;
     std::vector<std::vector<uint32_t>> sg_;
-    int       seen_stamps_ = 0, seen_shapes_ = 0;      // the stamps the shader may get (not `unseen`), and their outlines
-    // (fill_gpu's last answer: asked every frame from the camera, worked out again when it has moved kGpuStride - one thread)
-    mutable glm::vec2 gpu_at_{1e30f};
-    mutable std::vector<uint32_t> gpu_pick_;
-    mutable int gpu_left_ = 0;
     void index_stamps();
     std::vector<Layer> layers_;
     std::unordered_map<std::string, CodeShape> codes_;

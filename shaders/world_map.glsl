@@ -252,7 +252,7 @@ float wm_height_land(float a, vec2 wp, float wl) {
 // THE LEVEL'S GROUND SHAPES (src/engine/world_places.h; assets/world/home.places `ground`):
 // the terraces a level's places lay over the formula - the launch site's, the tower's and the
 // hospital's were functions here (wm_pad, wm_tower) with their numbers typed in. Now the
-// numbers come from the level's file through the scene constants (stamp_*), and this is the
+// numbers come from the level's file through a storage buffer (GroundShapes below), and this is the
 // one rule: level at hb.x on the shape's outlines (boxes with rounded corners), the ground
 // under it back hb.y metres out. places::Registry::ground is the CPU's twin - KEEP IN STEP.
 // A shape is exact at any distance: there is nothing coarser to make for a far view.
@@ -268,56 +268,78 @@ vec2 wm_rough(vec2 p) {
                             0.2 * sin(p.x * -0.0771 + p.y * -0.0920 + 3.6));
     return vec2(n1, n2);
 }
+// THE SHAPES BY CELL (2026-12-09; src/engine/world_places.h GpuGround - the same words, KEEP IN STEP). They were a
+// list in the scene constants walked whole at every height. Now a height asks ONE cell of a window round the camera
+// for the few shapes whose box touches it: the fine window's (64 m cells) when the point is in it, else the coarse
+// one's (512 m cells, out to 26 km and more); beyond both the formula's ground. A cell's word: where its list starts
+// in v (counted in floats) << 8 | how many. A list entry: its record's place in v. A record: the box, hb (level,
+// blend, first outline's place in v, outlines), p0, p1, then two vec4 an outline (middle and half-sizes; radius, rough).
+const int kGsWin = 128;         // = places::kGgWin
+layout(std430, set = 0, binding = 78) readonly buffer GroundShapes {
+    ivec4 org[2];               // xy: the window's first cell
+    vec4  lvl[2];               // x: 1 / the cell's size (0: no such window)
+    uint  cell[2 * 128 * 128];
+    vec4  v[];
+} u_gs;
+uint wm_gs_cell(vec2 wp) {
+    for (int l = 0; l < 2; ++l) {
+        ivec2 c = ivec2(floor(wp * u_gs.lvl[l].x)) - u_gs.org[l].xy;
+        if (c.x < 0 || c.y < 0 || c.x >= kGsWin || c.y >= kGsWin) continue;
+        return u_gs.cell[(l * kGsWin + c.y) * kGsWin + c.x];
+    }
+    return 0u;
+}
 float wm_stamps(float h, vec2 wp) {
-    int n = int(scene.stamp_info.x);
-    for (int i = 0; i < n; ++i) {
-        vec4 b = scene.stamp_box[i];
+    uint cw = wm_gs_cell(wp);
+    uint n = cw & 255u, f = cw >> 8;
+    for (uint k = 0u; k < n; ++k) {
+        uint e = f + k;
+        int i = int(u_gs.v[e >> 2][e & 3u]);
+        vec4 b = u_gs.v[i];
         if (wp.x < b.x || wp.y < b.y || wp.x > b.z || wp.y > b.w) continue;
-        vec4 hb = scene.stamp_hb[i], p0 = scene.stamp_p0[i];
+        vec4 hb = u_gs.v[i + 1], p0 = u_gs.v[i + 2];
         if (p0.x > 3.5) {              // a feature: ground by a rule of its own, known by its number (places::Registry::feature)
             if (int(p0.y + 0.5) == 1) h = qr_ground(h, wp);
             else if (int(p0.y + 0.5) == 2) h = bs_ground(h, wp);
             continue;
         }
         if (p0.x > 2.5) continue;      // (a `woods` entry: wm_level_woods)
-        int s0 = int(hb.z), s1 = s0 + int(hb.w);
+        int s0 = int(hb.z), s1 = s0 + 2 * int(hb.w);
         if (p0.x > 1.5) {       // a sink: the ground hb.x lower inside the outlines, feathered from p0.y to p0.z m from the edge
             float sd = 1e9;
-            for (int s = s0; s < s1; ++s) {
-                vec4 sh = scene.stamp_shape[s];
+            for (int s = s0; s < s1; s += 2) {
+                vec4 sh = u_gs.v[s];
                 vec2 q = abs(wp - sh.xy) - sh.zw;
                 float m = max(q.x, q.y);
-                sd = min(sd, (m > 0.0 ? length(max(q, vec2(0.0))) : m) - scene.stamp_round[s].x);
+                sd = min(sd, (m > 0.0 ? length(max(q, vec2(0.0))) : m) - u_gs.v[s + 1].x);
             }
             float ts = clamp((sd - p0.y) / (p0.z - p0.y), 0.0, 1.0);
             h -= hb.x * (1.0 - ts * ts * (3.0 - 2.0 * ts));
             continue;
         }
         float o = 1e9, t;
-        vec4 p1s = scene.stamp_p1[i];
-        if (p0.x < 0.5 && p1s.x > 0.0) {      // (a flat ground whose blend differs by side - rects only: 1 / the blend toward w, e, n, s)
-            for (int s = s0; s < s1; ++s) {
-                vec4 sh = scene.stamp_shape[s];
+        vec4 p1 = u_gs.v[i + 3];
+        if (p0.x < 0.5 && p1.x > 0.0) {      // (a flat ground whose blend differs by side - rects only: 1 / the blend toward w, e, n, s)
+            for (int s = s0; s < s1; s += 2) {
+                vec4 sh = u_gs.v[s];
                 vec2 q = max(abs(wp - sh.xy) - sh.zw, vec2(0.0));
-                o = min(o, length(q * vec2(wp.x > sh.x ? p1s.y : p1s.x, wp.y > sh.y ? p1s.w : p1s.z)));
+                o = min(o, length(q * vec2(wp.x > sh.x ? p1.y : p1.x, wp.y > sh.y ? p1.w : p1.z)));
             }
             t = clamp(o, 0.0, 1.0);
         } else {
-            for (int s = s0; s < s1; ++s) {
-                vec4 sh = scene.stamp_shape[s];
-                o = min(o, max(length(max(abs(wp - sh.xy) - sh.zw, vec2(0.0))) - scene.stamp_round[s].x, 0.0));
+            for (int s = s0; s < s1; s += 2) {
+                vec4 sh = u_gs.v[s];
+                o = min(o, max(length(max(abs(wp - sh.xy) - sh.zw, vec2(0.0))) - u_gs.v[s + 1].x, 0.0));
             }
-            float rough = scene.stamp_round[s0].y;      // (the broken edge: wm_rough)
+            float rough = u_gs.v[s0 + 1].y;      // (the broken edge: wm_rough)
             if (rough > 0.0) {
-                vec2 n = wm_rough(wp);
-                t = clamp(max(o - rough * n.x, 0.0) / (hb.y * (0.6 + 0.8 * n.y)), 0.0, 1.0);
+                vec2 nz = wm_rough(wp);
+                t = clamp(max(o - rough * nz.x, 0.0) / (hb.y * (0.6 + 0.8 * nz.y)), 0.0, 1.0);
             } else t = clamp(min(o / hb.y, 1.0), 0.0, 1.0);
         }
         float lv = hb.x;
-        if (p0.x > 0.5) {       // a slope: from hb.x at p0.zw to p0.y along p1.xy
-            vec4 p1 = scene.stamp_p1[i];
+        if (p0.x > 0.5)         // a slope: from hb.x at p0.zw to p0.y along p1.xy
             lv = hb.x + (p0.y - hb.x) * clamp(dot(wp - p0.zw, p1.xy) * p1.z, 0.0, 1.0);
-        }
         h = mix(lv, h, t * t * (3.0 - 2.0 * t));
     }
     return h;
@@ -327,18 +349,21 @@ float wm_stamps(float h, vec2 wp) {
 // distance, p1). places::Registry::woods is the CPU's twin - KEEP IN STEP.
 float wm_level_woods(vec2 wp) {
     float w = 1.0;
-    int n = int(scene.stamp_info.x);
-    for (int i = 0; i < n; ++i) {
-        vec4 p0 = scene.stamp_p0[i];
-        if (p0.x < 2.5 || p0.x > 3.5) continue;
-        vec4 b = scene.stamp_box[i];
+    uint cw = wm_gs_cell(wp);
+    uint n = cw & 255u, f = cw >> 8;
+    for (uint k = 0u; k < n; ++k) {
+        uint e = f + k;
+        int i = int(u_gs.v[e >> 2][e & 3u]);
+        vec4 b = u_gs.v[i];
         if (wp.x < b.x || wp.y < b.y || wp.x > b.z || wp.y > b.w) continue;
-        vec4 hb = scene.stamp_hb[i], p1 = scene.stamp_p1[i];
+        vec4 p0 = u_gs.v[i + 2];
+        if (p0.x < 2.5 || p0.x > 3.5) continue;
+        vec4 hb = u_gs.v[i + 1], p1 = u_gs.v[i + 3];
         float o = 1e9;
-        int s0 = int(hb.z), s1 = s0 + int(hb.w);
-        for (int s = s0; s < s1; ++s) {
-            vec4 sh = scene.stamp_shape[s];
-            float rd = scene.stamp_round[s].x;
+        int s0 = int(hb.z), s1 = s0 + 2 * int(hb.w);
+        for (int s = s0; s < s1; s += 2) {
+            vec4 sh = u_gs.v[s];
+            float rd = u_gs.v[s + 1].x;
             if (rd > 0.0) o = min(o, max(length(max(abs(wp - sh.xy) - sh.zw, vec2(0.0))) - rd, 0.0) * p1.x);
             else {
                 vec2 q = max(abs(wp - sh.xy) - sh.zw, vec2(0.0));

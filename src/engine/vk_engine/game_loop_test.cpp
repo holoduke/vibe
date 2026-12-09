@@ -19,7 +19,9 @@ namespace vibe { int world_river_course(const glm::vec2*& pts); }      // (engin
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <array>
 #include <cstring>
+#include <vector>
 #include <string>
 
 namespace vibe {
@@ -421,6 +423,32 @@ void VulkanEngine::loop_test_input(InputFrame& in, float frame_dt, bool autodemo
                 }
             }
             if (globe_moved_player_) { hold_pos = player_.position; globe_moved_player_ = false; }    // (re-anchored on the globe)
+            // VIBE_TEST_VIEWS=<frames>:<x>,<y>,<z>,<yaw>,<pitch>/<x>,<y>,<z>,<yaw>,<pitch>/..: the held camera stands at each view in turn for <frames> frames, and the log has a `[test] view <n>` line followed by the GPU passes' times when it leaves one - several views measured in ONE run (yaw, pitch in radians)
+            if (static const char* views = std::getenv("VIBE_TEST_VIEWS"); views) {
+                static int stay = 0, at = -1;
+                static std::vector<std::array<float, 5>> list = [] {
+                    std::vector<std::array<float, 5>> v;
+                    const char* c = std::getenv("VIBE_TEST_VIEWS");
+                    stay = std::max(1, std::atoi(c));
+                    c = std::strchr(c, ':');
+                    while (c) {
+                        std::array<float, 5> q{};
+                        if (std::sscanf(c + 1, "%f,%f,%f,%f,%f", &q[0], &q[1], &q[2], &q[3], &q[4]) == 5) v.push_back(q);
+                        c = std::strchr(c + 1, '/');
+                    }
+                    return v;
+                }();
+                const int want = int(frame_number_ / uint64_t(stay));
+                if (want != at && !list.empty()) {
+                    if (at >= 0 && at < int(list.size())) { log::infof("[test] view %d ends at frame %llu:", at, static_cast<unsigned long long>(frame_number_)); prof_log(); }
+                    at = want;
+                    if (at < int(list.size())) {
+                        const auto& q = list[size_t(at)];
+                        hold_pos = glm::vec3(q[0], q[1], q[2]); player_.yaw = q[3]; player_.pitch = q[4];
+                        log::infof("[test] view %d: (%.1f, %.1f, %.1f) yaw %.3f pitch %.3f", at, double(q[0]), double(q[1]), double(q[2]), double(q[3]), double(q[4]));
+                    }
+                }
+            }
             // VIBE_TEST_DOLLY=<vx>,<vy>,<vz>: the held camera travels at that speed (m/s) - for
             // capturing what flickers while walking (consecutive frames of a steady move).
             if (static const char* dolly = std::getenv("VIBE_TEST_DOLLY"); dolly) {

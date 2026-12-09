@@ -667,6 +667,9 @@ private:
     // docs/ARCHITECTURE.md "Regions").
     struct RegionState;
     RegionState* rg_ = nullptr;
+    void init_ground_shapes();                              // the level's ground shapes by cell round the camera: scene binding 78 (vk_engine/terrain/ground_shapes.cpp)
+    void destroy_ground_shapes();
+    void record_ground_shapes_upload(VkCommandBuffer cmd, uint32_t fslot);
     void init_regions();                                    // the tiles' array texture and the shaders' table
     void destroy_regions();
     void regions_update();                                  // once a frame: what is in reach, read / free, the loaded set

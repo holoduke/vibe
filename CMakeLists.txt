@@ -528,6 +528,7 @@ add_library(vibe_engine STATIC
     src/engine/vk_engine/terrain/kit_atlas.cpp
     src/engine/vk_engine/terrain/ground_fx.cpp
     src/engine/vk_engine/terrain/regions.cpp
+    src/engine/vk_engine/terrain/ground_shapes.cpp
     src/engine/vk_engine/places/sites.cpp
     src/engine/vk_engine/places/highway_field.cpp
     src/engine/vk_engine/render/light_port.cpp

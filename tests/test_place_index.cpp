@@ -1,7 +1,7 @@
 // The places' index (engine/place_index.h): which place packages are within reach of a point, through the planet's
 // sectors - the same answer as walking the whole list, from any chart, with a handful of records looked at. And the
-// level's ground shapes for the shader (places::Registry::fill_gpu): the nearest ones found through the grid are the
-// ones a sort of all of them gives.
+// level's ground shapes for the shader (places::Registry::fill_gpu_grid): every place of a level of thousands is in the
+// shader's cells, a few a cell.
 #include "engine/place_index.h"
 #include "engine/place_package.h"
 #include "engine/world_places.h"
@@ -83,10 +83,10 @@ TEST_CASE("place index: the same answer from another chart", "[package][placeind
     REQUIRE(h.empty()); REQUIRE(c.empty());
 }
 
-TEST_CASE("place index: the shader's ground shapes of a level of thousands are the nearest, found without a sort of all", "[package][placeindex]") {
+TEST_CASE("place index: a level of thousands has its ground shapes in the shader's cells, a few a cell", "[package][placeindex]") {
     std::string text;
     uint32_t s = 777u;
-    const int n = 3000;
+    const int n = 5000;
     char line[200];
     for (int i = 0; i < n; ++i) {
         const float x = (rnd01(s) - 0.5f) * 40000.0f, z = (rnd01(s) - 0.5f) * 40000.0f;
@@ -97,30 +97,33 @@ TEST_CASE("place index: the shader's ground shapes of a level of thousands are t
     std::string err;
     REQUIRE(R.parse(text, &err));
     REQUIRE(R.stamps().size() == size_t(n));
-    for (int q = 0; q < 40; ++q) {
-        const glm::vec2 cam((rnd01(s) - 0.5f) * 44000.0f, (rnd01(s) - 0.5f) * 44000.0f);
-        places::GpuStamps G;
-        const int left = R.fill_gpu(G, cam);
-        // the way it was done: every shape sorted by its box's distance, the first that fit, in the file's order
-        std::vector<uint32_t> pick(R.stamps().size());
-        for (uint32_t i = 0; i < pick.size(); ++i) pick[i] = i;
-        auto dist = [&](uint32_t i) { const glm::vec4 b = R.stamps()[i].box; return glm::distance(cam, glm::clamp(cam, glm::vec2(b.x, b.y), glm::vec2(b.z, b.w))); };
-        std::stable_sort(pick.begin(), pick.end(), [&](uint32_t a, uint32_t b) { return dist(a) < dist(b); });
-        pick.resize(size_t(places::kGpuStamps));
-        std::sort(pick.begin(), pick.end());
-        REQUIRE(int(G.info.x) == places::kGpuStamps);
-        REQUIRE(left == n - places::kGpuStamps);
-        for (int k = 0; k < places::kGpuStamps; ++k) { INFO("camera " << cam.x << " " << cam.y << " shape " << k); REQUIRE(G.box[k] == R.stamps()[pick[size_t(k)]].box); }
+    size_t most_fine = 0, most_coarse = 0;
+    for (int q = 0; q < 12; ++q) {
+        const glm::vec2 cam((rnd01(s) - 0.5f) * 30000.0f, (rnd01(s) - 0.5f) * 30000.0f);
+        places::GpuGround G;
+        R.fill_gpu_grid(G, cam, 262144);            // (ground_shapes.cpp kMaxV: what the game's buffer holds)
+        REQUIRE(G.left_out == 0); REQUIRE(G.dropped == 0);
+        int near = 0;
+        // EVERY place has its ground on the GPU, not the nearest 40: at its middle, and the land beside it
+        for (int i = 0; i < n; ++i) {
+            const glm::vec4 b = R.stamps()[size_t(i)].box;
+            const float x = 0.5f * (b.x + b.z), z = 0.5f * (b.y + b.w);
+            INFO("camera " << cam.x << " " << cam.y << " shape " << i);
+            // (the 512 m cells reach 26 km and more from the camera on every side; a place beyond that is the land's)
+            if (std::abs(x - cam.x) < 26000.0f && std::abs(z - cam.y) < 26000.0f) { REQUIRE(std::abs(R.ground_gpu(G, 10.0f, x, z) - R.ground(10.0f, x, z)) < 1e-4f); REQUIRE(R.ground_gpu(G, 10.0f, x, z) < 9.6f); ++near; }
+        }
+        REQUIRE(G.shapes >= near); REQUIRE(near > 3000);
+        const size_t cells = size_t(places::kGgWin) * places::kGgWin;
+        for (size_t c = 0; c < cells; ++c) { most_fine = std::max(most_fine, size_t(G.cell[c] & 255u)); most_coarse = std::max(most_coarse, size_t(G.cell[cells + c] & 255u)); }
     }
-    // the ground itself is every shape's, whatever the shader's list holds
+    // THE COST OF A HEIGHT IS ITS CELL'S SHAPES: 5 000 places at this density (12 a square kilometre) are a handful in a
+    // 64 m cell near the camera, a dozen or two in a far 512 m cell - not 5 000, and not the 40 of the list before
+    INFO("most shapes in a cell: " << most_fine << " (64 m), " << most_coarse << " (512 m)");
+    REQUIRE(most_fine <= 6);
+    REQUIRE(most_coarse <= 32);
+    // the ground itself is every shape's
     const glm::vec4 b = R.stamps()[1234].box;
     REQUIRE(std::abs(R.ground(10.0f, 0.5f * (b.x + b.z), 0.5f * (b.y + b.w)) - 9.5f) < 1e-4f);
-    // a small level: all of them, none left out
-    places::Registry S;
-    REQUIRE(S.parse("place a\n  shape rect 0 0 10 10\n  ground sink 0.5 feather -2 -1\nplace b\n  shape disc 500 500 20\n  ground flat 5 blend 10\n", &err));
-    places::GpuStamps G;
-    REQUIRE(S.fill_gpu(G, glm::vec2(9000.0f, 9000.0f)) == 0);
-    REQUIRE(int(G.info.x) == 2);
 }
 
 TEST_CASE("place index: a package with `model` lines is streamed as one level; the bench's spots", "[package][placeindex]") {

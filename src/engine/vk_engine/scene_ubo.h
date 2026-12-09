@@ -8,7 +8,6 @@
 
 #include <glm/glm.hpp>
 
-#include "engine/world_places.h"      // places::GpuStamps (the level's ground shapes)
 
 namespace vibe {
 
@@ -365,7 +364,6 @@ struct SceneUBO {
     glm::vec4  weather;          // weather on surfaces: film, air drying, puddle level, runoff (engine/weather_surface.h; descriptors.cpp)
     glm::vec4  weather_b;        // sun drying, drops on glass, temperature (C), rain now
     glm::vec4  weather_c;        // the shelter map: corner x z, size (m; 0 = none), base y (weather_shelter.cpp)
-    places::GpuStamps stamps;    // the level's ground shapes (engine/world_places.h; scene_ubo.glsl stamp_*)
     glm::vec4  people_info;      // x: how many of people_blob are set
     glm::vec4  people_blob[32];  // where people stand, nearest the camera first: feet xyz, the shade's reach (deferred_lighting.frag PEOPLE-2)
     // people's capsules for the light (engine/people_caps.h; people/people_caps.cpp; shaders/people_caps.glsl): people_info.z of them,

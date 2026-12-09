@@ -111,7 +111,7 @@ void VulkanEngine::init_descriptors() {
         { VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 1 },
         // 2 originals (materials, prev_transforms) + 2 ReSTIR reservoirs
         // + 2 voxel SSBOs (brick atlas + shape directory, bindings 24/25).
-        { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 15 },     // (+1: the face shapes' output, 77 - face_morph.cpp)     // (+1: the soil's tracks' tile table, 73 - post_fx.cpp)     // (+3: the bounce-light cache's buffers for the ground pass, 69..71 - radiance_cache.cpp)
+        { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 16 },     // (+1: the level's ground shapes, 78 - ground_shapes.cpp)     // (+1: the face shapes' output, 77 - face_morph.cpp)     // (+1: the soil's tracks' tile table, 73 - post_fx.cpp)     // (+3: the bounce-light cache's buffers for the ground pass, 69..71 - radiance_cache.cpp)
         //     // + the bone palette (33), the post-effects block (59), the ground effects block (60), the light list (65)
         // SVGF GI denoiser storage images: 1 raw gi (binding 19) +
         // 2 history ping-pong (bindings 20, 21) +
@@ -576,6 +576,17 @@ void VulkanEngine::init_descriptors() {
         x.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
         x.descriptorCount = 1;
         x.stageFlags = VK_SHADER_STAGE_VERTEX_BIT;
+        all_bindings.push_back(x);
+    }
+    // Binding 78 (terrain/ground_shapes.cpp; shaders/world_map.glsl GroundShapes): the level's ground shapes by cell
+    // round the camera - read by every shader that works out the ground's height (the terrain's passes, the patch and
+    // water-grid vertex shaders).
+    {
+        VkDescriptorSetLayoutBinding x{};
+        x.binding = 78;
+        x.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+        x.descriptorCount = 1;
+        x.stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
         all_bindings.push_back(x);
     }
     // Binding 75 (state/plants_first.h; setup.cpp write_depth_copy_binding): the stop depth - the pre-pass depth
@@ -1505,13 +1516,7 @@ void VulkanEngine::update_scene_ubo() {
         people_caps_fill(data);      // (z, w: people's capsules for the light - people/people_caps.cpp)
         data.layout_end = glm::vec4(float(sizeof(SceneUBO)), 0.0f, 0.0f, 0.0f);
     }
-    {   // The level's ground shapes (engine/world_places.h): the shader's copy - the nearest to the
-        // camera, in home coordinates, when a level has more than the shader's list holds.
-        const globe::Ring rg = globe::ring_now();
-        const glm::vec2 cam_home = rg.on ? glm::vec2(float(rg.h0.x), float(rg.h0.y)) : glm::vec2(current_frame_view_.eye_pos.x, current_frame_view_.eye_pos.z);
-        const int left = places::home().fill_gpu(data.stamps, cam_home);
-        if (static bool told = false; left > 0 && !told) { told = true; log::warnf("[places] %d ground shapes more than the terrain shader's list holds are near: the farthest are not drawn (kGpuStamps)", left); }
-    }
+    // (the level's ground shapes are no longer in this block: ground_shapes.cpp, scene binding 78)
     // Hand flashlight.
     flash_vp_ = glm::mat4(0.0f);
     static const bool kNoFlashMap = std::getenv("VIBE_NO_FLASH_SHADOWMAP") != nullptr;   // A/B test hook

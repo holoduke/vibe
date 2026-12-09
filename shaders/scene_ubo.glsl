@@ -245,16 +245,7 @@ layout(set = 0, binding = 0) uniform SceneUBO {
     // weather_c: the shelter map (weather_shelter.cpp, scene binding 66): xy the world xz of its corner,
     // z its size (m; 0 = no map), w the height its heights are measured from.
     vec4   weather_c;
-    // The level's ground shapes (world_map.glsl wm_stamps; src/engine/world_places.h GpuStamps):
-    // stamp_info.x = how many; per stamp its level, blend, first outline, outlines, and the box
-    // outside which it changes nothing; per outline its middle and half-sizes, and its corners' radius.
-    vec4   stamp_info;
-    vec4   stamp_hb[48];
-    vec4   stamp_p0[48];     // x: 0 level, 1 slope (y: the level at its far end, zw: its near end), 2 sink (y, z: the feather)
-    vec4   stamp_p1[48];     // a slope's line (xy) and 1 / its length squared
-    vec4   stamp_box[48];
-    vec4   stamp_shape[112];
-    vec4   stamp_round[112];   // (kGpuStamps 48, kGpuShapes 112: src/engine/world_places.h - in step)
+    // (the level's ground shapes were here, stamp_*: a storage buffer now - world_map.glsl GroundShapes, binding 78)
     // Where people stand (deferred_lighting.frag PEOPLE-2): people_info.x = how many; xyz the feet, w the shade's reach (m).
     vec4   people_info;
     vec4   people_blob[32];

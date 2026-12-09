@@ -390,6 +390,7 @@ void VulkanEngine::begin_frame_commands(FrameData& frame, uint32_t gpu_query_slo
     record_nf_upload(frame.command_buffer, gpu_query_slot);
     record_hw_upload(frame.command_buffer, gpu_query_slot);
     record_region_uploads(frame.command_buffer, gpu_query_slot);     // (regions.cpp: a height tile -> its layer)
+    record_ground_shapes_upload(frame.command_buffer, gpu_query_slot);     // (ground_shapes.cpp: the level's shapes by cell, when the camera left the windows' middle)
     record_tlas_publish(frame.command_buffer);   // this frame's TLAS -> tlas_
     prof_mark(frame.command_buffer, "uploads_tlas");
     weather_shelter_dispatch(frame.command_buffer);   // what is over the ground round the player, for the rain (weather_shelter.cpp)

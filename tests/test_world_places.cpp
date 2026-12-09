@@ -6,7 +6,9 @@
 #include "home_level.h"
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <fstream>
 #include <sstream>
 
@@ -219,44 +221,154 @@ TEST_CASE("places: a ground shape levels its outline and gives the ground back o
     REQUIRE(!B.parse("place a\n shape disc 0 0 1\n ground bumpy 1\n", &err));
 }
 
-TEST_CASE("places: the shader's list holds all shapes, or the nearest in the file's order", "[places]") {
-    std::ostringstream f;
-    const int n = kGpuStamps + 16;      // (more than the list holds; the eye in their middle - 2026-12-09: was 40 places, the list 40)
-    for (int i = 0; i < n; ++i) f << "place p" << i << "\n shape disc " << i * 1000 << " 0 50\n ground flat " << i << " blend 10\n";
-    Registry R;
-    REQUIRE(R.parse(f.str()));
-    GpuStamps g;
-    REQUIRE(R.fill_gpu(g, glm::vec2(float(n / 2) * 1000.0f, 0.0f)) == n - kGpuStamps);
-    REQUIRE(int(g.info.x) == kGpuStamps);
-    float last = -1.0f;
-    for (int k = 0; k < kGpuStamps; ++k) {
-        REQUIRE(g.hb[k].x > last);                                 // the file's order
-        REQUIRE(std::abs(g.hb[k].x - float(n / 2)) <= 0.5f * float(kGpuStamps) + 0.5f);      // the nearest to the eye
-        REQUIRE(int(g.hb[k].z) == k);                              // its outline's place in the list
-        REQUIRE(g.shape[k].x == g.hb[k].x * 1000.0f);
-        REQUIRE(g.round[k].x == 50.0f);
-        last = g.hb[k].x;
-    }
+TEST_CASE("places: the shader's copy holds each shape's numbers, by cell", "[places][cells]") {
     Registry S;
     REQUIRE(S.parse("place a\n shape rect 0 0 10 10\n ground flat 1 blend 2\n"));
-    REQUIRE(S.fill_gpu(g, glm::vec2(0.0f)) == 0);
-    REQUIRE(int(g.info.x) == 1);
-    REQUIRE(g.shape[0] == glm::vec4(5.0f, 5.0f, 5.0f, 5.0f));
-    REQUIRE(g.box[0] == glm::vec4(-2.0f, -2.0f, 12.0f, 12.0f));
-    REQUIRE(g.p1[0] == glm::vec4(0.0f));                           // (a blend all round: nothing by side)
+    GpuGround g;
+    S.fill_gpu_grid(g, glm::vec2(0.0f));
+    REQUIRE(g.shapes == 1); REQUIRE(g.left_out == 0); REQUIRE(g.dropped == 0);
+    REQUIRE(g.cell.size() == size_t(kGgLevels) * kGgWin * kGgWin);
+    // its box (-2 .. 12) touches the cells -1 and 0 of both windows: four cells each, one entry a cell
+    size_t with = 0;
+    for (const uint32_t c : g.cell) with += (c & 255u);
+    REQUIRE(with == 8);
+    // the cell under (5, 5): one entry -> the record: box, hb, p0, p1, then the outline
+    const uint32_t cw = g.cell[size_t(0 - g.org[0].y) * kGgWin + size_t(0 - g.org[0].x)];
+    REQUIRE((cw & 255u) == 1u);
+    const size_t e = cw >> 8, b = size_t(g.v[e >> 2][int(e & 3)]);
+    REQUIRE(g.v[b] == glm::vec4(-2.0f, -2.0f, 12.0f, 12.0f));
+    REQUIRE(g.v[b + 1] == glm::vec4(1.0f, 2.0f, float(b + 4), 1.0f));
+    REQUIRE(g.v[b + 3] == glm::vec4(0.0f));                         // (a blend all round: nothing by side)
+    REQUIRE(g.v[b + 4] == glm::vec4(5.0f, 5.0f, 5.0f, 5.0f));
+    REQUIRE(S.ground_gpu(g, 50.0f, 5.0f, 5.0f) == 1.0f);
+    // the block's bytes: the head, the cells, the lists and records
+    std::vector<unsigned char> raw(g.bytes());
+    g.pack(raw.data());
+    REQUIRE(raw.size() == 64 + size_t(kGgLevels) * kGgWin * kGgWin * 4 + g.v.size() * 16);
+    REQUIRE(std::memcmp(raw.data() + 64 + 4 * (size_t(0 - g.org[0].y) * kGgWin + size_t(0 - g.org[0].x)), &cw, 4) == 0);
+    // the windows stay while the camera is near their middle, and are made again when it has left it or the level is another
+    REQUIRE(!S.gpu_grid_stale(g, glm::vec2(0.0f)));
+    REQUIRE(!S.gpu_grid_stale(g, glm::vec2(64.0f * float(kGgSnap / 2 + kGgHold - kGgSnap / 2), 0.0f)));
+    REQUIRE(S.gpu_grid_stale(g, glm::vec2(64.0f * float(kGgSnap / 2 + kGgHold + 1), 0.0f)));
+    Registry S2;
+    REQUIRE(S2.parse("place a\n shape rect 0 0 10 10\n ground flat 1 blend 2\n"));
+    REQUIRE(S2.gpu_grid_stale(g, glm::vec2(0.0f)));
     // (2026-12-08) a side's own blend reaches the shader too - it drew `blend` all round before
     Registry T;
     REQUIRE(T.parse("place a\n shape rect 0 0 10 10\n ground flat 1 blend 20 north 5\n"));
-    T.fill_gpu(g, glm::vec2(0.0f));
-    REQUIRE(g.p1[0] == glm::vec4(1.0f / 20.0f, 1.0f / 20.0f, 1.0f / 5.0f, 1.0f / 20.0f));
+    T.fill_gpu_grid(g, glm::vec2(0.0f));
     REQUIRE(T.ground(50.0f, 5.0f, -6.0f) == 50.0f);              // 6 m north: past its 5 m
     REQUIRE(T.ground(50.0f, 5.0f, 16.0f) < 50.0f);               // 6 m south: still in its 20 m
+    REQUIRE(T.ground_gpu(g, 50.0f, 5.0f, -6.0f) == 50.0f);
+    REQUIRE(std::abs(T.ground_gpu(g, 50.0f, 5.0f, 16.0f) - T.ground(50.0f, 5.0f, 16.0f)) < 1e-4f);
     // ... and the broken edge's number
     Registry U;
     REQUIRE(U.parse("place a\n shape rect 0 0 10 10\n ground slope 1 at 0 0 to 2 at 10 0 blend 20 rough 7\n"));
-    U.fill_gpu(g, glm::vec2(0.0f));
-    REQUIRE(g.round[0].y == 7.0f);
-    REQUIRE(g.box[0] == glm::vec4(-35.0f, -35.0f, 45.0f, 45.0f));      // (7 + 1.4 x 20 out)
+    U.fill_gpu_grid(g, glm::vec2(0.0f));
+    for (float x = -40.0f; x < 50.0f; x += 1.7f) REQUIRE(std::abs(U.ground_gpu(g, 50.0f, x, 3.0f) - U.ground(50.0f, x, 3.0f)) < 1e-4f);
+    // a buffer too small for the lists and records: nothing is drawn rather than half a list (and it says so)
+    S.fill_gpu_grid(g, glm::vec2(0.0f), 2);
+    REQUIRE(g.left_out == 2); REQUIRE(g.v.empty());
+    REQUIRE(S.ground_gpu(g, 50.0f, 5.0f, 5.0f) == 50.0f);
+    // a level without shapes
+    Registry E;
+    REQUIRE(E.parse("place a\n shape rect 0 0 10 10\n"));
+    E.fill_gpu_grid(g, glm::vec2(0.0f));
+    REQUIRE(g.shapes == 0);
+    REQUIRE(E.ground_gpu(g, 50.0f, 5.0f, 5.0f) == 50.0f);
+}
+
+// THE CELLS GIVE WHAT THE WALK OVER ALL SHAPES GIVES (2026-12-09: the shader walked a list of the nearest 40 at every
+// height; now it asks one cell of a window round the camera - world_places.h GpuGround). A made-up level of every kind
+// of shape, small and kilometres wide, overlapping, with order keys; the walk over all of them is done here by
+// registries of ONE place each, laid in the level's order.
+TEST_CASE("places: the shader's cells give the ground of the walk over every shape", "[places][cells]") {
+    uint32_t seed = 4242u;
+    auto rnd = [&]() { seed = seed * 1664525u + 1013904223u; return float((seed >> 8) & 0xFFFFFFu) / 16777216.0f; };
+    const int n = 400;
+    std::vector<std::string> block;
+    std::string all;
+    char line[400];
+    for (int i = 0; i < n; ++i) {
+        // (most are plots of tens of metres; every tenth is hundreds of metres to kilometres wide: many cells)
+        const float x = std::round((rnd() - 0.5f) * 12000.0f), z = std::round((rnd() - 0.5f) * 12000.0f);
+        const float big = (i % 10 == 0) ? 200.0f + rnd() * 1500.0f : 10.0f + rnd() * 90.0f;
+        const float hx = std::round(big), hz = std::round(big * (0.5f + rnd()));
+        std::string t = "place p" + std::to_string(i) + "\n";
+        if (i % 3 == 0) std::snprintf(line, sizeof(line), " shape disc %.0f %.0f %.0f\n", double(x), double(z), double(hx));
+        else if (i % 7 == 0) std::snprintf(line, sizeof(line), " shape rect %.0f %.0f %.0f %.0f\n shape disc %.0f %.0f %.0f\n", double(x - hx), double(z - hz), double(x + hx), double(z + hz), double(x + hx), double(z), double(0.5f * hz));
+        else std::snprintf(line, sizeof(line), " shape rect %.0f %.0f %.0f %.0f\n", double(x - hx), double(z - hz), double(x + hx), double(z + hz));
+        t += line;
+        const float lvl = std::round(20.0f + rnd() * 40.0f), bl = std::round(4.0f + rnd() * 60.0f);
+        switch (i % 5) {
+        case 0: std::snprintf(line, sizeof(line), " ground flat %.0f blend %.0f\n", double(lvl), double(bl)); break;
+        case 1: std::snprintf(line, sizeof(line), " ground slope %.0f at %.0f %.0f to %.0f at %.0f %.0f blend %.0f rough %.0f\n", double(lvl), double(x - hx), double(z), double(lvl + 9.0f), double(x + hx), double(z + 5.0f), double(bl), double(std::round(rnd() * 20.0f))); break;
+        case 2: std::snprintf(line, sizeof(line), " ground sink %.1f feather -3 -0.5\n", double(0.5f + rnd())); break;
+        case 3: std::snprintf(line, sizeof(line), " ground flat %.0f blend %.0f%s\n", double(lvl), double(bl), (i % 3 != 0 && i % 7 != 0) ? " north 5 east 30" : " rough 12"); break;
+        default: std::snprintf(line, sizeof(line), " ground flat %.0f blend %.0f\n woods %.0f %.0f\n", double(lvl), double(bl), double(std::round(rnd() * 10.0f)), double(std::round(20.0f + rnd() * 40.0f))); break;
+        }
+        t += line;
+        if (i % 4 == 0) t += " order " + std::to_string(int(rnd() * 7.0f) - 3) + "\n";
+        block.push_back(t);
+        all += t;
+    }
+    Registry R;
+    std::string err;
+    { const bool ok = R.parse(all, &err); INFO(err); REQUIRE(ok); }
+    std::vector<Registry> one(static_cast<size_t>(n));
+    for (int i = 0; i < n; ++i) REQUIRE(one[size_t(i)].parse(block[size_t(i)], &err));
+    // (the laying order: the level's - each place's ground once)
+    std::vector<int> lay;
+    for (const Stamp& s : R.stamps()) if (s.kind != Stamp::Woods) lay.push_back(std::atoi(R.all()[s.place].id.c_str() + 1));
+    REQUIRE(lay.size() == size_t(n));
+    auto walk = [&](float h, float x, float z) { for (const int i : lay) h = one[size_t(i)].ground(h, x, z); return h; };
+    auto land = [](float x, float z) { return 40.0f + 6.0f * std::sin(0.011f * x) + 5.0f * std::cos(0.013f * z); };
+
+    const glm::vec2 cams[] = { glm::vec2(0.0f), glm::vec2(1023.9f, -2048.0f), glm::vec2(-5000.0f, 4100.0f), glm::vec2(5990.0f, 5990.0f), glm::vec2(40000.0f, 0.0f), glm::vec2(-300000.0f, 20000.0f) };
+    size_t points = 0, changed = 0, far_flat = 0;
+    for (const glm::vec2 cam : cams) {
+        GpuGround g;
+        R.fill_gpu_grid(g, cam);
+        REQUIRE(g.left_out == 0); REQUIRE(g.dropped == 0);
+        // (what the coarse window covers: inside it the ground must be the walk's, outside it the land's)
+        const glm::vec2 lo = glm::vec2(g.org[1]) * kGgCell[1], hi = glm::vec2(g.org[1] + kGgWin) * kGgCell[1];
+        REQUIRE(cam.x - lo.x >= 26000.0f); REQUIRE(hi.x - cam.x >= 26000.0f);       // (a place 5 km off keeps its terrace: 26 km at least on every side)
+        REQUIRE(cam.y - lo.y >= 26000.0f); REQUIRE(hi.y - cam.y >= 26000.0f);
+        auto check = [&](float x, float z) {
+            const float h = land(x, z), w = walk(h, x, z);
+            const bool in = x >= lo.x && x < hi.x && z >= lo.y && z < hi.y;
+            const float gp = R.ground_gpu(g, h, x, z);
+            INFO("camera " << cam.x << " " << cam.y << " point " << x << " " << z);
+            if (in) { REQUIRE(std::abs(gp - w) < 1e-3f); REQUIRE(std::abs(R.woods_gpu(g, x, z) - R.woods(x, z)) < 1e-5f); }
+            else { REQUIRE(gp == h); far_flat += w != h; }
+            REQUIRE(std::abs(R.ground(h, x, z) - w) < 1e-3f);          // (and the CPU's own grid)
+            ++points; changed += w != h;
+        };
+        // anywhere
+        for (int k = 0; k < 2500; ++k) check((rnd() - 0.5f) * 14000.0f, (rnd() - 0.5f) * 14000.0f);
+        // ON the cells' borders of both windows, and a float's step either side
+        for (int k = 0; k < 600; ++k) {
+            const float cell = kGgCell[k & 1];
+            const float bx = std::round((rnd() - 0.5f) * 13000.0f / cell) * cell, oz = (rnd() - 0.5f) * 13000.0f;
+            for (const float x : { std::nextafter(bx, -1e9f), bx, std::nextafter(bx, 1e9f) }) { check(x, oz); check(oz, x); }
+            check(bx, std::round(oz / cell) * cell);          // (a corner of four cells)
+        }
+        // on every tenth shape's box edges and corners (where a list must still hold it)
+        for (size_t i = 0; i < R.stamps().size(); i += 10) {
+            const glm::vec4 b = R.stamps()[i].box;
+            for (int k = 0; k <= 8; ++k) {
+                const float t = float(k) / 8.0f, x = b.x + (b.z - b.x) * t, z = b.y + (b.w - b.y) * t;
+                check(x, b.y); check(x, b.w); check(b.x, z); check(b.z, z); check(x, z);
+            }
+        }
+        // the fine window's edge: the coarse cells carry on with the same ground
+        const float ex = float(g.org[0].x) * kGgCell[0], ez = float(g.org[0].y + kGgWin) * kGgCell[0];
+        for (int k = 0; k < 400; ++k) { const float o = (rnd() - 0.5f) * 8000.0f; check(ex - 0.01f, cam.y + o); check(ex + 0.01f, cam.y + o); check(cam.x + o, ez - 0.01f); check(cam.x + o, ez + 0.01f); }
+    }
+    INFO(points << " points, " << changed << " on a shape");
+    REQUIRE(points > 40000);
+    REQUIRE(changed > 10000);
+    REQUIRE(far_flat > 100);         // (the camera 300 km off: the level is beyond both windows - the land's ground there)
 }
 
 // THE BROKEN EDGE (`rough`, 2026-12-08: "the corner of mountains near the hangar and landing strip is very straight"):
@@ -380,20 +492,36 @@ TEST_CASE("places: home's file gives the airfield the ground the code gave it", 
         const float x = 100.0f + rnd() * 1400.0f, z = -620.0f + rnd() * 360.0f;
         REQUIRE(R.ground(50.0f, x, z, roadside, af) == 50.0f);
     }
-    // the shader's list holds every shape of home
-    // (2026-12-06: it did not - 57 outlines for a list of 48, and the places farthest from the eye were drawn
-    //  without their ground. Every `ground` and every `woods` line is an entry, each with ALL its place's
-    //  `shape` lines. When this fails: raise kGpuStamps / kGpuShapes in world_places.h AND the stamp_* arrays in
-    //  shaders/scene_ubo.glsl - never leave it failing, never take the line out.)
-    GpuStamps g;
-    int seen = 0, outlines = 0;
-    for (const Stamp& st : R.stamps()) { seen += st.unseen ? 0 : 1; outlines += st.unseen ? 0 : int(st.shapes.size()); }
-    INFO("home.places: " << seen << " ground/woods entries of " << kGpuStamps << ", " << outlines << " outlines of " << kGpuShapes);
-    REQUIRE(seen <= kGpuStamps);
-    REQUIRE(outlines <= kGpuShapes);
-    REQUIRE(R.fill_gpu(g, glm::vec2(0.0f)) == 0);
-    REQUIRE(int(g.info.x) == seen);
-    REQUIRE(seen < int(R.stamps().size()));         // (the station's ground is walked on, not drawn)
+    // THE SHADER'S COPY HOLDS EVERY SHAPE OF HOME, wherever the camera stands in it: the cells' ground is the ground as
+    // drawn, and the woods, at every point of the print below (world_places.h GpuGround; until 2026-12-09 a list of
+    // 40 shapes of 104 outlines that home's file had to fit - it did not, twice).
+    {
+        int seen = 0;
+        for (const Stamp& st : R.stamps()) seen += st.unseen ? 0 : 1;
+        REQUIRE(seen < int(R.stamps().size()));         // (the station's ground is walked on, not drawn)
+        size_t most = 0, pts = 0;
+        for (const glm::vec2 cam : { glm::vec2(0.0f), glm::vec2(1500.0f, 200.0f), glm::vec2(-2000.0f, 3970.0f), glm::vec2(4480.0f, -1920.0f) }) {
+            GpuGround g;
+            R.fill_gpu_grid(g, cam);
+            REQUIRE(g.shapes == seen); REQUIRE(g.left_out == 0); REQUIRE(g.dropped == 0);
+            for (size_t c = 0; c < size_t(kGgWin) * kGgWin; ++c) most = std::max(most, size_t(g.cell[c] & 255u));
+            for (const Stamp& s : R.stamps()) {
+                const float x0 = s.box.x - 2.0f, z0 = s.box.y - 2.0f, x1 = s.box.z + 2.0f, z1 = s.box.w + 2.0f;
+                for (int i = 0; i <= 24; ++i)
+                    for (int j = 0; j <= 24; ++j) {
+                        const float x = x0 + (x1 - x0) * float(i) / 24.0f, z = z0 + (z1 - z0) * float(j) / 24.0f;
+                        const float h = 40.0f + 6.0f * std::sin(0.011f * x) + 5.0f * std::cos(0.013f * z);
+                        INFO("camera " << cam.x << " " << cam.y << " point " << x << " " << z);
+                        REQUIRE(std::abs(R.ground_gpu(g, h, x, z) - R.ground(h, x, z, 0u, 0u, true)) < 1e-3f);
+                        REQUIRE(std::abs(R.woods_gpu(g, x, z) - R.woods(x, z)) < 1e-5f);
+                        ++pts;
+                    }
+            }
+        }
+        INFO("home: " << seen << " drawn shapes, at most " << most << " in a 64 m cell; " << pts << " points");
+        REQUIRE(most < size_t(seen));           // (a height walks its cell's shapes, not the level's)
+        REQUIRE(most <= 16);
+    }
 }
 
 // The station's terrace (terrain.cpp wm::station) and the woods' clearings (wm::forest's four
@@ -476,10 +604,13 @@ TEST_CASE("places: a ground feature is a rule by name, where the file says and i
     REQUIRE(R.ground(50.0f, 50.0f, 50.0f) == 7.0f);                    // in the file's order: dug, then levelled
     REQUIRE(R.ground(50.0f, 50.0f, 50.0f, R.tag("pits")) == 7.0f);
     REQUIRE(R.ground(50.0f, 550.0f, 50.0f) == 50.0f);                  // a rule nobody gave changes nothing
-    GpuStamps g;
-    REQUIRE(R.fill_gpu(g, glm::vec2(0.0f)) == 0);
-    REQUIRE(g.p0[0] == glm::vec4(4.0f, 9.0f, 0.0f, 0.0f));             // the shader's number
-    REQUIRE(g.p0[2].y == 0.0f);
+    GpuGround g;
+    R.fill_gpu_grid(g, glm::vec2(0.0f));
+    REQUIRE(g.shapes == 3);
+    REQUIRE(std::count(g.v.begin(), g.v.end(), glm::vec4(4.0f, 9.0f, 0.0f, 0.0f)) == 1);      // the shader's number
+    REQUIRE(std::count(g.v.begin(), g.v.end(), glm::vec4(4.0f, 0.0f, 0.0f, 0.0f)) == 1);      // (a rule nobody gave: number 0 - the shader knows none by it)
+    REQUIRE(R.ground_gpu(g, 50.0f, 50.0f, 50.0f) == 7.0f);             // the shader's walk: dug by rule 9, then levelled
+    REQUIRE(R.ground_gpu(g, 50.0f, 550.0f, 50.0f) == 50.0f);
     REQUIRE(!R.parse("place a\n shape rect 0 0 1 1\n ground feature\n", &err));
 
     // home's quarry: the file's feature is the rule of engine/quarry.h, nothing else
@@ -519,10 +650,12 @@ TEST_CASE("places: `order` says when a shape is laid, wherever its block stands"
         for (float x = -30.0f; x < 220.0f; x += 7.0f)
             for (float z = -30.0f; z < 130.0f; z += 7.0f) REQUIRE(R.ground(40.0f, x, z) == R0.ground(40.0f, x, z));
         // (the shader's list is in the same sequence: what it is given is what the CPU walks)
-        GpuStamps g, g0;
-        R.fill_gpu(g, glm::vec2(0.0f)); R0.fill_gpu(g0, glm::vec2(0.0f));
-        REQUIRE(int(g.info.x) == 3);
-        for (int k = 0; k < 3; ++k) { REQUIRE(g.hb[k] == g0.hb[k]); REQUIRE(g.p0[k] == g0.p0[k]); REQUIRE(g.box[k] == g0.box[k]); }
+        GpuGround g, g0;
+        R.fill_gpu_grid(g, glm::vec2(0.0f)); R0.fill_gpu_grid(g0, glm::vec2(0.0f));
+        REQUIRE(g.shapes == 3);
+        REQUIRE(g.cell == g0.cell); REQUIRE(g.v == g0.v);      // (the cells' lists and the records: the same words)
+        for (float x = -30.0f; x < 220.0f; x += 7.0f)
+            for (float z = -30.0f; z < 130.0f; z += 7.0f) REQUIRE(R.ground_gpu(g, 40.0f, x, z) == R0.ground(40.0f, x, z));
     }
     // without keys: as written (the paving first is then under the terrace: gone)
     Registry R;

@@ -152,9 +152,10 @@ TEST_CASE("packages: the demo pavilion outside assets/ is whole and joins home's
         REQUIRE(dot != std::string::npos);
         CHECK(p.material(g.name.substr(dot + 1)) != nullptr);          // every group has its material in the manifest
     }
-    // the shader's list still holds every ground shape with the pavilion's
-    places::GpuStamps gs;
-    CHECK(R.fill_gpu(gs, glm::vec2(0.0f)) == 0);
+    // the shader's cells hold every ground shape with the pavilion's
+    places::GpuGround gs;
+    R.fill_gpu_grid(gs, glm::vec2(0.0f));
+    CHECK(gs.left_out == 0); CHECK(gs.dropped == 0);
 }
 
 TEST_CASE("resources: asset: finds the shipped files, file: and plain paths are as they are", "[package]") {
