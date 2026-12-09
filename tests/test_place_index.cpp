@@ -1,0 +1,142 @@
+// The places' index (engine/place_index.h): which place packages are within reach of a point, through the planet's
+// sectors - the same answer as walking the whole list, from any chart, with a handful of records looked at. And the
+// level's ground shapes for the shader (places::Registry::fill_gpu): the nearest ones found through the grid are the
+// ones a sort of all of them gives.
+#include "engine/place_index.h"
+#include "engine/place_package.h"
+#include "engine/world_places.h"
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <string>
+#include <vector>
+
+using namespace vibe;
+
+namespace {
+uint32_t rnd(uint32_t& s) { s ^= s << 13; s ^= s >> 17; s ^= s << 5; return s; }
+float rnd01(uint32_t& s) { return float(rnd(s) & 0xFFFFFFu) / 16777216.0f; }
+float box_dist(const glm::vec4& b, float x, float z) {
+    const float dx = std::max(std::max(b.x - x, x - b.z), 0.0f), dz = std::max(std::max(b.y - z, z - b.w), 0.0f);
+    return std::sqrt(dx * dx + dz * dz);
+}
+}  // namespace
+
+TEST_CASE("place index: the records within reach are the ones a walk of the whole list finds", "[package][placeindex]") {
+    place_index::Index I;
+    uint32_t s = 12345u;
+    const int n = 5000;
+    for (int i = 0; i < n; ++i) {
+        const float x = (rnd01(s) - 0.5f) * 20000.0f, z = (rnd01(s) - 0.5f) * 20000.0f, hx = 20.0f + rnd01(s) * 80.0f, hz = 20.0f + rnd01(s) * 80.0f;
+        I.add({ "p" + std::to_string(i), glm::vec4(x - hx, z - hz, x + hx, z + hz), 300.0f + rnd01(s) * 2700.0f, i });
+    }
+    REQUIRE(I.size() == size_t(n));
+    // (a sector lists only what can reach it: far fewer than the level holds)
+    REQUIRE(I.largest_cell() < size_t(n) / 2);
+    const globe::Chart home;
+    size_t found = 0, looked = 0;
+    for (int q = 0; q < 400; ++q) {
+        const float x = (rnd01(s) - 0.5f) * 21000.0f, z = (rnd01(s) - 0.5f) * 21000.0f;
+        std::vector<uint32_t> got;
+        I.within(home, double(x), double(z), got);
+        std::vector<uint32_t> want;
+        for (uint32_t k = 0; k < I.size(); ++k) {
+            const place_index::Entry& e = I.at(k);
+            const float d = box_dist(e.box, x, z);
+            // (the home coordinates the index works with went to the planet and back: a point within a millimetre of
+            //  a reach's end may fall either way)
+            if (std::abs(d - (e.reach + place_index::kSlack)) < 0.01f) { if (std::find(got.begin(), got.end(), k) != got.end()) want.push_back(k); continue; }
+            if (d <= e.reach + place_index::kSlack) want.push_back(k);
+        }
+        REQUIRE(got == want);
+        found += got.size(); looked += got.size();
+    }
+    REQUIRE(found > 400);       // (the test asked where there was something to find)
+    // nothing at all where no record reaches
+    std::vector<uint32_t> none;
+    I.within(home, 400000.0, 0.0, none);
+    REQUIRE(none.empty());
+}
+
+TEST_CASE("place index: the same answer from another chart", "[package][placeindex]") {
+    place_index::Index I;
+    I.add({ "a", glm::vec4(5000.0f, 2000.0f, 5100.0f, 2100.0f), 900.0f, 0 });
+    I.add({ "b", glm::vec4(-3000.0f, -3000.0f, -2900.0f, -2900.0f), 500.0f, 1 });
+    const globe::Chart home;
+    // a near chart taken up 5.6 km east of home: the same ground, other numbers
+    const globe::Chart nc = globe::near_chart(home, 5600.0, 2050.0);
+    REQUIRE_FALSE(nc.home);
+    const glm::dvec2 in_nc = globe::to_chart(nc, globe::to_planet(home, 5600.0, 2050.0));
+    std::vector<uint32_t> h, c;
+    I.within(home, 5600.0, 2050.0, h);
+    I.within(nc, in_nc.x, in_nc.y, c);
+    REQUIRE(h == std::vector<uint32_t>{ 0u });
+    REQUIRE(c == h);
+    h.clear(); c.clear();
+    const glm::dvec2 far_nc = globe::to_chart(nc, globe::to_planet(home, 7000.0, 2050.0));
+    I.within(home, 7000.0, 2050.0, h);
+    I.within(nc, far_nc.x, far_nc.y, c);
+    REQUIRE(h.empty()); REQUIRE(c.empty());
+}
+
+TEST_CASE("place index: the shader's ground shapes of a level of thousands are the nearest, found without a sort of all", "[package][placeindex]") {
+    std::string text;
+    uint32_t s = 777u;
+    const int n = 3000;
+    char line[200];
+    for (int i = 0; i < n; ++i) {
+        const float x = (rnd01(s) - 0.5f) * 40000.0f, z = (rnd01(s) - 0.5f) * 40000.0f;
+        std::snprintf(line, sizeof(line), "place p%d\n  shape rect %.1f %.1f %.1f %.1f\n  ground sink 0.5 feather -2 -1\n", i, double(x - 30.0f), double(z - 30.0f), double(x + 30.0f), double(z + 30.0f));
+        text += line;
+    }
+    places::Registry R;
+    std::string err;
+    REQUIRE(R.parse(text, &err));
+    REQUIRE(R.stamps().size() == size_t(n));
+    for (int q = 0; q < 40; ++q) {
+        const glm::vec2 cam((rnd01(s) - 0.5f) * 44000.0f, (rnd01(s) - 0.5f) * 44000.0f);
+        places::GpuStamps G;
+        const int left = R.fill_gpu(G, cam);
+        // the way it was done: every shape sorted by its box's distance, the first that fit, in the file's order
+        std::vector<uint32_t> pick(R.stamps().size());
+        for (uint32_t i = 0; i < pick.size(); ++i) pick[i] = i;
+        auto dist = [&](uint32_t i) { const glm::vec4 b = R.stamps()[i].box; return glm::distance(cam, glm::clamp(cam, glm::vec2(b.x, b.y), glm::vec2(b.z, b.w))); };
+        std::stable_sort(pick.begin(), pick.end(), [&](uint32_t a, uint32_t b) { return dist(a) < dist(b); });
+        pick.resize(size_t(places::kGpuStamps));
+        std::sort(pick.begin(), pick.end());
+        REQUIRE(int(G.info.x) == places::kGpuStamps);
+        REQUIRE(left == n - places::kGpuStamps);
+        for (int k = 0; k < places::kGpuStamps; ++k) { INFO("camera " << cam.x << " " << cam.y << " shape " << k); REQUIRE(G.box[k] == R.stamps()[pick[size_t(k)]].box); }
+    }
+    // the ground itself is every shape's, whatever the shader's list holds
+    const glm::vec4 b = R.stamps()[1234].box;
+    REQUIRE(std::abs(R.ground(10.0f, 0.5f * (b.x + b.z), 0.5f * (b.y + b.w)) - 9.5f) < 1e-4f);
+    // a small level: all of them, none left out
+    places::Registry S;
+    REQUIRE(S.parse("place a\n  shape rect 0 0 10 10\n  ground sink 0.5 feather -2 -1\nplace b\n  shape disc 500 500 20\n  ground flat 5 blend 10\n", &err));
+    places::GpuStamps G;
+    REQUIRE(S.fill_gpu(G, glm::vec2(9000.0f, 9000.0f)) == 0);
+    REQUIRE(int(G.info.x) == 2);
+}
+
+TEST_CASE("place index: a package with `model` lines is streamed as one level; the bench's spots", "[package][placeindex]") {
+    place_package::Package p;
+    std::string err;
+    REQUIRE(place_package::parse("vibe-place 1\nid demo\nversion 1\nmodel a.mesh\nmodel b.mesh\ncol c.col\n", p, &err));
+    REQUIRE(p.streamed()); REQUIRE(p.implicit);
+    REQUIRE(p.streams.size() == 2); REQUIRE(p.levels.size() == 1);
+    REQUIRE(p.streams[1].file == "b.mesh"); REQUIRE(p.streams[0].read == place_package::kModelRead); REQUIRE(p.streams[0].free_m == place_package::kModelFree);
+    REQUIRE(p.levels[0].draw.size() == 2); REQUIRE(p.levels[0].draw[0].set == "*");
+    REQUIRE(p.is_model("a.mesh")); REQUIRE_FALSE(p.is_model("c.col"));
+    // (no hook set in a test run: no made-up packages; their spots are the same for everyone who asks)
+    REQUIRE(place_index::bench_count() == 0);
+    for (int i = 0; i < 200; ++i) {
+        const glm::vec2 a = place_index::bench_spot(i), b = place_index::bench_spot(i);
+        REQUIRE(a == b);
+        REQUIRE(std::abs(a.x) <= 30000.0f); REQUIRE(std::abs(a.y) <= 30000.0f);
+    }
+    REQUIRE(place_index::bench_spot(1) != place_index::bench_spot(2));
+}

@@ -8762,7 +8762,7 @@ file <path> <bytes> <fnv1a64>     with these the package is SEALED: every file m
   merged by paint (nine parts for a car park), in a coarser level.
 - **A package without `stream` lines** (format 1: `model <file>`, groups `<zone>.<material>`, a zone `d<m>_` fine
   detail) goes into the level's meshes and through the places stream (`state/place_stream.h`), which makes its far
-  version itself: the plane spotters' terrace still does. Step 2 moves those to the streamed form too.
+  version itself. (Step 2 below: no longer - every package is streamed by the one loader.)
 
 ### In the engine
 
@@ -8821,3 +8821,63 @@ cars, 18 junction records).
 whole network and takes one or two of the `highway::kJnMax` junction records, and only the kind "leaves the main
 road, ends at a gate" exists; the sidecar is read at start-up (it feeds lists - colliders, garden, no-grass boxes -
 that are made once).
+
+### Step 2: nothing far away costs at start-up; packages are found by coordinates
+
+- **Every package is streamed now** - also one with plain `model` lines (format 1: the demo pavilion): each model
+  becomes a file read within 480 m of the plot and given back beyond 620 m (`place_package.h kModelRead`), one
+  level, NO far stand-in (the log says so). `place_packages()` reads no model any more; a package's parts are no
+  longer in the level's meshes (`world_.meshes`) and the places stream (`state/place_stream.h`) no longer reads them
+  at start-up to make a far version. (So the sentence above about packages without `stream` lines is history.)
+- **The far stand-in is made when the package is made**: `vibe_placepack <package folder> [--far <metres>]`
+  (`tools/place_pkg/placepack_main.cpp`, a build target) reads what the nearest level draws, dresses it by the
+  manifest, runs `far_model::build` (the coarsest level within a thousandth of the distance, no fine detail, no
+  glass, nothing under about a pixel, merged by material) and writes `<id>_far.mesh`, groups `far.<material>`; it
+  prints the `stream` / `level` lines for the manifest. The plane spotters' terrace: 5 818 of 30 752 triangles in 28
+  parts, read from 6 km; its model (5.4 MB of text) only within 620 m. **Rule: after a script has written a
+  package's model again, run `vibe_placepack` again.**
+- **A sealed package's models are checked by the worker that reads them** (`place_package::verify_file`), not at
+  start-up, where only the small files (manifest, places, sidecar, roads) are checked and the models must exist. A
+  model that fails its checksum is refused when it is first wanted (logged; the place stays without it).
+- **The index** (`engine/place_index.h`; tests `[placeindex]`): each package leaves one record - id, box, the
+  farthest any of its files is kept from - listed in every SECTOR of level 12 (`engine/sector.h`: cells of about
+  2.4 km, the planet's own grid, the same from every chart) within that reach. The loader asks it for the eye's
+  sector when the eye has moved 24 m (one hash look-up, an exact test of that sector's records) and polls only what
+  it returned - the ACTIVE SET - every frame; `pkg_stream_parts`, the lamps and the room lights go over the active
+  set too. A package that leaves the set is polled as "out of reach" until all it held is given back (a jump by the
+  travel menu). In another chart than home's nothing is active (a place's coordinates are home's, as the level's
+  own places: the same limit as before; the index itself is by sector and does not care).
+- **The level's ground shapes at this scale** (`world_places.cpp`): the packages' place blocks are parsed in ONE
+  parse (each used to be probed on top of everything before it); `Registry::fill_gpu` - which sorted every shape of
+  the level by distance every frame - takes all of them without a sort while they fit (home's level) and else
+  finds the nearest through the registry's grid, rings of cells outward from the camera, only when the camera has
+  moved 16 m (the same shapes as the sort gives: a test compares them); the grid's ids are 32 bits (16 bits held
+  65 535 shapes).
+
+**Measured** (the same machine and view as above - the mall's car park -; `VIBE_BENCH_PLACES=<n>[,<km>]`: n made-up
+packages scattered over 60 x 60 km round home, each an index record, a loader slot and a ground shape, no model;
+`VIBE_LOG_PLACE_COST=1` logs the loader's time on the frame thread every 600 frames):
+
+| packages in the level | level file read + ground shapes indexed | index made | loader a frame | within reach | start-up to the first picture | GPU sum |
+|---|---|---|---|---|---|---|
+| 2 (the mall, the terrace) | 2.7 - 4.5 ms | 0.0 ms | 0.9 - 1.0 us | 2 | 12.37 s | 5.91 ms |
+| 102 | 3.8 ms | 0.7 ms | 1.1 us | 3 | 12.34 s | 5.93 |
+| 5 002 | 50 ms | 31.5 ms | 3.2 - 3.4 us | 55 | 12.52 s | 5.91 |
+
+A frame costs what is within reach (55 slots polled: 3 microseconds), not what the level holds. Start-up grows by
+16 microseconds a package (the level text's parse and the sectors each record is listed in). Before, for these two
+packages: `[packages] placed in` 127 ms the first time (the terrace's model read and cooked) and 2 ms from the
+mesh cache after, plus its 67 parts' far versions in the places stream's start-up; the whole start-up did not change
+measurably (12.37 s both). The terrace seen from 40 m and from 870 m: 6.83 / 9.83 ms against 6.86 / 9.80 before
+(`build/trshot/pkg_2_spot_near.png`).
+
+**What step 2 leaves** (honest list):
+- A REAL package still costs at start-up: its manifest, its places file and its SIDECAR are read and parsed (the
+  bench's made-up packages have no files). The sidecar feeds lists that are made once (the level's colliders
+  `world_.aabbs`, whose tail is the vegetation's; the garden's spots; no-grass boxes; roofs) - reading it when the
+  package comes within reach needs those to take late entries (a collider set of the packages' own, handed to the
+  8 places that take the airfield's; a replant for the garden). For thousands of real packages: that, and ONE
+  packed index file (id, version, box, reach, the places text) written by a tool, so that start-up opens one file.
+- The shader's list holds 40 shapes: with more near, the farthest are flat on the GPU only (the log warns). Step 4.
+- A package's road is built at start-up with the network (two junction records each).
+- Places are drawn in home's chart only.

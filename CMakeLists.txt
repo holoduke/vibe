@@ -478,6 +478,11 @@ target_include_directories(vibe_texpack PRIVATE tools/third_party/bc7enc ${tinyg
 target_link_libraries(vibe_texpack PRIVATE vibe_core)
 add_executable(vibe_meshpack tools/texpack/meshpack_main.cpp)
 target_link_libraries(vibe_meshpack PRIVATE vibe_core)
+# A place package's far stand-in, made when the package is made (engine/far_model.h; docs/ARCHITECTURE.md "Places as
+# data"): vibe_placepack <package folder> [--far <metres>].
+add_executable(vibe_placepack tools/place_pkg/placepack_main.cpp src/engine/far_model.cpp src/engine/mesh_lod.cpp src/engine/log.cpp)
+target_include_directories(vibe_placepack PRIVATE src)
+target_link_libraries(vibe_placepack PRIVATE vibe_core meshoptimizer Vulkan::Vulkan GPUOpen::VulkanMemoryAllocator)
 
 # Jets rendered offline through the game's sound chain, to WAVs and numbers (src/engine/jet_synth.h,
 # jet_roar.h; docs/ARCHITECTURE.md "Jets heard from afar"): vibe_jetsound <out dir> [<assets/sounds>].

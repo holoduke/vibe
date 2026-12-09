@@ -79,6 +79,9 @@
 namespace vibe::place_package {
 
 constexpr int kFormat = 2;
+// A package with `model` lines: each model is read within kModelRead of its plot and given back beyond kModelFree
+// (what the places stream did for them until 2026-12-09: 420 / 560 m).
+constexpr float kModelRead = 480.0f, kModelFree = 620.0f;
 
 struct Material {
     std::string name;
@@ -115,7 +118,9 @@ struct Package {
     std::vector<Detail> details;
     Parked parked;
     bool  roomlights = false; float room_fade0 = 60.0f, room_fade1 = 90.0f; int room_box = 0;
+    bool implicit = false;                                    // its streams were made from `model` lines (no far stand-in)
     bool streamed() const { return !streams.empty(); }
+    bool is_model(std::string_view file) const { for (const Stream& s : streams) if (s.file == file) return true; return false; }
     int box_at(std::string_view name) const;
     int stream_at(std::string_view name) const;
     std::string file_of(std::string_view kind) const;         // `roads` / `nav` / `tex`: its file ("" none)
@@ -131,10 +136,13 @@ struct Package {
 // The manifest's text -> a package (false, and why with its line, when a line is not understood).
 bool parse(std::string_view text, Package& out, std::string* error = nullptr);
 // The manifest in `folder` (a local path): read, parsed, mounted as pkg:<id>/, and - if sealed - every file checked.
-bool load(const std::string& folder, Package& out, std::string* error = nullptr);
+// `models_too` false: the models' checksums are left to the worker that reads each (verify_file) - they must only be there.
+bool load(const std::string& folder, Package& out, std::string* error = nullptr, bool models_too = true);
 std::future<bool> load_async(const std::string& folder, Package& out, std::string* error);
 // Every file of a sealed package against its size and checksum (false: the first that is missing or differs).
-bool verify(const Package& p, std::string* error = nullptr);
+bool verify(const Package& p, std::string* error = nullptr, bool models_too = true);
+// One file of it against the manifest's size and checksum (true for a working copy: it has none).
+bool verify_file(const Package& p, const std::string& file, std::string* error = nullptr);
 // The text of its level-file block(s) ("" when it has none).
 std::string level_text(const Package& p);
 

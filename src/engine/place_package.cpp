@@ -212,7 +212,7 @@ bool parse(std::string_view text, Package& out, std::string* error) {
     if (p.streamed()) {
         n = 0;
         if (p.levels.empty()) return fail("streams, but no level draws them");
-        if (!p.models.empty()) return fail("a streamed package names its models by `stream`, not `model`");
+        if (!p.models.empty()) return fail("a package in levels names its models by `stream`, not `model`");
         // (what a level draws must be in before the level is asked for: its file read from beyond the level's reach)
         for (size_t i = 0; i < p.levels.size(); ++i) {
             const float reach = i == 0 ? 0.0f : p.levels[i - 1].out;       // (a level is first wanted where the one before it ends)
@@ -222,6 +222,18 @@ bool parse(std::string_view text, Package& out, std::string* error) {
         for (const Detail& d : p.details)
             for (const DrawRef& r : d.draw)
                 if (p.streams[size_t(r.stream)].read <= d.out) return fail("detail " + d.name + ": its stream " + p.streams[size_t(r.stream)].name + " must be read from beyond the detail's `out`");
+    }
+    // A PACKAGE WITH `model` LINES (format 1, or a simple place): streamed all the same - each model a file read within
+    // kModelRead of the plot and given back beyond kModelFree, one level that draws all of them. It has no far
+    // stand-in: beyond that it is not there (tools/place_pkg: vibe_placepack writes one and says the lines to add).
+    if (!p.streamed() && !p.models.empty()) {
+        Level l; l.name = "near";
+        for (size_t i = 0; i < p.models.size(); ++i) {
+            p.streams.push_back({ "model" + std::to_string(i), p.models[i], kModelRead, kModelFree, 0, -1 });
+            l.draw.push_back({ int(i), "*" });
+        }
+        p.levels.push_back(std::move(l));
+        p.implicit = true;
     }
     if (p.sealed())
         for (const std::string& f : p.named_files()) {
@@ -233,8 +245,23 @@ bool parse(std::string_view text, Package& out, std::string* error) {
     return true;
 }
 
-bool verify(const Package& p, std::string* error) {
+bool verify_file(const Package& p, const std::string& file, std::string* error) {
     for (const FileSum& f : p.files) {
+        if (f.path != file) continue;
+        const res::Blob b = res::read(p.uri(f.path));
+        if (!b.ok) { if (error) *error = f.path + ": not there"; return false; }
+        if (b.bytes.size() != f.bytes || res::fnv1a64(b.bytes.data(), b.bytes.size()) != f.sum) { if (error) *error = f.path + ": not the file the manifest was sealed with"; return false; }
+        return true;
+    }
+    return !p.sealed();      // (a sealed package lists every file)
+}
+
+bool verify(const Package& p, std::string* error, bool models_too) {
+    for (const FileSum& f : p.files) {
+        if (!models_too && p.is_model(f.path)) {      // (a model is checked by the worker that reads it: verify_file - nothing of a far place's megabytes is read at start-up)
+            if (!res::exists(p.uri(f.path))) { if (error) *error = f.path + ": not there"; return false; }
+            continue;
+        }
         const res::Blob b = res::read(p.uri(f.path));
         if (!b.ok) { if (error) *error = f.path + ": not there"; return false; }
         if (b.bytes.size() != f.bytes) { if (error) *error = f.path + ": " + std::to_string(b.bytes.size()) + " bytes, the manifest says " + std::to_string(f.bytes); return false; }
@@ -247,7 +274,7 @@ bool verify(const Package& p, std::string* error) {
     return true;
 }
 
-bool load(const std::string& folder, Package& out, std::string* error) {
+bool load(const std::string& folder, Package& out, std::string* error, bool models_too) {
     const res::Blob m = res::read("file:" + folder + "/place.pkg");
     if (!m.ok) { if (error) *error = m.error; return false; }
     Package p;
@@ -255,7 +282,7 @@ bool load(const std::string& folder, Package& out, std::string* error) {
     p.root = folder;
     const std::string was = res::mounted(p.id);
     res::mount(p.id, folder);
-    if (!verify(p, error)) {
+    if (!verify(p, error, models_too)) {
         if (was.empty()) res::unmount(p.id); else res::mount(p.id, was);
         return false;
     }
@@ -264,7 +291,7 @@ bool load(const std::string& folder, Package& out, std::string* error) {
 }
 
 std::future<bool> load_async(const std::string& folder, Package& out, std::string* error) {
-    return std::async(std::launch::async, [folder, &out, error]() { return load(folder, out, error); });
+    return std::async(std::launch::async, [folder, &out, error]() { return load(folder, out, error, true); });
 }
 
 std::string level_text(const Package& p) {
@@ -342,7 +369,7 @@ std::vector<Package> discover() {
         if (hook_names(std::getenv("VIBE_NO_PLACE"), p.id)) { log::infof("[packages] %s: left out (VIBE_NO_PLACE)", p.id.c_str()); continue; }      // VIBE_NO_PLACE=<id>[,<id>..]: those place packages are not there at all - no ground shape, no model, no road (`all`: none)
         const auto it = best.find(p.id);
         if (it != best.end() && (it->second.first.version > p.version || (it->second.first.version == p.version && it->second.second > rank))) continue;
-        if (!load(folder, p, &err)) {
+        if (!load(folder, p, &err, false)) {
             log::warnf("[packages] %s (%s, version %d): refused - %s", folder.c_str(), p.id.c_str(), p.version, err.c_str());
             if (it != best.end()) res::mount(it->first, it->second.first.root);      // (the copy that was taken keeps its files)
             continue;

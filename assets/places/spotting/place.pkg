@@ -1,11 +1,16 @@
 # THE PLANE SPOTTERS' VIEWPOINT - a place package (engine/place_package.h), made by tools/spotting/make_spotting.py
-# (a working copy: no checksums - a shipped place being authored). Its behaviour - the caravan's counter, its people,
+# (a working copy: no checksums - a shipped place being authored). Streamed in two levels since 2026-12-09: the model
+# within 560 m, beyond that its far stand-in spotting_far.mesh, made by `vibe_placepack assets/places/spotting --far 560`
+# (run it again when make_spotting.py has written a new model). Its behaviour - the caravan's counter, its people,
 # the parked cars - is vk_engine/places/spotting.cpp, hooked to the place by its id.
-vibe-place 1
+vibe-place 2
 id spotting
 version 1
 places spotting.places
-model spotting.mesh
+stream far  spotting_far.mesh read 6000 free 7000
+stream main spotting.mesh     read 620  free 760
+level near in 480 out 560 draw main:*
+level far                 draw far:*
 col spotting.col
 nav spotting.nav
 material gravel 33 1.30 1.22 1.08 tile 2.2

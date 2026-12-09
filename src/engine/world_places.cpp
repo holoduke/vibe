@@ -1,5 +1,6 @@
 #include "engine/world_places.h"
 
+#include "engine/place_index.h"     // (VIBE_BENCH_PLACES: the made-up packages' spots)
 #include "engine/place_package.h"
 #include "engine/resource.h"
 
@@ -9,6 +10,7 @@
 #include "engine/log.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -268,6 +270,9 @@ void Registry::index() {
 
 void Registry::index_stamps() {
     sg_.clear(); sg_nx_ = sg_nz_ = 0;
+    gpu_at_ = glm::vec2(1e30f); gpu_pick_.clear(); gpu_left_ = 0;
+    seen_stamps_ = seen_shapes_ = 0;
+    for (const Stamp& s : stamps_) if (!s.unseen) { ++seen_stamps_; seen_shapes_ += int(s.shapes.size()); }
     if (stamps_.empty()) return;
     glm::vec2 lo(1e30f), hi(-1e30f);
     for (const Stamp& s : stamps_) { lo = glm::min(lo, glm::vec2(s.box.x, s.box.y)); hi = glm::max(hi, glm::vec2(s.box.z, s.box.w)); }
@@ -281,7 +286,7 @@ void Registry::index_stamps() {
         const int x0 = int(std::floor((b.x - lo.x) / sg_cell_)), x1 = (std::min)(sg_nx_ - 1, int(std::floor((b.z - lo.x) / sg_cell_)));
         const int z0 = int(std::floor((b.y - lo.y) / sg_cell_)), z1 = (std::min)(sg_nz_ - 1, int(std::floor((b.w - lo.y) / sg_cell_)));
         for (int z = (std::max)(z0, 0); z <= z1; ++z)
-            for (int x = (std::max)(x0, 0); x <= x1; ++x) sg_[size_t(z) * size_t(sg_nx_) + size_t(x)].push_back(uint16_t(i));
+            for (int x = (std::max)(x0, 0); x <= x1; ++x) sg_[size_t(z) * size_t(sg_nx_) + size_t(x)].push_back(uint32_t(i));
     }
 }
 
@@ -311,7 +316,7 @@ static float out_of(const Stamp& s, const glm::vec2& p) {
 float Registry::ground(float h, float x, float z, uint32_t skip, uint32_t only, bool drawn) const {
     if (sg_.empty() || x < sg_box_.x || z < sg_box_.y || x > sg_box_.z || z > sg_box_.w) return h;
     const int cx = (std::min)(sg_nx_ - 1, int((x - sg_box_.x) / sg_cell_)), cz = (std::min)(sg_nz_ - 1, int((z - sg_box_.y) / sg_cell_));
-    for (const uint16_t i : sg_[size_t(cz) * size_t(sg_nx_) + size_t(cx)]) {
+    for (const uint32_t i : sg_[size_t(cz) * size_t(sg_nx_) + size_t(cx)]) {
         const Stamp& s = stamps_[i];
         if (x < s.box.x || z < s.box.y || x > s.box.z || z > s.box.w) continue;
         if (s.kind == Stamp::Woods || (s.tags & skip) != 0u || (only != 0u && (s.tags & only) == 0u) || (drawn && s.unseen)) continue;
@@ -348,7 +353,7 @@ float Registry::woods(float x, float z) const {
     if (sg_.empty() || x < sg_box_.x || z < sg_box_.y || x > sg_box_.z || z > sg_box_.w) return 1.0f;
     const int cx = (std::min)(sg_nx_ - 1, int((x - sg_box_.x) / sg_cell_)), cz = (std::min)(sg_nz_ - 1, int((z - sg_box_.y) / sg_cell_));
     float w = 1.0f;
-    for (const uint16_t i : sg_[size_t(cz) * size_t(sg_nx_) + size_t(cx)]) {
+    for (const uint32_t i : sg_[size_t(cz) * size_t(sg_nx_) + size_t(cx)]) {
         const Stamp& s = stamps_[i];
         if (s.kind != Stamp::Woods || x < s.box.x || z < s.box.y || x > s.box.z || z > s.box.w) continue;
         const float k0 = s.h / s.blend;
@@ -366,19 +371,54 @@ uint32_t Registry::tag(std::string_view name) const {
 
 int Registry::fill_gpu(GpuStamps& out, glm::vec2 near_xz) const {
     out = GpuStamps{};
-    // which fit: all, or the nearest (by their boxes) - then in the file's order again
-    std::vector<uint32_t> pick;
-    for (uint32_t i = 0; i < stamps_.size(); ++i) if (!stamps_[i].unseen) pick.push_back(i);
-    auto dist = [&](uint32_t i) {
-        const glm::vec4 b = stamps_[i].box;
-        return glm::distance(near_xz, glm::clamp(near_xz, glm::vec2(b.x, b.y), glm::vec2(b.z, b.w)));
-    };
-    std::stable_sort(pick.begin(), pick.end(), [&](uint32_t a, uint32_t b) { return dist(a) < dist(b); });
-    size_t n = 0, ns = 0;
-    while (n < pick.size() && n < size_t(kGpuStamps) && ns + stamps_[pick[n]].shapes.size() <= size_t(kGpuShapes)) ns += stamps_[pick[n++]].shapes.size();
-    const int left = int(pick.size() - n);
-    pick.resize(n);
-    std::sort(pick.begin(), pick.end());
+    // WHICH FIT: all, or the nearest (by their boxes) - then in the file's order again.
+    // (2026-12-09: this sorted EVERY shape of the level by distance every frame. Now: all of them without a sort
+    //  while they fit - home's level; else the nearest found through the grid, rings of cells outward from the camera
+    //  until no ring farther out can hold a nearer one - and only when the camera has moved kGpuStride.)
+    if (glm::distance(near_xz, gpu_at_) > kGpuStride) {
+        gpu_at_ = near_xz;
+        std::vector<uint32_t>& pick = gpu_pick_;
+        pick.clear();
+        const int seen = seen_stamps_;
+        if (seen_stamps_ <= kGpuStamps && seen_shapes_ <= kGpuShapes) {
+            for (uint32_t i = 0; i < stamps_.size(); ++i) if (!stamps_[i].unseen) pick.push_back(i);
+            gpu_left_ = 0;
+        } else {
+            auto dist = [&](uint32_t i) {
+                const glm::vec4 b = stamps_[i].box;
+                return glm::distance(near_xz, glm::clamp(near_xz, glm::vec2(b.x, b.y), glm::vec2(b.z, b.w)));
+            };
+            auto nearer = [&](uint32_t a, uint32_t b) { const float da = dist(a), db = dist(b); return da < db || (da == db && a < b); };
+            const int cx = std::clamp(int(std::floor((near_xz.x - sg_box_.x) / sg_cell_)), 0, sg_nx_ - 1), cz = std::clamp(int(std::floor((near_xz.y - sg_box_.y) / sg_cell_)), 0, sg_nz_ - 1);
+            const int rings = (std::max)((std::max)(cx, sg_nx_ - 1 - cx), (std::max)(cz, sg_nz_ - 1 - cz));
+            size_t n = 0;
+            for (int r = 0; r <= rings; ++r) {
+                const size_t before = pick.size();
+                for (int z = cz - r; z <= cz + r; ++z) {
+                    if (z < 0 || z >= sg_nz_) continue;
+                    const int step = (z == cz - r || z == cz + r) ? 1 : 2 * r;      // (the ring's top and bottom rows whole, of the others the two ends)
+                    for (int x = cx - r; x <= cx + r; x += (std::max)(step, 1)) {
+                        if (x < 0 || x >= sg_nx_) continue;
+                        for (const uint32_t i : sg_[size_t(z) * size_t(sg_nx_) + size_t(x)]) if (!stamps_[i].unseen) pick.push_back(i);
+                    }
+                }
+                if (pick.size() == before && r < rings) continue;
+                std::sort(pick.begin(), pick.end());
+                pick.erase(std::unique(pick.begin(), pick.end()), pick.end());
+                std::sort(pick.begin(), pick.end(), nearer);
+                size_t ns = 0;
+                n = 0;
+                while (n < pick.size() && n < size_t(kGpuStamps) && ns + stamps_[pick[n]].shapes.size() <= size_t(kGpuShapes)) ns += stamps_[pick[n++]].shapes.size();
+                // (full, and nothing in a ring farther out can be nearer than the last one kept: a cell of ring r + 1 is at least r cells away)
+                if (n > 0 && n < pick.size() && dist(pick[n - 1]) <= float(r) * sg_cell_) break;
+            }
+            gpu_left_ = seen - int(n);
+            pick.resize(n);
+            std::sort(pick.begin(), pick.end());
+        }
+    }
+    const std::vector<uint32_t>& pick = gpu_pick_;
+    const int left = gpu_left_;
     int k = 0, sk = 0;
     for (const uint32_t i : pick) {
         const Stamp& s = stamps_[i];
@@ -484,19 +524,46 @@ const Registry& home() {
         // THE PLACE PACKAGES (engine/place_package.h, 2026-12-07): each package's own blocks of the level file come after
         // home's - one registry, one parse (a block that is not understood refuses the whole file, as before). A
         // package whose blocks do not parse is left out, and the rest stand.
+        // (2026-12-09: ALL of them are tried in one parse first - probing each on top of what stood, a parse of
+        //  everything before it a package, made a level of thousands of places a matter of minutes. Only when that one
+        //  parse fails are they probed one by one, to find and leave out the package that is wrong.)
+        const auto t0 = std::chrono::steady_clock::now();
         size_t pkgs = 0;
-        for (const place_package::Package& p : place_package::active()) {
-            const std::string t = place_package::level_text(p);
-            if (t.empty()) continue;
+        {
+            std::string all = text;
+            std::vector<std::pair<const place_package::Package*, std::string>> blocks;
+            for (const place_package::Package& p : place_package::active()) {
+                std::string t = place_package::level_text(p);
+                if (t.empty()) continue;
+                all += "\n# ---- package " + p.id + "\n" + t;
+                blocks.emplace_back(&p, std::move(t));
+            }
             Registry probe;
-            if (!probe.parse(text + "\n" + t, &err)) { log::warnf("[places] package %s: its places do not parse (%s) - left out", p.id.c_str(), err.c_str()); continue; }
-            text += "\n# ---- package " + p.id + "\n" + t;
-            ++pkgs;
+            if (blocks.empty() || probe.parse(all, &err)) { text = std::move(all); pkgs = blocks.size(); }
+            else for (const auto& b : blocks) {
+                Registry one;
+                if (!one.parse(text + "\n" + b.second, &err)) { log::warnf("[places] package %s: its places do not parse (%s) - left out", b.first->id.c_str(), err.c_str()); continue; }
+                text += "\n# ---- package " + b.first->id + "\n" + b.second;
+                ++pkgs;
+            }
+        }
+        // VIBE_BENCH_PLACES (engine/place_index.h): the made-up packages' places - each a 60 m plot whose ground lies
+        // 2 cm lower: a ground shape like any place's, that changes nothing one can see.
+        if (const int n = place_index::bench_count(); n > 0) {
+            std::string b;
+            b.reserve(size_t(n) * 110);
+            char line[160];
+            for (int i = 0; i < n; ++i) {
+                const glm::vec2 c = place_index::bench_spot(i);
+                std::snprintf(line, sizeof(line), "place bench_%d\n  shape rect %.1f %.1f %.1f %.1f\n  ground sink 0.02 feather -2 -1\n", i, double(c.x - 30.0f), double(c.y - 30.0f), double(c.x + 30.0f), double(c.y + 30.0f));
+                b += line;
+            }
+            text += "\n# ---- VIBE_BENCH_PLACES\n" + b;
         }
         if (!lvl.ok || !R.parse(text, &err))
             log::errorf("[places] %s - %s. NO hand-made place is kept clear and none has its ground: rocks on the station, the tower standing in a hillside.", path.c_str(), lvl.ok ? err.c_str() : lvl.error.c_str());
         else
-            log::infof("[places] %s: %zu places, %zu ground shapes (%zu from place packages)", path.c_str(), R.all().size(), R.stamps().size(), pkgs);
+            log::infof("[places] %s: %zu places, %zu ground shapes (%zu place packages) - read and indexed in %.1f ms", path.c_str(), R.all().size(), R.stamps().size(), pkgs, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
     });
     return R;
 }

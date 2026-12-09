@@ -35,6 +35,7 @@
 #include "engine/world_places.h"
 #include "engine/place_package.h"
 #include "engine/package_levels.h"
+#include "engine/place_index.h"
 #include "engine/log.h"
 #include "engine/globe.h"
 #include "engine/vk_engine/state/environment.h"
@@ -51,6 +52,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <future>
+#include <iterator>
 #include <string>
 #include <utility>
 #include <vector>
@@ -156,8 +158,10 @@ void p_car_boxes(const std::vector<CarBox>& cars, std::vector<PItem>& out) {
 }
 // One file, read and dressed (a worker); `car_kinds`: the car kinds read with it (bits), `boxes`: the parked cars
 // for a `carboxes` level.
-std::vector<PItem> p_read(const Package* pk, std::string path, glm::vec3 base, unsigned car_kinds, std::vector<CarBox> boxes) {
+std::vector<PItem> p_read(const Package* pk, std::string file, std::string path, glm::vec3 base, unsigned car_kinds, std::vector<CarBox> boxes) {
     std::vector<PItem> out;
+    // (a sealed package's model is checked here, by the worker that reads it - not at start-up: place_package.h verify_file)
+    if (std::string err; pk->sealed() && !place_package::verify_file(*pk, file, &err)) { log::warnf("[packages] %s: refused - %s", pk->id.c_str(), err.c_str()); return out; }
     for (auto& g : game::load_mesh_groups(path.c_str())) {
         if (g.mesh.idx.empty()) continue;
         PItem it; it.mesh = std::move(g.mesh);
@@ -213,6 +217,15 @@ struct VulkanEngine::PackageStreamState {
         std::vector<const CastleMeshGpu*> now;          // what is drawn of it (made again when something changed)
     };
     std::vector<Pkg> pkgs;
+    // WHICH OF THEM ARE POLLED: the ones the index (engine/place_index.h: by sector) says are within reach of the
+    // eye - asked again when the eye has moved kStride. Everything a frame costs goes over `active`, never `pkgs`.
+    place_index::Index index;
+    std::vector<uint32_t> active, was_active;           // slots of pkgs
+    glm::vec3 asked_at{1e9f};
+    bool asked_home = false;
+    Package ghost;                                      // (VIBE_BENCH_PLACES: the made-up packages' one manifest)
+    bool cost_log = false;
+    double cost_ns = 0.0; int cost_frames = 0; size_t cost_active = 0;
     uint32_t next_car_key = 0x810000u;                  // (Shoreside's are from 0x800000)
     std::vector<std::pair<int, std::vector<CastleMeshGpu>>> retired;
 
@@ -290,8 +303,37 @@ void VulkanEngine::pkg_stream_init() {
         P.car_key = S.next_car_key; S.next_car_key += uint32_t(P.cars.size());
         log::infof("[packages] %s at (%.0f, %.1f, %.0f), streamed in %zu levels from %zu files: %zu colliders, %zu lamps outside, %zu inside, %d roofs, %d pads, %d garden lines, %zu walks, %d no-grass boxes, %zu bays with %zu parked cars",
                    pk.id.c_str(), double(b.x), double(b.y), double(b.z), pk.levels.size(), pk.streams.size(), boxes, P.lamps.size(), P.room_lights.size(), shelters, pads, plants, decks.size(), cuts, P.bays, P.cars.size());
+        if (pk.implicit) log::infof("[packages] %s: no far stand-in - beyond %.0f m it is not drawn (vibe_placepack %s writes one)", pk.id.c_str(), double(place_package::kModelFree), pk.root.c_str());
+        float reach = 0.0f;
+        for (const place_package::Stream& M : pk.streams) reach = std::max(reach, M.free_m);
+        S.index.add({ pk.id, P.boxes[0], reach, int(S.pkgs.size()) });
         S.pkgs.push_back(std::move(P));
     }
+    // VIBE_BENCH_PLACES=<n>[,<km>]: n made-up packages scattered over a square of that many km (60) round home - each
+    // a record in the index and a slot here with one file that is not there; world_places.cpp gives each a ground
+    // shape. What the places cost with a level of thousands: start-up and a frame (the log's [packages] cost line).
+    const auto t_bench = std::chrono::steady_clock::now();
+    if (const int n = place_index::bench_count(); n > 0) {
+        Package& G = S.ghost;
+        G.format = 2; G.id = "bench";
+        G.streams.push_back({ "far", "none.mesh", 2500.0f, 3000.0f, 0, -1 });
+        place_package::Level L; L.name = "far"; L.draw.push_back({ 0, "*" });
+        G.levels.push_back(L);
+        S.pkgs.reserve(S.pkgs.size() + size_t(n));
+        for (int i = 0; i < n; ++i) {
+            const glm::vec2 c = place_index::bench_spot(i);
+            PackageStreamState::Pkg P;
+            P.p = &G; P.base = glm::vec3(c.x, 0.0f, c.y);
+            P.boxes.push_back(glm::vec4(c.x - 30.0f, c.y - 30.0f, c.x + 30.0f, c.y + 30.0f));
+            P.streams.resize(1);
+            P.streams[0].warned = true;                 // (nothing to read: it is polled, and that is all)
+            S.index.add({ "bench", P.boxes[0], 3000.0f, int(S.pkgs.size()) });
+            S.pkgs.push_back(std::move(P));
+        }
+    }
+    S.cost_log = place_index::bench_count() > 0 || std::getenv("VIBE_LOG_PLACE_COST") != nullptr;      // VIBE_LOG_PLACE_COST=1: every 600 frames what the streamed place packages cost the frame thread (microseconds a frame), how many are within reach, how many the level holds
+    log::infof("[packages] the index: %zu packages in %zu sectors of level %d, at most %zu listed in one (made in %.1f ms%s)", S.index.size(), S.index.cells(), place_index::kLevel, S.index.largest_cell(),
+               std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t_bench).count(), place_index::bench_count() > 0 ? ", the made-up ones of VIBE_BENCH_PLACES" : "");
 }
 
 void VulkanEngine::pkg_stream_poll() {
@@ -303,12 +345,42 @@ void VulkanEngine::pkg_stream_poll() {
         it = S.retired.erase(it);
     }
     if (!scene_desc_set_) return;
-    const bool home = globe::current().home;
+    const auto t_poll = std::chrono::steady_clock::now();
+    const bool in_home = globe::current().home;
     const glm::vec3 eye = player_.eye_position();
     const float night = glm::clamp(env_->night >= 0.0f ? env_->night : 1.0f - glm::smoothstep(4.0f, 16.0f, rt_.sun_pitch_deg), 0.0f, 1.0f);
     auto now_s = [] { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); };
     using Stage = PackageStreamState::Stage;
-    for (PackageStreamState::Pkg& P : S.pkgs) {
+    // THE ACTIVE SET: asked of the index when the eye has moved (or the chart changed). The slots that left it are
+    // polled once more as "out of reach", so that whatever they still hold is given back (a jump by the travel menu).
+    // In another chart than home's nothing is active: the places' coordinates are home's (as the level's own places).
+    if (in_home != S.asked_home || glm::distance(glm::vec2(eye.x, eye.z), glm::vec2(S.asked_at.x, S.asked_at.z)) > place_index::kStride) {
+        S.asked_home = in_home; S.asked_at = eye;
+        std::vector<uint32_t> old;
+        old.swap(S.active);
+        std::vector<uint32_t> hits;
+        if (in_home) S.index.within(globe::current(), double(eye.x), double(eye.z), hits);
+        for (const uint32_t k : hits) S.active.push_back(uint32_t(S.index.at(k).ref));
+        // (forced levels are active wherever the eye is: VIBE_PLACE_LOD)
+        for (size_t i = 0; i < S.pkgs.size() && i < 64; ++i) if (S.pkgs[i].force >= 0 && in_home && std::find(S.active.begin(), S.active.end(), uint32_t(i)) == S.active.end()) S.active.push_back(uint32_t(i));
+        std::sort(S.active.begin(), S.active.end());
+        // (what left, and what was still leaving and has not come back)
+        old.insert(old.end(), S.was_active.begin(), S.was_active.end());
+        std::sort(old.begin(), old.end());
+        old.erase(std::unique(old.begin(), old.end()), old.end());
+        S.was_active.clear();
+        std::set_difference(old.begin(), old.end(), S.active.begin(), S.active.end(), std::back_inserter(S.was_active));
+    }
+    // (a slot that left stays on the list until all it held is given back - a file may still be on its worker)
+    S.was_active.erase(std::remove_if(S.was_active.begin(), S.was_active.end(), [&](uint32_t k) {
+        const auto& P = S.pkgs[k];
+        if (P.drawn >= 0 || P.cars_in_space) return false;
+        for (const auto& T : P.streams) if (T.stage != Stage::Out) return false;
+        return true; }), S.was_active.end());
+    const size_t n_active = S.active.size();
+    for (size_t ai = 0; ai < n_active + S.was_active.size(); ++ai) {
+        const bool home = in_home && ai < n_active;      // (a slot that left the set: as far as can be)
+        PackageStreamState::Pkg& P = S.pkgs[ai < n_active ? S.active[ai] : S.was_active[ai - n_active]];
         const Package& pk = *P.p;
         const float d = !home ? 1e9f : P.force == 0 ? 0.0f : PackageStreamState::box_distance(P, 0, eye);
         // One file's life: asked for within `read`, made into GPU parts a few a frame, given back beyond `free`.
@@ -328,7 +400,7 @@ void VulkanEngine::pkg_stream_poll() {
                     }
                     if (T.path.empty()) { log::warnf("[packages] %s: %s not there", pk.id.c_str(), M.file.c_str()); T.warned = true; return false; }
                     T.t_asked = now_s();
-                    T.job = std::async(std::launch::async, [p = &pk, path = T.path, base = P.base, kinds, boxes = std::move(boxes)]() { jobs::Background bg; return p_read(p, path, base, kinds, boxes); });
+                    T.job = std::async(std::launch::async, [p = &pk, file = M.file, path = T.path, base = P.base, kinds, boxes = std::move(boxes)]() { jobs::Background bg; return p_read(p, file, path, base, kinds, boxes); });
                     T.stage = Stage::Reading;
                     if (P.log) log::infof("[place %s] reading %s (%.0f m)", pk.id.c_str(), M.name.c_str(), double(dist));
                 }
@@ -479,16 +551,26 @@ void VulkanEngine::pkg_stream_poll() {
                 }
         }
     }
+    if (S.cost_log) {
+        S.cost_ns += std::chrono::duration<double, std::nano>(std::chrono::steady_clock::now() - t_poll).count();
+        S.cost_active += n_active;
+        if (++S.cost_frames >= 600) {
+            log::infof("[packages] cost: %.1f microseconds a frame on the frame thread, %.1f packages within reach of %zu in the level (the last %d frames)",
+                       S.cost_ns / 1000.0 / S.cost_frames, double(S.cost_active) / S.cost_frames, S.pkgs.size(), S.cost_frames);
+            S.cost_ns = 0.0; S.cost_frames = 0; S.cost_active = 0;
+        }
+    }
 }
 
 void VulkanEngine::pkg_stream_parts(std::vector<const CastleMeshGpu*>& out) const {
     if (!pkgs_ || !globe::current().home) return;
-    for (const auto& P : pkgs_->pkgs) out.insert(out.end(), P.now.begin(), P.now.end());
+    for (const uint32_t k : pkgs_->active) { const auto& P = pkgs_->pkgs[k]; out.insert(out.end(), P.now.begin(), P.now.end()); }
 }
 
 void VulkanEngine::pkg_stream_lamps_near(glm::vec3 eye, float reach, std::vector<glm::vec3>& out) const {
     if (!pkgs_ || !globe::current().home) return;
-    for (const auto& P : pkgs_->pkgs) {
+    for (const uint32_t k : pkgs_->active) {
+        const auto& P = pkgs_->pkgs[k];
         if (P.lamps.empty() || PackageStreamState::box_distance(P, 0, eye) > reach) continue;
         for (const glm::vec3& p : P.lamps) if (glm::distance(p, eye) < reach) out.push_back(p);
     }
@@ -499,7 +581,8 @@ void VulkanEngine::pkg_stream_lamps_near(glm::vec3 eye, float reach, std::vector
 bool VulkanEngine::pkg_stream_room_lights(glm::vec3 eye, std::vector<glm::vec4>& out) const {
     if (!pkgs_ || !globe::current().home) return false;
     bool any = false;
-    for (const auto& P : pkgs_->pkgs) {
+    for (const uint32_t k : pkgs_->active) {
+        const auto& P = pkgs_->pkgs[k];
         const Package& pk = *P.p;
         if (!pk.roomlights || P.drawn != 0 || P.room_lights.empty()) continue;
         const glm::vec4 b = P.boxes[size_t(pk.room_box)];
