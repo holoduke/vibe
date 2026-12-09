@@ -566,6 +566,7 @@ void dl_main() {
     if (material_id == 17) { eye_ao = g1.b; roughness = kPeopleMouthRough; }      // (the mouth's inside: its occlusion, as the eye's)
     float skin_spec = 0.5;      // (skin, 4: the specular x cavity beside its roughness - people_gbuf.glsl people_skin_pack)
     vec3  skin_spec_lit = vec3(0.0);      // (skin: the highlights of the sun, the lamps and the place, kept out of the light under the skin - "THE SKIN'S HIGHLIGHT" at the end)
+    float cloth_lost = 0.0;               // (cloth: the light its shadow rays kept off, irradiance luminance - "CLOTH'S SHADOW, FILTERED" at the end)
     if (material_id == 4) { people_skin_unpack(g1.b, roughness, skin_spec); roughness = max(roughness, 0.05); }
     if (material_id == 15) roughness = bm_setup(N, g1.b);      // (brushed metal: metal_finish_light.glsl)
     // ASPHALT ON A MESH (16; road_mesh.glsl, cube.frag): lit as the road the ground draws - Lambert, and what
@@ -1791,7 +1792,7 @@ void dl_main() {
         float rt_w = rr_q
             ? (1.0 - smoothstep(0.55, 0.85, rr_r)) * (1.0 - smoothstep(110.0, 150.0, cam_dist))
             : (1.0 - smoothstep(0.35, 0.6, rr_r)) * (1.0 - smoothstep(40.0, 60.0, cam_dist));
-        if (rt_w > 0.01 && scene.rt_flags.x != 0 && !foliage) {
+        if (rt_w > 0.01 && scene.rt_flags.x != 0 && !foliage && material_id != 9) {      // (hair: from the strands, below - no ray)
             vec2 fs = vec2(float(scene.rt_flags.w & 63)) * vec2(0.618, 0.382);
             float u1 = hash12(gl_FragCoord.xy + fs * 37.0);
             float u2 = hash12(gl_FragCoord.xy * 1.37 + fs * 91.0 + 5.0);
@@ -1869,6 +1870,15 @@ void dl_main() {
         vec3  env = mix(ambient_ground * ground_atten, sky_tint * ambient_strength * sky_factor, smoothstep(-0.15, 0.35, Rr.y));
         float x = 1.0 - NoV;
         spec_ambient = env * people_sheen_colour(diff_albedo) * (0.15 + 0.6 * x * x * x) * ao_floored;
+    }
+    // Hair (9): the sky's and the ground's light off the strands, not off the head's shell (people_light.glsl
+    // people_hair_env - HAIRLIT 2026-12-09: as a glossy shell it took the shell's grazing Fresnel all round the crown: a
+    // pale wet sheen with the sun anywhere, or none).
+    if (material_id == 9) {
+        vec3  Rc;
+        float A = people_hair_env(hair_T, N, Vv, Rc);
+        vec3  env = mix(ambient_ground * ground_atten, sky_tint * ambient_strength * sky_factor, smoothstep(-0.15, 0.35, Rc.y));
+        spec_ambient = env * A * spec_occlusion(NoV, ao_floored * sky_factor, roughness);
     }
     // sky_fill drops out as a separate term — it's been folded into
     // ambient_sky above. Zero it so the addition below stays valid.
@@ -2049,6 +2059,7 @@ void dl_main() {
     //  * Cloth (11): the reference's cloth sheen (people_cloth_spec) in place of the plain highlight.
     if (material_id == 11) {
         sun_term = (diff_albedo + people_cloth_spec(N, Vv, L, diff_albedo, roughness) * kPI) * sun_rad;
+        cloth_lost += dot(scene.sun_color.rgb, vec3(0.2126, 0.7152, 0.0722)) * scene.sun_color.a * ndl * term_fade * shadow * sun_gate;
     }
     if (material_id == 10) {
         vec3  sunE = scene.sun_color.rgb * scene.sun_color.a * sun_gate * sun_tint;
@@ -2086,8 +2097,11 @@ void dl_main() {
             skin_spec_lit += sp_s;
         } else {
             // (the multiple-scattering share: the reference keeps it per material - 0.35 here)
-            sun_term = sunE * lit * (people_hair_spec(hair_T, Vv, L, diff_albedo, roughness) * kPI * term_fade +
-                                     people_hair_multi(hair_T, Vv, L, diff_albedo, lit) * 0.35);
+            // (HAIRLIT 2026-12-09: x people_hair_through - the light that reaches a strand on the shell's side away from the
+            //  sun had to cross the head and the hair; no shadow ray is asked there, it was lit in full)
+            sun_term = sunE * lit * people_hair_through(ndl_raw) *
+                       (people_hair_spec(hair_T, Vv, L, diff_albedo, roughness) * kPI * term_fade +
+                        people_hair_multi(hair_T, Vv, L, diff_albedo, lit) * 0.35);
         }
     }
     // Light thrown up by the water onto what stands over it and faces it (refl_caustic above).
@@ -2251,7 +2265,11 @@ void dl_main() {
                 g_rq_body_faces = pfx;
                 bool lamp_hit = any_hit_m(o_sh, dsh, max(tsh - (skin_band ? 0.25 : 0.0), 0.05), 0x01u);
                 g_rq_body_faces = false;
-                if (lamp_hit) { if (s == vl_pk) vl_pk_vis = false; continue; }
+                if (lamp_hit) {
+                    if (s == vl_pk) vl_pk_vis = false;
+                    if (material_id == 11) cloth_lost += dot(lc, vec3(0.2126, 0.7152, 0.0722)) * pndl * wmul;      // (CLOTH'S SHADOW, FILTERED)
+                    continue;
+                }
             }
             // A lamp is not a point (2026-11-27): its highlight is taken from the point of the lamp
             // (a sphere of its radius - a lantern's 17 cm, a candle's 2.5) nearest the reflected ray,
@@ -2602,6 +2620,18 @@ void dl_main() {
         vec3  sp = min(skin_spec_lit, lit);
         float sl = dot(sp, vec3(0.2126, 0.7152, 0.0722));
         outColor = vec4(lit - sp, max(sl, 0.0));
+        return;
+    }
+    // CLOTH'S SHADOW, FILTERED (2026-12-09 "hairlit"). A person's shade on his own clothes - an arm on the side of a top under
+    // a lamp, a hand on the belly in the sun - is one shadow ray a pixel against the traced copy of the body (under Ray
+    // Reconstruction one for the sun too), the temporal filter's to smooth; on somebody who moves it never settles, and on
+    // cloth (skin has its blur) it stayed a stipple of hit and miss. While the blur runs, a cloth pixel hands it the light its
+    // shadow rays kept off (irradiance luminance, the sun's and the lamps'); skin_blur.frag puts back this pixel's own share
+    // and takes away its neighbours' average over 3 pixels of the same cloth: only the noise of the shadow is filtered,
+    // the cloth's own light and detail (weave, folds, sheen) stay sharp. Alpha 0 again after it. Cost: within the noise
+    // of the GPU marks (the blur's two passes already ran for skin).
+    if (material_id == 11 && pfx && int(scene.people_info.x + 0.5) >= 64) {
+        outColor = vec4(lit, max(cloth_lost, 0.0));
         return;
     }
     outColor = vec4(lit, 0.0);   // alpha 0 = geometry (sky coverage, see above)

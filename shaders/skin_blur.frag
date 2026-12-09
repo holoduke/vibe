@@ -10,6 +10,13 @@
 // reaches the pixel (the blurred diffuse over the albedo) - and writes alpha 0 (geometry), as every pixel has it.
 // A skin pixel too far for the blur (under a pixel wide) is passed through by both, for the same reason.
 
+// CLOTH'S SHADOW (2026-12-09 "hairlit"; deferred_lighting.frag "CLOTH'S SHADOW, FILTERED"): on a cloth pixel (material 11)
+// alpha is the light its shadow rays kept off this frame (irradiance luminance) - one ray a pixel against the traced copy
+// of the body, a stipple of hit and miss. Not the light is blurred here but only that loss: the first pass puts the
+// pixel's own loss back (x the albedo) and carries the loss averaged across; the second takes the loss averaged over
+// both directions away again and writes alpha 0. Gaussian of 3 pixels (1 cm on the cloth at most), held to the same
+// cloth by the depth. What the cloth's own light has - the weave, the folds, the sheen - is not touched.
+
 layout(set = 0, binding = 0) uniform sampler2D u_src;
 layout(set = 0, binding = 1) uniform sampler2D u_g0;
 layout(set = 0, binding = 2) uniform sampler2D u_depth;
@@ -31,11 +38,39 @@ vec4 finish(vec3 diff, float spec_l, vec3 alb) {
     return vec4(diff + hue * spec_l, 0.0);
 }
 
+// (see CLOTH'S SHADOW at the top)
+vec4 cloth_pass(ivec2 px, vec4 g0, vec4 src0) {
+    vec3  alb = max(g0.rgb, vec3(0.02));
+    float z0 = abs(metres(dz_std(texelFetch(u_depth, px, 0).r)));
+    float spx = min(0.010 * pc.proj.z / max(z0, 0.05), 3.0);      // (the Gaussian's sigma, pixels: the stipple is at the pixel's scale - wider, a shadow's real edge smeared)
+    float sum = src0.a, wsum = 1.0;
+    if (spx >= 0.5) {
+        ivec2 lim = textureSize(u_src, 0) - 1;
+        for (int i = 1; i <= 9; ++i) {
+            float off = float(i) / 3.0 * spx;
+            float g = exp(-0.5 * float(i * i) / 9.0);
+            for (int s = -1; s <= 1; s += 2) {
+                ivec2 q = clamp(px + ivec2(round(pc.dir.xy * off * float(s))), ivec2(0), lim);
+                if (int(texelFetch(u_g0, q, 0).a * 255.0 + 0.5) != 11) continue;
+                float dz = abs(metres(dz_std(texelFetch(u_depth, q, 0).r))) - z0;
+                float k = g * exp(-(dz * dz) / (0.02 * 0.02));
+                sum += texelFetch(u_src, q, 0).a * k;
+                wsum += k;
+            }
+        }
+    }
+    float avg = sum / wsum;
+    if (pc.dir.y < 0.5) return vec4(src0.rgb + alb * src0.a, avg);      // (across: the own loss back, the loss averaged across)
+    return vec4(max(src0.rgb - alb * avg, vec3(0.0)), 0.0);             // (down: the averaged loss taken away)
+}
+
 void main() {
     ivec2 px = ivec2(gl_FragCoord.xy);
     vec4 g0 = texelFetch(u_g0, px, 0);
-    if (int(g0.a * 255.0 + 0.5) != 4) discard;
+    int mat = int(g0.a * 255.0 + 0.5);
+    if (mat != 4 && mat != 11) discard;
     vec4 src0 = texelFetch(u_src, px, 0);
+    if (mat == 11) { o_color = cloth_pass(px, g0, src0); return; }
     vec3 alb0 = max(g0.rgb, vec3(0.02));
     float z0 = abs(metres(dz_std(texelFetch(u_depth, px, 0).r)));
     float wpx = min(pc.proj.w * pc.proj.z / max(z0, 0.05), 40.0);

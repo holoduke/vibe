@@ -41,6 +41,30 @@ vec3 people_hair_spec(vec3 T, vec3 V, vec3 L, vec3 base, float rough) {
     S += ph_gauss(r2 * 2.0, sum - 4.0 * s) * exp(17.0 * cosPhi - 16.78) * (1.0 - f2) * (1.0 - f2) * f2 * pow(base, vec3(0.8 / cosD));
     return S;
 }
+// THE HEAD BEHIND THE STRAND (2026-12-09 "hairlit"). The strand model above is one fibre in the open; on a head the
+// light reaches a strand through what lies between it and the light. A card's normal is the head's shell's (cube_skin.vert
+// PEOPLE2-3), so N.L < 0 means the sun is on the far side of the head: its light comes only through the head itself
+// (nothing) or, near the silhouette, along a chord through the shell of hair. Where the sun's shadow ray is not asked
+// (N.L under 0.04, deferred_lighting.frag) that light was taken at full strength - with the sun behind her the whole
+// crown, seen from in front, glowed pale (R and TRT, and TT through the head). The chord through a shell of hair of
+// depth h on a head of radius R, entered at angle a below the tangent, is ~2 R sin a = 2 R (-N.L) (cut off by the scalp
+// beyond); hair as dense as a card head of hair lets ~1/e through every 0.6 cm: exp(-2 x 9.5 cm / 0.6 cm x (-N.L))
+// ~ exp(-32 (-N.L)). A strand a few degrees round the silhouette keeps a rim of light, the face side of the crown none.
+float people_hair_through(float ndl_shell) { return exp(-32.0 * max(-ndl_shell, 0.0)); }
+// The light of the place (sky, ground) reflected by the strands. A fibre mirrors the view into a CONE about its axis (the
+// directions with L.T = -V.T); of it the direction nearest the shell's outside is taken (`Rc`, where the env is read).
+// What it reflects is the cuticle's Fresnel at the angle the view makes with the fibre's cross-section (thetaD = asin V.T),
+// averaged over the fibre's width (the cosine at offset h is cos thetaD sqrt(1 - h^2), on average pi/4 of it) - some
+// 5 % seen across the strands, more looking along them. As a glossy shell (the plain split-sum on the shell's normal) the
+// whole crown took the shell's grazing Fresnel (up to 1 at its outline): a pale, wet sheen all over.
+float people_hair_env(vec3 T, vec3 N, vec3 V, out vec3 Rc) {
+    float sv = clamp(dot(T, V), -1.0, 1.0);
+    float cD = sqrt(max(1.0 - sv * sv, 0.0));
+    vec3  Np = N - T * dot(N, T);
+    Np = dot(Np, Np) > 1e-8 ? normalize(Np) : N;
+    Rc = normalize(-sv * T + cD * Np);
+    return ph_fresnel(cD * 0.7853982);
+}
 // Light scattered many times through the hair (the reference: a dual-scattering table and a
 // hair-density volume - not ported). The cheap stand-in of the same family of models: a wrapped
 // term toward the view about the strand, the colour deepened where the light came through hair
