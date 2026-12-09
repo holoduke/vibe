@@ -19,33 +19,10 @@
 namespace vibe {
 
 struct VulkanEngine::AirfieldState {
-    // Read once at start from assets/airfield/airfield.col (small): world positions.
-    std::vector<collision::AABB> cols;          // colliders (given out only while the model is in)
-    std::vector<glm::vec3> lamps;               // floodlights, street lamps, the gate's lamps: night
-    std::vector<glm::vec4> room_lights;         // in the rooms: also by day
+    // (The place itself - model, colliders, lamps - is the package `airfield`: package_stream.cpp. Here: what its own code holds.)
+    std::vector<std::pair<int, std::vector<CastleMeshGpu>>> retired;
     std::vector<glm::vec4> stands;              // where aircraft stand: x, y (floor), z, yaw
     glm::vec3 base{0.0f};                       // the model's origin in the world
-    // THE MODEL, STREAMED: read on a worker when the eye comes within kIn of the field, made into
-    // GPU parts a few a frame, swapped in; given back beyond kOut (and out of home's chart).
-    enum Stage { Out, Reading, Building, In };
-    Stage stage = Out;
-    std::future<std::vector<game::MeshGroup>> job;
-    // THE FAR STAND-IN (engine/far_model.h, 2026-12-07): the model's coarse levels merged by material, made on a worker
-    // at start-up and drawn whenever the model itself is not in - before, nothing of the place was drawn out there.
-    std::future<std::vector<game::LevelMesh>> far_job;
-    std::vector<CastleMeshGpu> far_parts;
-    bool far_asked = false;
-    std::vector<game::MeshGroup> groups;        // (while building)
-    size_t next = 0;
-    std::vector<CastleMeshGpu> parts, building;
-    // DETAIL BY DISTANCE: how far each part is drawn (0: always; the vehicles, the parked aircraft,
-    // the fence's wire, the rooms' furniture are cut into 128 m tiles and drawn only near: airfield.cpp
-    // af_draw_dist); which of them are drawn now (with some slack either way).
-    std::vector<float> part_dist, building_dist;
-    std::vector<uint8_t> shown;
-    std::vector<std::pair<int, std::vector<CastleMeshGpu>>> retired;
-    size_t tris = 0;
-    bool   warned = false;
     // The aircraft based here (airfield_jets_tick): how many are out and when the next one goes.
     float  jet_lift = 0.0f;                     // the parked aircraft stand this high on their landing gear (vehicles.col "jetlift")
     // The flying aircraft's landing gear (assets/airfield/jetgear.mesh): in the model's own frame,
@@ -71,6 +48,7 @@ struct VulkanEngine::AirfieldState {
     // The access road's last stretch, from the terrace to the junction's paving on the coast road: laid on
     // the ground as it is drawn (made at start from the ground function; given to the model's parts).
     std::vector<game::MeshGroup> mouth;
+    std::vector<CastleMeshGpu> mouth_parts;     // ... on the card while the field is near
     float  next_departure = 25.0f;
     int    based = 0;
 };

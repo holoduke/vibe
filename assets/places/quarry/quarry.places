@@ -1,0 +1,19 @@
+# The level-file blocks of the place package `quarry` (engine/world_places.h; home coordinates): its outline, what it
+# asks of the rules round it, where its model stands, and its ground - laid when its `order` says, among all the
+# level's shapes (they stood in assets/world/home.places until 2026-12-09).
+
+
+place quarry                  # pit and yard (its plan: engine/quarry.h); its rim keeps its boulders
+  shape code quarry
+  clear rocks 0
+  clear props 6
+  at -420 92 390
+
+# The quarry's ground: the pit cut down in benches, the yard levelled, the ramp (the rule
+# quarry_pit; this rectangle is all the rule looks at).
+place quarry_ground
+  order 60
+  shape rect -680 300 -300 560
+  tag roadside
+  tag quarry
+  ground feature quarry_pit

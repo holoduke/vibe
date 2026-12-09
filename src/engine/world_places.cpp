@@ -10,6 +10,7 @@
 #include "engine/log.h"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -17,6 +18,7 @@
 #include <fstream>
 #include <mutex>
 #include <sstream>
+#include <unordered_set>
 
 namespace vibe::places {
 
@@ -36,6 +38,7 @@ bool fail(std::string* error, int line, const std::string& what) {
 
 bool Registry::parse(std::string_view text, std::string* error) {
     std::vector<Place> places;
+    std::unordered_set<std::string> seen_ids;
     std::vector<std::string> layer_names;
     struct GroundStmt { uint32_t place; int line; int kind; float h, blend, h1; glm::vec2 a, b; float e0, e1; std::vector<std::string> with; glm::vec4 side{0.0f}; bool unseen = false; std::string feature; float rough = 0.0f; };
     // (`west 5` .. after a blend: that side's own distance; `rough 20`: the broken edge, world_places.h ground_rough)
@@ -72,7 +75,7 @@ bool Registry::parse(std::string_view text, std::string* error) {
         if (word == "place") {
             Place p;
             if (!(ls >> p.id)) return fail(error, ln, "place: a name is missing");
-            for (const Place& q : places) if (q.id == p.id) return fail(error, ln, "place " + p.id + ": there are two of that name");
+            if (!seen_ids.insert(p.id).second) return fail(error, ln, "place " + p.id + ": there are two of that name");      // (a set: walking all before it was 12 million comparisons for 5 000 places)
             places.push_back(std::move(p));
             continue;
         }
@@ -154,6 +157,10 @@ bool Registry::parse(std::string_view text, std::string* error) {
             while (ti < tag_names.size() && tag_names[ti] != t) ++ti;
             if (ti == tag_names.size()) { if (ti >= 32) return fail(error, ln, "more tags than a level may have (32)"); tag_names.push_back(t); }
             p.tags |= 1u << ti;
+        } else if (word == "order") {
+            if (p.has_order) return fail(error, ln, "place " + p.id + ": a second 'order'");
+            if (!(ls >> p.order)) return fail(error, ln, "order <whole number>");
+            p.has_order = true;
         } else if (word == "at") {
             if (p.has_at) return fail(error, ln, "place " + p.id + ": a second 'at'");
             if (!(ls >> p.at.x >> p.at.y >> p.at.z)) return fail(error, ln, "at <x> <y> <z>");
@@ -162,7 +169,10 @@ bool Registry::parse(std::string_view text, std::string* error) {
         if (std::string rest; ls >> rest) return fail(error, ln, "'" + rest + "' after the end of the statement");
     }
     for (const Place& p : places) if (p.shape == Shape::None) return fail(error, ln, "place " + p.id + " has no shape");
-    // the ground shapes, in the file's order
+    // THE GROUND SHAPES, BY THEIR PLACES' `order` (lower first; the same key: as written). A shape is laid over what the
+    // shapes before it made, so the sequence is part of the level - and with the key it no longer hangs on which file a
+    // block stands in or where: a package's blocks, in its own file, are laid where their key says.
+    std::stable_sort(grounds.begin(), grounds.end(), [&](const GroundStmt& a, const GroundStmt& b) { return places[a.place].order < places[b.place].order; });
     std::vector<Stamp> stamps;
     for (const GroundStmt& g : grounds) {
         Stamp st;
@@ -211,6 +221,9 @@ bool Registry::parse(std::string_view text, std::string* error) {
     resolve_features();
     index_stamps();
     places_ = std::move(places);
+    by_id_.clear();
+    by_id_.reserve(places_.size());
+    for (uint32_t i = 0; i < places_.size(); ++i) by_id_.emplace(places_[i].id, i);
     layers_.clear();
     layers_.resize(layer_names.size());
     for (size_t i = 0; i < layer_names.size(); ++i) layers_[i].name = layer_names[i];
@@ -450,8 +463,8 @@ int Registry::layer(std::string_view name) const {
 }
 
 const Place* Registry::find(std::string_view id) const {
-    for (const Place& p : places_) if (p.id == id) return &p;
-    return nullptr;
+    const auto it = by_id_.find(std::string(id));
+    return it == by_id_.end() ? nullptr : &places_[it->second];
 }
 
 glm::vec3 Registry::origin(std::string_view id, glm::vec3 fallback) const {
@@ -506,17 +519,50 @@ const Place* Registry::blocking(int layer, float x, float z, float r) const {
 
 bool Registry::blocked(int layer, float x, float z, float r) const { return blocking(layer, x, z, r) != nullptr; }
 
+namespace {
+// HOME'S REGISTRY CAN BE SWAPPED (2026-12-09, step F): home() answers with the one that stands now. A package that
+// arrives while the game runs (home_add) makes a new registry from the whole level's text with its blocks and puts it
+// in place; the one before stays alive - a thread in the middle of a query still reads it - and is never freed (a
+// few kilobytes an arrival).
+std::atomic<const Registry*> g_home{ nullptr };
+std::string g_home_text;
+std::mutex g_home_m;
+void home_rules(Registry& R) {
+    // (outlines still in code: their plans are functions - engine/airfield.h, engine/quarry.h)
+    R.code_shape("airfield", [](float x, float z, float reach) { return airfield::clear_of(x, z, reach); });
+    R.code_shape("quarry", [](float x, float z, float reach) { return quarry::clear_of(x, z, reach); });
+    // (ground features: rules of their own, named by the file - `ground feature quarry_pit`;
+    //  the number is the shader's: shaders/world_map.glsl wm_stamps)
+    R.feature("quarry_pit", 1, [](float h, float x, float z) { return quarry::ground(h, x, z); });
+    R.feature("beach_shore", 2, [](float h, float x, float z) { return beach::shore_ground(h, x, z); });      // (Shoreside beach's bed curving away into the deep: engine/beach.h)
+}
+}  // namespace
+
+bool home_add(const std::string& text, std::vector<glm::vec4>* changed, std::string* error) {
+    home();
+    std::lock_guard<std::mutex> lk(g_home_m);
+    auto* R = new Registry;
+    home_rules(*R);
+    const std::string all = g_home_text + "\n# ---- a package that arrived while the game ran\n" + text;
+    if (!R->parse(all, error)) { delete R; return false; }
+    if (changed) {      // (the boxes of the shapes its places lay: what stands on that ground is told)
+        std::vector<std::string> ids;
+        std::istringstream in(text);
+        std::string line, w, id;
+        while (std::getline(in, line)) { std::istringstream ls(line); if ((ls >> w >> id) && w == "place") ids.push_back(id); }
+        for (const Stamp& s : R->stamps())
+            if (std::find(ids.begin(), ids.end(), R->all()[s.place].id) != ids.end()) changed->push_back(s.box);
+    }
+    g_home_text = all;
+    g_home.store(R, std::memory_order_release);
+    return true;
+}
+
 const Registry& home() {
-    static Registry R;
     static std::once_flag once;
     std::call_once(once, [] {
-        // (outlines still in code: their plans are functions - engine/airfield.h, engine/quarry.h)
-        R.code_shape("airfield", [](float x, float z, float reach) { return airfield::clear_of(x, z, reach); });
-        R.code_shape("quarry", [](float x, float z, float reach) { return quarry::clear_of(x, z, reach); });
-        // (ground features: rules of their own, named by the file - `ground feature quarry_pit`;
-        //  the number is the shader's: shaders/world_map.glsl wm_stamps)
-        R.feature("quarry_pit", 1, [](float h, float x, float z) { return quarry::ground(h, x, z); });
-        R.feature("beach_shore", 2, [](float h, float x, float z) { return beach::shore_ground(h, x, z); });      // (Shoreside beach's bed curving away into the deep: engine/beach.h)
+        Registry& R = *new Registry;
+        home_rules(R);
         // (read through the resource layer, engine/resource.h: asset: finds the project's assets from the build folder too)
         const res::Blob lvl = res::read("asset:world/home.places");
         const std::string path = lvl.ok ? lvl.path : res::where("asset:world/home.places");
@@ -531,9 +577,9 @@ const Registry& home() {
         size_t pkgs = 0;
         {
             std::string all = text;
-            std::vector<std::pair<const place_package::Package*, std::string>> blocks;
-            for (const place_package::Package& p : place_package::active()) {
-                std::string t = place_package::level_text(p);
+            std::vector<std::pair<const place_package::Record*, std::string>> blocks;
+            for (const place_package::Record& p : place_package::records()) {      // (a record's own copy of the text: no package's folder is opened for it)
+                std::string t = p.places_text;
                 if (t.empty()) continue;
                 all += "\n# ---- package " + p.id + "\n" + t;
                 blocks.emplace_back(&p, std::move(t));
@@ -564,8 +610,10 @@ const Registry& home() {
             log::errorf("[places] %s - %s. NO hand-made place is kept clear and none has its ground: rocks on the station, the tower standing in a hillside.", path.c_str(), lvl.ok ? err.c_str() : lvl.error.c_str());
         else
             log::infof("[places] %s: %zu places, %zu ground shapes (%zu place packages) - read and indexed in %.1f ms", path.c_str(), R.all().size(), R.stamps().size(), pkgs, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+        g_home_text = text;
+        g_home.store(&R, std::memory_order_release);
     });
-    return R;
+    return *g_home.load(std::memory_order_acquire);
 }
 
 }  // namespace vibe::places

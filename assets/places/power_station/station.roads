@@ -1,0 +1,22 @@
+# THE POWER STATION'S ROAD (engine/place_roads.h; until 2026-12-09 highway.cpp build_power_road with its numbers in
+# engine/power_station.h): two narrow lanes from the course's north side north through the hills, round the west side
+# of the bay that lies between, and along the bay's north shore to the plot's south edge, which it meets square at the
+# paving's level. Its plan is SEARCHED leg by leg between the way points; nowhere steeper than 9 %, 3.5 m clear of the
+# water. The gate's booms find it as `power_station/access` (highway::road_line).
+road access
+  from course
+  reach 600
+  width 6
+  chainage 150000
+  leave 1000 -1900
+  search grade 0.05
+  water 2.0 6000
+  water 5.0 300
+  via 1330 -2550
+  via 1385 -3120
+  via 1470 -3335
+  via 1600 -3412
+  via 1765 -3425
+  arrive 1765 30.09 -3460
+  bends 7 5 straight 40 80
+  profile clear 3.5 smooth 5 3 grade 0.09 pin 30 again

@@ -137,8 +137,9 @@ bool VulkanEngine::car_entry_begin(JeepState& J, bool enter) {
         const float floor = glm::vec3(B * glm::vec4(0.0f, 0.0f, g.hip.z, 1.0f)).y;
         for (const glm::vec3& q : pts) {
             if (world_ground_height(q.x, q.z, rt_.water_level, 7) > floor + 0.7f) return true;
-            for (const auto& a : world_.aabbs)
-                if (q.x > a.min.x && q.x < a.max.x && q.y > a.min.y && q.y < a.max.y && q.z > a.min.z && q.z < a.max.z) return true;
+            for (const std::vector<collision::AABB>* set : { static_cast<const std::vector<collision::AABB>*>(&world_.aabbs), &pkg_colliders() })
+                for (const auto& a : *set)
+                    if (q.x > a.min.x && q.x < a.max.x && q.y > a.min.y && q.y < a.max.y && q.z > a.min.z && q.z < a.max.z) return true;
             for (const JeepState* c : jeep_all_) {
                 if (c == &J || !c->posed) continue;
                 const glm::vec3 l = to_car(c->st.body, q);
@@ -507,7 +508,7 @@ void VulkanEngine::ride_check_bump() {
     const JeepState& J = *jeep_all_[size_t(jeep_ride_)];
     const glm::vec3 head(ride_hip(jeep_ride_, ride_lean_) * glm::vec4(0.0f, 0.74f, 0.0f, 1.0f));
     bool hit = false;
-    for (const auto& a : world_.aabbs)
+    for (const std::vector<collision::AABB>* set : { static_cast<const std::vector<collision::AABB>*>(&world_.aabbs), &pkg_colliders() }) for (const auto& a : *set)
         if (head.x > a.min.x - 0.1f && head.x < a.max.x + 0.1f && head.y > a.min.y - 0.1f && head.y < a.max.y + 0.1f && head.z > a.min.z - 0.1f && head.z < a.max.z + 0.1f) { hit = true; break; }
     for (const JeepState* c : jeep_all_) {
         if (hit || c == &J || !c->posed) continue;

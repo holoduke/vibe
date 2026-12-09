@@ -599,13 +599,14 @@ outside()
 
 def gs(p): return (p[0], p[2], -p[1])
 tris = sum(len(v) // 3 for v in G.values())
-with open(os.path.join(OUT, 'detail.mesh'), 'w') as f:
+PKG = os.path.join(os.path.dirname(OUT), 'places', 'service_station')      # (the detail is a place package: engine/place_package.h; its manifest place.pkg is kept by hand)
+with open(os.path.join(PKG, 'detail.mesh'), 'w') as f:
     for g in sorted(G):
         v = G[g]
         f.write('mesh %s %d\n' % (g, len(v) // 3))
         for p, n, uv in v:
             f.write('%.4f %.4f %.4f %.3f %.3f %.3f %.4f %.4f\n' % (p.x, p.z, -p.y, n.x, n.z, -n.y, uv[0], uv[1]))
-with open(os.path.join(OUT, 'detail.col'), 'w') as f:
+with open(os.path.join(PKG, 'detail.col'), 'w') as f:
     f.write('# detail.mesh (tools/gasstation/make_station_detail.py): its zones, colliders and what sounds - game space (x east, y up, z south), from the station\'s origin\n')
     f.write('# zone <name> <x0 y0 z0 x1 y1 z1> <shown within this many metres of the box>\n')
     for zn in sorted(ZB):

@@ -27,6 +27,11 @@
 //                                a coarse model's glass lights up, a room's walls gain that light, a lamp's glow
 //                                goes from <off> x to <on> x its own.
 //                                The name may be `<set>.<material>`: that set's groups only (looked up first).
+//                                [near <m>] fine detail: its groups are drawn only within that distance (as a group's own
+//                                `@<m>`), and a group of it wider than 256 m is cut into 128 m tiles by the reading worker -
+//                                a fence round a field, the furniture of every room - so that a far tile is left out
+//                                [blast] its triangles stop a falling bomb while its file is in (a building's shell)
+//                                [point <k>] a small lamp seen from far: a glow sprite of that strength (an obstruction light)
 //   roads <file>                 its roads into the road network (engine/place_roads.h: an access road as a centre
 //                                line and a width class), built with the other roads at start-up
 //   nav <file> | tex <file>      further content, named for the systems that will read it (kept; not read yet)
@@ -80,6 +85,8 @@
 //                                the sidecar's `lightin x y z [strength]` lamps, day and night, while the nearest
 //                                level is drawn: each fades out between the two distances
 //                                (`night`: only at night, as lanterns within <fade1> - a yard's cabins, where nobody walks in by day)
+// A sidecar's `zone <set> x0 y0 z0 x1 y1 z1 <m>`: the groups of that set are drawn (and traced) only within <m> of that box
+// (out again 15 % beyond) - a room's small things behind its glass, a forecourt's from further.
 // A streamed package's sidecar also takes: `lightin`, `bay`, `nograss x0 z0 x1 z1`, `planter` / `pot` / `plant`
 // (garden.h), and a sixth number on `shelter` (metres of paving round it kept clear of snow).
 //   file <path> <bytes> <fnv1a64>
@@ -121,6 +128,9 @@ struct Material {
     enum Night : int { kNone = 0, kWindow = 1, kRoom = 2, kLamp = 3, kPlotWindow = 4 };
     int   night = kNone;
     glm::vec3 night_v{0.0f};                // window, room: the light; lamp: x off, y on; windows: x the group, y the strength
+    float near_m = 0.0f;                    // `near <m>`: its groups are fine detail, drawn only that near (cut into tiles by the loader)
+    bool  blast = false;                    // `blast`: its triangles stop a falling bomb (engine/blast_solids.h) while its file is in
+    float point = 0.0f;                     // `point <k>`: a small lamp seen from far (an obstruction light: its glow sprite, that strong)
 };
 struct Box { std::string name; float x0 = 0, z0 = 0, x1 = 0, z1 = 0; bool has_top = false; float top = 0; };
 struct Stream {
@@ -214,7 +224,44 @@ std::vector<std::string> folders(const std::string& dir);
 // Every package found (see above), loaded and checked; of one id the newest. Logged: what was taken, what refused.
 std::vector<Package> discover();
 
-// The packages of this run (discover's, once: places::home() and the engine's loader read the same set).
+// The packages of this run, every one opened (the first call reads each manifest: for the few callers that want them
+// all; with a packed index a level of thousands asks records() and open() instead).
 const std::vector<Package>& active();
+
+// THE PACKED INDEX AND LAZY MANIFESTS (2026-12-09, step F; docs/ARCHITECTURE.md "The packed index"). What start-up
+// needs of a package is little: its id and version, where its folder is, its plot and how far anything of it is kept
+// from (the loader's index by sector), its level-file blocks (the ground is the whole level's from the start) and its
+// roads (built with the network). A RECORD holds that. A folder of packages may carry ONE file, `places.index`, with
+// the records of all of them (`vibe_placepack --index <folder>` writes it): then start-up reads that file and opens
+// no package's folder at all - a manifest is read by open() when the package first comes within reach, on a worker.
+// A folder without the file is scanned as before (each manifest read; a working copy being authored).
+// VIBE_PLACE_INDEX=0: index files are not used (every folder scanned).
+struct Record {
+    std::string id;
+    int version = 0;
+    std::string root;                       // its folder
+    bool has_box = false;                   // `box plot` of the manifest: x0 z0 x1 z1 in the place's own frame
+    glm::vec4 box{0.0f};
+    float reach = 0.0f;                     // the largest `free` of its streams
+    bool doors = false;                     // it has designs with doors (they are hung at start-up: places/doors.cpp)
+    std::string places_text, roads_text;    // its level-file blocks, its roads file ("" none)
+};
+constexpr int kIndexFormat = 1;
+constexpr const char* kIndexFile = "places.index";
+// Every package of this run, as records (once; any thread after).
+const std::vector<Record>& records();
+const Record* record(std::string_view id);
+// Its manifest: read, checked (the small files of a sealed one) and kept when first asked for; nullptr when it is
+// refused (logged once). Any thread.
+const Package* open(std::string_view id);
+size_t opened();                            // how many manifests have been read (the log, the tests)
+// A record of the manifest in `folder` (a local path): what an index line holds. False: not a package.
+bool make_record(const std::string& folder, Record& out, std::string* error = nullptr);
+// `places_folder`/places.index from the package folders under it. False: it could not be written.
+bool write_index(const std::string& places_folder, size_t* count = nullptr, std::string* error = nullptr);
+bool read_index(const std::string& file, const std::string& places_folder, std::vector<Record>& out, std::string* error = nullptr);
+// A package that arrives while the game runs (a server's, fetched into `folder`): mounted, a record made and added.
+// nullptr: refused, or its id is one of this run's already.
+const Record* add_folder(const std::string& folder, std::string* error = nullptr);
 
 }  // namespace vibe::place_package

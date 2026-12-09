@@ -2,7 +2,7 @@
 # reactor buildings, the turbine hall, transformers, the switchyard, the offices, and the security round it
 # (double fence, patrol strip, guard towers, the gate with its lock) - for the game:
 #   "C:\Program Files\Blender Foundation\Blender 5.3\blender.exe" -b --python tools/power/make_station.py
-# Output (assets/power/):
+# Output (the place package assets/places/power_station/ - its manifest place.pkg is kept by hand; engine/place_package.h):
 #   station.mesh       everything, one block per "<zone>.<material>[@<show metres>]" (tools/power/power_lib.py)
 #   station_far.mesh   the same place in a few thousand triangles: what stands on the horizon while the model
 #                      itself is not loaded (the towers, the domes, the stack, the hall)
@@ -21,7 +21,7 @@ import bpy, math, os, random, sys
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-OUT = os.path.join(ROOT, 'assets', 'power')
+OUT = os.path.join(ROOT, 'assets', 'places', 'power_station')
 os.makedirs(OUT, exist_ok=True)
 exec(open(os.path.join(ROOT, 'tools', 'power', 'power_lib.py')).read())
 RNG = random.Random(41)
@@ -1143,12 +1143,20 @@ sea_works()
 people()
 
 tris = write_mesh(os.path.join(OUT, 'station.mesh'))
+HALF_X, HALF_Z, SLAB_TOP = 140.0, 300.0, 0.06      # (the plot and its paving's top: engine/power_station.h)
 with open(os.path.join(OUT, 'station.col'), 'w') as f:
     f.write('# station.mesh: colliders, lights, roofs; the gate, the cooling towers, the line gantry - game space (x east, y up, z south), from the plot\'s centre on the ground\n')
     col_lines(f)
     f.write('gate %.3f %.3f %.3f\n' % (GATE_X, TOP, 223.0))
     for (x, y, r, h) in TOWERS: f.write('tower %.3f %.3f %.3f %.3f %.3f\n' % (x, 0.0, -y, r, h))
     f.write('line %.3f %.3f %.3f %.4f\n' % (LINE_AT[0], 0.0, -LINE_AT[1], yaw_of(0.0, 1.0)))
+    # (for the packages' loader: the plot's paving is a pad cars and people stand on, and no grass grows through it)
+    f.write('pad %.3f %.3f %.3f %.3f %.3f %.3f\n' % (-HALF_X, -HALF_Z, HALF_X, HALF_Z, SLAB_TOP, SLAB_TOP))
+    f.write('nograss %.3f %.3f %.3f %.3f\n' % (-HALF_X - 0.4, -HALF_Z - 0.4, HALF_X + 0.4, HALF_Z + 0.4))
+# (a roof's sixth number: metres of paving round it kept clear of snow - the packages' loader reads it)
+_col = os.path.join(OUT, 'station.col')
+_lines = [(ln.rstrip('\n') + ' 6.000\n') if ln.startswith('shelter ') and len(ln.split()) == 6 else ln for ln in open(_col)]
+open(_col, 'w').writelines(_lines)
 with open(os.path.join(OUT, 'station.nav'), 'w') as f:
     f.write('# the power station: where its guards and staff stand and walk - game space (x east, y up, z south), from the plot\'s centre on the ground\n')
     for (nm, x, y, z) in NODES: f.write('node %s %.3f %.3f %.3f\n' % (nm, x, z, -y))

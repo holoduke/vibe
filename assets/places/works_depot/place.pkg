@@ -8,6 +8,8 @@
 vibe-place 2
 id works_depot
 version 1
+places depot.places
+roads depot.roads
 stream far  works_depot_far.mesh read 6000 free 7000
 stream main depot.mesh     read 900  free 1300
 level near in 800 out 1000 draw main:*

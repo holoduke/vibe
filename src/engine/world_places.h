@@ -49,6 +49,12 @@
 //                                  NO WOODS on the place: none within d0 m of its outline, all
 //                                  of the formula's woods back at d1 (a side's own distance in
 //                                  place of d1 there)
+//     order <n>                    WHEN its shapes are laid among all the level's: lower first (a whole number, 0 when
+//                                  not given; the same number: as written, a package's blocks after the level's own,
+//                                  packages by id). A shape is laid over what those before it made - a paving's sink
+//                                  goes on its terrace, a beach's sand on the quarter's bench above it - so the
+//                                  sequence is part of the level. With the key it does not hang on file position: a
+//                                  block may move into its package's own file and the ground stays as it was.
 //   A place may have SEVERAL `shape` lines (discs and rects): its outline is all of them.
 //     tag <word>                   a name a caller can leave shapes out by ("the ground as it was
 //                                  before the roadside places": Registry::ground's skip)
@@ -138,6 +144,8 @@ struct Place {
     std::vector<std::pair<Shape, glm::vec4>> more;      // further outlines (a place may have several `shape` lines)
     uint32_t    tags = 0;
     bool        has_at = false;     // `at`: where its model stands
+    int         order = 0;          // `order`: when its ground and woods shapes are laid among all the level's (lower first)
+    bool        has_order = false;
     glm::vec3   at{0.0f};
 };
 
@@ -200,6 +208,7 @@ private:
     void index();
 
     std::vector<Place> places_;
+    std::unordered_map<std::string, uint32_t> by_id_;      // (find: a level of thousands is asked for each of its packages' places)
     std::vector<Stamp> stamps_;
     std::vector<std::string> tag_names_;
     struct Feat { std::string name; int number = 0; FeatureRule fn; };
@@ -224,5 +233,10 @@ private:
 // Home's places (assets/world/home.places), read at the first call; the outlines still in
 // code (the airfield's, the quarry's) are given to it there. Any thread once it has returned.
 const Registry& home();
+// A PACKAGE THAT ARRIVES WHILE THE GAME RUNS: its blocks join home's level - the whole text is parsed again with them
+// and the registry is swapped (home() answers with the new one from then on; do not keep a reference to it across
+// frames). `changed`: the boxes (x0, z0, x1, z1) of the ground and woods shapes its places lay - the caller tells
+// what stands on that ground. False, and why: its blocks do not parse; the level stays as it was.
+bool home_add(const std::string& text, std::vector<glm::vec4>* changed = nullptr, std::string* error = nullptr);
 
 }  // namespace vibe::places

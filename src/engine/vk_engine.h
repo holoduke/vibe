@@ -2580,9 +2580,17 @@ private:
     void      airfield_poll();
     void      airfield_parts(std::vector<const CastleMeshGpu*>& out) const;
     void      airfield_destroy();
-    const std::vector<collision::AABB>& airfield_colliders() const;
+    const std::vector<collision::AABB>& place_colliders(const char* id) const;      // (package_stream.cpp: a place package's colliders by its id)
+    bool      place_drawn_near(const char* id) const;
+    // THE PLACE PACKAGES' COLLIDERS, A SET OF THEIR OWN (2026-12-09, step F): the boxes of the packages whose sidecars
+    // are in - those within reach of the player, read when they come within it. Everything that asks the level's
+    // list (world_.aabbs) for what is solid asks this one too; `gen` changes when the set does.
+    const std::vector<collision::AABB>& pkg_colliders() const;
+    uint64_t  pkg_colliders_gen() const;
+    bool      pkg_stream_arrive(const std::string& folder);      // a package that arrives while the game runs (a server's): package_stream.cpp
+    bool      pkg_slot_add(const void* record);                  // (a place_package::Record)
+    void      pkg_side_apply(uint32_t slot, void* side);         // (package_stream.cpp's SideData, read on a worker)
     void      airfield_lamps_near(glm::vec3 eye, float reach, std::vector<glm::vec3>& out) const;
-    void      airfield_room_lights(glm::vec3 eye, std::vector<glm::vec4>& out, size_t max_n) const;
     // Shoreside, the residential quarter, is the place package `shoreside` (package_stream.cpp); its behaviour: places/residential.cpp.
     void      resi_test_walk(InputFrame& in);                                           // VIBE_TEST_RESI_WALK: the player walks a house's tour (residential.cpp)
     // The streamed place packages (vk_engine/places/package_stream.cpp; engine/place_package.h format 2): a place in
@@ -2601,7 +2609,6 @@ private:
     StationDetailState* stdet_ = nullptr;
     void      stdet_init();
     void      stdet_poll();
-    void      stdet_parts(std::vector<const CastleMeshGpu*>& out) const;
     void      stdet_destroy();
     bool      stdet_juke_in_reach() const;
     bool      stdet_use();                          // E at the jukebox: the next record

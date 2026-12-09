@@ -1,0 +1,47 @@
+# THE SERVICE STATION'S FINE DETAIL - a place package (engine/place_package.h), made by
+# tools/gasstation/make_station_detail.py (a working copy: no checksums): the small things of the diner, the shop and
+# the forecourt, a second layer on the station's own model (which is the level's: assets/gasstation, rocket.cpp).
+# One level, read within 170 m of the plot. Its groups are `<zone>.<material>`; the sidecar's
+# `zone <name> x0 y0 z0 x1 y1 z1 <m>` lines say within how many metres of its box each zone is drawn (and traced).
+# The station's place and ground are the level file's `service_station`. Behaviour, hooked by the id: the jukebox and
+# the shop's radio (detail.col `sound`; vk_engine/places/station_detail.cpp).
+vibe-place 2
+id service_station
+version 1
+box plot -28 -36 26 36 top 8
+stream detail detail.mesh read 170 free 230
+level near draw detail:*
+col detail.col
+material g_steel        -1 0.050 0.052 0.058
+material g_metal        -2 0.52 0.54 0.56
+material g_chrome       -2 0.82 0.83 0.85
+material g_white        -1 0.86 0.86 0.84
+material g_black        -1 0.018 0.018 0.020
+material g_red          -1 0.62 0.035 0.030
+material g_yellow       -1 0.86 0.62 0.03
+material g_wood         26 0.95 0.90 0.82 tile 1.6
+material g_bun          -1 0.62 0.40 0.16
+material g_glass        -3 0.055 0.085 0.095
+material g_p_red        -1 0.66 0.05 0.04 own 0.02 0.0 0.0
+material g_p_yellow     -1 0.88 0.70 0.06 own 0.02 0.016 0.0
+material g_p_blue       -1 0.05 0.18 0.58 own 0.0 0.004 0.016
+material g_p_green      -1 0.06 0.42 0.12 own 0.0 0.01 0.002
+material g_p_orange     -1 0.86 0.32 0.04 own 0.02 0.008 0.0
+material g_p_purple     -1 0.34 0.10 0.46 own 0.008 0.002 0.012
+material g_p_brown      -1 0.20 0.10 0.045
+material g_light        -1 1.0 0.97 0.90 glow 2.6 2.5 2.25 day
+material g_light_c      -1 0.9 0.97 1.0 glow 1.9 2.1 2.3 day
+material g_lcd          -1 0.5 0.8 1.0 glow 0.28 0.55 0.75 day
+material g_neon_r       -1 1.0 0.12 0.08 glow 3.2 0.22 0.12 day
+material g_neon_w       -1 1.0 0.98 0.94 glow 2.4 2.35 2.2 day
+material g_neon_b       -1 0.2 0.5 1.0 glow 0.25 0.9 3.0 day
+material g_neon_g       -1 0.2 1.0 0.3 glow 0.2 2.6 0.4 day
+material g_neon_y       -1 1.0 0.85 0.2 glow 2.8 2.1 0.2 day
+material g_c_cream      -1 0.88 0.80 0.62
+material g_c_teal       -1 0.07 0.36 0.37
+material g_c_mint       -1 0.46 0.74 0.64
+material g_c_pink       -1 0.84 0.33 0.44
+material g_c_navy       -1 0.025 0.05 0.17
+material g_c_grey       -1 0.28 0.29 0.31
+material g_c_paper      -1 0.90 0.89 0.84 own 0.03 0.03 0.028
+material g_neon_p       -1 1.0 0.25 0.65 glow 3.0 0.30 1.5 day

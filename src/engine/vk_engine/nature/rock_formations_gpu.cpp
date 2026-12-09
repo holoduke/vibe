@@ -207,7 +207,7 @@ void VulkanEngine::rockf_poll() {
             // (the hand-made places that keep rocks off: assets/world/home.places, layer "rocks" -
             //  the castle, its car park, the station, the launch site, the airfield, the quarry
             //  were named here one by one; engine/world_places.h)
-            static const places::Registry& PL = places::home();
+            const places::Registry& PL = places::home();
             static const int rocks_layer = PL.layer("rocks");
             if (PL.blocked(rocks_layer, x, z, r)) return true;
             if (!road->empty() && road->distance(x, z) < road->half_width + road->shoulder + 1.0f + r) return true;

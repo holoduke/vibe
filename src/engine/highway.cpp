@@ -134,6 +134,25 @@ void resolve(const std::vector<Line>& lines, const glm::vec2 q, const Hit& b, fl
     s = glm::mix(L.s[b.i], L.s[b.i + 1], b.t);
 }
 
+// ROADS BY NAME (2026-12-09). A road used to be known by its line's number in a variable of its own (g_depot_road ..):
+// whoever drives it - the repair teams, the beach's guests, the lorries - asked a function named after it. Now every
+// road has a stable id, `<place>/<road>` for a place package's (its roads file), a plain word for the level's own
+// (`course`, `south`, `tower`, `hospital`), and is asked for by it: highway::road_line(id). A line's number is an
+// accident of the order roads are built in; the id is not.
+struct NamedRoad { std::string id; int line; };
+std::vector<NamedRoad> g_named;
+void name_road(const std::string& id, int line) {
+    for (NamedRoad& n : g_named) if (n.id == id) { n.line = line; return; }
+    g_named.push_back({ id, line });
+}
+// A line's points and metres as one number (millimetres, FNV-1a): two builds made the same road when this is the same.
+uint64_t print_of(const Line& L) {
+    uint64_t h = 1469598103934665603ull;
+    auto put = [&](float v) { const int32_t q = int32_t(std::lround(double(v) * 1000.0)); for (int k = 0; k < 4; ++k) { h ^= uint64_t((q >> (8 * k)) & 0xff); h *= 1099511628211ull; } };
+    for (size_t i = 0; i < L.p.size(); ++i) { put(L.p[i].x); put(L.p[i].y); put(L.p[i].z); put(i < L.s.size() ? L.s[i] : 0.0f); }
+    put(L.k);
+    return h;
+}
 void finish_line(Line& L, float s0) {
     L.s.resize(L.p.size());
     float s = s0;
@@ -435,6 +454,7 @@ void build_castle_lane(float wl) {
         g_jn.k = kLaneWidth; g_jn.s0 = kLaneS0;
         for (int i = 0; i < 8; ++i) g_jn.hs[i] = hs[size_t(i)];
     }
+    name_road("castle_lane", int(g_lines.size()));
     g_lines.push_back(std::move(L));
 }
 
@@ -508,8 +528,9 @@ int g_hospital_road = -1;            // the side road to the hospital (hospital_
 int g_shoreside_road = -1;           // the side road down to Shoreside, the residential quarter (shoreside_road_line)
 int g_depot_road = -1;               // the side road to the road works depot (depot_road_line)
 void build_interchange(size_t ji, glm::vec2 w, float wl);
-void build_quarry_road(float wl);
-void build_power_road(float wl);
+void build_data_roads(const std::string& parent, float wl);      // (the place packages' roads: below)
+std::vector<glm::vec2> g_south_pts;      // the south highway's stations and their heights, for the roads that leave it
+std::vector<float> g_south_hs;
 
 constexpr glm::vec2 kSouthJ{ 1394.9f, 1480.7f };       // where it leaves the course (the nearest point of the course is taken)
 constexpr float kSouthS0 = 40000.0f;                    // its metres start here; the side road's at 60000
@@ -640,6 +661,7 @@ void build_south_highway(float wl) {
     }
     g_south_len = L.s.back() - kSouthS0;
     g_south_info = glm::vec4(lo, hi, steep, float(g_lines.size()));
+    name_road("south", int(g_lines.size()));
     L.square0 = !std::getenv("VIBE_NO_INTERCHANGE");
     if (L.square0 && L.p.size() > 60) {
         // (a point 30 m to the east of it, 200 m on - where a ramp leaves it: its side of this road, and of the course)
@@ -675,6 +697,7 @@ void build_south_highway(float wl) {
             if (!std::getenv("VIBE_NO_GATE_ROAD")) for (float d : { 4.0f, 8.0f, 10.0f }) S.p.push_back(glm::vec3(g2.x + dir.x * d, kTowerH + 0.06f, g2.y + dir.y * d));
             finish_line(S, kSouthS0 + 20000.0f);
             g_tower_road = int(g_lines.size());
+            name_road("tower", g_tower_road);
             g_lines.push_back(std::move(S));
         }
     }
@@ -702,383 +725,109 @@ void build_south_highway(float wl) {
             S.p.push_back(glm::vec3(g3.x, kTowerH + 0.06f, g3.y));
             finish_line(S, kSouthS0 + 25000.0f);
             g_hospital_road = int(g_lines.size());
+            name_road("hospital", g_hospital_road);
             g_lines.push_back(std::move(S));
         }
     }
-    // SHORESIDE's road (2026-12-03; engine/residential.h): the same two narrow lanes, from the highway's point
-    // nearest resi::kRoadFrom east off it and down the slope in a long S to the gate of the residential
-    // quarter on the coastal bench (the west end of its north street, entered heading east). Its plan is the
-    // curve through resi::kRoadVia; its surface falls evenly from the highway's edge to the street's asphalt
-    // (some 18 m over 215 m: ~8 %, eased at both ends). VIBE_NO_SHORESIDE=1: none.
-    if (!std::getenv("VIBE_NO_SHORESIDE")) {
-        const glm::vec2 from(resi::kRoadFrom[0], resi::kRoadFrom[1]), gate(resi::kGateX, resi::kGateZ);
-        size_t si = 0; float sd = 1e18f;
-        for (size_t i = 0; i < m; ++i) { const float d = glm::distance(pts[i], from); if (d < sd) { sd = d; si = i; } }
-        if (sd < 80.0f && si > 0 && si + 1 < m) {
-            const glm::vec2 q = pts[si], tg = glm::normalize(pts[si + 1] - pts[si - 1]);
-            glm::vec2 out(-tg.y, tg.x);
-            if (glm::dot(out, gate - q) < 0.0f) out = -out;
-            std::vector<glm::vec2> c;
-            c.push_back(q + out * 7.0f); c.push_back(q + out * 22.0f); c.push_back(q + out * 40.0f);
-            for (const auto& v : resi::kRoadVia) c.push_back(glm::vec2(v[0], v[1]));
-            c.push_back(gate);
-            std::vector<glm::vec2> pl;
-            auto C = [&](long i) { return c[size_t(std::clamp(i, 0L, long(c.size()) - 1))]; };
-            for (long i = 0; i + 1 < long(c.size()); ++i) {
-                const glm::vec2 p0 = C(i - 1), p1 = C(i), p2 = C(i + 1), p3 = C(i + 2);
-                const int n = std::max(1, int(std::ceil(glm::distance(p1, p2) / 4.0f)));
-                for (int k = 0; k < n; ++k) {
-                    const float tt = float(k) / float(n), t2 = tt * tt, t3 = t2 * tt;
-                    pl.push_back(0.5f * ((2.0f * p1) + (-p0 + p2) * tt + (2.0f * p0 - 5.0f * p1 + 4.0f * p2 - p3) * t2 + (-p0 + 3.0f * p1 - 3.0f * p2 + p3) * t3));
-                }
-            }
-            pl.push_back(gate);
-            std::vector<float> run(pl.size(), 0.0f);
-            for (size_t i = 1; i < pl.size(); ++i) run[i] = run[i - 1] + glm::distance(pl[i], pl[i - 1]);
-            const float total = run.back(), y0 = hs[si] - cross_fall(std::min(7.0f, kVerge)), y1 = resi::kOriginY + resi::kStreetTop;
-            Line S;
-            S.k = 3.0f / kPaved;                         // 6 m of asphalt: two narrow lanes
-            for (size_t i = 0; i < pl.size(); ++i) {
-                const float u = std::clamp((run[i] - 3.0f) / std::max(total - 9.0f, 1.0f), 0.0f, 1.0f);
-                const float f = glm::mix(u, u * u * (3.0f - 2.0f * u), 0.5f);          // (half an even fall, half eased: 1.25 x the mean at its steepest)
-                S.p.push_back(glm::vec3(pl[i].x, glm::mix(y0, y1, f), pl[i].y));
-            }
-            finish_line(S, kSouthS0 + 30000.0f);
-            g_shoreside_road = int(g_lines.size());
-            g_lines.push_back(std::move(S));
-        }
-    }
-    // THE ROAD WORKS DEPOT's road (2026-12-04; engine/works_depot.h, npc/works.h): the same two narrow lanes, from
-    // the highway's point nearest works_depot::kRoadFrom square off it to the east and down to the depot's gate (the
-    // middle of its plot's west edge, entered heading east), its surface falling evenly from the highway's edge to
-    // the yard's paving. VIBE_NO_WORKS_DEPOT=1: none.
-    if (!std::getenv("VIBE_NO_WORKS_DEPOT")) {
-        const glm::vec2 from(works_depot::kRoadFrom[0], works_depot::kRoadFrom[1]), gate(works_depot::kGateX, works_depot::kGateZ);
-        size_t si = 0; float sd = 1e18f;
-        for (size_t i = 0; i < m; ++i) { const float d = glm::distance(pts[i], from); if (d < sd) { sd = d; si = i; } }
-        if (sd < 80.0f && si > 0 && si + 1 < m) {
-            const glm::vec2 q = pts[si], tg = glm::normalize(pts[si + 1] - pts[si - 1]);
-            glm::vec2 out(-tg.y, tg.x);
-            if (glm::dot(out, gate - q) < 0.0f) out = -out;
-            std::vector<glm::vec2> c;
-            c.push_back(q + out * 7.0f); c.push_back(q + out * 20.0f); c.push_back(q + out * 30.0f);
-            c.push_back(gate - glm::vec2(12.0f, 0.0f)); c.push_back(gate);
-            std::vector<glm::vec2> pl;
-            auto C = [&](long i) { return c[size_t(std::clamp(i, 0L, long(c.size()) - 1))]; };
-            for (long i = 0; i + 1 < long(c.size()); ++i) {
-                const glm::vec2 p0 = C(i - 1), p1 = C(i), p2 = C(i + 1), p3 = C(i + 2);
-                const int n = std::max(1, int(std::ceil(glm::distance(p1, p2) / 4.0f)));
-                for (int k = 0; k < n; ++k) {
-                    const float tt = float(k) / float(n), t2 = tt * tt, t3 = t2 * tt;
-                    pl.push_back(0.5f * ((2.0f * p1) + (-p0 + p2) * tt + (2.0f * p0 - 5.0f * p1 + 4.0f * p2 - p3) * t2 + (-p0 + 3.0f * p1 - 3.0f * p2 + p3) * t3));
-                }
-            }
-            pl.push_back(gate);
-            std::vector<float> run(pl.size(), 0.0f);
-            for (size_t i = 1; i < pl.size(); ++i) run[i] = run[i - 1] + glm::distance(pl[i], pl[i - 1]);
-            const float total = run.back(), y0 = hs[si] - cross_fall(std::min(7.0f, kVerge)), y1 = works_depot::kOriginY + works_depot::kSlabTop;
-            Line S;
-            S.k = 3.0f / kPaved;                         // 6 m of asphalt: two narrow lanes
-            for (size_t i = 0; i < pl.size(); ++i) {
-                const float u = std::clamp((run[i] - 3.0f) / std::max(total - 9.0f, 1.0f), 0.0f, 1.0f);
-                S.p.push_back(glm::vec3(pl[i].x, glm::mix(y0, y1, glm::mix(u, u * u * (3.0f - 2.0f * u), 0.5f)), pl[i].y));
-            }
-            finish_line(S, kSouthS0 + 35000.0f);
-            g_depot_road = int(g_lines.size());
-            g_lines.push_back(std::move(S));
-            log::infof("[highway] the works depot's road: %.0f m from the south highway at (%.0f, %.1f, %.0f) to the gate at (%.0f, %.1f, %.0f), %.1f %% on average", double(total), double(q.x), double(y0), double(q.y), double(gate.x), double(y1), double(gate.y), double(100.0f * std::abs(y1 - y0) / std::max(total, 1.0f)));
-        }
-    }
+    // THE ROADS THAT LEAVE IT are data since 2026-12-09 (step E): Shoreside's and the works depot's are their packages'
+    // roads files (`from south`), built here, right after their parent, in the order of their chainage.
+    g_south_pts = pts; g_south_hs = hs;
+    build_data_roads("south", wl);
 }
 
-// THE QUARRY'S HAUL ROAD (2026-12-01; engine/quarry.h): two narrow lanes (6 m of asphalt, as the side roads)
-// from the castle lane - a T where the lane climbs the little valley to the knoll, the lane's point nearest the
-// quarry - west over the river (a bridge is made where it crosses: build's spans) and up onto the sandstone
-// plateau to the works yard's gate (quarry::kGateX / kGateZ), at the yard's level. Its plan is found as the
-// south highway's (a least-cost way, 40 m stations free to lie 150 m either side, dear where it climbs and in
-// the water); its surface the land's own height smoothed, held inside 10 % cones standing on its two fixed
-// ends (a haul road may be that steep), 3.5 m clear of the water, level across the river. The lorries
-// (npc/quarry.h) plan on it with the rest of the road graph. VIBE_NO_QUARRY_ROAD=1: none.
+// THE PLACE PACKAGES' ROADS (2026-12-09; engine/place_roads.h says the file). Every road that is not one of the level's
+// highways is a package's: an ACCESS ROAD drawn through points (the shopping centre's, Shoreside's, the works depot's),
+// or a SEARCHED one whose plan is the cheapest way over the land between its points (the quarry's dirt haul road, the
+// power station's road round the bay). Until step E the last four were functions here (build_quarry_road,
+// build_power_road, two blocks of build_south_highway) with their numbers in engine headers; the functions' rules
+// are this one's, their numbers the files'. A road is known by its id, `<package>/<road>` (road_line).
+//   WHERE IT LEAVES: the parent's point nearest `leave` (`from course`: a vertex of the course, its tangent there;
+//   `from south`: a station of the south highway, the tangent across its neighbours), square off it for its first points.
+//   ITS CHAINAGE: the file's (`chainage`); a road without one gets kPkgRoadS0 + kPkgRoadStep x its place among those.
+//   Roads are built in the order of their chainage, each parent's after the parent.
+// LEFT IN CODE, by the road's id: which hook leaves it out (road_off), and the junction records of the four that had
+// their own before (the dirt mouth and the bus stop of `quarry/haul`, the side mouths of the other three - below, in
+// build): they are made by the same lines as before from the variables set here.
+// LIMITS (docs/ARCHITECTURE.md "Places as data"): every road is built at start-up with the network, and takes one or
+// two of the kJnMax junction records.
 constexpr float kQuarryS0 = 90000.0f;
 int g_quarry_road = -1;
 glm::vec2 g_mine_stop(0.0f); bool g_mine_stop_on = false, g_mine_stop_bay = false;      // the bus's place by the haul road (mine_stop)
 glm::vec3 g_quarry_T(0.0f);        // where the haul road leaves the highway: the point on the highway's centre line (x, its height, z)
 glm::vec2 g_quarry_out(0.0f);      // ... and the way it leaves (unit, square off the highway)
-void build_quarry_road(float wl) {
-    g_quarry_road = -1;
-    if (std::getenv("VIBE_NO_QUARRY_ROAD") || g_lines.size() < 2) return;
-    // (2026-12-01, the owner: "the road to the mine: make it a dirt road, and don't connect it with a bridge to the
-    //  small road - instead 50 m from the mine let it take a right corner through the mountains towards the highway".
-    //  It was a T on the castle lane with a bridge over the river. Now: out of the gate eastward, 50 m on a right
-    //  turn - south - and through the hills to a T on the COURSE's southern stretch, its point nearest that corner.
-    //  A DIRT road: its width class kDirtK is what the ground shader knows it by - terrain_rm_main_ground.glsl.)
-    const Line* lane = g_lines.empty() ? nullptr : &g_lines[0];
-    if (!lane || lane->p.size() < 40) return;
-    auto Hn = [&](glm::vec2 p) { return world_ground_height_natural(p.x, p.y, wl, 9); };
-    const glm::vec2 gate(quarry::kGateX, quarry::kGateZ);
-    const glm::vec2 g1 = gate + glm::vec2(50.0f, 0.0f);       // (the corner: 50 m out of the gate)
-    // the T: the course's point nearest the corner, among those south of it
-    size_t bi = 0; float bd = 1e30f;
-    for (size_t i = 0; i < lane->p.size(); ++i) {
-        if (lane->p[i].z < gate.y + 400.0f || std::abs(lane->p[i].x - g1.x) > 450.0f) continue;      // (the stretch SOUTH of the corner: not the course's west side, which is as near)
-        const float d = glm::distance(glm::vec2(lane->p[i].x, lane->p[i].z), g1);
-        if (d < bd) { bd = d; bi = i; }
-    }
-    if (bd > 1e29f) return;
-    const LineAt la = line_at(*lane, lane->s[bi]);
-    glm::vec2 out(-la.t.y, la.t.x);
-    if (glm::dot(out, gate - la.p) < 0.0f) out = -out;
-    const glm::vec2 a0 = la.p + out * 7.0f;                    // (its first point beside the highway's asphalt)
-    const glm::vec2 a1 = la.p + out * 45.0f;                   // (square off the highway for its first metres)
-    std::vector<glm::vec2> way{ a0, a1 };
-    {
-        const glm::vec2 a = a1, b = g1;
-        const float len = glm::distance(a, b);
-        const int n = std::max(2, int(len / 40.0f));
-        const glm::vec2 u = (b - a) / len, sd(-u.y, u.x);
-        constexpr int K = 21, M = K / 2;                        // offsets: (j - 10) x 15 m
-        std::vector<float> cost(size_t(n + 1) * K, 1e18f), hh(size_t(n + 1) * K);
-        std::vector<int> from(size_t(n + 1) * K, -1);
-        auto at = [&](int i, int j) { return a + u * (len * float(i) / float(n)) + sd * (float(j - M) * 15.0f); };
-        for (int i = 0; i <= n; ++i) for (int j = 0; j < K; ++j) hh[size_t(i * K + j)] = Hn(at(i, j));
-        cost[M] = 0.0f;
-        for (int i = 1; i <= n; ++i)
-            for (int j = 0; j < K; ++j) {
-                if (i == n && j != M) continue;
-                const glm::vec2 p = at(i, j);
-                const float h = hh[size_t(i * K + j)];
-                float own = 0.0f;
-                if (h < wl + 1.0f) own += 4000.0f;                                                 // (water: gone round - a dirt road has no bridge)
-                if (p.x < quarry::kGateX + 20.0f && p.y > gate.y - 110.0f && p.y < gate.y + 190.0f) own += 1.0e5f;   // (not through the yard and the pit)
-                if (glm::length(p) < 140.0f) own += 1.0e5f;                                        // (the castle on its rock)
-                if (p.x > kCastlePark[0] - 30.0f && p.x < kCastlePark[2] + 30.0f && p.y > kCastlePark[1] - 30.0f && p.y < kCastlePark[3] + 30.0f) own += 1.0e5f;
-                for (int k = std::max(0, j - 3); k <= std::min(K - 1, j + 3); ++k) {
-                    const float c0 = cost[size_t((i - 1) * K + k)];
-                    if (c0 > 1e17f) continue;
-                    const float d = glm::distance(p, at(i - 1, k));
-                    const float g = std::abs(h - hh[size_t((i - 1) * K + k)]) / d;
-                    const float c = c0 + own + d * (1.0f + 1.5f * (g / 0.06f) * (g / 0.06f)) + 0.6f * float((j - k) * (j - k)) * 15.0f;
-                    if (c < cost[size_t(i * K + j)]) { cost[size_t(i * K + j)] = c; from[size_t(i * K + j)] = k; }
-                }
-            }
-        std::vector<glm::vec2> rev;
-        for (int i = n, j = M; i >= 1; --i) { rev.push_back(at(i, j)); j = from[size_t(i * K + j)]; if (j < 0) j = M; }
-        for (size_t i = rev.size(); i-- > 0;) way.push_back(rev[i]);
-    }
-    way.push_back(gate);
-    std::vector<glm::vec2> pts = resample(way, 8.0f);
-    if (pts.size() < 12) return;
-    {   // (bends: a running mean, the first 30 m and the last 30 m kept straight)
-        std::vector<glm::vec2> sm = pts;
-        smooth(sm, 6, 4);
-        for (size_t i = 0; i < pts.size(); ++i)
-            pts[i] = glm::mix(pts[i], sm[i], sstep(30.0f, 60.0f, glm::distance(pts[i], a0)) * sstep(30.0f, 60.0f, glm::distance(pts[i], gate)));
-    }
-    const size_t m = pts.size();
-    std::vector<float> hs(m), sa(m, 0.0f);
-    std::vector<uint8_t> wet(m);
-    for (size_t i = 0; i < m; ++i) { const float h = Hn(pts[i]); wet[i] = h < wl + 0.6f; hs[i] = std::max(h, wl + 3.5f); }
-    for (size_t i = 1; i < m; ++i) sa[i] = sa[i - 1] + glm::distance(pts[i], pts[i - 1]);
-    for (size_t i = 0; i < m;) {                              // (level from bank to bank over the water)
-        if (!wet[i]) { ++i; continue; }
-        size_t j = i; while (j < m && wet[j]) ++j;
-        const size_t a = i >= 3 ? i - 3 : 0, b = std::min(j + 2, m - 1);
-        for (size_t k = a; k <= b; ++k) hs[k] = glm::mix(hs[a], hs[b], float(k - a) / float(std::max<size_t>(b - a, 1)));
-        i = j;
-    }
-    smooth(hs, 4, 3);
-    {   // NOWHERE STEEPER THAN 10 % (through the hills the land's own height, smoothed, rose at 25 %): the mean of
-        // the land's lower and upper 10 % envelopes - cuts through the crests, fill across the hollows.
-        const float g = 0.10f;
-        std::vector<float> lo2 = hs, hi2 = hs;
-        for (size_t i = 1; i < m; ++i) { const float ds = sa[i] - sa[i - 1]; lo2[i] = std::min(lo2[i], lo2[i - 1] + g * ds); hi2[i] = std::max(hi2[i], hi2[i - 1] - g * ds); }
-        for (size_t i = m - 1; i-- > 0;) { const float ds = sa[i + 1] - sa[i]; lo2[i] = std::min(lo2[i], lo2[i + 1] + g * ds); hi2[i] = std::max(hi2[i], hi2[i + 1] - g * ds); }
-        for (size_t i = 0; i < m; ++i) hs[i] = 0.5f * (lo2[i] + hi2[i]);
-    }
-    {   // the two fixed heights as hard limits: 10 % cones on them
-        std::vector<float> lo(m, -1e9f), hi(m, 1e9f);
-        const float y0 = la.h - cross_fall(7.0f);
-        for (size_t i = 0; i < m; ++i) {
-            if (sa[i] < 12.0f) lo[i] = hi[i] = y0;
-            else if (glm::distance(pts[i], gate) < 26.0f) lo[i] = hi[i] = quarry::kF;
-        }
-        const float g = 0.10f;
-        for (size_t i = 1; i < m; ++i) { lo[i] = std::max(lo[i], lo[i - 1] - g * (sa[i] - sa[i - 1])); hi[i] = std::min(hi[i], hi[i - 1] + g * (sa[i] - sa[i - 1])); }
-        for (size_t i = m - 1; i-- > 0;) { lo[i] = std::max(lo[i], lo[i + 1] - g * (sa[i + 1] - sa[i])); hi[i] = std::min(hi[i], hi[i + 1] + g * (sa[i + 1] - sa[i])); }
-        for (size_t i = 0; i < m; ++i) hs[i] = lo[i] <= hi[i] ? std::clamp(hs[i], lo[i], hi[i]) : 0.5f * (lo[i] + hi[i]);
-        smooth(hs, 2, 1);
-    }
-    Line S;
-    S.k = kDirtK;                                              // 5.2 m of dirt: the ground shader lays no asphalt on this width class
-    auto P3 = [&](long i) { const size_t k = size_t(std::clamp(i, 0L, long(m) - 1)); return glm::vec3(pts[k].x, hs[k], pts[k].y); };
-    for (long i = 0; i + 1 < long(m); ++i) {
-        const glm::vec3 p0 = P3(i - 1), p1 = P3(i), p2 = P3(i + 1), p3 = P3(i + 2);
-        for (int k = 0; k < 2; ++k) {
-            const float tt = float(k) / 2.0f, t2 = tt * tt, t3 = t2 * tt;
-            S.p.push_back(0.5f * ((2.0f * p1) + (-p0 + p2) * tt + (2.0f * p0 - 5.0f * p1 + 4.0f * p2 - p3) * t2 + (-p0 + 3.0f * p1 - 3.0f * p2 + p3) * t3));
-        }
-    }
-    S.p.push_back(P3(long(m) - 1));
-    finish_line(S, kQuarryS0);
-    float steep = 0.0f;
-    for (size_t i = 1; i < S.p.size(); ++i) steep = std::max(steep, std::abs(S.p[i].y - S.p[i - 1].y) / std::max(S.s[i] - S.s[i - 1], 0.5f));
-    log::infof("[quarry] the haul road (dirt): from the highway at (%.1f, %.1f, %.1f) to the yard's gate (%.1f, %.1f, %.1f), %.0f m, steepest %.1f %%",
-               S.p.front().x, S.p.front().y, S.p.front().z, S.p.back().x, S.p.back().y, S.p.back().z, double(S.s.back() - kQuarryS0), double(steep * 100.0f));
-    g_quarry_road = int(g_lines.size());
-    g_lines.push_back(std::move(S));
-    g_quarry_T = glm::vec3(la.p.x, la.h, la.p.y); g_quarry_out = out;
-}
-
-// THE POWER STATION'S ROAD (2026-12-06; engine/power_station.h): two narrow lanes of asphalt (6 m, as the side
-// roads) from the course's north side - its point nearest power_station::kRoadFrom, a T (a kSideMouth record) -
-// north through the hills, round the west side of the bay that lies between, and along the bay's north shore to
-// the plot's south edge, which it meets square at the plot's level (the plot's own paving runs on to the gate). Its plan is found leg by leg between the way points of power_station::kRoadVia as the quarry's
-// haul road's is (a least-cost way, 40 m stations free to lie 150 m either side, dear where it climbs and in the
-// water); its surface is the land's own height smoothed and held to 9 %, 3.5 m clear of the water.
-// VIBE_NO_POWER=1: none.
-constexpr float kPowerS0 = 150000.0f;
 int g_power_road = -1;
-void build_power_road(float wl) {
-    g_power_road = -1;
-    if (std::getenv("VIBE_NO_POWER") || g_lines.empty()) return;
-    const Line* course = &g_lines[0];
-    if (course->p.size() < 40) return;
-    auto Hn = [&](glm::vec2 p) { return world_ground_height_natural(p.x, p.y, wl, 9); };
-    const glm::vec2 from(power_station::kRoadFrom[0], power_station::kRoadFrom[1]);
-    const glm::vec2 end(power_station::kRoadX, power_station::kEdgeZ);
-    size_t bi = 0; float bd = 1e30f;
-    for (size_t i = 0; i < course->p.size(); ++i) {
-        const float d = glm::distance(glm::vec2(course->p[i].x, course->p[i].z), from);
-        if (d < bd) { bd = d; bi = i; }
-    }
-    if (bd > 600.0f) { log::warnf("[power] the course does not pass within 600 m of (%.0f, %.0f): no road to the power station", double(from.x), double(from.y)); return; }
-    const LineAt la = line_at(*course, course->s[bi]);
-    glm::vec2 out(-la.t.y, la.t.x);
-    if (glm::dot(out, end - la.p) < 0.0f) out = -out;
-    const glm::vec2 a0 = la.p + out * 7.0f, a1 = la.p + out * 45.0f;       // (beside the course's asphalt; square off it for its first metres)
-    std::vector<glm::vec2> anchors{ a1 };
-    for (const auto& v : power_station::kRoadVia) anchors.push_back(glm::vec2(v[0], v[1]));
-    std::vector<glm::vec2> way{ a0, a1 };
-    for (size_t leg = 0; leg + 1 < anchors.size(); ++leg) {
-        const glm::vec2 a = anchors[leg], b = anchors[leg + 1];
-        const float len = glm::distance(a, b);
-        const int n = std::max(2, int(len / 40.0f));
-        const glm::vec2 u = (b - a) / len, sd(-u.y, u.x);
-        constexpr int K = 21, M = K / 2;                        // offsets: (j - 10) x 15 m
-        std::vector<float> cost(size_t(n + 1) * K, 1e18f), hh(size_t(n + 1) * K);
-        std::vector<int> from_j(size_t(n + 1) * K, -1);
-        auto at = [&](int i, int j) { return a + u * (len * float(i) / float(n)) + sd * (float(j - M) * 15.0f); };
-        for (int i = 0; i <= n; ++i) for (int j = 0; j < K; ++j) hh[size_t(i * K + j)] = Hn(at(i, j));
-        cost[M] = 0.0f;
-        for (int i = 1; i <= n; ++i)
-            for (int j = 0; j < K; ++j) {
-                if (i == n && j != M) continue;
-                const glm::vec2 p = at(i, j);
-                const float h = hh[size_t(i * K + j)];
-                float own = 0.0f;
-                if (h < wl + 2.0f) own += 6000.0f;                                                 // (the bay: gone round)
-                else if (h < wl + 5.0f) own += 300.0f;                                             // (and not along its very edge)
-                for (int k = std::max(0, j - 3); k <= std::min(K - 1, j + 3); ++k) {
-                    const float c0 = cost[size_t((i - 1) * K + k)];
-                    if (c0 > 1e17f) continue;
-                    const float d = glm::distance(p, at(i - 1, k));
-                    const float g = std::abs(h - hh[size_t((i - 1) * K + k)]) / d;
-                    const float c = c0 + own + d * (1.0f + 1.5f * (g / 0.05f) * (g / 0.05f)) + 0.6f * float((j - k) * (j - k)) * 15.0f;
-                    if (c < cost[size_t(i * K + j)]) { cost[size_t(i * K + j)] = c; from_j[size_t(i * K + j)] = k; }
-                }
-            }
-        std::vector<glm::vec2> rev;
-        for (int i = n, j = M; i >= 1; --i) { rev.push_back(at(i, j)); j = from_j[size_t(i * K + j)]; if (j < 0) j = M; }
-        for (size_t i = rev.size(); i-- > 0;) way.push_back(rev[i]);
-    }
-    way.push_back(end);
-    std::vector<glm::vec2> pts = resample(way, 8.0f);
-    if (pts.size() < 12) return;
-    {   // (bends: a running mean, the first 30 m and the last 40 m kept straight)
-        std::vector<glm::vec2> sm = pts;
-        smooth(sm, 7, 5);
-        for (size_t i = 0; i < pts.size(); ++i)
-            pts[i] = glm::mix(pts[i], sm[i], sstep(30.0f, 60.0f, glm::distance(pts[i], a0)) * sstep(40.0f, 80.0f, glm::distance(pts[i], end)));
-    }
-    const size_t m = pts.size();
-    const float y0 = la.h - cross_fall(7.0f), y1 = power_station::kOriginY + power_station::kSlabTop + 0.03f;
-    std::vector<float> hs(m), sa(m, 0.0f);
-    for (size_t i = 0; i < m; ++i) hs[i] = std::max(Hn(pts[i]), wl + 3.5f);
-    for (size_t i = 1; i < m; ++i) sa[i] = sa[i - 1] + glm::distance(pts[i], pts[i - 1]);
-    smooth(hs, 5, 3);
-    const float g = 0.09f;
-    {   // nowhere steeper than 9 %: the mean of the land's lower and upper envelopes - cuts through the crests, fill across the hollows
-        std::vector<float> lo2 = hs, hi2 = hs;
-        for (size_t i = 1; i < m; ++i) { const float ds = sa[i] - sa[i - 1]; lo2[i] = std::min(lo2[i], lo2[i - 1] + g * ds); hi2[i] = std::max(hi2[i], hi2[i - 1] - g * ds); }
-        for (size_t i = m - 1; i-- > 0;) { const float ds = sa[i + 1] - sa[i]; lo2[i] = std::min(lo2[i], lo2[i + 1] + g * ds); hi2[i] = std::max(hi2[i], hi2[i + 1] - g * ds); }
-        for (size_t i = 0; i < m; ++i) hs[i] = 0.5f * (lo2[i] + hi2[i]);
-    }
-    {   // the two fixed heights as hard limits: cones on them
-        std::vector<float> lo(m, -1e9f), hi(m, 1e9f);
-        for (size_t i = 0; i < m; ++i) {
-            if (sa[i] < 12.0f) lo[i] = hi[i] = y0;
-            else if (glm::distance(pts[i], end) < 30.0f) lo[i] = hi[i] = y1;
-        }
-        for (size_t i = 1; i < m; ++i) { lo[i] = std::max(lo[i], lo[i - 1] - g * (sa[i] - sa[i - 1])); hi[i] = std::min(hi[i], hi[i - 1] + g * (sa[i] - sa[i - 1])); }
-        for (size_t i = m - 1; i-- > 0;) { lo[i] = std::max(lo[i], lo[i + 1] - g * (sa[i + 1] - sa[i])); hi[i] = std::min(hi[i], hi[i + 1] + g * (sa[i + 1] - sa[i])); }
-        for (size_t i = 0; i < m; ++i) hs[i] = lo[i] <= hi[i] ? std::clamp(hs[i], lo[i], hi[i]) : 0.5f * (lo[i] + hi[i]);
-        smooth(hs, 2, 1);
-        for (size_t i = 0; i < m; ++i) { if (sa[i] < 12.0f) hs[i] = y0; else if (glm::distance(pts[i], end) < 30.0f) hs[i] = y1; }
-    }
-    Line S;
-    S.k = 3.0f / kPaved;                                       // 6 m of asphalt: two narrow lanes
-    auto P3 = [&](long i) { const size_t k = size_t(std::clamp(i, 0L, long(m) - 1)); return glm::vec3(pts[k].x, hs[k], pts[k].y); };
-    for (long i = 0; i + 1 < long(m); ++i) {
-        const glm::vec3 p0 = P3(i - 1), p1 = P3(i), p2 = P3(i + 1), p3 = P3(i + 2);
-        for (int k = 0; k < 2; ++k) {
-            const float tt = float(k) / 2.0f, t2 = tt * tt, t3 = t2 * tt;
-            S.p.push_back(0.5f * ((2.0f * p1) + (-p0 + p2) * tt + (2.0f * p0 - 5.0f * p1 + 4.0f * p2 - p3) * t2 + (-p0 + 3.0f * p1 - 3.0f * p2 + p3) * t3));
-        }
-    }
-    S.p.push_back(P3(long(m) - 1));
-    finish_line(S, kPowerS0);
-    float steep = 0.0f; int wet = 0;
-    for (size_t i = 1; i < S.p.size(); ++i) { steep = std::max(steep, std::abs(S.p[i].y - S.p[i - 1].y) / std::max(S.s[i] - S.s[i - 1], 0.5f)); wet += Hn(glm::vec2(S.p[i].x, S.p[i].z)) < wl ? 1 : 0; }
-    log::infof("[power] the station's road: from the course at (%.1f, %.1f, %.1f) to the plot's edge (%.1f, %.1f, %.1f), %.0f m, steepest %.1f %%, %d points over water",
-               S.p.front().x, S.p.front().y, S.p.front().z, S.p.back().x, S.p.back().y, S.p.back().z, double(S.s.back() - kPowerS0), double(steep * 100.0f), wet);
-    g_power_road = int(g_lines.size());
-    g_lines.push_back(std::move(S));
-}
-
-// THE PLACE PACKAGES' ACCESS ROADS (2026-12-09; engine/place_roads.h says the file; the first was the shopping
-// centre's, written here in code): asphalt of the file's width from the course's side - its point nearest `leave`,
-// a T (a kSideMouth record) - square off it for its first metres, then through the `via` points to `arrive`, the
-// place's gate, at that height (a kEnd record when the file says `end`: the plot's asphalt is a mesh). Its surface
-// climbs evenly from the course's edge to the gate (half an even grade, half eased).
-// A package left out by VIBE_NO_PLACE has no road. LIMITS (docs/ARCHITECTURE.md "Places as data"): every package's
-// road is built here at start-up with the network, and takes one or two of the kJnMax junction records.
 constexpr float kPkgRoadS0 = 170000.0f, kPkgRoadStep = 4000.0f;
-struct PkgRoad { int line; float end_width; std::string id; };
+struct PkgRoad { int line; float end_width; std::string id; bool own_mouth; };
 std::vector<PkgRoad> g_pkg_roads;
-void build_package_roads() {
-    g_pkg_roads.clear();
-    if (g_lines.empty()) return;
-    for (const place_package::Package& pk : place_package::active()) {
-        const std::string file = pk.file_of("roads");
-        if (file.empty()) continue;
-        const res::Blob blob = res::read(pk.uri(file));
+struct RoadDef { std::string pkg; place_roads::AccessRoad r; };
+std::vector<RoadDef> g_road_defs;
+void read_road_defs() {
+    g_road_defs.clear(); g_pkg_roads.clear();
+    g_quarry_road = g_power_road = g_shoreside_road = g_depot_road = -1;
+    int unkeyed = 0;
+    for (const place_package::Record& pk : place_package::records()) {      // (a record holds its roads' text: no package's folder is opened for it)
+        if (pk.roads_text.empty()) continue;
         std::vector<place_roads::AccessRoad> roads;
         std::string err;
-        if (!blob.ok || !place_roads::parse(blob.text(), roads, &err)) { log::warnf("[highway] package %s: %s - %s: no road", pk.id.c_str(), file.c_str(), blob.ok ? err.c_str() : blob.error.c_str()); continue; }
-        for (const place_roads::AccessRoad& R : roads) {
-            const Line* course = &g_lines[0];
-            if (course->p.size() < 40) return;
-            const glm::vec2 from = R.leave, gate(R.arrive.x, R.arrive.z);
+        if (!place_roads::parse(pk.roads_text, roads, &err)) { log::warnf("[highway] package %s: its roads file - %s: no road", pk.id.c_str(), err.c_str()); continue; }
+        for (place_roads::AccessRoad& R : roads) {
+            if (R.chainage < 0.0f) R.chainage = kPkgRoadS0 + kPkgRoadStep * float(unkeyed++);
+            g_road_defs.push_back({ pk.id, std::move(R) });
+        }
+    }
+    std::stable_sort(g_road_defs.begin(), g_road_defs.end(), [](const RoadDef& a, const RoadDef& b) { return a.r.chainage < b.r.chainage; });
+}
+// (behaviour by a road's id: the hooks that leave a place's road out)
+bool road_off(const std::string& pkg, const std::string& id) {
+    if (id == "quarry/haul") return std::getenv("VIBE_NO_QUARRY_ROAD") != nullptr;
+    if (pkg == "power_station") return std::getenv("VIBE_NO_POWER") != nullptr;
+    if (pkg == "shoreside") return std::getenv("VIBE_NO_SHORESIDE") != nullptr;
+    if (pkg == "works_depot") return std::getenv("VIBE_NO_WORKS_DEPOT") != nullptr;
+    return false;
+}
+void build_data_roads(const std::string& parent, float wl) {
+    if (g_lines.empty()) return;
+    auto Hn = [&](glm::vec2 p) { return world_ground_height_natural(p.x, p.y, wl, 9); };
+    for (const RoadDef& D : g_road_defs) {
+        const place_roads::AccessRoad& R = D.r;
+        if (R.from != parent) continue;
+        const std::string id = D.pkg + "/" + R.name;
+        if (road_off(D.pkg, id)) continue;
+        // ---- where it leaves the parent: the point, the parent's direction and height there
+        const glm::vec2 from = R.leave, gate(R.arrive.x, R.arrive.z);
+        glm::vec2 q(0.0f), tg(1.0f, 0.0f); float h0 = 0.0f;
+        if (parent == "south") {
+            const std::vector<glm::vec2>& sp = g_south_pts;
+            size_t si = 0; float sd = 1e18f;
+            for (size_t i = 0; i < sp.size(); ++i) { const float d = glm::distance(sp[i], from); if (d < sd) { sd = d; si = i; } }
+            if (!(sd < R.reach && si > 0 && si + 1 < sp.size())) { log::warnf("[highway] road %s: the south highway does not pass within %.0f m of its `leave` - no road", id.c_str(), double(R.reach)); continue; }
+            q = sp[si]; tg = glm::normalize(sp[si + 1] - sp[si - 1]); h0 = g_south_hs[si];
+        } else {
+            int pl = -1;
+            for (const NamedRoad& n : g_named) if (n.id == parent) pl = n.line;
+            if (pl < 0 || g_lines[size_t(pl)].p.size() < 40) { log::warnf("[highway] road %s: no road `%s` to leave - no road", id.c_str(), parent.c_str()); continue; }
+            const Line* course = &g_lines[size_t(pl)];
             size_t bi = 0; float bd = 1e30f;
             for (size_t i = 0; i < course->p.size(); ++i) {
                 const float d = glm::distance(glm::vec2(course->p[i].x, course->p[i].z), from);
                 if (d < bd) { bd = d; bi = i; }
             }
-            if (bd > 120.0f) { log::warnf("[highway] package %s, road %s: the course does not pass within 120 m of its `leave` - no road", pk.id.c_str(), R.name.c_str()); continue; }
+            if (bd > R.reach) { log::warnf("[highway] road %s: `%s` does not pass within %.0f m of its `leave` - no road", id.c_str(), parent.c_str(), double(R.reach)); continue; }
             const LineAt la = line_at(*course, course->s[bi]);
-            glm::vec2 out(-la.t.y, la.t.x);
-            if (glm::dot(out, gate - la.p) < 0.0f) out = -out;
-            std::vector<glm::vec2> c{ la.p + out * 7.0f, la.p + out * 22.0f };
+            q = la.p; tg = la.t; h0 = la.h;
+        }
+        glm::vec2 out(-tg.y, tg.x);
+        if (glm::dot(out, gate - q) < 0.0f) out = -out;
+        const float y0 = h0 - cross_fall(7.0f), y1 = R.arrive.y;
+        std::vector<float> sq = R.square;
+        if (sq.empty()) sq = R.search ? std::vector<float>{ 7.0f, 45.0f } : std::vector<float>{ 7.0f, 22.0f };
+        Line S;
+        S.k = R.dirt ? kDirtK : 0.5f * R.width / kPaved;      // (dirt: the ground shader lays no asphalt on this width class)
+        float total = 0.0f;
+        if (!R.search) {
+            // AN ACCESS ROAD: a smooth curve through its points, climbing evenly (half an even grade, half eased)
+            std::vector<glm::vec2> c;
+            for (const float d : sq) c.push_back(q + out * d);
             for (const glm::vec2& v : R.via) c.push_back(v);
             c.push_back(gate);
             std::vector<glm::vec2> pl;
@@ -1094,18 +843,123 @@ void build_package_roads() {
             pl.push_back(gate);
             std::vector<float> run(pl.size(), 0.0f);
             for (size_t i = 1; i < pl.size(); ++i) run[i] = run[i - 1] + glm::distance(pl[i], pl[i - 1]);
-            const float total = run.back(), y0 = la.h - cross_fall(7.0f), y1 = R.arrive.y;
-            Line S;
-            S.k = 0.5f * R.width / kPaved;
+            total = run.back();
             for (size_t i = 0; i < pl.size(); ++i) {
-                const float u = std::clamp((run[i] - 3.0f) / std::max(total - 12.0f, 1.0f), 0.0f, 1.0f);
+                const float u = std::clamp((run[i] - R.ease0) / std::max(total - R.ease1, 1.0f), 0.0f, 1.0f);
                 S.p.push_back(glm::vec3(pl[i].x, glm::mix(y0, y1, glm::mix(u, u * u * (3.0f - 2.0f * u), 0.5f)), pl[i].y));
             }
-            finish_line(S, kPkgRoadS0 + kPkgRoadStep * float(g_pkg_roads.size()));
-            g_pkg_roads.push_back({ int(g_lines.size()), R.end_width, pk.id });
-            g_lines.push_back(std::move(S));
-            log::infof("[highway] package %s, road %s: %.0f m from the course at (%.0f, %.1f, %.0f) to the gate at (%.0f, %.1f, %.0f), %.1f %% on average", pk.id.c_str(), R.name.c_str(), double(total), double(la.p.x), double(y0), double(la.p.y), double(gate.x), double(y1), double(gate.y), double(100.0f * std::abs(y1 - y0) / std::max(total, 1.0f)));
+        } else {
+            // A SEARCHED ROAD: between the square-off point and each `via` the cheapest way over the land - 40 m stations
+            // free to lie 150 m either side of the straight line, a station's cost its length, more where it climbs
+            // (2.5 x at `grade`), where it turns, in water and in what it must avoid - then straight to `arrive`.
+            const glm::vec2 a0 = q + out * sq[0], a1 = q + out * sq[1];
+            std::vector<glm::vec2> anchors{ a1 };
+            for (const glm::vec2& v : R.via) anchors.push_back(v);
+            std::vector<glm::vec2> way{ a0, a1 };
+            for (size_t leg = 0; leg + 1 < anchors.size(); ++leg) {
+                const glm::vec2 a = anchors[leg], b = anchors[leg + 1];
+                const float len = glm::distance(a, b);
+                const int n = std::max(2, int(len / 40.0f));
+                const glm::vec2 u = (b - a) / len, sd(-u.y, u.x);
+                constexpr int K = 21, M = K / 2;                        // offsets: (j - 10) x 15 m
+                std::vector<float> cost(size_t(n + 1) * K, 1e18f), hh(size_t(n + 1) * K);
+                std::vector<int> from_j(size_t(n + 1) * K, -1);
+                auto at = [&](int i, int j) { return a + u * (len * float(i) / float(n)) + sd * (float(j - M) * 15.0f); };
+                for (int i = 0; i <= n; ++i) for (int j = 0; j < K; ++j) hh[size_t(i * K + j)] = Hn(at(i, j));
+                cost[M] = 0.0f;
+                for (int i = 1; i <= n; ++i)
+                    for (int j = 0; j < K; ++j) {
+                        if (i == n && j != M) continue;
+                        const glm::vec2 p = at(i, j);
+                        const float h = hh[size_t(i * K + j)];
+                        float own = 0.0f;
+                        for (const auto& w : R.water) if (h < wl + w.below) { own += w.cost; break; }
+                        for (const auto& av : R.avoid) {
+                            if (av.disc ? glm::distance(p, glm::vec2(av.a.x, av.a.y)) < av.a.z : (p.x > av.a.x && p.x < av.a.z && p.y > av.a.y && p.y < av.a.w)) own += 1.0e5f;
+                        }
+                        for (int k = std::max(0, j - 3); k <= std::min(K - 1, j + 3); ++k) {
+                            const float c0 = cost[size_t((i - 1) * K + k)];
+                            if (c0 > 1e17f) continue;
+                            const float d = glm::distance(p, at(i - 1, k));
+                            const float g = std::abs(h - hh[size_t((i - 1) * K + k)]) / d;
+                            const float cc = c0 + own + d * (1.0f + 1.5f * (g / R.grade_ref) * (g / R.grade_ref)) + 0.6f * float((j - k) * (j - k)) * 15.0f;
+                            if (cc < cost[size_t(i * K + j)]) { cost[size_t(i * K + j)] = cc; from_j[size_t(i * K + j)] = k; }
+                        }
+                    }
+                std::vector<glm::vec2> rev;
+                for (int i = n, j = M; i >= 1; --i) { rev.push_back(at(i, j)); j = from_j[size_t(i * K + j)]; if (j < 0) j = M; }
+                for (size_t i = rev.size(); i-- > 0;) way.push_back(rev[i]);
+            }
+            way.push_back(gate);
+            std::vector<glm::vec2> pts = resample(way, 8.0f);
+            if (pts.size() < 12) { log::warnf("[highway] road %s: too short to be a searched road - no road", id.c_str()); continue; }
+            {   // (bends: a running mean, the first 30 m and the last metres kept straight)
+                std::vector<glm::vec2> sm = pts;
+                smooth(sm, R.bend_r, R.bend_n);
+                for (size_t i = 0; i < pts.size(); ++i)
+                    pts[i] = glm::mix(pts[i], sm[i], sstep(30.0f, 60.0f, glm::distance(pts[i], a0)) * sstep(R.straight0, R.straight1, glm::distance(pts[i], gate)));
+            }
+            const size_t m = pts.size();
+            std::vector<float> hs(m), sa(m, 0.0f);
+            std::vector<uint8_t> wet(m);
+            for (size_t i = 0; i < m; ++i) { const float h = Hn(pts[i]); wet[i] = h < wl + 0.6f; hs[i] = std::max(h, wl + R.clear); }
+            for (size_t i = 1; i < m; ++i) sa[i] = sa[i - 1] + glm::distance(pts[i], pts[i - 1]);
+            if (R.level_water)
+                for (size_t i = 0; i < m;) {                              // (level from bank to bank over the water)
+                    if (!wet[i]) { ++i; continue; }
+                    size_t j = i; while (j < m && wet[j]) ++j;
+                    const size_t a = i >= 3 ? i - 3 : 0, b = std::min(j + 2, m - 1);
+                    for (size_t k = a; k <= b; ++k) hs[k] = glm::mix(hs[a], hs[b], float(k - a) / float(std::max<size_t>(b - a, 1)));
+                    i = j;
+                }
+            smooth(hs, R.prof_r, R.prof_n);
+            const float g = R.max_grade;
+            {   // NOWHERE STEEPER THAN `grade`: the mean of the land's lower and upper envelopes - cuts through the crests,
+                // fill across the hollows.
+                std::vector<float> lo2 = hs, hi2 = hs;
+                for (size_t i = 1; i < m; ++i) { const float ds = sa[i] - sa[i - 1]; lo2[i] = std::min(lo2[i], lo2[i - 1] + g * ds); hi2[i] = std::max(hi2[i], hi2[i - 1] - g * ds); }
+                for (size_t i = m - 1; i-- > 0;) { const float ds = sa[i + 1] - sa[i]; lo2[i] = std::min(lo2[i], lo2[i + 1] + g * ds); hi2[i] = std::max(hi2[i], hi2[i + 1] - g * ds); }
+                for (size_t i = 0; i < m; ++i) hs[i] = 0.5f * (lo2[i] + hi2[i]);
+            }
+            {   // the two fixed heights as hard limits: cones on them
+                std::vector<float> lo(m, -1e9f), hi(m, 1e9f);
+                for (size_t i = 0; i < m; ++i) {
+                    if (sa[i] < 12.0f) lo[i] = hi[i] = y0;
+                    else if (glm::distance(pts[i], gate) < R.pin) lo[i] = hi[i] = y1;
+                }
+                for (size_t i = 1; i < m; ++i) { lo[i] = std::max(lo[i], lo[i - 1] - g * (sa[i] - sa[i - 1])); hi[i] = std::min(hi[i], hi[i - 1] + g * (sa[i] - sa[i - 1])); }
+                for (size_t i = m - 1; i-- > 0;) { lo[i] = std::max(lo[i], lo[i + 1] - g * (sa[i + 1] - sa[i])); hi[i] = std::min(hi[i], hi[i + 1] + g * (sa[i + 1] - sa[i])); }
+                for (size_t i = 0; i < m; ++i) hs[i] = lo[i] <= hi[i] ? std::clamp(hs[i], lo[i], hi[i]) : 0.5f * (lo[i] + hi[i]);
+                smooth(hs, 2, 1);
+                if (R.pin_again) for (size_t i = 0; i < m; ++i) { if (sa[i] < 12.0f) hs[i] = y0; else if (glm::distance(pts[i], gate) < R.pin) hs[i] = y1; }
+            }
+            auto P3 = [&](long i) { const size_t k = size_t(std::clamp(i, 0L, long(m) - 1)); return glm::vec3(pts[k].x, hs[k], pts[k].y); };
+            for (long i = 0; i + 1 < long(m); ++i) {
+                const glm::vec3 p0 = P3(i - 1), p1 = P3(i), p2 = P3(i + 1), p3 = P3(i + 2);
+                for (int k = 0; k < 2; ++k) {
+                    const float tt = float(k) / 2.0f, t2 = tt * tt, t3 = t2 * tt;
+                    S.p.push_back(0.5f * ((2.0f * p1) + (-p0 + p2) * tt + (2.0f * p0 - 5.0f * p1 + 4.0f * p2 - p3) * t2 + (-p0 + 3.0f * p1 - 3.0f * p2 + p3) * t3));
+                }
+            }
+            S.p.push_back(P3(long(m) - 1));
         }
+        finish_line(S, R.chainage);
+        if (R.search) total = S.s.back() - R.chainage;
+        float steep = 0.0f;
+        for (size_t i = 1; i < S.p.size(); ++i) steep = std::max(steep, std::abs(S.p[i].y - S.p[i - 1].y) / std::max(S.s[i] - S.s[i - 1], 0.5f));
+        const int line = int(g_lines.size());
+        // (the four roads whose junction records are made by their own lines in build: the variables those read)
+        bool own_mouth = true;
+        if (id == "quarry/haul") { g_quarry_road = line; g_quarry_T = glm::vec3(q.x, h0, q.y); g_quarry_out = out; }
+        else if (id == "power_station/access") g_power_road = line;
+        else if (id == "shoreside/access") g_shoreside_road = line;
+        else if (id == "works_depot/access") g_depot_road = line;
+        else own_mouth = false;
+        g_pkg_roads.push_back({ line, R.end_width, D.pkg, own_mouth });
+        name_road(id, line);
+        log::infof("[highway] road %s (%s%s, off `%s`): %.0f m from (%.1f, %.1f, %.1f) to (%.1f, %.1f, %.1f), %.1f %% on average, steepest %.1f %%", id.c_str(), R.dirt ? "dirt" : "asphalt", R.search ? ", searched" : "", parent.c_str(),
+                   double(total), double(q.x), double(y0), double(q.y), double(gate.x), double(y1), double(gate.y), double(100.0f * std::abs(y1 - y0) / std::max(total, 1.0f)), double(steep * 100.0f));
+        g_lines.push_back(std::move(S));
     }
 }
 
@@ -1732,6 +1586,8 @@ void build(float water_level) {
             }
             g_tightest = glm::vec4(L.p[where], rmin);
         }
+        g_named.clear();
+        name_road("course", int(g_lines.size()));
         g_lines.push_back(std::move(L));
         // (where the road passes the pad: the zero of point_along)
         const Line& H = g_lines[0];
@@ -1743,11 +1599,10 @@ void build(float water_level) {
         g_junction = int(jn);
     }
     g_fly_spans.clear();
+    read_road_defs();                   // (the place packages' roads files: every road that is not a highway of the level's)
     build_castle_lane(water_level);
-    build_south_highway(water_level);
-    build_quarry_road(water_level);
-    build_package_roads();              // (the place packages' access roads off the course - the shopping centre's: before the tracks, as every road)
-    build_power_road(water_level);      // (the power station's road off the course's north side: before the tracks, as every road)
+    build_south_highway(water_level);   // (and the roads that leave it: build_data_roads("south"))
+    build_data_roads("course", water_level);      // (the roads off the course - the haul road, the power station's, the shopping centre's: before the tracks, as every road)
     build_hill_track(water_level);       // (the dirt track up from the castle lane: a road like the others - before the race track's lines)
     build_tracks();                     // (the race track's lines: after every road - line_count)
     build_pit_lane();                   // (and its pit lane's)
@@ -1994,6 +1849,7 @@ void build(float water_level) {
     // it meets the plot's asphalt (a mesh). After everybody else's: if the records run out, it is these mouths that
     // are the field's alone.
     if (!std::getenv("VIBE_NO_JUNCTION")) for (const PkgRoad& R : g_pkg_roads) {
+        if (R.own_mouth) continue;      // (made above, by its own lines)
         const Line& S = g_lines[size_t(R.line)];
         const bool end = R.end_width > 0.0f;
         if (S.p.size() > 3 && int(g_jns.size()) + (end ? 1 : 0) < kJnMax && !std::getenv("VIBE_NO_SIDE_MOUTH")) {
@@ -2016,6 +1872,11 @@ void build(float water_level) {
         } else log::warnf("[highway] package %s: no junction record left (kJnMax %d): its road's mouth is the field's alone", R.id.c_str(), kJnMax);
     }
     log::infof("[highway] %zu of %d junction records in use", g_jns.size(), kJnMax);
+    // (the roads by name: what highway::road_line answers - and each road's print, the same number while it is the same road)
+    for (const NamedRoad& n : g_named) {
+        const Line& L = g_lines[size_t(n.line)];
+        log::infof("[highway] road %-22s line %2d, %4zu points, %6.0f m from (%.3f, %.3f, %.3f), print %016llx", n.id.c_str(), n.line, L.p.size(), double(L.s.back() - L.s.front()), double(L.p.front().x), double(L.p.front().y), double(L.p.front().z), static_cast<unsigned long long>(print_of(L)));
+    }
     for (uint32_t li = 0; li < g_lines.size(); ++li) index_line(li);
     // Bridges: where the line runs well above the natural ground AND that ground is under
     // water somewhere in the run - a river's mouth, a cove. (A dry dip stays an embankment.)
@@ -2551,6 +2412,16 @@ bool south_highway(float& length, float& lowest, float& highest, float& steepest
     return true;
 }
 int ramp_line(int r) { return (ready() && r >= 0 && r < 4) ? g_ix_line[r] : -1; }
+int road_line(std::string_view id) {
+    if (!ready()) return -1;
+    for (const NamedRoad& n : g_named) if (n.id == id) return n.line;
+    return -1;
+}
+std::string road_id(int line) {
+    for (const NamedRoad& n : g_named) if (n.line == line) return n.id;
+    return {};
+}
+uint64_t road_print(int line) { return (!ready() || line < 0 || size_t(line) >= g_lines.size()) ? 0 : print_of(g_lines[size_t(line)]); }
 int tower_road_line() { return ready() ? g_tower_road : -1; }
 std::vector<glm::vec3> tower_road_to_gate() {
     if (!ready() || g_tower_road < 0) return {};

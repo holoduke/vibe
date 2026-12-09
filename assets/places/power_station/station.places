@@ -1,0 +1,26 @@
+# The level-file blocks of the place package `power_station` (engine/world_places.h; home coordinates): its outline, what it
+# asks of the rules round it, where its model stands, and its ground - laid when its `order` says, among all the
+# level's shapes (they stood in assets/world/home.places until 2026-12-09).
+
+
+# THE NUCLEAR POWER STATION (2026-12-06; engine/power_station.h - keep kOrigin and the plot in step; its model:
+# tools/power/make_station.py; its lines: home.powerlines): on the coast 3.5 km north-north-east of the airfield, a
+# terrace at 30 m cut into the seaward slope (the hill behind it gives way over 70 m); its east edge is a sea wall.
+place power_station
+  order 150
+  shape rect 1565 -4060 1845 -3460
+  clear rocks 14
+  clear props 4
+  clear trees 10
+  at 1705 30 -3760
+  ground flat 30 blend 70 east 12
+  woods 10 60
+
+# ... and under its paving the ground lies 40 cm lower (the plot is paved from fence to fence: nothing of the
+# ground's relief or its plants comes up through it).
+place power_station_paving
+  order 160
+  shape rect 1565.4 -4059.6 1844.6 -3460.4
+  tag roadside
+  tag paving
+  ground sink 0.40 feather -0.8 -0.3

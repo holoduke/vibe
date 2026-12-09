@@ -107,7 +107,7 @@ const Site kSites[] = {
     { "assets/church/chapel.doors",      "chapel",   { 0.0f, 0.0f, 0.0f } },
     { "assets/tower/tower.doors",        "tower",    { 1768.0f, 66.0f, 4096.0f } },
     { "assets/hospital/hospital.doors",  "hospital", { 1799.0f, 66.0f, 3960.0f } },
-    { "assets/airfield/airfield.doors",  "airfield", { 1200.0f, 66.0f, -450.0f } },
+    { "assets/places/airfield/airfield.doors", "airfield", { 1200.0f, 66.0f, -450.0f } },
     { "assets/places/quarry/quarry.doors", "quarry",   { -420.0f, 92.0f, 390.0f } },
     { "assets/places/works_depot/depot.doors", "works_depot", { 1581.0f, 53.0f, 2025.0f } },
     { "assets/doors/castle.doors",      "castle_keep", { 0.0f, 0.0f, 0.0f } },       // (written by hand: the castle is built in code, game/level.cpp)
@@ -239,8 +239,11 @@ void VulkanEngine::wdoor_tick(float dt) {
             total += n;
         }
         // DESIGNS ON PLOTS (engine/place_package.h): each plot of a package hangs its design's doors, in its colours
-        for (const place_package::Package& pk : place_package::active()) {
-            if (pk.plots.empty()) continue;
+        for (const place_package::Record& rec : place_package::records()) {
+            if (!rec.doors) continue;                     // (only a package with designs' doors is opened for them)
+            const place_package::Package* pkp = place_package::open(rec.id);
+            if (!pkp || pkp->plots.empty()) continue;
+            const place_package::Package& pk = *pkp;
             const places::Place* pl = places::home().find(pk.id);
             if (!pl || !pl->has_at) continue;
             int n = 0;

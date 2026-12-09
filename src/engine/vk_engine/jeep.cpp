@@ -1643,7 +1643,7 @@ void VulkanEngine::jeep_feed_world() {
         }
     }
     // -- what stands near --
-    const size_t sig = wv_cols_.size() * 31u + world_.aabbs.size() + lane_rock_cols_.size() * 7u + airfield_colliders().size() * 13u + obj_cols_.size() * 19u;
+    const size_t sig = wv_cols_.size() * 31u + world_.aabbs.size() + lane_rock_cols_.size() * 7u + obj_cols_.size() * 19u + size_t(pkg_colliders_gen()) * 131u;
     if (glm::distance(p2, J.obst_centre) > 22.0f || sig != J.obst_sig) {
         CPU_SCOPE("+jeep-obst");
         J.obst_centre = p2; J.obst_sig = sig;
@@ -1658,7 +1658,7 @@ void VulkanEngine::jeep_feed_world() {
         };
         for (const auto& a : wv_cols_) take(a);
         for (const auto& a : world_.aabbs) take(a);
-        for (const auto& a : airfield_colliders()) take(a);        // (the airfield's buildings, fence and gate: airfield.cpp)
+        for (const auto& a : pkg_colliders()) take(a);             // (the place packages': package_stream.cpp)
         for (const auto& a : obj_cols_) take(a);                   // (object fields: objects.cpp)
         hw_rail_boxes(pos, reach, ob);
         // (the rock formations are in the physics world as their own surface: rock_formations_gpu.cpp)
@@ -1864,7 +1864,7 @@ void VulkanEngine::jeep_tick(InputFrame& in, float dt) {
                 }
             }
             p.y = world_ground_height(p.x, p.z, rt_.water_level, 9);
-            for (const auto& a : world_.aabbs)                    // (a slab it stands on: the apron)
+            for (const std::vector<collision::AABB>* set : { static_cast<const std::vector<collision::AABB>*>(&world_.aabbs), &pkg_colliders() }) for (const auto& a : *set)      // (a slab it stands on: the apron)
                 if (p.x > a.min.x && p.x < a.max.x && p.z > a.min.z && p.z < a.max.z && a.max.y > p.y && a.max.y < p.y + 1.0f) p.y = a.max.y;
             car_settle(*jeep_all_[i], p, yaw);        // (on its four wheels: the bay may slope)
             if (static const bool lo = std::getenv("VIBE_LOG_OVERLAP") != nullptr; lo) log::infof("[overlap] player car %zu put in its bay at (%.1f, %.1f) at frame %d%s", i, p.x, p.z, int(frame_number_), vspace_free(p, -yaw, 2.6f, 1.1f) ? "" : " - NOT FREE");
@@ -5732,6 +5732,7 @@ void VulkanEngine::cars_collide(float dt) {
             };
             for (const auto& a : wv_cols_) if (in(a)) { blocked = true; break; }
             if (!blocked) for (const auto& a : world_.aabbs) if (in(a)) { blocked = true; break; }
+            if (!blocked) for (const auto& a : pkg_colliders()) if (in(a)) { blocked = true; break; }
         }
         if (blocked) { S.v = glm::vec2(0.0f); S.w = 0.0f; p1 = p0; }
         p1.y += surface(p1.x, p1.z) - surface(p0.x, p0.z);

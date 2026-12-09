@@ -347,7 +347,7 @@ inline float height_globe(float a, glm::vec2 hp, const glm::dvec3& G, float wl) 
 inline thread_local bool t_no_station = false;       // (world_ground_without_station: the land before the roadside places)
 inline thread_local bool t_drawn = false;            // (world_drawn_ground_height: the `unseen` shapes left out, as the shader has them)
 inline float stamps(float h, glm::vec2 wp) {
-    static const places::Registry& PL = places::home();
+    const places::Registry& PL = places::home();      // (asked each time: the registry is swapped when a package arrives - world_places.h home_add)
     // (the callers' switches, as tags: "the land as it was before the roadside places" - the
     //  highway plans its route on it - and "without the dip under the paving")
     static const uint32_t roadside = PL.tag("roadside"), paving = PL.tag("paving");
@@ -367,7 +367,7 @@ inline float forest(glm::vec2 wp, float h, float ny, float wl) {
     m += (noise(wp * 0.00013f + glm::vec2(41.0f)) - 0.5f) * 0.35f;
     // (no woods on the level's places - the station, the tower, the airfield, the launch site were
     //  named here: assets/world/home.places `woods`, places::Registry::woods; the shader: wm_level_woods)
-    static const places::Registry& PL = places::home();
+    const places::Registry& PL = places::home();      // (asked each time: the registry is swapped when a package arrives - world_places.h home_add)
     return band * PL.woods(wp.x, wp.y) * sstep(0.37f, 0.53f, m);
 }
 inline float forest_globe(glm::vec2 hp, const glm::dvec3& G, float h, float ny, float wl) {

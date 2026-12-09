@@ -1,0 +1,14 @@
+# THE ROAD WORKS DEPOT's road (engine/place_roads.h; until 2026-12-09 a block of highway.cpp build_south_highway with
+# its numbers in engine/works_depot.h): two narrow lanes from the south highway square off it to the east and down to
+# the depot's gate, the middle of its plot's west edge, entered heading east. The repair teams drive it: they ask for
+# `works_depot/access` (highway::road_line).
+road access
+  from south
+  reach 80
+  width 6
+  chainage 75000
+  leave 1491 2025
+  square 7 20 30
+  via 1533 2025
+  arrive 1545 53.06 2025
+  ease 3 9

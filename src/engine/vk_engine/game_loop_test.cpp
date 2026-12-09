@@ -283,7 +283,7 @@ void VulkanEngine::loop_test_input(InputFrame& in, float frame_dt, bool autodemo
                     for (const glm::vec2& q : pts) {
                         const float top = glm::mix(p.h0, p.h1, glm::clamp((q.x - p.x0) / std::max(p.x1 - p.x0, 0.01f), 0.0f, 1.0f));
                         float stand = std::max(sample_terrain_height(q.x, q.y), sloped_pad_top(drive_pads_, q.x, q.y));      // (the player's floor: game_loop.cpp ground_at)
-                        const std::vector<collision::AABB>* sets[2] = { &world_.aabbs, &airfield_colliders() };
+                        const std::vector<collision::AABB>* sets[2] = { &world_.aabbs, &pkg_colliders() };      // (the airfield's are a place package's)
                         for (const std::vector<collision::AABB>* set : sets)
                             for (const collision::AABB& a : *set)
                                 if (q.x >= a.min.x && q.x <= a.max.x && q.y >= a.min.z && q.y <= a.max.z && a.max.y < top + 0.3f) stand = std::max(stand, a.max.y);

@@ -5,6 +5,8 @@
 vibe-place 2
 id shoreside
 version 1
+places shoreside.places
+roads shoreside.roads
 col street.col
 nav shoreside.nav
 

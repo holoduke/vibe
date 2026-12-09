@@ -8,6 +8,8 @@
 vibe-place 2
 id quarry
 version 1
+places quarry.places
+roads quarry.roads
 box plot -180 -40 90 90
 stream far  quarry_far.mesh read 8000 free 9000
 stream main quarry.mesh     read 1600 free 2100

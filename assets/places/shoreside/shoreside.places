@@ -1,0 +1,44 @@
+# The level-file blocks of the place package `shoreside` (engine/world_places.h; home coordinates): its outline, what it
+# asks of the rules round it, where its model stands, and its ground - laid when its `order` says, among all the
+# level's shapes (they stood in assets/world/home.places until 2026-12-09).
+
+
+# SHORESIDE: the residential quarter between the south highway and the coast, half way from the
+# interchange to the tower (engine/residential.h - keep kOrigin and kBox in step; its model:
+# tools/residential/make_shoreside.py). One terrace on the coastal bench; toward the highway,
+# west, where its road comes down the slope, the natural ground is back in 16 m.
+place shoreside
+  order 70
+  shape rect 1862 2655 1970 2775
+  clear rocks 10
+  clear props 4
+  clear trees 6
+  at 1916 48.5 2715
+  tag roadside
+  ground flat 48.5 blend 28 west 16
+  woods 8 30
+
+# ... and its car park's north end (2026-12-07, the owner: "make the parking lot above bigger"): the aisle runs on
+# 26 m north of the terrace's edge to a dead end (engine/residential.h kParkLength, make_shoreside.py PARK_END), on
+# the same level.
+place shoreside_park
+  order 80
+  shape rect 1932 2628 1954 2656
+  clear rocks 10
+  clear props 4
+  clear trees 6
+  ground flat 48.5 blend 20
+  woods 6 24
+
+# ... and under its streets and its car park the ground lies 40 cm lower (the asphalt and the
+# pavements cover it: nothing of the ground's relief or its plants comes up through them).
+place shoreside_paving
+  order 90
+  shape rect 1862 2677 1948 2687      # the north street, from the gate
+  shape rect 1884 2677 1894 2753      # the west street
+  shape rect 1938 2677 1948 2753      # the east street
+  shape rect 1884 2743 1948 2753      # the south street
+  shape rect 1934.8 2629.4 1951.2 2679  # the car park and its lane (to its north end since 2026-12-07)
+  tag roadside
+  tag paving
+  ground sink 0.40 feather -0.8 -0.3

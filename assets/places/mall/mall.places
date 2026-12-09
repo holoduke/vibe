@@ -3,6 +3,7 @@
 # line (x 1250) and the ramp to the south highway. One terrace at 70.5 m; toward the ramp (north and east) the
 # natural ground is back sooner. Its road comes in at the north-west corner (mall.roads).
 place mall
+  order 210
   shape rect 1272 1604 1428 1766
   clear rocks 10
   clear props 4
@@ -15,6 +16,7 @@ place mall
 # ... and under its paving the ground lies 40 cm lower (the plot is paved from edge to edge: nothing of the ground's
 # relief or its plants comes up through it).
 place mall_paving
+  order 220
   shape rect 1272.4 1604.4 1427.6 1765.6
   tag roadside
   tag paving

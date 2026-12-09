@@ -1,6 +1,7 @@
 # THE PLANE SPOTTERS' VIEWPOINT (a place package: engine/place_package.h; made by tools/spotting/make_spotting.py)
 # at the hill track's end on the saddle above the airfield: a gravel terrace at 98 m, the slope to the runway beyond its fence
 place spotting
+  order 230
   shape rect 1052.5 -198.0 1088.0 -165.5
   clear rocks 10
   clear props 3
@@ -11,6 +12,7 @@ place spotting
   woods 6 22
 # ... and under its gravel the ground lies 40 cm lower (no grass or clods through it)
 place spotting_paving
+  order 240
   shape rect 1052.9 -197.6 1087.6 -165.9
   tag roadside
   tag paving

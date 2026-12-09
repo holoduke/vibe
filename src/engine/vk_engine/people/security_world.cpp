@@ -203,7 +203,7 @@ bool VulkanEngine::offroad_solid(glm::vec3 p, float r) const {
     static std::vector<collision::AABB> near_boxes;
     static glm::vec3 near_at(1e9f);
     static size_t near_sig = 0;
-    const size_t sig = world_.aabbs.size() + wv_cols_.size() * 31u + airfield_colliders().size() * 13u + obj_cols_.size() * 19u;
+    const size_t sig = world_.aabbs.size() + wv_cols_.size() * 31u + obj_cols_.size() * 19u + size_t(pkg_colliders_gen()) * 131u;
     if (sig != near_sig || glm::distance(glm::vec2(p.x, p.z), glm::vec2(near_at.x, near_at.z)) > 80.0f) {
         near_sig = sig; near_at = p;
         near_boxes.clear();
@@ -211,8 +211,8 @@ bool VulkanEngine::offroad_solid(glm::vec3 p, float r) const {
             if (a.max.x > p.x - 260.0f && a.min.x < p.x + 260.0f && a.max.z > p.z - 260.0f && a.min.z < p.z + 260.0f) near_boxes.push_back(a);
         };
         for (const auto& a : world_.aabbs) take(a);
+        for (const auto& a : pkg_colliders()) take(a);
         for (const auto& a : wv_cols_) take(a);
-        for (const auto& a : airfield_colliders()) take(a);
         for (const auto& a : obj_cols_) take(a);
     }
     for (const auto& a : near_boxes) if (hit(a)) return true;
@@ -298,8 +298,8 @@ void VulkanEngine::security_tick(float dt) {
                 out.push_back(b);
             };
             for (const auto& a : world_.aabbs) take(a);
+            for (const auto& a : pkg_colliders()) take(a);
             for (const auto& a : wv_cols_) take(a);
-            for (const auto& a : airfield_colliders()) take(a);
             for (const auto& a : obj_cols_) take(a);
             std::vector<PhysicsWorld::OrientedBox> rails;
             hw_rail_boxes(c, half * 1.42f + 3.0f, rails);

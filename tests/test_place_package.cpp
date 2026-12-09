@@ -6,6 +6,7 @@
 #include "engine/world_places.h"
 #include "game/level.h"
 
+#include "home_level.h"
 #include <catch2/catch_test_macros.hpp>
 
 #include <cstdlib>
@@ -137,8 +138,7 @@ TEST_CASE("packages: the demo pavilion outside assets/ is whole and joins home's
     INFO(err);
     REQUIRE(loaded);
     CHECK(p.sealed());
-    std::ifstream in(VIBE_SOURCE_DIR "/assets/world/home.places");
-    std::stringstream ss; ss << in.rdbuf();
+    std::stringstream ss(test::home_level_text());
     places::Registry R;
     REQUIRE(R.parse(ss.str() + "\n" + place_package::level_text(p), &err));
     const places::Place* pl = R.find("demo_pavilion");

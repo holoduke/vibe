@@ -9111,7 +9111,7 @@ A package is a folder `assets/places/<id>/` (shipped), `cache:places/<id>/` (fet
 | `place.pkg` | the manifest: what the package holds, what is drawn at which distance, its materials | below |
 | `<x>.places` | **the ground**: the place's outline, what it asks of the rules round it (`clear rocks 10`), where its model stands (`at`), and the shapes it lays over the procedural terrain (`ground flat / slope / sink`, `woods`) | `engine/world_places.h`; home coordinates |
 | `<x>.mesh` | models: groups `mesh <set>.<material>[@<metres>] <triangles>` then corners `x y z nx ny nz u v`, from the place's `at` (x east, y up, z south) | `game/level.h load_mesh_groups` |
-| `<x>.col` | the sidecar, from the place's `at`: `box x0 y0 z0 x1 y1 z1` (solid), `light x y z` (a lamp at night), `lightin x y z [strength]` (a lamp inside, day and night), `shelter x0 z0 x1 z1 top [clear]` (a roof: no rain or snow under it), `pad x0 z0 x1 z1 h0 h1` (paving cars drive and stand on), `bay x y z yaw toward` (a parking bay; `toward` 0 the far rows .. 1 by the doors), `nograss x0 z0 x1 z1`, `planter` / `pot` / `plant` (`engine/garden.h`), `deck` (a walk: `engine/ground_cover.h`). Lines it does not know are skipped (a script may write notes: `building`, `gate`) | |
+| `<x>.col` | the sidecar, from the place's `at`: `box x0 y0 z0 x1 y1 z1` (solid), `light x y z` (a lamp at night), `lightin x y z [strength]` (a lamp inside, day and night), `shelter x0 z0 x1 z1 top [clear]` (a roof: no rain or snow under it), `pad x0 z0 x1 z1 h0 h1` (paving cars drive and stand on), `bay x y z yaw toward` (a parking bay; `toward` 0 the far rows .. 1 by the doors), `nograss x0 z0 x1 z1`, `planter` / `pot` / `plant` (`engine/garden.h`), `deck` (a walk: `engine/ground_cover.h`), `zone <set> x0 y0 z0 x1 y1 z1 <m>` (that set's groups are drawn only within <m> of that box). Lines it does not know are skipped (a script may write notes: `building`, `gate`) | |
 | `<x>.roads` | its roads into the network: `road <name>`, `width <m>`, `leave <x> <z>` (the main road's point nearest this: a T), `via <x> <z>` .., `arrive <x> <y> <z>` (the gate, at that height), `end <m>` (paving takes over there, that wide) | `engine/place_roads.h`; home coordinates |
 | `<x>.nav` | where people sit, stand and walk (kept; a package's people need an NPC site, see "not data yet") | |
 
@@ -9136,7 +9136,7 @@ parked take <far> <near> with <stream>
                                   the game's car models on the sidecar's bays (the share taken: far rows .. by the doors)
 roomlights <fade0> <fade1> [from <box>] [night]
                                   the sidecar's `lightin` lamps while the nearest level is drawn (`night`: only at night, as lanterns within fade1)
-material <name> <slot> <r> <g> <b> [tile <m>] [glow <r> <g> <b>] [own <r> <g> <b>] [day] [nolod]
+material <name> <slot> <r> <g> <b> [tile <m>] [glow <r> <g> <b>] [own <r> <g> <b>] [day] [nolod] [near <m>] [blast] [point <k>]
          [night window <r> <g> <b> | room <r> <g> <b> | lamp <off> <on>]
 design <name> model <file> col <file> [rooms <file>] [doors <file>]
 plot <design> <mirror 0|1> <colours> <quarter turns> <x> <y> <z> [<number>]
@@ -9306,7 +9306,7 @@ measurably (12.37 s both). The terrace seen from 40 m and from 870 m: 6.83 / 9.8
 - A package's road is built at start-up with the network (two junction records each).
 - Places are drawn in home's chart only.
 
-### The packed index and lazy sidecars: the plan (not built)
+### The packed index and lazy sidecars: the plan (BUILT the same day: "Step F" below)
 
 Asked for after step 2; left as a plan because it does not stay simple. What it takes, in order:
 1. **One file, `cache:places.index`**, written by `vibe_placepack --index <places folder>` (and by the game when it
@@ -9407,8 +9407,8 @@ bays), other individual cars - 18 where there were 20. `VIBE_NO_SHORESIDE` no lo
 means no road, no residents, no guests' cars): that is `VIBE_NO_PLACE=shoreside`. `VIBE_LOG_SHORESIDE`,
 `VIBE_SHORESIDE_LOD`, `VIBE_SHORESIDE_NO_ROOMS`, `VIBE_SHORESIDE_NO_CARS`, `VIBE_RESI_FRAME_LODS` are gone:
 `VIBE_LOG_PLACE`, `VIBE_PLACE_LOD` / `VIBE_PLACE_PLOT_LOD`, `VIBE_PLACE_NO_DETAIL`, `VIBE_PLACE_NO_CARS`.
-`assets/world/home.server.level` (a dump of the game, `VIBE_DUMP_LEVEL`) still names the old `.nav` paths of this and
-the earlier packages: write it again before the headless server is used.
+`assets/world/home.server.level` (a dump of the game, `VIBE_DUMP_LEVEL`) named the old `.nav` paths of this and
+the earlier packages until it was written again the same day ("Step G" below).
 **Measured** (RTX 4080, 1280 x 720, `gpu-passes` sum, the median of the last 12 lines, people and traffic ON, 13:00 -
 the night view 22:00 -, origin/main 31fa8380 against the package, one run each but the 600 m view twice; another
 agent's runs shared the machine). The log's counts are the same: 15 whole houses, 2 plain, props of 17, rooms of 7
@@ -9431,3 +9431,268 @@ drawn list and are cut by their own distance (`@110`) in the renderer, where the
 plots. (3) The colour sets' door paints are still `doors.cpp paint_of`. (4) `VIBE_TEST_RESI_WALK` was not run in the
 game after the move (the unit test `[resi][walk]` walks every design against the package's sidecars and passes).
 
+
+### Step 4: the last hand-written loaders - the power station, the airfield, the station's fine detail (2026-12-09, agent "pkgd")
+
+After this step no place has a streaming state machine of its own: `grep "_poll()"` under `places/` finds the one
+loader, and what is not a place (the roads' object fields, the power lines' wires, the shop's goods). Patch pkg_5_c.
+
+**Three general features came with it** (specification above; `place_package.h`):
+- a material's **`near <m>`**: its groups are fine detail, drawn only that near; a group of it wider than 256 m is
+  cut into 128 m tiles by the reading worker (`package_stream.cpp p_cut_tiles`) - a fence round an airfield, the
+  furniture of every room: one group a material spans the whole place, a tile is left out by its own distance. Such
+  groups are not in a far stand-in (`vibe_placepack` reads the word too);
+- a material's **`blast`**: its triangles stop a falling bomb while its file is in (`engine/blast_solids.h`; taken
+  out again when the file is given back), and **`point <k>`**: an obstruction light's glow sprite;
+- a sidecar's **`zone <set> x0 y0 z0 x1 y1 z1 <m>`**: the groups of that set are drawn - and traced - only within
+  that distance of that box, out 15 % beyond. (A `detail` line needs a file of its own and a level under it; a zone
+  is a part of a file, any number of them.)
+`VulkanEngine::place_colliders(id)` gives a package's own colliders, `place_drawn_near(id)` whether its nearest
+level is drawn - for a place's behaviour code.
+
+| was code | is data |
+|---|---|
+| `power_poll` (Out - Reading - Building - In, 1.5 / 1.9 km), the far model made on the first frame | `assets/places/power_station/place.pkg`: `stream far station_far.mesh read 14000 ..` (its author's far model, 2 134 triangles), `stream main .. read 1500 free 1900`, two levels |
+| `kPMats` for the station, the floodlights' four-fold glow, `p_lamp_r`'s point lamp | `material` lines (`night lamp 4 4`, `point 0.6`); the table stays in `power_station.cpp` for the LINES' towers only |
+| the station's colliders, floodlights, lamps under roofs, roofs in `power_init`; the plot's slab as a pad and a no-grass box from `power_station.h` half sizes | the sidecar (`pad`, `nograss` and a roof's sixth number now written by `make_station.py`), `roomlights 110 150 night` |
+| `airfield_poll` (2.6 / 3.3 km), its far stand-in made in the game at every start from the 36 MB model | `assets/places/airfield/`: `airfield_far.mesh` (29 239 triangles, `vibe_placepack .. --far 3300`), three files in the near level (`airfield.mesh`, `vehicles.mesh`, `taxi_marks.mesh`) |
+| `kAfMats` (116), `af_draw_dist` (which materials are drawn only near) and the 128 m tiles cut in the loader, `af_blast_shell`, the lamps' glow | `material` lines with `near 260 / 320 / 450 / 650`, `blast`, `night lamp 4 4` |
+| `airfield_colliders()` and its lines in jeep, props, medic, security (twice), roadside_break, air_combat, pilot, the walk test | the sidecars' `box` and `pad` lines in the level's colliders, as every package's |
+| `airfield_lamps_near` (the field's), `airfield_room_lights` (110 - 150 m) | `light` lines, `roomlights 110 150` |
+| the field's box for distances (`kFieldBox`) | `box plot -1100 -175 315 200` |
+| `stdet_poll`'s model half (170 / 230 m), the zones by distance, `stdet_parts` | `assets/places/service_station/`: one level, `stream detail detail.mesh read 170 free 230`, the sidecar's ten `zone` lines |
+| the detail's 33 materials out of `rocket.cpp kMats` | `material` lines |
+
+**Stayed code**, hooked by the place's id: the power station's steam, the aviation lights' glow from far, the
+gate's booms, where the lines leave (`tower`, `beacon`, `gate`, `line` of its sidecar; `power_station.cpp` is 240
+lines, 90 of them the lines' material table), its road (a least-cost way: step E), its people. The airfield's
+aircraft - stands (`jet`, `jetlift`), the based patrol, gear, exhaust -, its taxi ways (`assets/airfield/taxi.net`,
+which with `jetgear.*`, `vehicles.spots` and `tex/` stays in `assets/airfield/`: they are the aircraft's and the
+game's vehicles', not the place's model), and THE ROAD'S LAST STRETCH to the coast road: a mesh the game lays on
+the ground as it is drawn, at the junction's own height - a model file cannot hold it; it is two small parts of
+`airfield.cpp`, on the card while the field is within 2.6 km. The station's jukebox and radio (`sound` lines).
+The service station's OWN model (`assets/gasstation`, 43 MB) is still the level's, read at start-up by
+`rocket.cpp place_gasstation` - as the launch site, the pavilion, the officers' houses, the tower, the hospital and
+the chapel are: they have no state machine to remove, but they are places named in code and read at start-up
+(the next step for "no place in the engine": each a package with a far stand-in; the tower's lifts, the hospital's
+ambulances, the pumps and the shop's goods stay behaviour by id).
+**Changed on purpose**: `VIBE_NO_AIRFIELD` / `VIBE_NO_POWER` no longer take the model away (`VIBE_NO_PLACE=airfield`
+/ `power_station`); `VIBE_AIRFIELD_LOD`, `VIBE_NO_FAR_STANDIN`, `VIBE_POWER_FAR_ONLY`, `VIBE_NO_STATION_DETAIL`,
+`VIBE_STATION_DETAIL_ALL` are gone (`VIBE_PLACE_LOD=<id>:<n>`; level 0 forced also shows every zone). The power
+station's far model is read within 14 km (it was always there). Near-only parts of the airfield are cut by the
+renderer's own distance test (`part_far_cut`, no slack) where the old loader took them off the drawn list with
+15 % slack.
+
+**Measured** (RTX 4080, 1280 x 720, `gpu-passes` sum, the median of the last 12 lines, people and traffic ON, 13:00 -
+night 22:00 -, origin/main e7f2ccd9 against the packages, one run each; another agent's runs shared the machine).
+Pictures `build/trshot/pkg_5_<place>_<view>.png` with `_before` twins: the same but for what moves (grass, trees,
+steam, people - mean difference 0.4 - 5 of 765 a pixel; 16 - 18 where the grass in the wind fills the view).
+
+| view | loader in code | package |
+|---|---|---|
+| power station, at the gate (1765, 32, -3500) | 4.54 | 4.48 |
+| the same at night | 5.06 | 4.97 |
+| power station from 2.4 km, 190 m up: the far model | 6.16 | 6.22 |
+| airfield, on the apron before the hangar (1180, 67.8, -480) | 5.88 | 5.94 |
+| the same at night | 6.14 | 6.30 |
+| airfield from 350 m, 45 m up | 6.47 | 6.45 |
+| airfield from 3.5 km, 330 m up: the far stand-in (two runs each: the runs differ more than the builds) | 8.52, 9.02 | 8.88, 8.68 |
+| in the station's diner (1601, 43.5, 535) | 8.11 | 8.07 |
+| the same at night | 9.38 | 9.42 |
+| the station from 125 m | 7.93 | 7.94 |
+
+Start-up: the nine packages' sidecars and the index in 10.7 ms; the airfield's 36 MB model is no longer read at
+start-up for its far stand-in (a worker's second, not the frame thread's).
+**Not verified**: a bomb on the hangar's roof in the game (the unit test of `blast_solids` passes; the loader now
+feeds it); the jukebox by ear; the Blender scripts were edited for the new folders and sidecar lines but not run.
+
+### Step D: the ground's order key; a package's ground blocks in its own folder (2026-12-09, agent "pkgd")
+
+A ground shape is laid over what the shapes before it made (a paving's sink on its terrace, the beach's sand on the
+quarter's bench above it), so their SEQUENCE is part of the level. It was the position of the block in
+`home.places` - which is why the beach's, Shoreside's, the depot's, the quarry's, the airfield's and the power
+station's blocks had to stay there when their places became packages. Now a place says it: **`order <n>`**
+(`engine/world_places.h`; lower first, 0 when not given, the same number: as written - a package's blocks after
+the level's own, packages by id). `Registry::parse` sorts the shapes by it (a stable sort), and the shader's list
+(`fill_gpu`) is in the same sequence: what the GPU is given is what the CPU walks.
+
+- Every block of home's level with a `ground` or `woods` line has a key, in steps of ten in the sequence it had
+  (10 .. 240): a new place takes a number of its own, one that must lie ON another's ground a higher one.
+- Moved out of `assets/world/home.places` into their packages (`places <file>` in each manifest):
+  `assets/places/beach/beach.places` (beach, beach_shore, beach_stairway), `shoreside/shoreside.places`
+  (shoreside, shoreside_park, shoreside_paving), `works_depot/depot.places`, `quarry/quarry.places` (quarry,
+  quarry_ground), `power_station/station.places`, `airfield/airfield.places` (airfield, airfield_terrace,
+  airfield_paving). `home.places` keeps the level's own fifteen places (the castle, the station, the launch site,
+  the tower and hospital, the substations, the race track).
+- **Changed on purpose**: `VIBE_NO_PLACE=<id>` now takes such a package's ground and claims away with it (as it
+  always did for the shopping centre's): "the package is not there at all".
+- **Tests** (`[places][order]`, `tests/home_level.h`): the three shapes of a terrace, its paving and an overlapping
+  bench give the same ground and the same shader list in all six file orders; home's level with its packages read
+  in the opposite order gives the same shapes in the same sequence; and THE GROUND ITSELF is pinned: the ground, the
+  ground as drawn and the woods at 23 750 points over every shape's box, to the millimetre, as one number taken
+  from origin/main e7f2ccd9 before anything moved (2073456741266315749) - it is the same after. The tests that read
+  `home.places` (`[places]`, `[beach]`, `[resi]`, `[package]`) read home's level with its packages now
+  (`test::home_level_text`).
+- **Pictures**: `build/trshot/pkg_5_ground_<beach|depot|airfield|power|quarry|mall>.png`, `_before` twins and
+  `_diff` (the difference x 8): a terrace edge of each. What the difference pictures show is the grass and the trees in the wind (mean difference 14 - 38 of 765 where plants fill the view): two runs of ONE build differ as much, so the pictures say "nothing structural moved" and no more - the proof that the ground is the same is the pinned number above.
+
+### Step E: roads by name, every package's road as data (2026-12-09, agent "pkgd")
+
+**Roads by name** (`engine/highway.h road_line(id)`, `road_id(line)`, `road_print(line)`): every road has a stable
+id - `course`, `castle_lane`, `south`, `tower`, `hospital` for the level's own, `<package>/<road>` for a
+package's (`works_depot/access`, `shoreside/access`, `quarry/haul`, `power_station/access`, `mall/access`). A line's
+NUMBER is an accident of the order roads are built in (the shopping centre's and the power station's swapped in
+this step: nobody saw it). `depot_road_line()` and its like are kept for their callers and answer from the same
+variables. The log lists them: `[highway] road <id> line n, points, metres, print` - the print is the road's
+points and metres as one number: the same number, the same road.
+
+**The roads file** (`engine/place_roads.h`, the syntax is there; tests `[pkglevels]` "a roads file") now says:
+`from course | south` (the road it leaves), `reach`, `square <m> <m> [<m>]` (its first points square off the
+parent), `ease`, `chainage` (where its metres start: what stands along a road is placed by its metres, so with a
+number of its own a road keeps its furniture when other packages come and go - a road without one still gets
+170 000 + 4 000 x its place among those; roads are built in the order of their chainage), `surface dirt`, and a
+SEARCHED plan: `search grade`, `water`, `avoid rect | disc`, `bends`, `profile clear / smooth / grade / pin
+[again] [level]` - the cheapest way over the land between the points, its surface the land's own held to a grade.
+
+| was code | is data |
+|---|---|
+| `build_quarry_road` (130 lines: the dynamic programme over 40 m stations, the yard, the castle and its car park to keep out of, the 10 % rule, level over water) | `assets/places/quarry/quarry.roads`: `road haul`, `surface dirt`, `search grade 0.06`, `water 1.0 4000`, three `avoid` lines, `profile .. grade 0.10 pin 26 level` |
+| `build_power_road` (110 lines, the same programme leg by leg) and `power_station.h kRoadFrom / kRoadVia` | `assets/places/power_station/station.roads`: five `via`, `water 2.0 6000`, `water 5.0 300`, `profile .. grade 0.09 pin 30 again` |
+| Shoreside's block of `build_south_highway`, `residential.h kRoadFrom / kRoadVia` | `assets/places/shoreside/shoreside.roads`: `from south`, `square 7 22 40`, five `via`, `ease 3 9`, `chainage 70000` |
+| the depot's block of `build_south_highway`, `works_depot.h kRoadFrom` | `assets/places/works_depot/depot.roads`: `from south`, `square 7 20 30`, `chainage 75000` |
+
+One builder makes all of them (`highway.cpp build_data_roads(parent)`: the south highway's right after it, the
+course's after that). **The four roads are the same roads**: the game's log before and after has the same print for each - `shoreside/access` 2e9aff4eddb52bf5 (57 points, 210 m), `works_depot/access` a4ff0b8806901830 (19 points, 66 m), `quarry/haul` 5f6d8ec6d8c467e8 (457 points, 1 670 m), `power_station/access` 543dad3fdd1688de (567 points, 2 155 m) - and so have the course, the castle lane, the south highway, the tower's and the hospital's roads and `mall/access` (which is line 13 now and was 12: the power station's road is built before it, by chainage).
+**Stayed code**, by the road's id: which hook leaves a road out (`road_off`: `VIBE_NO_QUARRY_ROAD`, `VIBE_NO_POWER`,
+`VIBE_NO_SHORESIDE`, `VIBE_NO_WORKS_DEPOT`), and the JUNCTION RECORDS of these four - the haul road's dirt mouth
+and the bus stop by it, the three side mouths and the road-end records - which are made by the lines that made them
+before from variables the builder sets (the generic records of a package road would be the same for the three
+asphalt ones, but their place in the record list would change; a dirt mouth and "a bus stop 75 m along" are not
+statements of the format yet). The constants in `residential.h` / `works_depot.h` / `power_station.h` that other
+code reads (the gates, the guests' ways) stay; a test keeps the files in step with them (`[pkglevels]`).
+**Limits that stay**: every road is built at start-up with the network (two junction records each); a road can
+leave `course` or `south` only (any named road would do for the builder; the `south` case reads the highway's own
+stations, so a third parent needs its tangent rule looked at).
+
+**The highways themselves as streamed data, per sector - the plan (not built)**:
+1. BAKE, DON'T SEARCH: the course, the south highway, the interchange's ramps, the castle lane and the tracks are
+   FOUND at every start (dynamic programmes over the land). A tool (`vibe_roadpack`, the game's own builders run
+   once) writes each as a file: id, chainage base, width class, points with heights, flyover and ramp flags, its
+   bridges' spans, its junction records. Start-up reads lines; the search becomes an author's step.
+2. CUT BY SECTOR: each road's line is cut at the borders of the level-12 sectors (2.4 km, `engine/sector.h`) into
+   segments, a file a sector (`roads/<sector>.roads`: road id, chainage range, points; one point of overlap).
+3. THE SKELETON, WHOLE AND SMALL: one packed file for the level - per road its id, length, the sectors it runs
+   through in order, its junctions as (road, chainage) pairs, a height every 32 m. Route planning (traffic, the
+   repair teams, a sat-nav) and the far ground rule read only this; it is kilobytes for hundreds of kilometres.
+4. THE API BY ID AND CHAINAGE: `nearest`, `line_at`, the furniture, the traffic and the network protocol speak
+   (road id, metres) - step E's ids are the first half; line numbers go (`line_points(int)` has 40 callers).
+5. STREAMING: `highway::` holds the segments of the sectors within reach (the place index's own rule: a sector's
+   records in, a worker reads the file, the frame thread swaps); what leaves is given back.
+6. THE GPU'S ROAD FIELD (one road a 4 m texel, baked once for the whole level today) becomes a window round the
+   camera, re-baked a sector at a time when one arrives; the junction records (32 in a uniform block) become a
+   list a sector, looked up by cell - the same change as the ground shapes' (`wm_stamps` into a storage buffer).
+7. THE GROUND RULE: a road cuts its shelf into the land for every thread at any time (far traffic, the server).
+   Loaded sectors answer exactly; the others from the skeleton's 32 m heights - so collision is before the
+   picture there too, and the server loads the sectors its agents are in.
+8. AGENTS: cars in loaded sectors drive the geometry; in the others they move along the skeleton by chainage
+   (no steering), and are handed over at the border - this is the agent numbering by sector of "Limits".
+9. ORDER OF WORK: (a) bake and load (no behaviour changes; start-up loses the search), (b) ids and chainage
+   everywhere, (c) segments and streaming with the CPU side only, (d) the GPU window and junction lists.
+10. TO MEASURE FIRST: what the search costs at start-up today, the field's bake time per sector, memory per km;
+    RISKS: a junction on a sector border (it belongs to the sector of its node), float precision in far charts
+    (segments in sector-local coordinates), and that the interchange's ramps are made relative to two parents.
+
+### Step F: the packed index, lazy sidecars, colliders of their own, a package that arrives (2026-12-09, agent "pkgd")
+
+What "The packed index and lazy sidecars: the plan" above asked for, built:
+
+- **A record a package** (`place_package::Record`, `records()`): id, version, folder, its plot when the manifest
+  gives one, its reach, whether it has doors to hang, and the TEXT of its places file and its roads file. Start-up
+  works from records alone: the level's registry (`world_places.cpp home()`), the road network
+  (`highway.cpp read_road_defs`) and the loader's slots and its index by sector (`pkg_slot_add`).
+- **One file for a folder of packages**: `<folder>/places.index`, written by **`vibe_placepack --index <folder>`**
+  (a head line; per package a line of numbers and its two texts as they are). A game that finds it reads that one
+  file and opens NO package's folder at start-up. A folder without it is scanned as before - home's own nine
+  packages are (they are working copies being authored; `assets/places/places.index` is not shipped by this step:
+  a release's staging should write it). `VIBE_PLACE_INDEX=0`: never used. A manifest whose version differs from
+  the index's says so in the log when it is opened.
+- **A manifest is opened when it is first wanted** (`place_package::open(id)`, any thread, kept): by the worker
+  that reads the package's sidecar, or by the place's own code (`open("airfield")`). `active()` - every package
+  opened - is left for nobody in the engine.
+- **Sidecars are lazy** (`package_stream.cpp p_side_read` on a worker, `pkg_side_apply` on the frame thread): read
+  when the eye first comes within the package's reach. The packages within reach of where the game BEGINS are
+  read at start-up as before - they are solid before the first frame and their planting is there for the first
+  planting. What arrives late: roofs and pads (read every frame), no-grass and mown boxes (the grass picks them up),
+  beds, walks, lamps, zones, bays and their parked cars - and PLANTING, which asks for a replant
+  (`veg_replant_request_`: the home vegetation is planted again in the background; a pre-baked form would avoid
+  that - not built). Not given back when the eye leaves: a sidecar's lists stay (kilobytes).
+- **The packages' colliders are a set of their own** (`pkg_colliders()`, `pkg_colliders_gen()`): not in the
+  level's list any more (whose tail is the vegetation's and is written again at every replant - nothing could be
+  added late). Asked wherever the level's list is asked for what is solid: the walker's near set (`props.cpp`),
+  the cars' obstacles and bays (`jeep.cpp`), getting in and out (`car_entry.cpp`), the medics and the security
+  cars, the aircraft (`pilot.cpp`, `air_combat.cpp`), the roadside's breakables, the walk tests; and the physics
+  has them as a static group of their own (`PhysicsWorld::kStaticPlaces`), made again when the set changes.
+  NOT asked (they read the level's list only): the rock formations' keep-out (a package's `clear rocks` claim does
+  that), glass sheets resting on thin boxes (`glass.cpp`), the race track's and tyre walls' own boxes.
+- **A package that arrives while the game runs** (`VulkanEngine::pkg_stream_arrive(folder)`; hook
+  `VIBE_TEST_PLACE_ARRIVE=<frame>:<folder>`): a record is made and mounted; `places::home_add` parses the whole
+  level again with its blocks and SWAPS the registry (`home()` answers with the new one; the old stays alive for a
+  thread in mid-query; the hot paths no longer keep a static reference); the boxes of its ground shapes are told
+  to the baked ground and the patch terrain's bounds (`regions_box_changed`), the grass (`wv_nf_invalidate`) and
+  the woods' cells (`wv_ground_changed`); a slot and an index record are made. Its sidecar and models then come
+  as any package's. NOT taken late: its ROADS (the network is built once), its people (`nav`), its doors.
+
+**Measured** (RTX 4080, 1280 x 720, one run each, people and traffic ON, `VIBE_LOG_PLACE_COST=1`; the 5 000 are
+REAL packages ON DISK - `tools/place_pkg/make_bench.pl <folder> 5000 60` writes them: a manifest of two levels and
+twelve materials, a places file with a ground shape, a sidecar of 40 colliders, lamps, a roof, a pad, two small
+models; 129 MB, 25 000 files - given to the game with `VIBE_PLACE_PACKAGES=<folder>`; their packed index is 1.2 MB):
+
+| | home's 9 packages | + 5 000 on disk, packed index | + 5 000 on disk, no index (`VIBE_PLACE_INDEX=0`) |
+|---|---|---|---|
+| records made and the level's registry parsed and indexed (`[places] .. read and indexed`) | 15 ms | 136 ms (5 034 places) | 4 173 ms |
+| manifests read at start-up | 9 | 23 (home's, and the 14 within reach of the level's origin) | 5 009 |
+| slots, the loader's index by sector, the first sidecars | 12 ms | 57 ms | 71 ms |
+| the "world" stage of start-up (`[boot]`; the other stages - shaders, textures - vary more between runs than this) | +9.0 s | +7.2 s | +12.3 s |
+| the loader on the frame thread, a frame (the mall's car park: 9 within reach) | 3 - 6 us | 6 - 8 us | 4 - 7 us |
+| GPU sum, the same view | 12.53 ms | 12.22 ms | 11.66 ms |
+
+With the index nothing of a far package is opened: 5 000 packages cost 0.12 s of start-up (the one file read, their
+5 000 ground blocks parsed and indexed - 24 us a package) where reading their folders costs 4.2 s; a frame costs
+what is within reach. **Among the far packages** (7.6 km west of home, 420 m up; `build/trshot/pkg_5_f_far.png`):
+36 sidecars were read when the player was set down there, 37 packages within reach, their far models in 0.5 s, the
+loader 6 - 8 us a frame, GPU sum 8.24 ms. **A package that arrives** (`VIBE_TEST_PLACE_ARRIVE=900:<folder>`, the
+player 120 m from where it lands; `pkg_5_f_arrive.png`): 1.5 ms on the frame thread for the record, the level's
+registry parsed again (35 places) and swapped, its shape's box told; then its sidecar, far and near models came in
+within the next frames (0.02 s each) and it was drawn. NOT measured: an arrival into a level of 5 000 (the registry's
+re-parse is then the 0.1 s above, on the frame thread as written - it belongs on a worker before that is used).
+**Seen and not solved here**: 19.5 km from home the chart is no longer home's, and no place is active there at all
+(the existing limit "places are drawn in home's chart only" - a package that far out is indexed and never drawn);
+with 5 000 ground shapes the shader's list of 40 holds the nearest only (the log says so: the next step).
+**Also fixed on the way**: `Registry::find` and the two-places-of-one-name check walked every place (12 million
+comparisons for 5 000): a map and a set.
+
+
+**What is still between this and a planet filled with data on demand** (the owner asked; the answer is: not yet):
+- the shader's ground shapes are a list of 40 walked at every height (`wm_stamps`) - with more places near than
+  fit, the farthest are flat on the GPU only. The next step, on purpose not in this round: the shapes in a
+  storage buffer, looked up by cell.
+- the level's REGISTRY holds every place of the level in memory and is parsed whole at start-up (50 ms for 5 000)
+  and again for an arrival: for millions of places it must be by sector too (records of the sectors near, as the
+  index's), with the claims' grid and the ground grid made a sector at a time.
+- roads: built at start-up, searched, junction records in a uniform block (the plan above).
+- places are drawn in home's chart only; coordinates are home's (a package far out on the planet needs its place
+  in sector-local coordinates - `engine/sector.h` has the address, nothing uses it for places yet).
+- people and traffic are numbered for the network in fixed tables (`npc::kMaxAgents`), a place's `nav` is read at
+  start-up; doors of designs on plots are hung at start-up.
+- the level's own places (the service station's model, the launch site, the pavilion, the houses, the tower, the
+  hospital, the chapel, the castle) are still code that reads models at start-up.
+
+### Step G: the server's level written again (2026-12-09, agent "pkgd")
+
+`assets/world/home.server.level` is the game's dump of today (`VIBE_DUMP_LEVEL`): the eleven sites' `.nav` paths
+are the packages' (`assets/places/<id>/..`). **It did not load**: a site's path went through the same word / name
+rule as a name does - every `_` came back a space - so `assets/places/works_depot/depot.nav` was looked for as
+"works depot" and the server stopped ("the level could not be built"). A path is written as it is now, a space as
+`%20` (`server/level.cpp path_word / path_name`; the round-trip test `[server]` has a path with a space and one
+with an underscore). `vibe_server assets/world/home.server.level 10 3`: 160 entities, three
+clients told, "the NPC world took 100 steps and is sane".

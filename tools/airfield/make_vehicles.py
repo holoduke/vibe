@@ -38,6 +38,7 @@ from mathutils.geometry import tessellate_polygon
 bpy.ops.wm.read_factory_settings(use_empty=True)
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 OUT = os.path.join(ROOT, 'assets', 'airfield')
+PKG = os.path.join(ROOT, 'assets', 'places', 'airfield')      # (vehicles.mesh / .col are the place package's)
 os.makedirs(OUT, exist_ok=True)
 TAU = 2.0 * math.pi
 
@@ -1139,13 +1140,13 @@ with open(os.path.join(OUT, 'jetgear.txt'), 'w') as f:
         f.write('axle %d %.4f %.4f %.4f %.4f\n' % (li, q.x, q.z, -q.y, r / js))
 print('JETGEAR', gtris, 'triangles')
 tris = sum(len(v) for v in groups.values()) // 3
-with open(os.path.join(OUT, 'vehicles.mesh'), 'w') as f:
+with open(os.path.join(PKG, 'vehicles.mesh'), 'w') as f:
     for g, v in groups.items():
         if not v: continue
         f.write('mesh %s %d\n' % (g, len(v) // 3))
         for p, n, uv in v:
             f.write('%.4f %.4f %.4f %.3f %.3f %.3f %.4f %.4f\n' % (p.x, p.z, -p.y, n.x, n.z, -n.y, uv[0], uv[1]))
-with open(os.path.join(OUT, 'vehicles.col'), 'w') as f:
+with open(os.path.join(PKG, 'vehicles.col'), 'w') as f:
     f.write('# vehicles.mesh: colliders - game space from the airfield\'s origin; jetlift: the parked aircraft on their gear (m)\n')
     f.write('jetlift %.3f\n' % JET_LIFT)
     for lo, hi in COLS:

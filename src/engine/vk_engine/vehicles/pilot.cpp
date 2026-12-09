@@ -315,7 +315,7 @@ void VulkanEngine::pilot_fly(SpacejetFlight& f, float dt) {
             return p.x > b.min.x && p.x < b.max.x && p.z > b.min.z && p.z < b.max.z && p.y > b.min.y && p.y < b.max.y;
         };
         for (const auto& b : world_.aabbs) if (inside(b)) { f.fm.crashed = true; break; }
-        if (!f.fm.crashed) for (const auto& b : airfield_colliders()) if (inside(b)) { f.fm.crashed = true; break; }
+        if (!f.fm.crashed) for (const auto& b : pkg_colliders()) if (inside(b)) { f.fm.crashed = true; break; }
         if (!f.fm.crashed && power_wire_hit(f.fm.pos, 3.0f)) f.fm.crashed = true;       // (a power line's conductors: power_lines.cpp)
     }
     air_after_fly(f, dt);       // (a belly's scrape, shot down: air_combat.cpp)

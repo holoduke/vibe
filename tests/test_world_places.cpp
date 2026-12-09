@@ -3,8 +3,10 @@
 #include "engine/quarry.h"
 #include "engine/terrain.h"
 
+#include "home_level.h"
 #include <catch2/catch_test_macros.hpp>
 
+#include <cmath>
 #include <fstream>
 #include <sstream>
 
@@ -117,10 +119,7 @@ static bool in_shoreside(float x, float z) {
 // Home's own file against the rules as they were typed into the code before it (rock_formations_gpu.cpp
 // keep_out, world_props.cpp excluded): the same answer everywhere, so no rock and no tuft has moved.
 TEST_CASE("places: home's file keeps the rocks and props where the code's lists kept them", "[places]") {
-    std::ifstream in(VIBE_SOURCE_DIR "/assets/world/home.places");
-    REQUIRE(in.good());
-    std::stringstream ss;
-    ss << in.rdbuf();
+    std::stringstream ss(test::home_level_text(false, "mall spotting"));      // (home.places and the place packages' own blocks: tests/home_level.h)
     Registry R;
     R.code_shape("airfield", [](float x, float z, float reach) { return airfield::clear_of(x, z, reach); });
     R.code_shape("quarry", [](float x, float z, float reach) { return quarry::clear_of(x, z, reach); });
@@ -296,10 +295,7 @@ TEST_CASE("places: a rough edge keeps the outline level and breaks the line of t
 
 // The terraces as they were typed into terrain.cpp (wm::pad, wm::tower) against home's file.
 TEST_CASE("places: home's ground shapes are the launch site's and the tower's terraces as the code had them", "[places]") {
-    std::ifstream in(VIBE_SOURCE_DIR "/assets/world/home.places");
-    REQUIRE(in.good());
-    std::stringstream ss;
-    ss << in.rdbuf();
+    std::stringstream ss(test::home_level_text());      // (home.places and the place packages' own blocks: tests/home_level.h)
     Registry R;
     std::string err;
     REQUIRE(R.parse(ss.str(), &err));
@@ -340,10 +336,7 @@ TEST_CASE("places: home's ground shapes are the launch site's and the tower's te
 // The airfield's ground as engine/airfield.h had it (ground: the terrace over three rectangles,
 // its rise, the dip under the paving) against the two places in home's file.
 TEST_CASE("places: home's file gives the airfield the ground the code gave it", "[places]") {
-    std::ifstream in(VIBE_SOURCE_DIR "/assets/world/home.places");
-    REQUIRE(in.good());
-    std::stringstream ss;
-    ss << in.rdbuf();
+    std::stringstream ss(test::home_level_text());      // (home.places and the place packages' own blocks: tests/home_level.h)
     Registry R;
     std::string err;
     REQUIRE(R.parse(ss.str(), &err));
@@ -405,10 +398,7 @@ TEST_CASE("places: home's file gives the airfield the ground the code gave it", 
 // The station's terrace (terrain.cpp wm::station) and the woods' clearings (wm::forest's four
 // lines) as the code had them, against home's file.
 TEST_CASE("places: home's file gives the station its ground and every place its clearing in the woods", "[places]") {
-    std::ifstream in(VIBE_SOURCE_DIR "/assets/world/home.places");
-    REQUIRE(in.good());
-    std::stringstream ss;
-    ss << in.rdbuf();
+    std::stringstream ss(test::home_level_text(false, "mall spotting"));      // (home.places and the place packages' own blocks: tests/home_level.h)
     Registry R;
     std::string err;
     REQUIRE(R.parse(ss.str(), &err));
@@ -492,10 +482,7 @@ TEST_CASE("places: a ground feature is a rule by name, where the file says and i
     REQUIRE(!R.parse("place a\n shape rect 0 0 1 1\n ground feature\n", &err));
 
     // home's quarry: the file's feature is the rule of engine/quarry.h, nothing else
-    std::ifstream in(VIBE_SOURCE_DIR "/assets/world/home.places");
-    REQUIRE(in.good());
-    std::stringstream ss;
-    ss << in.rdbuf();
+    std::stringstream ss(test::home_level_text());      // (home.places and the place packages' own blocks: tests/home_level.h)
     Registry H;
     REQUIRE(H.parse(ss.str(), &err));
     H.feature("quarry_pit", 1, [](float h, float x, float z) { return quarry::ground(h, x, z); });
@@ -509,4 +496,78 @@ TEST_CASE("places: a ground feature is a rule by name, where the file says and i
         changed += was != h ? 1 : 0;
     }
     REQUIRE(changed > 5000);
+}
+
+// THE ORDER KEY (2026-12-09). A ground shape is laid over what the shapes before it made, so their sequence is part of
+// the level. It used to be the file's position; with `order` a block may stand in any file - its package's own.
+TEST_CASE("places: `order` says when a shape is laid, wherever its block stands", "[places][order]") {
+    // a terrace, a paving's sink on it, a second terrace that overlaps: three results by sequence
+    const std::string a = "place terrace\n shape rect 0 0 100 100\n order 10\n ground flat 50 blend 20\n";
+    const std::string b = "place paving\n shape rect 20 20 80 80\n order 20\n ground sink 0.4 feather -0.8 -0.3\n";
+    const std::string c = "place bench\n shape rect 90 0 190 100\n order 30\n ground flat 60 blend 20\n";
+    const std::string orders[6] = { a + b + c, a + c + b, b + a + c, b + c + a, c + a + b, c + b + a };
+    Registry R0;
+    REQUIRE(R0.parse(orders[0]));
+    REQUIRE(std::abs(R0.ground(40.0f, 50.0f, 50.0f) - 49.6f) < 1e-4f);                    // (the sink on the terrace, not under it)
+    for (const std::string& t : orders) {
+        Registry R;
+        std::string err;
+        REQUIRE(R.parse(t, &err));
+        REQUIRE(R.stamps().size() == 3);
+        REQUIRE(R.all()[R.stamps()[0].place].id == "terrace"); REQUIRE(R.all()[R.stamps()[2].place].id == "bench");
+        for (float x = -30.0f; x < 220.0f; x += 7.0f)
+            for (float z = -30.0f; z < 130.0f; z += 7.0f) REQUIRE(R.ground(40.0f, x, z) == R0.ground(40.0f, x, z));
+        // (the shader's list is in the same sequence: what it is given is what the CPU walks)
+        GpuStamps g, g0;
+        R.fill_gpu(g, glm::vec2(0.0f)); R0.fill_gpu(g0, glm::vec2(0.0f));
+        REQUIRE(int(g.info.x) == 3);
+        for (int k = 0; k < 3; ++k) { REQUIRE(g.hb[k] == g0.hb[k]); REQUIRE(g.p0[k] == g0.p0[k]); REQUIRE(g.box[k] == g0.box[k]); }
+    }
+    // without keys: as written (the paving first is then under the terrace: gone)
+    Registry R;
+    REQUIRE(R.parse("place paving\n shape rect 20 20 80 80\n ground sink 0.4 feather -0.8 -0.3\nplace terrace\n shape rect 0 0 100 100\n ground flat 50 blend 20\n"));
+    REQUIRE(R.ground(40.0f, 50.0f, 50.0f) == 50.0f);
+    std::string err;
+    REQUIRE_FALSE(R.parse("place p\n shape disc 0 0 5\n order 1\n order 2\n", &err));
+    REQUIRE_FALSE(R.parse("place p\n shape disc 0 0 5\n order soon\n", &err));
+}
+
+namespace {
+// The ground and the woods of a registry over every shape's box, as one number (millimetres, FNV-1a).
+uint64_t ground_print(const Registry& R, size_t* points = nullptr) {
+    uint64_t hsh = 1469598103934665603ull;
+    size_t n = 0;
+    auto put = [&](float v) { const int32_t q = int32_t(std::lround(double(v) * 1000.0)); for (int k = 0; k < 4; ++k) { hsh ^= uint64_t((q >> (8 * k)) & 0xff); hsh *= 1099511628211ull; } };
+    for (const Stamp& s : R.stamps()) {
+        const float x0 = s.box.x - 2.0f, z0 = s.box.y - 2.0f, x1 = s.box.z + 2.0f, z1 = s.box.w + 2.0f;
+        for (int i = 0; i <= 24; ++i)
+            for (int j = 0; j <= 24; ++j) {
+                const float x = x0 + (x1 - x0) * float(i) / 24.0f, z = z0 + (z1 - z0) * float(j) / 24.0f;
+                const float h = 40.0f + 6.0f * std::sin(0.011f * x) + 5.0f * std::cos(0.013f * z);
+                put(R.ground(h, x, z)); put(R.ground(h, x, z, 0u, 0u, true)); put(R.woods(x, z));
+                ++n;
+            }
+    }
+    if (points) *points = n;
+    return hsh;
+}
+}  // namespace
+
+TEST_CASE("places: home's ground is what it was before the packages' blocks moved into their own files", "[places][order]") {
+    Registry R, Rr;
+    test::home_rules(R); test::home_rules(Rr);
+    std::string err;
+    REQUIRE(R.parse(test::home_level_text(false), &err));
+    REQUIRE(Rr.parse(test::home_level_text(true), &err));
+    // THE GROUND ITSELF: this number was taken from origin/main e7f2ccd9, where every block stood in
+    // assets/world/home.places in the file's order (the ground, the ground as drawn and the woods at 625 points over
+    // every shape's box, to the millimetre). A level designer who changes a shape on purpose writes the new number.
+    size_t n = 0;
+    const uint64_t print = ground_print(R, &n);
+    INFO("the ground's print over " << n << " points: " << print << "ull");
+    CHECK(print == 2073456741266315749ull);
+    // the files in the other order: the same shapes in the same sequence, the same ground
+    REQUIRE(R.stamps().size() == Rr.stamps().size());
+    for (size_t i = 0; i < R.stamps().size(); ++i) REQUIRE(R.all()[R.stamps()[i].place].id == Rr.all()[Rr.stamps()[i].place].id);
+    REQUIRE(ground_print(Rr) == print);
 }

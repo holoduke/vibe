@@ -1,0 +1,19 @@
+# SHORESIDE's road (engine/place_roads.h; until 2026-12-09 a block of highway.cpp build_south_highway with its numbers
+# in engine/residential.h): two narrow lanes from the south highway east off it and down the slope in a long S to the
+# quarter's gate - the west end of its north street, entered heading east. Some 18 m down over 215 m, eased at both
+# ends. The beach's guests drive it: they ask for `shoreside/access` (highway::road_line). Its chainage is the number
+# it has always had (what stands along it is placed by its metres).
+road access
+  from south
+  reach 80
+  width 6
+  chainage 70000
+  leave 1731 2575
+  square 7 22 40
+  via 1812 2566
+  via 1836 2605
+  via 1838 2640
+  via 1843 2666
+  via 1853 2681
+  arrive 1862 48.56 2682
+  ease 3 9

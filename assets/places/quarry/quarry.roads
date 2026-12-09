@@ -1,0 +1,20 @@
+# THE QUARRY'S HAUL ROAD (engine/place_roads.h; until 2026-12-09 highway.cpp build_quarry_road): a DIRT road from the
+# course's southern stretch through the hills to a corner 50 m east of the yard's gate, then west into the gate. Its
+# plan is SEARCHED: the cheapest way over the land, not through the yard and the pit, the castle's rock or the castle's
+# car park, round water (a dirt road has no bridge; where it must cross it is level from bank to bank). Nowhere
+# steeper than 10 %. The lorries drive it: they ask for `quarry/haul` (highway::road_line).
+road haul
+  from course
+  reach 100000
+  surface dirt
+  chainage 90000
+  leave -304.8 1913.9
+  search grade 0.06
+  water 1.0 4000
+  avoid rect -1000000 280 -320 580
+  avoid disc 0 0 140
+  avoid rect 70 294 156 376
+  via -290 390
+  arrive -340 92 390
+  bends 6 4 straight 30 60
+  profile clear 3.5 smooth 4 3 grade 0.10 pin 26 level

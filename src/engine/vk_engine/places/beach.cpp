@@ -48,7 +48,7 @@ void party_read(glm::vec3 base, std::vector<collision::AABB>& boxes);
 // The model itself is streamed by the one loader of all packages (package_stream.cpp); only the evening's moving
 // parts (party_dyn.mesh) are dressed here, by the same lines.
 const place_package::Package* beach_pkg() {
-    for (const place_package::Package& p : place_package::active()) if (p.id == "beach") return &p;
+    if (const place_package::Package* p = place_package::open("beach")) return p;
     return nullptr;
 }
 // Dresses a loaded group: material, uv tile, and its place in the world.

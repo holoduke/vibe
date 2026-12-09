@@ -3,8 +3,11 @@
 
 #include "engine/log.h"
 
+#include <cstdio>
 #include <cstdlib>
 #include <algorithm>
+#include <deque>
+#include <memory>
 #include <filesystem>
 #include <map>
 #include <mutex>
@@ -119,6 +122,9 @@ bool parse(std::string_view text, Package& out, std::string* error) {
                 else if (w == "own") { if (!(ls >> m.glow.x >> m.glow.y >> m.glow.z)) return fail("own <r> <g> <b>"); m.full = false; }
                 else if (w == "day") m.by_day = true;
                 else if (w == "nolod") m.nolod = true;
+                else if (w == "blast") m.blast = true;
+                else if (w == "near") { if (!(ls >> m.near_m) || !(m.near_m > 0.0f)) return fail("near <metres>"); }
+                else if (w == "point") { if (!(ls >> m.point) || !(m.point > 0.0f)) return fail("point <strength>"); }
                 else if (w == "night") {
                     std::string k;
                     if (!(ls >> k)) return fail("night window|room|lamp ...");
@@ -469,11 +475,214 @@ std::vector<Package> discover() {
     return out;
 }
 
+// ---------------------------------------------------------------------------- records, the packed index, lazy manifests
+namespace {
+struct Store {
+    std::mutex m;
+    std::deque<Record> recs;                                     // (a deque: a record's address stays when one is added)
+    std::vector<Record> list;                                    // records() as a list (made once; add_folder appends)
+    std::map<std::string, std::unique_ptr<Package>, std::less<>> open;     // id -> its manifest (nullptr: refused)
+    std::map<std::string, const Record*, std::less<>> by_id;
+    bool made = false;
+};
+Store& store() { static Store s; return s; }
+bool index_on() { const char* e = std::getenv("VIBE_PLACE_INDEX"); return !(e && e[0] == '0'); }      // VIBE_PLACE_INDEX=0: a package folder's packed index (places.index) is not used - every manifest is read at start-up, as before step F
+void record_of(const Package& p, Record& r) {
+    r.id = p.id; r.version = p.version; r.root = p.root;
+    r.has_box = p.plot_given;
+    if (p.plot_given) r.box = glm::vec4(p.boxes[0].x0, p.boxes[0].z0, p.boxes[0].x1, p.boxes[0].z1);
+    r.reach = 0.0f;
+    for (const Stream& s : p.streams) r.reach = std::max(r.reach, s.free_m);
+    r.doors = false;
+    for (const Plot& q : p.plots) r.doors = r.doors || !p.designs[size_t(q.design)].doors.empty();
+    r.places_text.clear(); r.roads_text.clear();
+    if (!p.places.empty()) { const res::Blob b = res::read("file:" + p.root + "/" + p.places); if (b.ok) r.places_text = std::string(b.text()); }
+    if (const std::string f = p.file_of("roads"); !f.empty()) { const res::Blob b = res::read("file:" + p.root + "/" + f); if (b.ok) r.roads_text = std::string(b.text()); }
+}
+void make_records() {
+    Store& S = store();
+    if (S.made) return;
+    S.made = true;
+    // the folders of packages, as discover's; one with a packed index gives its records without a manifest being read
+    std::vector<std::pair<std::string, int>> dirs{ { res::where("asset:places"), 0 }, { res::where("cache:places"), 1 } };
+    if (const char* e = std::getenv("VIBE_PLACE_PACKAGES")) {
+        std::string s = e;
+        size_t a = 0;
+        while (a <= s.size()) {
+            const size_t b = s.find(';', a);
+            const std::string d = s.substr(a, b == std::string::npos ? std::string::npos : b - a);
+            if (!d.empty()) dirs.push_back({ d, 2 });
+            if (b == std::string::npos) break;
+            a = b + 1;
+        }
+    }
+    struct Cand { Record r; int rank; std::unique_ptr<Package> p; };
+    std::map<std::string, Cand> best;
+    size_t indexed = 0;
+    for (const auto& [dir, rank] : dirs) {
+        std::vector<Record> from_index;
+        std::string err;
+        const std::string file = dir + "/" + kIndexFile;
+        std::error_code ec;
+        if (index_on() && std::filesystem::is_regular_file(std::filesystem::u8path(file), ec)) {
+            if (read_index(file, dir, from_index, &err)) {
+                for (Record& r : from_index) {
+                    if (hook_names(std::getenv("VIBE_NO_PLACE"), r.id)) continue;
+                    const auto it = best.find(r.id);
+                    if (it != best.end() && (it->second.r.version > r.version || (it->second.r.version == r.version && it->second.rank > rank))) continue;
+                    const std::string id = r.id;
+                    best[id] = Cand{ std::move(r), rank, nullptr };
+                    ++indexed;
+                }
+                log::infof("[packages] %s: %zu records from its packed index - no manifest read", dir.c_str(), from_index.size());
+                continue;
+            }
+            log::warnf("[packages] %s: %s - its folders are read one by one", file.c_str(), err.c_str());
+        }
+        for (const std::string& folder : folders(dir)) {
+            auto p = std::make_unique<Package>();
+            const res::Blob m = res::read("file:" + folder + "/place.pkg");
+            if (!m.ok || !parse(m.text(), *p, &err)) { log::warnf("[packages] %s: refused - %s", folder.c_str(), m.ok ? err.c_str() : m.error.c_str()); continue; }
+            if (hook_names(std::getenv("VIBE_NO_PLACE"), p->id)) { log::infof("[packages] %s: left out (VIBE_NO_PLACE)", p->id.c_str()); continue; }
+            const auto it = best.find(p->id);
+            if (it != best.end() && (it->second.r.version > p->version || (it->second.r.version == p->version && it->second.rank > rank))) continue;
+            if (!load(folder, *p, &err, false)) {
+                log::warnf("[packages] %s (%s, version %d): refused - %s", folder.c_str(), p->id.c_str(), p->version, err.c_str());
+                if (it != best.end()) res::mount(it->first, it->second.r.root);
+                continue;
+            }
+            Cand c; c.rank = rank;
+            record_of(*p, c.r);
+            log::infof("[packages] %s, version %d, from %s (%s): %zu model(s), %zu sidecar(s), %zu material(s)", p->id.c_str(), p->version, p->root.c_str(),
+                       p->sealed() ? "sealed: every file checked" : "a working copy", p->models.size(), p->cols.size(), p->materials.size());
+            c.p = std::move(p);
+            const std::string id = c.r.id;
+            best[id] = std::move(c);
+        }
+    }
+    for (auto& kv : best) {
+        res::mount(kv.first, kv.second.r.root);
+        S.recs.push_back(std::move(kv.second.r));
+        S.by_id[kv.first] = &S.recs.back();
+        if (kv.second.p) S.open[kv.first] = std::move(kv.second.p);
+    }
+    S.list.assign(S.recs.begin(), S.recs.end());
+    if (indexed) log::infof("[packages] %zu packages, %zu of them known from a packed index only (their manifests are read when they come within reach)", S.list.size(), S.list.size() - S.open.size());
+}
+}  // namespace
+
+const std::vector<Record>& records() {
+    Store& S = store();
+    std::lock_guard<std::mutex> lk(S.m);
+    make_records();
+    return S.list;
+}
+const Record* record(std::string_view id) {
+    Store& S = store();
+    std::lock_guard<std::mutex> lk(S.m);
+    make_records();
+    const auto it = S.by_id.find(id);
+    return it == S.by_id.end() ? nullptr : it->second;
+}
+size_t opened() { Store& S = store(); std::lock_guard<std::mutex> lk(S.m); size_t n = 0; for (const auto& kv : S.open) n += kv.second ? 1 : 0; return n; }
+
+const Package* open(std::string_view id) {
+    Store& S = store();
+    std::lock_guard<std::mutex> lk(S.m);
+    make_records();
+    if (const auto it = S.open.find(id); it != S.open.end()) return it->second.get();
+    const auto rit = S.by_id.find(id);
+    if (rit == S.by_id.end()) return nullptr;
+    const Record& r = *rit->second;
+    auto p = std::make_unique<Package>();
+    std::string err;
+    if (!load(r.root, *p, &err, false)) { log::warnf("[packages] %s (%s): refused when it was opened - %s", r.id.c_str(), r.root.c_str(), err.c_str()); p.reset(); }
+    else if (p->id != r.id || p->version != r.version)
+        log::warnf("[packages] %s: its manifest says %s, version %d - the packed index says version %d: the index is out of date (vibe_placepack --index writes it again)", r.id.c_str(), p->id.c_str(), p->version, r.version);
+    const Package* out = p.get();
+    S.open[std::string(id)] = std::move(p);
+    return out;
+}
+
 const std::vector<Package>& active() {
     static std::vector<Package> v;
     static std::once_flag once;
-    std::call_once(once, [] { v = discover(); });
+    std::call_once(once, [] { for (const Record& r : records()) if (const Package* p = open(r.id)) v.push_back(*p); });
     return v;
+}
+
+bool make_record(const std::string& folder, Record& out, std::string* error) {
+    Package p;
+    const res::Blob m = res::read("file:" + folder + "/place.pkg");
+    if (!m.ok) { if (error) *error = m.error; return false; }
+    if (!parse(m.text(), p, error)) return false;
+    p.root = folder;
+    record_of(p, out);
+    return true;
+}
+
+// THE FILE: a head line, then per package a line of numbers and its two texts as they are (their lengths in the line).
+bool write_index(const std::string& places_folder, size_t* count, std::string* error) {
+    std::string out = "vibe-place-index " + std::to_string(kIndexFormat) + "\n";
+    size_t n = 0;
+    for (const std::string& folder : folders(places_folder)) {
+        Record r;
+        std::string err;
+        if (!make_record(folder, r, &err)) { if (error) *error = folder + ": " + err; return false; }
+        const std::string name = std::filesystem::u8path(folder).filename().generic_string();
+        char line[512];
+        std::snprintf(line, sizeof(line), "package %s %d %s %.3f %d %.3f %.3f %.3f %.3f %d %zu %zu\n", r.id.c_str(), r.version, name.c_str(), double(r.reach), r.has_box ? 1 : 0,
+                      double(r.box.x), double(r.box.y), double(r.box.z), double(r.box.w), r.doors ? 1 : 0, r.places_text.size(), r.roads_text.size());
+        out += line; out += r.places_text; out += "\n"; out += r.roads_text; out += "\n";
+        ++n;
+    }
+    FILE* fp = std::fopen((places_folder + "/" + kIndexFile).c_str(), "wb");
+    if (!fp) { if (error) *error = "cannot write " + places_folder + "/" + kIndexFile; return false; }
+    std::fwrite(out.data(), 1, out.size(), fp);
+    std::fclose(fp);
+    if (count) *count = n;
+    return true;
+}
+
+bool read_index(const std::string& file, const std::string& places_folder, std::vector<Record>& out, std::string* error) {
+    const res::Blob b = res::read("file:" + file);
+    if (!b.ok) { if (error) *error = b.error; return false; }
+    const std::string_view t = b.text();
+    size_t a = t.find('\n');
+    int format = 0;
+    if (a == std::string_view::npos || std::sscanf(std::string(t.substr(0, a)).c_str(), "vibe-place-index %d", &format) != 1 || format != kIndexFormat) { if (error) *error = "not a packed index of format " + std::to_string(kIndexFormat); return false; }
+    ++a;
+    std::vector<Record> v;
+    while (a < t.size()) {
+        const size_t e = t.find('\n', a);
+        if (e == std::string_view::npos) break;
+        const std::string line(t.substr(a, e - a));
+        a = e + 1;
+        if (line.empty()) continue;
+        char id[80] = {}, name[160] = {};
+        Record r; int has_box = 0, doors = 0; size_t np = 0, nr = 0;
+        if (std::sscanf(line.c_str(), "package %79s %d %159s %f %d %f %f %f %f %d %zu %zu", id, &r.version, name, &r.reach, &has_box, &r.box.x, &r.box.y, &r.box.z, &r.box.w, &doors, &np, &nr) != 12 ||
+            a + np + 1 + nr + 1 > t.size()) { if (error) *error = "a record is cut short (after " + std::to_string(v.size()) + " records)"; return false; }
+        r.id = id; r.root = places_folder + "/" + name; r.has_box = has_box != 0; r.doors = doors != 0;
+        r.places_text = std::string(t.substr(a, np)); a += np + 1;
+        r.roads_text = std::string(t.substr(a, nr)); a += nr + 1;
+        v.push_back(std::move(r));
+    }
+    out = std::move(v);
+    return true;
+}
+
+const Record* add_folder(const std::string& folder, std::string* error) {
+    Record r;
+    if (!make_record(folder, r, error)) return nullptr;
+    Store& S = store();
+    std::lock_guard<std::mutex> lk(S.m);
+    make_records();
+    if (S.by_id.count(r.id)) { if (error) *error = r.id + " is a package of this run already"; return nullptr; }
+    res::mount(r.id, r.root);
+    S.recs.push_back(std::move(r));
+    S.by_id[S.recs.back().id] = &S.recs.back();
+    return &S.recs.back();
 }
 
 }  // namespace vibe::place_package

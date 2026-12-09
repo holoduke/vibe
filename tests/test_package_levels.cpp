@@ -108,10 +108,17 @@ TEST_CASE("package levels: the manifest's streamed statements, and what is refus
         "material lamp -1 1 1 1 glow 3 3 3 night lamp 0.5 4\n"
         "material sign -1 1 1 1 glow 2 2 2 day\n"
         "material line -1 1 1 1 nolod\n"
-        "material win -1 0 0 0 night window 2 2 1\n";
+        "material win -1 0 0 0 night window 2 2 1\n"
+        "material fence -2 0.5 0.5 0.5 near 320\n"
+        "material shell 40 0.5 0.5 0.5 tile 2 blast\n"
+        "material beacon -1 1 0.1 0.1 glow 3 0.3 0.2 day point 0.6\n";
     place_package::Package p;
     std::string err;
     REQUIRE(place_package::parse(std::string(kHead) + ok, p, &err));
+    // (fine detail by material, a shell that stops a bomb, an obstruction light)
+    REQUIRE(p.material("fence")->near_m == 320.0f); REQUIRE(p.material("shell")->blast); REQUIRE(p.material("beacon")->point == 0.6f);
+    REQUIRE_FALSE(p.material("wall")->blast); REQUIRE(p.material("wall")->near_m == 0.0f);
+    { place_package::Package q; REQUIRE_FALSE(place_package::parse(std::string(kHead) + "material x -1 1 1 1 near 0\n", q, &err)); }
     REQUIRE(p.streamed());
     REQUIRE(p.streams.size() == 3); REQUIRE(p.levels.size() == 3); REQUIRE(p.details.size() == 1);
     REQUIRE(p.boxes.size() == 2); REQUIRE(p.boxes[0].name == "plot"); REQUIRE(p.boxes[1].has_top); REQUIRE(p.boxes[1].top == 14.0f);
@@ -183,6 +190,23 @@ TEST_CASE("package levels: a roads file", "[package][pkglevels]") {
     REQUIRE_FALSE(place_roads::parse("road a\n  leave 1 2\n  arrive 1 2 3\n  width 99\n", v, &err));
     REQUIRE_FALSE(place_roads::parse("road a\n  leave 1 2\n  arrive 1 2 3\n  bridge 4\n", v, &err));
     REQUIRE(v.size() == 1);                                                               // (a refused file changes nothing)
+    // STEP E: the road it leaves, its chainage, a dirt surface, a searched plan - and the defaults of a plain access road
+    REQUIRE(v[0].from == "course"); REQUIRE(v[0].chainage < 0.0f); REQUIRE_FALSE(v[0].dirt); REQUIRE_FALSE(v[0].search); REQUIRE(v[0].square.empty());
+    REQUIRE(v[0].ease0 == 3.0f); REQUIRE(v[0].ease1 == 12.0f); REQUIRE(v[0].reach == 120.0f);
+    REQUIRE(place_roads::parse("road haul\n  from course\n  reach 5000\n  surface dirt\n  chainage 90000\n  leave -300 1900\n  search grade 0.06\n  water 1.0 4000\n"
+                               "  avoid rect -1000 280 -320 580\n  avoid disc 0 0 140\n  via -290 390\n  arrive -340 92 390\n  bends 6 4 straight 30 60\n"
+                               "  profile clear 3.5 smooth 4 3 grade 0.10 pin 26 level\n"
+                               "road access\n  from south\n  square 7 20 30\n  ease 3 9\n  chainage 75000\n  leave 1 2\n  arrive 3 4 5\n", v, &err));
+    REQUIRE(v.size() == 2);
+    REQUIRE(v[0].dirt); REQUIRE(v[0].search); REQUIRE(v[0].chainage == 90000.0f); REQUIRE(v[0].grade_ref == 0.06f); REQUIRE(v[0].reach == 5000.0f);
+    REQUIRE(v[0].water.size() == 1); REQUIRE(v[0].water[0].cost == 4000.0f); REQUIRE(v[0].avoid.size() == 2); REQUIRE(v[0].avoid[1].disc); REQUIRE(v[0].avoid[1].a.z == 140.0f);
+    REQUIRE(v[0].bend_r == 6); REQUIRE(v[0].straight1 == 60.0f); REQUIRE(v[0].max_grade == 0.10f); REQUIRE(v[0].pin == 26.0f); REQUIRE(v[0].level_water); REQUIRE_FALSE(v[0].pin_again);
+    REQUIRE(v[1].from == "south"); REQUIRE(v[1].square.size() == 3); REQUIRE(v[1].square[2] == 30.0f); REQUIRE(v[1].ease1 == 9.0f);
+    REQUIRE_FALSE(place_roads::parse("road a\n  leave 1 2\n  arrive 1 2 3\n  search grade 0.06\n", v, &err));           // a searched road needs a via
+    REQUIRE_FALSE(place_roads::parse("road a\n  leave 1 2\n  arrive 1 2 3\n  water 1 4000\n", v, &err));              // water without search
+    REQUIRE_FALSE(place_roads::parse("road a\n  leave 1 2\n  arrive 1 2 3\n  surface gravel\n", v, &err));
+    REQUIRE_FALSE(place_roads::parse("road a\n  leave 1 2\n  arrive 1 2 3\n  square 22 7\n", v, &err));              // each farther out
+    REQUIRE(v.size() == 2);
 }
 
 // THE SHOPPING CENTRE AS A PACKAGE: its files agree with each other.
@@ -443,4 +467,41 @@ TEST_CASE("plots: Shoreside's package - five designs on seventeen plots, each de
     CHECK(street.find("mesh lamp.lamp ") != std::string::npos);
     CHECK(street.find("mesh p.number@38 ") != std::string::npos);
     CHECK(street.find("mesh p.lamp") == std::string::npos);
+}
+
+// STEP E: the four roads that were functions in highway.cpp are their packages' roads files. Other code still reads the
+// gates' places from the engine's headers (the gate's booms, the guests' ways, the repair teams' bays): the files agree.
+#include "engine/power_station.h"
+#include "engine/quarry.h"
+#include "engine/residential.h"
+#include "engine/works_depot.h"
+
+TEST_CASE("roads: the packages' roads files are the roads the code built - ids, parents, gates, chainage", "[package][pkglevels][roads]") {
+    auto road = [](const char* pkg, const char* file) {
+        std::ifstream in(std::string(VIBE_SOURCE_DIR "/assets/places/") + pkg + "/" + file, std::ios::binary);
+        REQUIRE(in.good());
+        std::stringstream ss; ss << in.rdbuf();
+        std::vector<place_roads::AccessRoad> v;
+        std::string err;
+        INFO(pkg << ": " << err);
+        REQUIRE(place_roads::parse(ss.str(), v, &err));
+        REQUIRE(v.size() == 1);
+        return v[0];
+    };
+    const place_roads::AccessRoad sh = road("shoreside", "shoreside.roads"), dp = road("works_depot", "depot.roads"), qr = road("quarry", "quarry.roads"), pw = road("power_station", "station.roads");
+    // Shoreside's and the depot's leave the south highway, drawn; the gate is the quarter's / the yard's
+    REQUIRE(sh.name == "access"); REQUIRE(sh.from == "south"); REQUIRE_FALSE(sh.search); REQUIRE(sh.chainage == 70000.0f);
+    REQUIRE(sh.arrive.x == resi::kGateX); REQUIRE(sh.arrive.z == resi::kGateZ); REQUIRE(std::abs(sh.arrive.y - (resi::kOriginY + resi::kStreetTop)) < 1e-3f);
+    REQUIRE(sh.leave == glm::vec2(resi::kRoadFrom[0], resi::kRoadFrom[1])); REQUIRE(sh.via.size() == 5);
+    for (size_t i = 0; i < 5; ++i) REQUIRE(sh.via[i] == glm::vec2(resi::kRoadVia[i][0], resi::kRoadVia[i][1]));
+    REQUIRE(dp.name == "access"); REQUIRE(dp.from == "south"); REQUIRE(dp.chainage == 75000.0f);
+    REQUIRE(dp.arrive.x == works_depot::kGateX); REQUIRE(dp.arrive.z == works_depot::kGateZ); REQUIRE(std::abs(dp.arrive.y - (works_depot::kOriginY + works_depot::kSlabTop)) < 1e-3f);
+    // the quarry's is dirt and searched, to the yard's gate at the yard's level; the power station's searched, to the plot's edge
+    REQUIRE(qr.name == "haul"); REQUIRE(qr.from == "course"); REQUIRE(qr.dirt); REQUIRE(qr.search); REQUIRE(qr.level_water); REQUIRE(qr.chainage == 90000.0f);
+    REQUIRE(qr.arrive == glm::vec3(quarry::kGateX, quarry::kF, quarry::kGateZ)); REQUIRE(qr.via.size() == 1); REQUIRE(qr.via[0] == glm::vec2(quarry::kGateX + 50.0f, quarry::kGateZ));
+    REQUIRE(pw.name == "access"); REQUIRE(pw.from == "course"); REQUIRE(pw.search); REQUIRE_FALSE(pw.dirt); REQUIRE(pw.pin_again); REQUIRE(pw.chainage == 150000.0f);
+    REQUIRE(pw.arrive.x == power_station::kRoadX); REQUIRE(pw.arrive.z == power_station::kEdgeZ);
+    REQUIRE(pw.via.size() == std::size(power_station::kRoadVia)); REQUIRE(pw.leave == glm::vec2(power_station::kRoadFrom[0], power_station::kRoadFrom[1]));
+    // every road its own chainage: what stands along one is placed by its metres
+    REQUIRE(sh.chainage != dp.chainage); REQUIRE(qr.chainage != pw.chainage);
 }

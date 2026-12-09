@@ -1,30 +1,27 @@
-// THE NUCLEAR POWER STATION in the game (2026-12-06). Where it stands: engine/power_station.h and the place
-// `power_station` in assets/world/home.places (its terrace); its road: engine/highway.cpp build_power_road; its
-// gate's booms: gates.cpp; the model: tools/power/make_station.py -> assets/power/station.mesh, station_far.mesh,
-// .col, .nav; the lines that leave it: power_lines.cpp.
+// THE NUCLEAR POWER STATION's behaviour in the game (2026-12-06; a place package since 2026-12-09). The station itself
+// - its model, the far model its author made, colliders, floodlights, the lamps under roofs, roofs, the paving as a
+// pad, its materials - is DATA: assets/places/power_station/ (place.pkg; made by tools/power/make_station.py),
+// streamed by the one loader of all packages (package_stream.cpp). Where it stands: the place `power_station` of
+// assets/world/home.places (its terrace) and engine/power_station.h; its road: engine/highway.cpp build_power_road;
+// its gate's booms: gates.cpp; the lines that leave it: power_lines.cpp.
 //
-//   power_init         at start-up, from station.col (a few kilobytes): colliders (into the level's own list -
-//                      a walker, a car, an aircraft and the server find the place solid at any distance),
-//                      floodlights, aviation lights, roofs, the paving as a pad, the cooling towers' mouths
-//   power_poll         every frame: THE MODEL IS STREAMED - read on a worker when the eye comes within kIn of
-//                      the plot, made into GPU parts a few a frame, swapped in; given back beyond kOut. Its
-//                      FAR VERSION (station_far.mesh, 2 000 triangles, made on the first frame) is drawn
-//                      whenever the model is not in: the towers stand on the horizon from the airfield.
-//   power_parts / power_lamps_near   drawn and traced; the floodlights at night
+// What is left here is found by the place's id:
+//   power_init         at start-up, from the package's sidecar: the cooling towers' mouths (`tower`), the aviation
+//                      lights (`beacon`), the gate, the line gantry
+//   power_poll         the lines' nearest wires (power_lines.cpp)
 //   power_fx           (fx.cpp render_fx) the steam over the cooling towers - a few slow volumes of the fx
 //                      pass, rising and widening, a closed form of the time -, the aviation lights' glow
 //                      from far, and the lines' wires (power_lines.cpp)
-// Its people are the NPC world's: assets/power/station.nav is an added site (npc_world.cpp); its "guard" spots
+// Its people are the NPC world's: the package's station.nav is an added site (npc_world.cpp); its "guard" spots
 // are soldiers with rifles, as at the airfield's gate.
+// kPMats / power_dress below dress the LINES' towers (assets/power/pylons.mesh); the station's materials are its manifest's.
 //
-// A group of the model is "<zone>.<material>[@<metres>]": the material is looked up in kPMats, the suffix is
-// LevelMesh::show_m (fine detail, drawn only that near).
-//
-// Hooks: VIBE_NO_POWER=1 (no station, road, lines; the terrace stays), VIBE_LOG_POWER=1 (streaming, the lines'
-// towers, what the wires cost), VIBE_POWER_FAR_ONLY=1 (the far version from close by), VIBE_NO_POWER_STEAM=1.
+// Hooks: VIBE_NO_POWER=1 (no road, lines, steam, people; the model goes with VIBE_NO_PLACE=power_station),
+// VIBE_LOG_POWER=1 (the lines' towers, what the wires cost; the station's streaming: VIBE_LOG_PLACE=power_station),
+// VIBE_NO_POWER_STEAM=1. (The far model from close by: VIBE_PLACE_LOD=power_station:1.)
 #include "engine/vk_engine/internal.h"
 #include "engine/resource.h"
-#include "engine/jobs.h"
+#include "engine/place_package.h"
 #include "engine/world_places.h"
 #include "engine/vk_engine/state/power.h"
 #include "engine/power_station.h"
@@ -48,7 +45,6 @@ namespace {
 constexpr float kIn = 1500.0f, kOut = 1900.0f;
 bool p_off() { static const bool off = std::getenv("VIBE_NO_POWER") != nullptr; return off; }      // VIBE_NO_POWER=1: no power station, no road to it, no power lines (the terrace stays)
 bool p_log() { static const bool on = std::getenv("VIBE_LOG_POWER") != nullptr; return on; }       // VIBE_LOG_POWER=1: the station's streaming, the lines' towers and spans, what the wires cost a frame
-bool p_far_only() { static const bool on = std::getenv("VIBE_POWER_FAR_ONLY") != nullptr; return on; }      // VIBE_POWER_FAR_ONLY=1: the power station's far version also from close by (to look at it)
 
 // Materials. Slots: 24 concrete, 40 profiled cladding; -1 painted, -2 bare steel, -4 a mirror (still water).
 struct PMat { const char* name; int tex; glm::vec3 tint; float tile; glm::vec3 emissive; bool full_emissive, by_day; };
@@ -134,34 +130,29 @@ void VulkanEngine::power_init() {
     PowerState& P = *power_;
     P.base = places::home().origin("power_station", glm::vec3(power_station::kOriginX, power_station::kOriginY, power_station::kOriginZ));      // (assets/world/home.places)
     const glm::vec3 b = P.base;
-    FILE* fp = std::fopen(res::where("asset:power/station.col").c_str(), "r");
-    if (!fp) log::warnf("[power] assets/power/station.col missing - no power station (blender -b --python tools/power/make_station.py)");
-    int shelters = 0; size_t boxes = 0;
-    char line[200];
-    while (fp && std::fgets(line, sizeof(line), fp)) {
-        glm::vec3 p, q; float t = 0.0f, u = 0.0f;
-        if (std::sscanf(line, "box %f %f %f %f %f %f", &p.x, &p.y, &p.z, &q.x, &q.y, &q.z) == 6) { world_.aabbs.push_back({ b + glm::min(p, q), b + glm::max(p, q) }); ++boxes; }
-        else if (std::sscanf(line, "lightin %f %f %f %f", &p.x, &p.y, &p.z, &t) >= 3) P.room_lights.push_back(glm::vec4(b + p, t > 0.0f ? t : 1.0f));
-        else if (std::sscanf(line, "light %f %f %f", &p.x, &p.y, &p.z) == 3) P.lamps.push_back(b + p);
-        else if (std::sscanf(line, "beacon %f %f %f", &p.x, &p.y, &p.z) == 3) P.beacons.push_back(b + p);
-        else if (std::sscanf(line, "shelter %f %f %f %f %f", &p.x, &p.z, &q.x, &q.z, &t) == 5) { shelters_.push_back({ glm::vec2(b.x + p.x, b.z + p.z), glm::vec2(b.x + q.x, b.z + q.z), b.y + t, 6.0f }); ++shelters; }
-        else if (std::sscanf(line, "tower %f %f %f %f %f", &p.x, &p.y, &p.z, &t, &u) == 5) P.towers.push_back({ b + p, t, u });
-        else if (std::sscanf(line, "gate %f %f %f", &p.x, &p.y, &p.z) == 3) P.gate = b + p;
-        else if (std::sscanf(line, "line %f %f %f", &p.x, &p.y, &p.z) == 3) P.line_at = b + p;
-    }
-    if (fp) {
-        std::fclose(fp);
-        // THE PLOT'S PAVING IS WHAT STANDS ON IT: the ground under it is sunk 0.4 m (home.places
-        // power_station_paving: no land, no grass through the paving) - cars and people stand on the slab.
-        const float x0 = -power_station::kHalfX, z0 = -power_station::kHalfZ, x1 = power_station::kHalfX, z1 = power_station::kHalfZ, h = power_station::kSlabTop;
-        drive_pads_.push_back({ b.x + x0, b.z + z0, b.x + x1, b.z + z1, b.y + h, b.y + h });
-        paved_colliders(world_.aabbs, b, x0, z0, x1, z1, h, h, -0.7f);
-        home_grass_cuts_.push_back(glm::vec4(b.x + x0 - 0.4f, b.z + z0 - 0.4f, b.x + x1 + 0.4f, b.z + z1 + 0.4f));
+    place_package::records();     // (the packages are mounted: pkg:power_station/)
+    const res::Blob blob = res::read("pkg:power_station/station.col");
+    if (!blob.ok) log::warnf("[power] the package power_station has no station.col - no steam, no aviation lights (blender -b --python tools/power/make_station.py)");
+    else {
+        const std::string_view t = blob.text();
+        for (size_t a = 0; a < t.size();) {
+            size_t e = t.find('\n', a);
+            if (e == std::string_view::npos) e = t.size();
+            const std::string ln(t.substr(a, e - a));
+            a = e + 1;
+            const char* line = ln.c_str();
+            glm::vec3 p; float r = 0.0f, u = 0.0f;
+            if (std::sscanf(line, "beacon %f %f %f", &p.x, &p.y, &p.z) == 3) P.beacons.push_back(b + p);
+            else if (std::sscanf(line, "tower %f %f %f %f %f", &p.x, &p.y, &p.z, &r, &u) == 5) P.towers.push_back({ b + p, r, u });
+            else if (std::sscanf(line, "gate %f %f %f", &p.x, &p.y, &p.z) == 3) P.gate = b + p;
+            else if (std::sscanf(line, "line %f %f %f", &p.x, &p.y, &p.z) == 3) P.line_at = b + p;
+        }
         P.col_ok = true;
-        log::infof("[power] the station at (%.0f, %.0f, %.0f): %zu colliders, %zu floodlights, %zu lamps under roofs, %zu aviation lights, %d roofs, %zu cooling towers, the gate at (%.0f, %.0f) (the model is streamed in within %.0f m; its far version is always there)",
-                   b.x, b.y, b.z, boxes, P.lamps.size(), P.room_lights.size(), P.beacons.size(), shelters, P.towers.size(), double(P.gate.x), double(P.gate.z), double(kIn));
+        log::infof("[power] the station at (%.0f, %.0f, %.0f): %zu aviation lights, %zu cooling towers, the gate at (%.0f, %.0f) (the place itself is the package power_station)",
+                   b.x, b.y, b.z, P.beacons.size(), P.towers.size(), double(P.gate.x), double(P.gate.z));
     }
-    power_lines_init();      // (the lines' towers and spans from the level's file: numbers, colliders - power_lines.cpp)
+    power_lines_init();
+      // (the lines' towers and spans from the level's file: numbers, colliders - power_lines.cpp)
 }
 
 void VulkanEngine::power_poll() {
@@ -174,95 +165,18 @@ void VulkanEngine::power_poll() {
     }
     if (!scene_desc_set_) return;
     power_lines_poll();
-    if (!P.col_ok) return;
-    // the far version: once, on the first frame (2 000 triangles)
-    if (!P.far_tried) {
-        P.far_tried = true;
-        for (auto& g : game::load_mesh_groups(res::where("asset:power/station_far.mesh").c_str())) {
-            power_dress(g.mesh, g.name, P.base);
-            if (g.mesh.idx.empty()) continue;
-            P.far_parts.push_back(make_mesh_part(g.mesh));
-            P.far_tris += g.mesh.idx.size() / 3;
-        }
-        if (P.far_parts.empty()) log::warnf("[power] assets/power/station_far.mesh missing - nothing of the station is seen from far");
-        else { build_mesh_part_blas(P.far_parts); ++hw_gen_; }
-    }
-    const bool home = globe::current().home;
-    const glm::vec3 eye = player_.eye_position();
-    const float dx = std::max(std::abs(eye.x - P.base.x) - power_station::kHalfX, 0.0f), dz = std::max(std::abs(eye.z - P.base.z) - power_station::kHalfZ, 0.0f);
-    const float d = (home && !p_far_only()) ? std::sqrt(dx * dx + dz * dz) : 1e9f;
-    switch (P.stage) {
-    case PowerState::Out:
-        if (d < kIn) {
-            const glm::vec3 base = P.base;
-            P.t_asked = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
-            P.job = std::async(std::launch::async, [base]() { jobs::Background bg;
-                std::vector<game::MeshGroup> g = game::load_mesh_groups(res::where("asset:power/station.mesh").c_str());
-                for (auto& m : g) power_dress(m.mesh, m.name, base);
-                return g;
-            });
-            P.stage = PowerState::Reading;
-            if (p_log()) log::infof("[power] reading the station's model (%.0f m from the plot)", double(d));
-        }
-        break;
-    case PowerState::Reading:
-        if (P.job.valid() && P.job.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
-            P.groups = P.job.get();
-            if (P.groups.empty()) {
-                if (!P.warned) log::warnf("[power] assets/power/station.mesh missing - the station is its far version only (blender -b --python tools/power/make_station.py)");
-                P.warned = true;
-                P.stage = PowerState::In;
-                break;
-            }
-            P.next = 0; P.building.clear(); P.tris = 0;
-            P.stage = PowerState::Building;
-        }
-        break;
-    case PowerState::Building: {
-        if (d > kOut) { destroy_mesh_parts(P.building); P.groups.clear(); P.stage = PowerState::Out; break; }
-        // (a frame's share: up to 6 parts or 24 000 triangles - uploads and ray-tracing builds are not waited for)
-        size_t tri_now = 0;
-        for (int k = 0; k < 6 && P.next < P.groups.size() && tri_now < 24000; ++k, ++P.next) {
-            const game::LevelMesh& lm = P.groups[P.next].mesh;
-            if (lm.idx.empty()) continue;
-            std::vector<CastleMeshGpu> one;
-            one.push_back(make_mesh_part(lm));
-            if (lm.emissive.x > 3.0f && !lm.lit_by_day) one[0].emissive = glm::vec4(glm::vec3(one[0].emissive) * 4.0f, 1.25f);      // (the floodlights' faces: as the quarry's)
-            build_mesh_part_blas(one);
-            P.building.push_back(one[0]);
-            P.tris += lm.idx.size() / 3; tri_now += lm.idx.size() / 3;
-        }
-        if (P.next < P.groups.size()) break;
-        P.parts = std::move(P.building); P.building.clear(); P.groups.clear(); P.groups.shrink_to_fit();
-        P.stage = PowerState::In;
-        ++hw_gen_;
-        log::infof("[power] the station's model is in: %zu parts, %zu triangles, %.2f s after it was asked for (%.0f m from the plot)", P.parts.size(), P.tris, std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count() - P.t_asked, double(d));
-        break; }
-    case PowerState::In:
-        if (d > kOut) {
-            if (!P.parts.empty()) { P.retired.emplace_back(12, std::move(P.parts)); P.parts.clear(); ++hw_gen_; }
-            P.stage = PowerState::Out;
-            log::infof("[power] the station's model given back (%.0f m from the plot)", double(d));
-        }
-        break;
-    }
 }
 
 void VulkanEngine::power_parts(std::vector<const CastleMeshGpu*>& out) const {
     if (!power_ || !globe::current().home) return;
     const PowerState& P = *power_;
     for (const PowerState::Near& n : P.near_spans) for (const CastleMeshGpu& p : n.part) out.push_back(&p);      // (the nearest spans' wires as tubes: power_lines.cpp)
-    if (P.stage == PowerState::In && !P.parts.empty()) { for (const CastleMeshGpu& p : P.parts) out.push_back(&p); return; }
-    for (const CastleMeshGpu& p : P.far_parts) out.push_back(&p);
 }
 
 void VulkanEngine::power_lamps_near(glm::vec3 eye, float reach, std::vector<glm::vec3>& out) const {
     if (!power_ || !globe::current().home) return;
     const PowerState& P = *power_;
     for (const glm::vec3& p : P.line_lamps) if (glm::distance(p, eye) < reach) out.push_back(p);
-    if (!P.col_ok || glm::distance(eye, P.base) > reach + 400.0f) return;
-    for (const glm::vec3& p : P.lamps) if (glm::distance(p, eye) < reach) out.push_back(p);
-    for (const glm::vec4& p : P.room_lights) if (glm::distance(glm::vec3(p), eye) < std::min(reach, 150.0f)) out.push_back(glm::vec3(p));
 }
 
 // (fx.cpp render_fx) The steam, the aviation lights from far, the wires.
@@ -319,10 +233,6 @@ void VulkanEngine::power_fx(glm::vec3 eye, float night, float now, float px_ang,
 
 void VulkanEngine::power_destroy() {
     if (!power_) return;
-    if (power_->job.valid()) power_->job.wait();
-    destroy_mesh_parts(power_->parts);
-    destroy_mesh_parts(power_->building);
-    destroy_mesh_parts(power_->far_parts);
     for (auto& r : power_->retired) destroy_mesh_parts(r.second);
     for (auto& n : power_->near_spans) destroy_mesh_parts(n.part);
     delete power_;

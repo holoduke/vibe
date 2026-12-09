@@ -12,6 +12,7 @@
 #include <cmath>
 #include <cstdio>
 
+#include "home_level.h"
 #include <catch2/catch_test_macros.hpp>
 
 #include <fstream>
@@ -191,10 +192,7 @@ TEST_CASE("resi: the quarter's plots as the model has them - on the terrace, apa
 }
 
 TEST_CASE("resi: home's level file has the quarter where the code has it", "[resi]") {
-    std::ifstream in(VIBE_SOURCE_DIR "/assets/world/home.places");
-    REQUIRE(in.good());
-    std::stringstream ss;
-    ss << in.rdbuf();
+    std::stringstream ss(test::home_level_text());      // (home.places and the place packages' own blocks: tests/home_level.h)
     places::Registry R;
     R.code_shape("airfield", [](float x, float z, float reach) { return airfield::clear_of(x, z, reach); });
     R.code_shape("quarry", [](float x, float z, float reach) { return quarry::clear_of(x, z, reach); });

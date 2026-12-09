@@ -5,6 +5,7 @@
 #include "engine/place_index.h"
 #include "engine/place_package.h"
 #include "engine/world_places.h"
+#include "engine/place_roads.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -139,4 +140,70 @@ TEST_CASE("place index: a package with `model` lines is streamed as one level; t
         REQUIRE(std::abs(a.x) <= 30000.0f); REQUIRE(std::abs(a.y) <= 30000.0f);
     }
     REQUIRE(place_index::bench_spot(1) != place_index::bench_spot(2));
+}
+
+// THE PACKED INDEX (step F): one file with every package's record; what it gives back is what the manifests give.
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+
+TEST_CASE("place index: a folder's packed index gives the records its manifests give, texts and all", "[package][placeindex][packed]") {
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / "vibe_test_packed_index";
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    for (int i = 0; i < 3; ++i) {
+        const std::string id = "pk" + std::to_string(i);
+        fs::create_directories(dir / id);
+        std::ofstream(dir / id / "place.pkg", std::ios::binary) << "vibe-place 2\nid " << id << "\nversion " << (i + 1) << "\nplaces a.places\n" << (i == 1 ? "roads a.roads\nbox plot -40 -30 50 60\n" : "")
+            << "stream far f.mesh read 3000 free " << (3500 + 100 * i) << "\nstream main m.mesh read 400 free 500\nlevel near in 300 out 350 draw main:*\nlevel far draw far:*\n";
+        std::ofstream(dir / id / "a.places", std::ios::binary) << "# the place of " << id << "\nplace " << id << "\n  shape rect " << 100 * i << " 0 " << 100 * i + 50 << " 50\n  at " << 100 * i << " 7 0\n  ground flat 7 blend 5\n";
+        if (i == 1) std::ofstream(dir / id / "a.roads", std::ios::binary) << "road access\n  leave 1 2\n  arrive 3 4 5\n";
+        std::ofstream(dir / id / "f.mesh") << "\n"; std::ofstream(dir / id / "m.mesh") << "\n";
+    }
+    size_t n = 0;
+    std::string err;
+    REQUIRE(place_package::write_index(dir.generic_string(), &n, &err));
+    REQUIRE(n == 3);
+    std::vector<place_package::Record> recs;
+    REQUIRE(place_package::read_index((dir / place_package::kIndexFile).generic_string(), dir.generic_string(), recs, &err));
+    REQUIRE(recs.size() == 3);
+    for (int i = 0; i < 3; ++i) {
+        place_package::Record m;
+        REQUIRE(place_package::make_record((dir / ("pk" + std::to_string(i))).generic_string(), m, &err));
+        const place_package::Record& r = recs[size_t(i)];
+        REQUIRE(r.id == m.id); REQUIRE(r.version == i + 1); REQUIRE(r.root == m.root);
+        REQUIRE(r.reach == float(3500 + 100 * i));
+        REQUIRE(r.has_box == (i == 1));
+        if (i == 1) { REQUIRE(r.box == glm::vec4(-40.0f, -30.0f, 50.0f, 60.0f)); REQUIRE(r.roads_text == m.roads_text); REQUIRE(r.roads_text.find("arrive 3 4 5") != std::string::npos); }
+        else REQUIRE(r.roads_text.empty());
+        REQUIRE(r.places_text == m.places_text);
+        // (the text is the file's own bytes: it parses as the file does)
+        places::Registry R;
+        REQUIRE(R.parse(r.places_text, &err));
+        REQUIRE(R.find(r.id) != nullptr);
+    }
+    // a file cut short, or of another format, is refused whole
+    const std::string whole = [&] { std::ifstream in(dir / place_package::kIndexFile, std::ios::binary); std::stringstream ss; ss << in.rdbuf(); return ss.str(); }();
+    std::ofstream(dir / "cut.index", std::ios::binary) << whole.substr(0, whole.size() - 40);
+    REQUIRE_FALSE(place_package::read_index((dir / "cut.index").generic_string(), dir.generic_string(), recs, &err));
+    std::ofstream(dir / "other.index", std::ios::binary) << "vibe-place-index 99\n";
+    REQUIRE_FALSE(place_package::read_index((dir / "other.index").generic_string(), dir.generic_string(), recs, &err));
+    fs::remove_all(dir, ec);
+}
+
+TEST_CASE("place index: every shipped package gives a record - a reach, its blocks, its roads", "[package][placeindex][packed]") {
+    int with_places = 0, with_roads = 0;
+    for (const std::string& folder : place_package::folders(VIBE_SOURCE_DIR "/assets/places")) {
+        place_package::Record r;
+        std::string err;
+        INFO(folder);
+        REQUIRE(place_package::make_record(folder, r, &err));
+        REQUIRE(r.reach > 0.0f);
+        with_places += r.places_text.empty() ? 0 : 1;
+        with_roads += r.roads_text.empty() ? 0 : 1;
+        if (!r.roads_text.empty()) { std::vector<place_roads::AccessRoad> roads; REQUIRE(place_roads::parse(r.roads_text, roads, &err)); REQUIRE(!roads.empty()); }
+    }
+    REQUIRE(with_places >= 8);      // (all but the service station's detail, whose place is the level's own)
+    REQUIRE(with_roads >= 5);       // (the shopping centre's, Shoreside's, the depot's, the quarry's, the power station's)
 }

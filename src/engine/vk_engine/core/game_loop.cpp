@@ -533,6 +533,7 @@ void VulkanEngine::loop_simulate(InputFrame& in, float frame_dt) {
                 static std::vector<collision::AABB> full;
                 static uint64_t ticks = 0, bad = 0;
                 full.assign(world_.aabbs.begin(), world_.aabbs.end());
+                full.insert(full.end(), pkg_colliders().begin(), pkg_colliders().end());
                 full.insert(full.end(), voxel_->collision_aabbs.begin(), voxel_->collision_aabbs.end());
                 const size_t full_static = full.size();
                 full.insert(full.end(), tick_aabbs_.begin() + static_cast<std::ptrdiff_t>(tick_static_count_), tick_aabbs_.end());

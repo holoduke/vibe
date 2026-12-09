@@ -443,6 +443,7 @@ TEST_CASE("a level written to its file comes back the same, and its road is the 
 
     Level l = level_of(npcw, w, 20.9f);
     l.sites.push_back({ "assets/some place/site.nav", glm::vec3(5.0f, 6.0f, 7.0f) });       // (a path with a blank in it)
+    l.sites.push_back({ "assets/places/works_depot/depot.nav", glm::vec3(1.0f, 2.0f, 3.0f) });      // (and one with an underscore: it came back "works depot" until 2026-12-09, and the server did not start)
     REQUIRE(l.road.size() > 100);
     const char* path = "test_server_level.tmp";
     REQUIRE(save_level(l, path));
@@ -451,8 +452,9 @@ TEST_CASE("a level written to its file comes back the same, and its road is the 
     std::remove(path);
     CHECK(b.water_level == Catch::Approx(20.9f));
     REQUIRE(b.road.size() == l.road.size());
-    REQUIRE(b.sites.size() == 1);
+    REQUIRE(b.sites.size() == 2);
     CHECK(b.sites[0].first == "assets/some place/site.nav");
+    CHECK(b.sites[1].first == "assets/places/works_depot/depot.nav");
     CHECK(b.sites[0].second.z == Catch::Approx(7.0f));
     REQUIRE(b.run.size() == 2);
     REQUIRE(b.junctions.size() == 1);

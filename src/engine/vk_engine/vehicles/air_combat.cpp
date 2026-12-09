@@ -505,7 +505,7 @@ void VulkanEngine::air_tick(float dt) {
             if (world_highway_distance(x, z) < 16.0f) return false;
             if (airfield::in_box(x, z) && airfield::paved_sd(x, z) < 22.0f) return false;
             for (const auto& b : world_.aabbs) if (x > b.min.x - 10.0f && x < b.max.x + 10.0f && z > b.min.z - 10.0f && z < b.max.z + 10.0f) return false;
-            for (const auto& b : airfield_colliders()) if (x > b.min.x - 12.0f && x < b.max.x + 12.0f && z > b.min.z - 12.0f && z < b.max.z + 12.0f) return false;
+            for (const auto& b : pkg_colliders()) if (x > b.min.x - 10.0f && x < b.max.x + 10.0f && z > b.min.z - 10.0f && z < b.max.z + 10.0f) return false;
             for (const auto& o : aa_) if (glm::distance(glm::vec2(o.pos.x, o.pos.z), glm::vec2(x, z)) < 40.0f) return false;
             y = 0.5f * (lo + hi);
             return true;

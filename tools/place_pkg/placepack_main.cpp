@@ -10,6 +10,14 @@
 // make the package streamed in two levels. The game then reads the megabytes of the model only when the eye comes near.
 //
 //   vibe_placepack assets/places/spotting --far 560
+//
+// vibe_placepack --index <folder of packages>
+//
+// THE PACKED INDEX (2026-12-09; engine/place_package.h "THE PACKED INDEX AND LAZY MANIFESTS"): one file,
+// <folder>/places.index, with every package's record - id, version, folder, plot, reach, its level-file blocks and its
+// roads. A game that finds it reads that one file at start-up and opens no package's folder until the player comes
+// within reach. Run it again when a package of the folder changed (the game warns when a manifest it opens has
+// another version than the index says).
 #include "engine/far_model.h"
 #include "engine/place_package.h"
 #include "engine/resource.h"
@@ -25,7 +33,15 @@
 using namespace vibe;
 
 int main(int argc, char** argv) {
-    if (argc < 2) { std::fprintf(stderr, "vibe_placepack <package folder> [--far <metres>] [--out <file>]\n"); return 2; }
+    if (argc < 2) { std::fprintf(stderr, "vibe_placepack <package folder> [--far <metres>] [--out <file>]\nvibe_placepack --index <folder of packages>\n"); return 2; }
+    if (!std::strcmp(argv[1], "--index")) {
+        if (argc < 3) { std::fprintf(stderr, "vibe_placepack --index <folder of packages>\n"); return 2; }
+        size_t n = 0;
+        std::string err;
+        if (!place_package::write_index(argv[2], &n, &err)) { std::fprintf(stderr, "%s\n", err.c_str()); return 1; }
+        std::printf("%s/%s written: %zu packages\n", argv[2], place_package::kIndexFile, n);
+        return 0;
+    }
     const std::string folder = argv[1];
     float far_m = place_package::kModelFree;
     std::string out_name;
@@ -71,6 +87,7 @@ int main(int argc, char** argv) {
             if (const size_t at = mat.find('@'); at != std::string::npos) { m.show_m = float(std::atof(mat.c_str() + at + 1)); mat.resize(at); }
             else if (set.size() > 2 && set[0] == 'd' && set[1] >= '0' && set[1] <= '9') m.show_m = float(std::atof(set.c_str() + 1));
             const place_package::Material* mt = p.material(set, mat);
+            if (mt && mt->near_m > 0.0f && m.show_m <= 0.0f) m.show_m = mt->near_m;      // (the material's `near`: fine detail - not in a far stand-in)
             if (!mt) { std::fprintf(stderr, "%s: group %s has no material in the manifest (plain grey)\n", p.id.c_str(), g.name.c_str()); mt = &kPlain; }
             // (the merge is by what a part looks like: give every material its own number so that two of the same
             //  colour stay two groups with their names)

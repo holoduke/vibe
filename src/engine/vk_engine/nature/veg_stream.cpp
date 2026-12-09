@@ -343,9 +343,9 @@ std::shared_ptr<CellData> generate_cell(CellKey key, const VulkanEngine::WvState
     // (nothing is planted at home - it has its own vegetation - nor on the launch site)
     // (assets/world/home.places, layer "trees": the home tile, the launch site, the airfield -
     //  they were named here; engine/world_places.h)
-    static const places::Registry& PL = places::home();
+    const places::Registry& PL = places::home();      // (asked each time: the registry is swapped when a package arrives - world_places.h home_add)
     static const int trees_layer = PL.layer("trees");
-    auto in_home = [](float x, float z) { return PL.blocked(trees_layer, x, z, 0.0f); };
+    auto in_home = [&PL](float x, float z) { return PL.blocked(trees_layer, x, z, 0.0f); };
 
     struct Ranked { float rank; VegInstance vi; collision::AABB col; };
     std::vector<Ranked> trees;

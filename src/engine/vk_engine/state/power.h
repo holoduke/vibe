@@ -16,29 +16,16 @@
 namespace vibe {
 
 struct VulkanEngine::PowerState {
-    // ---- THE STATION. Read once at start from assets/power/station.col (small): world positions.
+    // ---- THE STATION. Read once at start from the package's station.col (small): world positions.
     glm::vec3 base{0.0f};                       // the model's origin in the world
     bool   col_ok = false;
-    std::vector<glm::vec3> lamps;               // the floodlights: night
-    std::vector<glm::vec4> room_lights;         // under the canopies, in the cabins (w: strength)
     std::vector<glm::vec3> beacons;             // the red aviation lights (towers, stack, domes)
     struct Tower { glm::vec3 foot; float r, h; };
     std::vector<Tower> towers;                  // the cooling towers: where the steam rises
     glm::vec3 gate{0.0f};
     glm::vec3 line_at{0.0f};                    // the switchyard's line gantry: the middle under its beam
-    // THE MODEL, STREAMED (as the quarry's): read on a worker when the eye comes near, made into GPU parts a
-    // few a frame, swapped in; given back beyond. Until then its FAR version stands there (a few thousand
-    // triangles, always loaded): the towers on the horizon.
-    enum Stage { Out, Reading, Building, In };
-    Stage stage = Out;
-    std::future<std::vector<game::MeshGroup>> job;
-    std::vector<game::MeshGroup> groups;
-    size_t next = 0;
-    std::vector<CastleMeshGpu> parts, building, far_parts;
+    // (the station's model, colliders and lamps are the package power_station's: package_stream.cpp)
     std::vector<std::pair<int, std::vector<CastleMeshGpu>>> retired;
-    size_t tris = 0, far_tris = 0;
-    bool   warned = false, far_tried = false;
-    double t_asked = 0.0;
 
     // ---- THE LINES (engine/power_line.h): the level's file placed once at start (numbers only), the
     // towers drawn through an object field, the wires near the eye as ribbons and - nearest - as real tubes.

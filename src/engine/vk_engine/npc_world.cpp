@@ -1003,8 +1003,8 @@ void VulkanEngine::npc_tick(float dt) {
             if (launch_gate_ != glm::vec3(0.0f) && !npc_->add_site("assets/rocket/gate.nav", launch_gate_)) log::warnf("[npc] assets/rocket/gate.nav missing - nobody at the launch site's gate");
             // The airfield's people (tools/airfield/make_airfield.py writes its nav): guards at the gate,
             // ground crew, pilots in the briefing room. VIBE_NO_AIRFIELD=1: none.
-            if (!std::getenv("VIBE_NO_AIRFIELD") && !npc_->add_site("assets/airfield/airfield.nav", glm::vec3(airfield::kOriginX, airfield::kLevel, airfield::kOriginZ)))
-                log::warnf("[npc] assets/airfield/airfield.nav missing - nobody on the airfield");
+            if (!std::getenv("VIBE_NO_AIRFIELD") && !npc_->add_site("assets/places/airfield/airfield.nav", glm::vec3(airfield::kOriginX, airfield::kLevel, airfield::kOriginZ)))
+                log::warnf("[npc] the package airfield's airfield.nav missing - nobody on the airfield");
             // The quarry's workers (tools/quarry/make_quarry.py writes its nav; "dress worker": high-vis and hard hats).
             if (!std::getenv("VIBE_NO_QUARRY") && !npc_->add_site("assets/places/quarry/quarry.nav", glm::vec3(quarry::kOriginX, quarry::kF, quarry::kOriginZ)))
                 log::warnf("[npc] assets/places/quarry/quarry.nav missing - nobody at the quarry");
@@ -1021,8 +1021,8 @@ void VulkanEngine::npc_tick(float dt) {
             // The power station's guards and staff (tools/power/make_station.py writes its nav): soldiers at the gate's lock,
             // under the guard towers and along the ring road inside the fence. VIBE_NO_POWER=1: none.
             // LAST: a site's people are made in the order the sites are added - everybody else keeps the number he had.
-            if (!std::getenv("VIBE_NO_POWER") && !npc_->add_site("assets/power/station.nav", places_origin_power()))
-                log::warnf("[npc] assets/power/station.nav missing - nobody at the power station");
+            if (!std::getenv("VIBE_NO_POWER") && !npc_->add_site("assets/places/power_station/station.nav", places_origin_power()))
+                log::warnf("[npc] the package power_station's station.nav missing - nobody at the power station");
             // THE SPOTTERS' VIEWPOINT (2026-12-07; a place package, assets/places/spotting - its nav is the package's): the caravan's
             // vendor, spotters with binoculars and cameras at the fence and on the ladders, people at the tables. After the power
             // station: everybody before keeps his number. VIBE_NO_SPOTTING=1 (or no packages): none.

@@ -1,17 +1,13 @@
-// THE AIRFIELD in the green valley north of the river (its place and its ground: engine/airfield.h;
-// the model: tools/airfield/make_airfield.py -> assets/airfield/airfield.mesh, .col, .nav).
+// THE AIRFIELD's behaviour in the green valley north of the river (its place and its ground: engine/airfield.h).
+// The field itself - model, vehicles, taxi paint, far stand-in, materials, colliders, lamps, roofs, pads - is a
+// PLACE PACKAGE since 2026-12-09: assets/places/airfield/ (tools/airfield/make_airfield.py, make_vehicles.py,
+// make_taxi.py), streamed by the one loader of all packages (package_stream.cpp).
 //
-//   airfield_init      at start-up, from airfield.col (a few kilobytes): the roofs (rain stays
-//                      out), the grass-free rectangles beyond the home tile, the paved ground a
-//                      car drives on; the colliders, lights and aircraft stands are kept for later
-//   airfield_poll      every frame: THE MODEL IS STREAMED - read on a worker thread when the eye
-//                      comes within 2.6 km of the field (home's chart only), made into GPU parts
-//                      four a frame, swapped in; given back beyond 3.3 km (parts wait out the
-//                      frames in flight: 12 frames, as every streamed part does). The parked
-//                      aircraft are pieces of the aircraft's own model, made with it.
-//   airfield_parts     what is drawn and traced (castle_mesh.cpp mesh_parts_now)
-//   airfield_colliders boxes for a walker and a car, from start-up (not with the model) (props.cpp, jeep.cpp)
-//   airfield_lamps_near / airfield_room_lights   the lights (descriptors.cpp)
+//   airfield_init      at start-up: the aircraft's stands from the package's sidecar (`jet`, `jetlift`); the road's
+//                      last stretch to the coast road, a mesh laid on the ground as it is drawn
+//   airfield_poll      the aircraft's parts (once); the road's last stretch on the card while the field is near
+//   airfield_parts     the road's last stretch (castle_mesh.cpp mesh_parts_now)
+//   airfield_lamps_near   the afterburners' light (descriptors.cpp)
 //   THE AIRCRAFT BASED HERE (airfield_jets_tick, airfield_fly, airfield_take_home): the patrol
 //   aircraft of props.cpp, two of them based on this field - lined up on runway 09, a take-off
 //   roll toward the sea, a climb-out over the coast, then the patrol (props.cpp's AI); after
@@ -19,13 +15,13 @@
 //   a 3 degree glide, the flare, the rollout, a taxi back to the far end, a turn round, and
 //   after a pause they take off again. One that is shot down is replaced after a while.
 //
-// Hooks: VIBE_NO_AIRFIELD=1 (none of it: no model, no people, no aircraft; the ground stays),
-// VIBE_LOG_AIRFIELD=1 (streaming, aircraft phases), VIBE_AIRFIELD_JET_SOON=1 (the first
+// Hooks: VIBE_NO_AIRFIELD=1 (no people, no aircraft, no last stretch of road; the model goes with
+// VIBE_NO_PLACE=airfield; the ground stays), VIBE_LOG_AIRFIELD=1 (aircraft phases; streaming: VIBE_LOG_PLACE=airfield), VIBE_AIRFIELD_JET_SOON=1 (the first
 // departure after 3 s), VIBE_AIRFIELD_SEARCH=1 (where the field could go: below).
 #include "engine/vk_engine/internal.h"
 #include "engine/resource.h"
 #include "engine/jobs.h"
-#include "engine/far_model.h"
+#include "engine/place_package.h"
 #include "engine/world_places.h"
 #include "engine/vk_engine/state/airfield.h"
 #include "engine/vk_engine/state/spacejets.h"
@@ -36,7 +32,6 @@
 #include "engine/vk_engine/road_tone.h"
 #include "engine/globe.h"
 #include "engine/gltf_loader.h"
-#include "engine/blast_solids.h"     // (the buildings' shells stop a bomb: fx.cpp, 2026-12-04)
 
 #include <glm/gtc/matrix_transform.hpp>
 
@@ -171,189 +166,31 @@ void airfield_site_search(const std::function<float(float, float)>& ground, floa
                 }
 }
 
-// ====================================================================== the model
+// ====================================================================== the place
+// THE AIRFIELD ITSELF IS A PLACE PACKAGE since 2026-12-09 (assets/places/airfield/place.pkg): its model, vehicles and
+// taxi paint in levels, its far stand-in, the materials (with which are fine detail - `near` - and which stop a bomb -
+// `blast`), colliders, lamps, room lamps, roofs, pads and grass-free boxes are data, streamed by the one loader of
+// all packages (package_stream.cpp). What is left here is behaviour, found by the place's id: the aircraft's stands
+// (the sidecar's `jet` lines, `jetlift`), the road's last stretch (laid on the ground as it is drawn, so made by the
+// game), and the aircraft based here (below).
 namespace {
-constexpr float kIn = 2600.0f, kOut = 3300.0f;        // metres from the field's box: streamed in / given back
+constexpr float kIn = 2600.0f, kOut = 3300.0f;        // metres from the field's box: the road's last stretch is made / given back
 constexpr float kJetScale = 1.6f;                     // the aircraft of the field (parked and flying), of the model's 6 m: 9.6 m long
 constexpr float kFieldBox[4] = { 100.0f, -625.0f, 1515.0f, -250.0f };
 bool af_off() { static const bool off = std::getenv("VIBE_NO_AIRFIELD") != nullptr; return off; }
 bool af_log() { static const bool on = std::getenv("VIBE_LOG_AIRFIELD") != nullptr; return on; }
-// How far a material's parts are drawn (m; 0: always). Measured 2026-11-27: the whole base in view
-// from the runway's west end cost 0.8 ms more in the static mesh pass than without the airfield.
-// The paving, the buildings' shells, the lamps (they read at night from far) are always drawn.
-// VIBE_AIRFIELD_LOD=0: all of it always.
-float af_draw_dist(const std::string& n) {
-    static const bool off = [] { const char* e = std::getenv("VIBE_AIRFIELD_LOD"); return e && e[0] == '0'; }();
-    if (off) return 0.0f;
-    if (n == "jet") return 700.0f;                                                                      // the parked aircraft
-    if (n.rfind("v_", 0) == 0 || n.rfind("s_", 0) == 0 || n.rfind("j_", 0) == 0) return 450.0f;          // the vehicles, the gear
-    if (n == "a_wire" || n == "a_sand") return 320.0f;                                                   // the fence's mesh and wire, sandbags
-    if (n == "a_galv") return 650.0f;                                                                    // posts, rails, masts (the masts carry lamps seen from far)
-    static const char* kRoom[] = { "a_seat", "a_helmet", "a_desk", "a_locker", "a_locker_d",
-                                   "a_leather", "a_leather_l", "a_book_r", "a_book_b", "a_crate", "a_rack", "a_bench", "a_toolchest", "a_pegboard",
-                                   "a_drum", "a_screen", "a_screen_b", "a_map", "a_map2", "a_board", "a_console", "a_wood", "a_water",
-                                   "a_flag_g", "a_flag_b", "a_flag_w", "a_carpet", "a_carpet_b", "a_floor", "a_wall", "a_ceiling", "a_light", "a_orange", "a_poster" };
-    for (const char* k : kRoom) if (n == k) return 260.0f;                                               // what is in and round the rooms, small things
-    return 0.0f;
-}
-// The buildings' shells - the hangar's arched roof and cladding, the other roofs, walls and rendering - as
-// triangles that stop a falling bomb (engine/blast_solids.h; fx.cpp tick_fx). 2026-12-04: the hangar's roof
-// had no collider at all and the airfield is no body of the physics: a bomb burst on the hangar's floor.
-void af_blast_shell(const std::string& n, const game::LevelMesh& lm) {
-    static const char* kShell[] = { "a_roof", "a_roofdeck", "a_clad", "a_render", "a_wall", "a_door_h" };
-    bool shell = false;
-    for (const char* k : kShell) shell = shell || n == k;
-    if (!shell) return;
-    std::vector<glm::vec3> c; c.reserve(lm.idx.size());
-    for (uint32_t i : lm.idx) c.push_back(lm.verts[i].p);
-    blast_solids::add(blast_solids::kAirfield, c.data(), c.size());
-}
-
-struct AfMat {
-    const char* name;
-    int tex;                 // albedo / normal slot; -1 painted, -2 bare steel, -3 glass
-    glm::vec3 tint;
-    float tile;              // metres per texture repeat
-    glm::vec3 emissive;
-    bool full_emissive, by_day;
-};
-// Slots: 24 concrete, 26 oak, 27 polished concrete, 28 board-marked concrete, 29 woven fabric,
-// 38 asphalt, 40 ribbed cladding (the pavilion's and the station's scanned / made sets).
-const AfMat kAfMats[] = {
-    { "a_conc",     24, { 0.98f, 0.97f, 0.93f }, 7.5f, {}, false, false },
-    { "a_conc_f",   27, { 0.92f, 0.92f, 0.92f }, 4.5f, { 0.03f, 0.03f, 0.03f }, false, false },
-    { "a_asph",     38, { 0.78f, 0.78f, 0.80f }, 4.0f, {}, false, false },
-    { "a_asph_road", 32 /* = VulkanEngine::kTexAsphalt, which is private */, { kRoadMeshTint.x, kRoadMeshTint.y, kRoadMeshTint.z }, kRoadMeshTile, {}, false, false },      // (the last stretch to the coast road: one paving with it)
-    { "a_joint",    -1, { 0.10f, 0.10f, 0.10f }, 1.0f, {}, false, false },
-    { "a_rubber",   -1, { 0.035f, 0.035f, 0.036f }, 1.0f, {}, false, false },
-    { "a_paint_w",  -1, { 0.80f, 0.80f, 0.78f }, 1.0f, {}, false, false },
-    { "a_paint_y",  -1, { 0.82f, 0.60f, 0.06f }, 1.0f, {}, false, false },
-    { "a_paint_r",  -1, { 0.55f, 0.05f, 0.04f }, 1.0f, {}, false, false },
-    { "a_steel",    -1, { 0.055f, 0.060f, 0.066f }, 1.0f, {}, false, false },
-    { "a_metal",    -2, { 0.50f, 0.52f, 0.54f }, 1.0f, {}, false, false },
-    { "a_galv",     -2, { 0.60f, 0.61f, 0.62f }, 1.0f, {}, false, false },
-    { "a_wire",     -2, { 0.50f, 0.51f, 0.52f }, 1.0f, {}, false, false },
-    { "a_black",    -1, { 0.020f, 0.020f, 0.022f }, 1.0f, {}, false, false },
-    { "a_white",    51, { 1.0f, 1.0f, 0.98f }, 1.0f, {}, false, false },
-    { "a_olive",    -1, { 0.16f, 0.18f, 0.095f }, 1.0f, {}, false, false },
-    { "a_sand",     -1, { 0.42f, 0.37f, 0.25f }, 1.0f, {}, false, false },
-    { "a_red",      -1, { 0.55f, 0.035f, 0.03f }, 1.0f, {}, false, false },
-    { "a_yellow",   -1, { 0.84f, 0.60f, 0.04f }, 1.0f, {}, false, false },
-    { "a_orange",   -1, { 0.85f, 0.30f, 0.04f }, 1.0f, {}, false, false },
-    { "a_glass",    -3, { 0.055f, 0.085f, 0.095f }, 1.0f, {}, false, false },
-    { "a_wall",     48, { 0.82f, 0.82f, 0.80f }, 2.0f, { 0.18f, 0.175f, 0.16f }, false, false },
-    { "a_ceiling",  49, { 0.92f, 0.92f, 0.90f }, 1.2f, { 0.32f, 0.31f, 0.29f }, false, false },
-    { "a_light",    -1, { 1.0f, 0.97f, 0.90f }, 1.0f, { 2.6f, 2.5f, 2.25f }, true, true },
-    { "a_floor",    27, { 0.80f, 0.80f, 0.80f }, 3.0f, { 0.06f, 0.06f, 0.06f }, false, false },
-    { "a_carpet",   29, { 0.36f, 0.40f, 0.46f }, 0.45f, { 0.05f, 0.05f, 0.055f }, false, false },
-    { "a_carpet_b", 29, { 0.30f, 0.34f, 0.48f }, 0.45f, { 0.05f, 0.05f, 0.06f }, false, false },
-    { "a_render",   28, { 0.90f, 0.88f, 0.83f }, 3.6f, {}, false, false },
-    { "a_clad",     40, { 0.52f, 0.58f, 0.52f }, 2.0f, {}, false, false },
-    { "a_roof",     -2, { 0.34f, 0.36f, 0.37f }, 1.0f, {}, false, false },
-    { "a_panel",    -1, { 0.72f, 0.75f, 0.68f }, 1.0f, { 0.25f, 0.25f, 0.23f }, false, false },
-    { "a_door",     -1, { 0.17f, 0.23f, 0.19f }, 1.0f, {}, false, false },
-    { "a_door_h",   40, { 0.40f, 0.45f, 0.40f }, 2.0f, {}, false, false },
-    { "a_seat",     29, { 0.16f, 0.20f, 0.28f }, 0.4f, { 0.01f, 0.012f, 0.016f }, false, false },
-    { "a_desk",     52, { 0.95f, 0.93f, 0.90f }, 0.8f, { 0.03f, 0.03f, 0.028f }, false, false },
-    { "a_wood",     26, { 0.95f, 0.90f, 0.82f }, 1.6f, {}, false, false },
-    { "a_leather",  50, { 0.20f, 0.105f, 0.058f }, 0.5f, { 0.012f, 0.006f, 0.003f }, false, false },
-    { "a_leather_l",50, { 0.26f, 0.15f, 0.085f }, 0.5f, { 0.015f, 0.008f, 0.004f }, false, false },
-    { "a_locker",   51, { 0.30f, 0.35f, 0.26f }, 1.0f, {}, false, false },
-    { "a_locker_d", 51, { 0.34f, 0.39f, 0.29f }, 1.0f, { 0.01f, 0.012f, 0.009f }, false, false },
-    { "a_hfloor",   -6, { 0.115f, 0.125f, 0.14f }, 1.0f, {}, false, false },
-    { "a_plant",    -1, { 0.13f, 0.34f, 0.09f }, 1.0f, { 0.004f, 0.010f, 0.003f }, false, false },
-    { "a_pot",      -1, { 0.42f, 0.20f, 0.12f }, 1.0f, {}, false, false },
-    { "a_cork",     -1, { 0.46f, 0.33f, 0.20f }, 1.0f, { 0.03f, 0.022f, 0.013f }, false, false },
-    { "a_exit",     -1, { 0.10f, 0.80f, 0.30f }, 1.0f, { 0.25f, 1.8f, 0.6f }, true, true },
-    { "a_helmet",   -1, { 0.19f, 0.21f, 0.17f }, 1.0f, {}, false, false },
-    { "a_screen",   -1, { 0.5f, 0.7f, 0.9f }, 1.0f, { 0.30f, 0.50f, 0.70f }, true, true },
-    { "a_screen_b", -1, { 0.9f, 0.9f, 0.95f }, 1.0f, { 1.10f, 1.15f, 1.30f }, true, true },
-    { "a_map",      -1, { 0.55f, 0.62f, 0.45f }, 1.0f, { 0.10f, 0.11f, 0.08f }, false, false },
-    { "a_map2",     -1, { 0.45f, 0.56f, 0.66f }, 1.0f, { 0.08f, 0.10f, 0.12f }, false, false },
-    { "a_board",    -1, { 0.88f, 0.88f, 0.86f }, 1.0f, { 0.10f, 0.10f, 0.10f }, false, false },
-    { "a_book_r",   -1, { 0.50f, 0.06f, 0.05f }, 1.0f, {}, false, false },
-    { "a_book_b",   -1, { 0.06f, 0.12f, 0.40f }, 1.0f, {}, false, false },
-    { "a_console",  51, { 0.35f, 0.37f, 0.40f }, 1.0f, {}, false, false },
-    { "a_bench",    26, { 0.80f, 0.70f, 0.55f }, 1.6f, {}, false, false },
-    { "a_toolchest",51, { 0.65f, 0.065f, 0.05f }, 1.0f, {}, false, false },
-    { "a_pegboard", -1, { 0.45f, 0.38f, 0.27f }, 1.0f, {}, false, false },
-    { "a_drum",     -1, { 0.08f, 0.22f, 0.38f }, 1.0f, {}, false, false },
-    { "a_rack",     51, { 0.35f, 0.39f, 0.42f }, 1.0f, {}, false, false },
-    { "a_crate",    -1, { 0.33f, 0.31f, 0.17f }, 1.0f, {}, false, false },
-    { "a_water",    -1, { 0.40f, 0.60f, 0.85f }, 1.0f, {}, false, false },
-    { "a_roofdeck", -1, { 0.28f, 0.28f, 0.29f }, 1.0f, {}, false, false },
-    { "a_sign_r",   -1, { 0.55f, 0.03f, 0.03f }, 1.0f, {}, false, false },
-    { "a_sign_b",   -1, { 0.035f, 0.10f, 0.32f }, 1.0f, {}, false, false },
-    { "a_flag_g",   -1, { 0.10f, 0.30f, 0.10f }, 1.0f, {}, false, false },
-    { "a_flag_b",   -1, { 0.08f, 0.15f, 0.45f }, 1.0f, {}, false, false },
-    { "a_flag_w",   -1, { 0.85f, 0.85f, 0.85f }, 1.0f, {}, false, false },
-    { "a_lamp_w",   -1, { 1.0f, 0.97f, 0.90f }, 1.0f, { 3.4f, 3.3f, 3.0f }, true, false },
-    { "a_lamp_g",   -1, { 0.2f, 1.0f, 0.35f }, 1.0f, { 0.5f, 6.5f, 1.2f }, true, false },
-    { "a_lamp_r",   -1, { 1.0f, 0.10f, 0.06f }, 1.0f, { 3.4f, 0.30f, 0.20f }, true, false },
-    { "a_lamp_b",   -1, { 0.2f, 0.4f, 1.0f }, 1.0f, { 0.5f, 1.2f, 6.0f }, true, false },
-    // the vehicles and the aircraft's gear (tools/airfield/make_vehicles.py)
-    { "v_red",      -6, { 0.62f, 0.035f, 0.025f }, 1.0f, {}, false, false },     // (-6: the cars' paint)
-    { "v_red_d",    -1, { 0.30f, 0.02f, 0.015f }, 1.0f, {}, false, false },
-    { "v_yellow",   -1, { 0.88f, 0.70f, 0.05f }, 1.0f, { 0.03f, 0.025f, 0.0f }, false, false },
-    { "v_white",    -1, { 0.84f, 0.84f, 0.82f }, 1.0f, {}, false, false },
-    { "v_black",    -1, { 0.022f, 0.022f, 0.024f }, 1.0f, {}, false, false },
-    { "v_olive",    -6, { 0.17f, 0.19f, 0.10f }, 1.0f, {}, false, false },
-    { "v_olive_d",  -1, { 0.10f, 0.115f, 0.065f }, 1.0f, {}, false, false },
-    { "v_sand",     -1, { 0.42f, 0.37f, 0.25f }, 1.0f, {}, false, false },
-    { "v_chrome",   -4, { 0.70f, 0.71f, 0.73f }, 1.0f, {}, false, false },
-    { "v_metal",    -2, { 0.48f, 0.49f, 0.51f }, 1.0f, {}, false, false },
-    { "v_alu",      -2, { 0.66f, 0.67f, 0.69f }, 1.0f, {}, false, false },
-    { "v_glass",    -3, { 0.045f, 0.075f, 0.080f }, 1.0f, {}, false, false },
-    { "v_tyre",     -1, { 0.018f, 0.018f, 0.019f }, 1.0f, {}, false, false },
-    { "v_rim",      -1, { 0.62f, 0.62f, 0.60f }, 1.0f, {}, false, false },
-    { "v_hub",      -2, { 0.40f, 0.40f, 0.42f }, 1.0f, {}, false, false },
-    { "v_dash",     -1, { 0.022f, 0.022f, 0.024f }, 1.0f, {}, false, false },
-    { "v_seat",     -1, { 0.06f, 0.06f, 0.065f }, 1.0f, {}, false, false },
-    { "v_gauge",    -1, { 0.80f, 0.79f, 0.74f }, 1.0f, {}, false, false },
-    { "v_screen",   -1, { 0.4f, 0.7f, 0.9f }, 1.0f, { 0.25f, 0.45f, 0.65f }, true, true },
-    { "v_hose",     -1, { 0.45f, 0.08f, 0.05f }, 1.0f, {}, false, false },
-    { "v_orange",   -1, { 0.85f, 0.32f, 0.04f }, 1.0f, {}, false, false },
-    { "v_rubber",   -1, { 0.015f, 0.015f, 0.016f }, 1.0f, {}, false, false },
-    { "v_light",    -1, { 0.92f, 0.92f, 0.88f }, 1.0f, { 0.9f, 0.88f, 0.76f }, true, false },
-    { "v_light_r",  -1, { 0.60f, 0.02f, 0.02f }, 1.0f, { 0.9f, 0.03f, 0.02f }, true, false },
-    { "v_light_b",  -1, { 0.05f, 0.15f, 0.70f }, 1.0f, { 0.05f, 0.2f, 1.0f }, true, false },
-    { "v_light_a",  -1, { 0.80f, 0.38f, 0.03f }, 1.0f, {}, false, false },
-    // the game's truck model (assets/truck), for the two cargo trucks: as jeep.cpp dresses it, olive
-    { "s_paint",    -6, { 0.17f, 0.19f, 0.10f }, 1.0f, {}, false, false },
-    { "s_paint_dark", -1, { 0.020f, 0.020f, 0.022f }, 1.0f, {}, false, false },
-    { "s_carbon",   -1, { 0.030f, 0.031f, 0.034f }, 1.0f, {}, false, false },
-    { "s_glass",    -3, { 0.045f, 0.075f, 0.080f }, 1.0f, {}, false, false },
-    { "s_rim",      -2, { 0.60f, 0.61f, 0.63f }, 1.0f, {}, false, false },
-    { "s_tyre",     -1, { 0.016f, 0.016f, 0.017f }, 1.0f, {}, false, false },
-    { "s_brake",    -2, { 0.42f, 0.42f, 0.44f }, 1.0f, {}, false, false },
-    { "s_caliper",  -1, { 0.85f, 0.62f, 0.03f }, 1.0f, {}, false, false },
-    { "s_seat",     35, { 0.78f, 0.52f, 0.30f }, 0.5f, {}, false, false },
-    { "s_dash",     -1, { 0.022f, 0.022f, 0.024f }, 1.0f, {}, false, false },
-    { "s_metal",    -4, { 0.70f, 0.71f, 0.73f }, 1.0f, {}, false, false },
-    { "s_rubber",   -1, { 0.014f, 0.014f, 0.015f }, 1.0f, {}, false, false },
-    { "s_light",    -1, { 0.92f, 0.92f, 0.88f }, 1.0f, { 0.9f, 0.88f, 0.76f }, true, false },
-    { "s_light_red", -1, { 0.60f, 0.02f, 0.02f }, 1.0f, { 0.9f, 0.03f, 0.02f }, true, false },
-    { "s_light_amber", -1, { 0.80f, 0.38f, 0.03f }, 1.0f, {}, false, false },
-    { "s_gauge",    -1, { 0.80f, 0.79f, 0.74f }, 1.0f, {}, false, false },
-    { "j_seat",     35, { 0.62f, 0.58f, 0.44f }, 0.45f, {}, false, false },
-    { "j_metal",    -2, { 0.52f, 0.53f, 0.55f }, 1.0f, {}, false, false },
-    { "a_lamp_y",   -1, { 1.0f, 0.80f, 0.2f }, 1.0f, { 3.0f, 2.2f, 0.20f }, true, false },
-    // (the award posters in the operations corridor: the screens sheet's bottom third, uv = the cell with v + 3 -
-    //  cube.frag maps it; self-lit like the station's posters, as bright by day)
-    { "a_poster",   36, { 0.62f, 0.62f, 0.62f }, 1.0f, {}, true, true },
-};
+// The road's last stretch: the two materials of a mesh made here (the package's own are in its manifest).
 void af_dress(game::LevelMesh& m, const std::string& name, glm::vec3 base) {
-    const AfMat* mt = nullptr;
-    for (const AfMat& k : kAfMats) if (name == k.name) { mt = &k; break; }
-    static const AfMat kDefault{ "", -1, { 0.5f, 0.5f, 0.5f }, 1.0f, {}, false, false };
-    if (!mt) mt = &kDefault;
-    m.tex_albedo = m.tex_normal = mt->tex;
-    m.tint = mt->tint; m.fallback = mt->tex >= 0 ? mt->tint * 0.5f : mt->tint;
-    m.emissive = mt->emissive; m.full_emissive = mt->full_emissive; m.lit_by_day = mt->by_day;
+    const bool road = name == "a_asph_road";      // (the tone of the road in the ground: road_tone.h; else the white paint)
+    const float tile = road ? kRoadMeshTile : 1.0f;
+    m.tex_albedo = m.tex_normal = road ? 32 /* = VulkanEngine::kTexAsphalt, which is private */ : -1;
+    m.tint = road ? glm::vec3(kRoadMeshTint.x, kRoadMeshTint.y, kRoadMeshTint.z) : glm::vec3(0.80f, 0.80f, 0.78f);
+    m.fallback = road ? m.tint * 0.5f : m.tint;
+    m.emissive = glm::vec3(0.0f); m.full_emissive = false; m.lit_by_day = false;
     m.relief = 0.0f;
     m.bmin = glm::vec3(1e9f); m.bmax = glm::vec3(-1e9f);
     for (auto& v : m.verts) {
-        v.p += base; v.u /= mt->tile; v.v /= mt->tile;
+        v.p += base; v.u /= tile; v.v /= tile;
         m.bmin = glm::min(m.bmin, v.p); m.bmax = glm::max(m.bmax, v.p);
     }
 }
@@ -368,36 +205,24 @@ void VulkanEngine::airfield_init() {
     airfield_ = new AirfieldState();
     AirfieldState& A = *airfield_;
     A.base = places::home().origin("airfield", glm::vec3(airfield::kOriginX, airfield::kLevel, airfield::kOriginZ));      // (assets/world/home.places)
-    FILE* fp = std::fopen(res::where("asset:airfield/airfield.col").c_str(), "r");
-    if (!fp) { log::warnf("[airfield] assets/airfield/airfield.col missing - no airfield (blender -b --python tools/airfield/make_airfield.py)"); return; }
-    char line[200];
-    int shelters = 0, cuts = 0, pads = 0;
+    place_package::records();     // (the packages are mounted: pkg:airfield/)
     const glm::vec3 b = A.base;
-    while (std::fgets(line, sizeof(line), fp)) {
-        glm::vec3 p, q; float t = 0.0f, h0 = 0.0f, h1 = 0.0f;
-        if (std::sscanf(line, "box %f %f %f %f %f %f", &p.x, &p.y, &p.z, &q.x, &q.y, &q.z) == 6) A.cols.push_back({ b + glm::min(p, q), b + glm::max(p, q) });
-        else if (std::sscanf(line, "lightin %f %f %f %f", &p.x, &p.y, &p.z, &t) >= 3) A.room_lights.push_back(glm::vec4(b + p, t > 0.0f ? t : 1.0f));      // (the fourth: the strength of the lamp, 1 if not given)
-        else if (std::sscanf(line, "light %f %f %f", &p.x, &p.y, &p.z) == 3) A.lamps.push_back(b + p);
-        else if (std::sscanf(line, "shelter %f %f %f %f %f", &p.x, &p.z, &q.x, &q.z, &t) == 5) { shelters_.push_back({ glm::vec2(b.x + p.x, b.z + p.z), glm::vec2(b.x + q.x, b.z + q.z), b.y + t, 10.0f }); ++shelters; }
-        else if (std::sscanf(line, "nograss %f %f %f %f", &p.x, &p.z, &q.x, &q.z) == 4) { home_grass_cuts_.push_back(glm::vec4(b.x + p.x, b.z + p.z, b.x + q.x, b.z + q.z)); ++cuts; }
-        else if (std::sscanf(line, "pad %f %f %f %f %f %f", &p.x, &p.z, &q.x, &q.z, &h0, &h1) == 6) {
-            drive_pads_.push_back({ b.x + p.x, b.z + p.z, b.x + q.x, b.z + q.z, b.y + h0, b.y + h1 }); ++pads;
-            paved_colliders(A.cols, b, p.x, p.z, q.x, q.z, h0, h1, -0.7f);      // (the paving is solid: the player stood on the dip 0.44 m under it - rocket.cpp paved_colliders)
+    // The aircraft's stands, and how high the aircraft stand on their gear (the package's sidecars; everything else in
+    // them is the loader's).
+    for (const char* file : { "pkg:airfield/airfield.col", "pkg:airfield/vehicles.col" }) {
+        const res::Blob blob = res::read(file);
+        if (!blob.ok) { log::warnf("[airfield] the package airfield has no %s - no aircraft stands (blender -b --python tools/airfield/make_airfield.py)", file + 13); continue; }
+        const std::string_view t = blob.text();
+        for (size_t a = 0; a < t.size();) {
+            size_t e = t.find('\n', a);
+            if (e == std::string_view::npos) e = t.size();
+            const std::string ln(t.substr(a, e - a));
+            a = e + 1;
+            glm::vec3 p; float yaw = 0.0f;
+            if (std::sscanf(ln.c_str(), "jet %f %f %f %f", &p.x, &p.y, &p.z, &yaw) == 4) A.stands.push_back(glm::vec4(b + p, yaw));
+            else if (std::sscanf(ln.c_str(), "jetlift %f", &yaw) == 1) A.jet_lift = yaw;
         }
-        else if (std::sscanf(line, "jet %f %f %f %f", &p.x, &p.y, &p.z, &t) == 4) A.stands.push_back(glm::vec4(b + p, t));
-        else garden_line(line, b);      // (the rooms' pot plants: garden_world.cpp)
     }
-    std::fclose(fp);
-    // The vehicles and the parked aircraft's gear (tools/airfield/make_vehicles.py): their colliders,
-    // and how high the aircraft stand on the gear.
-    if (FILE* vf = std::fopen(res::where("asset:airfield/vehicles.col").c_str(), "r")) {
-        while (std::fgets(line, sizeof(line), vf)) {
-            glm::vec3 p, q; float t = 0.0f;
-            if (std::sscanf(line, "box %f %f %f %f %f %f", &p.x, &p.y, &p.z, &q.x, &q.y, &q.z) == 6) A.cols.push_back({ b + glm::min(p, q), b + glm::max(p, q) });
-            else if (std::sscanf(line, "jetlift %f", &t) == 1) A.jet_lift = t;
-        }
-        std::fclose(vf);
-    } else log::warnf("[airfield] assets/airfield/vehicles.col missing - no vehicles (blender -b --python tools/airfield/make_vehicles.py)");
     // THE ROAD'S LAST STRETCH: from the model's paving (it ends at x 1505 on the terrace) over the
     // ground to the junction's own paving on the coast road (engine/highway.h Junction kMouth: J
     // where the junction is, its asphalt from J out to kJnMouthU). Laid 4 cm over the ground AS IT
@@ -528,10 +353,7 @@ void VulkanEngine::airfield_init() {
         log::infof("[airfield] the road's last stretch: x %.1f .. %.1f, ground %.2f .. %.2f (the junction at x %.1f, %.2f)", double(x0), double(x1),
                    double(gy(x0, -430.0f)), double(gy(x1, -430.0f)), double(J.j.x), double(J.hs[0]));
     }
-    // (No grass through the paving or the floors: one rule, airfield::grass_free, read by every
-    //  kind of grass - engine/airfield.h. The file's "nograss" rectangles above are the same places.)
-    log::infof("[airfield] at (%.0f, %.0f, %.0f):%zu colliders, %zu lamps, %zu room lights, %d roofs, %d grass-free rectangles, %d paved pads, %zu aircraft stands (the model is streamed in within %.0f m)",
-               b.x, b.y, b.z, A.cols.size(), A.lamps.size(), A.room_lights.size(), shelters, cuts, pads, A.stands.size(), double(kIn));
+    log::infof("[airfield] at (%.0f, %.0f, %.0f): %zu aircraft stands (the place itself is the package airfield)", b.x, b.y, b.z, A.stands.size());
 }
 
 void VulkanEngine::airfield_poll() {
@@ -543,193 +365,38 @@ void VulkanEngine::airfield_poll() {
         it = A.retired.erase(it);
     }
     if (!scene_desc_set_) return;
-    // THE FAR STAND-IN (engine/far_model.h, 2026-12-07; VIBE_NO_FAR_STANDIN=1: none, as before): read and made on a worker
-    // once, from the first frame; drawn while the model is not in (airfield_parts below).
-    if (!A.far_asked && !std::getenv("VIBE_NO_FAR_STANDIN")) {      // VIBE_NO_FAR_STANDIN=1: the airfield, the quarry and the works depot are not drawn at all beyond their model's reach (before 2026-12-07)
-        A.far_asked = true;
-        const glm::vec3 base = A.base;
-        A.far_job = std::async(std::launch::async, [base]() { jobs::Background bg;
-            std::vector<game::LevelMesh> ms;
-            for (auto& g : game::load_mesh_groups(res::where("asset:airfield/airfield.mesh").c_str())) {
-                if (af_draw_dist(g.name) > 0.0f) continue;      // (what the model itself draws only near: posts, fences, rooms)
-                af_dress(g.mesh, g.name, base);
-                ms.push_back(std::move(g.mesh));
-            }
-            // (shown beyond kOut: an error of a thousandth of the distance is under half a pixel there; what is smaller than
-            //  about a pixel across is left out)
-            far_model::Stats st;
-            std::vector<game::LevelMesh> fm = far_model::build(ms, 0.001f * kOut, 0.0015f * kOut, &st);
-            log::infof("[airfield] far stand-in: %zu of %zu groups, %zu of %zu triangles, in %zu parts (one a material)", st.groups_kept, st.groups_in, st.tris_out, st.tris_in, fm.size());
-            return fm;
-        });
-    } else if (A.far_job.valid() && A.far_job.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
-        for (const game::LevelMesh& m : A.far_job.get()) A.far_parts.push_back(make_mesh_part(m));
-        build_mesh_part_blas(A.far_parts);
-        ++hw_gen_;
-    }
     airfield_jet_parts_make();                 // (the aircraft's parts and gear: once, on the first frame - airfield.cpp below)
-    const bool home = globe::current().home;
-    const float d = home ? box_dist(player_.eye_position()) : 1e9f;
-    switch (A.stage) {
-    case AirfieldState::Out:
-        if (d < kIn) {
-            // (read and dressed on a worker: 160k triangles of text, about a second)
-            const glm::vec3 base = A.base;
-            if (A.stands.size() > size_t(airfield_flyable_count()))
-                log::warnf("[airfield] %zu aircraft stands, %d flyable (net::kMaxPlanes): the rest stay empty", A.stands.size(), airfield_flyable_count());
-            std::vector<game::MeshGroup> mouth = A.mouth;
-            A.job = std::async(std::launch::async, [base, mouth]() mutable { jobs::Background bg;
-                std::vector<game::MeshGroup> g = game::load_mesh_groups(res::where("asset:airfield/airfield.mesh").c_str());
-                for (auto& m : g) af_dress(m.mesh, m.name, base);
-                for (auto& m : mouth) { af_dress(m.mesh, m.name, glm::vec3(0.0f)); g.push_back(std::move(m)); }      // (the road's last stretch: world positions already)
-                // the vehicles and the aircraft's gear (tools/airfield/make_vehicles.py), in the same frame
-                for (auto& m : game::load_mesh_groups(res::where("asset:airfield/vehicles.mesh").c_str())) { af_dress(m.mesh, m.name, base); g.push_back(std::move(m)); }
-                // the taxi ways' paint: yellow centre lines, holding bars, stand numbers (tools/airfield/make_taxi.py; the ways themselves: taxi.net, npc/taxi.h)
-                for (auto& m : game::load_mesh_groups(res::where("asset:airfield/taxi_marks.mesh").c_str())) { af_dress(m.mesh, m.name, base); g.push_back(std::move(m)); }
-                // (2026-12-05: the two cargo trucks, the crash tender, the refuellers and the tug are no longer baked here:
-                //  players' cars that stand where they stood - jeep.cpp init_jeep "THE AIRFIELD'S VEHICLES")
-                // (the aircraft that stand here are NOT in the model: every stand holds a flyable aircraft, a
-                //  live flight drawn painted in the model's own space - airfield_flyable_count, pilot.cpp)
-                // DETAIL BY DISTANCE: what is drawn only near (af_draw_dist) is cut into 128 m tiles, so that
-                // a tile far off can be left out and one off screen is culled (a material's group spans the field)
-                std::vector<game::MeshGroup> out;
-                for (auto& m : g) {
-                    if (af_draw_dist(m.name) <= 0.0f) { out.push_back(std::move(m)); continue; }
-                    std::map<std::pair<int, int>, game::MeshGroup> tiles;
-                    const auto& V = m.mesh.verts;
-                    for (size_t t = 0; t + 2 < m.mesh.idx.size(); t += 3) {
-                        const glm::vec3 c = (V[m.mesh.idx[t]].p + V[m.mesh.idx[t + 1]].p + V[m.mesh.idx[t + 2]].p) / 3.0f;
-                        auto& T = tiles[{ int(std::floor(c.x / 128.0f)), int(std::floor(c.z / 128.0f)) }];
-                        if (T.name.empty()) { T.name = m.name; T.mesh.tex_albedo = m.mesh.tex_albedo; T.mesh.tex_normal = m.mesh.tex_normal; T.mesh.tint = m.mesh.tint; T.mesh.fallback = m.mesh.fallback;
-                                              T.mesh.emissive = m.mesh.emissive; T.mesh.full_emissive = m.mesh.full_emissive; T.mesh.lit_by_day = m.mesh.lit_by_day; T.mesh.relief = m.mesh.relief; }
-                        for (int k = 0; k < 3; ++k) { T.mesh.idx.push_back(uint32_t(T.mesh.verts.size())); T.mesh.verts.push_back(V[m.mesh.idx[t + size_t(k)]]); }
-                    }
-                    for (auto& kv : tiles) {
-                        game::LevelMesh& lm = kv.second.mesh;
-                        lm.bmin = glm::vec3(1e9f); lm.bmax = glm::vec3(-1e9f);
-                        for (const auto& v : lm.verts) { lm.bmin = glm::min(lm.bmin, v.p); lm.bmax = glm::max(lm.bmax, v.p); }
-                        out.push_back(std::move(kv.second));
-                    }
-                }
-                return out;
-            });
-            A.stage = AirfieldState::Reading;
-            if (af_log()) log::infof("[airfield] reading the model (%.0f m from the field)", double(d));
+    // THE ROAD'S LAST STRETCH (two small meshes made at start-up from the ground function): on the card while the
+    // field is within kIn, given back beyond kOut.
+    const float d = globe::current().home ? box_dist(player_.eye_position()) : 1e9f;
+    if (A.mouth_parts.empty() && d < kIn && !A.mouth.empty()) {
+        if (A.stands.size() > size_t(airfield_flyable_count()))
+            log::warnf("[airfield] %zu aircraft stands, %d flyable (net::kMaxPlanes): the rest stay empty", A.stands.size(), airfield_flyable_count());
+        for (game::MeshGroup g : A.mouth) {
+            af_dress(g.mesh, g.name, glm::vec3(0.0f));      // (world positions already)
+            if (!g.mesh.idx.empty()) A.mouth_parts.push_back(make_mesh_part(g.mesh));
         }
-        break;
-    case AirfieldState::Reading:
-        if (A.job.valid() && A.job.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
-            A.groups = A.job.get();
-            if (A.groups.empty()) {
-                if (!A.warned) log::warnf("[airfield] assets/airfield/airfield.mesh missing - the airfield is bare ground (blender -b --python tools/airfield/make_airfield.py)");
-                A.warned = true;
-                A.stage = AirfieldState::In;          // (nothing to show; do not read it again and again)
-                break;
-            }
-            A.next = 0; A.building.clear(); A.building_dist.clear(); A.tris = 0;
-            blast_solids::remove(blast_solids::kAirfield);
-            A.stage = AirfieldState::Building;
-        }
-        break;
-    case AirfieldState::Building: {
-        if (d > kOut) blast_solids::remove(blast_solids::kAirfield);
-        if (d > kOut) { destroy_mesh_parts(A.building); A.groups.clear(); A.stage = AirfieldState::Out; break; }
-        for (int k = 0; k < 4 && A.next < A.groups.size(); ++k, ++A.next) {
-            const game::LevelMesh& lm = A.groups[A.next].mesh;
-            if (lm.idx.empty()) continue;
-            af_blast_shell(A.groups[A.next].name, lm);      // (roofs, cladding, walls: what stops a falling bomb - engine/blast_solids.h)
-            std::vector<CastleMeshGpu> one;
-            one.push_back(make_mesh_part(lm));
-            // (the runway's, the taxiways' and the floodlights' lamps: four times as bright, and still
-            //  dimmed by day - castle_mesh.cpp reads .a 1.25 so; small points have to be bright at night)
-            if (A.groups[A.next].name.rfind("a_lamp", 0) == 0) one[0].emissive = glm::vec4(glm::vec3(one[0].emissive) * 4.0f, 1.25f);
-            build_mesh_part_blas(one);
-            A.building.push_back(one[0]);
-            A.building_dist.push_back(af_draw_dist(A.groups[A.next].name));
-            A.tris += lm.idx.size() / 3;
-        }
-        if (A.next < A.groups.size()) break;
-        A.parts = std::move(A.building); A.building.clear(); A.groups.clear(); A.groups.shrink_to_fit();
-        A.part_dist = std::move(A.building_dist); A.building_dist.clear(); A.shown.assign(A.parts.size(), 0);
-        A.stage = AirfieldState::In;
+        build_mesh_part_blas(A.mouth_parts);
         ++hw_gen_;
-        log::infof("[airfield] the model is in: %zu parts, %zu triangles (%.0f m from the field)", A.parts.size(), A.tris, double(d));
-        break; }
-    case AirfieldState::In:
-        if (d > kOut) {
-            if (!A.parts.empty()) { A.retired.emplace_back(12, std::move(A.parts)); A.parts.clear(); ++hw_gen_; }
-            blast_solids::remove(blast_solids::kAirfield);
-            A.stage = AirfieldState::Out;
-            log::infof("[airfield] the model given back (%.0f m from the field)", double(d));
-        }
-        else if (A.part_dist.size() == A.parts.size()) {
-            // (the near-only parts: in within their distance, out 15 % beyond it)
-            const glm::vec3 eye = player_.eye_position();
-            bool changed = false;
-            for (size_t i = 0; i < A.parts.size(); ++i) {
-                if (A.part_dist[i] <= 0.0f) continue;
-                const CastleMeshGpu& p = A.parts[i];
-                const float dd = glm::distance(eye, glm::clamp(eye, p.bmin, p.bmax));
-                const uint8_t want = dd < A.part_dist[i] ? 1 : dd > A.part_dist[i] * 1.15f ? 0 : A.shown[i];
-                if (want != A.shown[i]) { A.shown[i] = want; changed = true; }
-            }
-            if (changed) ++hw_gen_;
-        }
-        break;
+        if (af_log()) log::infof("[airfield] the road's last stretch is in: %zu parts (%.0f m from the field)", A.mouth_parts.size(), double(d));
+    } else if (!A.mouth_parts.empty() && d > kOut) {
+        A.retired.emplace_back(12, std::move(A.mouth_parts)); A.mouth_parts.clear(); ++hw_gen_;
     }
 }
 
 void VulkanEngine::airfield_parts(std::vector<const CastleMeshGpu*>& out) const {
     if (!airfield_ || !globe::current().home) return;
-    const AirfieldState& A = *airfield_;
-    if (A.stage != AirfieldState::In) { for (const CastleMeshGpu& p : A.far_parts) out.push_back(&p); return; }      // (its far stand-in: engine/far_model.h)
-    for (size_t i = 0; i < A.parts.size(); ++i)
-        if (i >= A.part_dist.size() || A.part_dist[i] <= 0.0f || (i < A.shown.size() && A.shown[i])) out.push_back(&A.parts[i]);
-}
-
-const std::vector<collision::AABB>& VulkanEngine::airfield_colliders() const {
-    static const std::vector<collision::AABB> none;
-    // (2026-12-07, the engine round: COLLISION BEFORE THE PICTURE - the boxes are read at start-up from the
-    //  sidecar and do not depend on the model being on the card. They were given only while the model was in,
-    //  so a car set down there by the travel menu, the NPC systems' paths while the player was far, and the
-    //  server module had no buildings here. Only a model found missing (a broken install) takes them away.)
-    if (!airfield_ || airfield_->warned || !globe::current().home) return none;
-    return airfield_->cols;
+    for (const CastleMeshGpu& p : airfield_->mouth_parts) out.push_back(&p);
 }
 
 void VulkanEngine::airfield_lamps_near(glm::vec3 eye, float reach, std::vector<glm::vec3>& out) const {
-    if (!airfield_ || airfield_->stage != AirfieldState::In || airfield_->parts.empty() || !globe::current().home) return;
-    for (const glm::vec3& p : airfield_->lamps) if (glm::distance(p, eye) < reach) out.push_back(p);
-    // (the lamps of the rooms are not among these any more: they burn the same by day and by night - airfield_room_lights)
+    if (!airfield_ || !globe::current().home) return;
+    // (the field's floodlights and rooms are the package's: pkg_stream_lamps_near / pkg_stream_room_lights)
     // the afterburners light the ground and the aircraft at night: a lamp 3 m behind the tail
     if (spacejet_)
         for (const auto& f : spacejet_->flights)
             if (!f.dead && !f.destroying && f.ab > 0.15f && glm::distance(f.pos, eye) < std::min(reach, 600.0f))
                 out.push_back(f.pos - glm::normalize(f.fwd) * (6.4f * spacejet_->base_scale * f.scale + 2.5f) - glm::vec3(0.0f, 1.1f, 0.0f));      // (low, under the plume: higher up, the fog lit by it read as a ball of light over the aircraft)
-}
-
-// THE ROOMS' LAMPS, day and night: every one within 150 m of the eye, nearest first, its strength in w.
-// (2026-11-29, the owner: "a lot of light popping, turning on and off depending on distance" and
-//  "where there is light there must be also physical light. no fake lights". The six nearest of
-//  41 were lit; walking through a building a lamp went out and another came on every few steps,
-//  and most of the ceiling's panels gave no light at all. Now every fixture in the model has
-//  its lamp here (airfield.col "lightin x y z strength"), and all of them are handed to the
-//  lamp list (light_port.cpp: the nearest few shaded each, of the rest one picked per pixel by
-//  what it gives there). A lamp only goes out with distance, between 110 and 150 m - well
-//  past its 34 m reach as seen from the eye.)
-void VulkanEngine::airfield_room_lights(glm::vec3 eye, std::vector<glm::vec4>& out, size_t max_n) const {
-    out.clear();
-    if (!airfield_ || airfield_->stage != AirfieldState::In || airfield_->parts.empty() || !globe::current().home) return;
-    std::vector<std::pair<float, size_t>> near_l;
-    for (size_t k = 0; k < airfield_->room_lights.size(); ++k) {
-        const float dd = glm::distance(eye, glm::vec3(airfield_->room_lights[k]));
-        if (dd < 150.0f) near_l.push_back({ dd, k });
-    }
-    std::sort(near_l.begin(), near_l.end());
-    for (size_t k = 0; k < near_l.size() && k < max_n; ++k) {
-        const glm::vec4& l = airfield_->room_lights[near_l[k].second];
-        out.push_back(glm::vec4(glm::vec3(l), l.w * (1.0f - glm::smoothstep(110.0f, 150.0f, near_l[k].first))));
-    }
 }
 
 void VulkanEngine::airfield_destroy() {
@@ -738,11 +405,7 @@ void VulkanEngine::airfield_destroy() {
     airfield_->gear.clear();
     airfield_->jet_inst.clear();
     destroy_mesh_parts(airfield_->jet_body);
-    if (airfield_->job.valid()) airfield_->job.wait();
-    if (airfield_->far_job.valid()) airfield_->far_job.wait();
-    destroy_mesh_parts(airfield_->far_parts);
-    destroy_mesh_parts(airfield_->parts);
-    destroy_mesh_parts(airfield_->building);
+    destroy_mesh_parts(airfield_->mouth_parts);
     for (auto& r : airfield_->retired) destroy_mesh_parts(r.second);
     delete airfield_;
     airfield_ = nullptr;
@@ -1105,7 +768,8 @@ void VulkanEngine::airfield_jet_parts_make() {
         game::LevelMesh& m = g.mesh;
         m.tex_albedo = m.tex_normal = -1; m.relief = 0.0f;
         m.tint = glm::vec3(0.5f);
-        for (const AfMat& k : kAfMats) if (mat == k.name) m.tint = k.tint;
+        if (const place_package::Package* pk = place_package::open("airfield"))      // (the gear's paints are the airfield package's materials)
+            if (const place_package::Material* k = pk->material(mat)) m.tint = k->tint;
         m.fallback = m.tint;
         m.bmin = glm::vec3(1e9f); m.bmax = glm::vec3(-1e9f);
         for (const auto& v : m.verts) { m.bmin = glm::min(m.bmin, v.p); m.bmax = glm::max(m.bmax, v.p); }

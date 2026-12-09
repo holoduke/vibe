@@ -28,6 +28,7 @@ from mathutils import Vector
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
 OUT = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), 'assets', 'airfield')
+PKG = os.path.join(os.path.dirname(OUT), 'places', 'airfield')      # (taxi_marks.mesh is the place package's; so are the colliders read below)
 PAVE = 0.04
 LIFT = 0.016            # (over the model's own paint at 0.012 / 0.013)
 YEL = 'a_paint_y'
@@ -182,7 +183,7 @@ with open(os.path.join(OUT, 'taxi.net'), 'w') as f:
     for (a, b, v, _) in EDGES: f.write('edge %s %s %.1f\n' % (a, b, v))
     f.write('runway %.3f %.3f %.3f %.3f\n' % (RWY[0], RWY[1], gz(RWY[2]), RWY[3]))
 tris = 0
-with open(os.path.join(OUT, 'taxi_marks.mesh'), 'w') as f:
+with open(os.path.join(PKG, 'taxi_marks.mesh'), 'w') as f:
     for g, v in G.items():
         f.write('mesh %s %d\n' % (g, len(v) // 3)); tris += len(v) // 3
         for p, n, uv in v: f.write('%.4f %.4f %.4f %.3f %.3f %.3f %.4f %.4f\n' % (p.x, p.z, -p.y, n.x, n.z, -n.y, uv[0], uv[1]))
@@ -192,7 +193,7 @@ with open(os.path.join(OUT, 'taxi_marks.mesh'), 'w') as f:
 boxes = []
 for name in ('airfield.col', 'vehicles.col'):
     try:
-        for line in open(os.path.join(OUT, name)):
+        for line in open(os.path.join(PKG, name)):
             w = line.split()
             if len(w) == 7 and w[0] == 'box':
                 x0, y0, z0, x1, y1, z1 = [float(k) for k in w[1:]]

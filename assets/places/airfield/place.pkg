@@ -1,0 +1,143 @@
+# THE AIRFIELD - a place package (engine/place_package.h), made by tools/airfield/make_airfield.py, make_vehicles.py
+# and make_taxi.py (a working copy: no checksums). Streamed in two levels: the model, the vehicles and the taxi ways'
+# paint within 2.6 km of the field, beyond that its far stand-in airfield_far.mesh, made by
+# `vibe_placepack assets/places/airfield --far 3300` (run it again when a script has written a new model).
+# A material's `near <m>`: its groups are fine detail drawn only that near, cut into 128 m tiles by the loader.
+# `blast`: its triangles stop a falling bomb (the buildings' shells). Its outline and ground are rules in code
+# (`shape code airfield`, engine/airfield.h): the manifest gives the box its distances count from.
+# Its behaviour is code hooked to the place by its id (vk_engine/places/airfield.cpp): the aircraft based here and
+# their stands (airfield.col `jet`, vehicles.col `jetlift`), the road's last stretch laid on the ground as drawn,
+# the taxi ways (assets/airfield/taxi.net), the vehicles' spots, its people (airfield.nav), its doors.
+vibe-place 2
+id airfield
+version 1
+places airfield.places
+box plot -1100 -175 315 200
+stream far   airfield_far.mesh read 9000 free 10000
+stream main  airfield.mesh     read 2600 free 3300
+stream veh   vehicles.mesh     read 2600 free 3300
+stream marks taxi_marks.mesh   read 2600 free 3300
+level near in 2500 out 2900 draw main:* veh:* marks:*
+level far                   draw far:*
+col airfield.col
+col vehicles.col
+nav airfield.nav
+roomlights 110 150
+# slots: 24 concrete, 26 oak, 27 polished concrete, 28 board-marked concrete, 29 woven fabric, 38 asphalt, 40 ribbed
+# cladding, 48..52 room surfaces; -1 painted, -2 bare steel, -3 glass, -4 chrome, -6 the cars' paint
+material a_conc         24 0.98 0.97 0.93 tile 7.5
+material a_conc_f       27 0.92 0.92 0.92 tile 4.5 own 0.03 0.03 0.03
+material a_asph         38 0.78 0.78 0.80 tile 4.0
+material a_joint        -1 0.10 0.10 0.10
+material a_rubber       -1 0.035 0.035 0.036
+material a_paint_w      -1 0.80 0.80 0.78
+material a_paint_y      -1 0.82 0.60 0.06
+material a_paint_r      -1 0.55 0.05 0.04
+material a_steel        -1 0.055 0.060 0.066
+material a_metal        -2 0.50 0.52 0.54
+material a_galv         -2 0.60 0.61 0.62 near 650
+material a_wire         -2 0.50 0.51 0.52 near 320
+material a_black        -1 0.020 0.020 0.022
+material a_white        51 1.0 1.0 0.98
+material a_olive        -1 0.16 0.18 0.095
+material a_sand         -1 0.42 0.37 0.25 near 320
+material a_red          -1 0.55 0.035 0.03
+material a_yellow       -1 0.84 0.60 0.04
+material a_orange       -1 0.85 0.30 0.04 near 260
+material a_glass        -3 0.055 0.085 0.095
+material a_wall         48 0.82 0.82 0.80 tile 2.0 own 0.18 0.175 0.16 near 260 blast
+material a_ceiling      49 0.92 0.92 0.90 tile 1.2 own 0.32 0.31 0.29 near 260
+material a_light        -1 1.0 0.97 0.90 glow 2.6 2.5 2.25 day near 260
+material a_floor        27 0.80 0.80 0.80 tile 3.0 own 0.06 0.06 0.06 near 260
+material a_carpet       29 0.36 0.40 0.46 tile 0.45 own 0.05 0.05 0.055 near 260
+material a_carpet_b     29 0.30 0.34 0.48 tile 0.45 own 0.05 0.05 0.06 near 260
+material a_render       28 0.90 0.88 0.83 tile 3.6 blast
+material a_clad         40 0.52 0.58 0.52 tile 2.0 blast
+material a_roof         -2 0.34 0.36 0.37 blast
+material a_panel        -1 0.72 0.75 0.68 own 0.25 0.25 0.23
+material a_door         -1 0.17 0.23 0.19
+material a_door_h       40 0.40 0.45 0.40 tile 2.0 blast
+material a_seat         29 0.16 0.20 0.28 tile 0.4 own 0.01 0.012 0.016 near 260
+material a_desk         52 0.95 0.93 0.90 tile 0.8 own 0.03 0.03 0.028 near 260
+material a_wood         26 0.95 0.90 0.82 tile 1.6 near 260
+material a_leather      50 0.20 0.105 0.058 tile 0.5 own 0.012 0.006 0.003 near 260
+material a_leather_l    50 0.26 0.15 0.085 tile 0.5 own 0.015 0.008 0.004 near 260
+material a_locker       51 0.30 0.35 0.26 near 260
+material a_locker_d     51 0.34 0.39 0.29 own 0.01 0.012 0.009 near 260
+material a_hfloor       -6 0.115 0.125 0.14
+material a_plant        -1 0.13 0.34 0.09 own 0.004 0.010 0.003
+material a_pot          -1 0.42 0.20 0.12
+material a_cork         -1 0.46 0.33 0.20 own 0.03 0.022 0.013
+material a_exit         -1 0.10 0.80 0.30 glow 0.25 1.8 0.6 day
+material a_helmet       -1 0.19 0.21 0.17 near 260
+material a_screen       -1 0.5 0.7 0.9 glow 0.30 0.50 0.70 day near 260
+material a_screen_b     -1 0.9 0.9 0.95 glow 1.10 1.15 1.30 day near 260
+material a_map          -1 0.55 0.62 0.45 own 0.10 0.11 0.08 near 260
+material a_map2         -1 0.45 0.56 0.66 own 0.08 0.10 0.12 near 260
+material a_board        -1 0.88 0.88 0.86 own 0.10 0.10 0.10 near 260
+material a_book_r       -1 0.50 0.06 0.05 near 260
+material a_book_b       -1 0.06 0.12 0.40 near 260
+material a_console      51 0.35 0.37 0.40 near 260
+material a_bench        26 0.80 0.70 0.55 tile 1.6 near 260
+material a_toolchest    51 0.65 0.065 0.05 near 260
+material a_pegboard     -1 0.45 0.38 0.27 near 260
+material a_drum         -1 0.08 0.22 0.38 near 260
+material a_rack         51 0.35 0.39 0.42 near 260
+material a_crate        -1 0.33 0.31 0.17 near 260
+material a_water        -1 0.40 0.60 0.85 near 260
+material a_roofdeck     -1 0.28 0.28 0.29 blast
+material a_sign_r       -1 0.55 0.03 0.03
+material a_sign_b       -1 0.035 0.10 0.32
+material a_flag_g       -1 0.10 0.30 0.10 near 260
+material a_flag_b       -1 0.08 0.15 0.45 near 260
+material a_flag_w       -1 0.85 0.85 0.85 near 260
+material a_lamp_w       -1 1.0 0.97 0.90 glow 3.4 3.3 3.0 night lamp 4 4
+material a_lamp_g       -1 0.2 1.0 0.35 glow 0.5 6.5 1.2 night lamp 4 4
+material a_lamp_r       -1 1.0 0.10 0.06 glow 3.4 0.30 0.20 night lamp 4 4
+material a_lamp_b       -1 0.2 0.4 1.0 glow 0.5 1.2 6.0 night lamp 4 4
+material v_red          -6 0.62 0.035 0.025 near 450
+material v_red_d        -1 0.30 0.02 0.015 near 450
+material v_yellow       -1 0.88 0.70 0.05 own 0.03 0.025 0.0 near 450
+material v_white        -1 0.84 0.84 0.82 near 450
+material v_black        -1 0.022 0.022 0.024 near 450
+material v_olive        -6 0.17 0.19 0.10 near 450
+material v_olive_d      -1 0.10 0.115 0.065 near 450
+material v_sand         -1 0.42 0.37 0.25 near 450
+material v_chrome       -4 0.70 0.71 0.73 near 450
+material v_metal        -2 0.48 0.49 0.51 near 450
+material v_alu          -2 0.66 0.67 0.69 near 450
+material v_glass        -3 0.045 0.075 0.080 near 450
+material v_tyre         -1 0.018 0.018 0.019 near 450
+material v_rim          -1 0.62 0.62 0.60 near 450
+material v_hub          -2 0.40 0.40 0.42 near 450
+material v_dash         -1 0.022 0.022 0.024 near 450
+material v_seat         -1 0.06 0.06 0.065 near 450
+material v_gauge        -1 0.80 0.79 0.74 near 450
+material v_screen       -1 0.4 0.7 0.9 glow 0.25 0.45 0.65 day near 450
+material v_hose         -1 0.45 0.08 0.05 near 450
+material v_orange       -1 0.85 0.32 0.04 near 450
+material v_rubber       -1 0.015 0.015 0.016 near 450
+material v_light        -1 0.92 0.92 0.88 glow 0.9 0.88 0.76 near 450
+material v_light_r      -1 0.60 0.02 0.02 glow 0.9 0.03 0.02 near 450
+material v_light_b      -1 0.05 0.15 0.70 glow 0.05 0.2 1.0 near 450
+material v_light_a      -1 0.80 0.38 0.03 near 450
+material s_paint        -6 0.17 0.19 0.10 near 450
+material s_paint_dark   -1 0.020 0.020 0.022 near 450
+material s_carbon       -1 0.030 0.031 0.034 near 450
+material s_glass        -3 0.045 0.075 0.080 near 450
+material s_rim          -2 0.60 0.61 0.63 near 450
+material s_tyre         -1 0.016 0.016 0.017 near 450
+material s_brake        -2 0.42 0.42 0.44 near 450
+material s_caliper      -1 0.85 0.62 0.03 near 450
+material s_seat         35 0.78 0.52 0.30 tile 0.5 near 450
+material s_dash         -1 0.022 0.022 0.024 near 450
+material s_metal        -4 0.70 0.71 0.73 near 450
+material s_rubber       -1 0.014 0.014 0.015 near 450
+material s_light        -1 0.92 0.92 0.88 glow 0.9 0.88 0.76 near 450
+material s_light_red    -1 0.60 0.02 0.02 glow 0.9 0.03 0.02 near 450
+material s_light_amber  -1 0.80 0.38 0.03 near 450
+material s_gauge        -1 0.80 0.79 0.74 near 450
+material j_seat         35 0.62 0.58 0.44 tile 0.45 near 450
+material j_metal        -2 0.52 0.53 0.55 near 450
+material a_lamp_y       -1 1.0 0.80 0.2 glow 3.0 2.2 0.20 night lamp 4 4
+material a_poster       36 0.62 0.62 0.62 glow 0 0 0 day near 260

@@ -1,0 +1,67 @@
+# THE NUCLEAR POWER STATION - a place package (engine/place_package.h), made by tools/power/make_station.py (a working
+# copy: no checksums). Streamed in two levels: the model within 1.5 km of the plot, beyond that the far model
+# station_far.mesh its author made (2 000 triangles: the cooling towers stand on the horizon from the airfield).
+# Its ground (the terrace, the sunk paving) is the level file's `power_station` / `power_station_paving`.
+# Its behaviour is code hooked to the place by its id (vk_engine/places/power_station.cpp, gates.cpp): the steam over
+# the cooling towers (station.col `tower`), the aviation lights' glow from far (`beacon`), the gate's booms (`gate`),
+# where the power lines leave (`line`); its road (engine/highway.cpp), its people (station.nav).
+vibe-place 2
+id power_station
+version 1
+places station.places
+roads station.roads
+stream far  station_far.mesh read 14000 free 16000
+stream main station.mesh     read 1500  free 1900
+level near in 1400 out 1700 draw main:*
+level far                   draw far:*
+col station.col
+nav station.nav
+roomlights 110 150 night
+# slots: 24 concrete, 40 profiled cladding; -1 painted, -2 bare steel, -4 a mirror (still water)
+material p_conc         24 0.98 0.97 0.93 tile 4.0
+material p_conc_b       24 0.90 0.89 0.85 tile 4.0
+material p_conc_d       24 0.62 0.62 0.59 tile 4.0
+material p_conc_in      24 0.34 0.34 0.33 tile 5.0
+material p_conc_w       24 1.18 1.16 1.10 tile 5.0
+material p_conc_w2      24 1.10 1.08 1.03 tile 5.0
+material p_form         24 0.66 0.65 0.62 tile 2.0
+material p_streak       24 0.46 0.44 0.40 tile 2.0
+material p_lime         24 1.30 1.30 1.24 tile 2.0
+material p_fill         -1 0.035 0.035 0.035
+material p_gravel       24 0.86 0.83 0.78 tile 0.8
+material p_gravel_d     24 0.70 0.68 0.65 tile 0.6
+material p_sand         24 1.30 1.16 0.88 tile 1.2
+material p_asphalt      24 0.30 0.30 0.31 tile 3.0
+material p_line_w       -1 0.85 0.85 0.80
+material p_line_y       -1 0.86 0.66 0.08
+material p_clad         40 0.74 0.77 0.79 tile 2.0
+material p_clad_b       40 0.10 0.27 0.50 tile 2.0
+material p_clad_d       40 0.38 0.41 0.44 tile 2.0
+material p_render       24 1.25 1.20 1.08 tile 3.0
+material p_cabin        40 0.86 0.86 0.82 tile 2.0
+material p_roof         -1 0.19 0.20 0.22
+material p_steel        -2 0.38 0.39 0.41
+material p_galv         -2 0.60 0.61 0.62
+material p_sil          -1 0.36 0.37 0.38
+material p_wire         -2 0.50 0.51 0.52
+material p_grate        -2 0.34 0.35 0.36
+material p_alu          -2 0.78 0.79 0.80
+material p_pipe         -2 0.66 0.68 0.69
+material p_pipe_y       -1 0.84 0.62 0.06
+material p_paint_r      -1 0.62 0.05 0.04
+material p_paint_w      -1 0.84 0.84 0.82
+material p_paint_y      -1 0.86 0.64 0.05
+material p_paint_k      -1 0.03 0.03 0.03
+material p_paint_g      -1 0.34 0.40 0.38
+material p_paint_b      -1 0.05 0.14 0.34
+material p_ball_r       -1 0.90 0.16 0.04
+material p_ball_w       -1 0.92 0.92 0.90
+material p_insul        -1 0.30 0.15 0.10
+material p_insul_g      -1 0.42 0.52 0.52
+material p_win          -1 0.07 0.11 0.15
+material p_win_lit      -1 0.05 0.10 0.17 glow 0.90 0.76 0.50
+material p_water        -4 0.05 0.10 0.10
+material p_foam         -1 0.62 0.72 0.72
+material p_lamp_w       -1 1.0 0.97 0.90 glow 3.4 3.3 3.0 night lamp 4 4
+material p_lamp_r       -1 1.0 0.10 0.06 glow 3.4 0.30 0.20 day point 0.6
+material p_lamp_a       -1 1.0 0.55 0.05 glow 3.0 1.6 0.15 day

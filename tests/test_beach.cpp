@@ -1,6 +1,7 @@
 // Shoreside's beach: the day's rule for its people (npc/beach_day.h), the place's numbers against the
 // level file (engine/beach.h, assets/world/home.places), and its people in the NPC world: there by day,
 // at the bar in the evening, nobody at night; nobody vanishes on the sand.
+#include "home_level.h"
 #include <catch2/catch_test_macros.hpp>
 
 #include <cmath>
@@ -70,7 +71,7 @@ TEST_CASE("the beach in bad weather: few come, who works there comes anyway", "[
 }
 
 TEST_CASE("the beach's numbers are the level file's", "[beach]") {
-    std::ifstream in(VIBE_SOURCE_DIR "/assets/world/home.places");
+    std::istringstream in(test::home_level_text());      // (the beach's blocks are its package's: tests/home_level.h)
     REQUIRE(in.good());
     std::string line; bool mine = false, slope = false, origin = false;
     while (std::getline(in, line)) {

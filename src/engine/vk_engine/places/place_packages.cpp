@@ -29,9 +29,9 @@ void VulkanEngine::place_packages() {
     res::set_worker_wrap([](const std::function<void()>& f) { jobs::Background bg; f(); });
     if (std::getenv("VIBE_NO_PLACE_PACKAGES")) return;      // VIBE_NO_PLACE_PACKAGES=1: no place package's model or sidecar is placed (their outlines and ground are in the level file all the same)
     const auto t0 = std::chrono::steady_clock::now();
-    const auto& pk = place_package::active();
+    const auto& pk = place_package::records();
     // (for a package's author, with VIBE_LOG_PLACE: the land round it without the place - is `at` a sensible height?)
-    for (const place_package::Package& p : pk)
+    for (const place_package::Record& p : pk)
         if (const places::Place* pl = places::home().find(p.id); pl && pl->has_at && place_package::hook_names(std::getenv("VIBE_LOG_PLACE"), p.id)) {
             const glm::vec3 b = pl->at;
             auto nat = [&](float x, float z) { return double(world_ground_height_natural(x, z, rt_.water_level, rt_.terrain_raymarch_octaves)); };
@@ -39,7 +39,7 @@ void VulkanEngine::place_packages() {
                        nat(b.x, b.z), nat(b.x - 45.0f, b.z), nat(b.x + 45.0f, b.z), nat(b.x, b.z - 45.0f), nat(b.x, b.z + 45.0f), double(b.y));
         }
     pkg_stream_init();
-    log::infof("[packages] %zu package(s): sidecars and index in %.1f ms - no model read", pk.size(), std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+    log::infof("[packages] %zu package(s), %zu manifests read: the index, and the sidecars of those within reach, in %.1f ms - no model read", pk.size(), place_package::opened(), std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
 }
 
 }  // namespace vibe

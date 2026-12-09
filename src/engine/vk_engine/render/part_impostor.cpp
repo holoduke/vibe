@@ -412,7 +412,6 @@ void VulkanEngine::part_imp_frame(VkCommandBuffer cmd) {
         v.clear(); airfield_parts(v); line("airfield", v);
         v.clear(); pkg_stream_parts(v); line("place packages", v);
         v.clear(); works_parts(v); line("works patches", v);
-        v.clear(); stdet_parts(v); line("station detail", v);
         v.clear(); shop_parts(v); line("mart goods", v);
         v.clear(); signals_parts(v); line("signals + gates", v);
         v.clear(); rockf_parts(v); line("rock formations", v);

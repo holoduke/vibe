@@ -148,8 +148,8 @@ struct ResiWalks {
 };
 ResiWalks r_walks() {
     ResiWalks W;
-    for (const place_package::Package& pk : place_package::active()) {
-        if (pk.id != "shoreside") continue;
+    for (const place_package::Package* pkp = place_package::open("shoreside"); pkp; pkp = nullptr) {
+        const place_package::Package& pk = *pkp;
         W.base = places::home().origin("shoreside", glm::vec3(resi::kOriginX, resi::kOriginY, resi::kOriginZ));
         for (const place_package::Plot& q : pk.plots) {
             const place_package::Design& D = pk.designs[size_t(q.design)];

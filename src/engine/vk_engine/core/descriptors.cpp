@@ -771,8 +771,8 @@ void VulkanEngine::update_scene_ubo() {
         //  the place, so they are not in lamp_lights_)
         std::vector<glm::vec3> all_lamps = lamp_lights_;
         if (night > 0.01f) hw_lamps_near(player_.eye_position(), kLampPick, all_lamps);
-        if (night > 0.01f) airfield_lamps_near(player_.eye_position(), kLampPick, all_lamps);       // (the airfield's floodlights and rooms, while its model is in: airfield.cpp)
-        if (night > 0.01f) power_lamps_near(player_.eye_position(), kLampPick, all_lamps);          // (the power station's floodlights, the substations' yard lamps: power_station.cpp)
+        if (night > 0.01f) airfield_lamps_near(player_.eye_position(), kLampPick, all_lamps);       // (the afterburners' light: airfield.cpp - the field's own lamps are its package's)
+        if (night > 0.01f) power_lamps_near(player_.eye_position(), kLampPick, all_lamps);          // (the substations' yard lamps: power_station.cpp - the station's own are its package's)
         if (night > 0.01f) pkg_stream_lamps_near(player_.eye_position(), kLampPick, all_lamps);     // (the streamed place packages' lamps - a car park's masts, wall lamps: package_stream.cpp)
         if (night > 0.01f && !all_lamps.empty()) {
             const glm::vec3 eye = player_.eye_position();
@@ -869,7 +869,6 @@ void VulkanEngine::update_scene_ubo() {
         // the sixteen nearest take slots and the last of them fade toward the one left out.
         {
             std::vector<glm::vec4> af;
-            airfield_room_lights(player_.eye_position(), af, 400);
             const bool mall_lit = pkg_stream_room_lights(player_.eye_position(), af);      // (and the streamed place packages' lamps inside - package_stream.cpp - each out by its manifest's distance)
             if (mall_lit) {
                 const glm::vec3 e = player_.eye_position();

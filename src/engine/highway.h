@@ -36,6 +36,8 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <string>
+#include <string_view>
 #include <vector>
 
 namespace vibe::highway {
@@ -101,6 +103,12 @@ bool interchange(float len[4]);
 // R4 south -> course westbound, R3 course westbound -> south; highway.cpp build_interchange - r 2 and 3 have
 // their points AGAINST the traffic's way) and of the side road to the tower's car park; -1: none.
 int ramp_line(int r);
+// ROADS BY NAME (2026-12-09): a road's line by its stable id - `course`, `south`, `tower`, `hospital`, and
+// `<place package>/<road>` for a package's (its roads file: `works_depot/access`, `quarry/haul`, `mall/access` ..);
+// -1: no such road. The functions below named after one road are these, kept for their callers.
+int road_line(std::string_view id);
+std::string road_id(int line);          // ("" : a line nobody named - a ramp, a track)
+uint64_t road_print(int line);          // its points and metres as one number (tests, the log: the same road or not)
 int tower_road_line();
 // The tower road's points from the highway to the car park's GATE: where the traffic's road ends and the gate
 // stands. (The line itself runs on 10 m under the gate to the car park's slab, so that the ground draws the

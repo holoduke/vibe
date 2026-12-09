@@ -379,8 +379,6 @@ const std::vector<const VulkanEngine::CastleMeshGpu*>& VulkanEngine::mesh_parts_
     src("power station");
     works_parts(mesh_parts_now_);                                                                            // (the patches of fresh asphalt the repair teams laid: works_depot.cpp)
     src("works depot");
-    stdet_parts(mesh_parts_now_);                                                                            // (the service station's fine detail, the zones shown now: station_detail.cpp)
-    src("station's detail");
     const size_t n_af = mesh_parts_now_.size() - n_before_af;
     const size_t n_before_cars = mesh_parts_now_.size();
     // (not the cars waiting in the pool: npc_car_add parks them 20 km under the ground - they were 9 in 10 of all parts,

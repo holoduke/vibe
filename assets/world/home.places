@@ -30,6 +30,11 @@
 # benches and ramp are made by a rule in code (engine/quarry.h, shaders/quarry_region.glsl) -
 # this file says that it is there; its numbers are still the rule's own. (The station's ramp
 # to the road is the highway's: highway.cpp, kStationEdge.)
+#
+# `order <n>`: when a place's ground and woods shapes are laid among all the level's (lower first) - the level's
+# own and the place packages' (assets/places/<id>/<x>.places, where a package's blocks stand since 2026-12-09:
+# the airfield, the quarry, Shoreside, the beach, the works depot, the power station, the shopping centre, the
+# spotters' terrace). A new place takes a number of its own; one that must lie ON another's ground a higher one.
 
 place home_tile               # the 2 km round the castle: it has its own planting
   shape rect -1000 -1000 1000 1000
@@ -44,6 +49,7 @@ place castle_car_park         # at the castle lane's end, east of the stone brid
   clear rocks 8
 
 place service_station         # the station, mart and diner on the coast highway
+  order 10
   shape rect 1586 507 1643 583
   clear rocks 12
   at 1616 41.825 545
@@ -57,6 +63,7 @@ place service_station         # the station, mart and diner on the coast highway
   woods 6.6 22 east 5
 
 place launch_site             # the pad, its office and houses
+  order 20
   shape disc 1500 830 150
   shape disc 1600 830 150       # (where it stood until 2026-12-02: the coast road was planned on this ground, and the access road crosses it)
   clear rocks 80
@@ -73,6 +80,7 @@ place houses                  # the row north of the office
   at 1500 36 698
 
 place tower                   # the tower's plot, 3.3 km south of the pad
+  order 30
   shape rect 1684 4020 1878 4172
   at 1768 66 4096
   ground flat 65.55 blend 45 with hospital      # 45 cm under the paving; one terrace with the hospital's plot
@@ -82,173 +90,10 @@ place hospital                # north of the tower's plot, touching it
   shape rect 1720 3900 1878 4020
   at 1799 66 3960
 
-place airfield                # runway, apron, hangars (its plan: engine/airfield.h)
-  shape code airfield
-  clear rocks 20
-  clear props 25
-  clear trees 12
-  at 1200 66 -450
-
-place quarry                  # pit and yard (its plan: engine/quarry.h); its rim keeps its boulders
-  shape code quarry
-  clear rocks 0
-  clear props 6
-  at -420 92 390
-
-# The airfield's ground. Its terrace: three rectangles, level at 66 m east of x = 1000 and rising
-# 1 % to the west (75 m at x = 100), the natural ground back 60 m out.
-# `rough 22` (2026-12-08, the owner: "the corner of mountains near the hangar and landing strip is very straight"):
-# the level reaches up to 22 m further out unevenly and the cut is 36 - 84 m wide - steep and rocky in places, a long
-# grassy slope in others - instead of a band ruled parallel to the rectangles (engine/world_places.h ground_rough).
-place airfield_terrace
-  shape rect 100 -410 1455 -250       # the runway's strip
-  shape rect 1030 -625 1455 -410      # the base: apron, hangar, tower, operations, car park
-  shape rect 1455 -444 1510 -420      # the access road to the coast road (to z -444 for the staff lane: 2026-12-07)
-  tag roadside
-  tag airfield
-  ground slope 66 at 1000 0 to 75 at 100 0 blend 60 rough 22
-  woods 15 45
-
-# ... and under its paving and its buildings' floors the ground lies 40 cm lower (the slabs
-# cover it: nothing of the ground's relief or its plants comes up through them).
-place airfield_paving
-  shape rect 120 -352.5 1440 -307.5   # the runway and its blast pads
-  shape rect 1290 -460 1310 -352.5    # taxiway A
-  shape rect 1050 -460 1070 -352.5    # taxiway B
-  shape rect 1050 -460 1310 -440      # the parallel taxiway
-  shape rect 1070 -570 1300 -460      # the apron
-  shape rect 1300 -436 1505 -424      # the road from the gate
-  shape rect 1300 -490.6 1440 -436    # the car park and the forecourt (to the operations building's slab: 2026-12-07)
-  shape rect 1139 -616 1217 -570      # the hangar's floor
-  shape rect 1349.6 -513.4 1430.4 -490.6      # the operations building's
-  shape rect 1433 -421 1448 -410      # the guard house's
-  shape rect 1440 -442.5 1485 -436    # the staff lane outside the forecourt (2026-12-07)
-  tag roadside
-  tag airfield
-  tag paving
-  ground sink 0.40 feather -0.8 -0.3
-
-# The quarry's ground: the pit cut down in benches, the yard levelled, the ramp (the rule
-# quarry_pit; this rectangle is all the rule looks at).
-place quarry_ground
-  shape rect -680 300 -300 560
-  tag roadside
-  tag quarry
-  ground feature quarry_pit
-
-# SHORESIDE: the residential quarter between the south highway and the coast, half way from the
-# interchange to the tower (engine/residential.h - keep kOrigin and kBox in step; its model:
-# tools/residential/make_shoreside.py). One terrace on the coastal bench; toward the highway,
-# west, where its road comes down the slope, the natural ground is back in 16 m.
-place shoreside
-  shape rect 1862 2655 1970 2775
-  clear rocks 10
-  clear props 4
-  clear trees 6
-  at 1916 48.5 2715
-  tag roadside
-  ground flat 48.5 blend 28 west 16
-  woods 8 30
-
-# ... and its car park's north end (2026-12-07, the owner: "make the parking lot above bigger"): the aisle runs on
-# 26 m north of the terrace's edge to a dead end (engine/residential.h kParkLength, make_shoreside.py PARK_END), on
-# the same level.
-place shoreside_park
-  shape rect 1932 2628 1954 2656
-  clear rocks 10
-  clear props 4
-  clear trees 6
-  ground flat 48.5 blend 20
-  woods 6 24
-
-# ... and under its streets and its car park the ground lies 40 cm lower (the asphalt and the
-# pavements cover it: nothing of the ground's relief or its plants comes up through them).
-place shoreside_paving
-  shape rect 1862 2677 1948 2687      # the north street, from the gate
-  shape rect 1884 2677 1894 2753      # the west street
-  shape rect 1938 2677 1948 2753      # the east street
-  shape rect 1884 2743 1948 2753      # the south street
-  shape rect 1934.8 2629.4 1951.2 2679  # the car park and its lane (to its north end since 2026-12-07)
-  tag roadside
-  tag paving
-  ground sink 0.40 feather -0.8 -0.3
-
-# SHORESIDE'S BEACH (engine/beach.h - keep kOrigin, kRect and the slope in step; shaders/beach_place.glsl
-# is its sand; its model: tools/beach/make_beach.py): a bay of sand below the bluff east of the quarter,
-# laid from the bluff's foot (23 m) into the sea at 1 in 20 (1 in 15 until 2026-12-07: the sunbeds stood where the swash ran) - the waterline (the sea stands at 19.9 m)
-# lies 62 m out; under the water its bed curves away into the deep (place beach_shore, below).
-place beach
-  shape rect 2018 2625 2088 2795      # (to 8 m beyond the waterline, 0.4 m under the sea; the six discs that went on under the water to 7 m down are gone - 2026-12-07, below)
-  clear rocks 12
-  clear props 2
-  clear trees 14
-  at 2018 23 2667
-  ground slope 23 at 2018 2667 to 11.4 at 2250 2667 blend 12
-  woods 6 20
-
-# ... and its bed under the sea curves away into the deep water as a beach's does (2026-12-07: the slope, carried on
-# under the water by six discs, was a sand platform with a 38 m wall round it - a pale plate and a light ring in the
-# sea). A rule of its own (engine/beach.h shore_ground, shaders/beach_shore.glsl): the slope bent down ever steeper,
-# never lower than the natural bed; faded out past the bay's ends. It keeps the sea in front clear of rocks.
-place beach_shore
-  shape rect 2080 2600 2220 2820
-  clear rocks 12
-  clear props 2
-  ground feature beach_shore
-
-# ... and under the way down to it - the plank path from the car park and the upper half of the timber stairway
-# (make_beach.py stairway) - the ground lies 35 cm lower (2026-12-08, the owner: "at the top of the stairs, terrain
-# is coming through the stairs"): the quarter's terrace holds the bench at 48.5 m over the stair head (its blend
-# runs 28 m out) and the treads were laid on a line 10 - 15 cm over it, the plank path 2 cm - the ground as drawn,
-# its relief and grit, came up through both. The ground AS DRAWN under a walk is under its boards (the walk is
-# the place's, the ground the level's: a sink, as under the paving). Feathered over 1.3 m beside the stairs.
-place beach_stairway
-  shape rect 1951.2 2664.45 1990 2669.55
-  ground sink 0.35 feather -1.6 -0.3
-
-# The road works depot (engine/works_depot.h; tools/works/make_depot.py; the repair teams: npc/works.h):
-# a yard on a terrace in the hollow east of the south highway, 300 m south of the interchange. Its road
-# comes in from the west (highway.cpp), so the terrace gives way sooner there.
-place works_depot
-  shape rect 1545 1999 1617 2051
-  clear rocks 10
-  clear props 4
-  clear trees 6
-  at 1581 53 2025
-  ground flat 52.9 blend 30 west 18
-  woods 6 25
-
-# ... and under its yard's paving the ground lies 40 cm lower (the slab covers it: nothing of the
-# ground's relief or its plants comes up through it).
-place works_depot_paving
-  shape rect 1545.4 1999.4 1616.6 2050.6
-  tag roadside
-  tag paving
-  ground sink 0.40 feather -0.8 -0.3
-
-# THE NUCLEAR POWER STATION (2026-12-06; engine/power_station.h - keep kOrigin and the plot in step; its model:
-# tools/power/make_station.py; its lines: home.powerlines): on the coast 3.5 km north-north-east of the airfield, a
-# terrace at 30 m cut into the seaward slope (the hill behind it gives way over 70 m); its east edge is a sea wall.
-place power_station
-  shape rect 1565 -4060 1845 -3460
-  clear rocks 14
-  clear props 4
-  clear trees 10
-  at 1705 30 -3760
-  ground flat 30 blend 70 east 12
-  woods 10 60
-
-# ... and under its paving the ground lies 40 cm lower (the plot is paved from fence to fence: nothing of the
-# ground's relief or its plants comes up through it).
-place power_station_paving
-  shape rect 1565.4 -4059.6 1844.6 -3460.4
-  tag roadside
-  tag paving
-  ground sink 0.40 feather -0.8 -0.3
-
 # ... and the yards at its lines' ends that do not stand on level ground by themselves (home.powerlines `substation`:
 # the yard is 36 m x 32 m with its raft; its height is the terrace's).
 place power_sub_airfield
+  order 170
   shape rect 1565 -523 1605 -487
   clear rocks 4
   clear props 2
@@ -256,6 +101,7 @@ place power_sub_airfield
   ground flat 56 blend 14
   woods 3 14
 place power_sub_shoreside
+  order 180
   shape rect 1785 2487 1825 2523
   clear rocks 4
   clear props 2
@@ -273,6 +119,7 @@ place race_track
 # The paddock on the plateau east of the start straight: sheds, trailers, race control, floodlights. A terrace at the
 # straight's height; toward the track (west) the track's own shelf takes over.
 place track_paddock
+  order 190
   shape rect 1356 2215 1440 2300
   clear rocks 10
   clear props 3
@@ -291,6 +138,7 @@ place track_grid
 # the track's pit lane, dirt) and stands where the pit lane puts it - its corners (1353.7, 2267.1) (1360.9, 2266.4)
 # (1363.3, 2291.3) (1356.1, 2292.0), the log's "[minigame] the pit at": each strip inside them.
 place track_pit_paving
+  order 200
   shape rect 1354.3 2267.2 1360.9 2272.3
   shape rect 1354.7 2271.8 1361.3 2277.0
   shape rect 1355.2 2276.5 1361.8 2281.7

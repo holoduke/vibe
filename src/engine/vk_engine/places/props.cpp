@@ -608,9 +608,9 @@ void VulkanEngine::rebuild_tick_aabbs() {
                         (a.round && !kWalkOld ? near_round_ : near_static_).push_back(a);
             };
             take(world_.aabbs);
+            take(pkg_colliders());              // the place packages' (package_stream.cpp: of those within reach)
             if (site_here()) take(site_cols_);  // the site's, where the engine is at one (sites.cpp)
             take(wv_cols_);                     // trees beyond the home tile (veg_stream.cpp)
-            take(airfield_colliders());          // the airfield's (airfield.cpp; from start-up)
             take(obj_cols_);                    // the solid objects of the object fields near the player (objects.cpp)
             // Voxel-tower solid boxes count as STATIC geometry (auto step-up
             // onto carved ledges works): they stay in the static prefix.

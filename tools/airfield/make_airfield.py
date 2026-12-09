@@ -1,7 +1,8 @@
 # Builds the airfield - a military airbase in the green valley west of the coast road - in
 # Blender and exports it for the game:
 #   blender -b --python tools/airfield/make_airfield.py
-# Output (assets/airfield/):
+# Output (the place package assets/places/airfield/ - its manifest place.pkg is kept by hand; engine/place_package.h;
+# after a run: vibe_placepack assets/places/airfield --far 3300 writes its far stand-in again):
 #   airfield.mesh   everything, one block per material ("mesh <name> <triangles>", then position,
 #                   normal, uv in metres per vertex - the format of tools/office, tools/gasstation)
 #   airfield.col    colliders ("box"), lights that light the ground at night ("light"), lights
@@ -32,7 +33,7 @@ import bpy, math, os, random
 from mathutils import Vector
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
-OUT = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), 'assets', 'airfield')
+OUT = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), 'assets', 'places', 'airfield')
 os.makedirs(OUT, exist_ok=True)
 TAU = 2.0 * math.pi
 
@@ -1904,7 +1905,7 @@ with open(os.path.join(OUT, 'airfield.col'), 'w') as f:
         f.write('box %.3f %.3f %.3f %.3f %.3f %.3f\n' % (lo[0], lo[2], -hi[1], hi[0], hi[2], -lo[1]))
     for p in LIGHTS: f.write('light %.3f %.3f %.3f\n' % (p[0], p[2], -p[1]))
     for p in LIGHTS_IN: f.write('lightin %.3f %.3f %.3f %.2f\n' % (p[0], p[2], -p[1], p[3] if len(p) > 3 else 1.0))
-    for (x0, y0, x1, y1, top) in SHELTERS: f.write('shelter %.3f %.3f %.3f %.3f %.3f\n' % (x0, -y1, x1, -y0, top))
+    for (x0, y0, x1, y1, top) in SHELTERS: f.write('shelter %.3f %.3f %.3f %.3f %.3f 10.000\n' % (x0, -y1, x1, -y0, top))      # (the sixth: metres of paving round it kept clear of snow)
     for (x0, y0, x1, y1) in NOGRASS: f.write('nograss %.3f %.3f %.3f %.3f\n' % (x0, -y1, x1, -y0))
     for (x0, y0, x1, y1, h0, h1) in PADS: f.write('pad %.3f %.3f %.3f %.3f %.3f %.3f\n' % (x0, -y1, x1, -y0, h0, h1))
     for (x, y, z, fx, fy) in JETS: f.write('jet %.3f %.3f %.3f %.4f\n' % (x, z, -y, yaw(fx, fy)))

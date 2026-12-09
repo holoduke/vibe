@@ -3,7 +3,7 @@
 // the power station must also be high security premises"). Where it stands - numbers only, for its road
 // (highway.cpp build_power_road), its place's record (assets/world/home.places `power_station`: keep in step),
 // its gate (gates.cpp) and its loader (vk_engine/places/power_station.cpp). The model: tools/power/make_station.py
-// -> assets/power/station.mesh|.col|.nav, its origin at the plot's middle on the ground.
+// -> the place package assets/places/power_station/ (station.mesh|.col|.nav), its origin at the plot's middle on the ground.
 //
 // WHERE, AND WHY THERE: the owner asked for "a few miles east of the airfield" - east of the airfield is open
 // sea (the coast runs north-south 250 m beyond the runway's end). It stands on the coast 3.5 km north-north-east

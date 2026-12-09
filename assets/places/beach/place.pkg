@@ -9,6 +9,7 @@
 vibe-place 2
 id beach
 version 1
+places beach.places
 col beach.col
 nav beach.nav
 lamps code
