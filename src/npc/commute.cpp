@@ -6,6 +6,7 @@
 #include "npc/hazard.h"
 #include "npc/manoeuvre.h"
 #include "npc/way_choice.h"
+#include "npc/queue_reroute.h"
 #include "npc/traffic_centre.h"
 #include "npc/car_kinds.h"
 #include "npc/vehicle_space.h"
@@ -235,6 +236,9 @@ struct Car {
     float jl_look = 0.0f, jl_no_turn = 0.0f, jl_no_back = 0.0f, jl_no_park = 0.0f; bool jl_backed = false, abandoned = false, jl_room = false; uint8_t jl_said = 0; uint8_t jl_park_fail = 0, jl_park_try = 0;
     glm::vec3 still_p{0.0f}; float still_t = 0.0f;      // (where it last made two metres, and how long ago)
     float p_side = 0.0f;                 // on foot: metres right of his walk, going round a vehicle in his way (walk_on_clear)
+    // ANOTHER ROUTE OUT OF A LONG QUEUE (npc/queue_reroute.h, step_drive): seconds it has crawled, when it looks again, the
+    // routes it took out of a queue on this trip, and the commuter it followed last step (-1: none - the queue's chain)
+    float rr_slow = 0.0f, rr_cool = 0.0f; uint8_t rr_n = 0, rr_said = 0; int q_by = -1;
     float backed = 0.0f;                 // metres it has backed up to let somebody on foot by (reset once it drives on)
     bool off_logged = false, wrong_logged = false; float wrong_t = 0.0f;
     // the driver on foot
@@ -1065,6 +1069,7 @@ struct Commute::Impl {
         c.p_hidden = true; c.p_in_car = false; c.act = Act::None; c.dead = c.pdead = false; c.v = 0.0f; c.ghost = 0.0f; c.stand = 0.0f;
         c.abandoned = false; c.jl_backed = false; c.jl_room = false; c.jl_no_turn = c.jl_no_back = c.jl_no_park = 0.0f; c.jl_said = 0; c.jl_park_fail = c.jl_park_try = 0;
         if (count_trip) ++n_trips;
+        c.rr_slow = c.rr_cool = 0.0f; c.rr_n = 0; c.q_by = -1;
     }
     void start_path(Car& c, std::shared_ptr<Path> P, float s = 0.0f) {
         if (man) { if (c.man_ticket) man->cancel(c.man_ticket); if (c.man.on) man->show(key_of(c), nullptr); }
@@ -1735,6 +1740,7 @@ struct Commute::Impl {
     }
     int n_planned = 0, n_plan_fail = 0, n_plan_end = 0, n_rerouted = 0, n_early = 0;
     int n_chose_wait = 0;                        // (cars that weighed another route against a busy passage's queue and stayed)
+    int n_queue_reroute = 0;      // (ANOTHER ROUTE OUT OF A LONG QUEUE)
     int n_reassessed = 0, n_joined = 0;          // (plans changed for the direct way while driven; plans begun without a stop)
     static inline const bool kNoReassess = std::getenv("VIBE_NO_REASSESS") != nullptr;      // (VIBE_NO_REASSESS=1: a plan is driven as it was made, and asked standing - for a count without)
     static inline const bool kNoLadder = std::getenv("VIBE_NO_LADDER") != nullptr;      // VIBE_NO_LADDER=1: the jam ladder off (turn / back up / park and walk by patience) - for a count without it
@@ -2264,6 +2270,66 @@ struct Commute::Impl {
             }
         } else c.turn_early = false;
         if (c.back_hold > 0.0f) c.back_hold -= dt;
+        // ANOTHER ROUTE OUT OF A LONG QUEUE (2026-12-09, npc/queue_reroute.h; the owner: "cars waiting in a long queue still
+        // don't plan an alternative route"). Above, a car takes another way only round a place KNOWN closed or busy. Here a
+        // car that has stood 25 s (x its driver's patience) in a queue of any cause - or crawled 40 s behind six or more -
+        // looks every 15 s for a route to its goal that does not pass where the queue is held: the head of the chain of
+        // commuters it follows (q_by), else 30 m before itself. The road graph's plan with that place banned (plan's
+        // ban_lane / ban_u) leaves at a junction before it - a legal turn-off, given way at as any join; no U-turn here
+        // (the turn in the road is the jam ladder's). Taken when the detour is quicker than the wait (reroute_take), at
+        // most three times a trip. The cars before it still stand where they stand: it follows them to the junction.
+        // VIBE_NO_REROUTE=1: off.
+        static const bool kNoReroute = std::getenv("VIBE_NO_REROUTE") != nullptr;      // VIBE_NO_REROUTE=1: commuters in a long queue never look for another route (the behaviour before 2026-12-09)
+        if (!kNoReroute && space && !c.dead && !P.rev && !c.passing && !c.turning && !c.man.on && !c.man_ticket && !c.man_again && !c.turn_early && !c.waiting &&
+            (c.phase == ToWork || c.phase == ToHome)) {
+            const PathPt& me_pt = P.pts[path_idx(P, c.s)];
+            const bool on_road = me_pt.lane >= 0 && me_pt.v > kParkV + 1.5f;
+            c.rr_slow = (on_road && c.v < 3.0f && v_path > 5.0f) ? c.rr_slow + dt : 0.0f;
+            c.rr_cool = std::max(0.0f, c.rr_cool - dt);
+            if (on_road && c.rr_cool <= 0.0f) {
+                RerouteSeen rs;
+                int head = -1;
+                for (int h = c.q_by, n = 0; h >= 0 && size_t(h) < cars.size() && h != k && n < 60; ++n) {
+                    const Car& o = cars[size_t(h)];
+                    if (!o.present || o.v > 3.0f) break;
+                    ++rs.queue; head = h; h = o.q_by;
+                }
+                rs.stood = c.still_t; rs.slow = c.rr_slow; rs.tries = c.rr_n;
+                rs.patience = jam_patience(uint32_t(k) * 7919u + 13u);
+                if (reroute_look(rs)) {
+                    c.rr_cool = 15.0f;
+                    // (where the queue is held: the head's place on its own path ahead; nobody before it - 30 m before itself)
+                    const glm::vec3 hp = head >= 0 ? cars[size_t(head)].pos : path_at(P, std::min(c.s + 30.0f, P.len));
+                    float hs = c.s, hd = 1e9f;
+                    for (float s = c.s; s <= std::min(c.s + 800.0f, P.len); s += 3.0f) { const float d = glm::distance(xz(path_at(P, s)), xz(hp)); if (d < hd) { hd = d; hs = s; } }
+                    hs = std::min(hs + 4.0f, P.len);
+                    const PathPt& at = P.pts[path_idx(P, hs)];
+                    std::shared_ptr<Path> np;
+                    if (at.lane >= 0 && hd < 12.0f) {
+                        ban_lane = at.lane; ban_u = at.lu;
+                        if (c.phase == ToWork && c.bay >= 0) np = path_to_bay(c, c.bay, me_pt.lu, me_pt.lane);
+                        else if (c.phase == ToHome && home_bay(c.bay)) np = path_to_bay(c, c.bay, me_pt.lu, me_pt.lane);
+                        else if (c.phase == ToHome) { const int il = setup.homes[size_t(c.home)].in_lane + 2; std::vector<Seg> segs; if (plan(me_pt.lane, me_pt.lu, il, lanes[size_t(il)].len, segs)) np = make_path(segs, {}, c.factor); }
+                        ban_lane = -1;
+                    }
+                    glm::vec2 nd(0.0f); if (np && np->pts.size() >= 2) path_at(*np, 0.0f, &nd);
+                    const bool joins = np && np->pts.size() >= 2 && glm::distance(xz(np->pts[0].p), xz(c.pos)) < 1.2f + std::abs(c.yl) && glm::dot(nd, fwd_of(c.yaw)) > 0.95f;
+                    rs.detour_s = joins ? std::max(0.0f, (np->len - (P.len - c.s)) / 13.0f) : -1.0f;
+                    rs.head_moves = head < 0 || cars[size_t(head)].still_t < 20.0f;
+                    const bool take = reroute_take(rs);
+                    char b[300]; std::snprintf(b, sizeof(b), "[reroute] commuter %d at (%.0f, %.0f), stood %.0f s, crawled %.0f s, %d before it (head at (%.0f, %.0f)%s): %s", k, double(c.pos.x), double(c.pos.z), double(c.still_t), double(c.rr_slow), rs.queue, double(hp.x), double(hp.z), rs.head_moves ? "" : ", not moving",
+                                                   !np ? "no other route from here" : !joins ? "the other route does not begin where it stands" : take ? "takes another route" : "waits - the queue is the quicker");
+                    if (take || c.rr_said != uint8_t(np ? (joins ? 3 : 2) : 1)) { c.rr_said = uint8_t(np ? (joins ? 3 : 2) : 1); log << b << '\n'; }
+                    if (take) {
+                        char d[120]; std::snprintf(d, sizeof(d), "[reroute]   %.0f s more by the new way (%.0f m), the wait %.0f s", double(rs.detour_s), double(np->len), double(reroute_wait(rs))); log << d << '\n';
+                        const float v0 = c.v, st0 = c.steer;
+                        ++n_queue_reroute; ++c.rr_n; c.rr_cool = 60.0f; c.rr_slow = 0.0f;
+                        start_path(c, np); c.v = v0; c.steer = st0;
+                        return false;
+                    }
+                }
+            }
+        }
         if (c.dead || c.back_left > 0.0f || c.back_hold > 0.0f || (c.man_ticket && !c.man_roll) || c.man_again) vt = 0.0f;      // (... or it waits for its plan - standing; one asked while it rolls up is driven up to)
         // (how long since it last made two metres: what "a long while in a queue" is measured by - c.stand runs down
         //  only slowly while a queue creeps)
@@ -2275,6 +2341,7 @@ struct Commute::Impl {
         bool held_wreck = false, held_hole = false; float held_hl = 0.0f, held_hw = 0.0f, held_along = 0.0f;
         int held_by = -1; float held_gap = 0.0f; int held_kind = 0; glm::vec3 held_at(0.0f);      // (held_kind: 1 a commuter, 2 another vehicle - the world's, a player's -, 3 somebody on foot)
         if (c.ghost <= 0.0f) {
+        c.q_by = -1;      // (set below to the commuter it follows: ANOTHER ROUTE OUT OF A LONG QUEUE walks the chain)
             const float range = std::min(14.0f + c.v * 2.5f + c.v * c.v / (2.0f * 2.4f), 140.0f);
             const bool slow_pt = P.pts[path_idx(P, c.s)].v <= kParkV + 0.1f || P.rev;
             const int cx0 = int(std::floor((c.pos.x - range) / kCell)), cx1 = int(std::floor((c.pos.x + range) / kCell));
@@ -2366,6 +2433,7 @@ struct Commute::Impl {
         //  car by car - the whole queue stood holding for one another.)
         c.at_hole = held_hole && held_wreck && !c.passing && !P.rev;
         // A SIREN (npc/vehicle_space.h): an emergency vehicle behind it on its way, or coming toward it - over to
+        c.q_by = held_kind == 1 ? held_by : -1;
         // the right (c.yl) and slowly, stopped once it is close and the car is over; then on again. (Not backing
         // out of a bay, nor where the path is slow: the car park.) It does not STOP while it is still in the siren's
         // way (the ambulance's look met it: in_way) - it rolls on, moving over - nor for a siren that stands itself

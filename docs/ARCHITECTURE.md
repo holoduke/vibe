@@ -9960,3 +9960,20 @@ can fetch their car from it".
   shown; declare it where it is used). The old test that took a police car from its scene now checks that it cannot.
   Taken police cars from before (`net::kTakenPolice`) are still drawn as they were: the wire is unchanged.
   Test: `VIBE_TEST_ENTER=police,<frame>` (with `VIBE_TEST_INCIDENT_NEAR_POLICE` so a unit stands at a scene) logs `[enter] OK police: locked`.
+
+- **Another route out of a long queue** (`npc/queue_reroute.h`, `commute.cpp` "ANOTHER ROUTE OUT OF A LONG QUEUE" in
+  `step_drive`; tests `[reroute]`): before, a commuter took another way only round a place KNOWN closed or busy (a hole,
+  a closed lane: "A ROAD CLOSED FURTHER ON"); a queue of unknown cause was waited out until the jam ladder's turn. Now a
+  commuter on its way that has stood 25 s (x its driver's `jam_patience`) - or crawled under 3 m/s for 40 s x patience
+  behind six or more - looks, every 15 s, for a route to its goal that does NOT pass where the queue is held: the head
+  of the chain of commuters it follows (`Car::q_by`, set each step from what holds it), else 30 m before itself. That
+  place is banned in the lane graph's plan (`plan`'s `ban_lane` / `ban_u`, as the turn uses), so the new route leaves
+  at a junction before it - a legal turn-off, given way at as any join. It is taken when it begins where the car stands
+  and its extra time (extra length / 13 m/s) is below the expected wait (`reroute_wait`: the queue x 8 s a car; when
+  the head has not moved, at least as long again as it stood + a minute), never a detour of over 8 minutes, at most 3
+  times a trip (reset at home). The cars before it still stand where they stand: it follows them to the junction; no
+  U-turn is added (the turn in the road stays the jam ladder's rung); nothing passes through anything. Log:
+  `[reroute] commuter ...: takes another route | waits - the queue is the quicker | no other route from here`.
+  **The traffic of the course** (`npc_traffic.cpp`) has no goal - it drives the loop - so it is not re-routed; the
+  police off the course and the services (ambulances, lorries, works) already plan again from where they stand.
+  Hook `VIBE_NO_REROUTE=1`: off.
