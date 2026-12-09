@@ -77,9 +77,60 @@ int pick_identity(std::span<const Rig> rigs, std::span<const bool> ok, uint32_t 
     return n ? fit[h % uint32_t(n)] : -1;
 }
 
+glm::vec3 pick_tint(std::span<const glm::vec3> colours, uint32_t h, glm::vec3 fallback) {
+    return colours.empty() ? fallback : colours[h % uint32_t(colours.size())];
+}
+
 glm::vec3 pick_tint(const Rig& rig, int slot, uint32_t h, glm::vec3 fallback) {
-    if (slot < 0 || slot > 2 || rig.tint[slot].empty()) return fallback;
-    return rig.tint[slot][h % uint32_t(rig.tint[slot].size())];
+    if (slot < 0 || slot > 2) return fallback;
+    return pick_tint(std::span<const glm::vec3>(rig.tint[slot]), h, fallback);
+}
+
+bool parse_outfits(std::string_view text, Outfits& out) {
+    out = Outfits{};
+    std::istringstream in{ std::string(text) };
+    std::string line;
+    bool head = false;
+    Outfit* cur = nullptr;
+    while (std::getline(in, line)) {
+        std::istringstream l(line);
+        std::string w;
+        if (!(l >> w)) continue;
+        if (w == "mhoutfits") { int v = 0; l >> v; head = v == 1; continue; }
+        if (w == "own") { float x = 1.0f; if (l >> x) out.own = std::max(x, 0.0f); continue; }
+        if (w == "outfit") {
+            cur = nullptr;
+            Outfit o;
+            if (!(l >> o.name) || o.name.empty() || int(out.more.size()) >= kMaxOutfits) continue;
+            if (!(l >> o.weight)) o.weight = 1.0f;
+            o.weight = std::max(o.weight, 0.0f);
+            out.more.push_back(std::move(o));
+            cur = &out.more.back();
+            continue;
+        }
+        if (w == "tint" && cur) {
+            std::string s; l >> s;
+            const int slot = s == "top" ? 0 : s == "bottom" ? 1 : s == "third" ? 2 : -1;
+            glm::vec3 c;
+            while (slot >= 0 && cur->tint[slot].size() < 32 && (l >> c.r >> c.g >> c.b)) cur->tint[slot].push_back(glm::clamp(c, glm::vec3(0.0f), glm::vec3(1.0f)));
+        }
+    }
+    if (!head) out = Outfits{};
+    return head;
+}
+
+int pick_outfit(const Outfits& o, uint32_t h) {
+    float sum = o.own;
+    for (const Outfit& x : o.more) sum += x.weight;
+    if (o.more.empty() || sum <= 0.0f) return 0;
+    float t = float(h % 4096u) * (1.0f / 4096.0f) * sum - o.own;
+    if (t < 0.0f) return 0;
+    for (size_t k = 0; k < o.more.size(); ++k) {
+        t -= o.more[k].weight;
+        if (t < 0.0f) return int(k) + 1;
+    }
+    for (size_t k = o.more.size(); k-- > 0;) if (o.more[k].weight > 0.0f) return int(k) + 1;      // (rounding at the very end)
+    return 0;
 }
 
 glm::quat twist_about(const glm::quat& q, glm::vec3 axis) {

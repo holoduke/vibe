@@ -8218,6 +8218,94 @@ Nothing is modelled by hand, nothing bought; the prints are drawn by formula. A 
   armpit); skirt weights are the body's, smoothed - legs come through a skirt in a long stride (the next step there is a
   few own joints or a run-time cloth); `assets/people_mh` in the repo is NOT changed by this work.
 
+## Made garments, round 2: a fitted shirt, a bartender's apron, outfits as their own axis (2026-12-09, agent "cloth2")
+The owner on round 1's sheet: "ok" - but the shirt was too boxy and the apron read as a skirt. This round: garments that
+follow the body, and the first step from "an outfit is an identity" to "any body, any outfit".
+- **Files** (`tools/character/garments/`): new `patterns/fitted_shirt.json`, `patterns/bar_apron.json`, `pose_sheet.py`
+  (a garment in poses without the game + what goes through what), `wardrobe.json` (which outfits there are and who wears
+  them - data) and `wardrobe.py` (sew / cook / sheet for all of it); `sew.py`, `prints.py` and the cook
+  (`make_mh_people.py`) extended; engine `engine/mh_people.h` (Outfits), `state/people.h` (`mh_outfit_slot`),
+  `player_body.cpp` (load, pick, draw). `make_outfits.sh` is round 1's trial and still runs.
+- **The fitted shirt / blouse** - 10 pattern pieces (9 for a woman): two fronts, a back, two set-in short sleeves
+  (simulated), a collar on a stand, a button placket, a chest pocket (men), two sleeve bands (laid). Chest ease 12 cm
+  (round 1: 16), the side seams go in to the waist and out to the hip, the armhole sits 3.5 cm under the armpit, the
+  shoulder seam ends half a centimetre beyond the shoulder point (round 1: 2 cm: a dropped shoulder), the sleeve cap is
+  8 cm high (5: the sleeve stood off like a T-shirt's). A woman's draft (`female` is a measurement, 0 / 1) has the front
+  wider than the back, the cross-front narrower, and a BUST DART from the side seam, as wide as 0.3 x (bust - underbust
+  - 6 cm), 1 .. 2.8 cm (new measurement `underbust`); its points and its seam exist only for her (`"if": "female"` on an
+  outline point or a panel, a seam's 4th entry). The neck's front point is ANCHORED to the body as the shoulder points are
+  (`"anchor": "front"`): without it the cloth between the collar bones hung in a swag on every woman. Cloth: friction 2
+  (6 held the folds of the sewing phase for good), bending 1.0, 90 frames of hanging. Variant `long` (sleeves to the
+  wrist: `"variants"`, `--variant`) is drafted but NOT draped or looked at yet.
+- **The bartender's apron** - 8 pieces: a 3 cm band pinned round the waist, a short apron in front (0.44 of the belt
+  wide, 33 cm long, rounded corners), two tails of the tie that hang from the band at the back (all simulated), and laid
+  on them a double pocket, two loops of a bow and a knot. What made round 1's a skirt: it was 0.62 of the belt wide, to
+  the knee, in the shorts' colour and had nothing at the back.
+- **New in `sew.py`**. (1) PATCHES: a panel with `"on": [host panels]` is drawn in its host's pattern coordinates and
+  laid on the host's draped cloth, `"lift"` cm off it - placket, pocket, sleeve band, bow; never simulated, rides on the
+  host; left out of the coarsest level. (2) A COLLAR ON A STAND (`"lay": "stand"`, `"stand": cm`): the pattern's y is the
+  way from the neckline - up the neck to 7 mm off it, then folded over and down outside (rays from the neck's own axis,
+  not nearest points: those snap to the shoulder); its faces all look away from the neck. (3) `"if"` (above).
+  (4) `--over kit:<word>`: the build's OWN garment with that word in a material name as what the cloth lies over (a made
+  shirt over bought trousers). (5) OUTSIDE WHAT IS WORN UNDER IT: after the drape every vertex of a trunk panel that has
+  the under garment farther out on its line from the body's axis is set `over_mm` outside it - the nearest-point rule
+  missed a hem that hangs free (the apron lay inside the shirt in patches). (6) VARIANTS and PRINTS as data:
+  `"variants": {name: {"vars": {...}}}` (the garment is then `<pattern>_<variant>`), `"prints": {name: {...}}` - one
+  mesh, a tile a print (`<garment>.<print>_c.png`); `prints.py` kinds `stripe` and `check` (the person's colour and
+  white, along each panel's grain), `"overlays": "@<name>"` shares a list (the buttons). (7) The levels are thinned where
+  the simulated cloth is (`_dec` group), not in a collar or a patch. `--lint` also drafts the pattern as a woman.
+- **`pose_sheet.py`**: `blender -b --python tools/character/garments/pose_sheet.py -- <raw> <made dir> <out.png>
+  <garment>[:<print>[:r,g,b]] ... [--close collar,ties]` - as made (front, side, back), arms hanging, arms up, sitting,
+  bowing, close-ups; the body's whole skeleton, plain linear skinning. It prints per pose and garment the vertices inside
+  the body, inside the garment under it, and the triangles stretched over 1.5 x.
+- **Measured in the poses** (level 0, the five trial bodies): as made 4 - 14 of ~2 950 shirt vertices inside the body
+  (9 - 17 mm), arms hanging 95 - 172 (the sleeve's underside against the trunk, 19 - 35 mm), arms up 23 - 56, sitting 99 -
+  173, bowing 69 - 120; the cook's `"under"` rule leaves out the skin the shirt covers, so none of this shows as skin.
+  Shirt over the made shorts 54 - 85 vertices inside, apron over the shirt 32 - 53: those triangles of the inner garment
+  are left out by `"under"` too. STRETCH: arms hanging 49 - 140 of ~5 450 triangles over 1.5 x, arms up 486 - 718 (the
+  armpit: the sleeve's under-seam between arm and trunk weights; a handful over 10 x), sitting 197 - 276 (the hem on
+  the thighs; the apron 535 of 1 988: its lower half goes with the thighs), bowing 104 - 196. Seen in the sheets: the
+  armpit holds with the arms up; sitting, the shirt's tail and the apron wrap the lap as any skinned garment's.
+- **OUTFITS AS THEIR OWN AXIS**. Before: an identity's outfit was baked into its body files, and round 1 cooked another
+  outfit as another IDENTITY (its own head and hair files, a place of the cast's 40 - 36 are taken). Now an identity has
+  its first outfit, as ever, and up to `mhp::kMaxOutfits` (4) further ones: `make_mh_people.py ... --outfit=<name>
+  --game=<file>` writes ONLY `mh_<who>_body_<name>_lod{0,1,2}.qchar` and enters the outfit in `mh_<who>.outfits`
+  ("mhoutfits 1", "own <weight>", "outfit <name> <weight>" + that outfit's own "tint" lines). Head, hair, rig, skin tile,
+  `cast.txt` and the shaders are untouched. The engine (`init_people`) loads them into the build's unused places of
+  `bodies[build][outfit]` (`mh_outfit_slot`), `people_look` picks one by the weights and a hash of the person and the
+  identity (`mhp::pick_outfit`; the same on every machine with the same folder - a look, not replicated: no protocol
+  change) and takes the garment colours from the outfit's own tint lines; an outfit's colours hold for staff too (the
+  bar's white and black are the outfit's). "own 0": the first outfit is never worn (Nadia). Missing files: weight 0.
+  `VIBE_MH_OUTFIT=<k>` forces outfit k (0 the first) for pictures. Tests: `tests/test_mh_people.cpp` [mhpeople].
+  THE FIT is per body at cook time: `wardrobe.py sew` drafts each garment of a wearer's outfit to that body's
+  measurements and drapes it on it (kept in `$MADE/<outfit>/<garment>_<raw>.blend`, made again when the pattern or
+  `sew.py` is newer; 80 - 100 s a shirt, 40 s shorts, 7 s the apron), `wardrobe.py cook` cooks it. COLOURS are data: a
+  tinted tile + a palette (`PALETTES`: new `shirt` 9 colours, `bar_shirt`, `bar_apron`, `bar_shorts`, `mil_shirt`) - each
+  person of the same identity draws one; PATTERNS are data: the print named in `wardrobe.json`.
+  THE RAY-TRACED COPY is the outfit's own (`mh_outfit_rt_kind`: kinds after the builds', its level-2 body file): with the
+  first outfit's copy a fitted shirt lay inside the loose T-shirt it replaces and was in its own shadow in patches in the
+  sun. NOT yet: the capsules are the identity's first outfit's; a player body has only its first; an
+  outfit made of garments that all lie on the bare body still needs one cook per identity (there is no garment that fits
+  "every" body without a drape - the fit is per body by design).
+- **The trial** (in the cooked COPY `mh_raw/_cooked/people_mh_cloth2`, tiles `_tiles_cloth2`; `assets/people_mh` of the
+  repo is NOT changed): nadia `bar` (linen shorts + fitted blouse, print plain, white + the apron, black; own 0),
+  cole_off and harper_off `shirt` (plain, `mil_shirt` colours, over their own cargo trousers and boots; half wear it),
+  mateo `shirt` (stripe, over his own shorts), zuri `shirt` (check, over her own shorts). The OUTFIT RULE passes for all.
+- **Atlas**: no second atlas needed. 5 new tiles (shirt plain / stripe / check and the shorts 1024, the apron 512:
+  game.json made `"size"`): 61.3 of 67.1 M texels; `kMhMicroRect` still (0, 0, 1/16, 1/16). Room for 5 more tiles of
+  1024; then a second wardrobe atlas (a texture slot; the region's high bit picks it) is due - not built.
+- **Cost**: an outfit of an identity = three body files, 1.3 - 1.5 MB on disk (0.94 + 0.36 + 0.12), about 1.6 MB of
+  video memory at level 0 (15 - 16 k vertices x 2 x 48 bytes + indices); nothing else is loaded again. Triangles, body
+  file with every garment, levels 0 / 1 / 2: nadia `bar` 24 720 / 8 604 / 2 501 (her first outfit 22 315 / 8 081 / 2 481),
+  the shirts 23.4 - 24.8 k / 7.7 - 8.8 k / 1.95 - 2.5 k. The shirt alone 5 250 - 5 590 / 1 450 - 1 500 / 393 - 400, the
+  apron 1 988 / 599 / 180, the shorts 3 681 / 1 100 / 320 before the covered triangles are left out: the bought garments'
+  caps (6 000 / 1 500 / 400). Draws a person: unchanged (body with every garment, head, hair).
+- **Not good yet**: the collar's fall is laid by rule, not simulated - its back edge is a little uneven and the open
+  front shows pleats on some bodies; a few triangles at the armpit stretch badly with the arms up (above); buttons and
+  stitching are drawn in the tile; the long-sleeve variant is untried; the dart leaves a small pucker at its point on
+  the large-busted bodies; in the game the shirt's lower hem follows the thighs when sitting; one outfit per body is
+  draped over ONE set of under garments (`$MADE/<outfit>/`); no bib apron.
+
 ## Calm talk (2026-12-08, agent "calm")
 
 The owner: "when people talk, don't let the arms move so erratically. Do it like the reference RPG's dialogue scenes. Calm

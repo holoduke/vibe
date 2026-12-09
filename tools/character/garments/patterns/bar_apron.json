@@ -1,0 +1,89 @@
+{
+ "name": "bar_apron",
+ "about": "A bartender's waist apron (round 2): a narrow band tied round the waist (pinned: it does not move), a short apron in front with two stitched pockets, the band's ends tied in a bow at the back with two tails that hang. Worn over the shirt and the shorts. y is the height above the floor (cm); the band's x runs round the waist from the back (-) over the front (0) to the back (+).",
+ "kind": "third",
+ "palette": "apron",
+ "fabric": {"res": 1.4, "mass": 0.25, "tension": 80, "shear": 25, "bending": 1.2, "frames": 70, "sew_frames": 60, "self": false,
+            "gap_mm": 5, "over_mm": 10, "thick_mm": 2.5, "sew_force": 2.0, "air": 3.0, "friction": 6.0},
+ "weight_smooth": 10,
+ "collide_over": false,
+ "lods": [1800, 600, 180],
+ "vars": [
+  ["blen", "belt + 16"],
+  ["bh", "3.0"],
+  ["aw", "belt * 0.44"],
+  ["y_b", "z_belt + 3.5"],
+  ["al", "33"],
+  ["y_e", "y_b - al"],
+  ["tw", "2.6"],
+  ["tl", "21"]
+ ],
+ "panels": [
+  {"name": "band", "pin": true, "place": {"wrap": "torso", "centre": 0, "circ": "blen", "margin": 0.5},
+   "outline": [
+    {"p": ["-blen / 2", "y_b"], "edge": "tie_m"},
+    {"p": ["-blen / 2 + tw", "y_b"], "edge": "bot_m"},
+    {"p": ["-aw / 2", "y_b"], "edge": "join"},
+    {"p": ["aw / 2", "y_b"], "edge": "bot_p"},
+    {"p": ["blen / 2 - tw", "y_b"], "edge": "tie_p"},
+    {"p": ["blen / 2", "y_b"], "edge": "end_p"},
+    {"p": ["blen / 2", "y_b + bh"], "edge": "top"},
+    {"p": ["-blen / 2", "y_b + bh"], "edge": "end_m"}
+   ]},
+  {"name": "apron", "place": {"plane": "front", "margin": 5},
+   "outline": [
+    {"p": ["-aw / 2 + 3", "y_e"], "edge": "bottom", "hem": 1.5},
+    {"p": ["aw / 2 - 3", "y_e"], "edge": "corner_p", "hem": 1.2, "c": ["aw / 2", "y_e"]},
+    {"p": ["aw / 2", "y_e + 3"], "edge": "side_p", "hem": 1.2},
+    {"p": ["aw / 2", "y_b"], "edge": "top"},
+    {"p": ["-aw / 2", "y_b"], "edge": "side_m", "hem": 1.2},
+    {"p": ["-aw / 2", "y_e + 3"], "edge": "corner_m", "hem": 1.2, "c": ["-aw / 2", "y_e"]}
+   ]},
+  {"name": "tail_l", "mirror": "tail_r", "place": {"plane": "back", "margin": 4},
+   "about": "A tie's hanging end (the back plane's x is the other way round: -x is the person's left).",
+   "outline": [
+    {"p": ["-tw - 0.3", "y_b - tl"], "edge": "end", "hem": 0.5},
+    {"p": [-0.3, "y_b - tl + 1.2"], "edge": "in", "hem": 0.5},
+    {"p": [-0.3, "y_b"], "edge": "top"},
+    {"p": ["-tw - 0.3", "y_b"], "edge": "out", "hem": 0.5}
+   ]},
+  {"name": "pocket", "on": ["apron"], "lift": 0.25,
+   "outline": [
+    {"p": ["-aw * 0.36", "y_b - 24"], "edge": "bot", "hem": 0.4},
+    {"p": ["aw * 0.36", "y_b - 24"], "edge": "s1", "hem": 0.4},
+    {"p": ["aw * 0.36", "y_b - 9"], "edge": "top", "hem": 0.4},
+    {"p": ["-aw * 0.36", "y_b - 9"], "edge": "s0", "hem": 0.4}
+   ]},
+  {"name": "bow_l", "mirror": "bow_r", "on": ["band"], "lift": 0.6,
+   "about": "A loop of the bow, lying on the band beside the knot.",
+   "vars": [["bx", "blen / 2 - 0.4"], ["by", "y_b + bh / 2"]],
+   "outline": [
+    {"p": ["bx", "by - 1.0"], "edge": "a", "hem": 0.3, "c": ["bx - 4", "by - 3.6"]},
+    {"p": ["bx - 8", "by - 1.6"], "edge": "b", "hem": 0.3, "c": ["bx - 9.3", "by"]},
+    {"p": ["bx - 8", "by + 1.6"], "edge": "c", "hem": 0.3, "c": ["bx - 4", "by + 3.6"]},
+    {"p": ["bx", "by + 1.0"], "edge": "d"}
+   ]},
+  {"name": "knot", "on": ["band"], "lift": 1.0,
+   "about": "The knot: the band's two ends meet at the back (x = +- blen / 2 is the same place); drawn on the + end.",
+   "vars": [["kx", "blen / 2"], ["ky", "y_b + bh / 2"]],
+   "outline": [
+    {"p": ["kx - 2.4", "ky - 1.5"], "edge": "a"},
+    {"p": ["kx + 0.0", "ky - 1.5"], "edge": "b"},
+    {"p": ["kx + 0.0", "ky + 1.5"], "edge": "c"},
+    {"p": ["kx - 2.4", "ky + 1.5"], "edge": "d"}
+   ]}
+ ],
+ "seams": [
+  ["band.end_p", "band.end_m"],
+  ["band.join", "apron.top"],
+  ["band.tie_p", "tail_l.top"],
+  ["band.tie_m", "tail_r.top"]
+ ],
+ "print": {
+  "kind": "canvas", "seed": 9, "slub": 0.5, "rough": 0.9, "bump": 0.14,
+  "overlays": [
+   {"panel": "pocket", "type": "band", "from": [-0.35, "y_b - 24"], "to": [0.35, "y_b - 9"], "shade": 0.8},
+   {"panel": "knot", "type": "box", "from": ["blen / 2 - 2.2", "y_b + bh / 2 - 1.3"], "to": ["blen / 2 - 0.2", "y_b + bh / 2 + 1.3"], "shade": 0.85, "open_top": false}
+  ]
+ }
+}

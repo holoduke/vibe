@@ -277,7 +277,15 @@ void VulkanEngine::record_body_rt(VkCommandBuffer cmd) {
     for (uint32_t k = 0; k < n; ++k) {
         const Cand& c = cand[k];
         size_t ki = 0;
-        if (c.build > 0 && people_ && people_->ok) ki = 1u + c.build;      // (a player on a MetaHuman body too: person 0)
+        if (c.build > 0 && people_ && people_->ok) {
+            ki = 1u + c.build;      // (a player on a MetaHuman body too: person 0)
+            // (a MetaHuman in one of its further outfits: that outfit's own copy - state/people.h mh_outfit_rt_kind)
+            if (const int mh = mh_of_build(c.build); mh >= 0 && c.person) {
+                const PersonLook lk = people_look(c.person, c.dress);
+                const size_t ko = lk.mh == mh && lk.outfit != kOutfitTee ? size_t(mh_outfit_rt_kind(mh, mh_outfit_of_slot(lk.outfit))) : 0u;
+                if (ko && ko < kinds.size() && kinds[ko].vcount != 0 && kinds[ko].icount != 0) ki = ko;
+            }
+        }
         else if (c.person && people_ && people_->ok)
             ki = people_look(c.person, c.dress).outfit != kOutfitKit ? 1u : 0u;
         if (ki >= kinds.size() || kinds[ki].vcount == 0 || kinds[ki].icount == 0) ki = 0;

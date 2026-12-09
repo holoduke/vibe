@@ -46,7 +46,30 @@ struct Extra {
     std::string name;
 };
 
+// OUTFITS AS THEIR OWN AXIS (2026-12-09, agent cloth2; docs/ARCHITECTURE.md "Outfits as their own axis"). An identity is a
+// body, a head and hair; what it wears is a set of body files. Its first outfit is the one it was made in (mh_<who>_body_lod*);
+// further ones (the cook's --outfit=<name>: mh_<who>_body_<name>_lod*, garments of our own fitted to this body) are listed in
+// mh_<who>.outfits with how often each is worn and its own garment colours. Who wears which is a hash of the person, as
+// everything of a look: the same on every machine. No file: the identity has its one outfit, as before.
+constexpr int kMaxOutfits = 4;                    // further outfits an identity can have (state/people.h mh_outfit_slot)
+struct Outfit {
+    std::string name;                             // the files: mh_<who>_body_<name>_lod{0,1,2}.qchar
+    float weight = 1.0f;                          // how often it is worn against the others (0: never; set to 0 when its files are missing)
+    std::vector<glm::vec3> tint[3];               // its tinted garments' colours (top, bottom, third), as the rig's
+};
+struct Outfits {
+    float own = 1.0f;                             // the first outfit's weight ("own 0": never worn - a made uniform took its place)
+    std::vector<Outfit> more;                     // at most kMaxOutfits
+};
+// The cook's .outfits text: "mhoutfits 1", "own <weight>", "outfit <name> <weight>" followed by that outfit's "tint" lines.
+bool parse_outfits(std::string_view text, Outfits& out);
+// Which outfit a person wears: 0 the identity's first, k (1 ..) = more[k - 1] - by the weights and the hash h.
+int pick_outfit(const Outfits& o, uint32_t h);
+// One of a list of colours by the hash h; `fallback` when the list is empty.
+glm::vec3 pick_tint(std::span<const glm::vec3> colours, uint32_t h, glm::vec3 fallback);
+
 struct Rig {
+    Outfits outfits;          // (not the rig file's: mh_<who>.outfits, read beside it)
     std::vector<Extra> extras;
     float eye_m = 0.0f;       // the person's eye height as made, metres (NPCs are drawn this tall: people_look)
     bool  female = false;     // "sex f"

@@ -11,6 +11,11 @@
     --tiles=<dir>   the atlases' pieces and their places there instead of <raw root>/_tiles (a trial cook that must not move
                     the cast's own wardrobe)
     --game=<file>   that file instead of <raw dir>/game.json (the same person in another outfit: cook it under another <who>)
+    --outfit=<name> ANOTHER OUTFIT OF THE SAME IDENTITY (2026-12-09, agent cloth2; with --game=<the outfit's file>): only the body
+                    files are written - mh_<who>_body_<name>_lod{0,1,2}.qchar - and the outfit is entered in mh_<who>.outfits
+                    ("outfit <name> <weight>" + its "tint" lines; "own <weight>": the identity's first outfit). The head, the
+                    hair, the rig, the skin tile and the cast list are not touched. game.json "weight" / "own_weight": how
+                    often it is worn (engine/mh_people.h pick_outfit).
 
 <raw dir>/game.json (optional; written by hand or by the UE-side cast script, never in the repo):
     {"sex": "m"|"f", "places": "beach,civil" (engine/mh_people.h Place: beach, beachstaff, civil, office, tech),
@@ -21,8 +26,8 @@
      "under": {"<part of the inner garment's material name>": ["<part of an outer one's>", ...]} (optional: leave out the
               inner garment's triangles the outer one covers - COVERED LAYERS; "mi_body": the skin itself, MADE GARMENTS),
      "under_out": {"<part of the inner material's name>": <m>} (optional: how far outside the outer garment may lie, default 0.06),
-     "made": [{"blend": "<garment>_<name>.blend", "tile": "<path>/<garment>" (its _c.png / _n.png), "kind": "own"|"top"|"bottom"|
-               "third", "palette": "<a PALETTES name>"}, ...] (optional: garments of our own - tools/character/garments/sew.py -
+     "made": [{"blend": "<garment>_<name>.blend", "tile": "<path>/<garment>[.<print>]" (its _c.png / _n.png), "kind": "own"|"top"|
+               "bottom"|"third", "palette": "<a PALETTES name>", "size": 1024|512 (the tile's side in the atlas)}, ...] (optional: garments of our own - tools/character/garments/sew.py -
                worn instead of the build's; the body is then the WHOLE one from body.dna - MADE GARMENTS),
      "keep": ["<part of a material's name>", ...] (with "made": the build's garments still worn - the shoes),
      "skin_of": "<who>" (optional: this identity is that person in another outfit - it has no tile of its own in the skin
@@ -201,6 +206,8 @@ def pack():
             if not os.path.exists(up):
                 log(f"pack: no used_{w}.json - nothing pruned"); known = False; break
             used.update(json.load(open(up)))
+            for up2 in glob.glob(os.path.join(TILES, f"used_{w}@*.json")):      # (its further outfits' tiles: --outfit)
+                used.update(json.load(open(up2)))
         if known:
             gone = [k for k in reg["cells"] if k not in used]
             for k in gone:
@@ -252,7 +259,8 @@ if PACK_ONLY:
 # ================================================================== who this is in the game
 GAME_PATH = OPT.get("--game") or f"{RAW}/game.json"
 GAME = json.load(open(GAME_PATH)) if os.path.exists(GAME_PATH) else {}
-MADE = {"made_" + os.path.basename(m["tile"]): m for m in GAME.get("made", [])}      # material name -> the made garment
+MADE = {"made_" + os.path.basename(m["tile"]).split(".")[0]: m for m in GAME.get("made", [])}      # material name -> the made garment (the tile: <garment>[.<print>])
+OUTFIT = OPT.get("--outfit")                   # (another outfit of this identity: only its body files - docs "Outfits")
 SEX = GAME.get("sex", "f" if WHO == "woman" else "m")
 PLACES = GAME.get("places", "civil")
 SKIN_OF = GAME.get("skin_of")                  # (the same person in another outfit: no skin tile of its own)
@@ -935,10 +943,10 @@ if BROW_NAME and 1 in BROWS and BROW_DENS > 0.0:
     _m, _share = scalp_under_cards(BROWS[1], 0.003, brow=True)
     paint_hair(_m, BROW_DENS, 0.7, 0.7, tone=0.6, speckle=0.3)
     log(f"brows painted under their cards ({BROW_NAME}: {float(_m.mean()) * 100:.2f} % of the head picture)")
-if not SKIN_OF:
+if not SKIN_OF and not OUTFIT:
     tile_save(f"skin_{WHO}", u8(skin_c), u8(skin_n))
 _so = json.load(open(SKIN_OF_PATH)) if os.path.exists(SKIN_OF_PATH) else {}
-if _so.get(WHO) != SKIN_OF:
+if _so.get(WHO) != SKIN_OF and not OUTFIT:
     if SKIN_OF:
         _so[WHO] = SKIN_OF
     else:
@@ -1216,6 +1224,13 @@ PALETTES = {      # (linear albedo; x the cloth's shade, whose mean is 1 after t
     "sundress": [(0.72, 0.52, 0.10), (0.55, 0.10, 0.10), (0.10, 0.25, 0.42), (0.62, 0.30, 0.38), (0.12, 0.34, 0.26),
                  (0.70, 0.68, 0.60), (0.40, 0.18, 0.40), (0.78, 0.36, 0.16)],
     "apron": [(0.022, 0.022, 0.024), (0.05, 0.10, 0.07), (0.20, 0.03, 0.045), (0.03, 0.045, 0.10), (0.30, 0.25, 0.17)],
+    # (round 2, the fitted shirt: shirtings; a bar's white and black; what a soldier wears off duty)
+    "shirt": [(0.70, 0.70, 0.67), (0.36, 0.50, 0.66), (0.62, 0.38, 0.42), (0.60, 0.55, 0.40), (0.30, 0.42, 0.32), (0.05, 0.08, 0.17),
+              (0.45, 0.10, 0.10), (0.22, 0.36, 0.42), (0.66, 0.48, 0.20)],
+    "bar_shirt": [(0.72, 0.72, 0.70), (0.70, 0.69, 0.64)],
+    "bar_apron": [(0.022, 0.022, 0.024), (0.035, 0.03, 0.03)],
+    "bar_shorts": [(0.03, 0.03, 0.035), (0.22, 0.19, 0.13)],
+    "mil_shirt": [(0.30, 0.27, 0.17), (0.13, 0.15, 0.08), (0.42, 0.38, 0.28), (0.20, 0.22, 0.20)],
     # (a soldier off duty: issue T-shirts - olive, tan, grey, black, sand)
     "mil_tee": [(0.10, 0.12, 0.06), (0.34, 0.28, 0.18), (0.20, 0.20, 0.20), (0.025, 0.025, 0.027), (0.07, 0.09, 0.05), (0.42, 0.38, 0.28)],
 }
@@ -1345,10 +1360,11 @@ def garment_tile(mat_name, obj=None, slot=0):
         kind = m.get("kind", "own")
         key = f"made_{os.path.basename(m['tile'])}_{file_hash(m['tile'] + '_c.png')}"
         if key not in WARD:
-            c = load_px(m["tile"] + "_c.png", (1024, 1024))
+            sz = int(m.get("size", 1024))       # (a small garment - an apron - in a tile of 512)
+            c = load_px(m["tile"] + "_c.png", (sz, sz))
             if kind == "own":
                 c[..., 3] = 1.0
-            ward(key, c, load_px(m["tile"] + "_n.png", (1024, 1024)))
+            ward(key, c, load_px(m["tile"] + "_n.png", (sz, sz)))
             UDIM[key] = 1
         if kind in ("top", "bottom", "third") and kind not in TINTS:
             TINTS[kind] = m.get("palette") or palette_of(mat_name, kind)
@@ -1842,7 +1858,9 @@ for game_lod, (bl, fl, ol, hl, brl) in enumerate([(1, 1, 1, 1, 1), (2, 2, 2, 3, 
     for o in level:
         if o is not None:
             parts.append(Part(o, garment_roles(o), max_tris=(6000, 1500, 400)[game_lod], others=[x for x in level if x is not None and x is not o]))
-    counts[f"body{sfx}"] = write_qchar(f"mh_{WHO}_body{sfx}.qchar", parts, kit_level=game_lod if (UNIFORM or DOGTAGS) else None)
+    counts[f"body{sfx}"] = write_qchar(f"mh_{WHO}_body{'_' + OUTFIT if OUTFIT else ''}{sfx}.qchar", parts, kit_level=game_lod if (UNIFORM or DOGTAGS) else None)
+    if OUTFIT:                                 # (another outfit: the body files only)
+        continue
     hcut = (lambda p_, l_=game_lod: KIT.covered(l_, p_)) if UNIFORM else None
     roles = FACE_ROLES[fl]
     head_parts = [Part(FACE[fl], lambda si, r=roles: face_role(r, si))]
@@ -1882,6 +1900,42 @@ for game_lod, (bl, fl, ol, hl, brl) in enumerate([(1, 1, 1, 1, 1), (2, 2, 2, 3, 
         counts[f"hair{sfx}"] = write_qchar(f"mh_{WHO}_hair{sfx}.qchar", [Part(HELMET, lambda si: ("helmet", None), rigid=CI["Head"], cut=hcut)])
 log(f"weights: {STATS['over4']} of {STATS['verts']} vertices had more than 4 influences; weight left out: mean "
     f"{STATS['lost'] / max(STATS['over4'], 1) * 100:.1f} %, max {STATS['lost_max'] * 100:.1f} % (renormalised)")
+
+# ------------------------------------------------------------------ OUTFITS (2026-12-09, agent cloth2; docs/ARCHITECTURE.md "Outfits
+# as their own axis"). An identity's further outfits are body files of their own beside its first: mh_<who>_body_<outfit>_lod*.
+# The list the engine reads is mh_<who>.outfits (engine/mh_people.h parse_outfits):
+#     mhoutfits 1
+#     own <weight>                          how often the identity's first outfit is worn (0: never - a uniform replaced)
+#     outfit <name> <weight>                then that outfit's own "tint top|bottom|third r g b ..." lines
+# Each cook with --outfit=<name> puts its entry in (the others stay).
+if OUTFIT:
+    op = os.path.join(OUT, f"mh_{WHO}.outfits")
+    own_w, ents = 1.0, {}
+    if os.path.exists(op):
+        cur = None
+        for ln in open(op):
+            w = ln.split()
+            if w[:1] == ["own"]:
+                own_w = float(w[1])
+            elif w[:1] == ["outfit"]:
+                cur = w[1]; ents[cur] = [ln.rstrip("\n")]
+            elif w[:1] == ["tint"] and cur:
+                ents[cur].append(ln.rstrip("\n"))
+    own_w = float(GAME.get("own_weight", own_w))
+    ents[OUTFIT] = [f"outfit {OUTFIT} {float(GAME.get('weight', 1.0)):.3f}"]
+    for slot in ("top", "bottom", "third"):
+        if slot in TINTS:
+            ents[OUTFIT].append(f"tint {slot} " + " ".join(f"{x:.3f}" for c in PALETTES[TINTS[slot]] for x in c) + f"   # {TINTS[slot]}")
+    with open(op, "w") as f:
+        f.write(f"mhoutfits 1\nown {own_w:.3f}\n" + "".join("\n".join(v) + "\n" for v in ents.values()))
+    json.dump(sorted(WARD), open(os.path.join(TILES, f"used_{WHO}@{OUTFIT}.json"), "w"), indent=1)
+    log(f"outfit {OUTFIT} of {WHO}: " + ", ".join(f"level {k[-1]} {v[0]} vertices {v[1]} triangles" for k, v in counts.items()) + f"; {len(ents)} outfits beside its own (own weight {own_w})")
+    with open(os.path.join(OUT, f"mh_{WHO}_body_{OUTFIT}_cook.log"), "w") as f:
+        f.write("\n".join(LOG) + "\n")
+    if "--no-pack" not in FLAGS:
+        pack()
+    log("done", WHO, OUTFIT, "->", OUT)
+    sys.exit(0)
 
 # ------------------------------------------------------------------ the face shapes of the heads just written (stage 4: mh_face_shapes.py)
 if "--no-face" not in FLAGS:

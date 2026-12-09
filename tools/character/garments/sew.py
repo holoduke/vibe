@@ -52,7 +52,7 @@ def log(*a):
 REF = {"chest": 100.0, "waist": 82.0, "belly": 92.0, "hip": 99.0, "belt": 90.0, "thigh": 55.0, "knee": 38.0, "neck": 40.0,
        "shoulder": 45.0, "bicep": 30.0, "uparm": 30.0, "z_hps": 156.0, "z_sh": 153.0, "z_armpit": 139.0, "z_chest": 134.0,
        "z_waist": 118.0, "z_belt": 104.0, "z_hip": 92.0, "z_crotch": 84.0, "z_knee": 51.0, "z_neck": 156.0, "nk_half": 7.0,
-       "nk_back": 4.0, "nk_front": 9.0, "nk_y": 0.5, "front_extra": 9.0, "back_extra": 6.0, "female": 0.0}
+       "nk_back": 4.0, "nk_front": 9.0, "nk_y": 0.5, "front_extra": 9.0, "back_extra": 6.0, "female": 0.0, "underbust": 96.0}
 ARM_WORDS = ("upperarm", "lowerarm", "hand", "index", "middle", "ring", "pinky", "thumb", "wrist", "elbow", "palm")
 
 
@@ -94,6 +94,7 @@ def measure(P, arm, J, H, armw):
     M["z_armpit"] = float(np.percentile(seam[:, 2], 2)) * 100.0 if len(seam) > 10 else (up - 0.095) * 100.0
     M["chest"], zc = best(s4 - 0.02, M["z_armpit"] / 100.0, lambda z: girth(z, xmax=sx + 0.005), np.argmax)
     M["z_chest"] = zc * 100.0
+    M["underbust"] = min(girth(zc - 0.07, xmax=sx + 0.005), girth(zc - 0.09, xmax=sx + 0.005))      # (under a bust: what a dart takes in)
     M["waist"], zw = best(pel + 0.06, s4 - 0.03, girth, np.argmin)
     M["z_waist"] = zw * 100.0
     M["belly"], _ = best(pel + 0.04, s4 - 0.03, girth, np.argmax)
@@ -221,10 +222,14 @@ def draft(pat, M):
     for pj in pat["panels"]:
         for k, v in pj.get("vars", []):
             ns[k] = ev(v)
-        pts = [(ev(o["p"][0]), ev(o["p"][1])) for o in pj["outline"]]
+        if "if" in pj and ev(pj["if"]) <= 0.0:    # (a panel only some bodies get: a man's chest pocket)
+            continue
+        ol = [o for o in pj["outline"] if "if" not in o or ev(o["if"]) > 0.0]      # ("if": a point only some bodies get - a bust dart)
+        pts = [(ev(o["p"][0]), ev(o["p"][1])) for o in ol]
         P = Panel()
         P.name, P.j, P.edges, P.order, P.flags = pj["name"], pj, {}, [], {}
-        for i, o in enumerate(pj["outline"]):
+        P.on = list(pj.get("on", []))
+        for i, o in enumerate(ol):
             a, b = pts[i], pts[(i + 1) % len(pts)]
             q = bez(a, (ev(o["c"][0]), ev(o["c"][1])), b) if "c" in o else np.array([a, b], np.float64)
             en = o.get("edge", f"e{i}")
@@ -238,6 +243,7 @@ def draft(pat, M):
             Q.name, Q.j, Q.order, Q.flags, Q.mirror = pj["mirror"], pj, P.order, P.flags, True
             Q.edges = {k: v * np.array([-1.0, 1.0]) for k, v in P.edges.items()}
             Q.place = dict(P.place)
+            Q.on = [(n[:-2] + ("_r" if n.endswith("_l") else "_l")) if n[-2:] in ("_l", "_r") and len(P.on) == 1 else n for n in P.on]
             for k in ("centre", "x0"):
                 if k in Q.place:
                     Q.place[k] = -Q.place[k]
@@ -246,6 +252,7 @@ def draft(pat, M):
             if Q.place.get("wrap", "").endswith("_l"):
                 Q.place["wrap"] = Q.place["wrap"][:-2] + "_r"
             panels[Q.name] = Q; out.append(Q)
+    ns["_seams"] = [s for s in pat["seams"] if len(s) < 4 or ev(s[3]) > 0.0]      # (a seam's 4th entry: a condition, as a point's "if")
     return out, ns
 
 
@@ -456,7 +463,7 @@ def main():
     opt = {}
     i = 0
     while i < len(argv):
-        if argv[i] in ("--over", "--frames"):
+        if argv[i] in ("--over", "--frames", "--variant"):
             opt[argv[i]] = argv[i + 1]; i += 2; continue
         if not argv[i].startswith("--"):
             pos.append(argv[i])
@@ -466,13 +473,25 @@ def main():
         pat["panels"] = [p for p in pat["panels"] if p["name"] != sk]
         gone = {sk} | {p["mirror"] for p in json.load(open(pos[0]))["panels"] if p["name"] == sk and p.get("mirror")}
         pat["seams"] = [s_ for s_ in pat["seams"] if s_[0].split(".")[0] not in gone and s_[1].split(".")[0] not in gone]
+    # VARIANTS ("variants": {"<name>": {"vars": {"<var>": "<expression>"}, <any other key of the pattern>: ...}}, --variant <name>):
+    # the same pattern cut another way - a long sleeve, a shorter hem. The garment is then <pattern>_<variant>.
+    if opt.get("--variant"):
+        var = pat["variants"][opt["--variant"]]
+        vv = dict(var.get("vars", {}))
+        pat["vars"] = [[k, vv.pop(k, v)] for k, v in pat.get("vars", [])] + [[k, v] for k, v in vv.items()]
+        pat.update({k: v for k, v in var.items() if k != "vars"})
+        pat["name"] = pat["name"] + "_" + opt["--variant"]
     name = pat["name"]
     import prints
     refp, refns = draft(pat, REF)
     cells, tile_cm = layout(refp)
     if "--lint" in flags:
         log(f"pattern {name} at the reference body: tile {tile_cm:.0f} cm wide ({1024 / tile_cm:.1f} texels a cm)")
-        w = lint(pat, {p.name: p for p in refp})
+        w = lint(dict(pat, seams=refns["_seams"]), {p.name: p for p in refp})
+        for fem in (1.0,):                         # (and as a woman of the same size: the points and seams only she gets)
+            rp, rn = draft(pat, dict(REF, female=fem, chest=REF["chest"] + 6.0, underbust=REF["underbust"] - 10.0, waist=REF["waist"] - 8.0))
+            log("  as a woman:")
+            w = max(w, lint(dict(pat, seams=rn["_seams"]), {p.name: p for p in rp}))
         sys.exit(0 if w < 1.06 else 2)
     raw, out = pos[1].rstrip("/\\"), os.path.abspath(pos[2])
     who = os.path.basename(raw)
@@ -481,9 +500,20 @@ def main():
     res = float(fab.get("res", 1.5))
 
     # ---- the tile (the same for every body)
-    c, n = prints.make_tile(pat, refp, refns, cells, tile_cm)
-    png_write(os.path.join(out, f"{name}_c.png"), c)
-    png_write(os.path.join(out, f"{name}_n.png"), n)
+    # PRINTS ("prints": {"<name>": {a print, optionally its own "kind"}}): the same garment in other cloth - each a tile
+    # <garment>.<print>_c.png / _n.png for the same mesh; "print" alone: <garment>_c.png. A tile is drawn once (the
+    # pattern file's and prints.py's time decide).
+    newest = max(os.path.getmtime(pos[0]), os.path.getmtime(prints.__file__), os.path.getmtime(__file__))
+    for pn, pr in ([("", pat["print"])] if "print" in pat else []) + list(pat.get("prints", {}).items()):
+        tp = os.path.join(out, name + ("." + pn if pn else ""))
+        if os.path.exists(tp + "_c.png") and os.path.getmtime(tp + "_c.png") > newest and not os.environ.get("SEW_TILES"):
+            continue
+        c, n = prints.make_tile(dict(pat, print=pr, kind=pr.get("as", pat.get("kind", "own"))), refp, refns, cells, tile_cm)
+        png_write(tp + "_c.png", c)
+        png_write(tp + "_n.png", n)
+    first_tile = os.path.join(out, name + ("" if "print" in pat else "." + next(iter(pat["prints"]))) + "_c.png")
+    if "--tiles-only" in flags:
+        sys.exit(0)
 
     # ---- the body
     bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -575,10 +605,40 @@ def main():
     tree_torso_w = BVHTree.FromPolygons(bverts, torso_tris)
     over = []
     for path in [p for p in opt.get("--over", "").split(",") if p]:
-        with bpy.data.libraries.load(path) as (src, dst):
-            dst.objects = [n_ for n_ in src.objects if n_.endswith("_LOD1")]
-        for o in dst.objects:
-            scene.collection.objects.link(o); over.append(o)
+        if path.startswith("kit:"):               # ("kit:<word>": the build's own garment whose material names have that word - the
+            got = []                               #  trousers a made shirt hangs over)
+            for fp in sorted(__import__("glob").glob(f"{raw}/fbx/build/{who}/{who}/Clothing/**/*.fbx", recursive=True)):
+                before = set(bpy.data.objects)
+                bpy.ops.import_scene.fbx(filepath=fp, use_anim=False)
+                new = [o for o in bpy.data.objects if o not in before]
+                ms = [o for o in new if o.type == "MESH"]
+                hit = [o for o in ms if any(path[4:].lower() in (s_.material.name.lower() if s_.material else "") for s_ in o.material_slots)]
+                lod_ = lambda o: int(o.name.rsplit("_LOD", 1)[1][:1]) if "_LOD" in o.name else 0
+                keep_ = [o for o in hit if lod_(o) == min(lod_(x) for x in hit)][:1]
+                for o in keep_:
+                    mw_ = o.matrix_world.copy(); o.parent = None; o.matrix_world = mw_
+                    for m_ in list(o.modifiers):
+                        o.modifiers.remove(m_)
+                    o.data.transform(mw_); o.matrix_world.identity()
+                    # (only the sections worn: not the ones the build hides - other body types' of a parametric garment)
+                    bm_ = bmesh.new(); bm_.from_mesh(o.data)
+                    bad = [f for f in bm_.faces if f.material_index < len(o.material_slots) and o.material_slots[f.material_index].material
+                           and __import__("re").match(r"bodytype[0-9]|m_hide", o.material_slots[f.material_index].material.name.lower())]
+                    bmesh.ops.delete(bm_, geom=bad, context="FACES"); bm_.to_mesh(o.data); bm_.free()
+                    got.append(o)
+                for o in new:
+                    if o not in keep_:
+                        bpy.data.objects.remove(o)
+            assert got, f"--over {path}: no garment of the build has that word in a material name"
+            dst_objects = got
+        else:
+            with bpy.data.libraries.load(path) as (src, dst):
+                dst.objects = [n_ for n_ in src.objects if n_.endswith("_LOD1")]
+            dst_objects = dst.objects
+            for o in dst_objects:
+                scene.collection.objects.link(o)
+        for o in dst_objects:
+            over.append(o)
             gw = np.zeros((len(o.data.vertices), len(o.vertex_groups)), np.float32)
             for v in o.data.vertices:
                 for g_ in v.groups:
@@ -608,6 +668,7 @@ def main():
     measure_neck(M, tree_torso, J)
     log(f"{who}: " + ", ".join(f"{k} {v:.1f}" for k, v in M.items()))
     panels, ns = draft(pat, M)
+    pat = dict(pat, seams=ns["_seams"])
     byname = {p.name: p for p in panels}
     lint(pat, byname)
     V2, VP, tris, chains = mesh_panels(pat, panels, res)
@@ -643,6 +704,10 @@ def main():
         margin = float(pl.get("margin", 3.0)) / 100.0
         p.frame = frames["torso"]
         p.up = False
+        if p.on:                                   # (a patch: laid on its host panel at the end - until then out of the way)
+            for v in idx:
+                P3[v] = (2.0 + 0.3 * pi + V2[v, 0] / 100.0, 3.0, V2[v, 1] / 100.0)
+            continue
         if "flat" in pl:
             c = [ev(v) / 100.0 for v in pl["flat"]]
             sx_ = -1.0 if p.mirror else 1.0
@@ -789,7 +854,7 @@ def main():
     for o in over if pat.get("collide_over", True) else []:
         o.modifiers.new("col", "COLLISION")
         o.collision.thickness_outer = 0.003; o.collision.thickness_inner = 0.004; o.collision.cloth_friction = 6.0
-    laid = np.array([bool(p.j.get("lay")) for p in panels])
+    laid = np.array([bool(p.j.get("lay")) or bool(p.on) for p in panels])
     vm = ~laid[VP]
     vi = np.where(vm)[0]
     remap = -np.ones(nv, int); remap[vi] = np.arange(len(vi))
@@ -870,8 +935,9 @@ def main():
     assert np.isfinite(X).all(), "the simulation blew up"
     # ---- LAID panels ("lay": true - a collar that lies flat): not simulated. Its sewn edge takes the draped seam's place, the
     # rest is laid outward from there over the draped cloth and the body, a step at a time, 5 mm off the surface.
+    is_patch = np.array([bool(p.on) for p in panels])
     stage_of = np.where(laid, 99, 0)
-    if laid.any():
+    if (laid & ~is_patch).any():
         dm_ = stage_of[VP] < 99
         lv, lt_ = [Vector(x) for x in X[dm_]], []
         rm_ = -np.ones(nv, int); rm_[np.where(dm_)[0]] = np.arange(int(dm_.sum()))
@@ -882,7 +948,7 @@ def main():
         fr = frames["torso"]
         axis = np.array([0.0, M["nk_y"] / 100.0, 0.0])
         for pi, p in enumerate(panels):
-            if stage_of[pi] != 99:
+            if stage_of[pi] != 99 or p.on:
                 continue
             idx = np.where(VP == pi)[0]
             partner = {}
@@ -892,6 +958,65 @@ def main():
                 elif VP[b] == pi and VP[a] != pi:
                     partner[b] = a
             ev_ = np.array(sorted(partner))
+            if p.j.get("lay") == "stand":
+                # A SHIRT COLLAR ("lay": "stand", "stand": cm): the pattern's y is the way from the sewn edge - first up the
+                # neck (the stand: from the neckline in to 7 mm off the neck), then folded over and down outside it (the fall),
+                # onto the shoulders and the chest where it is longer than the stand.
+                sh = float(ev(p.j.get("stand", 3.0))) / 100.0
+                nk = [np.array(J[n_]) for n_ in ("neck_01", "neck_02", "head") if n_ in J]
+                def centre(z):
+                    zs_ = [q_[2] for q_ in nk]
+                    return np.array([float(np.interp(z, zs_, [q_[0] for q_ in nk])), float(np.interp(z, zs_, [q_[1] for q_ in nk])), z])
+                def neck_r(z, d_):
+                    c_ = centre(z)
+                    h_ = tree_torso.ray_cast(Vector(c_), Vector(d_), 0.25)
+                    return (h_[3] if h_[0] is not None else 0.06)
+                def stand_at(q0, t):
+                    """The stand's point t up from the seam point q0, and its outward direction."""
+                    d_ = q0 - centre(q0[2]); d_[2] = 0.0
+                    r0 = float(np.linalg.norm(d_)); d_ /= max(r0, 1e-6)
+                    z = q0[2] + t
+                    k_ = min(t / 0.012, 1.0); k_ = k_ * k_ * (3.0 - 2.0 * k_)
+                    r = max((1.0 - k_) * r0 + k_ * (neck_r(z, d_) + 0.007), neck_r(z, d_) + 0.005)
+                    return centre(z) + d_ * r, d_
+                for v in idx:
+                    dd = np.abs(V2[ev_, 0] - V2[v, 0])
+                    k = ev_[int(np.argmin(dd))]
+                    t = float(V2[v, 1] - V2[k, 1]) / 100.0
+                    q0 = X[partner[k]].copy()
+                    if t <= sh:
+                        X[v] = stand_at(q0, max(t, 0.0))[0]
+                    else:
+                        s_ = t - sh
+                        q, d_ = stand_at(q0, max(sh - 0.92 * s_, -0.0))
+                        q = q + d_ * (0.006 + 0.22 * s_) + np.array([0.0, 0.0, min(sh - 0.92 * s_, 0.0)])
+                        loc, nrm, _, dist = surf.find_nearest(Vector(q), 0.2)
+                        if loc is not None and (Vector(q) - loc).dot(nrm) < 0.006:
+                            q = np.array(loc + nrm * 0.006)
+                        X[v] = q
+                    if t < 1e-5:
+                        X[v] = q0
+                # (the fall evened out along itself - each point was set by its own; then clear of the cloth again)
+                pt = np.array([t_ for t_ in tris if VP[t_[0]] == pi])
+                fv = np.array([v for v in idx if V2[v, 1] / 100.0 > sh + 0.008])
+                for _ in range(4):
+                    acc = np.zeros((nv, 3)); cnt_ = np.zeros(nv)
+                    for a_, b_ in ((0, 1), (1, 2), (2, 0)):
+                        np.add.at(acc, pt[:, a_], X[pt[:, b_]]); np.add.at(acc, pt[:, b_], X[pt[:, a_]])
+                        np.add.at(cnt_, pt[:, a_], 1.0); np.add.at(cnt_, pt[:, b_], 1.0)
+                    X[fv] = 0.5 * X[fv] + 0.5 * acc[fv] / np.maximum(cnt_[fv], 1.0)[:, None]
+                for v in fv:
+                    loc, nrm, _, dist = surf.find_nearest(Vector(X[v]), 0.2)
+                    if loc is not None and (Vector(X[v]) - loc).dot(nrm) < 0.006:
+                        X[v] = np.array(loc + nrm * 0.006)
+                # (every face of it looks away from the neck: the stand's outside, the fall's upper side)
+                for ti in np.where(VP[tris[:, 0]] == pi)[0]:
+                    a_, b_, c_ = X[tris[ti, 0]], X[tris[ti, 1]], X[tris[ti, 2]]
+                    cen_ = (a_ + b_ + c_) / 3.0
+                    d_ = cen_ - centre(cen_[2]); d_[2] = 0.0; d_ = d_ / max(np.linalg.norm(d_), 1e-6) + np.array([0.0, 0.0, 0.4])
+                    if np.cross(b_ - a_, c_ - a_) @ d_ < 0.0:
+                        tris[ti] = tris[ti][[0, 2, 1]]
+                continue
             for v in idx:
                 dd = np.linalg.norm(V2[ev_] - V2[v], axis=1)
                 k = ev_[int(np.argmin(dd))]; t = float(dd.min()) / 100.0
@@ -1014,7 +1139,7 @@ def main():
         nb_[a] += [b, c_]; nb_[b] += [a, c_]; nb_[c_] += [a, b]
     moved_n = 0
     for it in range(3):
-        for tr, gp_ in ((tree_all, gap), (tree_over_only, 0.004)):
+        for tr, gp_ in ((tree_all, gap), (tree_over_only, 0.006)):
             if tr is None:
                 continue
             for v in range(len(W3)):
@@ -1024,7 +1149,75 @@ def main():
                 sd = (Vector(W3[v]) - loc).dot(nrm)
                 if sd < gp_:
                     W3[v] = np.array(loc + nrm * gp_); moved_n += 1 if it == 0 else 0
+    # OUTSIDE WHAT IS WORN UNDER IT: a vertex of the trunk's panels that has the under garment farther out on its line from the
+    # body's axis (within 6 cm) is set 6 mm outside it - the nearest-point rule above misses a hem that hangs free of the
+    # body (a shirt's over shorts: the apron lay inside it in patches).
+    if tree_over_only is not None:
+        trunk_v = np.zeros(len(W3), bool)
+        for pi, p in enumerate(panels):
+            if not p.on and p.place.get("wrap", "torso") == "torso":
+                trunk_v[inv[np.where(VP == pi)[0]]] = True
+        out_n = 0
+        over_gap = float(fab.get("over_mm", 6.0)) / 1000.0
+        for v in np.where(trunk_v)[0]:
+            d_ = np.array([W3[v][0], W3[v][1] - cy, 0.0]); d_ /= max(np.linalg.norm(d_), 1e-6)
+            for _ in range(3):
+                h_ = tree_over_only.ray_cast(Vector(W3[v]), Vector(d_), 0.06)
+                if h_[0] is None:
+                    break
+                W3[v] = np.array(h_[0]) + d_ * over_gap; out_n += 1
+        for _ in range(2):                         # (and evened out a little where it was moved: no single vertex stands out)
+            acc = np.zeros_like(W3); cnt_ = np.zeros(len(W3))
+            for a_, b_ in ((0, 1), (1, 2), (2, 0)):
+                np.add.at(acc, ftri[:, a_], W3[ftri[:, b_]]); np.add.at(cnt_, ftri[:, a_], 1.0)
+                np.add.at(acc, ftri[:, b_], W3[ftri[:, a_]]); np.add.at(cnt_, ftri[:, b_], 1.0)
+            avg = acc / np.maximum(cnt_, 1.0)[:, None]
+            for v in np.where(trunk_v)[0]:
+                d_ = np.array([W3[v][0], W3[v][1] - cy, 0.0]); d_ /= max(np.linalg.norm(d_), 1e-6)
+                q = 0.5 * W3[v] + 0.5 * avg[v]
+                if tree_over_only.ray_cast(Vector(q), Vector(d_), 0.06)[0] is None and (q - W3[v]) @ d_ > 0.0:
+                    W3[v] = q
+        log(f"finish: {out_n} vertices set outside the garments under it")
     log(f"finish: {moved_n} of {len(W3)} vertices pushed out to {gap * 1000:.0f} mm off the skin")
+    # PATCHES ("on": [host panels], "lift": cm): a panel drawn in its host's pattern coordinates and laid on the host's draped
+    # cloth, a little off it - a button placket, a pocket, a cuff, a bow. Not simulated, not sewn: it rides on the host.
+    if is_patch.any():
+        vn = np.zeros((len(W3), 3))
+        tn = np.cross(W3[ftri[:, 1]] - W3[ftri[:, 0]], W3[ftri[:, 2]] - W3[ftri[:, 0]])
+        for k in range(3):
+            np.add.at(vn, ftri[:, k], tn)
+        vn /= np.maximum(np.linalg.norm(vn, axis=1, keepdims=True), 1e-12)
+        pidx = {p.name: i for i, p in enumerate(panels)}
+        for pi, p in enumerate(panels):
+            if not p.on:
+                continue
+            hosts = [pidx[h] for h in p.on]
+            hm = np.isin(VP[ptri[:, 0]], hosts)
+            ht, hf = ptri[hm], ftri[hm]
+            A, B, C = V2[ht[:, 0]], V2[ht[:, 1]], V2[ht[:, 2]]
+            den = (B[:, 1] - C[:, 1]) * (A[:, 0] - C[:, 0]) + (C[:, 0] - B[:, 0]) * (A[:, 1] - C[:, 1])
+            den = np.where(np.abs(den) < 1e-12, 1e-12, den)
+            lift = float(p.j.get("lift", 0.3)) / 100.0
+            for v in np.where(VP == pi)[0]:
+                x, y = V2[v]
+                l0 = ((B[:, 1] - C[:, 1]) * (x - C[:, 0]) + (C[:, 0] - B[:, 0]) * (y - C[:, 1])) / den
+                l1 = ((C[:, 1] - A[:, 1]) * (x - C[:, 0]) + (A[:, 0] - C[:, 0]) * (y - C[:, 1])) / den
+                l2 = 1.0 - l0 - l1
+                # (the triangle the point is in; outside the host: the nearest one's plane goes on)
+                cen = (A + B + C) / 3.0
+                score = np.minimum(np.minimum(l0, l1), l2)
+                score = np.where(score >= -1e-6, 1e6, 0.0) - np.hypot(cen[:, 0] - x, cen[:, 1] - y)
+                i = int(np.argmax(score))
+                b_ = np.clip(np.array([l0[i], l1[i], l2[i]]), -1.5, 2.5)
+                pos = b_[0] * W3[hf[i, 0]] + b_[1] * W3[hf[i, 1]] + b_[2] * W3[hf[i, 2]]
+                bn = np.clip(b_, 0.0, 1.0); bn /= bn.sum()
+                n_ = bn[0] * vn[hf[i, 0]] + bn[1] * vn[hf[i, 1]] + bn[2] * vn[hf[i, 2]]
+                W3[inv[v]] = pos + n_ / max(np.linalg.norm(n_), 1e-9) * lift
+            # (its faces look the way the host's do)
+            pm = np.where(VP[ptri[:, 0]] == pi)[0]
+            fn = np.cross(W3[ftri[pm, 1]] - W3[ftri[pm, 0]], W3[ftri[pm, 2]] - W3[ftri[pm, 0]])
+            if (np.einsum("ij,ij->i", fn, vn[ftri[pm, 0]]) < 0).mean() > 0.5:
+                ftri[pm] = ftri[pm][:, [0, 2, 1]]; ptri[pm] = ptri[pm][:, [0, 2, 1]]
     # a panel that lies ON the garment (a collar: "layer": 1) stays outside the panels under it
     top_v = np.zeros(len(W3), bool)
     for pi, p in enumerate(panels):
@@ -1046,7 +1239,7 @@ def main():
     Wg = np.zeros((len(W3), nj), np.float32)
     limb_v = np.zeros(len(W3), bool)
     for pi, p in enumerate(panels):
-        if p.place.get("wrap", "torso") != "torso":
+        if (byname[p.on[0]] if p.on else p).place.get("wrap", "torso") != "torso":
             limb_v[inv[np.where(VP == pi)[0]]] = True
     tt = np.array(torso_tris)
     for v in range(len(W3)):
@@ -1105,6 +1298,14 @@ def main():
             if wcm:
                 for v in chains[(p.name, e)]:
                     hem.add([int(inv[v])], min(float(wcm) / 10.0, 1.0), "REPLACE")
+    dg_ = go.vertex_groups.new(name="_dec")        # (where the levels are thinned: the simulated cloth, not a collar or a patch)
+    for pi, p in enumerate(panels):
+        if not laid[pi]:
+            dg_.add([int(i) for i in inv[np.where(VP == pi)[0]]], 1.0, "REPLACE")
+    pg = go.vertex_groups.new(name="_patch")       # (the patches: left out of the coarsest level)
+    for pi, p in enumerate(panels):
+        if p.on:
+            pg.add([int(i) for i in inv[np.where(VP == pi)[0]]], 1.0, "REPLACE")
     bpy.context.view_layer.objects.active = go
     if os.environ.get("SEW_RAW"):                  # (SEW_RAW=1: the preview shows the cloth as simulated - no smoothing, no levels)
         raw_o = go.copy(); raw_o.data = go.data.copy(); raw_o.name = name + "_rawview"; scene.collection.objects.link(raw_o)
@@ -1116,18 +1317,30 @@ def main():
         o = go.copy(); o.data = go.data.copy(); o.name = f"{name}_LOD{lod + 1}"      # (the cook takes garment level 1 for the game's level 0, as the build's)
         scene.collection.objects.link(o)
         bpy.context.view_layer.objects.active = o
+        pg_ = o.vertex_groups.get("_patch")
+        if pg_ is not None and lod == 2:
+            bm_ = bmesh.new(); bm_.from_mesh(o.data)
+            dl_ = bm_.verts.layers.deform.active
+            bmesh.ops.delete(bm_, geom=[v for v in bm_.verts if dl_ and pg_.index in v[dl_]], context="VERTS")
+            bm_.to_mesh(o.data); bm_.free()
+        if pg_ is not None:
+            o.vertex_groups.remove(pg_)
         nt = len(o.data.polygons)
         budget = max_tris
         if lips:
             budget = int(max_tris * 0.86)
         if nt > budget:
-            dm = o.modifiers.new("dec", "DECIMATE"); dm.ratio = budget / nt; dm.delimit = {"UV"} if hasattr(dm, "delimit") else set()
+            dm = o.modifiers.new("dec", "DECIMATE"); dm.ratio = budget / nt
+            if lod == 0 and o.vertex_groups.get("_dec"):
+                dm.vertex_group = "_dec"; dm.vertex_group_factor = 4.0
+            dm.ratio = budget / nt; dm.delimit = {"UV"} if hasattr(dm, "delimit") else set()
             bpy.ops.object.modifier_apply(modifier="dec")
         if lips:
             fold_hems(o, float(fab.get("thick_mm", 2.5)) / 1000.0)
-        hg = o.vertex_groups.get("_hem")
-        if hg:
-            o.vertex_groups.remove(hg)
+        for gn in ("_hem", "_dec"):
+            hg = o.vertex_groups.get(gn)
+            if hg:
+                o.vertex_groups.remove(hg)
         return o
 
     caps = pat.get("lods", [5000, 1300, 380])
@@ -1148,7 +1361,7 @@ def main():
         o.data.vertices.foreach_set("co", pose(made, arm_w([g_.name for g_ in o.vertex_groups], gw)).ravel()); o.data.update()
         if os.environ.get("SEW_RAW"):
             o.hide_render = True; o = bpy.data.objects[name + "_rawview"]
-        preview(scene, body, o, over, os.path.join(out, f"{name}_{who}.png"), os.path.join(out, f"{name}_c.png"))
+        preview(scene, body, o, over, os.path.join(out, f"{name}_{who}.png"), first_tile)
     log(f"{name} on {who}: {time.time() - T0:.0f} s in all (simulation {t_sim:.0f} s) -> {blend}")
     with open(os.path.join(out, f"{name}_{who}.log"), "w") as f:
         f.write("\n".join(LOG) + "\n")

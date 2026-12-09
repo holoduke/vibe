@@ -139,6 +139,18 @@ def make_tile(pat, panels, ns, cells, tile_cm):
     if pat.get("kind", "own") in ("own", "shoes"):
         tw = np.zeros((N, N), np.float32)
     yy, xx = np.mgrid[0:N, 0:N].astype(np.float32) + 0.5
+    if kind in ("stripe", "check"):               # (woven patterns: the person's colour and white - along each panel's grain, the tile's columns)
+        white = np.array(P.get("white", [0.78, 0.77, 0.73]), np.float32)
+        def bars(t, on, off):
+            ph = np.mod(t, on + off)
+            return np.clip(np.minimum(ph, on - ph) + 0.5, 0.0, 1.0)
+        if kind == "stripe":
+            tw = bars(xx, float(P.get("stripe_cm", 0.7)) * ppc, float(P.get("gap_cm", 0.7)) * ppc)
+        else:
+            c_ = float(P.get("check_cm", 1.0)) * ppc
+            tw = 0.5 * (bars(xx, c_, c_) + bars(yy, c_, c_))
+        tw = tw.astype(np.float32)
+        own = np.broadcast_to(white, (N, N, 3)).copy()
     ev = lambda x: float(eval(x, {"__builtins__": {}}, ns)) if isinstance(x, str) else float(x)
     trim = np.array(P.get("trim", [0.75, 0.72, 0.64]), np.float32)
     # every panel: a seam line a little inside its outline (stitching: the cloth a shade darker, pressed in)
@@ -165,7 +177,10 @@ def make_tile(pat, panels, ns, cells, tile_cm):
         lum[y0:y1, x0:x1] *= 1.0 - 0.22 * line
         own[y0:y1, x0:x1] *= (1.0 - 0.3 * line)[..., None]
         h[y0:y1, x0:x1] -= 1.2 * line
-    for o in P.get("overlays", []):
+    ovl = P.get("overlays", [])
+    if isinstance(ovl, str):                       # ("@<name>": the pattern's shared list - "overlays": {"<name>": [...]})
+        ovl = pat.get("overlays", {}).get(ovl.lstrip("@"), [])
+    for o in ovl:
         to_px = geo[o["panel"]]
         col = np.array(o.get("colour", trim), np.float32)
         if o["type"] == "button":

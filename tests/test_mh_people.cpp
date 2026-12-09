@@ -184,3 +184,38 @@ TEST_CASE("mh people: the garments' colours from the rig's tint lines, one per p
     CHECK_THAT(mhp::pick_tint(r, 1, 12345, fb).g, WithinAbs(0.25, 1e-6));
     CHECK_THAT(mhp::pick_tint(r, 2, 3, fb).r, WithinAbs(0.7, 1e-6));    // (none for the slot: the colour drawn as for everybody)
 }
+
+TEST_CASE("mh people: an identity's further outfits - the list, the weights, the same choice for the same hash", "[mhpeople]") {
+    mhp::Outfits o;
+    REQUIRE(mhp::parse_outfits("mhoutfits 1\nown 1\noutfit shirt 3\ntint top 0.1 0.2 0.3 0.4 0.5 0.6\ntint third 0.9 0.9 0.9\noutfit bar 0\n", o));
+    REQUIRE(o.more.size() == 2);
+    CHECK(o.more[0].name == "shirt");
+    CHECK(o.more[0].tint[0].size() == 2);
+    CHECK(o.more[0].tint[2].size() == 1);
+    CHECK(o.more[1].tint[0].empty());
+    int n[3] = {};
+    for (uint32_t h = 0; h < 4096; ++h) {
+        const int k = mhp::pick_outfit(o, h);
+        REQUIRE((k >= 0 && k <= 2));
+        ++n[k];
+        CHECK(k == mhp::pick_outfit(o, h));
+    }
+    CHECK(n[0] == 1024);                                        // (own 1 of 4)
+    CHECK(n[1] == 3072);
+    CHECK(n[2] == 0);                                           // (weight 0: never)
+    // "own 0": the first outfit is never worn; no list, or not a list: always the first
+    REQUIRE(mhp::parse_outfits("mhoutfits 1\nown 0\noutfit bar 1\n", o));
+    for (uint32_t h = 0; h < 64; ++h) CHECK(mhp::pick_outfit(o, h * 977u) == 1);
+    CHECK(mhp::pick_outfit(mhp::Outfits{}, 5) == 0);
+    CHECK_FALSE(mhp::parse_outfits("outfit shirt 1\n", o));
+    CHECK(o.more.empty());
+    // more than the engine holds: the first kMaxOutfits
+    std::string many = "mhoutfits 1\n";
+    for (int i = 0; i < mhp::kMaxOutfits + 3; ++i) many += "outfit o" + std::to_string(i) + " 1\n";
+    REQUIRE(mhp::parse_outfits(many, o));
+    CHECK(int(o.more.size()) == mhp::kMaxOutfits);
+    // a list of colours by the hash
+    const std::vector<glm::vec3> cols{ { 0.1f, 0.0f, 0.0f }, { 0.2f, 0.0f, 0.0f } };
+    CHECK_THAT(mhp::pick_tint(std::span<const glm::vec3>(cols), 3, glm::vec3(1.0f)).r, WithinAbs(0.2, 1e-6));
+    CHECK_THAT(mhp::pick_tint(std::span<const glm::vec3>(), 3, glm::vec3(1.0f)).r, WithinAbs(1.0, 1e-6));
+}

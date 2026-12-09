@@ -48,6 +48,15 @@ constexpr int kBuildMh = 7;               // the first MetaHuman build (assets/p
 constexpr int kMhIds = mhp::kMaxIds;      // MetaHuman identities: the cast (assets/people_mh/cast.txt), one build each
 constexpr int kPeopleBuilds = kBuildMh + kMhIds;   // 0 the soldier's, 1 slim, 2 heavy, 3..5 women, 6 an average man, 7.. the MetaHumans
 inline int mh_of_build(int build) { return build >= kBuildMh && build < kBuildMh + kMhIds ? build - kBuildMh : -1; }
+// A MetaHuman's outfits (engine/mh_people.h Outfits): its first is bodies[build][kOutfitTee], as ever; outfit k (1 ..
+// mhp::kMaxOutfits, the .outfits file's order) the other places of the build's row - a MetaHuman build has none of the
+// MakeHuman outfits.
+inline int mh_outfit_slot(int k) { return k <= 0 ? kOutfitTee : k <= kOutfitTee ? k - 1 : k; }
+inline int mh_outfit_of_slot(int slot) { return slot == kOutfitTee ? 0 : slot < kOutfitTee ? slot + 1 : slot; }
+// The ray-traced copy of a MetaHuman in outfit k (1 ..): its place among the kinds (state/body_rt_kinds.h - after kind 0 and
+// the builds' kinds; player_body.cpp init_people adds them in this order).
+inline int mh_outfit_rt_kind(int mh, int k) { return 1 + kPeopleBuilds + mh * mhp::kMaxOutfits + (k - 1); }
+static_assert(mhp::kMaxOutfits + 1 <= kPeopleOutfits, "a MetaHuman's outfits fit in a build's row of bodies");
 constexpr int kBuildWoman = 3;
 constexpr int kPeopleHeads = 13;        // (8 .. 12: the women's - make_people.py FACES)
 constexpr int kPeopleFirstWoman = 8;

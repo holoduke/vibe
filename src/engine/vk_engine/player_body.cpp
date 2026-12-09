@@ -1018,6 +1018,8 @@ VkCommandBuffer cmd, const glm::mat4& vp, const glm::vec3& cam) {
     if (mh >= 0 && people_->mh_ok[mh]) {
         if (!person) look = people_mh_player_look(mh);      // (a player: drawn at the soldier's size - the eyes at the camera)
         if (const SkinMesh* b = level(people_->bodies[pbuild][kOutfitTee])) body = b;
+        if (look.mh == mh && look.outfit != kOutfitTee)      // (another of its outfits: people_look, mh_outfit_slot)
+            if (const SkinMesh* b = level(people_->bodies[pbuild][look.outfit])) body = b;
         const bool own_view = head == nullptr;      // (the player's own eyes: no head, no hair)
         head = own_view ? nullptr : level(people_->mh_head[mh]);
         extra[0] = own_view ? nullptr : level(people_->mh_hair[mh]);
@@ -1422,7 +1424,13 @@ PersonLook people_look(uint32_t person, uint8_t dress) {
             Rnd v(person * 0x9E3779B1u ^ 0x68E31DA4u);
             L.mh = k;
             L.build = kBuildMh + k;
-            L.outfit = kOutfitTee;
+            // WHICH OF ITS OUTFITS (2026-12-09; engine/mh_people.h Outfits): by the outfits' weights and a hash of the person and the
+            // identity. VIBE_MH_OUTFIT=<k>: everybody wears their identity's outfit k (0 its first) when it has one (pictures).
+            static const int kFit = std::getenv("VIBE_MH_OUTFIT") ? std::atoi(std::getenv("VIBE_MH_OUTFIT")) : -1;      // VIBE_MH_OUTFIT=<k>: every MetaHuman wears outfit k of its identity (0 = the one it was made in) when it has that many
+            const mhp::Outfits& fits = g_mh_cast[k].outfits;
+            int oi = mhp::pick_outfit(fits, ((person * 0x85EBCA6Bu) ^ (uint32_t(k) * 0xC2B2AE35u)) >> 9);
+            if (kFit >= 0 && kFit <= int(fits.more.size()) && (kFit == 0 || fits.more[size_t(kFit) - 1].weight > 0.0f)) oi = kFit;
+            L.outfit = mh_outfit_slot(oi);
             L.gear = 0;
             L.hair = true;
             L.height = L.width = g_mh_eye[k] / 1.73f;            // (the man's eyes at 1.73 m: everybody drawn on the soldier's scale)
@@ -1433,11 +1441,13 @@ PersonLook people_look(uint32_t person, uint8_t dress) {
             // (2026-12-08, mh4c: the tinted garments in colours made for them - cargo trousers khaki, olive, grey; a hoodie grey,
             //  navy, burgundy ... - the rig's "tint" lines, one each by a hash of the person and the identity: the same
             //  person drawn as another identity wears other colours. The beach's staff keep their uniform's colours.)
-            if (!staff) {
-                const uint32_t ht = (person * 0x2C1B3C6Du) ^ (uint32_t(k) * 0x297A2D39u);
+            // (a further outfit brings its own colours - the bar's white shirt and black apron are the outfit's, staff or not)
+            if (!staff || oi > 0) {
+                const uint32_t ht = (person * 0x2C1B3C6Du) ^ (uint32_t(k) * 0x297A2D39u) ^ (uint32_t(oi) * 0x9E3779B1u);
                 for (int s = 0; s < 3; ++s) {
                     glm::vec4& row = L.row[s == 0 ? 3 : s == 1 ? 4 : 2];
-                    const glm::vec3 c = mhp::pick_tint(g_mh_cast[k], s, (ht >> (7 + 5 * s)) ^ (ht * uint32_t(s + 1)), glm::vec3(-1.0f));
+                    const std::vector<glm::vec3>& cols = oi > 0 ? fits.more[size_t(oi) - 1].tint[s] : g_mh_cast[k].tint[s];
+                    const glm::vec3 c = mhp::pick_tint(std::span<const glm::vec3>(cols), (ht >> (7 + 5 * s)) ^ (ht * uint32_t(s + 1)), glm::vec3(-1.0f));
                     if (c.x >= 0.0f) row = glm::vec4(c * v.range(0.9f, 1.1f), row.w);
                 }
             }
@@ -1589,6 +1599,21 @@ void VulkanEngine::init_people() {
         if (!all || joints.size() < body_bones_.size()) { P.build_joints[b].clear(); continue; }
         joints.resize(body_bones_.size());
         P.build_joints[b] = std::move(joints);
+        // ITS FURTHER OUTFITS (engine/mh_people.h Outfits; the cook's --outfit): mh_<who>.outfits and each one's body files. An
+        // outfit whose files are missing keeps its place in the list with weight 0 (the hash picks the same on every machine
+        // that has the same folder).
+        if (std::vector<uint8_t> ot; segpack::read_file_or_packed("assets/people_mh/" + who + ".outfits", ot) &&
+                                     mhp::parse_outfits(std::string_view(reinterpret_cast<const char*>(ot.data()), ot.size()), P.mh_rig[k].outfits)) {
+            for (size_t i = 0; i < P.mh_rig[k].outfits.more.size(); ++i) {
+                mhp::Outfit& o = P.mh_rig[k].outfits.more[i];
+                const int slot = mh_outfit_slot(int(i) + 1);
+                bool got = load(who + "_body_" + o.name + "_lod0", P.bodies[b][slot][0]);
+                for (int l = 1; l < kBodyLods && got; ++l) load(who + "_body_" + o.name + kLod[l], P.bodies[b][slot][l]);
+                if (!got) o.weight = 0.0f;
+                log::infof("[people] MetaHuman %d %s: outfit %zu '%s' weight %.2f%s, %u / %u / %u triangles", k, who.c_str() + 3, i + 1, o.name.c_str(), double(o.weight),
+                           got ? "" : " (files missing)", P.bodies[b][slot][0].index_count / 3, P.bodies[b][slot][1].index_count / 3, P.bodies[b][slot][2].index_count / 3);
+            }
+        }
         P.mh_ok[k] = true;
         g_mh_eye[k] = P.mh_rig[k].eye_m;
         people_caps::g_mh_girth[k] = P.mh_rig[k].girth;
@@ -1624,6 +1649,25 @@ void VulkanEngine::init_people() {
             }
             kinds.push_back(k);
         }
+        // (2026-12-09: a MetaHuman's further outfits, after the builds' kinds - mh_outfit_rt_kind. A fitted shirt lies INSIDE
+        //  the loose T-shirt of the identity's first outfit: with that as its copy the shirt was in its own shadow in patches.)
+        if (kinds.size() == size_t(1 + kPeopleBuilds))
+            for (int m = 0; m < kMhIds; ++m)
+                for (int o = 1; o <= mhp::kMaxOutfits; ++o) {
+                    RtBodyKind k{ uint32_t(body_rt_rest_.size()), 0u, uint32_t(body_rt_idx_.size()), 0u };
+                    SkinMesh tmp{};
+                    auto kill = [&](SkinMesh& x) { destroy_mesh(allocator_, x.rest); destroy_mesh(allocator_, x.skin); x = SkinMesh{}; };
+                    const std::vector<mhp::Outfit>& more = P.mh_rig[m].outfits.more;
+                    if (P.mh_ok[m] && size_t(o) <= more.size() && more[size_t(o) - 1].weight > 0.0f &&
+                        load_skin_mesh(("mh_" + P.mh_name[m] + "_body_" + more[size_t(o) - 1].name + "_lod2.qchar").c_str(), tmp, false, true)) {
+                        kill(tmp);
+                        if (load_skin_mesh(("mh_" + P.mh_name[m] + "_head_lod2.qchar").c_str(), tmp, false, true)) kill(tmp);
+                        k.vcount = uint32_t(body_rt_rest_.size()) - k.vfirst;
+                        k.icount = uint32_t(body_rt_idx_.size()) - k.ifirst;
+                        for (uint32_t i = k.ifirst; i < k.ifirst + k.icount; ++i) body_rt_idx_[i] -= k.vfirst;
+                    }
+                    kinds.push_back(k);
+                }
         log::infof("[body] ray-traced copies: %zu kinds, %zu vertices, %zu triangles in all", kinds.size(), body_rt_rest_.size(), body_rt_idx_.size() / 3);
     }
     if (body_bones_.size() > size_t(kLookRow / 3)) { log::warnf("[people] %zu bones: no room for the look block - everybody is the soldier", body_bones_.size()); P.ok = false; }
