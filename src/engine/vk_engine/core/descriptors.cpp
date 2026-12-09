@@ -43,6 +43,8 @@
 
 namespace vibe {
 
+extern VkSamplerCreateInfo g_texture_sampler_ci;      // (tex_stream_gpu.cpp: how the texture sampler was made - its mip bias goes to the terrain shader, rm_perf)
+
 bool skin_blur_split_on();      // (render/skin_blur.cpp: the skin blur ran last frame - "THE SKIN'S HIGHLIGHT")
 
 #if defined(_WIN32) && !defined(_WINUSER_)      // (a build without the precompiled header has windows.h here already: its own declaration then)
@@ -1474,7 +1476,8 @@ void VulkanEngine::update_scene_ubo() {
                                  ((tr_march_prepass_on() && !tr_use_lowres() && rt_.terrain_rm_shade_lo) ? 4.0f : 0.0f) +
                                  ((tr_march_prepass_on() && tr_use_lowres()) ? 32.0f : 0.0f) +       // (the low-resolution terrain pass starts at the march)
                                  (ground_ssdm_active() ? 64.0f : 0.0f) +                             // (the ground is displaced in screen space: ssdm.cpp)
-                                 ((rt_.textures_enabled && []{ static const bool off = std::getenv("VIBE_NO_GROUND_LAYERS") != nullptr; return !off; }()) ? 128.0f : 0.0f) +      // VIBE_NO_GROUND_LAYERS=1: the ground close by as before - no rock, scree and turf scans (terrain_rm_main_ground.glsl "GROUND LAYERS")                             // (the ground is displaced in screen space: ssdm.cpp)
+                                 ((rt_.textures_enabled && []{ static const bool off = std::getenv("VIBE_NO_GROUND_LAYERS") != nullptr; return !off; }()) ? 128.0f : 0.0f) +      // VIBE_NO_GROUND_LAYERS=1: no rock / scree / turf scans, no grain over the baked ground. Not "as before": the loose stones keep their new shapes (terrain_rm_main_ground.glsl "GROUND LAYERS", "THE SCANS' GRAIN")                             // (the ground is displaced in screen space: ssdm.cpp)
+                                 256.0f * float(std::clamp(int(std::lround(-g_texture_sampler_ci.mipLodBias * 4.0f)), 0, 15)) +      // (the texture sampler's mip bias under an upscaler, in quarters: RM_TEX_BIAS, terrain_rm_heightfield.glsl)
                                  ((tr_march_prepass_on() && !tr_use_lowres() && rt_.terrain_rm_start_at_hit) ? 8.0f : 0.0f),
                              float(tr_->march_div),
                              rt_.terrain_rm_converge,

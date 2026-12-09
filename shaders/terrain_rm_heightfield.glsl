@@ -45,6 +45,29 @@ bool g_rm_no_relief = false;
 // Only upward: shadows, collision and the grass's roots stay those of the marched surface.
 #define GND_SSDM ((int(scene.rm_perf.x) & 64) != 0)
 #define GND_LAYERS ((int(scene.rm_perf.x) & 128) != 0)     // (the ground's material layers close by: terrain_rm_main_ground.glsl)
+// The texture sampler's mip bias under an upscaler, as a positive number of mips (descriptors.cpp: bits 256..2048 of
+// rm_perf.x, in quarters; 2 at half size, 0 without an upscaler or at full size).
+#define RM_TEX_BIAS (float((int(scene.rm_perf.x) >> 8) & 15) * 0.25)
+// THE BAKE'S MIPS WHERE THE GRAIN IS PUT BACK (2026-12-09, "ground3"; terrain_rm_main_ground.glsl "THE SCANS' GRAIN").
+// The frame's pixels are jittered and gathered over time, which is what the bias is for; a texel of the baked ground
+// texture is drawn once, and with the bias it reads the scans finer than a texel can hold. Measured (640 x 360 inside,
+// bias 2): with the bias taken out of every tap the ground at 1.8 m lost 11 - 13 % of its fine contrast and visibly
+// some speckle - and ALL baked ground went softer, visibly when enlarged (13 % at 30 - 50 m, 9 % on the far hills).
+// So the bias is taken out ONLY of the three taps the frame reads once more per pixel and puts the fine part of back
+// (the rock layer, the scree layer, the earth scan's nearest band), only as far as it does so, and only with the
+// ground's layers on. Every other tap, and all ground further off, is baked as before.
+// The share of the bias taken out for a texel baked for the distance t (the bake's `t` is its level's distance; a
+// texel READ at d was baked for t0 2^l <= d and for twice that - the frame counts with those two: rm_gl_fix_read).
+// Stone to 16 m baked = nothing changed in ground read beyond ~26 - 32 m; earth to 6.5 m and not under a lawn.
+float rm_gl_fix_stone(float t) { return GND_LAYERS ? RM_TEX_BIAS * (1.0 - smoothstep(12.0, 16.0, t)) : 0.0; }
+float rm_gl_fix_earth(float t, float lawn) { return GND_LAYERS ? RM_TEX_BIAS * (1.0 - smoothstep(4.0, 6.5, t)) * (1.0 - lawn) : 0.0; }
+#ifdef VIBE_BAKE
+#define RM_BAKE_FIX_S(t)       rm_gl_fix_stone(t)
+#define RM_BAKE_FIX_E(t, lawn) rm_gl_fix_earth(t, lawn)
+#else
+#define RM_BAKE_FIX_S(t)       0.0
+#define RM_BAKE_FIX_E(t, lawn) 0.0
+#endif
 const float kGndSsdmMax = 0.20;          // (ssdm.cpp kGndSsdmMax: keep the two the same; = the full displacement, as a wall stone gets)
 const float kSsdmReach  = 48.0;          // (ssdm.cpp kSsdmReach: the displacement pass's reach - keep the same)
 // The share of the near ground's relief the screen-space pass does NOT do at distance t: it is

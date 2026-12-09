@@ -688,9 +688,22 @@
             pc0 = mix(pc0, gl * vec3(2.30, 2.25, 2.10), step(0.90, fract(id * 9.7)));     // pale quartz
             pc0 = mix(pc0, gl * vec3(1.70, 1.05, 0.80), step(0.87, fract(id * 17.9)));    // red sandstone
             pc0 = mix(pc0, gl * vec3(0.95, 1.05, 1.20), step(0.88, fract(id * 41.3)));    // blue-grey slate
+            if (GND_LAYERS) {
+                // (2026-12-09: with the ground's layers the stones are pieces of the SAME rock - the scree scan's
+                //  grain, each stone its own cut of it, in the rock layer's tone, a little lighter or darker and
+                //  warmer or cooler per stone; a few dark, a few pale. No soil-relative rainbow, no drawn veins.)
+                vec3  mC = max(textureLod(u_albedo[43], vec2(0.5), 12.0).rgb, vec3(0.02));
+                float lodp = log2(max(t * 2.0 * scene.viewport.w * 1.3 * float(textureSize(u_albedo[43], 0).x), 1.0));
+                vec3  sc = textureLod(u_albedo[43], pos.xz * 1.3 + vec2(id * 37.0, id * 91.0), lodp).rgb / mC;
+                pc0 = clamp(sc, vec3(0.35), vec3(2.2)) * sqrt(scene.rm_rock.rgb * mC) * 1.2 * mix(0.72, 1.30, fract(id * 23.1))
+                      * mix(vec3(1.06, 1.0, 0.93), vec3(0.94, 1.0, 1.07), fract(id * 5.3));
+                pc0 = mix(pc0, pc0 * 0.55, step(0.86, fract(id * 3.1)));
+                pc0 = mix(pc0, pc0 * 1.55, step(0.92, fract(id * 9.7)));
+            } else {
             // Veins / banding across some stones.
             pc0 *= 1.0 + 0.22 * step(0.6, fract(id * 6.1)) *
                          sin(dot(pos.xz, vec2(cos(id * 40.0), sin(id * 40.0))) * 260.0 + id * 9.0);
+            }
             if (peb0_sz > 3.5) {
                 // Big stones: weathered, moss and lichen on top.
                 float ms = tile_noise2(pos.xz, 11.0, vec2(id * 20.0)) * 0.6 + tile_noise2(pos.xz, 37.0, vec2(0.0)) * 0.4;

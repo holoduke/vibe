@@ -62,6 +62,84 @@
     // (a baked pixel takes the low-resolution pass's sun shadows too, as the per-pixel path does below:
     //  without them its own full-resolution march put hard shadows of the sand's lumps on it, dark
     //  stains the per-pixel path - softened by that pass - never showed)
+    // ---- THE SCANS' GRAIN OVER THE BAKED GROUND, close by (2026-12-09, agent "ground3") ----
+    // What limited the ground's sharpness close up was the baked picture itself: a texel of it is a pixel of the
+    // frame at best (7.5 mm under the feet, where a pixel of the owner's screen is 2 - 4 mm), laid out from above
+    // (so 1 / n.y longer down a slope), and read between two levels. The frame's own pixels are jittered and
+    // gathered over time, and resolve the scans two mips finer than that. So within 30 m the layers' scans are
+    // read once more per pixel and the part of them the baked texel could not hold is put back: colour x (the scan
+    // at the pixel's mip / the scan at the baked texel's mip), the normal + the difference of the two. Which layer:
+    // by the layers' own rules from the baked normal three levels up (the slope with the relief's treads and risers,
+    // without the grain) - a guess: the bake's own choice is not stored. Rock and scree to 30 m, earth to 9 m and not
+    // under a lawn (the floor under the grass is round 1's). The bake leaves the sampler's bias out of exactly these
+    // taps (rm_gl_fix_*, terrain_rm_heightfield.glsl). GND_LAYERS switches all of it.
+    if (rm_baked && GND_LAYERS && t < 30.0 && !water_only && hw_pave < 0.5 && sand_cov < 0.5 && g_snow < 0.3 && !RMDBG(1)) {
+        vec3 gm;
+        if (rm_bake_macro_n(pos, t, gm)) {
+            float fpx   = t * 2.0 * scene.viewport.w;                                             // ~metres per pixel
+            float blf   = max(log2(max(t / g_bake_t0, 1.0)), g_bake_lmin);
+            float btex  = kBakeTexel0 * exp2(blf) / max(gm.y, 0.5);                               // the baked texel here, down the slope
+            // On a steep slope (from about 45 degrees) the picture laid out from above shows as streaks down the
+            // slope: there its colour and normal are read two levels up (a patch of colour, no streak left in it)
+            // and the scan gives back all that is finer.
+            float steep = (1.0 - smoothstep(0.58, 0.76, gm.y)) * (1.0 - smoothstep(20.0, 30.0, t));
+            if (steep > 0.02) {
+                float l2 = min(blf + 2.0, g_bake_top), l0 = floor(l2);
+                vec3  u0 = vec3(pos.xz / (float(kBakeSize) * kBakeTexel0 * exp2(l0)), l0);
+                vec4  a2 = textureLod(u_bake_a, u0, 0.0);
+                if (l2 - l0 > 0.02 && l0 < g_bake_top - 0.5) a2 = mix(a2, textureLod(u_bake_a, vec3(u0.xy * 0.5, l0 + 1.0), 0.0), l2 - l0);
+                mate = mix(mate, a2.rgb * a2.rgb, steep);
+                nor  = normalize(mix(nor, gm, steep));
+                btex *= 1.0 + 3.0 * steep;
+            }
+            float rockw = 1.0 - smoothstep(0.5, 0.8, gm.y);
+            float far_s = 1.0 - smoothstep(20.0, 30.0, t), far_e = 1.0 - smoothstep(5.0, 9.0, t);
+            float sm = smoothstep(0.06, 0.32, rockw) * (1.0 - smoothstep(0.62, 0.95, rockw));
+            if (sm > 0.01) sm *= smoothstep(0.34, 0.60, tile_noise2(pos.xz, 0.19, vec2(57.0)) * 0.7 + tile_noise2(pos.xz, 0.71, vec2(11.0)) * 0.3);
+            // No earth grain under a lawn (the turf layer's own rule): the floor under the grass stays as it was.
+            float lawn = far_e > 0.0 ? smoothstep(0.2, 0.65, grassEligibility(pos.xz, pos.y)) : 0.0;
+            float st   = smoothstep(0.15, 0.6, rockw);
+            // (the bias the bake left out of the two levels this pixel reads - each was baked for its own distance)
+            float bl0 = floor(blf), blw = (blf - bl0 > 0.02 && bl0 < g_bake_top - 0.5) ? blf - bl0 : 0.0;
+            float bt0 = g_bake_t0 * exp2(bl0);
+            float fix_s = mix(rm_gl_fix_stone(bt0), rm_gl_fix_stone(2.0 * bt0), blw);
+            float fix_e = mix(rm_gl_fix_earth(bt0, lawn), rm_gl_fix_earth(2.0 * bt0, lawn), blw);
+            vec3  mS = max(textureLod(u_albedo[9], vec2(0.5), 12.0).rgb, vec3(0.02));
+            float w_sc = sm * far_s, w_rk = st * (1.0 - sm) * far_s, w_so = (1.0 - st) * (1.0 - sm) * far_e * (1.0 - lawn);
+            vec3 ga = vec3(0.0); vec2 gn = vec2(0.0); float gh = 0.0, gw = 0.0;
+            RM_ONE_COPY for (int li = 0; li < 3; ++li) {
+                float w  = li == 0 ? w_rk : (li == 1 ? w_sc : w_so);
+                if (w < 0.03) continue;
+                int   ix = li == 0 ? 45 : (li == 1 ? 43 : 9);
+                float sc = li == 0 ? 0.36 : (li == 1 ? 0.62 : 0.45);
+                vec2  of = li == 0 ? vec2(5.3, 1.7) : (li == 1 ? vec2(2.9, 8.3) : vec2(0.0));
+                float ts = float(textureSize(u_albedo[ix], 0).x);
+                float lf = log2(max(fpx * sc * ts, 1.0));
+                float lc = log2(max(btex * sc * ts, 1.0)) + 0.5 + (li < 2 ? fix_s : fix_e);      // (+ 0.5: the baked texel is read between its neighbours; + the bias the bake left out here)
+                if (lc - lf < 0.4) continue;                                                       // (nothing the baked texel did not hold)
+                vec2  uv = pos.xz * sc + of;
+                vec4  kk = vec4(1.0, 0.0, 0.0, 1.0);
+                if (li < 2) { vec2 u1; float w1; vec4 k1; rm_slope_proj(pos, gm, uv, u1, w1, kk, k1); uv = uv * sc + of; }      // (the plane the layer was laid on - the nearer of two)
+                RmAt  A  = rm_at(uv, lf);
+                vec4  nf = rm_slope_turn(rm_at_normal(ix, A, lf), kk), nc = rm_slope_turn(rm_at_normal(ix, A, lc), kk);
+                vec3  af = rm_at_albedo(ix, A, lf), ac = rm_at_albedo(ix, A, lc);
+                // (rock and scree carry their scan itself: the ratio of the two mips. The earth carries its scan at 85 %
+                //  round its mean, held to 0.45 .. 1.8 - "bare earth takes more of its scan close by", below - so its
+                //  fine part is put back by that same rule: at full strength its twigs stood out like glass.)
+                vec3  gr = li < 2 ? af / max(ac, vec3(0.02))
+                                  : clamp(mix(vec3(1.0), af / mS, 0.85), vec3(0.45), vec3(1.8)) / clamp(mix(vec3(1.0), ac / mS, 0.85), vec3(0.45), vec3(1.8));
+                ga += clamp(gr, vec3(0.45), vec3(2.2)) * w;
+                gn += (nf.xy - nc.xy) * w; gh += (nf.a - nc.a) * w; gw += w;
+            }
+            if (gw > 0.03) {
+                float k = min(gw, 1.0);
+                mate *= mix(vec3(1.0), ga / gw, k) * (1.0 + 0.9 * gh / gw * k);                    // (and a little of the height: pits darker)
+                vec3 dT = normalize(vec3(1.0, 0.0, 0.0) - gm * gm.x);
+                vec3 dB = cross(gm, dT);
+                nor = normalize(nor + (dT * gn.x + dB * gn.y) * (2.7 / gw * k));
+            }
+        }
+    }
     if (rm_baked && !water_only) lo_ok = rm_lo_shadow(rd, t, nor, lo_sh);
 #endif
 #ifdef VIBE_GSC_READ
@@ -318,9 +396,20 @@
             vec2 par = uvS - pos.xz * 0.45;                              // (the parallax shift, nearest band only)
             vec2 rk = abs(nor.x) > abs(nor.z) ? pos.zy : pos.xy;
             float wallw = smoothstep(0.35, 0.6, 1.0 - nor.y);            // (the two projections are blended as samples, not as coordinates)
+            // (2026-12-09: the rock and scree LAYERS below are laid on the slope's own plane - rm_slope_proj,
+            //  terrain_rm_shading_helpers.glsl. The old rock scan above them keeps its two projections: it reaches to
+            //  the horizon, and laid another way every far slope showed another pattern - measured, not sharper.)
+            // (which plane: by the landscape's slope without its relief and stones, where the normal has it)
+            vec3 slope_n = (g_nb_ok && g_patch_steep <= 0.0) ? normalize(vec3(g_nb.x, 1.0, g_nb.y)) : nor;
             float tsS = float(textureSize(u_albedo[kSoil], 0).x), tsR = float(textureSize(u_albedo[kRock], 0).x);
             vec3 mS = max(textureLod(u_albedo[kSoil], vec2(0.5), 12.0).rgb, vec3(0.02));
             vec3 mR = max(textureLod(u_albedo[kRock], vec2(0.5), 12.0).rgb, vec3(0.02));
+#ifdef VIBE_BAKE
+            // (the lawn's share by the turf layer's own rule, below: the earth's taps under a lawn keep the bias - RM_BAKE_FIX_E)
+            float bk_lawn = (GND_LAYERS && t < 9.0) ? smoothstep(0.2, 0.65, grassEligibility(pos.xz, pos.y)) : 0.0;
+#else
+            const float bk_lawn = 0.0;
+#endif
             vec4 nD = vec4(0.0);
             vec3 aD = vec3(0.0), aK = vec3(0.0);
             for (int b = 0; b < 2; ++b) {
@@ -330,7 +419,7 @@
                 vec3 aS = vec3(1.0), aR = vec3(1.0);
                 vec2 bo = vec2(17.37, 9.13) * (bi + float(b));           // (each size shifted: no common origin)
                 if (rockw < 0.99) {
-                    rm_det_sample(kSoil, pos.xz * (0.45 * sc) + bo + (sc > 0.99 ? par : vec2(0.0)), log2(max(fp * 0.45 * sc * tsS, 1.0)), nS, aS);
+                    rm_det_sample(kSoil, pos.xz * (0.45 * sc) + bo + (sc > 0.99 ? par : vec2(0.0)), log2(max(fp * 0.45 * sc * tsS, 1.0)) + (sc > 0.99 ? RM_BAKE_FIX_E(t, bk_lawn) : 0.0), nS, aS);
                     aS /= mS;
                 }
                 if (rockw > 0.01) {
@@ -368,14 +457,9 @@
                 float rb = 0.0;
                 if (rockw > 0.01) {
                     vec3 mK = max(textureLod(u_albedo[kGlRock], vec2(0.5), 12.0).rgb, vec3(0.02));
-                    float lodK = log2(max(fp * 0.36 * float(textureSize(u_albedo[kGlRock], 0).x), 1.0));
+                    float lodK = log2(max(fp * 0.36 * float(textureSize(u_albedo[kGlRock], 0).x), 1.0)) + RM_BAKE_FIX_S(t);
                     vec4 nK = vec4(0.5, 0.5, 1.0, 0.5); vec3 aKn = vec3(1.0);
-                    if (wallw < 0.98) rm_det_sample(kGlRock, pos.xz * 0.36 + vec2(5.3, 1.7), lodK, nK, aKn);
-                    if (wallw > 0.02) {
-                        vec4 nW; vec3 aW;
-                        rm_det_sample(kGlRock, rk * 0.36 + vec2(5.3, 1.7), lodK, nW, aW);
-                        nK = mix(nK, nW, wallw); aKn = mix(aKn, aW, wallw);
-                    }
+                    rm_det_sample_slope(kGlRock, pos, slope_n, 0.36, vec2(5.3, 1.7), lodK, nK, aKn);
                     rb = rockw < 0.99 ? rm_height_blend(nD.a, nK.a, rockw) : 1.0;
                     nD = mix(nD, nK, rb * lay_lw);
                     aK = mix(aK, aKn / mK, lay_lw);                        // (a steep face's own colour takes the same grain: rm_cliff_alb)
@@ -390,7 +474,7 @@
                 if (sm > 0.01) {
                     vec3 mC = max(textureLod(u_albedo[kGlScree], vec2(0.5), 12.0).rgb, vec3(0.02));
                     vec4 nC; vec3 aC;
-                    rm_det_sample(kGlScree, pos.xz * 0.62 + vec2(2.9, 8.3), log2(max(fp * 0.62 * float(textureSize(u_albedo[kGlScree], 0).x), 1.0)), nC, aC);
+                    rm_det_sample_slope(kGlScree, pos, slope_n, 0.62, vec2(2.9, 8.3), log2(max(fp * 0.62 * float(textureSize(u_albedo[kGlScree], 0).x), 1.0)) + RM_BAKE_FIX_S(t), nC, aC);
                     float sb = rm_height_blend(nD.a * 0.8, nC.a, sm) * lay_lw;
                     nD = mix(nD, nC, sb);
                     g_gl_scree_c = aC * sqrt(scene.rm_rock.rgb / mC) * 1.15;

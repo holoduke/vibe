@@ -8658,6 +8658,122 @@ swirls as soon as the blades thin out); between turf and rock there was nothing 
   the white sandstone country, on the heath or at the beach (the layers stand back there by `getMaterial`'s own
   order, unchecked). (6) No textures were generated: the three sets needed were already in the tree.
 
+## The ground close up, round 2: what limited its sharpness, the scans' grain, the stones (2026-12-09, agent "ground3")
+The owner after round 1: the grass floor and the slope's foot are better, the ROCKY ground close up is still poor -
+"blurry, noisy, stippled; the same rounded pebble repeated; rock reads soft with dark specks".
+Everything below was measured at the owner's settings in a 1280 x 720 test window: ray reconstruction at render scale
+0.5 = **640 x 360 inside**, the texture sampler's mip bias -2.00 (the log says both). His own window is larger; what is
+said about that size is arithmetic, marked so. One hillside (36 .. 40, -544 .. -549 and the view from 0, -520), 14:00,
+clear, summer. Numbers "of 255" are the mean absolute difference of two pictures in a rectangle; "fine contrast" is the
+mean luminance step between pixels two apart (it cannot tell detail from noise). The comparisons of far ground and of the layers switched
+off have the same run made twice beside them (the floor: 0.2 - 0.8 by region); the close-up numbers are single pairs
+(two runs of one setting agreed to 0.05 in fine contrast wherever both were made).
+
+**What limited the sharpness: the baked ground texture.** The same view on origin/main with the ground worked out per
+pixel (`VIBE_TERRAIN_BAKE=0`) has 1.5 - 1.9 times the baked one's fine contrast (34.9 against 22.8, 31.5 against 16.4
+at 1.8 m) and is plainly sharp - at about 1.9 ms in the ground pass against 0.4 (one reading each). So the scans are fine and the bake is
+the limit, and per pixel is not to be had. Why (the code): a texel of the bake is a pixel of the frame at best
+(`t0 = 0.0075 x height / 1.68`, at most 3.2 m), it is laid out from above (1 / n.y longer down a slope), and two levels
+are blended; the frame's own pixels are jittered, gathered over time and read with a bias of two mips.
+- NOT the limit: the sets' size (the rock and scree sets are 1K at 2.7 / 1.6 mm a texel, the soil 2K: sharp per pixel);
+  the bake's block compression (`VIBE_GROUND_VT_RAW=1`: little to see - one picture, not measured); the terrain's own
+  resolution setting (with the patch terrain the pass runs at the frame's size: "low-res targets 640x360 (100%)").
+- Arithmetic, not seen: at twice this window `t0` is at its cap, level 0 (7.5 mm) serves to 3.2 m, and a pixel of the
+  screen under the feet is 2 - 4 mm.
+- **A worktree's build has no upscaler** unless `external/streamline`, `external/FidelityFX-SDK` and
+  `external/FidelityFX-FSR2` are copied into it (git-ignored / submodules): it then draws 1280 x 720 inside with no
+  bias - not what the owner plays. `[upscaler]` and `render_extent` in the log say which it was.
+
+**Done** (`terrain_rm_main_ground.glsl` "THE SCANS' GRAIN", `terrain_rm_heightfield.glsl` `rm_gl_fix_*`,
+`terrain_rm_shading_helpers.glsl` `rm_slope_proj`, `terrain_rm_pebbles.glsl` `peb_shape`; all of it under round 1's
+switch `GND_LAYERS` except the stones' shape and number):
+- **The scans' grain over the baked ground.** Within 30 m (rock, scree) and 9 m (earth, not under a lawn) a baked pixel
+  reads its layer's scan once more and puts back what the baked texel could not hold: colour x (scan at the pixel's mip
+  / scan at the baked texel's mip), the normal + the difference. Which layer: a GUESS by the layers' own rules from the
+  baked normal three levels up - the bake does not store its choice (its three pictures are full, and their layout was
+  not to be changed). Measured against origin/main: fine contrast at 1.8 m 22.8 -> 27.9 and 16.4 -> 20.8, on the slope at 1.5 m
+  16.8 -> 22.8; still 20 - 34 % under the per-pixel picture (part of that is the stones, which are fewer now).
+- **The bias out of the bake, only where the grain is put back.** With the sampler's bias a baked texel read the scans
+  two mips finer than it can hold. Taken out of every tap: 11 - 13 % less fine contrast at 1.8 m and visibly less
+  speckle (layers off, same stones) - but all baked ground went softer, visibly when enlarged (13 % at 30 - 50 m, 9 % on
+  the far hills). So it is taken out of three taps only (the rock layer, the scree layer, the earth scan's nearest band),
+  for texels baked for up to 16 m (stone) / 6.5 m (earth, not under a lawn), with the layers on; the grain counts with
+  the two levels a pixel really reads. Checked against origin/main: far hills 0.37 of 255 (floor 0.33), with the layers
+  off 0.35; the slope at 30 - 50 m 0.22 with the layers off (floor 0.23) and 2.9 with them on (the layers' own reach:
+  the level baked for 25.6 m), fine contrast 5.8 -> 6.0. In the hand-over view of the final build: far hills 0.51 and
+  0.53 (floors 0.49, 0.48), the slope behind the 39 m point 3.8 (floor 0.25), fine contrast 7.1 -> 7.3. The bits of the bias are in the bake's key (`rm_perf.x`
+  256 .. 2048) - a bake INPUT change, nothing of its structure.
+- **Rock and scree on the slope's own plane** (`rm_slope_proj`): between the plane from above and the wall's a third,
+  tilted 45 degrees to the side the slope faces (x or z); the stretch is a tenth at most where the slope faces
+  along an axis, about a sixth where it faces between two. For the two LAYER scans only.
+  On ground of 45 - 55 degrees the stones are no longer drawn out down the slope (fine contrast there 26.1 -> 29.9).
+- **The loose stones** (`peb_shape`): a broken piece - a tilted top and five faces of their own distance and pitch, the
+  lowest is the surface, its slope constant on a facet - in place of a lens; fewer of the two larger sizes (0.10 + 0.55 d
+  -> 0.05 + 0.38 d, 0.15 + 0.60 d -> 0.10 + 0.45 d); with the layers on their colour is the scree scan's grain in the rock
+  layer's tone, a little lighter / darker / warmer / cooler by stone, no drawn veins. The water's bed keeps its rounded
+  pebbles. The stones only add height (the black-stains rule holds by construction; no black patch in any picture). Their
+  shadows were not touched. In every close-up rectangle measured the rocky ground is 2 - 9 % darker than before (which
+  part does it was not taken apart).
+- **Tried, measured, taken out again:** a rule for a baked texel several pixels wide and a finer repeat of the scan
+  (both: no change over the floor - at 1 m and this size the scans are not enlarged at all); earth's grain only on
+  gentle ground (little change; its reason did not hold); the bias out of every tap (the softening above); the slope's
+  plane for the OLD rock scan, which reaches the horizon (every far slope another pattern, 8.8 of 255, no sharper).
+
+**`VIBE_NO_GROUND_LAYERS=1` is no longer "the ground of before".** It switches off the layers, the grain and the bake's
+mip change (checked: beyond the stones' reach it IS origin/main, 0.22 - 0.35 at floors of 0.23 - 0.33) - the stones keep
+their new shapes. A "before" picture is made with a build of origin/main, as these were.
+
+**Cost** (RTX 4080; 1280 x 720 window, 640 x 360 inside; `gpu-passes`, the log's last line; origin/main ac4a8146 -> this;
+with plants on, as played; after each run no other game copy was found, but for one reading): the slope at 1.5 m `w_terrain_ground` 1.06 / 1.07 / 1.08 ->
+1.22 / 1.22 / 1.22 ms, frame sum 4.70 / 4.70 / 4.72 -> 4.87 / 4.86 / 4.86; the rocky slope at 1.8 m 0.40 / 0.41 / 0.41 ->
+0.50 / 0.48 / 0.50, sum 4.28 x 3 -> 4.37 / 4.38 / 4.37; the transition at 3.9 m 0.40 / 0.39 -> 0.49 / 0.47, sum 4.37 / 4.35 ->
+4.47 / 4.46; the view to 39 m 0.56 / 0.57 -> 0.63 / 0.62, sum 4.38 x 2 -> 4.47 / 4.44. So +0.06 .. +0.15 ms in the ground
+pass, +0.07 .. +0.16 in the frame in these four; the costliest view found, the same slope from 2.0 m (one reading):
+0.99 -> 1.28 ms, sum 4.51 -> 4.81. **So +0.06 .. +0.29 ms in the ground pass, +0.07 .. +0.30 in the frame.** With grass and plants off (one reading each) the frame's sum rose by 0.07 .. 0.35 ms. **NOT measured at the owner's window**
+(four times the pixels; a small test window is the rule): if the cost went with the pixels it would be 0.25 - 1.2 ms in
+the ground pass there - over the 0.5 ms asked for on a steep slope close by. To be measured where he plays. (Where the
+time goes was not taken apart: up to three layers a pixel, each two mips of colour and normal in up to three
+anti-tiling cells.)
+
+**Pictures** (`build/trshot/ground3_*`; every pair: left origin/main ac4a8146, right this round; made with a BUILD of
+origin/main, not with the switch; `_bare_` = grass, plants and debris off; each run's log was checked for the full terrain
+shader being in use before the picture; the distance is where the view ray meets the ground, from the log):
+`ground3_rock_*` (the rocky slope from on it, looking down 30 degrees, 1.8 m: 36 62 -544), `ground3_face_*` (the 45 - 55
+degree slope with a cliff's foot, 1.5 m: 39 67 -549 looking east), `ground3_face3_*` (the same slope from 2.0 m: 37.4 66 -549; the eye
+stands on the slope, so it is not the 3 m asked for), `ground3_trans_*` (scree to turf, 3.9 m: 29 60
+-545), `ground3_far_*` (from 0 55 -520 over a gully to the far hills, 39 m at the centre), `ground3_perpixel_ref_pair`
+(left: origin/main with the ground worked out per pixel - the sharpness the bake costs; right: this round),
+`ground3_release_pair` / `ground3_release_maps_pair` (item 7 below: without the ignored maps, origin/main against this
+round; and this round with the maps against without).
+
+**Not good yet / not done** (honest):
+1. Still softer than the per-pixel ground (20 - 34 % less fine contrast at 1.8 m), and where the grain's guess of the
+   layer is not the material's own choice the grain is another layer's: pale twig litter (the earth scan is a forest
+   floor) where the per-pixel picture has dark moss. On a sunlit slope from 1 - 2 m it reads glassy in patches; earth's
+   grain at the bake's 85 % took a little of it away, not all. A dry-soil scan for rocky slopes, or the layer stored in
+   the bake, might cure it - neither was tried.
+2. Steep ground: the rock's and scree's stones are no longer drawn out, the EARTH between them is still laid from above (in the bake and the grain)
+   and streaks down the slope; the lawn's floor on a slope the same (left to round 1: a lawn rectangle differs by 3.3 of 255, from the
+   stones and scree patches on it).
+3. The hatched stipple: with the layers OFF a regular checkerboard of dark pixels shows in patches beside stones, on
+   origin/main and here. Not found in two patches with the layers on, displacement on or off; its source was NOT found.
+4. No per-layer roughness (point 5 of the list): not started.
+5. No textures generated: the sets are sharp per pixel, the bake was the limit. No spend.
+6. Cost not measured at the owner's window; nothing seen in rain, snow, at night, in the sandstone country, on the heath.
+7. **A RELEASE DOES NOT LOOK LIKE THESE PICTURES - and did not before this round.** The ground sets' height,
+   occlusion and roughness maps are git-ignored (`assets/**/*_Displacement*`, `*_AmbientOcclusion*`, `*_Roughness*`; the
+   comment there, "engine only samples Color + NormalGL", is out of date: `load_terrain_pbr_overrides` reads all three),
+   and `tools/release/stage.sh` ships `git ls-files assets` plus what the last release shipped. The staged v0.14.0 and
+   v0.15.0 hold colour + normal only for all 14 sets (and the paving's tracked `_SSDM.png`): **31 maps, 47 MB, are in the
+   owner's play tree and in neither of the two** (round 1's note that the releases carry the height maps does not hold for them). Without a
+   height map the normal's alpha stays 255: every texel at full height - no height blend, no dark between stones, one
+   even lift for the displacement - and the colour is not multiplied by the occlusion. Tried here with the 31 maps moved
+   aside (`ground3_release_*`): in the rocky slope's view the near ground is 22 - 24 % brighter and flat, the scree
+   closed, pale rock over more of the steep part - on origin/main and with this round alike; this round's gain holds there (fine contrast
+   22.6 -> 26.6, 16.3 -> 20.3). To ship what the owner sees: `git add -f` the 31 files (the list was handed over with the
+   patch). No asset was added by this round.
+
+
 ## Kestrel Court: the shopping centre by the interchange (2026-12-09)
 
 **Since the same day the centre is a place package, `assets/places/mall/` - see "Places as data: the place package

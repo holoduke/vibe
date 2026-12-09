@@ -2,7 +2,7 @@
 // Procedural pebbles, lake-bed stones, foam cells
 
 // ---- Procedural pebbles -------------------------------------------------
-// Loose stones computed by formula (jittered cells, one lens-shaped stone
+// Loose stones computed by formula (jittered cells, one broken piece of rock - peb_shape -
 // per occupied cell), in three sizes: pebbles, gravel, grit. Each size
 // fades in once its stones cover a few pixels, so the ground never runs
 // out of detail however close the camera gets - there is always a finer
@@ -12,6 +12,27 @@ vec3 peb_h3(vec2 c) {
     vec3 p3 = fract(vec3(c.xyx) * vec3(0.1031, 0.1030, 0.0973));
     p3 += dot(p3, p3.yxz + 33.33);
     return fract((p3.xxy + p3.yzz) * p3.zyx);
+}
+// ONE STONE'S SHAPE (2026-12-09): a broken piece of rock, not a lens. Its surface is the lowest of a
+// tilted top and five faces that stand round it at their own distances and pitches - so it has flat
+// facets, edges and corners, and no two are alike. u = the point from the stone's centre in units of
+// its radius, r = its random numbers. Returns the height 0..1; k = 0 on its outline .. 1 well inside
+// (for the colour), g = the height's slope by u (constant on a facet: the light shows the facets).
+// peb_layer and peb_layer_g both come through here, so the marched stone and the lit one are the same.
+const vec2 kPebFace[5] = vec2[5](vec2(1.0, 0.0), vec2(0.309, 0.951), vec2(-0.809, 0.588), vec2(-0.809, -0.588), vec2(0.309, -0.951));
+float peb_shape(vec2 u, vec3 r, out float k, out vec2 g) {
+    g = (vec2(r.z, fract(r.x * 9.1)) - 0.5) * 0.55;                 // the top's tilt
+    float h = 0.55 + 0.45 * fract(r.y * 5.9) + dot(u, g);
+    k = 1.0;
+    for (int i = 0; i < 5; ++i) {
+        float fi  = float(i);
+        float rad = mix(0.50, 1.0, fract(r.z * (5.7 + 2.3 * fi) + r.y * 3.1));
+        float e   = 1.0 - dot(kPebFace[i], u) / rad;                  // 1 at the centre, 0 at this face's foot
+        float st  = mix(1.1, 3.6, fract(r.x * (11.1 + 1.7 * fi) + r.z * 2.3));     // how steeply the face stands
+        k = min(k, e);
+        if (e * st < h) { h = e * st; g = kPebFace[i] * (-st / rad); }
+    }
+    return h;
 }
 float g_peb_id = 0.0;    // random 0..1 of the stone at the last query
 float g_peb_k  = 0.0;    // 0 at its rim .. 1 at its centre (0 = bare soil)
@@ -37,12 +58,16 @@ float peb_layer(vec2 p, float cell, float dens, float layer_id, float hf, inout 
         float a  = r3.x * 6.2832;
         vec2  d  = vec2(cos(a) * o.x + sin(a) * o.y, -sin(a) * o.x + cos(a) * o.y);
         d.y *= mix(1.0, 1.75, r3.y);                         // oval stones
-        // Shape: from round river pebbles to blocky broken stone.
-        vec2  d2 = d * d;
-        float bx = fract(r3.z * 29.1) * fract(r3.x * 3.3 + 0.37);
-        float k  = 1.0 - mix(d2.x + d2.y, max(d2.x, d2.y) * 1.3, bx) / (rr * rr);
-        if (k <= 0.0) continue;
-        float hh = hf * cell * rr * mix(0.55, 1.05, fract(r3.x * 7.7)) * k * (1.75 - 0.75 * k);
+        float k; vec2 sg;
+        float sh;
+        if (layer_id > 4.5) {                                    // (the water's bed, bed_h: river pebbles stay rounded)
+            k = 1.0 - dot(d, d) / (rr * rr);
+            sh = k * (1.75 - 0.75 * k);
+        } else {
+            sh = peb_shape(d / rr, r3, k, sg);                   // (a broken piece: facets and edges)
+        }
+        if (sh <= 0.0) continue;
+        float hh = hf * cell * rr * mix(0.55, 1.05, fract(r3.x * 7.7)) * sh;
         if (hh > h) h = hh;
         if (hh > best) { best = hh; g_peb_id = fract(r3.y * 13.7 + r3.x); g_peb_k = k; g_peb_sz = layer_id; }
     }
@@ -117,8 +142,8 @@ float rm_pebbles(vec2 wp, float t) {
     if (wA + wB + wC > 0.0) {
         // Stones lie in drifts: dense patches, thin scatter, bare soil.
         float dens = smoothstep(0.30, 0.75, peb_vnoise(wp, 0.45, vec2(7.1)));
-        if (wA > 0.0) h = max(h, wA * peb_layer(wp, 0.110, 0.10 + 0.55 * dens, 1.0, 1.0, best));
-        if (wB > 0.0) h = max(h, wB * peb_layer(wp + 3.7, 0.034, 0.15 + 0.60 * dens, 2.0, 1.0, best));
+        if (wA > 0.0) h = max(h, wA * peb_layer(wp, 0.110, 0.05 + 0.38 * dens, 1.0, 1.0, best));
+        if (wB > 0.0) h = max(h, wB * peb_layer(wp + 3.7, 0.034, 0.10 + 0.45 * dens, 2.0, 1.0, best));
         if (wC > 0.0) h = max(h, wC * peb_layer(wp + 9.1, 0.010, 0.45 + 0.40 * dens, 3.0, 1.0, best));
     }
     // Big cobbles: fist- to head-sized stones, few, and in OTHER places
@@ -154,18 +179,16 @@ float peb_layer_g(vec2 p, float cell, float dens, float layer_id, float hf, inou
         float a  = r3.x * 6.2832;
         float ca = cos(a), sa = sin(a), sy = mix(1.0, 1.75, r3.y);
         vec2  d  = vec2(ca * o.x + sa * o.y, (-sa * o.x + ca * o.y) * sy);
-        vec2  d2 = d * d;
-        float bx = fract(r3.z * 29.1) * fract(r3.x * 3.3 + 0.37);
-        float k  = 1.0 - mix(d2.x + d2.y, max(d2.x, d2.y) * 1.3, bx) / (rr * rr);
-        if (k <= 0.0) continue;
+        float k; vec2 sg;
+        float sh = peb_shape(d / rr, r3, k, sg);
+        if (sh <= 0.0) continue;
         float amp = hf * cell * rr * mix(0.55, 1.05, fract(r3.x * 7.7));
-        float hh = amp * k * (1.75 - 0.75 * k);
+        float hh = amp * sh;
         if (hh > h) {
             h = hh;
-            float mx = step(d2.y, d2.x);
-            vec2 dk = -mix(2.0 * d, 2.6 * d * vec2(mx, 1.0 - mx), bx) / (rr * rr);        // dk / dd
+            vec2 dk = sg / rr;                                                               // d shape / dd
             vec2 ko = vec2(ca * dk.x - sa * sy * dk.y, sa * dk.x + ca * sy * dk.y);          // dk / do
-            grad = ko * (-(pn / kTile) * amp * (1.75 - 1.5 * k));                             // (o moves against p)
+            grad = ko * (-(pn / kTile) * amp);                             // (o moves against p)
         }
         if (hh > best) { best = hh; g_peb_id = fract(r3.y * 13.7 + r3.x); g_peb_k = k; g_peb_sz = layer_id; }
     }
@@ -184,8 +207,8 @@ float rm_pebbles_g(vec2 wp, float t, out vec2 grad) {
     vec2 g;
     if (wA + wB + wC > 0.0) {
         float dens = smoothstep(0.30, 0.75, peb_vnoise(wp, 0.45, vec2(7.1)));
-        if (wA > 0.0) { float l = wA * peb_layer_g(wp, 0.110, 0.10 + 0.55 * dens, 1.0, 1.0, best, g); if (l > h) { h = l; grad = wA * g; } }
-        if (wB > 0.0) { float l = wB * peb_layer_g(wp + 3.7, 0.034, 0.15 + 0.60 * dens, 2.0, 1.0, best, g); if (l > h) { h = l; grad = wB * g; } }
+        if (wA > 0.0) { float l = wA * peb_layer_g(wp, 0.110, 0.05 + 0.38 * dens, 1.0, 1.0, best, g); if (l > h) { h = l; grad = wA * g; } }
+        if (wB > 0.0) { float l = wB * peb_layer_g(wp + 3.7, 0.034, 0.10 + 0.45 * dens, 2.0, 1.0, best, g); if (l > h) { h = l; grad = wB * g; } }
         if (wC > 0.0) { float l = wC * peb_layer_g(wp + 9.1, 0.010, 0.45 + 0.40 * dens, 3.0, 1.0, best, g); if (l > h) { h = l; grad = wC * g; } }
     }
     {
