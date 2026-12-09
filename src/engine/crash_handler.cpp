@@ -12,6 +12,8 @@
 #  define WIN32_LEAN_AND_MEAN
 #  include <windows.h>
 #  include <DbgHelp.h>
+#  include <TlHelp32.h>
+#  include <thread>
 #  pragma comment(lib, "Dbghelp.lib")
 #endif
 
@@ -31,9 +33,9 @@ void log_line(const char* line) {
 // Walk the given thread CONTEXT and log up to `max_frames` resolved frames.
 // Uses DbgHelp's StackWalk64 — works without /Zi PDBs (we still get module +
 // rva), much better with PDBs (file:line + symbol name).
-void dump_stack_from_context(CONTEXT* ctx, int max_frames = 32) {
+void dump_stack_from_context(CONTEXT* ctx, int max_frames = 32, HANDLE thread = nullptr) {
     HANDLE process = GetCurrentProcess();
-    HANDLE thread  = GetCurrentThread();
+    if (!thread) thread = GetCurrentThread();
 
     // SymInitialize is idempotent-ish — calling twice without SymCleanup is
     // tolerated. We don't SymCleanup because the process is dying anyway.
@@ -214,9 +216,57 @@ void terminate_handler() {
     std::abort();
 }
 
+// Every other thread's stack (the hang watchdog): each thread is stopped only while its registers are
+// copied, then walked from the copy (a hung thread does not move meanwhile).
+void dump_all_threads() {
+    const DWORD self = GetCurrentThreadId(), pid = GetCurrentProcessId();
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+    if (snap == INVALID_HANDLE_VALUE) return;
+    THREADENTRY32 te{};
+    te.dwSize = sizeof(te);
+    for (BOOL ok = Thread32First(snap, &te); ok; ok = Thread32Next(snap, &te)) {
+        if (te.th32OwnerProcessID != pid || te.th32ThreadID == self) continue;
+        HANDLE th = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_LIMITED_INFORMATION, FALSE, te.th32ThreadID);
+        if (!th) continue;
+        CONTEXT ctx{};
+        ctx.ContextFlags = CONTEXT_FULL;
+        bool got = false;
+        if (SuspendThread(th) != DWORD(-1)) { got = GetThreadContext(th, &ctx) != 0; ResumeThread(th); }
+        char name[128] = "";
+        PWSTR wn = nullptr;
+        if (SUCCEEDED(GetThreadDescription(th, &wn)) && wn) {
+            WideCharToMultiByte(CP_UTF8, 0, wn, -1, name, sizeof(name), nullptr, nullptr);
+            LocalFree(wn);
+        }
+        char buf[256];
+        std::snprintf(buf, sizeof(buf), "[hang] thread %lu \"%s\"", static_cast<unsigned long>(te.th32ThreadID), name);
+        log_line(buf);
+        if (got) dump_stack_from_context(&ctx, 48, th);
+        CloseHandle(th);
+    }
+    CloseHandle(snap);
+}
+
 #endif  // _WIN32
 
 } // namespace
+
+void hang_watchdog() {
+#if defined(_WIN32)
+    const char* e = std::getenv("VIBE_HANG_DUMP");      // VIBE_HANG_DUMP=<s>: a run still going after <s> seconds logs every thread's stack and ends
+    const int secs = e ? std::atoi(e) : 0;
+    if (secs <= 0) return;
+    std::thread([secs] {
+        Sleep(DWORD(secs) * 1000u);
+        char buf[96];
+        std::snprintf(buf, sizeof(buf), "[hang] still running after %d s: every thread's stack follows", secs);
+        log_line(buf);
+        dump_all_threads();
+        vibe::log::close();
+        TerminateProcess(GetCurrentProcess(), 7);
+    }).detach();
+#endif
+}
 
 void install() {
 #if defined(_WIN32)

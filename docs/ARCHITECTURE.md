@@ -3505,6 +3505,11 @@ called in the frame before `jeep_tick`).
   To resolve one from another PC: build the same commit (a clean worktree builds the same code layout - compare the section
   sizes with `dumpbin /headers`), then `dumpbin /pdata` finds the function holding each offset and `dumpbin /disasm
   /linenumbers /range:<0x140000000+offset>` names it with the PDB.
+- **A hang's stacks (2026-12-09).** `VIBE_HANG_DUMP=<s>`: a run still going after `<s>` seconds logs every thread's stack
+  (`crash_handler.cpp dump_all_threads`) and ends with exit code 7. It found the intermittent start-up hang ("GPU idle
+  while the texture cache writes", 1 start in ~15): a test window that came up minimised waited for ever in
+  `recreate_swapchain` (`apply_render_scale` in `init`, a saved render scale or HDR setting) - its test-run rule read
+  `opts_`, which `run()` only sets after `init()`. It also asks `Window::player_launch` now (known from main).
 - Static never tests static (layers: `ObjectVsBPFilterImpl`, NON_MOVING only against the MOVING broadphase layer - so it was
   before). Rays (bolts, sound, glass, blood), the car's wheels and the cage car's queries go through Jolt's broadphase, which
   holds the live cells: nothing else to ask.

@@ -771,7 +771,9 @@ void VulkanEngine::recreate_swapchain() {
     const double wait_t0 = glfwGetTime();
     // (a run with a frame limit - a test, a screenshot - started while another program is full-screen can come
     //  up minimised and waited here for ever at no CPU: it brings its window back itself and looks again)
-    const bool test_run = opts_.max_frames >= 0;
+    // (2026-12-09: opts_ is only set in run(), and init() comes here first - apply_render_scale with a saved scale:
+    //  a minimised test window then hung the start for ever, GPU idle. main.cpp's player_launch is known from the start.)
+    const bool test_run = opts_.max_frames >= 0 || !Window::player_launch;
     while (w == 0 || h == 0) {
         if (test_run) { glfwRestoreWindow(window_->handle()); glfwWaitEventsTimeout(0.25); }
         else glfwWaitEvents();

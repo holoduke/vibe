@@ -75,6 +75,7 @@ int main(int argc, char** argv) {
 
     vibe::log::open(args.log_path);
     vibe::crash::install();
+    vibe::crash::hang_watchdog();
     vibe::log::infof("Vibe startup (argc=%d)", argc);
 
     int rc = 0;

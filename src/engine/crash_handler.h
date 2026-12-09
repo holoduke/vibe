@@ -11,6 +11,9 @@ namespace vibe::crash {
 // Idempotent.
 void install();
 
+// VIBE_HANG_DUMP=<s> (a test aid): after <s> seconds a run that is still going logs every thread's stack and ends.
+void hang_watchdog();
+
 // A start that failed because the video driver was not back yet (it fell over a moment ago: the
 // swapchain cannot be made, on a device that came up while the driver was still restarting) is
 // worth doing again from nothing: `want_start_again` notes the reason (setup.cpp), and main calls
