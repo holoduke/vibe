@@ -309,6 +309,7 @@ void VulkanEngine::terrain_rm_push(VkCommandBuffer cmd, bool lr) {
         // baked ground texture - the distance its first level is made for, 0 = none this frame
         // (terrain_bake.cpp; shaders/terrain_rm_bake.glsl g_bake_t0).
         if (terrain_patches_active()) pc.grass_params.y = terrain_bake_ready() ? terrain_bake_read_t0() : 0.0f;
+        else if (terrain_bake_ready()) pc.grass_params.y = -terrain_bake_read_t0();      // (from the air: terrain_bake.cpp; negative - the flag above is never)
         vkCmdPushConstants(cmd, pipeline_layout_,
                            kPushConstantStages,
                            0, sizeof(PushConstants), &pc);

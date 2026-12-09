@@ -65,6 +65,7 @@ struct VulkanEngine::TerrainBakeState {
     uint64_t sig = 0, sig_baked = ~0ull, sig_seen = 0;
     int      sig_still = 0;
     bool     ready = false;     // every level is whole: the terrain pass may read them
+    bool     air   = false;     // this frame from the air (no patch terrain there): made and read all the same - terrain_bake.cpp
     // Craters: the list as last seen, the ones that last changed (drawn again when the height
     // texture follows a frame or two later), and the ground having been changed at all.
     std::vector<glm::vec4> craters_seen, crater_last;

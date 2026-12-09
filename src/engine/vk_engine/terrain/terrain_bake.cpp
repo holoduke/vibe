@@ -367,7 +367,7 @@ void VulkanEngine::terrain_bake_signature(const SceneUBO& d) {
     tb_->sig = h;
 }
 
-bool VulkanEngine::terrain_bake_ready() const { return tb_ && tb_->ready && terrain_patches_active(); }
+bool VulkanEngine::terrain_bake_ready() const { return tb_ && tb_->ready && (terrain_patches_active() || tb_->air); }
 // (with the first level in use this frame in the eights: terrain_raymarch.frag takes the two apart)
 float VulkanEngine::terrain_bake_t0() const { return tb_ ? tb_->t0 + 8.0f * float(tb_->lmin) : 0.0f; }
 // The same for the terrain pass, plus 4 when the far levels are not there (VIBE_NO_GROUND_VT=1;
@@ -387,11 +387,20 @@ void VulkanEngine::update_terrain_bake(VkCommandBuffer cmd) {
         log::info("[terrain] baked ground texture: its shader is compiled");
     }
     static const bool kLogState = std::getenv("VIBE_LOG_TERRAIN_BAKE") != nullptr;
+    // FROM THE AIR (the eye above 260 m: terrain_raymarch.frag `air`, where the patch terrain is not drawn) the
+    // pictures are made and read too (2026-12-08): the ground pass worked out every pixel's material there,
+    // 2.1 to 2.9 ms 300 to 700 m up. The setting for the patch terrain still has to be on (the pass's way of
+    // reading them is that of the patch terrain). The terrain pass is told by a negative t0 (world_render.cpp).
+    {
+        // (VIBE_AIR_BAKE=0: not from the air, as before)
+        static const bool kAirBake = [] { const char* e = std::getenv("VIBE_AIR_BAKE"); return !e || std::atoi(e) != 0; }();
+        S.air = kAirBake && terrain_patches_on() && !terrain_patches_active() && current_frame_view_.eye_pos.y > 260.0f;
+    }
     if (kLogState && (frame_number_ % 120) == 60)
         log::infof("[terrain-bake] state: setting %d, shader %d, patches drawn %d, ready %d, inputs unchanged for %d frames%s; %u levels redrawn for the height's octaves",
                    rt_.terrain_bake ? 1 : 0, S.pipeline ? 1 : 0, terrain_patches_active() ? 1 : 0, S.ready ? 1 : 0, S.sig_still,
                    S.sig != S.sig_baked ? " (changed since the pictures were made)" : "", S.okey_redraws);
-    if (!rt_.terrain_bake || !S.pipeline || !terrain_patches_active()) { S.ready = false; return; }
+    if (!rt_.terrain_bake || !S.pipeline || !(terrain_patches_active() || S.air)) { S.ready = false; return; }
 
     // Craters (scene.craters: the bowl in the height, the mud, the paving gone): what is new or
     // changed in the list is drawn again in every level, at once and only within its reach.

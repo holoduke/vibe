@@ -758,6 +758,18 @@ void VulkanEngine::init_terrain_raymarch_lowres() {
         vk_check(vkCreateImageView(device_, &vci, nullptr, &tr_->lr_depth_view),
                  "tr_lr_depth view");
     }
+    // (readable from the start, whatever draws into them later: bindings 9..11 name them in every
+    //  terrain pipeline. With the patch terrain on and the eye in the air (above 260 m) nothing
+    //  draws into them at all - the low-resolution march is off and the patches are not drawn -
+    //  and the depth target stayed UNDEFINED while sampled, VUID-vkCmdDraw-None-09600; the air
+    //  ground bake (terrain_bake.cpp) runs the terrain shader there every frame. Was done only
+    //  for the temporal strategy below.)
+    vkinit::one_time_submit(device_, graphics_queue_, graphics_queue_family_, [&](VkCommandBuffer cb) {
+        vkinit::transition_image(cb, tr_->lr_color_image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        vkinit::transition_image(cb, tr_->lr_motion_image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        vkinit::transition_image_aspect(cb, tr_->lr_depth_image, VK_IMAGE_LAYOUT_UNDEFINED,
+                                        VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_ASPECT_DEPTH_BIT);
+    });
 
     // Linear sampler — the bilinear upscale is the whole reason we
     // can ship this at half-res without it looking like Minecraft.
@@ -923,13 +935,10 @@ void VulkanEngine::init_terrain_raymarch_lowres() {
             vk_check(vkCreateImageView(device_, &vci, nullptr, &view), "terrain history view");
         }
         // (readable from the start: the compose pass's bindings must be valid before the
-        // first frame has drawn into them - they are not used until then)
+        // first frame has drawn into them - they are not used until then; lr_* above)
         vkinit::one_time_submit(device_, graphics_queue_, graphics_queue_family_, [&](VkCommandBuffer cb) {
             vkinit::transition_image(cb, tr_->lrb_color_image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
             vkinit::transition_image(cb, tr_->lrb_depth_image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-            vkinit::transition_image(cb, tr_->lr_color_image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-            vkinit::transition_image_aspect(cb, tr_->lr_depth_image, VK_IMAGE_LAYOUT_UNDEFINED,
-                                            VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_ASPECT_DEPTH_BIT);
         });
     }
     {
