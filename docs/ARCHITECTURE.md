@@ -8502,3 +8502,82 @@ cast has identities for the place **`army`**, and the same faces out of uniform 
   2, `PlayerState::body`: 1 a man, 2 a woman - by the identity's sex), not the identity: no protocol change, and a machine
   with an older cast draws its own first man. Menu "Controls": "The soldier (kit and helmet)", "The soldier out of
   uniform", "MetaHuman woman". Pictures `build/trshot/army_hero_*.png`.
+## The ground close up: material layers (2026-12-09, agent "ground2")
+The owner: "work on terrain ground close-up. We need much better quality. How is the reference game doing this ... the
+rocky terrain, grass terrain. So not the foliage but the terrain itself."
+
+**How the reference game builds its ground close up** (read from its compiled terrain, virtual-texture, paste and
+displacement shaders; notes outside the repo in `dev/cd-shaders/ground`, `vtex`, `ssdm`; nothing copied):
+- *Real material layers.* Four detail layers a region, each a full scanned set - colour, normal, a material map
+  (roughness / occlusion) and a height map with its own height scale - all tiled at about 2 m. A mask texture over the
+  region plus a sub-layer texture say how much of each layer a place asks for. Rock, scree, soil and turf are the same
+  mechanism: different layers, not different shaders.
+- *Blend by height.* A layer's score is its mask weight x its height; the top two meet over a narrow band (0.025 in the
+  bake, 0.15 where objects are pasted into the ground) and a "top layer contrast" sharpens the winner. So stones stand
+  through earth and turf ends raggedly round them - no linear cross-fade anywhere.
+- *Colour: the layer's scan, pulled toward a far colour map.* The winning layer's albedo x a per-layer tint, or
+  `sqrt(albedo x global colour)` rescaled to the albedo's own luminance: the close-up keeps the scan's light and dark
+  while its hue sits half-way to what the land has from afar, which is what hides the hand-over with distance.
+- *Baked, not per pixel.* All of it is written into a clipmap of pages round the camera (8 levels, 2 mm to 25 cm a
+  texel), block-compressed; the frame's shader reads three textures. Lighting, wetness, snow and pasted objects are not
+  in it.
+- *Relief.* The winner's height goes into the G-buffer and the screen-space displacement pass moves the pixels
+  (outward only); an 8-step parallax only where that pass is off. Shadows in the crevices come from its screen-space
+  shadow pass on the displaced depth.
+- *Against tiling.* A rotation of the layer's coordinates per region texel with the seams hidden against three
+  neighbours, noise-warped region borders; a "tile breaker" texture and hex tiling on rock meshes.
+- *Wetness / snow.* A puddle mask (two noises, sharpened, by the climate's humidity) that lowers the displacement; snow
+  as a decal by the normal that raises the height in low places first.
+
+**What ours had and lacked.** Had already (earlier rounds): the baked ground texture (`terrain_bake.cpp`), the height
+blend (`rm_height_blend`), the displacement of the ground with its own relief shadow, anti-tiling (`rm_at`), tiles that
+grow with distance, puddles and snow by height. LACKED: real layers. The ground's colour was a PALETTE colour
+(`getMaterial`) with one soil scan and one rock scan laid on as a tint at 55 % (clamped 0.6 .. 1.5), the rock scan a
+near-black basalt lifted 13 x and greyed; the floor under the grass was two drawn noise streaks (it read as painted
+swirls as soon as the blades thin out); between turf and rock there was nothing but the two palette colours meeting.
+
+**Done: three layers with their own scans within 40 m** (`terrain_rm_main_ground.glsl` "GROUND LAYERS", colours through
+`getMaterial`'s `g_gl_*` in `terrain_rm_shading_helpers.glsl`; scene `rm_perf` bit 128 - `GND_LAYERS`; in the bake's key):
+- **rock** - slot 45 (the grey weathered rock with moss that was loaded for the water's bed) in place of the basalt on
+  slopes and steep faces (the two projections as before), its tone `scan x sqrt(palette rock / scan mean)` - the
+  reference's half-way rule; a steep face's own colour (`rm_cliff_alb`) takes the same grain.
+- **scree** - slot 43 (loose angular stones) where the slope is between turf and rock (`rockw` 0.06 .. 0.95), in
+  patches of a few metres, laid over the earth BY HEIGHT (`rm_height_blend`): single stones first, then a closed sheet.
+- **turf** - slot 8 (the matted grass scan, loaded and unused by this renderer) as the floor under the blades, in the
+  floor's own colours (`grass_color_bottom / top`), in place of the drawn streaks.
+- The rock's and the scree's normal and height go into the block's `nD` (the turf gives its colour only: the normal
+  and height under a lawn stay the soil's), so the lighting, the cavity shade (deeper under a layer: the
+  dark between stones), the puddles' hollows and the screen-space displacement follow the layer that shows. A layer that
+  carries its own colour takes none of the soil scan's tint; bare earth takes more of its scan close by (55 -> 85 %).
+- No new texture, no new slot, nothing new to ship: all three sets were already loaded (`load_terrain_pbr_overrides`).
+  The sets' height maps (`*_Displacement.jpg`) are git-ignored but present in the owner's tree and the releases; a
+  checkout without them gets flat heights (the blend then falls back to the masks) - as before for slots 7 and 9.
+- Beyond 40 m (fading from 22 m) the palette as before: the layers' mean tone is tied to the palette's, so the
+  hand-over is a loss of grain, not a change of colour.
+- **Switch**: `VIBE_NO_GROUND_LAYERS=1` (the ground as before; the baked pictures are made again).
+- **Cost** (RTX 4080, 1280 x 720 test window, the owner's settings: ray reconstruction at render scale 0.5, so 640 x 360
+  inside; clock held at 16:00; `gpu-passes`, three readings each, layers on / off): rocky slope 1.17 / 1.18 ms
+  `w_terrain_ground` (frame sum 5.17 / 5.16), meadow 1.51 / 1.53 (6.19 / 6.18), the slope's foot 1.90 / 1.90
+  (6.42 / 6.40), 40 m view 1.61 / 1.62 (6.19 / 6.21); walking at 4 m/s (the bake's strips redrawn) `terrain_bake`
+  0.40 / 0.40, frame sum 10.2 - 11.5 both. No difference outside the runs' spread (0.03 ms): most ground pixels read
+  the baked pictures, and the layers' taps are paid when a strip is baked. NOT measured at a 2560 x 1440 window
+  (the test rule is 1280 x 720; `render_scale = 1` in the cfg did not change the inside size under the automatic
+  upscaler) - four times the pixels of a pass that did not move by 0.03 ms.
+- **Pictures** (`build/trshot/ground2_*`; `_pair` = left before, right after; `_bare_` = grass, plants and debris off
+  to show the ground itself: `grass_enabled 0` etc. + `VIBE_NO_TUFTS=1 VIBE_NO_WORLD_VEG=1 VIBE_NO_GROUND_DEBRIS=1`):
+  `ground2_rock_*` (a rocky slope from on it, 36 62 -544), `ground2_grass_*` (meadow floor, 136 -632),
+  `ground2_trans_*` (the slope's foot, 20 -544 looking east), `ground2_mid_bare_*` (the same slope from 35 - 60 m).
+  "Before" is the same build with `VIBE_NO_GROUND_LAYERS=1`.
+- **The turf's tone is the old floor's** (`0.9 x mix(lo, hi, 0.75)` x the scan round its mean): the blades stand on
+  the floor and take its hue at the foot (`scatter.frag sc_ground_colour`), so it was set by measurement on the
+  pictures - bare floor mean 22 / 35 / 15 before, 23 / 38 / 15 after (of 255); the meadow with its blades: green mean
+  72.0 -> 73.8, spread 44.3 -> 44.2, bright share 0.232 -> 0.242 (two runs of the old floor differ by as much).
+- **Left / not good yet** (honest): (1) the rocky slope close up is still dominated by the loose stones of
+  `terrain_rm_pebbles.glsl` (one rounded shape, many of them) and by the displacement's stipple on steep ground - the
+  rock layer under them reads grey and mossy now but soft, with dark specks (the scan's moss clumps + the cavity shade);
+  a 2K rock set and angular stone shapes are the next step. (2) No per-layer roughness: the ground has no specular
+  term except when wet, though slots 43 / 45 carry roughness in the colour's alpha. (3) The layers' weights are rules
+  (slope, the grass mask, noise), not a painted mask: no author can say "scree here". (4) Soil under trees and paths
+  still use the one forest-floor scan. (5) Seen at 640 x 360 inside only; not seen in rain, snow, autumn, at night, in
+  the white sandstone country, on the heath or at the beach (the layers stand back there by `getMaterial`'s own
+  order, unchecked). (6) No textures were generated: the three sets needed were already in the tree.

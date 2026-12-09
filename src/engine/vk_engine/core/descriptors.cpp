@@ -1474,6 +1474,7 @@ void VulkanEngine::update_scene_ubo() {
                                  ((tr_march_prepass_on() && !tr_use_lowres() && rt_.terrain_rm_shade_lo) ? 4.0f : 0.0f) +
                                  ((tr_march_prepass_on() && tr_use_lowres()) ? 32.0f : 0.0f) +       // (the low-resolution terrain pass starts at the march)
                                  (ground_ssdm_active() ? 64.0f : 0.0f) +                             // (the ground is displaced in screen space: ssdm.cpp)
+                                 ((rt_.textures_enabled && []{ static const bool off = std::getenv("VIBE_NO_GROUND_LAYERS") != nullptr; return !off; }()) ? 128.0f : 0.0f) +      // VIBE_NO_GROUND_LAYERS=1: the ground close by as before - no rock, scree and turf scans (terrain_rm_main_ground.glsl "GROUND LAYERS")                             // (the ground is displaced in screen space: ssdm.cpp)
                                  ((tr_march_prepass_on() && !tr_use_lowres() && rt_.terrain_rm_start_at_hit) ? 8.0f : 0.0f),
                              float(tr_->march_div),
                              rt_.terrain_rm_converge,

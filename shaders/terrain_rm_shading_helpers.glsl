@@ -550,6 +550,10 @@ float g_bake_cam_d = 0.0;       // the level's distance, where the material asks
 // up through the earth stone by stone, and sand lies in the scan's hollows first, instead of
 // the bands fading through each other (rm_height_blend). -1: plain cross-fades.
 float g_mat_h = -1.0, g_mat_hk = 0.0;
+// The ground layers close by (terrain_rm_main_ground.glsl "GROUND LAYERS"): the rock layer's colour and how far it
+// stands in for the palette's rock, the scree's colour and share, the turf scan round its mean and its share.
+float g_gl_lw = 0.0, g_gl_scree_w = 0.0, g_gl_turf_w = 0.0;
+vec3  g_gl_rock_c = vec3(0.0), g_gl_scree_c = vec3(0.0), g_gl_turf_k = vec3(1.0);
 #include "sandstone_region.glsl"   // where the white sandstone is (sand_ground): getMaterial's sandy-cream ground
 #include "heath_region.glsl"       // where the heath grows (heath_cover): the ground under it, its colour from afar (terrain_rm_main_light.glsl)
 float rm_band(float h_under, float h_over, float w) {
@@ -565,6 +569,7 @@ vec3 getMaterial(vec3 pos, vec3 nor) {
     float h = pos.y;
     float nz = tile_noise2(pos.xz, 0.04, vec2(0.0)) * tile_noise2(pos.xz, 0.005, vec2(0.0));
     vec3 rock  = scene.rm_rock.rgb;
+    if (g_gl_lw > 0.0) rock = mix(rock, g_gl_rock_c, g_gl_lw);            // (ground layers: the rock scan itself close by)
     // Dry earth .. green ground (settings palette). `green amount` pushes
     // the noise toward green (0 = the old mostly-brown mix).
     float gmix = clamp(mix(nz, 1.0, scene.rm_ground_dry.w) + (nz - 0.25) * 0.5, 0.0, 1.0);
@@ -582,6 +587,7 @@ vec3 getMaterial(vec3 pos, vec3 nor) {
     vec3 col = rock;
     // (earth over rock: the earth fills the scan's low places, the rock's high places stand through)
     col = mix(col, grass, 1.0 - rm_band(0.5, g_mat_h, 1.0 - smoothstep(0.5, 0.8, slope)));
+    if (g_gl_scree_w > 0.0) col = mix(col, g_gl_scree_c, g_gl_scree_w);   // (ground layers: scree between turf and rock)
     // The snow line depends on which way the slope faces, as on a real mountain: a slope
     // turned to the south (toward the midday sun, +z here) loses its snow up to ~16 m higher
     // than a level shelf, a north face keeps it that much lower - so the two sides of one
@@ -662,6 +668,8 @@ vec3 getMaterial(vec3 pos, vec3 nor) {
         vec3 lo = scene.grass_color_bottom.rgb * 0.55;
         vec3 hi = mix(scene.grass_color_bottom.rgb, scene.grass_color_top.rgb, 0.6);
         vec3 fl = mix(lo, hi, smoothstep(0.45, 0.95, th));
+        // (ground layers: the matted turf scan in the floor's own colour, in place of the drawn streaks)
+        if (g_gl_turf_w > 0.0) fl = mix(fl, mix(lo, hi, 0.75) * 0.9 * g_gl_turf_k, min(g_gl_turf_w * 1.3, 1.0));
         // Dry litter: under the dry-stalk patches (grass_blades.glsl), and a little everywhere.
         vec3 straw = dot(scene.grass_color_top.rgb, vec3(0.3333)) * vec3(1.90, 1.55, 0.75);
         fl = mix(fl, straw * 0.6, smoothstep(0.66, 0.71, gs_type_noise(pos.xz)) * 0.5 + 0.12 * smoothstep(0.7, 0.95, s1));

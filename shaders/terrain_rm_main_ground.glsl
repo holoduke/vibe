@@ -349,8 +349,69 @@
                 nD += mix(nS, nR, rwb) * wb;
                 aD += mix(aS, aR, rwb) * wb;
             }
+            // ---- GROUND LAYERS close by (2026-12-09; scene rm_perf bit 128, VIBE_NO_GROUND_LAYERS=1 off) ----
+            // The reference game's ground is a few real material layers - each its own colour, normal and
+            // height - laid over each other by height. Ours was one palette colour with the soil / rock scan
+            // as a tint. Within ~40 m three layers now carry their own scans (sets that were loaded already):
+            //   rock   slot 45 (grey weathered rock with moss) in place of the lifted basalt, on slopes and faces
+            //   scree  slot 43 (loose angular stones) in the band where turf gives way to rock, in patches,
+            //          the stones standing through the earth by their height
+            //   turf   slot 8 (matted grass) for the floor under the blades, in the meadow's own colour
+            // Their colours go to getMaterial (g_gl_*), their normal and height into nD - so the lighting, the
+            // cavity shade and the screen-space displacement follow the layer that shows. Baked with the
+            // ground; beyond 40 m the palette, as before.
+            float lay_own = 0.0;                                           // the share of the pixel whose colour a layer carries
+            float lay_stone = 0.0;                                        // ... of it rock and scree
+            float lay_lw = GND_LAYERS ? (1.0 - smoothstep(22.0, 40.0, t)) * dw : 0.0;
+            if (lay_lw > 0.01) {
+                const int kGlRock = 45, kGlScree = 43, kGlTurf = 8;
+                float rb = 0.0;
+                if (rockw > 0.01) {
+                    vec3 mK = max(textureLod(u_albedo[kGlRock], vec2(0.5), 12.0).rgb, vec3(0.02));
+                    float lodK = log2(max(fp * 0.36 * float(textureSize(u_albedo[kGlRock], 0).x), 1.0));
+                    vec4 nK = vec4(0.5, 0.5, 1.0, 0.5); vec3 aKn = vec3(1.0);
+                    if (wallw < 0.98) rm_det_sample(kGlRock, pos.xz * 0.36 + vec2(5.3, 1.7), lodK, nK, aKn);
+                    if (wallw > 0.02) {
+                        vec4 nW; vec3 aW;
+                        rm_det_sample(kGlRock, rk * 0.36 + vec2(5.3, 1.7), lodK, nW, aW);
+                        nK = mix(nK, nW, wallw); aKn = mix(aKn, aW, wallw);
+                    }
+                    rb = rockw < 0.99 ? rm_height_blend(nD.a, nK.a, rockw) : 1.0;
+                    nD = mix(nD, nK, rb * lay_lw);
+                    aK = mix(aK, aKn / mK, lay_lw);                        // (a steep face's own colour takes the same grain: rm_cliff_alb)
+                    // (the scan's light and dark and its moss, at a tone half-way between the scan's and the palette's rock)
+                    g_gl_rock_c = aKn * sqrt(scene.rm_rock.rgb / mK);
+                    g_gl_lw = lay_lw;
+                    lay_own = rb * lay_lw;
+                }
+                // scree: where the slope is between turf and rock, in patches of a few metres
+                float sm = smoothstep(0.06, 0.32, rockw) * (1.0 - smoothstep(0.62, 0.95, rockw)) * (1.0 - rm_road.x - rm_road.y);
+                if (sm > 0.01) sm *= smoothstep(0.34, 0.60, tile_noise2(pos.xz, 0.19, vec2(57.0)) * 0.7 + tile_noise2(pos.xz, 0.71, vec2(11.0)) * 0.3);
+                if (sm > 0.01) {
+                    vec3 mC = max(textureLod(u_albedo[kGlScree], vec2(0.5), 12.0).rgb, vec3(0.02));
+                    vec4 nC; vec3 aC;
+                    rm_det_sample(kGlScree, pos.xz * 0.62 + vec2(2.9, 8.3), log2(max(fp * 0.62 * float(textureSize(u_albedo[kGlScree], 0).x), 1.0)), nC, aC);
+                    float sb = rm_height_blend(nD.a * 0.8, nC.a, sm) * lay_lw;
+                    nD = mix(nD, nC, sb);
+                    g_gl_scree_c = aC * sqrt(scene.rm_rock.rgb / mC) * 1.15;
+                    g_gl_scree_w = sb;
+                    lay_own = max(lay_own, sb);
+                }
+                // turf under the blades
+                lay_stone = lay_own;
+                float tw = rockw < 0.9 ? smoothstep(0.2, 0.65, grassEligibility(pos.xz, pos.y)) * (1.0 - rb) * (1.0 - g_gl_scree_w) * lay_lw : 0.0;
+                if (tw > 0.01) {
+                    vec4 nT; vec3 aT;
+                    rm_det_sample(kGlTurf, pos.xz * 0.42 + vec2(7.1, 4.4), log2(max(fp * 0.42 * float(textureSize(u_albedo[kGlTurf], 0).x), 1.0)), nT, aT);
+                    aT /= max(textureLod(u_albedo[kGlTurf], vec2(0.5), 12.0).rgb, vec3(0.02));
+                    // (its colour only: the normal and height under a lawn stay the soil's - what stands on the lawn is lit by them)
+                    g_gl_turf_k = clamp(pow(aT, vec3(1.6)), vec3(0.2), vec3(3.0)) * mix(0.82, 1.18, tile_noise2(pos.xz, 0.55, vec2(77.0)));     // (the scan is an even lawn: its light and dark deepened, and patches a couple of metres across)
+                    g_gl_turf_w = tw;
+                    lay_own = max(lay_own, tw * 0.85);
+                }
+            }
             // Fine layer under the camera.
-            float fw = 1.0 - smoothstep(3.0, 12.0, t);
+            float fw = (1.0 - smoothstep(3.0, 12.0, t)) * (1.0 - lay_stone);
             if (fw > 0.01) {
                 vec2 uvF = pos.xz * 1.9 + vec2(3.1, 7.7);
                 float lodF = log2(max(fp * 1.9 * float(textureSize(u_albedo[kSoil], 0).x), 1.0));
@@ -400,6 +461,13 @@
             float cav = mix(0.62, 1.10, smoothstep(0.15, 0.85, nD.a));  // pits darker, bumps a touch brighter
             gnd_det_h = clamp(nD.a, 0.0, 1.0) * dw; gnd_rockw = rockw;
             rm_det_tint = mix(vec3(1.0), clamp(mix(vec3(1.0), aD, 0.55), vec3(0.6), vec3(1.5)) * cav, dw);
+            // (ground layers: bare earth takes more of its scan close by; a layer that carries its own colour
+            //  takes none of the soil's - only the cavity shade, a little deeper: the dark between stones)
+            if (lay_lw > 0.01) {
+                vec3 tn = clamp(mix(vec3(1.0), aD, mix(0.55, 0.85, lay_lw)), vec3(0.45), vec3(1.8));
+                float cav2 = mix(cav, mix(0.50, 1.12, smoothstep(0.12, 0.80, nD.a)), lay_own);
+                rm_det_tint = mix(vec3(1.0), mix(tn, vec3(1.0), lay_own) * cav2, dw);
+            }
             // (2026-12-01, fourth pass - "the shaded sandstone slopes read grey-green mottled": on the
             //  white sandstone's ground the scan gives only a little light and dark - its luminance,
             //  at 40 % - never its own grey / green colour over the sandstone palette)

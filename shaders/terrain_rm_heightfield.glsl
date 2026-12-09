@@ -44,6 +44,7 @@ bool g_rm_no_relief = false;
 // screen-space pass moves the pixel by it. The materials' own parallax is then left out.
 // Only upward: shadows, collision and the grass's roots stay those of the marched surface.
 #define GND_SSDM ((int(scene.rm_perf.x) & 64) != 0)
+#define GND_LAYERS ((int(scene.rm_perf.x) & 128) != 0)     // (the ground's material layers close by: terrain_rm_main_ground.glsl)
 const float kGndSsdmMax = 0.20;          // (ssdm.cpp kGndSsdmMax: keep the two the same; = the full displacement, as a wall stone gets)
 const float kSsdmReach  = 48.0;          // (ssdm.cpp kSsdmReach: the displacement pass's reach - keep the same)
 // The share of the near ground's relief the screen-space pass does NOT do at distance t: it is
