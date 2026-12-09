@@ -1745,6 +1745,16 @@ void dl_main() {
     float ao_floored = mix(0.05, 1.0, mix(ao * ao, ao, 0.7 * face_down));
     // Diffuse ambient keeps the energy the specular lobe did not take.
     vec3 ambient_term = diff_albedo * (1.0 - F_env) * ambient_combined * ao_floored;
+    // PEOPLE-9: THE LIGHT FROM BELOW (2026-12-09, "peoplelit"). Under a roof all light comes from above, so a face turned
+    // to the ground - the chin's underside, a cheek bulging over a smile, cloth tucked in under the bust - had the floor's
+    // 40 %, times the form's 0.62, times its own and the fine occlusion squared: a black line under the jaw. What lights
+    // it is the floor and the body under it, lit by the same place: a floor of a quarter of what a level face here
+    // gets (ground albedo ~0.25 - 0.35), not occluded further (the neck and chest it faces are lit skin themselves).
+    if (pfx) {
+        float below = 1.0 - smoothstep(-0.6, 0.05, N.y);
+        vec3  level = mix(ambient_ground * mix(0.18, 1.0, sky_factor), ambient_sky * sky_factor, 0.5);
+        ambient_term = max(ambient_term, diff_albedo * (1.0 - F_env) * level * (0.28 * below));
+    }
     // The bounce rays' share of the flat ambient (A CLOSED ROOM IS DARK, above), as it was traced before - a hit
     // of albedo ~0.5 took 0.6 x scene.ambient, half the rays a second bounce of the same: ~0.35 per ray that
     // hits - now gated by open_k. (Taken from this pixel's own ambient_combined instead, the shaded walls
@@ -2207,7 +2217,10 @@ void dl_main() {
                 // A glow light (gun flash, bolt, tracer): wrapped N.L, no highlight.
                 float w = max(0.3 + 0.7 * dot(N, ld), 0.0);
                 if (w <= 0.0) continue;
-                if ((lfl & VL_FLAG_SHADOW) != 0 && any_hit_m(wp_safe + N * 0.06, ld, max(d - 0.3, 0.05), 0x01u)) { if (s == vl_pk) vl_pk_vis = false; continue; }
+                g_rq_body_faces = pfx;      // (PEOPLE-10, below)
+                bool glow_hit = (lfl & VL_FLAG_SHADOW) != 0 && any_hit_m(wp_safe + N * (pfx ? 0.025 : 0.06), ld, max(d - 0.3, 0.05), 0x01u);
+                g_rq_body_faces = false;
+                if (glow_hit) { if (s == vl_pk) vl_pk_vis = false; continue; }
                 if (lawn_rx) w *= mix(1.0, grass_blade_vis(lawn_p, lawn_gy, ld, 0.02), 0.7);
                 point_term += diff_albedo * lc * (w * wmul);
                 continue;
@@ -2228,8 +2241,17 @@ void dl_main() {
                                          vl_ign(gl_FragCoord.xy, scene.rt_flags.w * 3, 2.0 + float(s) * 3.0), tsh);
                 // (skin behind its terminator: the ray from the surface would go through the person's own head - it asks
                 //  whether the lamp reaches the person at all, from a point a hand's breadth toward it: SKIN_BAND_RAY)
-                vec3 o_sh = skin_band ? wp_safe + N * 0.02 + dsh * 0.25 : wp_safe + N * 0.06;
-                if (any_hit_m(o_sh, dsh, max(tsh - (skin_band ? 0.25 : 0.0), 0.05), 0x01u)) { if (s == vl_pk) vl_pk_vis = false; continue; }
+                // PEOPLE-10 (2026-12-09, "peoplelit"): from a person's own pixel a body's traced copy counts by its FACE, as for
+                // the sun (dl_rays.glsl g_rq_body_faces): met from behind, the ray started inside the coarse copy and goes on;
+                // met from the front it is a limb or a chin in the way, however close. Before, every copy within 15 cm of the
+                // start was looked through and anything further cast: the bar's lamps (lit by day) over a bowed head gave the
+                // neck and shoulders a stippled shade that came and went ray by ray at about 15 cm. The start: 2.5 cm off the
+                // skin, near the sun's (6 cm put it past a chin over the neck).
+                vec3 o_sh = skin_band ? wp_safe + N * 0.02 + dsh * 0.25 : wp_safe + N * (pfx ? 0.025 : 0.06);
+                g_rq_body_faces = pfx;
+                bool lamp_hit = any_hit_m(o_sh, dsh, max(tsh - (skin_band ? 0.25 : 0.0), 0.05), 0x01u);
+                g_rq_body_faces = false;
+                if (lamp_hit) { if (s == vl_pk) vl_pk_vis = false; continue; }
             }
             // A lamp is not a point (2026-11-27): its highlight is taken from the point of the lamp
             // (a sphere of its radius - a lantern's 17 cm, a candle's 2.5) nearest the reflected ray,
@@ -2311,8 +2333,13 @@ void dl_main() {
         if (scene.flash_col.w > 1.5) fl *= mix(0.40, 1.0, smoothstep(3.0, 30.0, fl_dist));
         float fl_ndl = max(dot(N, fl_dir), 0.0);
         if (road_mesh) fl_ndl = max(road_graze_ndl(dot(N, fl_dir), dot(road_nm, fl_dir), cam_dist), 0.0);      // (asphalt on a mesh: the beam grazes it as it grazes the ground's road)
-        if (fl_ndl > 0.0 && (fl.r + fl.g + fl.b) > 1e-4 &&
-            !any_hit_m(wp_safe + N * 0.06, fl_dir, max(fl_dist - 0.05, 0.05), 0x01u)) {
+        bool fl_lit = fl_ndl > 0.0 && (fl.r + fl.g + fl.b) > 1e-4;
+        if (fl_lit) {      // (PEOPLE-10: from a person, a body's copy counts by its face - the lamps, above)
+            g_rq_body_faces = pfx;
+            fl_lit = !any_hit_m(wp_safe + N * (pfx ? 0.025 : 0.06), fl_dir, max(fl_dist - 0.05, 0.05), 0x01u);
+            g_rq_body_faces = false;
+        }
+        if (fl_lit) {
             vec3 Hf = normalize(fl_dir + Vv);
             vec3 Ff = f_schlick(F0, clamp(dot(Vv, Hf), 0.0, 1.0));
             vec3 sf = d_ggx(clamp(dot(N, Hf), 0.0, 1.0), a_r) *

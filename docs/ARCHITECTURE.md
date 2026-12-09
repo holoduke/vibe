@@ -8254,3 +8254,32 @@ movements." The rules and their numbers are one file, `engine/talk_calm.h` (test
   - Open: the brown cheek blots in a laugh are the face shapes' cooked normals (face_morph.cpp; off for the bartender
     only) - the recook fixes them; the traced head is the coarse level (nose / brow shadows); no transmission through
     ears (needs a thickness); the micro normal map does not exist yet.
+
+## People's light: their own shade, the light from below (2026-12-09, agent "peoplelit")
+Smudges on the bartender's neck, shoulders and shirt with her head bowed over the counter, and a thin dark line under the jaw.
+- **Not the sun.** Under the bar's roof the sun's term on her is 0 at 35 and 65 degrees (`VIBE_RM_SKIP=1610612736`: r = sun);
+  the roof does block it. The shade was the **bar's two lamps over the counter** (they burn by day: `beach.cpp`) meeting her own
+  body's traced copy. Two causes, both fixed:
+  1. **The copy stood out of the drawn body.** Somebody of the NPC world is drawn at `model x scale(width, height, width)` of
+     their look (`draw_player_body`; a MetaHuman at its eye height over the man's, 0.88 - 1.03), but `body_rt.cpp record_body_rt`
+     built the copy's instance at `model` alone: the bartender's head 8 cm too high (eyes 1.64 m), the smallest women's 19 cm.
+     The kinds themselves were right (one a build, each MetaHuman its own body and head, level 2). Now the instance has the
+     look's scale (not for a body that fell: it has the scale in its pose); the small shadow map's skinned bodies
+     (`clutter_shadow.cpp draw_skinned_shadows`, the ground's and the hand lamp's receivers only) the same.
+  2. **The lamps' rays from a person looked through the copy within 15 cm** and counted it beyond (the rule of 2026-11-29 that
+     the sun lost on 2026-12-08, "A hand's sun shadow on the body"): a head bowed 15 - 20 cm over the shoulder shaded it ray by
+     ray - a stipple the skin blur smears. PEOPLE-10 (`deferred_lighting.frag` lamps, glow lights, the hand lamp;
+     `light_vis_pick.comp` the reuse's ray): `g_rq_body_faces` for a person's pixel, as the sun's - a copy met from behind is
+     gone through, from the front it casts however close - and the start 2.5 cm off the skin (6 before: past a chin over the
+     neck). An arm hanging by the body now gives the shirt a clean shade under an overhead lamp.
+- **The line under the jaw** is the chin's underside: under a roof every light comes from above, and a face turned to the
+  floor had the floor's 40 % x the form's 0.62 x the occlusion squared. PEOPLE-9 (`deferred_lighting.frag`, after
+  `ambient_term`): for people a floor of 0.28 x the ambient a level face gets at that spot, faded in from N.y -0.6 down to
+  straight down, not occluded further (the neck and chest it faces are lit skin) - the ground's and the body's bounce. It
+  also lifts the folds under the bust and the cheek blots a little.
+- **Still the cook's** (the recook, another session): the dark band under the bust (tucked cloth facing down) and the
+  blotchy cheeks in the bartender's laugh.
+- **Cost** (RTX 4080, 1280 x 720, the bar close-up, 20 frames' mean): `deferred_lighting` 3.02 -> 2.88 ms, `light_vis`
+  1.20 -> 1.15 (run to run; no cost). Pictures `build/trshot/peoplelit_bowed.png` (before / after, bowed at the counter),
+  `peoplelit_faces.png` (a face in sun and in shade, before / after). Recipe: `VIBE_MH=2 VIBE_NPC_CAM=bartender
+  VIBE_FACE_CAM=0.55 VIBE_TEST_WEAPON=3 VIBE_SHOT_SEQ=150,8`, 3000 frames, the skinlit `a_f1_sun.cfg` (beach, 13 h).

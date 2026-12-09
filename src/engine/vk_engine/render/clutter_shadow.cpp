@@ -9,6 +9,7 @@
 #include "engine/vk_engine/internal.h"
 #include "engine/vk_engine/state/clutter_shadow.h"
 #include "engine/vk_engine/state/multiplayer.h"
+#include "engine/vk_engine/state/people.h"
 #include "engine/vk_engine/state/plant_gpu.h"      // (pg_->draw_levels)
 
 #include <algorithm>
@@ -406,7 +407,9 @@ void VulkanEngine::draw_skinned_shadows(VkCommandBuffer cmd, const glm::mat4& li
             if (!a.id || !a.drawn) continue;
             const float d = glm::distance(glm::vec3(a.model[3]), eye);
             if (d > 90.0f) continue;
-            draw(a.model, a.palette, d < 45.0f ? a.mesh_lod : kBodyLods - 1);
+            glm::mat4 S(1.0f);      // (drawn at their look's height and breadth - draw_player_body; the ray-traced copy too, body_rt.cpp)
+            if (a.person && !a.corpse && people_ && people_->ok) { const PersonLook L = people_look(a.person, a.dress); S = glm::scale(glm::mat4(1.0f), glm::vec3(L.width, L.height, L.width)); }
+            draw(a.model * S, a.palette, d < 45.0f ? a.mesh_lod : kBodyLods - 1);
         }
     }
 }

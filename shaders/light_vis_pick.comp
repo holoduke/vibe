@@ -96,15 +96,18 @@ void main() {
                 bool  foliage = leafy || (g1.a > 0.17 && g1.a < 0.5);
                 DlSurf S = dl_surface(uv, fragc, z, world_pos, N, material_id, foliage, leafy, foliage && !leafy,
                                       person && scene.people_info.y < 0.5);
+                g_rq_body_faces = S.pfx;      // (a person: a body's copy by its face, the start as the lighting pass's - PEOPLE-10)
+                const float off = S.pfx ? 0.025 : 0.06;
                 if ((lfl & VL_FLAG_GLOW) != 0) {
                     if (0.3 + 0.7 * dot(N, ld) > 0.0)
-                        vis = !any_hit_m(S.wp_safe + N * 0.06, ld, max(d - 0.3, 0.05), 0x01u);
+                        vis = !any_hit_m(S.wp_safe + N * off, ld, max(d - 0.3, 0.05), 0x01u);
                 } else if (dot(N, ld) > 0.0) {
                     float tsh;
                     vec3 dsh = vl_shadow_ray(world_pos, Lr.pos_reach.xyz, Lr.col_size.w, vl_ign(fragc, frame, 1.0 + float(vl_pk) * 3.0),
                                              vl_ign(fragc, frame * 3, 2.0 + float(vl_pk) * 3.0), tsh);
-                    vis = !any_hit_m(S.wp_safe + N * 0.06, dsh, tsh, 0x01u);
+                    vis = !any_hit_m(S.wp_safe + N * off, dsh, tsh, 0x01u);
                 }
+                g_rq_body_faces = false;
             }
         }
         vl_reuse_store_q(px >> 1, world_pos, N, vl_pk >= 0 ? sh_i[vl_pk] : -1, vl_pk >= 0 && vis ? sh_w[vl_pk] : 0.0, vl_pk_M);

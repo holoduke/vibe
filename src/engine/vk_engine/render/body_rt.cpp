@@ -228,24 +228,31 @@ void VulkanEngine::record_body_rt(VkCommandBuffer cmd) {
     Cand cand[1 + net::kMaxPlayers + 8 + 32];
     int nc = 0;
     const glm::vec3 eye = current_frame_view_.eye_pos;
-    auto add = [&](const glm::mat4& model, const glm::mat4& prev, int palette, uint32_t person = 0, uint8_t dress = 0, uint8_t build = 0) {
+    // (2026-12-09, "peoplelit": somebody of the NPC world is DRAWN at model x scale(width, height, width) of their look -
+    //  draw_player_body; a MetaHuman at its eye height over the man's, 0.88 - 1.03 - and the copy was traced at the
+    //  model alone: the bartender's head 8 cm too high, the smallest women's 19 cm, standing out of the drawn face and
+    //  shoulders, so a ray from the skin met the copy's own chin or cheek from the front. A body that fell has the
+    //  scale in its pose.)
+    auto add = [&](const glm::mat4& model, const glm::mat4& prev, int palette, uint32_t person = 0, uint8_t dress = 0, uint8_t build = 0, bool built_in = false) {
         if (palette < 0 || nc >= int(std::size(cand))) return;
         const glm::vec3 d = glm::vec3(model[3]) + glm::vec3(0.0f, 0.9f, 0.0f) - eye;
         const float d2 = glm::dot(d, d);
         if (d2 > kRange * kRange) return;
-        cand[nc++] = { d2, model, prev, palette, person, dress, build };
+        glm::mat4 S(1.0f);
+        if (person && !built_in && people_ && people_->ok) { const PersonLook L = people_look(person, dress); S = glm::scale(glm::mat4(1.0f), glm::vec3(L.width, L.height, L.width)); }
+        cand[nc++] = { d2, model * S, prev * S, palette, person, dress, build };
     };
     if (body_drawn_) add(body_model_, body_model_, body_palette_, 0u, 0u, uint8_t(player_build_));      // (at the wheel the player is not where the camera is: no body, no shadow of one)
     if (net_)
         for (const MpAvatar& a : mp_->avatars)
-            if (a.id && a.drawn) add(a.model, a.prev_model, a.palette, a.person, a.dress, a.build);
+            if (a.id && a.drawn) add(a.model, a.prev_model, a.palette, a.person, a.dress, a.build, a.corpse);
     for (const Corpse& c : corpses_)
-        if (c.rag && c.av.drawn) add(c.av.model, c.av.model, c.av.palette, c.av.person, c.av.dress, c.av.build);
+        if (c.rag && c.av.drawn) add(c.av.model, c.av.model, c.av.palette, c.av.person, c.av.dress, c.av.build, true);
     // The people of the NPC engine (npc_world.cpp): the same rule - within kRange, the nearest
     // kRtBodies of everybody are in the ray-traced scene (they cast the sun's sharp shadow and
     // show in reflections); further off, the small-object shadow map has them (clutter_shadow.cpp).
     for (const MpAvatar& a : npc_bodies_)
-        if (a.id && a.drawn) add(a.model, a.prev_model, a.palette, a.person, a.dress, a.build);
+        if (a.id && a.drawn) add(a.model, a.prev_model, a.palette, a.person, a.dress, a.build, a.corpse);
     // Test hook: VIBE_BODY_RT_TEST=<n> adds n copies of the nearest soldier, a metre apart (the cost of n more).
     static const int kTest = std::getenv("VIBE_BODY_RT_TEST") ? std::atoi(std::getenv("VIBE_BODY_RT_TEST")) : 0;
     for (int i = 0; i < kTest && nc > 0 && nc < int(std::size(cand)); ++i) {
