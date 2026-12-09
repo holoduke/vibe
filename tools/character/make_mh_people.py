@@ -31,7 +31,11 @@
                the garment's usual ones - an off-duty soldier's T-shirt in olive, tan, grey),
      "paint": {"<part of a material's name>": "camo"} (optional: that garment in woodland camouflage over its own folds),
      "uniform": true (optional: the soldier's vest and helmet on this body - mh_kit.py; the hair under the helmet left out),
-     "dogtags": true (optional: a chain with two tags round the neck - mh_kit.py)}
+     "dogtags": true (optional: a chain with two tags round the neck - mh_kit.py),
+     "scalp": <0..1> / "brow_paint": <0..1> (optional: how much of the skin under the hair cards / the brow cards is painted
+               in the hair's colour, default 0.85 / 0.5; 0: not - THE SCALP UNDER THE HAIR),
+     "tail": {"y": <m>, "z": <m>, "k": <times>, "lean": <m per m>} (optional: a pony tail made longer - the cards behind y
+               and below z, the export's own metres, z up and +y the back, hang k times as far below z and lean back)}
     --pack --prune  also drops the wardrobe tiles nobody of the cast uses any more (every identity must have been cooked
                     since 2026-12-08: <tiles>/used_<who>.json)
 
@@ -418,6 +422,32 @@ HAIR_GROUPS = max([len(v) for v in HAIR.values()] or [0])
 HAIR = {l: join_groups(v) for l, v in HAIR.items()}
 helmet = sorted(glob.glob(f"{B}/Grooms/Hair_*_Helmet_LOD5.fbx") + glob.glob(f"{B}/Grooms/Hair_*_Mesh_LOD5.fbx"))
 HELMET = imp_mesh(helmet[0]) if helmet else None
+
+
+# A LONGER PONY TAIL (2026-12-09, agent nadia2; game.json "tail"). The low pony tail groom ends at the neck; the bartender is
+# to have long hair. What hangs behind y and below z (the tie, in the export's metres) is stretched down from the tie, k
+# times as long, and leans back with the drop so it lies over the upper back, not in it. Every level, the far helmet too.
+def longer_tail(o, t):
+    mw = o.matrix_world
+    inv = mw.inverted()
+    n = 0
+    for v in o.data.vertices:
+        w = mw @ v.co
+        drop = t["z"] - w.z
+        if drop <= 0.0 or w.y < t["y"] - 0.01:
+            continue
+        g = min(drop / 0.03, 1.0) * min((w.y - (t["y"] - 0.01)) / 0.03, 1.0)
+        more = g * (t.get("k", 1.5) - 1.0) * drop
+        w.z -= more
+        w.y += more * t.get("lean", 0.3)
+        v.co = inv @ w
+        n += 1
+    return n
+
+
+if GAME.get("tail"):
+    for _l, _o in list(HAIR.items()) + ([("helmet", HELMET)] if HELMET is not None else []):
+        log(f"pony tail longer (level {_l}): {longer_tail(_o, GAME['tail'])} vertices")
 BROWS = {}
 BROW_NAME = None
 for p in sorted(glob.glob(f"{B}/Grooms/Eyebrows_*_LOD*.fbx")):
@@ -819,7 +849,7 @@ def beard_fn(up, f, side, W):
     return m * (~lips)
 
 
-def paint_hair(mask, dens, grain, rough):
+def paint_hair(mask, dens, grain, rough, tone=1.0, speckle=1.0):
     """Fine grain in the hair's colour over the head picture where mask says, `dens` of the skin covered."""
     rng = np.random.default_rng(int(hashlib.md5(WHO.encode()).hexdigest()[:8], 16))
     nz = blur(rng.random((1024, 1024)).astype(np.float32), grain, grain)
@@ -829,9 +859,9 @@ def paint_hair(mask, dens, grain, rough):
     nc = blur(rng.random((1024, 1024)).astype(np.float32), 4.0, 4.0)
     nc = (nc - nc.mean()) / max(float(nc.std()), 1e-6)
     m = np.clip(mask + 0.9 * nc * mask * (1.0 - mask), 0.0, 1.0)
-    cover = np.clip(m * dens * (1.0 + 0.5 * nz), 0.0, 1.0)[..., None]
+    cover = np.clip(m * dens * (1.0 + 0.5 * speckle * nz), 0.0, 1.0)[..., None]      # (speckle < 1: an even shade - the brows)
     skin = np.power(np.clip(skin_c[:, 0:1024, 0:3], 0.0, 1.0), 2.2)
-    hair = np.array(HAIR_RGB, np.float32) * np.clip(0.75 + 0.25 * nz, 0.4, 1.4)[..., None]
+    hair = np.array(HAIR_RGB, np.float32) * tone * np.clip(0.75 + 0.25 * nz, 0.4, 1.4)[..., None]
     skin_c[:, 0:1024, 0:3] = np.power(skin * (1.0 - cover) + hair * cover, 1.0 / 2.2)
     skin_n[:, 0:1024, 2] = skin_n[:, 0:1024, 2] * (1.0 - cover[..., 0]) + rough * cover[..., 0]
     skin_n[:, 0:1024, 0:2] += (0.06 * nz * mask)[..., None]
@@ -847,6 +877,64 @@ if BUZZ:
 if STUBBLE:
     paint_hair(head_mask(beard_fn), 0.55, 0.6, 0.65)
     log(f"stubble painted on the jaw ({STUBBLE}); mouth {MOUTH_Y_M:.3f} m below the eyes, half wide {MOUTH_W:.3f}")
+
+
+# --- THE SCALP UNDER THE HAIR (2026-12-09, agent nadia2). The engine the grooms are made for draws strands over the cards and
+# shades the scalp under them; here the cards stand alone on bare skin: the hairline was a hard edge of cards on a pale
+# forehead, and where a short cut's cards are thin (the sides over the ears) the skin showed through as a bald patch. So the
+# head picture is painted where the CARDS are: a head vertex within SCALP_REACH of a card vertex is under hair (full within 4 mm, none past 13: a wider reach
+# drew a band of stubble on the forehead below the cards) (inside the
+# hairline's region, widened: not the face, not the ears; a long groom's locks on the neck do not count), holes in that
+# smaller than ~2.5 cm closed (thin cards), then the hair's colour, a little darker, over the skin - thinning out over a
+# centimetre at the hairline with the same broken edge as a buzz cut's. game.json "scalp": 0 turns it off, a number is the
+# share of the skin covered (default 0.85).
+SCALP_REACH = 0.010
+SCALP_DENS = float(GAME.get("scalp", 0.85))
+
+
+def scalp_under_cards(cards, reach=SCALP_REACH, brow=False):
+    from mathutils import kdtree
+    cw = cards.matrix_world
+    kd = kdtree.KDTree(len(cards.data.vertices))
+    for i, v in enumerate(cards.data.vertices):
+        kd.insert(cw @ v.co, i)
+    kd.balance()
+    o = FACE[1]
+    P = [o.matrix_world @ v.co for v in o.data.vertices]
+    d = np.array([kd.find(p)[2] for p in P], np.float32)
+    cov = smooth(reach + 0.003, reach - 0.006, d) if not brow else smooth(reach + 0.002, reach - 0.002, d)
+    if brow:                        # (the brow as its cards lie: no region, no holes to close)
+        return head_mask(lambda up, f, side, W: cov), float((d < reach).mean())
+    hk = kdtree.KDTree(len(P))
+    for i, p in enumerate(P):
+        hk.insert(p, i)
+    hk.balance()
+    near = [[j for _, j, _ in hk.find_range(p, 0.025)] for p in P]
+    for _ in range(2):              # (holes closed: a vertex most of whose neighbourhood is under hair is under hair)
+        mean = np.array([cov[n].mean() if n else 0.0 for n in near], np.float32)
+        cov = np.maximum(cov, smooth(0.55, 0.8, mean))
+
+    def fn(up, f, side, W):
+        T = np.interp(f, [0.0, 0.25, 0.40, 0.50, 0.62, 0.75, 0.86, 1.0], [-0.105, -0.095, -0.05, 0.002, 0.012, 0.025, 0.048, 0.052])
+        ear = (f > 0.28) & (f < 0.72) & (up < 0.04) & (side > 0.9 * W)
+        return cov * smooth(-0.008, 0.010, up - T) * (~ear)
+    return head_mask(fn), float((d < reach).mean())
+
+
+if HAIR_NAME and 1 in HAIR and SCALP_DENS > 0.0:
+    _m, _share = scalp_under_cards(HAIR[1])
+    paint_hair(_m, SCALP_DENS, 0.7, 0.72)
+    log(f"scalp under the hair painted ({HAIR_NAME}: {_share * 100:.0f} % of the head's vertices within {SCALP_REACH * 100:.1f} cm of a card; "
+        f"{float(_m.mean()) * 100:.1f} % of the head picture)")
+# THE BROWS likewise (2026-12-09, nadia2): a brow's cards are a few dozen single hairs; dithered at a talk's distance they
+# were a scribbled outline round bare skin. The skin under them takes the brow's colour (the shader draws brow cards at 0.6
+# of the hair's), half covered, soft-edged: a filled brow with the cards' hairs over it. It moves with the skin, as the
+# cards do (mh_face_shapes.py binds them to it). game.json "brow_paint": 0 turns it off.
+BROW_DENS = float(GAME.get("brow_paint", 0.5))
+if BROW_NAME and 1 in BROWS and BROW_DENS > 0.0:
+    _m, _share = scalp_under_cards(BROWS[1], 0.003, brow=True)
+    paint_hair(_m, BROW_DENS, 0.7, 0.7, tone=0.6, speckle=0.3)
+    log(f"brows painted under their cards ({BROW_NAME}: {float(_m.mean()) * 100:.2f} % of the head picture)")
 if not SKIN_OF:
     tile_save(f"skin_{WHO}", u8(skin_c), u8(skin_n))
 _so = json.load(open(SKIN_OF_PATH)) if os.path.exists(SKIN_OF_PATH) else {}
@@ -955,7 +1043,10 @@ def maxfilter(a, rx, ry):
     return ax(ax(a, rx, 1), ry, 0)
 
 
-def make_hair_tile(path, size, lock_w, lock_h, gain):
+HAIR_DIR_OWN = 0.5      # (how much of a wisp's own direction the hair's tangent keeps; the rest is the card's axis)
+
+
+def make_hair_tile(path, size, lock_w, lock_h, gain, root_fade=0.0):
     a = load_px(path)                      # (2K)
     cov, seed = a[..., 0], a[..., 1]
     t = card_bands(cov)
@@ -967,10 +1058,22 @@ def make_hair_tile(path, size, lock_w, lock_h, gain):
     lock = np.clip(lb / np.maximum(m, 0.03) * gain, 0.0, 1.0) ** 0.6 * np.clip(m / 0.03, 0.0, 1.0)
     lock *= 1.0 - 0.55 * np.clip((t - 0.72) / 0.28, 0.0, 1.0)          # (the tips thin out)
     alpha = np.maximum(cov, lock)
+    # (2026-12-09, nadia2 - "a harsh hairline": a card began at full coverage at its root, a row of card tops on the bare
+    #  forehead. The root's first sixth now thins out toward the scalp, which is painted in the hair's colour under the
+    #  cards - THE SCALP UNDER THE HAIR - so the hairline is the paint's broken edge with thin roots over it.)
+    if root_fade > 0.0:             # (the scalp's hair only: brows and beards keep their roots)
+        alpha *= (1.0 - root_fade) + root_fade * np.clip(t / 0.16, 0.0, 1.0) ** 1.5
     shade = (0.72 + 0.40 * blur(cov, 0.6, 0.6)) * (0.62 + 0.38 * np.clip(t / 0.35, 0.0, 1.0)) * (0.90 + 0.20 * seed)
     m = (shade * alpha).sum() / max(alpha.sum(), 1e-6)
     shade *= 0.5 / max(m, 1e-6)
     dx, dy = strand_dir(cov)
+    # (2026-12-09, nadia2 - "glossy, wet hair": each wisp of a card had its own direction, up to 45 degrees off its
+    #  neighbour's, and the strand highlight is a narrow band about that direction: pixel by pixel a wisp caught the lamp
+    #  or did not - glitter, which reads as wet. Half way to the card's own axis (root to tip, straight down the picture)
+    #  and smoothed across the wisps: the highlight is one soft band along the lock.)
+    dx, dy = blur(dx, 6.0, 6.0) * HAIR_DIR_OWN, blur(dy, 6.0, 6.0) * HAIR_DIR_OWN + (1.0 - HAIR_DIR_OWN)
+    _l = np.maximum(np.sqrt(dx * dx + dy * dy), 1e-6)
+    dx, dy = dx / _l, dy / _l
     c = np.zeros(a.shape, np.float32)
     c[..., 0:3] = srgb(shade)[..., None]
     c[..., 3] = alpha
@@ -986,7 +1089,7 @@ hp = first(f"{B}/Grooms/Textures/*CardsAtlas_Attribute.png")
 if hp and HAIR_NAME:
     HAIR_KEY = "hair_" + HAIR_NAME
     if HAIR_KEY not in REG["cells"] or not os.path.exists(tile_path(HAIR_KEY, False)):
-        c, n = make_hair_tile(hp, 1024, 3.5, 1.2, 1.4)
+        c, n = make_hair_tile(hp, 1024, 3.5, 1.2, 1.4, root_fade=0.7)
         ward(HAIR_KEY, c, n)
     else:
         WARD[HAIR_KEY] = tuple(REG["cells"][HAIR_KEY])

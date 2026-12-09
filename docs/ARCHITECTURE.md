@@ -8578,6 +8578,63 @@ cast has identities for the place **`army`**, and the same faces out of uniform 
   2, `PlayerState::body`: 1 a man, 2 a woman - by the identity's sex), not the identity: no protocol change, and a machine
   with an older cast draws its own first man. Menu "Controls": "The soldier (kit and helmet)", "The soldier out of
   uniform", "MetaHuman woman". Pictures `build/trshot/army_hero_*.png`.
+## MetaHuman hair close up: the scalp under the cards, calm strands, brows; the bartender made again (2026-12-09, agent "nadia2")
+The owner chose a YOUNG bartender (early twenties, long brown hair), and the lighting's owner listed three flaws on her: hair
+that reads glossy / wet, a harsh hairline, a stippled dark patch on the side of her top. All of it is the cook
+(`tools/character/make_mh_people.py`) and the cast list outside the repo; no engine or shader file changed.
+- **What made her read older** (identity 22, `mh_project/cast.json`): the face was the preset as made (a broad, flat face
+  with small eyes and hardly any brows), the hair a short pale pony tail pulled off a high bare forehead with a hard edge,
+  the make-up a liner and a strong blush. Now: a new face - two presets' face-model coefficients mixed 55 / 45 (the army
+  round's `face_blend`), the first one's young skin as made, green eyes -, a little make-up (`mh_make.py` step create has a
+  new key `"makeup"`: thin liner at 0.35, natural lips at 0.12, blush 0.18, no foundation - a foundation with the preset's
+  concealer left pale patches under the eyes), brown hair (melanin 0.8), the low pony tail made LONG (below), fitted tank
+  top, shorts, sneakers (the bar staff's white over dark as before). Identity, name, place `bartender` and the height the
+  game draws her at (`eye_m` 1.636: her spot at the counter and the talk's camera were fitted to it) are unchanged, so
+  the game side needs nothing; her face shapes are baked again (`.qfm` levels 0 / 1).
+- **THE SCALP UNDER THE HAIR** (every identity with hair cards; `scalp_under_cards`, `paint_hair`). The engine the grooms are
+  made for draws strands over the cards and shades the scalp; here the cards stood on bare skin. Two things came of that:
+  the hairline was a row of card tops on a pale forehead, and where a short cut's cards are thin - the temples and the
+  sides over the ears of the player's own body (identity 35) - the skin showed as a bald patch. Now the head picture is
+  painted where the cards are: a head vertex near a card vertex is under hair (full within 4 mm, none past 13 - a first try
+  with 1.4 - 2.2 cm drew a band of stubble on the forehead below the cards; inside a widened hairline
+  region: not the face, not the ears, not a long groom's locks on the neck), holes smaller than ~2.5 cm closed, then the
+  hair's colour over 85 % of the skin with the broken edge a buzz cut's paint has. The cards' ROOTS thin out over their
+  first sixth (`make_hair_tile root_fade`, scalp hair only), so the hairline is the paint's soft edge with thin roots over
+  it. game.json `"scalp": 0` turns it off for a person.
+- **Glossy, wet hair: what it was, what the cook can do, what it cannot.** The cook gives the hair shading ONE input, the
+  strand's direction (normal atlas rg). It came from each wisp's own structure: neighbouring wisps up to 45 degrees apart,
+  and the strand highlight is a narrow band about that direction - pixel by pixel a wisp caught the lamp or did not:
+  glitter. Now the direction is half the wisp's own, half the card's axis, smoothed across the wisps (`HAIR_DIR_OWN` 0.5):
+  one soft band along the lock. **Not in the cook's reach**: the hair's roughness and the strength of its highlight. The
+  normal atlas' blue (0.4 for hair) is never read - `deferred_lighting.frag` sets `kPeopleHairRough` (0.42,
+  `people_gbuf.glsl`) for material 9 because the G-buffer's roughness channel carries the strand's direction; the white
+  cuticle lobe and the through-light lobe of `people_light.glsl people_hair_spec` have no per-hair scale. With the sun
+  behind a head its crown is still a bright pale sheen on brown hair (the light through single strands counted as if
+  no head were behind them). Raising the roughness alone is not the cure: tried at 0.60, the sheen spreads over the
+  whole head and brown hair reads golden (`build/trshot/nadia2_hair_rough_042_vs_060_test.png`); the lobes want less
+  energy on a full head of cards. That part is the lighting's.
+- **Brows** (`"brow_paint"`, default 0.5): a brow's cards are a few dozen single hairs; dithered at a talk's distance they
+  were a scribbled outline round bare skin. The skin under them takes the brow's colour as an even shade.
+- **A longer pony tail** (game.json `"tail": {"y", "z", "k", "lean"}`, `longer_tail`): the cards behind y and below z (the
+  tie, in the export's metres) hang k times as far below the tie and lean back with the drop, every level and the far
+  helmet. Nadia: 1.8 times, to between the shoulder blades. Rigid on the head as all hair is.
+- **The stippled dark patch on the side of her top is not the cook.** The garments are not dithered (a tinted garment's
+  alpha is the share of the person's colour; the tank top's tile is plain), the build cuts the skin under the top away,
+  and nothing of the trousers reaches there. It is the SHADE of her own arm from the lamp over the counter (and from the
+  sun outdoors), cast by the body's ray-traced copy: one ray a pixel, hard-edged where the arm is close, a stipple where
+  it widens, and nothing filters it on cloth as the skin blur does on skin; under the roof the shaded cloth has only the
+  dim blue ambient left, so the patch reads navy on white. `VIBE_NO_BODY_RT=1` takes it away (the same frame with and without:
+  `build/trshot/nadia2_top_side_shade_rt_on_off.png`). The lighting's.
+- **Recook**: everybody was cooked again and the face shapes baked again (`mh_face_shapes.py --all`), but the scalp, the
+  brows and the hair tiles live in the ATLASES: of the 462 cooked files only the four atlases (`mh_skin_c/_n.png`,
+  `mh_wardrobe_c/_n.png`) and Nadia's own twelve (rig, body / head / hair levels, two `.qfm`) differ from before - every
+  other mesh and `.qfm` came out byte for byte the same. The pack pruned two wardrobe tiles (the old bartender's eyes
+  and lashes): 56.8 of 67.1 M texels. Pictures `build/trshot/nadia2_*.png`.
+- **Open**: the hair's highlight (above); long loose hair for her would stand off the back when she bows (rigid hair) -
+  hence the tail; the scalp paint is one density for every groom (a receding style keeps its bare places only where no
+  card is within reach); brows' paint was looked at on three people; the face camera hook (`VIBE_FACE_CAM`) and
+  `VIBE_NPC_CAM` miss the head of the smaller women when `VIBE_MH_ID` gives everybody their identity (seen with 3).
+
 ## The ground close up: material layers (2026-12-09, agent "ground2")
 The owner: "work on terrain ground close-up. We need much better quality. How is the reference game doing this ... the
 rocky terrain, grass terrain. So not the foliage but the terrain itself."
