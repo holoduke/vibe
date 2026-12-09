@@ -221,3 +221,49 @@ TEST_CASE("the pieces' rule finds bumpers, bonnet, mirrors and doors", "[car_dam
     CHECK(piece_of(s, { 0.0f, 1.4f, 0.3f }) == kFixed);   // the roof
     CHECK(piece_of(s, { 0.0f, 0.65f, -2.25f }) == kFixed); // the lamps over the bumper
 }
+
+// ---- what is behind a piece that came off (engine/car_inner_parts.h, 2026-12-09): a few real parts, never out of
+// the car's outline - within the piece's bounds across and along the car, under a lid's lowest point, never past a
+// bumper's face.
+#include "engine/car_inner_parts.h"
+
+TEST_CASE("inner parts: real parts behind each piece, none sticking out of the outline", "[car_damage]") {
+    using namespace vibe;
+    car_inner::In base;
+    base.wheel[0] = { -0.78f, 0.33f, -1.35f }; base.wheel[1] = { 0.78f, 0.33f, -1.35f };
+    base.wheel[2] = { -0.78f, 0.33f, 1.35f };  base.wheel[3] = { 0.78f, 0.33f, 1.35f };
+    base.wheel_r = 0.33f; base.wheel_w = 0.21f;
+    struct P { int piece; glm::vec3 lo, hi; };
+    const P pieces[] = {
+        { car_damage::kBumperF, { -0.90f, 0.18f, -2.35f }, { 0.90f, 0.55f, -2.05f } },
+        { car_damage::kBumperR, { -0.90f, 0.20f,  2.05f }, { 0.90f, 0.58f,  2.35f } },
+        { car_damage::kBonnet,  { -0.75f, 0.78f, -2.05f }, { 0.75f, 0.98f, -0.85f } },
+        { car_damage::kBoot,    { -0.70f, 0.86f,  1.40f }, { 0.70f, 1.02f,  2.20f } },
+        { car_damage::kWingL,   { -0.92f, 0.40f, -2.05f }, { -0.70f, 0.90f, -0.85f } },
+        { car_damage::kWingR,   {  0.70f, 0.40f, -2.05f }, {  0.92f, 0.90f, -0.85f } },
+        { car_damage::kDoorL,   { -0.93f, 0.35f, -0.80f }, { -0.86f, 1.05f,  0.30f } },
+        { car_damage::kDoorR,   {  0.86f, 0.35f, -0.80f }, {  0.93f, 1.05f,  0.30f } },
+    };
+    for (const P& p : pieces) {
+        INFO("piece " << car_damage::piece_name(p.piece));
+        car_inner::In in = base; in.piece = p.piece; in.lo = p.lo; in.hi = p.hi;
+        const car_inner::Mesh m = car_inner::build(in);
+        REQUIRE(!m.empty());
+        CHECK(m.idx.size() % 3 == 0);
+        const bool lid = p.piece == car_damage::kBonnet || p.piece == car_damage::kBoot;
+        const bool bumper = p.piece == car_damage::kBumperF || p.piece == car_damage::kBumperR;
+        glm::vec3 lo(1e9f), hi(-1e9f);
+        for (const glm::vec3& q : m.p) { lo = glm::min(lo, q); hi = glm::max(hi, q); }
+        CHECK(lo.x >= p.lo.x - 1e-4f);
+        CHECK(hi.x <= p.hi.x + 1e-4f);
+        CHECK(hi.y <= (lid ? p.lo.y : p.hi.y) + 1e-4f);
+        if (bumper) {      // (into the body behind it at most a quarter metre; never past its face)
+            if (p.piece == car_damage::kBumperF) { CHECK(lo.z >= p.lo.z - 1e-4f); CHECK(hi.z <= p.hi.z + 0.25f); }
+            else { CHECK(hi.z <= p.hi.z + 1e-4f); CHECK(lo.z >= p.lo.z - 0.25f); }
+        } else { CHECK(lo.z >= p.lo.z - 1e-4f); CHECK(hi.z <= p.hi.z + 1e-4f); }
+        if (lid) CHECK(lo.y >= p.lo.y - 0.6f);      // (not down through the floor)
+        for (const glm::vec3& nn : m.n) CHECK(std::abs(glm::length(nn) - 1.0f) < 1e-3f);
+    }
+    car_inner::In mirror = base; mirror.piece = car_damage::kMirrorL; mirror.lo = { -1.0f, 1.0f, -0.9f }; mirror.hi = { -0.9f, 1.1f, -0.8f };
+    CHECK(car_inner::build(mirror).empty());
+}

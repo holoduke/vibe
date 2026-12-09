@@ -53,6 +53,7 @@
 #include "engine/vk_engine/state/works.h"      // (2026-12-05: the road works' vehicles and the recovery trucks can be taken)
 #include "engine/vk_engine/state/regions.h"      // (region_ground_rev: the driven car's ground patch)
 #include "engine/car_damage.h"
+#include "engine/car_inner_parts.h"
 #include "npc/car_kinds.h"
 #include "engine/car_crash.h"
 #include "npc/car_handling.h"
@@ -1296,42 +1297,31 @@ VulkanEngine::JeepState* VulkanEngine::jeep_load(const std::string& dir, const s
         if (n && p <= car_damage::kDoorR) J.door_hinge[p - 1] = glm::vec3(p == car_damage::kDoorL ? lo.x + 0.06f : hi.x - 0.06f, 0.0f, lo.z + 0.02f);
         if (n && dmodel_new) { dmodel->pieces.has[p] = true; dmodel->pieces.c[p] = 0.5f * (lo + hi); dmodel->pieces.h[p] = 0.5f * (hi - lo); }
     } JTM();
-    // CAPS (2026-11-27): the skin is one sheet, so where a piece came off there was a hole into the
-    // dark inside of the body. Behind each piece that can come off stands a dark panel - a beam
-    // behind a bumper, a plate under the bonnet, an inner panel behind a door - drawn only once
-    // the piece is gone (car_cap_m). In jeep_draw_ after the pieces: one part each, doors first.
+    // WHAT IS BEHIND A PIECE (2026-12-09; was CAPS, 2026-11-27): the skin is one sheet, so where a piece came off there
+    // was a hole into the dark inside of the body. Behind each piece that can come off a few of the real parts stand -
+    // the crash beam and radiator behind a bumper, the engine and the strut towers under the bonnet, the arch liner and
+    // the strut in a wing, the sill and pillars of a door, the spare wheel in the boot - plain dark metal, never out of
+    // the car's outline (engine/car_inner_parts.h; before: one dark box each, which stuck out). Drawn only once the
+    // piece is gone (car_cap_m). In jeep_draw_ after the pieces: one part each, doors first.
     static_assert(car_damage::kPieces == 11, "JeepState's piece arrays (state/jeep.h)");
     for (int p = car_damage::kDoorL; p < car_damage::kPieces; ++p) {
         if (p == car_damage::kMirrorL || p == car_damage::kMirrorR) continue;
         if (!(p <= car_damage::kDoorR ? J.n_door[p - 1] : J.n_piece[p])) continue;
-        const glm::vec3 lo = J.piece_lo[p], hi = J.piece_hi[p], d = hi - lo;
-        glm::vec3 a(0.0f), b(0.0f);
-        switch (p) {
-            case car_damage::kBumperF: a = { lo.x + 0.10f, lo.y + 0.30f * d.y, hi.z - 0.10f }; b = { hi.x - 0.10f, lo.y + 0.70f * d.y, hi.z - 0.02f }; break;
-            case car_damage::kBumperR: a = { lo.x + 0.10f, lo.y + 0.30f * d.y, lo.z + 0.02f }; b = { hi.x - 0.10f, lo.y + 0.70f * d.y, lo.z + 0.10f }; break;
-            case car_damage::kBonnet:  a = { lo.x + 0.06f, lo.y, lo.z + 0.06f }; b = { hi.x - 0.06f, lo.y + 0.03f, hi.z - 0.06f }; break;
-            case car_damage::kDoorL:   a = { hi.x - 0.06f, lo.y + 0.05f, lo.z + 0.05f }; b = { hi.x - 0.02f, lo.y + 0.55f * d.y, hi.z - 0.05f }; break;
-            case car_damage::kBoot:    a = { lo.x + 0.06f, lo.y + 0.05f, lo.z + 0.04f }; b = { hi.x - 0.06f, lo.y + 0.08f, hi.z - 0.08f }; break;      // (the boot's floor / the rear panel's inside)
-            case car_damage::kWingL:   a = { hi.x - 0.05f, lo.y, lo.z + 0.05f }; b = { hi.x - 0.02f, hi.y - 0.02f, hi.z - 0.05f }; break;      // (the inner wing over the wheel)
-            case car_damage::kWingR:   a = { lo.x + 0.02f, lo.y, lo.z + 0.05f }; b = { lo.x + 0.05f, hi.y - 0.02f, hi.z - 0.05f }; break;
-            default:                   a = { lo.x + 0.02f, lo.y + 0.05f, lo.z + 0.05f }; b = { lo.x + 0.06f, lo.y + 0.55f * d.y, hi.z - 0.05f }; break;
-        }
-        a = glm::min(a, b - glm::vec3(0.01f)); 
+        car_inner::In in;
+        in.piece = p; in.lo = J.piece_lo[p]; in.hi = J.piece_hi[p];
+        for (int w = 0; w < 4; ++w) in.wheel[w] = J.wheel_pos[w];
+        in.wheel_r = J.wheel_radius; in.wheel_w = J.wheel_width;
+        const car_inner::Mesh im = car_inner::build(in);
+        if (im.empty()) continue;
         game::LevelMesh lm;
-        auto quad = [&](glm::vec3 q0, glm::vec3 q1, glm::vec3 q2, glm::vec3 q3, glm::vec3 nrm) {
-            if (glm::dot(glm::cross(q1 - q0, q2 - q0), nrm) < 0.0f) std::swap(q1, q3);
-            const uint32_t o = uint32_t(lm.verts.size());
-            for (const glm::vec3& q : { q0, q1, q2, q3 }) { game::LevelVertex v{}; v.p = q; v.n = nrm; v.u = q.x + q.z; v.v = q.y; lm.verts.push_back(v); }
-            lm.idx.insert(lm.idx.end(), { o, o + 1, o + 2, o, o + 2, o + 3 });
-        };
-        quad({ a.x, a.y, a.z }, { b.x, a.y, a.z }, { b.x, b.y, a.z }, { a.x, b.y, a.z }, { 0, 0, -1 });
-        quad({ a.x, a.y, b.z }, { a.x, b.y, b.z }, { b.x, b.y, b.z }, { b.x, a.y, b.z }, { 0, 0, 1 });
-        quad({ a.x, a.y, a.z }, { a.x, b.y, a.z }, { a.x, b.y, b.z }, { a.x, a.y, b.z }, { -1, 0, 0 });
-        quad({ b.x, a.y, a.z }, { b.x, a.y, b.z }, { b.x, b.y, b.z }, { b.x, b.y, a.z }, { 1, 0, 0 });
-        quad({ a.x, a.y, a.z }, { a.x, a.y, b.z }, { b.x, a.y, b.z }, { b.x, a.y, a.z }, { 0, -1, 0 });
-        quad({ a.x, b.y, a.z }, { b.x, b.y, a.z }, { b.x, b.y, b.z }, { a.x, b.y, b.z }, { 0, 1, 0 });
+        glm::vec3 a(1e9f), b(-1e9f);
+        for (size_t i = 0; i < im.p.size(); ++i) {
+            game::LevelVertex v{}; v.p = im.p[i]; v.n = im.n[i]; v.u = im.p[i].x + im.p[i].z; v.v = im.p[i].y;
+            lm.verts.push_back(v); a = glm::min(a, im.p[i]); b = glm::max(b, im.p[i]);
+        }
+        lm.idx = im.idx;
         lm.tex_albedo = lm.tex_normal = -1;
-        lm.tint = lm.fallback = glm::vec3(0.028f, 0.028f, 0.031f);
+        lm.tint = lm.fallback = glm::vec3(0.075f, 0.075f, 0.08f);      // (plain dark steel: dark, but read as metal parts, not a hole)
         lm.relief = 0.0f;
         lm.bmin = a; lm.bmax = b;
         std::vector<CastleMeshGpu> made{ make_mesh_part(lm) };
