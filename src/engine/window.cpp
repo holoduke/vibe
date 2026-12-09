@@ -58,6 +58,12 @@ Window::Window(const WindowConfig& cfg) {
 
     // A player's window is made out of sight and shown once it stands where it should (engine/window_place.h).
     if (cfg.player) glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
+    // A test run's window (not a player's) stays out of sight: it is never shown, so it takes neither the screen nor
+    // the keyboard from whoever is at the PC. It keeps its size, so the picture is drawn as always.
+    // VIBE_TEST_SHOW=1 shows it (to watch a test run).
+    const char* show_env = std::getenv("VIBE_TEST_SHOW");
+    const bool test_hidden = !cfg.player && !(show_env && show_env[0] == '1');
+    if (test_hidden) { glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE); glfwWindowHint(GLFW_FOCUS_ON_SHOW, GLFW_FALSE); }
     window_ = glfwCreateWindow(static_cast<int>(cfg.width), static_cast<int>(cfg.height), cfg.title.c_str(), nullptr, nullptr);
     glfwDefaultWindowHints();
     if (!window_) throw std::runtime_error("glfwCreateWindow failed");
