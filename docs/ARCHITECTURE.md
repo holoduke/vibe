@@ -765,6 +765,8 @@ hooks, tests, known gaps), `architecture.md` the design and status, `performance
   (`people_look` height x0.965 - 1.035), women about 1.65 - the NPC world keeps that size.
   **Changing kBodyEyeHeight means cooking `soldier.qanim` again** (the full line in
   `docs/animation/actions.md`) or the body is not drawn ("its skeleton is not the character mesh's").
+  - (2026-12-09, "Animation round 5": kBodyScale 1.012 - the player a 1.80 m man, his eyes at 1.68 m - and the MetaHumans
+    drawn on the same ruler, engine/mh_people.h drawn_scale. What follows is the round of 2026-12-07.)
   - **The player is smaller than the model** (2026-12-07, the owner: "our head position is too high, we
     should be roughly the same as the other npcs"). Measured with `VIBE_LOG_HEIGHTS=1` (it now also
     averages everybody on their feet within 25 m): the people standing about, posed, have their eyes at
@@ -8549,6 +8551,82 @@ Smudges on the bartender's neck, shoulders and shirt with her head bowed over th
   The dark band under the bust is GONE with the recook (the cook's folds); the shade on the shirt's side under her arm stays
   (the arm's own shade from the lamp over the counter - PEOPLE-10). No tiling or seam in a 25 cm close-up. Pictures
   `build/trshot/peoplelit_recook_talk.png` (top before, bottom after), `peoplelit_recook_bowed.png`, `peoplelit_micro_close.png`.
+
+## Animation round 5 (2026-12-09, agent "anim5"): shot bodies thrown by their reaction clip, small people, arms in the air, the player's height
+
+- **Shot people thrown through the air by their own reaction clip** (`npc_world.cpp kShotFront` / `kShotRun`,
+  `npc_dying_pose`; `npc/hit_physics.h handover_velocity`; the owner: "people still fly through the air when hit by a gun.
+  It's like the ragdoll is pushed hard"). Measured with `VIBE_LOG_RAG_FLY=1` (new: every frame of a body's first 0.6 s - the
+  pelvis over the ground, its distance from where the person stood, its velocity, the body's middle's, the fastest part,
+  the limp pull; and each hand-over's velocities) on six people shot at once (`VIBE_TEST_NPC_KILL`): the PHYSICS threw
+  nobody - the bullet's 3.6 kg m/s, the limp pull (round 4: 0.1 - 1.6 s, at most 1.4 x the chest's weight), the parts'
+  shapes; no pelvis ever rose after the hand-over. But three of the six came over 1.7 - 1.9 m from where they stood with
+  EVERY part at the old 7 m/s cap of the hand-over velocity (5.4 m/s along the ground, 4.2 down). THE CAUSE is in two of
+  the reaction takes (`vibe_animbench <asset> arms =<clip>`, new: the hips every 0.1 s):
+  - `shot_front` - the chest from the front, three shots in four - stands and staggers for 1.2 s, then flings the hips
+    2.2 m back in half a second (6.5 m/s) and drops them 0.85 m in a tenth: the physics took over at 1.63 s, in that
+    flight. Now at **1.15 s**, while the body still staggers (hips 0.82 m up, 0.1 m back, under 1.5 m/s): it falls where it
+    stands.
+  - `shot_run` (shot at a run) begins with the hips **2.72 m** over the ground and travels 5.1 m in 0.6 s - a body dropping
+    out of the air. Not played any more (`ShotClip::play`): the physics at once, with the runner's own speed (as a seated
+    body; `shot_start_velocity`), tumbles him. A new take would be better.
+  The other reactions were looked at the same way and hand over at 1 m/s or less. As a safety net the hand-over's velocity
+  is worked out every frame of the reaction: a step longer than 20 cm in one frame (`kPoseJump`) is a jump of the pose and
+  hands on the frame before's; every part is held to a buckling body's 4.5 m/s (`kHandSpeed`), upward to 1 m/s (`kHandUp`)
+  - was 7 m/s, any way. Test "[hit]" "the hand-over from a reaction ...". `limp_topple` (round 4) is not the cause and is
+  unchanged.
+  Seen (one garden, the same six people shot in both runs): before, the three with `shot_front` came over 1.7 - 1.9 m
+  from where they stood and lay 1.9 - 2.1 m off; after, they come over 0.11 - 0.15 m from it at about 1 m/s and lie
+  0.6 - 0.9 m off; the other three unchanged (0.5 - 0.7 m). Pictures `build/trshot/anim5_ragdoll_before_f1560.png` /
+  `_f1600.png` and `anim5_ragdoll_after_f1560.png` / `_f1600.png` (0.5 and 1.7 s after the shots). NOT seen: somebody shot
+  at a run (no clip now - by the code), on a slope, against a wall.
+- **People drawn on the player's ruler; every one an adult** (`engine/mh_people.h drawn_scale`, `player_body.cpp
+  people_look`; the owner: "some very small people walking near the beach. We should only have adults" and "I find some
+  people relative to us big. Is our head position good?"). A MetaHuman was drawn at its eye height as made / 1.73 of the
+  soldier (whose eye is 1.66 m): the player's own body (the hero, made with his eyes at 1.79 m) was drawn with its eyes at the
+  camera's 1.60 m - so everybody else stood 7.5 % taller than the player against him (a man made as tall as the hero: eyes
+  at 1.72 m), and the cook's shortest woman (etta, eyes made at 1.46 m) was a 1.50 m woman beside 1.87 m men. Now: the
+  player is a 1.80 m man - `game::Player::kBodyScale` 0.964 -> **1.012**, his eyes at **1.68 m** (crouched 1.03) - and a
+  MetaHuman is drawn at its eye height against the player's identity's (`places player`; `kPlayerEyeMade` when its rig is not
+  there) times the player's scale: one made as tall as the player is exactly as tall. Kept to an adult's height:
+  its eyes 1.45 - 1.83 m (`kAdultEyeLo` / `kAdultEyeHi`, a person 1.55 - 1.95 m). The cast now: men 1.68 - 1.82 m (eyes 1.57 - 1.71),
+  women 1.55 - 1.70 m (etta lifted to the floor; she was 1.50). The MakeHuman people (the soldier's size,
+  eyes 1.60 - 1.72) are unchanged. `VIBE_MH_OLD_SIZE=1`: the old sizes. Test "[mhpeople]" "drawn on the player's ruler ...",
+  "[net][player]" the eye at 1.68. No protocol change (the eye is derived from the capsule on each machine - two machines of
+  different versions see each other's eyes 8 cm apart). `VIBE_LOG_HEIGHTS=1` now also names everybody on their feet whose
+  eye is outside 1.45 - 1.83 m (build, identity, dress, outfit, scale, hips, the head joint at rest).
+  Left: one MakeHuman man (the average build 6, in the jacket, scale 0.993) measured with his eyes at 1.44 m standing in a
+  group - 21 cm under his build's 1.65 m at rest; his hips 0.77 m over the feet line (about 0.93 standing): he is POSED low
+  (bent knees, or feet held under the drawn ground), not made small. Not found which (his clip, the feet's ground); not
+  touched. His build at rest is the soldier's height (vibe_skelaudit: every MakeHuman build 1.77 - 1.79 m at scale 1).
+- **No arms up in the air** (the owner: "many NPCs are waving with their arms or pointing in the air. Don't let them do
+  that"). `vibe_animbench <soldier.qanim> arms [filter]` (new): every clip, the highest a wrist comes over its own shoulder
+  and the share of the frames it is more than 5 cm over it. What the people played that raised an arm, and what was done:
+  - the dance floor's takes (`engine/bar_crowd.h kDances`): seven out - `dance_wave_sway`, `dance_disco_point`,
+    `dance_drink_bounce`, `dance_sprinkler`, `dance_arm_wave`, `dance_clap_overhead`, `dance_jump_hands` (a wrist 28 - 51 cm
+    over the shoulder for most of the loop); fourteen are left, the peak's are the kick step and the shuffle. The made-up
+    dance without clips (`engine/beach_party.h dance_phrase`) no longer has its "an arm up" and "both hands up" moves
+    (the DJ keeps his hand up to the crowd one bar in eight).
+  - `look_far` (a hand over the eyes, 30 cm over the shoulder for 79 % of it): only the lifeguard, the spotters and the gate's
+    guard (style 4) still look far; the watchers at a window or a rail (style 7), the startled (Alert) and the ring round a
+    body stand plainly with the look layer turning the head.
+  - an arm that POINTS (`anim/life_layers.cpp`, Gesture::Point): never up - something higher than the shoulder is pointed
+    at along the level, the hand a little under it (`kPointDown`). Half the people at a "wall" spot (the offices, the
+    airfield) pointed at the wall's aim every 6.5 s: they look at it now (style 7; `npc_people.cpp spot_manner`).
+  - kept, because they mean something: the drill's exercises (`ex_jacks`, `ex_warmup`, `ex_lift` - the squad and the
+    volleyball court's warm-up), the marshal's `st_signals`, the reactions to a shot, getting out of a high cab, the bar's
+    keeper at work. The talk code's clips (`grp_talk_a` / `_b`, `grp_listen`, `grp_laugh`) never raise a wrist over the
+    shoulder (-12 cm at most): nothing there to change.
+- **`VIBE_FACE_CAM` on a MetaHuman** (`npc_world.cpp`, the face cam; reported after the sway round: it framed the chest and
+  sometimes missed the person with `VIBE_MH=2`): it carried the SOLDIER's rest eye and head joints through a build's palette
+  rows - the rows map the build's own rest joints. Now it takes the build's joints, as `talk.cpp talk_head_of` (the talk
+  scene's head) and the people's capsules always did; the NPC look-at aims at a fixed height over the agent and reads no rows.
+  Seen: the beach bartender (`VIBE_NPC_CAM=bartender VIBE_FACE_CAM=0.6 VIBE_MH=2`) framed on her face, 1.36 - 1.48 m over her
+  feet as she bends over her work; `[face]` says it every 5 s, and warns when the person has no posed body.
+  Picture `build/trshot/anim5_face_cam_after.png`. Not proven that the sway round is what changed it (no run before it).
+- **Test hooks**: `VIBE_SHOT_FRAMES=<f>,<f>,...` (a picture at each of those frames besides the last, `<shot>_f<f>.png`: a fall
+  frame by frame in one run); `VIBE_NPC_CAM_STAY=1` (with `VIBE_NPC_CAM`: once that person is gone - shot - the eye stays
+  where it was).
 
 ## Animation round 4 (2026-12-09, agent "anim4"): into and out of a high cab, a shot body that ended squatting
 

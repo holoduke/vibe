@@ -256,7 +256,10 @@ struct Dance {
 inline Dance dance_phrase(double b, long phrase, uint32_t who, float e, float size) {
     Dance d;
     const float pick = hash01(who * 31u + uint32_t(phrase & 1023), 13u);
-    d.move = e < 0.5f ? 4 : pick < 0.38f ? 0 : pick < 0.58f ? 1 : pick < 0.72f ? 2 : pick < 0.88f ? 3 : 4;
+    // (2026-12-09, the owner: "many NPCs are waving with their arms or pointing in the air. Don't let them do that": a third
+    //  of the phrases were an arm up pumping or both hands up waving - over the heads of a dance floor that is most of what
+    //  one sees. A dancer's hands stay under the shoulders now: groove, clap, sway. The moves 1 and 2 are the DJ's alone.)
+    d.move = e < 0.5f ? 4 : pick < 0.55f ? 0 : pick < 0.82f ? 3 : 4;
     const float ph = float(b - std::floor(b));                                 // 0 on the beat
     const float two = float(std::sin(b * 3.14159265));                         // a figure over two beats: + right on beat 0.5, - on 1.5
     const float four = float(std::sin(b * 1.5707963));

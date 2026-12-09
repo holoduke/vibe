@@ -54,6 +54,7 @@ thread_local const BuildFitIn* t_build_fit = nullptr;
 // THE METAHUMANS: people_mh's mode (settings; VIBE_MH), and each identity's eye height in metres when its files are there (init_people)
 int   g_mh_mode = 1;
 float g_mh_eye[kMhIds] = {};
+float g_mh_player_eye = mhp::kPlayerEyeMade;      // (the player's own identity's eye as made - "places player": init_people)
 // the cast as people_look reads it (init_people; only written there, before anybody is drawn): who each identity is, whether it loaded
 mhp::Rig g_mh_cast[kMhIds];
 bool     g_mh_live[kMhIds] = {};
@@ -1445,7 +1446,9 @@ PersonLook people_look(uint32_t person, uint8_t dress) {
             L.outfit = mh_outfit_slot(oi);
             L.gear = 0;
             L.hair = true;
-            L.height = L.width = g_mh_eye[k] / 1.73f;            // (the man's eyes at 1.73 m: everybody drawn on the soldier's scale)
+            // (on the player's ruler, an adult: engine/mh_people.h drawn_scale - was eye / 1.73, 7.5 % bigger than the player)
+            static const bool kOldSize = std::getenv("VIBE_MH_OLD_SIZE") != nullptr;      // VIBE_MH_OLD_SIZE=1: MetaHumans drawn at eye / 1.73 of the soldier, as before 2026-12-09 (to compare)
+            L.height = L.width = kOldSize ? g_mh_eye[k] / 1.73f : mhp::drawn_scale(g_mh_eye[k], g_mh_player_eye, game::Player::kBodyScale, game::Player::kBodyEyeHeight);
             L.row[0] = glm::vec4(0.0f, 0.0f, 0.0f, float(g_mh_tile[k]));   // (the identity: its tile of the skin atlas - people.glsl people_mh_surface)
             L.row[1] = glm::vec4(g_mh_cast[k].hair * v.range(0.9f, 1.1f), 1.0f);
             L.row[2] = glm::vec4(kTops[v.pick(10)] * v.range(0.85f, 1.15f), 0.0f);      // (a third colour: a jacket, an over-shirt)
@@ -1631,6 +1634,7 @@ void VulkanEngine::init_people() {
         people_caps::g_mh_girth[k] = P.mh_rig[k].girth;
         g_mh_cast[k] = P.mh_rig[k];
         g_mh_live[k] = true;
+        if ((P.mh_rig[k].places & mhp::kPlayer) && g_mh_eye[k] > 0.0f) g_mh_player_eye = g_mh_eye[k];
         log::infof("[people] MetaHuman %d %s: body %u / %u / %u triangles, head %u, hair %u, %zu extra joints, eyes at %.2f m", k, who.c_str() + 3,
                    P.bodies[b][kOutfitTee][0].index_count / 3, P.bodies[b][kOutfitTee][1].index_count / 3, P.bodies[b][kOutfitTee][2].index_count / 3,
                    P.mh_head[k][0].index_count / 3, P.mh_hair[k][0].index_count / 3, P.mh_rig[k].extras.size(), double(g_mh_eye[k]));

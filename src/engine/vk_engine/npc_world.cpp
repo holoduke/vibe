@@ -730,14 +730,22 @@ static carry::Shown g_carry_shown[kNpcBodies];      // (per shown body: npc_pose
 // and lets it fall on whatever is there. `hand`: seconds into the clip at which the hips have
 // begun to drop (from the take's own numbers; the clips are cut to begin at the reaction).
 namespace {
-struct ShotClip { const char* name; float hand; };
-const ShotClip kShotFront = { "shot_front", 1.63f };      // staggers back, collapses on the back
+// (2026-12-09, the owner: "people still fly through the air when hit by a gun"; vibe_animbench <asset> arms =<clip>: the
+//  hips every 0.1 s.) Two takes carry the body through the air, and the physics took it over in that flight:
+//    shot_front  (the chest from the front: three shots in four) stands and staggers for 1.2 s, then flings the hips 2.2 m
+//                back in half a second (6.5 m/s) and drops them 0.85 m in a tenth (1.6 - 1.7 s): handed over at 1.63, in
+//                mid-flight - a body thrown back by one bullet. Now at 1.15 s, while it still staggers (the hips 0.82 m up,
+//                0.1 m back, under 1.5 m/s): the physics lets it fall where it stands.
+//    shot_run    begins with the hips 2.72 m over the ground and goes 5.1 m in 0.6 s, falling from that height: no clip
+//                (`play` false) - the physics at once, with the runner's own speed (shot_start_velocity), tumbles him.
+struct ShotClip { const char* name; float hand; bool play = true; };
+const ShotClip kShotFront = { "shot_front", 1.15f };      // staggers back, collapses on the back (was 1.63: above)
 const ShotClip kShotGut   = { "shot_gut",   1.07f };      // doubles over, to the knees, forward
 const ShotClip kShotSpin  = { "shot_spin",  1.00f };      // spun round by a shoulder hit
 const ShotClip kShotBack  = { "shot_back",  0.73f };      // thrown forward on the face
 const ShotClip kShotHead  = { "shot_head",  0.63f };      // limp at once, straight down
 const ShotClip kShotLeg   = { "shot_leg",   0.77f };      // the leg gives way, down sideways
-const ShotClip kShotRun   = { "shot_run",   0.43f };      // trips at a run, tumbles
+const ShotClip kShotRun   = { "shot_run",   0.43f, false };      // trips at a run, tumbles (not played: above)
 const ShotClip kShotWalk  = { "shot_walk",  1.30f };      // stops, staggers, collapses
 // (2026-11-27, vibe_prompts/shot2.txt: shot_knees s37 frames 28 - 96, shot_side s11 frames 36 - 88)
 const ShotClip kShotKnees = { "shot_knees", 1.80f };      // the knees buckle, a moment kneeling, then forward on the face
@@ -832,15 +840,26 @@ void VulkanEngine::npc_dying_pose(float dt) {
             float best = 1e9f;
             for (int k = 0; k < kCorpseParts; ++k) { const float dd = glm::distance(now[k], d.hit_pos); if (dd < best) { best = dd; d.hit_part = k; } }
         }
-        if (d.t >= d.hand || !have) {
-            // The physics' from here: every part goes on as the clip moved it (no faster than a
-            // falling body moves), and the shot itself adds nothing - the reaction was the clip.
-            glm::vec3 vel[kCorpseParts];
+        // Each part's velocity, every frame: a step longer than a body moves in a frame is a jump of the pose and hands on the
+        // frame before's; upward and in all no faster than a body that buckles (npc/hit_physics.h handover_velocity - was
+        // (now - prev) / dt capped at 7 m/s: a pose that jumped in the last frame threw every part at the cap).
+        glm::vec3 vel[kCorpseParts];
+        {
+            int jumps = 0;
             for (int k = 0; k < kCorpseParts; ++k) {
-                vel[k] = d.have_prev && have ? (now[k] - d.parts_prev[k]) / dt : glm::vec3(0.0f);
-                const float sp = glm::length(vel[k]);
-                if (sp > 7.0f) vel[k] *= 7.0f / sp;
+                bool j = false;
+                vel[k] = d.have_prev && have ? hit::handover_velocity(now[k], d.parts_prev[k], dt, d.vel_prev[k], d.have_vel, &j) : glm::vec3(0.0f);
+                jumps += j;
             }
+            static const bool log_fly = std::getenv("VIBE_LOG_RAG_FLY") != nullptr;
+            if (jumps && log_fly)
+                log::warnf("[rag-fly] the reaction's pose jumped: %d of %d parts moved more than %.0f cm in one frame, %.2f s into %s (lod %d, dt %.3f), the pelvis %.2f m",
+                           jumps, kCorpseParts, double(hit::kPoseJump * 100.0f), double(d.t), rtm.clip(d.clip).name.c_str(), int(d.av.lod), double(dt), double(glm::distance(now[0], d.parts_prev[0])));
+            if (d.have_prev && have && !jumps) { for (int k = 0; k < kCorpseParts; ++k) d.vel_prev[k] = vel[k]; d.have_vel = true; }
+        }
+        if (d.t >= d.hand || !have) {
+            // The physics' from here: every part goes on as the clip moved it (as above), and the shot itself adds nothing -
+            // the reaction was the clip.
             glm::mat4 vi = d.view_inv;
             if (have) vi[3] = glm::vec4(now[2], 1.0f);        // (the head, where it is now)
             // (and the shot's own push, on the part it struck as that part is now: the fall goes on the way it was driven)
@@ -1409,6 +1428,16 @@ void VulkanEngine::npc_tick(float dt) {
             }
         }
     }
+    // VIBE_SHOT_FRAMES=<f>,<f>,...: a picture at each of those frames besides the --screenshot one - <shot>_f<f>.png (a fall,
+    // frame by frame, in one run)
+    if (static const char* sf = std::getenv("VIBE_SHOT_FRAMES"); sf && !opts_.screenshot_path.empty()) {
+        for (const char* q = sf; q && *q; q = std::strchr(q, ','), q = q ? q + 1 : q)
+            if (std::atoi(q) == int(frame_number_)) {
+                const std::string& p = opts_.screenshot_path;
+                const size_t dot = p.rfind('.');
+                pending_screenshot_path_ = p.substr(0, dot) + "_f" + std::to_string(frame_number_) + (dot == std::string::npos ? std::string(".png") : p.substr(dot));
+            }
+    }
     // VIBE_TEST_CAR_KILL=<frame>: at that frame the car being driven nearest the eye is wrecked where it
     // is - tests of how the others get past it (npc/commute.cpp PASSING WHAT STANDS FOR GOOD).
     if (static const int ck = std::getenv("VIBE_TEST_CAR_KILL") ? std::atoi(std::getenv("VIBE_TEST_CAR_KILL")) : -1; ck >= 0 && int(frame_number_) == ck && npc_ && !npc_->replica()) {
@@ -1480,7 +1509,11 @@ void VulkanEngine::npc_tick(float dt) {
             if (w.rfind("walk", 0) == 0) return v.pose == npc::Pose::Walk && std::abs(v.speed) > 0.3f && (w.size() == 4 || int(v.look % 8) == std::atoi(w.c_str() + 4));
             return false;
         };
-        if (held < 0 || size_t(held) >= npc_views_.size() || !fits(npc_views_[size_t(held)])) {
+        // VIBE_NPC_CAM_STAY=1: once that person is gone (shot: VIBE_TEST_NPC_KILL) the eye stays where it was - no jump to another
+        static bool had_one = false;
+        static const bool cam_stay = std::getenv("VIBE_NPC_CAM_STAY") != nullptr;
+        if (cam_stay && had_one && (held < 0 || size_t(held) >= npc_views_.size() || !fits(npc_views_[size_t(held)]))) held = -1;
+        else if (held < 0 || size_t(held) >= npc_views_.size() || !fits(npc_views_[size_t(held)])) {
             held = -1; float bd = 1e18f;
             for (size_t i = 0; i < npc_views_.size(); ++i) {
                 if (!fits(npc_views_[i])) continue;
@@ -1493,6 +1526,7 @@ void VulkanEngine::npc_tick(float dt) {
             }
         }
         if (held >= 0) {
+            had_one = true;
             const npc::View& v = npc_views_[size_t(held)];
             const bool sits = v.kind == npc::Kind::Person && v.pose == npc::Pose::Sit;
             glm::vec3 feet = v.pos;
@@ -1512,17 +1546,22 @@ void VulkanEngine::npc_tick(float dt) {
                     fa += step * float(std::max(int(frame_number_) - from, 0) / std::max(every, 1));
                 }
                 const int hb = body_bone("Head"), el = body_bone("LeftEye"), er = body_bone("RightEye");
+                bool face_found = false;
                 for (const MpAvatar& av : npc_bodies_) {
                     if (av.id != uint32_t(v.id) + 1u || av.pose_rows.size() < body_bones_.size() * 3 || hb < 0 || el < 0 || er < 0) continue;
                     const PersonLook lk = people_look(av.person, av.dress);
                     const glm::mat4 M = av.model * glm::scale(glm::mat4(1.0f), glm::vec3(lk.width, lk.height, lk.width));
+                    // (the rows carry THIS BODY's rest pose - a build's own joints, as talk.cpp talk_head_of: 2026-12-09, a MetaHuman's
+                    //  eyes were taken from the soldier's rest joints)
+                    const bool built = av.build > 0 && av.build < kPeopleBuilds && people_ && people_->build_joints[av.build].size() > size_t(std::max({ hb, el, er }));
+                    auto rest_of = [&](int bone) { return built ? people_->build_joints[av.build][size_t(bone)] : body_bones_[size_t(bone)].head; };
                     auto posed = [&](int bone, glm::vec3 p) {      // (a rest-pose point carried by a bone's palette rows, then into the world)
                         const glm::vec4* r = &av.pose_rows[size_t(bone) * 3];
                         const glm::vec4 q(p, 1.0f);
                         return glm::vec3(M * glm::vec4(glm::dot(r[0], q), glm::dot(r[1], q), glm::dot(r[2], q), 1.0f));
                     };
-                    const glm::vec3 eyes = 0.5f * (posed(el, body_bones_[size_t(el)].head) + posed(er, body_bones_[size_t(er)].head));
-                    const glm::vec3 hp = body_bones_[size_t(hb)].head;
+                    const glm::vec3 eyes = 0.5f * (posed(el, rest_of(el)) + posed(er, rest_of(er)));
+                    const glm::vec3 hp = rest_of(hb);
                     // (the face looks toward -z in the rest pose - cube_skin.vert; its up is +y)
                     // (level: the head's facing on the ground plane - a head bent over the counter put the eye under the chin)
                     glm::vec3 fwd = posed(hb, hp + glm::vec3(0.0f, 0.0f, -0.1f)) - posed(hb, hp);
@@ -1535,10 +1574,11 @@ void VulkanEngine::npc_tick(float dt) {
                     eye = target + (fwd * std::cos(ra) + side * std::sin(ra)) * fd + glm::vec3(0.0f, fu, 0.0f);
                     d = glm::normalize(target - eye);
                     fly_mode_ = true;
-                    static bool said = false;
-                    if (!said) { said = true; log::infof("[face] face cam on person %u: face at (%.2f, %.2f, %.2f) looking (%.2f, %.2f, %.2f)", av.id - 1u, target.x, target.y, target.z, fwd.x, fwd.y, fwd.z); }
+                    face_found = true;
+                    if (frame_number_ % 300 == 0) log::infof("[face] face cam on person %u (build %d): face at (%.2f, %.2f, %.2f), %.2f m over its feet, looking (%.2f, %.2f, %.2f)", av.id - 1u, int(av.build), target.x, target.y, target.z, double(target.y - av.model[3].y), fwd.x, fwd.y, fwd.z);      // (every 5 s)
                     break;
                 }
+                if (!face_found && frame_number_ % 300 == 0) log::warnf("[face] face cam: person %d has no posed body drawn - the eye stays at VIBE_NPC_CAM's", int(v.id));
             }
             player_.position = eye - (player_.eye_position() - player_.position);
             player_.velocity = glm::vec3(0.0f);
@@ -1865,7 +1905,7 @@ void VulkanEngine::npc_pose(float dt) {
                 //  the pad's people: the arm, the hands and the head are the life layers', the body
                 //  stands some way of its own or plainly)
                 static const char* kTalkStand[4] = { nullptr, "look_hips", nullptr, "look_crossed" };
-                static const char* kWatchStand[4] = { "look_far", "look_hips", nullptr, "look_crossed" };
+                static const char* kWatchStand[4] = { nullptr, "look_hips", nullptr, "look_crossed" };      // (2026-12-09: was look_far first - a hand up over the eyes, 30 cm over the shoulder, at a window or a rail a few metres off: "waving in the air". look_far is the lifeguard's, the spotters' and the gate guard's alone - style 4)
                 loop_nm = v.style == 5 ? nullptr : v.style == 6 ? kTalkStand[v.id & 3] : v.style == 7 ? kWatchStand[v.id & 3] : kLook[v.style % 5][v.id & 1];
                 if (!have(loop_nm)) loop_nm = v.style >= 5 ? nullptr : kLook[v.style % 5][0];
                 // Physical training (style 8, the "drill" spots): the whole squad does the same
@@ -1938,14 +1978,14 @@ void VulkanEngine::npc_pose(float dt) {
                 // (below), the scared clip over the upper body - the hands to the head; round a body: looking,
                 // at a phone, down on a knee (wk_plant: one knee to the ground), shaken (st_upset).
                 switch (npc::mood_of(v.mood)) {
-                case npc::Mood::Alert: loop_nm = npc::manner_of(v.mood) == 1 && have("st_scared") ? "st_scared" : "look_far"; break;
+                case npc::Mood::Alert: loop_nm = npc::manner_of(v.mood) == 1 && have("st_scared") ? "st_scared" : nullptr; break;      // (the look layer turns the head to the sound; no hand over the eyes)
                 case npc::Mood::Hide: loop_nm = nullptr; break;
                 case npc::Mood::Gather: {
                     const uint8_t mn = npc::manner_of(v.mood);
-                    if (mn == npc::kRingKneel) loop_nm = have("wk_plant") ? "wk_plant" : "look_far";
+                    if (mn == npc::kRingKneel) loop_nm = have("wk_plant") ? "wk_plant" : nullptr;
                     else if (mn == npc::kRingUpset) loop_nm = have("st_upset") ? "st_upset" : have("st_sad") ? "st_sad" : nullptr;
                     else if (mn == npc::kRingPhone) loop_nm = have("st_phone_dial") ? "st_phone_dial" : "look_phone";
-                    else if (mn == npc::kRingWatch) loop_nm = have("look_far") ? "look_far" : nullptr;
+                    else if (mn == npc::kRingWatch) loop_nm = nullptr;      // (looking at the body on the ground: the look layer - was look_far, a hand over the eyes at 3 m)
                     else loop_nm = nullptr;          // (pointing: the arm is the life layers', at View::aim)
                     break; }
                 default: break;
@@ -2968,7 +3008,7 @@ void VulkanEngine::npc_pose(float dt) {
             const ShotClip& sc = *pick.clip;
             static const bool no_death_clips = std::getenv("VIBE_NO_DEATH_CLIPS") != nullptr;
             // (struck by a car or thrown by a blast - car_hits.cpp: no reaction of its own, the physics' at once)
-            const int clip = (r.in.seated || r.in.action_warp || no_death_clips || a.hit_kind != 0) ? -1 : anim_set_.runtime->find_clip(sc.name);
+            const int clip = (r.in.seated || r.in.action_warp || no_death_clips || a.hit_kind != 0 || !sc.play) ? -1 : anim_set_.runtime->find_clip(sc.name);
             if (clip < 0) {
                 // (shot in a car that drives: the body goes on at the car's speed - npc_hit put it in dying_st)
                 // (not in one: what he moves at on his own - a warp's velocity is not the body's: npc/hit_physics.h shot_start_velocity)

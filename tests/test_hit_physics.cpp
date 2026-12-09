@@ -281,3 +281,29 @@ TEST_CASE("the guard: a car that could not have stopped strikes; one that creeps
         REQUIRE(st.empty());
     }
 }
+
+TEST_CASE("the hand-over from a reaction: a pose that jumps is no velocity, nothing goes up or fast", "[hit]") {
+    const float dt = 1.0f / 60.0f;
+    // a part that falls 5 cm in a frame: 3 m/s down, as it went
+    glm::vec3 v = hit::handover_velocity(glm::vec3(0.0f, 0.95f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f), dt, glm::vec3(0.0f), false);
+    CHECK(std::abs(v.y + 3.0f) < 1e-3f);
+    // the pose jumped 1.5 m along the ground and 0.3 m up in its last frame: the frame before's velocity, not 90 m/s
+    bool jumped = false;
+    const glm::vec3 before(0.4f, -1.2f, 0.1f);
+    v = hit::handover_velocity(glm::vec3(1.5f, 1.3f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f), dt, before, true, &jumped);
+    CHECK(jumped);
+    CHECK(glm::length(v - before) < 1e-4f);
+    v = hit::handover_velocity(glm::vec3(1.5f, 1.3f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f), dt, before, false);
+    CHECK(glm::length(v) < 1e-6f);                                   // (no frame before: it falls from rest)
+    // a fast step that is no jump: held to a buckling body's speed, and never thrown up
+    v = hit::handover_velocity(glm::vec3(0.12f, 1.1f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f), dt, glm::vec3(0.0f), false);
+    CHECK(v.y <= hit::kHandUp + 1e-4f);
+    CHECK(glm::length(v) <= hit::kHandSpeed + 1e-4f);
+    for (int i = 0; i < 200; ++i) {          // any step under a jump
+        const float a = float(i) * 0.37f, b = float(i) * 0.11f;
+        const glm::vec3 s = glm::vec3(std::cos(a) * std::cos(b), std::sin(b), std::sin(a) * std::cos(b)) * (hit::kPoseJump * float(i % 10) / 10.0f);
+        const glm::vec3 w = hit::handover_velocity(s, glm::vec3(0.0f), dt, glm::vec3(0.0f, 9.0f, 0.0f), true);
+        CHECK(w.y <= hit::kHandUp + 1e-4f);
+        CHECK(glm::length(w) <= hit::kHandSpeed + 1e-4f);
+    }
+}

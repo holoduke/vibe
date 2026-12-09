@@ -93,6 +93,27 @@ inline bool car_at_body(glm::vec3 car, float yaw, float half_len, float half_wid
     return std::abs(f) <= half_len + margin && std::abs(s) <= half_wid + margin;
 }
 
+// THE HAND-OVER FROM THE REACTION CLIP (2026-12-09, the owner: "people still fly through the air when hit by a gun. It's
+// like the ragdoll is pushed hard"). The physics takes a shot body over from its reaction clip with each part's velocity
+// worked out from two poses a frame apart. Measured (VIBE_LOG_RAG_FLY, six people shot in one run): three of six came
+// over with EVERY part at the old 7 m/s cap - a pose that jumped in its last frame (1.7 - 1.9 m from where they stood),
+// read as a velocity: 5.4 m/s along the ground and 4.2 m/s down; the same on the way up is a body thrown into the air.
+// A body that buckles from standing moves its parts at 1 - 4 m/s (the head falling from 1.7 m: at most 4.5 m/s when it
+// strikes), and never upward by more than a sag rebounding. So: a step of a part longer than kPoseJump in one frame is a
+// jump of the pose, not a motion - the frame before's velocity is used; and every part is held to kHandSpeed, upward to
+// kHandUp. No engine: tests/test_hit_physics.cpp ([hit]).
+constexpr float kPoseJump = 0.20f;          // m in one frame: more is a jump of the pose (12 m/s at 60 frames a second)
+constexpr float kHandSpeed = 4.5f;          // m/s: a part handed over from a reaction, at most
+constexpr float kHandUp = 1.0f;             // m/s upward, at most
+inline glm::vec3 handover_velocity(glm::vec3 now, glm::vec3 prev, float dt, glm::vec3 last_velocity, bool have_last, bool* jumped = nullptr) {
+    const glm::vec3 step = now - prev;
+    const bool jump = glm::dot(step, step) > kPoseJump * kPoseJump;
+    if (jumped) *jumped = jump;
+    glm::vec3 v = jump ? (have_last ? last_velocity : glm::vec3(0.0f)) : step / std::max(dt, 1e-4f);
+    v.y = std::min(v.y, kHandUp);
+    return limit_speed(v, kHandSpeed);
+}
+
 // ---------------------------------------------------------------- a car
 constexpr float kCarRestitution = 0.1f;     // a body on sheet metal hardly bounces
 constexpr float kBumpSpeed = 0.5f;          // m/s: under it nothing happened (a touch)

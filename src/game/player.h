@@ -90,9 +90,14 @@ struct Player {
     // eyes at about 1.60 m (VIBE_LOG_HEIGHTS), the player's camera was at 1.66. The player's body - first
     // person, third person, and the copy the others see - is drawn this much smaller (its model matrix
     // carries the scale: net_anim.h player_body_frame), so its eyes are where its camera is.
-    static constexpr float kBodyScale = 0.964f;
-    // From AABB center, standing: the eye 1.60 m above the feet (kBodyEyeHeight x kBodyScale).
-    // (2026-12-01 .. 12-07 it was 0.76, an eye at 1.66 m; before that 0.7.)
+    // (2026-12-09, the owner: "I find some people relative to us big. Is our head position good?"): 0.964 put the
+    // camera at 1.60 m - the eyes of a 1.71 m man - while the people about were drawn against the soldier's 1.66 m eye,
+    // 7.5 % bigger than the player's own body (a MetaHuman as tall as the player's identity had its eyes at 1.72). Now
+    // the player stands as a 1.80 m man, his eyes at 1.68 m, and every MetaHuman is drawn on the same ruler
+    // (engine/mh_people.h drawn_scale): somebody made as tall as the player's identity is exactly as tall as he is.
+    static constexpr float kBodyScale = 1.012f;
+    // From AABB center, standing: the eye 1.68 m above the feet (kBodyEyeHeight x kBodyScale).
+    // (2026-12-07 .. 12-09 0.70, an eye at 1.60 m; 2026-12-01 .. 12-07 it was 0.76, an eye at 1.66 m; before that 0.7.)
     static constexpr float kEyeOffsetStand = kBodyEyeHeight * kBodyScale - 0.9f;
     // Crouched: the eye 0.98 m above the feet, the same crouch on the smaller body (2026-12-01: was
     // -0.5, an eye 0.40 m up - a prone eye on a body that crouches: the animation had to push the

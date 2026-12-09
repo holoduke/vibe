@@ -482,7 +482,7 @@ TEST_CASE("the beach bar's dance: on the beat, each person in a way of his own, 
             CHECK(std::abs(d.sway) <= 0.16f);                       // he stays on his own spot: the spots are a metre apart
             CHECK(std::abs(d.turn) <= 0.5f); CHECK(std::abs(d.twist) <= 0.65f);
             for (int h = 0; h < 2; ++h) {
-                CHECK(d.hand[h][1] > 0.75f); CHECK(d.hand[h][1] < 2.2f);
+                CHECK(d.hand[h][1] > 0.75f); CHECK(d.hand[h][1] < 1.36f);      // (no hand over the shoulders - about 1.42 m in the animator's model: 2026-12-09)
                 CHECK(d.hand[h][2] < -0.08f);                       // hands before the body
                 CHECK(std::abs(d.hand[h][0]) < 0.75f);
             }

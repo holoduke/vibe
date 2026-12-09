@@ -24,6 +24,7 @@ namespace vibe::anim {
 namespace {
 
 constexpr float kPi = 3.14159265f;
+constexpr float kPointDown = 0.12f;      // Gesture::Point: the arm at least this far (sin) under the level - never up into the air
 const glm::vec3 kX(1.0f, 0.0f, 0.0f), kY(0.0f, 1.0f, 0.0f), kZ(0.0f, 0.0f, 1.0f);
 
 float smooth01(float x) { x = std::clamp(x, 0.0f, 1.0f); return x * x * (3.0f - 2.0f * x); }
@@ -345,7 +346,16 @@ void CharacterAnimator::gesture_layer(const CharacterAnimationInput& in, float d
         //  "this here" - and the head goes with it)
         const glm::vec3 to = in.gesture_at - shoulder;
         const float len = glm::length(to);
-        const glm::vec3 dir = len > 1e-3f ? to / len : B * glm::vec3(0.0f, 0.0f, -1.0f);
+        glm::vec3 dir = len > 1e-3f ? to / len : B * glm::vec3(0.0f, 0.0f, -1.0f);
+        // (never up into the air - 2026-12-09, the owner: "pointing in the air. Don't let them do that": something higher
+        //  than the shoulder is pointed at along the level, the hand a little under the shoulder)
+        if (dir.y > -kPointDown) {
+            const glm::vec2 h(dir.x, dir.z);
+            const float hl = glm::length(h);
+            const glm::vec2 hd = hl > 1e-4f ? h / hl : glm::vec2(0.0f, -1.0f);
+            const float c = std::sqrt(1.0f - kPointDown * kPointDown);
+            dir = glm::vec3(hd.x * c, -kPointDown, hd.y * c);
+        }
         target = shoulder + dir * 0.54f + glm::vec3(0.0f, 0.012f * std::sin(t * 6.5f), 0.0f) + B * glm::vec3(0.010f * std::sin(t * 4.1f), 0.0f, 0.0f);
         pole = B * glm::vec3(sx * 0.7f, -0.9f, 0.2f);
         curl = 1.25f;                                            // (a fist, but for the first finger: below)

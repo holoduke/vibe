@@ -35,7 +35,11 @@ inline float hash01(uint32_t k, uint32_t salt) {
 }
 
 // ------------------------------------------------------------------ the dances
-// level: 0 calm (warm-up, closing), 1 a groove, 2 the peak (jumps, arms up).
+// level: 0 calm (warm-up, closing), 1 a groove, 2 the peak (kicks, shuffles).
+// (2026-12-09, the owner: "many NPCs are waving with their arms or pointing in the air. Don't let them do that": seven takes
+//  out - dance_wave_sway, dance_disco_point, dance_drink_bounce, dance_sprinkler, dance_arm_wave, dance_clap_overhead,
+//  dance_jump_hands: a wrist 28 - 51 cm over its shoulder for most of the loop - vibe_animbench <asset> arms. They are still
+//  cooked: a dance floor that wants them back puts them here again.)
 // bpm: the pace the take was made at (the cook's log: vibe_animcook ... --dance); beats: the loop's length.
 struct DanceClip { const char* name; float bpm; int beats; int level; };
 constexpr float kClipBeat = 0.5f;            // seconds of clip a beat (the cook's ref_bpm 120)
@@ -51,18 +55,11 @@ constexpr DanceClip kDances[] = {
     { "dance_slow_sway",       79.1f, 4, 0 },
     { "dance_step_touch",      70.6f, 2, 0 },
     { "dance_two_step",        73.5f, 2, 0 },
-    { "dance_wave_sway",       75.0f, 2, 0 },
     { "dance_arm_roll",       130.9f, 4, 1 },
-    { "dance_disco_point",     81.4f, 8, 1 },
-    { "dance_drink_bounce",    97.3f, 4, 1 },
     { "dance_shimmy",          70.6f, 2, 1 },
     { "dance_side_clap",       90.6f, 8, 1 },
     { "dance_spin",           122.0f, 4, 1 },
-    { "dance_sprinkler",       72.0f, 2, 1 },
     { "dance_twist",           83.7f, 4, 1 },
-    { "dance_arm_wave",        88.9f, 4, 2 },
-    { "dance_clap_overhead",   87.8f, 4, 2 },
-    { "dance_jump_hands",     135.8f, 4, 2 },
     { "dance_kick_step",       75.0f, 2, 2 },
     { "dance_shuffle",         88.9f, 4, 2 },
 };

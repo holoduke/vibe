@@ -14,6 +14,8 @@
 //   rigid     with A (the metacarpals, with the hand)
 // No Vulkan, no engine: tests/test_mh_people.cpp.
 
+#include <algorithm>
+
 #include <glm/glm.hpp>
 #include <glm/gtc/quaternion.hpp>
 
@@ -79,6 +81,22 @@ struct Rig {
     std::vector<glm::vec3> tint[3];   // "tint top|bottom|third r g b ...": the colours its tinted garments come in (the cook, by garment), linear
     bool  ok = false;
 };
+
+// HOW TALL A METAHUMAN IS DRAWN (2026-12-09; the owner: "some very small people near the beach - we should only have adults"
+// and "I find some people relative to us big. Is our head position good?"). A MetaHuman's files are at the soldier's size
+// (its eyes at the model's eye, kBodyEyeHeight); the scale it is drawn at is that of its eye height as made against the
+// player's own identity's (`player_eye_m`, the hero's 1.79 m), times the player's body scale (`player_scale`,
+// game::Player::kBodyScale): one ruler for the player and everybody else - an NPC made as tall as the player's body is
+// drawn exactly as tall. Kept to an adult's height: the eye `model_eye` x scale within kAdultEyeLo .. kAdultEyeHi metres
+// (a person about 1.55 - 1.95 m tall). Was eye_m / 1.73 against the soldier's 1.66 m eye: everybody 7.5 % bigger than
+// the player, and a cook whose body came out short (etta: eyes at 1.46 m) a 1.50 m woman.
+constexpr float kAdultEyeLo = 1.45f, kAdultEyeHi = 1.83f;
+constexpr float kPlayerEyeMade = 1.7927f;      // the player's identity's (mh_hero.rig eye_m): used when that rig is not loaded
+inline float drawn_scale(float eye_m, float player_eye_m, float player_scale, float model_eye) {
+    if (eye_m <= 0.0f || player_eye_m <= 0.0f || model_eye <= 0.0f) return 1.0f;
+    const float s = eye_m / player_eye_m * player_scale;
+    return std::clamp(s, kAdultEyeLo / model_eye, kAdultEyeHi / model_eye);
+}
 
 // The cook's .rig text: "mhrig 1", "eye_m <m>", "extra <row> <kind> <a> <b> <t> <name>", and the cast's "sex m|f",
 // "places <words>", "hair <r> <g> <b>", "girth <g>", "tint <top|bottom|third> <r g b>..." (other lines ignored).

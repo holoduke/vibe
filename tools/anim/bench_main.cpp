@@ -1349,9 +1349,65 @@ int limits_cost(const anim::AnimationSet& set) {
     return 0;
 }
 
+// ARMS OVER THE SHOULDERS (vibe_animbench <asset> arms [filter]; 2026-12-09, the owner: "many NPCs are waving with their arms
+// or pointing in the air"): every clip, the highest a wrist comes over its own shoulder joint (cm) and the share of the clip's
+// frames a wrist is more than 5 cm over it - the clips that raise an arm, for the NPC choice lists (npc_world.cpp).
+int arms_table(const anim::AnimationSet& set, const char* filter) {
+    const anim::IAnimationRuntime& rt = *set.runtime;
+    const anim::SkeletonDef& sk = rt.skeleton();
+    const int J = sk.size();
+    auto find = [&](const char* n) { for (int j = 0; j < J; ++j) if (sk.names[size_t(j)] == n) return j; return -1; };
+    const int sh[2] = { find("LeftArm"), find("RightArm") }, wr[2] = { find("LeftHand"), find("RightHand") };
+    if (sh[0] < 0 || sh[1] < 0 || wr[0] < 0 || wr[1] < 0) { std::fprintf(stderr, "no arm joints\n"); return 1; }
+    auto ctx = rt.create_context(1);
+    std::vector<anim::Transform> local(static_cast<size_t>(J));
+    std::vector<glm::mat4> model(static_cast<size_t>(J));
+    struct Row { std::string name; float top_cm; float share; };
+    std::vector<Row> rows;
+    for (int c = 0; c < rt.num_clips(); ++c) {
+        const anim::ClipInfo& ci = rt.clip(c);
+        if (filter && (filter[0] == '=' ? ci.name != filter + 1 : ci.name.find(filter) == std::string::npos)) continue;
+        const int F = std::max(2, int(std::lround(ci.duration * ci.sample_rate)) + 1);
+        float top = -1e9f; int over = 0;
+        float hip_hi = -1e9f, hip_lo = 1e9f, hip_v = 0.0f, hip_vup = 0.0f; glm::vec3 hp0(0.0f), hprev(0.0f); float go = 0.0f;
+        const int hips = find("Hips");
+        for (int f = 0; f < F; ++f) {
+            rt.sample(*ctx, 0, c, std::min(float(f) / ci.sample_rate, ci.duration), local);
+            rt.local_to_model(*ctx, local, model);
+            if (hips >= 0 && filter) {      // (with a filter: the hips too - how high, how far, how fast: the shot reactions)
+                const glm::vec3 h(model[size_t(hips)][3]);
+                if (f == 0) hp0 = h;
+                else { const glm::vec3 d = (h - hprev) * ci.sample_rate; hip_v = std::max(hip_v, glm::length(d)); hip_vup = std::max(hip_vup, d.y); }
+                if (filter[0] == '=' && f % std::max(1, int(ci.sample_rate * 0.1f)) == 0)      // ("=name": that clip's hips every 0.1 s)
+                    std::printf("  %s %.2f s: hips (%+.2f %.2f %+.2f)\n", ci.name.c_str(), double(float(f) / ci.sample_rate), double(h.x - hp0.x), double(h.y), double(h.z - hp0.z));
+                hprev = h; hip_hi = std::max(hip_hi, h.y); hip_lo = std::min(hip_lo, h.y);
+                go = std::max(go, glm::length(glm::vec2(h.x - hp0.x, h.z - hp0.z)));
+            }
+            float hi = -1e9f;
+            for (int s = 0; s < 2; ++s) hi = std::max(hi, model[size_t(wr[s])][3].y - model[size_t(sh[s])][3].y);
+            top = std::max(top, hi);
+            over += hi > 0.05f;
+        }
+        rows.push_back({ ci.name, top * 100.0f, float(over) / float(F) });
+        if (hips >= 0 && filter)
+            std::printf("%s: %.2f s, hips %.2f .. %.2f m (start %.2f), at most %.2f m along the ground from the start, fastest %.1f m/s, up %.1f m/s\n", ci.name.c_str(), double(ci.duration),
+                        double(hip_lo), double(hip_hi), double(hp0.y), double(go), double(hip_v), double(hip_vup));
+    }
+    std::sort(rows.begin(), rows.end(), [](const Row& a, const Row& b) { return a.top_cm > b.top_cm; });
+    std::printf("| clip | wrist over its shoulder, most (cm) | frames with a wrist > 5 cm over it (%%) |\n|---|---:|---:|\n");
+    for (const Row& r : rows) std::printf("| %s | %.0f | %.0f |\n", r.name.c_str(), double(r.top_cm), double(r.share * 100.0f));
+    return 0;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
+    if (argc > 2 && std::string(argv[2]) == "arms") {
+        anim::AnimationSet sset;
+        std::string swhy;
+        if (!sset.load(argv[1], &swhy)) { std::fprintf(stderr, "%s: %s\n", argv[1], swhy.c_str()); return 1; }
+        return arms_table(sset, argc > 3 ? argv[3] : nullptr);
+    }
     if (argc > 2 && std::string(argv[2]) == "twist") {
         anim::AnimationSet sset;
         std::string swhy;

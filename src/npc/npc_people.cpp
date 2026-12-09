@@ -37,7 +37,7 @@ int World::Impl::free_in_zone(std::vector<Place>& v, const char* kind, uint8_t z
 void World::Impl::spot_manner(const Place& pl, Task& st, Rng& r) {
     if (pl.kind == "tech") { st.pose = Pose::Work; st.style = 0; }
     else if (pl.kind == "point") st.style = 5;
-    else if (pl.kind == "wall") st.style = r.chance(0.5f) ? 5 : 7;
+    else if (pl.kind == "wall") { (void)r.chance(0.5f); st.style = 7; }       // (2026-12-09: was half of them style 5 - an arm that points at the wall's aim every 6.5 s, into the air: "pointing in the air". The draw stays: everybody else's plans are as they were)
     else if (pl.kind == "group" || pl.kind == "coffee") st.style = 6;
     else if (pl.kind == "sweep") st.style = 9;                                  // (a broom: the renderer's clip and the tool in the hands)
     else if (pl.kind == "rake") st.style = 10;

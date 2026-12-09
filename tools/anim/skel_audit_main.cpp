@@ -13,12 +13,13 @@
 //             symmetry, joints outside the skin, the clips' elbow / knee hinge against each body's bones and mesh,
 //             limb lengths against the mesh; flags over the tolerances (2 cm off centre, 1 cm off the middle or
 //             between the sides, 5 degrees of axis).
-// Sizes are as DRAWN: a MetaHuman's file is at the soldier's scale and drawn at its eye height / 1.73 (player_body.cpp
+// Sizes are as DRAWN: a MetaHuman's file is at the soldier's scale and drawn at engine/mh_people.h drawn_scale (player_body.cpp
 // people_look); the MakeHuman builds and the soldier at 1.
 #include "anim/character_animator.h"
 #include "anim/joint_limits.h"
 #include "engine/mh_people.h"
 #include "engine/build_fit.h"
+#include "game/player.h"
 
 #include <glm/gtc/quaternion.hpp>
 
@@ -533,7 +534,7 @@ int main(int argc, char** argv) {
             Person p; p.who = name; p.group = "MetaHuman"; p.mh = true;
             const std::string dir = "assets/people_mh/mh_" + p.who;
             if (!mhp::parse_rig(read_text(dir + ".rig"), p.rig, &why)) { std::fprintf(stderr, "%s.rig: %s\n", dir.c_str(), why.c_str()); continue; }
-            p.female = p.rig.female; p.eye_m = p.rig.eye_m; p.s = p.rig.eye_m / 1.73f;
+            p.female = p.rig.female; p.eye_m = p.rig.eye_m; p.s = mhp::drawn_scale(p.rig.eye_m, mhp::kPlayerEyeMade, game::Player::kBodyScale, game::Player::kBodyEyeHeight);      // (as people_look draws it)
             if (load_person(sk, p, dir + "_body_lod0.qchar", dir + "_head_lod0.qchar", scale)) people.push_back(std::move(p));
         }
     }

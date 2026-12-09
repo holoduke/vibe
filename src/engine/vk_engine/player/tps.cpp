@@ -183,6 +183,20 @@ void VulkanEngine::tps_keys(InputFrame& in) {
                 const glm::vec3 posed(glm::dot(glm::vec3(r[0]), rest) + r[0].w, glm::dot(glm::vec3(r[1]), rest) + r[1].w, glm::dot(glm::vec3(r[2]), rest) + r[2].w);
                 const float eye = glm::vec3(bm * glm::vec4(posed, 1.0f)).y - a.model[3].y + 0.035f * body_scale_ * L.height;
                 sum[L.female ? 1 : 0] += eye; ++n[L.female ? 1 : 0];
+                // (who is out of the adult range: an eye under 1.45 or over 1.83 m - a person 1.55 .. 1.95 m tall)
+                if (eye < 1.45f || eye > 1.83f) {
+                    // (and its hips: a short trunk or bent knees; and the head joint at rest, from the build's own joints)
+                    const int hips = body_bone("Hips");
+                    float hy = 0.0f;
+                    if (hips >= 0 && a.pose_rows.size() >= size_t(hips + 1) * 3) {
+                        const glm::vec4* rh = &a.pose_rows[size_t(hips) * 3];
+                        const glm::vec3 hr = built ? people_->build_joints[a.build][size_t(hips)] : body_bones_[size_t(hips)].head;
+                        hy = glm::vec3(bm * glm::vec4(glm::dot(glm::vec3(rh[0]), hr) + rh[0].w, glm::dot(glm::vec3(rh[1]), hr) + rh[1].w, glm::dot(glm::vec3(rh[2]), hr) + rh[2].w, 1.0f)).y - a.model[3].y;
+                    }
+                    log::warnf("[heights] person %u (%s, build %d, MetaHuman %d, dress %d, outfit %d, height x%.3f, seated %d) at %.1f m: eye %.3f m over the feet, hips %.3f; at rest its head joint %.3f",
+                               a.person, L.female ? "a woman" : "a man", int(a.build), int(L.mh), int(a.dress), int(L.outfit), double(L.height), int(a.seated),
+                               double(glm::distance(glm::vec3(a.model[3]), player_.position)), double(eye), double(hy), double(rest.y * L.height));
+                }
             }
             if (n[0] + n[1] > 0)
                 log::infof("[heights] people on their feet within 25 m: %d men, eye %.3f m on average; %d women, eye %.3f; all %.3f m (the player's %.3f)",

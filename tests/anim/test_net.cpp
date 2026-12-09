@@ -488,10 +488,10 @@ TEST_CASE("net: respawn, late join, weapon switch and reload as seen by an obser
     CHECK_THAT(in.desired_velocity.z, WithinAbs(std::sin(0.7f) * game::kPlayerMove.max_walk_speed * game::pace_mult(true, false, true), 1e-4));
 }
 
-TEST_CASE("net: a player's soldier is smaller than the model, its eyes at its camera; the NPC world's people are the model's size", "[net][player]") {
-    // (2026-12-07: the player's eye at 1.60 m like the people standing about; the meshes and the animation stay at 1.66)
+TEST_CASE("net: a player's soldier is drawn at kBodyScale of the model, its eyes at its camera; the NPC world's people are the model's size", "[net][player]") {
+    // (2026-12-09: the player's eye at 1.68 m, a 1.80 m man - the MetaHumans on the same ruler, engine/mh_people.h drawn_scale; the meshes and the animation stay at 1.66)
     using game::Player;
-    CHECK_THAT(Player::kHalfExtents.y + Player::kEyeOffsetStand, WithinAbs(1.60, 0.005));
+    CHECK_THAT(Player::kHalfExtents.y + Player::kEyeOffsetStand, WithinAbs(1.68, 0.005));
     CHECK_THAT(Player::kHalfExtents.y + Player::kEyeOffsetStand, WithinAbs(Player::kBodyEyeHeight * Player::kBodyScale, 1e-5));
     CHECK_THAT(Player::kHalfExtents.y + Player::kEyeOffsetCrawl, WithinAbs(Player::kBodyCrawlEyeHeight * Player::kBodyScale, 1e-5));
     for (float crouch : { 0.0f, 0.5f, 1.0f }) {

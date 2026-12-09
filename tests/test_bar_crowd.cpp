@@ -9,10 +9,10 @@
 
 using namespace barcrowd;
 
-TEST_CASE("the bar's dances: at least twenty, each played near the pace it was made at", "[barcrowd]") {
+TEST_CASE("the bar's dances: at least a dozen, each played near the pace it was made at", "[barcrowd]") {
     std::set<std::string> names;
     for (const DanceClip& c : kDances) { names.insert(c.name); CHECK(c.beats > 0); CHECK(c.bpm > 60.0f); }
-    CHECK(names.size() >= 20);
+    CHECK(names.size() >= 12);
     CHECK(int(names.size()) == kDanceCount);
     // (a clip made at 120 to a track at 60 is danced double time; to one at 240 half time)
     CHECK(tempo_fit(DanceClip{ "x", 120.0f, 8, 0 }, 60.0f).mult == 2.0f);

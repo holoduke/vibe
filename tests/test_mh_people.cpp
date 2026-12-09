@@ -219,3 +219,18 @@ TEST_CASE("mh people: an identity's further outfits - the list, the weights, the
     CHECK_THAT(mhp::pick_tint(std::span<const glm::vec3>(cols), 3, glm::vec3(1.0f)).r, WithinAbs(0.2, 1e-6));
     CHECK_THAT(mhp::pick_tint(std::span<const glm::vec3>(), 3, glm::vec3(1.0f)).r, WithinAbs(1.0, 1e-6));
 }
+
+TEST_CASE("mh people: drawn on the player's ruler, every one an adult", "[mhpeople]") {
+    const float model_eye = 1.66f, pscale = 1.012f;
+    // somebody made as tall as the player's own identity is drawn exactly as the player
+    CHECK_THAT(mhp::drawn_scale(mhp::kPlayerEyeMade, mhp::kPlayerEyeMade, pscale, model_eye), WithinAbs(pscale, 1e-6));
+    // taller and shorter in proportion, within the adult range
+    CHECK_THAT(mhp::drawn_scale(1.7305f, 1.7927f, pscale, model_eye), WithinAbs(1.7305f / 1.7927f * pscale, 1e-6));
+    CHECK(mhp::drawn_scale(1.59f, 1.7927f, pscale, model_eye) < mhp::drawn_scale(1.73f, 1.7927f, pscale, model_eye));
+    // a cook whose body came out short (eyes at 1.46 m) or a wrong file: never under or over an adult's eye height
+    for (float e : { 0.9f, 1.2f, 1.4638f, 1.56f, 1.7f, 1.82f, 2.1f, 3.0f }) {
+        const float eye = mhp::drawn_scale(e, 1.7927f, pscale, model_eye) * model_eye;
+        CHECK(eye >= mhp::kAdultEyeLo - 1e-4f); CHECK(eye <= mhp::kAdultEyeHi + 1e-4f);
+    }
+    CHECK(mhp::drawn_scale(0.0f, 1.7927f, pscale, model_eye) == 1.0f);      // (no eye height in the rig: the model's size)
+}

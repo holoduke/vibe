@@ -456,6 +456,13 @@ void VulkanEngine::corpse_spawn(const glm::mat4& model, const glm::mat4& view_in
                 for (int k = 0; k < kCorpseParts; ++k) pv[k] += held - com;
             }
         }
+        if (std::getenv("VIBE_LOG_RAG_FLY")) {
+            glm::vec3 m2(0.0f); float top = 0.0f; int tk = 0;
+            for (int k = 0; k < kCorpseParts; ++k) { m2 += pv[k] * parts[k].mass; if (glm::length(pv[k]) > top) { top = glm::length(pv[k]); tk = k; } }
+            if (msum > 0.0f) m2 /= msum;
+            log::infof("[rag-fly] handed over (blow %d, walk %.1f, %s): middle v (%.2f %.2f %.2f), fastest %s %.1f m/s, raised %.2f m", blow_kind, double(c->walk),
+                       part_velocity ? "the clip's part velocities" : "one velocity", double(m2.x), double(m2.y), double(m2.z), kParts[tk].bone, double(top), double(rag_raise));
+        }
     }
     for (int k = 0; k < kCorpseParts; ++k) {
         c->q0[k] = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
@@ -788,16 +795,35 @@ void VulkanEngine::corpses_update(float dt) {
         // A LIMP BODY DOES NOT STAND, SQUAT OR KNEEL (engine/ragdoll_joints.h limp_topple): a body held up on its own folded
         // legs is pulled over sideways until it lies. Not a body held in a car's seat.
         // VIBE_NO_LIMP_TOPPLE=1: without (as before, to compare).
+        float fly_pull = 0.0f;
         if (static const bool no_limp = std::getenv("VIBE_NO_LIMP_TOPPLE") != nullptr; !no_limp && !c.car_pin && limp_[size_t(&c - corpses_.data())] < ragdoll::kLimpMost && dt > 0.0f) {
             glm::vec3 pp0 = c.p0[0], pp1 = c.p0[1]; glm::quat q0 = c.q0[0], q1 = c.q0[1];
             if (physics_->ragdoll_part(c.rag, 0, pp0, q0) && physics_->ragdoll_part(c.rag, 1, pp1, q1)) {
                 const glm::vec3 a = ragdoll::limp_topple((q1 * glm::inverse(c.q0[1])) * c.half0[1], (q0 * glm::inverse(c.q0[0])) * c.half0[0], pp0.y - people_ground(pp0.x, pp0.z),
                                                          glm::length(physics_->ragdoll_part_velocity(c.rag, 0)), c.age, ((&c - corpses_.data()) & 1) != 0);
                 if (glm::dot(a, a) > 0.0f) {
+                    fly_pull = glm::length(a) * ragdoll::limp_pull(limp_[size_t(&c - corpses_.data())]);
                     physics_->ragdoll_impulse(c.rag, 1, a * (ragdoll::limp_pull(limp_[size_t(&c - corpses_.data())]) * physics_->gravity() * (c.mass[1] + c.mass[2]) * std::min(dt, 0.05f)), pp1);      // (it wakes a body that fell asleep standing)
                     limp_[size_t(&c - corpses_.data())] += dt;
                 }
             }
+        }
+        // VIBE_LOG_RAG_FLY=1: every frame of a body's first 0.6 s - its pelvis over the ground and its velocity, the body's
+        // middle's velocity, its fastest part, and the limp pull (in the chest's and head's weights) put on it this frame.
+        if (static const bool log_fly = std::getenv("VIBE_LOG_RAG_FLY") != nullptr; log_fly && c.age < 0.6f) {
+            glm::vec3 pp = c.p0[0]; glm::quat pq;
+            physics_->ragdoll_part(c.rag, 0, pp, pq);
+            const glm::vec3 pv = physics_->ragdoll_part_velocity(c.rag, 0);
+            glm::vec3 mom(0.0f); float msum = 0.0f, top = 0.0f; int tk = 0;
+            for (int k = 0; k < kCorpseParts; ++k) {
+                const glm::vec3 v = physics_->ragdoll_part_velocity(c.rag, size_t(k));
+                mom += v * c.mass[k]; msum += c.mass[k];
+                if (glm::length(v) > top) { top = glm::length(v); tk = k; }
+            }
+            const glm::vec3 cm = msum > 0.0f ? mom / msum : glm::vec3(0.0f);
+            log::infof("[rag-fly] body %d t %.3f: pelvis %.2f m up, %.2f m from where it stood, v (%.2f %.2f %.2f); middle v (%.2f %.2f %.2f); fastest %s %.1f m/s; pull %.2f",
+                       int(&c - corpses_.data()), double(c.age), double(pp.y - people_ground(pp.x, pp.z)), double(glm::length(glm::vec2(pp.x - c.origin.x, pp.z - c.origin.z))),
+                       double(pv.x), double(pv.y), double(pv.z), double(cm.x), double(cm.y), double(cm.z), kParts[tk].bone, double(top), double(fly_pull));
         }
         if (!c.told && c.age >= 3.0f) {
             c.told = true;
