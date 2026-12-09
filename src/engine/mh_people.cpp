@@ -61,6 +61,9 @@ uint32_t place_bits(std::string_view words) {
         else if (w == "office") b |= kOffice;
         else if (w == "tech") b |= kTech;
         else if (w == "bartender") b |= kBartender;
+        else if (w == "army") b |= kArmy;
+        else if (w == "offduty") b |= kOffDuty;
+        else if (w == "player") b |= kPlayer;
         i = j + 1;
     }
     return b;

@@ -24,7 +24,16 @@
      "made": [{"blend": "<garment>_<name>.blend", "tile": "<path>/<garment>" (its _c.png / _n.png), "kind": "own"|"top"|"bottom"|
                "third", "palette": "<a PALETTES name>"}, ...] (optional: garments of our own - tools/character/garments/sew.py -
                worn instead of the build's; the body is then the WHOLE one from body.dna - MADE GARMENTS),
-     "keep": ["<part of a material's name>", ...] (with "made": the build's garments still worn - the shoes)}
+     "keep": ["<part of a material's name>", ...] (with "made": the build's garments still worn - the shoes),
+     "skin_of": "<who>" (optional: this identity is that person in another outfit - it has no tile of its own in the skin
+               atlas, cast.txt gives it the other's: a soldier off duty and in uniform),
+     "palette": {"top"|"bottom"|"third": "<a PALETTES name>"} (optional: the colours a tinted garment comes in, instead of
+               the garment's usual ones - an off-duty soldier's T-shirt in olive, tan, grey),
+     "paint": {"<part of a material's name>": "camo"} (optional: that garment in woodland camouflage over its own folds),
+     "uniform": true (optional: the soldier's vest and helmet on this body - mh_kit.py; the hair under the helmet left out),
+     "dogtags": true (optional: a chain with two tags round the neck - mh_kit.py)}
+    --pack --prune  also drops the wardrobe tiles nobody of the cast uses any more (every identity must have been cooked
+                    since 2026-12-08: <tiles>/used_<who>.json)
 
 Writes (docs/ARCHITECTURE.md "MetaHuman people"):
   mh_<who>_body_lod{0,1,2}.qchar   the body's skin + every garment (one draw), on the canonical skeleton + MetaHuman joints
@@ -146,6 +155,7 @@ def blur(a, sx, sy):
 WAT = 8192                                         # the wardrobe atlas (colour; its normal atlas is half that)
 REG_PATH = os.path.join(TILES, "wardrobe.json")
 CAST_PATH = os.path.join(TILES, "cast.json")
+SKIN_OF_PATH = os.path.join(TILES, "skin_of.json")
 
 
 def reg_load():
@@ -178,6 +188,21 @@ def tile_save(key, c, n):
 # ================================================================== pack: the atlases and the cast list from the tiles
 def pack():
     reg = reg_load()
+    cast = json.load(open(CAST_PATH)) if os.path.exists(CAST_PATH) else []
+    cast = [w for w in cast if os.path.exists(os.path.join(OUT, f"mh_{w}.rig"))]
+    if "--prune" in FLAGS:      # (the tiles of people who left the cast: a place is free again when nobody's files point at it)
+        used, known = set(), True
+        for w in cast:
+            up = os.path.join(TILES, f"used_{w}.json")
+            if not os.path.exists(up):
+                log(f"pack: no used_{w}.json - nothing pruned"); known = False; break
+            used.update(json.load(open(up)))
+        if known:
+            gone = [k for k in reg["cells"] if k not in used]
+            for k in gone:
+                del reg["cells"][k]
+            json.dump(reg, open(REG_PATH, "w"), indent=1)
+            log(f"pack: pruned {len(gone)} wardrobe tiles nobody wears: {gone}")
     C = np.zeros((WAT, WAT, 4), np.uint8)
     N = np.zeros((WAT // 2, WAT // 2, 4), np.uint8); N[..., 0] = N[..., 1] = 128; N[..., 2] = 200; N[..., 3] = 128
     for key, (x, y, w, h) in reg["cells"].items():
@@ -188,25 +213,32 @@ def pack():
         N[y // 2:(y + h) // 2, x // 2:(x + w) // 2] = n[:h // 2, :w // 2]
     png_write(os.path.join(OUT, "mh_wardrobe_c.png"), C)
     png_write(os.path.join(OUT, "mh_wardrobe_n.png"), N)
-    cast = json.load(open(CAST_PATH)) if os.path.exists(CAST_PATH) else []
-    cast = [w for w in cast if os.path.exists(os.path.join(OUT, f"mh_{w}.rig")) and os.path.exists(tile_path(f"skin_{w}", False))]
-    rows = max(1, (len(cast) + 3) // 4)
+    # (2026-12-08: an identity with "skin_of" is somebody of the cast in another outfit - the skin tile is the other's)
+    skin_of = json.load(open(SKIN_OF_PATH)) if os.path.exists(SKIN_OF_PATH) else {}
+    owner = lambda w: skin_of[w] if skin_of.get(w) in cast else w
+    cast = [w for w in cast if os.path.exists(tile_path(f"skin_{owner(w)}", False))]
+    tiles = [w for w in cast if owner(w) == w]
+    rows = max(1, (len(tiles) + 3) // 4)
     SC = np.zeros((1024 * rows, 8192, 4), np.uint8); SC[..., 3] = 255
     SN = np.zeros((1024 * rows, 8192, 4), np.uint8); SN[..., 0] = SN[..., 1] = 128; SN[..., 2] = 150; SN[..., 3] = 128
-    for i, w in enumerate(cast):
+    for i, w in enumerate(tiles):
         x, y = (i % 4) * 2048, (i // 4) * 1024
         SC[y:y + 1024, x:x + 2048] = np.load(tile_path(f"skin_{w}", False))
         SN[y:y + 1024, x:x + 2048] = np.load(tile_path(f"skin_{w}", True))
     png_write(os.path.join(OUT, "mh_skin_c.png"), SC)
     png_write(os.path.join(OUT, "mh_skin_n.png"), SN)
     with open(os.path.join(OUT, "cast.txt"), "w") as f:
-        f.write("# the MetaHuman cast (tools/character/make_mh_people.py): mh <identity> <who> - the identity is the skin atlas' tile\n")
+        f.write("# the MetaHuman cast (tools/character/make_mh_people.py): mh <identity> <who> <tile> - the tile is the person's place in the skin atlas\n")
         for i, w in enumerate(cast):
-            f.write(f"mh {i} {w}\n")
+            f.write(f"mh {i} {w} {tiles.index(owner(w))}\n")
     for old in ("mh_man_c.png", "mh_man_n.png", "mh_woman_c.png", "mh_woman_n.png"):      # (stage 1's own atlases: gone)
         if os.path.exists(os.path.join(OUT, old)):
             os.remove(os.path.join(OUT, old))
-    log(f"pack: {len(cast)} identities, {len(reg['cells'])} wardrobe tiles; skin atlas 8192 x {1024 * rows}")
+    texels = sum(w * h for _, _, w, h in reg["cells"].values())
+    if "skin_micro" in reg["cells"]:
+        x, y, w, h = reg["cells"]["skin_micro"]
+        log(f"pack: the skin's micro normal tile at kMhMicroRect = vec4({x / WAT:.6f}, {y / WAT:.6f}, {w / WAT:.6f}, {h / WAT:.6f}) of the wardrobe normal atlas")
+    log(f"pack: {len(cast)} identities on {len(tiles)} skin tiles, {len(reg['cells'])} wardrobe tiles ({texels / 1e6:.1f} of {WAT * WAT / 1e6:.1f} M texels); skin atlas 8192 x {1024 * rows}")
 
 
 if PACK_ONLY:
@@ -219,6 +251,9 @@ GAME = json.load(open(GAME_PATH)) if os.path.exists(GAME_PATH) else {}
 MADE = {"made_" + os.path.basename(m["tile"]): m for m in GAME.get("made", [])}      # material name -> the made garment
 SEX = GAME.get("sex", "f" if WHO == "woman" else "m")
 PLACES = GAME.get("places", "civil")
+SKIN_OF = GAME.get("skin_of")                  # (the same person in another outfit: no skin tile of its own)
+UNIFORM = bool(GAME.get("uniform"))            # (the soldier's vest and helmet: mh_kit.py)
+DOGTAGS = bool(GAME.get("dogtags"))            # (a soldier off duty: a chain and two tags on the chest - mh_kit.py)
 
 
 def hair_colour(h):
@@ -669,7 +704,10 @@ for x0, base, nrm, srmf in ((0, "Head_Basecolor", "Head_Normal", "Head_SRMF"), (
     skin_n[:, x0:x0 + 1024, 0:2] = normal_rg(load_px(f"{MAPS}/{nrm}.png", (1024, 1024)))
     s = load_px(f"{MAPS}/{srmf}.png", (1024, 1024))
     skin_n[:, x0:x0 + 1024, 2] = s[..., 1]
-    skin_n[:, x0:x0 + 1024, 3] = s[..., 0]
+    # (2026-12-09: alpha = specular as people.glsl reads it - 0.5 a normal skin highlight, F0 = 0.056 x a. The export's
+    #  specular (SRMF r) has its mean at 0.6 on every identity: x 0.5 / 0.6, its own variation kept. The export has no
+    #  cavity map of the person - SRMF b is empty, a is a mask with the eyes and lips cut out.)
+    skin_n[:, x0:x0 + 1024, 3] = np.clip(s[..., 0] * (0.5 / 0.6), 0.0, 1.0)
 
 
 # --- THE BODY PICTURE'S SPORTS TOP (2026-12-08, agent mh6c). The MetaHuman body picture has grey underwear painted on it (a
@@ -809,7 +847,15 @@ if BUZZ:
 if STUBBLE:
     paint_hair(head_mask(beard_fn), 0.55, 0.6, 0.65)
     log(f"stubble painted on the jaw ({STUBBLE}); mouth {MOUTH_Y_M:.3f} m below the eyes, half wide {MOUTH_W:.3f}")
-tile_save(f"skin_{WHO}", u8(skin_c), u8(skin_n))
+if not SKIN_OF:
+    tile_save(f"skin_{WHO}", u8(skin_c), u8(skin_n))
+_so = json.load(open(SKIN_OF_PATH)) if os.path.exists(SKIN_OF_PATH) else {}
+if _so.get(WHO) != SKIN_OF:
+    if SKIN_OF:
+        _so[WHO] = SKIN_OF
+    else:
+        _so.pop(WHO, None)
+    json.dump(_so, open(SKIN_OF_PATH, "w"), indent=1)
 WARD = {}                                       # tile key -> (x, y, w, h) in the wardrobe atlas
 
 
@@ -824,6 +870,19 @@ def ward(key, c, n):
 def flat_n(h, w, rough, spec=0.5):
     n = np.zeros((h, w, 4), np.float32); n[..., 0:2] = 0.5; n[..., 2] = rough; n[..., 3] = spec
     return n
+
+
+# --- THE SKIN'S MICRO DETAIL (2026-12-09; people.glsl people_mh_micro, kMhMicroRect): the kit's tiling micro normal - pores
+# and fine lines - once for the cast, a 512 tile (256 in the normal atlas), rg = normal (+y up). Its rect is in the pack's log.
+MICRO_KEY = None
+_mp = first(f"{COMMON}/Lookdev_UHM/Skin/Textures/T_SkinMicro3_N.png", f"{FBXROOT}/**/T_SkinMicro3_N.png")
+if "skin_micro" in REG["cells"] and os.path.exists(tile_path("skin_micro", False)):
+    MICRO_KEY = "skin_micro"; WARD[MICRO_KEY] = tuple(REG["cells"][MICRO_KEY])
+elif _mp:
+    _n = flat_n(512, 512, 0.5)
+    _n[..., 0:2] = normal_rg(load_px(_mp, (512, 512)))
+    _c = np.zeros((512, 512, 4), np.float32); _c[..., 0:3] = 0.5; _c[..., 3] = 1.0
+    MICRO_KEY = ward("skin_micro", _c, _n)
 
 
 # --- the eyes, the teeth, the lashes (each once for the cast: keyed by the picture's own bytes)
@@ -1054,7 +1113,40 @@ PALETTES = {      # (linear albedo; x the cloth's shade, whose mean is 1 after t
     "sundress": [(0.72, 0.52, 0.10), (0.55, 0.10, 0.10), (0.10, 0.25, 0.42), (0.62, 0.30, 0.38), (0.12, 0.34, 0.26),
                  (0.70, 0.68, 0.60), (0.40, 0.18, 0.40), (0.78, 0.36, 0.16)],
     "apron": [(0.022, 0.022, 0.024), (0.05, 0.10, 0.07), (0.20, 0.03, 0.045), (0.03, 0.045, 0.10), (0.30, 0.25, 0.17)],
+    # (a soldier off duty: issue T-shirts - olive, tan, grey, black, sand)
+    "mil_tee": [(0.10, 0.12, 0.06), (0.34, 0.28, 0.18), (0.20, 0.20, 0.20), (0.025, 0.025, 0.027), (0.07, 0.09, 0.05), (0.42, 0.38, 0.28)],
 }
+
+
+# CAMOUFLAGE (2026-12-08, agent army; game.json "paint": {"<material part>": "camo"}): the woodland pattern the game's soldier
+# wears (make_soldier.py woodland_camo: the same four colours and blob sizes), drawn in the garment's own uv over its folds.
+def smooth_noise(n, cells, seed):
+    rng = np.random.default_rng(seed)
+    g = rng.random((cells, cells)).astype(np.float32)
+    idx = np.arange(n, dtype=np.float32) * cells / n
+    i0 = np.floor(idx).astype(int) % cells
+    i1 = (i0 + 1) % cells
+    t = idx - np.floor(idx)
+    t = t * t * (3.0 - 2.0 * t)
+    rows = g[i0][:, i0] * (1 - t)[None, :] + g[i0][:, i1] * t[None, :]
+    rows1 = g[i1][:, i0] * (1 - t)[None, :] + g[i1][:, i1] * t[None, :]
+    return rows * (1 - t)[:, None] + rows1 * t[:, None]
+
+
+def woodland_camo(n, seed):
+    a = smooth_noise(n, 26, seed) * 0.6 + smooth_noise(n, 61, seed + 1) * 0.3 + smooth_noise(n, 140, seed + 2) * 0.1
+    b = smooth_noise(n, 31, seed + 5) * 0.6 + smooth_noise(n, 73, seed + 6) * 0.3 + smooth_noise(n, 150, seed + 7) * 0.1
+    out = np.empty((n, n, 3), np.float32)
+    out[:] = (0.105, 0.125, 0.060)
+    out[a > 0.56] = (0.185, 0.150, 0.085)
+    out[b > 0.60] = (0.060, 0.045, 0.030)
+    out[(a < 0.36) & (b < 0.50)] = (0.022, 0.026, 0.020)
+    return out
+
+
+def paint_of(mat_name):
+    v = next((v for k, v in (GAME.get("paint") or {}).items() if k.lower() in mat_name.lower()), None)      # (the first that fits; "none": as made)
+    return None if v == "none" else v
 
 
 def palette_of(mat_name, kind):
@@ -1189,7 +1281,12 @@ def garment_tile(mat_name, obj=None, slot=0):
     base = os.path.basename(first[0]).split(".")[0] if first else re.sub(r"_[0-9]+$", "", mat_name)
     # (the tile holds the garment's own colours too: one per set of them - the cast's items carry their kit's defaults)
     sig = hashlib.md5(json.dumps([kind, sorted((k, [round(x, 3) for x in v]) for k, v in vecs.items())]).encode()).hexdigest()[:6]
-    key = f"g_{base}_{sig}"
+    # (2026-12-08, army: one tile for a garment whatever the body it was fitted to - the kits name a picture by the body's
+    #  type, "f_med_nrw_...", "m_ovw_...", or by the size, "..._Size12_..."; the uv layout is the same - measured: the islands
+    #  of two types cover the same texels within 1 %, the sizes' exactly. The wardrobe atlas was full of the same top three times.)
+    base = re.sub(r"^[mf]_(?:(?:srt|med|tal)_)?(?:(?:unw|nrw|ovw)_)?", "", re.sub(r"_Size[0-9]+", "", base))
+    paint = paint_of(mat_name)
+    key = f"g_{base}_{sig}" + (f"_{paint}" if paint else "")
     if key not in WARD:
         a = load_row(ao, size, udim, 3 if ao_k and "bent" in ao_k else 0) if ao else np.ones((size, size), np.float32)
         # (2026-12-08, mh6c: the occlusion at least 0.5 - a pocket's bag, the inside of a waistband or a lining is baked near
@@ -1205,12 +1302,14 @@ def garment_tile(mat_name, obj=None, slot=0):
         if col:
             px = fill_empty(np.power(np.clip(load_row(col, size, udim)[..., 0:3], 0.0, 1.0), 2.2))
             sat = cover(px.max(-1) - px.min(-1)) / max(cover(px.max(-1)), 1e-4)
-            if kind == "own" and sat >= 0.12:
+            if kind == "own" and sat >= 0.12 and not paint:
                 own, tw = px, np.zeros_like(tw)
             else:
                 if kind == "own":                # (a grey picture: the garment is coloured by its material - the person's colour here)
                     kind = "bottom" if any(w in mat_name.lower() for w in BOTTOM_WORDS) else "top"
                 lum = px.mean(-1)
+                if paint:                        # (a coloured picture painted over: only its folds and seams, not its panels' colours)
+                    lum = np.clip(lum / np.maximum(blur(lum, 12.0, 12.0), 0.02), 0.45, 1.6)
                 own = px
             note = f"picture sat {sat:.2f}"
         if fabric and kind != "own":
@@ -1250,6 +1349,10 @@ def garment_tile(mat_name, obj=None, slot=0):
         mean = cover(shade * tw) / wsum if wsum > 1e-4 else 1.0
         shade = np.clip(0.5 * shade / max(mean, 1e-4), 0.0, 1.0)
         rgb = tw[..., None] * shade[..., None] + (1.0 - tw[..., None]) * own * (0.4 + 0.6 * a[..., None])
+        if paint == "camo":          # (the pattern where the person's colour would go, over the cloth's own light and dark; trims stay)
+            cam = woodland_camo(size, 7 if kind == "bottom" else 11)
+            rgb = tw[..., None] * cam * np.clip(shade * 2.0, 0.0, 1.6)[..., None] + (1.0 - tw[..., None]) * own * (0.4 + 0.6 * a[..., None])
+            kind = "own"
         c = np.zeros((size, size, 4), np.float32)
         c[..., 0:3] = srgb(rgb)
         c[..., 3] = tw if kind not in ("own", "shoes") else 1.0
@@ -1265,9 +1368,9 @@ def garment_tile(mat_name, obj=None, slot=0):
         if kind not in ("own", "shoes"):
             GREY[key] = kind
         log(f"  tile {key}: {kind}, udim {udim}, person's colour on {cover(tw) * 100:.0f} % ({note})")
-    kind = GREY.get(key, kind)
+    kind = "own" if paint else GREY.get(key, kind)
     if kind in ("top", "bottom", "third") and kind not in TINTS:
-        TINTS[kind] = palette_of(mat_name, kind)
+        TINTS[kind] = (GAME.get("palette") or {}).get(kind) or palette_of(mat_name, kind)
     GKIND[mat_name] = (kind, key)
     log(f"garment material {mat_name}: {kind}, tile {key}")
     return GKIND[mat_name]
@@ -1301,9 +1404,10 @@ def place(role, uv, ut=0):
 
 # ================================================================== meshes
 class Part:
-    def __init__(self, obj, role_of_slot, rigid=None, uv_name=None, max_tris=0, others=None):
+    def __init__(self, obj, role_of_slot, rigid=None, uv_name=None, max_tris=0, others=None, cut=None):
         self.obj, self.role_of_slot, self.rigid, self.uv_name, self.max_tris = obj, role_of_slot, rigid, uv_name, max_tris
         self.others = others        # (the other garments of this level: what may cover it - COVERED LAYERS)
+        self.cut = cut              # (cut(rest position) -> True: a triangle whose three corners are cut is left out - hair under a helmet)
 
 
 # LAYERS (2026-12-08, agent mh4c): where the build left an inner garment poking through an outer one, game.json says which
@@ -1391,7 +1495,51 @@ def covered_verts(me, mw, tree, cover_out=COVER_OUT):
     return out
 
 
-def write_qchar(fname, parts):
+# GARMENT FOLDS (2026-12-08, agent facen). The build fits a tight top to the body, and under a woman's bust it tucks the
+# cloth in: a ledge of a few triangles that face the ground (Nadia's tank top: 56 triangles, normals 40 - 50 degrees below
+# level). All the light comes from above, so each ledge was a dark crescent on a white top - where real cloth hangs
+# straight from the bust. The geometry stays (the ledge is 1 - 2 cm deep); the NORMALS of such a patch - vertices facing
+# down more than FOLD_DOWN, the patch under FOLD_HIGH tall, so not a sleeve's or a skirt's underside - are filled in from
+# the cloth round it. Not the shoes (their soles).
+FOLD_DOWN, FOLD_HIGH = -0.45, 0.05
+
+
+def soften_folds(me, mw, nm):
+    """{vertex: world normal} for the vertices of small ground-facing patches of a garment (GARMENT FOLDS)."""
+    N = [(nm @ v.normal).normalized() for v in me.vertices]
+    down = [to_game(n)[1] < FOLD_DOWN for n in N]
+    nb = [[] for _ in me.vertices]
+    for e in me.edges:
+        a, b = e.vertices
+        nb[a].append(b); nb[b].append(a)
+    out, seen = {}, set()
+    for v0 in range(len(N)):
+        if not down[v0] or v0 in seen:
+            continue
+        comp, todo = [], [v0]
+        seen.add(v0)
+        while todo:
+            v = todo.pop(); comp.append(v)
+            for o in nb[v]:
+                if down[o] and o not in seen:
+                    seen.add(o); todo.append(o)
+        ys = [to_game(mw @ me.vertices[v].co)[1] for v in comp]
+        if max(ys) - min(ys) > FOLD_HIGH:
+            continue
+        cur = {v: Vector((0.0, 0.0, 0.0)) for v in comp}
+        for _ in range(12):
+            nxt = {}
+            for v in comp:
+                acc = Vector((0.0, 0.0, 0.0))
+                for o in nb[v]:
+                    acc += cur[o] if o in cur else N[o]
+                nxt[v] = acc.normalized() if acc.length > 1e-9 else cur[v]
+            cur = nxt
+        out.update({v: n for v, n in cur.items() if n.length > 0.5})
+    return out
+
+
+def write_qchar(fname, parts, kit_level=None):
     out_v, out_i, vmap = [], [], {}
     for pi_, part in enumerate(parts):
         obj = part.obj
@@ -1416,6 +1564,7 @@ def write_qchar(fname, parts):
         else:
             vw = [quant(w) for w in vert_weights(obj, me)]
         cn = me.corner_normals if hasattr(me, "corner_normals") and len(me.corner_normals) else None
+        folds = soften_folds(me, mw, nm) if part.rigid is None and part.others is not None else {}      # (garments, and the skin among them)
         kept = 0
         roles = {}
         pushes = {}
@@ -1442,6 +1591,9 @@ def write_qchar(fname, parts):
             if unders[mi] is not None and all(unders[mi][v] for v in poly.vertices):
                 dropped += 1
                 continue
+            if part.cut is not None and all(part.cut(to_rest(Vector(to_game(mw @ me.vertices[v].co)) * S, Vector((0.0, 1.0, 0.0)), vw[v][0], vw[v][1])[0]) for v in poly.vertices):
+                dropped += 1
+                continue
             kept += 1
             ut = math.floor(sum(uvl[li].uv[0] for li in poly.loop_indices) / poly.loop_total) if uvl is not None else 0
             for li, v in zip(poly.loop_indices, poly.vertices):
@@ -1451,7 +1603,7 @@ def write_qchar(fname, parts):
                     if d > 0.0:
                         co = co - Vector(to_game((nm @ me.vertices[v].normal).normalized())) * (d * S)
                 n = cn[li].vector if cn is not None else me.loops[li].normal
-                n = Vector(to_game((nm @ n).normalized()))
+                n = Vector(to_game(folds[v] if v in folds and isinstance(role, tuple) and role[0] != "shoes" else (nm @ n).normalized()))
                 co, n = to_rest(co, n, vw[v][0], vw[v][1])
                 uv = place(role, uvl[li].uv if uvl is not None else (0.5, 0.5), ut)
                 # (cards: one vertex per corner of the card whatever its split normals say - the shader lights them with the head
@@ -1463,9 +1615,31 @@ def write_qchar(fname, parts):
                     out_v.append((tuple(co), tuple(n), uv, vw[v][0], vw[v][1]))
                 out_i.append(idx)
         ev.to_mesh_clear()
-        log(f"  {fname}: {obj.name} tris {kept}" + (f" ({dropped} covered by an outer garment left out)" if dropped else ""))
+        log(f"  {fname}: {obj.name} tris {kept}" + (f" ({dropped} covered by an outer garment left out)" if dropped else "")
+            + (f" ({len(folds)} vertices of ground-facing folds take the normals round them)" if folds and isinstance(part.role_of_slot(0), tuple) and part.role_of_slot(0)[0] != "shoes" else ""))
         if dec is not None:
             obj.modifiers.remove(dec)
+    if kit_level is not None:       # (THE SOLDIER'S KIT, mh_kit.py: the vest fitted on what was just written - skin and garments -, the helmet on the head; off duty the dog tags)
+        bp = np.array([v_[0] for v_ in out_v], np.float64)
+        bt = np.array(out_i, np.int64).reshape(-1, 3)
+        x, y, w, h = WARD[KIT_KEY]
+        pieces = []
+        if UNIFORM:
+            pieces += [KIT.vest(kit_level, bp, bt, G, [c_[2] for c_ in CANON], log), KIT.helmet(kit_level, HEAD_REST, CANON[CI["LeftEye"]][2].y, log)]
+        if DOGTAGS and kit_level < 2:
+            pieces.append(KIT.dogtags(bp, bt, G, CI, log))
+        for X, N_, u, row, b_, w_, tri in [p_ for p_ in pieces if p_ is not None]:
+            base = len(out_v)
+            for i in range(len(X)):
+                out_v.append((tuple(float(c_) for c_ in X[i]), tuple(float(c_) for c_ in N_[i]),
+                              ((x + float(u[i]) * w) / WAT + 4.0 * (16 + PART["own"]), (y + float(row[i]) * h) / WAT),
+                              tuple(int(c_) for c_ in b_[i]), tuple(int(c_) for c_ in w_[i])))
+            out_i += [base + int(i) for i in tri.ravel()]
+    if not out_i:                   # (nothing left - hair wholly under a helmet: no file)
+        if os.path.exists(os.path.join(OUT, fname)):
+            os.remove(os.path.join(OUT, fname))
+        log(f"{fname}: nothing to write")
+        return 0, 0
     with open(os.path.join(OUT, fname), "wb") as f:
         table = []
         for i, (n, p, h, t) in enumerate(CANON):
@@ -1537,6 +1711,25 @@ if not has_lower or (SEX == "f" and not has_upper):
 if "--check-outfit" in FLAGS:      # (only the outfit rule: tools/character/make_mh_people.py -- <raw> <who> --check-outfit)
     sys.exit(0)
 
+# THE SOLDIER'S KIT (2026-12-08, agent army; game.json "uniform": true): the game's own vest and helmet, fitted - mh_kit.py
+KIT = KIT_KEY = HEAD_REST = None
+if UNIFORM or DOGTAGS:
+    sys.path.insert(0, HERE)
+    import mh_kit
+    KIT = mh_kit.Kit(REPO)
+    KIT_KEY = "kit2_" + file_hash(os.path.join(REPO, "assets", "character", "soldier_atlas.jpg"))
+    if KIT_KEY in REG["cells"] and os.path.exists(tile_path(KIT_KEY, False)):
+        WARD[KIT_KEY] = tuple(REG["cells"][KIT_KEY])
+    else:
+        ward(KIT_KEY, *KIT.tile(load_px))
+    _stats = dict(STATS)
+    _ev = FACE[1].evaluated_get(dg); _me = _ev.to_mesh()
+    _vw = [quant(w_) for w_ in vert_weights(FACE[1], _me)]
+    HEAD_REST = np.array([to_rest(Vector(to_game(FACE[1].matrix_world @ v_.co)) * S, Vector((0.0, 1.0, 0.0)), _vw[i][0], _vw[i][1])[0]
+                          for i, v_ in enumerate(_me.vertices)], np.float64)
+    _ev.to_mesh_clear()
+    STATS.update(_stats)
+
 counts = {}
 # game level: (body, face, garment, hair cards, brows) - the hair one level finer than stage 1 (cards LOD1: more layers)
 for game_lod, (bl, fl, ol, hl, brl) in enumerate([(1, 1, 1, 1, 1), (2, 2, 2, 3, 4), (3, 3, 3, None, None)]):
@@ -1546,7 +1739,8 @@ for game_lod, (bl, fl, ol, hl, brl) in enumerate([(1, 1, 1, 1, 1), (2, 2, 2, 3, 
     for o in level:
         if o is not None:
             parts.append(Part(o, garment_roles(o), max_tris=(6000, 1500, 400)[game_lod], others=[x for x in level if x is not None and x is not o]))
-    counts[f"body{sfx}"] = write_qchar(f"mh_{WHO}_body{sfx}.qchar", parts)
+    counts[f"body{sfx}"] = write_qchar(f"mh_{WHO}_body{sfx}.qchar", parts, kit_level=game_lod if (UNIFORM or DOGTAGS) else None)
+    hcut = (lambda p_, l_=game_lod: KIT.covered(l_, p_)) if UNIFORM else None
     roles = FACE_ROLES[fl]
     head_parts = [Part(FACE[fl], lambda si, r=roles: face_role(r, si))]
     if brl is not None and brl in BROWS and BROW_KEY:
@@ -1574,7 +1768,7 @@ for game_lod, (bl, fl, ol, hl, brl) in enumerate([(1, 1, 1, 1, 1), (2, 2, 2, 3, 
                     break
                 big = max(can, key=lambda nm: tris(part_obj(nm)) if part_obj(nm) is not None else 0)
                 lv[big] += 1
-        hparts = [Part(HAIR[lv[None]], lambda si: ("hair", HAIR_KEY), rigid=CI["Head"], uv_name="UVmap_0")]
+        hparts = [Part(HAIR[lv[None]], lambda si: ("hair", HAIR_KEY), rigid=CI["Head"], uv_name="UVmap_0", cut=hcut)]
         for nm, d in FACIAL:
             o = part_obj(nm) if nm in lv else None
             if o is not None and nm in FACIAL_KEYS:
@@ -1582,7 +1776,7 @@ for game_lod, (bl, fl, ol, hl, brl) in enumerate([(1, 1, 1, 1, 1), (2, 2, 2, 3, 
         log(f"  hair level {game_lod}: card levels {dict((k or 'hair', v) for k, v in lv.items())}")
         counts[f"hair{sfx}"] = write_qchar(f"mh_{WHO}_hair{sfx}.qchar", hparts)
     elif HELMET is not None:
-        counts[f"hair{sfx}"] = write_qchar(f"mh_{WHO}_hair{sfx}.qchar", [Part(HELMET, lambda si: ("helmet", None), rigid=CI["Head"])])
+        counts[f"hair{sfx}"] = write_qchar(f"mh_{WHO}_hair{sfx}.qchar", [Part(HELMET, lambda si: ("helmet", None), rigid=CI["Head"], cut=hcut)])
 log(f"weights: {STATS['over4']} of {STATS['verts']} vertices had more than 4 influences; weight left out: mean "
     f"{STATS['lost'] / max(STATS['over4'], 1) * 100:.1f} %, max {STATS['lost_max'] * 100:.1f} % (renormalised)")
 
@@ -1634,6 +1828,10 @@ if WHO not in cast:
     cast.append(WHO)
     json.dump(cast, open(CAST_PATH, "w"), indent=1)
 log(f"identity {cast.index(WHO)} of {len(cast)}; hair {HAIR_RGB}; sex {SEX}; places {PLACES}")
+json.dump(sorted(WARD), open(os.path.join(TILES, f"used_{WHO}.json"), "w"), indent=1)      # (the wardrobe tiles this identity's files point at: pack --prune)
+_raw = json.load(open(os.path.join(TILES, "raw.json"))) if os.path.exists(os.path.join(TILES, "raw.json")) else {}
+_raw[WHO] = NAME                                # (which export this identity is made from: mh_face_shapes.py --all)
+json.dump(_raw, open(os.path.join(TILES, "raw.json"), "w"), indent=1)
 with open(os.path.join(OUT, f"mh_{WHO}_cook.log"), "w") as f:
     f.write("\n".join(LOG) + "\n")
 if "--no-pack" not in FLAGS:

@@ -158,6 +158,17 @@ TEST_CASE("mh people: who somebody is - only identities made for the place and o
         CHECK(mhp::pick_identity(cast, ok, mhp::kBeachStaff | mhp::kCivil | mhp::kOffice | mhp::kTech, true, h) == -1);
         CHECK(mhp::pick_identity(cast, ok, mhp::kBartender, true, h) == 3);
     }
+    // (the soldiers: in uniform and off duty are places of their own - nobody else wears their faces)
+    CHECK(mhp::place_bits("army") == mhp::kArmy);
+    CHECK(mhp::place_bits("player") == mhp::kPlayer);      // (the player's own body: no place of the NPC world)
+    CHECK(mhp::place_bits("offduty,army") == (mhp::kOffDuty | mhp::kArmy));
+    cast[0].places = mhp::kArmy; cast[2].places = mhp::kOffDuty;
+    for (uint32_t h = 0; h < 16; ++h) {
+        CHECK(mhp::pick_identity(cast, ok, mhp::kArmy, false, h) == 0);
+        CHECK(mhp::pick_identity(cast, ok, mhp::kOffDuty, false, h) == 2);
+        CHECK(mhp::pick_identity(cast, ok, mhp::kCivil | mhp::kTech | mhp::kBeach, false, h) == -1);
+        CHECK(mhp::pick_identity(cast, ok, mhp::kArmy, true, h) == -1);
+    }
 }
 
 TEST_CASE("mh people: the garments' colours from the rig's tint lines, one per person", "[mhpeople]") {

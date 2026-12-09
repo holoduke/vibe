@@ -84,7 +84,10 @@ inline uint8_t dressed(uint8_t look, Role role) {
     case Pilot: d = Dress::Garrison; break;
     case Drill: d = Dress::Garrison; break;
     case Bather: d = Dress::Beach; break;
-    case Local: case Traveller: d = h < 50 ? Dress::Garrison : Dress::Civilian; break;
+    // (2026-12-08: the service station's guests are mostly the garrison off duty - four locals in five, a traveller in three;
+    //  one in five of both before. Drawn as the soldiers' own faces out of uniform when those are there: people_look.)
+    case Local: d = h < 205 ? Dress::Garrison : Dress::Civilian; break;
+    case Traveller: d = h < 90 ? Dress::Garrison : Dress::Civilian; break;
     default: d = Dress::Civilian; break;
     }
     return uint8_t((look & 0x8F) | (uint8_t(d) << 4));

@@ -1,24 +1,37 @@
-# the MetaHuman cast (tools/character/make_mh_people.py): mh <identity> <who> - the identity is the skin atlas' tile
-mh 0 man
-mh 1 woman
-mh 2 mateo
-mh 3 celeste
-mh 4 trey
-mh 5 asha
-mh 6 sunita
-mh 7 isaiah
-mh 8 victor
-mh 9 jelena
-mh 10 lani
-mh 11 omari
-mh 12 tuya
-mh 13 walter
-mh 14 grace
-mh 15 dominic
-mh 16 vivian
-mh 17 orlando
-mh 18 jorge
-mh 19 etta
-mh 20 kelvin
-mh 21 zuri
-mh 22 nadia
+# the MetaHuman cast (tools/character/make_mh_people.py): mh <identity> <who> <tile> - the tile is the person's place in the skin atlas
+mh 0 man 0
+mh 1 woman 1
+mh 2 mateo 2
+mh 3 celeste 3
+mh 4 trey 4
+mh 5 asha 5
+mh 6 sanne 6
+mh 7 isaiah 7
+mh 8 victor 8
+mh 9 jelena 9
+mh 10 lena 10
+mh 11 oscar 11
+mh 12 tessa 12
+mh 13 walter 13
+mh 14 grace 14
+mh 15 dominic 15
+mh 16 vivian 16
+mh 17 orlando 17
+mh 18 jurgen 18
+mh 19 etta 19
+mh 20 kelvin 20
+mh 21 zuri 21
+mh 22 nadia 22
+mh 23 cole 23
+mh 24 cole_off 23
+mh 25 brandt 24
+mh 26 brandt_off 24
+mh 27 novak 25
+mh 28 novak_off 25
+mh 29 mikel 26
+mh 30 mikel_off 26
+mh 31 harper 27
+mh 32 harper_off 27
+mh 33 riley 28
+mh 34 riley_off 28
+mh 35 hero 29

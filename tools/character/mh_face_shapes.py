@@ -15,7 +15,7 @@ What it does, per identity and game level 0 / 1 (= the head DNA's LOD 3 / 5, the
   2. each vertex of the cooked head (mh_<who>_head_lod<n>.qchar: head skin, teeth, eyes, lashes) is found in the DNA's mesh
      of its part (the same vertices, moved into the game's axes and size: the fit is checked); the brows' cards (a groom,
      not in the DNA) take the mean move of the skin under them;
-  3. per unit the position delta (and the normal turned as the rig turns it) -> the QFM1 section of engine/face_morph_data.h,
+  3. per unit the position delta (and the normal turned as the cooked mesh's own triangles turn) -> the QFM1 section of engine/face_morph_data.h,
      written ALONE as mh_<who>_head_lod<n>.qfm (the .qchar is left as it is).
   4. THE MOUTH'S INSIDE (material 17, people.glsl people_in_mouth): its depth goes into the head file's normals' length
      (1 + 4c, as make_people.py mouth_cavity does for the old heads) - the one change made to the .qchar.
@@ -52,7 +52,7 @@ LIPS_TOGETHER = {f"mouthLipsTogether{s}": 1 for s in ("UL", "UR", "DL", "DR")}
 # STRENGTH (stage 5, 2026-12-08). The mapping pose already sets each unit's controls to the rig's full range (1.0), and yet
 # some units read mild against the old heads (tools/character/make_people.py KEY_GAIN, measured as the mean of each unit's
 # largest 0.5 % of moves over all heads): smile 20 mm vs 26, frown 8.5 vs 10, brows down 7 vs 10.5, cheek squint 6 vs 11,
-# lips rolled in 6.5 vs 10. The same gain for every person (the rig's delta x gain; normals turned with it):
+# lips rolled in 6.5 vs 10. The same gain for every person (the rig's position delta x gain; the normals follow the moved mesh):
 KEY_GAIN = {"mouthSmileLeft": 1.3, "mouthSmileRight": 1.3, "mouthFrownLeft": 1.25, "mouthFrownRight": 1.25,
             "browDownLeft": 1.35, "browDownRight": 1.35, "cheekSquintLeft": 1.5, "cheekSquintRight": 1.5,
             "mouthRollLower": 1.3, "mouthRollUpper": 1.3, "eyeSquintLeft": 1.15, "eyeSquintRight": 1.15, "browInnerUp": 1.1}
@@ -68,6 +68,7 @@ LEVELS = {0: 3, 1: 5}
 # cooked parts (make_mh_people.py PART) -> the DNA meshes they came from
 PART_MESH = {0: ("head",), 7: ("teeth",), 6: ("eyeLeft", "eyeRight"), 8: ("eyelashes",)}
 BROW_PART = 5
+TURN_MOST = np.radians(20.0)     # (a unit turns a skin normal by 20 degrees at most - own_normal_deltas)
 EPS_P = 1e-4          # (model metres: a delta under 0.1 mm and a normal turn under ~0.6 degrees is left out: -24 % entries)
 EPS_N = 1e-2
 
@@ -155,15 +156,6 @@ def read_bake(path):
     return dict(poses=poses, joints=joints, meshes=meshes)
 
 
-def vertex_normals(p, tri):
-    n = np.zeros_like(p)
-    fn = np.cross(p[tri[:, 1]] - p[tri[:, 0]], p[tri[:, 2]] - p[tri[:, 0]])
-    for k in range(3):
-        np.add.at(n, tri[:, k], fn)
-    l = np.linalg.norm(n, axis=1, keepdims=True)
-    return n / np.maximum(l, 1e-12)
-
-
 # ------------------------------------------------------------------ the cooked head
 def read_qchar(path):
     b = open(path, "rb").read()
@@ -222,13 +214,18 @@ def fit(dna_head, game_head):
     return s, R, t
 
 
-def rotate_onto(n0, n1, v):
-    """v turned by the smallest turn that takes n0 onto n1 (rows)"""
+def rotate_onto(n0, n1, v, most=None):
+    """v turned by the smallest turn that takes n0 onto n1 (rows); most: by that many radians at most"""
     ax = np.cross(n0, n1)
     sn = np.linalg.norm(ax, axis=1, keepdims=True)
     cs = (n0 * n1).sum(1, keepdims=True)
     k = ax / np.maximum(sn, 1e-12)
-    out = v * cs + np.cross(k, v) * sn + k * (k * v).sum(1, keepdims=True) * (1.0 - cs)
+    if most is not None:
+        a = np.minimum(np.arctan2(sn, cs), most)
+        sn2, cs = np.sin(a), np.cos(a)
+    else:
+        sn2 = sn
+    out = v * cs + np.cross(k, v) * sn2 + k * (k * v).sum(1, keepdims=True) * (1.0 - cs)
     return np.where(sn > 1e-9, out, v)
 
 
@@ -280,7 +277,7 @@ def bake_level(q, dna, poses):
     pose_i = {n: i for i, n in enumerate(dna["poses"])}
     keys = [k for k in KEYS] + list(TONGUE) + PAIR_NAMES
     nv = len(v)
-    D = np.zeros((len(keys), nv, 3)); DN = np.zeros((len(keys), nv, 3))
+    D = np.zeros((len(keys), nv, 3))
     found = np.zeros(nv, bool)
     worst = 0.0
     for pt, names in PART_MESH.items():
@@ -288,8 +285,6 @@ def bake_level(q, dna, poses):
         if not len(sel):
             continue
         neu = np.concatenate([M[n]["neu"] for n in names])
-        off = np.cumsum([0] + [len(M[n]["neu"]) for n in names])
-        tri = np.concatenate([M[n]["tri"] + off[i] for i, n in enumerate(names)])
         pos = np.concatenate([M[n]["pos"] for n in names], axis=1)
         idx, dist = nearest(gp[sel], s * neu @ R.T + t)
         if pt == 0:
@@ -326,27 +321,19 @@ def bake_level(q, dna, poses):
             log(f"  part {pt}: {int((~ok).sum())} of {len(sel)} vertices not found in the rig's mesh (left unshaped)")
         sel, idx = sel[ok], idx[ok]
         found[sel] = True
-        n0 = vertex_normals(neu, tri)
         for ki, k in enumerate(keys):
             if k not in pose_i:
                 continue
             d = pos[pose_i[k]] - neu
-            n1 = vertex_normals(pos[pose_i[k]], tri)
             base = poses_minus(k, poses)
             if k in PAIR_NAMES:          # (the pair's own move less its two units' - those keys come first)
                 a, b = PAIRS[PAIR_NAMES.index(k)]
                 ia, ib = pose_i[a], pose_i[b]
                 D[ki, sel] = s * (d - (pos[ia] - neu) - (pos[ib] - neu))[idx] @ R.T
-                DN[ki, sel] = rotate_onto(n0[idx] @ R.T, n1[idx] @ R.T, gnu[sel]) - gnu[sel] - DN[keys.index(a), sel] - DN[keys.index(b), sel]
                 continue
             if base is not None:
                 d = d - (pos[pose_i[base]] - neu)
-                n0k = vertex_normals(pos[pose_i[base]], tri)
-            else:
-                n0k = n0
             D[ki, sel] = s * d[idx] @ R.T
-            a, b = n0k[idx] @ R.T, n1[idx] @ R.T
-            DN[ki, sel] = rotate_onto(a, b, gnu[sel]) - gnu[sel]
     # brows' cards: the mean move of the nearest skin (4 vertices, by inverse distance)
     bsel = np.where(part == BROW_PART)[0]
     skin = np.where((part == 0) & found)[0]
@@ -360,10 +347,63 @@ def bake_level(q, dna, poses):
             w = 1.0 / (np.sqrt(np.maximum(np.take_along_axis(d2, nn, 1), 0.0)) + 1e-4)
             w /= w.sum(1, keepdims=True)
             D[:, bsel[s0:s0 + 1024]] = (D[:, skin[nn]] * w[None, :, :, None]).sum(2)
-    for k, g in KEY_GAIN.items():          # (the units that read mild: stronger for everybody - KEY_GAIN)
+    for k, g in KEY_GAIN.items():          # (the units that read mild: stronger for everybody - KEY_GAIN; positions only)
         D[keys.index(k)] *= g
-        DN[keys.index(k)] *= g
+    DN = own_normal_deltas(q["idx"], part, gp, gnu, keys, D, poses)
     return keys, D, DN, (s, R, t), worst, found
+
+
+def own_normal_deltas(tri, part, gp, gnu, keys, D, poses):
+    """THE NORMAL DELTAS FROM THE COOKED MESH ITSELF (2026-12-08, agent facen). Before, a normal was turned the way the rig's
+    coarser mesh turns there and the delta multiplied by the unit's gain (brown blots at the cheeks in a laugh).
+    Now per unit: the area-weighted vertex normals of the cooked triangles with the (gained) positions moved, against those
+    of the mesh before the move; the file's own normal is turned by that turn. A unit that sits on another (mouthClose on
+    the open jaw, a pair on its two units) starts from that pose. Vertices at one place (uv seams) share a normal; brows'
+    cards keep theirs (they ride on the skin).
+    TURN_MOST: the exact normals alone did NOT take the blots away. In a smile the cheek beside the mouth's corner bulges
+    over it and a dozen vertices there really face 35 - 50 degrees further down; at this mesh's spacing (~1 cm) each is a
+    patch of skin that takes the light from below - a brown blot, where a real face has a fine crease. So a unit turns a
+    SKIN normal by 20 degrees at most: the smile's lines shade softly (about 8 % of the skin's turns are held back - the
+    mouth's corners, the lips' rolls, the lids); teeth, eyes and lashes turn in full."""
+    _, w = np.unique(np.column_stack([part, np.round(gp * 1e5)]).astype(np.int64), axis=0, return_inverse=True)
+    w = w.reshape(-1)
+    tw = w[tri]
+    area0 = None
+
+    def normals(p):
+        nonlocal area0
+        pw = np.zeros((w.max() + 1, 3)); np.add.at(pw, w, p)
+        pw /= np.bincount(w)[:, None]
+        fn = np.cross(pw[tw[:, 1]] - pw[tw[:, 0]], pw[tw[:, 2]] - pw[tw[:, 0]])
+        n = np.zeros_like(pw)
+        for c in range(3):
+            np.add.at(n, tw[:, c], fn)
+        l = np.linalg.norm(n, axis=1, keepdims=True)
+        if area0 is None:
+            area0 = np.zeros(len(pw))
+            for c in range(3):
+                np.add.at(area0, tw[:, c], np.linalg.norm(fn, axis=1))
+        ok = l[:, 0] > 0.2 * area0                 # (cards drawn from both sides, slivers: no normal of their own - no turn)
+        return (n / np.maximum(l, 1e-20))[w], ok[w]
+    ki = {k: i for i, k in enumerate(keys)}
+    n_rest, ok_rest = normals(gp)
+    DN = np.zeros_like(D)
+    for i, k in enumerate(keys):
+        if not np.any(D[i]):
+            continue
+        p0, n0, ok0 = gp, n_rest, ok_rest
+        under = [ki[x] for x in PAIRS[PAIR_NAMES.index(k)]] if k in PAIR_NAMES else []
+        base = poses_minus(k, poses)
+        if base is not None and base.lstrip("_") in ki:
+            under = [ki[base.lstrip("_")]]
+        if under:
+            p0 = gp + sum(D[j] for j in under)
+            n0, ok0 = normals(p0)
+        n1, ok1 = normals(p0 + D[i])
+        dn = np.where((part == 0)[:, None], rotate_onto(n0, n1, gnu, TURN_MOST), rotate_onto(n0, n1, gnu)) - gnu
+        dn[~(ok0 & ok1) | (part == BROW_PART)] = 0.0
+        DN[i] = dn
+    return DN
 
 
 def poses_minus(k, poses):
@@ -407,6 +447,8 @@ def write_cavity(q, path, c):
     n = v["n"].astype(np.float64)
     n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-9)
     v["n"] = (n * (1.0 + 4.0 * c)[:, None]).astype(np.float32)
+    if np.abs(v["n"] - q["v"]["n"]).max() < 1e-5:      # (cooked before: the file stays byte for byte)
+        return
     b = bytearray(q["bytes"])
     b[q["vo"]:q["vo"] + q["nv"] * 40] = v.tobytes()
     open(path, "wb").write(bytes(b))
@@ -450,6 +492,13 @@ def cook(raw, who, out=None, work=None):
 
 
 def raw_of(root, who):
+    # (2026-12-08: the cook notes which export each identity was made from - <root>/_tiles/raw.json; a person made again
+    #  under the same name has two exports whose names end alike, a soldier's two outfits one face)
+    m = os.path.join(root, "_tiles", "raw.json")
+    if os.path.exists(m):
+        r = json.load(open(m)).get(who)
+        if r and os.path.exists(os.path.join(root, r, "dcc")):
+            return os.path.join(root, r)
     for d in sorted(glob.glob(os.path.join(root, "*"))):
         b = os.path.basename(d)
         if os.path.isdir(d) and (b == who or b.endswith("_" + who)) and os.path.exists(os.path.join(d, "dcc")):

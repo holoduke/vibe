@@ -7780,7 +7780,7 @@ The MetaHuman heads move the way the old heads do, with the SAME run-time format
   move of the 4 nearest skin vertices. Median match 0.02 mm, all 22 people, both levels, every vertex found.
 - **Out**: `assets/people_mh/mh_<who>_head_lod{0,1}.qfm` - the QFM1 section ALONE (`face_morph_data.h`
   `parse_face_shapes_section`; the .qchar's own parser still reads one at its end); deltas under 0.1 mm with a normal turn
-  under ~0.6 degrees left out. Normal deltas: the qchar's normal turned the way the rig turns the smooth normal there.
+  under ~0.6 degrees left out. Normal deltas: the qchar's normal turned the way the rig turns the smooth normal there. (2026-12-09: from the cooked mesh's own triangles, 20 degrees at most a unit - "MetaHuman faces and clothes: normals of the cook".)
 - **The mouth's inside** (material 17): the same rule as the old heads - depth into the normal's length (1 + 4c). Skin:
   between the lip corners, 22 mm up/down, behind the corners, not facing the front - 12 mm in = full; teeth / gums / tongue by
   depth behind the lips' front (front teeth 0). The ONE change made to the cooked `.qchar` (its normals); idempotent.
@@ -8008,6 +8008,48 @@ All in the cook (`tools/character/make_mh_people.py`); no engine or shader chang
   `build/trshot/nadiahands_before.png` / `_after.png` (working; the talk's two-shot).
 - Pictures: `build/trshot/nadia_mh_sheet.png` (MakeHuman / MetaHuman, the same frames of one line, and the approach), video
   `build/trshot/nadia_mh_talk.mp4` (five lines in close-up, with her voice laid in by the log's "voice ... from frame" lines).
+
+## MetaHuman faces and clothes: normals of the cook (2026-12-09, agent "facen")
+Three dark marks on the bartender, looked for in the cook (`tools/character/mh_face_shapes.py`, `make_mh_people.py`). No engine or
+shader change. One thing ties them together: in the bar all light comes from above, so **a normal that faces the ground is nearly
+black** - a few such vertices on a coarse mesh are a blot.
+- **Face shapes' normal deltas** (`mh_face_shapes.py own_normal_deltas`; the QFM1 format unchanged). Before: each normal turned as the
+  rig's coarser DNA mesh turns, and the delta multiplied by the unit's gain. Now: per unit the area-weighted vertex normals of the
+  COOKED mesh's own triangles (vertices at one place welded) with the gained positions moved, against the mesh before the move; the
+  file's normal is turned by that turn; `KEY_GAIN` on positions only. A unit that sits on another starts from that pose (mouthClose
+  on the open jaw, a pair on its two units, gains included). Brows' cards keep their normal. Game normal against the moved mesh's own:
+  before the limit below, 95 % of the skin within 0.1 degree for one unit (the old deltas 2 - 3, single vertices 47).
+  **That alone did not take the blots away** (measured: the old deltas were only 8 degrees off at the 95th percentile). In a smile
+  the cheek beside the mouth's corner bulges over it; a dozen vertices there really turn 35 - 50 degrees toward the ground (ny 0 ->
+  -0.6), each a patch of ~1 cm at this mesh's spacing. So `TURN_MOST`: **a unit turns a SKIN normal by 20 degrees at most** (about 8 % of the skin's turns are held back: the mouth's corners, the lips' rolls, the lids; teeth, eyes and lashes turn in full) - the
+  smile's lines shade softly, jawOpen and the visemes look as before. With that the bartender's special case (`face_morph.cpp`
+  `nscale` 0 for the head of place `bartender`, `VIBE_MH_FACE_NORMALS`) is not needed any more: pictures with the scale at 1.
+  `write_cavity` leaves a head file that has its mouth depth already byte for byte.
+- **Dark crescents under the bust and black specks at the hem of her tank top.** Not the tile (checked texel for texel in the
+  wardrobe atlas), not the baked occlusion. (1) The build tucks a tight top in under the bust: 56 triangles that face the ground.
+  `make_mh_people.py` **GARMENT FOLDS** (`soften_folds`): a garment's patch of vertices facing down more than `FOLD_DOWN` (ny <
+  -0.45) and under `FOLD_HIGH` (5 cm) tall - so not a sleeve's or a skirt's underside - takes the normals of the cloth round it
+  (filled in from the patch's rim; positions unchanged; not the shoes). 130 - 680 vertices a garment over the cast. (2) The specks
+  are her trousers' waistband coming through the top that hangs over it: `game.json` `"under": {"yogapants": ["tanktop"]}`
+  (COVERED LAYERS, as for the jacket) - 504 of the trousers' 2 528 triangles at level 0 go. **That key must go into the cast list**
+  (`mh_project/cast.json`, nadia), from which `cast_batch.sh` writes `game.json`.
+- **Dark smears on her neck, jaw and shoulders with the head bowed: not the cook.** They are her own body's sun shadow, and it has
+  TWO makers, each of which draws it when the other is off: the ray-traced copy (`body_rt.cpp`, `VIBE_NO_BODY_RT`) and the skinned
+  bodies in the small shadow map (`clutter_shadow.cpp draw_skinned_shadows`, `VIBE_NO_BODY_SHADOW`). With BOTH switches the smears
+  are gone (pictures, `VIBE_NO_SKIN_BLUR=1`: a stippled shadow of the head and the raised arm on neck and shoulder, which the skin
+  blur smears); the same at 12 h and 14 h, under the bar's roof. Two things for the lighting's owner: the copy of every cast
+  identity is the level-2 body and head of identity 0 / 1 (`player_body.cpp`, "THE RAY-TRACED COPIES": one kind a BUILD,
+  `mh_of_build`) skinned on her joints - measured, that head lies more than the 1.2 cm inset OUTSIDE Nadia's drawn face at 156 of
+  1 970 face vertices (up to 5 cm; her own level-2 head: 43); and the shade is drawn where the roof already keeps the sun off.
+  Ruled out in the cook: the neck ring (35 / 18 vertices shared with the body at levels 0 / 1, normals equal to 0.0 degrees), the
+  head's normals against its own triangles (median 2 degrees), the mouth-depth mark (132 vertices, all inside the lips), the tile.
+  The thin dark line under the jaw is the same ground-facing rule (the chin's underside), in every lighting mode.
+- **Recook**: `mh_face_shapes.py --all` for the `.qfm` (all 46 change); `make_mh_people.py` per identity for the folds (bodies).
+  Pictures (`build/trshot`): `facen_faces_nadia.png` (smile, laugh, jawOpen, frown: before / after with `VIBE_MH_FACE_NORMALS=1`
+  / normal deltas off), `facen_faces_woman.png`, `facen_faces_walter.png` (before / after; identities 1 and 13 on the bartender,
+  `VIBE_MH_ID`), `facen_tank_top.png`, `facen_bowed_shadows.png` (as drawn / skin blur off / both body shadows off).
+- **Open**: the face's special case to be removed by its owner; the cap is one number for every unit; level-1 heads take the same
+  rule (not looked at in pictures); the folds rule was looked at on Nadia only (three more people cooked, not drawn).
 
 ## Frame time round, 2026-12-08 (agent "fps1"): where a frame goes per scene, the trees, two kinds of hitch
 
@@ -8353,3 +8395,100 @@ Smudges on the bartender's neck, shoulders and shirt with her head bowed over th
   own flips are still there under the easing (it hides them over 0.2 s; 3 - 6 cm in a frame is left against 1.6 cm with
   the guard off): making `guard_pose` itself smooth - one way out per limb and obstacle instead of the deepest sample's -
   is the next step if arms still look restless at tables.
+
+## MetaHuman soldiers; the garrison off duty; a mostly caucasian cast (2026-12-08, agent "army")
+The owner: "lots of army men", the service station's bar guests as off-duty military men and women, and "keep most people
+caucasian". Soldiers were the last people on the old MakeHuman body; now a soldier is a MetaHuman in uniform when the
+cast has identities for the place **`army`**, and the same faces out of uniform are the place **`offduty`**.
+- **Places** (`engine/mh_people.h`): `kArmy` 64, `kOffDuty` 128 (rig "places army" / "places offduty"); nobody else is given
+  these faces and they are given nobody else's. `kMaxIds` 32 -> **40** (the cast is 36 identities: 23 + six soldiers in two
+  outfits each + the player's own, below).
+- **Who** (`player_body.cpp people_look`, "THE SOLDIERS" in the MetaHuman block - four lines after the picks of the others):
+  `Dress::Soldier` (guards, the runners on the road) takes an `army` identity, `Dress::Garrison` (barracks dress: the
+  airfield's desks, crews, pilots, the squad at physical training, the police car's officer - and now most of the service
+  station's guests) an `offduty` one, of the person's sex, ALWAYS when `people_mh` is above 0. No such identity of that
+  sex (no files, a public clone): the soldier stays the MakeHuman soldier in his kit, the garrison is drawn as before
+  (half of them a technician's or a civilian's identity). Medics and quarry workers keep the MakeHuman bodies. The
+  player's own soldier body, the first-person arms and the weapons are untouched.
+- **The station's guests** (`npc/npc_impl.h dressed()`): four locals in five and a traveller in three are `Garrison` (one in
+  five of both before). The look byte is the host's and goes over the wire as it always did: no protocol change.
+- **One person, two outfits, one skin tile**: an outfit is still an identity (its own body files), but game.json
+  `"skin_of": "<who>"` gives it no tile in the skin atlas - `cast.txt` has a third column, `mh <identity> <who> <tile>`
+  (`g_mh_tile`; the look block's row 0 a is the TILE now, the shader is unchanged; a line without it: the identity's own
+  number, as before). The head files and face shapes of the two are the same bytes twice (not shared on the GPU: open).
+- **The uniform** (cook, `tools/character/make_mh_people.py`; the UE side dresses the soldier in the kit's zip jacket over a
+  T-shirt, cargo trousers and boots):
+  - game.json `"paint": {"<part of a material name>": "camo"}`: the garment's tile is the game's woodland pattern
+    (`woodland_camo`, the same four colours and blob sizes as the MakeHuman soldier's suit - make_soldier.py) over the
+    garment's own folds and occlusion; trims (zipper, buttons) keep their colour ("none" for a part that stays as made).
+    The painted tile is a wardrobe tile of its own (`g_<picture>_<sig>_camo`), kind own: shared by every soldier.
+  - game.json `"uniform": true` -> **`tools/character/mh_kit.py`**: the vest with its pouches and the helmet are the ones
+    the game's soldier has always worn, read out of the game's own files (`soldier_fp_lod1/2.qchar` - the region-8 part
+    on the atlas' vest tile -, `people_helmet.qchar` / `_lod1`, `soldier_atlas.jpg`), which are in the canonical rest pose
+    the MetaHuman body files are written in, with canonical joint weights. The vest: every vertex moved with its joints
+    (this person's rest joints less the soldier's), then along the nearest surface's normal of THIS body - skin and
+    garments of the level just written - until it stands as far off as it did on the soldier; the moves smoothed over
+    the vest's own mesh (a pouch moves as one); what is still nearer than 5 mm pushed out. The helmet: an affine fit of
+    the soldier's skull above the ears onto this one's (width, height, depth). Both are appended to the body file (one
+    draw, region own), their pictures one wardrobe tile (`kit_<hash>`: vest in the top three quarters, helmet below).
+    Levels: vest 11.1 k / 3.3 k / 3.3 k triangles, helmet 21.7 k / 1.2 k / 1.2 k (the game's own helmet levels).
+  - Hair under the helmet: a hair triangle whose three corners the helmet covers (a ray from the head's middle through
+    the corner meets the helmet) is left out of the hair file; a pony tail or a bun below the rim stays. A hair file
+    with nothing left is not written.
+- **Off duty**: game.json `"palette": {"top": "mil_tee"}` - the tinted T-shirt / tank top in olive, tan, grey, black, sand
+  (`PALETTES`); cargo trousers or jeans in their usual palettes; boots; buzz cuts are painted on the skin as for every
+  short groom, the women a low pony tail and a pixie cut.
+- **The wardrobe atlas is pruned**: every cook notes the tiles its files point at (`<tiles>/used_<who>.json`) and the
+  export it was made from (`raw.json`: `mh_face_shapes.py --all` reads it - two exports may end in the same name now);
+  `--pack --prune` drops the tiles nobody of the cast wears any more (the replaced people's hair, eyes, garments).
+- **The cast's mix** (`mh_project/cast.md`, outside the repo): eight identities were replaced, number, place, outfit
+  and body measurements kept - 6 sunita -> sanne, 7 isaiah, 10 lani -> lena, 11 omari -> oscar, 12 tuya -> tessa, 15 dominic,
+  18 jorge -> jurgen, 19 etta. A new face is a MIX of the face model's coefficients of two presets
+  (`mh_project/scripts/mh_make.py` step create: `face_blend`, `get/set_face_model_coefficients`) with skin settings of its
+  own (`skin`: the creator's u / v), other hair and hair colour. The six soldiers likewise (one is a preset as made).
+- **Dog tags** (game.json `"dogtags": true`, the off-duty identities; `mh_kit.py dogtags`): a chain round the collar and down
+  the chest with two steel tags, made by rays onto the body file just written (from above for the back and the sides,
+  from the front for the chest), rigid on the upper spine, 168 triangles in the two nearer levels; its steel is a patch
+  of the kit's tile.
+- **One garment tile whatever the body** (`garment_tile`): the kits name a garment's picture by the body type it was fitted
+  to (`f_med_nrw_...`, `m_ovw_...`) or by its size (`..._Size12_...`); the uv layout is the same (two types' islands cover
+  the same texels within 1 %, the sizes' exactly), so the key drops that part: the wardrobe atlas held the same tank top
+  three times. With the prune: 60.4 -> 57.1 of 67.1 M texels with 12 more identities in (camouflage jacket and trousers,
+  the kit, the micro tile included).
+- **The skin normal atlas' alpha** (2026-12-09, for people.glsl's skin specular): the export's specular (`SRMF` r, mean 0.60
+  on every identity) x 0.5 / 0.6, so 0.5 is a normal skin highlight; blue stays the export's roughness (`SRMF` g). The
+  export has no cavity map of the person (`SRMF` b is empty, its alpha a mask with eyes and lips cut out).
+  **The micro tile**: the kit's tiling skin micro normal as wardrobe tile `skin_micro` (512; 256 texels in the normal
+  atlas, rg +y up, no gutter); the pack's log prints its rect - `kMhMicroRect = vec4(0.0, 0.0, 0.0625, 0.0625)`.
+- **How many soldiers** (unchanged counts - a change of agent numbers would need a protocol bump): 12 runners on the
+  road, a guard on all but one of each site's "guard" spots (airfield gate 5, launch site gate 5, power station 21), so
+  ~43 in uniform; in barracks dress (off duty) the airfield's and the power station's desks, crews and pilots, the PT
+  squad (7), and now ~11 of the service station's 14 locals and a third of the travellers.
+- **Cost** (RTX 4080, 1280 x 720, day; before = the MakeHuman soldiers, the cast of 23): the airfield gate with three
+  guards in view, GPU passes' sum 7.31 ms before, 7.37 after; the same gate from 22 m (the far level) 6.93; the diner's bar 8.2 before, 8.0 after; the
+  squad of six runners close by 9.5 (no before: the camera rides with them). GPU memory: the
+  people's meshes 203.5 -> 268.1 MB (12 identities' body / head / hair files; a uniformed body file's nearest level
+  carries the helmet's 21.7 k triangles - 1.5 MB each), face shapes 44.2 -> 62.3 MB (the six soldiers' heads are loaded
+  twice, once per outfit), the skin atlas 8192 x 6144 -> 8192 x 8192 (two textures, BC7 with mips: 134 -> 179 MB), the
+  wardrobe atlas unchanged in size. Triangles of a soldier: 60 k / 12.6 k / 6.8 k at the three levels (the MakeHuman
+  soldier with helmet and head: 77 k / 27 k / 9.3 k).
+- **Recook** (everybody, after any change of the cook): each identity `make_mh_people.py <raw> <who> <out> --no-pack
+  --no-face`, `--pack --prune`, then `mh_face_shapes.py --all <raw root> <out>`. An empty `wardrobe.json` packs the atlas
+  afresh (every identity must then be cooked again: the files hold the tiles' places).
+- **Open**: the head files and face shapes of a soldier's two outfits are loaded twice (+18 MB; sharing them needs the
+  face-shape tables keyed by file, not by identity); the uniform's helmet at the nearest level is the game's 21.7 k
+  triangle one; women's hair under the helmet is cut by rays, a few card ends may show at the rim; the dog tags are
+  rigid on the upper spine (they do not swing); the micro tile has no gutter; the player's own soldier body and
+  the first-person arms are still the MakeHuman soldier's; medics and quarry workers too.
+- **The player out of uniform: identity "hero"** (2026-12-09, the owner: "our character without helmet and a nice face and
+  hair ... sleeve and jeans. We are a soldier that is not yet in the barracks"). A cast identity of its own, `places player`
+  (`mhp::kPlayer`: no place of the NPC world, so nobody walks around with the player's face): a fit man in his late
+  twenties (two presets' faces mixed), short brown hair, stubble painted, a long-sleeved knit top (tinted: the player's
+  olive), blue jeans, boots. **`player_mh` 1 is this identity** (`player_mh_build`: the identity with `places player`; a cast
+  without one: the cast's first man, as before), 0 stays the soldier in kit and helmet, 2 the woman; **the default of a new
+  settings file is 1** (`settings_types.h`; without the MetaHuman files the soldier as always; a settings file that says
+  `player_mh = 0` keeps the soldier - set it to 1). The first-person arms, the third-person body, the corpse, the seats
+  and the talk scene take the body by `player_build_` as they did for the man. The wire still carries the CHOICE (0 / 1 /
+  2, `PlayerState::body`: 1 a man, 2 a woman - by the identity's sex), not the identity: no protocol change, and a machine
+  with an older cast draws its own first man. Menu "Controls": "The soldier (kit and helmet)", "The soldier out of
+  uniform", "MetaHuman woman". Pictures `build/trshot/army_hero_*.png`.

@@ -56,6 +56,9 @@ float g_mh_eye[kMhIds] = {};
 // the cast as people_look reads it (init_people; only written there, before anybody is drawn): who each identity is, whether it loaded
 mhp::Rig g_mh_cast[kMhIds];
 bool     g_mh_live[kMhIds] = {};
+// each identity's tile of the skin atlas (cast.txt's third column; its own number without one): the same person in another outfit
+// - a soldier in uniform and off duty - is two identities with one skin tile (2026-12-08)
+int      g_mh_tile[kMhIds] = {};
 
 float env_float(const char* name, float def) {
     const char* s = std::getenv(name);
@@ -1192,7 +1195,7 @@ PersonLook people_mh_player_look(int mh) {
     L.outfit = kOutfitTee;
     L.hair = true;
     L.female = mh >= 0 && mh < kMhIds && g_mh_live[mh] ? g_mh_cast[mh].female : mh == 1;
-    L.row[0] = glm::vec4(0.0f, 0.0f, 0.0f, float(mh));          // (the identity: people.glsl people_mh_surface)
+    L.row[0] = glm::vec4(0.0f, 0.0f, 0.0f, float(mh >= 0 && mh < kMhIds ? g_mh_tile[mh] : mh));          // (the identity: people.glsl people_mh_surface)
     L.row[1] = mh >= 0 && mh < kMhIds && g_mh_live[mh] ? glm::vec4(g_mh_cast[mh].hair, 1.0f) : glm::vec4(0.035f, 0.022f, 0.014f, 1.0f);
     L.row[2] = glm::vec4(0.20f, 0.20f, 0.21f, 0.0f);
     L.row[3] = mh == 1 ? glm::vec4(0.78f, 0.78f, 0.75f, 0.0f) : glm::vec4(0.12f, 0.13f, 0.07f, 0.0f);      // (her T-shirt white, his olive)
@@ -1376,9 +1379,9 @@ PersonLook people_look(uint32_t person, uint8_t dress) {
     // the street and the bar, the offices, the airfield) and of their sex. people_mh 1 (the default): everybody at the beach
     // and half the civilians, office people and technicians elsewhere; 2 all but uniforms; 0 nobody. Each wears the outfit
     // its identity was made in, the tinted garments in the colours drawn above; its own hair and its colour; drawn as tall
-    // as it was made. Soldiers, medics and quarry workers keep their uniforms (MakeHuman). The bartender, whom the player
+    // as it was made. Medics and quarry workers keep their uniforms (MakeHuman); soldiers: THE SOLDIERS, below. The bartender, whom the player
     // talks to, is her own identity (nadia, place "bartender") and nobody else's.
-    if (const int mode = g_mh_mode; mode > 0 && d != npc::Dress::Soldier && d != npc::Dress::Medic && d != npc::Dress::Worker) {
+    if (const int mode = g_mh_mode; mode > 0 && d != npc::Dress::Medic && d != npc::Dress::Worker) {
         const uint32_t hm = ((person * 0xC2B2AE35u) ^ 0x27d4eb2fu) >> 9;
         const uint32_t lk = (person - 1u) & 0xFFu;
         const bool staff = d == npc::Dress::Beach && (lk & 0x80u) != 0, talker = staff && (lk & 0x08u) != 0;
@@ -1394,6 +1397,14 @@ PersonLook people_look(uint32_t person, uint8_t dress) {
         if (k < 0 && pick && !talker && place == mhp::kBeachStaff) k = mhp::pick_identity(g_mh_cast, g_mh_live, mhp::kBeach, L.female, hi);
         if (k < 0 && pick && place != mhp::kCivil && place != mhp::kBeach && place != mhp::kBeachStaff)
             k = mhp::pick_identity(g_mh_cast, g_mh_live, mhp::kCivil, L.female, hi);      // (nobody made for the offices / the airfield: a civilian)
+        // THE SOLDIERS (2026-12-08; docs/ARCHITECTURE.md "MetaHuman soldiers"): a soldier is one of the identities made for the
+        // place "army" (fatigues, vest and helmet in the body file), the garrison - and with it most of the service station's
+        // guests, npc_impl.h dressed() - the same people off duty ("offduty"). Always, whatever the mode above 0. Without
+        // those identities a soldier stays the MakeHuman one in his kit and the garrison is drawn as before.
+        if (d == npc::Dress::Soldier || d == npc::Dress::Garrison) {
+            const int ka = mhp::pick_identity(g_mh_cast, g_mh_live, d == npc::Dress::Soldier ? mhp::kArmy : mhp::kOffDuty, L.female, hi);
+            k = ka >= 0 ? ka : d == npc::Dress::Soldier ? -1 : k;
+        }
         // VIBE_MH_ID=<identity>: every MetaHuman person is that one of the cast (the cast sheet's pictures)
         static const int kOnly = std::getenv("VIBE_MH_ID") ? std::atoi(std::getenv("VIBE_MH_ID")) : -1;
         if (k >= 0 && kOnly >= 0 && kOnly < kMhIds && g_mh_live[kOnly]) { k = kOnly; L.female = g_mh_cast[k].female; }
@@ -1405,7 +1416,7 @@ PersonLook people_look(uint32_t person, uint8_t dress) {
             L.gear = 0;
             L.hair = true;
             L.height = L.width = g_mh_eye[k] / 1.73f;            // (the man's eyes at 1.73 m: everybody drawn on the soldier's scale)
-            L.row[0] = glm::vec4(0.0f, 0.0f, 0.0f, float(k));     // (the identity: its tile of the skin atlas - people.glsl people_mh_surface)
+            L.row[0] = glm::vec4(0.0f, 0.0f, 0.0f, float(g_mh_tile[k]));   // (the identity: its tile of the skin atlas - people.glsl people_mh_surface)
             L.row[1] = glm::vec4(g_mh_cast[k].hair * v.range(0.9f, 1.1f), 1.0f);
             L.row[2] = glm::vec4(kTops[v.pick(10)] * v.range(0.85f, 1.15f), 0.0f);      // (a third colour: a jacket, an over-shirt)
             L.row[3].w = L.row[4].w = 0.0f;                       // (no bands: the medic's and the worker's are not MetaHumans)
@@ -1473,6 +1484,11 @@ bool VulkanEngine::metahumans_available() const {
 }
 
 int VulkanEngine::player_mh_build(int choice) const {
+    // (2026-12-09: choice 1 is the identity made for the player - "places player", the soldier out of uniform - when the cast
+    //  has one; else the cast's first man as before. 2 the woman. The wire carries the choice, not the identity.)
+    if (choice == 1 && people_)
+        for (int i = 0; i < kMhIds; ++i)
+            if (people_->mh_ok[i] && (people_->mh_rig[i].places & mhp::kPlayer)) return kBuildMh + i;
     const int k = choice - 1;
     return k >= 0 && k < kMhIds && people_ && people_->mh_ok[k] ? kBuildMh + k : 0;
 }
@@ -1522,9 +1538,9 @@ void VulkanEngine::init_people() {
     // (the MetaHuman licence) - without it nobody is one. Each identity: the body in its outfit, the head, the hair, three
     // levels each, and its rig (the extra joints). The build's joints are the files' first 62; the extras' rest places
     // the rows after them.
-    // THE CAST (stage 3): assets/people_mh/cast.txt - "mh <identity> <name>" a line, the identity also the person's tile of
-    // the skin atlas (world_textures.cpp, people.glsl people_mh_surface). Without the list (stage 1's folder): the man and the woman.
-    for (int k = 0; k < kMhIds; ++k) P.mh_name[k].clear();
+    // THE CAST (stage 3): assets/people_mh/cast.txt - "mh <identity> <name> [<tile>]" a line; the tile is the person's place in
+    // the skin atlas (world_textures.cpp, people.glsl people_mh_surface) - the identity's own number when the line has none. Without the list (stage 1's folder): the man and the woman.
+    for (int k = 0; k < kMhIds; ++k) { P.mh_name[k].clear(); g_mh_tile[k] = k; }
     {
         std::vector<uint8_t> text;
         if (segpack::read_file_or_packed("assets/people_mh/cast.txt", text)) {
@@ -1533,7 +1549,7 @@ void VulkanEngine::init_people() {
             while (std::getline(in, line)) {
                 std::istringstream l(line);
                 std::string w, name; int id = -1;
-                if (l >> w >> id >> name && w == "mh" && id >= 0 && id < kMhIds) { P.mh_name[id] = name; P.mh_count = std::max(P.mh_count, id + 1); }
+                if (l >> w >> id >> name && w == "mh" && id >= 0 && id < kMhIds) { P.mh_name[id] = name; P.mh_count = std::max(P.mh_count, id + 1); int tile = -1; if (l >> tile && tile >= 0) g_mh_tile[id] = tile; }
             }
         } else { P.mh_name[0] = "man"; P.mh_name[1] = "woman"; P.mh_count = 2; }
     }

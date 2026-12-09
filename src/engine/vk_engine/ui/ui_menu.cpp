@@ -160,7 +160,7 @@ bool VulkanEngine::settings_window_ui(const float rect[4], float font_scale) {
         ImGui::Checkbox("Third person: face the view", &game_.third_person_strafe);
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("On: your soldier always faces where you look and points the weapon at the crosshair, walking sideways and backwards; right mouse raises it to the shoulder. Off: he turns to the way he walks.");
         if (metahumans_available()) {      // (the MetaHuman files are there: assets/people_mh - player_body.cpp)
-            static const char* kBodies[] = { "The soldier", "MetaHuman man", "MetaHuman woman" };
+            static const char* kBodies[] = { "The soldier (kit and helmet)", "The soldier out of uniform", "MetaHuman woman" };
             ImGui::Combo("Your body", &game_.player_mh, kBodies, 3);
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("Who you are, seen in third person and by other players (first person: your arms and legs).");
             static const char* kPeople[] = { "None", "Most (the beach and the bar, half the town)", "All but uniforms" };

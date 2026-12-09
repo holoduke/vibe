@@ -24,12 +24,15 @@
 
 namespace vibe::mhp {
 
-constexpr int kMaxIds = 32;   // identities the engine holds (builds kBuildMh .. kBuildMh + 31; state/people.h)
+constexpr int kMaxIds = 40;   // identities the engine holds (builds kBuildMh .. kBuildMh + 39; state/people.h). 32 until the soldiers (2026-12-08): six of them in two outfits each
 
 // THE CAST (2026-12-08, stage 3): where an identity belongs - a bit each. Its outfit is made for that place (the
 // beach's swimwear, the bar's and the street's casual clothes, the offices', the airfield's work clothes).
 // kBartender (2026-12-08): the beach bar's bartender alone - "places bartender" keeps her face from everybody else.
-enum Place : uint32_t { kBeach = 1u, kBeachStaff = 2u, kCivil = 4u, kOffice = 8u, kTech = 16u, kBartender = 32u };
+// kArmy / kOffDuty (2026-12-08, the soldiers): a soldier in uniform - fatigues, vest, helmet - and the same people out of it
+// (a T-shirt, cargo trousers, boots): the garrison off duty, the service station's guests. Their faces are nobody else's.
+enum Place : uint32_t { kBeach = 1u, kBeachStaff = 2u, kCivil = 4u, kOffice = 8u, kTech = 16u, kBartender = 32u, kArmy = 64u, kOffDuty = 128u,
+                        kPlayer = 256u };   // ("places player": the player's own body out of uniform - settings player_mh 1; nobody of the NPC world is given it)
 uint32_t place_bits(std::string_view words);       // "beach,civil" -> kBeach | kCivil (unknown words ignored)
 
 enum class Kind : uint8_t { Slerp, TwistUp, TwistLo, Rigid };
