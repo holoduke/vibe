@@ -129,6 +129,13 @@ cp -p $BLD/vibe.exe "$DEST/build/"
 cp -p $BLD/shaders/*.spv "$DEST/build/shaders/"
 cp -p "$PREV"/build/*.dll "$DEST/build/"
 cp -p "$PREV/Vibe.cmd" "$DEST/"
+# The Visual C++ runtime beside the exe (app-local, from the compiler's redistributable folder): the exe and the
+# upscaler DLLs import MSVCP140 / VCRUNTIME140 / VCRUNTIME140_1, which a fresh Windows does not have - up to 0.14.0
+# the game only started where some other program had installed them. (The universal CRT is part of Windows 10/11,
+# vulkan-1.dll comes with the graphics driver.) VIBE_VCREDIST=<folder> picks another one.
+VCREDIST=${VIBE_VCREDIST:-$(ls -d "/c/Program Files"*/"Microsoft Visual Studio"/*/*/VC/Redist/MSVC/[0-9]*/x64/Microsoft.VC14*.CRT 2>/dev/null | sort -V | tail -1)}
+[ -f "$VCREDIST/vcruntime140_1.dll" ] || { echo "no Visual C++ redistributable folder found (VIBE_VCREDIST) - not staged"; exit 1; }
+cp -p "$VCREDIST"/msvcp140*.dll "$VCREDIST"/vcruntime140*.dll "$DEST/build/"
 if [ -d "$DEST/assets/people_mh" ]; then
   cat > "$DEST/METAHUMAN_NOTICE.txt" <<'NOTICE'
 Some of the people in Vibe are MetaHumans, made with MetaHuman Creator (Epic Games, Inc.) and used under the
