@@ -6,7 +6,7 @@ reads (tests, measurements, opt-outs): `VIBE_X=1 build/vibe.exe`, or `VAR=val` a
 file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of them (search the name there).
 `tests/test_hooks.cpp` fails while this table and the code name different hooks.
 
-1097 hooks.
+1093 hooks.
 
 | Hook | Read in (`src/`) | What the code says | Told in `ARCHITECTURE.md` under |
 |---|---|---|---|
@@ -283,7 +283,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_LOG_PIERS` | `engine/vk_engine/nature/rock_formations_gpu.cpp`, `engine/vk_engine/water/water_fx.cpp` | VIBE_LOG_PIERS=1: every 5 s the stones the water parts round within 25 m of the eye (and how many in all) |  |
 | `VIBE_LOG_PILE` | `engine/vk_engine/npc_world.cpp` |  | Cars, the round of 2026-12-04: who sits in a car, calipers, brake lamps, lorries that steer |
 | `VIBE_LOG_PILOT` | `engine/vk_engine/vehicles/pilot.cpp` |  | World sound and live engines (2026-11-30) |
-| `VIBE_LOG_PLACE` | `engine/vk_engine/places/package_stream.cpp`, `engine/vk_engine/places/place_packages.cpp` | VIBE_LOG_PLACE=<id>[,<id>..]: those streamed place packages' streaming and every change of what is drawn of them, with part and triangle counts (`all`: every... | In the engine |
+| `VIBE_LOG_PLACE` | `engine/vk_engine/places/package_stream.cpp`, `engine/vk_engine/places/place_packages.cpp`, `engine/vk_engine/places/residential.cpp` | VIBE_LOG_PLACE=<id>[,<id>..]: those streamed place packages' streaming and every change of what is drawn of them, with part and triangle counts (`all`: every... | In the engine |
 | `VIBE_LOG_PLACES` | `engine/vk_engine/places/castle_mesh.cpp` |  | Places stream (2026-12-04, second round of the start-up work) |
 | `VIBE_LOG_PLACE_COST` | `engine/vk_engine/places/package_stream.cpp` | VIBE_LOG_PLACE_COST=1: every 600 frames what the streamed place packages cost the frame thread (microseconds a frame), how many are within reach, how many th... | Step 2: nothing far away costs at start-up; packages are found by coordinates |
 | `VIBE_LOG_PLAN` | `engine/vk_engine/people/security_world.cpp` |  | Roads, second look: turning round, police on every road, people hit, aircraft are solid (2026-12-03) |
@@ -310,7 +310,6 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_LOG_SHAKE` | `engine/vk_engine/render/world_render.cpp` |  | World sound and live engines (2026-11-30) |
 | `VIBE_LOG_SHARKS` | `engine/vk_engine/people/sharks.cpp` |  | World sound and live engines (2026-11-30) |
 | `VIBE_LOG_SHOP` | `engine/vk_engine/places/shop_goods.cpp` |  | The mart's goods (2026-11-27) |
-| `VIBE_LOG_SHORESIDE` | `engine/vk_engine/places/residential.cpp` |  | World sound and live engines (2026-11-30) |
 | `VIBE_LOG_SIGNALS` | `engine/vk_engine/places/signals.cpp` |  | Traffic lights at the airfield's mouth (item 20) |
 | `VIBE_LOG_SIGNS` | `engine/vk_engine/places/highway_furniture.cpp` |  | Highways: roads from a line (2026-11-22) |
 | `VIBE_LOG_SIREN` | `engine/vk_engine/people/vehicle_space_world.cpp` |  | One space for every vehicle: no vehicle passes through another (2026-12-01) |
@@ -509,7 +508,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_NO_MEADOW` | `engine/vk_engine/core/descriptors.cpp`, `engine/vk_engine/nature/plant_gpu.cpp` |  | Levels of detail and shader builds |
 | `VIBE_NO_MEDIC` | `engine/vk_engine/people/medic_world.cpp` |  | The hospital and the ambulances (2026-12-01) |
 | `VIBE_NO_MESH_CACHE` | `game/level.cpp` |  | Start-up: the timeline and what was done about it (2026-12-04) |
-| `VIBE_NO_MESH_LOD` | `engine/vk_engine/places/castle_mesh.cpp`, `engine/vk_engine/places/highway_furniture.cpp`, `engine/vk_engine/render/mesh_part_cull.cpp` +4 | VIBE_NO_MESH_LOD=1: none; VIBE_LOG_MESH_LOD=1: every 2 s, the parts and triangles by level. | World sound and live engines (2026-11-30) |
+| `VIBE_NO_MESH_LOD` | `engine/vk_engine/places/castle_mesh.cpp`, `engine/vk_engine/places/highway_furniture.cpp`, `engine/vk_engine/render/mesh_part_cull.cpp` +3 | VIBE_NO_MESH_LOD=1: none; VIBE_LOG_MESH_LOD=1: every 2 s, the parts and triangles by level. | World sound and live engines (2026-11-30) |
 | `VIBE_NO_MINE_STOP` | `engine/highway.cpp` |  | Highways: roads from a line (2026-11-22) |
 | `VIBE_NO_MINIGAMES` | `engine/vk_engine/places/race_game.cpp` | VIBE_NO_MINIGAMES=1: no start circle, no pit, no race (the track as before 2026-12-06) | Mini games: the start circle, and the dirt track's race with its pit and crew (2026-12-06) |
 | `VIBE_NO_MORE_JEEPS` | `engine/vk_engine/jeep.cpp` | VIBE_NO_MORE_JEEPS=1: no third players' jeep (the SUVs shown as jeeps stay) | Remote cars: where they really are, which car it is, whose sky (2026-12-05) |
@@ -588,7 +587,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_NO_SHARKS` | `engine/vk_engine/people/sharks.cpp` |  | World sound and live engines (2026-11-30) |
 | `VIBE_NO_SHELTER_MAP` | `engine/vk_engine/places/weather_shelter.cpp` |  | Atmosphere, fog and camera weather after the reference game (2026-11-26) |
 | `VIBE_NO_SHOP_GOODS` | `engine/vk_engine/places/shop_goods.cpp` |  | The mart's goods (2026-11-27) |
-| `VIBE_NO_SHORESIDE` | `engine/vk_engine/npc_world.cpp`, `engine/highway.cpp`, `engine/vk_engine/places/residential.cpp` | (some 18 m over 215 m: ~8 %, eased at both ends). VIBE_NO_SHORESIDE=1: none. | World sound and live engines (2026-11-30) |
+| `VIBE_NO_SHORESIDE` | `engine/vk_engine/npc_world.cpp`, `engine/highway.cpp` | (some 18 m over 215 m: ~8 %, eased at both ends). VIBE_NO_SHORESIDE=1: none. | World sound and live engines (2026-11-30) |
 | `VIBE_NO_SHORE_DETAIL` | `engine/vk_engine/nature/plant_gpu.cpp`, `engine/vk_engine/water/water_wet.cpp` | shore_tidal.glsl: the tidal zone on rock at the sea, rock pools; the strand line is tuft_place.comp's)    // (terrain_rm_main_water.glsl TUMBLING WATER: rapi... | The sea's shore and life: seaweed, the tidal zone, the strand line, gulls, fish (2026-12-01) |
 | `VIBE_NO_SHORE_KIT` | `engine/vk_engine/nature/rock_bake.cpp`, `engine/vk_engine/nature/rock_formations.cpp`, `engine/vk_engine/nature/rock_formations_gpu.cpp` |  | Shores: bank strip, shore kit, calm margins; shaded grass; the stream's seam (2026-11-26, night 2) |
 | `VIBE_NO_SHORE_SDF` | `engine/vk_engine/water/water_fx.cpp`, `engine/vk_engine/water/water_sim.cpp` |  | The water after the reference game, second round: one set of wave functions (2026-11-26, evening) |
@@ -734,6 +733,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_PLACE_NO_TIME_BUDGET` | `engine/vk_engine/places/castle_mesh.cpp` | VIBE_PLACE_NO_TIME_BUDGET=1: triangles only, as before) | Video memory and RAM, and loading stalls (2026-12-05) |
 | `VIBE_PLACE_OUT` | `engine/vk_engine/places/castle_mesh.cpp` |  | Places stream (2026-12-04, second round of the start-up work) |
 | `VIBE_PLACE_PACKAGES` | `engine/place_package.cpp` | VIBE_PLACE_PACKAGES=<folder>[;<folder>...]: place packages from outside assets/ (engine/place_package.h) | 3. Places as packages, read through one resource layer |
+| `VIBE_PLACE_PLOT_LOD` | `engine/vk_engine/places/package_stream.cpp` | VIBE_PLACE_PLOT_LOD=<id>:<n>[,..]: every plot of that package's designs at level n whatever the distance (0 shell + props, 1 plain, 2 box) | The specification (format 2; `engine/place_package.h` is the reader, tests `[package]` `[pkglevels]`) |
 | `VIBE_PLANTS_FIRST` | `engine/vk_engine/render/frame.cpp` | VIBE_PLANTS_FIRST=0/1: the small plants drawn after the ground as before (0) / before it (1), whatever the setting | Woods, third round (2026-12-06, "forest3"): the frame at render scale 0.5; the small plants go first; pixels that are not the ground's |
 | `VIBE_PLANT_SKIP` | `engine/veg_lod.h` |  | Levels of detail and shader builds |
 | `VIBE_PLAYER_MH` | `engine/vk_engine/player_body.cpp` | VIBE_PLAYER_MH=<0 the soldier, 1 the MetaHuman man, 2 the woman>: the player's body (settings player_mh) | MetaHuman people, stage 1: a man and a woman beside the old people (2026-12-08, agent "mh1") |
@@ -759,7 +759,6 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_REGION_DIR` | `engine/vk_engine/terrain/regions.cpp` |  | Start-up: the timeline and what was done about it (2026-12-04) |
 | `VIBE_REGION_NEW` | `engine/vk_engine/terrain/regions.cpp` |  | 5. Authoring |
 | `VIBE_REGION_TEST` | `engine/vk_engine/terrain/regions.cpp` |  | World sound and live engines (2026-11-30) |
-| `VIBE_RESI_FRAME_LODS` | `engine/vk_engine/places/residential.cpp` | VIBE_RESI_FRAME_LODS=1: the levels made on the frame thread by make_mesh_part, as before (to compare) | Video memory and RAM, and loading stalls (2026-12-05) |
 | `VIBE_RM_QUAD` | `engine/vk_engine/render/light_port.cpp` | VIBE_RM_QUAD=0/1: the ground's shadow rays shared in 2 x 2 quads off / on (else the setting terrain_quad_share) | Frame time: how to measure it, and the speed settings (state: 2026-11-21) |
 | `VIBE_RM_QUAD_LONE` | `engine/vk_engine/render/light_port.cpp` | VIBE_RM_QUAD_LONE=0/1: a ground pixel whose 2 x 2 quad is not whole traces the whole ray set as before (0) / its own quarter (1, the default) | Woods, third round (2026-12-06, "forest3"): the frame at render scale 0.5; the small plants go first; pixels that are not the ground's |
 | `VIBE_RM_SKIP` | `engine/vk_engine/core/descriptors.cpp` | VIBE_RM_SKIP=<bits>: leave sections of the terrain shader out, to measure them (terrain_raymarch.frag RMDBG) | Levels of detail and shader builds |
@@ -781,9 +780,6 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_SHADOW_CACHE` | `engine/vk_engine/render/sun_shadow.cpp` |  | The sun's shadows: where the rays' time is (2026-11-24) |
 | `VIBE_SHADOW_CACHE_DEG` | `engine/vk_engine/render/sun_shadow.cpp` |  | The sun's shadows: where the rays' time is (2026-11-24) |
 | `VIBE_SHAFTS_LATE` | `engine/vk_engine/render/frame.cpp` |  |  |
-| `VIBE_SHORESIDE_LOD` | `engine/vk_engine/places/residential.cpp` |  | World sound and live engines (2026-11-30) |
-| `VIBE_SHORESIDE_NO_CARS` | `engine/vk_engine/places/residential.cpp` | kind and which colour by the spot's number. (VIBE_SHORESIDE_NO_CARS=1: none.) | World sound and live engines (2026-11-30) |
-| `VIBE_SHORESIDE_NO_ROOMS` | `engine/vk_engine/places/residential.cpp` |  | World sound and live engines (2026-11-30) |
 | `VIBE_SHOT_AT` | `engine/vk_engine/car_smoke.cpp` | VIBE_SHOT_AT="<s>,<s>,...": pictures P_t0.png .. by seconds at the wheel; the last is the --screenshot one and ends the run | The station's life, round two (2026-11-25, v0.4.0) |
 | `VIBE_SHOT_AT_MS` | `engine/vk_engine/net/net_audit.cpp` |  | Round 2 (2026-12-03, protocols 27 to 29): seen with two instances, more in the server module, the level in a file |
 | `VIBE_SHOT_CAM` | `engine/vk_engine/game_loop_test.cpp` | VIBE_SHOT_CAM=orbit/dolly/path,...: the held camera makes a move (splash captures) | Levels of detail and shader builds |

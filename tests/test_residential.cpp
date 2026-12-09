@@ -1,7 +1,8 @@
 // Shoreside, the residential quarter (engine/residential.h): a plot's frame carried to the quarter's,
 // what is drawn of a house at which distance, and the model's layout as the script wrote it
-// (assets/residential/street.col): no two plots overlap, none stands on a street, all are on the terrace.
+// (assets/places/shoreside/place.pkg): no two plots overlap, none stands on a street, all are on the terrace.
 #include "engine/residential.h"
+#include "engine/place_package.h"
 #include "engine/world_places.h"
 #include "engine/airfield.h"
 #include "engine/quarry.h"
@@ -126,16 +127,31 @@ TEST_CASE("resi: the level of a house goes by distance and does not flicker at a
 }
 
 TEST_CASE("resi: the quarter's plots as the model has them - on the terrace, apart, off the streets", "[resi]") {
-    std::ifstream in(VIBE_SOURCE_DIR "/assets/residential/street.col");
-    REQUIRE(in.good());
+    // (the quarter is the place package assets/places/shoreside: the plots are its manifest's `plot` lines)
+    std::ifstream man(VIBE_SOURCE_DIR "/assets/places/shoreside/place.pkg");
+    REQUIRE(man.good());
+    const std::string text((std::istreambuf_iterator<char>(man)), std::istreambuf_iterator<char>());
+    place_package::Package pk;
+    std::string err;
+    INFO(err);
+    REQUIRE(place_package::parse(text, pk, &err));
+    REQUIRE(pk.id == "shoreside");
+    REQUIRE(pk.designs.size() == 5);
+    REQUIRE(pk.colour_sets == 4);
     std::vector<resi::Plot> plots;
+    for (const place_package::Plot& q : pk.plots) {
+        resi::Plot p;
+        p.design = pk.designs[size_t(q.design)].name[0]; p.mirror = q.mirror; p.colours = q.colours; p.number = q.number; p.at = q.at; p.turns = q.turns;
+        plots.push_back(p);
+    }
+    std::ifstream in(VIBE_SOURCE_DIR "/assets/places/shoreside/street.col");
+    REQUIRE(in.good());
     struct Rect { float x0, z0, x1, z1; };
     std::vector<Rect> pads;
     std::string line;
     while (std::getline(in, line)) {
-        resi::Plot p; Rect r; float h0, h1;
-        if (resi::parse_house(line.c_str(), p)) plots.push_back(p);
-        else if (std::sscanf(line.c_str(), "pad %f %f %f %f %f %f", &r.x0, &r.z0, &r.x1, &r.z1, &h0, &h1) == 6 && h0 < 0.1f) pads.push_back(r);      // (the asphalt: the pavements are 0.2 up)
+        Rect r; float h0, h1;
+        if (std::sscanf(line.c_str(), "pad %f %f %f %f %f %f", &r.x0, &r.z0, &r.x1, &r.z1, &h0, &h1) == 6 && h0 < 0.1f) pads.push_back(r);      // (the asphalt: the pavements are 0.2 up)
     }
     REQUIRE(plots.size() >= 14);
     REQUIRE(plots.size() <= 24);
@@ -205,7 +221,7 @@ namespace {
 struct ResiTour { std::vector<collision::AABB> cols; std::vector<glm::vec4> pts; };
 ResiTour resi_tour(char design, bool mirror) {
     ResiTour T;
-    std::ifstream in(std::string(VIBE_SOURCE_DIR "/assets/residential/house_") + design + ".col");
+    std::ifstream in(std::string(VIBE_SOURCE_DIR "/assets/places/shoreside/house_") + design + ".col");
     std::string line;
     auto box = [&](glm::vec3 a, glm::vec3 b) {
         if (mirror) { a.x = -a.x; b.x = -b.x; }

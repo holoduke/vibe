@@ -372,8 +372,6 @@ const std::vector<const VulkanEngine::CastleMeshGpu*>& VulkanEngine::mesh_parts_
     const size_t n_before_af = mesh_parts_now_.size();
     airfield_parts(mesh_parts_now_);                                                                         // (the airfield's model, while it is in: airfield.cpp)
     src("airfield");
-    resi_parts(mesh_parts_now_);                                                                             // (Shoreside's houses and streets, what is drawn of them now: residential.cpp)
-    src("Shoreside");
     pkg_stream_parts(mesh_parts_now_);                                                                       // (the streamed place packages, what is drawn of each now: package_stream.cpp)
     src("place packages");
     src("quarry");
@@ -476,8 +474,8 @@ void VulkanEngine::destroy_castle_meshes() {
     shop_destroy();
     garden_destroy();
     airfield_destroy();
-    resi_destroy();
     pkg_stream_destroy();
+    sleep_destroy();                     // (the beds came with the place packages' sidecars)
     quarry_destroy();
     works_destroy();
     power_destroy();

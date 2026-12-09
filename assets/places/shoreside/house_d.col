@@ -1,4 +1,4 @@
-# house_d: one plot in its own frame (x along the street, y up, z toward the street) - colliders, lamps, roofs, grass-free rectangles, pads, pots, the number, the parking spot
+# house_d: one plot in its own frame (x along the street, y up, z toward the street) - colliders, lamps, roofs, grass-free rectangles, pads, pots, the parking spot (`park`), beds, the walk of the test
 box -7.800 -0.700 -14.600 4.000 0.320 -6.000
 box -7.800 0.320 -6.240 -7.000 3.070 -6.000
 box -7.000 0.320 -6.240 -3.000 3.070 -6.000
@@ -78,8 +78,8 @@ lightin -0.450 2.520 -10.760 0.40
 lightin 2.130 2.520 -8.140 0.50
 lightin 2.130 2.520 -12.200 0.50
 lightin -0.450 2.520 -13.210 0.45
-shelter -7.800 -14.600 4.000 -6.000 3.390
-shelter 4.200 -11.600 7.800 -5.600 2.610
+shelter -7.800 -14.600 4.000 -6.000 3.390 1.5
+shelter 4.200 -11.600 7.800 -5.600 2.610 1.5
 nograss -8.300 -15.100 4.500 -5.500
 nograss -1.500 -4.900 0.500 -4.380
 nograss -1.900 -6.000 0.900 -4.200
@@ -121,7 +121,6 @@ bed 2.700 0.820 -11.540 3.440 0.820 -11.540 0.95
 walk -0.450 0.320 -6.900 
 walk -0.450 0.300 -5.400 
 walk -0.450 -1.000 -0.600 
-number 0.900 1.920 -5.951 0
 park 6.000 0.200 -3.400 0
 plant tree -6.200 0 -2.800 5.0 out
 plant boxball 2.400 0 -3.000 1.0 out

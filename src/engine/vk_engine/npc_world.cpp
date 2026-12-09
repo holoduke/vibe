@@ -489,7 +489,7 @@ void npc_commute_set(npc::World& w, float wl) {
 // THE BEACH GUESTS' CARS (npc/beach_cars.h the geometry, npc/npc_beach.cpp the driving; 2026-12-06): the way from the
 // south highway down Shoreside's road (highway.cpp: its line, a lane 1.5 m right of its middle), along the quarter's
 // north street and left into the car park's aisle - and the way out again - and the car park's bays
-// (assets/residential/street.col `bay`; residential.cpp leaves those a car can use free of the quarter's own cars).
+// (assets/places/shoreside/street.col `bay`; residential.cpp place_bay_reserved leaves those a car can use free of the quarter's own cars).
 void npc_beach_cars_set(npc::World& w) {
     // VIBE_NO_BEACH_CARS=1: no cars for the beach's guests - everybody comes and goes on foot along the quarter's street
     if (std::getenv("VIBE_NO_BEACH") || std::getenv("VIBE_NO_BEACH_CARS") || std::getenv("VIBE_NO_SHORESIDE")) return;
@@ -532,13 +532,12 @@ void npc_beach_cars_set(npc::World& w) {
         float d = 0.0f;
         for (size_t i = 0; i < edge.size() && d < 120.0f; ++i) { if (i > 0) d += glm::distance(edge[i - 1], edge[i]); S.walk.push_back(edge[i]); }
     }
-    if (FILE* f = std::fopen("assets/residential/street.col", "r")) {
+    if (FILE* f = std::fopen("assets/places/shoreside/street.col", "r")) {      // (the package's sidecar: bay x y z yaw toward)
         char line[256];
         while (std::fgets(line, sizeof(line), f)) {
-            glm::vec3 p; int t = 0;
-            if (std::sscanf(line, "bay %f %f %f %d", &p.x, &p.y, &p.z, &t) != 4) continue;
-            const glm::vec3 fw = resi::turned(glm::vec3(0.0f, 0.0f, 1.0f), t);
-            S.bays.push_back(glm::vec4(o + p, std::atan2(fw.x, -fw.z)));
+            glm::vec3 p; float yaw = 0.0f;
+            if (std::sscanf(line, "bay %f %f %f %f", &p.x, &p.y, &p.z, &yaw) != 4) continue;
+            S.bays.push_back(glm::vec4(o + p, yaw));
         }
         std::fclose(f);
     }
@@ -1014,8 +1013,8 @@ void VulkanEngine::npc_tick(float dt) {
                 log::warnf("[npc] assets/places/works_depot/depot.nav missing - nobody at the road works depot");
             // Shoreside's residents (tools/residential/make_shoreside.py writes its nav): on the green's benches, standing
             // talking, walking the pavements - there only while a player is near, as every added site's. VIBE_NO_SHORESIDE=1: none.
-            if (!std::getenv("VIBE_NO_SHORESIDE") && !npc_->add_site("assets/residential/shoreside.nav", places::home().origin("shoreside", glm::vec3(resi::kOriginX, resi::kOriginY, resi::kOriginZ))))
-                log::warnf("[npc] assets/residential/shoreside.nav missing - nobody in the residential quarter");
+            if (!std::getenv("VIBE_NO_SHORESIDE") && !npc_->add_site("assets/places/shoreside/shoreside.nav", places::home().origin("shoreside", glm::vec3(resi::kOriginX, resi::kOriginY, resi::kOriginZ))))
+                log::warnf("[npc] assets/places/shoreside/shoreside.nav missing - nobody in the residential quarter");
             // The beach's people (tools/beach/make_beach.py writes its nav; npc/beach_day.h: who is there at which hour). VIBE_NO_BEACH=1: none.
             if (!std::getenv("VIBE_NO_BEACH") && !npc_->add_site("assets/places/beach/beach.nav", places::home().origin("beach", glm::vec3(beach::kOriginX, beach::kOriginY, beach::kOriginZ))))
                 log::warnf("[npc] assets/places/beach/beach.nav missing - nobody on the beach");

@@ -1,0 +1,165 @@
+# SHORESIDE, THE RESIDENTIAL QUARTER between the south highway and the coast - a place package (engine/place_package.h,
+# format 2; a working copy: no checksums). WRITTEN BY tools/residential/make_shoreside.py: change the table PKG there.
+# Its ground is assets/world/home.places `shoreside` (the beach's sand is tied to its terrace there); its road down
+# from the south highway is the road network's (engine/highway.cpp). Nothing in the loader names it.
+vibe-place 2
+id shoreside
+version 1
+col street.col
+nav shoreside.nav
+
+# THE STREET: streets, pavements, the car park, fences, the playground, the house numbers - read from 3.2 km with the
+# designs; its paving is fitted at the road join by the gate.
+stream main street.mesh read 3200 free 3800 joins
+
+# FIVE DESIGNS, each one plot of 18 x 22 m in its own frame: the model (sets s shell, p props, l1 plain walls, l2 a
+# box under its roof), its rooms (set i, a file of their own), its sidecar, its doors.
+design a model house_a.mesh col house_a.col rooms house_a_in.mesh doors house_a.doors
+design b model house_b.mesh col house_b.col rooms house_b_in.mesh doors house_b.doors
+design c model house_c.mesh col house_c.col rooms house_c_in.mesh doors house_c.doors
+design d model house_d.mesh col house_d.col rooms house_d_in.mesh doors house_d.doors
+design e model house_e.mesh col house_e.col rooms house_e_in.mesh doors house_e.doors
+
+# What is drawn of ONE house, by the distance to its plot: the shell within 75 m, its bins / mailbox / patio within
+# 110 m, its rooms within 28 m of its roofs (their files read within 170 m of the quarter); plain walls with window
+# quads to 380 m; the box beyond.
+plots read 3200 free 3800 shell s 75 88 props p 110 128 plain l1 380 430 box l2 rooms 28 36 170 260
+
+# Within 470 m of the quarter: the street, what stands along it, the houses each at its own level, the parked cars.
+# Beyond 520 m all of it is ONE far model: the houses' boxes merged by colour and the streets' two sheets.
+level near in 470 out 520 draw main:s,p,lamp plots cars
+level far                 draw main:l2,lamp merged
+
+# Parked cars: in half the car park's bays (toward 0) and on three drives in four (a design's `park`: toward 1), each
+# drawn within 70 m. (The bays the beach's guests use stay free: behaviour, places/residential.cpp.)
+parked take 0.47 0.745 with main within 70 82
+# The rooms' ceiling lamps, each fading out between 50 and 75 m.
+roomlights 50 75
+
+# WHERE EVERY PLOT STANDS: plot <design> <mirrored> <colours> <quarter turns> <x> <y> <z> <house number>
+plot a 0 0 1 -32.000 0.000 -19.000 3
+plot c 1 3 1 -32.000 0.000 -1.000 5
+plot b 0 2 1 -32.000 0.000 17.000 7
+plot e 0 1 1 -32.000 0.000 35.000 9
+plot d 1 1 0 -45.000 0.000 -38.000 11
+plot c 0 0 0 -27.000 0.000 -38.000 13
+plot a 1 3 0 -9.000 0.000 -38.000 15
+plot e 0 2 0 9.000 0.000 -38.000 17
+plot b 0 2 3 32.000 0.000 -19.000 18
+plot d 1 1 3 32.000 0.000 -1.000 20
+plot c 0 0 3 32.000 0.000 17.000 22
+plot a 1 3 3 32.000 0.000 35.000 24
+plot e 0 3 2 -18.000 0.000 38.000 26
+plot b 0 2 2 0.000 0.000 38.000 28
+plot d 1 1 2 18.000 0.000 38.000 30
+plot a 0 0 2 -11.000 0.000 -28.000 32
+plot c 1 0 2 11.000 0.000 -28.000 34
+
+# THE FOUR COLOUR SETS: what a house's own colour is of each material that differs (the roofs: clay tiles - slot 13 -
+# or slate: the concrete's grain, dark blue-grey).
+colour 0 brick  37 1.05 1.00 0.97
+colour 1 brick  37 1.42 1.24 0.98
+colour 2 brick  37 0.74 0.68 0.66
+colour 3 brick  37 1.22 1.02 0.92
+colour 0 render 48 0.86 0.83 0.74
+colour 1 render 48 0.90 0.90 0.87
+colour 2 render 48 0.70 0.74 0.76
+colour 3 render 48 0.84 0.74 0.58
+colour 0 clad   40 0.84 0.84 0.80
+colour 1 clad   40 0.50 0.58 0.48
+colour 2 clad   40 0.30 0.36 0.44
+colour 3 clad   40 0.82 0.74 0.58
+colour 0 roof   24 0.36 0.37 0.41
+colour 1 roof   13 0.95 0.62 0.48
+colour 2 roof   24 0.25 0.26 0.29
+colour 3 roof   13 0.62 0.44 0.36
+colour 0 door   -1 0.07 0.13 0.24
+colour 1 door   -1 0.42 0.06 0.05
+colour 2 door   -1 0.08 0.22 0.13
+colour 3 door   -1 0.05 0.05 0.055
+colour 0 gdoor  40 0.86 0.86 0.83
+colour 1 gdoor  40 0.84 0.82 0.76
+colour 2 gdoor  40 0.34 0.38 0.44
+colour 3 gdoor  40 0.72 0.64 0.52
+
+# MATERIALS. Slots: 13 roof tiles, 24 concrete, 26 oak, 29 fabric, 37 brick, 38 asphalt, 39 checker tile, 40 ribbed
+# cladding, 41 pavers, 42 subway tile, 48 plaster, 49 ceiling tile, 50 leather, 51 painted metal, 52 veneer;
+# -1 painted, -2 bare steel, -3 glass, -4 chrome.
+# the street
+material asph       38 0.80 0.80 0.82 tile 3.0
+material paver      41 0.96 0.94 0.90 tile 1.8
+material kerb       24 0.92 0.92 0.90 tile 2.0
+material line       -1 0.78 0.78 0.74
+material conc       24 0.90 0.90 0.88 tile 2.5
+material conc_p     24 1.02 1.00 0.96 tile 1.5
+material sand       24 1.60 1.36 0.96 tile 1.2
+# the shell
+material brick      37 1.05 1.00 0.97 tile 1.6
+material clad       40 0.84 0.84 0.80 tile 1.4
+material render     48 0.86 0.83 0.74 tile 2.0
+material roof       13 0.62 0.60 0.60 tile 1.6
+material roof_flat  -1 0.16 0.16 0.17
+material ridge      -1 0.20 0.19 0.19
+material fascia     -1 0.86 0.86 0.83
+material fascia_d   -1 0.10 0.105 0.11
+material soffit     -1 0.80 0.80 0.77
+material gutter     -1 0.12 0.125 0.13
+material sill       24 1.05 1.04 1.00 tile 1.5
+material trim       -1 0.88 0.88 0.85
+material frame      -1 0.90 0.90 0.87
+material frame_d    -1 0.09 0.095 0.10
+material door       -1 0.07 0.13 0.24
+material door_in    -1 0.86 0.85 0.81 own 0.05 0.05 0.045
+material gdoor      40 0.86 0.86 0.83 tile 0.9
+material glass      -3 0.055 0.085 0.095
+material glass_f    -3 0.10 0.13 0.14
+# (the plain and far levels' windows: dark by day; which of the four groups a house lights at night, and in which
+#  tone, is picked per plot - 2.2: a lit window's strength)
+material win_a      -1 0.050 0.070 0.090 night windows 0 2.2
+material win_b      -1 0.045 0.065 0.085 night windows 1 2.2
+material win_c      -1 0.052 0.068 0.088 night windows 2 2.2
+material win_d      -1 0.046 0.070 0.086 night windows 3 2.2
+material wood       26 0.92 0.82 0.66 tile 1.2
+material wood_d     26 0.50 0.38 0.27 tile 1.2
+material metal_d    51 0.13 0.135 0.14
+material chrome     -4 0.70 0.71 0.73
+material black      -1 0.022 0.022 0.024
+material lamp       -1 1.0 0.93 0.78 glow 3.4 3.0 2.3
+# (a street lamp's head: by day a pale lens - half the strength every other lamp's glass has -, at night four times it)
+material lamp.lamp  -1 1.0 0.93 0.78 glow 3.4 3.0 2.3 night lamp 0.5 4
+material lamp_in    -1 1.0 0.95 0.84 glow 2.6 2.4 2.0 day
+material pot        -1 0.42 0.20 0.12
+material soil       -1 0.050 0.038 0.028
+material plant      -1 0.13 0.34 0.09 own 0.004 0.010 0.003
+material bin_g      -1 0.07 0.20 0.10
+material bin_b      -1 0.06 0.11 0.26
+# the rooms (walls, ceilings and floors carry a little light of their own: a room's surfaces are never as dark as the
+# sky's share of light through its windows makes them; at night the shell's walls and ceilings show through the glass
+# as the rooms' lamps would light them - a tenth of it where nobody is home)
+material wall_in    48 0.80 0.78 0.73 tile 2.0 own 0.17 0.165 0.15 night room 0.95 0.66 0.32
+material ceil       -1 0.86 0.86 0.84 own 0.26 0.25 0.23 night room 0.95 0.66 0.32
+material floor_wood 26 0.98 0.90 0.78 tile 1.8 own 0.06 0.05 0.035
+material floor_tile 39 0.86 0.86 0.84 tile 1.2 own 0.06 0.06 0.058
+material carpet     29 0.52 0.50 0.46 tile 0.5 own 0.045 0.043 0.04
+material tile_w     42 1.02 1.02 1.02 tile 1.2 own 0.10 0.10 0.10
+material kit        -1 0.80 0.82 0.80 own 0.04 0.04 0.04
+material worktop    -1 0.10 0.10 0.105
+material white      -1 0.84 0.84 0.82 own 0.04 0.04 0.04
+material veneer     52 0.95 0.90 0.82 tile 0.8 own 0.03 0.027 0.022
+material fab_a      29 0.26 0.36 0.46 tile 0.45 own 0.012 0.016 0.02
+material fab_b      29 0.50 0.20 0.14 tile 0.45 own 0.02 0.01 0.007
+material fab_c      29 0.50 0.47 0.38 tile 0.45 own 0.02 0.019 0.015
+material linen      29 0.90 0.88 0.82 tile 0.6 own 0.04 0.04 0.036
+material curtain    29 0.74 0.70 0.60 tile 0.6 own 0.05 0.047 0.04
+material rug_a      29 0.56 0.24 0.18 tile 0.7 own 0.02 0.01 0.008
+material rug_b      29 0.24 0.34 0.40 tile 0.7 own 0.01 0.014 0.016
+material screen     -1 0.012 0.012 0.014
+material book_r     -1 0.50 0.06 0.05
+material book_b     -1 0.06 0.12 0.40
+material book_g     -1 0.10 0.30 0.14
+material mirror     -4 0.80 0.82 0.84
+material porcelain  -1 0.90 0.90 0.89 own 0.04 0.04 0.04
+material bathwater  -1 0.30 0.50 0.58
+material pic_a      -1 0.60 0.42 0.22 own 0.05 0.035 0.02
+material pic_b      -1 0.22 0.42 0.52 own 0.02 0.035 0.045
+material number     -1 0.92 0.92 0.90 own 0.10 0.10 0.09

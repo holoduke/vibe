@@ -51,6 +51,29 @@
 //   parked take <far> <near> with <stream>
 //                                parked cars on the sidecar's `bay x y z yaw toward` lines: the share of bays
 //                                taken where `toward` is 0 and where it is 1; their models are read with <stream>
+//                                `plots`: the designs on their plots, each by its own distance; `merged`: the plots' one far model
+//   design <name> model <file> col <file> [rooms <file>] [doors <file>]
+//                                DESIGNS ON PLOTS (engine/place_plots.h): a model with the sets shell / props / plain / box,
+//                                its sidecar in the design's own frame, its rooms (a file of their own), its doors
+//   plot <design> <mirror 0|1> <colours> <turns> <x> <y> <z> [<number>]
+//                                one of that design there, turned by quarter turns (never an angle), mirrored or not, in
+//                                that colour set; everything of the design's sidecar is carried to it
+//   plots read <m> free <m> shell <set> <in> <out> props <set> <in> <out> plain <set> <in> <out> box <set>
+//         [rooms <in> <out> <read> <free>]
+//                                the designs' models are read within `read` of the package's plot. What is drawn of ONE plot
+//                                goes by the distance to its own box, with slack: the shell within its `in`, the props on top
+//                                within theirs, the rooms within theirs of its roofs (their files read within <read>), the
+//                                plain model to its `out`, the box beyond. A level that says `merged` draws the boxes of
+//                                all plots as one model merged by colour (made when the designs are read)
+//   colour <set> <material> <slot> <r> <g> <b>
+//                                colour set <set>: a plot in it has that material so (a tint per instance)
+//   material .. night windows <group> <strength>
+//                                a design's window group (0 .. 3): which groups a plot lights at night, and in which tone,
+//                                is picked per plot (place_plots.h window_lit)
+//   stream .. joins              the model's paving is fitted at the road joins it reaches (engine/road_joins.h)
+//   parked .. within <in> <out>  each car is drawn by its own distance
+// A design's sidecar also takes `park x y z` (a bay on its drive, nose to the building), `bed`, `mown`; every sidecar `mown x0 z0 x1 z1`
+// (short grass) and `bed x y z x y z yaw` (where a player lies down).
 //   lamps code                   the sidecar's `light` lines are not lanterns of the loader: the place's own code (hooked
 //                                by its id) reads them and lights them its way
 //   roomlights <fade0> <fade1> [from <box>] [night]
@@ -95,16 +118,33 @@ struct Material {
     float tile = 1.0f;
     bool  full = false;                     // `glow`: self-lit all over (a sign, a lamp's lens)
     bool  by_day = false, nolod = false;
-    enum Night : int { kNone = 0, kWindow = 1, kRoom = 2, kLamp = 3 };
+    enum Night : int { kNone = 0, kWindow = 1, kRoom = 2, kLamp = 3, kPlotWindow = 4 };
     int   night = kNone;
-    glm::vec3 night_v{0.0f};                // window, room: the light; lamp: x off, y on
+    glm::vec3 night_v{0.0f};                // window, room: the light; lamp: x off, y on; windows: x the group, y the strength
 };
 struct Box { std::string name; float x0 = 0, z0 = 0, x1 = 0, z1 = 0; bool has_top = false; float top = 0; };
-struct Stream { std::string name, file; float read = 0, free_m = 0; int box = 0, after = -1; };
+struct Stream {
+    std::string name, file; float read = 0, free_m = 0; int box = 0, after = -1;
+    enum Kind : int { kFile = 0, kDesigns = 1, kDesignRooms = 2 };
+    int  kind = kFile;                      // kDesigns / kDesignRooms: every design's model / rooms file (made by `plots`: no file of its own)
+    bool joins = false;                     // `joins`: its paving is fitted at the road joins it reaches (engine/road_joins.h)
+};
 struct DrawRef { int stream = -1; std::string set; };      // set "*": every group of the file
-struct Level { std::string name; float in = 0, out = 0; std::vector<DrawRef> draw; bool cars = false, carboxes = false; };
+struct Level { std::string name; float in = 0, out = 0; std::vector<DrawRef> draw; bool cars = false, carboxes = false, plots = false, merged = false; };
 struct Detail { std::string name; float in = 0, out = 0; int box = 0, with = 0; std::vector<DrawRef> draw; };
-struct Parked { bool on = false; float take_far = 0, take_near = 0; int stream = -1; };
+struct Parked { bool on = false; float take_far = 0, take_near = 0; int stream = -1; float in = 0, out = 0; };      // (in / out: `within` - each car by its own distance; 0: every car while its level is drawn)
+// DESIGNS ON PLOTS (engine/place_plots.h): a design is a model, a sidecar in its own frame and perhaps rooms and doors;
+// a plot places one by quarter turns; the rules say what is drawn of a plot at which distance.
+struct Design { std::string name, model, col, rooms, doors; };
+struct Plot { int design = 0; bool mirror = false; int colours = 0, turns = 0; glm::vec3 at{0.0f}; int number = 0; };
+struct PlotRules {
+    bool on = false;
+    float read = 0, free_m = 0;                       // the designs' models: read within, given back beyond (from the package's plot)
+    std::string shell = "s", props = "p", plain = "l1", box = "l2";      // which set of a design's model is which
+    float shell_in = 0, shell_out = 0, props_in = 0, props_out = 0, plain_in = 0, plain_out = 0;      // by the distance to the plot's own box
+    float rooms_in = 0, rooms_out = 0, rooms_read = 0, rooms_free = 0;                                  // the rooms: shown by the distance to the plot's roofs; their files by the package's plot
+};
+struct Colour { int set = 0; std::string material; int tex = -1; glm::vec3 tint{1.0f}; };
 struct FileSum { std::string path; uint64_t bytes = 0, sum = 0; };
 
 struct Package {
@@ -122,12 +162,23 @@ struct Package {
     std::vector<Level> levels;
     std::vector<Detail> details;
     Parked parked;
+    std::vector<Design> designs;
+    std::vector<Plot> plots;
+    PlotRules plot_rules;
+    std::vector<Colour> colours;
+    int colour_sets = 0;                                      // (the highest set named + 1)
+    int design_at(std::string_view name) const;
+    const Colour* colour(int set, std::string_view material) const;      // a plot's own colour of a material (nullptr: the material's)
     bool  lamps_code = false;                 // `lamps code`: the sidecar's `light` lines are lit by the place's own code, not as lanterns
     bool  roomlights = false, room_night = false; float room_fade0 = 60.0f, room_fade1 = 90.0f; int room_box = 0;
     bool plot_given = false;                                  // `box plot ..`: the manifest's own, not the outline's
     bool implicit = false;                                    // its streams were made from `model` lines (no far stand-in)
     bool streamed() const { return !streams.empty(); }
-    bool is_model(std::string_view file) const { for (const Stream& s : streams) if (s.file == file) return true; return false; }
+    bool is_model(std::string_view file) const {
+        for (const Stream& s : streams) if (s.file == file) return true;
+        for (const Design& d : designs) if (d.model == file || d.rooms == file) return true;
+        return false;
+    }
     int box_at(std::string_view name) const;
     int stream_at(std::string_view name) const;
     std::string file_of(std::string_view kind) const;         // `roads` / `nav` / `tex`: its file ("" none)

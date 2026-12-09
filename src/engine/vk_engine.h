@@ -2583,19 +2583,8 @@ private:
     const std::vector<collision::AABB>& airfield_colliders() const;
     void      airfield_lamps_near(glm::vec3 eye, float reach, std::vector<glm::vec3>& out) const;
     void      airfield_room_lights(glm::vec3 eye, std::vector<glm::vec4>& out, size_t max_n) const;
-    // Shoreside, the residential quarter between the south highway and the coast (vk_engine/residential.cpp;
-    // its place and layout rules: engine/residential.h): houses as instances of five designs, streamed, three levels.
-    struct ResiState;
-    ResiState* resi_ = nullptr;
-    void      resi_init();
-    void      resi_poll();
-    void      resi_parts(std::vector<const CastleMeshGpu*>& out) const;
-    void      resi_destroy();
-    const std::vector<collision::AABB>& resi_colliders() const;
-    void      resi_lamps_near(glm::vec3 eye, float reach, std::vector<glm::vec3>& out) const;
-    bool      resi_room_lights(glm::vec3 eye, std::vector<glm::vec4>& out) const;      // (appends; true if it added any)
+    // Shoreside, the residential quarter, is the place package `shoreside` (package_stream.cpp); its behaviour: places/residential.cpp.
     void      resi_test_walk(InputFrame& in);                                           // VIBE_TEST_RESI_WALK: the player walks a house's tour (residential.cpp)
-    const std::vector<glm::vec4>& resi_bays(int* drives) const;                         // (where cars stand: the drives first, then the car park)
     // The streamed place packages (vk_engine/places/package_stream.cpp; engine/place_package.h format 2): a place in
     // several detail levels, its files streamed by distance, parked cars, lamps - all from its manifest.
     struct PackageStreamState;

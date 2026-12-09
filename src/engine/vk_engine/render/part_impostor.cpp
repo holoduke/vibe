@@ -410,7 +410,6 @@ void VulkanEngine::part_imp_frame(VkCommandBuffer cmd) {
         v.clear(); for (const auto& ch : hw_chunks_) for (const auto& g : ch.second) v.push_back(&g); line("highway objects", v);
         v.clear(); landmark_parts(v); line("landmarks", v);
         v.clear(); airfield_parts(v); line("airfield", v);
-        v.clear(); resi_parts(v); line("Shoreside", v);
         v.clear(); pkg_stream_parts(v); line("place packages", v);
         v.clear(); works_parts(v); line("works patches", v);
         v.clear(); stdet_parts(v); line("station detail", v);

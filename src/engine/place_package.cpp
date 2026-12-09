@@ -26,13 +26,21 @@ const Material* Package::material(std::string_view set, std::string_view name) c
 }
 int Package::box_at(std::string_view name) const { for (size_t i = 0; i < boxes.size(); ++i) if (boxes[i].name == name) return int(i); return -1; }
 int Package::stream_at(std::string_view name) const { for (size_t i = 0; i < streams.size(); ++i) if (streams[i].name == name) return int(i); return -1; }
+int Package::design_at(std::string_view name) const { for (size_t i = 0; i < designs.size(); ++i) if (designs[i].name == name) return int(i); return -1; }
+const Colour* Package::colour(int set, std::string_view material) const {
+    if (colour_sets <= 0) return nullptr;
+    set = ((set % colour_sets) + colour_sets) % colour_sets;
+    for (const Colour& c : colours) if (c.set == set && c.material == material) return &c;
+    return nullptr;
+}
 std::string Package::file_of(std::string_view kind) const { for (const auto& o : other) if (o.first == kind) return o.second; return {}; }
 
 std::vector<std::string> Package::named_files() const {
     std::vector<std::string> v;
     if (!places.empty()) v.push_back(places);
     v.insert(v.end(), models.begin(), models.end());
-    for (const Stream& s : streams) v.push_back(s.file);
+    for (const Stream& s : streams) if (!s.file.empty()) v.push_back(s.file);
+    for (const Design& d : designs) for (const std::string* f : { &d.model, &d.col, &d.rooms, &d.doors }) if (!f->empty()) v.push_back(*f);
     v.insert(v.end(), cols.begin(), cols.end());
     for (const auto& o : other) v.push_back(o.second);
     return v;
@@ -115,6 +123,7 @@ bool parse(std::string_view text, Package& out, std::string* error) {
                     std::string k;
                     if (!(ls >> k)) return fail("night window|room|lamp ...");
                     if (k == "window" || k == "room") { m.night = k == "window" ? Material::kWindow : Material::kRoom; if (!(ls >> m.night_v.x >> m.night_v.y >> m.night_v.z)) return fail("night " + k + " <r> <g> <b>"); }
+                    else if (k == "windows") { m.night = Material::kPlotWindow; m.night_v.y = 1.0f; if (!(ls >> m.night_v.x) || m.night_v.x < 0.0f || m.night_v.x > 3.0f) return fail("night windows <group 0..3> <strength>"); ls >> m.night_v.y; }
                     else if (k == "lamp") { m.night = Material::kLamp; if (!(ls >> m.night_v.x >> m.night_v.y)) return fail("night lamp <off> <on>"); }
                     else return fail("night: `" + k + "` is not known");
                 }
@@ -127,6 +136,47 @@ bool parse(std::string_view text, Package& out, std::string* error) {
             std::string w;
             if (!(ls >> w) || w != "code") return fail("lamps code");
             p.lamps_code = true;
+        } else if (kw == "design" || kw == "plot" || kw == "plots" || kw == "colour") {
+            if (p.format < 2) return fail("`" + kw + "` needs `vibe-place 2`");
+            std::string w;
+            if (kw == "design") {
+                Design d;
+                if (!(ls >> d.name) || !word_ok(d.name)) return fail("design <name> model <file> col <file> [rooms <file>] [doors <file>]");
+                if (p.design_at(d.name) >= 0) return fail("design " + d.name + " given twice");
+                while (ls >> w) {
+                    std::string* f = w == "model" ? &d.model : w == "col" ? &d.col : w == "rooms" ? &d.rooms : w == "doors" ? &d.doors : nullptr;
+                    if (!f || !(ls >> *f) || !path_ok(*f)) return fail("design: model | col | rooms | doors <file inside the package>");
+                }
+                if (d.model.empty()) return fail("design " + d.name + ": no model");
+                p.designs.push_back(std::move(d));
+            } else if (kw == "plot") {
+                Plot q; std::string dn; int mir = 0;
+                if (!(ls >> dn >> mir >> q.colours >> q.turns >> q.at.x >> q.at.y >> q.at.z) || (q.design = p.design_at(dn)) < 0 || (mir != 0 && mir != 1) || q.colours < 0)
+                    return fail("plot <design given above> <mirror 0|1> <colours> <quarter turns> <x> <y> <z> [<number>]");
+                ls >> q.number;
+                q.mirror = mir != 0; q.turns = ((q.turns % 4) + 4) % 4;
+                p.plots.push_back(q);
+            } else if (kw == "plots") {
+                PlotRules& r = p.plot_rules;
+                while (ls >> w) {
+                    bool ok = false;
+                    if (w == "read") ok = bool(ls >> r.read);
+                    else if (w == "free") ok = bool(ls >> r.free_m);
+                    else if (w == "shell") ok = bool(ls >> r.shell >> r.shell_in >> r.shell_out) && r.shell_out > r.shell_in;
+                    else if (w == "props") ok = bool(ls >> r.props >> r.props_in >> r.props_out) && r.props_out > r.props_in;
+                    else if (w == "plain") ok = bool(ls >> r.plain >> r.plain_in >> r.plain_out) && r.plain_out > r.plain_in;
+                    else if (w == "box") ok = bool(ls >> r.box);
+                    else if (w == "rooms") ok = bool(ls >> r.rooms_in >> r.rooms_out >> r.rooms_read >> r.rooms_free) && r.rooms_out > r.rooms_in && r.rooms_free > r.rooms_read && r.rooms_read > r.rooms_out;
+                    if (!ok) return fail("plots read <m> free <m> shell <set> <in> <out> props <set> <in> <out> plain <set> <in> <out> box <set> [rooms <in> <out> <read> <free>]");
+                }
+                if (!(r.read > 0.0f) || !(r.free_m > r.read) || !(r.shell_in > 0.0f) || !(r.plain_in > r.shell_out) || !(r.read > r.plain_out)) return fail("plots: read, free beyond it; the shell, the plain model beyond the shell's `out`, all within `read`");
+                r.on = true;
+            } else {
+                Colour c;
+                if (!(ls >> c.set >> c.material >> c.tex >> c.tint.x >> c.tint.y >> c.tint.z) || c.set < 0 || c.set > 15 || !word_ok(c.material)) return fail("colour <set 0..15> <material> <slot> <r> <g> <b>");
+                p.colour_sets = std::max(p.colour_sets, c.set + 1);
+                p.colours.push_back(c);
+            }
         } else if (kw == "box" || kw == "stream" || kw == "level" || kw == "detail" || kw == "parked" || kw == "roomlights") {
             if (p.format < 2) return fail("`" + kw + "` needs `vibe-place 2`");
             std::string w;
@@ -147,6 +197,7 @@ bool parse(std::string_view text, Package& out, std::string* error) {
                     else if (w == "free") { if (!(ls >> s.free_m)) return fail("free <m>"); }
                     else if (w == "from") { if (!(ls >> v) || (s.box = p.box_at(v)) < 0) return fail("from <box>: no such box (give it above)"); }
                     else if (w == "after") { if (!(ls >> v) || (s.after = p.stream_at(v)) < 0) return fail("after <stream>: no such stream (give it above)"); }
+                    else if (w == "joins") s.joins = true;
                     else return fail("stream: `" + w + "` is not known");
                 }
                 if (!(s.read > 0.0f) || !(s.free_m > s.read)) return fail("stream " + s.name + ": read <m> free <m>, free beyond read");
@@ -174,6 +225,8 @@ bool parse(std::string_view text, Package& out, std::string* error) {
                     }
                     else if (kw == "level" && w == "cars") { l.cars = true; drawing = false; }
                     else if (kw == "level" && w == "carboxes") { l.carboxes = true; drawing = false; }
+                    else if (kw == "level" && w == "plots") { l.plots = true; drawing = false; }
+                    else if (kw == "level" && w == "merged") { l.merged = true; drawing = false; }
                     else if (drawing) { if (!draw_word(p, w, draw)) return fail("draw <stream>:<set>[,<set>..]: `" + w + "` names no stream given above"); }
                     else return fail(kw + ": `" + w + "` is not known");
                 }
@@ -195,7 +248,8 @@ bool parse(std::string_view text, Package& out, std::string* error) {
             } else if (kw == "parked") {
                 std::string t, wi, sn;
                 if (!(ls >> t >> p.parked.take_far >> p.parked.take_near >> wi >> sn) || t != "take" || wi != "with" || (p.parked.stream = p.stream_at(sn)) < 0)
-                    return fail("parked take <far> <near> with <stream>");
+                    return fail("parked take <far> <near> with <stream> [within <in> <out>]");
+                if (ls >> t) { if (t != "within" || !(ls >> p.parked.in >> p.parked.out) || !(p.parked.out > p.parked.in)) return fail("parked .. within <in> <out>"); }
                 p.parked.on = true;
             } else {
                 if (!(ls >> p.room_fade0 >> p.room_fade1) || !(p.room_fade1 > p.room_fade0)) return fail("roomlights <fade0> <fade1> [from <box>] [night]");
@@ -217,6 +271,25 @@ bool parse(std::string_view text, Package& out, std::string* error) {
     }
     if (p.format == 0) { n = 0; return fail("not a place manifest (no `vibe-place`)"); }
     if (p.id.empty()) { n = 0; return fail("no id"); }
+    if (!p.designs.empty() || !p.plots.empty() || p.plot_rules.on) {
+        n = 0;
+        if (p.designs.empty() || !p.plot_rules.on) return fail("designs on plots: `design`, `plot` and `plots` lines go together");
+        bool drawn = false, rooms = false;
+        for (size_t i = 0; i < p.levels.size(); ++i) {
+            drawn = drawn || p.levels[i].plots;
+            if (p.levels[i].plots && i + 1 < p.levels.size() && p.plot_rules.read <= p.levels[i].in) return fail("level " + p.levels[i].name + ": the designs must be read from beyond the level's `in` (plots read <m>)");
+        }
+        if (!drawn) return fail("designs, but no level says `plots`");
+        for (const Design& d : p.designs) rooms = rooms || !d.rooms.empty();
+        if (p.streams.size() + 2 > 16) return fail("at most 16 streams (the designs take two)");
+        // (every design's model is one stream of the loader, their rooms another that waits for it)
+        Stream s; s.name = "plots"; s.read = p.plot_rules.read; s.free_m = p.plot_rules.free_m; s.kind = Stream::kDesigns;
+        p.streams.push_back(s);
+        if (rooms && p.plot_rules.rooms_read > 0.0f) {
+            Stream r; r.name = "plotrooms"; r.read = p.plot_rules.rooms_read; r.free_m = p.plot_rules.rooms_free; r.kind = Stream::kDesignRooms; r.after = int(p.streams.size()) - 1;
+            p.streams.push_back(r);
+        }
+    }
     if (p.streamed()) {
         n = 0;
         if (p.levels.empty()) return fail("streams, but no level draws them");

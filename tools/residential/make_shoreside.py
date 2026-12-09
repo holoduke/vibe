@@ -7,7 +7,9 @@
 #  the airfield and moonbase. really make it complete. houses, parking, interiors ... make sure the
 #  entire area is optimized for closeup, medium to large distances. objects, groups, lods".)
 #
-# Output (assets/residential/):
+# Output: THE PLACE PACKAGE assets/places/shoreside/ (engine/place_package.h; docs/ARCHITECTURE.md "Places as data").
+# place.pkg, the manifest, is written here too: its materials, colour sets and distances are the table PKG below, and
+# every plot is a `plot` line of it. After a run nothing else is needed (the far model is made when the designs are read).
 #   house_a .. house_e .mesh   one PLOT each (18 x 22 m: the house, its drive, path, patio, bins,
 #                              mailbox) in the plot's own frame. Groups are "<set>.<material>":
 #                                s   the shell: walls (both skins), roof, windows, doors, slabs
@@ -17,15 +19,17 @@
 #   house_a_in .. .mesh        set i: the rooms' furniture and fittings (read only when near)
 #   house_*.col                colliders, lamps, roofs, grass-free rectangles, paved pads, pots,
 #                              the number plate's place, the parking spot - the plot's frame
-#   street.mesh / street.col   the quarter's streets, pavements, car park, lamps, fences, playground
-#                              (sets s, p, l2), and WHERE EVERY PLOT STANDS:
-#                                house <design> <mirrored 0|1> <colours> <number> <x> <y> <z> <quarter turns>
-#   digits.mesh                d0 .. d9: the house numbers' figures (placed per house by the game)
+#   street.mesh / street.col   the quarter's streets, pavements, car park, lamps, fences, playground: sets s, l2,
+#                              `lamp` (the street lamps' heads: drawn at every distance) and p - what stands along
+#                              the street, cut into 32 m cells, each a group `p.<material>@110` (drawn within 110 m),
+#                              and the HOUSE NUMBERS' figures where each plot's plate is (`p.number@38`)
+#   place.pkg                  the manifest; WHERE EVERY PLOT STANDS is its
+#                                plot <design> <mirrored 0|1> <colours> <quarter turns> <x> <y> <z> <number>
 #   shoreside.nav              where its residents stand, sit and walk (src/npc: World::add_site)
 #   shoreside.blend            the same geometry, to look at
 #
-# The game side: src/engine/vk_engine/residential.cpp (it places every plot as instances of its
-# design, picks a level of detail per house, streams the rooms). Materials: kResMats there.
+# The game side: the one loader of all place packages, src/engine/vk_engine/places/package_stream.cpp (it places every
+# plot as instances of its design, picks a level of detail per house, streams the rooms).
 #
 # THE PLOT'S FRAME (Blender): X along the street (right, seen from the street), Y into the plot
 # (0 = the pavement's back edge, 22 = the back boundary), Z up (0 = the terrace). The house
@@ -39,7 +43,7 @@ from contextlib import contextmanager
 from mathutils import Vector
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
-OUT = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), 'assets', 'residential')
+OUT = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), 'assets', 'places', 'shoreside')
 os.makedirs(OUT, exist_ok=True)
 TAU = 2.0 * math.pi
 RNG = random.Random(7)
@@ -1388,6 +1392,7 @@ DESIGNS = {'a': house_a, 'b': house_b, 'c': house_c, 'd': house_d, 'e': house_e}
 SX, SY = 54.0, 60.0
 # (front middle X, Y; quarter turns: the way the front faces - 0 south, 1 east, 2 north, 3 west; design; mirrored; colours)
 PLOTS = []
+PLOT_LINES = []      # (design, mirrored, colours, quarter turns, x, y, z in game space, house number): the manifest's `plot` lines
 def _plots():
     seq = ['a', 'c', 'b', 'e', 'd', 'c', 'a', 'e', 'b', 'd', 'c', 'a', 'e', 'b', 'd', 'a', 'c', 'e']
     k = 0
@@ -1514,7 +1519,7 @@ def site():
             if not LOD:
                 for k in range(n):
                     p = ((bx0 + bx1) / 2, by0 + (by1 - by0) * (k + 0.5) / n)
-                    M.TXT.append('bay %.3f %.3f %.3f %d' % (p[0], ZA, -p[1], 1 if bx0 > 26 else 3))
+                    M.TXT.append('bay %.3f %.3f %.3f %.4f 0' % (p[0], ZA, -p[1], math.pi / 2 if bx0 > 26 else -math.pi / 2))      # (x y z, the yaw a car stands at nose in, toward: place_package.h)
         for k in range(5): box('line', (-24.6, 30.3 + 1.15 * k, ZA), (-24.2, 30.9 + 1.15 * k, ZA + 0.006))
     # ---- the plots' share of the street: a dropped kerb at each drive; fences between and behind the plots
     for (px, py, r, d, mir, col) in PLOTS:
@@ -1529,7 +1534,7 @@ def site():
             with part('p'):
                 fence(-9, 6.5, -9, 22); fence(-9, 22, 9, 22)
             rect_rec(M.MOW, -9, 0, 9, 22)             # the plot's lawn is mown: front garden and back, to its fences
-        if not LOD: M.TXT.append('house %s %d %d %d %.3f %.3f %.3f %d' % (d, 1 if mir else 0, col, 2 * (PLOTS.index((px, py, r, d, mir, col)) + 1) + (1 if r in (0, 1) else 0), px, 0.0, -py, r))
+        if not LOD: PLOT_LINES.append((d, 1 if mir else 0, col, r, px, 0.0, -py, 2 * (PLOTS.index((px, py, r, d, mir, col)) + 1) + (1 if r in (0, 1) else 0)))
     with part('p'):
         # the rows' open ends
         fence(-54, 28, -38.5, 28); fence(38.5, -44, 54, -44); fence(18, 44.5, 18, 60); fence(18, 60, 18, PARK_END); fence(18, PARK_END + 0.6, 37.2, PARK_END + 0.6); fence(-27, -60, -27, -44.5); fence(-20, 6, -20, 21.5)
@@ -1586,7 +1591,7 @@ def digits():
 
 # ============================================================================== build and write
 def write_mesh(path_, groups):
-    with open(path_, 'w') as f:
+    with open(path_, 'w', newline='\n') as f:
         for g, v in groups:
             f.write('mesh %s %d\n' % (g, len(v) // 3))
             for p, n, uv in v:
@@ -1594,17 +1599,17 @@ def write_mesh(path_, groups):
 
 
 def write_col(m, head):
-    with open(os.path.join(OUT, m.name + '.col'), 'w') as f:
+    with open(os.path.join(OUT, m.name + '.col'), 'w', newline='\n') as f:
         f.write('# %s\n' % head)
         for lo, hi in m.COL: f.write('box %.3f %.3f %.3f %.3f %.3f %.3f\n' % (lo[0], lo[2], -hi[1], hi[0], hi[2], -lo[1]))
         for p in m.L: f.write('light %.3f %.3f %.3f\n' % (p[0], p[2], -p[1]))
         for p in m.LIN: f.write('lightin %.3f %.3f %.3f %.2f\n' % (p[0], p[2], -p[1], p[3]))
-        for (a0, b0, a1, b1, top) in m.SH: f.write('shelter %.3f %.3f %.3f %.3f %.3f\n' % (a0, -b1, a1, -b0, top))
+        for (a0, b0, a1, b1, top) in m.SH: f.write('shelter %.3f %.3f %.3f %.3f %.3f 1.5\n' % (a0, -b1, a1, -b0, top))      # (1.5: metres of paving round it kept clear of snow)
         for (a0, b0, a1, b1) in m.NG: f.write('nograss %.3f %.3f %.3f %.3f\n' % (a0, -b1, a1, -b0))
         for (a0, b0, a1, b1) in m.MOW: f.write('mown %.3f %.3f %.3f %.3f\n' % (a0, -b1, a1, -b0))
         for (a0, b0, a1, b1, h0, h1) in m.PAD: f.write('pad %.3f %.3f %.3f %.3f %.3f %.3f\n' % (a0, -b1, a1, -b0, h0, h1))
         for t in m.TXT:
-            if t: f.write(t + '\n')
+            if t and not t.startswith('number '): f.write(t + '\n')      # (the numbers' figures are in the street's model: below)
 
 
 def tris_of(m, pre): return sum(len(v) for g, v in m.G.items() if g.startswith(pre + '.')) // 3
@@ -1623,11 +1628,11 @@ for d, fn in DESIGNS.items():
     M.TXT = [t for t in M.TXT if t and not t.startswith('drive ')]
     write_mesh(os.path.join(OUT, M.name + '.mesh'), [(g, v) for g, v in M.G.items() if not g.startswith('i.')])
     write_mesh(os.path.join(OUT, M.name + '_in.mesh'), [(g, v) for g, v in M.G.items() if g.startswith('i.')])
-    with open(os.path.join(OUT, M.name + '.doors'), 'w') as f:
+    with open(os.path.join(OUT, M.name + '.doors'), 'w', newline='\n') as f:
         f.write('# house_%s: its doors (tools/residential/make_shoreside.py put_door; the format: src/engine/vk_engine/doors.cpp).\n' % d)
         f.write('# door <design> <s swing|l slide|r roll> <flags> <hinge x y z, the model\'s own frame, z up> <yaw deg> <width> <height> <travel> <seconds> <shuts itself after s> <paint> <frame 0|1>\n')
         for t in M.DOORS: f.write(t + '\n')
-    write_col(M, 'house_%s: one plot in its own frame (x along the street, y up, z toward the street) - colliders, lamps, roofs, grass-free rectangles, pads, pots, the number, the parking spot' % d)
+    write_col(M, 'house_%s: one plot in its own frame (x along the street, y up, z toward the street) - colliders, lamps, roofs, grass-free rectangles, pads, pots, the parking spot (`park`), beds, the walk of the test' % d)
     report.append('house_%s: shell %d, rooms %d, props %d, simplified %d, far %d triangles; %d colliders, %d room lamps' % (d, tris_of(M, 's'), tris_of(M, 'i'), tris_of(M, 'p'), tris_of(M, 'l1'), tris_of(M, 'l2'), len(M.COL), len(M.LIN)))
     MODELS.append(M)
 
@@ -1636,17 +1641,211 @@ for LOD in (2, 0):
     NAV = []
     site()
 LOD = 0
-write_mesh(os.path.join(OUT, 'street.mesh'), list(M.G.items()))
-write_col(M, 'street: the quarter in its own frame (x east, y up, z south; origin at its middle on the terrace) - colliders, lamps, grass-free rectangles, pads, planting, parking bays, and every plot: house <design> <mirrored> <colours> <number> <x> <y> <z> <quarter turns>')
-with open(os.path.join(OUT, 'shoreside.nav'), 'w') as f:
-    f.write('# shoreside: where its residents stand, sit and walk - game space (x east, y up, z south), from the quarter\'s origin\n')
-    for t in NAV: f.write(t + '\n')
-report.append('street: %d, props %d, far %d triangles; %d colliders, %d lamps, %d plots' % (tris_of(M, 's'), tris_of(M, 'p'), tris_of(M, 'l2'), len(M.COL), len(M.L), len(PLOTS)))
-MODELS.append(M)
+STREET = M
 
+# THE HOUSE NUMBERS (they were placed by the game from digits.mesh; now they are the street model's): each figure
+# where its plot's plate is, facing the street. Game space from here on (x east, y up, z south).
 M = Model('digits')
 digits()
-write_mesh(os.path.join(OUT, 'digits.mesh'), list(M.G.items()))
+def game_tris(v): return [((p.x, p.z, -p.y), (n.x, n.z, -n.y), (uv[0], uv[1])) for p, n, uv in v]
+def turned(v, t):
+    t &= 3
+    return (v[2], v[1], -v[0]) if t == 1 else (-v[0], v[1], -v[2]) if t == 2 else (-v[2], v[1], v[0]) if t == 3 else v
+def to_site(pl, v):          # (engine/place_plots.h to_site: mirrored, turned, moved)
+    (d, mir, col, r, x, y, z, num) = pl
+    w = turned((-v[0] if mir else v[0], v[1], v[2]), r)
+    return (x + w[0], y + w[1], z + w[2])
+NUMBER = []
+for pl in PLOT_LINES:
+    (d, mir, col, r, x, y, z, num) = pl
+    for t in [t for hm in MODELS if hm.name == 'house_' + d for t in hm.TXT if t and t.startswith('number ')]:
+        w = t.split()
+        at = to_site(pl, (float(w[1]), float(w[2]), float(w[3])))
+        turns = (r + (-int(w[4]) if mir else int(w[4])) + 8) & 3
+        right = turned((1.0, 0.0, 0.0), turns)
+        s = str(num)
+        for k, ch in enumerate(s):
+            off = (k - 0.5 * (len(s) - 1)) * 0.105
+            for (p, n, uv) in game_tris(M.G['d' + ch]):
+                q = turned(p, turns)
+                NUMBER.append(((at[0] + right[0] * off + q[0], at[1] + right[1] * off + q[1], at[2] + right[2] * off + q[2]), turned(n, turns), uv))
+M = STREET
+
+# WHAT STANDS ALONG THE STREET, IN 32 m CELLS (the game cut them when it read the model; the cells are the world's:
+# the quarter stands at BASE - assets/world/home.places `shoreside` at), each cell a group of its own with its distance.
+BASE = (1916.0, 48.5, 2715.0)
+def cells(v, name):
+    by = {}
+    for i in range(0, len(v), 3):
+        cx = (v[i][0][0] + v[i + 1][0][0] + v[i + 2][0][0]) / 3.0 + BASE[0]; cz = (v[i][0][2] + v[i + 1][0][2] + v[i + 2][0][2]) / 3.0 + BASE[2]
+        by.setdefault((math.floor(cx / 32.0), math.floor(cz / 32.0)), []).extend(v[i:i + 3])
+    return [(name, by[k]) for k in sorted(by)]
+street_groups = []
+for g, v in M.G.items():
+    if g == 'p.lamp': street_groups.append(('lamp.lamp', game_tris(v)))
+    elif g.startswith('p.'): street_groups += cells(game_tris(v), g + '@110')
+    else: street_groups.append((g, game_tris(v)))
+street_groups += cells(NUMBER, 'p.number@38')
+with open(os.path.join(OUT, 'street.mesh'), 'w', newline='\n') as f:
+    for g, v in street_groups:
+        f.write('mesh %s %d\n' % (g, len(v) // 3))
+        for p, n, uv in v: f.write('%.4f %.4f %.4f %.3f %.3f %.3f %.4f %.4f\n' % (p[0], p[1], p[2], n[0], n[1], n[2], uv[0], uv[1]))
+write_col(M, 'street: the quarter in its own frame (x east, y up, z south; origin at its middle on the terrace) - colliders, lamps, grass-free rectangles, mown lawns, pads, planting, the car park\'s bays (bay x y z yaw toward)')
+with open(os.path.join(OUT, 'shoreside.nav'), 'w', newline='\n') as f:
+    f.write('# shoreside: where its residents stand, sit and walk - game space (x east, y up, z south), from the quarter\'s origin\n')
+    for t in NAV: f.write(t + '\n')
+report.append('street: %d, props %d in %d cells, far %d triangles; %d colliders, %d lamps, %d plots, %d triangles of house numbers' % (tris_of(M, 's'), tris_of(M, 'p'), sum(1 for g, v in street_groups if g.startswith('p.')), tris_of(M, 'l2'), len(M.COL), len(M.L), len(PLOTS), len(NUMBER) // 3))
+MODELS.append(M)
+
+# THE MANIFEST (engine/place_package.h): what is drawn at which distance, the materials, the colour sets, the plots.
+PKG = '''# SHORESIDE, THE RESIDENTIAL QUARTER between the south highway and the coast - a place package (engine/place_package.h,
+# format 2; a working copy: no checksums). WRITTEN BY tools/residential/make_shoreside.py: change the table PKG there.
+# Its ground is assets/world/home.places `shoreside` (the beach's sand is tied to its terrace there); its road down
+# from the south highway is the road network's (engine/highway.cpp). Nothing in the loader names it.
+vibe-place 2
+id shoreside
+version 1
+col street.col
+nav shoreside.nav
+
+# THE STREET: streets, pavements, the car park, fences, the playground, the house numbers - read from 3.2 km with the
+# designs; its paving is fitted at the road join by the gate.
+stream main street.mesh read 3200 free 3800 joins
+
+# FIVE DESIGNS, each one plot of 18 x 22 m in its own frame: the model (sets s shell, p props, l1 plain walls, l2 a
+# box under its roof), its rooms (set i, a file of their own), its sidecar, its doors.
+%(designs)s
+# What is drawn of ONE house, by the distance to its plot: the shell within 75 m, its bins / mailbox / patio within
+# 110 m, its rooms within 28 m of its roofs (their files read within 170 m of the quarter); plain walls with window
+# quads to 380 m; the box beyond.
+plots read 3200 free 3800 shell s 75 88 props p 110 128 plain l1 380 430 box l2 rooms 28 36 170 260
+
+# Within 470 m of the quarter: the street, what stands along it, the houses each at its own level, the parked cars.
+# Beyond 520 m all of it is ONE far model: the houses' boxes merged by colour and the streets' two sheets.
+level near in 470 out 520 draw main:s,p,lamp plots cars
+level far                 draw main:l2,lamp merged
+
+# Parked cars: in half the car park's bays (toward 0) and on three drives in four (a design's `park`: toward 1), each
+# drawn within 70 m. (The bays the beach's guests use stay free: behaviour, places/residential.cpp.)
+parked take 0.47 0.745 with main within 70 82
+# The rooms' ceiling lamps, each fading out between 50 and 75 m.
+roomlights 50 75
+
+# WHERE EVERY PLOT STANDS: plot <design> <mirrored> <colours> <quarter turns> <x> <y> <z> <house number>
+%(plots)s
+# THE FOUR COLOUR SETS: what a house's own colour is of each material that differs (the roofs: clay tiles - slot 13 -
+# or slate: the concrete's grain, dark blue-grey).
+colour 0 brick  37 1.05 1.00 0.97
+colour 1 brick  37 1.42 1.24 0.98
+colour 2 brick  37 0.74 0.68 0.66
+colour 3 brick  37 1.22 1.02 0.92
+colour 0 render 48 0.86 0.83 0.74
+colour 1 render 48 0.90 0.90 0.87
+colour 2 render 48 0.70 0.74 0.76
+colour 3 render 48 0.84 0.74 0.58
+colour 0 clad   40 0.84 0.84 0.80
+colour 1 clad   40 0.50 0.58 0.48
+colour 2 clad   40 0.30 0.36 0.44
+colour 3 clad   40 0.82 0.74 0.58
+colour 0 roof   24 0.36 0.37 0.41
+colour 1 roof   13 0.95 0.62 0.48
+colour 2 roof   24 0.25 0.26 0.29
+colour 3 roof   13 0.62 0.44 0.36
+colour 0 door   -1 0.07 0.13 0.24
+colour 1 door   -1 0.42 0.06 0.05
+colour 2 door   -1 0.08 0.22 0.13
+colour 3 door   -1 0.05 0.05 0.055
+colour 0 gdoor  40 0.86 0.86 0.83
+colour 1 gdoor  40 0.84 0.82 0.76
+colour 2 gdoor  40 0.34 0.38 0.44
+colour 3 gdoor  40 0.72 0.64 0.52
+
+# MATERIALS. Slots: 13 roof tiles, 24 concrete, 26 oak, 29 fabric, 37 brick, 38 asphalt, 39 checker tile, 40 ribbed
+# cladding, 41 pavers, 42 subway tile, 48 plaster, 49 ceiling tile, 50 leather, 51 painted metal, 52 veneer;
+# -1 painted, -2 bare steel, -3 glass, -4 chrome.
+# the street
+material asph       38 0.80 0.80 0.82 tile 3.0
+material paver      41 0.96 0.94 0.90 tile 1.8
+material kerb       24 0.92 0.92 0.90 tile 2.0
+material line       -1 0.78 0.78 0.74
+material conc       24 0.90 0.90 0.88 tile 2.5
+material conc_p     24 1.02 1.00 0.96 tile 1.5
+material sand       24 1.60 1.36 0.96 tile 1.2
+# the shell
+material brick      37 1.05 1.00 0.97 tile 1.6
+material clad       40 0.84 0.84 0.80 tile 1.4
+material render     48 0.86 0.83 0.74 tile 2.0
+material roof       13 0.62 0.60 0.60 tile 1.6
+material roof_flat  -1 0.16 0.16 0.17
+material ridge      -1 0.20 0.19 0.19
+material fascia     -1 0.86 0.86 0.83
+material fascia_d   -1 0.10 0.105 0.11
+material soffit     -1 0.80 0.80 0.77
+material gutter     -1 0.12 0.125 0.13
+material sill       24 1.05 1.04 1.00 tile 1.5
+material trim       -1 0.88 0.88 0.85
+material frame      -1 0.90 0.90 0.87
+material frame_d    -1 0.09 0.095 0.10
+material door       -1 0.07 0.13 0.24
+material door_in    -1 0.86 0.85 0.81 own 0.05 0.05 0.045
+material gdoor      40 0.86 0.86 0.83 tile 0.9
+material glass      -3 0.055 0.085 0.095
+material glass_f    -3 0.10 0.13 0.14
+# (the plain and far levels' windows: dark by day; which of the four groups a house lights at night, and in which
+#  tone, is picked per plot - 2.2: a lit window's strength)
+material win_a      -1 0.050 0.070 0.090 night windows 0 2.2
+material win_b      -1 0.045 0.065 0.085 night windows 1 2.2
+material win_c      -1 0.052 0.068 0.088 night windows 2 2.2
+material win_d      -1 0.046 0.070 0.086 night windows 3 2.2
+material wood       26 0.92 0.82 0.66 tile 1.2
+material wood_d     26 0.50 0.38 0.27 tile 1.2
+material metal_d    51 0.13 0.135 0.14
+material chrome     -4 0.70 0.71 0.73
+material black      -1 0.022 0.022 0.024
+material lamp       -1 1.0 0.93 0.78 glow 3.4 3.0 2.3
+# (a street lamp's head: by day a pale lens - half the strength every other lamp's glass has -, at night four times it)
+material lamp.lamp  -1 1.0 0.93 0.78 glow 3.4 3.0 2.3 night lamp 0.5 4
+material lamp_in    -1 1.0 0.95 0.84 glow 2.6 2.4 2.0 day
+material pot        -1 0.42 0.20 0.12
+material soil       -1 0.050 0.038 0.028
+material plant      -1 0.13 0.34 0.09 own 0.004 0.010 0.003
+material bin_g      -1 0.07 0.20 0.10
+material bin_b      -1 0.06 0.11 0.26
+# the rooms (walls, ceilings and floors carry a little light of their own: a room's surfaces are never as dark as the
+# sky's share of light through its windows makes them; at night the shell's walls and ceilings show through the glass
+# as the rooms' lamps would light them - a tenth of it where nobody is home)
+material wall_in    48 0.80 0.78 0.73 tile 2.0 own 0.17 0.165 0.15 night room 0.95 0.66 0.32
+material ceil       -1 0.86 0.86 0.84 own 0.26 0.25 0.23 night room 0.95 0.66 0.32
+material floor_wood 26 0.98 0.90 0.78 tile 1.8 own 0.06 0.05 0.035
+material floor_tile 39 0.86 0.86 0.84 tile 1.2 own 0.06 0.06 0.058
+material carpet     29 0.52 0.50 0.46 tile 0.5 own 0.045 0.043 0.04
+material tile_w     42 1.02 1.02 1.02 tile 1.2 own 0.10 0.10 0.10
+material kit        -1 0.80 0.82 0.80 own 0.04 0.04 0.04
+material worktop    -1 0.10 0.10 0.105
+material white      -1 0.84 0.84 0.82 own 0.04 0.04 0.04
+material veneer     52 0.95 0.90 0.82 tile 0.8 own 0.03 0.027 0.022
+material fab_a      29 0.26 0.36 0.46 tile 0.45 own 0.012 0.016 0.02
+material fab_b      29 0.50 0.20 0.14 tile 0.45 own 0.02 0.01 0.007
+material fab_c      29 0.50 0.47 0.38 tile 0.45 own 0.02 0.019 0.015
+material linen      29 0.90 0.88 0.82 tile 0.6 own 0.04 0.04 0.036
+material curtain    29 0.74 0.70 0.60 tile 0.6 own 0.05 0.047 0.04
+material rug_a      29 0.56 0.24 0.18 tile 0.7 own 0.02 0.01 0.008
+material rug_b      29 0.24 0.34 0.40 tile 0.7 own 0.01 0.014 0.016
+material screen     -1 0.012 0.012 0.014
+material book_r     -1 0.50 0.06 0.05
+material book_b     -1 0.06 0.12 0.40
+material book_g     -1 0.10 0.30 0.14
+material mirror     -4 0.80 0.82 0.84
+material porcelain  -1 0.90 0.90 0.89 own 0.04 0.04 0.04
+material bathwater  -1 0.30 0.50 0.58
+material pic_a      -1 0.60 0.42 0.22 own 0.05 0.035 0.02
+material pic_b      -1 0.22 0.42 0.52 own 0.02 0.035 0.045
+material number     -1 0.92 0.92 0.90 own 0.10 0.10 0.09
+'''
+with open(os.path.join(OUT, 'place.pkg'), 'w', newline='\n') as f:
+    f.write(PKG % {
+        'designs': ''.join('design %s model house_%s.mesh col house_%s.col rooms house_%s_in.mesh doors house_%s.doors\n' % (d, d, d, d, d) for d in DESIGNS),
+        'plots': ''.join('plot %s %d %d %d %.3f %.3f %.3f %d\n' % pl for pl in PLOT_LINES)})
 
 # the .blend, to look at: every model beside the next, the quarter with its plots as boxes
 col = bpy.data.collections.new('shoreside'); bpy.context.scene.collection.children.link(col)

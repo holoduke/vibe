@@ -15,6 +15,8 @@
 // seen from the street), z toward the street (the house stands at negative z), origin at the
 // middle of the plot's front edge on the terrace. The quarter's: origin kOrigin.
 
+#include "engine/place_plots.h"
+
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 
@@ -58,33 +60,12 @@ inline bool parse_house(const char* line, Plot& p) {
     return true;
 }
 
-// A direction turned by quarter turns about the up axis (exact: no trigonometry).
-inline glm::vec3 turned(glm::vec3 v, int turns) {
-    switch (turns & 3) {
-    case 1: return glm::vec3(v.z, v.y, -v.x);
-    case 2: return glm::vec3(-v.x, v.y, -v.z);
-    case 3: return glm::vec3(-v.z, v.y, v.x);
-    }
-    return v;
-}
-// A point of the plot's frame in the quarter's.
-inline glm::vec3 to_site(const Plot& p, glm::vec3 local) {
-    if (p.mirror) local.x = -local.x;
-    return p.at + turned(local, p.turns);
-}
-// A box of the plot's frame in the quarter's (still a box: quarter turns).
-inline void box_to_site(const Plot& p, glm::vec3 lo, glm::vec3 hi, glm::vec3& out_lo, glm::vec3& out_hi) {
-    const glm::vec3 a = to_site(p, lo), b = to_site(p, hi);
-    out_lo = (glm::min)(a, b); out_hi = (glm::max)(a, b);      // (in brackets: min and max are macros where windows.h came first)
-}
-// The matrix that carries the plot's MODEL to the world. The model of a mirrored plot is made
-// mirrored (its triangles turned over), so this is a turn and a move and nothing else.
-inline glm::mat4 matrix(const Plot& p, glm::vec3 origin) {
-    glm::mat4 m(1.0f);
-    const glm::vec3 ex = turned(glm::vec3(1.0f, 0.0f, 0.0f), p.turns), ez = turned(glm::vec3(0.0f, 0.0f, 1.0f), p.turns);
-    m[0] = glm::vec4(ex, 0.0f); m[2] = glm::vec4(ez, 0.0f); m[3] = glm::vec4(origin + p.at, 1.0f);
-    return m;
-}
+// (The rules themselves are every package's now: engine/place_plots.h. These carry a Plot through them.)
+inline plots::Placement placement(const Plot& p) { return { p.at, p.turns, p.mirror }; }
+inline glm::vec3 turned(glm::vec3 v, int turns) { return plots::turned(v, turns); }
+inline glm::vec3 to_site(const Plot& p, glm::vec3 local) { return plots::to_site(placement(p), local); }
+inline void box_to_site(const Plot& p, glm::vec3 lo, glm::vec3 hi, glm::vec3& out_lo, glm::vec3& out_hi) { plots::box_to_site(placement(p), lo, hi, out_lo, out_hi); }
+inline glm::mat4 matrix(const Plot& p, glm::vec3 origin) { return plots::matrix(placement(p), origin); }
 // The way the house's front faces (unit, level), and that as a yaw (0 = toward -z, + toward +x).
 inline glm::vec3 front(const Plot& p) { return turned(glm::vec3(0.0f, 0.0f, 1.0f), p.turns); }
 
@@ -119,37 +100,12 @@ inline int pick_level(int now, float d) {
 // Shown within `in`, gone beyond `out` (out > in), as it was between.
 inline bool shown(bool now, float d, float in, float out) { return d < in ? true : d > out ? false : now; }
 
-// THE WINDOWS AT NIGHT (2026-12-03, round 2). Every window of a design is in one of four groups
-// (make_shoreside.py window(): win_a .. win_d, the same window in the same group at every level). A
-// house lights two or three of its groups, which ones differs from house to house, and one house in
-// six is dark but for one group (somebody is still up) - a street of identical glowing fronts reads
-// as a backdrop. Each lit group has a colour of its own: lamps behind shades and curtains are warm
-// and not all the same, and now and then a room is lit by a screen.
-constexpr int kWindowGroups = 4;
-inline unsigned window_hash(int plot) { unsigned h = unsigned(plot) * 2654435761u + 0x9e3779b9u; h ^= h >> 15; h *= 2246822519u; h ^= h >> 13; return h; }
-inline bool window_lit(int plot, int group) {
-    static constexpr unsigned kTwoThree[10] = { 0x3u, 0x5u, 0x6u, 0x9u, 0xAu, 0xCu, 0x7u, 0xBu, 0xDu, 0xEu };     // every pick of two and of three groups
-    const unsigned h = window_hash(plot);
-    const unsigned pat = h % 6u == 0u ? 1u << ((h >> 8) & 3u) : kTwoThree[(h >> 8) % 10u];
-    return ((pat >> unsigned(group & 3)) & 1u) != 0u;
-}
-// The TONE of a lit group - one of eleven (so that the one far model of the whole quarter stays a handful
-// of parts): five warm colours, each dim (one lamp on) or bright, and a screen's blue.
-constexpr int kWindowTones = 11;
-inline int window_tone(int plot, int group) {
-    const unsigned h = window_hash(plot * 4 + (group & 3) + 101);
-    if (h % 11u == 0u) return 10;
-    return int((h >> 6) % 5u) * 2 + int((h >> 12) & 1u);
-}
-// ... and its colour (linear, 1 = the strength the game gives a lit window).
-inline glm::vec3 window_colour(int tone) {
-    static constexpr float kWarm[5][3] = { { 1.00f, 0.66f, 0.30f }, { 1.00f, 0.74f, 0.42f }, { 1.00f, 0.58f, 0.22f }, { 0.95f, 0.80f, 0.55f }, { 1.00f, 0.50f, 0.20f } };
-    if (tone >= 10) return glm::vec3(0.42f, 0.55f, 0.80f);
-    const float* c = kWarm[(tone / 2) % 5];
-    return glm::vec3(c[0], c[1], c[2]) * ((tone & 1) ? 1.15f : 0.8f);
-}
-// Is anybody home at night (a house's rooms lit as seen through its real glass, near by)? As window_lit: the
-// house that shows one lit group far off is the one whose rooms are dim near by.
-inline bool house_home(int plot) { return window_hash(plot) % 6u != 0u; }
+// THE WINDOWS AT NIGHT: engine/place_plots.h (every package's plots; these are its rules under their old names).
+constexpr int kWindowGroups = plots::kWindowGroups, kWindowTones = plots::kWindowTones;
+inline unsigned window_hash(int plot) { return plots::window_hash(plot); }
+inline bool window_lit(int plot, int group) { return plots::window_lit(plot, group); }
+inline int window_tone(int plot, int group) { return plots::window_tone(plot, group); }
+inline glm::vec3 window_colour(int tone) { return plots::window_colour(tone); }
+inline bool house_home(int plot) { return plots::home(plot); }
 
 }  // namespace vibe::resi

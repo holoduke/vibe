@@ -35,6 +35,8 @@
 #include "engine/net/net.h"
 #include "engine/residential.h"
 #include "engine/world_places.h"
+#include "engine/place_package.h"
+#include "engine/resource.h"
 #include "engine/world_sound.h"
 #include "game/collision.h"
 #include "game/level.h"
@@ -236,18 +238,18 @@ void VulkanEngine::wdoor_tick(float dt) {
             if (n) log::infof("[doors] %s: %d doors", s.file, n);
             total += n;
         }
-        // Shoreside: each plot hangs its design's doors (the plots: assets/residential/street.col, as residential.cpp reads them)
-        if (FILE* f = std::fopen("assets/residential/street.col", "r")) {
-            const glm::vec3 base = places::home().origin("shoreside", glm::vec3(resi::kOriginX, resi::kOriginY, resi::kOriginZ));
-            char line[256];
+        // DESIGNS ON PLOTS (engine/place_package.h): each plot of a package hangs its design's doors, in its colours
+        for (const place_package::Package& pk : place_package::active()) {
+            if (pk.plots.empty()) continue;
+            const places::Place* pl = places::home().find(pk.id);
+            if (!pl || !pl->has_at) continue;
             int n = 0;
-            while (std::fgets(line, sizeof(line), f)) {
-                resi::Plot P;
-                if (!resi::parse_house(line, P)) continue;
-                n += read(std::string("assets/residential/house_") + P.design + ".doors", "shoreside " + std::to_string(P.number), P.colours, P.mirror, P.turns, base + P.at);
+            for (const place_package::Plot& q : pk.plots) {
+                const place_package::Design& D = pk.designs[size_t(q.design)];
+                if (D.doors.empty()) continue;
+                n += read(res::resolve(pk.uri(D.doors)), pk.id + " " + std::to_string(q.number), q.colours, q.mirror, q.turns, pl->at + q.at);
             }
-            std::fclose(f);
-            if (n) log::infof("[doors] Shoreside: %d doors", n);
+            if (n) log::infof("[doors] %s: %d doors on %zu plots", pk.id.c_str(), n, pk.plots.size());
             total += n;
         }
         {   // (the keys on the wire: by name - server/world.h unique_name_ids)

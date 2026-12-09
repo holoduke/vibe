@@ -194,7 +194,7 @@ namespace {
 namespace bc = vibe::npc::beachcars;
 // Shoreside's car park as engine/residential.h has it (the aisle north off the north street, a dead end 49 m on - 23 before 2026-12-07)
 const bc::Park kPark{ glm::vec3(1943.0f, 48.56f, 2679.0f), glm::vec2(0.0f, -1.0f), resi::kParkLength };
-std::vector<glm::vec4> park_bays() {          // (assets/residential/street.col: eighteen east of the aisle, seventeen west)
+std::vector<glm::vec4> park_bays() {          // (assets/places/shoreside/street.col: eighteen east of the aisle, seventeen west)
     std::vector<glm::vec4> b;
     for (int i = 0; i < 18; ++i) b.push_back(glm::vec4(1948.6f, 48.56f, 2675.7f - 2.6f * float(i), 1.5708f));
     for (int i = 0; i < 17; ++i) b.push_back(glm::vec4(1937.4f, 48.56f, 2673.3f - 2.6f * float(i), -1.5708f));
@@ -243,7 +243,7 @@ TEST_CASE("the beach guests' cars: which bays a car can use, the turn in and the
     }
     CHECK(good == 26);                 // (those residential.cpp keeps free of the quarter's own cars: 6 before the aisle ran on north)
     {   // (the bays above are the model's: street.col has as many)
-        std::ifstream in(VIBE_SOURCE_DIR "/assets/residential/street.col");
+        std::ifstream in(VIBE_SOURCE_DIR "/assets/places/shoreside/street.col");
         REQUIRE(in.good());
         std::string line; int n = 0;
         while (std::getline(in, line)) n += line.rfind("bay ", 0) == 0 ? 1 : 0;

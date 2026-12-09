@@ -4,11 +4,13 @@
 // its road and its sidecar agree with each other (they were constants in code, held together by a header).
 #include "engine/package_levels.h"
 #include "engine/place_package.h"
+#include "engine/place_plots.h"
 #include "engine/place_roads.h"
 #include "engine/world_places.h"
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <fstream>
@@ -291,7 +293,11 @@ TEST_CASE("package levels: every shipped package is whole - files there, a mater
         REQUIRE(place_package::parse(slurp(dir + "/place.pkg"), p, &err));
         REQUIRE(p.streamed());
         for (const std::string& f : p.named_files()) { INFO(f); REQUIRE(std::ifstream(dir + "/" + f).good()); }
-        for (const place_package::Stream& s : p.streams) {
+        std::vector<std::string> models;      // (the streams' files and, of designs on plots, every design's model and rooms)
+        for (const place_package::Stream& s : p.streams) if (!s.file.empty()) models.push_back(s.file);
+        for (const place_package::Design& d : p.designs) { models.push_back(d.model); if (!d.rooms.empty()) models.push_back(d.rooms); }
+        for (const std::string& file : models) {
+            struct { const std::string& file; } s{ file };
             std::ifstream m(dir + "/" + s.file);
             std::string l;
             while (std::getline(m, l)) {
@@ -312,4 +318,129 @@ TEST_CASE("package levels: every shipped package is whole - files there, a mater
     REQUIRE(place_package::parse("vibe-place 2\nid demo\nroomlights 110 150 night\n", p));
     REQUIRE(p.room_night); REQUIRE(p.room_fade1 == 150.0f);
     REQUIRE_FALSE(place_package::parse("vibe-place 2\nid demo\nlamps off\n", p));
+}
+
+// DESIGNS ON PLOTS (engine/place_plots.h, the manifest's `design` / `plot` / `plots` / `colour`).
+TEST_CASE("plots: quarter turns carry a design's frame to the package's - points, boxes, the model's matrix", "[package][plots]") {
+    const glm::vec3 p(2.0f, 1.0f, -5.0f);
+    for (int t = 0; t < 4; ++t)
+        for (int mir = 0; mir < 2; ++mir) {
+            const plots::Placement L{ glm::vec3(10.0f, 0.5f, -20.0f), t, mir != 0 };
+            // the matrix carries the MIRRORED model (x turned over when it is read) to where to_site carries the point
+            const glm::vec3 m = glm::vec3(plots::matrix(L, glm::vec3(100.0f, 0.0f, 200.0f)) * glm::vec4(mir ? -p.x : p.x, p.y, p.z, 1.0f));
+            CHECK(glm::distance(m, glm::vec3(100.0f, 0.0f, 200.0f) + plots::to_site(L, p)) < 1e-4f);
+            // a box stays a box, with its corners in order
+            glm::vec3 lo, hi;
+            plots::box_to_site(L, glm::vec3(-1.0f, 0.0f, -3.0f), glm::vec3(4.0f, 2.0f, 0.0f), lo, hi);
+            CHECK(lo.x < hi.x); CHECK(lo.z < hi.z);
+            CHECK(std::abs((hi.x - lo.x) * (hi.z - lo.z) - 15.0f) < 1e-3f);
+            CHECK(std::abs(glm::length(plots::front(L)) - 1.0f) < 1e-6f);
+            // four quarter turns are none
+            CHECK(glm::distance(plots::turned(plots::turned(p, t), 4 - t), p) < 1e-6f);
+            CHECK(plots::turns_to_site(L, 0) == t);
+        }
+    CHECK(glm::distance(plots::turned(glm::vec3(0.0f, 0.0f, 1.0f), 1), glm::vec3(1.0f, 0.0f, 0.0f)) < 1e-6f);      // (one turn: the front faces east)
+}
+
+TEST_CASE("plots: which windows a plot lights at night differs from plot to plot, and a plot in six is away", "[package][plots]") {
+    int away = 0, lit_groups = 0;
+    for (int pi = 0; pi < 600; ++pi) {
+        int n = 0;
+        for (int g = 0; g < plots::kWindowGroups; ++g) { n += plots::window_lit(pi, g) ? 1 : 0; const int tone = plots::window_tone(pi, g); CHECK(tone >= 0); CHECK(tone < plots::kWindowTones); }
+        CHECK(n >= 1); CHECK(n <= 3);
+        if (!plots::home(pi)) { ++away; CHECK(n == 1); }      // (the plot whose rooms are dim near by shows one lit group far off)
+        lit_groups += n;
+    }
+    CHECK(away > 60); CHECK(away < 140);
+    CHECK(lit_groups > 1200);
+}
+
+TEST_CASE("plots: the manifest's designs, plots, colour sets, and what is refused", "[package][plots]") {
+    const std::string ok =
+        "stream main street.mesh read 3200 free 3800 joins\n"
+        "design a model a.mesh col a.col rooms a_in.mesh doors a.doors\n"
+        "design b model b.mesh col b.col\n"
+        "plots read 3200 free 3800 shell s 75 88 props p 110 128 plain l1 380 430 box l2 rooms 28 36 170 260\n"
+        "level near in 470 out 520 draw main:s plots cars\n"
+        "level far draw main:l2 merged\n"
+        "parked take 0.4 0.7 with main within 70 82\n"
+        "plot a 0 0 1 -32 0 -19 3\n"
+        "plot b 1 7 6 10 0 5\n"
+        "colour 0 brick 37 1 1 1\ncolour 3 brick 37 0.5 0.5 0.5\ncolour 1 roof 13 0.9 0.6 0.5\n"
+        "material win_a -1 0.05 0.07 0.09 night windows 2 2.2\n";
+    place_package::Package p;
+    std::string err;
+    INFO(err);
+    REQUIRE(place_package::parse(std::string(kHead) + ok, p, &err));
+    REQUIRE(p.designs.size() == 2);
+    CHECK(p.designs[0].rooms == "a_in.mesh"); CHECK(p.designs[0].doors == "a.doors"); CHECK(p.designs[1].rooms.empty());
+    REQUIRE(p.plots.size() == 2);
+    CHECK(p.plots[0].design == 0); CHECK(p.plots[0].turns == 1); CHECK(p.plots[0].number == 3); CHECK_FALSE(p.plots[0].mirror);
+    CHECK(p.plots[1].design == 1); CHECK(p.plots[1].mirror); CHECK(p.plots[1].turns == 2); CHECK(p.plots[1].number == 0);      // (6 quarter turns are 2; no number given)
+    // the designs are two streams of the loader: the models, and the rooms that wait for them
+    REQUIRE(p.streams.size() == 3);
+    CHECK(p.streams[0].joins);
+    CHECK(p.streams[1].kind == place_package::Stream::kDesigns); CHECK(p.streams[1].read == 3200.0f);
+    CHECK(p.streams[2].kind == place_package::Stream::kDesignRooms); CHECK(p.streams[2].after == 1); CHECK(p.streams[2].free_m == 260.0f);
+    CHECK(p.levels[0].plots); CHECK_FALSE(p.levels[0].merged); CHECK(p.levels[1].merged);
+    CHECK(p.parked.in == 70.0f); CHECK(p.parked.out == 82.0f);
+    CHECK(p.plot_rules.plain == "l1"); CHECK(p.plot_rules.rooms_out == 36.0f);
+    // a plot's own colour of a material: its set (wrapped into the sets there are), else the material's
+    CHECK(p.colour_sets == 4);
+    REQUIRE(p.colour(3, "brick")); CHECK(p.colour(3, "brick")->tint.x == 0.5f);
+    CHECK(p.colour(7, "brick") == p.colour(3, "brick"));
+    CHECK(p.colour(1, "brick") == nullptr); CHECK(p.colour(0, "roof") == nullptr);
+    REQUIRE(p.material("win_a")); CHECK(p.material("win_a")->night == place_package::Material::kPlotWindow); CHECK(p.material("win_a")->night_v.x == 2.0f); CHECK(p.material("win_a")->night_v.y == 2.2f);
+    // every file a design names is a file of the package (a sealed one must list them), its models are checked by the worker
+    const std::vector<std::string> files = p.named_files();
+    for (const char* f : { "street.mesh", "a.mesh", "a.col", "a_in.mesh", "a.doors", "b.mesh", "b.col" }) { INFO(f); CHECK(std::find(files.begin(), files.end(), std::string(f)) != files.end()); }
+    CHECK(p.is_model("a_in.mesh")); CHECK_FALSE(p.is_model("a.col"));
+    // refused
+    const std::string base = "stream main street.mesh read 3200 free 3800\ndesign a model a.mesh col a.col\n";
+    const std::string rules = "plots read 3200 free 3800 shell s 75 88 props p 110 128 plain l1 380 430 box l2\n";
+    CHECK(parses(base + rules + "level near draw main:s plots\nplot a 0 0 0 0 0 0\n"));
+    CHECK_FALSE(parses(base + rules + "level near draw main:s plots\nplot z 0 0 0 0 0 0\n"));                    // a design that was not given
+    CHECK_FALSE(parses(base + rules + "level near draw main:s plots\nplot a 2 0 0 0 0 0\n"));                    // mirrored is 0 or 1
+    CHECK_FALSE(parses(base + "level near draw main:s plots\nplot a 0 0 0 0 0 0\n"));                            // plots without their rules
+    CHECK_FALSE(parses(base + rules + "level near draw main:s\nplot a 0 0 0 0 0 0\n"));                          // no level draws them
+    CHECK_FALSE(parses(base + "plots read 300 free 3800 shell s 75 88 props p 110 128 plain l1 380 430 box l2\nlevel near draw main:s plots\n"));       // the plain model reaches beyond where the designs are read
+    CHECK_FALSE(parses(base + "plots read 3200 free 3800 shell s 75 88 props p 110 128 plain l1 80 430 box l2\nlevel near draw main:s plots\n"));      // the plain model begins inside the shell's slack
+    CHECK_FALSE(parses(base + rules + "level near in 4000 out 4500 draw main:s plots\nlevel far draw main:l2 merged\n"));                              // the designs read from nearer than the level's `in`
+    CHECK_FALSE(parses(base + "design a model a2.mesh col a.col\n" + rules + "level near draw main:s plots\n"));                                       // a design twice
+    CHECK_FALSE(parses(base + rules + "level near draw main:s plots\ncolour 99 brick 37 1 1 1\n"));
+    CHECK_FALSE(parses("stream main street.mesh read 900 free 1100\nlevel near draw main:s\nparked take 0.2 0.5 with main within 80 70\n"));
+}
+
+TEST_CASE("plots: Shoreside's package - five designs on seventeen plots, each design's files there, a bay on every drive", "[package][plots]") {
+    const std::string dir = VIBE_SOURCE_DIR "/assets/places/shoreside";
+    place_package::Package p;
+    std::string err;
+    INFO(err);
+    REQUIRE(place_package::parse(slurp(dir + "/place.pkg"), p, &err));
+    REQUIRE(p.designs.size() == 5);
+    REQUIRE(p.plots.size() == 17);
+    REQUIRE(p.plot_rules.on);
+    REQUIRE(p.parked.on);
+    bool mirrored = false;
+    for (const place_package::Plot& q : p.plots) mirrored = mirrored || q.mirror;
+    CHECK(mirrored);
+    for (const place_package::Design& d : p.designs) {
+        INFO(d.name);
+        const std::string col = slurp(dir + "/" + d.col);
+        CHECK(col.find("\npark ") != std::string::npos);
+        CHECK(col.find("\nwalk ") != std::string::npos);
+        CHECK(col.find("\nshelter ") != std::string::npos);
+        CHECK(col.find("\nnumber ") == std::string::npos);       // (the numbers' figures are the street model's)
+        CHECK_FALSE(slurp(dir + "/" + d.doors).empty());
+        // its model has the four sets the rules name
+        const std::string mesh = slurp(dir + "/" + d.model);
+        for (const std::string* set : { &p.plot_rules.shell, &p.plot_rules.props, &p.plot_rules.plain, &p.plot_rules.box }) { INFO(*set); CHECK(mesh.find("mesh " + *set + ".") != std::string::npos); }
+    }
+    // the four window groups: a material each
+    for (const char* w : { "win_a", "win_b", "win_c", "win_d" }) { REQUIRE(p.material(w)); CHECK(p.material(w)->night == place_package::Material::kPlotWindow); }
+    // the street: the lamps' heads are a set of their own (drawn at every distance), the numbers are in it
+    const std::string street = slurp(dir + "/street.mesh");
+    CHECK(street.find("mesh lamp.lamp ") != std::string::npos);
+    CHECK(street.find("mesh p.number@38 ") != std::string::npos);
+    CHECK(street.find("mesh p.lamp") == std::string::npos);
 }

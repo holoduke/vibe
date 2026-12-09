@@ -36,6 +36,8 @@
 #include "engine/place_package.h"
 #include "engine/package_levels.h"
 #include "engine/place_index.h"
+#include "engine/place_plots.h"
+#include "engine/vk_engine/road_join_fit.h"
 #include "engine/log.h"
 #include "engine/globe.h"
 #include "engine/vk_engine/state/environment.h"
@@ -53,6 +55,7 @@
 #include <cstring>
 #include <future>
 #include <iterator>
+#include <map>
 #include <string>
 #include <utility>
 #include <vector>
@@ -64,6 +67,8 @@ npc::VehicleSpace* vspace_ptr();        // (vehicle_space_world.cpp)
 int   resi_car_kinds();
 float resi_car_half_length(int kind);
 void  resi_read_car_parts(int kind, std::vector<std::pair<std::string, game::LevelMesh>>& out);
+// (places/residential.cpp, behaviour by a place's id: a bay that is kept free of the package's own parked cars)
+bool  place_bay_reserved(const std::string& id, glm::vec3 base, glm::vec3 bay);
 
 namespace {
 using place_package::Material;
@@ -72,6 +77,7 @@ using place_package::Package;
 bool p_log(const Package& p) { return place_package::hook_names(std::getenv("VIBE_LOG_PLACE"), p.id); }               // VIBE_LOG_PLACE=<id>[,<id>..]: those streamed place packages' streaming and every change of what is drawn of them, with part and triangle counts (`all`: every one)
 bool p_no_detail(const Package& p) { return place_package::hook_names(std::getenv("VIBE_PLACE_NO_DETAIL"), p.id); }   // VIBE_PLACE_NO_DETAIL=<id>[,<id>..]: those packages' `detail` files (a building's dressing) are never read
 bool p_no_cars(const Package& p) { return place_package::hook_names(std::getenv("VIBE_PLACE_NO_CARS"), p.id); }       // VIBE_PLACE_NO_CARS=<id>[,<id>..]: no parked cars in those packages' bays
+int  p_plot_force(const Package& p) { return place_package::hook_value(std::getenv("VIBE_PLACE_PLOT_LOD"), p.id, -1); }  // VIBE_PLACE_PLOT_LOD=<id>:<n>[,..]: every plot of that package's designs at level n whatever the distance (0 shell + props, 1 plain, 2 box)
 int  p_force(const Package& p) { return place_package::hook_value(std::getenv("VIBE_PLACE_LOD"), p.id, -1); }         // VIBE_PLACE_LOD=<id>:<n>[,..]: that package at its level n whatever the distance (0 = the nearest)
 
 // The parked cars' paints (every package's: a car park is the same mix of colours anywhere).
@@ -86,7 +92,14 @@ struct PItem {
     const Material* mt = nullptr;
     vibe::MeshLods lods;
     bool has_lods = false;
+    // DESIGNS ON PLOTS: a design's part in the design's own frame (design >= 0; role: kShell ..), or a part of the
+    // plots' one far model (merged) with what the night does to it (night >= 0: not the material's)
+    int design = -1, mirror = 0, role = -1;
+    bool merged = false;
+    int night = -1;
+    glm::vec3 night_v{0.0f};
 };
+enum PlotRole : int { kShell = 0, kProps = 1, kPlain = 2, kBox = 3, kRooms = 4, kRoles = 5 };
 
 // A group "<set>.<material>[@<metres>]": its set, its material, its place in the world.
 void p_dress(const Package& pk, PItem& it, const std::string& name, glm::vec3 base) {
@@ -167,9 +180,73 @@ void p_car_boxes(const std::vector<CarBox>& cars, std::vector<PItem>& out) {
         out.push_back(std::move(B));
     }
 }
+// DESIGNS ON PLOTS, read and dressed (a worker): every design in use - and its mirror image where a plot wants it
+// (made here: x turned over, and the triangles' winding with it) - as parts in the design's own frame; with the
+// models (not the rooms) the ONE FAR MODEL of all plots: each design's box where each of its plots stands, in the
+// plot's colours, merged by material, colour and lit window tone.
+std::vector<PItem> p_read_designs(const Package* pk, bool rooms, glm::vec3 base) {
+    std::vector<PItem> out;
+    const place_package::PlotRules& R = pk->plot_rules;
+    std::map<std::string, PItem> far_model;
+    for (size_t di = 0; di < pk->designs.size(); ++di) {
+        const place_package::Design& D = pk->designs[di];
+        const std::string& file = rooms ? D.rooms : D.model;
+        bool use[2] = { false, false };
+        for (const auto& q : pk->plots) if (q.design == int(di)) use[q.mirror ? 1 : 0] = true;
+        if ((!use[0] && !use[1]) || file.empty()) continue;
+        if (std::string err; pk->sealed() && !place_package::verify_file(*pk, file, &err)) { log::warnf("[packages] %s: refused - %s", pk->id.c_str(), err.c_str()); continue; }
+        const std::vector<game::MeshGroup> groups = game::load_mesh_groups(res::resolve(pk->uri(file)).c_str());
+        for (int mi = 0; mi < 2; ++mi) {
+            if (!use[mi]) continue;
+            for (const auto& g : groups) {
+                if (g.mesh.idx.empty()) continue;
+                PItem it; it.mesh = g.mesh;
+                if (mi) {
+                    for (auto& v : it.mesh.verts) { v.p.x = -v.p.x; v.n.x = -v.n.x; }
+                    for (size_t t = 0; t + 2 < it.mesh.idx.size(); t += 3) std::swap(it.mesh.idx[t + 1], it.mesh.idx[t + 2]);
+                }
+                p_dress(*pk, it, g.name, glm::vec3(0.0f));
+                it.design = int(di); it.mirror = mi;
+                it.role = rooms ? kRooms : it.set == R.props ? kProps : it.set == R.plain ? kPlain : it.set == R.box ? kBox : kShell;
+                if (it.role == kBox)
+                    for (size_t pi = 0; pi < pk->plots.size(); ++pi) {
+                        const place_package::Plot& q = pk->plots[pi];
+                        if (q.design != int(di) || (q.mirror ? 1 : 0) != mi) continue;
+                        const bool win = it.mt && it.mt->night == Material::kPlotWindow;
+                        const int group = win ? int(it.mt->night_v.x) : 0;
+                        const bool lit = win && plots::window_lit(int(pi), group);
+                        const int tone = lit ? plots::window_tone(int(pi), group) : 0;
+                        const place_package::Colour* c = pk->colour(q.colours, it.mat);
+                        const std::string key = it.mat + (c ? std::string(1, char('0' + c->set)) : std::string()) + (lit ? std::string("*") + char('a' + tone) : std::string());
+                        PItem& F = far_model[key];
+                        if (F.mat.empty()) {
+                            F.mat = it.mat; F.merged = true; F.night = lit ? int(Material::kWindow) : int(Material::kNone);
+                            if (lit) F.night_v = plots::window_colour(tone) * it.mt->night_v.y;
+                            game::LevelMesh& d = F.mesh; const game::LevelMesh& s = it.mesh;
+                            d.tex_albedo = s.tex_albedo; d.tex_normal = s.tex_normal; d.tint = s.tint; d.fallback = s.fallback;
+                            d.emissive = s.emissive; d.full_emissive = s.full_emissive; d.lit_by_day = s.lit_by_day; d.relief = s.relief;
+                            if (c) { d.tint = c->tint; d.tex_albedo = d.tex_normal = c->tex; d.fallback = c->tex >= 0 ? c->tint * 0.5f : c->tint; }
+                        }
+                        const uint32_t i0 = uint32_t(F.mesh.verts.size());
+                        for (auto v : it.mesh.verts) { v.p = base + q.at + plots::turned(v.p, q.turns); v.n = plots::turned(v.n, q.turns); F.mesh.verts.push_back(v); }
+                        for (uint32_t ix : it.mesh.idx) F.mesh.idx.push_back(i0 + ix);
+                    }
+                out.push_back(std::move(it));
+            }
+        }
+    }
+    for (auto& kv : far_model) {
+        game::LevelMesh& m = kv.second.mesh;
+        m.bmin = glm::vec3(1e9f); m.bmax = glm::vec3(-1e9f);
+        for (const auto& v : m.verts) { m.bmin = glm::min(m.bmin, v.p); m.bmax = glm::max(m.bmax, v.p); }
+        out.push_back(std::move(kv.second));
+    }
+    p_make_lods(out);
+    return out;
+}
 // One file, read and dressed (a worker); `car_kinds`: the car kinds read with it (bits), `boxes`: the parked cars
-// for a `carboxes` level.
-std::vector<PItem> p_read(const Package* pk, std::string file, std::string path, glm::vec3 base, unsigned car_kinds, std::vector<CarBox> boxes) {
+// for a `carboxes` level; `joins`: its paving fitted at the road joins it reaches (the ground as drawn: sea level, octaves).
+std::vector<PItem> p_read(const Package* pk, std::string file, std::string path, glm::vec3 base, unsigned car_kinds, std::vector<CarBox> boxes, bool joins, float water_level, int octaves) {
     std::vector<PItem> out;
     // (a sealed package's model is checked here, by the worker that reads it - not at start-up: place_package.h verify_file)
     if (std::string err; pk->sealed() && !place_package::verify_file(*pk, file, &err)) { log::warnf("[packages] %s: refused - %s", pk->id.c_str(), err.c_str()); return out; }
@@ -177,6 +254,7 @@ std::vector<PItem> p_read(const Package* pk, std::string file, std::string path,
         if (g.mesh.idx.empty()) continue;
         PItem it; it.mesh = std::move(g.mesh);
         p_dress(*pk, it, g.name, base);
+        if (joins) road_joins::fit_mesh(it.mesh, water_level, octaves);
         out.push_back(std::move(it));
     }
     if (out.empty()) return out;
@@ -194,8 +272,18 @@ std::vector<PItem> p_read(const Package* pk, std::string file, std::string path,
 
 struct VulkanEngine::PackageStreamState {
     enum Stage { Out, Reading, Building, In };
-    // mask: bit i = drawn at level i; bit 8 + j = drawn with detail j
-    struct Part { CastleMeshGpu g; uint32_t mask; int car; bool paint; int glow; glm::vec3 own, night_v; };
+    // mask: bit i = drawn at level i; bit 8 + j = drawn with detail j; bit 16 = the plots' one far model (a level's `merged`)
+    struct Part { CastleMeshGpu g; uint32_t mask; int car; bool paint; int glow; glm::vec3 own, night_v; int design = -1, mirror = 0, role = -1; std::string mat; };
+    // DESIGNS ON PLOTS. A plot's copy of a part of its design: the design's buffers, its own matrix, colours and
+    // night. The records are KEPT while the designs are in (made when they arrive, not each frame: a record made
+    // again would start its cross-fade again), and only what is drawn of a plot is handed to the frame.
+    struct Inst { CastleMeshGpu g; int night = 0; glm::vec3 own{0.0f}, night_v{0.0f}; };
+    struct PlotSt {
+        plots::Placement pl;
+        glm::vec3 lo{0.0f}, hi{0.0f}, rlo{0.0f}, rhi{0.0f};      // its box in the world (its level goes by the distance to it), and its building's under its roofs (its rooms)
+        int level = -1; bool props = false, rooms = false;
+        uint32_t first[kRoles] = {}, count[kRoles] = {};          // per role: its run in insts (kRooms: in room_insts)
+    };
     struct Stream {
         std::string path;
         Stage stage = Out;
@@ -216,6 +304,10 @@ struct VulkanEngine::PackageStreamState {
         std::vector<glm::vec4> boxes;                   // the manifest's boxes in the world: x0, z0, x1, z1 ([0] the plot)
         std::vector<glm::vec3> lamps;                   // `light`: night
         std::vector<glm::vec4> room_lights;             // `lightin` (position, strength)
+        std::vector<int> room_light_plot;               // ... and whose it is (-1: the package's own)
+        std::vector<PlotSt> plots;
+        std::vector<Inst> insts, room_insts;
+        int plots_stream = -1, rooms_stream = -1, plot_force = -1;
         std::vector<Car> cars;
         std::vector<CastleMeshGpu> car_insts;           // the parked cars' copies of their kind's parts (own nothing)
         bool cars_in_space = false;
@@ -267,9 +359,30 @@ void VulkanEngine::pkg_stream_init() {
         for (const place_package::Box& B : pk.boxes) P.boxes.push_back(glm::vec4(b.x + B.x0, b.z + B.z0, b.x + B.x1, b.z + B.z1));
         if (!pk.plot_given) P.boxes[0] = pl->shape == places::Shape::Rect ? pl->a : glm::vec4(pl->a.x - pl->a.z, pl->a.y - pl->a.z, pl->a.x + pl->a.z, pl->a.y + pl->a.z);
         P.streams.resize(pk.streams.size());
-        for (size_t i = 0; i < pk.streams.size(); ++i) P.streams[i].path = res::resolve(pk.uri(pk.streams[i].file));
+        for (size_t i = 0; i < pk.streams.size(); ++i) {
+            const int kind = pk.streams[i].kind;
+            P.streams[i].path = kind == place_package::Stream::kFile ? res::resolve(pk.uri(pk.streams[i].file)) : std::string("(the designs)");
+            if (kind == place_package::Stream::kDesigns) P.plots_stream = int(i);
+            if (kind == place_package::Stream::kDesignRooms) P.rooms_stream = int(i);
+        }
+        P.plot_force = p_plot_force(pk);
         int shelters = 0, pads = 0, plants = 0, cuts = 0; size_t boxes = 0;
         const bool no_cars = !pk.parked.on || p_no_cars(pk);
+        // A bay (the sidecar's `bay`, a design's `park` on each of its plots): has it a car, and which.
+        auto add_bay = [&](glm::vec3 pos, float yaw, float toward) {
+            const int i = int(P.bays++);
+            if (no_cars || !pkg_levels::bay_taken(i, toward, pk.parked.take_far, pk.parked.take_near)) return;
+            if (place_bay_reserved(pk.id, b, pos)) return;      // (behaviour by the place's id: bays somebody else parks in)
+            const pkg_levels::BayCar bc = pkg_levels::bay_car(i, resi_car_kinds(), int(std::size(kPaints)));
+            PackageStreamState::Car c{};
+            c.pos = pos; c.yaw = yaw + (bc.backed ? 3.14159265f : 0.0f);
+            c.kind = bc.kind; c.paint_i = bc.paint; c.paint = kPaints[bc.paint];
+            const glm::vec3 f(std::sin(c.yaw), 0.0f, -std::cos(c.yaw));
+            const glm::vec3 half = glm::abs(f) * resi_car_half_length(c.kind) + glm::abs(glm::vec3(f.z, 0.0f, -f.x)) * 0.92f;
+            c.lo = c.pos - half; c.hi = c.pos + half + glm::vec3(0.0f, 1.5f, 0.0f);
+            world_.aabbs.push_back({ c.lo + glm::vec3(0.0f, 0.15f, 0.0f), c.hi });
+            P.cars.push_back(c);
+        };
         std::vector<cover::Strip> decks;
         for (const std::string& c : pk.cols) {
             const res::Blob blob = res::read(pk.uri(c));
@@ -285,7 +398,9 @@ void VulkanEngine::pkg_stream_init() {
                 const char* line = ln.c_str();
                 glm::vec3 p, q; float h0 = 0.0f, h1 = 0.0f, yaw = 0.0f, toward = 0.0f, clear = 0.0f;
                 if (std::sscanf(line, "box %f %f %f %f %f %f", &p.x, &p.y, &p.z, &q.x, &q.y, &q.z) == 6) { world_.aabbs.push_back({ b + glm::min(p, q), b + glm::max(p, q) }); ++boxes; }
-                else if (std::sscanf(line, "lightin %f %f %f %f", &p.x, &p.y, &p.z, &h0) >= 3) P.room_lights.push_back(glm::vec4(b + p, h0 > 0.0f ? h0 : 0.8f));
+                else if (std::sscanf(line, "lightin %f %f %f %f", &p.x, &p.y, &p.z, &h0) >= 3) { P.room_lights.push_back(glm::vec4(b + p, h0 > 0.0f ? h0 : 0.8f)); P.room_light_plot.push_back(-1); }
+                else if (std::sscanf(line, "mown %f %f %f %f", &p.x, &p.z, &q.x, &q.z) == 4) home_grass_mown_.push_back(glm::vec4(b.x + p.x, b.z + p.z, b.x + q.x, b.z + q.z));      // (short grass: a lawn, a green - veg_stream.cpp)
+                else if (std::sscanf(line, "bed %f %f %f %f %f %f %f", &p.x, &p.y, &p.z, &q.x, &q.y, &q.z, &h0) == 7) sleep_bed_add(b + p, b + q, h0);      // (where a player lies down: player/sleep.cpp)
                 else if (std::sscanf(line, "light %f %f %f", &p.x, &p.y, &p.z) == 3) { if (!pk.lamps_code) P.lamps.push_back(b + p); }      // (`lamps code`: the place's own code lights them - the beach's lamps are small lights of their kinds)
                 else if (std::sscanf(line, "shelter %f %f %f %f %f %f", &p.x, &p.z, &q.x, &q.z, &h0, &clear) >= 5) { shelters_.push_back({ glm::vec2(b.x + p.x, b.z + p.z), glm::vec2(b.x + q.x, b.z + q.z), b.y + h0, clear }); ++shelters; }
                 else if (std::sscanf(line, "pad %f %f %f %f %f %f", &p.x, &p.z, &q.x, &q.z, &h0, &h1) == 6) {
@@ -293,23 +408,84 @@ void VulkanEngine::pkg_stream_init() {
                     paved_colliders(world_.aabbs, b, p.x, p.z, q.x, q.z, h0, h1, -0.7f);      // (the paving is solid: rocket.cpp paved_colliders)
                 }
                 else if (std::sscanf(line, "nograss %f %f %f %f", &p.x, &p.z, &q.x, &q.z) == 4) { home_grass_cuts_.push_back(glm::vec4(b.x + p.x, b.z + p.z, b.x + q.x, b.z + q.z)); ++cuts; }
-                else if (std::sscanf(line, "bay %f %f %f %f %f", &p.x, &p.y, &p.z, &yaw, &toward) == 5) {
-                    const int i = int(P.bays++);
-                    if (no_cars || !pkg_levels::bay_taken(i, toward, pk.parked.take_far, pk.parked.take_near)) continue;
-                    const pkg_levels::BayCar bc = pkg_levels::bay_car(i, resi_car_kinds(), int(std::size(kPaints)));
-                    PackageStreamState::Car c{};
-                    c.pos = b + p; c.yaw = yaw + (bc.backed ? 3.14159265f : 0.0f);
-                    c.kind = bc.kind; c.paint_i = bc.paint; c.paint = kPaints[bc.paint];
-                    const glm::vec3 f(std::sin(c.yaw), 0.0f, -std::cos(c.yaw));
-                    const glm::vec3 half = glm::abs(f) * resi_car_half_length(c.kind) + glm::abs(glm::vec3(f.z, 0.0f, -f.x)) * 0.92f;
-                    c.lo = c.pos - half; c.hi = c.pos + half + glm::vec3(0.0f, 1.5f, 0.0f);
-                    world_.aabbs.push_back({ c.lo + glm::vec3(0.0f, 0.15f, 0.0f), c.hi });
-                    P.cars.push_back(c);
-                }
+                else if (std::sscanf(line, "bay %f %f %f %f %f", &p.x, &p.y, &p.z, &yaw, &toward) == 5) add_bay(b + p, yaw, toward);
                 else if (garden_line(line, b)) ++plants;        // (trees in islands, planters: garden_world.cpp)
                 else if (cover::Strip st; cover::parse_line(line, b, st)) decks.push_back(st);
             }
         }
+        // DESIGNS ON PLOTS: every plot, and carried to it by its quarter turns everything of its design's sidecar -
+        // colliders, lamps, roofs, pads, grass cuts, lawns, planting, beds, the bay on its drive (engine/place_plots.h).
+        std::vector<std::string> design_cols(pk.designs.size());
+        for (size_t di = 0; di < pk.designs.size() && !pk.plots.empty(); ++di) {
+            if (pk.designs[di].col.empty()) continue;
+            const res::Blob blob = res::read(pk.uri(pk.designs[di].col));
+            if (!blob.ok) { log::warnf("[packages] %s: %s", pk.id.c_str(), blob.error.c_str()); continue; }
+            design_cols[di] = std::string(blob.text());
+        }
+        for (size_t pi = 0; pi < pk.plots.size(); ++pi) {
+            const place_package::Plot& pp = pk.plots[pi];
+            PackageStreamState::PlotSt Q;
+            Q.pl = { pp.at, pp.turns, pp.mirror };
+            const plots::Placement& L = Q.pl;
+            glm::vec3 lo(1e9f), hi(-1e9f), rlo(1e9f), rhi(-1e9f);
+            const std::string& t = design_cols[size_t(pp.design)];
+            size_t a = 0;
+            while (a < t.size()) {
+                size_t e = t.find('\n', a);
+                if (e == std::string::npos) e = t.size();
+                const std::string ln = t.substr(a, e - a);
+                a = e + 1;
+                const char* line = ln.c_str();
+                glm::vec3 p, q, s0, s1; float h0 = 0.0f, h1 = 0.0f, k = 0.0f, clear = 0.0f; char kind[24] = {}, where[8] = {}, what[16] = {};
+                if (std::sscanf(line, "box %f %f %f %f %f %f", &p.x, &p.y, &p.z, &q.x, &q.y, &q.z) == 6) {
+                    plots::box_to_site(L, p, q, s0, s1);
+                    world_.aabbs.push_back({ b + s0, b + s1 }); ++boxes;
+                    lo = glm::min(lo, b + s0); hi = glm::max(hi, b + s1);
+                }
+                else if (std::sscanf(line, "lightin %f %f %f %f", &p.x, &p.y, &p.z, &k) >= 3) { P.room_lights.push_back(glm::vec4(b + plots::to_site(L, p), k > 0.0f ? k : 0.8f)); P.room_light_plot.push_back(int(pi)); }
+                else if (std::sscanf(line, "bed %f %f %f %f %f %f %f", &p.x, &p.y, &p.z, &q.x, &q.y, &q.z, &k) == 7) sleep_bed_add(b + plots::to_site(L, p), b + plots::to_site(L, q), k);
+                else if (std::sscanf(line, "light %f %f %f", &p.x, &p.y, &p.z) == 3) { if (!pk.lamps_code) P.lamps.push_back(b + plots::to_site(L, p)); }
+                else if (std::sscanf(line, "shelter %f %f %f %f %f %f", &p.x, &p.z, &q.x, &q.z, &h0, &clear) >= 5) {
+                    p.y = q.y = 0.0f; plots::box_to_site(L, p, q, s0, s1);
+                    shelters_.push_back({ glm::vec2(b.x + s0.x, b.z + s0.z), glm::vec2(b.x + s1.x, b.z + s1.z), b.y + h0, clear }); ++shelters;
+                    rlo = glm::min(rlo, b + glm::vec3(s0.x, 0.0f, s0.z)); rhi = glm::max(rhi, b + glm::vec3(s1.x, h0, s1.z));
+                }
+                else if (std::sscanf(line, "nograss %f %f %f %f", &p.x, &p.z, &q.x, &q.z) == 4) {
+                    p.y = q.y = 0.0f; plots::box_to_site(L, p, q, s0, s1);
+                    home_grass_cuts_.push_back(glm::vec4(b.x + s0.x, b.z + s0.z, b.x + s1.x, b.z + s1.z)); ++cuts;
+                }
+                else if (std::sscanf(line, "mown %f %f %f %f", &p.x, &p.z, &q.x, &q.z) == 4) {
+                    p.y = q.y = 0.0f; plots::box_to_site(L, p, q, s0, s1);
+                    home_grass_mown_.push_back(glm::vec4(b.x + s0.x, b.z + s0.z, b.x + s1.x, b.z + s1.z));
+                }
+                else if (std::sscanf(line, "pad %f %f %f %f %f %f", &p.x, &p.z, &q.x, &q.z, &h0, &h1) == 6) {
+                    p.y = q.y = 0.0f; plots::box_to_site(L, p, q, s0, s1);
+                    const float h = std::max(h0, h1) + pp.at.y;           // (a design's pads are level: a quarter turn keeps them so)
+                    drive_pads_.push_back({ b.x + s0.x, b.z + s0.z, b.x + s1.x, b.z + s1.z, b.y + h, b.y + h }); ++pads;
+                    paved_colliders(world_.aabbs, b, s0.x, s0.z, s1.x, s1.z, h, h, -0.7f);
+                }
+                else if (std::sscanf(line, "park %f %f %f", &p.x, &p.y, &p.z) == 3) {
+                    const glm::vec3 f = -plots::front(L);                 // (a car on the drive stands nose to the building: away from the street)
+                    add_bay(b + plots::to_site(L, p), std::atan2(f.x, -f.z), 1.0f);
+                }
+                // the garden: its lines carried to the package's frame, then read as any sidecar's (garden_world.cpp)
+                else if (std::sscanf(line, "planter %f %f %f %f %f %7s %15s", &p.x, &p.z, &q.x, &q.z, &k, where, what) >= 6) {
+                    p.y = q.y = 0.0f; plots::box_to_site(L, p, q, s0, s1);
+                    char buf[200]; std::snprintf(buf, sizeof(buf), "planter %.3f %.3f %.3f %.3f %.3f %s %s", double(s0.x), double(s0.z), double(s1.x), double(s1.z), double(k), where, what);
+                    if (garden_line(buf, b)) ++plants;
+                }
+                else if (std::sscanf(line, "pot %23s %f %f %f %f %7s", kind, &p.x, &p.y, &p.z, &k, where) == 6 || std::sscanf(line, "plant %23s %f %f %f %f %7s", kind, &p.x, &p.y, &p.z, &k, where) == 6) {
+                    s0 = plots::to_site(L, p);
+                    char buf[200]; std::snprintf(buf, sizeof(buf), "%s %s %.3f %.3f %.3f %.3f %s", line[1] == 'o' ? "pot" : "plant", kind, double(s0.x), double(s0.y), double(s0.z), double(k), where);
+                    if (garden_line(buf, b)) ++plants;
+                }
+            }
+            if (lo.x > hi.x) { lo = b + pp.at - glm::vec3(9.0f); hi = b + pp.at + glm::vec3(9.0f); }
+            if (rlo.x > rhi.x) { rlo = lo; rhi = hi; }
+            Q.lo = lo; Q.hi = hi; Q.rlo = rlo; Q.rhi = rhi;
+            P.plots.push_back(Q);
+        }
+        if (!P.plots.empty()) log::infof("[packages] %s: %zu plots of %zu designs, each with its design's sidecar", pk.id.c_str(), P.plots.size(), pk.designs.size());
         if (!decks.empty()) cover::home().set(pk.id, decks);
         P.car_key = S.next_car_key; S.next_car_key += uint32_t(P.cars.size());
         log::infof("[packages] %s at (%.0f, %.1f, %.0f), streamed in %zu levels from %zu files: %zu colliders, %zu lamps outside, %zu inside, %d roofs, %d pads, %d garden lines, %zu walks, %d no-grass boxes, %zu bays with %zu parked cars",
@@ -419,7 +595,10 @@ void VulkanEngine::pkg_stream_poll() {
                     }
                     if (T.path.empty()) { log::warnf("[packages] %s: %s not there", pk.id.c_str(), M.file.c_str()); T.warned = true; return false; }
                     T.t_asked = now_s();
-                    T.job = std::async(std::launch::async, [p = &pk, file = M.file, path = T.path, base = P.base, kinds, boxes = std::move(boxes)]() { jobs::Background bg; return p_read(p, file, path, base, kinds, boxes); });
+                    if (M.kind != place_package::Stream::kFile)
+                        T.job = std::async(std::launch::async, [p = &pk, rooms = M.kind == place_package::Stream::kDesignRooms, base = P.base]() { jobs::Background bg; return p_read_designs(p, rooms, base); });
+                    else
+                    T.job = std::async(std::launch::async, [p = &pk, file = M.file, path = T.path, base = P.base, kinds, boxes = std::move(boxes), joins = M.joins, wl = rt_.water_level, oct = std::clamp(rt_.terrain_raymarch_octaves, 4, 24)]() { jobs::Background bg; return p_read(p, file, path, base, kinds, boxes, joins, wl, oct); });
                     T.stage = Stage::Reading;
                     if (P.log) log::infof("[place %s] reading %s (%.0f m)", pk.id.c_str(), M.name.c_str(), double(dist));
                 }
@@ -446,13 +625,16 @@ void VulkanEngine::pkg_stream_poll() {
                     one.push_back(make_mesh_part(it.mesh));
                     build_mesh_part_blas(one);
                     uint32_t mask = 0;
-                    if (it.carbox) { for (size_t l = 0; l < pk.levels.size(); ++l) if (pk.levels[l].carboxes) mask |= 1u << l; }
+                    if (it.merged) mask = 1u << 16;
+                    else if (it.design >= 0) mask = 0;                // (a design's part is drawn through its plots' copies only)
+                    else if (it.carbox) { for (size_t l = 0; l < pk.levels.size(); ++l) if (pk.levels[l].carboxes) mask |= 1u << l; }
                     else if (it.car < 0) {
                         auto drawn_by = [&](const std::vector<place_package::DrawRef>& dr) { for (const auto& r : dr) if (r.stream == int(si) && (r.set == "*" || r.set == it.set)) return true; return false; };
                         for (size_t l = 0; l < pk.levels.size(); ++l) if (drawn_by(pk.levels[l].draw)) mask |= 1u << l;
                         for (size_t l = 0; l < pk.details.size(); ++l) if (drawn_by(pk.details[l].draw)) mask |= 1u << (8 + l);
                     }
-                    T.building.push_back({ one[0], mask, it.car, it.mat == "s_paint", it.mt ? it.mt->night : 0, glm::vec3(one[0].emissive), it.mt ? it.mt->night_v : glm::vec3(0.0f) });
+                    T.building.push_back({ one[0], mask, it.car, it.mat == "s_paint", it.night >= 0 ? it.night : it.mt ? it.mt->night : 0, glm::vec3(one[0].emissive), it.night >= 0 ? it.night_v : it.mt ? it.mt->night_v : glm::vec3(0.0f) });
+                    if (it.design >= 0) { auto& B = T.building.back(); B.design = it.design; B.mirror = it.mirror; B.role = it.role; B.mat = it.mat; }
                     if (it.car < 0) T.tris += it.mesh.idx.size() / 3;
                 }
                 if (T.next < T.items.size()) return false;
@@ -480,6 +662,37 @@ void VulkanEngine::pkg_stream_poll() {
             if (M.after >= 0 && (P.streams[size_t(M.after)].stage != Stage::In || P.no_detail || P.force > 0)) dist = 1e9f;
             const bool ch = step(si, dist);
             changed |= ch;
+            if (ch && M.kind != place_package::Stream::kFile) {
+                // THE PLOTS' COPIES of their design's parts, made when the designs (or their rooms) came in or went:
+                // per plot a run per role, each copy with the plot's matrix, its colour set, its lit windows.
+                const bool rooms = M.kind == place_package::Stream::kDesignRooms, in = P.streams[si].stage == Stage::In;
+                std::vector<PackageStreamState::Inst>& to = rooms ? P.room_insts : P.insts;
+                to.clear();
+                for (size_t pi = 0; pi < P.plots.size(); ++pi) {
+                    PackageStreamState::PlotSt& Q = P.plots[pi];
+                    const place_package::Plot& q = pk.plots[pi];
+                    const glm::mat4 X = plots::matrix(Q.pl, P.base);
+                    if (!rooms) { Q.level = -1; Q.props = false; }
+                    for (int role = rooms ? kRooms : kShell; role <= (rooms ? kRooms : kBox); ++role) {
+                        Q.first[role] = uint32_t(to.size());
+                        if (in) for (const auto& pr : P.streams[si].parts) {
+                            if (pr.role != role || pr.design != q.design || pr.mirror != (q.mirror ? 1 : 0)) continue;
+                            PackageStreamState::Inst I;
+                            I.g = pr.g; I.g.xf = X; I.g.xf_prev = X;
+                            const glm::vec3 c0 = P.base + q.at + plots::turned(pr.g.bmin, q.turns), c1 = P.base + q.at + plots::turned(pr.g.bmax, q.turns);
+                            I.g.bmin = glm::min(c0, c1); I.g.bmax = glm::max(c0, c1);
+                            if (const place_package::Colour* c = pk.colour(q.colours, pr.mat)) { I.g.tint = c->tint; I.g.tex_albedo = I.g.tex_normal = c->tex; I.g.fallback = c->tex >= 0 ? c->tint * 0.5f : c->tint; }
+                            if (pr.glow == Material::kPlotWindow) {
+                                const int group = int(pr.night_v.x);
+                                if (plots::window_lit(int(pi), group)) { I.night = Material::kWindow; I.night_v = plots::window_colour(plots::window_tone(int(pi), group)) * pr.night_v.y; }
+                            }
+                            else if (pr.glow == Material::kRoom) { I.night = Material::kRoom; I.own = pr.own; I.night_v = pr.night_v * (plots::home(int(pi)) ? 1.0f : plots::kAwayRoomLight); }
+                            to.push_back(I);
+                        }
+                        Q.count[role] = uint32_t(to.size()) - Q.first[role];
+                    }
+                }
+            }
             if (ch && pk.parked.on && pk.parked.stream == int(si)) {
                 // the parked cars: each a copy of its kind's parts with its own matrix and paint
                 const bool in = P.streams[si].stage == Stage::In;
@@ -533,9 +746,27 @@ void VulkanEngine::pkg_stream_poll() {
             if (in && pkg_levels::shown((P.details_on >> k) & 1u, home ? PackageStreamState::box_distance(P, D.box, eye) : 1e9f, D.in, D.out)) det |= 1u << k;
         }
         if (drawn != P.drawn || det != P.details_on) { P.drawn = drawn; P.details_on = det; changed = true; }
+        // DESIGNS ON PLOTS: what is drawn of each plot, by the distance to its own box (slack both ways)
+        const bool plots_on = drawn >= 0 && pk.levels[size_t(drawn)].plots && P.plots_stream >= 0 && P.streams[size_t(P.plots_stream)].stage == Stage::In;
+        if (!P.plots.empty()) {
+            const place_package::PlotRules& R = pk.plot_rules;
+            const float pin[2] = { R.shell_in, R.plain_in }, pout[2] = { R.shell_out, R.plain_out };
+            for (auto& Q : P.plots) {
+                int lv = -1; bool pr = false, rm = false;
+                if (plots_on) {
+                    const float pd = home ? plots::box_distance(eye, Q.lo, Q.hi) : 1e9f;
+                    lv = P.plot_force >= 0 ? std::min(P.plot_force, 2) : pkg_levels::pick_level(Q.level, pd, pin, pout, 3);
+                    pr = P.plot_force >= 0 ? P.plot_force == 0 : R.props_in > 0.0f && pkg_levels::shown(Q.props, pd, R.props_in, R.props_out);
+                    rm = lv == 0 && R.rooms_in > 0.0f && home && pkg_levels::shown(Q.rooms, plots::box_distance(eye, Q.rlo, Q.rhi), R.rooms_in, R.rooms_out);
+                }
+                if (lv != Q.level || pr != Q.props || rm != Q.rooms) { Q.level = lv; Q.props = pr; Q.rooms = rm; changed = true; }
+            }
+        }
         const bool cars_on = drawn >= 0 && pk.levels[size_t(drawn)].cars;
         for (auto& c : P.cars) {
-            const bool on = cars_on && c.count > 0;       // (every car while its level is drawn: measured at the shopping centre, the 31 beyond 60 m cost 0.07 ms - their index levels and the batcher see to it)
+            // (`within`: each car by its own distance)
+            const bool near_enough = pk.parked.out <= 0.0f || (P.force >= 0 ? P.force == 0 : home && pkg_levels::shown(c.on, plots::box_distance(eye, c.lo, c.hi), pk.parked.in, pk.parked.out));
+            const bool on = cars_on && c.count > 0 && near_enough;       // (every car while its level is drawn: measured at the shopping centre, the 31 beyond 60 m cost 0.07 ms - their index levels and the batcher see to it)
             if (on != c.on) { c.on = on; changed = true; }
         }
         if (changed) {
@@ -543,11 +774,20 @@ void VulkanEngine::pkg_stream_poll() {
             P.night = -1.0f;
             P.now.clear();
             if (drawn >= 0) {
-                const uint32_t want = (1u << drawn) | (det << 8);
+                const uint32_t want = (1u << drawn) | (det << 8) | (pk.levels[size_t(drawn)].merged ? 1u << 16 : 0u);
                 for (const auto& T : P.streams)
                     if (T.stage == Stage::In) for (const auto& p : T.parts) if (p.mask & want) P.now.push_back(&p.g);
                 for (const auto& c : P.cars)
                     if (c.on) for (uint32_t i = 0; i < c.count && c.first + i < P.car_insts.size(); ++i) P.now.push_back(&P.car_insts[c.first + i]);
+                if (plots_on) {
+                    const bool rooms_in = P.rooms_stream >= 0 && P.streams[size_t(P.rooms_stream)].stage == Stage::In;
+                    for (const auto& Q : P.plots) {
+                        auto run = [&](const std::vector<PackageStreamState::Inst>& v, int role) { for (uint32_t i = 0; i < Q.count[role] && Q.first[role] + i < v.size(); ++i) P.now.push_back(&v[Q.first[role] + i].g); };
+                        run(P.insts, Q.level == 0 ? kShell : Q.level == 1 ? kPlain : kBox);
+                        if (Q.props) run(P.insts, kProps);
+                        if (Q.rooms && rooms_in) run(P.room_insts, kRooms);
+                    }
+                }
             }
             if (P.log) {
                 size_t tr = 0; int cars = 0;
@@ -555,6 +795,11 @@ void VulkanEngine::pkg_stream_poll() {
                 for (const auto& c : P.cars) cars += c.on ? 1 : 0;
                 std::string dn;
                 for (size_t k = 0; k < pk.details.size(); ++k) if ((det >> k) & 1u) dn += " + " + pk.details[k].name;
+                if (plots_on) {
+                    int n[3] = {}, np = 0, nr = 0;
+                    for (const auto& Q : P.plots) { ++n[std::clamp(Q.level, 0, 2)]; np += Q.props; nr += Q.rooms; }
+                    dn += " - plots whole " + std::to_string(n[0]) + ", plain " + std::to_string(n[1]) + ", boxes " + std::to_string(n[2]) + "; props of " + std::to_string(np) + ", rooms of " + std::to_string(nr);
+                }
                 log::infof("[place %s] drawn at %.0f m from the plot: level %s%s, %d parked cars: %zu parts, %zu triangles before their own levels and distances",
                            pk.id.c_str(), double(d), drawn >= 0 ? pk.levels[size_t(drawn)].name.c_str() : "(nothing in yet)", dn.c_str(), cars, P.now.size(), tr);
             }
@@ -566,7 +811,13 @@ void VulkanEngine::pkg_stream_poll() {
                 for (auto& p : T.parts) {
                     if (p.glow == Material::kWindow) p.g.emissive = night > 0.01f ? glm::vec4(p.night_v * night, 2.0f) : glm::vec4(0.0f);
                     else if (p.glow == Material::kRoom) p.g.emissive = glm::vec4(p.own + p.night_v * night, 0.0f);
-                    else if (p.glow == Material::kLamp) p.g.emissive = glm::vec4(p.own * glm::mix(p.night_v.x, p.night_v.y, night), 1.25f);      // (a lamp that is off is a pale lens: residential.cpp)
+                    else if (p.glow == Material::kLamp) p.g.emissive = glm::vec4(p.own * glm::mix(p.night_v.x, p.night_v.y, night), 1.25f);      // (a lamp that is off is a pale lens)
+                }
+            // (the plots: the lit windows of the plain and box models; the shell's walls and ceilings through its glass)
+            for (auto* v : { &P.insts, &P.room_insts })
+                for (auto& i : *v) {
+                    if (i.night == Material::kWindow) i.g.emissive = night > 0.01f ? glm::vec4(i.night_v * night, 2.0f) : glm::vec4(0.0f);
+                    else if (i.night == Material::kRoom) i.g.emissive = glm::vec4(i.own + i.night_v * night, 0.0f);
                 }
         }
     }
@@ -609,8 +860,11 @@ bool VulkanEngine::pkg_stream_room_lights(glm::vec3 eye, std::vector<glm::vec4>&
         if (!pk.roomlights || P.drawn != 0 || P.room_lights.empty() || pk.room_night) continue;      // (`night`: they are lanterns - pkg_stream_lamps_near)
         const glm::vec4 b = P.boxes[size_t(pk.room_box)];
         if (pkg_levels::rect_distance(eye.x, eye.z, b.x, b.y, b.z, b.w) > pk.room_fade1) continue;
-        for (const glm::vec4& l : P.room_lights) {
+        for (size_t li = 0; li < P.room_lights.size(); ++li) {
+            const glm::vec4& l = P.room_lights[li];
             const float dd = glm::distance(eye, glm::vec3(l));
+            // (a plot nobody is home in - place_plots.h home - is dark at night, until somebody walks into it)
+            if (const int pi = P.room_light_plot[li]; pi >= 0 && P.night > 0.5f && !plots::home(pi) && plots::box_distance(eye, P.plots[size_t(pi)].rlo, P.plots[size_t(pi)].rhi) > 2.0f) continue;
             if (dd < pk.room_fade1) { out.push_back(glm::vec4(glm::vec3(l), l.w * (1.0f - glm::smoothstep(pk.room_fade0, pk.room_fade1, dd)))); any = true; }
         }
     }
