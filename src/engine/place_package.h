@@ -11,7 +11,7 @@
 // test's temporary folder - does not matter.
 //
 // THE MANIFEST (one statement a line, '#' starts a comment):
-//   vibe-place <format>          the manifest's format: 1. A newer one is refused (an old build does not guess)
+//   vibe-place <format>          the manifest's format: 1 or 2. A newer one is refused (an old build does not guess)
 //   id <word>                    the package's name (letters, digits, _ -): its files are pkg:<id>/<path>
 //   version <n>                  the content's version: of two copies of one id the higher stands (a fetched copy in
 //                                cache: replaces a shipped one by being newer)
@@ -21,8 +21,39 @@
 //   material <name> <slot> <r> <g> <b> [tile <m>] [glow <r> <g> <b>]
 //                                how the model's groups of that material are dressed: a texture slot (negative: a
 //                                finish of cube_surface_helpers.glsl, -1 painted), a tint, metres a repeat, a glow
-//   nav <file> | roads <file> | tex <file>
-//                                further content, named for the systems that will read it (kept; not read yet)
+//                                [own <r> <g> <b>] a little light of its own (a lit room's wall), not a lamp
+//                                [day] as bright by day (a sign indoors) [nolod] no coarser levels (thin strips)
+//                                [night window <r> <g> <b> | room <r> <g> <b> | lamp <off> <on>] what the night does:
+//                                a coarse model's glass lights up, a room's walls gain that light, a lamp's glow
+//                                goes from <off> x to <on> x its own.
+//                                The name may be `<set>.<material>`: that set's groups only (looked up first).
+//   roads <file>                 its roads into the road network (engine/place_roads.h: an access road as a centre
+//                                line and a width class), built with the other roads at start-up
+//   nav <file> | tex <file>      further content, named for the systems that will read it (kept; not read yet)
+//
+// FORMAT 2 (2026-12-09): A PLACE IN SEVERAL DETAIL LEVELS, STREAMED (vk_engine/places/package_stream.cpp). A package
+// with `stream` lines is not put into the level's meshes: nothing of its models is read at start-up. A group of a
+// streamed model is `<set>.<material>[@<metres>]` (`@`: fine detail, drawn only that near).
+//   box <name> <x0> <z0> <x1> <z1> [top <y>]
+//                                a box on the ground in the place's own frame (from its `at`; `top`: its roof, so
+//                                that the distance counts height over it). `plot` is always there: the outline's box
+//   stream <name> <file> read <m> free <m> [from <box>] [after <stream>]
+//                                a model file: read on a worker when the eye is within `read` of the box (default
+//                                plot), given back beyond `free`; `after`: only while that stream is in
+//   level <name> [in <m> out <m>] draw <stream>:<set>[,<set>..] .. [cars] [carboxes]
+//                                the levels, NEAREST FIRST; a level is drawn within `in` of the plot and left
+//                                beyond `out` (slack: no flicker); the last has no distances. `*` = every set.
+//                                `cars`: the parked cars as the game's car models; `carboxes`: as two boxes each
+//   detail <name> in <m> out <m> [from <box>] with <level> draw <stream>:<set>..
+//                                more on top of a level (a building's dressing), by the distance to its own box
+//   parked take <far> <near> with <stream>
+//                                parked cars on the sidecar's `bay x y z yaw toward` lines: the share of bays
+//                                taken where `toward` is 0 and where it is 1; their models are read with <stream>
+//   roomlights <fade0> <fade1> [from <box>]
+//                                the sidecar's `lightin x y z [strength]` lamps, day and night, while the nearest
+//                                level is drawn: each fades out between the two distances
+// A streamed package's sidecar also takes: `lightin`, `bay`, `nograss x0 z0 x1 z1`, `planter` / `pot` / `plant`
+// (garden.h), and a sixth number on `shelter` (metres of paving round it kept clear of snow).
 //   file <path> <bytes> <fnv1a64>
 //                                a file of the package with its size and checksum (resource.h fnv1a64, 16 hex digits).
 //                                A package with file lines is SEALED: every file it names must be listed, and every
@@ -47,14 +78,25 @@
 
 namespace vibe::place_package {
 
-constexpr int kFormat = 1;
+constexpr int kFormat = 2;
 
 struct Material {
     std::string name;
     int tex = -1;
     glm::vec3 tint{1.0f}, glow{0.0f};
     float tile = 1.0f;
+    bool  full = false;                     // `glow`: self-lit all over (a sign, a lamp's lens)
+    bool  by_day = false, nolod = false;
+    enum Night : int { kNone = 0, kWindow = 1, kRoom = 2, kLamp = 3 };
+    int   night = kNone;
+    glm::vec3 night_v{0.0f};                // window, room: the light; lamp: x off, y on
 };
+struct Box { std::string name; float x0 = 0, z0 = 0, x1 = 0, z1 = 0; bool has_top = false; float top = 0; };
+struct Stream { std::string name, file; float read = 0, free_m = 0; int box = 0, after = -1; };
+struct DrawRef { int stream = -1; std::string set; };      // set "*": every group of the file
+struct Level { std::string name; float in = 0, out = 0; std::vector<DrawRef> draw; bool cars = false, carboxes = false; };
+struct Detail { std::string name; float in = 0, out = 0; int box = 0, with = 0; std::vector<DrawRef> draw; };
+struct Parked { bool on = false; float take_far = 0, take_near = 0; int stream = -1; };
 struct FileSum { std::string path; uint64_t bytes = 0, sum = 0; };
 
 struct Package {
@@ -66,6 +108,19 @@ struct Package {
     std::vector<std::string> models, cols;
     std::vector<Material> materials;
     std::vector<std::pair<std::string, std::string>> other;     // (kind, file): nav, roads, tex
+    // format 2: the streamed form (boxes[0] is `plot`: the game takes it from the place's outline)
+    std::vector<Box> boxes{ Box{ "plot" } };
+    std::vector<Stream> streams;
+    std::vector<Level> levels;
+    std::vector<Detail> details;
+    Parked parked;
+    bool  roomlights = false; float room_fade0 = 60.0f, room_fade1 = 90.0f; int room_box = 0;
+    bool streamed() const { return !streams.empty(); }
+    int box_at(std::string_view name) const;
+    int stream_at(std::string_view name) const;
+    std::string file_of(std::string_view kind) const;         // `roads` / `nav` / `tex`: its file ("" none)
+    // A group's material: `<set>.<material>` first, then `<material>`.
+    const Material* material(std::string_view set, std::string_view name) const;
     std::vector<FileSum> files;
     bool sealed() const { return !files.empty(); }
     std::string uri(const std::string& file) const { return "pkg:" + id + "/" + file; }
@@ -82,6 +137,11 @@ std::future<bool> load_async(const std::string& folder, Package& out, std::strin
 bool verify(const Package& p, std::string* error = nullptr);
 // The text of its level-file block(s) ("" when it has none).
 std::string level_text(const Package& p);
+
+// Whether a hook's value (a list of ids with commas; `all` or `1`: every package) names this package, and the number
+// after `<id>:` in such a list (VIBE_NO_PLACE=mall,spotting   VIBE_PLACE_LOD=mall:1).
+bool hook_names(const char* value, std::string_view id);
+int  hook_value(const char* value, std::string_view id, int fallback);
 
 // The package folders under `dir` (a folder that holds place.pkg itself counts as one).
 std::vector<std::string> folders(const std::string& dir);

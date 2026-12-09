@@ -17,10 +17,22 @@ const Material* Package::material(std::string_view name) const {
     return nullptr;
 }
 
+const Material* Package::material(std::string_view set, std::string_view name) const {
+    if (!set.empty()) {
+        std::string full(set); full += '.'; full += name;
+        if (const Material* m = material(full)) return m;
+    }
+    return material(name);
+}
+int Package::box_at(std::string_view name) const { for (size_t i = 0; i < boxes.size(); ++i) if (boxes[i].name == name) return int(i); return -1; }
+int Package::stream_at(std::string_view name) const { for (size_t i = 0; i < streams.size(); ++i) if (streams[i].name == name) return int(i); return -1; }
+std::string Package::file_of(std::string_view kind) const { for (const auto& o : other) if (o.first == kind) return o.second; return {}; }
+
 std::vector<std::string> Package::named_files() const {
     std::vector<std::string> v;
     if (!places.empty()) v.push_back(places);
     v.insert(v.end(), models.begin(), models.end());
+    for (const Stream& s : streams) v.push_back(s.file);
     v.insert(v.end(), cols.begin(), cols.end());
     for (const auto& o : other) v.push_back(o.second);
     return v;
@@ -36,6 +48,28 @@ bool word_ok(const std::string& w) {
 bool path_ok(const std::string& p) {
     if (p.empty() || p[0] == '/' || p[0] == '\\' || p.find(':') != std::string::npos) return false;
     return p.find("..") == std::string::npos;
+}
+// A material's name: a word, or `<set>.<word>`.
+bool mat_ok(const std::string& w) {
+    const size_t d = w.find('.');
+    return d == std::string::npos ? word_ok(w) : word_ok(w.substr(0, d)) && word_ok(w.substr(d + 1));
+}
+// `<stream>:<set>[,<set>..]` of a `draw`: one DrawRef a set.
+bool draw_word(const Package& p, const std::string& w, std::vector<DrawRef>& out) {
+    const size_t c = w.find(':');
+    if (c == std::string::npos || c == 0 || c + 1 >= w.size()) return false;
+    const int s = p.stream_at(w.substr(0, c));
+    if (s < 0) return false;
+    size_t a = c + 1;
+    while (a <= w.size()) {
+        const size_t b = w.find(',', a);
+        const std::string set = w.substr(a, b == std::string::npos ? std::string::npos : b - a);
+        if (set.empty()) return false;
+        out.push_back({ s, set });
+        if (b == std::string::npos) break;
+        a = b + 1;
+    }
+    return true;
 }
 }  // namespace
 
@@ -73,11 +107,97 @@ bool parse(std::string_view text, Package& out, std::string* error) {
             std::string w;
             while (ls >> w) {
                 if (w == "tile") { if (!(ls >> m.tile) || !(m.tile > 0.0f)) return fail("tile <metres>"); }
-                else if (w == "glow") { if (!(ls >> m.glow.x >> m.glow.y >> m.glow.z)) return fail("glow <r> <g> <b>"); }
+                else if (w == "glow") { if (!(ls >> m.glow.x >> m.glow.y >> m.glow.z)) return fail("glow <r> <g> <b>"); m.full = true; }
+                else if (w == "own") { if (!(ls >> m.glow.x >> m.glow.y >> m.glow.z)) return fail("own <r> <g> <b>"); m.full = false; }
+                else if (w == "day") m.by_day = true;
+                else if (w == "nolod") m.nolod = true;
+                else if (w == "night") {
+                    std::string k;
+                    if (!(ls >> k)) return fail("night window|room|lamp ...");
+                    if (k == "window" || k == "room") { m.night = k == "window" ? Material::kWindow : Material::kRoom; if (!(ls >> m.night_v.x >> m.night_v.y >> m.night_v.z)) return fail("night " + k + " <r> <g> <b>"); }
+                    else if (k == "lamp") { m.night = Material::kLamp; if (!(ls >> m.night_v.x >> m.night_v.y)) return fail("night lamp <off> <on>"); }
+                    else return fail("night: `" + k + "` is not known");
+                }
                 else return fail("material: `" + w + "` is not known");
             }
+            if (!mat_ok(m.name)) return fail("material: `" + m.name + "` is not a name (a word, or <set>.<word>)");
             if (p.material(m.name)) return fail("material " + m.name + " given twice");
             p.materials.push_back(m);
+        } else if (kw == "box" || kw == "stream" || kw == "level" || kw == "detail" || kw == "parked" || kw == "roomlights") {
+            if (p.format < 2) return fail("`" + kw + "` needs `vibe-place 2`");
+            std::string w;
+            if (kw == "box") {
+                Box b;
+                if (!(ls >> b.name >> b.x0 >> b.z0 >> b.x1 >> b.z1) || !word_ok(b.name) || !(b.x1 >= b.x0) || !(b.z1 >= b.z0)) return fail("box <name> <x0> <z0> <x1> <z1> [top <y>]");
+                if (p.box_at(b.name) >= 0) return fail("box " + b.name + " given twice (`plot` is the outline's)");
+                while (ls >> w) { if (w == "top" && (ls >> b.top)) b.has_top = true; else return fail("box: `" + w + "` is not known"); }
+                p.boxes.push_back(b);
+            } else if (kw == "stream") {
+                Stream s;
+                if (!(ls >> s.name >> s.file) || !word_ok(s.name) || !path_ok(s.file)) return fail("stream <name> <file> read <m> free <m> [from <box>] [after <stream>]");
+                if (p.stream_at(s.name) >= 0) return fail("stream " + s.name + " given twice");
+                while (ls >> w) {
+                    std::string v;
+                    if (w == "read") { if (!(ls >> s.read)) return fail("read <m>"); }
+                    else if (w == "free") { if (!(ls >> s.free_m)) return fail("free <m>"); }
+                    else if (w == "from") { if (!(ls >> v) || (s.box = p.box_at(v)) < 0) return fail("from <box>: no such box (give it above)"); }
+                    else if (w == "after") { if (!(ls >> v) || (s.after = p.stream_at(v)) < 0) return fail("after <stream>: no such stream (give it above)"); }
+                    else return fail("stream: `" + w + "` is not known");
+                }
+                if (!(s.read > 0.0f) || !(s.free_m > s.read)) return fail("stream " + s.name + ": read <m> free <m>, free beyond read");
+                if (p.streams.size() >= 16) return fail("at most 16 streams");
+                p.streams.push_back(s);
+            } else if (kw == "level" || kw == "detail") {
+                Level l; Detail d;
+                std::string name;
+                if (!(ls >> name) || !word_ok(name)) return fail(kw + " <name> ...");
+                bool has_d = false, drawing = false;
+                std::vector<DrawRef> draw;
+                float in = 0.0f, out = 0.0f;
+                while (ls >> w) {
+                    std::string v;
+                    if (w == "draw") drawing = true;
+                    else if (w == "in") { if (!(ls >> in)) return fail("in <m>"); has_d = true; drawing = false; }
+                    else if (w == "out") { if (!(ls >> out)) return fail("out <m>"); drawing = false; }
+                    else if (kw == "detail" && w == "from") { if (!(ls >> v) || (d.box = p.box_at(v)) < 0) return fail("from <box>: no such box"); drawing = false; }
+                    else if (kw == "detail" && w == "with") {
+                        if (!(ls >> v)) return fail("with <level>");
+                        d.with = -1;
+                        for (size_t i = 0; i < p.levels.size(); ++i) if (p.levels[i].name == v) d.with = int(i);
+                        if (d.with < 0) return fail("with <level>: no such level (give it above)");
+                        drawing = false;
+                    }
+                    else if (kw == "level" && w == "cars") { l.cars = true; drawing = false; }
+                    else if (kw == "level" && w == "carboxes") { l.carboxes = true; drawing = false; }
+                    else if (drawing) { if (!draw_word(p, w, draw)) return fail("draw <stream>:<set>[,<set>..]: `" + w + "` names no stream given above"); }
+                    else return fail(kw + ": `" + w + "` is not known");
+                }
+                if (has_d && !(in > 0.0f && out > in)) return fail(kw + " " + name + ": in <m> out <m>, out beyond in");
+                if (kw == "level") {
+                    if (!p.levels.empty() && p.levels.back().out == 0.0f) return fail("level " + name + ": the level before it has no distances (only the last may)");
+                    if (!p.levels.empty() && has_d && in <= p.levels.back().out) return fail("level " + name + ": levels are given nearest first, each `in` beyond the one before's `out`");
+                    for (const Level& o : p.levels) if (o.name == name) return fail("level " + name + " given twice");
+                    if (p.levels.size() >= 8) return fail("at most 8 levels");
+                    l.name = name; l.in = in; l.out = out; l.draw = std::move(draw);
+                    p.levels.push_back(std::move(l));
+                } else {
+                    if (!has_d) return fail("detail " + name + ": in <m> out <m>");
+                    if (p.levels.empty()) return fail("detail " + name + ": give the levels first");
+                    if (p.details.size() >= 8) return fail("at most 8 details");
+                    d.name = name; d.in = in; d.out = out; d.draw = std::move(draw);
+                    p.details.push_back(std::move(d));
+                }
+            } else if (kw == "parked") {
+                std::string t, wi, sn;
+                if (!(ls >> t >> p.parked.take_far >> p.parked.take_near >> wi >> sn) || t != "take" || wi != "with" || (p.parked.stream = p.stream_at(sn)) < 0)
+                    return fail("parked take <far> <near> with <stream>");
+                p.parked.on = true;
+            } else {
+                if (!(ls >> p.room_fade0 >> p.room_fade1) || !(p.room_fade1 > p.room_fade0)) return fail("roomlights <fade0> <fade1> [from <box>]");
+                std::string v;
+                if (ls >> w) { if (w != "from" || !(ls >> v) || (p.room_box = p.box_at(v)) < 0) return fail("roomlights: from <box>"); }
+                p.roomlights = true;
+            }
         } else if (kw == "file") {
             FileSum f;
             std::string hx;
@@ -89,6 +209,20 @@ bool parse(std::string_view text, Package& out, std::string* error) {
     }
     if (p.format == 0) { n = 0; return fail("not a place manifest (no `vibe-place`)"); }
     if (p.id.empty()) { n = 0; return fail("no id"); }
+    if (p.streamed()) {
+        n = 0;
+        if (p.levels.empty()) return fail("streams, but no level draws them");
+        if (!p.models.empty()) return fail("a streamed package names its models by `stream`, not `model`");
+        // (what a level draws must be in before the level is asked for: its file read from beyond the level's reach)
+        for (size_t i = 0; i < p.levels.size(); ++i) {
+            const float reach = i == 0 ? 0.0f : p.levels[i - 1].out;       // (a level is first wanted where the one before it ends)
+            for (const DrawRef& d : p.levels[i].draw)
+                if (i + 1 < p.levels.size() && p.streams[size_t(d.stream)].read <= std::max(reach, p.levels[i].in)) return fail("level " + p.levels[i].name + ": its stream " + p.streams[size_t(d.stream)].name + " must be read from beyond the level's `in`");
+        }
+        for (const Detail& d : p.details)
+            for (const DrawRef& r : d.draw)
+                if (p.streams[size_t(r.stream)].read <= d.out) return fail("detail " + d.name + ": its stream " + p.streams[size_t(r.stream)].name + " must be read from beyond the detail's `out`");
+    }
     if (p.sealed())
         for (const std::string& f : p.named_files()) {
             bool listed = false;
@@ -139,6 +273,38 @@ std::string level_text(const Package& p) {
     return b.ok ? std::string(b.text()) : std::string();
 }
 
+// Whether a hook's value names this package: a list of ids with commas, or `all` / `1`.
+bool hook_names(const char* value, std::string_view id) {
+    if (!value || !*value) return false;
+    std::string_view s(value);
+    if (s == "all" || s == "1") return true;
+    size_t a = 0;
+    while (a <= s.size()) {
+        const size_t b = s.find(',', a);
+        std::string_view w = s.substr(a, b == std::string_view::npos ? std::string_view::npos : b - a);
+        if (const size_t c = w.find(':'); c != std::string_view::npos) w = w.substr(0, c);      // (`<id>:<value>`: hook_value)
+        if (w == id) return true;
+        if (b == std::string_view::npos) break;
+        a = b + 1;
+    }
+    return false;
+}
+// `<id>:<n>` in such a list: n (`fallback` when the id is not named or has no number).
+int hook_value(const char* value, std::string_view id, int fallback) {
+    if (!value) return fallback;
+    std::string_view s(value);
+    size_t a = 0;
+    while (a <= s.size()) {
+        const size_t b = s.find(',', a);
+        const std::string_view w = s.substr(a, b == std::string_view::npos ? std::string_view::npos : b - a);
+        const size_t c = w.find(':');
+        if (c != std::string_view::npos && w.substr(0, c) == id) return std::atoi(std::string(w.substr(c + 1)).c_str());
+        if (b == std::string_view::npos) break;
+        a = b + 1;
+    }
+    return fallback;
+}
+
 std::vector<std::string> folders(const std::string& dir) {
     std::vector<std::string> v;
     std::error_code ec;
@@ -173,6 +339,7 @@ std::vector<Package> discover() {
         // (read without mounting first: two copies of one id must not take each other's files)
         const res::Blob m = res::read("file:" + folder + "/place.pkg");
         if (!m.ok || !parse(m.text(), p, &err)) { log::warnf("[packages] %s: refused - %s", folder.c_str(), m.ok ? err.c_str() : m.error.c_str()); continue; }
+        if (hook_names(std::getenv("VIBE_NO_PLACE"), p.id)) { log::infof("[packages] %s: left out (VIBE_NO_PLACE)", p.id.c_str()); continue; }      // VIBE_NO_PLACE=<id>[,<id>..]: those place packages are not there at all - no ground shape, no model, no road (`all`: none)
         const auto it = best.find(p.id);
         if (it != best.end() && (it->second.first.version > p.version || (it->second.first.version == p.version && it->second.second > rank))) continue;
         if (!load(folder, p, &err)) {

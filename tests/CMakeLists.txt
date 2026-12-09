@@ -98,7 +98,7 @@ add_executable(vibe_tests
     test_jobs.cpp
     test_world_places.cpp
     test_residential.cpp
-    test_mall.cpp
+    test_package_levels.cpp
     test_beach.cpp
     test_people_caps.cpp
     test_bar_crowd.cpp

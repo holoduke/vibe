@@ -1,0 +1,125 @@
+# KESTREL COURT, THE SHOPPING CENTRE BY THE INTERCHANGE - a place package (engine/place_package.h, format 2: streamed
+# in several detail levels; a working copy: no checksums). Made by tools/mall/make_mall.py (Blender). Nothing in the
+# engine's code names it: its ground is mall.places, its road mall.roads, what is drawn at which distance is below.
+#
+# WHERE, AND WHY THERE: the owner stood at (1206, 1601), 60 m south of the coast road just west of the interchange -
+# in a hollow under the power line (x = 1250). Right east of it lies the one level piece of land by the interchange:
+# a plateau at 68 - 74 m between the power line, the ramp to the south highway and the south highway. The plot is
+# that plateau, 156 m x 162 m; the building stands along the south edge and looks north over its car park.
+vibe-place 2
+id mall
+version 1
+places mall.places
+col mall.col
+roads mall.roads
+nav mall.nav
+
+# The building in the plot's frame (make_mall.py writes the same as `building` into mall.col), its sign wall's top.
+box building -60 8 60 72 top 14
+
+# THE FILES: the far model (a few hundred triangles) is read from 7 km, the near and mid models from 900 m, the
+# shops' dressing within 180 m of the building and only while the near model is in.
+stream far    mall_far.mesh read 7000 free 8000
+stream main   mall.mesh     read 900  free 1150
+stream inside mall_in.mesh  read 180  free 260 from building after main
+
+# WHAT IS DRAWN, by the distance to the plot. Three models of the whole place, each made by the script (the same
+# walls with less on them, not a simplifier's guess):
+#   near  the shell `s` (walls with both skins, glazing, canopy, roof plant, the concourse) and the car park's
+#         furniture `p` (each group with its own distance: `@<metres>` in its name), the parked cars as car models
+#   mid   `l1`: plain walls, the glazing as lit quads, the big signs, the asphalt sheet; the cars as two boxes each
+#   far   `l2`: a few boxes with the front's glass as one lit band, the pylon sign's face
+level near in 170 out 195 draw main:s,p cars
+level mid  in 650 out 720 draw main:l1 carboxes
+level far                 draw far:*
+detail shops in 75 out 90 from building with near draw inside:*
+
+# Parked cars in about two bays in five: 18 % of the rows farthest from the doors, 60 % of the row by them.
+parked take 0.18 0.60 with main
+# The lamps inside (`lightin`), each fading out between 60 and 90 m.
+roomlights 60 90 from building
+
+# MATERIALS. Slots: 24 concrete, 26 oak, 29 fabric, 37 brick, 38 asphalt, 39 checker tile, 40 ribbed cladding,
+# 41 pavers, 42 subway tile, 48 plaster, 49 ceiling tile, 50 leather, 51 painted metal, 52 veneer; -1 painted,
+# -2 bare steel, -3 glass, -4 chrome. No texture of its own: every surface is one the game already has.
+# `s.<name>`: the shell's own walls, ceilings and floors gain the rooms' light at night (the dressing's do not).
+# the car park
+material asph        38 0.78 0.78 0.80 tile 3.0
+material paver       41 0.96 0.94 0.90 tile 1.8
+material kerb        24 0.92 0.92 0.90 tile 2.0
+material conc        24 0.88 0.88 0.86 tile 2.5
+material conc_p      24 1.05 1.03 0.98 tile 1.5
+material line        -1 0.80 0.80 0.76 nolod
+material line_y      -1 0.84 0.62 0.06 nolod
+material line_b      -1 0.06 0.20 0.52 nolod
+material green       -1 0.070 0.052 0.036
+material soil        -1 0.050 0.038 0.028
+material pot         -1 0.36 0.36 0.35
+# the shell
+material brick       37 0.92 0.86 0.80 tile 1.6
+material clad        40 0.86 0.87 0.86 tile 2.0
+material clad_d      40 0.20 0.22 0.25 tile 2.0
+material roof        -1 0.17 0.17 0.18
+material coping      -2 0.66 0.67 0.68
+material steel       -2 0.60 0.61 0.63
+material metal_d     51 0.13 0.135 0.14
+material frame       -1 0.075 0.08 0.085
+material door_g      40 0.50 0.52 0.54 tile 0.9
+material plant_g     40 0.62 0.64 0.64 tile 1.2
+material plant_d     -1 0.16 0.17 0.18
+material glass       -3 0.055 0.085 0.095
+material glass_r     -3 0.075 0.105 0.115
+material glass_i     -3 0.085 0.105 0.11
+material win_lit     -1 0.050 0.070 0.090 night window 2.2 1.75 1.05
+material win_in      -1 0.30 0.29 0.26 night window 1.1 0.875 0.525
+material black       -1 0.022 0.022 0.024
+material chrome      -4 0.70 0.71 0.73
+material lamp        -1 1.0 0.95 0.84 glow 3.4 3.2 2.7 night lamp 0.5 4.0
+material lamp_in     -1 1.0 0.96 0.88 glow 2.6 2.5 2.2 day
+# signs: self-lit (the renderer dims a lit part to a coloured panel by day); `_d`: indoors, as bright by day
+material sign_w      -1 1.00 0.98 0.92 glow 2.6 2.5 2.3
+material sign_y      -1 1.00 0.78 0.16 glow 2.8 2.0 0.4
+material sign_o      -1 1.00 0.42 0.08 glow 2.8 1.1 0.2
+material sign_w_d    -1 1.00 0.98 0.92 glow 1.5 1.45 1.35 day
+material sign_y_d    -1 1.00 0.78 0.16 glow 1.6 1.2 0.25 day
+material sign_o_d    -1 1.00 0.42 0.08 glow 1.6 0.65 0.12 day
+material screen_lit  -1 0.60 0.72 0.80 glow 0.9 1.05 1.2 day
+material screen      -1 0.012 0.012 0.014
+# the shops' fascia colours (invented liveries)
+material panel_a     -1 0.52 0.05 0.06
+material panel_b     -1 0.05 0.16 0.40
+material panel_c     -1 0.04 0.26 0.22
+material panel_d     -1 0.60 0.26 0.03
+material panel_e     -1 0.22 0.10 0.30
+material panel_f     -1 0.10 0.34 0.52
+material panel_k     -1 0.035 0.037 0.042
+# inside (walls, ceilings and floors carry a little light of their own, more at night: the lamps are on)
+material floor       39 0.92 0.91 0.88 tile 2.4 own 0.07 0.07 0.065
+material s.floor    39 0.92 0.91 0.88 tile 2.4 own 0.07 0.07 0.065 night room 0.70 0.62 0.46
+material floor_b     24 0.40 0.40 0.40 tile 2.0 own 0.02 0.02 0.02
+material s.floor_b  24 0.40 0.40 0.40 tile 2.0 own 0.02 0.02 0.02 night room 0.70 0.62 0.46
+material floor_s     26 0.98 0.90 0.78 tile 1.8 own 0.06 0.05 0.035
+material s.floor_s  26 0.98 0.90 0.78 tile 1.8 own 0.06 0.05 0.035 night room 0.70 0.62 0.46
+material floor_w     42 0.96 0.96 0.94 tile 1.6 own 0.07 0.07 0.07
+material s.floor_w  42 0.96 0.96 0.94 tile 1.6 own 0.07 0.07 0.07 night room 0.70 0.62 0.46
+material wall_in     48 0.84 0.82 0.77 tile 2.0 own 0.15 0.145 0.13
+material s.wall_in  48 0.84 0.82 0.77 tile 2.0 own 0.15 0.145 0.13 night room 0.70 0.62 0.46
+material ceil        49 0.88 0.88 0.86 tile 1.2 own 0.20 0.195 0.18
+material s.ceil     49 0.88 0.88 0.86 tile 1.2 own 0.20 0.195 0.18 night room 0.70 0.62 0.46
+material tile_w      42 1.02 1.02 1.02 tile 1.2 own 0.10 0.10 0.10
+material s.tile_w   42 1.02 1.02 1.02 tile 1.2 own 0.10 0.10 0.10 night room 0.70 0.62 0.46
+material shelf       -1 0.82 0.82 0.80 own 0.05 0.05 0.05
+material veneer      52 0.95 0.90 0.82 tile 0.8 own 0.03 0.027 0.022
+material wood        26 0.92 0.82 0.66 tile 1.2 own 0.02 0.018 0.014
+material worktop     -1 0.10 0.10 0.105
+material leather     50 0.50 0.34 0.22 tile 0.6 own 0.015 0.01 0.007
+material fab_a       29 0.26 0.36 0.46 tile 0.45 own 0.012 0.016 0.02
+material fab_b       29 0.50 0.20 0.14 tile 0.45 own 0.02 0.01 0.007
+material fab_c       29 0.50 0.47 0.38 tile 0.45 own 0.02 0.019 0.015
+material manq        -1 0.80 0.79 0.76 own 0.04 0.04 0.038
+material goods_r     -1 0.58 0.07 0.06 own 0.03 0.004 0.003
+material goods_b     -1 0.07 0.18 0.50 own 0.004 0.01 0.03
+material goods_g     -1 0.10 0.38 0.16 own 0.005 0.02 0.008
+material goods_y     -1 0.80 0.60 0.08 own 0.04 0.03 0.004
+material goods_k     -1 0.045 0.045 0.05
+material goods_w     -1 0.84 0.83 0.80 own 0.04 0.04 0.04

@@ -196,7 +196,8 @@ its local variables and are not self-contained.
 | Anti-aircraft vehicles | `aa.cpp` |
 | The AI air traffic: how often what flies, patrol routes (from the sea, along the coast, round the area), groups, the airfield's arrivals and departures | rules: `game/air_traffic.h` (tests `[air]`, `tests/test_air_traffic.cpp`); engine: `vehicles/spacejets.cpp` (the schedule, routes followed in `choose_next`), `places/airfield.cpp airfield_jets_tick` (the movements on the runway); setting "Air traffic" ("Air traffic: a plane once in a while", 2026-12-08) |
 | Aircraft that taxi (parked aircraft that start up, taxi to the hangar / fuel / another stand / the runway, fly a circuit) | sim: `npc/taxi.h/.cpp` (network, ways, steering, reservations, runway token, circuit; `tests/test_taxi.cpp` "[taxi]"); data + paint: `tools/airfield/make_taxi.py` -> `assets/airfield/taxi.net`, `taxi_marks.mesh`; game: `vk_engine/people/taxi_world.cpp` (flights of `JetMode::Taxi`, the shared space, runway busy, lights, hooks `VIBE_*TAXI*`); wheels / exhaust / sound of them: `airfield.cpp airfield_jet_state`, `pilot.cpp pilot_audio_tick` |
-| The shopping centre by the interchange, Kestrel Court (the mall, its shops and signs, the car park, parked cars, the pylon sign; its place, road, levels of detail) | model: `tools/mall/make_mall.py` (one script, three levels); place and distances: `engine/mall.h` + `mall` / `mall_paving` in `assets/world/home.places`; engine: `vk_engine/places/mall.cpp` (materials `kMMats`, three streamed files, what is drawn, the night); its road: `highway.cpp build_mall_road`; tests `[mall]` - section "Kestrel Court: the shopping centre by the interchange" |
+| The shopping centre by the interchange, Kestrel Court (the mall, its shops and signs, the car park, parked cars, the pylon sign; its place, road, levels of detail) | a place package, `assets/places/mall/` (`place.pkg`: files, levels, materials, parked cars; `mall.places` its ground; `mall.roads` its road; `mall.col`); model: `tools/mall/make_mall.py`; no code of its own - the loader of every streamed package is `vk_engine/places/package_stream.cpp`; tests `[pkglevels]` - sections "Kestrel Court" and "Places as data: the place package format" |
+| A place as data: the package format, the streamed loader, package roads, the per-package hooks | `engine/place_package.h` (the manifest), `engine/package_levels.h` (levels by distance, bays), `engine/place_roads.h`, `vk_engine/places/package_stream.cpp`, `highway.cpp build_package_roads` - section "Places as data: the place package format" |
 | The nuclear power station (cooling towers, reactors, hall, switchyard, fences, the gate's lock; its place, road, steam, guards) | model: `tools/power/make_station.py` (+ `power_lib.py`); place: `engine/power_station.h` + `power_station` in `assets/world/home.places`; engine: `vk_engine/places/power_station.cpp` (materials `kPMats`, streaming, `power_fx`); its road: `highway.cpp build_power_road`; its booms: `gates.cpp`; its people: `assets/power/station.nav` - section "The power station and the power lines" |
 | A power line (where it runs, a new line, a substation); the towers' rule, spans, clearances; how wires are drawn | data: `assets/world/home.powerlines`; rules: `engine/power_line.h` (`parse`, `place`, `Catenary`, `rule_of`; tests `[power]`); towers, yards: `tools/power/make_pylons.py`; engine: `vk_engine/places/power_lines.cpp` (`power_lines_fx`: the ribbons; `kWirePx`, `kWireReach`), `shaders/fx_ribbon.frag` kind 16 |
 | The airfield (runway, hangar, tower, operations building, gate, fence; its ground, people, based aircraft) | model: `tools/airfield/make_airfield.py`; place and ground: `engine/airfield.h` + `shaders/world_map.glsl wm_airfield` (keep in step); engine: `vk_engine/places/airfield.cpp` - section "The airfield" |
@@ -8585,6 +8586,11 @@ swirls as soon as the blades thin out); between turf and rock there was nothing 
 
 ## Kestrel Court: the shopping centre by the interchange (2026-12-09)
 
+**Since the same day the centre is a place package, `assets/places/mall/` - see "Places as data: the place package
+format" below. `engine/mall.h`, `vk_engine/places/mall.cpp`, `highway.cpp build_mall_road`, the tests `[mall]` and the
+hooks `VIBE_*MALL*` named in this section are gone; what they held is the package's files (the table there). The rest
+of this section - where it stands and why, the model, the measurements - stands.**
+
 The owner: "Can you make a shopping center at the place where I am now. Near the intersection, big one. Make high
 quality one. Use Blender. Make various quality levels. And optimize it for large levels." (agent "mall"). All shop
 names are invented.
@@ -8693,3 +8699,125 @@ names are invented.
   houses have (the concourse, two shops and the food court were looked at, not walked by the hook); the anchors and
   the shops are dressed rooms 6 - 8 m deep, not whole stores; one storey; no people; the second machine (AMD) not
   run; seen from the coast road the plot lies 6 m higher, so the car park is hidden there and the signs carry it.
+
+## Places as data: the place package format (2026-12-09, agent "pkg")
+
+The owner: "Are all these locations part of our engine streaming core? We should not have hardcoded stuff in our
+engine. It should be scalable ... Sections that are lazy loaded depending on coordinates. Overwriting procedural
+terrain." **A place is a folder of data**; the engine has one loader for all of them and names none. This section is
+the format's specification - what a level designer writes - and the state of the move from hand-written loaders.
+
+### The specification (format 2; `engine/place_package.h` is the reader, tests `[package]` `[pkglevels]`)
+
+A package is a folder `assets/places/<id>/` (shipped), `cache:places/<id>/` (fetched) or one named by
+`VIBE_PLACE_PACKAGES`. Every file is text, one statement a line, `#` starts a comment, lengths in metres.
+
+| file | what | syntax |
+|---|---|---|
+| `place.pkg` | the manifest: what the package holds, what is drawn at which distance, its materials | below |
+| `<x>.places` | **the ground**: the place's outline, what it asks of the rules round it (`clear rocks 10`), where its model stands (`at`), and the shapes it lays over the procedural terrain (`ground flat / slope / sink`, `woods`) | `engine/world_places.h`; home coordinates |
+| `<x>.mesh` | models: groups `mesh <set>.<material>[@<metres>] <triangles>` then corners `x y z nx ny nz u v`, from the place's `at` (x east, y up, z south) | `game/level.h load_mesh_groups` |
+| `<x>.col` | the sidecar, from the place's `at`: `box x0 y0 z0 x1 y1 z1` (solid), `light x y z` (a lamp at night), `lightin x y z [strength]` (a lamp inside, day and night), `shelter x0 z0 x1 z1 top [clear]` (a roof: no rain or snow under it), `pad x0 z0 x1 z1 h0 h1` (paving cars drive and stand on), `bay x y z yaw toward` (a parking bay; `toward` 0 the far rows .. 1 by the doors), `nograss x0 z0 x1 z1`, `planter` / `pot` / `plant` (`engine/garden.h`), `deck` (a walk: `engine/ground_cover.h`). Lines it does not know are skipped (a script may write notes: `building`, `gate`) | |
+| `<x>.roads` | its roads into the network: `road <name>`, `width <m>`, `leave <x> <z>` (the main road's point nearest this: a T), `via <x> <z>` .., `arrive <x> <y> <z>` (the gate, at that height), `end <m>` (paving takes over there, that wide) | `engine/place_roads.h`; home coordinates |
+| `<x>.nav` | where people sit, stand and walk (kept; a package's people need an NPC site, see "not data yet") | |
+
+**The manifest**:
+
+```
+vibe-place 2                      the format (a newer one is refused: an old build does not guess)
+id <word>                         its name: its files are pkg:<id>/<file>; its place in <x>.places has the same id
+version <n>                       of two copies of an id the higher stands (a tie: the fetched one)
+places <file>   col <file>   roads <file>   nav <file>
+box <name> <x0> <z0> <x1> <z1> [top <y>]
+                                  a box on the ground in the place's frame; `plot` is always there (the outline)
+stream <name> <file> read <m> free <m> [from <box>] [after <stream>]
+                                  a model file: read on a worker within `read` of the box, given back beyond `free`
+level <name> [in <m> out <m>] draw <stream>:<set>[,<set>..] .. [cars] [carboxes]
+                                  the detail levels, NEAREST FIRST; the last has no distances
+detail <name> in <m> out <m> [from <box>] with <level> draw <stream>:<set>..
+                                  more on top of a level (a building's dressing), by the distance to its own box
+parked take <far> <near> with <stream>
+                                  the game's car models on the sidecar's bays (the share taken: far rows .. by the doors)
+roomlights <fade0> <fade1> [from <box>]
+                                  the sidecar's `lightin` lamps while the nearest level is drawn
+material <name> <slot> <r> <g> <b> [tile <m>] [glow <r> <g> <b>] [own <r> <g> <b>] [day] [nolod]
+         [night window <r> <g> <b> | room <r> <g> <b> | lamp <off> <on>]
+file <path> <bytes> <fnv1a64>     with these the package is SEALED: every file must match, or none of it is used
+```
+
+- **Detail levels** are models of the whole place made by its author (the same walls with less on them), not a
+  simplifier's guess: a far model of a few hundred triangles read from kilometres away, a plain model, the full
+  model, a dressing file. Each `stream` has its own read / free distances, each `level` its own in / out with slack
+  (`pkg_levels::pick_level`: a point between `in` and `out` keeps the level it has - no flicker). The reader checks
+  that a level's file is read from beyond the level's `in` (it must be in before it is wanted). While a level's file
+  is still being read the nearest coarser level that is in stands in for it. Inside every level each group still has
+  its own cut-off (`@<metres>` in its name) and the index levels the engine makes on the reading worker.
+- **Materials**: `<slot>` is a texture slot of the game (negative: a finish - -1 painted, -2 bare steel, -3 glass,
+  -4 chrome); `glow` self-lit all over (a sign, a lamp's lens; dimmed by day unless `day`), `own` a little light of
+  its own (a lit room's wall). `night`: what the night does - `window`: a coarse model's glass lights up; `room`: the
+  walls gain that light; `lamp`: its glow goes from `off` x to `on` x its own. A name `<set>.<material>` is that
+  set's groups only. `nolod`: no coarser index levels (10 cm strips fold away in a simplifier).
+- **Parked cars** are instances: one copy of each car model's parts, a matrix and a paint per car; solid from
+  start-up (the sidecar), in the vehicle space while their models are in; `carboxes` draws them as two boxes each,
+  merged by paint (nine parts for a car park), in a coarser level.
+- **A package without `stream` lines** (format 1: `model <file>`, groups `<zone>.<material>`, a zone `d<m>_` fine
+  detail) goes into the level's meshes and through the places stream (`state/place_stream.h`), which makes its far
+  version itself: the plane spotters' terrace still does. Step 2 moves those to the streamed form too.
+
+### In the engine
+
+`vk_engine/places/package_stream.cpp` is the one loader (it was `mall.cpp`): `pkg_stream_init` (from
+`place_packages`, at start-up: the sidecars - colliders into the level's list, so a place is solid at any distance:
+**collision before the picture**), `pkg_stream_poll` (every frame: each stream's life Out -> Reading (a worker,
+`jobs::Background`) -> Building (6 parts a frame within 2 ms) -> In -> given back 12 frames after it left; what is
+drawn is kept as a list per package, made again only when something changed), `pkg_stream_parts` (what is drawn is
+what is in the ray-tracing structure - **not drawn = not traced**), `pkg_stream_lamps_near`,
+`pkg_stream_room_lights`. `engine/highway.cpp build_package_roads` builds every package's `roads` with the network
+(a side-mouth junction record where it leaves the main road, an end record at the gate).
+
+**What stays code**: behaviour - a gate that opens, steam, music, lorries, doors - in a file of its own that finds
+its place by id (`places::home().find("<id>")`), as `places/spotting.cpp` does. The cars' models and paints, the
+garden's plants and the texture slots are the game's, named by the data.
+
+Hooks, each taking package ids with commas (or `all`): `VIBE_NO_PLACE=<id>` (the package is not there at all: no
+ground shape, no model, no road), `VIBE_LOG_PLACE=<id>` (streaming and every change of what is drawn),
+`VIBE_PLACE_LOD=<id>:<n>` (level n whatever the distance), `VIBE_PLACE_NO_DETAIL=<id>`, `VIBE_PLACE_NO_CARS=<id>`.
+(They replace `VIBE_NO_MALL`, `VIBE_LOG_MALL`, `VIBE_MALL_LOD`, `VIBE_MALL_NO_INSIDE`, `VIBE_MALL_NO_CARS`.)
+
+### Step 1: the shopping centre is `assets/places/mall/`
+
+`mall.cpp`, `engine/mall.h` and `highway.cpp build_mall_road` are gone. What they held is in the package:
+
+| was code | is data |
+|---|---|
+| `mall.h` origin, plot, building box | `mall.places` (`at`, `shape rect`), `place.pkg` `box building` |
+| `mall.h` kNearIn .. kInsideFree, `pick_level` | `place.pkg` `stream` / `level` / `detail` lines; the rule itself is `pkg_levels::pick_level` for any number of levels |
+| `kMMats` (68 materials), which glow at night | `place.pkg` `material` lines with `glow` / `own` / `day` / `night` / `nolod` |
+| `bay_taken` 0.18 + 0.42 x toward | `parked take 0.18 0.60 with main` |
+| room lights' 60 - 90 m | `roomlights 60 90 from building` |
+| the plot's no-grass box, the roofs' snow margin | `mall.col` `nograss`, the sixth number of `shelter` |
+| `build_mall_road` (kRoadFrom, kRoadVia, the gate) | `mall.roads` |
+| the `mall` / `mall_paving` blocks in `home.places` | `mall.places` |
+
+A release ships package folders unchanged (`tools/release/stage.sh` takes `git ls-files assets`: nothing to add
+there; **`assets/mall/` is no more, `assets/places/mall/` is new**).
+
+**Measured** (RTX 4080, 1280 x 720, `gpu-passes` sum, the median of the last 12 lines, `VIBE_NO_NPC=1`, 13:00 - the
+night view 22:00 -, one run each, the mall commit 0a063924 against the package; another agent's runs shared the
+machine): the pictures are the same (`build/trshot/pkg_0_base_*.png` / `pkg_1_*.png`: mean difference 2 - 7 of 765
+a pixel, the trees' sway and the sky), the log's counts are the same (486 colliders, 36 + 27 lamps, 284 bays with 96
+cars, 18 junction records).
+
+| view | loader in code | package |
+|---|---|---|
+| the car park, looking at the front (1300, 73.5, 1652) | 5.95 | 5.89 |
+| inside the concourse (1338, 72.4, 1720) | 6.34 | 6.39 |
+| the front at night | 7.67 | 7.54 |
+| 300 m north, 40 m up: the mid model | 9.39 | 9.43 |
+| 2 km north, 190 m up: the far model | 12.53 | 12.50 |
+
+**Not data yet** (step 1 leaves these): a package's people (`nav`: an NPC site sizes the network's tables -
+`npc::kMaxAgents`, protocol); the car models' list and the paints (the game's); a road is built at start-up with the
+whole network and takes one or two of the `highway::kJnMax` junction records, and only the kind "leaves the main
+road, ends at a gate" exists; the sidecar is read at start-up (it feeds lists - colliders, garden, no-grass boxes -
+that are made once).

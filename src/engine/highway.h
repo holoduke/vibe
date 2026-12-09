@@ -110,7 +110,6 @@ bool tower_road_under_gate();
 int hospital_road_line();         // (the side road to the hospital; -1 none)
 int shoreside_road_line();        // (the side road from the south highway down to Shoreside, the residential quarter: engine/residential.h; -1 none)
 int depot_road_line();            // (the side road from the south highway to the road works depot: engine/works_depot.h; -1 none)
-int mall_road_line();               // the shopping centre's road off the course's south side by the interchange (engine/mall.h), -1 = none
 int power_road_line();              // the power station's road off the course's north side (engine/power_station.h), -1 = none
 // Is (x, z) on a DIRT road's earth (kDirtK; not on the asphalt apron of its mouth) or on the race track's (kTrackK,
 // out to its shelf's edge)? What rolls there throws

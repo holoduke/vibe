@@ -1,0 +1,12 @@
+# Kestrel Court's road (engine/place_roads.h): two narrow lanes of asphalt from the coast road's south side, 70 m
+# west of where the ramp to the south highway leaves it, up and round to the east (clear of the power line's tower
+# at (1250, 1592)) to the gate at the north-west corner of the plot, which it enters heading east at the car park's
+# level (70.5 + the asphalt's 0.06).
+road access
+  width 6
+  leave 1212 1556
+  via 1232 1600
+  via 1252 1607.5
+  via 1263 1607.5
+  arrive 1272 70.56 1607.5
+  end 160

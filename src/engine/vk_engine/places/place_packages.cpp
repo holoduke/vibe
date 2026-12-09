@@ -36,6 +36,7 @@ void VulkanEngine::place_packages() {
     if (std::getenv("VIBE_NO_PLACE_PACKAGES")) return;      // VIBE_NO_PLACE_PACKAGES=1: no place package's model or sidecar is placed (their outlines and ground are in the level file all the same)
     const auto& pk = place_package::active();
     if (pk.empty()) return;
+    pkg_stream_init();                                      // (the packages in several streamed levels: package_stream.cpp - nothing of their models is read here)
     const auto t0 = std::chrono::steady_clock::now();
     struct Job { const place_package::Package* p; std::string file; std::future<std::vector<game::MeshGroup>> f; };
     std::vector<Job> jobs_list;
@@ -68,7 +69,7 @@ void VulkanEngine::place_packages() {
             if (!mt) { ++unknown; mt = &kPlain; log::warnf("[packages] %s: no material `%s` in its manifest (group %s): plain grey", p.id.c_str(), mat.c_str(), g.name.c_str()); }
             m.tex_albedo = m.tex_normal = mt->tex;
             m.tint = mt->tint; m.fallback = mt->tex >= 0 ? mt->tint * 0.5f : mt->tint;
-            m.emissive = mt->glow; m.full_emissive = mt->glow != glm::vec3(0.0f);
+            m.emissive = mt->glow; m.full_emissive = mt->full; m.lit_by_day = mt->by_day;
             m.relief = 0.0f;
             m.bmin = glm::vec3(1e9f); m.bmax = glm::vec3(-1e9f);
             for (auto& v : m.verts) { v.p += base; v.u /= mt->tile; v.v /= mt->tile; m.bmin = glm::min(m.bmin, v.p); m.bmax = glm::max(m.bmax, v.p); }
@@ -79,6 +80,7 @@ void VulkanEngine::place_packages() {
                    p.id.c_str(), j.file.c_str(), double(base.x), double(base.y), double(base.z), parts, tris, unknown ? " - SOME GROUPS WITHOUT A MATERIAL" : "");
     }
     for (const place_package::Package& p : pk) {
+        if (p.streamed()) continue;
         const places::Place* pl = places::home().find(p.id);
         if (!pl || !pl->has_at) continue;
         const glm::vec3 base = pl->at;

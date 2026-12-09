@@ -55,7 +55,7 @@ TEST_CASE("packages: the manifest, and what it refuses", "[package]") {
     CHECK(p.material("brick")->tex == 4);
     CHECK(p.material("brick")->tile == 2.0f);
     CHECK(p.uri("m.mesh") == "pkg:shop_a/m.mesh");
-    CHECK(!place_package::parse("vibe-place 2\nid a\n", p, &err));                  // a newer format: refused, not guessed
+    CHECK(!place_package::parse("vibe-place 3\nid a\n", p, &err));                  // a newer format: refused, not guessed
     CHECK(err.find("newer") != std::string::npos);
     CHECK(!place_package::parse("id a\nvibe-place 1\n", p, &err));                  // the format first
     CHECK(!place_package::parse("vibe-place 1\nid a\nmodel ../../secret.mesh\n", p, &err));      // nothing outside its folder

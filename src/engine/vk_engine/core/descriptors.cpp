@@ -774,7 +774,7 @@ void VulkanEngine::update_scene_ubo() {
         if (night > 0.01f) power_lamps_near(player_.eye_position(), kLampPick, all_lamps);          // (the power station's floodlights, the substations' yard lamps: power_station.cpp)
         if (night > 0.01f) works_lamps_near(player_.eye_position(), kLampPick, all_lamps);          // (the road works depot's floodlights and rooms: works_depot.cpp)
         if (night > 0.01f) resi_lamps_near(player_.eye_position(), kLampPick, all_lamps);           // (Shoreside's street lamps and porch lamps: residential.cpp)
-        if (night > 0.01f) mall_lamps_near(player_.eye_position(), kLampPick, all_lamps);           // (the shopping centre's car park masts and wall lamps: mall.cpp)
+        if (night > 0.01f) pkg_stream_lamps_near(player_.eye_position(), kLampPick, all_lamps);     // (the streamed place packages' lamps - a car park's masts, wall lamps: package_stream.cpp)
         if (night > 0.01f && !all_lamps.empty()) {
             const glm::vec3 eye = player_.eye_position();
             std::vector<std::pair<float, size_t>> order;
@@ -872,7 +872,7 @@ void VulkanEngine::update_scene_ubo() {
             std::vector<glm::vec4> af;
             airfield_room_lights(player_.eye_position(), af, 400);
             // (and Shoreside's rooms - residential.cpp - each lamp out by 75 m)
-            const bool mall_lit = mall_room_lights(player_.eye_position(), af);      // (and the shopping centre's lamps inside - mall.cpp - each out by 90 m)
+            const bool mall_lit = pkg_stream_room_lights(player_.eye_position(), af);      // (and the streamed place packages' lamps inside - package_stream.cpp - each out by its manifest's distance)
             if (resi_room_lights(player_.eye_position(), af) || mall_lit) {
                 const glm::vec3 e = player_.eye_position();
                 std::sort(af.begin(), af.end(), [&e](const glm::vec4& x, const glm::vec4& y) { return glm::distance(e, glm::vec3(x)) < glm::distance(e, glm::vec3(y)); });

@@ -11,7 +11,9 @@
 #include "engine/residential.h"   // (Shoreside's road: where it leaves, its way down, its gate)
 #include "engine/power_station.h" // (the power station's road: where it leaves the course, its way round the bay, its gate - build_power_road)
 #include "engine/works_depot.h"   // (the road works depot's road: where it leaves, its gate)
-#include "engine/mall.h"          // (the shopping centre's road: where it leaves the course, its gate - build_mall_road)
+#include "engine/place_package.h"   // (the place packages' roads: build_package_roads)
+#include "engine/place_roads.h"
+#include "engine/resource.h"
 #include "engine/log.h"
 
 #include <glm/glm.hpp>
@@ -1043,57 +1045,68 @@ void build_power_road(float wl) {
     g_lines.push_back(std::move(S));
 }
 
-// KESTREL COURT'S ROAD (2026-12-09; engine/mall.h): two narrow lanes of asphalt (6 m, as the side roads) from the
-// course's south side - its point nearest mall::kRoadFrom, 70 m west of where the ramp to the south highway leaves
-// it, a T (a kSideMouth record) - square off it for its first metres, then up and round to the east through
-// mall::kRoadVia (clear of the power line's tower) to the gate at the north-west corner of the shopping centre's
-// plot, which it enters heading east at the car park's level (a kEnd record: the plot's asphalt is a mesh). Its
-// surface climbs evenly from the course's edge to the plot (half an even grade, half eased).
-// VIBE_NO_MALL=1: none.
-constexpr float kMallS0 = 170000.0f;
-int g_mall_road = -1;
-void build_mall_road() {
-    g_mall_road = -1;
-    if (std::getenv("VIBE_NO_MALL") || g_lines.empty()) return;
-    const Line* course = &g_lines[0];
-    if (course->p.size() < 40) return;
-    const glm::vec2 from(mall::kRoadFrom[0], mall::kRoadFrom[1]), gate(mall::kGateX, mall::kGateZ);
-    size_t bi = 0; float bd = 1e30f;
-    for (size_t i = 0; i < course->p.size(); ++i) {
-        const float d = glm::distance(glm::vec2(course->p[i].x, course->p[i].z), from);
-        if (d < bd) { bd = d; bi = i; }
-    }
-    if (bd > 120.0f) return;                              // (the course does not pass there: another world)
-    const LineAt la = line_at(*course, course->s[bi]);
-    glm::vec2 out(-la.t.y, la.t.x);
-    if (glm::dot(out, gate - la.p) < 0.0f) out = -out;
-    std::vector<glm::vec2> c{ la.p + out * 7.0f, la.p + out * 22.0f };
-    for (const auto& v : mall::kRoadVia) c.push_back(glm::vec2(v[0], v[1]));
-    c.push_back(gate - glm::vec2(9.0f, 0.0f)); c.push_back(gate);
-    std::vector<glm::vec2> pl;
-    auto C = [&](long i) { return c[size_t(std::clamp(i, 0L, long(c.size()) - 1))]; };
-    for (long i = 0; i + 1 < long(c.size()); ++i) {
-        const glm::vec2 p0 = C(i - 1), p1 = C(i), p2 = C(i + 1), p3 = C(i + 2);
-        const int n = std::max(1, int(std::ceil(glm::distance(p1, p2) / 4.0f)));
-        for (int k = 0; k < n; ++k) {
-            const float tt = float(k) / float(n), t2 = tt * tt, t3 = t2 * tt;
-            pl.push_back(0.5f * ((2.0f * p1) + (-p0 + p2) * tt + (2.0f * p0 - 5.0f * p1 + 4.0f * p2 - p3) * t2 + (-p0 + 3.0f * p1 - 3.0f * p2 + p3) * t3));
+// THE PLACE PACKAGES' ACCESS ROADS (2026-12-09; engine/place_roads.h says the file; the first was the shopping
+// centre's, written here in code): asphalt of the file's width from the course's side - its point nearest `leave`,
+// a T (a kSideMouth record) - square off it for its first metres, then through the `via` points to `arrive`, the
+// place's gate, at that height (a kEnd record when the file says `end`: the plot's asphalt is a mesh). Its surface
+// climbs evenly from the course's edge to the gate (half an even grade, half eased).
+// A package left out by VIBE_NO_PLACE has no road. LIMITS (docs/ARCHITECTURE.md "Places as data"): every package's
+// road is built here at start-up with the network, and takes one or two of the kJnMax junction records.
+constexpr float kPkgRoadS0 = 170000.0f, kPkgRoadStep = 4000.0f;
+struct PkgRoad { int line; float end_width; std::string id; };
+std::vector<PkgRoad> g_pkg_roads;
+void build_package_roads() {
+    g_pkg_roads.clear();
+    if (g_lines.empty()) return;
+    for (const place_package::Package& pk : place_package::active()) {
+        const std::string file = pk.file_of("roads");
+        if (file.empty()) continue;
+        const res::Blob blob = res::read(pk.uri(file));
+        std::vector<place_roads::AccessRoad> roads;
+        std::string err;
+        if (!blob.ok || !place_roads::parse(blob.text(), roads, &err)) { log::warnf("[highway] package %s: %s - %s: no road", pk.id.c_str(), file.c_str(), blob.ok ? err.c_str() : blob.error.c_str()); continue; }
+        for (const place_roads::AccessRoad& R : roads) {
+            const Line* course = &g_lines[0];
+            if (course->p.size() < 40) return;
+            const glm::vec2 from = R.leave, gate(R.arrive.x, R.arrive.z);
+            size_t bi = 0; float bd = 1e30f;
+            for (size_t i = 0; i < course->p.size(); ++i) {
+                const float d = glm::distance(glm::vec2(course->p[i].x, course->p[i].z), from);
+                if (d < bd) { bd = d; bi = i; }
+            }
+            if (bd > 120.0f) { log::warnf("[highway] package %s, road %s: the course does not pass within 120 m of its `leave` - no road", pk.id.c_str(), R.name.c_str()); continue; }
+            const LineAt la = line_at(*course, course->s[bi]);
+            glm::vec2 out(-la.t.y, la.t.x);
+            if (glm::dot(out, gate - la.p) < 0.0f) out = -out;
+            std::vector<glm::vec2> c{ la.p + out * 7.0f, la.p + out * 22.0f };
+            for (const glm::vec2& v : R.via) c.push_back(v);
+            c.push_back(gate);
+            std::vector<glm::vec2> pl;
+            auto C = [&](long i) { return c[size_t(std::clamp(i, 0L, long(c.size()) - 1))]; };
+            for (long i = 0; i + 1 < long(c.size()); ++i) {
+                const glm::vec2 p0 = C(i - 1), p1 = C(i), p2 = C(i + 1), p3 = C(i + 2);
+                const int n = std::max(1, int(std::ceil(glm::distance(p1, p2) / 4.0f)));
+                for (int k = 0; k < n; ++k) {
+                    const float tt = float(k) / float(n), t2 = tt * tt, t3 = t2 * tt;
+                    pl.push_back(0.5f * ((2.0f * p1) + (-p0 + p2) * tt + (2.0f * p0 - 5.0f * p1 + 4.0f * p2 - p3) * t2 + (-p0 + 3.0f * p1 - 3.0f * p2 + p3) * t3));
+                }
+            }
+            pl.push_back(gate);
+            std::vector<float> run(pl.size(), 0.0f);
+            for (size_t i = 1; i < pl.size(); ++i) run[i] = run[i - 1] + glm::distance(pl[i], pl[i - 1]);
+            const float total = run.back(), y0 = la.h - cross_fall(7.0f), y1 = R.arrive.y;
+            Line S;
+            S.k = 0.5f * R.width / kPaved;
+            for (size_t i = 0; i < pl.size(); ++i) {
+                const float u = std::clamp((run[i] - 3.0f) / std::max(total - 12.0f, 1.0f), 0.0f, 1.0f);
+                S.p.push_back(glm::vec3(pl[i].x, glm::mix(y0, y1, glm::mix(u, u * u * (3.0f - 2.0f * u), 0.5f)), pl[i].y));
+            }
+            finish_line(S, kPkgRoadS0 + kPkgRoadStep * float(g_pkg_roads.size()));
+            g_pkg_roads.push_back({ int(g_lines.size()), R.end_width, pk.id });
+            g_lines.push_back(std::move(S));
+            log::infof("[highway] package %s, road %s: %.0f m from the course at (%.0f, %.1f, %.0f) to the gate at (%.0f, %.1f, %.0f), %.1f %% on average", pk.id.c_str(), R.name.c_str(), double(total), double(la.p.x), double(y0), double(la.p.y), double(gate.x), double(y1), double(gate.y), double(100.0f * std::abs(y1 - y0) / std::max(total, 1.0f)));
         }
     }
-    pl.push_back(gate);
-    std::vector<float> run(pl.size(), 0.0f);
-    for (size_t i = 1; i < pl.size(); ++i) run[i] = run[i - 1] + glm::distance(pl[i], pl[i - 1]);
-    const float total = run.back(), y0 = la.h - cross_fall(7.0f), y1 = mall::kOriginY + mall::kSlabTop;
-    Line S;
-    S.k = 3.0f / kPaved;                                  // 6 m of asphalt: two narrow lanes
-    for (size_t i = 0; i < pl.size(); ++i) {
-        const float u = std::clamp((run[i] - 3.0f) / std::max(total - 12.0f, 1.0f), 0.0f, 1.0f);
-        S.p.push_back(glm::vec3(pl[i].x, glm::mix(y0, y1, glm::mix(u, u * u * (3.0f - 2.0f * u), 0.5f)), pl[i].y));
-    }
-    finish_line(S, kMallS0);
-    g_mall_road = int(g_lines.size());
-    g_lines.push_back(std::move(S));
-    log::infof("[highway] the shopping centre's road: %.0f m from the course at (%.0f, %.1f, %.0f) to the gate at (%.0f, %.1f, %.0f), %.1f %% on average", double(total), double(la.p.x), double(y0), double(la.p.y), double(gate.x), double(y1), double(gate.y), double(100.0f * std::abs(y1 - y0) / std::max(total, 1.0f)));
 }
 
 // THE DIRT RACE TRACK (2026-12-04; engine/race_track.h, assets/world/home.track; docs/ARCHITECTURE.md "The dirt race
@@ -1733,7 +1746,7 @@ void build(float water_level) {
     build_castle_lane(water_level);
     build_south_highway(water_level);
     build_quarry_road(water_level);
-    build_mall_road();                  // (the shopping centre's road off the course's south side by the interchange: before the tracks, as every road)
+    build_package_roads();              // (the place packages' access roads off the course - the shopping centre's: before the tracks, as every road)
     build_power_road(water_level);      // (the power station's road off the course's north side: before the tracks, as every road)
     build_hill_track(water_level);       // (the dirt track up from the castle lane: a road like the others - before the race track's lines)
     build_tracks();                     // (the race track's lines: after every road - line_count)
@@ -1977,28 +1990,30 @@ void build(float water_level) {
         // (no kEnd record at the plot: its paving is the model's own material, not asphalt of the road system - the
         //  rule a kEnd record switches off does not reach it; and this mouth takes the sixteenth and last record)
     }
-    // ... and the shopping centre's road: a kSideMouth where it leaves the course, a kEnd where it meets the plot's
-    // asphalt (a mesh). After everybody else's: if the records run out, it is this mouth that is the field's alone.
-    if (g_mall_road >= 0 && !std::getenv("VIBE_NO_JUNCTION")) {
-        const Line& S = g_lines[size_t(g_mall_road)];
-        if (S.p.size() > 3 && int(g_jns.size()) + 1 < kJnMax && !std::getenv("VIBE_NO_SIDE_MOUTH")) {
+    // ... and the place packages' roads (build_package_roads): a kSideMouth where each leaves the course, a kEnd where
+    // it meets the plot's asphalt (a mesh). After everybody else's: if the records run out, it is these mouths that
+    // are the field's alone.
+    if (!std::getenv("VIBE_NO_JUNCTION")) for (const PkgRoad& R : g_pkg_roads) {
+        const Line& S = g_lines[size_t(R.line)];
+        const bool end = R.end_width > 0.0f;
+        if (S.p.size() > 3 && int(g_jns.size()) + (end ? 1 : 0) < kJnMax && !std::getenv("VIBE_NO_SIDE_MOUTH")) {
             const glm::vec2 p0(S.p[0].x, S.p[0].z), p1(S.p[1].x, S.p[1].z);
             Junction J;
-            J.on = true; J.kind = Junction::kSideMouth; J.line = g_mall_road;
+            J.on = true; J.kind = Junction::kSideMouth; J.line = R.line;
             J.w = glm::normalize(p1 - p0); J.j = p0 - J.w * 7.0f;
             J.k = S.k; J.s0 = S.s[0] - 7.0f;
             for (float& h : J.hs) h = S.p[0].y;
             g_jns.push_back(J);
-            if (!std::getenv("VIBE_NO_ROAD_END")) {
+            if (end && !std::getenv("VIBE_NO_ROAD_END")) {
                 const glm::vec3 a = S.p[S.p.size() - 2], b = S.p.back();
                 Junction E;
                 E.on = true; E.kind = Junction::kEnd; E.line = -1;
                 E.j = glm::vec2(b.x, b.z); E.w = glm::normalize(glm::vec2(b.x - a.x, b.z - a.z));
-                E.k = 160.0f / kPaved;
+                E.k = R.end_width / kPaved;
                 for (float& h : E.hs) h = b.y;
                 g_jns.push_back(E);
             }
-        } else log::warnf("[mall] no junction record left (kJnMax %d): the shopping centre's road's mouth is the field's alone", kJnMax);
+        } else log::warnf("[highway] package %s: no junction record left (kJnMax %d): its road's mouth is the field's alone", R.id.c_str(), kJnMax);
     }
     log::infof("[highway] %zu of %d junction records in use", g_jns.size(), kJnMax);
     for (uint32_t li = 0; li < g_lines.size(); ++li) index_line(li);
@@ -2547,7 +2562,6 @@ int hospital_road_line() { return ready() ? g_hospital_road : -1; }
 int shoreside_road_line() { return ready() ? g_shoreside_road : -1; }
 int depot_road_line() { return ready() ? g_depot_road : -1; }
 int power_road_line() { return ready() ? g_power_road : -1; }
-int mall_road_line() { return ready() ? g_mall_road : -1; }
 int quarry_road_line() { return ready() ? g_quarry_road : -1; }
 int hill_track_line() { return ready() ? g_hill_track : -1; }
 bool hill_pullout(glm::vec2& centre, glm::vec2& along, glm::vec2& out) { centre = g_pull_c; along = g_pull_along; out = g_pull_out; return ready() && g_pull_on; }

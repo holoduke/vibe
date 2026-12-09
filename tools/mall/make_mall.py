@@ -3,7 +3,7 @@
 # twelve shop fronts, a food court, a cafe, a loading dock, roof plant), its car park (300 marked bays, islands,
 # lamp masts, trolley shelters, a plaza), and the pylon sign the highways see - in Blender, for the game:
 #   "C:\Program Files\Blender Foundation\Blender 5.3\blender.exe" -b --python tools/mall/make_mall.py
-# Output (assets/mall/):
+# Output (assets/places/mall/ - a place package: place.pkg there is written by hand and says what is drawn when):
 #   mall.mesh      the NEAR model, groups "s.<material>[@<metres>]" (the shell) and "p.<material>[@<metres>]" (the
 #                  car park's furniture; @metres: drawn only that near), and the MID model "l1.<material>"
 #                  ("mesh <name> <triangles>", then position, normal, uv in metres per vertex)
@@ -17,7 +17,7 @@
 #
 # THE PLOT: 156 m (x) by 162 m (y), the origin at its CENTRE, the terrace at z = 0. The script's frame (Blender:
 # X, Y, Z up) has the building's FRONT toward -Y; the game's frame is that turned half round (the front looks
-# north): game x = -X, y = Z, z = Y (src/engine/mall.h - keep the numbers there in step).
+# north): game x = -X, y = Z, z = Y (assets/places/mall/place.pkg, mall.places, mall.roads - keep the numbers there in step).
 # All shop names are invented.
 import bpy, math, os, random
 from contextlib import contextmanager
@@ -25,7 +25,7 @@ from mathutils import Vector
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-OUT = os.path.join(ROOT, 'assets', 'mall')
+OUT = os.path.join(ROOT, 'assets', 'places', 'mall')
 os.makedirs(OUT, exist_ok=True)
 TAU = 2.0 * math.pi
 RNG = random.Random(5)
@@ -874,10 +874,11 @@ with open(os.path.join(OUT, 'mall.col'), 'w') as f:
     for lo, hi in COL: f.write('box %.3f %.3f %.3f %.3f %.3f %.3f\n' % (-hi[0], lo[2], lo[1], -lo[0], hi[2], hi[1]))
     for p in L: f.write('light %.3f %.3f %.3f\n' % gp(p))
     for p in LIN: f.write('lightin %.3f %.3f %.3f %.2f\n' % (gp(p) + (p[3],)))
-    for (x0, y0, x1, y1, top) in SH: f.write('shelter %.3f %.3f %.3f %.3f %.3f\n' % (-x1, y0, -x0, y1, top))
+    for (x0, y0, x1, y1, top) in SH: f.write('shelter %.3f %.3f %.3f %.3f %.3f 1.5\n' % (-x1, y0, -x0, y1, top))       # (1.5 m of paving round a roof kept clear of snow)
     for (x0, y0, x1, y1, h) in PAD: f.write('pad %.3f %.3f %.3f %.3f %.3f %.3f\n' % (-x1, y0, -x0, y1, h, h))
     for (t,) in TXT: f.write(t + '\n')
     for (x, y, nose, toward) in BAYS: f.write('bay %.3f %.3f %.3f %.4f %.2f\n' % (-x, TOP, y, gyaw(0, nose), toward))
+    f.write('nograss %.3f %.3f %.3f %.3f\n' % (-PX - 0.4, -PY - 0.4, PX + 0.4, PY + 0.4))       # (no grass through the paving)
 with open(os.path.join(OUT, 'mall.nav'), 'w') as f:
     f.write('# Kestrel Court: where shoppers sit, stand and walk - game space (x east, y up, z south), from the plot\'s origin\n')
     for (t,) in NAV: f.write(t + '\n')

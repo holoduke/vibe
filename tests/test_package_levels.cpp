@@ -1,0 +1,279 @@
+// A place package in several streamed levels (engine/place_package.h format 2, engine/package_levels.h,
+// engine/place_roads.h): the manifest's statements and what is refused, the level by distance without flicker, which
+// bays have a car - and the first such package, the shopping centre (assets/places/mall): its manifest, its place,
+// its road and its sidecar agree with each other (they were constants in code, held together by a header).
+#include "engine/package_levels.h"
+#include "engine/place_package.h"
+#include "engine/place_roads.h"
+#include "engine/world_places.h"
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <cmath>
+#include <cstdio>
+#include <fstream>
+#include <sstream>
+#include <string>
+#include <vector>
+
+using namespace vibe;
+
+namespace {
+std::string slurp(const std::string& path) {
+    std::ifstream in(path, std::ios::binary);
+    std::stringstream ss;
+    ss << in.rdbuf();
+    return ss.str();
+}
+const char* kHead = "vibe-place 2\nid demo\nversion 1\n";
+bool parses(const std::string& body, std::string* err = nullptr) {
+    place_package::Package p;
+    return place_package::parse(std::string(kHead) + body, p, err);
+}
+}  // namespace
+
+TEST_CASE("package levels: the level goes by distance and does not flicker at a boundary", "[package][pkglevels]") {
+    const float in[] = { 170.0f, 650.0f, 0.0f }, out[] = { 195.0f, 720.0f, 0.0f };
+    auto pick = [&](int now, float d) { return pkg_levels::pick_level(now, d, in, out, 3); };
+    REQUIRE(pick(-1, 10.0f) == 0);
+    REQUIRE(pick(-1, 400.0f) == 1);
+    REQUIRE(pick(-1, 2000.0f) == 2);
+    // between an `in` and its `out` the level stays what it was
+    REQUIRE(pick(0, 180.0f) == 0);
+    REQUIRE(pick(1, 180.0f) == 1);
+    REQUIRE(pick(1, 700.0f) == 1);
+    REQUIRE(pick(2, 700.0f) == 2);
+    // a jump (the travel menu) lands on the right one at once
+    REQUIRE(pick(2, 5.0f) == 0);
+    REQUIRE(pick(0, 5000.0f) == 2);
+    REQUIRE(pick(0, 300.0f) == 1);
+    REQUIRE(pick(2, 180.0f) == 1);
+    REQUIRE(pick(0, 700.0f) == 1);
+    // walked through every metre both ways: never more than one step at a time, never a change back within the slack
+    int now = -1, changes = 0;
+    for (float d = 0.0f; d < 1000.0f; d += 1.0f) { const int l = pick(now, d); if (now >= 0) { REQUIRE(l >= now); REQUIRE(l - now <= 1); changes += l != now; } now = l; }
+    REQUIRE(changes == 2);
+    for (float d = 1000.0f; d > 0.0f; d -= 1.0f) { const int l = pick(now, d); REQUIRE(l <= now); REQUIRE(now - l <= 1); now = l; }
+    REQUIRE(now == 0);
+    // one level: always it
+    REQUIRE(pkg_levels::pick_level(-1, 123.0f, in, out, 1) == 0);
+
+    REQUIRE(pkg_levels::shown(false, 74.0f, 75.0f, 90.0f));
+    REQUIRE_FALSE(pkg_levels::shown(true, 91.0f, 75.0f, 90.0f));
+    REQUIRE(pkg_levels::shown(true, 76.0f, 75.0f, 90.0f));
+    REQUIRE_FALSE(pkg_levels::shown(false, 76.0f, 75.0f, 90.0f));
+
+    REQUIRE(pkg_levels::rect_distance(5.0f, 5.0f, 0.0f, 0.0f, 10.0f, 10.0f) == 0.0f);
+    REQUIRE(std::abs(pkg_levels::rect_distance(40.0f, 5.0f, 0.0f, 0.0f, 10.0f, 10.0f) - 30.0f) < 1e-4f);
+    REQUIRE(std::abs(pkg_levels::rect_distance(-3.0f, -4.0f, 0.0f, 0.0f, 10.0f, 10.0f) - 5.0f) < 1e-4f);
+}
+
+TEST_CASE("package levels: the share of bays with a car, the same every run", "[package][pkglevels]") {
+    int far_n = 0, near_n = 0;
+    for (int i = 0; i < 4000; ++i) { far_n += pkg_levels::bay_taken(i, 0.0f, 0.18f, 0.60f) ? 1 : 0; near_n += pkg_levels::bay_taken(i, 1.0f, 0.18f, 0.60f) ? 1 : 0; }
+    REQUIRE(far_n > 4000 * 0.14); REQUIRE(far_n < 4000 * 0.22);
+    REQUIRE(near_n > 4000 * 0.55); REQUIRE(near_n < 4000 * 0.65);
+    int none = 0, all = 0;
+    for (int i = 0; i < 500; ++i) { none += pkg_levels::bay_taken(i, 0.5f, 0.0f, 0.0f); all += pkg_levels::bay_taken(i, 0.5f, 1.0f, 1.0f); }
+    REQUIRE(none == 0); REQUIRE(all == 500);
+    int kinds[6] = {}, backed = 0;
+    for (int i = 0; i < 4000; ++i) {
+        const pkg_levels::BayCar a = pkg_levels::bay_car(i, 6, 8), b = pkg_levels::bay_car(i, 6, 8);
+        REQUIRE(a.kind == b.kind); REQUIRE(a.paint == b.paint);
+        REQUIRE(a.kind >= 0); REQUIRE(a.kind < 6); REQUIRE(a.paint >= 0); REQUIRE(a.paint < 8);
+        ++kinds[a.kind]; backed += a.backed;
+        REQUIRE(pkg_levels::bay_car(i, 3, 8).kind < 3);      // (fewer car models than the rule knows: the last)
+    }
+    for (int k : kinds) REQUIRE(k > 200);
+    REQUIRE(backed > 300); REQUIRE(backed < 700);
+}
+
+TEST_CASE("package levels: the manifest's streamed statements, and what is refused", "[package][pkglevels]") {
+    const std::string ok =
+        "places p.places\ncol c.col\nroads r.roads\n"
+        "box building -60 8 60 72 top 14\n"
+        "stream far f.mesh read 7000 free 8000\n"
+        "stream main m.mesh read 900 free 1150\n"
+        "stream inside i.mesh read 180 free 260 from building after main\n"
+        "level near in 170 out 195 draw main:s,p cars\n"
+        "level mid in 650 out 720 draw main:l1 carboxes\n"
+        "level far draw far:*\n"
+        "detail shops in 75 out 90 from building with near draw inside:*\n"
+        "parked take 0.18 0.60 with main\n"
+        "roomlights 60 90 from building\n"
+        "material wall 48 0.8 0.8 0.8 tile 2 own 0.1 0.1 0.1\n"
+        "material s.wall 48 0.8 0.8 0.8 tile 2 own 0.1 0.1 0.1 night room 0.7 0.6 0.5\n"
+        "material lamp -1 1 1 1 glow 3 3 3 night lamp 0.5 4\n"
+        "material sign -1 1 1 1 glow 2 2 2 day\n"
+        "material line -1 1 1 1 nolod\n"
+        "material win -1 0 0 0 night window 2 2 1\n";
+    place_package::Package p;
+    std::string err;
+    REQUIRE(place_package::parse(std::string(kHead) + ok, p, &err));
+    REQUIRE(p.streamed());
+    REQUIRE(p.streams.size() == 3); REQUIRE(p.levels.size() == 3); REQUIRE(p.details.size() == 1);
+    REQUIRE(p.boxes.size() == 2); REQUIRE(p.boxes[0].name == "plot"); REQUIRE(p.boxes[1].has_top); REQUIRE(p.boxes[1].top == 14.0f);
+    REQUIRE(p.streams[2].box == 1); REQUIRE(p.streams[2].after == 1); REQUIRE(p.streams[0].after == -1);
+    REQUIRE(p.levels[0].draw.size() == 2); REQUIRE(p.levels[0].draw[1].set == "p"); REQUIRE(p.levels[0].cars); REQUIRE(p.levels[1].carboxes);
+    REQUIRE(p.levels[2].draw[0].set == "*"); REQUIRE(p.levels[2].draw[0].stream == 0);
+    REQUIRE(p.details[0].with == 0); REQUIRE(p.details[0].box == 1);
+    REQUIRE(p.parked.on); REQUIRE(p.parked.stream == 1); REQUIRE(p.parked.take_near == 0.60f);
+    REQUIRE(p.roomlights); REQUIRE(p.room_box == 1); REQUIRE(p.room_fade1 == 90.0f);
+    REQUIRE(p.file_of("roads") == "r.roads"); REQUIRE(p.file_of("nav").empty());
+    // a group's material: its set's own first
+    REQUIRE(p.material("s", "wall")->night == place_package::Material::kRoom);
+    REQUIRE(p.material("i", "wall")->night == place_package::Material::kNone);
+    REQUIRE_FALSE(p.material("i", "wall")->full);            // (`own`: a little light, not a lamp)
+    REQUIRE(p.material("", "lamp")->full); REQUIRE(p.material("", "lamp")->night == place_package::Material::kLamp);
+    REQUIRE(p.material("", "sign")->by_day); REQUIRE(p.material("", "line")->nolod);
+    REQUIRE(p.material("", "nothing") == nullptr);
+    // every file it names is a file of the package (the seal covers the streams)
+    const auto files = p.named_files();
+    REQUIRE(std::count(files.begin(), files.end(), std::string("i.mesh")) == 1);
+    REQUIRE(std::count(files.begin(), files.end(), std::string("r.roads")) == 1);
+
+    // refused, each with its reason
+    REQUIRE_FALSE(place_package::parse("vibe-place 1\nid demo\nstream a a.mesh read 10 free 20\n", p, &err));      // (format 1 has no streams)
+    REQUIRE(err.find("vibe-place 2") != std::string::npos);
+    REQUIRE_FALSE(place_package::parse("vibe-place 3\nid demo\n", p, &err));                                         // (a newer format: an old build does not guess)
+    REQUIRE_FALSE(parses("stream a a.mesh read 100 free 90\nlevel l draw a:*\n"));                                   // free within read
+    REQUIRE_FALSE(parses("stream a a.mesh read 100 free 200\n"));                                                    // nothing draws it
+    REQUIRE_FALSE(parses("stream a a.mesh read 100 free 200\nlevel l draw b:*\n"));                                  // no such stream
+    REQUIRE_FALSE(parses("stream a ../a.mesh read 100 free 200\nlevel l draw a:*\n"));                               // a file outside the package
+    REQUIRE_FALSE(parses("stream a a.mesh read 100 free 200\nlevel n in 50 out 40 draw a:x\nlevel f draw a:y\n"));  // out within in
+    REQUIRE_FALSE(parses("stream a a.mesh read 100 free 200\nlevel n draw a:x\nlevel f draw a:y\n"));               // only the last level may be without distances
+    REQUIRE_FALSE(parses("stream a a.mesh read 100 free 200\nlevel n in 50 out 60 draw a:x\nlevel m in 55 out 70 draw a:y\nlevel f draw a:z\n"));      // not nearest first
+    REQUIRE_FALSE(parses("stream a a.mesh read 100 free 200\nlevel n in 150 out 160 draw a:x\nlevel f draw a:y\n", &err));                              // drawn before it can be read
+    REQUIRE(err.find("must be read from beyond") != std::string::npos);
+    REQUIRE_FALSE(parses("stream a a.mesh read 100 free 200\nlevel l draw a:*\ndetail d in 150 out 160 with l draw a:*\n"));                            // the same for a detail
+    REQUIRE_FALSE(parses("stream a a.mesh read 100 free 200\nlevel l draw a:*\nmodel m.mesh\n"));                    // streamed OR in the level's meshes
+    REQUIRE_FALSE(parses("stream a a.mesh read 100 free 200 from yard\nlevel l draw a:*\n"));                        // no such box
+    REQUIRE_FALSE(parses("box plot 0 0 1 1\n"));                                                                     // `plot` is the outline's
+    REQUIRE_FALSE(parses("stream a a.mesh read 100 free 200\nlevel l draw a:*\nparked take 0.2 0.5 with b\n"));
+    REQUIRE_FALSE(parses("material lamp -1 1 1 1 night disco 1 2 3\n"));
+    REQUIRE(parses("stream a a.mesh read 100 free 200\nlevel l draw a:*\n"));                                        // the least: one file, one level
+}
+
+TEST_CASE("package levels: a hook's list of package ids", "[package][pkglevels]") {
+    REQUIRE_FALSE(place_package::hook_names(nullptr, "mall"));
+    REQUIRE_FALSE(place_package::hook_names("", "mall"));
+    REQUIRE(place_package::hook_names("mall", "mall"));
+    REQUIRE(place_package::hook_names("spotting,mall", "mall"));
+    REQUIRE_FALSE(place_package::hook_names("mall2,spotting", "mall"));
+    REQUIRE(place_package::hook_names("all", "anything")); REQUIRE(place_package::hook_names("1", "anything"));
+    REQUIRE(place_package::hook_names("mall:1", "mall"));
+    REQUIRE(place_package::hook_value("mall:1,spotting:0", "mall", -1) == 1);
+    REQUIRE(place_package::hook_value("mall:1,spotting:0", "spotting", -1) == 0);
+    REQUIRE(place_package::hook_value("mall:1", "quarry", -1) == -1);
+    REQUIRE(place_package::hook_value(nullptr, "mall", -1) == -1);
+}
+
+TEST_CASE("package levels: a roads file", "[package][pkglevels]") {
+    std::vector<place_roads::AccessRoad> v;
+    std::string err;
+    REQUIRE(place_roads::parse("# a road\nroad access\n  width 6\n  leave 10 20\n  via 30 40\n  via 50 60\n  arrive 70 5.5 80\n  end 160\n", v, &err));
+    REQUIRE(v.size() == 1);
+    REQUIRE(v[0].name == "access"); REQUIRE(v[0].width == 6.0f); REQUIRE(v[0].via.size() == 2);
+    REQUIRE(v[0].leave == glm::vec2(10.0f, 20.0f)); REQUIRE(v[0].arrive == glm::vec3(70.0f, 5.5f, 80.0f)); REQUIRE(v[0].end_width == 160.0f);
+    REQUIRE_FALSE(place_roads::parse("width 6\n", v, &err));                              // before any road
+    REQUIRE_FALSE(place_roads::parse("road a\n  leave 1 2\n", v, &err));                  // no arrive
+    REQUIRE_FALSE(place_roads::parse("road a\n  leave 1 2\n  arrive 1 2 3\n  width 99\n", v, &err));
+    REQUIRE_FALSE(place_roads::parse("road a\n  leave 1 2\n  arrive 1 2 3\n  bridge 4\n", v, &err));
+    REQUIRE(v.size() == 1);                                                               // (a refused file changes nothing)
+}
+
+// THE SHOPPING CENTRE AS A PACKAGE: its files agree with each other.
+TEST_CASE("package levels: the shopping centre's package - manifest, place, road and sidecar agree", "[package][pkglevels]") {
+    const std::string dir = VIBE_SOURCE_DIR "/assets/places/mall/";
+    place_package::Package p;
+    std::string err;
+    REQUIRE(place_package::parse(slurp(dir + "place.pkg"), p, &err));
+    REQUIRE(p.id == "mall"); REQUIRE(p.streamed());
+    REQUIRE(p.levels.size() == 3); REQUIRE(p.parked.on); REQUIRE(p.roomlights);
+    for (const std::string& f : p.named_files()) { INFO(f); REQUIRE(std::ifstream(dir + f).good()); }
+
+    places::Registry R;
+    REQUIRE(R.parse(slurp(dir + p.places), &err));
+    const places::Place* pl = R.find("mall");
+    REQUIRE(pl != nullptr); REQUIRE(pl->has_at); REQUIRE(pl->shape == places::Shape::Rect);
+    REQUIRE(R.find("mall_paving") != nullptr);
+    const glm::vec3 at = pl->at;
+    const float x0 = pl->a.x, z0 = pl->a.y, x1 = pl->a.z, z1 = pl->a.w;
+    REQUIRE(at.x == 0.5f * (x0 + x1)); REQUIRE(at.z == 0.5f * (z0 + z1));      // (the model's origin is the plot's middle)
+    const float hx = 0.5f * (x1 - x0), hz = 0.5f * (z1 - z0);
+
+    // the road arrives on the plot's edge at the car park's level; its last `via` lies outside the plot
+    std::vector<place_roads::AccessRoad> roads;
+    REQUIRE(place_roads::parse(slurp(dir + p.file_of("roads")), roads, &err));
+    REQUIRE(roads.size() == 1);
+    const place_roads::AccessRoad& road = roads[0];
+    REQUIRE(road.arrive.x == x0); REQUIRE(road.arrive.z > z0); REQUIRE(road.arrive.z < z1);
+    REQUIRE(road.arrive.y > at.y); REQUIRE(road.arrive.y < at.y + 0.2f);
+    REQUIRE_FALSE(road.via.empty()); REQUIRE(road.via.back().x < x0);
+
+    // the sidecar: the building where the manifest's box has it, the gate where the road arrives, every collider
+    // on the plot, the bays on the asphalt north of the building and apart
+    const int bi = p.box_at("building");
+    REQUIRE(bi > 0);
+    const place_package::Box& B = p.boxes[size_t(bi)];
+    std::istringstream in(slurp(dir + p.cols.at(0)));
+    struct Bay { float x, z, yaw, toward; };
+    std::vector<Bay> bays;
+    float b[4] = {}, gate[3] = {};
+    bool has_building = false, has_gate = false;
+    int boxes = 0, lamps = 0, cuts = 0;
+    std::string line;
+    while (std::getline(in, line)) {
+        Bay v{}; float y = 0.0f, f[6];
+        if (std::sscanf(line.c_str(), "building %f %f %f %f", &b[0], &b[1], &b[2], &b[3]) == 4) has_building = true;
+        else if (std::sscanf(line.c_str(), "gate %f %f %f", &gate[0], &gate[1], &gate[2]) == 3) has_gate = true;
+        else if (std::sscanf(line.c_str(), "bay %f %f %f %f %f", &v.x, &y, &v.z, &v.yaw, &v.toward) == 5) { bays.push_back(v); REQUIRE(std::abs(at.y + y - road.arrive.y) < 1e-3f); }
+        else if (std::sscanf(line.c_str(), "box %f %f %f %f %f %f", &f[0], &f[1], &f[2], &f[3], &f[4], &f[5]) == 6) {
+            ++boxes;
+            REQUIRE(f[0] <= f[3]); REQUIRE(f[1] <= f[4]); REQUIRE(f[2] <= f[5]);
+            REQUIRE(f[0] >= -hx - 0.01f); REQUIRE(f[3] <= hx + 0.01f);
+            REQUIRE(f[2] >= -hz - 0.01f); REQUIRE(f[5] <= hz + 0.01f);
+        }
+        else if (std::sscanf(line.c_str(), "light %f %f %f", &f[0], &f[1], &f[2]) == 3) ++lamps;
+        else if (std::sscanf(line.c_str(), "nograss %f %f %f %f", &f[0], &f[1], &f[2], &f[3]) == 4) { ++cuts; REQUIRE(f[0] <= -hx); REQUIRE(f[2] >= hx); REQUIRE(f[1] <= -hz); REQUIRE(f[3] >= hz); }
+    }
+    REQUIRE(has_building); REQUIRE(has_gate); REQUIRE(cuts == 1);
+    REQUIRE(std::abs(b[0] - B.x0) < 1e-3f); REQUIRE(std::abs(b[1] - B.z0) < 1e-3f); REQUIRE(std::abs(b[2] - B.x1) < 1e-3f); REQUIRE(std::abs(b[3] - B.z1) < 1e-3f);
+    REQUIRE(std::abs(at.x + gate[0] - road.arrive.x) < 1e-3f);
+    REQUIRE(std::abs(at.z + gate[2] - road.arrive.z) < 1e-3f);
+    REQUIRE(boxes > 100); REQUIRE(lamps >= 20);
+    REQUIRE(bays.size() >= 250);
+    for (size_t i = 0; i < bays.size(); ++i) {
+        const Bay& v = bays[i];
+        REQUIRE(std::abs(v.x) < hx - 6.0f);                            // (clear of the ring road)
+        REQUIRE(v.z > -hz + 7.0f); REQUIRE(v.z < B.z0 - 20.0f);        // (north of the plaza)
+        REQUIRE(v.toward >= 0.0f); REQUIRE(v.toward <= 1.0f);
+        REQUIRE(std::abs(std::sin(v.yaw)) < 1e-3f);                    // (a bay lies along z)
+        for (size_t j = i + 1; j < bays.size(); ++j)
+            REQUIRE((std::abs(bays[j].x - v.x) > 2.5f || std::abs(bays[j].z - v.z) > 4.9f));
+    }
+    // every group of the three models has a material in the manifest, and every level draws something that exists
+    std::vector<std::string> sets_seen;
+    for (const place_package::Stream& s : p.streams) {
+        std::ifstream m(dir + s.file);
+        REQUIRE(m.good());
+        std::string l;
+        while (std::getline(m, l)) {
+            if (l.rfind("mesh ", 0) != 0) continue;
+            std::string name = l.substr(5, l.find(' ', 5) - 5);
+            const size_t dot = name.find('.');
+            REQUIRE(dot != std::string::npos);
+            std::string mat = name.substr(dot + 1);
+            if (const size_t a = mat.find('@'); a != std::string::npos) mat.resize(a);
+            INFO(name);
+            REQUIRE(p.material(name.substr(0, dot), mat) != nullptr);
+            sets_seen.push_back(s.name + ":" + name.substr(0, dot));
+        }
+    }
+    for (const place_package::Level& L : p.levels)
+        for (const place_package::DrawRef& d : L.draw) {
+            if (d.set == "*") continue;
+            INFO(L.name << " draws " << d.set);
+            REQUIRE(std::count(sets_seen.begin(), sets_seen.end(), p.streams[size_t(d.stream)].name + ":" + d.set) > 0);
+        }
+}

@@ -651,7 +651,7 @@ add_library(vibe_engine STATIC
     src/engine/vk_engine/people/works_world.cpp
     src/engine/vk_engine/places/station_detail.cpp
     src/engine/vk_engine/places/residential.cpp
-    src/engine/vk_engine/places/mall.cpp
+    src/engine/vk_engine/places/package_stream.cpp
     src/engine/vk_engine/people/npc_hits.cpp
     src/engine/vk_engine/ui/ui_gamehud.cpp
     src/engine/cpu_prof.cpp
