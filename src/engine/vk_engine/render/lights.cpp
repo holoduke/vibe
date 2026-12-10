@@ -17,6 +17,7 @@
 #include "engine/vk_engine/scene_ubo.h"
 #include "engine/vk_engine/state/lights.h"
 #include "engine/vk_engine/state/jeep.h"
+#include "engine/vk_engine/state/car_traffic.h"
 #include "engine/vk_engine/state/environment.h"
 #include "engine/globe.h"
 #include "engine/log.h"
@@ -454,6 +455,22 @@ void VulkanEngine::light_list_gather(const SceneUBO& d, glm::vec3 eye) {
         for (const JeepState* c : jeep_all_) car(c);
         for (const NpcCar& nc : npc_cars_)
             if (nc.agent >= 0 && std::find(jeep_all_.begin(), jeep_all_.end(), nc.car) == jeep_all_.end()) car(nc.car);
+        // THE LIGHT BARS' FLASHES (2026-12-10, the police cars' livery): a police car's (an ambulance's) lamp that is lit now
+        // (jeep.cpp police_place: in turn, a double flash each) lights the road, the walls and the people round it in its
+        // colour - a light of the list, 16 m, no shadow ray (it is up on the roof; at most a few cars flash at once).
+        if (cars_x_)
+            for (const CarTrafficState::Bar& b : cars_x_->bars) {
+                if (b.agent < 0) continue;
+                for (int s = 0; s < 2; ++s) {
+                    if (!b.lit[s] || glm::distance(b.lamp[s], eye) > car_far) continue;
+                    LightIn L;
+                    L.pos = b.lamp[s] + glm::vec3(0.0f, 0.10f, 0.0f);
+                    L.reach = 16.0f; L.falloff = 2.0f; L.size = 0.10f;
+                    L.col = (s == 0 || b.blue ? glm::vec3(0.10f, 0.28f, 1.0f) : glm::vec3(1.0f, 0.06f, 0.05f)) * (6.0f * night);
+                    L.flags = 0u;
+                    light_list_add(L);
+                }
+            }
     }
     // The launch site: floodlights on the masts (spots toward the pad), red obstruction lights.
     if (!no_pad && launch_site_placed_ && globe::current().home && glm::distance(eye, launch_pad_) < pad_far) {

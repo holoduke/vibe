@@ -201,6 +201,8 @@ const JMat kSMats[] = {
     { "s_red",         -1, { 0.62f, 0.035f, 0.030f }, 1.0f, {}, false },
     { "s_yellow",      -1, { 0.86f, 0.66f, 0.04f }, 1.0f, { 0.02f, 0.015f, 0.0f }, false },
     { "s_blue",        -1, { 0.05f, 0.14f, 0.70f }, 1.0f, { 0.0f, 0.01f, 0.05f }, false },
+    // the police car's livery (tools/police/make_police.py; s_yellow above): the uniform's navy - the check band, POLICE
+    { "s_navy",        -1, { 0.012f, 0.022f, 0.075f }, 1.0f, {}, false },
     // the banger's wear (tools/banger/make_banger.py): a replaced panel in grey primer, rust, silver tape
     { "s_primer",      -1, { 0.30f, 0.31f, 0.30f }, 1.0f, {}, false },
     { "s_rust",        -1, { 0.20f, 0.075f, 0.025f }, 1.0f, {}, false },
@@ -289,6 +291,7 @@ int dir_kind(const std::string& dir) {
     if (leaf == npc::kJeepDir) return npc::kJeep;          // (2026-12-05: the players' jeep and a third of the SUVs - shown only, an SUV on the wire)
     if (leaf == npc::kTowDir) return npc::kTow;            // (2026-12-05: the depot's recovery trucks - shown only, a truck on the wire)
     if (leaf == npc::kRollerDir) return npc::kRoller;      // (2026-12-05: the road works' rollers - their own wire kind, net_state.h 40)
+    if (leaf == npc::kPoliceDir) return npc::kPoliceCar;   // (2026-12-10: the police cars' model - shown only, never a players' car)
     return -1;
 }
 template <class C> C* kind_model(const std::vector<C*>& all, int k) {
@@ -329,6 +332,9 @@ static void* g_tow_model = nullptr;      // (2026-12-05: the recovery truck's mo
 //  airfield's vehicles stand - assets/airfield/vehicles.spots, x z yaw by the airfield's origin: init_jeep, jeep_tick)
 static void* g_roller_model = nullptr;
 #define ROLLER_MODEL (static_cast<JeepState*>(g_roller_model))
+// (2026-12-10: the police car's model - assets/police, tools/police/make_police.py: not a players' car; only the NPC pool's copies are drawn)
+static void* g_police_model = nullptr;
+#define POLICE_MODEL (static_cast<JeepState*>(g_police_model))
 static std::vector<std::pair<const void*, glm::vec3>> g_spot_cars;
 // The hill track as a test drive's route (VIBE_TEST_DRIVE=hill): its points, w = the speed to hold there (8 m/s, 5 in its tight bends).
 static bool hill_route(std::vector<glm::vec4>& route) {
@@ -708,6 +714,10 @@ void VulkanEngine::init_jeep() {
         t.engine_torque = 1300.0f; t.engine_max_rpm = 3000.0f; t.engine_idle_rpm = 650.0f; t.final_drive = 5.2f;
         t.torque_peak = 0.45f; t.shift_time = 0.7f;
     }, -1.0f, -6);
+    // THE POLICE CAR (2026-12-10; tools/police/make_police.py -> assets/police): the saloon in a patrol car's livery - white,
+    // a yellow-and-navy check band, POLICE on the flanks, bonnet and boot (the officers' uniform: people.glsl). Taken out of
+    // the players' cars as the recovery truck (below): every police car of the NPC world is drawn with it (npc_cars_place).
+    add("assets/police", { 0.86f, 0.86f, 0.84f }, saloon, -1.0f, -6);
     // EVERY VEHICLE WITH WHEELS IS DRIVABLE (2026-12-05, the owner: "drive all cars"; docs/ARCHITECTURE.md). THE ROAD
     // ROLLER (tools/works/make_roller_car.pl -> assets/roller): a tandem roller of ten tonnes, both drums driven, a
     // hydrostatic drive of two speeds (12 and 17 km/h), steered by its articulation (drawn: engine/machine_drive.h).
@@ -901,6 +911,15 @@ void VulkanEngine::init_jeep() {
             TOW_MODEL->posed = false;
             break;
         }
+    // (2026-12-10: the police car, the same way: only the NPC pool's copies are drawn - police cars are never taken)
+    for (size_t i = 0; i < jeep_all_.size(); ++i)
+        if (dir_kind(jeep_all_[i]->dir) == npc::kPoliceCar) {
+            g_police_model = jeep_all_[i];
+            jeep_all_.erase(jeep_all_.begin() + ptrdiff_t(i));
+            jeep_park(*POLICE_MODEL, glm::vec3(0.0f, -20000.0f, 0.0f), 0.0f);
+            POLICE_MODEL->posed = false;
+            break;
+        }
     // (2026-12-05: the road roller, the same way: only the model a taken one copies - works_world.cpp draws the teams')
     for (size_t i = 0; i < jeep_all_.size(); ++i)
         if (dir_kind(jeep_all_[i]->dir) == npc::kRoller) {
@@ -1012,7 +1031,7 @@ VulkanEngine::JeepState* VulkanEngine::jeep_load(const std::string& dir, const s
         shape.bonnet_y = pts.empty() ? -1.0f : car_damage::bonnet_top(shape, pts.data(), pts.size());
         {   // (the boot: a lid on a deck - saloon, sports car, roadster -, a tailgate - the others -, none on the jeep)
             const std::string leaf = dir.substr(dir.find_last_of("/\\") + 1);
-            shape.boot = leaf == "jeep" ? 0 : (leaf == "saloon" || leaf == "sportscar" || leaf == "roadster" || leaf == "muscle" || leaf == "banger") ? 1 : 2;
+            shape.boot = leaf == "jeep" ? 0 : (leaf == "saloon" || leaf == "police" || leaf == "sportscar" || leaf == "roadster" || leaf == "muscle" || leaf == "banger") ? 1 : 2;
             shape.boot_y = pts.empty() ? -1.0f : car_damage::boot_top(shape, pts.data(), pts.size());
             if (shape.boot == 1 && !(shape.boot_y > 0.0f && shape.boot_y < shape.seat.y - 0.15f)) shape.boot = 2;      // (no low deck: its back is a tailgate)
         }
@@ -1378,6 +1397,7 @@ void VulkanEngine::destroy_jeep() {
     ++g_car_part_gen;      // (the shared car parts' cache: their buffers were jeep_owned_'s)
     for (JeepState* c : jeep_all_) delete c;
     delete TOW_MODEL; g_tow_model = nullptr;
+    delete POLICE_MODEL; g_police_model = nullptr;
     delete ROLLER_MODEL; g_roller_model = nullptr; g_spot_cars.clear();
     if (audio_) for (auto& kv : car_voices_) world_sound_->engine_stop(kv.second);
     if (audio_) for (auto& kv : g_roll) world_sound_->source_stop(kv.second);
@@ -4304,7 +4324,8 @@ namespace {
 const glm::vec3 kNpcPaint[10] = {
     { 0.55f, 0.56f, 0.58f }, { 0.03f, 0.03f, 0.035f }, { 0.70f, 0.70f, 0.68f }, { 0.36f, 0.02f, 0.02f }, { 0.02f, 0.06f, 0.20f },
     { 0.10f, 0.11f, 0.12f }, { 0.04f, 0.14f, 0.08f }, { 0.45f, 0.32f, 0.16f }, { 0.30f, 0.33f, 0.37f }, { 0.62f, 0.40f, 0.05f } };
-const glm::vec3 kPolicePaint(0.075f, 0.095f, 0.055f);      // the military police's: olive drab (THE MILITARY POLICE, below)
+const glm::vec3 kPolicePaint(0.86f, 0.86f, 0.84f);       // the police's white (2026-12-10: olive drab before - the livery is the model's: assets/police)
+constexpr int kPolicePool = 8;                               // police car models lent at once (the traffic's 2, up to 3 added by a hunt, the scenes')
 // THE PAINT'S FINISH (npc/car_kinds.h car_finish): the material a painted part is drawn with - cube.frag /
 // deferred_lighting.frag "CAR PAINT": -6 a clear coat over solid paint, -13 over metallic flakes, -14 matte
 // (satin, no coat), -15 a work vehicle's coat dulled by dust. Matte colours run a little darker than gloss ones.
@@ -4319,7 +4340,7 @@ void paint_car(Draws& draws, const Car& J, const glm::vec3& paint, int tex) {
 // An NPC car's paint and finish from its look (and its service: the police olive and matte, an ambulance white).
 glm::vec3 npc_paint_of(uint8_t look, bool police, bool ambulance, int& tex) {
     const int kind = npc::car_kind(look);
-    if (police)                   { tex = -14; return kPolicePaint; }
+    if (police)                   { tex = -6; return kPolicePaint; }
     if (ambulance || kind == npc::kAmbulance) { tex = -6; return glm::vec3(0.86f, 0.86f, 0.84f); }
     if (kind == npc::kTipper)     { tex = -15; return glm::vec3(0.85f, 0.40f, 0.05f); }
     if (npc::car_show_kind(look) == npc::kTow) { tex = -6; return glm::vec3(0.86f, 0.62f, 0.05f); }      // (the recovery trucks' livery: signal yellow, gloss)
@@ -4931,6 +4952,7 @@ void VulkanEngine::npc_cars_init() {
     for (JeepState* c : jeep_all_) if (dir_kind(c->dir) == npc::kJeep) { jm = c; break; }
     for (int i = 0; jm && i < 3; ++i) npc_car_add(*jm);
     for (int i = 0; g_tow_model && i < npc::Works::kTows; ++i) npc_car_add(*TOW_MODEL);
+    for (int i = 0; g_police_model && i < kPolicePool; ++i) npc_car_add(*POLICE_MODEL);      // (2026-12-10: the police cars - the traffic's two, the hunt's added ones: wanted_world.cpp kMaxAdded)
     // THE CARS THAT STAND (2026-12-01: the commuters fill the tower's car park - npc/commute.h): a pool of its own,
     // lent only to NPC cars that are parked. Such a car is posed once when it is lent (on its four wheels) and then
     // left alone: its parts keep their matrices (this frame's = last frame's: no motion), go through the mesh-part
@@ -5024,6 +5046,7 @@ void VulkanEngine::npc_cars_place(const std::vector<npc::View>& views, float dt)
             if (npc_cars_[k].agent >= 0) continue;
             if (npc_cars_[k].still && !standing(v)) continue;      // (one that moves: only the pool for cars that move)
             if ((dir_kind(npc_cars_[k].car->dir) == npc::kAmbulance) != (npc::car_kind(v.look) == npc::kAmbulance)) continue;      // (an ambulance's model only for an ambulance, and an ambulance only as one)
+            if ((dir_kind(npc_cars_[k].car->dir) == npc::kPoliceCar) != ((v.style & npc::kCarPolice) != 0 && g_police_model)) continue;      // (a police car only with the police model, and that model only for one - 2026-12-10)
             if ((dir_kind(npc_cars_[k].car->dir) == npc::kTipper) != (npc::car_kind(v.look) == npc::kTipper)) continue;          // (and a tipper's only for the quarry's lorries: npc/quarry.h)
             if ((dir_kind(npc_cars_[k].car->dir) == npc::kTow) != (npc::car_show_kind(v.look) == npc::kTow)) continue;          // (the recovery truck's only for one: its bed is drawn on it - works_world.cpp)
             if (pick < 0) pick = int(k);
@@ -5881,8 +5904,9 @@ void VulkanEngine::npc_feed_obstacles() {
 }
 
 // =======================================================================================
-// THE MILITARY POLICE. Two of the NPC engine's cars are the police's (npc.cpp make_driver):
-// saloons in olive drab with a light bar on the roof. They patrol with the traffic; now and
+// THE POLICE (until 2026-12-10 "the military police", in olive drab). Two of the NPC engine's cars are the police's
+// (npc.cpp make_driver), and the hunt adds more: drawn with the police car's model (assets/police: white, a yellow-and-
+// navy check band, POLICE - tools/police/make_police.py) with a light bar on the roof. They patrol with the traffic; now and
 // then the siren goes on - then they drive fast, the bar flashes blue and red, and the others
 // make way (all of that is the NPC engine's: View::style says which car is the police's and
 // whether its siren is on, on every machine).

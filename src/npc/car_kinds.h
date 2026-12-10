@@ -65,6 +65,11 @@ constexpr int kTowSlot = 20;
 // wire as this kind (NpcCarTaken::kind, net_state.h protocol 40), the only shown kind that is its own wire kind.
 constexpr int kRoller = kCarKinds + 3;
 inline constexpr const char* kRollerDir = "roller";
+// THE POLICE CAR (2026-12-10, the owner: police cars "must look like police"; assets/police, tools/police/make_police.py):
+// the saloon in a patrol car's livery. For the eye only, and not by the look: every car the NPC world says is the police's
+// (View::style kCarPolice) is drawn with it, whatever its look's kind (jeep.cpp npc_cars_place). Never a players' car.
+constexpr int kPoliceCar = kCarKinds + 4;
+inline constexpr const char* kPoliceDir = "police";
 inline int car_kind(uint8_t look) { return int(look % kCarKinds); }
 inline int car_show_kind(uint8_t look) {
     const int k = int(look % kCarKinds), s = int(look / kCarKinds) % 21;

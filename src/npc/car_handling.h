@@ -35,6 +35,7 @@ inline constexpr CarHandling kCarHandling[] = {
     { "jeep",        true,  3.0e6f,   18.0f,       1.25f, 0.40f,  0.55f, 0.20f, true,  1200.0f, 0.54f, 0.52f, 0.00f, 0.60f, 2.0f, true,  true  },
     { "sportscar",   true,  2.0e8f,   60.0f,       2.70f, 0.62f, 0.26f, 0.24f, false, 11000.0f, 0.40f, 0.42f, 0.14f, 0.00f, 1.0f, false, false },
     { "saloon",      true,  2.0e7f,   40.0f,       1.70f, 0.58f, 0.30f, 0.30f, false, 5500.0f, 0.52f, 0.54f, 0.12f, 0.20f, 1.0f, false, false },
+    { "police",      true,  2.0e7f,   40.0f,       1.70f, 0.58f, 0.30f, 0.30f, false, 5500.0f, 0.52f, 0.54f, 0.12f, 0.20f, 1.0f, false, false },
     { "muscle",      true,  1.5e7f,   38.0f,       1.75f, 0.52f, 0.30f, 0.30f, false, 3800.0f, 0.50f, 0.56f, 0.20f, 0.15f, 1.0f, false, false },      // (2026-12-03: a soft live-axle coupe, nose-heavy; its tyres let go more than the others' once they slide)
     { "pickup",      true,  4.0e6f,   25.0f,       1.30f, 0.42f,  0.55f, 0.20f, true,  1600.0f, 0.70f, 0.57f, 0.00f, 0.60f, 2.0f, true,  true  },
     { "hatchback",   true,  2.0e7f,   40.0f,       2.00f, 0.60f, 0.30f, 0.30f, false, 6500.0f, 0.50f, 0.61f, 0.12f, 0.20f, 1.0f, false, false },
@@ -79,6 +80,7 @@ inline constexpr CarEntryKind kCarEntry[] = {
     { "jeep",        0,      0.0f, 0.00f,  1.10f, 18.0f, 0.12f },
     { "sportscar",   1,     62.0f, 0.62f,  1.55f, 30.0f, 0.20f },
     { "saloon",      2,     64.0f, 0.58f,  1.30f, 40.0f, 0.25f },
+    { "police",      2,     64.0f, 0.58f,  1.30f, 40.0f, 0.25f },
     { "muscle",      2,     66.0f, 0.60f,  1.40f, 36.0f, 0.22f },
     { "pickup",      3,     66.0f, 0.55f,  1.45f, 36.0f, 0.25f },
     { "hatchback",   2,     64.0f, 0.58f,  1.25f, 40.0f, 0.25f },
