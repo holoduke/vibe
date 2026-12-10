@@ -993,7 +993,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_TEST_PATCH_SPLIT` | `engine/vk_engine/terrain/terrain_patches.cpp` |  | Levels of detail and shader builds |
 | `VIBE_TEST_PILOT` | `engine/vk_engine/vehicles/pilot.cpp` |  | World sound and live engines (2026-11-30) |
 | `VIBE_TEST_PILOT_CAM` | `engine/vk_engine/vehicles/pilot.cpp` | VIBE_TEST_PILOT_CAM=n: start in camera n; set to anything else it is 1, as it was |  |
-| `VIBE_TEST_PILOT_CLIMB` | (not committed yet) `engine/vk_engine/vehicles/pilot.cpp` | VIBE_TEST_PILOT_CLIMB: at its first height, over the sea level's datum - see below |  |
+| `VIBE_TEST_PILOT_CLIMB` | `engine/vk_engine/vehicles/pilot.cpp` | VIBE_TEST_PILOT_CLIMB=<y0>,<y1>,<frames>: with VIBE_TEST_PILOT=<f>,3 the aircraft starts at height y0 and the test autopilot climbs evenly to y1 at ~90 m/s |  |
 | `VIBE_TEST_PILOT_LIGHTS` | `engine/vk_engine/vehicles/pilot.cpp` |  |  |
 | `VIBE_TEST_PILOT_ROLL` | `engine/vk_engine/vehicles/pilot.cpp` | VIBE_TEST_PILOT_ROLL=<frame>,<stick>,<frames>: the test autopilot holds the roll stick over for that long |  |
 | `VIBE_TEST_PLACE_ARRIVE` | `engine/vk_engine/places/package_stream.cpp` | VIBE_TEST_PLACE_ARRIVE=<frame>:<folder>: at that frame the place package in that folder arrives as a server's would - its ground into the level's registry, t... | Step F: the packed index, lazy sidecars, colliders of their own, a package that arrives (2026-12-09, agent "pkgd") |

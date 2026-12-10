@@ -180,8 +180,7 @@ void VulkanEngine::pilot_tick(InputFrame& in, float dt) {
         const bool ok = pilot_use();
         if (ok && t_auto == 3) if (SpacejetFlight* af = pilot_plane()) {
             const float mx = 0.5f * (airfield::kRwyX0 + airfield::kRwyX1);
-            // (VIBE_TEST_PILOT_CLIMB: at its first height, over the sea level's datum - see below)
-            const char* tcl = std::getenv("VIBE_TEST_PILOT_CLIMB");
+                        const char* tcl = std::getenv("VIBE_TEST_PILOT_CLIMB");      // VIBE_TEST_PILOT_CLIMB=<y0>,<y1>,<frames>: with VIBE_TEST_PILOT=<f>,3 the aircraft starts at height y0 and the test autopilot climbs evenly to y1 at ~90 m/s
             const float y0 = tcl ? float(std::atof(tcl)) : car_ground(mx, airfield::kRwyZ) + 300.0f;
             af->fm.pos = af->pos = glm::vec3(mx, y0, airfield::kRwyZ);
             af->fm.fwd = af->fwd = glm::vec3(1.0f, 0.0f, 0.0f); af->fm.up = af->up = glm::vec3(0.0f, 1.0f, 0.0f);
