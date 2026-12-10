@@ -8,6 +8,7 @@
 
 #include "home_level.h"
 #include <catch2/catch_test_macros.hpp>
+#include "test_tmp.h"
 
 #include <cstdlib>
 #include <filesystem>
@@ -21,7 +22,7 @@ namespace fs = std::filesystem;
 
 namespace {
 std::string tmp_dir(const char* name) {
-    const fs::path p = fs::temp_directory_path() / (std::string("vibe_pkg_test_") + name);
+    const fs::path p = vibe::test::tmp_path(std::string("pkg_test_") + name);      // (this process's own: test_tmp.h)
     std::error_code ec;
     fs::remove_all(p, ec);
     fs::create_directories(p);

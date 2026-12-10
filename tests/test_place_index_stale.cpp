@@ -5,6 +5,7 @@
 #include "engine/place_package.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include "test_tmp.h"
 
 #include <filesystem>
 #include <fstream>
@@ -27,7 +28,7 @@ void make_pkg(const fs::path& dir, const std::string& id, int version, const std
 }  // namespace
 
 TEST_CASE("place index: an index that no longer says what its folder holds is not used", "[package][placeindex][packed]") {
-    const fs::path dir = fs::temp_directory_path() / "vibe_test_stale_index";
+    const fs::path dir = vibe::test::tmp_path("stale_index");      // (this process's own: test_tmp.h)
     std::error_code ec;
     fs::remove_all(dir, ec);
     make_pkg(dir, "pa", 1, "7", false);

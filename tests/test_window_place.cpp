@@ -3,6 +3,7 @@
 #include "engine/window_place.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include "test_tmp.h"
 
 #include <cstdio>
 #include <string>
@@ -86,7 +87,7 @@ TEST_CASE("window: a saved window comes back where it was, or onto a monitor tha
 TEST_CASE("window: the settings file's keys", "[window]") {
     Saved s; s.mode = 1; s.rect = Rect{ -1200, 77, 1600, 900 }; s.maximized = true; s.has_rect = true;
     const std::string text = "# Vibe settings\nrender_scale = 0.77\n" + winplace::write_keys(s) + "player_yaw = 1.5\n";
-    const char* path = "test_window_place.tmp";
+    const std::string path_s = vibe::test::tmp_path("window_place.tmp").string(); const char* path = path_s.c_str();      // (this process's own: test_tmp.h)
     { FILE* fp = std::fopen(path, "w"); REQUIRE(fp != nullptr); std::fputs(text.c_str(), fp); std::fclose(fp); }
     const Saved back = winplace::read_file(path);
     std::remove(path);

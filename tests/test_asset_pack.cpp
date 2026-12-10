@@ -5,6 +5,7 @@
 #include "game/mesh_pack.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include "test_tmp.h"
 
 #include <cmath>
 #include <cstdio>
@@ -16,7 +17,7 @@ using namespace vibe::game;
 
 namespace {
 std::string tmp_file(const char* name) {
-    return (std::filesystem::temp_directory_path() / name).string();
+    return vibe::test::tmp_path(name).string();      // (this process's own: test_tmp.h)
 }
 }  // namespace
 

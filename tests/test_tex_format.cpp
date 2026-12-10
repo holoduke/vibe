@@ -4,6 +4,7 @@
 #include "engine/tex_pack.h"
 
 #include <catch2/catch_approx.hpp>
+#include "test_tmp.h"
 #include <catch2/catch_test_macros.hpp>
 
 #include <cmath>
@@ -226,7 +227,7 @@ TEST_CASE("texformat: z is rebuilt from a two-channel normal, and left alone in 
 }
 
 TEST_CASE("texformat: an older cook's packed file is stale next to its source, and plays without one", "[texformat]") {
-    const std::string src = (std::filesystem::temp_directory_path() / "vibe_test_texformat_src.png").string();
+    const std::string src = vibe::test::tmp_path("texformat_src.png").string();      // (this process's own: test_tmp.h)
     const std::string packed = texpack::packed_path(src);
     { std::ofstream f(src, std::ios::binary); f << "not a picture - only its size and time are read"; }
     texpack::Image img;

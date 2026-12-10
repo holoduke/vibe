@@ -1,6 +1,7 @@
 // The server module (src/server): what goes on the wire and comes back ([net]), who is told what by
 // distance and under a budget ([net]), and the module stepped alone, without a game round it ([server]).
 #include <catch2/catch_test_macros.hpp>
+#include "test_tmp.h"
 #include <catch2/catch_approx.hpp>
 
 #include <algorithm>
@@ -445,7 +446,7 @@ TEST_CASE("a level written to its file comes back the same, and its road is the 
     l.sites.push_back({ "assets/some place/site.nav", glm::vec3(5.0f, 6.0f, 7.0f) });       // (a path with a blank in it)
     l.sites.push_back({ "assets/places/works_depot/depot.nav", glm::vec3(1.0f, 2.0f, 3.0f) });      // (and one with an underscore: it came back "works depot" until 2026-12-09, and the server did not start)
     REQUIRE(l.road.size() > 100);
-    const char* path = "test_server_level.tmp";
+    const std::string path_s = vibe::test::tmp_path("server_level.tmp").string(); const char* path = path_s.c_str();      // (this process's own: test_tmp.h)
     REQUIRE(save_level(l, path));
     Level b;
     REQUIRE(load_level(b, path));

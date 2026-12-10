@@ -7,6 +7,7 @@
 #include "engine/globe.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include "test_tmp.h"
 
 #include <cmath>
 #include <vector>
@@ -95,7 +96,7 @@ TEST_CASE("an arrival is parsed apart and swapped in; a stale one is refused", "
 TEST_CASE("a sealed package is fetched from a remote folder, checked, whole", "[fetch]") {
     namespace fs = std::filesystem;
     place_fetch::set_base(std::string("file:///") + VIBE_SOURCE_DIR "/tests/data/place_pkg");
-    const std::string root = res::where("cache:places") + "/__fetch_test_pavilion";
+    const std::string root = res::where("cache:places") + "/" + vibe::test::own_name("__fetch_test_pavilion");      // (this process's own: test_tmp.h)
     std::error_code ec;
     fs::remove_all(fs::u8path(root), ec);
     REQUIRE(place_fetch::remote_package(root));
@@ -109,8 +110,8 @@ TEST_CASE("a sealed package is fetched from a remote folder, checked, whole", "[
     std::string perr;
     REQUIRE(place_package::load(root, p, &perr));      // (sealed: every file there and matching)
     CHECK(p.id == "demo_pavilion");
-    CHECK_FALSE(place_fetch::ensure_package("no_such_place", res::where("cache:places") + "/__fetch_test_none", &err));
+    CHECK_FALSE(place_fetch::ensure_package("no_such_place", res::where("cache:places") + "/" + vibe::test::own_name("__fetch_test_none"), &err));
     fs::remove_all(fs::u8path(root), ec);
-    fs::remove_all(fs::u8path(res::where("cache:places") + "/__fetch_test_none"), ec);
+    fs::remove_all(fs::u8path(res::where("cache:places") + "/" + vibe::test::own_name("__fetch_test_none")), ec);
     place_fetch::set_base("");
 }

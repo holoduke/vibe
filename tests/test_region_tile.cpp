@@ -3,6 +3,7 @@
 #include "engine/region_tile.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include "test_tmp.h"
 #include <catch2/catch_approx.hpp>
 
 #include <algorithm>
@@ -20,7 +21,7 @@ using Catch::Approx;
 namespace {
 region::Store temp_store(const char* tag) {
     region::Store s;
-    const auto root = std::filesystem::temp_directory_path() / (std::string("vibe_region_test_") + tag);
+    const auto root = vibe::test::tmp_path(std::string("region_test_") + tag);      // (this process's own: test_tmp.h)
     std::error_code ec;
     std::filesystem::remove_all(root, ec);
     s.local_dir = (root / "assets").string();

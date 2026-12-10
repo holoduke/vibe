@@ -8,6 +8,7 @@
 #include "engine/place_roads.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include "test_tmp.h"
 
 #include <algorithm>
 #include <cmath>
@@ -152,7 +153,7 @@ TEST_CASE("place index: a package with `model` lines is streamed as one level; t
 
 TEST_CASE("place index: a folder's packed index gives the records its manifests give, texts and all", "[package][placeindex][packed]") {
     namespace fs = std::filesystem;
-    const fs::path dir = fs::temp_directory_path() / "vibe_test_packed_index";
+    const fs::path dir = vibe::test::tmp_path("packed_index");      // (this process's own: test_tmp.h)
     std::error_code ec;
     fs::remove_all(dir, ec);
     for (int i = 0; i < 3; ++i) {

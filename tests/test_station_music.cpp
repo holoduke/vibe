@@ -3,6 +3,7 @@
 #include "engine/station_music.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include "test_tmp.h"
 #include <catch2/catch_approx.hpp>
 
 #include <cmath>
@@ -79,7 +80,7 @@ TEST_CASE("a player with one record loops it without a gap; with none it is sile
 }
 
 TEST_CASE("the WAV reader takes mono 16 bit and refuses anything else", "[station-music]") {
-    const char* path = "test_station_music_tmp.wav";
+    const std::string path_s = vibe::test::tmp_path("station_music.wav").string(); const char* path = path_s.c_str();      // (this process's own: test_tmp.h)
     auto write = [&](int channels, int bits) {
         FILE* f = std::fopen(path, "wb");
         REQUIRE(f != nullptr);
