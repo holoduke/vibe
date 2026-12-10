@@ -62,6 +62,7 @@ namespace tricol { struct Mesh; }   // (game/tri_collision.h)
 namespace join_state { struct Extra; }   // (engine/net/join_state.h)
 enum class HudMode : int;          // (vk_engine/hud_mode.h)
 struct HudSet;
+struct PlayerSeat;                 // (vk_engine/state/player_seat.h)
 struct GlobeChartRef { globe::Chart c; };
 
 // Running totals of validation-layer warnings / errors observed during this
@@ -1367,6 +1368,29 @@ private:
     void      sleep_hud();                            // the prompt at a bed, the fade, the clock
     bool      sleep_flag() const;                     // (multiplayer.cpp) asleep: the others know (net::kFlagSleep)
     void      sleep_destroy();
+    // A SEAT (2026-12-10; vk_engine/player/seat.cpp, the rules: game/seat_choice.h, the interface: state/player_seat.h): E at a
+    // free chair, bar stool, sunbed or towel of the sites (the NPCs' seats) sits down on it / lies down; E, a movement key or a
+    // jump gets up again.
+    struct SeatState;
+    SeatState* seat_ = nullptr;
+public:
+    const PlayerSeat& player_seat() const;            // the player's own seat: what the body's clips and pose follow
+    // (the body's pose code, every frame it poses the player seated) the posed eye (world, between the eyes): the first-person
+    // camera follows it and the body stays drawn in first person. Without it the camera goes to game/seat_choice.h seated_eye
+    // and the standing body is not drawn in first person while he is down.
+    void      seat_pose_eye(glm::vec3 eye);
+private:
+    bool      seat_use();                             // E: sit down on the seat offered / get up again
+    void      seat_input(InputFrame& in, float dt);   // the keys while seated (any movement or a jump gets up; nothing moves him), the phases, the prompt's seat, the seats held for the players
+    bool      seat_busy() const;                      // on a seat, sitting down or getting up: the root is the seat's to move (no walking, no collisions)
+    void      seat_place_player();                    // (game_loop.cpp, each physics tick while seat_busy) the root where the seat's phases put it
+    bool      seat_view(glm::vec3& eye, glm::mat4& view, bool tps);      // (world_render.cpp) the eye low in the seat (first person) or an orbit round him (third)
+    void      seat_after_body();                      // (frame.cpp, after the player's body was posed) no standing body round a seated eye
+    void      seat_hud();                             // the prompt at a seat ("SIT" / "LIE DOWN"), "GET UP" while seated
+    void      seat_net(net::PlayerState& ls) const;   // (multiplayer.cpp) the seat into this player's state (protocol 53)
+    void      seat_destroy();
+    void      seat_get_up_(const char* why);          // the place he will stand at, the getting up begins
+    bool      seat_somebody_at_(glm::vec3 p, float r, float r_player) const;      // an NPC or another player on / at that place
     // Hand flashlight (F): replaces the weapon in the hand. The lamp lags a
     // little behind the view and bobs with the steps; the beam is a ray-
     // traced spot light (flashlight.cpp).
@@ -2853,6 +2877,7 @@ private:
     struct TalkState;
     TalkState* talk_ = nullptr;
     bool      talk_use();                                     // E: talk to the person looked at
+    bool      talk_offered() const;                           // the [E] TALK prompt shows now (player/seat.cpp: a talk takes the key before a seat)
     void      talk_input(InputFrame& in, float dt);           // the talk's keys; the game's are blanked while it runs
     void      talk_tick(float dt);                            // the dialogue, the camera's shots, what the person does
     bool      talk_player_speaking(float* energy = nullptr) const;   // (people/talk.cpp) the player is saying his line in a talk; energy 0 .. 1: his stress now (the eased jaw opening of his line's face curve)

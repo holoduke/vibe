@@ -6,7 +6,7 @@ reads (tests, measurements, opt-outs): `VIBE_X=1 build/vibe.exe`, or `VAR=val` a
 file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of them (search the name there).
 `tests/test_hooks.cpp` fails while this table and the code name different hooks.
 
-1167 hooks.
+1171 hooks.
 
 | Hook | Read in (`src/`) | What the code says | Told in `ARCHITECTURE.md` under |
 |---|---|---|---|
@@ -329,6 +329,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_LOG_SIGNALS` | `engine/vk_engine/places/signals.cpp` |  | Traffic lights at the airfield's mouth (item 20) |
 | `VIBE_LOG_SIGNS` | `engine/vk_engine/places/highway_furniture.cpp` |  | Highways: roads from a line (2026-11-22) |
 | `VIBE_LOG_SIREN` | `engine/vk_engine/people/vehicle_space_world.cpp` |  | One space for every vehicle: no vehicle passes through another (2026-12-01) |
+| `VIBE_LOG_SIT` | `engine/vk_engine/player/seat.cpp` | VIBE_LOG_SIT=1: sitting down, getting up, the stand place, the seats held for the players | The player on a seat: chairs, bar stools, sunbeds, towels (2026-12-10, agent "sit"; protocol 53) |
 | `VIBE_LOG_SLEEP` | `engine/vk_engine/player/sleep.cpp` | VIBE_LOG_SLEEP=1: say each phase of lying down, the night and getting up | People: shot bodies that flew, empty hands, a bed, the officer at a scene (2026-12-05, protocol 35) |
 | `VIBE_LOG_SMOKE` | `engine/vk_engine/car_smoke.cpp`, `engine/vk_engine/smoke_volume.cpp` |  | The station's life, round two (2026-11-25, v0.4.0) |
 | `VIBE_LOG_SOLVER` | `engine/vk_engine/water/water_solver.cpp` |  | The local shallow-water solver, its foam particles, spray (2026-11-26, evening) |
@@ -1084,8 +1085,11 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_TEST_SHOULDER` | `engine/vk_engine/player_body.cpp` | VIBE_TEST_SHOULDER=<frame>,<frame>..: the collarbones without their floor (as before 2026-12-10) until the first frame, with it until the next, and so on (be... | Shoulders at their height: the collarbones never sink to a held hand (2026-12-10, agent "shoulder") |
 | `VIBE_TEST_SIMPLE` | `engine/vk_engine/core/gfx_quality.cpp` |  | "Simplest shading": a measuring mode (2026-11-24) |
 | `VIBE_TEST_SIREN` | `engine/vk_engine/jeep.cpp`, `engine/vk_engine/npc_world.cpp` | tests: every police car's siren on, and it stays on | Sound in space (2026-11-25; car sound, fifth pass) |
+| `VIBE_TEST_SIT` | `engine/vk_engine/player/seat.cpp` | VIBE_TEST_SIT=<frame>[,<kind>[,<x>,<z>]]: the player is put by the nearest free seat (of that kind: chair, stool, sunbed, towel; nearest x, z when given) 400... | The player on a seat: chairs, bar stools, sunbeds, towels (2026-12-10, agent "sit"; protocol 53) |
 | `VIBE_TEST_SITE` | `engine/vk_engine.cpp` |  | Sites: the hand-made places (2026-11-22) |
 | `VIBE_TEST_SITE_HOP` | `engine/vk_engine/places/sites.cpp` |  | Sites: the hand-made places (2026-11-22) |
+| `VIBE_TEST_SIT_HOLD` | `engine/vk_engine/player/seat.cpp` | VIBE_TEST_SIT_HOLD=<frames>: with VIBE_TEST_SIT, he gets up that many frames after he is seated (300) | The player on a seat: chairs, bar stools, sunbeds, towels (2026-12-10, agent "sit"; protocol 53) |
+| `VIBE_TEST_SIT_SHOTS` | `engine/vk_engine/player/seat.cpp` | VIBE_TEST_SIT_SHOTS=<tag>: pictures build/trshot/sit_<tag>_NN_<what>.png of the test's sitting down and getting up (with the HUD) | The player on a seat: chairs, bar stools, sunbeds, towels (2026-12-10, agent "sit"; protocol 53) |
 | `VIBE_TEST_SIZE` | `engine/vk_engine.cpp`, `engine/vk_engine/core/descriptors.cpp`, `main.cpp` |  | Working on it |
 | `VIBE_TEST_SKY_JITTER` | `engine/vk_engine/render/frame.cpp` | VIBE_TEST_SKY_JITTER=1 puts the jitter back (to compare). | Working on it |
 | `VIBE_TEST_SLEEP` | `engine/vk_engine/player/sleep.cpp` | VIBE_TEST_SLEEP=<frame>: tests - beside the nearest bed, then lies down at that frame | People: shot bodies that flew, empty hands, a bed, the officer at a scene (2026-12-05, protocol 35) |

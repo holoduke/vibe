@@ -12674,3 +12674,45 @@ hero's hold from the front and the side; his own view ("the left hand lies flat 
   `[hold]`, `[stow]`, `[tablet]` (vibe_anim_tests), `[buildfit]`, `[fpbody]` (vibe_tests). Cost: the support hand's place is 13 x 2 x
   24 arm evaluations a frame for a body at level of detail 0 holding a rifle seen from outside, the elbow 48 + 28 twice
   (animator, drawn body): not measured in the game (a handful of armed bodies are near at a time).
+
+## The player on a seat: chairs, bar stools, sunbeds, towels (2026-12-10, agent "sit"; protocol 53)
+
+The owner: "the player can sit down on a beach sunbed (lying back) and on a normal chair or bar stool at the beach and the bar,
+with his own character". Split with the animation session: this side is the interaction and the game; the clips and the
+pose read one interface.
+
+- **The interface** (`vk_engine/state/player_seat.h`): `struct PlayerSeat { active, kind (0 chair, 1 stool, 2 sunbed,
+  3 towel), seat_pos, seat_yaw, phase, leaving, leave_phase }`, read with `VulkanEngine::player_seat()`; another player's
+  with `seat_from_net(MpAvatar::st)`. `seat_pos` follows the NPC world's convention for somebody seated (`npc::View::pos`
+  with `Pose::Sit`): the seat's top at the seat point - on a sunbed or a towel the point `lying::pose` takes. `phase` runs
+  0 -> 1 over 1.2 s (1.8 s onto a sunbed or a towel): the root moves over the first 60 %, turns to `seat_yaw` over 10 - 70 %,
+  the rest is the clip's sitting down; `leave_phase` 0 -> 1 over 1 s: the clip's standing up over the first 40 % (the root
+  stays), then the step to where he stands. The body's code that poses him seated calls `seat_pose_eye(eye)` every frame
+  with the posed eye: the first-person camera follows it; without it the camera goes to `seated_eye` and the standing body
+  is not drawn in first person while he is down (`seat_after_body`) - third person shows the standing body at the root.
+- **The seats are the NPCs'** (`npc::World::seat_list`): every `seat` line of the sites read - the beach's 34 sunbeds,
+  4 towels, 7 stools, 8 chairs, 6 benches, the station's booths, stools, chairs, picnic tables and benches, the mall's
+  chairs and benches, the airfield's and the office's sofas and waiting chairs. `game/seat_choice.h kind_of` says which
+  a player may use (no desks, guard seats, spotters' seats).
+- **The rules** (`game/seat_choice.h`, tests `[seat]`): `choose` - free, on this floor, within 1.5 m (1.9 m to a sunbed's
+  or a towel's seat point), roughly ahead (right by it any way); `seated_root` - a chair's and a stool's root 0.30 m in
+  front of the seat point, a sunbed's under it, on the floor he stood on; `stand_spot` - the first free of the places
+  round the seat (in front of a chair, behind a stool, beside a sunbed, then the other sides; last where he came from),
+  free meaning no collider in the body's box, no sand bank, no NPC or player within 0.55 m.
+- **The game** (`vk_engine/player/seat.cpp`): `seat_input` (after the talk's keys) - seated, a movement key (once all were
+  let go) or a jump gets him up, and nothing walks him; the phases; the seat offered. `seat_use` in the E chain after
+  `talk_use`: a talk at hand (`talk_offered`) takes the key first, and seated there is no talk (E gets him up). Each
+  physics tick while seated `seat_place_player` puts the root where the phases say (no `update_player`, no collisions)
+  and keeps the first-person look within 110 degrees of the seat's way (80 lying). `seat_view`: first person the eye,
+  lying a little up and forward (`settle_pitch`); third person an orbit round the head, 2.3 m, low (under a parasol's
+  canopy), short of what the physics and the static boxes put behind him. Weapons away while seated.
+- **Reservation** (`npc::World::set_player_seats`, the host's, every frame): the seat he sits on, the one offered while
+  he stands by it (under 1.5 m/s), and every seat another player's state says he sits on. `Place::user = kSeatPlayer`
+  (the `keep_stools` rule, one helper `clear_seat_`): whoever sits there gets up, whoever walks there thinks again, nobody
+  takes it; a stool kept for a talk is free for the player. `sane()` no longer counts the markers as agents.
+- **Network: protocol 53** (`net_state.h`): `PlayerState::seat` (0x80 on, 0x40 getting up, the kind), `seat_t` (phase or
+  leave_phase), the seat's point and yaw; `PackedState` 45 bytes (the point as 2 cm offsets from the body, the yaw in a
+  byte). Remote players' bodies (`multiplayer.cpp` posing) do not sit yet: the clips' session plugs `seat_from_net` in.
+- Hooks: `VIBE_TEST_SIT=<frame>[,<kind>[,<x>,<z>]]` (put by the nearest free seat 400 frames before, sits at that frame),
+  `VIBE_TEST_SIT_HOLD=<frames>` (gets up that long after he is seated), `VIBE_TEST_SIT_SHOTS=<tag>` (pictures
+  `build/trshot/sit_<tag>_NN_<what>.png`), `VIBE_LOG_SIT=1`.

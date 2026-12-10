@@ -105,13 +105,17 @@ VulkanEngine::FrameView VulkanEngine::compute_frame_view() {
     glm::vec3 bed_eye(0.0f); glm::mat4 bed_view(1.0f);
     const bool in_bed = sleep_view(bed_eye, bed_view);
     if (in_bed) { fv.view = bed_view; if (!tps_view) fv.eye_pos = bed_eye; }
+    // On a seat: first person the eye low in it (the posed head when there is one); third person an orbit round him - player/seat.cpp.
+    glm::vec3 seat_eye(0.0f); glm::mat4 seat_v(1.0f);
+    const bool on_seat = !in_bed && seat_view(seat_eye, seat_v, tps_view);
+    if (on_seat) { fv.view = seat_v; if (!tps_view) fv.eye_pos = seat_eye; }
     player_eye_drawn_ = fv.eye_pos;               // (the player's own eye, wherever the camera is)
     if (static const bool le = std::getenv("VIBE_LOG_EYE") != nullptr; le) {      // VIBE_LOG_EYE=1: every frame the eye as drawn (x, y), the body's lerped centre, the step ease and the feet's camera bob - stairs' smoothness (docs/ARCHITECTURE.md "Stairs")
         static float t = 0.0f; t += last_frame_dt_;
         log::infof("[eye] %llu %.4f x %.3f z %.3f eye %.4f body %.4f ease %.4f bob %.4f ground %d", static_cast<unsigned long long>(frame_number_), double(t),
                    double(fv.eye_pos.x), double(fv.eye_pos.z), double(fv.eye_pos.y), double(fv.render_pos.y), double(player_.step_smooth_offset), double(body_cam_bob_.y), int(player_.on_ground));
     }
-    if (tps_view) fv.eye_pos = in_bed ? bed_eye : tps_camera_pos();
+    if (tps_view) fv.eye_pos = in_bed ? bed_eye : on_seat ? seat_eye : tps_camera_pos();
     player_.position = saved;
     player_.step_smooth_offset = saved_ease;
     // From the air the far plane moves out (the near plane stays: the weapon in the hand).

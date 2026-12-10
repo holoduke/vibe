@@ -292,6 +292,7 @@ void VulkanEngine::pose_characters_for_frame() {
     current_frame_view_ = compute_frame_view();
     if (flashlight_on_) flash_pos_ = player_eye_drawn_ + flash_off_;   // ride on the interpolated eye (the camera's, except in third person: tps.cpp)
     { CPU_SCOPE("+pose-player"); update_player_body(last_frame_dt_); }
+    seat_after_body();                 // (player/seat.cpp: first person low in a seat with no seated pose - no standing body round the eye)
     { CPU_SCOPE("+pose-mp"); mp_pose_avatars(last_frame_dt_); }       // the other players (multiplayer)
     { CPU_SCOPE("+pose-npc"); npc_tick(last_frame_dt_); }            // the station's people and the traffic (npc_world.cpp)
     { CPU_SCOPE("+pose-corpses"); corpses_update(last_frame_dt_); }        // the fallen (ragdoll.cpp)

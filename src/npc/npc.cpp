@@ -826,13 +826,50 @@ int World::keep_stools(glm::vec3 at, float r, int except) {
         Place& s = w.seats[i];
         const bool in = r > 0.0f && s.kind == "stool" && std::abs(s.p.y - at.y) < 1.6f && glm::distance(glm::vec2(s.p.x, s.p.z), glm::vec2(at.x, at.z)) < r;
         if (!in) { if (s.user == Impl::kSeatKept) s.user = -1; continue; }
-        if (s.user < 0) { s.user = Impl::kSeatKept; continue; }
-        if (s.user >= int(w.agents.size()) || s.user == except || w.agents[size_t(s.user)].talk_hold) continue;
-        Agent& a = w.agents[size_t(s.user)];
-        if (a.kind != Kind::Person || a.seat != int(i) || a.tasks.empty() || a.act != 0) continue;      // (in the middle of sitting down or getting up: next time)
-        Task& t = a.tasks.back();
-        if (t.type == Sit && a.pose == Pose::Sit) { if (t.time > 0.0f) ++asked; t.time = 0.0f; }                   // (he gets up now, as he would have later - and his next seat is another)
-        else if (a.pose != Pose::Sit) { a.tasks.clear(); a.route.clear(); w.release(a); s.user = Impl::kSeatKept; ++asked; }      // (on his way to it: he thinks again)
+        asked += clear_seat_(i, Impl::kSeatKept, except);
+    }
+    return asked;
+}
+
+// Whoever of this world sits on seat i, or is on his way to it, is asked to leave it; a free seat is marked `marker` (nobody's:
+// taken for every choice). 1: somebody was asked by this call. (keep_stools, set_player_seats)
+int World::clear_seat_(size_t i, int marker, int except) {
+    Impl& w = *d_;
+    Place& s = w.seats[i];
+    if (s.user < 0) { s.user = marker; return 0; }
+    if (s.user >= int(w.agents.size()) || s.user == except || w.agents[size_t(s.user)].talk_hold) return 0;
+    Agent& a = w.agents[size_t(s.user)];
+    if (a.kind != Kind::Person || a.seat != int(i) || a.tasks.empty() || a.act != 0) return 0;      // (in the middle of sitting down or getting up: next time)
+    Task& t = a.tasks.back();
+    if (t.type == Sit && a.pose == Pose::Sit) { const int n = t.time > 0.0f ? 1 : 0; t.time = 0.0f; return n; }      // (he gets up now, as he would have later - and his next seat is another)
+    if (a.pose != Pose::Sit) { a.tasks.clear(); a.route.clear(); w.release(a); s.user = marker; return 1; }          // (on his way to it: he thinks again)
+    return 0;
+}
+
+// THE PLAYERS' SEATS (npc.h seat_list, set_player_seats).
+void World::seat_list(std::vector<SeatInfo>& out) const {
+    const Impl& w = *d_;
+    out.clear();
+    out.reserve(w.seats.size());
+    for (const Place& s : w.seats) {
+        SeatInfo i;
+        i.kind = s.kind; i.p = s.p; i.yaw = s.yaw;
+        i.taken = s.user >= 0 && s.user < int(w.agents.size());
+        i.player = s.user == Impl::kSeatPlayer;
+        out.push_back(std::move(i));
+    }
+}
+int World::set_player_seats(const std::vector<int>& held) {
+    Impl& w = *d_;
+    if (w.is_replica) return 0;
+    int asked = 0;
+    for (size_t i = 0; i < w.seats.size(); ++i) {
+        Place& s = w.seats[i];
+        const bool in = std::find(held.begin(), held.end(), int(i)) != held.end();
+        if (!in) { if (s.user == Impl::kSeatPlayer) s.user = -1; continue; }
+        if (s.user == Impl::kSeatPlayer) continue;
+        if (s.user == Impl::kSeatKept) { s.user = Impl::kSeatPlayer; continue; }      // (kept for a talk: the player's now)
+        asked += clear_seat_(i, Impl::kSeatPlayer, -1);
     }
     return asked;
 }
@@ -1163,7 +1200,7 @@ bool World::sane() const {
         if (a.kind == Kind::Car && a.bay >= 0 && w.bays[size_t(a.bay)].user != int(i)) return false;
     }
     std::vector<int> seen;
-    for (const Place& s : w.seats) if (s.user >= 0) { if (std::find(seen.begin(), seen.end(), s.user) != seen.end()) return false; seen.push_back(s.user); }
+    for (const Place& s : w.seats) if (s.user >= 0 && s.user < int(w.agents.size())) { if (std::find(seen.begin(), seen.end(), s.user) != seen.end()) return false; seen.push_back(s.user); }      // (a kept stool's or a player's seat is nobody's: several may be)
     return int(w.cur.size()) <= kMaxViews;
 }
 

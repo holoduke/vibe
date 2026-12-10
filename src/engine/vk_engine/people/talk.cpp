@@ -424,7 +424,7 @@ bool VulkanEngine::talk_use() {
     TalkState& T = *talk_;
     if (!T.loaded) talk_load(T);
     if (talk_active() || T.dialogs.empty() || state_ != State::Playing) return false;
-    if (jeep_driving() || jeep_ride_ >= 0 || pilot_flying() || car_entry_busy() || sleep_busy() || fly_mode_) return false;
+    if (jeep_driving() || jeep_ride_ >= 0 || pilot_flying() || car_entry_busy() || sleep_busy() || seat_busy() || fly_mode_) return false;      // (on a seat: E gets him up - player/seat.cpp)
     int di = -1;
     const int vi = talk_find(npc_views_, T.dialogs, player_.position - glm::vec3(0.0f, game::Player::kHalfExtents.y, 0.0f), player_.eye_position(), player_.forward(),
                              T.test_force ? 8.0f : kReach, !T.test_force, di);      // (the test hook: within 8 m, wherever he looks)
@@ -634,7 +634,7 @@ void VulkanEngine::talk_tick(float dt) {
         const glm::vec3 feet = player_.position - glm::vec3(0.0f, game::Player::kHalfExtents.y, 0.0f);
         bool keep = talk_active();
         int who = keep ? int(T.who) : -1;
-        if (!keep && state_ == State::Playing && !T.dialogs.empty() && !jeep_driving() && jeep_ride_ < 0 && !fly_mode_ && glm::length(glm::vec2(player_.velocity.x, player_.velocity.z)) < 1.0f) {
+        if (!keep && state_ == State::Playing && !T.dialogs.empty() && !jeep_driving() && jeep_ride_ < 0 && !fly_mode_ && !seat_busy() && glm::length(glm::vec2(player_.velocity.x, player_.velocity.z)) < 1.0f) {
             int di = -1;
             const int vi = talk_find(npc_views_, T.dialogs, feet, player_.eye_position(), player_.forward(), 3.0f, false, di);
             keep = vi >= 0;
@@ -1189,7 +1189,7 @@ void VulkanEngine::talk_hud() {
     ImFont* fb = font_hud_big_ ? font_hud_big_ : fs;
     if (!talk_active()) {
         // ---- the prompt (the doors' and the jukebox's look): within reach and looked at
-        if (T.dialogs.empty() || jeep_driving() || jeep_ride_ >= 0 || pilot_flying() || car_entry_busy() || sleep_busy() || fly_mode_) return;
+        if (T.dialogs.empty() || jeep_driving() || jeep_ride_ >= 0 || pilot_flying() || car_entry_busy() || sleep_busy() || seat_busy() || fly_mode_) return;
         int di = -1;
         const int vi = talk_find(npc_views_, T.dialogs, player_.position - glm::vec3(0.0f, game::Player::kHalfExtents.y, 0.0f), player_.eye_position(), player_.forward(), kReach, true, di);
         if (vi < 0) return;
@@ -1344,3 +1344,13 @@ float talk_world_duck() { return vibe::talk_world_duck_(); }
 void talk_lights_add() { vibe::talk_lights_add_(); }
 void talk_face_add(uint32_t person, float* w) { vibe::talk_face_add_(person, w); }
 bool talk_face_own(float* w) { return vibe::talk_face_own_(w); }
+
+namespace vibe {
+// The [E] TALK prompt shows now (talk_hud's test): player/seat.cpp offers no seat then - a talk takes the key first.
+bool VulkanEngine::talk_offered() const {
+    if (!talk_ || talk_->dialogs.empty() || talk_active() || state_ != State::Playing) return false;
+    if (jeep_driving() || jeep_ride_ >= 0 || pilot_flying() || car_entry_busy() || sleep_busy() || seat_busy() || fly_mode_) return false;
+    int di = -1;
+    return talk_find(npc_views_, talk_->dialogs, player_.position - glm::vec3(0.0f, game::Player::kHalfExtents.y, 0.0f), player_.eye_position(), player_.forward(), kReach, true, di) >= 0;
+}
+}  // namespace vibe

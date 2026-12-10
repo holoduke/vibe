@@ -75,7 +75,7 @@ void VulkanEngine::loop_handle_keys(InputFrame& in, float frame_dt) {
     // (the editor is a developer's since 2026-12-07: E only uses things unless editor_allowed - settings_types.h)
     const bool may_edit = editor_allowed(game_);
     if (!may_edit && terrain_edit_mode_) terrain_edit_mode_ = false;
-    if (edit_edge && state_ == State::Playing && !(!terrain_edit_mode_ && (sleep_use() || pilot_use() || talk_use() || spot_use() || jeep_use() || rocket_press_button() || stdet_use() || wdoor_use())) && may_edit) {
+    if (edit_edge && state_ == State::Playing && !(!terrain_edit_mode_ && (sleep_use() || pilot_use() || talk_use() || seat_use() || spot_use() || jeep_use() || rocket_press_button() || stdet_use() || wdoor_use())) && may_edit) {
         terrain_edit_mode_ = !terrain_edit_mode_;
         log::infof("[terrain] edit mode %s (E)",
                    terrain_edit_mode_ ? "ON" : "OFF");
@@ -92,7 +92,7 @@ void VulkanEngine::loop_handle_keys(InputFrame& in, float frame_dt) {
         static game::PadTapHold pad_next;            // (the controller's tap / hold; one player per machine)
         static bool prev_away = false, prev_next = false, prev_prev = false;
         const int pad = pad_next.step(in.weapon_next && in.using_pad, frame_dt);
-        if (state_ == State::Playing && !terrain_edit_mode_ && !sleep_busy()) {      // (edit mode: the number keys pick what to draw)
+        if (state_ == State::Playing && !terrain_edit_mode_ && !sleep_busy() && !seat_busy()) {      // (edit mode: the number keys pick what to draw; in a bed or on a seat: empty hands)
             game::WeaponChoice c{ weapon_, holstered_ };
             const game::WeaponChoice was = c;
             if (in.weapon1 && !prev_weapon_key_[0]) c = game::weapon_pick(c, 0);
@@ -327,7 +327,7 @@ void VulkanEngine::loop_weapons_and_edit(InputFrame& in, float frame_dt) {
             airstrike_click_ = false;
         } else if (!game_.weapons_enabled) {
             airstrike_click_ = false;            // game setting: player weapons off
-        } else if (holstered_ || sleep_busy()) {
+        } else if (holstered_ || sleep_busy() || seat_busy()) {
             airstrike_click_ = false;            // empty hands, or lying in a bed: nothing to fire (game/weapon_select.h)
             fire_cooldown_ = 0.0f;
         } else if (weapon_ == 1) {
@@ -390,7 +390,7 @@ void VulkanEngine::loop_simulate(InputFrame& in, float frame_dt) {
             pin.crawl = in.crawl;
             pin.aiming = body_aim_;
             pin.gravity = game_.gravity;
-            if (sleep_busy()) { pin.fwd = pin.back = pin.left = pin.right = pin.jump = pin.sprint = pin.crawl = false; pin.ax = pin.ay = 0.0f; }      // (in a bed: player/sleep.cpp)
+            if (sleep_busy() || seat_busy()) { pin.fwd = pin.back = pin.left = pin.right = pin.jump = pin.sprint = pin.crawl = false; pin.ax = pin.ay = 0.0f; }      // (in a bed: player/sleep.cpp; on a seat: player/seat.cpp)
             last_pin_ = pin;                 // (what the player wants: the animation's prediction reads it)
             // Water: how much of the 1.8 m body is under the surface.
             // Swimming starts once the water reaches the chest (the
@@ -463,6 +463,19 @@ void VulkanEngine::loop_simulate(InputFrame& in, float frame_dt) {
                 if (player_.position.y < gmin) { player_.position.y = gmin; player_.velocity.y = std::max(player_.velocity.y, 0.0f); }
                 player_.on_ground = false;
                 player_.crouch_factor = 0.0f;
+                if (physics_) { CPU_SCOPE("+physics"); physics_->step(kFixedDt); }
+                update_projectiles(kFixedDt);
+                update_particles(kFixedDt);
+                update_decals(kFixedDt);
+                physics_accumulator_ -= kFixedDt;
+                ++last_physics_ticks_;
+                continue;
+            }
+            if (seat_busy()) {
+                // On a seat (player/seat.cpp): the root is where sitting down or getting up puts it - no walking, no
+                // collisions (he is in the chair's box); the rest of the world steps as ever.
+                { CPU_SCOPE("tick-aabbs"); rebuild_tick_aabbs(); }
+                seat_place_player();
                 if (physics_) { CPU_SCOPE("+physics"); physics_->step(kFixedDt); }
                 update_projectiles(kFixedDt);
                 update_particles(kFixedDt);

@@ -400,6 +400,7 @@ struct World::Impl {
     int free_place(std::vector<Place>& v, const char* kind, bool random = true);
     void release(Agent& a);
     static constexpr int kSeatKept = 1 << 30;     // a Place::user that is nobody: the stool is kept free (World::keep_stools) - taken for every choice, nobody's own
+    static constexpr int kSeatPlayer = kSeatKept + 1;      // ... a player sits on it or is on his way to it (World::set_player_seats)
     glm::vec3 keep_at{0.0f}; float keep_r = 0.0f;
 
     // ---------------------------------------------------------------- people

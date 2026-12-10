@@ -355,6 +355,16 @@ public:
     // call moves the place or ends it (r = 0). The game calls it every frame while a talk runs, and while the player
     // stands still within reach of somebody he can talk to.
     int  keep_stools(glm::vec3 at, float r, int except = -1);      // (except: the one he talks to - a guest on a stool stays on it; returns how many were asked to leave a stool by this call)
+    // THE PLAYERS' SEATS (2026-12-10; vk_engine/player/seat.cpp, game/seat_choice.h): every seat of the sites read, as this
+    // world's people use them - a player sits on the same ones (no second list). `p`: the seat's top, `yaw` the way the seated
+    // face (a View's, seated). `taken`: an agent of this world sits on it or is on his way to it (the authority's knowledge - a
+    // replica's are all free: it asks its views); `player`: a player holds it (set_player_seats). A kept stool is free for a player.
+    struct SeatInfo { std::string kind; glm::vec3 p{0.0f}; float yaw = 0.0f; bool taken = false, player = false; };
+    void seat_list(std::vector<SeatInfo>& out) const;
+    // The seats the players sit on or are on their way to (indices of seat_list; the authority's, every frame): whoever of this
+    // world sits on one gets up now and finds another seat, whoever is on his way to one thinks again, nobody takes one (the
+    // keep_stools rule); a seat no longer listed is free again. Returns how many were asked to leave a seat by this call.
+    int  set_player_seats(const std::vector<int>& held);
     // IN A FIGHT (the authority's; 2026-12-10, npc/combat_ai.h, vk_engine/people/wanted_world.cpp): that person is the fight's -
     // he goes straight to `to` at `speed` m/s (0: stands; over the open land, round nothing solid: what stops him stops him),
     // crouched (Mood::Hide) or not, turned to `face` while he stands. on = false lets him go: he walks back to where the
@@ -514,6 +524,7 @@ public:
 private:
     struct Impl;
     Impl* d_;
+    int clear_seat_(size_t i, int marker, int except);      // (keep_stools, set_player_seats: whoever is on seat i or on his way to it leaves it)
     Source source_;
 };
 

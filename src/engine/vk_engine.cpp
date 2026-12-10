@@ -730,6 +730,7 @@ void VulkanEngine::run(const RunOptions& opts) {
         }
         { CPU_SCOPE("up-test-input"); loop_test_input(in, frame_dt, autodemo, headless, now, demo_start); }
         talk_input(in, frame_dt);                                     // (people/talk.cpp: a talk takes the keys - the choices, the next line, Esc)
+        { CPU_SCOPE("up-seat"); seat_input(in, frame_dt); }              // (player/seat.cpp: on a seat - the keys that get him up, the phases; the seat offered; the seats held for the players)
         { CPU_SCOPE("up-phys-stream"); phys_stream_tick(); }                // (world.cpp: the static world's cells where they are needed, before anything asks the physics)
         { CPU_SCOPE("up-jeep"); jeep_tick(in, frame_dt); }           // (jeep.cpp: the driver's controls, before the physics)
         minigame_drive(frame_dt);                                    // (places/race_game.cpp: a race car held on the grid, or driven by the crew)
@@ -1112,6 +1113,7 @@ void VulkanEngine::shutdown() {
     as_check_idle();      // (VIBE_CHECK_TLAS: nothing is in flight now - helpers.cpp)
     log::infof("VulkanEngine::shutdown() (device_lost=%d)",
                device_lost_ ? 1 : 0);
+    seat_destroy();
 
     // Each cleanup step is wrapped so a single failure can't propagate out
     // and abort the whole shutdown — leaving Vulkan / GLFW in a half-torn-

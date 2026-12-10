@@ -662,6 +662,7 @@ add_library(vibe_engine STATIC
     src/engine/vk_engine/render/ssdm.cpp
     src/engine/vk_engine/player/flashlight.cpp
     src/engine/vk_engine/player/sleep.cpp
+    src/engine/vk_engine/player/seat.cpp
     src/engine/vk_engine/player/aim_assist.cpp
     src/engine/vk_engine/player_body.cpp
     src/engine/vk_engine/people/ragdoll.cpp
