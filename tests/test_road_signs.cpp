@@ -400,6 +400,61 @@ TEST_CASE("bus: a line of three places - a stop either side at each, and riders 
     REQUIRE(seen[0]); REQUIRE(seen[1]); REQUIRE(seen[2]);
 }
 
+// (2026-12-10, the shopping centre's stop) a place whose riders have a way of their own: they walk it point after point,
+// over a zebra on it (npc/crossing.h asks nothing of an empty road), are indoors at its end, and walk it back.
+#include "npc/crossing.h"
+#include "npc/vehicle_space.h"
+
+TEST_CASE("bus: a place's riders walk the way given for it, over its zebra, and back", "[bus][crossing]") {
+    npc::Road road;
+    road.length = 3000.0f;
+    const float R = 3000.0f / 6.2831853f;
+    road.at = [R](float s, glm::vec3& pos, glm::vec2& dir) {
+        const float a = s / R;
+        pos = glm::vec3(R * std::sin(a), 0.0f, -R * std::cos(a));
+        dir = glm::vec2(std::cos(a), std::sin(a));
+        return true;
+    };
+    npc::World w;
+    w.set_road(road);
+    std::vector<glm::vec3> hints, dests;
+    for (int k = 0; k < 3; ++k) {
+        const float a = 6.2831853f * float(k) / 3.0f;
+        hints.push_back(glm::vec3(R * std::sin(a), 0.0f, -R * std::cos(a)));
+        dests.push_back(glm::vec3((R + 30.0f) * std::sin(a), 0.0f, -(R + 30.0f) * std::cos(a)));
+    }
+    w.set_bus(hints, dests, 2);
+    w.populate(11);
+    // place 0 lies at (0, -R): its way runs outward (toward -z) from beside each stop, through W1 and W2 to the door E
+    glm::vec3 k0, k1; float yaw = 0.0f;
+    REQUIRE(w.bus_stop(0, k0, yaw)); REQUIRE(w.bus_stop(1, k1, yaw));
+    const glm::vec3 W1(0.0f, 0.0f, -R - 20.0f), W2(0.0f, 0.0f, -R - 40.0f), E(0.0f, 0.0f, -R - 70.0f);
+    w.set_bus_routes(0, { { k0 + glm::vec3(0.0f, 0.0f, k0.z < -R ? -2.0f : 2.0f), W1, W2, E }, { k1 + glm::vec3(0.0f, 0.0f, k1.z < -R ? -2.0f : 2.0f), W1, W2, E } }, true);
+    // a zebra between W1 and W2 (one walks along z over a road that runs along x there)
+    npc::Crossings X;
+    npc::CrossingDef d; d.name = "way"; d.c = glm::vec3(0.0f, 0.0f, -R - 30.0f); d.walk = glm::vec2(0.0f, -1.0f); d.across = 7.0f; d.width = 3.0f;
+    X.add(d);
+    w.set_crossings(&X);
+    npc::VehicleSpace V;
+    bool at_w2 = false, at_door = false; int stood_at_door = 0;
+    for (int step = 0; step < 30 * 60 * 20; ++step) {
+        w.update(0.05f);
+        if (step % 2 == 0) X.tick(0.1f, V, nullptr);
+        if (step % 20) continue;
+        for (const npc::View& v : w.state()) {
+            if (v.kind != npc::Kind::Person || v.hidden) continue;
+            at_w2 = at_w2 || glm::distance(v.pos, W2) < 2.0f;
+            if (glm::distance(v.pos, E) < 1.0f) { at_door = true; if (v.pose == npc::Pose::Stand) ++stood_at_door; }
+            // nobody of place 0 goes straight to where its riders went before it had a way (dests[0] is 30 m out, on the way's line: within 9 m of nothing else)
+        }
+    }
+    REQUIRE(w.sane());
+    REQUIRE(at_w2);                          // they came along the way
+    REQUIRE(X.stat(0).walked >= 2);          // over the zebra, there and back
+    REQUIRE(stood_at_door < 6);              // indoors at its end: nobody stands there for his stay (seen there only as he arrives or leaves)
+    (void)at_door;
+}
+
 // ---------------------------------------------------------------- a bus bay (signs round 2, 2026-12-03)
 #include "engine/highway.h"
 

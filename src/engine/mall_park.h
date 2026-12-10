@@ -20,7 +20,9 @@ constexpr float kTop = 0.06f, kPlaza = 0.20f;
 inline int  bay_slot(float x) { return int(std::lround((std::abs(x) - kBay0) / kBayPitch)); }
 inline bool in_park(float x, float z) { return std::abs(x) < 70.0f && z > -73.0f && z < -16.0f; }
 // A commuter's bay / a bay kept free of the package's parked cars.
-inline bool bay_commuter(float x, float z) { return in_park(x, z) && bay_slot(x) % 5 == 2; }
+// (not the group nearest the aisle's mouth, slot 22: a car turning into a bay 7 m inside the mouth held the cars behind it
+//  out on the ring road - the first visitor's bay is 20 m in)
+inline bool bay_commuter(float x, float z) { return in_park(x, z) && bay_slot(x) % 5 == 2 && bay_slot(x) < 20; }
 // (... and the two outermost of a row: a car turning in over the end island swings past them)
 inline bool bay_reserved(float x, float z) { const int s = bay_slot(x) % 5; return in_park(x, z) && ((s >= 1 && s <= 3) || bay_slot(x) >= 23); }
 // The aisle a bay opens to (0..2), -1: none.

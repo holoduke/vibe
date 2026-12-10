@@ -1127,7 +1127,7 @@ void VulkanEngine::npc_set_ground() {
         //  shopping centre's on the coast road. Its riders go in at the centre's doors, by the pavement and the zebras:
         //  places/crossings.cpp mall_bus_routes. VIBE_NO_MALL_BUS=1: the bus does not stop there.)
         int mall_place = -1;
-        if (!std::getenv("VIBE_NO_MALL_BUS"))
+        if (!std::getenv("VIBE_NO_MALL_BUS"))      // VIBE_NO_MALL_BUS=1: the bus does not stop at the shopping centre (three places, as before)
             for (const highway::BusPlace& b : highway::bus_places()) {
                 const bool mall = b.id.find("mall") != std::string::npos || b.id == "coast";
                 const glm::vec3 mo = places::home().origin("mall", glm::vec3(0.0f));

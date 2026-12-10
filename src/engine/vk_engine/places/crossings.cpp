@@ -48,7 +48,7 @@ void crossings_setup() {
     CrossWorld& W = CW();
     if (W.tried) return;
     W.tried = true;
-    if (std::getenv("VIBE_NO_CROSSINGS")) return;
+    if (std::getenv("VIBE_NO_CROSSINGS")) return;      // VIBE_NO_CROSSINGS=1: no crossing is controlled - nobody waits at a kerb, no car is held for a walker
     npc::Crossings& X = srv_world().crossings;
     const npc::TrafficCentre& centre = srv_world().centre;
     auto junction_of = [&](const std::string& name) {
@@ -105,7 +105,7 @@ void crossings_report(float dt) {
     CrossWorld& W = CW();
     npc::Crossings& X = srv_world().crossings;
     if (X.count() == 0) return;
-    static const bool lg = std::getenv("VIBE_LOG_CROSSINGS") != nullptr;
+    static const bool lg = std::getenv("VIBE_LOG_CROSSINGS") != nullptr;      // VIBE_LOG_CROSSINGS=1: every 30 s a line per crossing that was used - walked over, cars held, the longest waits, stuck
     W.t_report += dt;
     if (W.t_report < 30.0f) return;
     const std::string r = X.report(W.t_report);
