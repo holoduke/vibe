@@ -35,6 +35,7 @@
 #include "game/physics.h"
 
 #include <memory>
+#include <span>
 
 namespace vibe::anim {
 
@@ -106,10 +107,29 @@ struct WeaponDef {
     // the hand (anim/arm_swivel.h; l_inline 0..1 how far, 0 = the old fixed pole), never higher than l_elbow_top over the
     // shoulder joint (m)
     float     l_inline = 1.0f, l_elbow_top = 0.0f;
+    // (2026-12-10, agent "guns2"; the owner: "The wrist for the machine gun is still wrong. Too much bent") THE HANDS TAKE THE
+    // FOREARM'S LINE as far as a grip lets a hand turn (character_animator.cpp arms rifle_hand): the support hand goes round
+    // the fore-end (l_roll, radians either way from l_palm) and points more along it or more across (its long axis
+    // l_along_min .. l_along_max radians from the bore toward the muzzle; l_follow 0..1 how much of it, 0: as before); the
+    // trigger hand turns on the pistol grip about its palm's normal (r_follow radians at most). The trigger elbow goes
+    // round like the support one (r_inline, r_elbow_top).
+    float     l_follow = 1.0f, l_roll = 0.75f, l_along_min = 0.70f, l_along_max = 1.60f;
+    float     l_roll_twist = 1.4f;           // radians the support hand goes round the fore-end further when the forearm's pronation would be outside a person's range (anim/arm_swivel.h)
+    float     r_follow = 0.35f, r_inline = 1.0f, r_elbow_top = 0.0f;
+    float     fp_follow = 1.0f;              // in the own view the hands turn on their grips this much of what they would (the shoulder does the rest; the hand keeps its look)
+    float     fp_elbow_under = 0.66f;        // the support elbow in the own view: under the eye's line by at least this much of its distance out (0.5625 is the picture's lower edge at 90 degrees across 16:9)
+    float     fp_pron_l = -50.0f, fp_pron_r = -10.0f;      // degrees: the forearms' pronation the own view's shoulder rule gives the support and the trigger arm (anim/arm_swivel.h arm_twist)
+    float     fp_shoulder_move = 0.30f;      // m: in the own view a rifle hand's shoulder joint may go this far to where the forearm lines up with the hand (0: not)
+    // (2026-12-10, agent "guns3": aimed through the sight - the owner's "under 25 degrees" - the support wrist was 24 - 30 on the
+    //  cast: the elbow held under a picture that is narrower then. Aimed the picture's lower edge is fp_aim_view of its distance
+    //  at the ready (world_render.cpp: the aimed view is 0.72 of the view's height), the support forearm turns further and the
+    //  shoulder joint may go further; blended by the own view's aim weight, ads.)
+    float     fp_aim_view = 0.72f, fp_pron_l_aimed = -55.0f, fp_shoulder_move_aimed = 0.40f;
     float     finger_r = 0.011f;     // half a finger's thickness: the support fingers close until they are this far off the fore-end
     // (2026-12-10, grip4) how the support fingers curl round it: the knuckle, middle and last joint's bends per unit of the one
     // curl that closes each finger until it touches (anim/finger_wrap.h; radians)
     glm::vec3 wrap_share{1.10f, 1.00f, 0.50f};
+    float     wrap_across = 1.05f, wrap_fan = 0.42f;      // radians: the support fingers point this far off the bore, turned at the knuckles by at most wrap_fan when the hand lies more along it (character_animator.cpp arms)
     // The right hand on a pistol grip: three fingers wrapped, tighter towards the little finger
     // (it has the least to go round); the index finger laid on the trigger, hardly bent; the
     // thumb round the other side, pointing forward.
@@ -121,7 +141,7 @@ struct WeaponDef {
     //  the thumb's first bone then laid along the fore-end toward the muzzle: l_thumb, character_animator.cpp arms)
     HandPose  pose_l{ { { 0.50f, 1.20f, 0.70f }, { 0.58f, 1.28f, 0.78f }, { 0.64f, 1.30f, 0.80f }, { 0.72f, 1.34f, 0.84f } },
                       { 0.05f, 0.0f, 0.03f, 0.07f }, { 0.22f, 0.10f, 0.22f } };
-    glm::vec3 l_thumb{0.08f, 0.10f, -1.0f};                // the support hand's thumb: along the fore-end's near (left) side toward the muzzle, a little in toward it and up (weapon frame)
+    glm::vec3 l_thumb{0.10f, 0.35f, -1.0f};                // the support hand's thumb: along the fore-end's near (left) side toward the muzzle, in toward it and up over its shoulder - a clamp, not a thumb laid alongside (weapon frame; 0.08, 0.10 until 2026-12-10, guns3: "not really having a strong grip")
     glm::vec3 muzzle{0.18f, -0.18f, -0.72f};
     glm::vec3 butt{0.172f, -0.175f, 0.03f};                // the end of the stock (weapon frame)
     glm::vec3 shoulder_offset{-0.035f, 0.020f, -0.07f};    // where the butt sits from the right shoulder joint (aim frame: +x right, -z forward)
@@ -159,6 +179,10 @@ struct WeaponDef {
     float     carry_yaw = 0.62f, carry_pitch = -0.58f, carry_roll = 0.35f;   // radians: left, down (-), cant
     glm::vec3 carry_shift{-0.03f, -0.30f, -0.10f};      // aim frame, added to shoulder_offset (+x right, +y up, -z forward)
     glm::vec3 tablet_centre{0.155f, -0.165f, -0.40f};   // the tablet in the weapon frame (as drawn)
+    // the tablet hand's thumb turned about the hand's long axis (radians; + away from the palm side, under the tablet) and bent in
+    // (2026-12-10, guns3: it stood 3.5 cm up through the screen - "fingertip blobs on its screen with no hand"; test "[tablet]")
+    float     tablet_thumb = 1.1f, tablet_thumb_bend = 0.0f;      // (test [tablet]: with tablet_roll -0.45, 1.0 and up keeps every joint and tip under the screen; 0 stood 2.3 cm through it)
+    float     tablet_roll = -0.45f;   // radians the tablet hand is turned about its long axis: its forearm's pronation -80, in a person's range (guns3: -104 measured with 0, palm straight up)
     glm::vec3 tablet_chest{0.10f, -0.20f, -0.30f};      // ... and from the neck joint when seen from outside (model axes)
 };
 const WeaponDef& default_rifle();
@@ -261,6 +285,15 @@ struct AnimTuning {
     float air_sway = 1.0f;               // movement of the limbs through a long fall
     bool  shoulder_weapon = true;        // seen from outside, the rifle's butt is in the shoulder (off: where the player's own view has it)
     float clav_drop_max = 0.05f;         // radians a collarbone may sink under the pose's own when a reach turns it (anim/shoulder_girdle.h kMaxDrop; < 0: no floor, as before 2026-12-10)
+    // THE GUN COMES TO THE ARMS (2026-12-10, agent "guns2"; character_animator.cpp arms): seen from outside a rifle whose grips
+    // the drawn body's arms (in.body_rest) cannot hold is turned about its butt (gun_turn_max radians at most) and moved
+    // (gun_move_max m) toward the shoulder that is short; an arm counts as reaching to gun_arm_reach of its length; a
+    // trigger hand nearer its own shoulder than gun_near (m) pushes the gun out. false: the gun where the butt's anchor puts it.
+    float stow_halflife = 0.07f;         // seconds (a spring: there in about 0.3 s)
+    bool  gun_to_arms = true;
+    float gun_turn_max = 0.25f, gun_move_max = 0.12f, gun_arm_reach = 0.90f, gun_near = 0.16f;
+    float gun_slide = 0.05f, gun_girdle = 0.02f;      // (m: what the support hand's slide back along the fore-end and the shoulder's coming forward are counted on for before the gun turns)
+    float gun_halflife = 0.10f;          // seconds: the gun's move and turn toward the arms, eased
     bool  stride_warp = true, orient_warp = true, foot_ik = true, foot_lock = true, hand_ik = true;
 };
 
@@ -384,6 +417,10 @@ struct CharacterAnimationInput {
     // walked along its path). action_warp_full: the hips are at action_hips for the whole
     // clip, not carried there over it (somebody who sits, eating: every loop on the seat).
     bool      action_in_place = false, action_warp_full = false;
+    // ON A STOOL (2026-12-10, agent "guns3"): the seat is higher than the clip's own (the bar clips were made on a stool 0.52 m
+    // high, the game's are 0.75 - 0.78): the feet go up with the hips - onto the stool's ring - instead of staying on the floor.
+    // Held on the floor, a leg 0.23 m short ran straight down to it: the guest stood at the counter (the owner's tour).
+    bool      action_feet_up = false;
     glm::vec3 action_hips{0.0f};
     // Something worth a look (another player), model space; the head turns to it now and then
     // while the character is not aiming. `variation` makes two characters not move in step.
@@ -464,6 +501,15 @@ struct CharacterAnimationInput {
     // or keeps in the lap is left as it is (eased by its height and how far in front it is).
     uint8_t   rest_hands = 0;
     float     rest_top = 1.0f, rest_edge = 0.45f, rest_reach = 0.16f, rest_wrist_up = 0.035f;
+    // THE BODY THE POSE IS DRAWN ON (2026-12-10, agent "guns2"): its joints at rest, in the canonical skeleton's order and
+    // units (the engine's build joints; empty: the canonical skeleton itself). The arms' reach to what is held is this
+    // body's - its shoulder joints where its own collarbones put them, its own arm lengths and palm: the held gun is
+    // brought to where THESE arms hold it (character_animator.cpp arms "THE GUN COMES TO THE ARMS").
+    std::span<const glm::vec3> body_rest;
+    // STOWED (2026-12-10, agent "guns2"): what is held is not in use - a talk, a shop. Seen from outside the rifle hangs at the
+    // right side in the trigger hand, its muzzle to the ground, the support arm free (as the clip has it); in the player's
+    // own view it goes down out of the picture. Eased (AnimTuning::stow_halflife).
+    bool      stow = false;
     bool      first_person = false;
     bool      teleported = false;        // position jumped: drop every world-space memory
     // THE FRAME MOVED (2026-12-02): the caller placed the model somewhere else than it would have by the motion
@@ -489,6 +535,7 @@ struct AnimDebug {
     float anim_speed = 0.0f, speed = 0.0f, inertial_energy = 0.0f, pelvis_offset = 0.0f;
     bool  contact[2]{}, locked[2]{};
     glm::vec3 foot_target[2]{}, hand_target[2]{};      // model space
+    glm::vec3 grip_point[2]{};      // model space: where each held hand's palm centre belongs on what it holds (the support hand's as slid along the fore-end); a free hand: its wrist
     float clav_e0[2]{};       // each collarbone's elevation (radians, model space) as the pose had it before the arms' reach (anim/shoulder_girdle.h)
     float recoil = 0.0f, reload = 0.0f, equip = 0.0f;
     int   lod = 0;
@@ -595,8 +642,21 @@ public:
     // of other finger lengths closes its own on it as drawn (engine/build_fit.h wrap_fingers; 2026-12-10, grip4)
     const wrap::Cyl& support_wrap() const { return wrap_cyl_; }
     float support_wrap_weight() const { return wrap_w_; }
+    // How far each arm's elbow is to be put where the forearm lines up with the held hand (0: not; a rifle's hands), and how
+    // high over the shoulder joint it may go (m): the drawn body does it again on its own arm (engine/build_fit.h inline_elbow).
+    float arm_inline(int side) const { return inline_w_[side & 1]; }
+    float arm_inline_top(int side) const { return inline_top_[side & 1]; }
 private:
     float grip_pin_[2] = { 0.0f, 0.0f };      // (the hand on the held weapon / torch / tablet: character_animator.cpp)
+    float inline_w_[2] = { 0.0f, 0.0f }, inline_top_[2] = { 0.0f, 0.0f };
+    float stow_w_ = 0.0f, stow_v_ = 0.0f;     // (the weapon stowed, eased: in.stow)
+    float l_roll_s_ = 0.0f, l_roll_v_ = 0.0f; bool l_roll_init_ = false;      // (the support hand's place round the fore-end, eased: arms())
+    glm::vec3 gun_mov_s_{0.0f}, gun_mov_v_{0.0f}, gun_rot_s_{0.0f}, gun_rot_v_{0.0f}; bool gun_init_ = false;      // (the gun brought to the arms, eased: arms())
+    glm::vec3 pole_prev_[2]{}; bool pole_prev_ok_[2] = { false, false };      // (each rifle arm's elbow side last frame: arm_pole's hint)
+    std::vector<int> left_arm_;              // (the joints from the left collarbone down: given back to the clip while stowed)
+public:
+    float stow_weight() const { return stow_w_; }
+private:
     wrap::Cyl wrap_cyl_{};
     float     wrap_w_ = 0.0f;
     void rotate_in_model(int joint, const glm::quat& q);              // turns a joint about model axes (local pose)

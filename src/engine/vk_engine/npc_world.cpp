@@ -2404,6 +2404,7 @@ void VulkanEngine::npc_pose(float dt) {
         if (run) s.move |= net::kMoveSprint;
         anim::CharacterAnimationInput in;
         net::RemoteFrame rf = net::remote_animation_input(s, in, 1.0f);      // (the model's own size: theirs is their look's - not a player's soldier)
+        in.body_rest = people_ ? people_->rest_of(a.build) : std::span<const glm::vec3>();      // (what he holds is held by HIS arms: character_animator.cpp arms "THE GUN COMES TO THE ARMS")
         // (the soldiers on the run carry their rifles - only they: running is not being armed. A paramedic
         //  running to somebody wounded - npc/medic.h - had a rifle in his hands, 2026-12-01: the rifle went
         //  with the pose, not with who it is)
@@ -2640,6 +2641,9 @@ void VulkanEngine::npc_pose(float dt) {
                 // The counter's edge is 0.47 m in front of the stool's middle: on the middle, the
                 // clips' hands reached it only with the arms out straight. Somebody at a bar sits on the
                 // front of the stool (8 cm: the seat's radius is 19), leaning in.
+                // (a stool is 0.23 m higher than the bar clips' own: the feet go up with the hips, onto its ring - character_animator.h
+                //  action_feet_up; 2026-12-10, guns3: held on the floor, the legs ran straight down to it - "stands hunched ... no stool")
+                if (v.style == 1) in.action_feet_up = true;
                 if (v.style == 1) {
                     const glm::vec3 e = glm::vec3(glm::inverse(rf.model) * glm::vec4(v.aim, 1.0f));
                     if (-e.z > 0.25f && -e.z < 0.9f && v.aim.y > v.pos.y + 0.12f) {
@@ -3114,7 +3118,11 @@ void VulkanEngine::npc_pose(float dt) {
                 // a bar stool (npc.h kSeatHeightCm: 0.75 m; 0.19 m round): its seat and its post - feet tucked back on its ring
                 // are fine, a shin through the post is not; the counter's top and its front panel 0.22 m in under it (the knees
                 // go under the overhang); `aim` is the counter's near edge at its top
-                to.box(lw, v.pos - up * 0.05f, glm::vec3(0.16f, 0.025f, 0.16f), right, up, -fwd, lb::kLegs);
+                // (2026-12-10, agent "guns2": the seat's own disc is no longer a thing the LEGS are pushed out of. The hips are put 10 cm
+                //  over the seat's top, so the thighs - 8 - 9 cm thick, more in trousers - lie IN that disc by a centimetre or
+                //  two wherever they cross it, and the guard sent them out of it the short way: forward and down, the legs
+                //  hanging straight in front of the stool, the body "standing at the counter" (the owner's tour: a diner guest
+                //  "stands hunched ... no stool", a beach bar guest's "legs hang straight"). A seat holds the thighs; the post stays.)
                 to.box(lw, v.pos - up * 0.42f, glm::vec3(0.04f, 0.33f, 0.04f), right, up, -fwd, lb::kLegs);
                 if (in.rest_hands) {
                     const glm::vec3 e = v.aim;
@@ -3126,7 +3134,7 @@ void VulkanEngine::npc_pose(float dt) {
             } else if (loop_seat && (v.style == 2 || v.style == 3)) {
                 // at a table: the places do not say where its edge is - a diner's table (0.75 m high, its near edge a
                 // forearm in front of the seat: 0.32 m) is taken; only its top (the hands, the knees under it)
-                to.box(lw, v.pos - up * 0.05f, glm::vec3(0.19f, 0.025f, 0.19f), right, up, -fwd, lb::kLegs);      // (the chair's seat)
+                to.box(lw, v.pos - up * 0.11f, glm::vec3(0.19f, 0.025f, 0.19f), right, up, -fwd, lb::kLegs);      // (the chair's seat - 6 cm lower since guns2: the thighs lie ON a seat, they are not pushed out of its top)
                 to.box(lw, v.pos + fwd * 0.67f + up * 0.275f, glm::vec3(0.6f, 0.025f, 0.35f), right, up, -fwd, lb::kArms | lb::kLegs | lb::kTop);
             } else if (at_desk) {
                 // the desk under the keyboard (`aim`: the middle of its top), its edge a hand in front of it
@@ -3152,7 +3160,7 @@ void VulkanEngine::npc_pose(float dt) {
                 if (ahead > 0.1f && ahead < 0.6f && over > 0.8f && over < 1.3f)
                     to.box(lw, v.aim + fwd * 0.30f - up * half_h, glm::vec3(1.2f, half_h, 0.30f), right, up, -fwd, lb::kArms | lb::kTop);
             } else if (loop_seat || (a.seated && !at_desk)) {
-                to.box(lw, v.pos - up * 0.05f, glm::vec3(0.19f, 0.025f, 0.19f), right, up, -fwd, lb::kLegs);     // (a chair's seat, under the thighs)
+                to.box(lw, v.pos - up * 0.11f, glm::vec3(0.19f, 0.025f, 0.19f), right, up, -fwd, lb::kLegs);     // (a chair's seat, under the thighs - 6 cm lower since guns2, as at a table)
             }
         }
         posed.push_back({ &a, in, rf, skip, near_[k].view, near_[k].car < 0, lw });
@@ -3177,7 +3185,11 @@ void VulkanEngine::npc_pose(float dt) {
                 glm::mat4 bedm(1.0f);
                 const npc::View* lv = r.view >= 0 && size_t(r.view) < npc_views_.size() ? &npc_views_[size_t(r.view)] : nullptr;
                 static const bool kLy = std::getenv("VIBE_LOG_LYING") != nullptr;      // VIBE_LOG_LYING=1: who lies on a sunbed or a towel near the eye, every 300 frames - the elbows and wrists after each step of the drawn pose, in the bed's frame (right, up, toward the feet)
-                if (kLy && lv && lv->pose == npc::Pose::Sit && (lv->style == 5 || lv->style == 6) && a.lod <= 1 && frame_number_ % 300 == 0) {
+                // (2026-12-10, guns3: and who sits on a stool or a chair - styles 1 - 3 - with the clip played and the legs)
+                if (kLy && lv && lv->pose == npc::Pose::Sit && (lv->style == 5 || lv->style == 6 || (lv->style >= 1 && lv->style <= 3)) && a.lod <= 1 && frame_number_ % 300 == 0) {
+                    if (lv->style <= 3)
+                        log::infof("[lying] seat: body %u style %d clip %s warp %d full %d seated %d act %d", a.id, int(lv->style), r.in.action_clip >= 0 ? anim_set_.runtime->clip(r.in.action_clip).name.c_str() : "-",
+                                   int(r.in.action_warp), int(r.in.action_warp_full), int(r.in.seated), int(lv->act));
                     const PersonLook L = people_look(a.person, a.dress);
                     const glm::vec3 rt(std::cos(lv->yaw), 0.0f, std::sin(lv->yaw)), fw(std::sin(lv->yaw), 0.0f, -std::cos(lv->yaw));
                     const glm::mat4 bed(glm::vec4(rt, 0.0f), glm::vec4(0, 1, 0, 0), glm::vec4(fw, 0.0f), glm::vec4(lv->pos, 1.0f));
@@ -3256,6 +3268,28 @@ void VulkanEngine::npc_pose(float dt) {
             //  theirs drawn at the view, level at the eye, while the hands were elsewhere)
             a.weapon_offset = a.animator->weapon_offset();
             a.fire_offset = a.animator->weapon_fire_offset();
+            // THE GUN WHERE THE DRAWN BODY'S HANDS ARE (2026-12-10, agent "guns2"; the owner's tour: every guard's rifle hung in
+            // front of the body, the left hand open beside it). Two causes here, besides the arms' reach (the animator):
+            //   (1) a person's body is drawn at his look's own size about the feet (people_look: height / width, 0.87 - 1.05; a
+            //       MetaHuman by his eye height) - the gun was drawn at the model's size 1: at chest height the hands were up to
+            //       15 cm above or under their grips;
+            //   (2) the gun is drawn at view_inv x weapon_offset, the view frame being the agent's own pitch (0 on patrol)
+            //       while the animator made the offset for the pitch the pose was given (the upright posture's 8 degrees):
+            //       the gun was turned 8 degrees about the eye away from the hands.
+            // Now the offset is made from the animator's weapon frame in MODEL space, put where the drawn body has it: the point
+            // between the two grips scaled with the body, the gun itself at its own size and turn.
+            if (!a.unarmed) {
+                const PersonLook L = people_look(a.person, a.dress);
+                const glm::mat4 Wm = a.animator->weapon_frame();
+                const anim::WeaponDef& wd = a.animator->weapon;
+                const glm::vec3 mid = 0.5f * (wd.grip_r + wd.grip_l);
+                const glm::vec3 pm(Wm * glm::vec4(mid, 1.0f));
+                glm::mat4 Ww = r.rf.model * Wm;
+                Ww[3] += glm::vec4(glm::vec3(r.rf.model * glm::vec4(pm * glm::vec3(L.width, L.height, L.width), 1.0f)) - glm::vec3(Ww * glm::vec4(mid, 1.0f)), 0.0f);
+                const glm::mat4 off = glm::inverse(r.rf.view_inv) * Ww;
+                a.fire_offset = off * glm::inverse(a.weapon_offset) * a.fire_offset;
+                a.weapon_offset = off;
+            }
             // VIBE_LOG_NPC_ARMS=<metres>: somebody standing within that distance whose hands move fast
             // against the chest (over 0.6 m/s - an arm swung, a wave) says so, with what plays then: the
             // clip, the second clip, the gesture. To find what makes the arms of people who wait wave.

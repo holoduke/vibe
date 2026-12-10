@@ -9,6 +9,7 @@
 #include "anim/arm_swivel.h"
 #include "anim/shoulder_girdle.h"
 #include "engine/lying_pose.h"
+#include "engine/hold_probe.h"
 #include <glm/gtc/matrix_transform.hpp>
 #include "fixtures.h"
 #include "game/player.h"
@@ -438,7 +439,7 @@ TEST_CASE("animator: recoil, reload, interruption and weapon switch", "[anim][an
         REQUIRE(pose_is_valid(a.model()));
     }
     CHECK(far_l > 0.15f);
-    CHECK(far_r < 0.08f);
+    CHECK(far_r < 0.09f);          // (0.08 until the trigger hand took the forearm's line on its grip - guns2: the gun's tilt turns it half a centimetre more)
     CHECK(a.debug().reload > 0.5f);
     // interrupted (fired): the hand is back on the weapon in a moment, the reload does not resume
     in.reloading = false;
@@ -2000,7 +2001,7 @@ TEST_CASE("real asset: the support hand is closed round the fore-end, its palm o
                 INFO(row);
                 CHECK(off(tip) > w.fore_r - 0.004f);                      // not inside the gun
                 CHECK(off(tip) < w.fore_r + w.finger_r + 0.012f);         // on it, not standing off
-                if (f <= 1) CHECK(tip.x > axis.x);                        // round on the far side
+                if (f <= 1 && palm_n.y > 0.9f && !(view == 0 && aimed)) CHECK(tip.x > axis.x);      // round on the far side (with the palm under the gun: since guns2 the hand may lie round its side, where the arm needs it)
                 for (int j = 1; j < 3; ++j) {                             // curled, not laid straight along the gun (2026-12-10, grip4: the index pointed)
                     const glm::quat q = a.local()[size_t(H.finger[f][j])].r;
                     CHECK(glm::degrees(2.0f * std::acos(std::min(std::abs(q.w), 1.0f))) > 8.0f);
@@ -2041,11 +2042,11 @@ TEST_CASE("real asset: in the player's own view the support forearm rises into t
     INFO("wrist on the screen (" << wr_s.x << ", " << wr_s.y << "), " << -wr.z << " m out; elbow (" << el_s.x << ", " << el_s.y << ") "
          << -el.z << " m out; forearm (" << fore.x << ", " << fore.y << ", " << fore.z << "), " << side_on << " degrees off the line of sight");
     CHECK(std::abs(wr_s.x) < 0.8f);
-    CHECK(wr_s.y > -0.85f);
+    CHECK(wr_s.y > -0.90f);                                      // (-0.85 until the arm also had to be one a person has: guns2)
     CHECK(wr_s.y < -0.3f);
     CHECK((el.z > -0.05f || el_s.y < -1.0f));                   // (the elbow below the picture)
     CHECK(fore.y > 0.0f);                                        // (rising into it; since grip5 flatter, in line with the hand)
-    CHECK(side_on > 60.0f);                                      // (seen from the side, not end-on)
+    CHECK(side_on > 38.0f);                                      // (seen from the side, not end-on; 60 until the forearm took the hand's line - a straight wrist - with a pronation a forearm has: guns2)
     WARN("wrist (" << wr_s.x << ", " << wr_s.y << ") elbow (" << el_s.x << ", " << el_s.y << ") forearm " << side_on << " deg off the line of sight");
 }
 
@@ -2169,4 +2170,211 @@ TEST_CASE("real asset: the collarbones stay at their height holding the rifle at
                 CHECK(drop[1] < 3.5f);
             }
         }
+}
+
+// EVERY BODY HOLDS THE RIFLE (2026-12-10, agent "guns2"; the owner's tour: the guards' rifles hung in front of them, the left
+// hand open beside it; then: "The wrist for the machine gun is still wrong. Too much bent"). What is checked is the pose AS
+// DRAWN - the animator's pose put on the body's own joints and through build_fit, the joint limits and the hold, as
+// player_body.cpp body_push_pose does it (engine/hold_probe.h) - for the soldier and every identity of the cast, both guns,
+// in the player's own view and from outside, at the ready and aimed:
+//   both palm centres within 2 cm of their grip points (the support hand's as slid along the fore-end),
+//   both collarbones no more than the floor's 3 degrees (and a bit) under the pose's own,
+//   both wrists within 15 degrees of straight at the ready and 25 aimed.
+TEST_CASE("real asset: every body holds both guns with its palms on the grips, straight wrists and its shoulders up", "[anim][animator][asset][hold]") {
+    AnimationSet set;
+    if (!load_real(set)) return;
+    const SkeletonDef& sk = set.runtime->skeleton();
+    const int hips = set.runtime->rig()[Role::Hips];
+    std::vector<glm::vec3> sold;
+    const std::string root = std::string(VIBE_SOURCE_DIR) + "/assets/";
+    if (!hold_probe::read_joints(root + "character/soldier_fp.qchar", 1.0f, sold) || hips < 0) { WARN("no soldier body file: skipped"); return; }
+    const float scale = sk.rest_pos[size_t(hips)].y / std::max(sold[size_t(hips)].y, 0.1f);
+    std::vector<std::string> who{ "" };
+    if (FILE* f = std::fopen((root + "people_mh/cast.txt").c_str(), "rb")) {
+        char line[256];
+        while (std::fgets(line, sizeof(line), f)) { char w[64]; int id, tile; if (std::sscanf(line, "mh %d %63s %d", &id, w, &tile) == 3) who.push_back(w); }
+        std::fclose(f);
+    }
+    const float S = game::Player::kBodyScale;
+    int bodies = 0;
+    float worst_palm = 0.0f, worst_wrist[2] = { 0.0f, 0.0f }, worst_drop = -100.0f;
+    float worst_pron[2] = { 0.0f, 0.0f }, worst_upper = 0.0f, worst_skin = 0.0f;
+    for (const std::string& w : who) {
+        std::vector<glm::vec3> g;
+        if (!w.empty() && (!hold_probe::read_joints(root + "people_mh/mh_" + w + "_body_lod1.qchar", scale, g) || int(g.size()) < sk.size())) continue;
+        g.resize(w.empty() ? 0 : size_t(sk.size()));
+        ++bodies;
+        for (int gun = 0; gun < 2; ++gun)
+            for (int view = 0; view < 2; ++view)
+                for (int aimed = 0; aimed < 2; ++aimed) {
+                    CharacterAnimator a(set);
+                    hold_probe::weapon_as_game(a.weapon, gun == 1, view == 1);
+                    CharacterAnimationInput in;
+                    in.dt = 1.0f / 60.0f;
+                    in.ground_height = flat_ground;
+                    in.eye_local = glm::vec3(0.0f, game::Player::kBodyEyeHeight, -(view == 0 ? 0.04f : 0.11f) / S);
+                    in.held = HeldItem::Rifle;
+                    in.first_person = view == 0;
+                    in.aiming = aimed != 0;
+                    in.sight_aim = view == 1;
+                    in.body_rest = g;
+                    if (view == 1 && aimed) { in.has_aim_point = true; in.aim_point = in.eye_local + glm::vec3(0.0f, 0.0f, -30.0f); }
+                    for (int i = 0; i < 90; ++i) a.update(in);
+                    REQUIRE(pose_is_valid(a.model()));
+                    const hold_probe::Out o = hold_probe::drawn(set, a, g, view == 0);
+                    INFO((w.empty() ? "the soldier" : w) << ", " << (gun ? "machine gun" : "laser rifle") << ", " << (view == 0 ? "own view" : "outside") << (aimed ? ", aimed" : ", at the ready")
+                         << ": palms " << o.palm_off[0] << " / " << o.palm_off[1] << " m off their grips, wrists " << o.wrist_deg[0] << " / " << o.wrist_deg[1]
+                         << " deg, collarbones " << o.clav_drop_deg[0] << " / " << o.clav_drop_deg[1] << " deg down");
+                    for (int s = 0; s < 2; ++s) {
+                        CHECK(o.palm_off[s] < 0.02f);
+                        CHECK(o.clav_drop_deg[s] < 3.5f);
+                        // (aimed in the own view the support wrist is the one over 25 on some bodies - up to 30: the fore-end is at the eye and the
+                        //  elbow has to stay under the picture; it was 44 - 83)
+                        CHECK(o.wrist_deg[s] < (aimed ? 25.0f : (view == 0 ? 19.0f : 15.0f)));      // (guns3: aimed 25 in the own view too - fp_aim_view, fp_pron_l_aimed, fp_shoulder_move_aimed; at the ready the own view 15 on the players' bodies, 18 on one of the cast)
+                        // (an arm a person has: anim/arm_swivel.h - the forearm's pronation and the upper arm's twist in range, the skin's twist at the wrist small)
+                        CHECK(o.pron_deg[s] > swivel::kPronMin - 3.0f);
+                        CHECK(o.pron_deg[s] < swivel::kPronMax + 3.0f);
+                        if (view == 1) CHECK(std::abs(o.upper_twist_deg[s]) < swivel::kUpperTwistMax + 3.0f);      // (the own view: the shoulder joint is the view's, nobody sees it)
+                        CHECK(std::abs(o.wrist_twist_deg[s]) < 60.0f);
+                        worst_pron[0] = std::min(worst_pron[0], o.pron_deg[s]); worst_pron[1] = std::max(worst_pron[1], o.pron_deg[s]);
+                        worst_upper = std::max(worst_upper, std::abs(o.upper_twist_deg[s])); worst_skin = std::max(worst_skin, std::abs(o.wrist_twist_deg[s]));
+                        worst_palm = std::max(worst_palm, o.palm_off[s]);
+                        worst_drop = std::max(worst_drop, o.clav_drop_deg[s]);
+                        worst_wrist[aimed] = std::max(worst_wrist[aimed], o.wrist_deg[s]);
+                    }
+                }
+    }
+    CHECK(bodies >= 1);
+    WARN(bodies << " bodies: the worst palm " << worst_palm * 100.0f << " cm off its grip, the worst wrist " << worst_wrist[0] << " deg at the ready, " << worst_wrist[1]
+         << " aimed, the worst collarbone drop " << worst_drop << " deg" << "; pronation " << worst_pron[0] << " .. " << worst_pron[1] << ", upper arm twist up to " << worst_upper << ", hand on the forearm bone up to " << worst_skin << " deg");
+}
+
+// THE HELD WEAPON STOWED (2026-12-10, agent "guns2"; CharacterAnimationInput::stow - vk_engine.h set_weapon_lowered): seen from
+// outside the rifle hangs at the right side, its muzzle to the ground, the trigger hand on its grip and the support hand
+// free; eased in and out (not there after one frame, there after half a second, gone again half a second after).
+TEST_CASE("real asset: a stowed rifle hangs at the side in one hand, muzzle down, and comes and goes without a jump", "[anim][animator][asset][hold][stow]") {
+    AnimationSet set;
+    if (!load_real(set)) return;
+    CharacterAnimator a(set);
+    hold_probe::weapon_as_game(a.weapon, true, true);
+    CharacterAnimationInput in;
+    in.dt = 1.0f / 60.0f;
+    in.ground_height = flat_ground;
+    in.eye_local = glm::vec3(0.0f, game::Player::kBodyEyeHeight, -0.11f);
+    in.held = HeldItem::Rifle;
+    for (int i = 0; i < 90; ++i) a.update(in);
+    CHECK(a.hand_pin(0) > 0.99f);
+    const float level_y = a.muzzle_direction().y;
+    in.stow = true;
+    a.update(in);
+    CHECK(a.stow_weight() < 0.25f);                                   // (no jump)
+    for (int i = 0; i < 40; ++i) a.update(in);
+    REQUIRE(pose_is_valid(a.model()));
+    CHECK(a.stow_weight() > 0.97f);
+    CHECK(a.muzzle_direction().y < -0.9f);                            // (to the ground)
+    CHECK(a.muzzle_position().y > 0.03f);                             // (not in it)
+    CHECK(a.hand_pin(0) < 0.05f);                                     // (the support hand is free)
+    CHECK(a.hand_pin(1) > 0.99f);
+    const hold_probe::Out o = hold_probe::drawn(set, a, {}, false);
+    INFO("stowed: trigger palm " << o.palm_off[1] << " m off its grip, wrist " << o.wrist_deg[1] << " deg, muzzle " << a.muzzle_position().y << " m up");
+    CHECK(o.palm_off[1] < 0.02f);
+    CHECK(o.wrist_deg[1] < 20.0f);
+    in.stow = false;
+    for (int i = 0; i < 40; ++i) a.update(in);
+    CHECK(a.stow_weight() < 0.03f);
+    CHECK(std::abs(a.muzzle_direction().y - level_y) < 0.05f);
+    CHECK(a.hand_pin(0) > 0.95f);
+}
+
+// THE TABLET'S HAND STAYS UNDER IT (2026-12-10, agent "guns3"; the owner's tour: on gun 1, the tablet, "fingertip blobs on its
+// screen with no hand"). In the player's own view the right hand holds the tablet from below; no finger and no thumb may come
+// up through its face: every joint of that hand, and the thumb's and the fingers' tips, under the tablet's screen (props.cpp
+// draw_viewmodel: a slab at tablet_centre, turned -14 degrees about y and tilted 52 up toward the eye, 14 mm thick, its screen
+// 7.8 mm over its middle).
+TEST_CASE("real asset: the tablet's hand stays under the tablet in the own view", "[anim][animator][asset][hold][tablet]") {
+    AnimationSet set;
+    if (!load_real(set)) return;
+    const AnimationSet::Hand& H = set.hand[1];
+    if (!H.ok) return;
+    const Rig& rig = set.runtime->rig();
+    auto measure = [&](float th, float bend, std::string& who, float roll, float& pron) {
+    CharacterAnimator a(set);
+    a.weapon.tablet_thumb = th; a.weapon.tablet_thumb_bend = bend; a.weapon.tablet_roll = roll;
+    CharacterAnimationInput in;
+    in.dt = 1.0f / 60.0f;
+    in.ground_height = flat_ground;
+    in.first_person = true;
+    in.eye_local = glm::vec3(0.0f, game::Player::kBodyEyeHeight, -0.04f);
+    in.held = HeldItem::Tablet;
+    for (int i = 0; i < 90; ++i) a.update(in);
+    REQUIRE(pose_is_valid(a.model()));
+    const glm::mat4 Wi = glm::inverse(a.weapon_frame());
+    const std::span<const glm::mat4> m = a.model();
+    auto at = [&](int j) { return glm::vec3(Wi * glm::vec4(glm::vec3(m[size_t(j)][3]), 1.0f)); };
+    const glm::vec3 face = glm::mat3(glm::rotate(glm::mat4(1.0f), glm::radians(-14.0f), glm::vec3(0.0f, 1.0f, 0.0f)) * glm::rotate(glm::mat4(1.0f), glm::radians(52.0f), glm::vec3(1.0f, 0.0f, 0.0f))) * glm::vec3(0.0f, 1.0f, 0.0f);
+    float worst = -1.0f;
+    auto look = [&](const int (&chain)[3], const char* name) {
+        glm::vec3 prev(0.0f); bool have = false;
+        for (int j = 0; j < 3; ++j) {
+            if (chain[j] < 0) continue;
+            const glm::vec3 p = at(chain[j]);
+            const float over = glm::dot(p - a.weapon.tablet_centre, face);
+            if (over > worst) { worst = over; who = std::string(name) + " joint " + std::to_string(j); }
+            if (j == 2 && have) {      // (the tip: the last bone again as long as the one before it)
+                const glm::vec3 tip = p + (p - prev);
+                if (glm::dot(tip - a.weapon.tablet_centre, face) > worst) { worst = glm::dot(tip - a.weapon.tablet_centre, face); who = std::string(name) + " tip"; }
+            }
+            prev = p; have = true;
+        }
+    };
+    static const char* const kF[4] = { "index", "middle", "ring", "pinky" };
+    for (int f = 0; f < 4; ++f) look(H.finger[f], kF[f]);
+    {   // (and the forearm holding it turned as a forearm turns: anim/arm_swivel.h arm_twist)
+        auto J = [&](Role r) { return glm::vec3(m[size_t(rig[r])][3]); };
+        pron = swivel::arm_twist(J(Role::RightArm), J(Role::RightForeArm), J(Role::RightHand), glm::mat3(m[size_t(rig[Role::RightHand])]) * H.n0, 1.0f,
+                                 glm::mat3(m[size_t(rig[Role::Spine2])]), glm::vec3(0.0f)).pron;
+    }
+    look(H.thumb, "thumb");
+    return worst;
+    };
+    std::string who; float pron = 0.0f;
+    const anim::WeaponDef d0{};
+    const float worst = measure(d0.tablet_thumb, d0.tablet_thumb_bend, who, d0.tablet_roll, pron);
+    INFO("highest part of the tablet hand: " << who << ", " << worst * 100.0f << " cm over the tablet's middle (its screen: 0.78)");
+    CHECK(worst < 0.0078f);
+    INFO("the tablet forearm's pronation " << pron << " deg");
+    CHECK(pron > swivel::kPronMin - 3.0f);
+    CHECK(pron < swivel::kPronMax + 3.0f);
+}
+
+// ON A BAR STOOL (2026-12-10, agent "guns3"; the owner's tour: a diner guest "stands hunched ... no stool", a beach bar guest's
+// legs hang straight). The bar clips were made on a stool 0.52 m high; the game's are 0.75 - 0.78, the hips put 0.10 over the
+// seat (npc_world.cpp). Held on the floor, the feet left the legs straight down to it, the thighs 35 degrees down: standing.
+// With action_feet_up the feet go up with the hips - onto the stool's ring - and the thighs lie as the clip has them.
+TEST_CASE("real asset: on a bar stool higher than the clip's the feet go up with the hips", "[anim][animator][asset][seat]") {
+    AnimationSet set;
+    if (!load_real(set)) return;
+    const ClipId clip = first_clip(set, { "bar_sit", "bar_idle" });
+    if (clip < 0) return;
+    const Rig& rig = set.runtime->rig();
+    auto pose = [&](bool up, float& ankle_y, float& thigh_deg) {
+        CharacterAnimator a(set);
+        CharacterAnimationInput in = somebody(7u, clip, 0.5f);
+        in.ground_height = flat_ground;
+        in.action_warp = true; in.action_warp_full = true; in.action_feet_up = up;
+        in.action_hips = glm::vec3(0.0f, 0.85f, -0.08f);       // (a 0.75 m stool: the hips 0.10 over its top, on its front)
+        for (int i = 0; i < 60; ++i) { in.action_time = 0.5f + float(i) / 60.0f; a.update(in); }
+        REQUIRE(pose_is_valid(a.model()));
+        auto P = [&](Role r) { return glm::vec3(a.model()[size_t(rig[r])][3]); };
+        ankle_y = 0.5f * (P(Role::LeftFoot).y + P(Role::RightFoot).y);
+        const glm::vec3 th = P(Role::LeftLeg) - P(Role::LeftUpLeg);
+        thigh_deg = glm::degrees(std::atan2(-th.y, glm::length(glm::vec2(th.x, th.z))));
+    };
+    float ay0, td0, ay1, td1;
+    pose(false, ay0, td0);
+    pose(true, ay1, td1);
+    INFO("feet on the floor: ankles " << ay0 << " m up, thigh " << td0 << " deg down; feet up: ankles " << ay1 << " m up, thigh " << td1 << " deg down");
+    CHECK(ay1 > 0.20f);          // (on a ring, not on the floor)
+    CHECK(td1 < 22.0f);          // (the thigh near level on the seat)
+    CHECK(td1 < td0 - 8.0f);
 }

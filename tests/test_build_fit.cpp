@@ -3,6 +3,7 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include "engine/build_fit.h"
+#include "engine/fp_body.h"
 
 #include <glm/gtc/quaternion.hpp>
 
@@ -196,7 +197,7 @@ TEST_CASE("build fit: a finger is closed onto a cylinder, and opened out of it",
     REQUIRE(nearest() > wr.cyl.touch + 0.01f);                  // (straight, it stands off)
     const float t1 = build_fit::wrap_fingers(R, P, g, parent, fingers, tip, glm::vec3(0.0f, 0.0f, -1.0f), wr);
     CHECK(t1 > 0.1f);
-    CHECK(nearest() > wr.cyl.touch - 0.004f);                   // closed onto it ...
+    CHECK(nearest() > wr.cyl.touch - 0.0055f);                  // closed onto it ... (a bone's middle may dip in by its sag: anim/finger_wrap.h close, 5 mm)
     CHECK(nearest() < wr.cyl.touch + 0.004f);                   // ... touching
     CHECK_THAT(glm::distance(P[2], P[1]), WithinAbs(0.04f, 1e-4f));      // (the bones keep their lengths)
     // pushed in: every joint bent another 0.4 rad (as a longer finger carried by the canonical turns would be)
@@ -230,4 +231,85 @@ TEST_CASE("build fit: a forearm's cuff is measured near the wrist and thinned ab
     const glm::vec3 on = apply(glm::vec3(-0.5f, 0.0f, 0.3f)), out = apply(glm::vec3(-0.5f + 0.04f, 0.02f, -0.1f));
     CHECK_THAT(glm::distance(on, glm::vec3(0.0f, 1.0f, 0.3f)), WithinAbs(0.0f, 1e-5f));      // (on the line: stays)
     CHECK_THAT(glm::distance(out, glm::vec3(0.02f, 1.01f, -0.1f)), WithinAbs(0.0f, 1e-5f));  // (off it: half as far, along it unchanged)
+}
+
+// THE ELBOW WHERE THE FOREARM LINES UP WITH THE HELD HAND (2026-12-10, agent "guns2"; the owner: "The wrist for the machine gun
+// is still wrong. Too much bent"): the arm is turned about its shoulder-wrist line - the wrist stays, the bones keep their
+// lengths, the hand is not touched - until the forearm is as nearly along the hand as the elbow's circle allows, no higher
+// than its top.
+TEST_CASE("build fit: the elbow goes round to put the forearm in line with a held hand", "[buildfit][grip]") {
+    // 0 shoulder, 1 elbow (down and out), 2 wrist in front; the hand points forward and up - the forearm should come from below
+    std::vector<glm::mat3> R(3, glm::mat3(1.0f));
+    std::vector<glm::vec3> P{ { 0.0f, 1.40f, 0.0f }, { 0.22f, 1.22f, -0.10f }, { 0.05f, 1.25f, -0.36f } };
+    const build_fit::Limb arm{ 0, 1, 2 };
+    const glm::vec3 hand = glm::normalize(glm::vec3(0.0f, 0.5f, -1.0f));
+    auto bend = [&] { return glm::degrees(std::acos(glm::clamp(glm::dot(glm::normalize(P[2] - P[1]), hand), -1.0f, 1.0f))); };
+    const float before = bend(), l1 = glm::distance(P[0], P[1]), l2 = glm::distance(P[1], P[2]);
+    const glm::vec3 wrist = P[2];
+    // (the palm faces in and up: a right arm with the elbow down and out holds that within its forearm's range)
+    const build_fit::ArmFrame fr{ hand, glm::normalize(glm::vec3(-1.0f, 0.3f, 0.0f)), 1.0f, glm::mat3(1.0f), glm::vec3(0.0f, -1.0f, 0.0f) };
+    const float turned = build_fit::inline_elbow(R, P, arm, fr, 0.0f, 1.0f);
+    INFO("the wrist's bend " << before << " -> " << bend() << " degrees, the arm turned " << glm::degrees(turned));
+    CHECK(std::abs(turned) > 0.1f);
+    CHECK(bend() < before - 5.0f);
+    CHECK(glm::distance(P[2], wrist) < 1e-5f);
+    CHECK_THAT(glm::distance(P[0], P[1]), WithinAbs(l1, 1e-4));
+    CHECK_THAT(glm::distance(P[1], P[2]), WithinAbs(l2, 1e-4));
+    CHECK(P[1].y <= P[0].y + 1e-3f);                                     // (never over the shoulder)
+    // the turn is the bones': the upper arm's turn takes the old elbow direction onto the new one
+    CHECK(glm::distance(R[0] * (glm::vec3(0.22f, 1.22f, -0.10f) - P[0]), P[1] - P[0]) < 1e-4f);
+    // no weight, no turn
+    std::vector<glm::vec3> P2 = P;
+    CHECK(build_fit::inline_elbow(R, P2, arm, fr, 0.0f, 0.0f) == 0.0f);
+    // the arm it chose is one a person has, and the bones are turned about themselves as that arm has them: the elbow a hinge
+    // (the forearm bone, half the hand's turn taken off, has no turn about itself against the upper arm's)
+    const anim::swivel::ArmTwist t = anim::swivel::arm_twist(P[0], P[1], P[2], fr.hand_n, 1.0f, glm::mat3(1.0f), fr.a0);
+    INFO("pronation " << t.pron << ", upper arm twist " << t.upper << " degrees");
+    CHECK(t.pron > anim::swivel::kPronMin); CHECK(t.pron < anim::swivel::kPronMax);
+    CHECK(std::abs(t.upper) < anim::swivel::kUpperTwistMax);
+    const glm::vec3 a0 = fr.a0, f0 = glm::normalize(glm::vec3(0.0f, -1.0f, 0.0f));
+    CHECK(build_fit::settle_arm(R, P, arm, a0, f0, 1.0f) >= 0.0f);
+    CHECK(glm::distance(R[0] * a0, glm::normalize(P[1] - P[0])) < 1e-3f);          // (each bone still points down its own line)
+    CHECK(glm::distance(R[1] * f0, glm::normalize(P[2] - P[1])) < 1e-3f);
+    // (the upper arm's hinge plane holds the forearm: its flex direction, rest -z, turned with it, lies in the arm's plane)
+    const glm::vec3 hinge = glm::normalize(glm::cross(P[1] - P[0], P[2] - P[1]));
+    CHECK(std::abs(glm::dot(R[0] * glm::vec3(0.0f, 0.0f, -1.0f), hinge)) < 1e-3f);
+}
+
+// The two angles themselves: palm up with the elbow bent forward is a forearm turned right over (supination, about -90);
+// palm down the other way; palm in, thumb up, is the neutral.
+TEST_CASE("arm twist: pronation is 0 thumb up, negative palm up, positive palm down", "[buildfit][grip]") {
+    using anim::swivel::arm_twist;
+    const glm::vec3 s(0.2f, 1.4f, 0.0f), e(0.2f, 1.1f, 0.0f), w(0.2f, 1.1f, -0.27f);      // (a right arm, the elbow bent 90 degrees forward)
+    const glm::vec3 a0(0.0f, -1.0f, 0.0f);
+    CHECK_THAT(arm_twist(s, e, w, glm::vec3(-1.0f, 0.0f, 0.0f), 1.0f, glm::mat3(1.0f), a0).pron, WithinAbs(0.0f, 1.0));
+    CHECK_THAT(arm_twist(s, e, w, glm::vec3(0.0f, 1.0f, 0.0f), 1.0f, glm::mat3(1.0f), a0).pron, WithinAbs(-90.0f, 1.0));
+    CHECK_THAT(arm_twist(s, e, w, glm::vec3(0.0f, -1.0f, 0.0f), 1.0f, glm::mat3(1.0f), a0).pron, WithinAbs(90.0f, 1.0));
+    // (the left arm mirrored: the same)
+    const glm::vec3 sl(-0.2f, 1.4f, 0.0f), el(-0.2f, 1.1f, 0.0f), wl(-0.2f, 1.1f, -0.27f);
+    CHECK_THAT(arm_twist(sl, el, wl, glm::vec3(1.0f, 0.0f, 0.0f), -1.0f, glm::mat3(1.0f), a0).pron, WithinAbs(0.0f, 1.0));
+    CHECK_THAT(arm_twist(sl, el, wl, glm::vec3(0.0f, 1.0f, 0.0f), -1.0f, glm::mat3(1.0f), a0).pron, WithinAbs(-90.0f, 1.0));
+    // (the elbow bent straight forward from a hanging upper arm: no twist of the upper arm; bent across the body: turned in)
+    CHECK_THAT(arm_twist(s, e, w, glm::vec3(-1.0f, 0.0f, 0.0f), 1.0f, glm::mat3(1.0f), a0).upper, WithinAbs(0.0f, 1.0));
+    CHECK(std::abs(arm_twist(s, e, e + glm::vec3(-0.27f, 0.0f, 0.0f), glm::vec3(0.0f, 0.0f, 1.0f), 1.0f, glm::mat3(1.0f), a0).upper) > 80.0f);
+
+}
+
+// WHICH BODY OF THE PLAYER IS DRAWN (engine/fp_body.h; 2026-12-10, agent "guns2"): the body made for his own eyes (sleeves
+// ending short of the wrists) only when the camera is his eyes and nothing draws him as an avatar - third person, a talk's
+// film camera while the game is in first person, another player, an NPC all get the full body.
+TEST_CASE("the player's own-eyes body is drawn for his own eyes only", "[buildfit][fpbody]") {
+    using vibe::fpbody::use_own_eyes_body;
+    CHECK(use_own_eyes_body(true, false, true, false, false));
+    CHECK_FALSE(use_own_eyes_body(true, true, true, false, false));       // drawn as an avatar (third person, a talk's camera)
+    CHECK_FALSE(use_own_eyes_body(false, false, true, false, false));     // not his own eyes
+    CHECK_FALSE(use_own_eyes_body(false, true, true, false, false));
+    CHECK_FALSE(use_own_eyes_body(true, false, false, false, false));     // no such mesh
+    CHECK_FALSE(use_own_eyes_body(true, false, true, true, false));       // another outfit than the one it was made of
+    CHECK_FALSE(use_own_eyes_body(true, false, true, false, true));       // VIBE_NO_FP_BODY
+    using vibe::fpbody::body_hidden_by_camera;
+    CHECK(body_hidden_by_camera(0.30f, false));                            // play: a wall pulled the camera in to the head
+    CHECK_FALSE(body_hidden_by_camera(0.30f, true));                       // a talk: close behind the shoulder, the body is there
+    CHECK(body_hidden_by_camera(0.15f, true));                             // in his head
+    CHECK_FALSE(body_hidden_by_camera(0.60f, false));
 }

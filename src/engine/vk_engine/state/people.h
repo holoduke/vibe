@@ -71,6 +71,8 @@ constexpr uint32_t kWoundRow = 64 * 3;   // then its wounds: two rows each (shad
 struct VulkanEngine::PeopleState {
     SkinMesh bodies[kPeopleBuilds][kPeopleOutfits][kBodyLods];      // [0][0] unused: the soldier is body_lod_; a build has only some outfits
     std::vector<glm::vec3> build_joints[kPeopleBuilds];             // each build's joints in the rest pose (its files' bone table; [0] empty: the soldier's)
+    // (a build's joints at rest for an animator - CharacterAnimationInput::body_rest; empty: the soldier's own, the canonical skeleton)
+    std::span<const glm::vec3> rest_of(int build) const { return build > 0 && build < kPeopleBuilds ? std::span<const glm::vec3>(build_joints[build]) : std::span<const glm::vec3>(); }
     SkinMesh heads[kPeopleHeads][kBodyLods];
     SkinMesh hair[kPeopleHeads][kBodyLods];
     SkinMesh helmet[kBodyLods];

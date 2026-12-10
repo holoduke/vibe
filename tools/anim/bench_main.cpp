@@ -23,6 +23,7 @@
 #include "engine/mh_people.h"
 #include "engine/build_fit.h"
 #include "engine/lying_pose.h"
+#include "engine/hold_probe.h"
 #include "engine/people_caps.h"
 
 #include <algorithm>
@@ -1719,9 +1720,132 @@ int lying_table(const anim::AnimationSet& set) {
     return 0;
 }
 
+// THE HOLDS TABLE (vibe_animbench <asset> holds [who,who..]; 2026-12-10, agent "guns2"): a held gun AS DRAWN on each body -
+// engine/hold_probe.h, the game's own chain after the animator. Per body (the soldier, then the cast or the names given),
+// gun (0 the laser rifle, 2 the machine gun), view (own / outside) and stance (ready / aimed): the palm centres off their
+// grip points (cm, support / trigger), both wrists' bends (degrees), the collarbones' drop (degrees).
+// (HOLDS_SET="name=value,..": the hold's numbers tried without a rebuild - WeaponDef / AnimTuning fields by name)
+void holds_set(anim::CharacterAnimator& a) {
+    const char* e = std::getenv("HOLDS_SET");
+    if (!e) return;
+    std::string s = e; size_t p = 0;
+    while (p < s.size()) {
+        const size_t c = s.find(',', p), q = s.find('=', p);
+        if (q == std::string::npos) break;
+        const std::string k = s.substr(p, q - p); const float v = float(std::atof(s.c_str() + q + 1));
+        anim::WeaponDef& w = a.weapon; anim::AnimTuning& t = a.tuning;
+        if (k == "l_follow") w.l_follow = v; else if (k == "l_roll") w.l_roll = v; else if (k == "l_along_min") w.l_along_min = v; else if (k == "l_along_max") w.l_along_max = v;
+        else if (k == "r_follow") w.r_follow = v; else if (k == "r_inline") w.r_inline = v; else if (k == "r_elbow_top") w.r_elbow_top = v; else if (k == "l_elbow_top") w.l_elbow_top = v;
+        else if (k == "fp_follow") w.fp_follow = v; else if (k == "fp_shoulder_move") w.fp_shoulder_move = v;
+        else if (k == "fp_pron_l") w.fp_pron_l = v; else if (k == "fp_pron_r") w.fp_pron_r = v; else if (k == "fp_elbow_under") w.fp_elbow_under = v;
+        else if (k == "fp_aim_view") w.fp_aim_view = v; else if (k == "fp_pron_l_aimed") w.fp_pron_l_aimed = v; else if (k == "fp_shoulder_move_aimed") w.fp_shoulder_move_aimed = v;
+        else if (k == "l_roll_twist") w.l_roll_twist = v; else if (k == "l_inline") w.l_inline = v;
+        else if (k == "gun_turn_max") t.gun_turn_max = v; else if (k == "gun_move_max") t.gun_move_max = v; else if (k == "gun_arm_reach") t.gun_arm_reach = v;
+        else if (k == "gun_near") t.gun_near = v; else if (k == "gun_slide") t.gun_slide = v; else if (k == "gun_girdle") t.gun_girdle = v; else if (k == "gun_to_arms") t.gun_to_arms = v > 0.5f;
+        else if (k == "ready_y") w.ready_shift.y = v; else if (k == "ready_z") w.ready_shift.z = v; else if (k == "ready_x") w.ready_shift.x = v; else if (k == "ready_pitch") w.ready_pitch = v; else if (k == "ready_yaw") w.ready_yaw = v;
+        else std::fprintf(stderr, "HOLDS_SET: no '%s'\n", k.c_str());
+        if (c == std::string::npos) break;
+        p = c + 1;
+    }
+}
+int holds_table(const anim::AnimationSet& set, const char* only) {
+    const anim::IAnimationRuntime& rt = *set.runtime;
+    const anim::SkeletonDef& sk = rt.skeleton();
+    const int hips = rt.rig()[anim::Role::Hips];
+    std::vector<glm::vec3> sold;
+    if (!hold_probe::read_joints("assets/character/soldier_fp.qchar", 1.0f, sold) || hips < 0) { std::fprintf(stderr, "holds: no soldier file (run from the repo root)\n"); return 1; }
+    const float scale = sk.rest_pos[size_t(hips)].y / std::max(sold[size_t(hips)].y, 0.1f);
+    std::vector<std::string> who{ "" };
+    if (only) { std::string s = only; size_t p = 0; while (p <= s.size()) { const size_t e = s.find(',', p); who.push_back(s.substr(p, e == std::string::npos ? e : e - p)); if (e == std::string::npos) break; p = e + 1; } }
+    else if (FILE* f = std::fopen("assets/people_mh/cast.txt", "rb")) {
+        char line[256];
+        while (std::fgets(line, sizeof(line), f)) { char w[64]; int id, tile; if (std::sscanf(line, "mh %d %63s %d", &id, w, &tile) == 3) who.push_back(w); }
+        std::fclose(f);
+    }
+    std::printf("| body | gun | view | stance | palm off grip: support / trigger (cm) | wrist: support / trigger (deg) | collarbone drop l / r (deg) | arm (cm) |\n|---|---|---|---|---:|---:|---:|---:|\n");
+    const float S = game::Player::kBodyScale;
+    for (const std::string& w : who) {
+        std::vector<glm::vec3> g;
+        if (!w.empty() && (!hold_probe::read_joints("assets/people_mh/mh_" + w + "_body_lod1.qchar", scale, g) || int(g.size()) < sk.size())) { std::printf("| %s | (not read) |\n", w.c_str()); continue; }
+        g.resize(w.empty() ? 0 : size_t(sk.size()));
+        for (int gun = 0; gun < 2; ++gun)
+            for (int view = 0; view < 2; ++view)
+                for (int aimed = 0; aimed < 2; ++aimed) {
+                    anim::CharacterAnimator a(set);
+                    hold_probe::weapon_as_game(a.weapon, gun == 1, view == 1);
+                    holds_set(a);
+                    anim::CharacterAnimationInput in;
+                    in.dt = 1.0f / 60.0f;
+                    in.ground_height = [](void*, float, float) { return 0.0f; };
+                    in.eye_local = glm::vec3(0.0f, game::Player::kBodyEyeHeight, -(view == 0 ? 0.04f : 0.11f) / S);
+                    in.held = anim::HeldItem::Rifle;
+                    in.first_person = view == 0;
+                    in.aiming = aimed != 0;
+                    in.sight_aim = view == 1;
+                    in.body_rest = g;
+                    if (view == 1 && aimed) { in.has_aim_point = true; in.aim_point = in.eye_local + glm::vec3(0.0f, 0.0f, -30.0f); }
+                    for (int i = 0; i < 150; ++i) a.update(in);
+                    const hold_probe::Out o = hold_probe::drawn(set, a, g, view == 0);
+                    const int ua = rt.rig()[anim::Role::LeftArm], fa = rt.rig()[anim::Role::LeftForeArm], hd = rt.rig()[anim::Role::LeftHand];
+                    const std::span<const glm::vec3> gg = g.empty() ? std::span<const glm::vec3>(sk.rest_pos) : std::span<const glm::vec3>(g);
+                    std::printf("| %s | %d | %s | %s | %.1f / %.1f | %.0f / %.0f | %.1f / %.1f | %.1f | %.0f / %.0f | %.0f | %.0f %.0f | pron %.0f / %.0f | upper %.0f / %.0f | skin %.0f / %.0f |\n", w.empty() ? "(soldier)" : w.c_str(), gun == 1 ? 2 : 0, view == 0 ? "own" : "outside",
+                                aimed ? "aimed" : "ready", 100.0 * o.palm_off[0], 100.0 * o.palm_off[1], double(o.wrist_deg[0]), double(o.wrist_deg[1]), double(o.clav_drop_deg[0]), double(o.clav_drop_deg[1]),
+                                100.0 * double(glm::distance(gg[size_t(ua)], gg[size_t(fa)]) + glm::distance(gg[size_t(fa)], gg[size_t(hd)])),
+                                100.0 * double(glm::distance(o.P[size_t(ua)], o.P[size_t(hd)])), 100.0 * double(glm::distance(o.P[size_t(rt.rig()[anim::Role::RightArm])], o.P[size_t(rt.rig()[anim::Role::RightHand])])),
+                                double(glm::degrees(std::acos(std::clamp(glm::dot(glm::normalize(o.R[size_t(hd)] * set.hand[0].a0), a.muzzle_direction()), -1.0f, 1.0f)))),
+                                double(glm::degrees(std::asin(std::clamp(a.muzzle_direction().y, -1.0f, 1.0f)))), double(glm::degrees(std::atan2(-a.muzzle_direction().x, -a.muzzle_direction().z))),
+                                double(o.pron_deg[0]), double(o.pron_deg[1]), double(o.upper_twist_deg[0]), double(o.upper_twist_deg[1]), double(o.wrist_twist_deg[0]), double(o.wrist_twist_deg[1]));
+                }
+    }
+    // THE STANCE seen from outside (the same chain): standing with empty hands and at the ready, the view level and a little
+    // up / down - the trunk's lean (hips -> neck against the vertical, + backward), the knees' bend, each arm's angle off the
+    // vertical (shoulder -> wrist) and the wrists' distance out from the hip joints (cm, + outward)
+    std::printf("\n| body | hands | view pitch (deg) | trunk lean back (deg) | head forward of hips (cm) | knees bent l / r (deg) | arms off vertical l / r (deg) | wrists outside the hip joints l / r (cm) | wrists forward of hips l / r (cm) |\n|---|---|---:|---:|---:|---:|---:|---:|---:|\n");
+    for (const std::string& w : who) {
+        std::vector<glm::vec3> g;
+        if (!w.empty() && (!hold_probe::read_joints("assets/people_mh/mh_" + w + "_body_lod1.qchar", scale, g) || int(g.size()) < sk.size())) continue;
+        g.resize(w.empty() ? 0 : size_t(sk.size()));
+        for (int held = 0; held < 2; ++held)
+            for (float pitch : { -0.25f, 0.0f, 0.25f }) {
+                anim::CharacterAnimator a(set);
+                hold_probe::weapon_as_game(a.weapon, false, true);
+                holds_set(a);
+                anim::CharacterAnimationInput in;
+                in.dt = 1.0f / 60.0f;
+                in.ground_height = [](void*, float, float) { return 0.0f; };
+                in.eye_local = glm::vec3(0.0f, game::Player::kBodyEyeHeight, -0.11f / S);
+                in.held = held ? anim::HeldItem::Rifle : anim::HeldItem::None;
+                in.aim_pitch = pitch;
+                in.sight_aim = true;
+                in.body_rest = g;
+                for (int i = 0; i < 240; ++i) a.update(in);
+                const hold_probe::Out o = hold_probe::drawn(set, a, g, false);
+                using anim::Role;
+                const anim::Rig& rig = rt.rig();
+                auto P = [&](Role r) { return o.P[size_t(rig[r])]; };
+                const glm::vec3 up = P(Role::Neck) - P(Role::Hips);
+                auto knee = [&](Role a1, Role b1, Role c1) { return 180.0 - double(glm::degrees(std::acos(std::clamp(glm::dot(glm::normalize(P(a1) - P(b1)), glm::normalize(P(c1) - P(b1))), -1.0f, 1.0f)))); };
+                auto arm = [&](Role s1, Role h1) { const glm::vec3 d = glm::normalize(P(h1) - P(s1)); return double(glm::degrees(std::acos(std::clamp(-d.y, -1.0f, 1.0f)))); };
+                std::printf("| %s | %s | %.0f | %.1f | %.1f | %.0f / %.0f | %.0f / %.0f | %.1f / %.1f | %.1f / %.1f |\n", w.empty() ? "(soldier)" : w.c_str(), held ? "rifle, ready" : "empty", double(glm::degrees(pitch)),
+                            double(glm::degrees(std::atan2(up.z, up.y))), 100.0 * double(P(Role::Hips).z - P(Role::Head).z),
+                            knee(Role::LeftUpLeg, Role::LeftLeg, Role::LeftFoot), knee(Role::RightUpLeg, Role::RightLeg, Role::RightFoot),
+                            arm(Role::LeftArm, Role::LeftHand), arm(Role::RightArm, Role::RightHand),
+                            100.0 * double(P(Role::LeftUpLeg).x - P(Role::LeftHand).x), 100.0 * double(P(Role::RightHand).x - P(Role::RightUpLeg).x),
+                            100.0 * double(P(Role::Hips).z - P(Role::LeftHand).z), 100.0 * double(P(Role::Hips).z - P(Role::RightHand).z));
+            }
+    }
+    return 0;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
+    if (argc > 2 && std::string(argv[2]) == "holds") {      // (2026-12-10: a held gun as drawn on each body - engine/hold_probe.h)
+        anim::AnimationSet sset;
+        std::string swhy;
+        if (!sset.load(argv[1], &swhy)) { std::fprintf(stderr, "%s: %s\n", argv[1], swhy.c_str()); return 1; }
+        return holds_table(sset, argc > 3 ? argv[3] : nullptr);
+    }
     if (argc > 2 && std::string(argv[2]) == "arms") {
         anim::AnimationSet sset;
         std::string swhy;

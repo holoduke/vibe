@@ -1751,6 +1751,13 @@ private:
     bool tps_net_aim(float& yaw, float& pitch) const;  // (mp_update) third person: the body's aim as sent to the others
     glm::vec3 held_sight(bool rifle) const;            // the gun's rear sight (its rearmost lens) in the weapon frame (tps.cpp)
     void tps_weapon_style(anim::WeaponDef& w, bool on) const;      // a player seen from outside: low ready, hip fire, recoil, eye relief (tps.cpp)
+    // THE HELD WEAPON LOWERED (2026-12-10, agent "guns2"; anim CharacterAnimationInput::stow, character_animator.cpp arms "STOWED"):
+    // the local player holds what he carries down at his right side in one hand, the muzzle to the ground, the other arm free -
+    // eased in and out over about 0.3 s; in his own view it goes down out of the picture. For a talk, a cut scene, a shop:
+    // set_weapon_lowered(true) ... (false). In a talk (talk_active) it is lowered by itself. Not replicated: other players
+    // see the gun as before.
+    void set_weapon_lowered(bool on) { weapon_lowered_ = on; }
+    bool weapon_lowered_ = false;
     void held_weapon_def(anim::WeaponDef& w, bool rifle, bool third_person) const;      // THE gun in the hands as drawn - fore-end, muzzle, sight, sight shift + the outside style: the player, other players, the NPCs (tps.cpp)
 public:
     // AN NPC'S MUZZLE (2026-12-10, agent "cops"; for the firing code - wanted_world.cpp): the drawn gun's muzzle tip in world space

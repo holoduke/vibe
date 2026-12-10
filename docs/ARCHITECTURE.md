@@ -12457,3 +12457,147 @@ rest: 10 % of the sun on skin of albedo 0.2 comes out near black beside shaded s
 - Cost: none measured apart from this (no ray added; a few multiplies on people's pixels). Pictures: `build/trshot/plight_before_v*.png`
   against `plight_after_v*.png` (0 hero in the sun from behind, 1 his face, 2 / 3 under a parasol, 5 a sunbed under a
   parasol, 7 the bartender), `plight_talk_*.png`.
+
+## The weapon holds, round 2: the gun comes to the arms, straight wrists, a lowered weapon (2026-12-10, agent "guns2")
+The owner's picture tour (build c9c291b3): every guard's rifle hung in front of the body, the left hand open beside it; the
+hero's hold from the front and the side; his own view ("the left hand lies flat and open under each weapon"); then, playing:
+"The wrist for the machine gun is still wrong. Too much bent."
+- **WHAT IS CHECKED IS THE POSE AS DRAWN** (`engine/hold_probe.h`, header only). The animator poses the canonical skeleton; the
+  game puts that on a body's own joints and runs build_fit, the joint limits and the hold (`player_body.cpp body_push_pose`).
+  `hold_probe::drawn(set, animator, build joints, own view)` is that chain without the engine and returns the palm centres
+  against their grip points, both wrists' bends and the collarbones' drop; `weapon_as_game` gives an animator the two guns'
+  measures as `tps.cpp held_weapon_def` does. KEEP BOTH IN STEP with `body_push_pose` / `held_weapon_def`. Used by the tests
+  `[hold]` (vibe_anim_tests: the soldier and all 41 identities of the cast, both guns, own view / outside, ready / aimed -
+  palms within 2 cm, collarbones within the floor, wrists within 15 degrees at the ready and 25 aimed) and by the bench:
+  `vibe_animbench assets/character/soldier.qanim holds [who,who..]` (the table per body, and a stance table: trunk lean,
+  knees, the free arms; `HOLDS_SET="name=value,.."` tries a hold number without a rebuild).
+- **WHY THE GUARDS' HANDS WERE OFF THE RIFLE** (three causes, measured with the bench before anything was changed):
+  1. *The gun was drawn somewhere else than the hands were fitted to* (`npc_world.cpp` "THE GUN WHERE THE DRAWN BODY'S HANDS
+     ARE"). A person's body is drawn at his look's size about the feet (`people_look`: 0.87 - 1.05; a MetaHuman by his eye
+     height) - the gun at the model's size 1; and the gun is drawn at `view_inv x weapon_offset` with the agent's own pitch
+     (0 on patrol) while the animator made the offset for the upright posture's 8 degrees. Now the offset is made from the
+     animator's weapon frame in MODEL space, put where the drawn body has it (the point between the grips scaled with the
+     body, the gun at its own size and turn).
+  2. *Nobody asked whether the drawn body's arms reach the grips* (`character_animator.cpp arms` "THE GUN COMES TO THE ARMS";
+     `CharacterAnimationInput::body_rest`). The gun's place came from the right shoulder alone. Until the shoulder round the
+     collarbone was swung down to the fore-end; since that is forbidden the support hand stopped short: 4 cm on the soldier,
+     6 - 7.5 cm on the cast's bodies (their shoulder joints stand elsewhere). Now the animator is given the drawn body's
+     joints at rest (`PeopleState::rest_of(build)`: the player, other players, the NPCs) and asks everything about reach of
+     THAT body - `own_pos` (a joint as body_push_pose will place it), its arm lengths, its palm: seen from outside a rifle
+     whose fore-end the support arm cannot hold is turned about its butt toward that shoulder (at most `gun_turn_max` 0.25
+     rad: the muzzle comes up and across; a gun that does not hang at the ready is never turned) and moved toward it
+     (`gun_move_max` 12 cm; an arm counts as reaching to `gun_arm_reach` 0.90 of its length), after what the hand's slide
+     back along the fore-end (now 9 cm, 12 shouldered) and the shoulder's coming forward will do; a trigger hand folded onto
+     its own shoulder pushes the gun out (`gun_near`). Only while the gun is down (at the ready, carried): aimed, its butt
+     is in the shoulder and stays there - the slide only. The answer is eased (`gun_halflife` 0.10 s) and waits while a
+     shot's kick lasts, so the kick is not undone and a walk's arm swing does not wag the gun.
+  3. *The palm was placed by the soldier's palm length* - a MetaHuman's wrist-to-knuckle is a third longer: the fore-end lay
+     at the heel of the hand, the fingers beyond it, open (the "flat open hand" of the own view, and 2 - 3 cm of the misses
+     above). `wrist_at` uses the body's own palm.
+- **STRAIGHT WRISTS, WITH AN ARM A PERSON HAS** (the owner: "The wrist for the machine gun is still wrong. Too much bent";
+  then, on a test pose: "the far-away one is weirdly twisted, like an impossible rotation of the arm". Measured on the drawn
+  bodies before: own view at the ready 24 - 30 / 19 - 48 degrees support / trigger, aimed 44 - 83 / 60 - 76; outside 20 - 53
+  / 2 - 16 and 24 - 77 / 30 - 42). The two wishes pull against each other: grip5 put the elbow where the forearm lines up
+  with the hand by the wrist's bend alone, and with the palm up under the fore-end and the elbow out at the side that is a
+  forearm turned right over - more than a forearm turns; and the bones' own rolls were whatever the fits' smallest turns
+  left. Rules, in the order they act:
+  1. *Two angles say whether an arm is one a person has* (`anim/arm_swivel.h arm_twist`, from the joints' places and the
+     palm's normal alone): the forearm's PRONATION from the neutral (thumb up with the elbow bent forward; palm up -90,
+     palm down +90; a person -85 .. +80) and the UPPER ARM'S TWIST against where the chest carries it (+-75). Choices are
+     pushed back from 10 degrees inside those (`kTwistEase`).
+  2. *The elbow's place* (`arm_swivel.h arm_pole`; the animator on the drawn body's shoulder and lengths, and again on the
+     DRAWN arm: `build_fit::inline_elbow`, the last step of `body_push_pose` after the limits and the hold): round the
+     shoulder-wrist line, 48 places then refined, the least wrist bend with both angles in range and the elbow under its top.
+     The trigger arm has the rule too (`WeaponDef::r_inline`). A build's arm used to be bent to the animator's wrist "on the
+     same side" and came out 20 - 30 degrees worse than the soldier's.
+  3. *The support hand's place on the fore-end* (`arms` `rifle_hand`): thirteen places round it (`l_roll_twist` 1.4 rad either
+     way of `l_palm`'s: palm up, or in with the thumb up, as the arm allows) are tried with rule 2 and the best taken, eased
+     over time; the hand's long axis is laid along the forearm between `l_along_min` 0.70 and `l_along_max` from the bore;
+     the trigger hand turns on the pistol grip about its palm's normal (`r_follow` 0.35 rad at most).
+  4. *The fingers still go round* (`wrap_across`, `wrap_fan`; `anim/finger_wrap.h close`): with the hand lying 40 degrees off
+     the bore the fingers lay along the fore-end, straight. All four are turned at the knuckle toward across the gun (up to
+     0.42 rad), and a finger goes ON curling after its first touch while nothing of it goes into the gun (a bone between two
+     places on a round thing dips in by its sag: 5 mm allowed).
+  5. *In the player's own view the shoulder joint goes where the forearm needs it* (`fp_shoulder_move`, `fp_pron_l / r`,
+     `fp_elbow_under`): the view decides where the gun is - the trigger wrist 6 - 12 cm from its own shoulder joint at the
+     ready, an arm folded double. Nobody sees his own shoulder joint: the forearm is laid along the hand (the support elbow
+     kept under the picture), the upper arm in the plane that gives that forearm a pronation it has, and the joint moved
+     there (30 cm at most). The upper arm's twist is not asked for there (nobody sees it).
+  6. *The bones are turned about themselves as that arm has them* (`build_fit::settle_arm`, last of all): the upper arm so the
+     elbow's hinge lies in the arm's plane, the forearm the hinge's plus half the hand's turn (the other half is the wrist's
+     skin).
+  Result on 42 bodies, both guns (test `[hold]`): palms within 0.9 cm of their grips; wrists at the ready at most 14 degrees
+  outside and 18 in the own view (the trigger wrist 0 - 3 everywhere), aimed at most 24 outside and 19 in the own view;
+  pronation -76 .. +12, upper arm twist at most 60. On the players' three bodies (the soldier, the man, the woman: player_mh
+  0 / 1 / 2) the own view is 11 - 14 at the ready and 11 - 17 aimed; over 15 at the ready only one of the cast (kelvin, 17 -
+  18), who is never seen from his own eyes. (Measured: `vibe_animbench assets/character/soldier.qanim holds`.)
+  7. *Aimed in the own view* (agent "guns3", same day: the support wrist was 24 - 32 aimed; test `[hold]` now 25 aimed in both views, 19 at the ready in the own view): the picture is narrower aimed
+     (0.72 of its height: world_render.cpp), so the support elbow may come that much higher (`fp_aim_view`), the support
+     forearm turns further (`fp_pron_l_aimed` -55 against `fp_pron_l` -50 at the ready) and the shoulder joint may go
+     further (`fp_shoulder_move_aimed` 0.40 m), all blended by the own view's aim weight (`ads`). Before that the three were
+     blended by `sw`, the outside sight's weight, which is 0 in the own view: no effect (the bench showed it).
+- **EMPTY HANDS: AN ARM THAT HANGS, HANGS BY THE SIDE** (the tour: the hero "stands in a stiff A-pose"; `body_push_pose`
+  "AN ARM THAT HANGS"). Measured in the game (`VIBE_LOG_GRIP` `[grip] free arms`, the hero standing on level ground): the
+  clip leaves his wrists 12.9 / 13.4 cm outside the hip joints, the fit's "arms round the trunk" took the left one to 17.0
+  and the limb guard to 22.2 - both test a sleeve against a sweater, shapes measured on thick clothes, where cloth just
+  lies on cloth. A free arm whose wrist hangs under the hips, the body standing, is brought back in: no further out than
+  the clip plus 2 cm, or than the pelvis' slab plus a hand - whichever is further out. `VIBE_NO_ARM_HANG=1`: as before.
+  The trunk's lean on level ground is 3 degrees (the tour's side views stood on a slope): left as it is.
+- **A LOWERED WEAPON** (`VulkanEngine::set_weapon_lowered(bool)`, vk_engine.h; `CharacterAnimationInput::stow`,
+  `arms` "STOWED"): the rifle hangs at the right side in the trigger hand - the arm nearly straight down from the body's own
+  shoulder, the muzzle to the ground, the support arm given back to the clip; in the own view it goes down out of the
+  picture; eased by a spring (there in about 0.3 s). By itself whenever `talk_active()`. Not replicated (no protocol change):
+  other players see the gun as before. The tablet is not lowered.
+- **THE TABLET** (gun 1): its hand's fingers lie flat under it (they were curled 14 - 17 degrees: fingertips through the
+  screen in the own view, "loose fingertip blobs with no hand attached") and a finger's thickness lower; and its THUMB (guns3)
+  turned about the hand's long axis under the slab (`WeaponDef::tablet_thumb` 1.1 rad): it stood 2.3 cm up through the
+  screen; and the hand turned 0.45 rad thumb-down about its long axis (`tablet_roll`): palm straight up its forearm was
+  supinated to -104 degrees, past what a forearm turns (-85); now -80. Test `[tablet]`: every joint and tip of that hand
+  under the screen as `props.cpp draw_viewmodel` draws it (the highest, the index tip, 0.7 cm under the screen) and the
+  forearm's pronation in range.
+- **THE OWN FOREARMS AT THEIR OWN THICKNESS** (guns3; the owner, playing: "the underarm is very thin and not really having a
+  strong grip on the weapon"). grip4's sleeve trim (`VIBE_FP_CUFF`, player_body.cpp "THE SLEEVE IN THE PLAYER'S OWN VIEW")
+  thinned each forearm in the own view to 2.8 cm near the wrist; with the own-eyes body (cuffs 2.5 cm short of the wrists,
+  0c21e9f2) it was a stick. Off by default now (`VIBE_FP_CUFF=0.028`: as before). The support thumb lies up over the
+  fore-end's near shoulder (`l_thumb` 0.10, 0.35, -1; was 0.08, 0.10: laid alongside) - a clamp.
+- **Hooks**: `VIBE_TEST_STAGES` stages take a last `!` (the weapon lowered for that stage) and / or `^` (aimed, as the right
+  mouse; guns3); `VIBE_LOG_LYING=1` also logs who sits on a stool or a chair (styles 1 - 3: the clip, and the knees and
+  ankles after each step of the drawn pose, in the seat's frame); `VIBE_LOG_GRIP=1` adds `[grip] arm twist` (each arm's pronation, upper-arm twist and the hand's turn on the forearm bone,
+  drawn) and `[grip] free arms` for the player with empty hands (the trunk's lean and where each step of body_push_pose
+  leaves the elbows and wrists). The grip log's "drawn" numbers were checked against the probe: they are the player's own
+  joints of that frame (`body_Pb_` right after his `pose_finish`), not stale; what made them differ from the unit test
+  was the body (the test posed the soldier, the game draws a build).
+- **THE HERO SEEN FROM OUTSIDE IN A TALK** (`engine/fp_body.h`, tests `[fpbody]`; reported: "no hero body in third person at
+  the bar counter in one run" - not reproduced). The body made for his own eyes (commit 0c21e9f2: sleeves ending short of
+  the wrists) is chosen by one pure rule, `fpbody::use_own_eyes_body`: only when the camera is his eyes AND nothing draws
+  him as an avatar (`mp_->draw`: third person, a talk's film camera, other players) - that was already so. What can leave
+  him out of a talk's picture is `tps_draw_body`: it drew nothing while the camera was under 45 cm from his eye (meant for
+  a wall pulling the third-person camera into his head) or while the HUD's viewmodel setting was off. In a talk the
+  distance is now 22 cm (`fpbody::body_hidden_by_camera`) and the viewmodel setting is not asked.
+- **SEATS** (the tour: a diner bar guest "stands hunched with hands on the counter and no stool", a beach bar guest's "legs
+  hang straight", a food-court sitter's "legs merge with the chair"). Two causes, found with `VIBE_LOG_LYING=1` (now also for
+  stools and chairs) and the clips' own joints (`vibe_animbench .. poses`):
+  1. *A stool is higher than the bar clips' own* (`character_animator.cpp action`, `CharacterAnimationInput::action_feet_up`).
+     `bar_sit` / `bar_idle` / `bar_talk` were made on a stool 0.52 m high (hips 0.62 over the clip's floor, feet on it);
+     the game's stools are 0.75 - 0.78 and the hips are put 0.10 over the seat - 0.23 m higher. The warp lifts the hips
+     only; a foot the clip has low is held where it was, on the floor: the legs ran straight down to it (the knees 0.28 m
+     under the seat, the thighs 35 degrees down - standing, "no stool", feet on the deck). Now a stool's guest
+     (npc_world.cpp, style 1) has `action_feet_up`: the feet go up with the hips, onto the stool's ring (ankles about 0.3 m
+     up), the thighs as the clip has them. Test `[seat]`. Chairs and tables keep their feet on the floor (their clips'
+     hips are within a few cm of the seat). guns2 had also stopped the stool's seat disc from pushing the thighs (the
+     limb guard) and lowered the chair seats' boxes 6 cm under the thighs: kept.
+  2. *The food court's chairs stood the wrong way round* (`tools/mall/mall_inside.py chair_at`): the chair template already
+     faces +x and was turned half round more - every chair's back toward its table, the sitter (who faces the table)
+     with his legs through the back. Regenerated: `assets/places/mall/mall_in.mesh` + `mall_in.2.mesh` (blender -b
+     --python tools/mall/make_mall.py with VIBE_ROADBAKE set; nav, colliders and shelves unchanged).
+- **Pictures** (guns3): `build/trshot/guns3_r2_*.png` (the hero from outside with both guns, empty hands, lowered; the own view of
+  three bodies at the ready and aimed; the tablet; seats; guards, an officer, an armed guard aiming) and
+  `guns3_fpclose_gun0/2_before/after.png` (the own support arm with the forearm trim and without). Drawn angles in that run
+  (VIBE_LOG_GRIP, the hero): outside at the ready support 10 - 13, trigger 0; aimed 19 / 0; own view at the ready 13 - 15 /
+  1, aimed 12 - 15 / 0; the woman 11 - 14, the soldier 13 - 14.
+- **Files**: `anim/arm_swivel.h` (arm_twist, arm_pole), `anim/finger_wrap.h` (close), `anim/character_animator.cpp arms`,
+  `engine/build_fit.h` (inline_elbow, settle_arm), `engine/hold_probe.h`, `engine/fp_body.h`, `vk_engine/player_body.cpp
+  body_push_pose`, `vk_engine/npc_world.cpp`, `vk_engine/player/tps.cpp grip_log`, `tools/mall/mall_inside.py chair_at`; tests
+  `[hold]`, `[stow]`, `[tablet]` (vibe_anim_tests), `[buildfit]`, `[fpbody]` (vibe_tests). Cost: the support hand's place is 13 x 2 x
+  24 arm evaluations a frame for a body at level of detail 0 holding a rifle seen from outside, the elbow 48 + 28 twice
+  (animator, drawn body): not measured in the game (a handful of armed bodies are near at a time).

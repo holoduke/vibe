@@ -71,6 +71,61 @@ float hold(std::span<glm::mat3> R, std::span<glm::vec3> P, const Limb& arm, glm:
     return moved;
 }
 
+float inline_elbow(std::span<glm::mat3> R, std::span<glm::vec3> P, const Limb& arm, const ArmFrame& fr, float top, float w) {
+    const int n = int(std::min(R.size(), P.size()));
+    if (w <= 0.0f || arm.root < 0 || arm.mid < 0 || arm.end < 0 || arm.root >= n || arm.mid >= n || arm.end >= n) return 0.0f;
+    const glm::vec3 s = P[size_t(arm.root)], e = P[size_t(arm.mid)], wr = P[size_t(arm.end)];
+    const glm::vec3 d = wr - s;
+    const float dist = glm::length(d);
+    if (dist < 1e-4f || glm::dot(fr.hand_a, fr.hand_a) < 1e-8f) return 0.0f;
+    const glm::vec3 u = d / dist;
+    glm::vec3 side = (e - s) - u * glm::dot(e - s, u);
+    if (glm::dot(side, side) < 1e-8f) return 0.0f;                 // (a straight arm has no elbow side to turn)
+    side = glm::normalize(side);
+    const glm::vec3 p = anim::swivel::arm_pole(s, wr, glm::distance(s, e), glm::distance(e, wr), fr.hand_a, fr.hand_n, fr.side, fr.chest, fr.a0, side, s.y + top);
+    const float ang = std::atan2(glm::dot(glm::cross(side, p), u), glm::dot(side, p)) * std::min(w, 1.0f);
+    if (std::abs(ang) < 1e-5f) return 0.0f;
+    const glm::mat3 Q = glm::mat3_cast(glm::angleAxis(ang, u));
+    R[size_t(arm.root)] = Q * R[size_t(arm.root)];
+    R[size_t(arm.mid)] = Q * R[size_t(arm.mid)];
+    P[size_t(arm.mid)] = s + Q * (e - s);
+    return ang;
+}
+
+float settle_arm(std::span<glm::mat3> R, std::span<const glm::vec3> P, const Limb& arm, glm::vec3 a0, glm::vec3 f0, float w) {
+    const int n = int(std::min(R.size(), P.size()));
+    if (w <= 0.0f || arm.root < 0 || arm.mid < 0 || arm.end < 0 || arm.root >= n || arm.mid >= n || arm.end >= n) return 0.0f;
+    glm::vec3 a = P[size_t(arm.mid)] - P[size_t(arm.root)], f = P[size_t(arm.end)] - P[size_t(arm.mid)];
+    if (glm::dot(a, a) < 1e-10f || glm::dot(f, f) < 1e-10f || glm::dot(a0, a0) < 1e-10f || glm::dot(f0, f0) < 1e-10f) return 0.0f;
+    a = glm::normalize(a); f = glm::normalize(f); a0 = glm::normalize(a0); f0 = glm::normalize(f0);
+    const glm::vec3 c = glm::cross(a, f);
+    const float cl = glm::length(c);
+    const float k = std::min(w, 1.0f) * std::clamp((cl - 0.08f) / 0.22f, 0.0f, 1.0f);      // (a straight arm has no hinge plane: left as it is)
+    if (k <= 0.0f) return 0.0f;
+    const glm::vec3 h = c / cl;
+    auto ref = [](glm::vec3 ax) { glm::vec3 r = glm::vec3(0.0f, 0.0f, -1.0f) - ax * (-ax.z); return glm::dot(r, r) > 1e-8f ? glm::normalize(r) : glm::vec3(1.0f, 0.0f, 0.0f); };
+    auto frame = [](glm::vec3 x, glm::vec3 y) { return glm::mat3(x, y, glm::cross(x, y)); };
+    const glm::mat3 Ru = frame(a, glm::cross(h, a)) * glm::transpose(frame(a0, ref(a0)));
+    const glm::mat3 Rh = frame(f, glm::cross(h, f)) * glm::transpose(frame(f0, ref(f0)));
+    // (the forearm bone: the hinge's, and half of the hand's turn about it - the other half is the wrist's skin)
+    glm::quat q = glm::normalize(glm::quat_cast(glm::transpose(Rh) * R[size_t(arm.end)]));
+    if (q.w < 0.0f) q = -q;
+    float tw = 2.0f * std::atan2(glm::dot(glm::vec3(q.x, q.y, q.z), f0), q.w);
+    if (tw > 3.14159265f) tw -= 6.2831853f;
+    const glm::mat3 Rf = Rh * glm::mat3_cast(glm::angleAxis(0.5f * tw, f0));
+    auto mix = [&](glm::mat3& M, const glm::mat3& to) {
+        const glm::quat qa = glm::normalize(glm::quat_cast(M));
+        glm::quat qb = glm::normalize(glm::quat_cast(to));
+        if (glm::dot(qa, qb) < 0.0f) qb = -qb;
+        const glm::quat r = glm::normalize(glm::slerp(qa, qb, k));
+        const float moved = 2.0f * std::acos(std::clamp(std::abs(glm::dot(qa, r)), 0.0f, 1.0f));
+        M = glm::mat3_cast(r);
+        return moved;
+    };
+    const float m1 = mix(R[size_t(arm.root)], Ru);
+    return std::max(m1, mix(R[size_t(arm.mid)], Rf));
+}
+
 float wrap_fingers(std::span<glm::mat3> R, std::span<glm::vec3> P, std::span<const glm::vec3> g, std::span<const int> parent,
                    const int (&fingers)[4][3], const glm::vec3 (&tip)[4], glm::vec3 bend, const Wrap& wr) {
     const int n = int(std::min({ R.size(), P.size(), g.size(), parent.size() }));

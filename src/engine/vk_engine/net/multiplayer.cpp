@@ -324,6 +324,7 @@ void VulkanEngine::mp_pose_avatars(float dt) {
         const net::PlayerState& s = dying ? a.dying_st : a.st;
         anim::CharacterAnimationInput in;
         net::RemoteFrame rf = net::remote_animation_input(s, in);
+        in.body_rest = people_ ? people_->rest_of(player_mh_build(s.body)) : std::span<const glm::vec3>();      // (the gun is held by that body's own arms: character_animator.cpp arms)
         in.sight_aim = true;                // (aiming - the replicated flag - is the shouldered pose, as on their own screen in third person: character_animator.cpp arms)
         if (a.animator) {                   // (... and the same low ready, hip fire, recoil, sight and muzzle as the own third-person body: tps.cpp)
             const bool rifle_held = (s.weapon & 3) == 2;

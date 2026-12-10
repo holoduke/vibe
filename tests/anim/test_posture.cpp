@@ -102,6 +102,7 @@ struct Run {
 Run run_gait(const AnimationSet& set, bool posture, bool sprint) {
     CharacterAnimator a(set);
     a.tuning.posture_tp = posture;
+    if (!posture) a.tuning.gun_to_arms = false;      // ("off": the rifle where the view alone puts it - not brought to the arms either, guns2)
     game::Player p;
     p.position = glm::vec3(0.0f, 0.9f, 0.0f);
     p.on_ground = true;

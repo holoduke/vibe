@@ -13,6 +13,7 @@
 // No Vulkan, no engine: tests/test_build_fit.cpp "[buildfit]".
 #include <glm/glm.hpp>
 
+#include "anim/arm_swivel.h"
 #include "anim/finger_wrap.h"
 #include "anim/shoulder_girdle.h"
 
@@ -48,6 +49,27 @@ inline glm::vec3 foot_target(glm::vec3 Pb_end, float g_y, float clip_y, float re
 // much it is held. The weapon / the wheel / the counter is where it is; the hand follows it, not the other way round.
 // Returns how far the wrist was moved back (m).
 float hold(std::span<glm::mat3> R, std::span<glm::vec3> P, const Limb& arm, glm::vec3 wrist, const glm::mat3& turn, float w, std::span<const int> below);
+
+// THE ELBOW WHERE THE FOREARM LINES UP WITH A HELD HAND, AS DRAWN (2026-12-10, agent "guns2"; the owner: "The wrist for the
+// machine gun is still wrong. Too much bent"). A held hand is where the hold put it and turned as the grip turns it; what is
+// left to a body is where its elbow goes round the shoulder-wrist line. The animator puts it where the forearm is most
+// nearly along the hand (anim/arm_swivel.h inline_pole) on the canonical arm; a build's own arm - other lengths from another
+// shoulder - is bent to the same wrist by `reach`, its elbow kept on that side, and the wrist came out 20 - 30 degrees more
+// bent than the soldier's. Here the whole arm is turned about its shoulder-wrist line (the wrist stays, the hand is not
+// touched) to the same rule on the body's own joints: `hand` is the hand's long axis (wrist -> knuckles, model space),
+// `top` how high over the shoulder joint the elbow may go (m), `w` how much. Returns the turn (radians).
+// AN ARM A PERSON HAS (the owner, same day: the support arm "weirdly twisted, like an impossible rotation of the arm"): the
+// elbow's place is chosen with the forearm's pronation and the upper arm's twist inside a person's ranges
+// (anim/arm_swivel.h arm_pole / arm_twist) - ArmFrame is what that needs: the hand's long axis and palm normal (model space),
+// the side (-1 left, +1 right), the chest's rotation from rest and the upper arm's direction at rest (this body's).
+struct ArmFrame { glm::vec3 hand_a{0.0f}, hand_n{0.0f}; float side = 1.0f; glm::mat3 chest{1.0f}; glm::vec3 a0{0.0f, -1.0f, 0.0f}; };
+float inline_elbow(std::span<glm::mat3> R, std::span<glm::vec3> P, const Limb& arm, const ArmFrame& fr, float top, float w);
+// ... and then the two bones are TURNED ABOUT THEMSELVES as that arm has them: the upper arm so that the elbow's hinge lies
+// in the arm's plane (shoulder, elbow, wrist - where they are), the forearm the hinge's plus half of the hand's turn about
+// it (the other half is the wrist's). Before, the bones' rolls were whatever the fits' smallest turns and the turn about
+// the shoulder-wrist line left: skin twisted where no arm twists. a0, f0: the upper arm's and the forearm's directions at
+// rest (this body's); nothing moves, the hand is not touched. Returns the larger turn (radians).
+float settle_arm(std::span<glm::mat3> R, std::span<const glm::vec3> P, const Limb& arm, glm::vec3 a0, glm::vec3 f0, float w);
 
 // THE SUPPORT FINGERS ON THE FORE-END, AS DRAWN (2026-12-10, agent "grip4"; the owner: "fix the grip"). The animator
 // closes the fingers round the fore-end on the canonical skeleton's fingers; a build's own (a MetaHuman's longer

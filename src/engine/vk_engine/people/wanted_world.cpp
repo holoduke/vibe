@@ -334,7 +334,8 @@ void VulkanEngine::wanted_tick(float dt) {
     // ---- the test hooks: a level, a place, pictures
     if (static const char* tw = std::getenv("VIBE_TEST_WANTED"); tw && authority) {      // VIBE_TEST_WANTED=<frame>,<stars>: the local player's level set at that frame
         int at = 0, st = 3; std::sscanf(tw, "%d,%d", &at, &st);
-        if (int(frame_number_) == at) { wt::State& s = W.players[self]; s.clear(); s.stars = std::clamp(st, 0, wt::kMaxStars); log::infof("[wanted] test: %d star(s) at frame %d", s.stars, at); }
+        static bool done = false;      // (from that frame on, once: a frame the tick did not run is not missed - guns3)
+        if (!done && int(frame_number_) >= at) { done = true; wt::State& s = W.players[self]; s.clear(); s.stars = std::clamp(st, 0, wt::kMaxStars); log::infof("[wanted] test: %d star(s) at frame %d", s.stars, at); }
     }
     if (static const char* tg = std::getenv("VIBE_TEST_WANTED_GO"); tg) {      // VIBE_TEST_WANTED_GO=<frame>,<x>,<z>,<yaw>: the player put there at that frame
         int at = 0; float x = 0.0f, z = 0.0f, yaw = 0.0f;

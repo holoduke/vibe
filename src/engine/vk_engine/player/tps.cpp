@@ -27,6 +27,7 @@
 #include "engine/vk_engine/internal.h"
 #include "anim/character_animator.h"
 #include "anim/arm_swivel.h"
+#include "engine/fp_body.h"
 #include "engine/vk_engine/hud_mode.h"
 #include "engine/vk_engine/state/tps.h"
 #include "engine/vk_engine/state/multiplayer.h"
@@ -107,7 +108,8 @@ void VulkanEngine::tps_keys(InputFrame& in) {
     // VIBE_TEST_STAGES=<start>,<frames>:<stage>/<stage>/..: several views of the held weapon in ONE run - stage k from frame
     // start + k * frames (the first from the beginning), each "<weapon><f|t>[<orbit>]": the weapon in the hand (as
     // VIBE_TEST_WEAPON: 0, 2; 3 empty hands), first person or third, and in third person the picture's camera as
-    // VIBE_TEST_TPS_ORBIT says (e.g. "2t90,1.3,0.35"), and "@<n>" at the end: the player's body (settings player_mh). With VIBE_SHOT_SEQ=<frames>,<stages-1>: a picture at the end of each.
+    // VIBE_TEST_TPS_ORBIT says (e.g. "2t90,1.3,0.35"), then "!" (the weapon lowered) and / or "^" (aimed), and "@<n>" at the end: the
+    // player's body (settings player_mh). With VIBE_SHOT_SEQ=<frames>,<stages-1>: a picture at the end of each.
     if (static const char* st = std::getenv("VIBE_TEST_STAGES"); st && state_ == State::Playing) {      // VIBE_TEST_STAGES=<start>,<frames>:<weapon><f|t>[<orbit>][@<body>]/..: several views of the held weapon in one run (weapon, first or third person, the picture camera, the body)
         static int start = 0, every = 0;
         static std::vector<std::string> stages;
@@ -125,6 +127,12 @@ void VulkanEngine::tps_keys(InputFrame& in) {
             std::string g = stages[size_t(k)];
             // ("...@<n>": the player's body for that stage, as the setting player_mh - 0 soldier, 1 man, 2 woman)
             if (const size_t at = g.find('@'); at != std::string::npos) { game_.player_mh = std::atoi(g.c_str() + at + 1); g.resize(at); }
+            // ("...!" last: the held weapon lowered for that stage - vk_engine.h set_weapon_lowered; before "@<n>")
+            // ("...^" last: aimed through the sight for that stage, as the right mouse held - 2026-12-10, guns3; "!" and "^" in either order)
+            bool lower = false, aim = false;
+            while (!g.empty() && (g.back() == '!' || g.back() == '^')) { (g.back() == '!' ? lower : aim) = true; g.pop_back(); }
+            set_weapon_lowered(lower);
+            if (aim && gun_in_hand()) body_aim_ = true;
             if (g.size() >= 2) {
                 weapon_ = std::clamp(g[0] - '0', 0, 3); holstered_ = weapon_ == 3; if (holstered_) weapon_ = 0;
                 game_.third_person = g[1] == 't';
@@ -707,6 +715,26 @@ void VulkanEngine::grip_log() {
         }
         log::infof("%s", line);
     }
+    {   // (2026-12-10, guns2; the owner: the support arm "weirdly twisted") an arm a person has - anim/arm_swivel.h arm_twist, on the
+        // DRAWN joints: each forearm's pronation (+) / supination (-) from the neutral, limits -85 .. +80; each upper arm's
+        // twist against where the chest carries it, limit 75; and the hand's turn about the forearm BONE (the skin's twist)
+        const anim::SkeletonDef& sk = anim_set_.runtime->skeleton();
+        const int chest = body_bone("Spine2");
+        char line[320]; int n = std::snprintf(line, sizeof(line), "[grip]   arm twist (deg, drawn; pronation -85..80, upper arm +-75):");
+        for (int s = 0; s < 2 && chest >= 0 && size_t(chest) < body_R_.size(); ++s) {
+            const std::string side = s == 0 ? "Left" : "Right";
+            const int u = body_bone((side + "Arm").c_str()), e = body_bone((side + "ForeArm").c_str()), w = body_bone((side + "Hand").c_str());
+            if (u < 0 || e < 0 || w < 0 || size_t(std::max({ u, e, w })) >= std::min({ body_Pb_.size(), body_R_.size(), sk.rest_pos.size() }) || !anim_set_.hand[s].ok) continue;
+            const anim::swivel::ArmTwist t = anim::swivel::arm_twist(body_Pb_[size_t(u)], body_Pb_[size_t(e)], body_Pb_[size_t(w)], body_R_[size_t(w)] * anim_set_.hand[s].n0,
+                                                                    s == 0 ? -1.0f : 1.0f, body_R_[size_t(chest)], sk.rest_pos[size_t(e)] - sk.rest_pos[size_t(u)]);
+            const glm::vec3 f0 = glm::normalize(sk.rest_pos[size_t(w)] - sk.rest_pos[size_t(e)]);
+            glm::quat q = glm::normalize(glm::quat_cast(glm::transpose(body_R_[size_t(e)]) * body_R_[size_t(w)]));
+            if (q.w < 0.0f) q = -q;
+            n += std::snprintf(line + n, sizeof(line) - size_t(n), " %s pronation %.0f, upper arm %.0f, hand on the forearm bone %.0f;", s == 0 ? "support" : "trigger",
+                               double(t.pron), double(t.upper), double(glm::degrees(2.0f * std::atan2(glm::dot(glm::vec3(q.x, q.y, q.z), f0), q.w))));
+        }
+        log::infof("%s", line);
+    }
     {   // (2026-12-10, grip4) the trigger hand's index tip in the weapon's frame (cm: right, up, toward the butt; grip_r is the
         // palm), and in the player's own view where the arms are from the camera (m: right, up, back) and on the screen
         // (-1..1 each way), the body's head joint against the camera
@@ -745,7 +773,11 @@ bool VulkanEngine::tps_draw_body(VkCommandBuffer cmd, const glm::mat4& vp) {
     // (the camera pulled in to the head by a wall: nothing drawn - it would be inside it)
     // (in a talk the film camera is the one that counts: people/talk.cpp - S.cam is its eye)
     const float cam_d = talk_active() ? glm::distance(S.cam, S.eye) : S.dist;
-    if (!S.body_ok || cam_d < 0.45f || !hud_set().viewmodel) return true;
+    // (2026-12-10, agent "guns2": in a talk only a camera IN his head leaves the body out - engine/fp_body.h; at the bar a shot
+    //  from close behind his shoulder, under 45 cm from his eye, drew no hero at all. And the HUD's "no viewmodel" setting is
+    //  about the player's own view: a talk shows him from outside whatever it says.)
+    const bool in_talk = talk_active();
+    if (!S.body_ok || fpbody::body_hidden_by_camera(cam_d, in_talk) || (!hud_set().viewmodel && !in_talk)) return true;
     const float sv_recoil = recoil_timer_;
     mp_->draw = &S.av;
     draw_viewmodel(cmd, vp, S.av.view_inv);

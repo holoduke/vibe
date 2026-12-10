@@ -551,8 +551,10 @@ def t_ring_bench():
 # ------------------------------------------------------------------ placing templates
 def chair_at(z, x, y, face_dx, face_dy, seat=True):
     yaw = math.atan2(face_dy, face_dx)
-    put_at('steel_b@60', t_chair_frame(), x, y, FL, yaw + math.pi)
-    put_at('oak@60', t_chair_wood(), x, y, FL, yaw + math.pi)
+    # (the template faces +x already: turned by yaw it faces the way its sitter does - until 2026-12-10 it was turned half round
+    #  more, every chair's back toward its table and the sitter's legs through it: "legs merge with the chair", agent "guns3")
+    put_at('steel_b@60', t_chair_frame(), x, y, FL, yaw)
+    put_at('oak@60', t_chair_wood(), x, y, FL, yaw)
     collide((x - 0.24, y - 0.24, 0), (x + 0.24, y + 0.24, FL + 0.48))
     if seat: rec(NAV, 'seat chair %.3f %.3f %.3f %.4f' % (-x, FL + 0.475, y, gyaw(face_dx, face_dy)))
 

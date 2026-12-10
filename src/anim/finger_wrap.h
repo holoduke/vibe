@@ -85,9 +85,24 @@ inline float close(const Finger& f, const Cyl& c, float s0, float s_lo, float s_
         }
         return best;
     }
-    if (touches(f, c, s0)) return s0;
-    for (float s = s0 + step; s <= s_hi; s += step) if (touches(f, c, s)) return s;
-    return s_hi;
+    // (2026-12-10, agent "guns2": ... and ON ROUND IT from the first touch. A finger laid diagonally along the fore-end - the hand
+    //  turned to the forearm's line - touches with its middle joint before it has bent at all, and "the first touch" left it
+    //  straight along the gun, its tip standing out past the far side. It goes on curling while nothing of it goes into the
+    //  gun and its tip comes no further off the surface than it was: a finger across the gun stops where it did, its tip
+    //  on the surface; a diagonal one wraps.)
+    float st = s_hi;
+    if (touches(f, c, s0)) st = s0;
+    else for (float s = s0 + step; s <= s_hi; s += step) if (touches(f, c, s)) { st = s; break; }
+    auto tip_off = [&](float s) { glm::vec3 x[4]; glm::quat r[3]; pose(f, s, x, r); return c.off(x[3]); };
+    float best = st, tip = tip_off(st);
+    for (float s = st + step; s <= s_hi; s += step) {
+        if (inside(f, c, s, 0.005f)) break;      // (a bone between two places on a round thing dips into it by its sag: half a centimetre is that, not a finger in the gun)
+        const float t = tip_off(s);
+        if (t > std::max(tip, c.touch) + 0.002f) break;
+        if (t < tip) tip = t;
+        best = s;
+    }
+    return best;
 }
 
 }  // namespace vibe::anim::wrap

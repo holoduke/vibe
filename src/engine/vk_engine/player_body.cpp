@@ -13,6 +13,7 @@
 #include "anim/character_animator.h"
 #include "engine/vk_engine/state/multiplayer.h"
 #include "engine/vk_engine/state/people.h"
+#include "engine/fp_body.h"
 #include "engine/vk_engine/state/sway.h"
 #include "engine/vk_engine/state/body_rt_kinds.h"
 #include "engine/net/net_anim.h"
@@ -58,9 +59,11 @@ namespace {
 struct BuildFitIn {
     float hand[2] = { 0.0f, 0.0f }; float seat = 0.0f, drawn = 1.0f; build_fit::Wrap wrap{};      // (seat, drawn: build_fit.h seat_shift; wrap: wrap_fingers)
     float clav_e0[2] = { 0.0f, 0.0f }, clav_drop = -1.0f;      // (the collarbones before the animator's reach, and how far they may sink: build_fit.h Limbs::clav_floor; < 0 no floor)
+    float inl[2] = { 0.0f, 0.0f }, inl_top[2] = { 0.0f, 0.0f };      // (each elbow put where the forearm lines up with the held hand, and how high it may go: build_fit.h inline_elbow)
 };
 thread_local const BuildFitIn* t_build_fit = nullptr;
 thread_local bool t_own_view = false;      // (the local player's own body in his own view: the sleeve trim - body_push_pose)
+thread_local bool t_player_body = false;   // (the local player's own body, either view: the free arms' log - body_push_pose, VIBE_LOG_GRIP)
 
 // THE METAHUMANS: people_mh's mode (settings; VIBE_MH), and each identity's eye height in metres when its files are there (init_people)
 int   g_mh_mode = 1;
@@ -438,6 +441,8 @@ void VulkanEngine::pose_finish(anim::CharacterAnimator& a, const anim::Character
         // (the collarbones never under the pose's own less kMaxDrop - anim/shoulder_girdle.h; the animator's floor, so build_fit adds no drop of its own)
         for (int s = 0; s < 2; ++s) fit.clav_e0[s] = a.debug().clav_e0[s];
         fit.clav_drop = a.tuning.clav_drop_max;
+        // (the elbows where the forearms line up with a rifle's hands, on this body's own arms - build_fit.h inline_elbow)
+        for (int s = 0; s < 2; ++s) { fit.inl[s] = a.arm_inline(s); fit.inl_top[s] = a.arm_inline_top(s); }
         t_build_fit = &fit;
         *palette = body_push_pose(keep, build);
         limb_guard_pending_ = nullptr;
@@ -707,13 +712,17 @@ void VulkanEngine::update_player_body(float dt) {
             }
             if (jeep_ride_ >= 0 && ride_lean_ > 0.01f) lw.skip_arms = 3;      // (leaning out of the window: the arms on the gun)
         }
+        in.body_rest = people_ ? people_->rest_of(player_build_) : std::span<const glm::vec3>();      // (the gun is held by THIS body's arms: character_animator.cpp arms)
+        in.stow = weapon_lowered_ || talk_active();      // (the weapon down at the side: vk_engine.h set_weapon_lowered; in a talk by itself)
         PoseJob job{ body_animator_.get(), &in, S };
         pose_update_all(&job, 1);
         // (SWAY - people/sway_people.cpp: the player's own loose cloth and long hair, on a MetaHuman body that has any)
         SwayCtx sway_c;
         if (sway_ctx(0xFFFFFFF0u, player_build_, 0, 0, body_model_, in.dt, true, sway_c)) sway_pending_ = &sway_c;
         t_own_view = in.first_person && !in.seated;
+        t_player_body = true;
         pose_finish(*body_animator_, in, &body_palette_, nullptr, player_build_, &lw);
+        t_player_body = false;
         t_own_view = false;
         sway_pending_ = nullptr;
     }
@@ -938,6 +947,12 @@ int VulkanEngine::body_push_pose(std::vector<glm::vec4>* keep, int build, bool o
         for (int i = 0; i < 6; ++i) if (kJ[i] >= 0 && size_t(kJ[i]) < J.size()) q[i] = glm::vec3(*t_lying_log * glm::vec4(J[size_t(kJ[i])], 1.0f));
         log::infof("[lying]   %-9s elbowL (%.2f %.2f %.2f) wristL (%.2f %.2f %.2f) elbowR (%.2f %.2f %.2f) wristR (%.2f %.2f %.2f) hips (%.2f %.2f %.2f) chest (%.2f %.2f %.2f)", stage,
                    q[0].x, q[0].y, q[0].z, q[1].x, q[1].y, q[1].z, q[2].x, q[2].y, q[2].z, q[3].x, q[3].y, q[3].z, q[4].x, q[4].y, q[4].z, q[5].x, q[5].y, q[5].z);
+        // (2026-12-10, guns3: and the legs - a seat's knees and ankles in the same frame)
+        static const int kL[4] = { body_bone("LeftLeg"), body_bone("LeftFoot"), body_bone("RightLeg"), body_bone("RightFoot") };
+        glm::vec3 l[4]{};
+        for (int i = 0; i < 4; ++i) if (kL[i] >= 0 && size_t(kL[i]) < J.size()) l[i] = glm::vec3(*t_lying_log * glm::vec4(J[size_t(kL[i])], 1.0f));
+        log::infof("[lying]   %-9s kneeL (%.2f %.2f %.2f) ankleL (%.2f %.2f %.2f) kneeR (%.2f %.2f %.2f) ankleR (%.2f %.2f %.2f)", stage,
+                   l[0].x, l[0].y, l[0].z, l[1].x, l[1].y, l[1].z, l[2].x, l[2].y, l[2].z, l[3].x, l[3].y, l[3].z);
     };
     lylog("animator", body_P_);
     const std::vector<glm::vec3>* g = build > 0 && build < kPeopleBuilds && people_ && people_->build_joints[build].size() >= nb ? &people_->build_joints[build] : nullptr;
@@ -976,6 +991,15 @@ int VulkanEngine::body_push_pose(std::vector<glm::vec4>* keep, int build, bool o
         for (size_t i = 0; i < nb; ++i) body_Pb_[i] += d;
     }
     lylog("seat", body_Pb_);
+    // (VIBE_LOG_GRIP, the player's free arms: each wrist's place after every step of this chain - who moves them off the clip's)
+    static const bool kLogArms = std::getenv("VIBE_LOG_GRIP") != nullptr;
+    const bool log_arms = kLogArms && t_player_body && t_build_fit && frame_number_ % 250 == 0 && t_build_fit->hand[0] <= 0.0f && t_build_fit->hand[1] <= 0.0f;
+    glm::vec3 arm_mark[4][4]{};
+    auto mark_arms = [&](int k) {
+        static const int kJ[4] = { body_bone("LeftForeArm"), body_bone("LeftHand"), body_bone("RightForeArm"), body_bone("RightHand") };
+        if (log_arms) for (int i = 0; i < 4; ++i) if (kJ[i] >= 0 && size_t(kJ[i]) < nb) arm_mark[k][i] = body_Pb_[size_t(kJ[i])];
+    };
+    mark_arms(0);
     struct Fit { build_fit::Limbs L; std::vector<int> below[4], below_clav[2]; };
     static const Fit F = [&] {          // (once; the skeleton is the canonical one for every build)
             Fit f;
@@ -1016,8 +1040,33 @@ int VulkanEngine::body_push_pose(std::vector<glm::vec4>* keep, int build, bool o
     }
     // NO LIMB INSIDE A BODY OR WHAT IT TOUCHES (people/limb_guard.cpp): the pose's turns and joints corrected in place
     lylog("fit", body_Pb_);
+    mark_arms(1);
     if (limb_guard_pending_) limb_guard_apply(body_Pb_, build, limb_guard_pending_);
+    mark_arms(2);
     lylog("guard", body_Pb_);
+    // AN ARM THAT HANGS, HANGS BY THE SIDE (2026-12-10, agent "guns2"; the owner's tour: with empty hands the hero "stands in a stiff
+    // A-pose"). Measured (VIBE_LOG_GRIP "free arms", the hero standing): the clip leaves his wrists 12.9 / 13.4 cm outside the hip
+    // joints - at his sides; the fit's "arms round the trunk" took the left one to 17.0 and the limb guard to 22.2: 9 cm out, the
+    // hand a hand's width off the thigh. Both test a SLEEVE against a SWEATER - shapes measured on thick clothes (his forearm's
+    // capsule 4 cm, the trunk's slabs as wide as the cloth's widest) - where cloth just lies on cloth. A free arm whose wrist
+    // hangs below the hips, the body standing, is brought back in: no further out than the clip had it plus 2 cm, or than the
+    // pelvis' slab plus a hand (3.5 cm) - whichever is further out, so a broad body's hand is still not in its hip.
+    if (t_build_fit && limb_guard_ && seat <= 0.0f && build >= 0 && build < kPeopleBuilds && limb_guard_->trunk[build].ok && kHips >= 0 && size_t(kHips) < nb) {
+        static const bool kNoHang = std::getenv("VIBE_NO_ARM_HANG") != nullptr;      // VIBE_NO_ARM_HANG=1: a free hanging arm stays where the arm clearance and the limb guard pushed it (as before 2026-12-10, to compare)
+        static const int kHand0[2] = { body_bone("LeftHand"), body_bone("RightHand") };
+        const glm::vec3 rx = glm::normalize(body_R_[size_t(kHips)] * glm::vec3(1.0f, 0.0f, 0.0f)), hp = body_Pb_[size_t(kHips)];
+        for (int s = 0; s < 2 && !kNoHang; ++s) {
+            const int hj = F.L.arms[s].end;
+            if (hj < 0 || size_t(hj) >= nb || hj != kHand0[s] || t_build_fit->hand[s] > 0.0f) continue;
+            const float sg = s == 0 ? -1.0f : 1.0f;
+            const glm::vec3 clip_w = body_P_[size_t(hj)] + (body_Pb_[size_t(kHips)] - body_P_[size_t(kHips)]);      // (the clip's wrist, carried with this body's hips)
+            const float d = sg * glm::dot(body_Pb_[size_t(hj)] - hp, rx), d_clip = sg * glm::dot(clip_w - hp, rx);
+            const float lim = std::max(d_clip + 0.02f, limb_guard_->trunk[build].a[0] + 0.035f);
+            const float low = glm::smoothstep(0.02f, 0.12f, hp.y + 0.05f - body_Pb_[size_t(hj)].y);      // (hanging: the wrist under the hips)
+            if (d > lim && low > 0.0f)
+                build_fit::reach(std::span<glm::mat3>(body_R_.data(), nb), body_Pb_, F.L.arms[s], body_Pb_[size_t(hj)] - rx * (sg * (d - lim)), low, F.below[2 + s]);
+        }
+    }
     // HUMAN JOINT RANGES (anim/joint_limits.h; 2026-12-08): the very last step on the pose that is drawn - after the look,
     // the aim, the IKs, build_fit and the limb guard - so no layer leaves a knee bent backward, an elbow sideways or a head
     // turned past the shoulder. Soft (nothing changes inside the ranges), the ankles and wrists kept where they are.
@@ -1070,6 +1119,39 @@ int VulkanEngine::body_push_pose(std::vector<glm::vec4>* keep, int build, bool o
             if (held_w[s] > 0.0f) build_fit::hold(std::span<glm::mat3>(body_R_.data(), nb), body_Pb_, F.L.arms[s], held_p[s], held_r[s], held_w[s], F.below[2 + s]);
     }
     lylog("limits", body_Pb_);
+    // THE ELBOWS WHERE THE FOREARMS LINE UP WITH A RIFLE'S HANDS (build_fit.h inline_elbow; 2026-12-10, agent "guns2"; the
+    // owner: "The wrist for the machine gun is still wrong. Too much bent"): the hand is where the hold put it; this body's own
+    // arm - other lengths from another shoulder than the canonical one the animator bent - is turned about its
+    // shoulder-wrist line to the animator's rule. After the limits and the hold: the last word on the elbow.
+    if (t_build_fit && (t_build_fit->inl[0] > 0.0f || t_build_fit->inl[1] > 0.0f))
+        for (int s = 0; s < 2; ++s) {
+            const int hj = F.L.arms[s].end;
+            if (hj < 0 || size_t(hj) >= nb || t_build_fit->inl[s] <= 0.0f || t_build_fit->hand[s] <= 0.0f || !anim_set_.hand[s].ok) continue;
+            // (an arm a person has: the forearm's pronation and the upper arm's twist inside their ranges, then the two bones
+            //  turned about themselves as that arm has them - build_fit.h ArmFrame, settle_arm)
+            static const int kChest = body_bone("Spine2");
+            if (kChest < 0 || size_t(kChest) >= nb) continue;
+            const build_fit::Limb& arm = F.L.arms[s];
+            auto rest_of = [&](int j) { return g ? (*g)[size_t(j)] : body_bones_[size_t(j)].head; };
+            const build_fit::ArmFrame fr{ body_R_[size_t(hj)] * anim_set_.hand[s].a0, body_R_[size_t(hj)] * anim_set_.hand[s].n0, s == 0 ? -1.0f : 1.0f, body_R_[size_t(kChest)],
+                                          t_own_view ? glm::vec3(0.0f) : rest_of(arm.mid) - rest_of(arm.root) };      // (the own view: the shoulder joint is the view's)
+            const float k = t_build_fit->inl[s] * std::min(t_build_fit->hand[s], 1.0f);
+            build_fit::inline_elbow(std::span<glm::mat3>(body_R_.data(), nb), body_Pb_, arm, fr, t_build_fit->inl_top[s], k);
+            build_fit::settle_arm(std::span<glm::mat3>(body_R_.data(), nb), body_Pb_, arm, rest_of(arm.mid) - rest_of(arm.root), rest_of(arm.end) - rest_of(arm.mid), k);
+        }
+    if (log_arms) {
+        mark_arms(3);
+        static const int kHipL = body_bone("LeftUpLeg"), kHipR = body_bone("RightUpLeg"), kHj = body_bone("Hips"), kNk = body_bone("Neck");
+        if (kHipL >= 0 && kHipR >= 0 && kHj >= 0 && kNk >= 0) {
+            static const char* const kStep[4] = { "the clip on this body", "after the fit (arms round the trunk)", "after the limb guard", "after the joint limits" };
+            const glm::vec3 up = body_Pb_[size_t(kNk)] - body_Pb_[size_t(kHj)];
+            log::infof("[grip] free arms frame %llu build %d: trunk leans %.1f deg back; elbows / wrists outside the hip joints (cm, left elbow, left wrist, right elbow, right wrist):",
+                       static_cast<unsigned long long>(frame_number_), build, double(glm::degrees(std::atan2(up.z, up.y))));
+            for (int k = 0; k < 4; ++k)
+                log::infof("[grip]   %-38s %.1f %.1f %.1f %.1f", kStep[k], 100.0 * double(body_Pb_[size_t(kHipL)].x - arm_mark[k][0].x), 100.0 * double(body_Pb_[size_t(kHipL)].x - arm_mark[k][1].x),
+                           100.0 * double(arm_mark[k][2].x - body_Pb_[size_t(kHipR)].x), 100.0 * double(arm_mark[k][3].x - body_Pb_[size_t(kHipR)].x));
+        }
+    }
     // THE SHOULDERS' DROP (VIBE_LOG_GRIP, every 250 frames, each body with a held hand): how far each collarbone sank under
     // the pose's own before any reach - the animator's (canonical skeleton) and as drawn on this body (after build_fit and the
     // joint limits). Degrees, + lower; the floor allows anim/shoulder_girdle.h kMaxDrop (about 3).
@@ -1137,8 +1219,11 @@ int VulkanEngine::body_push_pose(std::vector<glm::vec4>* keep, int build, bool o
     // line so that the body's forearm near the wrist (measured on its mesh at start: limb_guard.cpp) is kFpCuff thick: the
     // hero's sweater sleeve comes down to a forearm's size, a bare forearm is left alone; the hands keep theirs.
     // VIBE_FP_CUFF=<m>: the radius it is brought to (0: no trim).
+    // (2026-12-10, agent "guns3"; the owner, playing: "the underarm is very thin and not really having a strong grip on the
+    //  weapon". With the own-eyes body - its cuffs end 2.5 cm short of the wrists, commit 0c21e9f2 - the trim made the forearm
+    //  a stick. OFF by default now: the forearm at its own thickness, the shortened cuff alone shows the wrist. VIBE_FP_CUFF=0.028: as before.)
     if (t_own_view && limb_guard_ && build >= 0 && build < kPeopleBuilds && limb_guard_->cuff[build] > 0.0f) {
-        static const float kFpCuff = env_float("VIBE_FP_CUFF", 0.028f);      // VIBE_FP_CUFF=<m>: in first person the own forearms are made no thicker than this near the wrist (0.028; 0: as made)
+        static const float kFpCuff = env_float("VIBE_FP_CUFF", 0.0f);      // VIBE_FP_CUFF=<m>: in first person the own forearms are made no thicker than this near the wrist (0: as made - the default since 2026-12-10; 0.028 as before)
         const float k = kFpCuff > 0.0f ? std::clamp(kFpCuff / limb_guard_->cuff[build], 0.6f, 1.0f) : 1.0f;
         const int mh = mh_of_build(build);
         for (const char* s : { "Left", "Right" }) {
@@ -1258,7 +1343,7 @@ VkCommandBuffer cmd, const glm::mat4& vp, const glm::vec3& cam) {
             extra[0] = level(people_->mh_hat_hair[mh][oi - 1]);
         // (his own eyes, his first outfit: the body whose sleeves end short of the wrists. VIBE_NO_FP_BODY=1: the body everybody sees)
         static const bool kNoFpBody = std::getenv("VIBE_NO_FP_BODY") != nullptr;      // VIBE_NO_FP_BODY=1: the player's own view draws the body everybody sees, not the one with the sleeves' ends pulled back (mh_<who>_body_fp_lod0)
-        if (own_view && !mp_->draw && !kNoFpBody && people_->mh_body_fp[mh].index_count && !(look.mh == mh && look.outfit != kOutfitTee)) body = &people_->mh_body_fp[mh];
+        if (fpbody::use_own_eyes_body(own_view, mp_->draw != nullptr, people_->mh_body_fp[mh].index_count != 0, look.mh == mh && look.outfit != kOutfitTee, kNoFpBody)) body = &people_->mh_body_fp[mh];      // (engine/fp_body.h: one rule, tested)
     } else if (person) {
         // (the build its pose was put on: the same choice, made when it was posed)
         const int build = mp_->draw->build;
