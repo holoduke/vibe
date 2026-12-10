@@ -1399,7 +1399,7 @@ void VulkanEngine::rebuild_tlas(VkCommandBuffer cmd) {
     {
         const uint32_t room = tlas_max_instances_ > n + 256u ? tlas_max_instances_ - n - 256u : 0u;
         size_t cand = 0;
-        for (const CastleMeshGpu* gp : parts_all) if (gp->blas_addr && gp->tex_albedo != -3 && gp->emissive.a <= 0.5f) ++cand;
+        for (const CastleMeshGpu* gp : parts_all) if (gp->blas_addr && gp->tex_albedo != -3) ++cand;      // (self-lit parts too: the reflections see them - below)
         if (cand <= room) {
             for (const CastleMeshGpu* gp : parts_all) parts_pick.push_back(gp);
         } else {
@@ -1408,7 +1408,7 @@ void VulkanEngine::rebuild_tlas(VkCommandBuffer cmd) {
             const glm::vec3 eye = player_.eye_position();
             for (size_t i = 0; i < parts_all.size(); ++i) {
                 const CastleMeshGpu* gp = parts_all[i];
-                if (!gp->blas_addr || gp->tex_albedo == -3 || gp->emissive.a > 0.5f) continue;
+                if (!gp->blas_addr || gp->tex_albedo == -3) continue;
                 const float r = 0.5f * glm::length(gp->bmax - gp->bmin);
                 const float d = std::max(glm::distance(eye, glm::clamp(eye, gp->bmin, gp->bmax)), 1.0f);
                 pr.push_back({ -(r / d), uint32_t(i) });
@@ -1439,7 +1439,21 @@ void VulkanEngine::rebuild_tlas(VkCommandBuffer cmd) {
         // Self-lit parts (stained glass, candle flames, lantern glass) let light
         // through: the sun shines in through the chapel windows.
         if (g.tex_albedo == -3) continue;                 // glass: the sun and the bounce light go through it
-        if (g.emissive.a > 0.5f) continue;
+        // SELF-LIT PARTS IN THE REFLECTIONS (2026-12-10, "the mall's dark floor barely mirrors the lit shop
+        // windows and signs"): a sign, a lamp's lens, a lit window band is an instance of the REFLECTION mask
+        // only (0x08) - shadow, AO and bounce rays still pass through it as before - carrying its colour and
+        // emissive as the colour pass draws them (mesh_part_consts: by-day dimming, the bar's closing, the
+        // pixel fade) and the self-lit flag: deferred_lighting.frag lp_hit_glow shows it unlit, as cube.frag.
+        // (Glass, -3, stays out: a reflection ray goes through the shop window to the goods behind it.)
+        if (g.emissive.a > 0.5f) {
+            glm::vec4 k[4];
+            mesh_part_consts(gp, k);
+            if (k[1].a > 2.5f) continue;                  // (a pane whose room the shader draws: .r is not a colour)
+            const glm::vec4 etex = tex_on ? glm::vec4(float(g.tex_albedo), float(g.tex_normal), g.uv_scale, 0.0f) : kNoTex;
+            write_instance(g.xf, g.xf_prev, glm::vec4(glm::vec3(k[0]), 1.0f), glm::vec3(k[1]), true, g.blas_addr, etex,
+                           far_mask(0x08u, g.bmin, g.bmax));
+            continue;
+        }
         glm::vec4 tex = tex_on
             ? glm::vec4(static_cast<float>(g.tex_albedo),
                         static_cast<float>(g.tex_normal),

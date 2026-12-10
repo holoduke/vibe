@@ -169,6 +169,19 @@ vec3 lp_hit_albedo(vec3 guess) {
 vec3 lp_hit_normal(vec3 dir) {
     return ((scene.lp_flags.x & 8) != 0 && g_rq_ng_ok) ? g_rq_ng : -dir;
 }
+// A self-lit hit (the table's colour.a: rt.cpp's full_emissive - a sign, a lamp's lens, a lit window band):
+// its light as cube.frag draws it, colour x its texture's mean + emissive, unlit. False: a lit surface.
+bool lp_hit_glow(out vec3 rad) {
+    rad = vec3(0.0);
+    if ((scene.lp_flags.x & 8) == 0 || g_rq_inst < 0 || g_rq_inst == scene.lp_flags.z) return false;
+    LpMaterial m = lp_mats[(g_rq_inst == 0xFFFFFF) ? g_rq_prim / 12 : g_rq_inst];
+    if (m.color.a < 0.5) return false;
+    vec3 c = m.color.rgb;
+    int ti = int(m.tex.x + 0.5);
+    if (m.tex.x >= 0.0 && ti < LP_TEX_COUNT) c *= textureLod(u_lp_albedo[nonuniformEXT(ti)], vec2(0.5), 14.0).rgb;
+    rad = c + m.emissive.rgb;
+    return true;
+}
 
 
 // ---------------------------------------------------------------
@@ -1830,13 +1843,40 @@ void dl_main() {
                 if (closest_hit_m(ro, rd, rr_q ? 300.0 : 120.0, 0x08u, th)) {      // (0x08: the reflection mask - far small instances are out of it, rt.cpp kRtMaskGiRefl)
                     vec3 hp = ro + rd * th;
                     vec3 hn = lp_hit_normal(rd);
-                    vec3 halb = (rd.y < -0.3 && hp.y < 23.5) ? vec3(0.33, 0.45, 0.27)
-                                                             : vec3(0.55, 0.50, 0.44);
-                    halb = lp_hit_albedo(halb);
-                    vec3 hl = scene.ambient.rgb * ambient_strength * 0.8;
-                    if (!any_hit_m(hp + hn * 0.02, L, 200.0, 0x01u))
-                        hl += scene.sun_color.rgb * scene.sun_color.a * 0.6;
-                    refl = halb * hl;
+                    // THE LIGHT AT A REFLECTION HIT (2026-12-10, "the mall's polished floor at night barely mirrors the
+                    // lit shop windows and signs"): it had only the flat ambient and the sun - goods behind a shop
+                    // window were lit by a black night sky, and signs and lamp lenses were not in the structure at all.
+                    // Now: a self-lit hit shows its own light (rt.cpp puts them in the reflection mask); a lit hit gets
+                    // the irradiance cache's light where its cell has one (the room's bounce light: lamps, lit walls),
+                    // the flat ambient only by that cell's sky share, ONE lamp picked from the light list with one
+                    // shadow ray, and the sun's ray only when there is a sun to speak of. (The specular path: none of
+                    // this goes through the lamp-shadow denoiser's diffuse split.)
+                    if (!lp_hit_glow(refl)) {
+                        vec3 halb = (rd.y < -0.3 && hp.y < 23.5) ? vec3(0.33, 0.45, 0.27)
+                                                                 : vec3(0.55, 0.50, 0.44);
+                        halb = lp_hit_albedo(halb);
+                        vec3 hl = scene.ambient.rgb * ambient_strength * 0.8;
+                        vec3 h_irr; float h_sv;
+                        if ((scene.rt_flags.x & 32) != 0 && ic_read(ic_hash(hp, ic_axis(hn, 0.5), vec3(0.0), 0), h_irr, h_sv))
+                            hl = hl * h_sv + h_irr;
+                        if (scene.sun_color.a * max(scene.sun_color.r, scene.sun_color.g) > 0.02 &&
+                            !any_hit_m(hp + hn * 0.02, L, 200.0, 0x01u))
+                            hl += scene.sun_color.rgb * scene.sun_color.a * 0.6;
+                        if (vl_on()) {
+                            float vwr;
+                            int vi = vl_pick(hp, hn, -rd, vl_ign(gl_FragCoord.xy, scene.rt_flags.w, 41.0), vwr);
+                            if (vi >= 0) {
+                                VlLight vL = vl_light(vi);
+                                vec3 vld; float vd;
+                                vec3 vc = vl_at(vL, hp, vld, vd);
+                                float vndl = (vl_flags(vL) & VL_FLAG_GLOW) != 0 ? max(0.3 + 0.7 * dot(hn, vld), 0.0) : max(dot(hn, vld), 0.0);
+                                if (vndl > 0.0 && ((vl_flags(vL) & VL_FLAG_SHADOW) == 0 ||
+                                    !any_hit_m(hp + hn * 0.02, vld, max(vd - max(2.6 * vL.col_size.w, 0.1), 0.05), 0x01u)))
+                                    hl += vc * (vndl * min(vwr, kVlPickCap));
+                            }
+                        }
+                        refl = halb * hl;
+                    }
                 } else {
                     refl = mix(ambient_ground, sky_tint * ambient_strength, smoothstep(-0.15, 0.35, rd.y));
                     // (car paint's coat is a mirror: the sky it shows is the drawn sky's own - the sky-view LUT
