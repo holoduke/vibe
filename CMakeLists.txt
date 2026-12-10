@@ -381,6 +381,7 @@ add_library(vibe_core STATIC
     src/npc/works.cpp
     src/npc/vehicle_space.cpp
     src/npc/traffic_centre.cpp
+    src/npc/crossing.cpp
     src/npc/security.cpp
     src/npc/manoeuvre.cpp
     src/npc/taxi.cpp
@@ -623,6 +624,7 @@ add_library(vibe_engine STATIC
     src/engine/vk_engine/vehicles/aa.cpp
     src/engine/vk_engine/places/rocket.cpp
     src/engine/vk_engine/places/signals.cpp
+    src/engine/vk_engine/places/crossings.cpp
     src/engine/vk_engine/places/gates.cpp
     src/engine/vk_engine/people/sharks.cpp
     src/engine/vk_engine/people/face_morph.cpp

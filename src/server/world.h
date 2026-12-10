@@ -6,6 +6,7 @@
 // whoever loads the level (the game: vk_engine/signals.cpp, gates.cpp).
 #pragma once
 
+#include "npc/crossing.h"
 #include "npc/door.h"
 #include "npc/gate.h"
 #include "npc/shark.h"
@@ -34,6 +35,8 @@ struct LightHead {
     float     yaw = 0.0f;     // the way the traffic it faces drives (as a View's)
     int       junction = 0, approach = 0;      // the traffic centre's
     bool      barred = false; // (the server's: the bar is down)
+    float     half_w = 0.5f;  // the bar's half width (kLightBarW; wider where a slip lane runs beside the lane)
+    int       kind = 0;       // 0 a pole with a mast arm, 1 the bar alone (a head on another approach's pole), 2 a walkers' head (no bar; junction = its crossing)
 };
 // One gate's boom (npc/gate.h) and the bar on its lane while it is down.
 struct GateBar {
@@ -79,6 +82,7 @@ struct DoorEnt {
 struct World {
     npc::TrafficCentre     centre;       // the junctions and their phases (a client: only the phases, as told)
     std::vector<LightHead> lights;
+    npc::Crossings         crossings;    // every zebra of the world (npc/crossing.h; the level's loader puts them in: vk_engine/places/crossings.cpp)
     std::vector<GateBar>   gates;
     std::vector<DoorEnt>   doors;        // every door of the world (2026-12-04)
     std::vector<glm::vec3> flares;       // on the road before a scene the police hold
@@ -91,7 +95,7 @@ struct World {
 };
 
 // The bars' numbers as things that stand on the road (npc::Obstacle::id) and in the one space of all vehicles.
-constexpr uint32_t kLightBarObstacle = 62000u, kGateBarObstacle = 63000u;
+constexpr uint32_t kLightBarObstacle = 62000u, kGateBarObstacle = 63000u, kCrossBarObstacle = 64000u;
 constexpr uint32_t kLightBarKey = 0xFFF000u, kGateBarKey = 0xFFE000u;
 // The bar is narrow and in the outer half of its lane: whoever drives in that lane meets it, and the lane beside it
 // stays free (a commuter brakes for what lies within its half width + the thing's + 0.3 m of its path: a bar as

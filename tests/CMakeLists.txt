@@ -38,6 +38,7 @@ add_executable(vibe_tests
     test_impact_sparks.cpp
     test_blast_solids.cpp
     test_traffic_centre.cpp
+    test_crossing.cpp
     test_security.cpp
     test_wanted.cpp
     test_turn_round.cpp

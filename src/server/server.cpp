@@ -58,7 +58,7 @@ void Server::step_gates(float dt) {
 
 // ---- the traffic centre and the bars of its red lights ----
 void Server::step_lights(float dt) {
-    if (w_.lights.empty()) return;
+    if (w_.lights.empty() && w_.crossings.count() == 0) return;
     npc::cost::Scope cs_(npc::cost::Lights);
     // (2026-12-04, the cost meter: the centre counted the vehicles at every approach and laid every bar anew in EVERY
     //  frame - 14 us a frame at 140 frames a second for lights that change every few seconds. Ten times a second, with
@@ -72,12 +72,14 @@ void Server::step_lights(float dt) {
     for (size_t k = 0; k < w_.lights.size(); ++k) {
         LightHead& s = w_.lights[k];
         const uint32_t key = npc::vs_key(npc::VSys::None, kLightBarKey + uint32_t(k));
-        const npc::VBox b = npc::vs_box(key, s.bar, s.yaw, 0.35f, kLightBarW, 0.0f, npc::kVsParked);
+        const npc::VBox b = npc::vs_box(key, s.bar, s.yaw, 0.35f, s.half_w, 0.0f, npc::kVsParked);
         const bool red = w_.light(s) == 2;
         if (!red) s.barred = false;
         else if (!s.barred) s.barred = V.free(b, 0.4f);        // (down only when nothing is on the line)
         if (s.barred) V.put(b); else V.drop(key);
     }
+    // THE CROSSINGS (npc/crossing.h): who may step off the kerb, and the bars before the zebras
+    if (w_.crossings.count() > 0 && (!npc_ || !npc_->replica())) { w_.crossings.tick(dt, V, &w_.centre); log_ += w_.crossings.take_log(); }
 }
 
 // ---- the doors (npc/door.h) ----
@@ -156,7 +158,14 @@ void Server::step_roads(float dt, float fast) {
             const LightHead& s = w_.lights[k];
             if (!s.barred) continue;
             npc::Obstacle o;
-            o.id = kLightBarObstacle + uint32_t(k); o.pos = s.bar; o.yaw = s.yaw; o.half_w = kLightBarW; o.half_l = 0.35f;
+            o.id = kLightBarObstacle + uint32_t(k); o.pos = s.bar; o.yaw = s.yaw; o.half_w = s.half_w; o.half_l = 0.35f;
+            obs.push_back(o);
+        }
+        for (size_t k = 0; k < w_.crossings.bars().size(); ++k) {
+            const npc::CrossingBar& s = w_.crossings.bars()[k];
+            if (!s.down) continue;
+            npc::Obstacle o;
+            o.id = kCrossBarObstacle + uint32_t(k); o.pos = s.pos; o.yaw = s.yaw; o.half_w = s.half_w; o.half_l = 0.35f;
             obs.push_back(o);
         }
         npc_->set_obstacles(obs);

@@ -37,6 +37,13 @@ struct TcApproach {
     glm::vec2 stop{0.0f};      // the lane's middle at the stop line
     glm::vec2 dir{0.0f, 1.0f}; // the way its traffic drives
     int       phase = 0;       // the phase that gives it green
+    uint32_t  also = 0;        // ... and the other phases it has green in (a bit a phase; 2026-12-10: the main road's both ways go together in
+                               // phase 0, and the way whose turn into the side road crosses the oncoming lane goes ALONE in `turn` -
+                               // the protected turn)
+    int       turn = -1;       // the phase that is called for it when its queue STANDS at a green light (somebody at its head waits to
+                               // turn across the oncoming traffic and holds the lane): -1 none
+    float     half = 2.2f;     // its lane's half width at the line (a lane and a slip lane beside it: both)
+    float     blocked = 0.0f;  // (measured) seconds its queue has stood at green
     // measured (tick)
     int   queued = 0;          // stand or crawl before the line
     bool  present = false;     // somebody close to the line, or coming
@@ -56,6 +63,9 @@ struct TcJunction {
     int   stage = 0;           // 0 green, 1 amber, 2 all red
     float t = 0.0f, gap = 0.0f, max_green = 20.0f;
     int   box = 0;             // vehicles in the middle
+    float box_stand = 0.0f;    // seconds somebody has stood in the middle at green
+    int   walkers = 0;         // people on the junction's zebras (npc/crossing.h tells it: TrafficCentre::ped) - the all-red waits for them
+    bool  ped_wait = false;    // ... and somebody waits at one for the walkers' green (it comes with phase 0)
     int   n_green = 0, n_siren = 0, n_box = 0, n_long = 0;      // since the last report: greens given, measures taken
     const char* why = "start";
 };
@@ -173,7 +183,10 @@ class TcPassages {
 
 class TrafficCentre {
    public:
-    static constexpr float kMinGreen = 6.0f, kMaxGreen = 50.0f, kAmber = 3.0f, kAllRed = 2.0f, kBoxWait = 15.0f, kGap = 2.5f;
+    static constexpr float kMinGreen = 6.0f, kMaxGreen = 50.0f, kAmber = 3.0f, kAllRed = 2.0f, kBoxWait = 15.0f, kGap = 2.5f, kTurnCall = 4.0f, kTurnGreen = 12.0f;
+    static bool green_in(const TcApproach& A, int phase) { return A.phase == phase || (phase >= 0 && phase < 32 && (A.also >> phase & 1u)); }
+    // The crossings' word (npc/crossing.h): how many walk on junction j's zebras now, and whether somebody waits at one.
+    void ped(int j, int on, bool waiting) { if (j >= 0 && j < int(j_.size())) { j_[size_t(j)].walkers = on; j_[size_t(j)].ped_wait = waiting; } }
     int  add(TcJunction j) { j_.push_back(std::move(j)); return int(j_.size()) - 1; }
     void tick(float dt, const VehicleSpace& V);
     // 0 green, 1 amber, 2 red

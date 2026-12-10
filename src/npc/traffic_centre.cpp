@@ -22,33 +22,38 @@ bool is_vehicle(const VBox& b) {
 void TrafficCentre::measure(TcJunction& J, const VehicleSpace& V, float dt) {
     std::vector<const VBox*> near;
     J.box = 0;
+    bool box_stands = false;
     near.clear();
     V.around(J.centre, J.box_r + 8.0f, near);
     for (const VBox* b : near)
-        if (is_vehicle(*b) && !(b->flags & kVsParked) && glm::distance(b->c, J.centre) < J.box_r) ++J.box;
+        if (is_vehicle(*b) && !(b->flags & kVsParked) && glm::distance(b->c, J.centre) < J.box_r) { ++J.box; if (glm::length(b->vel) < 1.0f) box_stands = true; }
+    J.box_stand = (box_stands && J.stage == 0) ? J.box_stand + dt : 0.0f;
     for (TcApproach& A : J.app) {
         const glm::vec2 right(-A.dir.y, A.dir.x);
         near.clear();
         V.around(A.stop - A.dir * (kSirenZone * 0.5f), kSirenZone * 0.5f + 12.0f, near);
         A.queued = 0; A.present = false; A.siren = false;
         std::vector<uint32_t> now;
+        bool head_stands = false;
         for (const VBox* b : near) {
             if (!is_vehicle(*b) || (b->flags & kVsParked)) continue;
             const glm::vec2 rel = b->c - A.stop;
             const float along = glm::dot(rel, A.dir) + b->hl;      // (its nose: 0 at the line, negative before it)
             const float lat = std::abs(glm::dot(rel, right));
             if (along > 1.5f || along < -kSirenZone || glm::dot(b->fwd(), A.dir) < 0.5f) continue;
-            if (lat > 2.2f + 0.04f * -std::min(along, 0.0f)) continue;      // (in its lane; wider far off: the road bends)
+            if (lat > A.half + 0.04f * -std::min(along, 0.0f)) continue;      // (in its lane; wider far off: the road bends)
             if ((b->flags & kVsSiren) != 0) A.siren = true;
             if (along < -kZone) continue;
             const float v = glm::length(b->vel);
             if (v < 2.0f) { ++A.queued; A.delay += dt; }
             if (along > -kClose) A.present = true;
+            if (along > -25.0f && v < 1.0f) head_stands = true;
             if (along > -14.0f) now.push_back(b->key);
         }
         // (through: was at the line, is there no more)
         for (uint32_t k : A.near_) if (std::find(now.begin(), now.end(), k) == now.end()) ++A.passed;
         A.near_ = std::move(now);
+        A.blocked = (head_stands && J.stage == 0 && green_in(A, J.phase)) ? A.blocked + dt : 0.0f;
     }
 }
 
@@ -59,12 +64,18 @@ void TrafficCentre::tick(float dt, const VehicleSpace& V) {
         std::vector<int> queue(size_t(std::max(J.n_phase, 1)), 0);
         int siren = -1;
         bool cur_present = false;
+        int turn_call = -1;
         for (const TcApproach& A : J.app) {
             if (A.phase < 0 || A.phase >= J.n_phase) continue;
-            queue[size_t(A.phase)] += A.queued + ((A.present && A.queued == 0 && A.phase != J.phase) ? 1 : 0);
-            if (A.siren && siren < 0) siren = A.phase;
-            if (A.phase == J.phase && A.present) cur_present = true;
+            const bool g = green_in(A, J.phase);
+            if (!g) queue[size_t(A.phase)] += A.queued + ((A.present && A.queued == 0) ? 1 : 0);
+            if (A.siren && siren < 0) siren = g ? J.phase : A.phase;
+            if (g && A.present) cur_present = true;
+            // (THE PROTECTED TURN: its lane stands at green - somebody at its head waits to turn across the oncoming traffic -
+            //  or he stands in the middle: its own phase is called, in which the oncoming way has red)
+            if (g && J.stage == 0 && A.turn >= 0 && A.turn < J.n_phase && A.turn != J.phase && (A.blocked > kTurnCall || J.box_stand > kTurnCall)) { queue[size_t(A.turn)] += std::max(A.queued, 1); turn_call = A.turn; }
         }
+        if (J.ped_wait && J.phase != 0) queue[0] += 1;      // (the walkers' green comes with phase 0)
         int other = -1;      // the stream that waits with the longest queue
         for (int p = 0; p < J.n_phase; ++p)
             if (p != J.phase && queue[size_t(p)] > 0 && (other < 0 || queue[size_t(p)] > queue[size_t(other)])) other = p;
@@ -73,6 +84,7 @@ void TrafficCentre::tick(float dt, const VehicleSpace& V) {
             int to = -1; const char* why = "";
             if (siren >= 0 && siren != J.phase) { if (J.t >= 3.0f) { to = siren; why = "a siren"; } }
             else if (siren == J.phase) { /* (it keeps its green) */ }
+            else if (turn_call >= 0 && J.t >= kMinGreen) { to = turn_call; why = "a turn held its lane"; }
             else if (other >= 0 && J.t >= kMinGreen && J.gap >= kGap) { to = other; why = "ran empty"; }
             else if (other >= 0 && J.t >= J.max_green) { to = other; why = "its longest green"; }
             else if (other < 0 && J.phase != 0 && J.t >= kMinGreen && J.gap >= kGap + 1.5f) { to = 0; why = "back to rest"; }
@@ -80,10 +92,14 @@ void TrafficCentre::tick(float dt, const VehicleSpace& V) {
         } else if (J.stage == 1) {
             if (J.t >= kAmber) { J.stage = 2; J.t = 0.0f; }
         } else {
-            if (J.t >= kAllRed && (J.box == 0 || J.t >= kBoxWait)) {
+            // (a way that keeps its green into the next phase drives on through the middle: no waiting for it to be empty)
+            bool keeps = false;
+            for (const TcApproach& A : J.app) if (green_in(A, J.phase) && green_in(A, J.next)) keeps = true;
+            if (J.t >= kAllRed && (((J.box == 0 || keeps) && J.walkers == 0) || J.t >= kBoxWait)) {
                 if (J.t > kAllRed + 1.0f) ++J.n_box;      // (it waited for the middle to clear)
                 J.phase = J.next; J.stage = 0; J.t = 0.0f; J.gap = 0.0f; ++J.n_green;
                 J.max_green = std::clamp(8.0f + 2.2f * float(queue[size_t(J.phase)]), 10.0f, kMaxGreen);
+                { bool own = false; for (const TcApproach& A : J.app) if (A.phase == J.phase) own = true; if (!own) J.max_green = kTurnGreen; }      // (a turn's phase: short)
                 if (J.max_green > 30.0f) ++J.n_long;
             }
         }
@@ -94,7 +110,9 @@ int TrafficCentre::light(int j, int approach) const {
     if (j < 0 || j >= int(j_.size())) return 0;
     const TcJunction& J = j_[size_t(j)];
     if (approach < 0 || approach >= int(J.app.size())) return 0;
-    return J.app[size_t(approach)].phase == J.phase ? J.stage : 2;
+    const TcApproach& A = J.app[size_t(approach)];
+    if (!green_in(A, J.phase)) return 2;
+    return (J.stage != 0 && green_in(A, J.next)) ? 0 : J.stage;      // (it keeps its green into the next phase)
 }
 
 std::string TrafficCentre::report(float seconds) {
