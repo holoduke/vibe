@@ -279,6 +279,28 @@ void World::Impl::step_officer(Agent& a, float dt) {
     case 3: {
         a.pose = Pose::Stand; a.speed = a.walk_v = 0.0f;
         if (c.call != 2) { a.cm_state = 4; a.cm_leg = 0; a.cm_t = 0.0f; a.mood = Mood::Calm; a.manner = 0; a.item = 0; break; }
+        if (c.chase) {
+            // THE HUNT (World::police_chase): after the player, at a run, to chase_near of him (2 m to arrest, 7 to fire); there he stands and faces
+            // him (his rifle: npc/armed.h armed_now). Over ground a person can walk and round nothing solid: what stops him stops him.
+            a.cm_t += dt;
+            a.mood = Mood::Calm; a.manner = 0; a.item = 0; a.style = 0;
+            const glm::vec2 to(c.call_pos.x - a.pos.x, c.call_pos.z - a.pos.z);
+            const float dist = glm::length(to);
+            const float kChaseNear = c.chase_near; constexpr float kChaseRun = 3.4f;
+            if (dist > kChaseNear + 0.5f) {
+                const glm::vec2 u = to / dist;
+                const float st = std::min(kChaseRun * dt, dist - kChaseNear);
+                const glm::vec3 next = on_ground(a.pos + glm::vec3(u.x, 0.0f, u.y) * st);
+                const bool ok = std::abs(next.y - a.pos.y) <= kOfficerStep + 0.4f * st && !(solid && solid(next, 0.35f));
+                if (ok) { a.pos = next; a.pose = Pose::Run; a.speed = a.walk_v = kChaseRun; }
+                else { a.pose = Pose::Stand; a.speed = a.walk_v = 0.0f; }
+                a.yaw = yaw_of(u);
+            } else {
+                a.pose = Pose::Stand; a.speed = a.walk_v = 0.0f;
+                if (dist > 0.05f) turn_to(a, yaw_of(to / dist), dt);
+            }
+            break;
+        }
         // AT THE SCENE: looks round it, down on a knee at a body, the phone, points (officer_beat)
         a.cm_t += dt;
         const glm::vec2 to(c.call_pos.x - a.pos.x, c.call_pos.z - a.pos.z);

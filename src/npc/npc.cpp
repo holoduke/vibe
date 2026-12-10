@@ -775,6 +775,7 @@ bool World::police_send(int id, glm::vec3 pos, float hold_s, float stand_off, fl
     Agent& c = w.agents[size_t(id)];
     if (c.kind != Kind::Car || c.cls != Police || c.gone > 0.0f || c.driverless || (c.call != 0 && c.call != 1)) return false;
     c.call_rad = std::max(radius, 0.0f);      // (its officer stops clear of it - npc/officer_scene.h)
+    c.chase = false;
     float s = 0.0f, g = 0.0f, d = 1e9f;
     const bool near_course = w.locate(pos, -1.0f, s, g, d) && d <= 600.0f;
     // THE POLICE OFF THE COURSE (2026-12-03): the road point nearest the place, on the whole network. Another road's
@@ -804,8 +805,83 @@ void World::police_release(int id) {
     if (w.is_replica || id < 0 || size_t(id) >= w.agents.size()) return;
     Agent& c = w.agents[size_t(id)];
     if (c.kind != Kind::Car || c.cls != Police || c.call == 0) return;
+    c.chase = false;
     if (c.call == 1) { c.call = 0; c.siren = false; c.siren_t = 90.0f; if (c.cs == OnRoute) w.route_back(c); else c.call_route = 0; }
     else if (c.call == 2) { c.call = 3; c.call_t = 0.0f; }
+}
+
+// THE HUNT (npc.h): the unit at its scene follows a player - its officer runs after him (step_officer).
+bool World::police_chase(int id, glm::vec3 pos, float near) {
+    Impl& w = *d_;
+    if (w.is_replica || id < 0 || size_t(id) >= w.agents.size()) return false;
+    Agent& c = w.agents[size_t(id)];
+    if (c.kind != Kind::Car || c.cls != Police || c.gone > 0.0f || c.call != 2 || !std::isfinite(pos.x + pos.y + pos.z)) return false;
+    c.chase_near = std::clamp(near, 1.5f, 30.0f);
+    c.chase = true; c.call_pos = pos; c.call_t = std::min(c.call_t, 1.6f);      // (held while it is given places; 1.6: its officer still gets out)
+    return true;
+}
+bool World::police_stop(int id) {
+    Impl& w = *d_;
+    if (w.is_replica || id < 0 || size_t(id) >= w.agents.size()) return false;
+    Agent& c = w.agents[size_t(id)];
+    if (c.kind != Kind::Car || c.cls != Police || c.gone > 0.0f || c.driverless || c.call != 1) return false;
+    c.call = 2; c.call_t = 0.0f; c.siren = false; c.lights = true;      // (it brakes where it is: police_on_call wants 0 at a scene)
+    c.call_route = c.call_route == 2 ? 3 : 0;                            // (one off the course: at its scene there, as on arriving)
+    return true;
+}
+int World::add_police(glm::vec3 near, float back) {
+    Impl& w = *d_;
+    if (w.is_replica || !w.road.at) return -1;
+    float s = 0.0f, g = 0.0f, d = 1e9f;
+    if (!w.locate(near, -1.0f, s, g, d) || d > 600.0f) return -1;
+    // (NO GHOSTING: only where its lane is free of every vehicle and person in the shared space, and out of the players'
+    //  sight - a car never appears in view or inside another. Tried at a few distances, both ways.)
+    int dir = 0; float at = 0.0f;
+    for (int k = 0; k < 8 && dir == 0; ++k) {
+        const int dk = (k & 1) ? -1 : 1;
+        const float sk = w.wrap_s(s - float(dk) * (back + 60.0f * float(k / 2)));
+        glm::vec3 p; glm::vec2 rd;
+        if (!w.road.at(sk, p, rd)) continue;
+        const glm::vec2 fw = rd * float(dk), right(-fw.y, fw.x);
+        p += glm::vec3(right.x, 0.0f, right.y) * kLane;
+        if (w.space) {
+            if (w.space->seen(p, 220.0f)) continue;
+            if (!w.space->free(vs_box(vs_key(VSys::Traffic, 0xFFFFF0u), p, yaw_of(fw), 2.6f, 1.2f))) continue;
+        }
+        bool clear = true;
+        for (const Agent& o : w.agents) if (o.kind == Kind::Car && o.gone <= 0.0f && glm::distance(o.pos, p) < 14.0f) { clear = false; break; }
+        if (clear) { dir = dk; at = sk; }
+    }
+    if (dir == 0) return -1;
+    if (int(w.agents.size()) + 2 > kMaxAgents) {
+        // THE WORLD IS FULL (the usual case): the farthest police car that cruises with nobody on a call, its officer in
+        // it, out of every player's sight, is taken off the road where it was and put on this spot - unseen both ends.
+        int best = -1; float far = 2.0f * back;
+        for (size_t i = 0; i < w.agents.size(); ++i) {
+            const Agent& c = w.agents[i];
+            if (c.kind != Kind::Car || c.cls != Police || c.gone > 0.0f || c.driverless || (c.call != 0 && c.call != 1) || c.cs != Cruise || c.out > 0) continue;      // (one on its way along the course too: uncalled, the hunt sends it again)
+            if (c.officer < 0 || size_t(c.officer) >= w.agents.size() || !w.agents[size_t(c.officer)].hidden) continue;
+            if (w.space && w.space->seen(c.pos, 220.0f)) continue;
+            const float dn = glm::distance(c.pos, near);
+            if (dn > far) { far = dn; best = int(i); }
+        }
+        if (best < 0) return -1;
+        Agent& c = w.agents[size_t(best)];
+        c.s = at; c.dir = dir; c.speed = kCruise * 0.5f; c.v_want = kCruise; c.reverse = false; c.siren = false; c.call = 0; c.call_route = 0; c.chase = false;
+        w.car_on_road(c);
+        w.agents[size_t(c.officer)].pos = c.pos;
+        w.snapshot(w.cur); w.prev = w.cur;
+        return best;
+    }
+    const int id = add_car(at, dir, kCruise, kCarPolice);
+    if (id < 0) return -1;
+    Agent a; a.kind = Kind::Person; a.role = Officer; a.hidden = true; a.cm_place = id; a.cm_state = 0;
+    a.look = uint8_t(((uint32_t(id) * 2654435761u >> 24) & 0x8Fu) | (uint32_t(Dress::Garrison) << 4) | kLookPolice);      // (in a police uniform: npc.h is_police)
+    a.pos = w.agents[size_t(id)].pos;
+    w.agents[size_t(id)].officer = int(w.agents.size());
+    w.agents.push_back(a);
+    w.snapshot(w.cur); w.prev = w.cur;
+    return id;
 }
 
 void World::set_sirens(bool on) {

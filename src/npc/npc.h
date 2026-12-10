@@ -364,6 +364,18 @@ public:
     void set_road_lines(const std::vector<RoadGraph::LineIn>& lines);
     bool police_send(int id, glm::vec3 pos, float hold_s, float stand_off, float radius = 0.0f);      // (radius: how big the thing is - its officer stops clear of it: npc/officer_scene.h)
     void police_release(int id);
+    // THE HUNT (2026-12-10, game/wanted.h): a police car whose officer is out at a scene (state 2) is given where its
+    // target is now - the officer runs after it and stands a few metres off it, facing it, as long as he is given
+    // new places (the scene is held meanwhile). police_release ends it. False: not a unit at a scene.
+    bool police_chase(int id, glm::vec3 pos, float near = 7.0f);      // (near: where the officer stops - 2 m to arrest him)
+    // A UNIT HELD UP ON ITS WAY (in traffic, near the player): it stops where it is and is at its scene - its officer gets
+    // out (police_chase then sends him on foot). False: not a unit on its way.
+    bool police_stop(int id);
+    // ONE MORE POLICE CAR (the hunt's reinforcement): on the course `back` metres behind the road point nearest `near`
+    // (driving toward it), with an officer in it; a patrol car of the traffic from then on. Its number, or -1 (no road
+    // near, or no spot out of sight). IN A FULL WORLD (the usual case) no car is made: the farthest police car that
+    // cruises unseen, idle or on its way along the course, is moved to that spot instead (uncalled: send it again).
+    int  add_police(glm::vec3 near, float back);
     // What stands off the road within r of a place (a tree, a rock, a wall): a car that goes round a hole in the
     // road over the verge and the grass (npc/hazard.h) keeps out of it. Unset: only the ground's level is looked at.
     void set_solid(std::function<bool(glm::vec3 p, float r)> solid);
