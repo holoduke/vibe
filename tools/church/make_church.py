@@ -1,6 +1,6 @@
 # Builds the little mountain chapel in Blender and exports it for the game.
 #   blender -b --python tools/church/make_church.py
-# Output: assets/church/church.mesh  (text: one block per material)
+# Output: assets/places/chapel/church.mesh  (text: one block per material)
 #
 # Shape (after a small stone chapel by a mountain lake): a rectangular nave
 # under a steep shingle roof, a half-octagon apse with its own hipped roof, a
@@ -461,7 +461,7 @@ def export(ob, f):
             f.write('%.4f %.4f %.4f %.3f %.3f %.3f %.4f %.4f\n' % (p.x, p.z, -p.y, vn.x, vn.z, -vn.y, u_m, v_m))
     bm.free()
 
-out_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), 'assets', 'church')
+out_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), 'assets', 'places', 'chapel')      # (the chapel is a place package since 2026-12-10: its model lies in its folder)
 os.makedirs(out_dir, exist_ok=True)
 with open(os.path.join(out_dir, 'church.mesh'), 'w') as f:
     for ob in (walls, trim_ob, roof_ob, wood_ob, iron_ob, glass_ob, floor_ob, altar_ob, wax_ob, flame_ob):

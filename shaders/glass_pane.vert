@@ -20,7 +20,10 @@ layout(location = 0) out vec3 vWorld;
 layout(location = 1) out vec2 vUv;
 
 void main() {
-    vWorld = inPosition;
+    // (the pane's corner and edges where it is in the chart the engine is in - glass.cpp in_chart; uv: metres from that
+    //  corner. The vertex buffer of a place package's glass is kept from its package's base, so its positions are not the
+    //  world's - 2026-12-10, breakable glass in any chart.)
+    vWorld = pc.origin_w.xyz + pc.uaxis_h.xyz * inUv.x + pc.vaxis_s.xyz * inUv.y;
     vUv    = inUv;
-    gl_Position = pc.vp * vec4(inPosition, 1.0);
+    gl_Position = pc.vp * vec4(vWorld, 1.0);
 }

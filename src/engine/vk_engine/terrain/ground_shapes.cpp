@@ -12,6 +12,7 @@
 #include "engine/vk_engine/internal.h"
 #include "engine/globe.h"
 #include "engine/world_places.h"
+#include "engine/place_frame.h"
 
 #include <algorithm>
 #include <chrono>
@@ -32,6 +33,8 @@ struct GroundShapesGpu {
     void*          stage_map[kFrameOverlap]{};
     places::GpuGround g;
     bool           written = false;
+    place_frame::GroundFrame f;             // (the windows' frame in the chart they were made in)
+    uint32_t       serial = ~0u;            // ... globe::chart_serial() then
 } G;
 }  // namespace
 
@@ -61,13 +64,20 @@ void VulkanEngine::destroy_ground_shapes() {
 
 void VulkanEngine::record_ground_shapes_upload(VkCommandBuffer cmd, uint32_t fslot) {
     if (!G.buf) return;
-    // (home coordinates: the shapes' own - on the ring chart the camera's place at home, as rm_world_h asks them there)
-    const globe::Ring rg = globe::ring_now();
-    const glm::vec2 cam = rg.on ? glm::vec2(float(rg.h0.x), float(rg.h0.y)) : glm::vec2(current_frame_view_.eye_pos.x, current_frame_view_.eye_pos.z);
+    // IN ANY CHART (2026-12-10). The shapes are home coordinates; the windows are round the camera wherever on the planet
+    // it is, counted from an origin of their own near it (GpuGround), and the shader takes a chart point to them through
+    // the frame made here when they are (place_frame.h ground_frame: home coordinates near the camera = h0 + J (p - wp0)).
+    // Made again when the camera has left the windows' middle, the registry was swapped, or the chart changed.
+    const glm::dvec2 eye(double(current_frame_view_.eye_pos.x), double(current_frame_view_.eye_pos.z));
+    const uint32_t serial = globe::chart_serial();
     const places::Registry& R = places::home();
-    if (G.written && !R.gpu_grid_stale(G.g, cam)) return;
+    if (G.written && G.serial == serial && !R.gpu_grid_stale(G.g, glm::vec2(G.f.home(eye)))) return;
     const auto t0 = std::chrono::steady_clock::now();
-    R.fill_gpu_grid(G.g, cam, kMaxV);
+    G.f = place_frame::ground_frame(globe::current(), eye, double(places::kGgCell[places::kGgLevels - 1]));
+    G.serial = serial;
+    const glm::vec2 cam(G.f.home(eye));
+    R.fill_gpu_grid(G.g, cam, kMaxV, G.f.o);
+    G.g.set_frame(G.f.row0, G.f.row1);
     fslot %= kFrameOverlap;
     if (!G.stage[fslot]) {
         VkBufferCreateInfo bci{ VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO };
@@ -103,7 +113,8 @@ void VulkanEngine::record_ground_shapes_upload(VkCommandBuffer cmd, uint32_t fsl
     {
         // (how many shapes a height walks: in the camera's own 64 m cell, and the most in any cell of each window)
         const size_t cells = size_t(places::kGgWin) * places::kGgWin;
-        const int cx = int(std::floor(cam.x / places::kGgCell[0])) - G.g.org[0].x, cz = int(std::floor(cam.y / places::kGgCell[0])) - G.g.org[0].y;
+        const glm::vec2 lc = cam - G.g.o_m();
+        const int cx = std::clamp(int(std::floor(lc.x / places::kGgCell[0])) - G.g.org[0].x, 0, places::kGgWin - 1), cz = std::clamp(int(std::floor(lc.y / places::kGgCell[0])) - G.g.org[0].y, 0, places::kGgWin - 1);
         uint32_t here = G.g.cell.empty() ? 0u : (G.g.cell[size_t(cz) * places::kGgWin + size_t(cx)] & 255u), most0 = 0, most1 = 0;
         for (size_t c = 0; c < cells && !G.g.cell.empty(); ++c) { most0 = std::max(most0, G.g.cell[c] & 255u); most1 = std::max(most1, G.g.cell[cells + c] & 255u); }
         log::infof("[ground-shapes] windows made at (%.0f, %.0f): %d shapes of %zu; the camera's cell holds %u, the fullest 64 m cell %u, the fullest 512 m cell %u; %zu vec4 of lists and records, %zu bytes copied, %.0f us",

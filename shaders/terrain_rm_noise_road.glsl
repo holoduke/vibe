@@ -296,7 +296,7 @@ float rm_world_h(float a, vec2 wp) {
     }
     vec2 vr = rm_world_vr(wp);
     float hg = wm_height_core(a * 120.0, a, 1.0, vr.y, vr.x, RM_WATER_LEVEL);
-    if (rm_ring()) hg = wm_stamps(hg, rm_ring_hp(wp));       // (the level's ground shapes - the tower's plot, 4 km from home: also when the engine has re-centred near it)
+    hg = wm_stamps_l(hg, wm_gs_chart(wp));       // (the level's ground shapes in ANY chart that is not home's, 2026-12-10: the windows are round the camera, the chart point goes to their own small coordinates - world_map.glsl wm_gs_chart; until then only within the ring round home, through home coordinates in a float. Home's branch above is untouched.)
     return rm_site_ground(rm_highway(hg, wp), wp);
 }
 float rm_continent(vec2 wp) { return rm_world_vr(wp).x; }
@@ -304,9 +304,12 @@ float rm_forest(vec2 wp, float h, float ny, float wl) {
     bool far = rm_far_chart();
     if (far && scene.site_ground.z > 0.5 && distance(wp, scene.site_ground.xy) < scene.site_shape.w) return 0.0;   // (a site's own ground: no woods)
     vec2 hpf = (far && rm_ring()) ? rm_ring_hp(wp) : wp;
-    if ((!far || rm_ring()) && dot(hpf, hpf) < wm_blend0 * wm_blend0) return wm_forest(hpf, h, ny, wl);
+    // (the level's places take their woods away: asked with the point in the ground shapes' own coordinates - home's
+    //  as they are, another chart's through world_map.glsl wm_gs_chart, 2026-12-10)
+    vec2 lpf = far ? wm_gs_chart(wp) : hpf;
+    if ((!far || rm_ring()) && dot(hpf, hpf) < wm_blend0 * wm_blend0) return wm_forest_at(hpf, lpf, h, ny, wl);
     vec3 G = rm_planet_G(wp);
-    return wm_forest_globe((far && !rm_ring()) ? wm_az(G) : hpf, G, h, ny, wl);
+    return wm_forest_globe_at((far && !rm_ring()) ? wm_az(G) : hpf, lpf, G, h, ny, wl);
 }
 
 

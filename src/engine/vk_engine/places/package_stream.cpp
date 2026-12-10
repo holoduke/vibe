@@ -32,6 +32,7 @@
 #include "engine/frame_budget.h"
 #include "engine/blast_solids.h"
 #include "engine/ground_cover.h"
+#include "engine/garden.h"
 #include "engine/mesh_lod.h"
 #include "engine/world_places.h"
 #include "engine/place_package.h"
@@ -138,7 +139,7 @@ void p_dress(const Package& pk, PItem& it, const std::string& name, glm::vec3 ba
     }
     if (show <= 0.0f && mt->near_m > 0.0f) show = mt->near_m;      // (the material's `near`: fine detail)
     if (mt->point > 0.0f) m.point_lamp = mt->point;
-    m.relief = 0.0f; m.show_m = show;
+    m.relief = mt->relief; m.ssdm = mt->ssdm; m.show_m = show;      // (`relief` / `ssdm`: a stone wall's depth - place_package.h Material)
     m.bmin = glm::vec3(1e9f); m.bmax = glm::vec3(-1e9f);
     const float tile = sway ? 1.0f : mt->tile;
     for (auto& v : m.verts) { v.p += base; v.u /= tile; v.v /= tile; m.bmin = glm::min(m.bmin, v.p); m.bmax = glm::max(m.bmax, v.p); }
@@ -286,8 +287,16 @@ std::vector<PItem> p_read(const Package* pk, std::string file, std::string path,
     for (auto& g : game::load_mesh_groups(path.c_str())) {
         if (g.mesh.idx.empty()) continue;
         PItem it; it.mesh = std::move(g.mesh);
-        p_dress(*pk, it, g.name, base);
-        if (joins) road_joins::fit_mesh(it.mesh, water_level, octaves);
+        // KEPT FROM THE PACKAGE'S OWN BASE, from the file to the GPU (2026-12-10): the model is never moved to where it
+        // stands - a float 200 km out holds 1.6 cm, and a corner moved there and back had lost that. Only the road joins
+        // are fitted where the model stands (home coordinates: roads are near home), and taken back.
+        p_dress(*pk, it, g.name, glm::vec3(0.0f));
+        if (joins) {
+            for (auto& v : it.mesh.verts) v.p += base;
+            road_joins::fit_mesh(it.mesh, water_level, octaves);
+            it.mesh.bmin = glm::vec3(1e9f); it.mesh.bmax = glm::vec3(-1e9f);
+            for (auto& v : it.mesh.verts) { v.p -= base; it.mesh.bmin = glm::min(it.mesh.bmin, v.p); it.mesh.bmax = glm::max(it.mesh.bmax, v.p); }
+        }
         p_cut_tiles(std::move(it), out);
     }
     if (out.empty()) return out;
@@ -316,14 +325,7 @@ std::vector<PItem> p_read(const Package* pk, std::string file, std::string path,
             }
             g.glass = VulkanEngine::glass_prep_package(g.mesh, std::move(near_tris));
         }
-    // KEPT FROM THE PACKAGE'S OWN BASE (2026-12-10, "Places in any chart"): what is drawn is placed by its part's transform
-    // - the package's frame in the chart the engine is in -, so its numbers are small wherever on the planet it stands.
-    // (The road joins, the tiles and the glass above were worked out where it stands in home coordinates.)
-    for (PItem& it : out) {
-        if (it.car >= 0) continue;
-        for (auto& v : it.mesh.verts) v.p -= base;
-        it.mesh.bmin -= base; it.mesh.bmax -= base;
-    }
+    // (what is drawn is placed by its part's transform - the package's frame in the chart the engine is in: "Places in any chart")
     p_make_lods(out);
     p_car_boxes(boxes, out);
     return out;
@@ -335,6 +337,11 @@ namespace {
 struct SideData {
     const Package* pk = nullptr;
     bool col_ok = false;
+    // (a package of a remote - engine/place_fetch.h: whether its fetch failed and why; what of it is here; which of its
+    //  streams' files are here)
+    bool fetch_failed = false;
+    int  fetch_why = 0, have = 2;
+    std::vector<uint8_t> here;
     size_t boxes = 0;
     std::vector<collision::AABB> cols;
     std::vector<uint32_t> see;                          // (which of cols are see-through: the sidecar's `box .. see` - a fence's mesh; sight passes, nothing else)
@@ -385,6 +392,7 @@ struct VulkanEngine::PackageStreamState {
         std::vector<Part> parts, building;
         size_t tris = 0;
         bool warned = false, blast = false;         // (blast: it put triangles into the bombs' solids - taken out with it)
+        bool here = true;                           // (its file is on this machine; a remote package's near files come when they are wanted: place_fetch.h step 2)
         std::vector<std::pair<size_t, std::shared_ptr<void>>> glass_wait;      // (building: its glass parts, taken when the file is in)
         std::vector<const CastleMeshGpu*> glass;    // (in: its parts that are breakable glass - render/glass.cpp)
         double t_asked = 0.0;
@@ -402,6 +410,7 @@ struct VulkanEngine::PackageStreamState {
         glm::vec3 base{0.0f};
         bool col_ok = false, log = false, no_detail = false;
         int force = -1;
+        bool arrived = false;                           // (it came while the game runs: pkg_arrive_poll - its doors are hung when its sidecar is in)
         std::vector<glm::vec4> boxes;                   // the manifest's boxes in the world: x0, z0, x1, z1 ([0] the plot)
         std::vector<glm::vec3> lamps;                   // `light`: night
         std::vector<glm::vec4> room_lights;             // `lightin` (position, strength)
@@ -410,6 +419,14 @@ struct VulkanEngine::PackageStreamState {
         std::vector<float> room_cone_in;                // ... and cos of its inner cone
         std::vector<Zone> zones;                        // the sidecar's `zone` lines
         std::vector<collision::AABB> cols;              // its colliders (a copy of what it put into the level's list: place_colliders)
+        // WHAT ELSE ITS SIDECAR HOLDS, in its own terms (home coordinates near its base): carried into the chart the engine
+        // is in by pkg_lists_sync - the engine's lists of roofs, pads, grass cuts, lawns, beds and walks are the CHART's.
+        std::vector<SideData::Roof> roofs;
+        std::vector<SideData::Pad> pads;
+        std::vector<glm::vec4> cuts, mown;
+        std::vector<SideData::Bed> beds;
+        std::vector<cover::Strip> decks;
+        bool far_garden = false;                        // (its planting stands in the streamed woods' cells: wv_plants_set)
         int slot = 0;
         std::vector<PlotSt> plots;
         std::vector<Inst> insts, room_insts;
@@ -431,6 +448,11 @@ struct VulkanEngine::PackageStreamState {
         glm::mat4 X{1.0f}, Xi{1.0f};
         std::string root;                               // its folder (a remote's: in the cache, filled in on demand)
         bool remote = false, fetching = false;
+        int  version = 0, have = 2;                     // (the record's version; what of its folder is here: place_fetch::Have)
+        std::vector<std::string> far_files;             // (the index's: its stand-in's files)
+        place_fetch::Retry retry;                       // (a fetch that failed is tried again, with a back-off)
+        std::future<int> rest_job;                      // (step 2: the rest of its files - 0, or why it failed)
+        bool want_rest = false;
         uint32_t serial = ~0u;
         glm::vec3 to_home(glm::vec3 c) const { return base + glm::vec3(Xi * glm::vec4(c, 1.0f)); }      // a chart point, in home coordinates near the package
         glm::vec3 to_chart(glm::vec3 h) const { return glm::vec3(X * glm::vec4(h - base, 1.0f)); }      // ... and back
@@ -445,6 +467,17 @@ struct VulkanEngine::PackageStreamState {
     std::vector<collision::AABB> cols_chart;            // (the colliders in a chart that is not home's: made when the chart or the set changed)
     uint64_t chart_gen = 0;                    // (1: a glass sheet's box - not in the physics' group: bolts fly through glass)
     uint64_t cols_gen = 1, phys_gen = 0;
+    // THE SIDECARS' LISTS IN THE CHART (pkg_lists_sync): which packages' sidecars are in, where this loader's block lies in
+    // each of the engine's lists (roofs, pads, grass cuts, lawns), home's own entries set aside while the engine is in
+    // another chart, and a count of every change (pkg_lists_gen: who keeps something made from the lists asks it).
+    std::vector<uint32_t> side_in;
+    size_t blk_at[4] = {}, blk_n[4] = {};
+    std::vector<Shelter> keep_roofs;
+    std::vector<DrivePad> keep_pads;
+    std::vector<glm::vec4> keep_cuts, keep_mown;
+    bool away = false, lists_dirty = true, far_decks = false;
+    uint32_t lists_serial = ~0u;
+    uint64_t lists_gen = 1;
     bool started = false;                               // (start-up is over: a sidecar applied from now on came late)
     bool first_set = false;                             // (the first active set at the player's own place has been read at once)
     // WHICH OF THEM ARE POLLED: the ones the index (engine/place_index.h: by sector) says are within reach of the
@@ -500,12 +533,22 @@ struct VulkanEngine::PackageStreamState {
 // its manifest opened if it was not (place_package::open), every line of its sidecars - and of its designs', carried to
 // each plot - as numbers in the world. Nothing of the engine is touched here; pkg_side_apply hands it over.
 namespace {
-SideData p_side_read(const std::string& id, glm::vec3 b) {
+SideData p_side_read(const std::string& id, glm::vec3 b, bool remote = false) {
     SideData D;
     const Package* pkp = place_package::open(id);
     if (!pkp || !pkp->streamed()) return D;
     const Package& pk = *pkp;
     D.pk = pkp;
+    if (remote) {      // (which of its model files are here: the stand-in only, until the rest is wanted)
+        std::error_code ec;
+        const auto there = [&](const std::string& f) { return f.empty() || std::filesystem::is_regular_file(std::filesystem::u8path(pk.root + "/" + f), ec); };
+        for (const place_package::Stream& s : pk.streams) {
+            bool h = true;
+            if (s.kind == place_package::Stream::kFile) h = there(s.file);
+            else for (const place_package::Design& d : pk.designs) h = h && there(s.kind == place_package::Stream::kDesigns ? d.model : d.rooms);
+            D.here.push_back(h ? 1 : 0);
+        }
+    }
     for (const std::string& c : pk.cols) {
         const res::Blob blob = res::read(pk.uri(c));
         if (!blob.ok) { log::warnf("[packages] %s: %s", pk.id.c_str(), blob.error.c_str()); continue; }
@@ -628,8 +671,10 @@ bool VulkanEngine::pkg_slot_add(const void* record) {
     }
     PackageStreamState::Pkg P;
     P.id = r.id; P.base = pl->at; P.slot = int(S.pkgs.size());
+    if (pl->at_stored) P.base.y = sample_terrain_height(P.base.x, P.base.z);      // (`at <x> stored <z>`: it stands on the level's stored heights - the home tile's; world_places.h)
     PackageStreamState::frame(P);
     P.root = r.root; P.remote = place_fetch::remote_package(r.root);
+    P.version = r.version; if (P.remote) P.far_files = r.far_files;
     P.force = place_package::hook_value(std::getenv("VIBE_PLACE_LOD"), r.id, -1);
     const glm::vec3 b = P.base;
     P.plot_box = r.has_box ? glm::vec4(b.x + r.box.x, b.z + r.box.y, b.x + r.box.z, b.z + r.box.w)
@@ -664,21 +709,33 @@ void VulkanEngine::pkg_side_apply(uint32_t slot, void* side) {
         if (kind == place_package::Stream::kDesigns) P.plots_stream = int(i);
         if (kind == place_package::Stream::kDesignRooms) P.rooms_stream = int(i);
     }
+    P.have = D.have;
+    for (size_t i = 0; i < P.streams.size() && i < D.here.size(); ++i) P.streams[i].here = D.here[i] != 0;      // (a remote's package: its stand-in is here, the rest comes when wanted)
     P.plot_force = p_plot_force(pk);
     P.col_ok = D.col_ok;
     P.lamps = std::move(D.lamps); P.room_lights = std::move(D.room_lights); P.room_light_plot = std::move(D.room_light_plot);
     P.room_spots = std::move(D.room_spots); for (const glm::vec4& c : D.room_cones) P.room_cone_in.push_back(c.x);
     for (const SideData::Zone& z : D.zones) P.zones.push_back({ z.set, z.lo, z.hi, z.show, false });
     for (const SideData::Plot& q : D.plots) { PackageStreamState::PlotSt Q; Q.pl = q.pl; Q.lo = q.lo; Q.hi = q.hi; Q.rlo = q.rlo; Q.rhi = q.rhi; P.plots.push_back(Q); }
-    for (const SideData::Roof& r : D.roofs) shelters_.push_back({ r.lo, r.hi, r.top, r.clear });
-    for (const SideData::Pad& p : D.pads) drive_pads_.push_back({ p.x0, p.z0, p.x1, p.z1, p.h0, p.h1 });
-    home_grass_cuts_.insert(home_grass_cuts_.end(), D.cuts.begin(), D.cuts.end());
-    home_grass_mown_.insert(home_grass_mown_.end(), D.mown.begin(), D.mown.end());      // (short grass: a lawn, a green - veg_stream.cpp)
-    for (const SideData::Bed& e : D.beds) sleep_bed_add(e.a, e.b, e.w);                // (where a player lies down: player/sleep.cpp)
+    // ITS ROOFS, PADS, GRASS CUTS, LAWNS, BEDS AND WALKS are kept here in its own terms and go into the engine's lists
+    // through pkg_lists_sync - carried into the chart the engine is in (2026-12-10: a package far out has them too).
+    P.roofs = D.roofs; P.pads = D.pads; P.cuts = D.cuts; P.mown = D.mown; P.beds = D.beds; P.decks = D.decks;
+    S.side_in.push_back(slot);
+    S.lists_dirty = true;
+    // ITS PLANTING. Near home (where home's chart is the ground's: globe::kHomeNear) it is home's vegetation, planted with
+    // it (garden_world.cpp). FURTHER OUT it stands in the streamed woods' cells, which are pieces of the planet and are
+    // drawn from every chart (veg_stream.cpp wv_plants_set) - home's planting is drawn in home's chart only.
     int plants = 0;
-    for (const std::string& g : D.garden) if (garden_line(g.c_str(), b)) ++plants;     // (trees in islands, planters: garden_world.cpp)
-    if (!D.decks.empty()) cover::home().set(pk.id, D.decks);
-    if (plants > 0 && S.started) veg_replant_request_ = true;      // (planting that arrives late stands after the next replant: veg_zones.cpp)
+    P.far_garden = glm::length(glm::dvec2(b.x, b.z)) > globe::kHomeNear;
+    if (P.far_garden) {
+        std::vector<garden::Spot> spots;
+        for (const std::string& g : D.garden) if (g[0] == 'p' && garden::parse_line(g.c_str(), b, spots)) ++plants;
+        if (!spots.empty()) wv_plants_set(pk.id, spots);
+    } else {
+        for (const std::string& g : D.garden) if (garden_line(g.c_str(), b)) ++plants;     // (trees in islands, planters: garden_world.cpp)
+        if (plants > 0 && S.started) veg_replant_request_ = true;      // (planting that arrives late stands after the next replant: veg_zones.cpp)
+    }
+    if (!D.decks.empty()) cover::home().set(pk.id, D.decks);          // (in home coordinates: what home's chart asks; another chart's copy is pkg_lists_sync's)
     // A bay (the sidecar's `bay`, a design's `park` on each of its plots): has it a car, and which.
     const bool no_cars = !pk.parked.on || p_no_cars(pk);
     for (const SideData::Bay& bay : D.bays) {
@@ -703,11 +760,90 @@ void VulkanEngine::pkg_side_apply(uint32_t slot, void* side) {
     S.cols.insert(S.cols.end(), P.cols.begin(), P.cols.end());
     S.cols_owner.insert(S.cols_owner.end(), P.cols.size(), slot);
     ++S.cols_gen;
+    if (P.arrived) {      // (a package that arrived while the game runs: the doors of its designs, hung now - places/doors.cpp)
+        bool doors = false;
+        for (const place_package::Plot& q : pk.plots) doors = doors || !pk.designs[size_t(q.design)].doors.empty();
+        if (doors) wdoor_package_arrived(pk.id);
+    }
     P.side = PackageStreamState::kSideIn;
     if (!P.plots.empty()) log::infof("[packages] %s: %zu plots of %zu designs, each with its design's sidecar", pk.id.c_str(), P.plots.size(), pk.designs.size());
     log::infof("[packages] %s at (%.0f, %.1f, %.0f), streamed in %zu levels from %zu files%s: %zu colliders, %zu lamps outside, %zu inside, %zu roofs, %zu pads, %d garden lines, %zu walks, %zu no-grass boxes, %zu bays with %zu parked cars",
                pk.id.c_str(), double(b.x), double(b.y), double(b.z), pk.levels.size(), pk.streams.size(), S.started ? " (its sidecar read when it came within reach)" : "", D.boxes, P.lamps.size(), P.room_lights.size(), D.roofs.size(), D.pads.size(), plants, D.decks.size(), D.cuts.size(), P.bays, P.cars.size());
     if (pk.implicit) log::infof("[packages] %s: no far stand-in - beyond %.0f m it is not drawn (vibe_placepack %s writes one)", pk.id.c_str(), double(place_package::kModelFree), pk.root.c_str());
+}
+
+// THE SIDECARS' LISTS IN THE CHART THE ENGINE IS IN (2026-12-10, "a far package carries the rest of its sidecar").
+// The engine's lists of roofs (shelters_), paved pads (drive_pads_), grass cuts and lawns (home_grass_cuts_ / _mown_),
+// beds (player/sleep.cpp) and walks (engine/ground_cover.h) are asked in the coordinates of the chart the engine is in.
+// They were home coordinates only: a package 100 km out had none of them, and home's own entries stood - as numbers -
+// in every other chart too. Now, whenever the chart changes or a sidecar comes:
+//   * this loader's block is taken out of each list and written again - every package whose sidecar is in, each box
+//     carried by its package's frame (PackageStreamState::frame: engine/place_frame.h). In home's chart that is the
+//     numbers as the sidecar has them (as before); in another chart only the packages within kCarry of the eye;
+//   * home's own entries (what code laid: the launch pad, the airfield's aprons) are set aside while the engine is in
+//     another chart and put back in home's.
+// A turned box is carried as the box round it (a chart's axes are turned against home's by under a degree a hundred
+// kilometres out); a sloping pad keeps its slope along x. pkg_lists_gen() counts the changes: what is made FROM the
+// lists (the physics' ramp triangles, the car's ground patch, the soil's paving) asks it.
+void VulkanEngine::pkg_lists_sync() {
+    if (!pkgs_) return;
+    PackageStreamState& S = *pkgs_;
+    constexpr double kCarry = 24000.0;      // (beyond a near chart's reach: globe::kFarReach)
+    const globe::Chart& C = globe::current();
+    const bool home = C.home;
+    const uint32_t serial = globe::chart_serial();
+    S.lists_serial = serial; S.lists_dirty = false;
+    auto cut = [](auto& v, size_t at, size_t n) { if (n && at + n <= v.size()) v.erase(v.begin() + ptrdiff_t(at), v.begin() + ptrdiff_t(at + n)); };
+    cut(shelters_, S.blk_at[0], S.blk_n[0]); cut(drive_pads_, S.blk_at[1], S.blk_n[1]);
+    cut(home_grass_cuts_, S.blk_at[2], S.blk_n[2]); cut(home_grass_mown_, S.blk_at[3], S.blk_n[3]);
+    auto aside = [](auto& list, auto& keep) { keep.insert(keep.end(), list.begin(), list.end()); list.clear(); };
+    auto back = [](auto& list, auto& keep) { list.insert(list.begin(), keep.begin(), keep.end()); keep.clear(); };
+    if (!home) { aside(shelters_, S.keep_roofs); aside(drive_pads_, S.keep_pads); aside(home_grass_cuts_, S.keep_cuts); aside(home_grass_mown_, S.keep_mown); S.away = true; }
+    else if (S.away) { back(shelters_, S.keep_roofs); back(drive_pads_, S.keep_pads); back(home_grass_cuts_, S.keep_cuts); back(home_grass_mown_, S.keep_mown); S.away = false; }
+    S.blk_at[0] = shelters_.size(); S.blk_at[1] = drive_pads_.size(); S.blk_at[2] = home_grass_cuts_.size(); S.blk_at[3] = home_grass_mown_.size();
+    const glm::vec3 eye = player_.eye_position();
+    const glm::dvec2 eh = home ? glm::dvec2(eye.x, eye.z) : globe::to_chart(globe::Chart{}, globe::to_planet(C, double(eye.x), double(eye.z)));
+    const bool beds_free = sleep_beds_clear();      // (false: somebody lies in one - they stay as they are)
+    if (S.far_decks) { cover::carried().clear(); S.far_decks = false; }
+    for (const uint32_t slot : S.side_in) {
+        PackageStreamState::Pkg& P = S.pkgs[slot];
+        if (!home) {
+            if (glm::distance(glm::dvec2(P.base.x, P.base.z), eh) > kCarry) continue;
+            if (P.serial != serial) PackageStreamState::frame(P);
+        }
+        // (a rectangle on the ground of the package, in the chart: itself at home, else the box round its four corners)
+        auto rect = [&](float x0, float z0, float x1, float z1) {
+            return home ? glm::vec4(x0, z0, x1, z1) : place_frame::rect_to_chart(P.X, P.base, glm::vec4(x0, z0, x1, z1)); };
+        for (const SideData::Roof& r : P.roofs) { const glm::vec4 b = rect(r.lo.x, r.lo.y, r.hi.x, r.hi.y); shelters_.push_back({ glm::vec2(b.x, b.y), glm::vec2(b.z, b.w), r.top, r.clear }); }
+        for (const SideData::Pad& p : P.pads) { const glm::vec4 b = rect(p.x0, p.z0, p.x1, p.z1); drive_pads_.push_back({ b.x, b.y, b.z, b.w, p.h0, p.h1 }); }
+        for (const glm::vec4& c : P.cuts) home_grass_cuts_.push_back(rect(c.x, c.y, c.z, c.w));
+        for (const glm::vec4& c : P.mown) home_grass_mown_.push_back(rect(c.x, c.y, c.z, c.w));
+        if (beds_free) for (const SideData::Bed& e : P.beds) { if (home) sleep_bed_add(e.a, e.b, e.w); else sleep_bed_add(P.to_chart(e.a), P.to_chart(e.b), e.w); }
+        // (its walks: home's registry has them in home coordinates - pkg_side_apply; another chart asks cover::carried())
+        if (!home && !P.decks.empty()) {
+            std::vector<cover::Strip> st = P.decks;
+            for (cover::Strip& s : st) {
+                const glm::vec3 a = P.to_chart(glm::vec3(s.a.x, P.base.y, s.a.y)), b2 = P.to_chart(glm::vec3(s.b.x, P.base.y, s.b.y));
+                s.a = glm::vec2(a.x, a.z); s.b = glm::vec2(b2.x, b2.z);
+            }
+            cover::carried().set(P.id, st);
+            S.far_decks = true;
+        }
+    }
+    S.blk_n[0] = shelters_.size() - S.blk_at[0]; S.blk_n[1] = drive_pads_.size() - S.blk_at[1];
+    S.blk_n[2] = home_grass_cuts_.size() - S.blk_at[2]; S.blk_n[3] = home_grass_mown_.size() - S.blk_at[3];
+    ++S.lists_gen;
+    if (S.started) wv_nf_invalidate();      // (the grass round the eye is baked again with the cuts and lawns as they are now)
+}
+uint64_t VulkanEngine::pkg_lists_gen() const { return pkgs_ ? pkgs_->lists_gen : 0u; }
+// A package's frame for what is kept in its model's terms elsewhere (its lit windows: render/lights.cpp; its glass):
+// model -> chart. False: it is not within reach now.
+bool VulkanEngine::pkg_frame(int slot, glm::mat4& X) const {
+    if (!pkgs_ || slot < 0 || size_t(slot) >= pkgs_->pkgs.size()) return false;
+    const auto& P = pkgs_->pkgs[size_t(slot)];
+    if (P.serial != globe::chart_serial() || !std::binary_search(pkgs_->active.begin(), pkgs_->active.end(), uint32_t(slot))) return false;
+    X = P.X;
+    return true;
 }
 
 void VulkanEngine::pkg_stream_init() {
@@ -731,12 +867,13 @@ void VulkanEngine::pkg_stream_init() {
         for (size_t i = 0; i < S.pkgs.size(); ++i) if (S.pkgs[i].force >= 0 && std::find(first.begin(), first.end(), uint32_t(i)) == first.end()) first.push_back(uint32_t(i));
         std::sort(first.begin(), first.end());
         for (const uint32_t k : first) {
-            if (S.pkgs[k].remote && !place_fetch::complete(S.pkgs[k].root)) continue;      // (not here yet: fetched on a worker when wanted)
+            if (S.pkgs[k].remote) continue;      // (a remote's: looked at - and fetched if it is not here - on a worker when wanted; the frame thread asks nothing of its folder)
             SideData D = p_side_read(S.pkgs[k].id, S.pkgs[k].base); pkg_side_apply(k, &D);
         }
         log::infof("[packages] %zu slots from their records, the sidecars of the %zu within reach of (%.0f, %.0f) read: %.1f ms", S.pkgs.size(), first.size(), double(eye.x), double(eye.z),
                    std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t_slots).count());
     }
+    pkg_lists_sync();          // (their roofs, pads, grass cuts, beds into the engine's lists)
     S.started = true;
     // VIBE_BENCH_PLACES=<n>[,<km>]: n made-up packages scattered over a square of that many km (60) round home - each
     // a record in the index and a slot here with one file that is not there; world_places.cpp gives each a ground
@@ -835,14 +972,14 @@ void VulkanEngine::pkg_stream_poll() {
             S.first_set = true;
             size_t n = 0;
             for (const uint32_t k : S.active)
-                if (S.pkgs[k].side == PackageStreamState::kSideOut && !(S.pkgs[k].remote && !place_fetch::complete(S.pkgs[k].root))) { SideData D = p_side_read(S.pkgs[k].id, S.pkgs[k].base); pkg_side_apply(k, &D); ++n; }
+                if (S.pkgs[k].side == PackageStreamState::kSideOut && !S.pkgs[k].remote) { SideData D = p_side_read(S.pkgs[k].id, S.pkgs[k].base); pkg_side_apply(k, &D); ++n; }
             if (n) log::infof("[packages] %zu more sidecars read at the player's place (%.0f, %.0f), before the first picture", n, double(eye.x), double(eye.z));
         }
     }
     // (a slot that left stays on the list until all it held is given back - a file may still be on its worker)
     S.was_active.erase(std::remove_if(S.was_active.begin(), S.was_active.end(), [&](uint32_t k) {
         const auto& P = S.pkgs[k];
-        if (P.drawn >= 0 || P.cars_in_space || P.side == PackageStreamState::kSideReading) return false;
+        if (P.drawn >= 0 || P.cars_in_space || P.side == PackageStreamState::kSideReading || P.rest_job.valid()) return false;
         for (const auto& T : P.streams) if (T.stage != Stage::Out) return false;
         return true; }), S.was_active.end());
     const size_t n_active = S.active.size();
@@ -856,21 +993,62 @@ void VulkanEngine::pkg_stream_poll() {
         if (P.side != PackageStreamState::kSideIn) {
             // ITS SIDECAR FIRST: asked for when the package is first within reach, applied when the worker is done
             // (a package of a remote whose folder is not complete here: FETCHED first - two at a time, the nearest first, below)
-            if (P.side == PackageStreamState::kSideOut && ai < n_active && P.remote && !place_fetch::complete(P.root)) {
+            if (P.side == PackageStreamState::kSideOut && ai < n_active && P.remote) {
                 const glm::vec4 b = P.plot_box;
-                want_fetch.push_back({ pkg_levels::rect_distance(pe.x, pe.z, b.x, b.y, b.z, b.w), slot });
+                if (P.retry.due(now_s())) want_fetch.push_back({ pkg_levels::rect_distance(pe.x, pe.z, b.x, b.y, b.z, b.w), slot });      // (a failed fetch: again when its back-off is over)
             } else if (P.side == PackageStreamState::kSideOut && ai < n_active) {
                 P.side_job = std::async(std::launch::async, [id = P.id, base = P.base]() { jobs::Background bg; return p_side_read(id, base); });
                 P.side = PackageStreamState::kSideReading;
             } else if (P.side == PackageStreamState::kSideReading && P.side_job.valid() && P.side_job.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
                 if (P.fetching) { P.fetching = false; --S.fetching; }
                 SideData D = P.side_job.get();
+                if (D.fetch_failed) {      // (not fetched: out again, and tried again after a wait that grows - place_fetch::Retry)
+                    P.side = PackageStreamState::kSideOut;
+                    P.retry.failed(now_s(), place_fetch::permanent(D.fetch_why));
+                    log::warnf("[fetch] %s: try %d failed - again in %.0f s", P.id.c_str(), P.retry.tries, P.retry.next_s - now_s());
+                    continue;
+                }
+                P.retry.ok();
                 pkg_side_apply(slot, &D);
             }
             continue;
         }
         const Package& pk = *P.p;
         const float d = !home ? 1e9f : P.force == 0 ? 0.0f : PackageStreamState::box_distance(P, 0, pe);
+        // STEP 2 OF A REMOTE'S PACKAGE (engine/place_fetch.h): the rest of its files, fetched on a worker when a file that
+        // is not here came within its read distance (step(), below, says so); a failure is tried again after its back-off.
+        if (P.rest_job.valid() && P.rest_job.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+            const int why = P.rest_job.get();
+            --S.fetching;
+            if (why == 0) {
+                P.retry.ok(); P.have = 2;
+                for (size_t i = 0; i < P.streams.size(); ++i) {
+                    P.streams[i].here = true;
+                    if (pk.streams[i].kind == place_package::Stream::kFile) P.streams[i].path = res::resolve(pk.uri(pk.streams[i].file));
+                }
+            } else {
+                P.retry.failed(now_s(), place_fetch::permanent(why));
+                log::warnf("[fetch] %s: the rest of it, try %d failed - again in %.0f s", P.id.c_str(), P.retry.tries, P.retry.next_s - now_s());
+            }
+        }
+        if (P.want_rest && !P.rest_job.valid() && S.fetching < 2 && P.retry.due(now_s())) {
+            ++S.fetching;
+            P.rest_job = std::async(std::launch::async, [id = P.id, root = P.root, version = P.version]() {
+                jobs::Background bg;
+                const auto t0 = std::chrono::steady_clock::now();
+                std::string err; uint64_t bytes = 0; int why = 0;
+                if (!place_fetch::ensure_package(std::filesystem::u8path(root).filename().string(), root, &err, &bytes, version, &why)) {
+                    log::warnf("[fetch] %s: the rest of it not fetched - %s", id.c_str(), err.c_str());
+                    return why ? why : int(place_fetch::kNoAnswer);
+                }
+                log::infof("[fetch] %s: the rest of it, %.1f KB, fetched in %.1f ms on a worker", id.c_str(), double(bytes) / 1024.0,
+                           std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+                uint64_t freed = 0;
+                if (const size_t n = place_fetch::evict(&freed)) log::infof("[fetch] the cache is over its bound: %zu folders used longest ago deleted (%.1f MB)", n, double(freed) / 1048576.0);
+                return 0;
+            });
+        }
+        P.want_rest = false;
         // (a file of the nearest level or of a detail on it: its glass breaks, its lit windows and signs light round them)
         auto near_file = [&](size_t si) {
             if (pk.levels.empty()) return false;
@@ -884,6 +1062,7 @@ void VulkanEngine::pkg_stream_poll() {
             const place_package::Stream& M = pk.streams[si];
             switch (T.stage) {
             case Stage::Out:
+                if (dist < M.read && !T.warned && !T.here) { P.want_rest = true; return false; }      // (a remote's file that is not here yet: fetched now - step 2, below - and read when it is)
                 if (dist < M.read && !T.warned) {
                     unsigned kinds = 0;
                     std::vector<CarBox> boxes;
@@ -949,7 +1128,7 @@ void VulkanEngine::pkg_stream_poll() {
                         if (!it.mt && told < 24) { ++told; log::warnf("[packages] %s: the group %s.%s of %s has no material line - drawn grey", pk.id.c_str(), it.set.c_str(), it.mat.c_str(), M.file.c_str()); }
                     }
                     if (it.glass) T.glass_wait.push_back({ T.building.size(), std::move(it.glass) });
-                    if (it.car < 0 && near_file(si)) light_static_from_mesh(it.mesh, it.mat, P.base);      // (a lit window's, a sign's, a glazing's light at night: render/lights.cpp)
+                    if (it.car < 0 && near_file(si)) light_static_from_mesh(it.mesh, it.mat, glm::vec3(0.0f), P.slot);      // (a lit window's, a sign's, a glazing's light at night, kept in the model's own terms and carried by the package's frame: render/lights.cpp)
                     T.building.push_back({ one[0], mask, it.car, it.mat == "s_paint", it.night >= 0 ? it.night : it.mt ? it.mt->night : 0, glm::vec3(one[0].emissive), it.night >= 0 ? it.night_v : it.mt ? it.mt->night_v : glm::vec3(0.0f) });
                     if (it.design >= 0) { auto& B = T.building.back(); B.design = it.design; B.mirror = it.mirror; B.role = it.role; B.mat = it.mat; }
                     for (size_t z = 0; z < P.zones.size(); ++z) if (P.zones[z].set == it.set) T.building.back().zone = int(z);
@@ -958,7 +1137,7 @@ void VulkanEngine::pkg_stream_poll() {
                 }
                 if (T.next < T.items.size()) return false;
                 T.parts = std::move(T.building); T.building.clear(); T.items.clear(); T.items.shrink_to_fit();
-                for (auto& gw : T.glass_wait) if (gw.first < T.parts.size() && glass_adopt_package(&T.parts[gw.first].g, gw.second.get()) >= 0) T.glass.push_back(&T.parts[gw.first].g);
+                for (auto& gw : T.glass_wait) if (gw.first < T.parts.size() && glass_adopt_package(&T.parts[gw.first].g, gw.second.get(), P.base) >= 0) T.glass.push_back(&T.parts[gw.first].g);
                 T.glass_wait.clear();
                 T.stage = Stage::In;
                 log::infof("[place %s] %s is in: %zu parts, %zu triangles, %.2f s after it was asked for (%.0f m)", pk.id.c_str(), M.name.c_str(), T.parts.size(), T.tris, now_s() - T.t_asked, double(dist));
@@ -1152,6 +1331,7 @@ void VulkanEngine::pkg_stream_poll() {
                 }
         }
     }
+    if (S.lists_dirty || S.lists_serial != serial) pkg_lists_sync();      // (a sidecar came, or the chart changed outside globe_enter)
     // ON-DEMAND DOWNLOAD (engine/place_fetch.h, 2026-12-10): the nearest packages of a remote that are within reach and not
     // here, two at a time, on workers - the manifest and every file it names, checked; then the sidecar as any package's
     if (!want_fetch.empty() && S.fetching < 2) {
@@ -1161,14 +1341,27 @@ void VulkanEngine::pkg_stream_poll() {
             PackageStreamState::Pkg& P = S.pkgs[wf.second];
             P.fetching = true; ++S.fetching;
             P.side = PackageStreamState::kSideReading;
-            P.side_job = std::async(std::launch::async, [id = P.id, base = P.base, root = P.root, dist = wf.first]() {
+            // STEP 1 (place_fetch.h): its manifest, its small files and its far stand-in - the files the index names -, unless
+            // the cache has them in this version already; then its sidecar, as any package's. All on the worker: the frame
+            // thread asks nothing of the folder.
+            P.side_job = std::async(std::launch::async, [id = P.id, base = P.base, root = P.root, dist = wf.first, version = P.version, far_files = P.far_files]() {
                 jobs::Background bg;
                 const auto t0 = std::chrono::steady_clock::now();
-                std::string err; uint64_t bytes = 0;
-                if (!place_fetch::ensure_package(std::filesystem::u8path(root).filename().string(), root, &err, &bytes)) { log::warnf("[fetch] %s: not fetched - %s", id.c_str(), err.c_str()); return SideData{}; }
-                log::infof("[fetch] %s: %.1f KB fetched in %.1f ms on a worker (%.0f m from its plot)", id.c_str(), double(bytes) / 1024.0,
-                           std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count(), double(dist));
-                return p_side_read(id, base);
+                std::string err; uint64_t bytes = 0; int why = 0;
+                if (!place_fetch::ensure_standin(std::filesystem::u8path(root).filename().string(), root, version, far_files, &err, &bytes, &why)) {
+                    log::warnf("[fetch] %s: not fetched - %s", id.c_str(), err.c_str());
+                    SideData F; F.fetch_failed = true; F.fetch_why = why;
+                    return F;
+                }
+                if (bytes) {
+                    log::infof("[fetch] %s: its stand-in and small files, %.1f KB, fetched in %.1f ms on a worker (%.0f m from its plot)", id.c_str(), double(bytes) / 1024.0,
+                               std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count(), double(dist));
+                    uint64_t freed = 0;
+                    if (const size_t n = place_fetch::evict(&freed)) log::infof("[fetch] the cache is over its bound: %zu folders used longest ago deleted (%.1f MB)", n, double(freed) / 1048576.0);
+                }
+                SideData D = p_side_read(id, base, true);
+                D.have = place_fetch::have(root, version);
+                return D;
             });
         }
     }
@@ -1218,6 +1411,10 @@ const std::vector<collision::AABB>& VulkanEngine::pkg_colliders() const {
         }
     }
     return S.cols_chart;
+}
+const std::vector<collision::AABB>& VulkanEngine::pkg_colliders_own() const {
+    static const std::vector<collision::AABB> none;
+    return pkgs_ ? pkgs_->cols : none;
 }
 // A glass sheet's box among the packages' colliders (render/glass.cpp): moved (a burst sheet's goes away; a part given
 // back puts it back) and kept out of the physics' group while it is glass that was looked at.
@@ -1358,6 +1555,8 @@ void VulkanEngine::pkg_arrive_poll() {
         }
         if (!A->prep.changed.empty()) wv_nf_invalidate();
         const bool placed = pkg_slot_add(r);
+        if (placed) S.pkgs.back().arrived = true;      // (its doors are hung when its sidecar is in: pkg_side_apply)
+        if (!r->roads_text.empty()) log::warnf("[packages] %s arrived with roads (%s): NOT built - the road network is made at start-up (docs/ARCHITECTURE.md \"Late arrival: what the roads must provide\")", r->id.c_str(), r->roads_file.c_str());
         S.asked_at = glm::vec3(1e9f);      // (the active set is asked for again)
         log::infof("[packages] %s arrived from %s: %zu ground shapes' boxes told, %s - %.1f ms on a worker (its files, the level of %zu places parsed again), %.2f ms on the frame thread",
                    r->id.c_str(), A->folder.c_str(), A->prep.changed.size(), placed ? "a slot and an index record made" : "NOT placed", A->worker_ms,
@@ -1383,8 +1582,9 @@ void VulkanEngine::pkg_stream_destroy() {
 
     if (!pkgs_) return;
     PackageStreamState& S = *pkgs_;
+    place_fetch::cancel();      // (a fetch under way stops between two files; a request ends by its timeouts)
     if (S.arrival.valid()) S.arrival.wait();
-    for (auto& P : S.pkgs) if (P.side_job.valid()) P.side_job.wait();
+    for (auto& P : S.pkgs) { if (P.side_job.valid()) P.side_job.wait(); if (P.rest_job.valid()) P.rest_job.wait(); }
     for (auto& P : S.pkgs)
         for (size_t si = 0; si < P.streams.size(); ++si) {
             auto& T = P.streams[si];

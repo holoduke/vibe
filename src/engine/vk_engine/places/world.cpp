@@ -7,6 +7,8 @@
 //   - world_render.cpp       (compute_frame_view + the raster render passes)
 
 #include "engine/vk_engine/internal.h"
+#include "engine/place_package.h"      // (the chapel: a place package)
+#include "engine/world_places.h"
 #include "engine/loader.h"
 #include "engine/world_props.h"
 #include "engine/grass.h"
@@ -709,16 +711,21 @@ void VulkanEngine::init_world() {
         } WTM();
         if (std::getenv("VIBE_AIRFIELD_SEARCH"))          // (where the airfield could go: vk_engine/airfield.cpp)
             airfield_site_search([&](float x, float z) { return (std::abs(x) < 1020.0f && std::abs(z) < 1020.0f) ? hm.sample_world(x, z) : world_ground_height(x, z, rt_.water_level, 9); }, rt_.water_level);
-        // Chapel site: a level pad cut into the SOURCE heights (so the drawn
-        // ground, physics and plants all agree), easing back into the slope
-        // over 9 m.
-        {
-            const glm::vec2 c(42.7f, 118.8f);
-            const glm::vec2 half(9.0f, 5.5f);               // level area (church + a walk round it)
-            const float blend = 9.0f;
+        // THE PLACES THAT STAND ON THE STORED HEIGHTS (`ground stored blend <m>` in a places file - engine/world_places.h;
+        // 2026-12-10: the chapel is a place package, assets/places/chapel, and this was its own block with its numbers
+        // typed in): a level pad cut into the SOURCE heights (so the drawn ground, physics and plants all agree) on the
+        // place's outline, at the mean height under its middle, easing back into the slope over the blend.
+        for (const places::Place& spl : places::home().all()) {
+            if (!(spl.stored_blend > 0.0f) || spl.shape != places::Shape::Rect) continue;
+            const glm::vec2 c(0.5f * (spl.a.x + spl.a.z), 0.5f * (spl.a.y + spl.a.w));
+            const glm::vec2 half(0.5f * (spl.a.z - spl.a.x), 0.5f * (spl.a.w - spl.a.y));      // the level area (the chapel: the church + a walk round it)
+            if (std::abs(c.x) + half.x > 1020.0f || std::abs(c.y) + half.y > 1020.0f) { log::warnf("[places] %s: `ground stored` outside the home tile's heights - not levelled", spl.id.c_str()); continue; }
+            const float blend = spl.stored_blend;
+            // (the mean over the inner half of the outline, a sample every 1.5 m)
+            const int sx = int(std::lround(0.5f * half.x / 1.5f)), sz = int(std::lround(0.5f * half.y / 1.5f));
             float sum = 0.0f; int cnt = 0;
-            for (float dz = -3.0f; dz <= 3.0f; dz += 1.5f)
-                for (float dx = -4.5f; dx <= 4.5f; dx += 1.5f) { sum += hm.sample_world(c.x + dx, c.y + dz); ++cnt; }
+            for (int j = -sz; j <= sz; ++j)
+                for (int i = -sx; i <= sx; ++i) { sum += hm.sample_world(c.x + float(i) * 1.5f, c.y + float(j) * 1.5f); ++cnt; }
             const float pad = sum / float(cnt);
             const int Wv = hm.width();
             for (int z = 0; z < Wv; ++z) {
@@ -735,9 +742,12 @@ void VulkanEngine::init_world() {
                     hv = glm::mix(hv, pad, w);
                 }
             }
-            church_pos_ = glm::vec3(c.x, pad, c.y);
-            log::infof("[church] pad at (%.1f, %.2f, %.1f), road %.1f m away", c.x, pad, c.y,
-                       castle_road_.empty() ? -1.0f : castle_road_.distance(c.x, c.y));
+            log::infof("[places] %s: its pad levelled in the stored heights at (%.1f, %.2f, %.1f), %.0f x %.0f m, blend %.0f m", spl.id.c_str(), c.x, pad, c.y, 2.0f * half.x, 2.0f * half.y, blend);
+            if (spl.id == "chapel") {      // (behaviour by the place's id: its graveyard, candles, lantern, door ask where it stands)
+                church_pos_ = glm::vec3(c.x, pad, c.y);
+                log::infof("[church] pad at (%.1f, %.2f, %.1f), road %.1f m away", c.x, pad, c.y,
+                           castle_road_.empty() ? -1.0f : castle_road_.distance(c.x, c.y));
+            }
         } WTM();
         // Cache for collision + Phase 4 sculpt access.
         terrain_data_.dim = hm.dim;
@@ -872,7 +882,9 @@ void VulkanEngine::init_world() {
                 log::infof("[outpost] tower style %d at (%.0f, %.1f, %.0f)", st, cd.p.x, cd.p.y, cd.p.z);
             }
         } WTM();
-        church_placed_ = game::append_church(world_, church_pos_);
+        // (the chapel is a place package since 2026-12-10 - assets/places/chapel, streamed by the one loader; it is "placed"
+        //  when its package is of this run and its pad was cut above)
+        church_placed_ = church_pos_ != glm::vec3(0.0f) && place_package::record("chapel") != nullptr && !std::getenv("VIBE_NO_PLACE_PACKAGES");
         place_launch_site(); WTM();             // the rocket's pad, tower and control house (rocket.cpp)
         // The stone bridge over the river: from the end of the castle road (which was led up to
         // it, road.cpp) straight across to the far bank, where the ground comes back up to the
@@ -906,7 +918,7 @@ void VulkanEngine::init_world() {
             log::infof("[bridge] stone bridge (%.1f, %.1f, %.1f) -> (%.1f, %.1f, %.1f)", bridge_a_.x, bridge_a_.y, bridge_a_.z,
                        bridge_b_.x, bridge_b_.y, bridge_b_.z);
         } WTM();
-        if (!church_placed_) log::warnf("[church] assets/church/church.mesh missing - no chapel");
+        if (!church_placed_) log::warnf("[church] the place package `chapel` (assets/places/chapel) is not there - no chapel");
         // Lamp posts along the castle road: one about every 50 m, on a
         // random side, arm over the verge toward the paving.
         if (!castle_road_.empty()) {
@@ -1172,8 +1184,8 @@ void VulkanEngine::phys_stream_tick() {
     // THE SLOPING PAVED PADS (2026-12-01; a level pad is collider boxes: rocket.cpp paved_colliders): a ramp to a road, a
     // drive's end, the airfield road - their tops as triangles in the static cells (group kStaticPaving), in pieces of at
     // most 8 m (a triangle goes to the cell of its middle). Sent again whenever the pads change (the airfield's come later).
-    if (static size_t sent = 0; drive_pads_.size() != sent) {
-        sent = drive_pads_.size();
+    if (static uint64_t sent = ~0ull; pkg_lists_gen() * 65536u + drive_pads_.size() != sent) {      // (the pads are the chart's: a change of chart writes them again - pkg_lists_gen)
+        sent = pkg_lists_gen() * 65536u + drive_pads_.size();
         std::vector<glm::vec3> tri;
         for (const DrivePad& p : drive_pads_) {
             if (std::abs(p.h1 - p.h0) <= 1e-3f) continue;

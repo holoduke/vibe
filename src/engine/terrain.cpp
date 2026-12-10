@@ -382,7 +382,7 @@ inline float forest_globe(glm::vec2 hp, const glm::dvec3& G, float h, float ny, 
         float m = globe::noise3(P * 0.0011 + glm::dvec3(3.7)) * 0.55f + globe::noise3(P * 0.0043 + glm::dvec3(17.0)) * 0.30f + globe::noise3(P * 0.017 + glm::dvec3(5.0)) * 0.15f;
         m += 0.10f * (1.0f - sstep(4.0f, 25.0f, alt));
         m += (globe::noise3(P * 0.00013 + glm::dvec3(41.0)) - 0.5f) * 0.35f;
-        f3 = band * sstep(0.37f, 0.53f, m);
+        f3 = band * places::home().woods(hp.x, hp.y) * sstep(0.37f, 0.53f, m);      // (no woods on a far place either - 2026-12-10)
     }
     return glm::mix(f2, f3, wT);
 }
@@ -461,7 +461,7 @@ float world_ground_height_impl(float x, float z, float water_level, int octaves)
             a = globe::shape3(G * globe::kR, float(octaves));
         }
         float hg = wm::height_globe(a, glm::vec2(hp), G, water_level);
-        if (globe::ring_now().on) hg = wm::stamps(hg, glm::vec2(hp));       // (the level's ground shapes - the tower's plot, 4 km from home: shaders rm_world_h)
+            hg = wm::stamps(hg, glm::vec2(hp));       // (the level's ground shapes, in any chart - 2026-12-10: a place 200 km out has its terrace; shaders rm_world_h asks the same shapes through the cells round the camera, world_map.glsl wm_gs_chart)
         return site_ground(hg, G, water_level);
     }
     glm::vec2 q = glm::vec2(x, z) * kRmTerrainScale;

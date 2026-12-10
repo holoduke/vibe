@@ -135,6 +135,7 @@ add_executable(vibe_tests
     test_place_index.cpp
     test_place_index_stale.cpp
     test_place_frame.cpp
+    test_place_fetch.cpp
     test_far_model.cpp
     test_power_line.cpp
     test_window_place.cpp

@@ -55,6 +55,14 @@
 //                                  goes on its terrace, a beach's sand on the quarter's bench above it - so the
 //                                  sequence is part of the level. With the key it does not hang on file position: a
 //                                  block may move into its package's own file and the ground stays as it was.
+//     ground stored blend <m>      THE GROUND FROM THE LEVEL'S STORED HEIGHTS (2026-12-10): the place stands where the ground
+//                                  is a height tile, not the formula (the home tile's 2 km of sculpted land). Nothing is
+//                                  laid over the formula; the place's outline is LEVELLED IN THE STORED HEIGHTS when they
+//                                  are made (at the mean height under its middle, eased back over <m> - the same rule
+//                                  as `ground flat`), so the drawn ground, the physics and the plants agree. A package
+//                                  with this note relies on the tile: `at <x> stored <z>` stands its model on it.
+//     at <x> stored <z>            its model stands on the stored heights' ground there (the height is the tile's: the
+//                                  engine reads it when the place is first asked for - Place::at_stored)
 //   A place may have SEVERAL `shape` lines (discs and rects): its outline is all of them.
 //     tag <word>                   a name a caller can leave shapes out by ("the ground as it was
 //                                  before the roadside places": Registry::ground's skip)
@@ -129,8 +137,17 @@ constexpr float kGgCell[kGgLevels] = { 64.0f, 512.0f };
 constexpr int   kGgCellMost = 255;                  // a cell's list holds this many shapes (8 bits of its word)
 struct GpuGround {
     // (as the shader's block, std430: org, lvl, cell, v - Registry::fill_gpu_grid writes them, gpu_bytes packs them)
-    glm::ivec4 org[kGgLevels]{};            // xy: the window's first cell (in cells of that level)
-    glm::vec4  lvl[kGgLevels]{};            // x: 1 / the cell's size (0: this window is empty)
+    // THE WINDOWS' OWN ORIGIN (2026-12-10: ground shapes in any chart). Everything in the block - the cells' numbers,
+    // the records' boxes, lines and outlines - is counted from `o` (home coordinates, in whole coarse cells of 512 m:
+    // taking it off a float is exact), so the numbers a height works with are small wherever on the planet the
+    // windows are; a query point is given from `o` too (LOCAL). At home o = 0: the block as it always was. In another
+    // chart the shader gets a chart point's local place through `lvl[0].yzw` / `lvl[1].yzw` (local = (dot(lvl[0].yz, p)
+    // + lvl[0].w, dot(lvl[1].yz, p) + lvl[1].w): engine/place_frame.h ground_frame) - never home coordinates in a float.
+    glm::ivec4 org[kGgLevels]{};            // xy: the window's first cell (in cells of that level, from o); zw: o, in cells of 512 m
+    glm::vec4  lvl[kGgLevels]{};            // x: 1 / the cell's size (0: this window is empty); yzw: a row of chart -> local
+    glm::vec2  o_m() const { return glm::vec2(org[0].z, org[0].w) * kGgCell[kGgLevels - 1]; }
+    glm::vec2  local(glm::vec2 chart) const { return glm::vec2(lvl[0].y * chart.x + lvl[0].z * chart.y + lvl[0].w, lvl[1].y * chart.x + lvl[1].z * chart.y + lvl[1].w); }
+    void       set_frame(glm::vec4 row0, glm::vec4 row1) { lvl[0].y = row0.x; lvl[0].z = row0.y; lvl[0].w = row0.z; lvl[1].y = row1.x; lvl[1].z = row1.y; lvl[1].w = row1.z; }
     std::vector<uint32_t>  cell;            // kGgLevels x kGgWin x kGgWin: (first entry in v, counted in floats) << 8 | entries
     std::vector<glm::vec4> v;               // the lists (a float an entry: its record's place in v), then the records:
                                             //   box; h (Sink: depth), blend, first outline (its place in v), outlines;
@@ -170,6 +187,8 @@ struct Place {
     std::vector<std::pair<Shape, glm::vec4>> more;      // further outlines (a place may have several `shape` lines)
     uint32_t    tags = 0;
     bool        has_at = false;     // `at`: where its model stands
+    bool        at_stored = false;  // `at <x> stored <z>`: at.y is the stored heights' ground there (the engine reads it: 0 here)
+    float       stored_blend = 0.0f;        // `ground stored blend <m>` (> 0): its outline is levelled in the level's stored heights, eased back over this
     int         order = 0;          // `order`: when its ground and woods shapes are laid among all the level's (lower first)
     bool        has_order = false;
     glm::vec3   at{0.0f};
@@ -223,11 +242,14 @@ public:
     bool gpu_grid_stale(const GpuGround& g, glm::vec2 cam) const;
     // Makes it. `max_v`: how many vec4 the buffer holds - when the records and lists do not fit, the coarse window is
     // left out, then everything (g.left_out says which).
-    void fill_gpu_grid(GpuGround& g, glm::vec2 cam, size_t max_v = ~size_t(0)) const;
+    // `o`: the windows' origin in coarse cells (GpuGround; 0 at home). `cam` is in home coordinates either way.
+    void fill_gpu_grid(GpuGround& g, glm::vec2 cam, size_t max_v = ~size_t(0), glm::ivec2 o = glm::ivec2(0)) const;
     // THE SHADER'S WALK ON THE CPU, over the same words (wm_stamps, wm_level_woods line by line): what the GPU draws.
     // For the tests - the game asks ground() / woods().
-    float ground_gpu(const GpuGround& g, float h, float x, float z) const;
+    float ground_gpu(const GpuGround& g, float h, float x, float z) const;      // (x, z: home coordinates)
     float woods_gpu(const GpuGround& g, float x, float z) const;
+    float ground_gpu_l(const GpuGround& g, float h, glm::vec2 local) const;     // (a point from the windows' origin: wm_stamps_l)
+    float woods_gpu_l(const GpuGround& g, glm::vec2 local) const;
 
 private:
     struct Entry { uint32_t place; float margin; };            // one claim of one place

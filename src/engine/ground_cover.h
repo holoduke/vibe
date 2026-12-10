@@ -153,6 +153,7 @@ public:
             if (b.z >= lo.x && b.x <= hi.x && b.w >= lo.y && b.y <= hi.y) out.push_back(strips_[k]);
         }
     }
+    void clear() { if (owners_.empty()) return; strips_.clear(); free_.clear(); grid_.clear(); owners_.clear(); count_ = 0; ++serial_; }      // every owner's (the chart changed)
     size_t size() const { return count_; }               // strips held
     size_t owners() const { return owners_.size(); }
     uint32_t serial() const { return serial_; }          // goes up with every change (the bake is made again)
@@ -180,5 +181,8 @@ private:
 // The home chart's places (home coordinates) and the one site slot's (the site's chart).
 inline Footprints& home() { static Footprints f; return f; }
 inline Footprints& site() { static Footprints f; return f; }
+// The place packages' walks carried into a chart that is not home's (2026-12-10; package_stream.cpp pkg_lists_sync
+// writes it again at every change of chart: the chart's own coordinates).
+inline Footprints& carried() { static Footprints f; return f; }
 
 }  // namespace vibe::cover

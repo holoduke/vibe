@@ -110,6 +110,11 @@ bool Registry::parse(std::string_view text, std::string* error) {
             GroundStmt g{ uint32_t(places.size() - 1), ln, Stamp::Flat, 0.0f, 1.0f, 0.0f, glm::vec2(0.0f), glm::vec2(0.0f), 0.0f, 0.0f, {} };
             std::string kind, kw, k2, k3, k4;
             if (!(ls >> kind)) return fail(error, ln, "ground flat | slope | sink ...");
+            if (kind == "stored") {      // (a note, not a shape: the level's stored heights hold this place's ground - world_places.h)
+                if (!(ls >> kw >> p.stored_blend) || kw != "blend" || !(p.stored_blend > 0.0f)) return fail(error, ln, "ground stored blend <m> (m > 0)");
+                if (std::string rest; ls >> rest) return fail(error, ln, "'" + rest + "' after the end of the statement");
+                continue;
+            }
             if (kind == "flat") {
                 if (!(ls >> g.h >> kw >> g.blend) || kw != "blend" || !(g.blend > 0.0f)) return fail(error, ln, "ground flat <h> blend <m> (m > 0) [with <place> ...]");
             } else if (kind == "slope") {
@@ -164,7 +169,10 @@ bool Registry::parse(std::string_view text, std::string* error) {
             p.has_order = true;
         } else if (word == "at") {
             if (p.has_at) return fail(error, ln, "place " + p.id + ": a second 'at'");
-            if (!(ls >> p.at.x >> p.at.y >> p.at.z)) return fail(error, ln, "at <x> <y> <z>");
+            std::string ys;
+            if (!(ls >> p.at.x >> ys >> p.at.z)) return fail(error, ln, "at <x> <y> <z>");
+            if (ys == "stored") { p.at_stored = true; p.at.y = 0.0f; }      // (the stored heights' ground there: the engine reads it)
+            else { char* end = nullptr; p.at.y = std::strtof(ys.c_str(), &end); if (end == ys.c_str() || *end) return fail(error, ln, "at <x> <y> <z> (or: at <x> stored <z>)"); }
             p.has_at = true;
         } else return fail(error, ln, "'" + word + "' is not understood");
         if (std::string rest; ls >> rest) return fail(error, ln, "'" + rest + "' after the end of the statement");
@@ -397,6 +405,7 @@ void GpuGround::pack(void* to) const {
 
 bool Registry::gpu_grid_stale(const GpuGround& g, glm::vec2 cam) const {
     if (g.of != this) return true;
+    cam -= g.o_m();      // (from the windows' own origin)
     for (int l = 0; l < kGgLevels; ++l) {
         const float inv = 1.0f / kGgCell[l];
         const int dx = gg_cell_of(cam.x, inv) - (g.org[l].x + kGgWin / 2), dz = gg_cell_of(cam.y, inv) - (g.org[l].y + kGgWin / 2);
@@ -405,14 +414,19 @@ bool Registry::gpu_grid_stale(const GpuGround& g, glm::vec2 cam) const {
     return false;
 }
 
-void Registry::fill_gpu_grid(GpuGround& g, glm::vec2 cam, size_t max_v) const {
+void Registry::fill_gpu_grid(GpuGround& g, glm::vec2 cam, size_t max_v, glm::ivec2 o) const {
     const size_t kCells = size_t(kGgWin) * size_t(kGgWin);
+    // (everything below is counted from the windows' origin O - world_places.h GpuGround; O is a whole number of coarse
+    //  cells, so a cell's number from O is its number in home coordinates less O's, and taking O off a float is exact)
+    const glm::vec2 O = glm::vec2(o) * kGgCell[kGgLevels - 1];
+    const glm::vec4 O4(O, O);
+    cam -= O;
     g.of = this;
     g.shapes = g.dropped = g.left_out = 0;
     for (int l = 0; l < kGgLevels; ++l) {
         const float inv = 1.0f / kGgCell[l];
-        g.org[l] = glm::ivec4(gg_snap(gg_cell_of(cam.x, inv)), gg_snap(gg_cell_of(cam.y, inv)), 0, 0);
-        g.lvl[l] = glm::vec4(inv, 0.0f, 0.0f, 0.0f);
+        g.org[l] = glm::ivec4(gg_snap(gg_cell_of(cam.x, inv)), gg_snap(gg_cell_of(cam.y, inv)), o.x, o.y);
+        g.lvl[l] = glm::vec4(inv, l == 0 ? 1.0f : 0.0f, l == 0 ? 0.0f : 1.0f, 0.0f);      // (yzw: chart -> local; here the identity - set_frame gives another chart's)
     }
     // WHICH SHAPES: those whose box touches the widest window, found through the registry's grid; in the laying order.
     std::vector<uint32_t> cand;
@@ -422,6 +436,7 @@ void Registry::fill_gpu_grid(GpuGround& g, glm::vec2 cam, size_t max_v) const {
             lo = glm::min(lo, glm::vec2(g.org[l]) * kGgCell[l]);
             hi = glm::max(hi, glm::vec2(g.org[l] + kGgWin) * kGgCell[l]);
         }
+        lo += O; hi += O;      // (the registry's own grid is in home coordinates)
         const int x0 = (std::max)(0, int(std::floor((lo.x - sg_box_.x) / sg_cell_))), x1 = (std::min)(sg_nx_ - 1, int(std::floor((hi.x - sg_box_.x) / sg_cell_)));
         const int z0 = (std::max)(0, int(std::floor((lo.y - sg_box_.y) / sg_cell_))), z1 = (std::min)(sg_nz_ - 1, int(std::floor((hi.y - sg_box_.y) / sg_cell_)));
         for (int z = z0; z <= z1; ++z)
@@ -432,7 +447,8 @@ void Registry::fill_gpu_grid(GpuGround& g, glm::vec2 cam, size_t max_v) const {
         cand.erase(std::unique(cand.begin(), cand.end()), cand.end());
     }
     // (the cells of level l a box touches, cut to the window: x0, z0, x1, z1 - nothing when x1 < x0)
-    const auto span = [&](const glm::vec4& b, int l) {
+    const auto span = [&](const glm::vec4& hb, int l) {
+        const glm::vec4 b = hb - O4;
         const float inv = 1.0f / kGgCell[l];
         return glm::ivec4((std::max)(gg_cell_of(b.x, inv) - g.org[l].x, 0), (std::max)(gg_cell_of(b.y, inv) - g.org[l].y, 0),
                           (std::min)(gg_cell_of(b.z, inv) - g.org[l].x, kGgWin - 1), (std::min)(gg_cell_of(b.w, inv) - g.org[l].y, kGgWin - 1));
@@ -474,12 +490,12 @@ void Registry::fill_gpu_grid(GpuGround& g, glm::vec2 cam, size_t max_v) const {
         for (const uint32_t i : used) {
             const Stamp& s = stamps_[i];
             const size_t b = at;
-            g.v[b] = s.box;
+            g.v[b] = s.box - O4;
             g.v[b + 1] = glm::vec4(s.h, s.blend, float(b + 4), float(s.shapes.size()));
             glm::vec4 p0(0.0f), p1(0.0f);
             if (s.kind == Stamp::Slope) {
                 const glm::vec2 ab = s.b - s.a;
-                p0 = glm::vec4(1.0f, s.h1, s.a.x, s.a.y);
+                p0 = glm::vec4(1.0f, s.h1, s.a.x - O.x, s.a.y - O.y);
                 p1 = glm::vec4(ab, 1.0f / glm::dot(ab, ab), 0.0f);
             } else if (s.kind == Stamp::Sink) p0 = glm::vec4(2.0f, s.e0, s.e1, 0.0f);
             else if (s.kind == Stamp::Feature) p0 = glm::vec4(4.0f, s.feature_at >= 0 ? float(features_[size_t(s.feature_at)].number) : 0.0f, 0.0f, 0.0f);
@@ -490,7 +506,7 @@ void Registry::fill_gpu_grid(GpuGround& g, glm::vec2 cam, size_t max_v) const {
                 p1 = glm::vec4(1.0f) / s.side;                                   //  plot's blend at `blend` all round where the CPU stood on the side's own)
             g.v[b + 2] = p0; g.v[b + 3] = p1;
             at += 4;
-            for (const StampShape& sh : s.shapes) { g.v[at] = glm::vec4(sh.c, sh.e); g.v[at + 1] = glm::vec4(sh.round, s.rough, 0.0f, 0.0f); at += 2; }
+            for (const StampShape& sh : s.shapes) { g.v[at] = glm::vec4(sh.c - O, sh.e); g.v[at + 1] = glm::vec4(sh.round, s.rough, 0.0f, 0.0f); at += 2; }
             for (int l = 0; l < levels; ++l) {
                 const glm::ivec4 sp = span(s.box, l);
                 for (int z = sp.y; z <= sp.w; ++z)
@@ -523,8 +539,11 @@ uint32_t gg_word(const GpuGround& g, glm::vec2 wp) {
 }  // namespace
 
 // (shaders/world_map.glsl wm_stamps, line by line over the buffer's words)
-float Registry::ground_gpu(const GpuGround& g, float h, float x, float z) const {
-    const glm::vec2 wp(x, z);
+float Registry::ground_gpu(const GpuGround& g, float h, float x, float z) const { return ground_gpu_l(g, h, glm::vec2(x, z) - g.o_m()); }
+float Registry::woods_gpu(const GpuGround& g, float x, float z) const { return woods_gpu_l(g, glm::vec2(x, z) - g.o_m()); }
+// (wm_stamps_l: wp is counted from the windows' origin)
+float Registry::ground_gpu_l(const GpuGround& g, float h, glm::vec2 wp) const {
+    const glm::vec2 O = g.o_m();
     const uint32_t cw = gg_word(g, wp), n = cw & 255u, f = cw >> 8;
     for (uint32_t k = 0; k < n; ++k) {
         const uint32_t e = f + k;
@@ -534,7 +553,7 @@ float Registry::ground_gpu(const GpuGround& g, float h, float x, float z) const 
         const glm::vec4 hb = g.v[size_t(i) + 1], p0 = g.v[size_t(i) + 2];
         if (p0.x > 3.5f) {
             const int num = int(p0.y + 0.5f);
-            for (const Feat& ft : features_) if (ft.number == num) { h = ft.fn(h, x, z); break; }
+            for (const Feat& ft : features_) if (ft.number == num) { h = ft.fn(h, wp.x + O.x, wp.y + O.y); break; }
             continue;
         }
         if (p0.x > 2.5f) continue;
@@ -567,7 +586,7 @@ float Registry::ground_gpu(const GpuGround& g, float h, float x, float z) const 
             }
             const float rough = g.v[size_t(s0) + 1].y;
             if (rough > 0.0f) {
-                const glm::vec2 nz = ground_rough(wp);
+                const glm::vec2 nz = ground_rough(wp + O);
                 t = std::clamp((std::max)(o - rough * nz.x, 0.0f) / (hb.y * (0.6f + 0.8f * nz.y)), 0.0f, 1.0f);
             } else t = std::clamp((std::min)(o / hb.y, 1.0f), 0.0f, 1.0f);
         }
@@ -579,8 +598,7 @@ float Registry::ground_gpu(const GpuGround& g, float h, float x, float z) const 
 }
 
 // (shaders/world_map.glsl wm_level_woods, line by line)
-float Registry::woods_gpu(const GpuGround& g, float x, float z) const {
-    const glm::vec2 wp(x, z);
+float Registry::woods_gpu_l(const GpuGround& g, glm::vec2 wp) const {
     const uint32_t cw = gg_word(g, wp), n = cw & 255u, f = cw >> 8;
     float w = 1.0f;
     for (uint32_t k = 0; k < n; ++k) {

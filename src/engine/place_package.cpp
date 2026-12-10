@@ -123,6 +123,8 @@ bool parse(std::string_view text, Package& out, std::string* error) {
                 if (w == "tile") { if (!(ls >> m.tile) || !(m.tile > 0.0f)) return fail("tile <metres>"); }
                 else if (w == "glow") { if (!(ls >> m.glow.x >> m.glow.y >> m.glow.z)) return fail("glow <r> <g> <b>"); m.full = true; }
                 else if (w == "own") { if (!(ls >> m.glow.x >> m.glow.y >> m.glow.z)) return fail("own <r> <g> <b>"); m.full = false; }
+                else if (w == "relief") { if (!(ls >> m.relief) || m.relief < 0.0f || m.relief > 1.0f) return fail("relief <0..1>"); }
+                else if (w == "ssdm") { if (!(ls >> m.ssdm) || m.ssdm < 0.0f || m.ssdm > 0.5f) return fail("ssdm <metres, 0..0.5>"); }
                 else if (w == "day") m.by_day = true;
                 else if (w == "nolod") m.nolod = true;
                 else if (w == "blast") m.blast = true;
@@ -348,9 +350,12 @@ bool verify_file(const Package& p, const std::string& file, std::string* error) 
 }
 
 bool verify(const Package& p, std::string* error, bool models_too) {
+    // (a FETCHED package of which only the stand-in is here yet - engine/place_fetch.h step 1, the folder's `.standin`
+    //  without `.complete`: a model that is not here is fetched when it is wanted, and checked by the worker that reads it)
+    const bool partial = !models_too && !p.root.empty() && res::exists("file:" + p.root + "/.standin") && !res::exists("file:" + p.root + "/.complete");
     for (const FileSum& f : p.files) {
         if (!models_too && p.is_model(f.path)) {      // (a model is checked by the worker that reads it: verify_file - nothing of a far place's megabytes is read at start-up)
-            if (!res::exists(p.uri(f.path))) { if (error) *error = f.path + ": not there"; return false; }
+            if (!partial && !res::exists(p.uri(f.path))) { if (error) *error = f.path + ": not there"; return false; }
             continue;
         }
         const res::Blob b = res::read(p.uri(f.path));
@@ -361,7 +366,7 @@ bool verify(const Package& p, std::string* error, bool models_too) {
     }
     if (!p.sealed())      // (a working copy: at least what it names must be there)
         for (const std::string& f : p.named_files())
-            if (!res::exists(p.uri(f))) { if (error) *error = f + ": not there"; return false; }
+            if (!(partial && p.is_model(f)) && !res::exists(p.uri(f))) { if (error) *error = f + ": not there"; return false; }
     return true;
 }
 
@@ -539,6 +544,11 @@ void record_of(const Package& p, Record& r) {
     r.places_text.clear(); r.roads_text.clear(); r.places_file.clear(); r.roads_file.clear();
     if (!p.places.empty()) { const res::Blob b = res::read("file:" + p.root + "/" + p.places); if (b.ok) { r.places_text = std::string(b.text()); r.places_file = p.places; } }
     if (const std::string f = p.file_of("roads"); !f.empty()) { const res::Blob b = res::read("file:" + p.root + "/" + f); if (b.ok) { r.roads_text = std::string(b.text()); r.roads_file = f; } }
+    r.far_files.clear();
+    if (!p.levels.empty() && !p.implicit)
+        for (const DrawRef& d : p.levels.back().draw)
+            if (d.stream >= 0 && !p.streams[size_t(d.stream)].file.empty() && std::find(r.far_files.begin(), r.far_files.end(), p.streams[size_t(d.stream)].file) == r.far_files.end())
+                r.far_files.push_back(p.streams[size_t(d.stream)].file);
 }
 void make_records() {
     Store& S = store();
@@ -682,10 +692,13 @@ bool write_index(const std::string& places_folder, size_t* count, std::string* e
         std::string err;
         if (!make_record(folder, r, &err)) { if (error) *error = folder + ": " + err; return false; }
         const std::string name = std::filesystem::u8path(folder).filename().generic_string();
-        char line[900];
-        std::snprintf(line, sizeof(line), "package %s %d %s %.3f %d %.3f %.3f %.3f %.3f %d %zu %zu %016llx %s %s\n", r.id.c_str(), r.version, name.c_str(), double(r.reach), r.has_box ? 1 : 0,
+        // (`far <file>,..` after the fifteen fields, 2026-12-10: the stand-in's files - a reader of before skips it)
+        std::string far_s;
+        for (const std::string& f : r.far_files) if (f.find_first_of(" ,") == std::string::npos) far_s += (far_s.empty() ? " far " : ",") + f;
+        char line[1400];
+        std::snprintf(line, sizeof(line), "package %s %d %s %.3f %d %.3f %.3f %.3f %.3f %d %zu %zu %016llx %s %s%s\n", r.id.c_str(), r.version, name.c_str(), double(r.reach), r.has_box ? 1 : 0,
                       double(r.box.x), double(r.box.y), double(r.box.z), double(r.box.w), r.doors ? 1 : 0, r.places_text.size(), r.roads_text.size(),
-                      static_cast<unsigned long long>(r.sig), r.places_file.empty() ? "-" : r.places_file.c_str(), r.roads_file.empty() ? "-" : r.roads_file.c_str());
+                      static_cast<unsigned long long>(r.sig), r.places_file.empty() ? "-" : r.places_file.c_str(), r.roads_file.empty() ? "-" : r.roads_file.c_str(), far_s.c_str());
         out += line; out += r.places_text; out += "\n"; out += r.roads_text; out += "\n";
         ++n;
     }
@@ -719,6 +732,13 @@ bool read_index(const std::string& file, const std::string& places_folder, std::
         r.id = id; r.root = places_folder + "/" + name; r.has_box = has_box != 0; r.doors = doors != 0; r.sig = sig;
         if (std::strcmp(pf, "-")) r.places_file = pf;
         if (std::strcmp(rf, "-")) r.roads_file = rf;
+        size_t fa = 0;      // (the stand-in's files: `far <file>,..` after the sixteen words before it)
+        for (int k = 0; k < 16 && fa != std::string::npos; ++k) { fa = line.find(char(32), fa); if (fa != std::string::npos) ++fa; }
+        if (fa != std::string::npos && line.compare(fa, 4, "far ") == 0) {
+            std::string list = line.substr(fa + 4);
+            while (!list.empty() && (list.back() == char(13) || list.back() == char(32))) list.pop_back();
+            for (size_t s = 0; s <= list.size();) { const size_t c = list.find(char(44), s); const std::string f = list.substr(s, c == std::string::npos ? std::string::npos : c - s); if (!f.empty()) r.far_files.push_back(f); if (c == std::string::npos) break; s = c + 1; }
+        }
         r.places_text = std::string(t.substr(a, np)); a += np + 1;
         r.roads_text = std::string(t.substr(a, nr)); a += nr + 1;
         v.push_back(std::move(r));

@@ -57,6 +57,7 @@ namespace vibe::anim::limb { struct World; }
 #include "engine/object_field.h"
 #include <functional>
 namespace vibe {
+namespace garden { struct Spot; }      // (engine/garden.h)
 namespace tricol { struct Mesh; }   // (game/tri_collision.h)
 namespace join_state { struct Extra; }   // (engine/net/join_state.h)
 enum class HudMode : int;          // (vk_engine/hud_mode.h)
@@ -2398,7 +2399,7 @@ private:
     // A place package's glass (2026-12-10): prepared on the worker that reads its file (glass_prep_package: the file's
     // glass group and its other triangles near it -> sheets and panes), taken when the part is on the card, forgotten
     // when the file is given back (render/glass.cpp; places/package_stream.cpp).
-    int  glass_adopt_package(const CastleMeshGpu* gpu, void* prep_out);
+    int  glass_adopt_package(const CastleMeshGpu* gpu, void* prep_out, glm::vec3 base);      // (base: where the package stands in home coordinates - its colliders are found there; its glass is kept from it)
     void glass_forget_package(const CastleMeshGpu* gpu);
     int  glass_take(void* prep_out, const CastleMeshGpu* gpu, glm::vec3 bmin, glm::vec3 bmax, glm::vec3 tint, bool pkg, double t_begin);
     void pkg_glass_collider(size_t i, const collision::AABB& box, bool glass);      // (package_stream.cpp: a glass sheet's box in the packages' colliders - moved, and out of the physics' group or back)
@@ -2626,6 +2627,7 @@ private:
     GardenState* garden_ = nullptr;
     bool      garden_line(const char* line, glm::vec3 base);           // a .col line: true if it was a planter / pot / plant
     void      garden_instances(std::vector<VegInstance>& out) const;   // appends them as vegetation instances
+    bool      garden_instance(const garden::Spot& s, VegInstance& vi) const;      // one plant (a far package's: veg_stream.cpp wv_plants_set)
     void      garden_destroy();
     // The airfield north of the river (vk_engine/airfield.cpp, state/airfield.h; its ground: engine/
     // airfield.h): the model streamed in near it, its colliders and lights, the aircraft based there.
@@ -2641,10 +2643,16 @@ private:
     // are in - those within reach of the player, read when they come within it. Everything that asks the level's
     // list (world_.aabbs) for what is solid asks this one too; `gen` changes when the set does.
     const std::vector<collision::AABB>& pkg_colliders() const;
+    const std::vector<collision::AABB>& pkg_colliders_own() const;      // ... in the packages' own terms (home coordinates), whatever the chart: what pkg_glass_collider numbers and writes
     uint64_t  pkg_colliders_gen() const;
     bool      pkg_stream_arrive(const std::string& folder);      // a package that arrives while the game runs (a server's): package_stream.cpp
     void      pkg_arrive_poll();      // (package_stream.cpp: an arrival prepared on a worker is put in place)
     bool      pkg_slot_add(const void* record);                  // (a place_package::Record)
+    void      pkg_lists_sync();                                  // (package_stream.cpp) the sidecars' roofs, pads, grass cuts, beds and walks in the chart the engine is in
+    uint64_t  pkg_lists_gen() const;                             // ... counts their changes (shelters_, drive_pads_, home_grass_cuts_ / _mown_ are the CHART's lists)
+    bool      pkg_frame(int slot, glm::mat4& X) const;           // a package's frame (model -> chart) while it is within reach
+    bool      sleep_beds_clear();                                // (player/sleep.cpp) false: somebody lies in one
+    void      wv_plants_set(const std::string& owner, const std::vector<garden::Spot>& spots);      // (veg_stream.cpp) a far package's planting, in the streamed woods' cells (home coordinates)
     void      pkg_side_apply(uint32_t slot, void* side);         // (package_stream.cpp's SideData, read on a worker)
     void      airfield_lamps_near(glm::vec3 eye, float reach, std::vector<glm::vec3>& out) const;
     // Shoreside, the residential quarter, is the place package `shoreside` (package_stream.cpp); its behaviour: places/residential.cpp.
@@ -2828,6 +2836,7 @@ private:
     void      wdoor_parts(std::vector<const CastleMeshGpu*>& out) const;
     void      wdoor_player_colliders(std::vector<collision::AABB>& out) const;
     bool      wdoor_use();
+    void      wdoor_package_arrived(const std::string& id);      // (doors.cpp) a package that came while the game runs: its designs' doors are hung at the next tick
     void      wdoor_hud();
     // THE PLANE SPOTTERS' VIEWPOINT (places/spotting.cpp; engine/spotting.h): E at the caravan's counter buys, its prompt
     bool      spot_use();

@@ -30,6 +30,34 @@ bool VulkanEngine::garden_line(const char* line, glm::vec3 base) {
     return garden::parse_line(line, base, garden_->spots);
 }
 
+// One plant as a vegetation instance (what garden_instances does for each of home's; a far package's planting asks it
+// plant by plant: veg_stream.cpp wv_plants_set). False: no archetype of its kind.
+bool VulkanEngine::garden_instance(const garden::Spot& s, VegInstance& vi) const {
+    if (s.kind < 0 || s.kind >= garden::kKinds || std::getenv("VIBE_NO_GARDEN")) return false;
+    int a = -1, a0 = -1;
+    for (size_t i = 0; i < veg_arch_.size(); ++i) {
+        const VegArchetype& A = veg_arch_[i];
+        if (A.garden != s.kind) continue;
+        if (A.garden_variant == (s.variant & 1)) a = int(i);
+        if (A.garden_variant == 0) a0 = int(i);
+    }
+    if (a < 0) a = a0;
+    if (a < 0) return false;
+    const VegArchetype& A = veg_arch_[size_t(a)];
+    const float gh = std::max(A.garden_h, 0.05f);
+    float sc = s.height / gh, ysq = 1.0f;
+    if (s.width > 0.0f && A.garden_w > 0.0f) {
+        sc = s.width / A.garden_w;
+        ysq = glm::clamp((s.height / gh) / std::max(sc, 1e-3f), 0.4f, 2.5f);
+    }
+    const float h01 = std::fmod(std::abs(s.pos.x * 0.618f + s.pos.z * 0.414f), 1.0f) * 0.999f;
+    vi = VegInstance{};
+    vi.pos_scale = glm::vec4(s.pos, sc);
+    const float phase = s.kind == garden::Tree ? h01 * 6.0f : (s.indoor ? -(3.0f + h01) : -(1.0f + h01));
+    vi.rot_arch_phase = glm::vec4(s.yaw, float(a), phase, ysq);
+    return true;
+}
+
 void VulkanEngine::garden_instances(std::vector<VegInstance>& out) const {
     if (!garden_ || garden_->spots.empty() || std::getenv("VIBE_NO_GARDEN")) return;
     int arch[garden::kKinds][garden::kVariants];

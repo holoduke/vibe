@@ -1,0 +1,8 @@
+# The chapel's place (engine/world_places.h). It stands on the home tile, where the ground is the level's stored
+# heights: `ground stored` - its outline (the church and a walk round it) is levelled in the height map when that is
+# made, at the mean height under its middle, eased back into the slope over 9 m - and `at .. stored ..`: its model
+# stands on that ground.
+place chapel
+  shape rect 33.7 113.3 51.7 124.3
+  at 42.7 stored 118.8
+  ground stored blend 9

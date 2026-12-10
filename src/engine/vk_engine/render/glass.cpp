@@ -177,10 +177,21 @@ int VulkanEngine::glass_adopt(int lmi) {
 // that file's own triangles), so taking it is making the panes' mesh and taking the sheets' colliders over - from the
 // packages' own colliders (pkg_colliders). The part lives as long as the file is in: glass_forget_package when the
 // file is given back (its damage goes with it, its colliders are put back).
-int VulkanEngine::glass_adopt_package(const CastleMeshGpu* gpu, void* prep_out) {
+int VulkanEngine::glass_adopt_package(const CastleMeshGpu* gpu, void* prep_out, glm::vec3 base) {
     GlassState::PrepOut& O = *static_cast<GlassState::PrepOut*>(prep_out);
     if (!O.part || !gpu) return -1;
+    O.part->base = base;
     return glass_take(&O, gpu, gpu->bmin, gpu->bmax, glm::vec3(gpu->tint), true, glfwGetTime());
+}
+// A sheet where it is in the chart the engine is in: the level's as it is; a package's - kept from its package's base -
+// carried by its part's transform (the package's frame: package_stream.cpp). At home that is the base added again.
+VulkanEngine::GlassState::Sheet VulkanEngine::GlassState::in_chart(const Part& P, const Sheet& S) {
+    if (!P.pkg || !P.gpu) return S;
+    Sheet C = S;
+    const glm::mat4& X = P.gpu->xf;
+    const glm::mat3 R(X);
+    C.origin = glm::vec3(X * glm::vec4(S.origin, 1.0f)); C.u = R * S.u; C.v = R * S.v; C.n = R * S.n;
+    return C;
 }
 void VulkanEngine::glass_forget_package(const CastleMeshGpu* gpu) {
     if (!glass_ || !gpu) return;
@@ -203,6 +214,8 @@ int VulkanEngine::glass_take(void* prep_out, const CastleMeshGpu* gpu, glm::vec3
     std::unique_ptr<GlassState::Part> P = std::move(O.part);
     P->gpu = gpu; P->pkg = pkg;
     P->bmin = bmin; P->bmax = bmax; P->tint = tint;
+    // (a package's sheets and panes are in its model's terms - found so by the worker that read its file - and drawn with
+    //  the part's transform: small numbers wherever on the planet it stands)
     const std::vector<Vertex>& verts = O.verts;
     const std::vector<uint32_t>& idx = O.idx;
     P->mesh = create_mesh_from_data(device_, allocator_, graphics_queue_, graphics_queue_family_,
@@ -220,14 +233,15 @@ int VulkanEngine::glass_take(void* prep_out, const CastleMeshGpu* gpu, glm::vec3
         const glm::vec3 smin = glm::min(S.origin, far_corner), smax = glm::max(S.origin, far_corner);
         const int k1 = (k + 1) % 3, k2 = (k + 2) % 3;
         const float sheet_area = S.size.x * S.size.y;
-        const std::vector<collision::AABB>& list = pkg ? pkg_colliders() : world_.aabbs;
+        const std::vector<collision::AABB>& list = pkg ? pkg_colliders_own() : world_.aabbs;
         for (size_t ai = pkg ? 0 : world_.brushes.size(); ai < list.size(); ++ai) {
-            const collision::AABB& a = list[ai];
+            collision::AABB a = list[ai];
+            if (pkg) { a.min -= P->base; a.max -= P->base; }      // (the packages' boxes are home coordinates; the sheet is from the base)
             if (a.max[k] - a.min[k] > 0.5f) continue;
             if (S.origin[k] < a.min[k] - 0.05f || S.origin[k] > a.max[k] + 0.05f) continue;
             if (a.min[k1] < smin[k1] - 0.45f || a.max[k1] > smax[k1] + 0.45f || a.min[k2] < smin[k2] - 0.45f || a.max[k2] > smax[k2] + 0.45f) continue;
             if ((a.max[k1] - a.min[k1]) * (a.max[k2] - a.min[k2]) < 0.5f * sheet_area) continue;
-            S.col = int(ai); S.col_box = a;
+            S.col = int(ai); S.col_box = list[ai];
             ++cols;
             if (pkg) { pkg_glass_collider(ai, a, true); ++bodies; }      // (out of the physics' static group of the packages, which is made again from the list)
             else if (physics_ && physics_->remove_static_box(0.5f * (a.min + a.max), 0.5f * (a.max - a.min))) ++bodies;
@@ -366,23 +380,24 @@ void VulkanEngine::glass_sound(int kind, glm::vec3 at) {
 // break_out: the pane struck bursts outright. True when glass was struck.
 bool VulkanEngine::glass_ray(glm::vec3 a, glm::vec3 b, glm::vec3 dir, float energy, bool break_out) {
     GlassState& G = *glass_;
-    if (!globe::current().home) return false;
+    const bool home = globe::current().home;      // (the level's own glass is home's; a place package's is carried into any chart)
     glass_adopt(-1);
     bool any = false;
     const glm::vec3 d = b - a;
     // (the level's glass parts, looked at when first struck; then the place packages' - taken when their file came in)
     std::vector<int> hit_parts;
-    for (int lmi : G.glass_meshes) {
+    if (home) for (int lmi : G.glass_meshes) {
         const game::LevelMesh& lm = world_.meshes[size_t(lmi)];
         if (!seg_hits_box(a, d, lm.bmin - glm::vec3(0.05f), lm.bmax + glm::vec3(0.05f))) continue;
         const int pi = glass_adopt(lmi);
         if (pi >= 0) hit_parts.push_back(pi);
     }
     for (size_t pi = 0; pi < G.parts.size(); ++pi)
-        if (G.parts[pi]->pkg && G.parts[pi]->gpu && seg_hits_box(a, d, G.parts[pi]->bmin - glm::vec3(0.05f), G.parts[pi]->bmax + glm::vec3(0.05f))) hit_parts.push_back(int(pi));
+        if (G.parts[pi]->pkg && G.parts[pi]->gpu && seg_hits_box(a, d, G.parts[pi]->gpu->bmin - glm::vec3(0.05f), G.parts[pi]->gpu->bmax + glm::vec3(0.05f))) hit_parts.push_back(int(pi));      // (the part's box where it is now: the chart's)
     for (const int pi : hit_parts) {
         GlassState::Part& P = *G.parts[size_t(pi)];
-        for (const GlassState::Sheet& S : P.sheets) {
+        for (const GlassState::Sheet& S0 : P.sheets) {
+            const GlassState::Sheet S = GlassState::in_chart(P, S0);
             const float denom = glm::dot(S.n, d);
             if (std::abs(denom) < 1e-7f) continue;
             const float t = glm::dot(S.n, S.origin - a) / denom;
@@ -439,7 +454,7 @@ void VulkanEngine::glass_hit(int part, int pane, glm::vec2 uv, glm::vec3 at, glm
         h.seed = s - std::floor(s);
         p.hits[p.n_hits++] = h;
     }
-    const GlassState::Sheet& S = P.sheets[size_t(p.sheet)];
+    const GlassState::Sheet S = GlassState::in_chart(P, P.sheets[size_t(p.sheet)]);      // (where it is in the chart: the pieces fly there)
     if (G.log) log::infof("[glass] hit: part %d pane %d at uv (%.2f, %.2f) of %.2f x %.2f m, %d impacts, strength left %.1f%s",
                           part, pane, uv.x, uv.y, p.hi.x - p.lo.x, p.hi.y - p.lo.y, p.n_hits, double(p.health), p.toughened ? " (toughened)" : "");
     if (p.health <= 0.0f) { glass_burst(part, pane, at, dir); return; }
@@ -491,15 +506,16 @@ void VulkanEngine::glass_burst(int part, int pane, glm::vec3 at, glm::vec3 dir) 
     GlassState::Part& P = *G.parts[size_t(part)];
     GlassState::Pane& p = P.panes[size_t(pane)];
     if (p.state >= 2) return;
-    GlassState::Sheet& S = P.sheets[size_t(p.sheet)];
+    GlassState::Sheet& S1 = P.sheets[size_t(p.sheet)];
     if (p.state == 0) ++P.damaged;
     p.state = 2; p.burst_t = 0.0f;
     // From now on each pane of this sheet that still stands is its own collider.
-    if (S.col >= 0 && !S.col_off && P.pkg) { pkg_glass_collider(size_t(S.col), { glm::vec3(0.0f, -9000.0f, 0.0f), glm::vec3(0.0f, -9000.0f, 0.0f) }, true); S.col_off = true; }
-    else if (S.col >= 0 && !S.col_off && size_t(S.col) < world_.aabbs.size()) {
-        world_.aabbs[size_t(S.col)] = { glm::vec3(0.0f, -9000.0f, 0.0f), glm::vec3(0.0f, -9000.0f, 0.0f) };
-        S.col_off = true;
+    if (S1.col >= 0 && !S1.col_off && P.pkg) { pkg_glass_collider(size_t(S1.col), { glm::vec3(0.0f, -9000.0f, 0.0f), glm::vec3(0.0f, -9000.0f, 0.0f) }, true); S1.col_off = true; }
+    else if (S1.col >= 0 && !S1.col_off && size_t(S1.col) < world_.aabbs.size()) {
+        world_.aabbs[size_t(S1.col)] = { glm::vec3(0.0f, -9000.0f, 0.0f), glm::vec3(0.0f, -9000.0f, 0.0f) };
+        S1.col_off = true;
     }
+    const GlassState::Sheet S = GlassState::in_chart(P, S1);      // (where it is in the chart: the pieces fall there)
     const glm::vec2 sz = p.hi - p.lo, mid = 0.5f * (p.lo + p.hi);
     const glm::vec3 centre = S.origin + S.u * mid.x + S.v * mid.y;
     const glm::vec3 corner = S.origin + S.u * p.lo.x + S.v * p.lo.y;
@@ -556,10 +572,10 @@ void VulkanEngine::glass_burst(int part, int pane, glm::vec3 at, glm::vec3 dir) 
 // A blast: the panes near it burst, those further off are struck by what it throws.
 void VulkanEngine::glass_blast(glm::vec3 pos, float radius) {
     GlassState& G = *glass_;
-    if (!globe::current().home || radius <= 0.0f) return;
+    if (radius <= 0.0f) return;
     glass_adopt(-1);
     std::vector<int> near_parts;      // (the level's glass parts, then the place packages': glass_ray)
-    for (int lmi : G.glass_meshes) {
+    if (globe::current().home) for (int lmi : G.glass_meshes) {
         const game::LevelMesh& lm = world_.meshes[size_t(lmi)];
         const glm::vec3 c = glm::clamp(pos, lm.bmin, lm.bmax);
         if (glm::distance(c, pos) > radius) continue;
@@ -567,13 +583,13 @@ void VulkanEngine::glass_blast(glm::vec3 pos, float radius) {
         if (pi >= 0) near_parts.push_back(pi);
     }
     for (size_t pi = 0; pi < G.parts.size(); ++pi)
-        if (G.parts[pi]->pkg && G.parts[pi]->gpu && glm::distance(glm::clamp(pos, G.parts[pi]->bmin, G.parts[pi]->bmax), pos) <= radius) near_parts.push_back(int(pi));
+        if (G.parts[pi]->pkg && G.parts[pi]->gpu && glm::distance(glm::clamp(pos, G.parts[pi]->gpu->bmin, G.parts[pi]->gpu->bmax), pos) <= radius) near_parts.push_back(int(pi));
     for (const int pi : near_parts) {
         GlassState::Part& P = *G.parts[size_t(pi)];
         for (size_t k = 0; k < P.panes.size(); ++k) {
             GlassState::Pane& p = P.panes[k];
             if (p.state >= 2) continue;
-            const GlassState::Sheet& S = P.sheets[size_t(p.sheet)];
+            const GlassState::Sheet S = GlassState::in_chart(P, P.sheets[size_t(p.sheet)]);
             const glm::vec2 mid = 0.5f * (p.lo + p.hi), sz = p.hi - p.lo;
             const glm::vec3 centre = S.origin + S.u * mid.x + S.v * mid.y;
             const float dist = glm::distance(centre, pos);
@@ -596,6 +612,8 @@ void VulkanEngine::glass_tick(float dt) {
     G.log = kLog;
     G.now += double(dt);
     for (auto it = G.retired.begin(); it != G.retired.end();) { if (--it->first > 0) { ++it; continue; } destroy_mesh(allocator_, it->second); it = G.retired.erase(it); }
+    // (the pieces in the air and on the floor are in the chart's coordinates: another chart, and they are gone)
+    if (static uint32_t serial = globe::chart_serial(); serial != globe::chart_serial()) { serial = globe::chart_serial(); G.shards.clear(); }
 
     // The glass near the player is looked at before anything reaches it.
     G.scan_in -= dt;
@@ -727,12 +745,15 @@ void VulkanEngine::glass_tick(float dt) {
 // What a walker bumps into where a sheet has lost a pane: each pane that still stands.
 void VulkanEngine::glass_player_colliders(std::vector<collision::AABB>& out) const {
     const GlassState& G = *glass_;
-    if (!globe::current().home) return;
+    const bool home = globe::current().home;
     for (const auto& P : G.parts) {
         if (P->damaged == 0) continue;
-        if (glm::distance(glm::clamp(player_.position, P->bmin, P->bmax), player_.position) > 14.0f) continue;
-        for (const GlassState::Sheet& S : P->sheets) {
-            if (!S.col_off) continue;
+        if (P->pkg ? !P->gpu : !home) continue;      // (the level's own glass is home's; a package's that was given back is gone)
+        const glm::vec3 lo = P->pkg ? P->gpu->bmin : P->bmin, hi = P->pkg ? P->gpu->bmax : P->bmax;
+        if (glm::distance(glm::clamp(player_.position, lo, hi), player_.position) > 14.0f) continue;
+        for (const GlassState::Sheet& S0 : P->sheets) {
+            if (!S0.col_off) continue;
+            const GlassState::Sheet S = GlassState::in_chart(*P, S0);
             const glm::vec3 an = glm::abs(S.n);
             const int k = an.x > an.y && an.x > an.z ? 0 : an.y > an.z ? 1 : 2;
             for (int i = S.first_pane; i < S.first_pane + S.n_panes; ++i) {
@@ -740,7 +761,12 @@ void VulkanEngine::glass_player_colliders(std::vector<collision::AABB>& out) con
                 if (p.state >= 2) continue;
                 const glm::vec3 a = S.origin + S.u * p.lo.x + S.v * p.lo.y, b = S.origin + S.u * p.hi.x + S.v * p.hi.y;
                 collision::AABB box{ glm::min(a, b), glm::max(a, b) };
-                box.min[k] = S.col_box.min[k]; box.max[k] = S.col_box.max[k];
+                if (P->pkg && !home) {      // (its own box is home coordinates: here the pane, as thick as that box, round where it is in this chart)
+                    const glm::vec3 c1 = S.origin + S.u * p.hi.x + S.v * p.lo.y, c2 = S.origin + S.u * p.lo.x + S.v * p.hi.y;
+                    box.min = glm::min(box.min, glm::min(c1, c2)); box.max = glm::max(box.max, glm::max(c1, c2));
+                    const float half = 0.5f * (S.col_box.max[k] - S.col_box.min[k]);
+                    box.min[k] -= half; box.max[k] += half;
+                } else { box.min[k] = S.col_box.min[k]; box.max[k] = S.col_box.max[k]; }
                 out.push_back(box);
             }
         }
@@ -749,7 +775,7 @@ void VulkanEngine::glass_player_colliders(std::vector<collision::AABB>& out) con
 
 // ------------------------------------------------------------------ drawing
 bool VulkanEngine::glass_draws(const CastleMeshGpu* gp) const {
-    for (const auto& P : glass_->parts) if (P->gpu == gp) return !P->pkg || globe::current().home;      // (a package's glass outside home's chart: drawn as its part, plain - its panes are in home coordinates)
+    for (const auto& P : glass_->parts) if (P->gpu == gp) return true;      // (a package's glass in any chart: its panes are drawn with the part's transform - 2026-12-10)
     return false;
 }
 
@@ -766,9 +792,11 @@ void VulkanEngine::glass_draw_part(VkCommandBuffer cmd, const CastleMeshGpu* gp,
     vkCmdBindVertexBuffers(cmd, 0, 1, &P.mesh.vertex_buffer, &off);
     vkCmdBindIndexBuffer(cmd, P.mesh.index_buffer, 0, VK_INDEX_TYPE_UINT32);
     PushConstants pc{};
-    pc.mvp = vp;
-    pc.model = glm::mat4(1.0f);
-    pc.prev_mvp = vp;
+    // (a package's panes are kept from its base: placed by the part's transform, as the part is - the package's frame in this chart)
+    const glm::mat4 model = P.pkg ? gp->xf : glm::mat4(1.0f);
+    pc.mvp = vp * model;
+    pc.model = model;
+    pc.prev_mvp = vp * model;
     pc.color = glm::vec4(P.tint, 1.0f);
     pc.emissive = glm::vec4(0.0f);
     pc.grass_params = glm::vec4(G.indoor, 0.0f, 0.0f, glass_shade(P.tint));       // (glass.frag: the eye indoors; tinted)
@@ -792,7 +820,7 @@ void VulkanEngine::glass_draw_part(VkCommandBuffer cmd, const CastleMeshGpu* gp,
     for (size_t i = 0; i < n; ++i) {
         const GlassState::Pane& p = P.panes[i];
         if (p.state != 1 && p.state != 2) continue;
-        const GlassState::Sheet& S = P.sheets[size_t(p.sheet)];
+        const GlassState::Sheet S = GlassState::in_chart(P, P.sheets[size_t(p.sheet)]);
         PanePush pp{};
         pp.vp = vp;
         pp.origin_w = glm::vec4(S.origin + S.u * p.lo.x + S.v * p.lo.y, p.hi.x - p.lo.x);
@@ -811,7 +839,7 @@ void VulkanEngine::glass_draw_part(VkCommandBuffer cmd, const CastleMeshGpu* gp,
 void VulkanEngine::glass_shard_verts(std::vector<Vertex>& out) const {
     out.clear();
     const GlassState& G = *glass_;
-    if (G.shards.empty() || !globe::current().home) return;
+    if (G.shards.empty()) return;
     out.reserve(G.shards.size() * 3);
     static const glm::vec2 kUv[3] = { { 0.0f, 0.0f }, { 1.0f, 0.0f }, { 0.0f, 1.0f } };
     for (const GlassState::Shard& sh : G.shards) {

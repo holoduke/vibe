@@ -996,7 +996,7 @@ std::vector<MeshGroup> load_mesh_groups(const char* path) {
 
 bool append_church(Level& lv, glm::vec3 base) {
     std::vector<meshpack::SoupGroup> soup;
-    if (!meshpack::read_any("assets/church/church.mesh", soup)) return false;
+    if (!meshpack::read_any("assets/places/chapel/church.mesh", soup)) return false;
     constexpr int kBrick = 1, kRoof = 13, kWood = 17, kMetal = 3;
     for (const meshpack::SoupGroup& sg : soup) {
         const int tris = int(sg.v.size() / 24);

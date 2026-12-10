@@ -336,7 +336,9 @@ void VulkanEngine::grass_trail_update(VkCommandBuffer cmd) {
         // (aprons, the launch pad, forecourts, car parks): soil_tracks.h Paving, the drawing's own rectangles
         static soil_tracks::Paving paving;
         static size_t paving_n[2] = { size_t(-1), size_t(-1) };
-        if (paving_n[0] != drive_pads_.size() || paving_n[1] != home_grass_cuts_.size()) {
+        static uint64_t paving_gen = ~0ull;      // (the lists are the chart's: pkg_lists_gen counts when they are written again)
+        if (paving_n[0] != drive_pads_.size() || paving_n[1] != home_grass_cuts_.size() || paving_gen != pkg_lists_gen()) {
+            paving_gen = pkg_lists_gen();
             paving.pads.clear(); paving.cuts.clear();
             for (const DrivePad& p : drive_pads_) paving.pads.push_back({ p.x0, p.z0, p.x1, p.z1 });
             for (const glm::vec4& c : home_grass_cuts_) paving.cuts.push_back({ std::min(c.x, c.z), std::min(c.y, c.w), std::max(c.x, c.z), std::max(c.y, c.w) });

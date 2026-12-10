@@ -55,6 +55,15 @@ void VulkanEngine::sleep_bed_add(glm::vec3 mid, glm::vec3 head, float width) {
     sleep_->beds.push_back({ mid, head, width });
 }
 
+// The beds are the place packages' (package_stream.cpp pkg_lists_sync lists them again in the chart the engine is in).
+// False: somebody lies in one - they stay as they are until he is up.
+bool VulkanEngine::sleep_beds_clear() {
+    if (!sleep_) return true;
+    if (sleep_->run.busy()) return false;
+    sleep_->beds.clear(); sleep_->look = -1; sleep_->bed = -1;
+    return true;
+}
+
 void VulkanEngine::sleep_destroy() { delete sleep_; sleep_ = nullptr; }
 
 bool VulkanEngine::sleep_busy() const { return sleep_ && sleep_->run.busy(); }

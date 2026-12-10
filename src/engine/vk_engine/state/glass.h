@@ -67,6 +67,10 @@ struct VulkanEngine::GlassState {
         glm::vec3 tint{0.05f};
         int   damaged = 0;                      // panes not whole
         bool  pkg = false;                      // a place package's glass: its sheets' colliders are the packages' (pkg_colliders), not the level's
+        // A PACKAGE'S GLASS IS KEPT FROM ITS PACKAGE'S BASE (2026-12-10: breakable in any chart): its sheets and its panes'
+        // mesh are in the model's own terms and carried into the chart by the part's transform (gpu->xf: the package's
+        // frame) - GlassState::in_chart. Its colliders stay the packages' own (col_box: home coordinates).
+        glm::vec3 base{0.0f};
     };
     std::vector<std::unique_ptr<Part>> parts;
     std::vector<int> part_of_mesh;              // per Level::meshes entry: -1 not looked at, else index into `parts`
@@ -89,6 +93,7 @@ struct VulkanEngine::GlassState {
         std::vector<uint32_t> idx;
         std::vector<glm::vec3> near_tris;       // the building's other triangles inside the part's box, 3 corners each
     };
+    static Sheet in_chart(const Part& P, const Sheet& S);      // the sheet where it is in the chart the engine is in
     struct PrepOut {
         int lmi = -1;
         size_t n_idx = 0;                       // of the part as it was gathered (the check that it is still that part)

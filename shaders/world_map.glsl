@@ -276,8 +276,8 @@ vec2 wm_rough(vec2 p) {
 // blend, first outline's place in v, outlines), p0, p1, then two vec4 an outline (middle and half-sizes; radius, rough).
 const int kGsWin = 128;         // = places::kGgWin
 layout(std430, set = 0, binding = 78) readonly buffer GroundShapes {
-    ivec4 org[2];               // xy: the window's first cell
-    vec4  lvl[2];               // x: 1 / the cell's size (0: no such window)
+    ivec4 org[2];               // xy: the window's first cell (from the windows' origin); zw: that origin, in cells of 512 m (home coordinates; 0 in home's chart)
+    vec4  lvl[2];               // x: 1 / the cell's size (0: no such window); yzw: a row of chart point -> local point (wm_gs_chart)
     uint  cell[2 * 128 * 128];
     vec4  v[];
 } u_gs;
@@ -375,7 +375,73 @@ float wm_level_woods(vec2 wp) {
     }
     return w;
 }
+// IN ANOTHER CHART THAN HOME'S (2026-12-10: ground shapes in any chart; world_places.h GpuGround). The windows are round
+// the camera wherever on the planet it is, and everything in the block is counted from an origin of whole 512 m cells
+// near it - small numbers. In home's chart that origin is 0 and wm_stamps / wm_level_woods above are asked with home
+// coordinates, UNCHANGED (the hit pass's cost at home is theirs). In another chart a height asks the two COPIES below
+// with wm_gs_chart(chart point): the point in the windows' own coordinates - never home coordinates in a float.
+// KEEP THE COPIES IN STEP with the two above (the same lines; a feature and the broken edge get the origin back).
+vec2 wm_gs_o() { return vec2(u_gs.org[0].zw) * 512.0; }
+vec2 wm_gs_chart(vec2 p) { return vec2(dot(u_gs.lvl[0].yz, p) + u_gs.lvl[0].w, dot(u_gs.lvl[1].yz, p) + u_gs.lvl[1].w); }
+float wm_stamps_l(float h, vec2 wp) {
+    uint cw = wm_gs_cell(wp);
+    uint n = cw & 255u, f = cw >> 8;
+    for (uint k = 0u; k < n; ++k) {
+        uint e = f + k;
+        int i = int(u_gs.v[e >> 2][e & 3u]);
+        vec4 b = u_gs.v[i];
+        if (wp.x < b.x || wp.y < b.y || wp.x > b.z || wp.y > b.w) continue;
+        vec4 hb = u_gs.v[i + 1], p0 = u_gs.v[i + 2];
+        if (p0.x > 3.5) {              // a feature: ground by a rule of its own, known by its number (places::Registry::feature)
+            if (int(p0.y + 0.5) == 1) h = qr_ground(h, wp + wm_gs_o());
+            else if (int(p0.y + 0.5) == 2) h = bs_ground(h, wp + wm_gs_o());
+            continue;
+        }
+        if (p0.x > 2.5) continue;      // (a `woods` entry: wm_level_woods)
+        int s0 = int(hb.z), s1 = s0 + 2 * int(hb.w);
+        if (p0.x > 1.5) {       // a sink: the ground hb.x lower inside the outlines, feathered from p0.y to p0.z m from the edge
+            float sd = 1e9;
+            for (int s = s0; s < s1; s += 2) {
+                vec4 sh = u_gs.v[s];
+                vec2 q = abs(wp - sh.xy) - sh.zw;
+                float m = max(q.x, q.y);
+                sd = min(sd, (m > 0.0 ? length(max(q, vec2(0.0))) : m) - u_gs.v[s + 1].x);
+            }
+            float ts = clamp((sd - p0.y) / (p0.z - p0.y), 0.0, 1.0);
+            h -= hb.x * (1.0 - ts * ts * (3.0 - 2.0 * ts));
+            continue;
+        }
+        float o = 1e9, t;
+        vec4 p1 = u_gs.v[i + 3];
+        if (p0.x < 0.5 && p1.x > 0.0) {      // (a flat ground whose blend differs by side - rects only: 1 / the blend toward w, e, n, s)
+            for (int s = s0; s < s1; s += 2) {
+                vec4 sh = u_gs.v[s];
+                vec2 q = max(abs(wp - sh.xy) - sh.zw, vec2(0.0));
+                o = min(o, length(q * vec2(wp.x > sh.x ? p1.y : p1.x, wp.y > sh.y ? p1.w : p1.z)));
+            }
+            t = clamp(o, 0.0, 1.0);
+        } else {
+            for (int s = s0; s < s1; s += 2) {
+                vec4 sh = u_gs.v[s];
+                o = min(o, max(length(max(abs(wp - sh.xy) - sh.zw, vec2(0.0))) - u_gs.v[s + 1].x, 0.0));
+            }
+            float rough = u_gs.v[s0 + 1].y;      // (the broken edge: wm_rough)
+            if (rough > 0.0) {
+                vec2 nz = wm_rough(wp + wm_gs_o());
+                t = clamp(max(o - rough * nz.x, 0.0) / (hb.y * (0.6 + 0.8 * nz.y)), 0.0, 1.0);
+            } else t = clamp(min(o / hb.y, 1.0), 0.0, 1.0);
+        }
+        float lv = hb.x;
+        if (p0.x > 0.5)         // a slope: from hb.x at p0.zw to p0.y along p1.xy
+            lv = hb.x + (p0.y - hb.x) * clamp(dot(wp - p0.zw, p1.xy) * p1.z, 0.0, 1.0);
+        h = mix(lv, h, t * t * (3.0 - 2.0 * t));
+    }
+    return h;
+}
+// (wm_level_woods works on the block's own numbers only: in another chart it is asked with the local point as it is)
 #else
+float wm_stamps_l(float h, vec2 wp) { return h; }
+vec2 wm_gs_chart(vec2 p) { return p; }
 float wm_stamps(float h, vec2 wp) { return h; }
 float wm_level_woods(vec2 wp) { return 1.0; }
 #endif
@@ -394,15 +460,18 @@ float wm_height(float a, vec2 wp, float wl) { return wm_river(wm_stamps(wm_heigh
 //   moisture: three scales of noise - woods a kilometre across, stands of a few hundred metres,
 //             ragged edges - wetter low down by the water
 //   country:  an 8 km pattern of wooded and open country
-float wm_forest(vec2 wp, float h, float ny, float wl) {
+// (lp: the point the level's places are asked with - wp itself in home's chart; in another chart the windows' local
+//  point, world_map.glsl wm_gs_chart, 2026-12-10)
+float wm_forest_at(vec2 wp, vec2 lp, float h, float ny, float wl) {
     float alt  = h - wl;
     float band = smoothstep(2.0, 6.0, alt) * (1.0 - smoothstep(40.0, 54.0, alt)) * smoothstep(0.70, 0.84, ny);
     if (band <= 0.0) return 0.0;
     float m = WM_NOISE(wp * 0.0011 + 3.7) * 0.55 + WM_NOISE(wp * 0.0043 + 17.0) * 0.30 + WM_NOISE(wp * 0.017 + 5.0) * 0.15;
     m += 0.10 * (1.0 - smoothstep(4.0, 25.0, alt));
     m += (WM_NOISE(wp * 0.00013 + 41.0) - 0.5) * 0.35;
-    return band * wm_level_woods(wp) * smoothstep(0.37, 0.53, m);      // (no woods on the level's places: the file's `woods`)
+    return band * wm_level_woods(lp) * smoothstep(0.37, 0.53, m);      // (no woods on the level's places: the file's `woods`)
 }
+float wm_forest(vec2 wp, float h, float ny, float wl) { return wm_forest_at(wp, wp, h, ny, wl); }
 
 // ======================================================================
 // The globe.
@@ -484,9 +553,9 @@ float wm_height_globe(float a, vec2 hp, vec3 G, float wl) {
     return wm_height_core(a * 120.0, a, 1.0, wm_ranges_globe(mk, G), wm_continent_globe(mk, G), wl);
 }
 // Woods, anywhere.
-float wm_forest_globe(vec2 hp, vec3 G, float h, float ny, float wl) {
+float wm_forest_globe_at(vec2 hp, vec2 lp, vec3 G, float h, float ny, float wl) {
     float wT = smoothstep(wm_blend0, wm_blend1, length(hp));
-    float f2 = wT < 1.0 ? wm_forest(hp, h, ny, wl) : 0.0;
+    float f2 = wT < 1.0 ? wm_forest_at(hp, lp, h, ny, wl) : 0.0;
     if (wT <= 0.0) return f2;
     float alt  = h - wl;
     float band = smoothstep(2.0, 6.0, alt) * (1.0 - smoothstep(40.0, 54.0, alt)) * smoothstep(0.70, 0.84, ny);
@@ -500,6 +569,7 @@ float wm_forest_globe(vec2 hp, vec3 G, float h, float ny, float wl) {
     }
     return mix(f2, f3, wT);
 }
+float wm_forest_globe(vec2 hp, vec3 G, float h, float ny, float wl) { return wm_forest_globe_at(hp, hp, G, h, ny, wl); }
 // The fine shape of the land on the sphere: the landscape's FBM made from 3D noise. A float
 // cannot hold a position on the planet finely enough for its small octaves, so the includer
 // supplies, per octave, the lattice cell and the position in it of a nearby origin

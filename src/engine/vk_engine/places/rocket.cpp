@@ -511,7 +511,7 @@ void VulkanEngine::shelters_near(glm::vec3 eye, float reach, std::vector<Shelter
             if (d < reach) order.push_back({ d, &s });
         }
     };
-    if (globe::current().home) take(shelters_);
+    take(shelters_);                  // (the chart's: home's own and the place packages' - package_stream.cpp pkg_lists_sync)
     if (site_here()) take(site_shelters_);
     std::sort(order.begin(), order.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
     for (size_t i = 0; i < order.size() && i < max_n; ++i) out.push_back(*order[i].second);
@@ -1244,6 +1244,7 @@ void VulkanEngine::globe_enter(const GlobeChartRef& ref) {
     globe::set_current(nw);
     globe_moved_player_ = true;
     wv_rechart(old, nw, old_ptr);                        // the streamed woods: the same trees, in the new chart's coordinates
+    pkg_lists_sync();                                    // the place packages' roofs, pads, grass cuts, beds, walks: carried into the new chart (package_stream.cpp)
     {
         auto tiled = [](const globe::Chart& c) { return c.home || (!c.high && c.site <= 0); };
         if (tiled(old) && tiled(nw)) globe_shift_history(glm::dvec2(nw.tile - old.tile) * globe::kTile);

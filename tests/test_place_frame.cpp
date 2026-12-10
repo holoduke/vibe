@@ -122,3 +122,103 @@ TEST_CASE("a sealed package is fetched from a remote folder, checked, whole", "[
     fs::remove_all(fs::u8path(res::where("cache:places") + "/" + vibe::test::own_name("__fetch_test_none")), ec);
     place_fetch::set_base("");
 }
+
+// GROUND SHAPES IN ANY CHART (2026-12-10; world_places.h GpuGround's own origin, place_frame.h ground_frame): a place
+// 50 - 200 km from home has its terrace in the near chart round it. The shader's walk over the cells - asked with a
+// CHART point taken to the windows' own small coordinates - gives the ground the registry gives at that point's exact
+// home coordinates; and the numbers the shader works with there are small.
+TEST_CASE("a far place's ground shape is in the cells of the chart round it", "[placeframe][cells]") {
+    const globe::Chart home{};
+    for (const double km : { 50.0, 120.0, 200.0 })
+        for (const double ang : { 0.4, 2.3, 4.4 }) {
+            const double bx = std::round(km * 1000.0 * std::cos(ang)), bz = std::round(km * 1000.0 * std::sin(ang));
+            places::Registry R;
+            char text[600];
+            std::snprintf(text, sizeof(text),
+                          "place far\n shape rect %.0f %.0f %.0f %.0f\n at %.0f 300 %.0f\n ground flat 300 blend 24\n"
+                          "place far_ramp\n shape rect %.0f %.0f %.0f %.0f\n ground slope 300 at %.0f %.0f to 320 at %.0f %.0f blend 10\n"
+                          "place far_pit\n shape disc %.0f %.0f 30\n ground sink 6 feather -8 -1\n woods 4 40\n",
+                          bx - 60.0, bz - 40.0, bx + 60.0, bz + 40.0, bx, bz,
+                          bx + 200.0, bz - 20.0, bx + 300.0, bz + 20.0, bx + 200.0, bz, bx + 300.0, bz,
+                          bx - 400.0, bz + 300.0);
+            std::string err;
+            REQUIRE(R.parse(text, &err));
+            INFO(err);
+            REQUIRE(R.stamps().size() >= 3);
+            // the chart the engine is in with the camera 250 m from the place, and the windows made as the engine makes them
+            const globe::Chart c = globe::near_chart(home, bx + 250.0, bz - 120.0);
+            REQUIRE_FALSE(c.home);
+            const glm::dvec2 eye = globe::to_chart(c, globe::to_planet(home, bx + 250.0, bz - 120.0));
+            const place_frame::GroundFrame F = place_frame::ground_frame(c, eye);
+            places::GpuGround g;
+            R.fill_gpu_grid(g, glm::vec2(F.home(eye)), ~size_t(0), F.o);
+            g.set_frame(F.row0, F.row1);
+            CHECK(g.shapes == 4);      // (the terrace, the ramp, the pit, the pit's clearing in the woods)
+            // small numbers: every record's box is within the coarse window's reach of the origin
+            for (size_t i = 0; i < g.v.size(); ++i) { CHECK(std::abs(g.v[i].x) < 70000.0f); CHECK(std::abs(g.v[i].y) < 70000.0f); }
+            double worst = 0.0, worst_w = 0.0, worst_map = 0.0;
+            int changed = 0;
+            for (double dx = -520.0; dx <= 420.0; dx += 7.3)
+                for (double dz = -160.0; dz <= 420.0; dz += 6.1) {
+                    const glm::dvec2 p = globe::to_chart(c, globe::to_planet(home, bx + dx, bz + dz));      // a chart point
+                    const glm::dvec2 hp = globe::home_az(globe::to_planet(c, p.x, p.y));                      // ... its exact home coordinates
+                    const glm::vec2 lp = g.local(glm::vec2(p));                                             // ... and what the shader works with
+                    worst_map = std::max(worst_map, glm::length(glm::dvec2(lp) + glm::dvec2(g.o_m()) - hp));
+                    const float land = 310.0f + 0.01f * float(dx);
+                    const float want = R.ground(land, float(hp.x), float(hp.y));
+                    const float got = R.ground_gpu_l(g, land, lp);
+                    worst = std::max(worst, double(std::abs(want - got)));
+                    worst_w = std::max(worst_w, double(std::abs(R.woods(float(hp.x), float(hp.y)) - R.woods_gpu_l(g, lp))));
+                    if (std::abs(want - land) > 0.01f) ++changed;
+                }
+            INFO(km << " km: the map " << worst_map << " m, the ground " << worst << " m, the woods " << worst_w);
+            CHECK(changed > 500);                 // (the terrace, the ramp and the pit are there)
+            CHECK(worst_map < 0.03);              // the linear frame against the exact map, 600 m round the camera (+ a float of home coordinates)
+            CHECK(worst < 0.03);                  // ... and the ground with it (a blend of 20 m over 24 m: a slope under 1)
+            CHECK(worst_w < 0.01);
+            // at home the block is what it always was: origin 0, the identity
+            places::GpuGround gh;
+            R.fill_gpu_grid(gh, glm::vec2(float(bx), float(bz)));
+            CHECK(gh.o_m() == glm::vec2(0.0f));
+            CHECK(gh.local(glm::vec2(123.5f, -77.25f)) == glm::vec2(123.5f, -77.25f));
+            CHECK(R.ground_gpu(gh, 310.0f, float(bx), float(bz)) == 300.0f);
+        }
+}
+
+// THE REST OF A FAR PACKAGE'S SIDECAR (2026-12-10; package_stream.cpp pkg_lists_sync): its roofs, pads, grass cuts and
+// lawns are rectangles in home coordinates near its base; the engine's lists are asked in the chart's coordinates. A
+// rectangle carried by the package's frame holds every point of the rectangle where that point is on the planet, and is
+// larger than it by centimetres only - 50 to 200 km out.
+TEST_CASE("a far package's roofs, pads and grass cuts are carried into the chart round it", "[placeframe]") {
+    const globe::Chart home{};
+    double worst_grow = 0.0, worst_miss = 0.0;
+    for (const double km : { 50.0, 120.0, 200.0 })
+        for (const double ang : { 0.3, 2.6, 4.9 }) {
+            const glm::dvec3 based(km * 1000.0 * std::cos(ang), 300.0, km * 1000.0 * std::sin(ang));
+            const glm::vec3 base(based);
+            const globe::Chart c = globe::near_chart(home, based.x - 300.0, based.z + 200.0);
+            const glm::mat4 X(place_frame::to_chart(c, glm::dvec3(base)));
+            // a pad 28 x 12 m beside the building, 40 m from the base
+            const glm::vec4 r(base.x + 26.0f, base.z - 6.0f, base.x + 54.0f, base.z + 6.0f);
+            const glm::vec4 rc = place_frame::rect_to_chart(X, base, r);
+            CHECK(std::abs(rc.x) < 20000.0f);      // small numbers: the chart's
+            CHECK(std::abs(rc.y) < 20000.0f);
+            worst_grow = std::max(worst_grow, double((rc.z - rc.x) + (rc.w - rc.y)) - 40.0);
+            // every point of the pad, where it is on the planet, lies in the carried box (to 3 cm: the frame is linear)
+            for (double u = 0.0; u <= 1.0; u += 0.25)
+                for (double v = 0.0; v <= 1.0; v += 0.25) {
+                    const glm::dvec2 hp(double(r.x) + u * double(r.z - r.x), double(r.y) + v * double(r.w - r.y));
+                    const glm::dvec2 p = globe::to_chart(c, globe::to_planet(home, hp.x, hp.y));
+                    const double out = std::max(std::max(double(rc.x) - p.x, p.x - double(rc.z)), std::max(double(rc.y) - p.y, p.y - double(rc.w)));
+                    worst_miss = std::max(worst_miss, out);
+                }
+            // at home it is the rectangle itself
+            const glm::mat4 Xh(place_frame::to_chart(home, glm::dvec3(base)));
+            const glm::vec4 rh = place_frame::rect_to_chart(Xh, base, r);
+            CHECK(glm::length(rh - r) < 0.05f);      // (a float 200 km out holds 1.6 cm: the engine keeps the numbers as they are at home)
+        }
+    INFO("the box grows by " << worst_grow << " m at most; a point lies outside it by " << worst_miss << " m at most");
+    CHECK(worst_grow < 1.0);      // (turned by under a degree: 40 m of edges x sin)
+    CHECK(worst_grow >= -0.05);
+    CHECK(worst_miss < 0.05);
+}

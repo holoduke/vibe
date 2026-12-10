@@ -89,6 +89,7 @@ float falloff_at(const VlLight& l, float d) {
 }
 
 // ---- the light tree (state/lights.h VlNode; light_list.glsl vl_tree_*) ----
+std::vector<int> g_static_owner;       // ... and whose each is: -1 home's (home coordinates), else a place package's slot (its model's terms)
 std::vector<LightIn> g_static;          // lights of the buildings' models (light_static_from_mesh): at night intensity 1
 VkBuffer      g_reuse = VK_NULL_HANDLE; // the neighbour reuse's per-pixel picks (light_reuse_buffer)
 VmaAllocation g_reuse_alloc = nullptr;
@@ -215,13 +216,13 @@ float iw_hash(glm::vec2 p) {
 //     each, 1.2 m outside the glass, shining outward (a half-space spot).
 //   g_neon_* (signs): one sprite per 4 m of tube, its colour x its glowing area.
 //   o_glass (the office's glazing): one sprite per 6 m of glass, the hall's warm light.
-void light_static_from_mesh(const game::LevelMesh& m, const std::string& name, glm::vec3 off) {
+void light_static_from_mesh(const game::LevelMesh& m, const std::string& name, glm::vec3 off, int owner) {
     const bool win = name == "g_t_window", neon = name.rfind("g_neon_", 0) == 0, glass = name == "o_glass";
     if (!win && !neon && !glass) return;
     if (m.verts.empty() || m.idx.empty()) return;
     {   // (a model placed again - a return home - is not counted twice)
         static std::vector<std::pair<std::string, glm::ivec3>> seen;
-        const std::pair<std::string, glm::ivec3> key{ name, glm::ivec3(glm::floor((m.verts[0].p + off) * 10.0f)) };
+        const std::pair<std::string, glm::ivec3> key{ owner >= 0 ? name + "#" + std::to_string(owner) : name, glm::ivec3(glm::floor((m.verts[0].p + off) * 10.0f)) };
         if (std::find(seen.begin(), seen.end(), key) != seen.end()) return;
         seen.push_back(key);
     }
@@ -308,6 +309,7 @@ void light_static_from_mesh(const game::LevelMesh& m, const std::string& name, g
             L.dir = o; L.cos_outer = -0.15f; L.cos_inner = 0.35f;
         }
         if (luma(L.col) < 1e-4f) continue;
+        g_static_owner.resize(g_static.size(), -1); g_static_owner.push_back(owner);
         g_static.push_back(L);
         ++added;
     }
@@ -540,10 +542,23 @@ void VulkanEngine::light_list_fill(SceneUBO& d) {
     // (the buildings' lit windows and signs, at night: light_static_from_mesh)
     static const bool no_static = env_on("VIBE_LIGHTS_NO_WINDOWS");
     const size_t n_static0 = all.size();
-    if (!no_static && light_tree_on() && globe::current().home) {      // (sprites: the grid's shaders have no such class)
+    if (!no_static && light_tree_on()) {      // (sprites: the grid's shaders have no such class)
         const float night = env_ && env_->night >= 0.0f ? env_->night : 1.0f - glm::smoothstep(4.0f, 16.0f, rt_.sun_pitch_deg);
+        // (home's own are home coordinates: in home's chart only. A place package's are in its model's terms: carried by its
+        //  frame into whatever chart the engine is in, while the package is within reach - 2026-12-10)
+        g_static_owner.resize(g_static.size(), -1);
+        const bool home = globe::current().home;
+        int fo = -2; glm::mat4 FX(1.0f); bool f_ok = false;
         if (night > 0.01f)
-            for (const LightIn& s : g_static) { LightIn L = s; L.col *= night; all.push_back(L); }
+            for (size_t si = 0; si < g_static.size(); ++si) {
+                const int o = g_static_owner[si];
+                if (o < 0) { if (!home) continue; LightIn L = g_static[si]; L.col *= night; all.push_back(L); continue; }
+                if (o != fo) { fo = o; f_ok = pkg_frame(o, FX); }
+                if (!f_ok) continue;
+                LightIn L = g_static[si];
+                L.pos = glm::vec3(FX * glm::vec4(L.pos, 1.0f)); L.dir = glm::mat3(FX) * L.dir; L.col *= night;
+                all.push_back(L);
+            }
     }
     const size_t n_static = all.size() - n_static0;
 

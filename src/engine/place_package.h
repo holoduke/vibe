@@ -32,6 +32,8 @@
 //                                a fence round a field, the furniture of every room - so that a far tile is left out
 //                                [blast] its triangles stop a falling bomb while its file is in (a building's shell)
 //                                [point <k>] a small lamp seen from far: a glow sprite of that strength (an obstruction light)
+//                                [relief <0..1>] its height texture's depth: parallax relief and standing-out stones (a stone wall)
+//                                [ssdm <m>] screen-space displacement given outright, in metres (Material::relief)
 //   roads <file>                 its roads into the road network (engine/place_roads.h: an access road as a centre
 //                                line and a width class), built with the other roads at start-up
 //   nav <file> | tex <file>      further content, named for the systems that will read it (kept; not read yet)
@@ -133,6 +135,11 @@ struct Material {
     float near_m = 0.0f;                    // `near <m>`: its groups are fine detail, drawn only that near (cut into tiles by the loader)
     bool  blast = false;                    // `blast`: its triangles stop a falling bomb (engine/blast_solids.h) while its file is in
     float point = 0.0f;                     // `point <k>`: a small lamp seen from far (an obstruction light: its glow sprite, that strong)
+    // RELIEF (2026-12-10: the chapel's stone). `relief <0..1>`: how deep the surface's own height texture is taken - the
+    // parallax relief of masonry, and (for the wall textures that have a height picture) the screen-space displacement
+    // that stands its stones out, about 16 cm at 1 (castle_mesh.cpp make_mesh_part). `ssdm <metres>`: that displacement
+    // given outright, for a surface whose height is in its normal map's alpha. 0 / not given: flat, as every package was.
+    float relief = 0.0f, ssdm = 0.0f;
 };
 struct Box { std::string name; float x0 = 0, z0 = 0, x1 = 0, z1 = 0; bool has_top = false; float top = 0; };
 struct Stream {
@@ -266,6 +273,8 @@ struct Record {
     std::string places_text, roads_text;    // its level-file blocks, its roads file ("" none)
     std::string places_file, roads_file;    // ... and the files they were read from, in its folder ("" none)
     uint64_t sig = 0;                       // its manifest's bytes as one number (FNV-1a): what index_fresh holds the folder to
+    std::vector<std::string> far_files;     // the model files of its last level - its far stand-in (an index line's `far a.mesh,b.mesh`): what a remote's package is
+                                            // seen by before its folder is here (engine/place_fetch.h, step 1). Empty: an index written before 2026-12-10
 };
 constexpr int kIndexFormat = 2;             // (1 until 2026-12-09: no signature, no file names - such a file is not used, the folders are read)
 constexpr const char* kIndexFile = "places.index";

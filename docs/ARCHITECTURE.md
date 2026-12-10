@@ -201,7 +201,7 @@ its local variables and are not self-contained.
 | The AI air traffic: how often what flies, patrol routes (from the sea, along the coast, round the area), groups, the airfield's arrivals and departures | rules: `game/air_traffic.h` (tests `[air]`, `tests/test_air_traffic.cpp`); engine: `vehicles/spacejets.cpp` (the schedule, routes followed in `choose_next`), `places/airfield.cpp airfield_jets_tick` (the movements on the runway); setting "Air traffic" ("Air traffic: a plane once in a while", 2026-12-08) |
 | Aircraft that taxi (parked aircraft that start up, taxi to the hangar / fuel / another stand / the runway, fly a circuit) | sim: `npc/taxi.h/.cpp` (network, ways, steering, reservations, runway token, circuit; `tests/test_taxi.cpp` "[taxi]"); data + paint: `tools/airfield/make_taxi.py` -> `assets/airfield/taxi.net`, `taxi_marks.mesh`; game: `vk_engine/people/taxi_world.cpp` (flights of `JetMode::Taxi`, the shared space, runway busy, lights, hooks `VIBE_*TAXI*`); wheels / exhaust / sound of them: `airfield.cpp airfield_jet_state`, `pilot.cpp pilot_audio_tick` |
 | The shopping centre by the interchange, Kestrel Court (the mall, its shops and signs, the car park, parked cars, the pylon sign; its place, road, levels of detail; since 2026-12-10 its designed galleria and atrium, real shops, products, people) | a place package, `assets/places/mall/` (`place.pkg`: files, levels, materials, parked cars; `mall.places` its ground; `mall.roads` its two roads and its bus stop - what stands along them: `tools/mall/mall_roads.py`, section "Kestrel Court's entrances"; `mall.col`; `mall.shelf` + `mall.kit` its products - `shop_goods.cpp`; `mall.nav` its people - an NPC site; `tex/` its granite and atlas, slots 57 / 58); model: `tools/mall/make_mall.py` (+ `mall_inside.py`, `mall_shops.py`, `mall_geo.py`, `mall_atlas.py`, `make_mall_tex.py`, `make_mall_kit.py`); no code of its own - the loader of every streamed package is `vk_engine/places/package_stream.cpp`; tests `[pkglevels]` - sections "Kestrel Court" and "Places as data: the place package format" |
-| A place as data: the package format, the streamed loader, package roads, the per-package hooks | `engine/place_package.h` (the manifest), `engine/package_levels.h` (levels by distance, bays), `engine/place_roads.h`, `vk_engine/places/package_stream.cpp`, `highway.cpp build_package_roads` - section "Places as data: the place package format" |
+| A place as data: the package format, the streamed loader, package roads, the per-package hooks | `engine/place_package.h` (the manifest), `engine/package_levels.h` (levels by distance, bays), `engine/place_roads.h`, `vk_engine/places/package_stream.cpp`, `engine/place_frame.h` (a package in any chart: its frame, its rectangles, the ground shapes' windows), `engine/place_fetch.h` (fetched on demand: two steps, retries, the bounded cache), `highway.cpp build_package_roads` - section "Places as data: the place package format" |
 | The nuclear power station (cooling towers, reactors, hall, switchyard, fences, the gate's lock; its place, road, steam, guards) | model: `tools/power/make_station.py` (+ `power_lib.py`); place: `engine/power_station.h` + `power_station` in `assets/world/home.places`; engine: `vk_engine/places/power_station.cpp` (materials `kPMats`, streaming, `power_fx`); its road: `highway.cpp build_power_road`; its booms: `gates.cpp`; its people: `assets/power/station.nav` - section "The power station and the power lines" |
 | A power line (where it runs, a new line, a substation); the towers' rule, spans, clearances; how wires are drawn | data: `assets/world/home.powerlines`; rules: `engine/power_line.h` (`parse`, `place`, `Catenary`, `rule_of`; tests `[power]`); towers, yards: `tools/power/make_pylons.py`; engine: `vk_engine/places/power_lines.cpp` (`power_lines_fx`: the ribbons; `kWirePx`, `kWireReach`), `shaders/fx_ribbon.frag` kind 16 |
 | The airfield (runway, hangar, tower, operations building, gate, fence; its ground, people, based aircraft) | model: `tools/airfield/make_airfield.py`; place and ground: `engine/airfield.h` + `shaders/world_map.glsl wm_airfield` (keep in step); engine: `vk_engine/places/airfield.cpp` - section "The airfield" |
@@ -9953,7 +9953,7 @@ A package is a folder `assets/places/<id>/` (shipped), `cache:places/<id>/` (fet
 | file | what | syntax |
 |---|---|---|
 | `place.pkg` | the manifest: what the package holds, what is drawn at which distance, its materials | below |
-| `<x>.places` | **the ground**: the place's outline, what it asks of the rules round it (`clear rocks 10`), where its model stands (`at`), and the shapes it lays over the procedural terrain (`ground flat / slope / sink`, `woods`) | `engine/world_places.h`; home coordinates |
+| `<x>.places` | **the ground**: the place's outline, what it asks of the rules round it (`clear rocks 10`), where its model stands (`at`), and the shapes it lays over the procedural terrain (`ground flat / slope / sink`, `woods`); `ground stored blend <m>` + `at <x> stored <z>` for a place that stands on the level's stored heights (the home tile: Step M) | `engine/world_places.h`; home coordinates |
 | `<x>.mesh` | models: groups `mesh <set>.<material>[@<metres>] <triangles>` then corners `x y z nx ny nz u v`, from the place's `at` (x east, y up, z south) | `game/level.h load_mesh_groups` |
 | `<x>.col` | the sidecar, from the place's `at`: `box x0 y0 z0 x1 y1 z1` (solid), `light x y z` (a lamp at night), `lightin x y z [strength] [spot dx dy dz inner outer]` (a lamp inside, day and night; `spot`: a spot lamp - its axis and the half angles of its cone in degrees, `place_package.h RoomLamp`, since 2026-12-10), `shelter x0 z0 x1 z1 top [clear]` (a roof: no rain or snow under it), `pad x0 z0 x1 z1 h0 h1` (paving cars drive and stand on), `bay x y z yaw toward` (a parking bay; `toward` 0 the far rows .. 1 by the doors), `nograss x0 z0 x1 z1`, `planter` / `pot` / `plant` (`engine/garden.h`), `deck` (a walk: `engine/ground_cover.h`), `zone <set> x0 y0 z0 x1 y1 z1 <m>` (that set's groups are drawn only within <m> of that box). Lines it does not know are skipped (a script may write notes: `building`, `gate`) | |
 | `<x>.roads` | its roads into the network: `road <name>`, `width <m>`, `leave <x> <z>` (the main road's point nearest this: a T), `via <x> <z>` .., `arrive <x> <y> <z>` (the gate, at that height), `end <m>` (paving takes over there, that wide) | `engine/place_roads.h`; home coordinates |
@@ -9980,7 +9980,7 @@ parked take <far> <near> with <stream>
                                   the game's car models on the sidecar's bays (the share taken: far rows .. by the doors)
 roomlights <fade0> <fade1> [from <box>] [night]
                                   the sidecar's `lightin` lamps while the nearest level is drawn (`night`: only at night, as lanterns within fade1)
-material <name> <slot> <r> <g> <b> [tile <m>] [glow <r> <g> <b>] [own <r> <g> <b>] [day] [nolod] [near <m>] [blast] [point <k>]
+material <name> <slot> <r> <g> <b> [tile <m>] [glow <r> <g> <b>] [own <r> <g> <b>] [day] [nolod] [near <m>] [blast] [point <k>] [relief <0..1>] [ssdm <m>]
          [night window <r> <g> <b> | room <r> <g> <b> | lamp <off> <on>]
 design <name> model <file> col <file> [rooms <file>] [doors <file>]
 plot <design> <mirror 0|1> <colours> <quarter turns> <x> <y> <z> [<number>]
@@ -10597,6 +10597,7 @@ few hundred bytes, so that the ambulances have them from the first frame); the l
 button and pad lights (`assets/rocket/site.lights`); the doors (`doors.cpp kSites` names the `.doors` files, which
 stay in the old folders with the `.nav`, `.shelf` and textures). `VIBE_NO_TOWER` is gone (`VIBE_NO_PLACE=tower`);
 `VIBE_NO_HOSPITAL=1` still means no road and no ambulances, the model is `VIBE_NO_PLACE=hospital`.
+(2026-12-10, later: the chapel is a package, and the castle's blockers are listed - "Step M" below.)
 **NOT a package yet: the chapel** (`game::append_church`): its pad is cut into the home tile's SOURCE heights at
 start-up, its stones have relief (the package format has no `relief`), its graves are laid on that height map - it is
 home tile content (2 km round the castle), and the castle with it.
@@ -10656,6 +10657,7 @@ engine is in** (`engine/place_frame.h`, tests `[placeframe]`):
 - **The active set is asked in every chart**: the index was by sector already (`place_index.h`); the "home's chart
   only" gates are gone from the loader, its parts, lamps, room lights and `place_drawn_near`.
 
+(2026-12-10, later: all of the following is carried now - "Step L" below.)
 **What does not follow a package outside home's chart yet** (the lists they feed are home's, used in home's chart only):
 its roofs (rain and snow), drive pads, no-grass and mown boxes, garden, beds and walks; its breakable glass (drawn as
 plain glass there - the panes are worked out in home coordinates); its static lit windows (`light_static_from_mesh`);
@@ -10700,6 +10702,198 @@ demo pavilion arriving at frame 900 - `VIBE_TEST_PLACE_ARRIVE`): **117 ms on a w
 its model in 0.03 s after (106 m away) and given back when the camera left. The loader a frame at the pavilion: 23 us
 with 41 packages within reach of 5 016.
 
+
+### Step L: a far package carries the rest of its sidecar (2026-12-10, agent "planet2")
+
+Step J drew a package's model, lamps and colliders in any chart; "what does not follow a package outside home's chart
+yet" was the rest of its sidecar and its ground. Now all of it goes through the package's frame (`engine/place_frame.h`):
+
+- **Roofs, paved pads, grass cuts, lawns, beds, walks: the engine's lists are the CHART's** (`package_stream.cpp
+  pkg_lists_sync`). `shelters_`, `drive_pads_`, `home_grass_cuts_`, `home_grass_mown_`, the beds (`player/sleep.cpp`)
+  and the walks (`engine/ground_cover.h`) were home coordinates, read by some twenty callers - most of them without
+  asking which chart they were in, so home's launch pad stood, as numbers, in every near chart too. Rather than a second
+  set of lists and a second loop in every caller: whenever the chart changes (`globe_enter`) or a sidecar comes, the
+  loader takes ITS block out of each list and writes it again - every package whose sidecar is in, each rectangle carried
+  by its package's frame (`place_frame::rect_to_chart`: the box round the four carried corners; a chart's axes are turned
+  against home's by under a degree 100 km out) - and home's own entries (what code laid: the launch pad, the airfield's
+  aprons) are set aside while the engine is in another chart and put back in home's. In home's chart the numbers are
+  the sidecar's own, as before; in another chart only the packages within 24 km of the eye are listed. The callers are
+  unchanged, except that the three that keep something MADE from the lists ask `pkg_lists_gen()` (the physics' ramp
+  triangles in `world.cpp`, the car's ground patch in `jeep.cpp`, the soil's paving in `grass_trail.cpp` - they compared
+  list sizes), and the "home's chart only" gates are gone from `shelters_near` and the grass bake (`veg_stream.cpp`).
+  The walks of a far package are in a registry of their own, `cover::carried()`, written again with the chart.
+  **Limit**: a sloping pad keeps its slope along the chart's x (right while the axes are turned by a degree, not on the
+  far side of the planet); a bed somebody lies in keeps the list as it is until he is up.
+- **Planting**: a package within `globe::kHomeNear` (12 km) of home is planted with home's vegetation, as before. FURTHER
+  OUT its planters, pots and plants stand in the streamed woods' cells (`veg_stream.cpp wv_plants_set` /
+  `generate_cell`): filed by 128 m cell in home coordinates as the trees are, so they stand in every chart, and drawn
+  by the same path (culling, levels of detail, ray tracing). They are live with their cell's bushes - within 260 m.
+- **Breakable glass in any chart** (`render/glass.cpp`): a package's glass is found by the reading worker in the MODEL's
+  own terms and kept so - sheets, panes, the panes' mesh - and carried into the chart by its part's transform
+  (`GlassState::in_chart`; the pane mesh is drawn with `gpu->xf`, a damaged pane's corner and edges are the carried
+  sheet's - `glass_pane.vert` builds the position from them). A shot, a blast, the walker's pane boxes and the pieces all
+  work where the sheet is in the chart; its collider stays the packages' own (`pkg_colliders_own`, home coordinates).
+  The pieces in the air and on the floor are chart coordinates: a change of chart clears them. Home's own glass (the
+  level's meshes) is home's chart's, as before.
+- **The model is never moved to where it stands** (a fix found on the way): the reading worker added the base to every
+  corner (for the road joins, the tiles and the glass) and took it off again - a float 200 km out holds 1.6 cm, so the
+  round trip snapped every corner of a far model to a 1.6 cm grid. Now the model stays counted from its base from the
+  file to the GPU; only a `joins` stream is moved to home coordinates for the fit and back (roads are near home).
+- **Lit windows, signs and glazing at night** (`render/lights.cpp light_static_from_mesh`): a package's lights are kept
+  in its model's terms with its slot and carried by `VulkanEngine::pkg_frame` each night frame, in any chart, while the
+  package is within reach; home's own stay home coordinates, home's chart only.
+- **Its ground shapes in any chart** (`world_places.h GpuGround`, `place_frame::ground_frame`, `ground_shapes.cpp`,
+  `world_map.glsl`): the two windows of cells are round the camera wherever on the planet it is. Until now a height
+  outside home's chart asked the shapes only within 130 km of home (the ring), through home coordinates formed in a
+  float (1.6 cm steps 200 km out - a blend's slope then steps too, and the normal with it); beyond the ring a place had
+  no terrace at all. Now the block has an ORIGIN OF ITS OWN - whole coarse cells (512 m) near the camera's home
+  coordinates, so taking it off a float is exact and a cell's number from it is its home number less the origin's -
+  and everything in it is counted from there: the cells, each record's box, line and outlines. A height asks with a
+  LOCAL point: at home (origin 0, identity) the block and the shader's answer are what they were; in another chart
+  `wm_gs_chart(wp)` takes the chart point to the windows' coordinates through two rows in the block's head
+  (`(h0 - origin) + J (p - wp0)`, J and h0 taken at the camera when the windows are made - the mapping `globe::Ring`
+  takes at a chart's anchor, here for any chart). `rm_world_h` asks `wm_stamps_l(h, wm_gs_chart(wp))` in every chart
+  that is not home's; the CPU (`terrain.cpp world_ground_height_impl`) asks the registry at the point's exact home
+  coordinates, in every chart. The woods' mask (`wm_level_woods`) is in the far formula too (`wm_forest_globe`,
+  `terrain.cpp forest_globe`). The windows are made again when the chart changes.
+  **Limit**: the registry itself holds shapes as floats in home coordinates (an outline 200 km out is given to 1.6 cm,
+  5 000 km out to half a metre) - a planet of places needs it by sector (the plan in "What is still between this and
+  a planet").
+- `place_colliders(id)` (a place's own code) still answers in home's chart only; doors are hung in home's chart only
+  (`doors.cpp wdoor_tick`).
+
+**Tests** (`[placeframe]`): the ground of a terrace, a ramp and a pit 50, 120 and 200 km out through the cells of the
+chart round them - the shader's walk at a chart point against the registry at that point's exact home coordinates, 1 395
+points a place, within 3 cm (the linear frame; the numbers in the block all under 70 km) - and at home the block
+unchanged (origin 0, the same ground); a pad's rectangle carried into the chart 50 - 200 km out holds every point of it
+within 5 cm and grows by under a metre; `[cells]` as before (the home block is the same bytes but for the identity
+rows in its head). `tools/place_pkg/make_far_demo.pl <folder> <x> <y> <z>` writes a package with everything a sidecar
+can hold (a glass front, a roof, a pad and a ramp, a grass cut, a lawn, a bed, planters, a walk, lamps, a terrace).
+
+**Measured** (RTX 4080, a hidden 1 280 x 720 test window, `VIBE_NO_NPC=1`, 14:00, ONE run a build with other agents'
+builds and runs on the machine; before = origin/main 6adf44ea, after = this round; both with the 5 000 packages of
+`make_bench.pl out 5000 60` and their packed index; 2 000 frames a view, the marks at each view's end):
+
+| | before | after |
+|---|---|---|
+| the level's registry read and indexed (5 036 / 5 037 places; the index's freshness check is most of it) | 4 714 ms | 3 283 ms |
+| slots, the first sidecars | 102.5 ms | 84.3 ms |
+| the `[boot] world` stage / first frame | +29.9 s / 49.9 s | +16.9 s / 34.1 s (the stages swing by many seconds between runs) |
+| the loader a frame at the service station (15 / 16 within reach), eleven readings | 5.4 - 11.2 us | 5.8 - 9.1 us |
+| ... 7.6 km west among the bench packages (41 / 43) | 17.8 - 21.8 us | 10.5 - 15.7 us |
+| `terrain_hit` / GPU sum: the service station (four readings) | 1.13 - 1.15 / 8.86 - 8.95 ms | 1.15 - 1.17 / 8.93 - 9.20 |
+| ... among the bench packages | 0.61 / 6.29 | 0.64 / 6.43 |
+| ... 300 m up, 2.3 km north of the tower | 3.27 / 7.39 | 3.73 / 7.87 |
+| ... the chapel from 22 m | 1.19 / 13.14 | 1.26 / 14.05 |
+
+The loader and start-up are not worse. THE MARCH WAS: +0.02 ms on the ground, **+0.46 ms from the air** - at home every
+height took its point through `wm_gs_chart` (two rows read from the buffer, two dot products) although the frame is the
+identity there. Fixed AFTER these runs, and again at the rebase onto 2094c6f9: home's branch of `rm_world_h` is main's own code (with
+the hit pass's way out far from every road, `highway::far_is_plain`), the point given as it is; only another chart's
+branch goes through `wm_gs_chart`. One run after that (`planet2_r.log`, the same air view, the machine busy with other
+agents and the changed shaders compiling for 512 s of it): `terrain_hit` 3.27 - 3.39 ms. **There is no run of main at
+that view in the same session, so whether this equals main's is NOT established** - an A/B of `terrain_hit` at one
+view, main against this, is still to do.
+**The far package, seen** (`make_far_demo.pl` at home (150 000, 420, 20 000); the camera carried there, a near chart 151 km
+out; `build/trshot/planet2_far_0.png` / `_1.png`): its sidecar read on arrival (16 colliders, a roof, 2 pads, 4 garden
+lines, a walk, a no-grass box), the hall drawn with its stone relief, its glass taken (8 panes, 4 colliders) and a pane
+BURST by the test shot - 180 pieces that came to rest on the slab at 420.0 m, in the chart's coordinates; the ground
+shapes' windows made there (2 shapes, 130 us); the loader 1.5 - 2.9 us a frame. **A badly chosen test site**: the land
+there is sea bed (-47 m), so the terrace is a 467 m step - the picture does not show whether the drawn ground follows
+the shape as the unit test says it must. NOT seen in the picture: the planters' plants (wv_plants_set), the lawn. NOT
+looked at: night (lamps, lit glazing), rain under the roof, a car on the pad, the bed.
+
+### Step M: the chapel is a package; what the format gained; why the castle is not one (2026-12-10, agent "planet2")
+
+**The chapel** (`game::append_church`: its model read at start-up into the level's meshes, its materials a table in
+code, its colliders typed in, its pad a block of `world.cpp` with its numbers) is `assets/places/chapel/`: `place.pkg`,
+`church.mesh` (moved from `assets/church/`), `chapel_far.mesh` (`vibe_placepack assets/places/chapel --far 420`),
+`chapel.col` (the fourteen colliders), `chapel.places`. Two things the format lacked, added as general features:
+
+- **`relief <0..1>` and `ssdm <metres>` on a `material` line** (`place_package.h Material`): how deep the surface's
+  height texture is taken - the parallax relief and, for the wall textures with a height picture, the screen-space
+  displacement that stands the stones out (`castle_mesh.cpp make_mesh_part` derives it from the relief, or takes
+  `ssdm` outright). Every package's surfaces were flat (`relief` forced to 0). The chapel's walls say `relief 0.75`,
+  its steps 0.10, its flags 0.30, the rest 1 (what the level's meshes had by default).
+- **A place on the level's STORED heights** (`world_places.h`): `ground stored blend <m>` is a note, not a shape -
+  nothing is laid over the formula; the place's outline is levelled IN the stored heights when they are made
+  (`world.cpp`: for every place with the note, the home tile's height map gets the pad at the mean height under the
+  outline's middle, eased back over the blend - the rule of `ground flat`, the chapel's own block made general) - and
+  `at <x> stored <z>`: the model stands on that ground (`Place::at_stored`; the loader reads the height when it makes
+  the slot). A package that says so RELIES on the tile's heights: it is home-tile content.
+
+Behaviour stays code by the place's id (`church_pos_` / `church_placed_`, from the pad and the package's record): the
+graveyard (laid stone by stone on the height map), the candles' light and the lantern, the lawn kept off its floor, its
+door (`assets/church/chapel.doors`), the vegetation's keep-outs. `game::append_church` stays for the SITES' chapels
+(`sites.cpp`), reading the model from the package's folder. **What changes on screen**: beyond 340 - 420 m the chapel
+is its far stand-in (it was in the level's cluster hierarchy); its glass group is drawn as before (it is not material
+-3). `VIBE_NO_PLACE=chapel`: no chapel, no pad.
+
+**The castle is NOT a package, and should not be forced into one.** What blocks:
+- it is not a model: `game::make_arena()` BUILDS it in code as the level itself - `world_.brushes` (boxes), with the
+  round towers, roofs and arch as mesh parts beside them. There is no file to move;
+- its walls are drawn by the brush path, not the mesh path: per-brush box relief with exposed-face masks made on the
+  CPU and inflated render boxes (`level.cpp to_render_aabb`, the SPOM / SSDM walls). A package draws mesh parts only;
+  turning the walls into a mesh loses the silhouette relief that path exists for (six earlier attempts failed at seams);
+- everything indexes the level's lists with the brushes first: `world_.aabbs` mirrors `brushes` (the glass, the
+  physics, the walker's near set start at `world_.brushes.size()`), 39 uses in 10 files;
+- its ground is the height map's plateau (`HeightmapParams::plateau_*`), the castle road, the bridge and the lamp posts
+  are laid from it at start-up, and the whole is lifted by the plateau's height after it is built.
+The way there, when wanted: (1) `make_arena` run once at the author's desk writing a `.mesh` for the mesh parts and a
+`brushes` sidecar (box, material, face masks) - a NEW stream kind the loader hands to the brush renderer; (2) the
+level's lists split so that brushes are a set of their own (as the packages' colliders became); (3) the plateau as a
+`ground stored` place. Each is a round of its own.
+
+**Seen** (`build/trshot/planet2_after_6.png`, the chapel from 22 m; `planet2_before_6.png` is the code's chapel): on its pad (26.56 m, where the code
+put it), stone with relief, its door hung, 26 gravestones, the lantern. Its far stand-in came 2.9 s after the first
+frame (cooked at the first start), its near model 0.96 s after it was asked for. Not compared pixel by pixel with the
+chapel of before.
+
+### Step N: late arrival - doors, people, roads (2026-12-10, agent "planet2")
+
+An arriving package (`pkg_stream_arrive`) took no doors, no people, no roads (Step K). What was done, and what the
+owners of the network and of the roads must provide for the rest:
+
+- **Doors: hung late, on this machine only** (`doors.cpp wdoor_package_arrived`, called when the arrived package's
+  sidecar is in). A door's key on the wire is 12 bits of its name, with clashes settled over ALL the names in sorted
+  order (`server/world.h unique_name_ids`; `kIdMax` 4096 is the whole key space) - one name more can move a key that
+  is in use, and two machines that got two packages in different order would settle a clash differently. So a late
+  door gets NO key (`0xFFFF`: not told, not asked for): the host and a machine alone open and shut it; on a client it
+  is there and shut, and its key is not sent to the host. Nothing on the network is renumbered. (Doors are hung in
+  home's chart only, as all doors.)
+- **People: not taken late - it cannot be done without the NPC numbering.** A site's people are numbered when the NPC
+  world is populated (`npc::World::add_site` is "after load_site, before populate"; agents are indices under
+  `npc::kMaxAgents` = 422, which sizes the network's packets and the renderer's per-number state).
+
+**Late arrival: what the network must provide** (the other session's: NPC numbering, protocol):
+1. *Doors.* Either (a) a key that needs no settling - the wire's door id widened from 12 bits to a 32-bit hash of the
+   door's name (`<package id> <plot number> #<n>`, as `doors.cpp` names them), so a key depends on its own name only;
+   or (b) within 12 bits, a reserved range for late doors and an ordered `PackageArrived` message from the host (below)
+   so every machine settles clashes in the same order. Then `doors.cpp` gives late doors `server::late_door_key(name)`
+   instead of `0xFFFF`, and nothing else changes here.
+2. *People.* `bool npc::World::add_site_late(const std::string& nav_text, glm::vec3 origin, uint32_t site_key, int*
+   first_agent, int* count)`: a site added AFTER populate, its people taken from a pool of agent numbers reserved for
+   late sites (say the last 64 under `kMaxAgents`, or a second range above it - the numbering's owner decides), handed
+   out by `site_key` (a hash of the package id) so that host and clients give the same site the same numbers; and
+   `void remove_site_late(uint32_t site_key)` when the package is given back. The loader would call it from
+   `pkg_side_apply` for an arrived package that names a `nav` file (the text is in the package: `res::read`).
+3. *The arrival itself on the wire*: a reliable, ordered event `PackageArrived { package id, version }` from the host
+   (a protocol bump), so that every machine mounts the same packages in the same order; a client then calls
+   `pkg_stream_arrive(cache folder)` (with `VIBE_PLACE_REMOTE` its files come by `place_fetch`).
+
+**Late arrival: what the roads must provide** (agent "roads": `highway.cpp`, the road bake and streaming):
+`bool highway::add_package_roads(std::string_view package_id, std::string_view roads_text, std::string* error)` -
+callable after `highway::build`, on a worker: the package's roads (`engine/place_roads.h`, the text is in its record)
+laid as `build_package_roads` lays them at start-up (the T at `leave`, the gate's end record), added to the lines, the
+cell index, the junction records and the road field's bake for the cells they touch, without renumbering an existing
+line (`road_line(name)` of every other road stays) - and `highway::remove_package_roads(package_id)`. It should return
+the boxes whose ground changed (the shelf), which `pkg_arrive_poll` already tells to the ground bake, the woods and
+the grass (`regions_box_changed`, `wv_ground_changed`). Until then an arriving package's `roads` file is read into its
+record and not built (a line in the log says so).
+
+**Run** (the measurement run of Step L, `VIBE_TEST_PLACE_ARRIVE=900:tests/data/place_pkg/pavilion` in the level of 5 037
+places): arrived as before this round - 108.8 ms on a worker, its model in 0.31 s. That package has no doors: **the late
+doors were never run in the game** (no package with designs' doors exists outside the level to arrive).
 
 ### The streamed highways: measured, the bake planned in detail (2026-12-10, agent "planet"; NOT built)
 (2026-12-10, agent "roads": (a) and (b) are built - "Highways as data: the bake, and roads by id" below.)
@@ -10835,6 +11029,7 @@ holds: `places.index` and a folder a package.
   `file` line, each written to `.part` and renamed - whole or not at all -, a sealed file checked against its size and
   fnv1a64). Then the sidecar and the models come as any package's. The frame thread starts jobs and reads their state;
   it never waits. Until a package is here it is NOTHING (no stand-in: the index holds no model).
+- (2026-12-10, later: the list below is done for a local remote - "Hardened", after "Tested".)
 - **What it is not yet** (the plan's later steps): a far stand-in in the index line (a few hundred triangles, so a place
   seen from far exists before its folder); a bounded cache (least recently near first); a newer version in the
   remote's index replacing a cached folder (today a complete folder is kept); retries after a failed fetch (a package
@@ -10844,6 +11039,61 @@ holds: `places.index` and a folder a package.
 **Tested** (the run of Step J: `VIBE_PLACE_REMOTE=file:///<folder>` with 20 made-up packages 40 - 60 km out, none in the
 cache): the index fetched at start-up; the camera carried 42 km out beside `remote_00004` - not in the cache -, which was
 fetched (14.8 KB, 7.8 ms on a worker, 220 m from its plot), read and drawn. The `http://` path was NOT run.
+
+**Hardened (2026-12-10, agent "planet2"; `engine/place_fetch.h`, tests `tests/test_place_fetch.cpp` `[fetch]`)** - the
+list of "what it is not yet" above, done, for a LOCAL remote only (nothing was published; the http path was run against
+a server the unit test starts and stops on 127.0.0.1):
+- **A far stand-in named in the index.** A record carries the model files of the package's LAST level
+  (`Record::far_files`; an index line's `far a.mesh,b.mesh` after its fifteen fields - a reader of before skips it, the
+  index's format number is unchanged). A package now comes IN TWO STEPS, each a job on a worker: (1) when the eye comes
+  within its reach, its manifest, its small files (places, sidecars, roads, nav) and the stand-in's files - one job of
+  a few small files, after which the place is solid and seen from kilometres away (`.standin`); (2) when the eye comes
+  within the `read` distance of a file that is not here, the rest (`.complete`). Before, the whole folder was fetched
+  as soon as the eye was within the far model's reach. A partly fetched folder opens as a package
+  (`place_package::verify`: with `.standin` and no `.complete`, a model that is not here is not missed; it is checked
+  by the worker that reads it). An index line is not trusted with paths: only files the manifest names are fetched.
+- **Retries with a back-off** (`place_fetch::Retry`): a package whose fetch failed is out again and tried when its wait
+  is over - 2 s, 4, 8 .. 60 s while it stays within reach; a failure that does not mend by waiting (not on the server,
+  a checksum that does not match, a manifest that does not parse) every 5 minutes. Before: out for the run.
+- **A bounded cache, least recently used first** (`pick_evictions`, `evict`; `VIBE_PLACE_CACHE_MB`, default 4096): after
+  a fetch the cache's folders are measured (once a run, then kept up) and the ones wanted longest ago (`.used`, touched
+  when a package is wanted) are deleted until it fits; what this run has used is never deleted.
+- **A newer version replaces a cached folder**: the markers hold the version they were fetched as; the index's record
+  says another, and the folder is fetched again - built beside it (`<name>.new`) and put in place whole, so the old
+  one stands until the new one is all here (and stays if the fetch fails).
+- **The port is always the URL's own** (after a machine ran out of TCP ports while these tests ran - its port 80 is
+  forwarded elsewhere; no connect to port 80 was found in this code or its tests, which always named a high port, but the
+  client DID fall back to 80 for a URL without one): `http://host:port/path` - a URL without a port is refused, redirects
+  are not followed, at most two requests are open at once (`kMaxConnections`); the test's server binds a port the
+  system picks (checked >= 1024) and the client is given that port.
+- **HTTPS**: the same request with WinHTTP's secure flag (`https://host[:port]/path`, port 443). Written; NOT run (no
+  server to run it against - nothing was published). Every request has timeouts (4 s to resolve, 4 s to connect, 8 s
+  to send, 15 s to receive); 127.0.0.1 / localhost never go through a proxy.
+- **No stall on the frame thread in any failure**: the frame thread no longer asks anything of a remote package's
+  folder (it asked `complete()` - two file-system questions a package a frame); it starts jobs, reads their state and
+  the retry clock. A job checks `place_fetch::cancel()` between files (shutdown waits for the request under way, at
+  most its timeouts). START-UP still fetches the remote's index before the level is made (its ground and roads are in
+  it): a server that does not answer costs start-up the connect timeout, then the cached index is used.
+
+**Tests**: the retry rule (the waits, the cap, the hopeless kind); the eviction rule (oldest first, never one in use,
+the same answer for equal ages); two steps over `file://` (the stand-in is under 2 KB and without the near model, the
+folder opens as a package, the rest comes, a second ask fetches nothing; version 2 in the index replaces version 1;
+a version the remote does not have leaves the old folder; a package the remote does not have is refused whole; a path
+slipped into an index line is not fetched); the cache on disk (four folders of 66 KB under a bound of 200 KB: the
+oldest goes; under a bound of 1 KB everything not in use goes; what went comes again); **http against a server of the
+test's own on 127.0.0.1** (the index; a 200 KB file byte for byte; a 404 named as such; a sidecar that answers 503
+twice - the package comes in at the third try, 2 s and 4 s later by the test's clock, with nothing half made in
+between; the stand-in's step does not ask for the near model; the server gone: "no answer" within the timeouts and the
+cached package still whole).
+
+**Run in the game** (one run, `VIBE_PLACE_REMOTE=http://127.0.0.1:18431`, a file server of the test's own on this
+machine that refused each manifest twice; 20 packages 40 - 60 km out, an empty cache; `build/trshot/planet2_http_0.png`):
+the index fetched at start-up; the camera carried 43 km out beside `bench_00000`; two fetches refused (HTTP 503: again
+in 2 s, then 4 s - the loader 0.8 us a frame meanwhile), the third brought the stand-in and small files (3.4 KB in four
+requests, 90 ms on a worker) and the far model was drawn 0.08 s later; the rest (11.4 KB) came in 5 ms and the near model
+after it. The loader 1.0 - 1.9 us a frame. A flaw seen: the step for the rest was started a second time (it found
+nothing to fetch). NOT run: https; eviction and a version change in the game (unit tests only); a server that hangs
+mid-answer.
 
 ### Step G: the server's level written again (2026-12-09, agent "pkgd")
 

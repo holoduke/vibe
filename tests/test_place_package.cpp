@@ -193,3 +193,80 @@ TEST_CASE("packages: a sidecar's lamp inside - all round, or a spot with its axi
     CHECK(!place_package::parse_lightin("lightin 0 0 0 1 spot 0 -1 0 10 20 x", L));
     CHECK(!place_package::parse_lightin("light 0 0 0", L));
 }
+
+// WHAT THE CHAPEL NEEDED OF THE FORMAT (2026-12-10): a material's `relief` / `ssdm` (a stone wall's depth - every
+// package's surfaces were flat), and a place that stands on the level's STORED heights (`ground stored blend <m>`:
+// its outline is levelled in the height map, nothing is laid over the formula; `at <x> stored <z>`: it stands there).
+TEST_CASE("packages: a material's relief, and a place on the level's stored heights", "[package][places]") {
+    place_package::Package p;
+    std::string err;
+    REQUIRE(place_package::parse("vibe-place 2\nid stone_hut\nversion 1\nstream main hut.mesh read 400 free 500\nlevel near draw main:*\n"
+                                 "material stone 1 0.9 0.9 0.8 tile 4.5 relief 0.75\nmaterial brick 43 1 1 1 ssdm 0.02\nmaterial paint -1 0.5 0.5 0.5\n", p, &err));
+    REQUIRE(p.material("stone") != nullptr);
+    CHECK(p.material("stone")->relief == 0.75f);
+    CHECK(p.material("stone")->ssdm == 0.0f);
+    CHECK(p.material("brick")->ssdm == 0.02f);
+    CHECK(p.material("paint")->relief == 0.0f);                    // not given: flat, as every package was
+    CHECK_FALSE(place_package::parse("vibe-place 2\nid a\nmaterial stone 1 1 1 1 relief 1.5\n", p, &err));      // a depth is 0 .. 1
+    CHECK_FALSE(place_package::parse("vibe-place 2\nid a\nmaterial stone 1 1 1 1 ssdm\n", p, &err));
+
+    places::Registry R;
+    REQUIRE(R.parse("place hut\n shape rect 30 110 50 124\n at 40 stored 117\n ground stored blend 9\nplace other\n shape rect 500 500 520 520\n at 510 12.5 510\n ground flat 12.5 blend 6\n", &err));
+    const places::Place* hut = R.find("hut");
+    REQUIRE(hut != nullptr);
+    CHECK(hut->has_at);
+    CHECK(hut->at_stored);
+    CHECK(hut->at.x == 40.0f);
+    CHECK(hut->at.z == 117.0f);
+    CHECK(hut->stored_blend == 9.0f);
+    CHECK(R.stamps().size() == 1);                                 // the note lays NO shape over the formula: only `other`'s terrace
+    CHECK(R.ground(77.0f, 40.0f, 117.0f) == 77.0f);                // ... the formula's ground there is as it was
+    const places::Place* other = R.find("other");
+    REQUIRE(other != nullptr);
+    CHECK_FALSE(other->at_stored);
+    CHECK(other->at.y == 12.5f);
+    CHECK(other->stored_blend == 0.0f);
+    places::Registry B;
+    CHECK_FALSE(B.parse("place a\n shape rect 0 0 1 1\n ground stored blend 0\n", &err));       // a blend is metres
+    CHECK_FALSE(B.parse("place a\n shape rect 0 0 1 1\n ground stored 9\n", &err));
+    CHECK_FALSE(B.parse("place a\n shape rect 0 0 1 1\n at 1 high 2\n", &err));                 // a height, or `stored`
+    CHECK_FALSE(B.parse("place a\n shape rect 0 0 1 1\n ground stored blend 9 west 3\n", &err));
+}
+
+// THE CHAPEL IS A PACKAGE (assets/places/chapel): its manifest reads, its stone has the relief the code gave it, its
+// place stands on the stored heights where the code's pad was, and its sidecar holds the colliders the code typed in.
+TEST_CASE("packages: the chapel is a place package on the home tile's stored heights", "[package][places]") {
+    place_package::Package p;
+    std::string err;
+    REQUIRE(place_package::load(VIBE_SOURCE_DIR "/assets/places/chapel", p, &err, true));
+    INFO(err);
+    CHECK(p.id == "chapel");
+    CHECK(p.streamed());
+    REQUIRE(p.levels.size() == 2);
+    REQUIRE(p.material("stone") != nullptr);
+    CHECK(p.material("stone")->relief == 0.75f);
+    CHECK(p.material("trim")->relief == 0.10f);
+    CHECK(p.material("floor")->relief == 0.30f);
+    CHECK(p.material("stone")->tex == 1);
+    CHECK(std::abs(p.material("stone")->tile - 1.0f / 0.22f) < 1e-4f);
+    CHECK(p.material("flame")->full);
+    // every group of its model has a material line
+    for (const game::MeshGroup& g : game::load_mesh_groups(VIBE_SOURCE_DIR "/assets/places/chapel/church.mesh")) { INFO(g.name); CHECK(p.material(g.name) != nullptr); }
+    places::Registry R;
+    REQUIRE(R.parse(place_package::level_text(p), &err));
+    const places::Place* pl = R.find("chapel");
+    REQUIRE(pl != nullptr);
+    CHECK(pl->at_stored);
+    CHECK(pl->stored_blend == 9.0f);
+    CHECK(pl->shape == places::Shape::Rect);
+    // (the pad the code cut: its middle (42.7, 118.8), half-sizes 9 x 5.5)
+    CHECK(std::abs(0.5f * (pl->a.x + pl->a.z) - 42.7f) < 1e-3f);
+    CHECK(std::abs(0.5f * (pl->a.y + pl->a.w) - 118.8f) < 1e-3f);
+    CHECK(std::abs(0.5f * (pl->a.z - pl->a.x) - 9.0f) < 1e-3f);
+    CHECK(std::abs(0.5f * (pl->a.w - pl->a.y) - 5.5f) < 1e-3f);
+    const res::Blob col = res::read("file:" VIBE_SOURCE_DIR "/assets/places/chapel/chapel.col");
+    REQUIRE(col.ok);
+    int boxes = 0;
+    for (size_t a = 0; a < col.text().size();) { if (col.text().compare(a, 4, "box ") == 0) ++boxes; const size_t e = col.text().find('\n', a); if (e == std::string_view::npos) break; a = e + 1; }
+    CHECK(boxes == 14);
+}

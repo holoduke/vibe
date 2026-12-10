@@ -1621,8 +1621,8 @@ void VulkanEngine::JeepState::prefetch_patch(VulkanEngine& E) {
     const glm::vec3 pos(best->st.body[3]);
     const glm::vec2 c = glm::round(glm::vec2(pos.x, pos.z) / 16.0f) * 16.0f;
     const int line = highway::on_line(pos.x, pos.z, pos.y);
-    if (pre.job.valid() && pre.c == c && pre.rev == region_ground_rev() && pre.line == line && pre.pads == E.drive_pads_.size()) return;     // (made already)
-    pre.c = c; pre.rev = region_ground_rev(); pre.line = line; pre.pads = E.drive_pads_.size();
+    if (pre.job.valid() && pre.c == c && pre.rev == region_ground_rev() && pre.line == line && pre.pads == E.drive_pads_.size() + size_t(E.pkg_lists_gen() << 20)) return;     // (made already)
+    pre.c = c; pre.rev = region_ground_rev(); pre.line = line; pre.pads = E.drive_pads_.size() + size_t(E.pkg_lists_gen() << 20);
     pre.job = std::async(std::launch::async, [c, wl = E.rt_.water_level, pads = E.drive_pads_, line]() {
         jobs::Background bg;
         JeepState::Patch P;

@@ -134,11 +134,12 @@ struct VulkanEngine::WorldDoors {
     std::vector<CastleMeshGpu> draw;    // this frame's parts
     std::vector<int> close_by;              // the doors that are drawn
     uint64_t sig = 0;
-    bool set_up = false, sounds = false, sounds_tried = false, tested = false;
+    bool set_up = false, hung = false, sounds = false, sounds_tried = false, tested = false;
     int look = -1;                      // the door the eye may use now
     int said = 0; double said_t = -100.0;         // 1 locked: the prompt says so for a moment
     int key_k = -1; double key_t = -100.0;        // the door the key was last pressed at (the log)
     double t = 0.0;
+    std::vector<std::string> late;      // (packages that arrived while the game runs: their designs' doors are hung at the next tick - wdoor_package_arrived)
 };
 
 // Once, at home: the kit and every door.
@@ -185,8 +186,9 @@ void VulkanEngine::wdoor_tick(float dt) {
             (part == "leaf" ? D.leaf_paint : D.frame_paint).push_back(mat == "paint" ? 1 : 0);
         }
         if (W.designs.empty() || tris == 0) { log::warnf("[doors] assets/doors/kit.mesh missing - no doors (blender -b --python tools/doors/make_doors.py)"); return; }
-        // THE DOORS: a file's lines, each carried to the world by `place` (a point of the model's frame -> the world) and `turn`
-        auto read = [&](const std::string& file, const std::string& who, int scheme, bool mirror, int turns, const glm::vec3& origin) {
+    }
+    // THE DOORS: a file's lines, each carried to the world by `place` (a point of the model's frame -> the world) and `turn`
+    auto read = [&](const std::string& file, const std::string& who, int scheme, bool mirror, int turns, const glm::vec3& origin) {
             FILE* f = std::fopen(file.c_str(), "r");
             if (!f) return 0;
             char line[512];
@@ -226,7 +228,9 @@ void VulkanEngine::wdoor_tick(float dt) {
             }
             std::fclose(f);
             return n;
-        };
+    };
+    if (!W.hung && !W.designs.empty()) {
+        W.hung = true;
         int total = 0;
         for (const Site& s : kSites) {
             glm::vec3 at = places::home().origin(s.place, s.at);
@@ -261,13 +265,35 @@ void VulkanEngine::wdoor_tick(float dt) {
             const std::vector<uint16_t> keys = server::unique_name_ids(names);
             for (size_t k = 0; k < keys.size() && k < SW.doors.size(); ++k) SW.doors[k].key = keys[k];
         }
-        log::infof("[doors] %d doors of %zu designs (%zu triangles in the kit)", total, W.designs.size() / 2, tris);
+        log::infof("[doors] %d doors of %zu designs", total, W.designs.size() / 2);
         if (std::getenv("VIBE_LOG_DOORS"))
             for (size_t k = 0; k < W.doors.size(); ++k) {
                 const WorldDoors::Door& D = W.doors[k];
                 log::infof("[doors] %zu: %s at (%.1f, %.1f, %.1f) yaw %.0f, %s, %.2f x %.2f m, flags %d", k, D.name.c_str(), double(D.mid.x), double(D.mid.y), double(D.mid.z),
                            double(glm::degrees(D.def.yaw)), D.def.kind == door::Kind::Swing ? "swings" : D.def.kind == door::Kind::Slide ? "slides" : "rolls", double(D.def.width), double(D.def.height), int(D.def.flags));
             }
+    }
+    // A PACKAGE THAT ARRIVED WHILE THE GAME RUNS (2026-12-10; package_stream.cpp tells when its sidecar is in): the doors
+    // of its designs are hung now, on every plot. NOTHING ON THE NETWORK IS RENUMBERED for them: a door's key on the wire
+    // is 12 bits of its name with the clashes settled over ALL names in sorted order (server/world.h unique_name_ids) -
+    // a name more could move a key that is in use. So a late door has NO key (0xFFFF: not told, not asked for): the host
+    // and a machine alone open and shut it; a client sees it shut. What a synchronised late door needs is the network's
+    // to give - docs/ARCHITECTURE.md "Late arrival: what the network must provide".
+    if (W.hung && !W.late.empty()) {
+        for (const std::string& id : W.late) {
+            bool have = false;
+            for (const auto& D : W.doors) have = have || D.name.rfind(id + " ", 0) == 0;
+            const place_package::Package* pkp = have ? nullptr : place_package::open(id);
+            const places::Place* pl = pkp ? places::home().find(pkp->id) : nullptr;
+            if (!pkp || pkp->plots.empty() || !pl || !pl->has_at) continue;
+            int n = 0;
+            for (const place_package::Plot& q : pkp->plots) {
+                const place_package::Design& D = pkp->designs[size_t(q.design)];
+                if (!D.doors.empty()) n += read(res::resolve(pkp->uri(D.doors)), pkp->id + " " + std::to_string(q.number), q.colours, q.mirror, q.turns, pl->at + q.at);
+            }
+            if (n) log::infof("[doors] %s arrived: %d doors hung on %zu plots - this machine's own (no key on the wire)", pkp->id.c_str(), n, pkp->plots.size());
+        }
+        W.late.clear();
     }
     if (W.doors.empty()) return;
     W.t += double(dt);
@@ -384,6 +410,13 @@ void VulkanEngine::wdoor_player_colliders(std::vector<collision::AABB>& out) con
     }
 }
 
+// A package that arrived while the game runs has its sidecar in (package_stream.cpp): its doors are hung at the next tick.
+void VulkanEngine::wdoor_package_arrived(const std::string& id) {
+    if (doors_off()) return;
+    if (!wdoors_) wdoors_ = new WorldDoors();
+    wdoors_->late.push_back(id);
+}
+
 // The key at the door the eye looks at.
 bool VulkanEngine::wdoor_use() {
     if (!wdoors_ || wdoors_->look < 0) return false;
@@ -392,7 +425,7 @@ bool VulkanEngine::wdoor_use() {
     const bool locked = (W.doors[k].def.flags & door::kLocked) != 0;
     if (net_ && net_->role() == net::Role::Client) {
         net::Event e{}; e.kind = net::Event::Door; e.from = net_->id(); e.to = k < srv_world().doors.size() ? srv_world().doors[k].key : 0xFFFFu;      // (by its key: world.h)
-        net_->send_event(e);
+        if (e.to != 0xFFFFu) net_->send_event(e);      // (a door hung late has no key on the wire: the host is not asked - wdoor_tick)
     } else srv().use_door(k);
     if (locked) { W.said = 1; W.said_t = W.t; }
     W.key_k = int(k); W.key_t = W.t;

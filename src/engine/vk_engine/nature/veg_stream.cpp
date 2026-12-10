@@ -31,6 +31,7 @@
 #include "engine/road_surface.h"
 #include "engine/airfield.h"
 #include "engine/ground_cover.h"
+#include "engine/garden.h"
 #include <cstring>
 
 #include <algorithm>
@@ -292,7 +293,35 @@ glm::dvec2 chart_to_key(const globe::Chart& C, const glm::dvec2& p) {
 std::atomic<uint64_t> g_gen_us{0};
 std::atomic<uint32_t> g_gen_n{0}, g_gen_dropped{0};
 
+// A FAR PLACE PACKAGE'S PLANTING (2026-12-10; wv_plants_set below): the plants of its sidecar's planter / pot / plant
+// lines, filed by cell in home coordinates as the woods are - so they stand in every chart, as the trees do. A whole
+// cell gets them behind its bushes (live with them: within the nearest level's reach).
+struct ExtraPlant { std::string owner; float lx, lz; VegInstance vi; };
+std::mutex g_extra_mu;
+std::unordered_map<CellKey, std::vector<ExtraPlant>, CellHash> g_extra;
+
+std::shared_ptr<CellData> generate_cell_woods(CellKey key, const VulkanEngine::WvState& S, bool lite);
 std::shared_ptr<CellData> generate_cell(CellKey key, const VulkanEngine::WvState& S, bool lite) {
+    auto out = generate_cell_woods(key, S, lite);
+    if (lite) return out;
+    std::vector<ExtraPlant> extra;
+    {
+        std::lock_guard<std::mutex> lk(g_extra_mu);
+        const auto it = g_extra.find(key);
+        if (it == g_extra.end()) return out;
+        extra = it->second;
+    }
+    const globe::Chart C = globe::current();
+    const glm::dvec2 k0(double(key.x) * double(kCell), double(key.z) * double(kCell));
+    for (const ExtraPlant& e : extra) {
+        const glm::dvec2 c = key_to_chart(C, k0 + glm::dvec2(double(e.lx), double(e.lz)));
+        VegInstance vi = e.vi;
+        vi.pos_scale.x = float(c.x); vi.pos_scale.z = float(c.y);
+        out->items.push_back(vi);
+    }
+    return out;
+}
+std::shared_ptr<CellData> generate_cell_woods(CellKey key, const VulkanEngine::WvState& S, bool lite) {
     auto out = std::make_shared<CellData>();
     out->lite = lite;
     // (x0, z0, and lx / lz below: home coordinates - what the cell is cut out of)
@@ -498,6 +527,34 @@ void VulkanEngine::record_nf_upload(VkCommandBuffer cmd, uint32_t slot) {
 
 void VulkanEngine::wv_nf_invalidate() { if (wv_) wv_->nf_valid = false; }
 
+// A far place package's planting (package_stream.cpp pkg_side_apply; `spots`: home coordinates): filed by cell, and the
+// cells it touches are made again. Again for the same owner = replaced; an empty list takes it away.
+void VulkanEngine::wv_plants_set(const std::string& owner, const std::vector<garden::Spot>& spots) {
+    glm::dvec2 lo(1e30), hi(-1e30);
+    {
+        std::lock_guard<std::mutex> lk(g_extra_mu);
+        for (auto it = g_extra.begin(); it != g_extra.end();) {
+            auto& v = it->second;
+            v.erase(std::remove_if(v.begin(), v.end(), [&](const ExtraPlant& e) { return e.owner == owner; }), v.end());
+            it = v.empty() ? g_extra.erase(it) : std::next(it);
+        }
+        for (const garden::Spot& s : spots) {
+            ExtraPlant e;
+            if (!garden_instance(s, e.vi)) continue;
+            // (its reach: a garden plant is seen as far as the bushes of its cell are live)
+            e.vi.rot_arch_phase.y = veglod::encode_reach(veglod::decode_arch(e.vi.rot_arch_phase.y), veglod::kCellReach[0] - veglod::kCellMargin);
+            const glm::dvec2 p(double(s.pos.x), double(s.pos.z));
+            const CellKey k{ int(std::floor(p.x / double(kCell))), int(std::floor(p.y / double(kCell))) };
+            e.owner = owner; e.lx = float(p.x - double(k.x) * double(kCell)); e.lz = float(p.y - double(k.z) * double(kCell));
+            g_extra[k].push_back(e);
+            lo = glm::min(lo, p); hi = glm::max(hi, p);
+        }
+    }
+    if (lo.x > hi.x) return;
+    const glm::dvec2 c = key_to_chart(globe::current(), 0.5 * (lo + hi));
+    wv_ground_changed(glm::vec2(c), float(0.5 * glm::length(hi - lo)) + 2.0f);
+}
+
 // The ground within `radius` of a chart position has changed (a region's height tile came,
 // went or was edited): the woods' cells there are made again, and whatever a generator has
 // under way is not used.
@@ -563,7 +620,7 @@ void VulkanEngine::wv_nf_poll() {
     // VIBE_TEST_NF_REBAKE=1: bake again every few seconds (the in-frame upload path, without having to move).
     { static const bool rb = std::getenv("VIBE_TEST_NF_REBAKE") != nullptr; if (rb && frame_number_ % 200 == 0) S.nf_valid = false; }
     // (a place's footprints came or went - engine/ground_cover.h: baked again; the old bake stays in use until the new one lands)
-    const bool cover_changed = S.nf_valid && S.nf_cover_serial != cover::home().serial() + cover::site().serial();
+    const bool cover_changed = S.nf_valid && S.nf_cover_serial != cover::home().serial() + cover::site().serial() + cover::carried().serial();
     if (S.nf_valid && !cover_changed && glm::distance(e2, S.nf_center) < 72.0f) return;
     const glm::vec2 c = glm::round(e2 / 64.0f) * 64.0f;
     S.nf_job_center = c;
@@ -581,15 +638,14 @@ void VulkanEngine::wv_nf_poll() {
             cut_boxes.push_back(glm::vec4(a.min.x - 0.35f, a.min.z - 0.35f, a.max.x + 0.35f, a.max.z + 0.35f));
         }
     }
-    // At home: what was built beyond the home tile (the pavilion by the launch pad).
-    if (globe::current().home)
+    // What was built beyond the home tile (the pavilion by the launch pad), and every place package's cuts: the
+    // CHART's list (package_stream.cpp pkg_lists_sync - home's own at home, the packages' carried into any chart).
         for (const glm::vec4& b : home_grass_cuts_)
             if (b.z > c.x - 300.0f && b.x < c.x + 300.0f && b.w > c.y - 300.0f && b.y < c.y + 300.0f) cut_boxes.push_back(b);
     // ... and where the grass is MOWN (home_grass_mown_: Shoreside's gardens and green). The alpha is 222 there
     // instead of 255: still "may grow" to everything that reads it (the threshold is at 64 - 191), and the turf
     // (tuft_place.comp `mown`) stands a third as high in it.
     std::vector<glm::vec4> mown_boxes;
-    if (globe::current().home)
         for (const glm::vec4& b : home_grass_mown_)
             if (b.z > c.x - 300.0f && b.x < c.x + 300.0f && b.w > c.y - 300.0f && b.y < c.y + 300.0f) mown_boxes.push_back(b);
     // ... and what is built on the ground to be walked on - a boardwalk, timber stairs, a deck: the footprints the
@@ -599,8 +655,9 @@ void VulkanEngine::wv_nf_poll() {
         static const bool off = std::getenv("VIBE_NO_DECK_CUT") != nullptr;      // VIBE_NO_DECK_CUT=1: grass grows through boardwalks and decks again (the footprints are not cut out of the near ground's bake: a before / after picture)
         const glm::vec2 lo = c - 258.0f, hi = c + 258.0f;
         if (globe::current().home && !off) cover::home().gather(lo, hi, decks);
+        if (!globe::current().home && !off) cover::carried().gather(lo, hi, decks);      // (the place packages' walks, carried into this chart)
         if (site_here() && !off) cover::site().gather(lo, hi, decks);
-        S.nf_cover_serial = cover::home().serial() + cover::site().serial();
+        S.nf_cover_serial = cover::home().serial() + cover::site().serial() + cover::carried().serial();
     }
     const globe::Ring hw_rg = globe::ring_now();
     const bool hw_cut = (globe::current().home || hw_rg.on) && highway::ready();

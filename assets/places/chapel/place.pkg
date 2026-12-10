@@ -1,0 +1,32 @@
+# THE CHAPEL below the castle - a place package (engine/place_package.h; a working copy: no checksums). It was code
+# until 2026-12-10 (game/level.cpp append_church: the model read at start-up, its materials a table, its colliders
+# typed in). It stands on the HOME TILE'S STORED HEIGHTS: its places file says `ground stored` (its pad is levelled in
+# the height map when that is made - vk_engine/places/world.cpp) and `at .. stored ..` (it stands on that ground).
+# Behaviour, hooked by the id in code: its graveyard (laid on the height map: game/level.cpp append_graveyard), its
+# candles' light and its lantern, the lawn kept off its floor, its door (assets/church/chapel.doors).
+# chapel_far.mesh: `vibe_placepack assets/places/chapel --far 420` (run again when church.mesh changes).
+vibe-place 2
+id chapel
+version 1
+places chapel.places
+col chapel.col
+stream far  chapel_far.mesh read 3000 free 3600
+stream main church.mesh read 480 free 620
+level near in 340 out 420 draw main:*
+level far draw far:*
+# materials: what append_church's table said. `relief`: the stone's depth (walls 0.75 - half as thick as the castle's -,
+# steps and plinth nearly flat, the worn flags 0.30); the others as the textures give it (1).
+material stone    1 0.95 0.92 0.86 tile 4.5454545 relief 0.75
+material trim     1 0.95 0.92 0.86 tile 4.5454545 relief 0.10
+material altar    1 0.95 0.92 0.86 tile 4.5454545 relief 0.10
+material floor    5 0.72 0.70 0.66 tile 2 relief 0.30
+material wax     -1 0.86 0.80 0.62
+material flame   -1 1.0 0.72 0.30 glow 4.0 2.2 0.7
+material stained 21 1.5 1.5 1.5 glow 0 0 0 relief 1
+material roof    17 0.22 0.17 0.13 tile 0.55 relief 1
+material tiles_a 20 1.25 0.62 0.48 tile 0.8 relief 1
+material tiles_b 20 0.95 0.50 0.42 tile 0.8 relief 1
+material tiles_c 20 1.05 0.80 0.55 tile 0.8 relief 1
+material wood    17 0.80 0.66 0.50 tile 0.55 relief 1
+material iron     3 0.16 0.16 0.17 tile 0.5 relief 1
+material glass   -1 0.035 0.05 0.08 own 0.030 0.022 0.010
