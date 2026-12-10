@@ -109,6 +109,13 @@ struct LightIn {
 
 // Add a light to this frame's list (cleared by VulkanEngine::light_list_fill once uploaded).
 void light_list_add(const LightIn& l);
+// A room's lamp (descriptors.cpp: a package's `lightin`, x kRoomLampPower) as a SPOT (2026-12-10, agent "mallnight";
+// place_package.h RoomLamp): the room lamp's white light, reach and law (lights.cpp lamp_light), with that axis and
+// cone - the cone is the lamp list's (light_list.glsl vl_at), nothing new in the shaders. No slot of the scene block
+// (the slots' readers - fog, grass, the ground's passes - have no cone).
+constexpr float kRoomSpotReach = 12.0f;     // (m: a room spot's reach - lights.cpp; mount one no higher than ~10 m over what it lights)
+constexpr float kRoomLampPower = 2.1f;      // (a room lamp's strength 1 -> its light; 3.0 bleached the white walls)
+void light_list_add_room_spot(glm::vec3 pos, float power, glm::vec3 dir, float cos_inner, float cos_outer);
 // The buffer (kFrameOverlap regions; made on first use) - the same as light_port_lamp_buffer().
 VkBuffer light_list_buffer(VmaAllocator a);
 void light_list_destroy(VmaAllocator a);

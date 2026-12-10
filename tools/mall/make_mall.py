@@ -168,9 +168,11 @@ def light_out(x, y, z):
     L.append((x, y, z))
 
 
-def light_in(x, y, z, k=0.8):
+def light_in(x, y, z, k=0.8, spot=None):
+    """A lamp inside (day and night). spot = (dx, dy, dz, inner, outer): a SPOT LAMP - its axis in this script's frame and
+    the half angles of its cone in degrees (place_package.h RoomLamp; 2026-12-10, agent "mallnight")."""
     if LOD or skip(): return
-    LIN.append((x, y, z, k))
+    LIN.append((x, y, z, k, spot))
 
 
 def rec(lst, *v):
@@ -632,7 +634,9 @@ with open(os.path.join(OUT, 'mall.col'), 'w') as f:
     f.write('gate %.3f %.3f %.3f\n' % (-PX, TOP, -77.5))
     for lo, hi in COL: f.write('box %.3f %.3f %.3f %.3f %.3f %.3f\n' % (-hi[0], lo[2], lo[1], -lo[0], hi[2], hi[1]))
     for p in L: f.write('light %.3f %.3f %.3f\n' % gp(p))
-    for p in LIN: f.write('lightin %.3f %.3f %.3f %.2f\n' % (gp(p) + (p[3],)))
+    for p in LIN:
+        s = '' if p[4] is None else ' spot %.4f %.4f %.4f %g %g' % (gn(p[4][:3]) + tuple(p[4][3:]))
+        f.write('lightin %.3f %.3f %.3f %.2f%s\n' % (gp(p) + (p[3], s)))
     for (x0, y0, x1, y1, top) in SH: f.write('shelter %.3f %.3f %.3f %.3f %.3f 1.5\n' % (-x1, y0, -x0, y1, top))       # (1.5 m of paving round a roof kept clear of snow)
     for (x0, y0, x1, y1, h) in PAD: f.write('pad %.3f %.3f %.3f %.3f %.3f %.3f\n' % (-x1, y0, -x0, y1, h, h))
     for (t,) in TXT: f.write(t + '\n')

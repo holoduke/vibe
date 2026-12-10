@@ -347,6 +347,17 @@ void light_reuse_destroy(VmaAllocator a) {
 }
 
 void light_list_add(const LightIn& l) { g_in.push_back(l); }
+void light_list_add_room_spot(glm::vec3 pos, float power, glm::vec3 dir, float cos_inner, float cos_outer) {
+    if (power <= 0.0f) return;
+    LightIn L = lamp_light(glm::vec4(pos, power), true, -1);
+    L.dir = dir; L.cos_outer = cos_outer; L.cos_inner = std::max(cos_inner, cos_outer + 1e-3f);
+    // A SPOT'S REACH (2026-12-10, mallnight round 2): 12 m, not the room lamp's 34. The light tree is a range query by
+    // reach (light_list.glsl): at 34 m every pixel of the shopping centre's concourse met all of its 72 spots - +0.8 to
+    // 1.0 ms. A spot lights what it is aimed at a few metres off; the law is the windowed inverse square from 8 m
+    // (falloff < 0: 1 / (1 + (d / 8)^2) x (1 - (d / 12)^4)^2) - at a ceiling's 7 m about what (1 - d / 34)^5 gave.
+    L.reach = kRoomSpotReach; L.falloff = -8.0f; L.size = 0.08f;
+    g_in.push_back(L);
+}
 bool light_list_old() { static const bool o = env_on("VIBE_OLD_LIGHTS"); return o; }
 bool light_tree_on() { static const bool t = !env_on("VIBE_NO_LIGHT_TREE"); return t && !light_list_old(); }
 

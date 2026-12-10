@@ -9580,6 +9580,48 @@ blender -b --python tools/mall/make_mall.py        ->  mall.mesh, mall_in.mesh +
 - **New asset files** (the package folder ships whole): `assets/places/mall/tex/` (granite, granite_h, atlas, atlas_h),
   `mall.kit`, `mall.shelf`, `mall_in.2.mesh`; sources `tools/mall/src_img/`.
 
+### Kestrel Court at night: spot lamps, a black granite that takes light, why the floor mirrors nothing at night (2026-12-10, agent "mallnight")
+
+The owner (same round): "fancy black granite that is reflective ... well thought interior lighting". By day good; at night
+the floor was pure black - no pools of light, hardly a reflection of the lit shop windows (`mallnight_r1_4`, `_5`, `_6`).
+- **Spot lamps in the place package format** (`engine/place_package.h RoomLamp`, `parse_lightin`; test `[package]`): a
+  sidecar's `lightin x y z [strength] [spot dx dy dz <inner> <outer>]` - the axis and the cone's half angles in degrees.
+  `package_stream.cpp` keeps axis and cones beside each room lamp (a plot's turned with the plot); `pkg_stream_room_lights`
+  hands a spot straight to the lamp list (`state/lights.h light_list_add_room_spot`: the room lamp's white light x
+  `kRoomLampPower` 2.1, with the axis and cones, reach `kRoomSpotReach` 12 m, the windowed inverse square from 8 m) instead
+  of a slot of the scene block. **No shader changed**: the lamp list always had spots (`light_list.glsl vl_at` - the cone
+  is part of the light's value, so the shadow ray, the lamps' shadow filter's unshadowed / blocked split, `vl_weight` /
+  `light_vis_pick` and the light tree's cone bounds all see it; the car beams and pad floodlights use it). Without the
+  list's pick (`VIBE_OLD_LIGHTS`, `lp_lamp_pick` off) a spot goes into the slots as an all-round lamp, as before; the slots'
+  readers (froxel fog, grass, the ground's passes) never see spots. **Rule: a spot's reach is 12 m** - the light tree is a
+  range query by reach; at the room lamp's 34 m every pixel of the concourse met all 72 spots (+0.8 - 1.0 ms). Mount a
+  spot no higher than ~10 m over what it lights.
+- **The centre's lights** (`tools/mall/mall_inside.py`, `make_mall.py light_in(.., spot=)`): 36 soffit spots (every other
+  downlight, the two rows staggered, half angles 6 / 14 degrees, tipped 8 degrees onto the walk), 10 spots under the
+  vault's rib crowns down the middle (6 / 12), 10 narrow accent spots from the vault's curbs onto the opposite shops'
+  fascias (6 / 12); in the atrium four onto 'Updraft' (8 / 14) and twelve floor spots by the slat walls (6 / 14). The old
+  all-round lamps there are a low fill (galleria 1.0 -> 0.3, atrium 1.2 / 1.0 -> 0.5 / 0.4). Round 1's 12 / 24-degree
+  cones overlapped into an even grey carpet at 4.9 m spacing.
+- **The granite** (`make_mall_tex.py`, `-- --only granite` makes it alone): base sRGB 0.085 -> 0.14 (linear ~0.02), the
+  feldspar speckle a little stronger, the joints 0.06. (Round 1's 0.225 / linear 0.045 read as grey stone by day.)
+- **Why the floor mirrors nothing at night - the engine's, not the centre's** (for the lighting owner): the lighting pass's
+  reflection ray (`deferred_lighting.frag`, "Ray-traced glossy reflections") lights what it hits with the sky's ambient and
+  the sun only (`refl = halb * hl`) - no lamps, no `own` / `night room` light, and no glow: the materials table has an
+  emissive column but every mesh part is written with zero (`rt.cpp write_instance(.., glm::vec3(0.0f), false, ..)`), and
+  self-lit parts (`emissive.a > 0.5`: signs, lamp lenses) and glass (-3) are not in the ray-tracing structure at all. So at
+  night a ray from the granite into a shop window goes through the glass and finds the shop's goods lit by a black sky.
+  The screen march (`lp_screen_march`, last frame's lit picture) would catch what is on screen, but it is off in the
+  owner's settings and reaches only `clamp(cam_dist * 0.5, 4, 40)` m. Nothing in the package's data can change that.
+- **Seen** (RTX 4080, the owner's settings, 1280 x 720 window, `VIBE_TEST_TOD_JUMP=6000:22` for the night views; views
+  2 galleria by day, 4 galleria at 22:00, 5 the floor by a shop at night, 6 the atrium at night; `mallnight_r1_*` before,
+  `_r2_*` round 1, `_r3_*` round 2): by day the floor is black polished stone mirroring the fronts and the vault, as before;
+  at night separate pools of light run down the galleria in a rhythm (`_r3_4`, `_r3_5`). In the atrium the floor pools are
+  faint (`_r3_6`); the sculpture is lit. The floor still mirrors almost nothing at night (above).
+- **Cost** (`gpu-passes` sum, median of a view's ~34 lines, before -> round 2; round 2 was built on a newer main, with the
+  navigation round): galleria by day 7.66 -> 7.99 ms, at night 7.78 -> 8.18, the floor view 8.65 -> 9.31, the atrium at
+  night 7.65 -> 8.31, the atrium from its side 8.83 -> 9.83. The galleria within 0.5 ms; the atrium's views 0.7 - 1.0 over
+  (`deferred_lighting_main` +0.5 - 0.8) - not taken apart (the two builds differ by more than this work).
+
 ## Places as data: the place package format (2026-12-09, agent "pkg")
 
 The owner: "Are all these locations part of our engine streaming core? We should not have hardcoded stuff in our
@@ -9597,7 +9639,7 @@ A package is a folder `assets/places/<id>/` (shipped), `cache:places/<id>/` (fet
 | `place.pkg` | the manifest: what the package holds, what is drawn at which distance, its materials | below |
 | `<x>.places` | **the ground**: the place's outline, what it asks of the rules round it (`clear rocks 10`), where its model stands (`at`), and the shapes it lays over the procedural terrain (`ground flat / slope / sink`, `woods`) | `engine/world_places.h`; home coordinates |
 | `<x>.mesh` | models: groups `mesh <set>.<material>[@<metres>] <triangles>` then corners `x y z nx ny nz u v`, from the place's `at` (x east, y up, z south) | `game/level.h load_mesh_groups` |
-| `<x>.col` | the sidecar, from the place's `at`: `box x0 y0 z0 x1 y1 z1` (solid), `light x y z` (a lamp at night), `lightin x y z [strength]` (a lamp inside, day and night), `shelter x0 z0 x1 z1 top [clear]` (a roof: no rain or snow under it), `pad x0 z0 x1 z1 h0 h1` (paving cars drive and stand on), `bay x y z yaw toward` (a parking bay; `toward` 0 the far rows .. 1 by the doors), `nograss x0 z0 x1 z1`, `planter` / `pot` / `plant` (`engine/garden.h`), `deck` (a walk: `engine/ground_cover.h`), `zone <set> x0 y0 z0 x1 y1 z1 <m>` (that set's groups are drawn only within <m> of that box). Lines it does not know are skipped (a script may write notes: `building`, `gate`) | |
+| `<x>.col` | the sidecar, from the place's `at`: `box x0 y0 z0 x1 y1 z1` (solid), `light x y z` (a lamp at night), `lightin x y z [strength] [spot dx dy dz inner outer]` (a lamp inside, day and night; `spot`: a spot lamp - its axis and the half angles of its cone in degrees, `place_package.h RoomLamp`, since 2026-12-10), `shelter x0 z0 x1 z1 top [clear]` (a roof: no rain or snow under it), `pad x0 z0 x1 z1 h0 h1` (paving cars drive and stand on), `bay x y z yaw toward` (a parking bay; `toward` 0 the far rows .. 1 by the doors), `nograss x0 z0 x1 z1`, `planter` / `pot` / `plant` (`engine/garden.h`), `deck` (a walk: `engine/ground_cover.h`), `zone <set> x0 y0 z0 x1 y1 z1 <m>` (that set's groups are drawn only within <m> of that box). Lines it does not know are skipped (a script may write notes: `building`, `gate`) | |
 | `<x>.roads` | its roads into the network: `road <name>`, `width <m>`, `leave <x> <z>` (the main road's point nearest this: a T), `via <x> <z>` .., `arrive <x> <y> <z>` (the gate, at that height), `end <m>` (paving takes over there, that wide) | `engine/place_roads.h`; home coordinates |
 | `<x>.nav` | where people sit, stand and walk (kept; a package's people need an NPC site, see "not data yet") | |
 

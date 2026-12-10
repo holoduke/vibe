@@ -10,6 +10,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include "test_tmp.h"
 
+#include <cmath>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -170,4 +171,25 @@ TEST_CASE("resources: asset: finds the shipped files, file: and plain paths are 
     CHECK(v == 0xcbf29ce484222325ull);
     CHECK(res::fnv1a64("", 0) == 14695981039346656037ull);
     CHECK(res::fnv1a64("a", 1) == 0xaf63dc4c8601ec8cull);      // (the published test vector)
+}
+
+TEST_CASE("packages: a sidecar's lamp inside - all round, or a spot with its axis and cone", "[package]") {
+    place_package::RoomLamp L;
+    REQUIRE(place_package::parse_lightin("lightin 1 2 3", L));
+    CHECK(L.pos == glm::vec3(1.0f, 2.0f, 3.0f)); CHECK(L.strength == 0.8f); CHECK(!L.spot());
+    REQUIRE(place_package::parse_lightin("lightin 1 2 3 1.5", L));
+    CHECK(L.strength == 1.5f); CHECK(!L.spot());
+    REQUIRE(place_package::parse_lightin("lightin -4 7.4 35 2.0 spot 0 -2 0 10 25", L));
+    CHECK(L.spot()); CHECK(L.strength == 2.0f);
+    CHECK(L.dir.y == -1.0f);                                         // (made unit)
+    CHECK(std::abs(L.cos_inner - std::cos(glm::radians(10.0f))) < 1e-5f);
+    CHECK(std::abs(L.cos_outer - std::cos(glm::radians(25.0f))) < 1e-5f);
+    CHECK(L.cos_inner > L.cos_outer);
+    // refused: a spot aimed nowhere, inner over outer, a cone of 90 degrees or more, a `spot` half written, junk after it
+    CHECK(!place_package::parse_lightin("lightin 0 0 0 1 spot 0 0 0 10 20", L));
+    CHECK(!place_package::parse_lightin("lightin 0 0 0 1 spot 0 -1 0 30 20", L));
+    CHECK(!place_package::parse_lightin("lightin 0 0 0 1 spot 0 -1 0 10 90", L));
+    CHECK(!place_package::parse_lightin("lightin 0 0 0 1 spot 0 -1 0", L));
+    CHECK(!place_package::parse_lightin("lightin 0 0 0 1 spot 0 -1 0 10 20 x", L));
+    CHECK(!place_package::parse_lightin("light 0 0 0", L));
 }

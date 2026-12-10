@@ -4,6 +4,7 @@
 
 #include "engine/log.h"
 
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -391,6 +392,27 @@ std::string level_text(const Package& p) {
 }
 
 // Whether a hook's value names this package: a list of ids with commas, or `all` / `1`.
+bool parse_lightin(std::string_view line_v, RoomLamp& out) {
+    const std::string line(line_v);
+    RoomLamp L;
+    int n = 0;
+    if (std::sscanf(line.c_str(), "lightin %f %f %f%n", &L.pos.x, &L.pos.y, &L.pos.z, &n) != 3) return false;
+    const char* r = line.c_str() + n;
+    float k = 0.0f; int m = 0;
+    if (std::sscanf(r, " %f%n", &k, &m) == 1) { r += m; if (k > 0.0f) L.strength = k; }
+    glm::vec3 d; float ai = 0.0f, ao = 0.0f; m = 0;
+    if (std::sscanf(r, " spot %f %f %f %f %f%n", &d.x, &d.y, &d.z, &ai, &ao, &m) == 5 && m > 0) {
+        r += m;
+        if (glm::dot(d, d) < 1e-6f || !(ai > 0.0f) || ai > ao || !(ao < 90.0f)) return false;
+        L.dir = glm::normalize(d);
+        L.cos_inner = std::cos(glm::radians(ai)); L.cos_outer = std::cos(glm::radians(ao));
+    }
+    while (*r == ' ' || *r == '\t' || *r == '\r') ++r;
+    if (*r != '\0' && *r != '#') return false;      // (anything else after the numbers: a mistake - `spot` half written)
+    out = L;
+    return true;
+}
+
 bool hook_names(const char* value, std::string_view id) {
     if (!value || !*value) return false;
     std::string_view s(value);

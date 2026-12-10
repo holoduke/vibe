@@ -1,7 +1,7 @@
 # The shopping centre's two textures (Kestrel Court; texture slots kTexMall + 0 and + 1, world_textures.cpp):
 #   "C:\Program Files\Blender Foundation\Blender 5.3\blender.exe" -b --python tools/mall/make_mall_tex.py
 # Output (assets/places/mall/tex/ - inside the package's folder, so a release ships them with it):
-#   granite.png + granite_h.png   2048 x 2048: polished BLACK GRANITE, four 1.2 m tiles (2 x 2) with their 2 mm joints, so
+#   granite.png + granite_h.png   2048 x 2048: polished BLACK GRANITE (linear ~0.02), four 1.2 m tiles (2 x 2) with their 2 mm joints, so
 #                                 the floor's uv (material tile 2.4) repeats every 2.4 m and neighbouring tiles differ;
 #                                 painted from periodic noise (seamless by construction): a near-black ground, grey
 #                                 feldspar specks, a few white quartz grains, faint pale veins, a little tone per tile.
@@ -68,9 +68,13 @@ def periodic_noise(n, scale_px, seed):
 
 def granite():
     n = 2048
-    base = np.full((n, n), 0.085, np.float32)                           # sRGB-ish: near black
+    # DEEP CHARCOAL, NOT BLACK (2026-12-10, agent "mallnight"): the ground was sRGB 0.085 (linear 0.008) - so dark that it
+    # took no lamp's light: at night the floor was pure black, a mirror and nothing else. Now sRGB ~0.15 (linear ~0.02,
+    # with the specks; 0.045 read as grey stone by day - round 2): pools of the spot lamps read on it and it still reads as black granite (a
+    # polished "absolute black" measures about that), its fine light speckle a little stronger so it reads as stone.
+    base = np.full((n, n), 0.14, np.float32)                            # sRGB: black with a charcoal depth
     cloud = periodic_noise(n, 90.0, 1) * 0.5 + periodic_noise(n, 30.0, 2) * 0.3
-    base += 0.012 * cloud
+    base += 0.018 * cloud
     fine = periodic_noise(n, 2.2, 3)
     mid = periodic_noise(n, 5.0, 4)
     felds = np.clip((fine * 0.6 + mid * 0.6 - 1.05) * 0.6, 0, 1)        # grey feldspar specks
@@ -79,7 +83,7 @@ def granite():
     # faint veins: thin lines where a warped noise crosses zero
     w = periodic_noise(n, 520.0, 7) + 0.10 * periodic_noise(n, 60.0, 8)
     vein = np.exp(-(w / 0.012) ** 2) * np.clip(periodic_noise(n, 300.0, 9) * 0.9 + 0.1, 0, 1)
-    g = base + 0.16 * felds + 0.55 * quartz + 0.30 * mica + 0.035 * vein
+    g = base + 0.20 * felds + 0.50 * quartz + 0.30 * mica + 0.04 * vein
     # a little tone per tile (four 1.2 m tiles), the joints between them (2 mm: 3 px)
     yy, xx = np.mgrid[0:n, 0:n]
     tile = (xx >= n // 2).astype(np.int32) + 2 * (yy >= n // 2).astype(np.int32)
@@ -91,7 +95,7 @@ def granite():
     for c in (0, n // 2):
         for d in (-1, 0, 1):
             for arr in (rgb, ):
-                arr[(c + d) % n, :, :] = 0.035; arr[:, (c + d) % n, :] = 0.035
+                arr[(c + d) % n, :, :] = 0.06; arr[:, (c + d) % n, :] = 0.06
             h[(c + d) % n, :] = 0.2; h[:, (c + d) % n] = 0.2
         for d in (-2, 2):                                                # the tile's eased edge
             h[(c + d) % n, :] = np.minimum(h[(c + d) % n, :], 0.55); h[:, (c + d) % n] = np.minimum(h[:, (c + d) % n], 0.55)
@@ -298,6 +302,8 @@ def atlas():
     save('atlas', np.clip(C, 0, 1), np.clip(HM, 0, 1))
 
 
-granite()
-atlas()
+# `-- --only granite`: the granite alone (the atlas is left as it is)
+_only = sys.argv[sys.argv.index('--only') + 1] if '--only' in sys.argv else ''
+if _only in ('', 'granite'): granite()
+if _only in ('', 'atlas'): atlas()
 log('done')

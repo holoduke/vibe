@@ -786,6 +786,29 @@ def galleria():
         for k in range(36):
             x = -CX + 1.22 + k * 2.44
             for yy in ((CY0 + VY0) / 2, (VY1 + CY1) / 2): downlight(x, yy, CEIL - 0.001, 0.07)
+        # SPOTS THAT POOL LIGHT ON THE GRANITE (2026-12-10, agent "mallnight"; the owner: "well thought interior
+        # lighting" - at night the floor was a black mirror, the all-round lamps lit it evenly or not at all). Every
+        # other downlight of the soffits is a spot, the two rows staggered (the south row's even ones, the north row's
+        # odd ones): a pool every 4.9 m along each side, zig-zag down the walk, each tipped 8 degrees off the shop front
+        # so its pool lies on the walk. Full within 6 degrees, gone at 14 (round 2: 12 / 24 overlapped into an even carpet): a pool ~3.5 m
+        # across, apart from the next one (12 m reach: state/lights.h kRoomSpotReach).
+        for k in range(36):
+            x = -CX + 1.22 + k * 2.44
+            if k % 2 == 0: light_in(x, (CY0 + VY0) / 2, CEIL - 0.05, 2.4, (0.0, 0.14, -1.0, 6, 14))
+            else:          light_in(x, (VY1 + CY1) / 2, CEIL - 0.05, 2.4, (0.0, -0.14, -1.0, 6, 14))
+        # ... and down the walk's middle a spot under the crown of every other rib (x = +-2, 10, 18, 26, 34), between
+        # the soffits' pools: a third line of light on the floor
+        for x in (-34.0, -26.0, -18.0, -10.0, -2.0, 2.0, 10.0, 18.0, 26.0, 34.0):
+            downlight(x, 35.0, VZ + 1.92, 0.06)
+            light_in(x, 35.0, VZ + 1.88, 8.0, (0.0, 0.0, -1.0, 6, 12))
+        # ACCENT on every shop's fascia and the head of its window: a narrow spot on the vault's curb ACROSS the walk
+        # (hidden in the cove's ledge), aimed at the middle of the name - the fronts are lit as a gallery's walls are
+        for (a, b) in UNITS_S:
+            xm = (a + b) / 2
+            light_in(xm, VY1 + 0.15, CEIL + 0.15, 2.0, (0.0, (CY0 + 0.17) - (VY1 + 0.15), 4.8 - (CEIL + 0.15), 6, 12))
+        for (a, b) in UNITS_N:
+            xm = (a + b) / 2
+            light_in(xm, VY0 - 0.15, CEIL + 0.15, 2.0, (0.0, (CY1 - 0.17) - (VY0 - 0.15), 4.8 - (CEIL + 0.15), 6, 12))
         # THE COVE: a ledge along each curb, a strip of light on it washing up the vault
         for (y, sg) in ((VY0, 1), (VY1, -1)):
             box('wall_w@120', (-VX, min(y, y + sg * 0.3), CEIL - 0.12), (VX, max(y, y + sg * 0.3), CEIL), bottom=True)
@@ -896,7 +919,15 @@ def atrium():
         for r in (2.87,):
             sx, sy = fx + r * math.cos(b), fy + r * math.sin(b)
             rec(NAV, 'seat bench %.3f %.3f %.3f %.4f' % (-sx, FL + 0.45, sy, gyaw(math.cos(b), math.sin(b))))
-    light_in(fx, fy, 5.5, 1.2); light_in(fx, fy - 9.0, 6.0, 1.0)
+    light_in(fx, fy, 5.5, 0.5); light_in(fx, fy - 9.0, 6.0, 0.4)      # (2026-12-10: a fill - the spots below light the floor and 'Updraft')
+    # SPOTS (2026-12-10, agent "mallnight"): four narrow ones from the coffers onto 'Updraft' (aimed at its middle, 2.4 m
+    # up: the steel lit from four sides, its shadow-free sphere a highlight), and a row of floor spots down each slat
+    # wall - every other coffer downlight at x = +-7 - pooling on the granite beside the oak
+    for (sx, sy) in ((-6.0, fy - 4.0), (6.0, fy - 4.0), (-6.0, fy + 4.0), (6.0, fy + 4.0)):
+        light_in(sx, sy, HALL_C - 0.05, 1.6, (fx - sx, fy - sy, FL + 2.4 - (HALL_C - 0.05), 8, 14))
+    for x in (-HALL + 1.0, HALL - 1.0):
+        for y in [BY0 + 1.0 + k * 4.0 for k in range(6)]:
+            light_in(x, y, HALL_C - 0.05, 2.2, (0.0, 0.0, -1.0, 6, 14))
 
 
 def concourse_furniture():
@@ -932,7 +963,7 @@ def concourse_furniture():
             put_at('bronze@60', b, cx, 38.9 if cx < 0 else 31.1, FL)
             collide((cx - 0.21, (38.9 if cx < 0 else 31.1) - 0.21, 0), (cx + 0.21, (38.9 if cx < 0 else 31.1) + 0.21, FL + 0.9))
     for k in range(12):
-        light_in(-38.5 + k * 7.0 + 3.5, 35.0, 6.6, 1.0)      # (every 7 m: the galleria at night was dark between them)
+        light_in(-38.5 + k * 7.0 + 3.5, 35.0, 6.6, 0.3)      # (every 7 m: the galleria at night was dark between them; 2026-12-10: 0.3 - a low fill between the spots' pools, galleria())
 
 
 # ------------------------------------------------------------------ shop fronts

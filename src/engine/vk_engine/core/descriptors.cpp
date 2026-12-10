@@ -887,7 +887,7 @@ void VulkanEngine::update_scene_ubo() {
                 }
                 std::sort(af.begin(), af.end(), [&e](const glm::vec4& x, const glm::vec4& y) { return glm::distance(e, glm::vec3(x)) < glm::distance(e, glm::vec3(y)); });
             }
-            const float kRoom = 2.1f;      // (3.0 bleached the white walls)
+            const float kRoom = kRoomLampPower;      // (state/lights.h; 3.0 bleached the white walls)
             uint32_t white = 0u;
             if (light_port_pick_on(rt_.lp_lamp_pick)) {
                 const size_t ns = std::min<size_t>(af.size(), 6);

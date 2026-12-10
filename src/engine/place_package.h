@@ -89,7 +89,7 @@
 //                                the pavilion, the station, the tower's lobby, the hospital - 2026-12-10)
 // A sidecar's `zone <set> x0 y0 z0 x1 y1 z1 <m>`: the groups of that set are drawn (and traced) only within <m> of that box
 // (out again 15 % beyond) - a room's small things behind its glass, a forecourt's from further.
-// A streamed package's sidecar also takes: `lightin`, `bay`, `nograss x0 z0 x1 z1`, `planter` / `pot` / `plant`
+// A streamed package's sidecar also takes: `lightin` (with `spot ..`: a spot lamp - RoomLamp below), `bay`, `nograss x0 z0 x1 z1`, `planter` / `pot` / `plant`
 // (garden.h), and a sixth number on `shelter` (metres of paving round it kept clear of snow).
 //   file <path> <bytes> <fnv1a64>
 //                                a file of the package with its size and checksum (resource.h fnv1a64, 16 hex digits).
@@ -202,6 +202,23 @@ struct Package {
     const Material* material(std::string_view name) const;
     std::vector<std::string> named_files() const;      // every file the manifest names (not counting `file` lines)
 };
+
+// A SIDECAR'S LAMP INSIDE (2026-12-10, agent "mallnight"; the owner: the shopping centre's black granite showed no
+// pools of light at night - an all-round lamp lights a floor evenly):
+//   lightin <x> <y> <z> [<strength>] [spot <dx> <dy> <dz> <inner> <outer>]
+// `spot`: a SPOT LAMP - its axis (any length, made unit) and the half angles of its cone in degrees: full within
+// <inner>, nothing beyond <outer> (0 < inner <= outer < 90). The lamp list's spot law (light_list.glsl vl_at: a
+// smoothstep of the cosine between the two) applies it to the lamp's light before anything else - its shadow ray, the
+// lamps' shadow filter's split, the pick's weight and the light tree's cones all see the coned light. Without `spot`
+// the lamp shines all round, as before. A malformed `spot` refuses the line (false): a lamp aimed nowhere is a mistake.
+struct RoomLamp {
+    glm::vec3 pos{0.0f};
+    float     strength = 0.8f;                       // (no number, or <= 0: 0.8)
+    glm::vec3 dir{0.0f, -1.0f, 0.0f};                // the spot's axis (unit)
+    float     cos_inner = 1.0f, cos_outer = -2.0f;   // cos of the half angles; cos_outer < -1: all round
+    bool spot() const { return cos_outer >= -1.0f; }
+};
+bool parse_lightin(std::string_view line, RoomLamp& out);
 
 // The manifest's text -> a package (false, and why with its line, when a line is not understood).
 bool parse(std::string_view text, Package& out, std::string* error = nullptr);
