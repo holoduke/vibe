@@ -141,7 +141,18 @@ void dl_sun_trace(DlSurf S, float ndl_raw, out float shadow, out vec3 sun_tint) 
         // breadth toward it (a body's copy met from behind there is carried through, as on every person's pixel).
         // (hair, 9, since 2026-12-09 "hair2": its multiple scattering reaches past the shell's terminator as well -
         //  people_light.glsl people_hair_sun)
-        if ((material_id == 4 || material_id == 9) && ndl_raw <= 0.04) origin = wp_safe + N * 0.02 + L * 0.25;
+        // THE HARD EDGE DOWN THE NOSE (2026-12-10). From N.L 0.04 up the ray started at the skin - and where the sun grazes the
+        // skin (the far side of the nose's ridge, the cheek turning away, a jaw) it meets the body's coarse traced copy, whose
+        // flat faces stand out of the drawn skin there: shade from a facet's edge on, while the wrapped diffuse is still at
+        // 0.2 - 0.45 of its full strength - a ruled line down the middle of a face lit from the side, on one side of it the
+        // sun, on the other nothing. Between N.L 0.04 and 0.32 skin now asks either question, picked per pixel and frame by
+        // how far it is turned from the sun (all "does the sun reach the person" at 0.04, all "from the skin" at 0.32): the
+        // temporal filter and the skin's blur make a soft terminator of it; a nose's shadow on a cheek that faces the sun
+        // stays as sharp as it was. (Hair keeps its one switch.)
+        {
+            float band_p = material_id == 4 ? 1.0 - smoothstep(0.04, 0.32, ndl_raw) : (material_id == 9 && ndl_raw <= 0.04 ? 1.0 : 0.0);
+            if (band_p > 0.0 && (band_p >= 1.0 || rand(seed_stable + uvec3(7u, 131u, 29u)) < band_p)) origin = wp_safe + N * 0.02 + L * 0.25;
+        }
         g_rq_body_faces = pfx;      // (a person's pixel: bodies' copies count by their faces - dl_rays.glsl)
         float base_softness = scene.rt_params.x;
         float kBlockerCone = base_softness * 4.0;

@@ -1931,7 +1931,14 @@ void dl_main() {
     }
     // An eye (material 10): the lids and the corners hold back the sky and its reflection
     // (people.glsl people_eye: the occlusion in gbuffer1.b).
-    if (material_id == 10) { spec_ambient *= eye_ao; ambient_term *= eye_ao; }
+    // PEOPLE-12 (2026-12-10, "black eyes in the shade"): an eye sits in its socket, where the fine occlusion and the capsules
+    // leave 0.3 - 0.5 - squared like a crease of skin, times the lids' own (eye_ao): 5 - 10 % of the place's light on the white
+    // of an eye, a black hole in a shaded face. A globe is wet and translucent - light from the cheek, the nose and the lids
+    // goes into it and round: its occlusion counts once and never under 0.55.
+    if (material_id == 10) {
+        spec_ambient *= eye_ao;
+        ambient_term = diff_albedo * (1.0 - F_env) * ambient_combined * (mix(0.55, 1.0, ao) * eye_ao);
+    }
     // The mouth's inside (17, people.glsl people_in_mouth): only what comes in through the lips - the sky's light and
     // its reflection (twice: the reflection needs the open sky in one direction)
     if (material_id == 17) { spec_ambient *= eye_ao * eye_ao; ambient_term *= eye_ao; }
@@ -2346,7 +2353,9 @@ void dl_main() {
             //  KEEP IN STEP: the cosine of the surface without its grain as the light gets low)
             if (road_mesh) pndl = max(road_graze_ndl(dot(N, ld), dot(road_nm, ld), cam_dist), 0.0);      // (road_sheen.glsl: the ground's own rule)
             // (skin: its diffuse reaches past the terminator - people_skin_wrap - so the band just behind it is lit too)
-            bool skin_band = material_id == 4 && pndl_raw <= 0.04;
+            // (2026-12-10: ... and up to N.L 0.32 by a per-pixel pick, as for the sun - dl_vis.glsl THE HARD EDGE DOWN THE NOSE)
+            bool skin_band = material_id == 4 && (pndl_raw <= 0.04 ||
+                             vl_ign(gl_FragCoord.xy, scene.rt_flags.w * 13, 37.0 + float(s) * 3.0) < 1.0 - smoothstep(0.04, 0.32, pndl_raw));
             if (pndl <= 0.0 && !(material_id == 4 && pndl_raw > -0.2)) continue;
             vec3 lpos = Lr.pos_reach.xyz;
             vec3 to = lpos - world_pos;
@@ -2570,7 +2579,11 @@ void dl_main() {
             // lamps above and in front of the face - one soft spot there, as bright as the light around.
             vec3  key = normalize(vec3(0.0, 0.85, 0.0) + Vv * 0.55);
             float c = pow(max(dot(reflect(-Vv, N), key), 0.0), 220.0);
-            lit += vec3(c) * (3.0 * amb_l + 0.02) * eye_ao;
+            // (2026-12-10, PEOPLE-12: ... as bright as the brighter of the flat light and the bounce - under a roof the bounce off
+            //  the sunlit ground outside is what a wet eye shows - and round it a faint, broad sheen of the same in the sky's tint)
+            float eye_l = max(amb_l, dot(gi_indirect, kYp));
+            float c2 = pow(max(dot(reflect(-Vv, N), key), 0.0), 10.0);
+            lit += (vec3(c) * (3.0 * eye_l + 0.02) + sky_tint * (c2 * 0.15 * eye_l)) * eye_ao;
         } else {
             // PEOPLE-6: THE EDGE. Skin, cloth and hair are lit along their outline by what is behind and
             // above them (the fine hairs and fibres there scatter it forward): the light of the place, and
