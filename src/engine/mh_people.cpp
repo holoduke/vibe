@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdlib>
 #include <sstream>
 
 namespace vibe::mhp {
@@ -263,6 +264,101 @@ void extra_rows(const Rig& rig, std::span<const glm::mat3> R, std::span<const gl
         r[1] = glm::vec4(Re[0][1], Re[1][1], Re[2][1], T.y);
         r[2] = glm::vec4(Re[0][2], Re[1][2], Re[2][2], T.z);
     }
+}
+
+}  // namespace vibe::mhp
+
+// ---- WHO IS SEEN WHERE IN WHAT (mh_people.h "Ctx"; assets/people_mh/wear.txt)
+namespace vibe::mhp {
+
+namespace { const struct { const char* name; uint32_t bit; } kCtx[] = { { "beach", kCtxBeach }, { "bar", kCtxBar }, { "street", kCtxStreet },
+                                                                      { "office", kCtxOffice }, { "tech", kCtxTech }, { "shop", kCtxShop } }; }
+
+uint32_t ctx_bit(std::string_view word) {
+    for (const auto& c : kCtx) if (word == c.name) return c.bit;
+    return 0;
+}
+
+const char* ctx_name(uint32_t ctx) {
+    for (const auto& c : kCtx) if (ctx == c.bit) return c.name;
+    return "none";
+}
+
+void parse_wear(std::string_view text, std::span<const std::string> names, std::span<const Rig> rigs, std::span<const bool> ok, Wardrobe& out) {
+    out = Wardrobe{};
+    std::istringstream in{ std::string(text) };
+    std::string line;
+    int n = 0;
+    while (std::getline(in, line)) {
+        ++n;
+        if (const size_t c = line.find('#'); c != std::string::npos) line.resize(c);
+        std::istringstream l(line);
+        std::string w, ctx, who, fit;
+        if (!(l >> w)) continue;
+        auto fault = [&](const std::string& why) { out.faults.push_back("line " + std::to_string(n) + ": " + why); };
+        if (w != "wear") { fault("unknown word '" + w + "'"); continue; }
+        if (!(l >> ctx >> who >> fit)) { fault("wear <context> <who> <outfit|own>"); continue; }
+        Wear r;
+        r.ctx = ctx_bit(ctx);
+        if (!r.ctx) { fault("unknown context '" + ctx + "'"); continue; }
+        for (size_t k = 0; k < names.size() && k < rigs.size(); ++k) if (names[k] == who) { r.id = int(k); break; }
+        if (r.id < 0) { fault("nobody of the cast is called '" + who + "'"); continue; }
+        if (size_t(r.id) >= ok.size() || !ok[size_t(r.id)] || !rigs[size_t(r.id)].ok) { fault(who + " is not loaded"); continue; }
+        const Outfits& o = rigs[size_t(r.id)].outfits;
+        if (fit != "own") {
+            r.outfit = -1;
+            for (size_t i = 0; i < o.more.size(); ++i) if (o.more[i].name == fit) { r.outfit = int(i) + 1; break; }
+            if (r.outfit < 0) { fault(who + " has no outfit '" + fit + "'"); continue; }
+            if (o.more[size_t(r.outfit) - 1].weight <= 0.0f) { fault(who + "'s outfit '" + fit + "' has no files"); continue; }
+        }
+        bool bad = false;
+        for (std::string f; l >> f;) {
+            const int slot = f == "top" ? 0 : f == "bottom" ? 1 : f == "third" ? 2 : -1;
+            if (slot >= 0) {
+                glm::vec3 c;
+                if (!(l >> c.r >> c.g >> c.b)) { bad = true; break; }
+                r.tint[slot] = glm::clamp(c, glm::vec3(0.0f), glm::vec3(1.0f)); r.has_tint[slot] = true;
+            } else if (f == "bands") {
+                std::string b; l >> b;
+                r.bands = b == "medic" ? 1 : b == "worker" ? 2 : 0;
+                if (!r.bands) { bad = true; break; }
+            } else {
+                char* end = nullptr;
+                const float x = std::strtof(f.c_str(), &end);
+                if (end == f.c_str() || *end) { bad = true; break; }
+                r.weight = std::max(x, 0.0f);
+            }
+        }
+        if (bad) { fault("bad words after the outfit"); continue; }
+        if (r.weight <= 0.0f) continue;
+        out.ruled |= r.ctx;
+        out.rows.push_back(r);
+    }
+}
+
+int pick_wear(const Wardrobe& w, std::span<const Rig> rigs, uint32_t ctx, bool female, uint32_t h) {
+    if (!(w.ruled & ctx)) return -1;
+    for (int pass = 0; pass < 2; ++pass) {          // (the sex asked; then the other - the cast decides)
+        const bool sex = pass == 0 ? female : !female;
+        uint32_t total = 0;
+        for (const Wear& r : w.rows) if (r.ctx == ctx && size_t(r.id) < rigs.size() && rigs[size_t(r.id)].female == sex) total += uint32_t(r.weight * 64.0f + 0.5f);
+        if (!total) continue;
+        uint32_t x = h % total;
+        for (size_t i = 0; i < w.rows.size(); ++i) {
+            const Wear& r = w.rows[i];
+            if (r.ctx != ctx || size_t(r.id) >= rigs.size() || rigs[size_t(r.id)].female != sex) continue;
+            const uint32_t s = uint32_t(r.weight * 64.0f + 0.5f);
+            if (x < s) return int(i);
+            x -= s;
+        }
+    }
+    return -1;
+}
+
+bool wear_allows(const Wardrobe& w, uint32_t ctx, int id, int outfit) {
+    if (!(w.ruled & ctx)) return true;
+    for (const Wear& r : w.rows) if (r.ctx == ctx && r.id == id && r.outfit == outfit) return true;
+    return false;
 }
 
 }  // namespace vibe::mhp

@@ -1,0 +1,94 @@
+# THE DRESS RULES: who of the cast is seen where, in which of his outfits (engine/mh_people.h Ctx, parse_wear / pick_wear;
+# docs/ARCHITECTURE.md "The dress rules"). Written by hand - NOT the cook's: it is about the game's places, not about a body.
+#   wear <context> <who> <outfit|own> [<weight>] [top r g b] [bottom r g b] [third r g b] [bands worker|medic]
+# context: beach (the beach by day)  bar (the beach bar's evening guests)  street (civilians anywhere else: the service
+# station, the shopping centre, Shoreside, visitors)  office  tech (technicians and ground crews)  shop (the shops' staff).
+# A context with rows is ruled by them alone: somebody seen there is one of its rows, by a hash of the person and the weights,
+# of his sex (of the other when the context has none of it). own = the outfit the identity was made in; a colour (linear)
+# replaces the outfit's own colour lists; bands = the reflective tape (worker: and the third colour is the hard hat's).
+# A row that names nobody of the cast or an outfit without files is left out and said in the log ([castcheck]).
+# Soldiers, the garrison off duty, the beach's staff, paramedics, quarry workers and the police are not here: their
+# identities and uniforms are the jobs' (player_body.cpp people_look).
+
+# ---- the beach by day: swimwear, flip-flops or running shoes at most - nobody in long sleeves, trousers or trainers
+wear beach lena bikini 2
+wear beach tessa bikini 2
+wear beach mila bikini 2
+wear beach sofia bikini 2
+wear beach elin bikini 2
+wear beach nina bikini 2
+wear beach kaia bikini 1
+wear beach celeste own 1.5
+wear beach asha own 1
+wear beach tessa own 0.6
+wear beach mila own 0.4
+wear beach sofia own 0.4
+wear beach elin own 0.4
+wear beach nina own 0.4
+wear beach mateo own 2.5
+wear beach isaiah own 2
+wear beach trey own 1.5
+wear beach kelvin own 0.7
+
+# ---- the beach bar's evening guests: the summer dresses, shirts, jeans - nobody bare-chested or in a bikini
+wear bar mila sundress 2
+wear bar sofia sundress 2
+wear bar elin sundress 2
+wear bar nina sundress 2
+wear bar kaia sundress 1
+wear bar woman own 1
+wear bar jelena own 1
+wear bar sanne own 0.7
+wear bar zuri shirt 0.7
+wear bar lena own 0.6
+wear bar mateo shirt 2.5
+wear bar man own 1.5
+wear bar oscar own 1
+wear bar dominic own 1
+wear bar walter shirt_rolled 1
+wear bar victor own 0.7
+
+# ---- the street, the shopping centre, the service station, Shoreside: everyday clothes - no vests over shorts and flip-flops
+wear street woman own 2
+wear street jelena own 2
+wear street grace own 1.5
+wear street vivian own 1.5
+wear street etta own 1.5
+wear street sanne own 1.5
+wear street zuri shirt 1
+wear street man own 2
+wear street oscar own 2
+wear street victor own 1.5
+wear street dominic own 1.5
+wear street walter own 1
+wear street walter shirt_rolled 1
+wear street jurgen own 1
+wear street orlando own 1
+
+# ---- the offices
+wear office vivian own 2
+wear office grace own 2
+wear office jelena own 1
+wear office woman own 1
+wear office dominic own 2
+wear office walter shirt_rolled 2
+wear office walter own 1
+wear office man own 0.7
+
+# ---- technicians (the launch pad's crew, the airfield's ground crews): work clothes - the worker's outfit in overall blue or
+# grey with the reflective bands and a white or yellow hard hat (the women: worker_f); cargo trousers, a hoodie and boots.
+wear tech orlando worker 1 top 0.060 0.110 0.220 bottom 0.045 0.080 0.160 third 0.800 0.800 0.780 bands worker
+wear tech orlando worker 1 top 0.200 0.210 0.220 bottom 0.060 0.065 0.075 third 0.820 0.620 0.040 bands worker
+wear tech victor worker 1 top 0.060 0.110 0.220 bottom 0.045 0.080 0.160 third 0.820 0.620 0.040 bands worker
+wear tech victor worker 1 top 0.200 0.210 0.220 bottom 0.060 0.065 0.075 third 0.800 0.800 0.780 bands worker
+wear tech jurgen own 1.2
+wear tech etta worker_f 1 top 0.060 0.110 0.220 bottom 0.045 0.080 0.160 third 0.800 0.800 0.780 bands worker
+wear tech etta worker_f 1 top 0.200 0.210 0.220 bottom 0.060 0.065 0.075 third 0.820 0.620 0.040 bands worker
+wear tech sanne worker_f 1 top 0.060 0.110 0.220 bottom 0.045 0.080 0.160 third 0.820 0.620 0.040 bands worker
+wear tech sanne worker_f 1 top 0.200 0.210 0.220 bottom 0.060 0.065 0.075 third 0.800 0.800 0.780 bands worker
+
+# ---- the shops' staff (the tills, the food court, the checkouts): the fitted shirt in the centre's teal over dark trousers
+wear shop walter shirt_rolled 1 top 0.020 0.200 0.220 bottom 0.030 0.030 0.040
+wear shop cole_off shirt 1 top 0.020 0.200 0.220 bottom 0.030 0.030 0.040
+wear shop harper_off shirt 1 top 0.020 0.200 0.220 bottom 0.030 0.030 0.040
+wear shop zuri shirt 1 top 0.020 0.200 0.220 bottom 0.030 0.030 0.040

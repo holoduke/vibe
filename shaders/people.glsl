@@ -373,7 +373,14 @@ vec3 people_mh_surface(int region, vec2 uv, int base, inout vec3 N, vec3 pgu, ve
         g_people_spec = nm.a;
         N = people_tangent_normal(nm.rg, N, pgu, pgv, 1.0);
         N = people_mh_micro(uv, N, pgu, pgv, pdu1, pdu2);
-        return c.rgb;
+        // THE DARKEST SKIN (2026-12-10, agent "castfix"; the owner's tour: "a walking beach woman is near BLACK in full sun"). Three
+        // of the cast's skin tiles (zuri, mikel, kaia: the darkest preset) have a base colour of 0.04 / 0.013 / 0.008 linear - made
+        // for a skin shader whose scattering and sheen give most of what the eye sees of very dark skin; lit here as a surface it
+        // is a silhouette in the sun and nothing in the shade (the other tiles: 0.09 .. 0.42). The colour is lifted where it is
+        // darker than skin is: x 2.2 at luminance 0.02 and under, nothing from 0.12 up (monotonic; the hue kept). Lighter tiles
+        // are untouched but for their creases and nostrils.
+        float sl = dot(c.rgb, vec3(0.2126, 0.7152, 0.0722));
+        return c.rgb * mix(2.2, 1.0, smoothstep(0.02, 0.12, sl));
     }
     // THE WARDROBE'S SECOND PAGE (2026-12-09, agent cast2): a file's wardrobe v counts in the atlas' WIDTH (8192 texels = 1), so the
     // atlas can grow downward past its first square (make_mh_people.py WAT_H) without a single file cooked again: v is

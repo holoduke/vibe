@@ -150,6 +150,10 @@ inline bool is_police(uint8_t look) { return dress_of(look) == Dress::Garrison &
 // as before: no protocol change (an older build draws him as the garrison off duty).
 constexpr uint8_t kLookPilot = 0x80;
 inline bool is_pilot(uint8_t look) { return dress_of(look) == Dress::Garrison && (look & kLookPolice) == kLookPilot; }
+// THE SHOPS' STAFF (2026-12-10, agent "castfix"; the owner's tour: "clerks and food-court staff have no staff clothes"): Dress::Office
+// with the same two bits set (dressed() gives them to a Clerk and to no other office person). The renderer draws the staff outfit
+// (engine/mh_people.h kCtxShop). The byte goes over the wire as before: no protocol change.
+inline bool is_shop_staff(uint8_t look) { return dress_of(look) == Dress::Office && (look & kLookPolice) == kLookPolice; }
 // THE DRIVER A CAR'S VIEW STANDS FOR (2026-12-10, agent "cops"; the owner: "some police men are dressed as civilians"): who is
 // drawn at a car's wheel when the NPC engine has no person of his own there is made from the CAR's look byte - random bits, so a
 // police car's driver came out as the garrison off duty, in civilian clothes, nearly always. A police car's driver is an officer

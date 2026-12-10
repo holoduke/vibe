@@ -7,6 +7,9 @@
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <cmath>
+#include <fstream>
+#include <sstream>
+#include <string>
 #include <vector>
 
 using namespace vibe;
@@ -275,4 +278,101 @@ TEST_CASE("mh people: uniforms and scenes - outfits for a job, outfits for a pla
     }
     ok[0] = false;
     CHECK(mhp::pick_uniform(cast, ok, mhp::kMedic, false, 3).id == -1);
+}
+
+TEST_CASE("mh people: the dress rules - who is seen where in what", "[mhpeople]") {
+    // (2026-12-10, agent castfix: assets/people_mh/wear.txt - a context's rows alone decide who is seen there and in which outfit)
+    std::vector<mhp::Rig> cast(4);
+    for (mhp::Rig& r : cast) r.ok = true;
+    cast[1].female = true; cast[3].female = true;
+    const std::string names[4] = { "mateo", "mila", "orlando", "sanne" };
+    bool ok[4] = { true, true, true, true };
+    REQUIRE(mhp::parse_outfits("mhoutfits 1\nown 1\noutfit shirt 1\n", cast[0].outfits));
+    REQUIRE(mhp::parse_outfits("mhoutfits 1\nown 1\noutfit bikini 2 at day\noutfit sundress 1 at bar\noutfit gone 1\n", cast[1].outfits));
+    cast[1].outfits.more[2].weight = 0.0f;            // (its files are missing: init_people)
+    REQUIRE(mhp::parse_outfits("mhoutfits 1\nown 1\noutfit worker 1 for worker\n", cast[2].outfits));
+    mhp::Wardrobe w;
+    mhp::parse_wear("# the rules\n"
+                    "wear beach mila bikini 2\n"
+                    "wear beach mateo own\n"
+                    "wear bar mila sundress\n"
+                    "wear bar mateo shirt 3   # a comment\n"
+                    "wear tech orlando worker 1 top 0.1 0.2 0.3 third 0.8 0.8 0.7 bands worker\n"
+                    "wear beach nobody own\n"            // (names nobody)
+                    "wear beach mila gone\n"             // (an outfit without files)
+                    "wear moon mila own\n"               // (no such context)
+                    "wear beach sanne own 0\n",          // (weight 0: never - no fault)
+                    names, cast, ok, w);
+    CHECK(w.rows.size() == 5);
+    CHECK(w.faults.size() == 3);
+    CHECK(w.ruled == (mhp::kCtxBeach | mhp::kCtxBar | mhp::kCtxTech));
+    for (uint32_t h = 0; h < 4096; h += 5) {
+        // the beach by day: she in the bikini, he as he was made - never her long sleeves (sanne is not in the rows)
+        const int f = mhp::pick_wear(w, cast, mhp::kCtxBeach, true, h), m = mhp::pick_wear(w, cast, mhp::kCtxBeach, false, h);
+        REQUIRE(f >= 0); REQUIRE(m >= 0);
+        CHECK(w.rows[size_t(f)].id == 1); CHECK(w.rows[size_t(f)].outfit == 1);
+        CHECK(w.rows[size_t(m)].id == 0); CHECK(w.rows[size_t(m)].outfit == 0);
+        // the bar at night: the dress, the shirt
+        const int bf = mhp::pick_wear(w, cast, mhp::kCtxBar, true, h), bm = mhp::pick_wear(w, cast, mhp::kCtxBar, false, h);
+        CHECK(w.rows[size_t(bf)].outfit == 2);
+        CHECK(w.rows[size_t(bm)].outfit == 1);
+        // a woman technician: the cast has no woman in work clothes - the man
+        const int t = mhp::pick_wear(w, cast, mhp::kCtxTech, true, h);
+        REQUIRE(t >= 0);
+        CHECK(w.rows[size_t(t)].id == 2);
+        CHECK(w.rows[size_t(t)].bands == 2);
+        CHECK(w.rows[size_t(t)].has_tint[0]); CHECK_FALSE(w.rows[size_t(t)].has_tint[1]); CHECK(w.rows[size_t(t)].has_tint[2]);
+        CHECK(mhp::pick_wear(w, cast, mhp::kCtxStreet, true, h) == -1);      // (no rows: as before)
+        CHECK(mhp::pick_wear(w, cast, mhp::kCtxBeach, true, h) == f);        // (the same for the same hash)
+    }
+    CHECK(mhp::wear_allows(w, mhp::kCtxBeach, 1, 1));
+    CHECK_FALSE(mhp::wear_allows(w, mhp::kCtxBeach, 1, 0));               // (her own top and shorts: not on the beach's list)
+    CHECK_FALSE(mhp::wear_allows(w, mhp::kCtxBeach, 3, 0));
+    CHECK(mhp::wear_allows(w, mhp::kCtxStreet, 3, 0));                    // (a context without rows allows what the places allow)
+    CHECK(mhp::ctx_bit("shop") == mhp::kCtxShop);
+    CHECK(std::string(mhp::ctx_name(mhp::kCtxBar)) == "bar");
+}
+
+TEST_CASE("mh people: the repo's dress rules name only the cast and its outfits", "[mhpeople]") {
+    // (assets/people_mh/wear.txt against cast.txt and each mh_<who>.outfits: a row that names nobody or an outfit nobody has
+    //  is a typing fault found here, not in a picture)
+    auto slurp = [](const std::string& p) { std::ifstream f(p, std::ios::binary); std::stringstream s; s << f.rdbuf(); return s.str(); };
+    std::string dir = "assets/people_mh/";
+    if (slurp(dir + "cast.txt").empty()) dir = "../assets/people_mh/";
+    const std::string cast_txt = slurp(dir + "cast.txt"), wear_txt = slurp(dir + "wear.txt");
+    if (cast_txt.empty() || wear_txt.empty()) { WARN("assets/people_mh not found from the tests' folder - skipped"); return; }
+    const size_t n_ids = size_t(mhp::kMaxIds);
+    std::vector<std::string> names(n_ids);
+    std::vector<mhp::Rig> cast(n_ids);
+    bool ok[mhp::kMaxIds] = {};
+    std::istringstream in(cast_txt);
+    for (std::string line; std::getline(in, line);) {
+        std::istringstream l(line);
+        std::string w, name; int id = -1;
+        if (!(l >> w >> id >> name) || w != "mh" || id < 0 || id >= mhp::kMaxIds) continue;
+        const std::string rig = slurp(dir + "mh_" + name + ".rig");
+        if (rig.empty() || !mhp::parse_rig(rig, cast[size_t(id)])) continue;
+        names[size_t(id)] = name; ok[size_t(id)] = true;
+        const std::string fits = slurp(dir + "mh_" + name + ".outfits");
+        if (!fits.empty()) mhp::parse_outfits(fits, cast[size_t(id)].outfits);
+    }
+    mhp::Wardrobe w;
+    mhp::parse_wear(wear_txt, names, cast, ok, w);
+    for (const std::string& f : w.faults) FAIL_CHECK("wear.txt " << f);
+    CHECK(w.ruled == (mhp::kCtxBeach | mhp::kCtxBar | mhp::kCtxStreet | mhp::kCtxOffice | mhp::kCtxTech | mhp::kCtxShop));
+    // every context has somebody of both sexes
+    for (uint32_t c : { mhp::kCtxBeach, mhp::kCtxBar, mhp::kCtxStreet, mhp::kCtxOffice, mhp::kCtxTech, mhp::kCtxShop }) {
+        int n[2] = {};
+        for (const mhp::Wear& r : w.rows) if (r.ctx == c) ++n[cast[size_t(r.id)].female ? 1 : 0];
+        INFO(mhp::ctx_name(c));
+        CHECK(n[0] >= 2); CHECK(n[1] >= 2);
+    }
+    for (const mhp::Wear& r : w.rows) {
+        if (r.outfit <= 0) continue;
+        const mhp::Outfit& o = cast[size_t(r.id)].outfits.more[size_t(r.outfit) - 1];
+        INFO(names[size_t(r.id)] << " " << o.name);
+        if (o.at == mhp::kAtDay) CHECK(r.ctx == mhp::kCtxBeach);          // (a bikini only on the beach by day)
+        if (o.at == mhp::kAtBar) CHECK(r.ctx == mhp::kCtxBar);            // (a summer dress only at the bar)
+        if (o.places) CHECK(r.ctx == mhp::kCtxTech);                      // (a job's uniform: only the worker's, as a technician's work clothes)
+    }
 }

@@ -11914,3 +11914,69 @@ the cast's new brows in the game on anybody but Nadia (texture sheet only); fair
   again, nobody takes one (`Place::user = kSeatKept`); they are let go when the talk ends or he walks on. The one he
   talks to stays on his own stool. The host's only (a client's guests are the host's); the step aside of the talk's
   start stays for whoever stands there.
+
+## The dress rules: who is seen where in what; the cast's self-check (2026-12-10, agent "castfix")
+A review tour (pictures `build/trshot/tour_*`) found people who did not fit their place: a woman on a sunbed in long sleeves and
+trainers, shoppers and an airbase technician in vests and shorts, the bar's evening guests bare-chested, clerks in anybody's
+clothes, nobody at the hospital, a pad technician in a T-shirt - and people near black in full sun.
+- **Why the clothes were wrong.** An identity's `places` (its rig) say where its FACE belongs; what it wears there was its first
+  outfit, whatever that is (sanne: long sleeves, yoga trousers, trainers - "beach"; tessa: a vest, shorts, flip-flops - "civil";
+  mateo: bare-chested in shorts - worn at the bar at night, his shirt only by the weights). A place with nobody of the sex fell
+  back to a civilian (a woman technician: tessa at the airbase's gate). Scenes (`at day|bar`) only added outfits, they kept
+  nothing out.
+- **THE DRESS RULES** (`engine/mh_people.h` `Ctx`, `Wear`, `parse_wear`, `pick_wear`, `wear_allows`; `player_body.cpp people_look`
+  "THE DRESS RULES"; the table **`assets/people_mh/wear.txt`**, written by hand - not the cook's, the cook never touches it).
+  A CONTEXT is where somebody is seen: `beach` (the beach's guests by day), `bar` (its evening guests and the DJ - bit 3 of the
+  look byte), `street` (Dress::Civilian: the service station, the shopping centre, Shoreside, visitors), `office`, `tech`
+  (Dress::Technician: the pad's and the airfield's crews), `shop` (the shops' staff). A row lists an (identity, outfit) pair seen
+  there: `wear <context> <who> <outfit|own> [<weight>] [top r g b] [bottom r g b] [third r g b] [bands worker|medic]`. A context
+  with rows is ruled by them ALONE: the person is one row, by a hash of the person and the weights, of his sex - of the other
+  when the context has none of it. A
+  row's colours replace the outfit's own lists (the staff shirt's teal, a technician's overall blue), `bands` lays the reflective
+  tape (and makes the third colour the hard hat's). A context without rows is as before (places, weights, scenes). Soldiers,
+  the garrison off duty, the beach's staff, paramedics, quarry workers and the police are the jobs', not the table's. No file
+  is cooked for it: the staff outfit is the made fitted shirt (`shirt`, `shirt_rolled`) recoloured, the technicians' work
+  clothes the worker's outfit (`worker`, the women's `worker_f`) in blue or grey. The pick is a look (the same on every machine with the same folder): NO
+  protocol change.
+- **The shops' staff** (`npc/npc.h is_shop_staff`, `npc_impl.h dressed`): a Clerk is Dress::Office with bits 7 and 3 of the look
+  both set, as the police are on Dress::Garrison; no other office person has both (dressed() clears bit 3). The byte goes over
+  the wire as before.
+- **The hospital's staff** (`assets/hospital/people.nav`, written by hand; `npc_world.cpp` adds it as the LAST site, so everybody
+  else keeps his number): the hospital had no people of its own - paramedics only with an ambulance on a call. Six "group" spots
+  in two groups on the walkway under the emergency entrance's canopy (the kerb between the wall and the bollards, clear of the
+  ambulances' ways), `dress medic` (npc.cpp: a site's people all in Dress::Medic, as `dress worker`) - drawn in the paramedics'
+  uniform of the cast. `set_make_room` (the traffic making room for paramedics at work) now takes only the ambulances' own
+  paramedics (the views from `npc::kMaxViews` on), not everybody in that dress. A shot person's successor keeps the site's dress
+  (a quarry worker's came back in plain clothes).
+- **THE DARKEST SKIN** (`shaders/people.glsl people_mh_surface`). Three skin tiles (zuri, mikel, kaia: the darkest preset) have a
+  base colour of 0.04 / 0.013 / 0.008 linear (measured from the atlas: tile means 0.22 / 0.12 / 0.08 sRGB against 0.31 - 0.70
+  for every other) - made for a skin shader whose scattering and sheen give most of what the eye sees of very dark skin. Lit as
+  a surface she was a silhouette in the sun ("near black and bald": her hair, black twists close to the head, could not be told
+  from her skin) and nothing in the shade. The skin's colour is lifted where it is darker than skin is: x 2.2 at luminance 0.02
+  and under, nothing from 0.12 up, the hue kept. NOT a missing or mis-indexed tile: `cast.txt`'s third column, the atlas' rows
+  (8192 x 9216 = 36 tiles, 35 used) and the wardrobe's v scale were checked - all right.
+- **THE SELF-CHECK** (`player_body.cpp` init_people "THE CAST'S AUDIT", `people_check`; log tag `[castcheck]`). At start-up, once:
+  an identity whose body / head / rig is missing, a missing level of a body, a head, hair or an outfit, an outfit without files,
+  a skin tile past the atlas' tiles (the PNG's header), every line of wear.txt that names nobody of the cast or an outfit he has
+  not got; then one line with the count and the rows per context. In a test run (`VIBE_TEST_VIEWS`, `VIBE_NPC_CAM`,
+  `VIBE_NPC_CAM_AT`, `VIBE_TEST_HOLD`) or with `VIBE_LOG_CAST=1`, every person DRAWN is looked at once: a line for the old
+  MakeHuman body although the MetaHumans are on, a MetaHuman's look on another build's body (the outfit's files missing: a
+  MakeHuman body with a skin tile's number as its skin tone - black), an (identity, outfit) pair the rules do not list for where
+  he is seen; and a running count. `VIBE_LOG_CAST=2`: a line for everybody (who wears what where); `=0` off. One set lookup a
+  person a frame while on.
+- **The player's stubble** (`tools/character/make_mh_people.py`, game.json `"stubble": <0..1>`, default 0.55 as before): the hero's
+  face in the bar talk's close-up was dark and blotchy round the jaw - his "short stubble" groom was painted as 55 % of the skin
+  in the hair's colour with the full speckle, a beard's shadow from the sideburns to the neck (his tile was a copy of orlando's
+  but for the hair). 0.26 for him (under 0.4 the speckle is evened too). Only his skin tile changes (`skin_hero_c/n.npy`) and
+  with it the two skin atlases.
+- **Tests**: `[mhpeople]` the table's parse, pick and faults; the repo's `wear.txt` against `cast.txt` and every `.outfits`
+  (no row names nobody, a bikini only on the beach, a dress only at the bar, both sexes in every context);
+  `[npc][police]` a clerk is shop staff and nobody else is.
+- **Not this work's** (the people's lighting, `people_light.glsl` / `deferred_lighting.frag`): hair two-toned by the sun - the
+  strand lobes and the scattering term (`people_hair_multi`: colour^0.75 x 0.35, `people_hair_sun`) are added only on the sun's
+  side of the head, the shaded side has the plain colour in the place's light: mid-brown hair (0.075 / 0.032 / 0.007) reads
+  straw-blond from the sun's side and dark brown from the other; people in shade under canopies dark (the same skin colours
+  that are right in the sun).
+- **Open**: the technicians' and the staff's outfits are recolours, not garments of their own (no polo, no coverall, no name
+  badge); four staff faces, five technicians; the hospital's staff stand outside only; the bob
+  hair's inner cards show under the chin from below (a card set made for strands).

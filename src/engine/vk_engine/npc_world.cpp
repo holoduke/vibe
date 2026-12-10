@@ -1078,6 +1078,14 @@ void VulkanEngine::npc_tick(float dt) {
                 const glm::vec3 at = places::home().origin("mall", glm::vec3(0.0f));
                 if (nav.empty() || at == glm::vec3(0.0f) || !npc_->add_site(nav, at)) log::warnf("[npc] the shopping centre's nav (pkg:mall/mall.nav) missing - nobody there");
             }
+            // THE HOSPITAL'S STAFF (2026-12-10, agent "castfix"; the owner's tour: "hospital walkers are civilians, no medic"): the
+            // hospital had no people of its own - paramedics only with an ambulance on a call. assets/hospital/people.nav (written by
+            // hand): two groups on the walkway under the emergency entrance's canopy, "dress medic". After the shopping centre:
+            // everybody before keeps his number. VIBE_NO_HOSPITAL=1: none.
+            if (!std::getenv("VIBE_NO_HOSPITAL") && place_package::record("hospital")) {
+                const glm::vec3 at = places::home().origin("hospital", glm::vec3(0.0f));
+                if (at == glm::vec3(0.0f) || !npc_->add_site("assets/hospital/people.nav", at)) log::warnf("[npc] assets/hospital/people.nav missing - no staff at the hospital");
+            }
         }
         // The soldiers' run: from the launch pad along the coast road (on its edge, the side the
         // castle lane leaves it) and up the lane to the castle's car park - and back.
@@ -1207,7 +1215,8 @@ void VulkanEngine::npc_tick(float dt) {
             }
             npc_->set_bodies(bodies);
             std::vector<glm::vec3> room;
-            for (const npc::View& v : npc_views_) if (v.kind == npc::Kind::Person && !v.hidden && npc::dress_of(v.look) == npc::Dress::Medic) room.push_back(v.pos);
+            // (the ambulances' paramedics - medic_views: from npc::kMaxViews on - not the hospital's own staff, who wear the same uniform)
+            for (size_t vi = size_t(npc::kMaxViews); vi < npc_views_.size(); ++vi) { const npc::View& v = npc_views_[vi]; if (v.kind == npc::Kind::Person && !v.hidden && npc::dress_of(v.look) == npc::Dress::Medic) room.push_back(v.pos); }
             npc_->set_make_room(room);
         }
         if (static uint32_t crash_seen = 0; cdmg_ && cdmg_->crash_seq != crash_seen) {

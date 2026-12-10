@@ -1,0 +1,18 @@
+# the hospital's own staff (written by hand, 2026-12-10): game space (x east, y up, z south), from the hospital's origin
+# (assets/world/home.places "hospital"; the same frame as hospital.col). Two groups of paramedics on the walkway under the
+# emergency entrance's canopy (hospital.col: pad 20.5 .. 24.7 x -39.4 .. -14.4 at 0.16, the wall at x 20.7, the bollards at
+# x 24.5, the doors at z -29.5 .. -24.3) - clear of the ambulances' ways (x 28.5 and east of it).
+dress medic
+node hw_n 22.600 0.160 -36.800
+node hw_a 22.600 0.160 -33.000
+node hw_b 22.600 0.160 -21.000
+node hw_s 22.600 0.160 -17.000
+link hw_n hw_a
+link hw_a hw_b
+link hw_b hw_s
+spot group 21.900 0.160 -18.600 0
+spot group 23.300 0.160 -18.900 0
+spot group 22.600 0.160 -17.500 0
+spot group 21.900 0.160 -35.400 0
+spot group 23.300 0.160 -35.000 0
+spot group 22.600 0.160 -36.400 0

@@ -115,6 +115,44 @@ inline float drawn_scale(float eye_m, float player_eye_m, float player_scale, fl
     return std::clamp(s, kAdultEyeLo / model_eye, kAdultEyeHi / model_eye);
 }
 
+// WHO IS SEEN WHERE IN WHAT (2026-12-10, agent "castfix"; docs/ARCHITECTURE.md "The dress rules"). A review tour found a woman on a
+// sunbed in long sleeves and trainers, shoppers and an airbase technician in beachwear, the bar's evening guests in swim shorts,
+// clerks without staff clothes: an identity's "places" say where its FACE belongs, not whether what it wears fits there, and
+// its first outfit was worn everywhere. So a hand-written table, assets/people_mh/wear.txt (not the cook's: it is about the
+// game's places, not about a body), lists for each CONTEXT - a place and time of the NPC world - the (identity, outfit) pairs
+// seen there: "wear <context> <who> <outfit|own> [<weight>] [top r g b] [bottom r g b] [third r g b] [bands worker|medic]".
+// A context with rows is ruled by them alone (pick_wear); one without rows is as before (places, weights, scenes).
+enum Ctx : uint32_t { kCtxBeach = 1u,      // the beach by day: swimwear, bare feet or flip-flops
+                      kCtxBar = 2u,        // the beach bar's evening guests
+                      kCtxStreet = 4u,     // civilians anywhere else: the station, the shopping centre, Shoreside, visitors
+                      kCtxOffice = 8u,     // office people
+                      kCtxTech = 16u,      // technicians: the launch pad's and the airfield's crews - work clothes
+                      kCtxShop = 32u };    // the shops' staff (npc.h is_shop_staff): one staff outfit
+uint32_t ctx_bit(std::string_view word);           // "beach" -> kCtxBeach; 0 unknown
+const char* ctx_name(uint32_t ctx);
+struct Wear {
+    uint32_t ctx = 0;
+    int   id = -1, outfit = 0;                     // the identity (the cast's number) and its outfit (0 its first, k = more[k - 1])
+    float weight = 1.0f;
+    bool  has_tint[3] = { false, false, false };   // top, bottom, third: this colour instead of the outfit's own lists
+    glm::vec3 tint[3]{};
+    int   bands = 0;                               // 0 none, 1 a paramedic's reflective bands, 2 a worker's (and the hard hat)
+};
+struct Wardrobe {
+    std::vector<Wear> rows;
+    std::vector<std::string> faults;               // lines that name nobody of the cast, an outfit the identity has not got, an unknown context
+    uint32_t ruled = 0;                            // the contexts that have rows
+};
+// names[k]: identity k's name ("" none); rigs: the cast with its outfits read. A row whose outfit has weight 0 (files
+// missing) or whose identity is not loaded (ok false) is kept out and named in faults.
+void parse_wear(std::string_view text, std::span<const std::string> names, std::span<const Rig> rigs, std::span<const bool> ok, Wardrobe& out);
+// Who somebody of a context is and what he wears: a row's index by the weights and the hash h, among the rows of the sex
+// asked - of the other when the context has none of it (a woman technician: the cast has no woman in work clothes). -1: the
+// context has no rows.
+int pick_wear(const Wardrobe& w, std::span<const Rig> rigs, uint32_t ctx, bool female, uint32_t h);
+// Does the table let identity `id` be seen in context `ctx` in outfit `outfit`? (true for a context without rows)
+bool wear_allows(const Wardrobe& w, uint32_t ctx, int id, int outfit);
+
 // The cook's .rig text: "mhrig 1", "eye_m <m>", "extra <row> <kind> <a> <b> <t> <name>", and the cast's "sex m|f",
 // "places <words>", "hair <r> <g> <b>", "girth <g>", "tint <top|bottom|third> <r g b>..." (other lines ignored).
 bool parse_rig(std::string_view text, Rig& out, std::string* why = nullptr);

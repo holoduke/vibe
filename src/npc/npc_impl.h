@@ -88,7 +88,7 @@ inline uint8_t dressed(uint8_t look, Role role) {
     case Pilot: d = Dress::Garrison; break;
     case Drill: d = Dress::Garrison; break;
     case Bather: d = Dress::Beach; break;
-    case Clerk: d = Dress::Office; break;          // (the shops' staff: neat, as the pavilion's office people - no uniform of their own yet)
+    case Clerk: d = Dress::Office; break;          // (the shops' staff: Dress::Office with both staff bits - npc.h is_shop_staff, below)
     // (2026-12-08: the service station's guests are mostly the garrison off duty - four locals in five, a traveller in three;
     //  one in five of both before. Drawn as the soldiers' own faces out of uniform when those are there: people_look.)
     case Local: d = h < 205 ? Dress::Garrison : Dress::Civilian; break;
@@ -99,6 +99,9 @@ inline uint8_t dressed(uint8_t look, Role role) {
     // (bits 7 and 3 of a garrison look: both the police - npc.h is_police, only the police cars' officers have them; bit 7
     //  alone a pilot - is_pilot, 2026-12-10; nobody else of the garrison keeps bit 7)
     if (d == Dress::Garrison) out = role == Pilot ? uint8_t((out | kLookPilot) & ~0x08u) : uint8_t(out & ~kLookPilot);
+    // (the shops' staff: a clerk has both bits, no other office person - npc.h is_shop_staff)
+    if (role == Clerk) out = uint8_t(out | kLookPolice);
+    else if (d == Dress::Office && (out & kLookPolice) == kLookPolice) out = uint8_t(out & ~0x08u);
     return out;
 }
 enum TaskType : uint8_t { GoNode, GoPoint, Sit, Stand, EnterCar, DoAct };
@@ -287,6 +290,7 @@ struct World::Impl {
     struct Zone { glm::vec3 centre{0.0f}; float radius = 0.0f; bool awake = false; };
     std::vector<Zone> zones;
     std::vector<uint8_t> worker_zones;       // (added sites whose people all wear Dress::Worker: "dress worker")
+    std::vector<uint8_t> medic_zones;        // (added sites whose people all wear Dress::Medic: "dress medic" - the hospital's staff, 2026-12-10)
     std::map<uint8_t, int> zone_shoppers;    // (added sites with shoppers: "shoppers <n>" - the shopping centre)
     std::vector<glm::vec3> eyes;             // where the players are (set_eyes)
     std::vector<glm::vec2> eye_dirs;         // where they look (set_eye_dirs)

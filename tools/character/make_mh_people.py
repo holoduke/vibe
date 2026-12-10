@@ -45,6 +45,7 @@
      "hardhat": true / "cap": true (optional: a worker's hard hat / a police officer's peaked cap on the head - mh_kit.py; with
                --outfit the hair under it is left out of mh_<who>_hair_<outfit>_lod*.qchar and the .outfits line says "hat 1"),
      "epaulettes": true (optional: a pilot's shoulder boards with three bars on the top garment - mh_kit.py),
+     "stubble": <0..1> (optional: how much of the jaw's skin a painted stubble covers, default 0.55; under 0.4 a light, even one),
      "scalp": <0..1> / "brow_paint": <0..1> (optional: how much of the skin under the hair cards / the brow cards is painted
                in the hair's colour, default 0.85 / 0.5; 0: not - THE SCALP UNDER THE HAIR),
      "tail": {"y": <m>, "z": <m>, "k": <times>, "lean": <m per m>} (optional: a pony tail made longer - the cards behind y
@@ -952,8 +953,12 @@ if BUZZ:
     log(f"buzz cut painted on the scalp ({[g for g in GROOMS if g.startswith('Hair_')]})")
 if STUBBLE:
     PAINT_ZONES.append(head_mask(beard_fn))
-    paint_hair(PAINT_ZONES[-1], 0.55, 0.6, 0.65)
-    log(f"stubble painted on the jaw ({STUBBLE}); mouth {MOUTH_Y_M:.3f} m below the eyes, half wide {MOUTH_W:.3f}")
+    # (2026-12-10, agent castfix: game.json "stubble": <0..1> - how much of the skin the stubble covers, default 0.55. At 0.55
+    #  with its full speckle a short stubble read as a dark, blotchy beard in a close-up in the shade - the player's own face in
+    #  the bar talk. A value under 0.4 is a light stubble: its speckle evened as well.)
+    STUBBLE_DENS = float(GAME.get("stubble", 0.55))
+    paint_hair(PAINT_ZONES[-1], STUBBLE_DENS, 0.6, 0.65, speckle=1.0 if STUBBLE_DENS >= 0.4 else 0.6)
+    log(f"stubble painted on the jaw ({STUBBLE}, {STUBBLE_DENS:.2f} of the skin); mouth {MOUTH_Y_M:.3f} m below the eyes, half wide {MOUTH_W:.3f}")
 
 
 # --- THE SCALP UNDER THE HAIR (2026-12-09, agent nadia2; made again the same day, agent hairfix). The engine the grooms are

@@ -86,7 +86,7 @@ std::vector<int> World::Impl::route(int a, int b) const {
 }
 
 bool World::Impl::parse(std::istream& in, uint8_t zone) {
-    if (zone == 0) { nodes.clear(); node_of.clear(); seats.clear(); spots.clear(); bays.clear(); stops.clear(); paths.clear(); zones.clear(); worker_zones.clear(); zone_shoppers.clear(); }
+    if (zone == 0) { nodes.clear(); node_of.clear(); seats.clear(); spots.clear(); bays.clear(); stops.clear(); paths.clear(); zones.clear(); worker_zones.clear(); medic_zones.clear(); zone_shoppers.clear(); }
     const size_t node0 = nodes.size();
     std::string line;
     std::vector<std::pair<std::string, std::string>> links;
@@ -115,6 +115,7 @@ bool World::Impl::parse(std::istream& in, uint8_t zone) {
             std::string nm; glm::vec3 p; ls >> nm >> p.x >> p.y >> p.z; paths[nm].push_back(p + origin);
         } else if (kw == "dress") {             // ("dress worker": everybody of this site in high-vis and a hard hat - the quarry)
             std::string d; ls >> d; if (d == "worker" && zone > 0) worker_zones.push_back(zone);
+            if (d == "medic" && zone > 0) medic_zones.push_back(zone);      // ("dress medic": the hospital's own people, in the paramedics' uniform)
         } else if (kw == "shoppers") {          // ("shoppers <n>": that many shoppers walk this site - the shopping centre)
             int n = 0; ls >> n; if (zone > 0 && n > 0) zone_shoppers[zone] = n;
         }
@@ -366,6 +367,7 @@ void World::populate(uint32_t seed, int traffic) {
             if (int(w.agents.size()) >= kMaxAgents) return;
             Agent a; a.kind = Kind::Person; a.role = role; a.look = dressed(uint8_t(w.zrng.pick(256)), role);
             if (std::find(w.worker_zones.begin(), w.worker_zones.end(), zone) != w.worker_zones.end()) a.look = uint8_t((a.look & 0x8F) | (uint8_t(Dress::Worker) << 4));
+            if (std::find(w.medic_zones.begin(), w.medic_zones.end(), zone) != w.medic_zones.end()) a.look = uint8_t((a.look & 0x8F) | (uint8_t(Dress::Medic) << 4));
             a.zone = zone; a.home_seat = seat; a.home_spot = spot; a.hidden = true; a.asleep = true;
             a.pos = w.zones[zi].centre;
             w.agents.push_back(a);

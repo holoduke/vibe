@@ -1136,7 +1136,13 @@ void World::Impl::step_person(Agent& a, float dt) {
     if (a.role == Commuter) { step_commuter(a, dt); return; }
     if (a.zone && a.gone > 0.0f) {         // (shot: after a while somebody new is at that place)
         a.gone -= dt;
-        if (a.gone <= 0.0f) { a.look = dressed(uint8_t(zrng.pick(256)), a.role); a.pos.y += 20000.0f; zone_start(a); }
+        if (a.gone <= 0.0f) {
+            a.look = dressed(uint8_t(zrng.pick(256)), a.role);
+            // (the site's own dress, as when he was made - a quarry worker's successor came back a visitor in plain clothes)
+            if (std::find(worker_zones.begin(), worker_zones.end(), a.zone) != worker_zones.end()) a.look = uint8_t((a.look & 0x8F) | (uint8_t(Dress::Worker) << 4));
+            if (std::find(medic_zones.begin(), medic_zones.end(), a.zone) != medic_zones.end()) a.look = uint8_t((a.look & 0x8F) | (uint8_t(Dress::Medic) << 4));
+            a.pos.y += 20000.0f; zone_start(a);
+        }
         return;
     }
     if (a.gone > 0.0f) { a.gone -= dt; if (a.gone <= 0.0f) respawn(a); return; }

@@ -44,6 +44,8 @@
 #include <cstring>
 #include <fstream>
 #include <sstream>
+#include <string>
+#include <unordered_set>
 
 namespace vibe {
 
@@ -70,6 +72,9 @@ bool     g_mh_live[kMhIds] = {};
 // each identity's tile of the skin atlas (cast.txt's third column; its own number without one): the same person in another outfit
 // - a soldier in uniform and off duty - is two identities with one skin tile (2026-12-08)
 int      g_mh_tile[kMhIds] = {};
+// who is seen where in what (engine/mh_people.h Ctx; assets/people_mh/wear.txt, read by init_people)
+mhp::Wardrobe g_mh_wear;
+std::string   g_mh_names[kMhIds];
 
 float env_float(const char* name, float def) {
     const char* s = std::getenv(name);
@@ -1173,6 +1178,45 @@ int VulkanEngine::body_mesh_lod(glm::vec3 pos, int previous) const {
     return lod;
 }
 
+// THE SELF-CHECK OF WHO IS DRAWN (2026-12-10, agent "castfix"; docs/ARCHITECTURE.md "The dress rules"). A review tour found
+// people drawn wrongly that no log told of. In a test run (VIBE_TEST_VIEWS, VIBE_NPC_CAM, VIBE_NPC_CAM_AT, VIBE_TEST_HOLD) or with
+// VIBE_LOG_CAST=1, every person drawn is looked at once: a line `[castcheck] person ...` for each fault -
+//   - the old MakeHuman body although the MetaHumans are on (nobody of the cast for him);
+//   - a MetaHuman's colours on another build's body (the pose was put on a build whose files are missing: black skin);
+//   - an outfit or a head that has no mesh;
+//   - an (identity, outfit) pair the dress rules do not list for where he is seen (a forced identity or outfit, a gap in wear.txt)
+// and every 600 frames a count. One set lookup a person a frame while it is on; nothing when it is off.
+static void people_check(uint32_t person, uint8_t dress, const PersonLook& L, int pbuild) {
+    static const bool on = std::getenv("VIBE_LOG_CAST") ? std::atoi(std::getenv("VIBE_LOG_CAST")) != 0      // VIBE_LOG_CAST=<0|1>: the self-check of who is drawn, off / on (on by itself in a test run)
+                         : std::getenv("VIBE_TEST_VIEWS") || std::getenv("VIBE_NPC_CAM") || std::getenv("VIBE_NPC_CAM_AT") || std::getenv("VIBE_TEST_HOLD");
+    if (!on) return;
+    static std::unordered_set<uint32_t> seen;
+    static int n_fault = 0, n_drawn = 0, n_said = 0;
+    static const char* kDress[8] = { "soldier", "garrison", "civilian", "technician", "office", "medic", "worker", "beach" };
+    if (seen.insert(person).second) {
+        ++n_drawn;
+        const char* dn = kDress[dress & 7];
+        const char* cn = mhp::ctx_name(L.ctx);
+        std::string why;
+        if (g_mh_mode > 0 && L.mh < 0 && std::any_of(std::begin(g_mh_live), std::end(g_mh_live), [](bool b) { return b; })) why = "the old MakeHuman body: the cast has nobody for him";
+        else if (L.mh >= 0 && pbuild != kBuildMh + L.mh) why = "a MetaHuman's look (identity " + std::to_string(L.mh) + " " + g_mh_names[L.mh] + ") on build " + std::to_string(pbuild) + ": the outfit's body files are missing";
+        else if (L.mh >= 0 && L.off_rule) {
+            const mhp::Outfits& o = g_mh_cast[L.mh].outfits;
+            why = g_mh_names[L.mh] + " in '" + (L.mh_fit > 0 && size_t(L.mh_fit) <= o.more.size() ? o.more[size_t(L.mh_fit) - 1].name : std::string("own")) + "' is not in the dress rules for '" + cn + "' (assets/people_mh/wear.txt)";
+        }
+        if (!why.empty()) {
+            ++n_fault;
+            if (n_said++ < 200) log::warnf("[castcheck] person %u (%s, seen at: %s): %s", person, dn, cn, why.c_str());
+        } else if (static const bool all = std::getenv("VIBE_LOG_CAST") && std::atoi(std::getenv("VIBE_LOG_CAST")) > 1; all && L.mh >= 0) {      // VIBE_LOG_CAST=2: also a line for everybody drawn rightly (who wears what where)
+            const mhp::Outfits& o = g_mh_cast[L.mh].outfits;
+            log::infof("[castcheck] person %u (%s, seen at: %s): %s in '%s'", person, dn, cn, g_mh_names[L.mh].c_str(), L.mh_fit > 0 && size_t(L.mh_fit) <= o.more.size() ? o.more[size_t(L.mh_fit) - 1].name.c_str() : "own");
+        }
+    }
+    static uint32_t calls = 0;
+    static int last_said = -1;
+    if ((++calls & 0xFFFu) == 0 && n_drawn != last_said) { last_said = n_drawn; log::infof("[castcheck] %d people drawn so far, %d with a fault", n_drawn, n_fault); }
+}
+
 void VulkanEngine::draw_player_body(
 VkCommandBuffer cmd, const glm::mat4& vp, const glm::vec3& cam) {
     if (!mp_->draw && !body_drawn_) return;
@@ -1225,6 +1269,7 @@ VkCommandBuffer cmd, const glm::mat4& vp, const glm::vec3& cam) {
         else if (look.gear == 2) extra[1] = level(people_->cap[look.head]);
     }
     if (!body) return;
+    if (person) people_check(mp_->draw->person, mp_->draw->dress, look, pbuild);
     // the look block: six rows after the bones in this character's region (shaders/people.glsl)
     if (body_palette_map_) std::memcpy(body_palette_map_ + size_t(palette) + kLookRow, look.row, sizeof(look.row));
     // its wounds (avatar_wound): where each is now - its bone's row of this pose - and how old
@@ -1610,6 +1655,20 @@ PersonLook people_look(uint32_t person, uint8_t dress) {
         if (k < 0 && pick && !talker && place == mhp::kBeachStaff) k = mhp::pick_identity(g_mh_cast, g_mh_live, mhp::kBeach, L.female, hi);
         if (k < 0 && pick && place != mhp::kCivil && place != mhp::kBeach && place != mhp::kBeachStaff)
             k = mhp::pick_identity(g_mh_cast, g_mh_live, mhp::kCivil, L.female, hi);      // (nobody made for the offices / the airfield: a civilian)
+        // THE DRESS RULES (2026-12-10, agent "castfix"; engine/mh_people.h Ctx, assets/people_mh/wear.txt): where somebody is seen - the
+        // beach by day, its bar at night, the street, an office, a technician's work, a shop's till - and with it who of the cast he
+        // is AND which of that identity's outfits he wears: one row of the table by a hash of the person. A context the table has
+        // no rows for is as before (the place's identities above, the outfits' weights below).
+        const uint32_t ctx = d == npc::Dress::Beach ? (staff ? 0u : (lk & 0x08u) ? mhp::kCtxBar : mhp::kCtxBeach)
+                           : d == npc::Dress::Office ? (npc::is_shop_staff(uint8_t(lk)) ? mhp::kCtxShop : mhp::kCtxOffice)
+                           : d == npc::Dress::Technician ? mhp::kCtxTech : d == npc::Dress::Civilian ? mhp::kCtxStreet : 0u;
+        int wear = -1;
+        if (ctx && pick) {
+            uint32_t hw = person * 0x27d4eb2fu; hw ^= hw >> 15; hw *= 0x85EBCA6Bu; hw ^= hw >> 13; hw *= 0xC2B2AE35u; hw ^= hw >> 16;
+            wear = mhp::pick_wear(g_mh_wear, g_mh_cast, ctx, L.female, hw);
+            if (wear >= 0) { k = g_mh_wear.rows[size_t(wear)].id; L.female = g_mh_cast[k].female; }
+        }
+        L.ctx = uint8_t(ctx);
         // THE SOLDIERS (2026-12-08; docs/ARCHITECTURE.md "MetaHuman soldiers"): a soldier is one of the identities made for the
         // place "army" (fatigues, vest and helmet in the body file), the garrison - and with it most of the service station's
         // guests, npc_impl.h dressed() - the same people off duty ("offduty"). Always, whatever the mode above 0. Without
@@ -1634,6 +1693,7 @@ PersonLook people_look(uint32_t person, uint8_t dress) {
         int job_outfit = -1;
         if (job) {
             const mhp::UniformPick u = mhp::pick_uniform(g_mh_cast, g_mh_live, job, L.female, hi);
+            wear = -1;      // (a uniform is the job's, whatever the place)
             if (u.id >= 0) { k = u.id; job_outfit = u.outfit; L.female = g_mh_cast[k].female; }
             else if (job == mhp::kPilot) {}      // (no pilot's outfit in the cast: the garrison off duty, as before)
             else if (job != mhp::kPolice) k = -1;
@@ -1649,7 +1709,7 @@ PersonLook people_look(uint32_t person, uint8_t dress) {
         }
         // VIBE_MH_ID=<identity>: every MetaHuman person is that one of the cast (the cast sheet's pictures)
         static const int kOnly = std::getenv("VIBE_MH_ID") ? std::atoi(std::getenv("VIBE_MH_ID")) : -1;
-        if (k >= 0 && kOnly >= 0 && kOnly < kMhIds && g_mh_live[kOnly]) { k = kOnly; L.female = g_mh_cast[k].female; }
+        if (k >= 0 && kOnly >= 0 && kOnly < kMhIds && g_mh_live[kOnly]) { k = kOnly; L.female = g_mh_cast[k].female; if (wear >= 0 && g_mh_wear.rows[size_t(wear)].id != k) wear = -1; }
         if (k >= 0 && g_mh_eye[k] > 0.0f) {
             Rnd v(person * 0x9E3779B1u ^ 0x68E31DA4u);
             L.mh = k;
@@ -1662,9 +1722,15 @@ PersonLook people_look(uint32_t person, uint8_t dress) {
             //  look byte, npc.cpp THE BEACH)
             const uint32_t scene = d == npc::Dress::Beach && !staff ? ((lk & 0x08u) ? mhp::kAtBar : mhp::kAtDay) : 0u;
             int oi = mhp::pick_outfit(fits, ((person * 0x85EBCA6Bu) ^ (uint32_t(k) * 0xC2B2AE35u)) >> 9, scene);
+            if (wear >= 0) oi = g_mh_wear.rows[size_t(wear)].outfit;      // (THE DRESS RULES: the row's)
             if (job_outfit > 0) oi = job_outfit;
             if (kFit >= 0 && kFit <= int(fits.more.size()) && (kFit == 0 || fits.more[size_t(kFit) - 1].weight > 0.0f)) oi = kFit;
+            if (wear >= 0 && oi != g_mh_wear.rows[size_t(wear)].outfit) wear = -1;      // (VIBE_MH_OUTFIT took another)
             L.outfit = mh_outfit_slot(oi);
+            L.mh_fit = int8_t(oi);
+            // (for the self-check, people_check: a context the table rules, drawn as a pair the table has not got - a forced identity or
+            //  outfit, a job's uniform is no fault of the table's)
+            L.off_rule = ctx && !job && !mhp::wear_allows(g_mh_wear, ctx, k, oi);
             L.gear = 0;
             L.hair = true;
             // (on the player's ruler, an adult: engine/mh_people.h drawn_scale - was eye / 1.73, 7.5 % bigger than the player)
@@ -1689,6 +1755,12 @@ PersonLook people_look(uint32_t person, uint8_t dress) {
                     const glm::vec3 c = mhp::pick_tint(std::span<const glm::vec3>(cols), (ht >> (7 + 5 * s)) ^ (ht * uint32_t(s + 1)), glm::vec3(-1.0f));
                     if (c.x >= 0.0f) row = glm::vec4(c * v.range(0.9f, 1.1f), row.w);
                 }
+            }
+            // (THE DRESS RULES: a row's own colours - the shops' staff shirt, a technician's overall blue - and its reflective bands)
+            if (wear >= 0) {
+                const mhp::Wear& wr = g_mh_wear.rows[size_t(wear)];
+                for (int s = 0; s < 3; ++s) if (wr.has_tint[s]) { glm::vec4& row = L.row[s == 0 ? 3 : s == 1 ? 4 : 2]; row = glm::vec4(wr.tint[s] * v.range(0.95f, 1.05f), row.w); }
+                if (wr.bands) L.row[3].w = wr.bands == 1 ? -1.0f : -2.0f;
             }
         }
     }
@@ -1863,10 +1935,57 @@ void VulkanEngine::init_people() {
         people_caps::g_mh_girth[k] = P.mh_rig[k].girth;
         g_mh_cast[k] = P.mh_rig[k];
         g_mh_live[k] = true;
+        g_mh_names[k] = P.mh_name[k];
         if ((P.mh_rig[k].places & mhp::kPlayer) && g_mh_eye[k] > 0.0f) g_mh_player_eye = g_mh_eye[k];
         log::infof("[people] MetaHuman %d %s: body %u / %u / %u triangles, head %u, hair %u, %zu extra joints, eyes at %.2f m", k, who.c_str() + 3,
                    P.bodies[b][kOutfitTee][0].index_count / 3, P.bodies[b][kOutfitTee][1].index_count / 3, P.bodies[b][kOutfitTee][2].index_count / 3,
                    P.mh_head[k][0].index_count / 3, P.mh_hair[k][0].index_count / 3, P.mh_rig[k].extras.size(), double(g_mh_eye[k]));
+    }
+    // THE DRESS RULES (2026-12-10, agent "castfix"; engine/mh_people.h Ctx): assets/people_mh/wear.txt - who is seen where in what.
+    // And THE CAST'S AUDIT, once: what of an identity's files is missing, a skin tile past the atlas, a line of the table that
+    // names nobody. `[castcheck]` in the log; a person drawn wrongly is people_check's line (draw_player_body).
+    {
+        g_mh_wear = mhp::Wardrobe{};
+        std::vector<uint8_t> wt;
+        const bool any = P.mh_count > 0 && std::any_of(std::begin(P.mh_ok), std::end(P.mh_ok), [](bool b) { return b; });
+        if (segpack::read_file_or_packed("assets/people_mh/wear.txt", wt))
+            mhp::parse_wear(std::string_view(reinterpret_cast<const char*>(wt.data()), wt.size()), g_mh_names, g_mh_cast, g_mh_live, g_mh_wear);
+        else if (any) log::warnf("[castcheck] assets/people_mh/wear.txt missing - no dress rules: everybody wears his identity's first outfit anywhere");
+        for (const std::string& f : g_mh_wear.faults) log::warnf("[castcheck] wear.txt %s", f.c_str());
+        int faults = int(g_mh_wear.faults.size());
+        // (the skin atlas' tiles: 2048 x 1024 each - its PNG header, when the file is loose)
+        int tiles = 0;
+        if (std::ifstream png("assets/people_mh/mh_skin_c.png", std::ios::binary); png) {
+            unsigned char hd[24] = {};
+            if (png.read(reinterpret_cast<char*>(hd), 24)) {
+                const uint32_t w = (uint32_t(hd[16]) << 24) | (uint32_t(hd[17]) << 16) | (uint32_t(hd[18]) << 8) | hd[19], h = (uint32_t(hd[20]) << 24) | (uint32_t(hd[21]) << 16) | (uint32_t(hd[22]) << 8) | hd[23];
+                tiles = int(w / 2048u) * int(h / 1024u);
+            }
+        }
+        for (int k = 0; k < kMhIds; ++k) {
+            if (P.mh_name[k].empty()) continue;
+            const char* who = P.mh_name[k].c_str();
+            if (!P.mh_ok[k]) { log::warnf("[castcheck] identity %d %s: its body, head or rig files are missing - nobody is drawn as %s", k, who, who); ++faults; continue; }
+            const int b = kBuildMh + k;
+            for (int l = 1; l < kBodyLods; ++l) {
+                if (!P.bodies[b][kOutfitTee][l].index_count) { log::warnf("[castcheck] identity %d %s: body level %d missing (the level above is drawn)", k, who, l); ++faults; }
+                if (!P.mh_head[k][l].index_count) { log::warnf("[castcheck] identity %d %s: head level %d missing", k, who, l); ++faults; }
+                if (P.mh_hair[k][0].index_count && !P.mh_hair[k][l].index_count) { log::warnf("[castcheck] identity %d %s: hair level %d missing (bald from a distance)", k, who, l); ++faults; }
+            }
+            if (!P.mh_hair[k][0].index_count) log::infof("[castcheck] identity %d %s: no hair cards (a cut painted on the scalp - or its hair files are missing)", k, who);
+            if (tiles > 0 && g_mh_tile[k] >= tiles) { log::warnf("[castcheck] identity %d %s: skin tile %d is past the skin atlas' %d tiles - somebody else's skin or none", k, who, g_mh_tile[k], tiles); ++faults; }
+            for (size_t i = 0; i < P.mh_rig[k].outfits.more.size(); ++i) {
+                const mhp::Outfit& o = P.mh_rig[k].outfits.more[i];
+                const int slot = mh_outfit_slot(int(i) + 1);
+                if (o.weight <= 0.0f && !P.bodies[b][slot][0].index_count) { log::warnf("[castcheck] identity %d %s: outfit '%s' has no files - never worn", k, who, o.name.c_str()); ++faults; }
+                else for (int l = 1; l < kBodyLods; ++l) if (!P.bodies[b][slot][l].index_count) { log::warnf("[castcheck] identity %d %s: outfit '%s' level %d missing", k, who, o.name.c_str(), l); ++faults; }
+            }
+        }
+        if (any) {
+            int rows[6] = {};
+            for (const mhp::Wear& r : g_mh_wear.rows) for (int c = 0; c < 6; ++c) if (r.ctx == (1u << c)) ++rows[c];
+            log::infof("[castcheck] the cast: %d fault(s); dress rules: beach %d, bar %d, street %d, office %d, tech %d, shop %d rows; skin atlas %d tiles", faults, rows[0], rows[1], rows[2], rows[3], rows[4], rows[5], tiles);
+        }
     }
     // THE RAY-TRACED COPIES, one kind for each build (state/body_rt_kinds.h; body_rt.cpp): the build at its barest - what
     // every outfit of it lies on or outside of - and a head, level of detail 2. Read once more into the ray tracer's lists.

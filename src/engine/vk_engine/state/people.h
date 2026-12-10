@@ -26,6 +26,10 @@ struct PersonLook {
     float height = 1.0f, width = 1.0f;   // the body drawn this much taller / broader
     bool  female = false;      // a woman: her head (kPeopleFirstWoman ..), her build (kBuildWoman ..), her skin (row 0's a = 2)
     int   mh = -1;             // a MetaHuman (engine/mh_people.h): the cast's identity (assets/people_mh/cast.txt) - build kBuildMh + mh, its own head, hair and outfit; -1 not
+    // (THE DRESS RULES, engine/mh_people.h Ctx - for the self-check, player_body.cpp people_check)
+    uint8_t ctx = 0;           // mhp::Ctx: where this person is seen (0: a job or a place the table does not rule)
+    int8_t  mh_fit = 0;        // which of the identity's outfits (0 its first)
+    bool    off_rule = false;  // drawn as an (identity, outfit) pair assets/people_mh/wear.txt does not list for the context
     glm::vec4 row[6]{};
 };
 

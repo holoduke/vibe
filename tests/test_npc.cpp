@@ -1837,6 +1837,17 @@ TEST_CASE("npc: a police car's driver is drawn as a police officer, other cars' 
     CHECK_FALSE(is_pilot(uint8_t((uint8_t(Dress::Garrison) << 4) | kLookPolice)));
 }
 
+// (2026-12-10, agent "castfix"; the owner's tour: "clerks and food-court staff have no staff clothes") A shop's clerk is told
+// from every other office person by the look byte: both staff bits on Dress::Office, and nobody else has them.
+TEST_CASE("npc: the shops' staff are told by the look byte, nobody else is", "[npc][police]") {
+    using namespace npc;
+    for (int b = 0; b < 256; ++b) {
+        CHECK(is_shop_staff(dressed(uint8_t(b), Clerk)));
+        CHECK_FALSE(is_police(dressed(uint8_t(b), Clerk)));
+        for (int r = 0; r <= int(Shopper); ++r) if (Role(r) != Clerk) CHECK_FALSE(is_shop_staff(dressed(uint8_t(b), Role(r))));
+    }
+}
+
 // THE SHOPPING CENTRE'S PEOPLE (2026-12-10, agent mall2): the package's own nav (tools/mall/make_mall.py) as an added
 // site - a clerk on every till, its shoppers spread over the shops, all of them inside the building, going from goods to
 // goods, into queues and onto seats; nobody out of the world's table.
