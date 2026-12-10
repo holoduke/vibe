@@ -33,6 +33,10 @@ The `VIBE_*` hooks are listed in `docs/HOOKS.md` (`perl tools/dev/hooks.pl` writ
 - Build ONLY through `bash tools/dev/bld.sh` (the shared `build\` queues on `.buildlock`; your own
   folder, `bld.sh <name>`, has its own lock and no queue). Still ONE game copy at a time: run.sh's lock.
 - Waiting in the queue is normal. Use few, well-chosen runs; a run you do not need is everybody's time.
+- A test run's window is on the owner's desktop and HE MAY CLOSE IT (its X): the run then ends early with a clean
+  shutdown and `[window] CLOSED FROM OUTSIDE` in its log - nothing killed your script (2026-12-10: two runs "killed
+  from outside" were this). Do not start it again at once; keep runs short, or pass `VIBE_TEST_HIDE=1` (no window).
+  A script of yours may only ever end the game copy IT started (its own pid), never `vibe.exe` by name.
 
 ## Build, run, look
 - `cd /c/Users/gillis/dev/quake-like` first in EVERY Bash call (cwd drifts).

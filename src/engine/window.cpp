@@ -107,13 +107,44 @@ Window::~Window() {
 // VIBE_TEST_NO_CLOSE=1: a close asked for from outside (the window's X, another session's build script
 // closing every running copy) is ignored; the game's own ways out (--frames, the menu) still work.
 // For a measuring run on a machine where others build and close games all the time.
+//
+// A CLOSE FROM OUTSIDE IS NAMED IN THE LOG (2026-12-10). Twice that day a test run ended at
+// "VulkanEngine::shutdown()" with no reason before it, minutes before its last frame, and its script was thought to
+// have been killed. Nothing was killed (a kill leaves no shutdown in the log): the window was asked to close, and
+// only its X, Alt+F4 or a program posting that request can do so. Test windows are SHOWN since ee361c10, with a
+// title bar and an X, on the desktop of whoever sits at the PC; both runs show the hand of a mouse - the event
+// queue held for 0.11 - 0.15 s twice (a press on the title bar holds it until the button is let go), a second
+// apart, the first with the window's picture built anew - and no script of the tree or of any session ran then.
+// A window somebody can see is his to close: the game obeys, and now says so, with the program that had the
+// foreground, so that a run's log tells its script why it ended early (tools/dev/run.sh does not start such a run
+// again). A run that must not be closed: VIBE_TEST_NO_CLOSE=1 above, or VIBE_TEST_HIDE=1 (no window to close).
 static bool g_own_close = false;
+static void log_outside_close(bool obeyed) {
+    static int told = 0;
+    if (told++ >= 3) return;      // (somebody who keeps asking: three lines say it)
+    std::string who = "?";
+#ifdef _WIN32
+    if (HWND fg = GetForegroundWindow()) {
+        DWORD pid = 0; GetWindowThreadProcessId(fg, &pid);
+        char title[96] = ""; GetWindowTextA(fg, title, int(sizeof(title)));
+        char path[MAX_PATH] = ""; DWORD n = MAX_PATH;
+        if (HANDLE p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid)) { QueryFullProcessImageNameA(p, 0, path, &n); CloseHandle(p); }
+        who = std::string(path[0] ? path : "?") + " (pid " + std::to_string(pid) + ", \"" + title + "\")";
+    }
+#endif
+    log::warnf("[window] CLOSED FROM OUTSIDE the game (the window's X, Alt+F4 or a program asking it to close - not --frames, not the menu): %s; in the foreground: %s",
+               obeyed ? "the window closes, the run ends here" : "ignored (VIBE_TEST_NO_CLOSE), the run goes on",
+               who.c_str());
+}
 bool Window::should_close() const {
     if (!glfwWindowShouldClose(window_)) return false;
+    if (g_own_close) return true;
     static const bool no_close = std::getenv("VIBE_TEST_NO_CLOSE") != nullptr;
-    if (no_close && !g_own_close) { glfwSetWindowShouldClose(window_, GLFW_FALSE); return false; }
+    log_outside_close(!no_close);
+    if (no_close) { glfwSetWindowShouldClose(window_, GLFW_FALSE); return false; }
     return true;
 }
+
 
 void Window::poll_events() {
     glfwPollEvents();

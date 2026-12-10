@@ -691,7 +691,7 @@ void VulkanEngine::talk_tick(float dt) {
         if (T.test_shot_wait >= 0.0f && !T.test_shots.empty()) {      // (after the end: its picture, then the game closes)
             T.test_shot_wait += dt;
             if (T.test_shot_wait > 1.2f && T.test_shot_n < 90 && T.test_shot_tag != "end") { if (shoot("end")) T.test_shot_tag = "end"; }
-            if (T.test_shot_wait > 2.6f && window_) { log::info("[talk] test: done, closing"); glfwSetWindowShouldClose(window_->handle(), GLFW_TRUE); }
+            if (T.test_shot_wait > 2.6f && window_) { log::info("[talk] test: done, closing"); window_->request_close(); }
         }
         return;
     }
