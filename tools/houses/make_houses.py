@@ -216,7 +216,7 @@ def villa(X, Y, k):
     # ---- lights: ceiling panels in both floors, a lamp by the door, two on the terrace
     for (lx, ly, lz) in ((x0 + 4.0, y0 + 5.0, F1 - 0.32), (x1 - 3.0, y0 + 5.0, F1 - 0.32), (x0 + 4.0, y0 + 5.0, R - 0.26), (xe - 4.6, y0 + 5.0, R - 0.26)):
         box(LIGHT, (lx - 0.5, ly - 0.25, lz - 0.02), (lx + 0.5, ly + 0.25, lz)); LIGHTS_IN.append((lx, ly, lz - 0.35))
-    box(LIGHT, (dx + 1.3, y0 - 0.08, F0 + 2.0), (dx + 1.45, y0, F0 + 2.25)); LIGHTS.append((dx + 1.4, y0 - 0.5, F0 + 2.1))
+    box('o_lamp', (dx + 1.3, y0 - 0.08, F0 + 2.0), (dx + 1.45, y0, F0 + 2.25)); LIGHTS.append((dx + 1.4, y0 - 0.5, F0 + 2.1))
     # ---- on the terrace: two loungers and a low table, planters at its corners
     for ly in (y0 + 2.6, y0 + 4.2):
         box(WOOD, (x1 + 1.9, ly, F0 + 0.22), (x1 + 3.7, ly + 0.7, F0 + 0.30)); box(WHITE, (x1 + 1.95, ly + 0.04, F0 + 0.30), (x1 + 3.65, ly + 0.66, F0 + 0.38))
@@ -231,7 +231,7 @@ def villa(X, Y, k):
         cyl(STEEL, (cx, cy, 0.10), (cx, cy, 2.7), 0.05, 8); COL.append(((cx - 0.06, cy - 0.06, 0.0), (cx + 0.06, cy + 0.06, 2.7)))
     box(ROOF, (px0 - 0.3, py0 - 0.2, 2.7), (px1 + 0.3, py1 + 0.4, 2.82)); box(WOOD, (px0 - 0.28, py0 - 0.18, 2.66), (px1 + 0.28, py1 + 0.38, 2.7))
     SHELTERS.append((px0 - 0.3, py0 - 0.2, px1 + 0.3, py1 + 0.4, 2.82))
-    box(LIGHT, (px0 + 1.5, py0 + 2.8, 2.63), (px0 + 2.3, py0 + 3.2, 2.66)); LIGHTS.append((px0 + 1.9, py0 + 3.0, 2.3))
+    box('o_lamp', (px0 + 1.5, py0 + 2.8, 2.63), (px0 + 2.3, py0 + 3.2, 2.66)); LIGHTS.append((px0 + 1.9, py0 + 3.0, 2.3))
     box(WHITE, (px1 + 0.5, py0 + 0.2, 0.0), (px1 + 0.58, py0 + 0.28, 1.1)); box(BLACK, (px1 + 0.42, py0 + 0.19, 0.8), (px1 + 0.66, py0 + 0.2, 1.1))   # the house's number post
     # a path of pavers from the pad to the front door
     box(PAVER, (px1, y0 - 1.6, -0.3), (dx + 1.3, y0 - 0.4, 0.08)); NOGRASS.append((px1, y0 - 1.9, dx + 1.6, y0 - 0.1))
@@ -258,7 +258,7 @@ def lane():
     for y in (LANE_Y0 + 0.12, LANE_Y1 - 0.2): box('g_line', (x0, y, 0.10), (x1, y + 0.08, 0.105))
     for lx in (-27.0, -5.0, 16.0):
         cyl(STEEL, (lx, LANE_Y1 + 0.5, 0.0), (lx, LANE_Y1 + 0.5, 4.2), 0.06, 8); box(STEEL, (lx - 0.05, LANE_Y1 - 0.5, 4.14), (lx + 0.05, LANE_Y1 + 0.5, 4.2))
-        box(LIGHT, (lx - 0.12, LANE_Y1 - 0.6, 4.1), (lx + 0.12, LANE_Y1 - 0.2, 4.14)); LIGHTS.append((lx, LANE_Y1 - 0.4, 3.9))
+        box('o_lamp', (lx - 0.12, LANE_Y1 - 0.6, 4.1), (lx + 0.12, LANE_Y1 - 0.2, 4.14)); LIGHTS.append((lx, LANE_Y1 - 0.4, 3.9))
         COL.append(((lx - 0.07, LANE_Y1 + 0.43, 0.0), (lx + 0.07, LANE_Y1 + 0.57, 4.2)))
 
 

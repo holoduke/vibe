@@ -325,7 +325,7 @@ def mast(x, y, h=9.0):
     cyl('g_metal', (x, y, ASPH), (x, y, h), 0.09, 8, r1=0.06)
     for sx in (-1.0, 1.0):
         box('g_metal', (x + sx * 0.05, y - 0.05, h - 0.12), (x + sx * 1.3, y + 0.05, h - 0.04))
-        box('g_light', (x + sx * 0.9, y - 0.14, h - 0.16), (x + sx * 1.35, y + 0.14, h - 0.12))
+        box('g_lamp', (x + sx * 0.9, y - 0.14, h - 0.16), (x + sx * 1.35, y + 0.14, h - 0.12))
         LIGHTS.append((x + sx * 1.1, y, h - 0.3))
     collide((x - 0.12, y - 0.12, 0.0), (x + 0.12, y + 0.12, 2.5))
 
@@ -339,7 +339,7 @@ def site():
     for x in (LX1 + 8.0, LX1 + 14.0, LX1 + 20.0):
         for y in (-3.6, 3.6):
             cyl('g_t_frame', (x, y, WALK), (x, y, WALK + 0.9), 0.09, 10)
-            box('g_light', (x - 0.07, y - 0.07, WALK + 0.9), (x + 0.07, y + 0.07, WALK + 0.96))
+            box('g_lamp', (x - 0.07, y - 0.07, WALK + 0.9), (x + 0.07, y + 0.07, WALK + 0.96))
             collide((x - 0.1, y - 0.1, 0.0), (x + 0.1, y + 0.1, 1.0))
     # (planters along the plaza's north and south, a bench before each)
     for y in (PY0 + 9.0, PY1 - 9.0):

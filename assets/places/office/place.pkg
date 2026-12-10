@@ -31,6 +31,8 @@ material o_orange        -1 0.80 0.27 0.045
 material o_rug           29 0.95 0.88 0.80 tile 0.9
 material o_soil          -1 0.050 0.038 0.028
 material o_light         -1 1.0 0.95 0.84 glow 2.8 2.55 2.1 day
+# (lamp heads out of doors - masts, bollards, wall lamps: a pale lens by day, on at night; the panels under a canopy: a quarter of the glow by day. Never the rooms' `day` material)
+material o_lamp          -1 1.0 0.95 0.84 glow 3.4 3.2 2.7 night lamp 0.5 4.0
 material o_screen        36 1.25 1.25 1.25 glow 0.0 0.0 0.0 day
 # The navmesh people walk on (vibe_navbake, src/nav/nav_file.h): baked from the colliders above, in the place's frame.
 navmesh office.navtiles

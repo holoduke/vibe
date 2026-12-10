@@ -80,7 +80,7 @@ def quad2(g, a, b, c, d):
 
 
 STRUCT = {'g_brick', 'g_clad', 'g_glass', 'g_wall', 'g_ceiling', 'g_asphalt', 'g_paver', 'g_kerb', 'g_conc', 'g_line', 'g_roof',
-          'g_checker', 'g_subway', 'g_light', 'g_lamp_can', 'g_light_c', 'g_lcd', 'g_poster', 'g_neon_r', 'g_neon_w', 'g_neon_b', 'g_neon_g', 'g_neon_y',
+          'g_checker', 'g_subway', 'g_light', 'g_lamp', 'g_lamp_can', 'g_light_c', 'g_lcd', 'g_poster', 'g_neon_r', 'g_neon_w', 'g_neon_b', 'g_neon_g', 'g_neon_y',
           'o_concrete', 'g_soil'}
 
 
@@ -789,7 +789,7 @@ def shell():
         wall((BX0, y - 0.6, 2.3), (BX0 + t, y + 0.6, ROOF), CLAD, 'E')
         # (2026-12-04: a door of the world's: steel, a closer - it opens outward, into the yard)
         put_door('steel', 's', 0, (BX0 + 0.13, y - 0.59, WALK), 90.0, 1.18, 2.09, 100.0, 1.0, 4.0, 'steel')
-        box(LIGHT, (BX0 - 0.1, y - 0.2, 2.5), (BX0, y + 0.2, 2.62)); box('g_steel', (BX0 - 0.12, y - 0.22, 2.62), (BX0, y + 0.22, 2.66))
+        box('g_lamp', (BX0 - 0.1, y - 0.2, 2.5), (BX0, y + 0.2, 2.62)); box('g_steel', (BX0 - 0.12, y - 0.22, 2.62), (BX0, y + 0.22, 2.66))
     # ---- parapet, fascia, roof deck
     for (a, b) in (((BX0, BY0), (BX1, BY0 + 0.25)), ((BX0, BY1 - 0.25), (BX1, BY1)), ((BX0, BY0), (BX0 + 0.25, BY1)), ((BX1 - 0.25, BY0), (BX1, BY1))):
         box(CLAD, (a[0], a[1], ROOF), (b[0], b[1], PARA))
@@ -805,7 +805,7 @@ def shell():
     box(WHITE, (BX1 + 0.02, BY0 + 0.52, 3.4), (BX1 + 2.18, BY1 - 0.52, 3.42))
     for y in range(-20, 22, 4):
         cyl('g_steel', (BX1 + 2.0, y, 3.5), (BX1 + 0.02, y, 4.4), 0.015, 5, caps=False)
-        box(LIGHT, (BX1 + 0.9, y + 1.8, 3.385), (BX1 + 1.3, y + 2.2, 3.402))
+        box('g_lamp_can', (BX1 + 0.9, y + 1.8, 3.385), (BX1 + 1.3, y + 2.2, 3.402))
     SHELTERS.append((BX1, BY0 + 0.5, BX1 + 2.2, BY1 - 0.5, 3.5))
     # names over the doors
     text(WHITE, 'FOOD MART', 0.5, (BX1 + 0.07, -12.0, 4.6), 'E', depth=0.05)
@@ -1225,7 +1225,7 @@ def light_mast(x, y, arm=(-1.0, 0.0)):
     ax, ay = arm
     cyl('g_steel', (x, y, z + 7.9), (x + ax * 1.4, y + ay * 1.4, z + 8.1), 0.04, 6)
     obox('g_steel', x + ax * 1.6, y + ay * 1.6, math.atan2(ay, ax), (-0.45, -0.22, z + 8.02), (0.45, 0.22, z + 8.14))
-    obox(LIGHT, x + ax * 1.6, y + ay * 1.6, math.atan2(ay, ax), (-0.4, -0.18, z + 8.0), (0.4, 0.18, z + 8.02))
+    obox('g_lamp', x + ax * 1.6, y + ay * 1.6, math.atan2(ay, ax), (-0.4, -0.18, z + 8.0), (0.4, 0.18, z + 8.02))
     LIGHTS.append((x + ax * 1.6, y + ay * 1.6, z + 7.4))
 
 

@@ -48,6 +48,8 @@ material a_glass        -3 0.055 0.085 0.095
 material a_wall         48 0.82 0.82 0.80 tile 2.0 own 0.18 0.175 0.16 near 260 blast
 material a_ceiling      49 0.92 0.92 0.90 tile 1.2 own 0.32 0.31 0.29 near 260
 material a_light        -1 1.0 0.97 0.90 glow 2.6 2.5 2.25 day near 260
+# (lamp heads out of doors - masts, bollards, wall lamps: a pale lens by day, on at night; the panels under a canopy: a quarter of the glow by day. Never the rooms' `day` material)
+material a_lamp_can     -1 1.0 0.97 0.90 glow 2.6 2.5 2.25 night lamp 2.0 1.0 near 260
 material a_floor        27 0.80 0.80 0.80 tile 3.0 own 0.06 0.06 0.06 near 260
 material a_carpet       29 0.36 0.40 0.46 tile 0.45 own 0.05 0.05 0.055 near 260
 material a_carpet_b     29 0.30 0.34 0.48 tile 0.45 own 0.05 0.05 0.06 near 260

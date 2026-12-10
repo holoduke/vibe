@@ -326,7 +326,7 @@ def ward():
     for x in (ex0 + 0.3, ex1 - 0.3):
         cyl('g_steel', (x, WY0 - 5.6, WALK), (x, WY0 - 5.6, 4.05), 0.11, 12)
         collide((x - 0.15, WY0 - 5.75, 0.0), (x + 0.15, WY0 - 5.45, 4.0))
-    box('g_light', (ex0 + 1.0, WY0 - 4.0, 3.92), (ex1 - 1.0, WY0 - 3.8, 4.0))
+    box('g_lamp_can', (ex0 + 1.0, WY0 - 4.0, 3.92), (ex1 - 1.0, WY0 - 3.8, 4.0))
     LIGHTS.append((0.5 * (ex0 + ex1), WY0 - 3.0, 3.6))
     text('g_t_frame', 'MAIN ENTRANCE', 0.42, (0.5 * (ex0 + ex1), WY0 - 6.12, 4.2), 'S', depth=0.03)
     # on the roof: plant, a lift overrun, ducts, vents
@@ -378,7 +378,7 @@ def helipad():
         cyl('g_neon_g', (px, py, HZ), (px, py, HZ + 0.14), 0.07, 8)
     for (px, py) in ((x0 + 0.4, y0 + 0.4), (x1 - 0.4, y1 - 0.4)):
         cyl('g_steel', (px, py, HZ), (px, py, HZ + 0.9), 0.04, 6)
-        box('g_light', (px - 0.2, py - 0.12, HZ + 0.9), (px + 0.2, py + 0.12, HZ + 1.1))
+        box('g_lamp', (px - 0.2, py - 0.12, HZ + 0.9), (px + 0.2, py + 0.12, HZ + 1.1))
         LIGHTS.append((px, py, HZ + 1.3))
     # the safety shelf: a steel frame 1.5 m wide round the deck, a little lower, with a mesh of bars
     for side in range(4):
@@ -455,7 +455,7 @@ def wing():
     for k in range(6):                                     # lights under it
         y = CAN_Y0 + 2.0 + (CAN_Y1 - CAN_Y0 - 4.0) * k / 5.0
         for x in (EX1 + 4.0, CAN_X1 - 4.0):
-            box('g_light', (x - 0.6, y - 0.3, CAN_Z - 0.04), (x + 0.6, y + 0.3, CAN_Z))
+            box('g_lamp_can', (x - 0.6, y - 0.3, CAN_Z - 0.04), (x + 0.6, y + 0.3, CAN_Z))
         LIGHTS.append((LANE, y, CAN_Z - 0.6))
     SHELTERS.append((EX1, CAN_Y0, CAN_X1, CAN_Y1, CAN_Z))
     # the lit EMERGENCY sign on the fascia (to the road), and on the face over the doors
@@ -553,7 +553,7 @@ def mast(x, y, h=8.0):
     cyl('g_metal', (x, y, ASPH), (x, y, h), 0.09, 8, r1=0.06)
     for sx in (-1.0, 1.0):
         box('g_metal', (x + sx * 0.05, y - 0.05, h - 0.12), (x + sx * 1.3, y + 0.05, h - 0.04))
-        box('g_light', (x + sx * 0.9, y - 0.14, h - 0.16), (x + sx * 1.35, y + 0.14, h - 0.12))
+        box('g_lamp', (x + sx * 0.9, y - 0.14, h - 0.16), (x + sx * 1.35, y + 0.14, h - 0.12))
         LIGHTS.append((x + sx * 1.1, y, h - 0.3))
     collide((x - 0.12, y - 0.12, 0.0), (x + 0.12, y + 0.12, 2.5))
 

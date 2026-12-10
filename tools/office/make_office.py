@@ -647,7 +647,7 @@ def build():
         planter(x, YS - 4.9, F, 0.55, 0.6, 1.25, inside=False)
     # bollard lights along the terrace's edge
     for x in (-14.6, -8.6, 8.2, 13.6):
-        cyl(STEEL, (x, YS - 5.2, F), (x, YS - 5.2, F + 0.8), 0.07, 10); cyl('o_light', (x, YS - 5.2, F + 0.8), (x, YS - 5.2, F + 0.86), 0.075, 10)
+        cyl(STEEL, (x, YS - 5.2, F), (x, YS - 5.2, F + 0.8), 0.07, 10); cyl('o_lamp', (x, YS - 5.2, F + 0.8), (x, YS - 5.2, F + 0.86), 0.075, 10)
     # ---------------------------------------------------------------- where the light comes from at night
     for x in (-14.0, -8.0, 1.5):
         LIGHTS.append((x, -1.3, F + 3.4))

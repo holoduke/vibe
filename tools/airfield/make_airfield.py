@@ -1463,7 +1463,7 @@ def entrance():
             e0, e1 = max(d0 - o, 0.3), max(d1 - o, 0.3)
             quad('a_lamp_b', (x0, y - e0 + wl, zb + 0.05 * e0 - 0.005), (x1, y - e1 + wl, zb + 0.05 * e1 - 0.005), (x1, y - e1, zb + 0.05 * e1 - 0.005), (x0, y - e0, zb + 0.05 * e0 - 0.005))
     for (x, d) in ((184.0, 2.6), (190.0, 3.6), (196.0, 2.6), (187.0, 1.6), (193.0, 1.6)):
-        cyl(LIGHT, (x, y - d, F + 3.43), (x, y - d, F + 3.45), 0.16, 14)
+        cyl('a_lamp_can', (x, y - d, F + 3.43), (x, y - d, F + 3.45), 0.16, 14)
         LIGHTS.append((x, y - d, F + 3.1))
     # the plaza: polished concrete raised to the floor, a lit step down to the apron, guide lights
     box('a_conc_f', (175.0, y - 7.0, -0.2), (205.0, y, F - 0.01), col=True)
@@ -1637,7 +1637,7 @@ def ops_roof():
         x = WX0 + 4.0 + k * 7.6
         if 174.0 < x < 206.0: continue
         y = OY0 - 2.4; z = wing_soffit(x, y)
-        cyl(LIGHT, (x, y, z - 0.03), (x, y, z + 0.02), 0.2, 12)
+        cyl('a_lamp_can', (x, y, z - 0.03), (x, y, z + 0.02), 0.2, 12)
         LIGHTS.append((x, y, z - 0.4))
     # it is solid: coarse boxes round the shell, 9.2 x ~6 m each
     for i in range(0, 40, 4):
