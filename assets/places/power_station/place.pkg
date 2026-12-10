@@ -53,9 +53,9 @@ material p_alu          -2 0.78 0.79 0.80
 material p_pipe         -2 0.66 0.68 0.69
 material p_pipe_y       -1 0.84 0.62 0.06
 material p_paint_r      -1 0.62 0.05 0.04
-material p_paint_w      -1 0.84 0.84 0.82
-material p_paint_y      -1 0.86 0.64 0.05
-material p_paint_k      -1 0.03 0.03 0.03
+material p_paint_w      -1 0.84 0.84 0.82 nolod
+material p_paint_y      -1 0.86 0.64 0.05 nolod
+material p_paint_k      -1 0.03 0.03 0.03 nolod
 material p_paint_g      -1 0.34 0.40 0.38
 material p_paint_b      -1 0.05 0.14 0.34
 material p_ball_r       -1 0.90 0.16 0.04

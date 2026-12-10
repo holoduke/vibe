@@ -543,7 +543,10 @@
             vec3 dn = vec3((nD.xy * 2.0 - 1.0) * mix(1.35, 0.95, smoothstep(80.0, 600.0, t)), 1.0);     // (the big far tiles: a little flatter)
             vec3 dT = normalize(vec3(1.0, 0.0, 0.0) - nor * nor.x);
             vec3 dB = cross(nor, dT);
-            nor = normalize(mix(nor, normalize(dT * dn.x + dB * dn.y + nor * dn.z), dw));
+            // (under the summer snow the scans' relief gives way too: laid from above or along the wall it streaked the
+            //  snow down a slope - snow_line.glsl; getMaterial drops their tint there)
+            float dsn = pos.y > kSnowLowest ? snow_summer(pos.y, 0.25, nor.z) * smoothstep(0.3, 0.7, nor.y) : 0.0;
+            nor = normalize(mix(nor, normalize(dT * dn.x + dB * dn.y + nor * dn.z), dw * (1.0 - 0.75 * dsn)));
             nor = normalize(nor - rm_cliff_grad);
             float cav = mix(0.62, 1.10, smoothstep(0.15, 0.85, nD.a));  // pits darker, bumps a touch brighter
             gnd_det_h = clamp(nD.a, 0.0, 1.0) * dw; gnd_rockw = rockw;

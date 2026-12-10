@@ -9,14 +9,14 @@
 namespace gc = vibe::grass_colour;
 
 TEST_CASE("grass colour: lush in the valley, drier toward the snow line, gradually", "[grasscolour]") {
-    const float line = gc::snow_line_start(0.25f, 0.0f);            // a level shelf, the typical noise: 75 m
-    REQUIRE(line == 75.0f);
+    const float line = gc::snow_line_start(0.25f, 0.0f);            // a level shelf, the typical noise: 153 m
+    REQUIRE(line == 153.0f);
     // Nothing in the low country (the lakes at 21 m, the launch site, the coast).
-    for (float y = 15.0f; y <= 38.0f; y += 1.0f) REQUIRE(gc::alt_dry(y, line, 0.5f, 1000.0f, 100.0f) == 0.0f);
+    for (float y = 15.0f; y <= 108.0f; y += 1.0f) REQUIRE(gc::alt_dry(y, line, 0.5f, 1000.0f, 100.0f) == 0.0f);
     // All of it just under the snow's start, and never a step on the way up.
     REQUIRE(gc::alt_dry(line - 4.0f, line, 0.5f, 1000.0f, 100.0f) == 1.0f);
     REQUIRE(gc::alt_dry(line + 10.0f, line, 0.5f, 1000.0f, 100.0f) == 1.0f);
-    for (float y = 20.0f; y < 90.0f; y += 0.5f) {
+    for (float y = 20.0f; y < 170.0f; y += 0.5f) {
         const float a = gc::alt_dry(y, line, 0.5f, 1000.0f, 100.0f), b = gc::alt_dry(y + 0.5f, line, 0.5f, 1000.0f, 100.0f);
         REQUIRE(b >= a);
         REQUIRE(b - a < 0.03f);                  // (over 32 m of height: no band a metre high)
@@ -32,13 +32,13 @@ TEST_CASE("grass colour: by the LOCAL snow line - a north face dries lower than 
     REQUIRE(north == level - 12.0f);
     REQUIRE(south == level + 12.0f);
     REQUIRE(gc::snow_line_start(0.25f, 1.0f) == level + 16.0f);     // (the shift is held at 16 m)
-    const float y = 55.0f;
+    const float y = 133.0f;
     const float dn = gc::alt_dry(y, north, 0.5f, 1000.0f, 100.0f), dl = gc::alt_dry(y, level, 0.5f, 1000.0f, 100.0f), ds = gc::alt_dry(y, south, 0.5f, 1000.0f, 100.0f);
     REQUIRE(dn > dl + 0.2f);
     REQUIRE(dl > ds + 0.2f);
     // The slow noise moves the line where the snow's own noise does (a lower line where nz is high).
-    REQUIRE(gc::snow_line_start(1.0f, 0.0f) == 60.0f);
-    REQUIRE(gc::snow_line_start(0.0f, 0.0f) == 80.0f);
+    REQUIRE(gc::snow_line_start(1.0f, 0.0f) == 138.0f);
+    REQUIRE(gc::snow_line_start(0.0f, 0.0f) == 158.0f);
 }
 
 TEST_CASE("grass colour: no contour line - the slow noise shifts the band by up to 7 m", "[grasscolour]") {
@@ -94,17 +94,27 @@ TEST_CASE("grass colour: the tint is a bit - yellower, about as bright, still gr
     }
 }
 
-TEST_CASE("snow line: beyond home it stands higher - the low country's hills are green in summer", "[grasscolour]") {
-    // Home's own line is untouched (its ring of white mountains), the castle's and the airfield's surroundings too.
-    REQUIRE(gc::snow_lift_beyond_home(0.0f, 0.0f) == 0.0f);
-    REQUIRE(gc::snow_lift_beyond_home(1000.0f, -1000.0f) == 0.0f);      // (the home tile's corner: 1414 m)
-    // All of it from 1900 m: the shopping centre (1350, 1685) and the dirt race track (1168, 2330).
-    REQUIRE(gc::snow_lift_beyond_home(1350.0f, 1685.0f) == gc::kSnowLiftBeyondHome);
-    REQUIRE(gc::snow_lift_beyond_home(1168.0f, 2330.0f) == gc::kSnowLiftBeyondHome);
-    // Their hills (up to ~100 m) lie under the lowest the line can come there: the noise's low end and a north face.
-    const float lowest = gc::snow_line_start(1.0f, -1.0f) + gc::snow_lift_beyond_home(1168.0f, 2330.0f);
-    REQUIRE(lowest > 103.0f);
-    // No step on the way out (the hills between home and the coast change gradually).
-    for (float r = 1400.0f; r < 2000.0f; r += 1.0f)
-        REQUIRE(std::abs(gc::snow_lift_beyond_home(r + 1.0f, 0.0f) - gc::snow_lift_beyond_home(r, 0.0f)) < 0.25f);
+TEST_CASE("snow line: a real one - the airfield, its hills and the low country green in summer, the high ridges white", "[grasscolour]") {
+    // The lowest the snow can start anywhere: the noise's high end on a face turned north.
+    REQUIRE(gc::snow_line_start(1.0f, -1.0f) == gc::kSnowLowest);
+    // Nothing on the airfield's terrace (67 - 76 m), the hills beside it (heath to 122 m), the shopping centre's and the race track's hills (to ~110 m) - whatever the noise and the aspect.
+    for (float y = 0.0f; y <= gc::kSnowLowest; y += 2.0f)
+        for (float nz = 0.0f; nz <= 1.0f; nz += 0.25f)
+            for (float a = -1.0f; a <= 1.0f; a += 0.25f) REQUIRE(gc::snow_summer(y, nz, a) == 0.0f);
+    // Level ground, a mesh's noise: none at 148 m, all of it from 168 m; home's highest ridges (180 m+) white where level.
+    REQUIRE(gc::snow_summer(148.0f, 0.5f, 0.0f) == 0.0f);
+    REQUIRE(gc::snow_summer(168.0f, 0.5f, 0.0f) == 1.0f);
+    REQUIRE(gc::snow_summer(180.0f, 0.25f, 0.0f) == 1.0f);
+    // A soft edge: never a step by height (from none to all over kSnowBand), lower on a north face than on a south one.
+    for (float nz = 0.0f; nz <= 1.0f; nz += 0.25f)
+        for (float y = 100.0f; y < 200.0f; y += 0.25f) {
+            const float a = gc::snow_summer(y, nz, 0.0f), b = gc::snow_summer(y + 0.25f, nz, 0.0f);
+            REQUIRE(b >= a);
+            REQUIRE(b - a < 0.025f);
+        }
+    REQUIRE(gc::snow_summer(156.0f, 0.5f, -0.5f) > gc::snow_summer(156.0f, 0.5f, 0.0f));
+    REQUIRE(gc::snow_summer(156.0f, 0.5f, 0.0f) > gc::snow_summer(156.0f, 0.5f, 0.5f));
+    // The grass dries toward the line: none of it on the airfield's terrace.
+    for (float nz = 0.0f; nz <= 1.0f; nz += 0.25f)
+        for (float a = -1.0f; a <= 1.0f; a += 0.5f) REQUIRE(gc::alt_dry(76.0f, gc::snow_line_start(nz, a), 1.0f, 1000.0f, 100.0f) == 0.0f);
 }

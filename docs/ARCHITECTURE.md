@@ -5957,6 +5957,8 @@ box in `heath_open` (`kHeathAirBox` = `heath.h kBoxAir`, x -80 .. 1530, z -800 .
   (`terrain_rm_shading_helpers.glsl getMaterial`, which also moves its grass-by-altitude yellowing), the placement's
   (`tuft_place.comp` step 4) and the heath ground's (`terrain_rm_main_light.glsl` THE HEATH). The green grass still
   ends at 52 - 70 m (beyond the home tile) / 55 - 75 m (in it), so the slopes go green -> heath -> snow.
+  (2026-12-10: the lift is gone - the summer snow line is a real one now, far over the heath: `shaders/snow_line.glsl`,
+  "Visual tour fixes, terr2".)
   Nothing else reads the lifted line (rock formations' and trees' snow, winter's snow sheet: unchanged).
 - **Cost** (RTX 4080, 1280 x 720, render scale 0.5, `VIBE_PROF_ALWAYS=1`, the last four gpu-passes lines of a run,
   other sessions on the machine): standing on the runway's north edge looking at the drifts (`500 76.5 -395`, yaw 0):
@@ -11814,6 +11816,7 @@ ground close-up layers (rock / scree within 40 m) were not it: the far hills at 
   beyond home every summer snow line stands **60 m higher**, by the world map's own home weight (`smoothstep(1450, 1900,
   |xz|)`): nothing changes on the home tile and round the castle, the low country's hills are under the line (its
   lowest there: 104 m, on a north face at the noise's top), the high ranges keep their snow higher up.
+  (REPLACED the same day by one real snow line everywhere - `snow_line.glsl`, "Visual tour fixes, terr2".)
 - Added by EVERY summer snow rule: the ground (`getMaterial`, with the grass-by-altitude yellowing that follows the
   line), the grass placement (`tuft_place.comp` step 4; the line it sends the blades is packed up to 190 m now, was 100),
   the heath's ground (`terrain_rm_main_light.glsl`), the stones (`scatter.frag`), the rock formations (`rock_form.glsl`)
@@ -12783,3 +12786,77 @@ pose read one interface.
 - Hooks: `VIBE_TEST_SIT=<frame>[,<kind>[,<x>,<z>]]` (put by the nearest free seat 400 frames before, sits at that frame),
   `VIBE_TEST_SIT_HOLD=<frames>` (gets up that long after he is seated), `VIBE_TEST_SIT_SHOTS=<tag>` (pictures
   `build/trshot/sit_<tag>_NN_<what>.png`), `VIBE_LOG_SIT=1`.
+
+## Visual tour fixes: one real summer snow line, embankments, gores, far stand-ins' lamps, the power station's road (2026-12-10, agent "terr2")
+
+**1. Summer snow on low hills by the airfield** (tour pictures `tour_a_108`, `a_109`, `a_110`, `tour_c_024`, `c_034..037`).
+The cause: the summer snow line (`snow_line_start`: 60 - 80 m by a slow noise, +-16 m by the aspect, all of it by 90 m)
+was set for "home's ring of white mountains" when home was lower; the airfield's terrace is at 67 - 76 m and its hills
+(the heath's, to 122 m) and most of the home tile (40 % of it lies between 100 and 140 m) were above it. The polish
+round lifted it 60 m only beyond 1.9 km, the heath's regions 22 m: patches of rules, the rest still white, with a hard
+edge where the band from start to top was 10 m (low noise).
+- **Rule** (`shaders/snow_line.glsl`, C++ twin `engine/grass_colour.h`, tests `[grasscolour]`): ONE line for every
+  consumer - `start = 158 - 20 nz + clamp(30 nor.z, -16, 16)`, `snow = smoothstep(start, start + 20, y)` - 138 - 158 m on
+  level ground, never under 122 m (`kSnowLowest`): the airfield, its hills, the coast and the low country are green in
+  summer; only home's high ridges (to ~185 m) and the far ranges are white. Soft by height over 20 m everywhere (was
+  10 - 30 m), moved by the slow noise; the ground's mask also by its slope (none on a face, as before). `snow_lift_beyond_home`
+  and `heath_snow_lift` / `heath.h snow_lift` are gone.
+- **Consumers**, all through `snow_line_start` / `snow_summer`: the ground (`getMaterial`; its baked copy), the grass
+  placement (`tuft_place.comp` step 4 - the line it sends the blades: 0 where it was not worked out, no dryness then;
+  it was 41 m there, a hidden dry band under 37 m), the heath's ground (`terrain_rm_main_light.glsl`), the grass by
+  altitude (`scene_ubo.glsl grass_alt_dry`, which follows the line), the stones (`scatter.frag`), the rock formations
+  (`rock_form.glsl`), the meshes' accumulation (`cube_main_surfaces.glsl`) and the GPU-placed rocks (`cube.frag`, which
+  read the settings' `terrain_h_rock_snow_*` instead). Not changed: the legacy mesh terrain (`cube_main_terrain.glsl`,
+  only when the raymarch is off) and the planet view's snow share (`compose.frag`) still read the settings' bands.
+- **The streaks and the blotches**: under summer snow the ground's scan tint (`rm_det_tint`: the rock scan laid from
+  above and along the wall, which a diagonal slope stretches, and its dark spots) gives way - `getMaterial` leaves the
+  snow's share in `g_mat_snow`, the light part keeps a third of the tint's luminance there - and the scans' relief in
+  the normal is taken down by 3/4 where the snow lies (`terrain_rm_main_ground.glsl`, `dsn`).
+- **Stones and meshes after the ground** (`scatter.frag`, `cube_main_surfaces.glsl`): their accumulation is binary (white
+  as soon as the rate is over a hair), so at the band's foot every stone was white on green ground - white flecks all
+  over a hillside. Their rate is `smoothstep(0.5, 1.0, snow_summer)`: a stone takes snow where the ground round it is
+  half white and more.
+- **Known flaw, cause not found**: on gentle ground inside the 20 m band the snow shows as white flecks on the crests of
+  the close relief over green (`terr2_r2_05_snow_peak_east`, `_06`): not the stones (their accumulation was remapped and
+  the flecks stayed), and at 167 m the mask should be ~0.8 white - something lays the green back over `getMaterial`'s
+  snow there (suspects: the ground layers' turf colour `g_gl_turf_k` and the grass ground tint `grassEligibility`,
+  neither of which asks for the snow).
+
+**2. The interchange** (`tour_a_050`, `c_029`, `c_028`, `a_049`) - NOT fixed; what was found:
+- *The garbled grid on the bank under the flyover* (NOT fixed - the cause, for whoever takes it): it is the GROUND, not a
+  mesh. Where a ramp climbs beside the south highway the road field holds ONE road per 4 m texel, and within 8.5 m of a
+  road that is not a ramp that road owns the texel (highway.cpp kMainFirst, Line::ramp). The highway's shelf (low) and
+  the ramp's (up to 6.8 m higher) meet at that texel border: a face of 50 - 60 degrees one texel wide, which the ground
+  draws as rock (`rm_cliff`: the beds and the breaker pattern - the "grid"). Tried and dropped (no change there): a fill
+  that runs out 2.4 m a metre of height - the face is the seam between two roads' texels, not a fill's slope. A real
+  interchange has a retaining wall there: a concrete wall mesh along the seam, or the steep ground inside a ramp's field
+  drawn as concrete without the breaker relief (`terrain_rm_main_ground.glsl`, the steep block - mind the water
+  variant's SPIR-V id limit).
+- *Gore paint* (NOT done): a first try - white bars across the gravel wedge where a ramp parts from a road, made from
+  the lines (the gap between the two asphalts 1.2 - 5 m, 45 degrees toward the nose) and drawn with the decks' paint -
+  was dropped: the wedge it found is partly NOT gravel. Where a ramp comes onto the course west of the south highway
+  (about 1470, 1600), its sheet of asphalt ENDS SQUARE some 10 m before it meets the course, with grass in the gap (the
+  tour's "a carriageway ends in a square cut"; seen from 180 m up in `terr2_r2_10_ix_gore_low`), and the bars lay across
+  that grass. The ramps' sheet spans (`highway.cpp build_interchange`: Span kind 3, the `j - i >= 2` and "too short"
+  rules; `bridges.cpp` draws a slab from s0 - 0.5 to s1 + 0.5) are where to look first; gore paint belongs after that.
+
+**3. Far stand-ins.** Every package's `*_far.mesh` made again with today's `vibe_placepack --far <the near level's out>`:
+beach 640 (59 950 -> 68 431 triangles), hospital 700 (76 715 -> 76 907), houses 420 (7 908 -> 7 954), office 420
+(12 541 -> 12 544), quarry 1700 (25 268 -> 25 784), service station 600 (40 019 -> 40 023), tower 1100 (137 194 ->
+137 670); chapel, launch site, spotting and works depot came out the same. NOT made again: the airfield's (made for
+3300 m while its near level ends at 2900 - to be made with `--far 2900` when the terminal model is final), the mall's
+(a hand-made `l2` model of make_mall.py - its owner's), the power station's (its author's 2 000-triangle model).
+- **A far stand-in's lights are lamps** (`package_stream.cpp p_dress`): a material lit by day (`glow .. day`: a canopy's
+  light panel, lit in the canopy's shade) is a lamp in the `far` set - dark by day, lit at night (`night lamp 0 1`):
+  from a kilometre the service station's canopy panels read as lamps left on in the sun.
+
+**4. The power station** (`tour_a_119`, `a_120`, `tour_b_057`).
+- *The sign's lines 2 and 3 garbled*: the stroke letters (`tools/power/power_lib.py text`) are thin quads; the mesh
+  levels (`mesh_lod.h`) took the smaller lines' strokes out from some tens of metres. `p_paint_w/y/k` are `nolod` now
+  (the place.pkg), as the mall's paint.
+- *The access road* (`assets/places/power_station/station.roads`): it ran along the shore and turned north 35 m before
+  the plot's edge - a pinched right angle (the last 40 m kept straight left no room) - was 6 m wide against the plot's
+  7 m road and ended round, a hump short of the paving. Now 7 m wide, a 50 m curve into the edge through three new way
+  points (`power_station.h kRoadVia` in step), `end 40` (a kEnd record: the road's ground stops square at the edge),
+  straight 6 / 20. Steepest 14.2 % -> 11.8 %. `assets/world/home.roadnet` baked again (`vibe_roadbake`).
+

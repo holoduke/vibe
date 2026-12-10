@@ -727,7 +727,7 @@
                 // Snow LYING on what faces up, above the ground's snow line: there or not (the
                 // reference's accumulation: binary by slope, its edge broken by the detail normal,
                 // kept out of the raised texels' flanks). And the scan's grain in the gloss, near only.
-                float rate = 0.8 * smoothstep(70.0, 90.0, vWorldPos.y - clamp(N.z * 30.0, -16.0, 16.0) - snow_lift_beyond_home(vWorldPos.xz)) * (vWorldPos.y > 60.0 ? stream_snow_clear(vWorldPos.xz) : 1.0);      // (none along the stream: scene_ubo.glsl)
+                float rate = 0.8 * smoothstep(0.5, 1.0, snow_summer(vWorldPos.y, 0.5, N.z)) * (vWorldPos.y > kSnowLowest ? stream_snow_clear(vWorldPos.xz) : 1.0);      // (none along the stream: scene_ubo.glsl)
                 if (rf_sand) rate = 0.0;                          // (none on the white sandstone: its country is dry - sandstone_region.glsl)
                 else if (rate > 0.0) rate *= sand_snow_keep(vWorldPos.xz);      // (nor on other rock standing in it; thinning out round it as the ground does)
                 float dn = rf_bump.x + rf_bump.z;

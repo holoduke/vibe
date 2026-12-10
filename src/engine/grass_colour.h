@@ -8,7 +8,7 @@
 // `[grasscolour]`).
 //
 // The rule: grass is lush low down and dries toward the snow - over the 32 m of height below a point 4 m under
-// where the snow starts HERE (the ground's own snow line: 60 - 80 m by a slow noise, up to 16 m lower on a face
+// where the snow starts HERE (the ground's own snow line: 138 - 158 m by a slow noise, up to 16 m lower on a face
 // turned north and as much higher on one turned south), the height shifted +- 7 m by a slow noise (190 m and
 // 61 m) so that the change is no contour line. Within 10 m of the stream's line it stays fresh at any height
 // (all of the dryness again from 42 m), and within 1.5 m over the lakes' and the river's level too.
@@ -31,16 +31,14 @@ constexpr float kStreamNear = 10.0f, kStreamFar = 42.0f;      // fresh within / 
 constexpr float kWaterNear = 1.5f, kWaterFar = 7.0f;          // the same over the water's level (m of height)
 constexpr float kMix = 0.50f;           // how far the driest grass goes toward the straw
 
-// Where the snow starts on ground whose slow snow noise is `nz` (0..1) and whose normal's z is `nor_z` (+z = south,
-// toward the midday sun): getMaterial's snow mask begins here.
-inline float snow_line_start(float nz, float nor_z) { return 80.0f - 20.0f * nz + std::clamp(nor_z * 30.0f, -16.0f, 16.0f); }
-
-// THE SUMMER SNOW LINE BEYOND HOME (2026-12-10; shaders/snow_line.glsl snow_lift_beyond_home - KEEP IN STEP): every
-// summer snow line stands this much higher at (x, z) - nothing within 1450 m of home's middle, all of kSnowLiftBeyondHome
-// from 1900 m (the world map's own home weight, world_map.glsl wm_height_land): the low country's hills (the shopping
-// centre's, the race track's: 80 - 110 m) are under it, home's ring of white mountains is as it was.
-constexpr float kSnowLiftBeyondHome = 60.0f;
-inline float snow_lift_beyond_home(float x, float z) { return kSnowLiftBeyondHome * smoothstep(1450.0f, 1900.0f, std::sqrt(x * x + z * z)); }
+// THE SUMMER SNOW LINE (2026-12-10, agent "terr2"; shaders/snow_line.glsl - KEEP IN STEP): one rule for every
+// consumer. Where the snow starts on ground whose slow snow noise is `nz` (0..1; a mesh asks with 0.5) and whose
+// normal's z is `nor_z` (+z = south, toward the midday sun), and how much lies at height y: soft by height over
+// kSnowBand. The airfield (67 - 76 m), the hills beside it (heath to 122 m), the coast and the low country are under
+// it; home's high ridges (to ~185 m) and the far ranges carry summer snow.
+constexpr float kSnowLine = 158.0f, kSnowNoise = 20.0f, kSnowBand = 20.0f, kSnowLowest = 122.0f;
+inline float snow_line_start(float nz, float nor_z) { return kSnowLine - kSnowNoise * nz + std::clamp(nor_z * 30.0f, -16.0f, 16.0f); }
+inline float snow_summer(float y, float nz, float nor_z) { const float s = snow_line_start(nz, nor_z); return smoothstep(s, s + kSnowBand, y); }
 
 // The dryness 0..1 of grass at height y where the snow starts at `line`; `wob` 0..1 the slow noise there,
 // `stream_d` the metres to the stream's line, `over_water` the height over the water's level.

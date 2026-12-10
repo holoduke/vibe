@@ -115,12 +115,6 @@ inline float air_region(float x, float z) {
     return o;
 }
 inline float air_open(float x, float z) { const float o = air_region(x, z); return o > 0.004f ? o * air_clear(x, z) : 0.0f; }
-// heath_region.glsl heath_snow_lift: where these regions are drawn the snow starts up to 22 m higher (the shaders' snow lines add it).
-inline float snow_lift(float x, float z) {
-    if (!in_air(x, z)) return 0.0f;
-    const float e = std::fmin(std::fmin(x - kBoxAir[0], kBoxAir[2] - x), std::fmin(z - kBoxAir[1], kBoxAir[3] - z));
-    return 22.0f * smoothstep(0.05f, 0.55f, air_region(x, z)) * smoothstep(0.0f, 60.0f, e);
-}
 
 // heath_open: 0..1, how much of the land the heath may take at (x, z).
 inline float open(float x, float z) {

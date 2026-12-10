@@ -240,8 +240,8 @@ TEST_CASE("heath: the airfield's hills - drawn regions, on to the snow line, cle
     }
     REQUIRE(hh::box_distance(1185.0f, -500.0f) == 0.0f);      // (the apron: the kinds are dispatched there)
     // The drawn regions: drifts on the slope behind the runway and on the saddle (not a carpet), higher than the green
-    // grass grows (it ends by 70 m) - on to the snow line -, nothing away from them, none above 122 m; and the snow
-    // gives way to them (snow_lift: the snow line up to 22 m higher there, nowhere else).
+    // grass grows (it ends by 70 m) -, nothing away from them, none above 122 m (the summer snow line is far over
+    // them: snow_line.glsl).
     auto share = [&](float x0, float z0, float x1, float z1, float h) {
         int n = 0, in = 0;
         for (float z = z0; z <= z1; z += 4.0f)
@@ -254,12 +254,6 @@ TEST_CASE("heath: the airfield's hills - drawn regions, on to the snow line, cle
     REQUIRE(saddle > 0.20f); REQUIRE(saddle < 0.90f);
     REQUIRE(share(400.0f, -760.0f, 800.0f, -680.0f, 90.0f) == 0.0f);       // (the high ground behind the northern band)
     REQUIRE(share(930.0f, -200.0f, 1130.0f, -80.0f, 125.0f) == 0.0f);
-    REQUIRE(hh::snow_lift(1010.0f, -140.0f) > 20.0f);
-    REQUIRE(hh::snow_lift(500.0f, -470.0f) > 20.0f);
-    REQUIRE(hh::snow_lift(600.0f, -760.0f) == 0.0f);
-    REQUIRE(hh::snow_lift(hh::kShowX, hh::kShowZ) == 0.0f);
-    for (float x = -79.0f; x < 1530.0f; x += 7.0f) { REQUIRE(hh::snow_lift(x, -799.5f) < 0.01f); REQUIRE(hh::snow_lift(x, -20.5f) < 0.01f); }      // (no step at the box's sides)
-    for (float z = -799.0f; z < -20.0f; z += 7.0f) { REQUIRE(hh::snow_lift(-79.5f, z) < 0.01f); REQUIRE(hh::snow_lift(1529.5f, z) < 0.01f); }
     // The other regions are as they were: the cap of 76 - 86 m holds there.
     REQUIRE(hh::cover(hh::kShowX, hh::kShowZ, 95.0f, 1.0f, 0.0f, 20.0f) == 0.0f);
 }

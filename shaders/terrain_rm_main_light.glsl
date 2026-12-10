@@ -316,7 +316,11 @@
     g_mat_h = (gnd_det_h > 0.0 && t < 45.0) ? gnd_det_h : -1.0;
     g_sw_mat_h = clamp(gnd_det_h, 0.0, 1.0);       // (the puddles' hollows where the displacement has no height: terrain_rm_main_gi.glsl)
     g_mat_hk = 1.0 - smoothstep(20.0, 45.0, t);
-    mate = getMaterial(pos, nor) * rm_det_tint;
+    mate = getMaterial(pos, nor);
+    // (under the summer snow the scan's tint gives way: laid from above and along the wall it streaked the snow down
+    //  a slope and spotted it with the rock's dark - the snow lies over what the scan shows)
+    mate *= mix(rm_det_tint, vec3(mix(1.0, dot(rm_det_tint, vec3(0.333)), 0.3)), g_mat_snow);
+    g_mat_snow = 0.0;
     g_mat_h = -1.0;
     // (the quarry's working ground: its own grit colour over the scan's tint - only the scan's light and dark at a
     //  quarter, which brightened it toward white: quarry_region.glsl qr_grit)
@@ -585,7 +589,7 @@
                 }
                 else if (!home_t) hk *= 1.0 - smoothstep(0.35, 0.75, rm_forest(pos.xz, pos.y, nor.y, scene.water_params.y));      // (the streamed woods' floor stays the woods')
                 float snz  = tile_noise2(pos.xz, 0.04, vec2(0.0)) * tile_noise2(pos.xz, 0.005, vec2(0.0));
-                float line = 80.0 - 20.0 * snz + clamp(nor.z * 30.0, -16.0, 16.0) + heath_snow_lift(pos.xz) + snow_lift_beyond_home(pos.xz);          // (tuft_place.comp step 4: the snow line)
+                float line = snow_line_start(snz, nor.z);          // (tuft_place.comp step 4: THE SUMMER SNOW LINE, snow_line.glsl)
                 hk *= (1.0 - smoothstep(line - 9.0, line + 0.5, pos.y)) * (1.0 - smoothstep(0.1, 0.5, g_snow));
                 float zone = hr_vn(pos.xz * (1.0 / 8.0) + vec2(7.3, 1.1)) * 0.6 + hr_vn(pos.xz * (1.0 / 27.0) + vec2(2.9, 5.6)) * 0.4;
                 vec3  heathc = heath_clump_colour(1, clamp((0.62 * zone + 0.19 - 0.5) * 2.1 + 0.5, 0.0, 1.0), 0.0, 0.5) * 0.70;

@@ -43,7 +43,7 @@ layout(std430, set = 0, binding = 3) readonly buffer Params { vec4 par[]; };    
 layout(set = 0, binding = 4) uniform sampler2DArray u_hiz;                              // max-depth pyramids (hiz_test.glsl)
 #include "hiz_test.glsl"
 #include "sandstone_region.glsl"   // sand_ground: the sandstone country's debris is sandstone
-#include "snow_line.glsl"          // THE SUMMER SNOW LINE BEYOND HOME (snow_lift_beyond_home)
+#include "snow_line.glsl"          // THE SUMMER SNOW LINE (snow_line_start)
 #include "heath_region.glsl"       // THE HEATH: where the plume grass, the heather and the rusty tussocks grow (heath_cover), their colours
 layout(set = 0, binding = 5) uniform sampler2D u_rules;                            // long grass: density (0 = none), dryness, -, -
 layout(set = 0, binding = 6) uniform sampler2D u_height;                           // the home tile's heights (m), 2048 m square
@@ -668,17 +668,17 @@ void main() {
     // under water (the debris: the water's own level there - the sea stands under the datum, THE SEA)
     if (h < (P_CAP.w > 2.5 ? pc.misc.z + sea_at(PB, xz).y : pc.misc.z) + 0.15) return;
     // No grass in the snow. The ground's own rule (terrain_rm_shading_helpers.glsl getMaterial:
-    // keep in step): the snow line lies at 60 - 80 m by a slow noise, up to 16 m lower on a
-    // face turned north and as much higher on one turned south. Toward it the grass thins out
+    // keep in step): the snow line (snow_line.glsl) lies at 138 - 158 m by a slow noise, up to 16 m lower
+    // on a face turned north and as much higher on one turned south. Toward it the grass thins out
     // and gets shorter, over the 9 m of height below the line; none from where the white starts.
     // Grass that grows where the lawn does also ends where the ground's green does (home:
     // grassEligibility, 55 - 75 m; the wider world's 52 - 70 m is in `grows` already).
     float keep = 1.0;
     // (the line itself also goes to the clump - GRASS BY ALTITUDE, step 7: where the snow starts on this ground)
     float line = 0.0;
-    if (h > 26.0 || P_CAP.w < 2.5) {                                           // (26: the lowest the line can come, less the band)
+    if (h > kSnowLowest - 44.0 || P_CAP.w < 2.5) {                       // (the lowest the line can come, less the grass's dry band: grass_alt_dry)
         float nz = tile_noise2(xz, 0.04, vec2(0.0)) * tile_noise2(xz, 0.005, vec2(0.0));
-        line = 80.0 - 20.0 * nz + clamp(Nn.z * 30.0, -16.0, 16.0) + heath_snow_lift(xz) + snow_lift_beyond_home(xz);      // (the airfield's heath: heath_region.glsl; beyond home: snow_line.glsl)
+        line = snow_line_start(nz, Nn.z);      // (THE SUMMER SNOW LINE: snow_line.glsl)
         keep = 1.0 - smoothstep(line - 9.0, line + 0.5, h);
         if (P_CAP.w > 0.5 && P_CAP.w < 2.5 && home && hkind == 0) keep *= 1.0 - smoothstep(55.0, 75.0, h);      // (not the debris: needles lie where no grass grows)
     }
@@ -828,7 +828,7 @@ void main() {
     // border, not near rivers): a clump of grass carries where the snow starts on its own ground (step 4's line: the
     // slow noise and the aspect) in the green's whole part, in metres over 40; scatter.vert works its dryness out from
     // that - the same number the ground under it is coloured by. Not the debris (its colour is plain).
-    float gpack = dkind < 0 && P_CAP.w < 2.5 ? min(col.g, 0.98) * 0.99 + floor(clamp(line - 40.0, 1.0, 150.0) + 0.5) : col.g;
+    float gpack = dkind < 0 && P_CAP.w < 2.5 ? min(col.g, 0.98) * 0.99 + (line > 0.0 ? floor(clamp(line - 40.0, 1.0, 150.0) + 0.5) : 0.0) : col.g;      // (0: under any dryness - the line was not worked out there)
     I.rot_tint  = vec4(yaw + 6.2831853 * lift, min(col.r, 0.98) * 0.99 + (255.0 - fbyte), gpack, col.b);
     packed[cmd[b + 4u] + slot] = I;
 }

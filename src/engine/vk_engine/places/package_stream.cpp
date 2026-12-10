@@ -132,6 +132,14 @@ void p_dress(const Package& pk, PItem& it, const std::string& name, glm::vec3 ba
     m.tex_albedo = m.tex_normal = mt->tex;
     m.tint = mt->tint; m.fallback = mt->tex >= 0 ? mt->tint * 0.5f : mt->tint;
     m.emissive = mt->glow; m.full_emissive = mt->full; m.lit_by_day = mt->by_day;
+    // A FAR STAND-IN'S LIGHTS ARE LAMPS (2026-12-10, agent "terr2"; the tour: the service station's canopy panels,
+    // far.g_light, glowed white by day from a kilometre). Close by a `glow .. day` panel is lit in the shade of its
+    // canopy; from far the canopy's shade is not there and the panel reads as a lamp left on in the sun. In the far
+    // set such a material is a lamp: dark by day, lit at night (the manifest's `night lamp 0 1`).
+    if (it.set == "far" && mt->full && mt->by_day && mt->night == Material::kNone) {
+        m.lit_by_day = false;
+        it.night = Material::kLamp; it.night_v = glm::vec3(0.0f, 1.0f, 0.0f);
+    }
     if (sway) {
         m.sway = true; m.tex_albedo = m.tex_normal = -1;
         m.tint = m.fallback = mt->tex >= 0 ? glm::min(mt->tint * 0.46f, glm::vec3(0.86f)) : mt->tint;

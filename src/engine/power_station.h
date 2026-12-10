@@ -23,6 +23,6 @@ constexpr float kGateZ = kOriginZ + 223.0f;                         // the inner
 // The road loop's point nearest this is where its road leaves (the course's north side).
 constexpr float kRoadFrom[2] = { 1000.0f, -1900.0f };
 // Way points of its road round the bay (the builder finds the way between them over the land).
-constexpr float kRoadVia[][2] = { { 1330.0f, -2550.0f }, { 1385.0f, -3120.0f }, { 1470.0f, -3335.0f }, { 1600.0f, -3412.0f }, { kRoadX, -3425.0f } };
+constexpr float kRoadVia[][2] = { { 1330.0f, -2550.0f }, { 1385.0f, -3120.0f }, { 1470.0f, -3335.0f }, { 1600.0f, -3412.0f }, { 1715.0f, -3410.0f }, { 1740.0f, -3417.0f }, { 1758.0f, -3435.0f } };      // (2026-12-10: the last three a 50 m curve into the edge - it turned 35 m before it)
 
 }  // namespace vibe::power_station

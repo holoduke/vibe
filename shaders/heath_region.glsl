@@ -118,16 +118,8 @@ float heath_air_region(vec2 p) {
     return o;
 }
 float heath_air_open(vec2 p) { float o = heath_air_region(p); return o > 0.004 ? o * heath_air_clear(p) : 0.0; }
-// THE SNOW GIVES WAY TO IT (second step, same day: round the airfield the snow line lies at 65 - 75 m, right at the
-// terrace's edge - the hills were white from the cut slopes' foot and there was no room for heath above the green).
-// Where these regions are drawn the snow starts up to 22 m higher: the snow line of the ground's material
-// (terrain_rm_shading_helpers.glsl getMaterial), of the placement (tuft_place.comp step 4) and of the heath's ground
-// (terrain_rm_main_light.glsl) all add this. Smooth in x, z (the regions' outline, not the drifts), 0 outside the box.
-float heath_snow_lift(vec2 p) {
-    if (!heath_in_air(p)) return 0.0;
-    vec2 e = min(p - kHeathAirBox.xy, kHeathAirBox.zw - p);
-    return 22.0 * smoothstep(0.05, 0.55, heath_air_region(p)) * smoothstep(0.0, 60.0, min(e.x, e.y));
-}
+// (2026-12-10: the snow no longer gives way to it by a lift of its own - the summer snow line, snow_line.glsl, is
+// far over the heath's hills now)
 
 float heath_open(vec2 p) {
     float o = 0.0;

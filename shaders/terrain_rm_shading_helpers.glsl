@@ -550,6 +550,7 @@ float g_bake_cam_d = 0.0;       // the level's distance, where the material asks
 // up through the earth stone by stone, and sand lies in the scan's hollows first, instead of
 // the bands fading through each other (rm_height_blend). -1: plain cross-fades.
 float g_mat_h = -1.0, g_mat_hk = 0.0;
+float g_mat_snow = 0.0;      // (getMaterial's summer snow there: the scan's tint gives way under it - terrain_rm_main_light.glsl)
 // The ground layers close by (terrain_rm_main_ground.glsl "GROUND LAYERS"): the rock layer's colour and how far it
 // stands in for the palette's rock, the scree's colour and share, the turf scan round its mean and its share.
 float g_gl_lw = 0.0, g_gl_scree_w = 0.0, g_gl_turf_w = 0.0;
@@ -578,8 +579,7 @@ vec3 getMaterial(vec3 pos, vec3 nor) {
     // yellower toward the snow line as it lies HERE (snow_line_start: the snow mask below begins there), fresh along
     // the stream and by the water. The blades take the same (scatter.vert / scatter.frag). Here for the wider
     // world's green, further down for the grass's own colour.
-    float snow_lift = heath_snow_lift(pos.xz) + snow_lift_beyond_home(pos.xz);      // (the airfield's heath: the snow gives way to it - heath_region.glsl; beyond home the line stands higher - snow_line.glsl)
-    float snow_line = snow_line_start(nz, nor.z) + snow_lift;
+    float snow_line = snow_line_start(nz, nor.z);      // (THE SUMMER SNOW LINE: snow_line.glsl)
     float alt_dry = grass_alt_dry(pos.xz, h, snow_line);
     grass = grass_alt_tint(grass, alt_dry);
     vec3 snow  = vec3(0.62, 0.65, 0.70);
@@ -588,15 +588,13 @@ vec3 getMaterial(vec3 pos, vec3 nor) {
     // (earth over rock: the earth fills the scan's low places, the rock's high places stand through)
     col = mix(col, grass, 1.0 - rm_band(0.5, g_mat_h, 1.0 - smoothstep(0.5, 0.8, slope)));
     if (g_gl_scree_w > 0.0) col = mix(col, g_gl_scree_c, g_gl_scree_w);   // (ground layers: scree between turf and rock)
-    // The snow line depends on which way the slope faces, as on a real mountain: a slope
-    // turned to the south (toward the midday sun, +z here) loses its snow up to ~16 m higher
-    // than a level shelf, a north face keeps it that much lower - so the two sides of one
-    // ridge carry their snow to different heights, and gullies facing north stay white well
-    // below the line. (The steeper the face, the stronger: a level top is not shifted.)
-    float snow_aspect = clamp(nor.z * 30.0, -16.0, 16.0);
-    float snowMask = smoothstep(snow_line, 90.0 + snow_aspect + snow_lift, h)
+    // THE SUMMER SNOW (snow_line.glsl: one rule for every consumer): soft by height over kSnowBand from where it
+    // starts HERE - lower on a face turned north, higher on one turned south, moved by the slow noise - and none on
+    // a steep face.
+    float snowMask = smoothstep(snow_line, snow_line + kSnowBand, h)
                    * smoothstep(0.3, 0.7, slope);
     if (snowMask > 0.001) snowMask *= stream_snow_clear(pos.xz) * sand_snow_keep(pos.xz);     // (none in the dry white sandstone country, thinning out in patches round it: sandstone_region.glsl)
+    g_mat_snow = snowMask;
     col = mix(col, snow, snowMask);
     float beachMask = smoothstep(2.5, 1.0, h) * smoothstep(0.5, 0.9, slope);
     col = mix(col, sand, rm_band(g_mat_h, 0.42, beachMask));       // (sand in the hollows first)
