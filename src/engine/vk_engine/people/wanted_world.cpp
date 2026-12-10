@@ -491,7 +491,10 @@ void VulkanEngine::wanted_tick(float dt) {
         if (od.want_cover) {
             W.covers.clear();
             Q.cover_candidates(v.pos, npc::combat::kCoverRadius, W.covers);
-            const int k = npc::combat::pick_cover(W.covers, v.pos, se.target, sp.range, A.brain.flank, A.brain.avoid());
+            // (only a cover he can see the player from when he is up: combat_ai.h pick_cover_seen - the eye over it, through a fence)
+            const glm::vec3 seen_at = tg ? tg->chest : se.target + glm::vec3(0.0f, 1.2f, 0.0f);
+            const int k = npc::combat::pick_cover_seen(W.covers, v.pos, se.target, sp.range, A.brain.flank, A.brain.avoid(),
+                [&](const npc::CoverPoint& c) { return clear_line(c.pos + glm::vec3(0.0f, 1.55f, 0.0f), seen_at); });
             A.brain.cover(k >= 0 ? &W.covers[size_t(k)] : nullptr);
             A.covered = true; A.cov_t = 0.0f;
             if (lg()) log::infof("[wanted] %s %zu: %zu cover place(s) round him, %s%s", soldier ? "soldier" : "officer", i, W.covers.size(), k >= 0 ? "takes one" : "none: fights where he stands", A.brain.flank ? " (a flank)" : "");

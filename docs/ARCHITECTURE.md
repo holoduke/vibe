@@ -10901,8 +10901,12 @@ The owner: "shooting someone gives 3 stars; police hunt you; armed military pers
   group; (2) he looks at the player's head AND chest, one clear line is enough; (3) a clear look is remembered 0.5 s
   (looks are 4 a second: one failed look between two good ones no longer breaks his aim). The police cars' eyes and "an
   armed person sees the shot fired" use the same sight. Kept simple: the player's bullets still stop at a fence (Jolt
-  bodies; a fence is not cover - the guard's shots are hit-by-chance replays and pass it). Other places' fences: add
-  ` see` to their sidecar's box lines.
+  bodies; the guard's shots are hit-by-chance replays and pass it). Other places' fences: add ` see` to their sidecar's
+  box lines. (4) **A cover he can fight from** (`combat_ai.h pick_cover_seen`): the game run at the gate after (1)-(3)
+  had both guards see the player through the fence and still fire nothing for 40 s - each cover they took hid the player
+  from them too (a wall: "up" does not see past it), so they lost him there, chased, saw him, took cover again. Now of
+  the best-scored 8 candidates the first from which his standing eye has a line of sight to the player is taken; none:
+  he fights where he stands.
 - **Hooks**: `VIBE_LOG_WANTED=1`, `VIBE_TEST_WANTED=<frame>,<stars>`, `VIBE_TEST_WANTED_GO=<frame>,<x>,<z>,<yaw>`,
   `VIBE_WANTED_SHOTS=<frame>,...` (+ `VIBE_WANTED_LOOK=1`), `VIBE_WANTED_GOD=1`, `VIBE_NO_WANTED=1` (docs/HOOKS.md).
 - **Open**: a police car does not leave the road to follow a player into the open - its officer runs the rest; no navmesh yet (nav_simple.h: a straight line and one detour); the arrest has no animation (the stars go, the fine is paid); added police cars stay in the

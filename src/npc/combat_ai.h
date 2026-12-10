@@ -111,6 +111,26 @@ inline int pick_cover(const std::vector<CoverPoint>& cs, glm::vec3 me, glm::vec3
     return best;
 }
 
+// A COVER HE CAN FIGHT FROM (2026-12-10, the game run at the power station's gate: two guards ran from cover to cover
+// for 40 s and fired nothing - every cover they took hid the player from them too: a wall he cannot see past when he
+// is "up", so from there he lost him, chased, saw him, took cover again). The best-scored candidates, at most
+// kCoverLooks of them, are asked in order whether he can see the threat from there standing up (`sees_from`: the
+// engine's line of sight); the first that can is his. None: -1 - he fights where he stands.
+constexpr int kCoverLooks = 8;
+template <class SeesFrom>
+int pick_cover_seen(const std::vector<CoverPoint>& cs, glm::vec3 me, glm::vec3 threat, float range, bool flank,
+                    const glm::vec3* avoid, SeesFrom&& sees_from) {
+    std::vector<std::pair<float, int>> order;
+    for (size_t i = 0; i < cs.size(); ++i) {
+        const float s = cover_score(cs[i], me, threat, range, flank, avoid);
+        if (s > kNoCover * 0.5f) order.push_back({ s, int(i) });
+    }
+    std::sort(order.begin(), order.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+    for (size_t k = 0; k < order.size() && k < size_t(kCoverLooks); ++k)
+        if (sees_from(cs[size_t(order[k].second)])) return order[k].second;
+    return -1;
+}
+
 struct Brain {
     State     st = State::Idle;
     float     t = 0.0f;             // seconds in this state

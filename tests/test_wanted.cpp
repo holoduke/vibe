@@ -397,3 +397,25 @@ TEST_CASE("fight: a cover must face the threat; near beats far; a flank goes rou
     npc::CoverPoint at_him = good; at_him.pos = foe + glm::vec3(0.0f, 0.0f, 3.0f);
     CHECK(cb::cover_score(at_him, me, foe, 55.0f, false) == cb::kNoCover);      // (too near the threat)
 }
+
+TEST_CASE("fight: only a cover he can see the threat from when up; none - he fights where he stands", "[fight]") {
+    const glm::vec3 me(0.0f), foe(0.0f, 0.0f, -30.0f);
+    npc::CoverPoint wall; wall.pos = glm::vec3(2.0f, 0.0f, -1.0f); wall.normal = glm::vec3(0.0f, 0.0f, -1.0f); wall.low = false;
+    npc::CoverPoint low = wall; low.pos = glm::vec3(-4.0f, 0.0f, -2.0f); low.low = true;
+    const std::vector<npc::CoverPoint> cs = { wall, low };
+    CHECK(cb::pick_cover(cs, me, foe, 55.0f, false) == 0);                       // (the best scored: the wall)
+    // from behind the wall he would not see him: the low cover he can fire over
+    int asked = 0;
+    CHECK(cb::pick_cover_seen(cs, me, foe, 55.0f, false, nullptr, [&](const npc::CoverPoint& c) { ++asked; return c.low; }) == 1);
+    CHECK(asked == 2);
+    CHECK(cb::pick_cover_seen(cs, me, foe, 55.0f, false, nullptr, [](const npc::CoverPoint&) { return true; }) == 0);
+    CHECK(cb::pick_cover_seen(cs, me, foe, 55.0f, false, nullptr, [](const npc::CoverPoint&) { return false; }) == -1);
+    // (no cover for the brain: FIRE where he stands - and he may fire while he sees him)
+    cb::Brain b;
+    cb::Order o = b.tick(sense(me, foe, true), 0.016f);
+    REQUIRE(o.want_cover);
+    b.cover(nullptr);
+    o = b.tick(sense(me, foe, true), 0.016f);
+    CHECK(o.st == cb::State::Fire);
+    CHECK(o.may_fire);
+}
