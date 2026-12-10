@@ -100,7 +100,10 @@ LIST=$(mktemp)
 #  tools/character/make_mh_people.py; a release ships them when this tree has them, with the notice below)
 { git ls-files assets docs/screenshots LICENSE README.md
   (cd "$PREV" && find assets -type f)
-  if [ -d assets/people_mh ]; then find assets/people_mh -type f ! -name "*.log"; fi ; } | sort -u > "$LIST"
+  if [ -d assets/people_mh ]; then find assets/people_mh -type f ! -name "*.log"; fi
+  # (assets/mbricks: NVIDIA's MotionBricks weights, 0.72 GB, git-ignored - fetched and converted by tools/anim/mbricks_weights.sh;
+  #  the NVIDIA Open Model Agreement allows shipping them with its text and the notice line, both in that folder)
+  if [ -d assets/mbricks ]; then find assets/mbricks -type f; else echo "(no assets/mbricks: this release has no MotionBricks - tools/anim/mbricks_weights.sh)" >&2; fi ; } | sort -u > "$LIST"
 mkdir -p "$DEST"
 n_copy=0; n_drop=0; n_mesh=0
 while IFS= read -r f; do

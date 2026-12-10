@@ -12,6 +12,10 @@ particular:
   project was obtained from mocap.cs.cmu.edu. The database was created with funding from NSF
   EIA-0196217." Free to use and to include in products; not to be resold as data.
 - ozz-animation (skeleton and clip runtime, fetched at build time): Guillaume Blanc, MIT.
+- NVIDIA MotionBricks weights (assets/mbricks, made by tools/anim/mbricks_weights.sh from huggingface.co/nvidia/MotionBricks;
+  the player's own body's motion): NVIDIA Corporation, the NVIDIA Open Model Agreement - "Licensed by NVIDIA Corporation
+  under the NVIDIA Open Model Agreement." (the text: third_party/motionbricks_cpp/NVIDIA_Open_Model_Agreement.txt, also in
+  assets/mbricks). Run by motion-bricks.cpp (LocalAI, Apache-2.0) and GGML (MIT), fetched at build time.
 - Action and death clips in assets/character/soldier.qanim (the clips not from 100STYLE or CMU):
   generated with Tencent HY-Motion 1.0 (text to motion) under the Tencent HY-Motion 1.0 Community
   License, which does not grant use in the EU, the UK and South Korea.

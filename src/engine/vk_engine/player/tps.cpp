@@ -35,6 +35,7 @@
 #include "engine/physics_world.h"
 #include "engine/window.h"
 #include "engine/log.h"
+#include "engine/vk_engine/player/mbricks_player.h"
 #include "game/collision.h"
 
 #include <GLFW/glfw3.h>
@@ -158,6 +159,7 @@ void VulkanEngine::tps_keys(InputFrame& in) {
         ++body_shot_seq_;
     // VIBE_TEST_TPS_WALK=<keys>[,<frame>]: from that frame on (default 120) the movement keys held -
     // any of f b l r (forward, back, left, right) - the view not turned (run without VIBE_TEST_HOLD).
+    if (state_ == State::Playing) mbricks_player::test_keys(in, player_.yaw, player_.pitch, frame_number_);      // (VIBE_TEST_MBRICKS: player/mbricks_player.h)
     if (static const char* tw = std::getenv("VIBE_TEST_TPS_WALK"); tw && state_ == State::Playing) {
         static const int from = std::strchr(tw, ',') ? std::atoi(std::strchr(tw, ',') + 1) : 120;
         if (int(frame_number_) >= from)

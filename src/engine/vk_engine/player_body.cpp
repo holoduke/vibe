@@ -32,6 +32,9 @@
 #include "anim/speak_body.h"
 #include "engine/talk_calm.h"
 #include "engine/people_caps.h"
+#include "engine/vk_engine/player/mbricks_player.h"
+#include "engine/vk_engine/player/seat_body.h"
+#include "engine/vk_engine/state/player_seat.h"
 
 #include <GLFW/glfw3.h>
 #include <imgui.h>
@@ -694,6 +697,18 @@ void VulkanEngine::update_player_body(float dt) {
     // In a bed (player/sleep.cpp): standing still with empty hands, the body laid on the mattress after the pose.
     const bool lying = !entering && !body_seated_ && sleep_busy();
     if (lying) { in.velocity = in.desired_velocity = glm::vec3(0.0f); in.held = anim::HeldItem::None; in.aiming = false; in.grounded = true; in.first_person = false; }
+    // ON A SEAT (state/player_seat.h, player/seat_body.h): sitting down, seated, lying, getting up - the NPC world's seated
+    // paths, with or without MotionBricks (which then has the approach and the sitting down: mbricks_player::drives_seat)
+    const PlayerSeat& pseat = player_seat();
+    static seat_body::Loop seat_loop;
+    seat_body::Result seat_r;
+    if (pseat.active && !entering && !body_seated_ && !lying) {
+        const anim::IAnimationRuntime& srt = *anim_set_.runtime;
+        const int shj = srt.rig()[anim::Role::Hips];
+        const glm::vec3 hips_rest = shj >= 0 ? srt.skeleton().rest_pos[size_t(shj)] : glm::vec3(0.0f, 0.95f, 0.0f);
+        seat_r = seat_body::apply(pseat, srt, hips_rest, seat_loop, dt, mbricks_player::drives_seat(pseat, player_build_ >= kBuildMh), body_model_, in);
+        if (seat_r.posed) { in.held = anim::HeldItem::None; in.aiming = false; in.first_person = false; in.teleported = false; }
+    }
     {
         // THE LIMB GUARD (people/limb_guard.cpp) on the body seen from outside - third person, at a wheel or beside the
         // driver - not on the own arms in first person (they are the view's): the car's seat, door and wheel around it
@@ -712,8 +727,19 @@ void VulkanEngine::update_player_body(float dt) {
             }
             if (jeep_ride_ >= 0 && ride_lean_ > 0.01f) lw.skip_arms = 3;      // (leaning out of the window: the arms on the gun)
         }
+        if (lw.weight > 0.0f) seat_body::guard(seat_r, pseat, body_model_, lw);      // (lying on a sunbed or a towel: the bed under him)
         in.body_rest = people_ ? people_->rest_of(player_build_) : std::span<const glm::vec3>();      // (the gun is held by THIS body's arms: character_animator.cpp arms)
         in.stow = weapon_lowered_ || talk_active();      // (the weapon down at the side: vk_engine.h set_weapon_lowered; in a talk by itself)
+        // MOTIONBRICKS (player/mbricks_player.h): the player's MetaHuman body on foot gets the model's pose under every
+        // layer (motion matching keeps running under it and has the body whenever the model has nothing ready)
+        {
+            mbricks_player::Want mw;
+            mw.body_ok = player_build_ >= kBuildMh;
+            mw.on_foot = in.grounded && !in.swimming && !in.seated && in.action_clip < 0 && !entering && !lying && in.dying <= 0.0f && !fly_mode_ && !hooked;
+            if (pseat.active) { mw.seat.active = true; mw.seat.kind = pseat.kind; mw.seat.pos = pseat.seat_pos; mw.seat.yaw = pseat.seat_yaw; mw.seat.leaving = pseat.leaving; }
+            else if (!mbricks_player::test_seat(mw.seat, feet, yaw, frame_number_)) mw.seat = {};      // (the VIBE_TEST_MBRICKS script's own seat)
+            in.base_override = mbricks_player::tick(anim_set_, in, *body_animator_, body_model_, mw, frame_number_);
+        }
         PoseJob job{ body_animator_.get(), &in, S };
         pose_update_all(&job, 1);
         // (SWAY - people/sway_people.cpp: the player's own loose cloth and long hair, on a MetaHuman body that has any)
@@ -725,6 +751,13 @@ void VulkanEngine::update_player_body(float dt) {
         t_player_body = false;
         t_own_view = false;
         sway_pending_ = nullptr;
+    }
+    if (seat_r.posed) {      // (the seated eye follows the posed head: seat.cpp - first person draws the body then)
+        const anim::IAnimationRuntime& srt = *anim_set_.runtime;
+        const int le = srt.skeleton().find("LeftEye"), re = srt.skeleton().find("RightEye"), hd = srt.rig()[anim::Role::Head];
+        const auto m = body_animator_->model();
+        const glm::vec3 pm = le >= 0 && re >= 0 ? 0.5f * (glm::vec3(m[size_t(le)][3]) + glm::vec3(m[size_t(re)][3])) : hd >= 0 ? glm::vec3(m[size_t(hd)][3]) + glm::vec3(0.0f, 0.08f, -0.08f) : glm::vec3(0.0f, 1.6f, 0.0f);
+        seat_pose_eye(glm::vec3(body_model_ * glm::vec4(pm, 1.0f)));
     }
     if (entering) car_entry_after_pose(*body_animator_, body_model_);
     if (lying) sleep_body(body_model_);

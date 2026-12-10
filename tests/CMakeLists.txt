@@ -202,9 +202,13 @@ add_executable(vibe_anim_tests
     anim/test_audit.cpp
     anim/test_joint_limits.cpp
     anim/test_speak_body.cpp
+    anim/test_mbricks.cpp
+    anim/test_seat_body.cpp
+    ${CMAKE_SOURCE_DIR}/src/engine/vk_engine/player/seat_body.cpp
 )
 target_link_libraries(vibe_anim_tests PRIVATE
     vibe_anim_offline
+    vibe_mbricks
     Catch2::Catch2WithMain
 )
 target_compile_definitions(vibe_anim_tests PRIVATE VIBE_SOURCE_DIR="${CMAKE_SOURCE_DIR}")

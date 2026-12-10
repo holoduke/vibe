@@ -25,11 +25,14 @@
 #include <imgui.h>
 #include <GLFW/glfw3.h>
 #include <glm/gtc/matrix_transform.hpp>
+#include "engine/vk_engine/player/seat_body.h"
+#include "engine/vk_engine/state/player_seat.h"
 
 #include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
+#include <unordered_map>
 
 namespace vibe {
 
@@ -377,6 +380,28 @@ void VulkanEngine::mp_pose_avatars(float dt) {
                 a.seated = false;
                 const glm::vec3 chest(hip * glm::vec4(0.0f, 0.45f, 0.0f, 1.0f));
                 a.st.px = chest.x; a.st.py = chest.y; a.st.pz = chest.z;
+            }
+        }
+        // ON A SEAT (protocol 53: state/player_seat.h seat_from_net; player/seat_body.h): sitting down, seated, lying, getting
+        // up as on their own machine - here always the clips and the lying pose (remote players are on motion matching)
+        if (!dying && !a.seated) {
+            const PlayerSeat ps = seat_from_net(s);
+            static std::unordered_map<uint32_t, seat_body::Loop> loops;
+            if (ps.active) {
+                const anim::IAnimationRuntime& srt = *anim_set_.runtime;
+                const int shj = srt.rig()[anim::Role::Hips];
+                const glm::vec3 hips_rest = shj >= 0 ? srt.skeleton().rest_pos[size_t(shj)] : glm::vec3(0.0f, 0.95f, 0.0f);
+                in.dt = dt;
+                const seat_body::Result sr = seat_body::apply(ps, srt, hips_rest, loops[a.id], dt, false, rf.model, in);
+                if (sr.posed) {
+                    in.held = anim::HeldItem::None; in.aiming = false;
+                    if (sr.lying) {
+                        rf.eye = glm::vec3(sr.lp.hip * glm::vec4(0.0f, 0.62f, 0.0f, 1.0f));
+                        rf.view_inv = sr.lp.hip; rf.view_inv[3] = glm::vec4(rf.eye, 1.0f);
+                    }
+                }
+            } else {
+                loops.erase(a.id);
             }
         }
         const glm::vec3 eye = rf.eye;

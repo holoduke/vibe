@@ -1,10 +1,10 @@
-# MotionBricks (in-between motion model): test round and integration plan (2026-12-10, agent "mbricks")
+# MotionBricks (in-between motion model): test round, and in the game for the player (2026-12-10, agent "mbricks")
 
-Status: TEST ROUND DONE, NOTHING IN THE GAME YET. The owner chose (2026-12-10) to use NVIDIA's MotionBricks
-(github.com/NVlabs/motionbricks, model `nvidia/MotionBricks` on Hugging Face) for the player's own character, with
-motion matching (src/anim) as the fallback and for all NPCs. This page holds the facts measured in the test round and
-the plan for the build round. Everything of the test round lives OUTSIDE the repo in `C:/Users/gillis/dev/motionbricks`
-(code, weights, sample clips, scripts, renders); videos in `build/trshot/mbricks_*.mp4`.
+Status: IN THE GAME for the player's own MetaHuman body (player_mh 1 the man, 2 the woman) on foot - section 6. The
+owner chose (2026-12-10) NVIDIA's MotionBricks (github.com/NVlabs/motionbricks, model `nvidia/MotionBricks` on Hugging
+Face), run by motion-bricks.cpp (option A of section 8), with motion matching (src/anim) as the fallback and for all
+NPCs and the soldier in kit. Sections 1 - 5 and 7 are the test round's facts; the test round's own files live OUTSIDE
+the repo in `C:/Users/gillis/dev/motionbricks` (videos `build/trshot/mbricks_*.mp4`).
 
 ## 1. What it is
 
@@ -98,14 +98,15 @@ Question from the owner: move everything to SOMA? Facts:
   BUILD of it (`engine/mh_people.h`: 62 rows + 27 MetaHuman-only rows worked out per frame: spine_01/05, neck_02,
   twist joints, metacarpals); the motion database, all clips, rig roles and every IK layer (grip, build_fit::hold,
   shoulder_girdle, arm_swivel, limb guard, joint limits) work on it.
-- The model reads/writes 30 joints. 28 have a canonical twin (3 spine = Spine/Spine1/Spine2, legs, arms, head, jaw,
-  eyes); SOMA's second neck joint and the two hand markers (ThumbEnd, MiddleEnd) have none - a request skeleton of
-  the 62 joints plus 3 virtual joints (Neck2 between Neck and Head; ThumbEnd/MiddleEnd as fixed offsets from Thumb3 /
-  Middle3) fills the map.
-- The rotation convention differs per joint by a CONSTANT turn (SOMA capture frame -> canonical rest frame), one
-  table of 30 quaternions worked out once from the two rest poses (the same "rest-frame turns" the MetaHuman cook
-  already uses). The motion-bricks.cpp decode then writes straight onto our skeleton; per frame that is 30 quaternion
-  products plus FK of ~65 joints: microseconds (well under 0.01 ms; not the cost that matters).
+- The model reads/writes 30 joints. 25 have a canonical twin (3 spine = Spine/Spine1/Spine2, neck, head, jaw,
+  eyes, arms, legs, toes); five have none: SOMA's second neck joint and the four hand markers (Left/Right ThumbEnd,
+  MiddleEnd). The request skeleton is those 30 joints with OUR proportions; the five are made (Neck2 half way from
+  Neck to Head, the markers rigid with the hand at SOMA's T-pose offsets).
+- The rotation convention differs per joint by a CONSTANT turn C (world_soma = world_canonical * C), one table of 30
+  quaternions (`src/anim/mbricks_table_data.inc`), measured by `tools/anim/mbricks_table.py` from 1504 frames of six
+  clips that exist on both bodies (the model's output on SOMA, cooked onto the canonical skeleton by the game's own
+  retarget): C is constant to 0 - 1 degree (median; the legs up to 4 - 12 degrees at the 95th percentile, where the
+  cook fits the feet to the ground). Per frame that is 30 quaternion products and a 30-joint FK: microseconds.
 - Moving the whole game to SOMA space would mean re-cooking every clip and the database, renaming every rig role and
   re-tuning every IK layer, for nothing the model needs (it uses no fingers, no twist joints). Recommendation: DO NOT
   convert the game to SOMA; keep the canonical skeleton as the one animation space (the other session's "don't re-rig
@@ -116,31 +117,96 @@ Question from the owner: move everything to SOMA? Facts:
   joint pair as ours; the old soldier's proportions differ from SOMA (MB places feet for SOMA's legs) -> foot IK
   (our foot lock / ground fit) must run on top, as for any clip.
 
-## 6. Plan for the build round (player's own character first)
+## 6. In the game: the player's own body (built 2026-12-10)
 
-Blocked first on a decision (section 8). With motion-bricks.cpp as the runtime it would be:
-1. **Runtime**: motion-bricks.cpp as a vendored dependency (FetchContent of the repo + our two fixes as a patch, the
-   GGML pin noted), linked as its DLL; weights (0.72 GB GGUF) in `assets/mbricks/` (git-ignored, LFS or release-only;
-   the Agreement text beside them). CPU backend on a WORKER (jobs.h), 4 threads: no second Vulkan device next to the
-   renderer (its own VkDevice/queue on the same GPU would contend with the frame and DLSS, and showed 1 s spikes).
-2. **Planner on the worker**: keeps 0.5 - 1 s of generated motion buffered ahead; when the player's input changes
-   (direction, speed, crouch, seat), it starts a new call from the frames ~0.2 s ahead (latency 40 - 80 ms + the
-   buffer); the frame thread only samples the buffer (no blocking). Inputs -> target poses: a target library of our
-   own clips (walk/run/crouch/idle per speed and direction, seated poses per PlayerSeat kind) placed at
-   position + velocity x 0.8 s, facing as asked - the repo's "style" target placing (`placeSOMATarget` in the port's demo).
-3. **Retarget**: section 5's table; the result goes through the same post layers as a motion-matching pose: foot
-   lock / ground fit, then the weapon (grip, build_fit::hold, shoulder_girdle, arm_swivel), speak_body, look/aim,
-   joint limits, limb guard, sway, face and fingers - unchanged, they only read the canonical pose.
-4. **Fallback**: motion matching whenever MB has no buffered frames (start-up, a call late, the model files missing,
-   `VIBE_NO_MBRICKS=1`), blended by the inertializer (src/anim/inertializer.h) on every switch.
-5. **PlayerSeat**: a seat is a target: the seated pose of that kind at seat_pos/seat_yaw (the chair is in the target
-   pose only); leaving = target a standing pose 0.4 m forward.
-6. **Vault / car / ragdoll**: vault = a target over the obstacle (needs an obstacle query to place it); car entry and
-   ragdoll stay on their clips/physics (MB hands back with an inertial blend).
-7. **Network**: remote players keep motion matching from the replicated inputs (as today); replicating MB poses
-   would cost ~65 joints x 30 Hz per player - not worth it in a first step. Nothing replicated changes -> no protocol bump.
-8. **NPCs**: not this round. At 30 - 80 ms per call and ~1.5 calls/s per character, one CPU worker carries ~10
-   characters; batching in the port is not faster (measured: per-request cost the same at N = 8 and 32).
+**Who**: the local player's MetaHuman body (player_mh 1 the man, 2 the woman) on foot and on the ground. Motion
+matching keeps the soldier in kit, every NPC, remote players, the air, water, seats of cars, clips (sitting down
+by a clip, getting into a car), lying and dying - and it keeps RUNNING under the model's pose all the time, so it takes
+over in a blend whenever the model has nothing (`VIBE_NO_MBRICKS=1`: never the model).
+
+**Code**:
+- `src/anim/mbricks_planner.{h,cpp}` - the planner. A buffer of the model's motion (30 Hz, the request skeleton) ahead
+  of the clock. The frame thread only samples it (a few microseconds) and asks for a new call when less than 0.4 s is
+  buffered or the wish changed (pace by 0.6 m/s, way by 20 degrees, the facing by 20 - 35 degrees, crouch, a seat). A
+  call continues the buffer from 0.12 s ahead of now (its last 4 frames are the context) - or, cold, from the pose on
+  screen. The calls run on the planner's OWN worker thread (normal priority: under the frame thread, the job workers and
+  Jolt's three) with GGML's thread pool of `min(4, cores / 4)` threads (`VIBE_MBRICKS_THREADS`); nothing waits on a
+  call. When "now" is not in the buffer the weight goes out in 0.12 s; when it is, it comes in over 0.25 s.
+- Targets, the repo's way (its "styles": poses of clips, placed ahead): 4-frame windows cut every 0.4 s from OUR
+  cooked clips - the motion database's plain locomotion, crouch and idle takes (`Neutral_*`, `Crouched_*`, `cmu_*`,
+  `hy_*`: 100STYLE's character styles left out, their arms came through), ~3200 windows - and one seated window per
+  seat kind (`sit_idle` chair, `bar_sit` stool). The one whose pace and direction (in the facing's frame) is nearest
+  the wish, crouched or not, standing still preferred when the wish is still; its frame-0 hips placed 1.0 s ahead on
+  the wish (the repo's demo: 0.8), facing the body's facing. Moving, the call may only take 8 - 10 tokens (0.9 - 1.1 s)
+  so it arrives when the body does. A seat: the seated window on the seat's place and way; leaving: a standing window
+  0.45 m in front of it. NVIDIA's sample clips are not used anywhere.
+- `src/anim/mbricks_model.{h,cpp}` - motion-bricks.cpp's C API (load, the request skeleton, one call).
+- `src/anim/mbricks_table.{h,cpp}` + `mbricks_table_data.inc` - section 5's table; `to_request` / `to_canonical`.
+- `src/anim/mbricks_hook.{h,cpp}` + `CharacterAnimationInput::base_override` - the animator's one hook: right after the
+  matcher (lower_body) the override's 25 joints replace the matcher's by the weight; then everything as before (crouch
+  depth, lean, aim, look, feet: foot lock and ground fit on the MODEL's foot contacts, arms on the weapon, hands, face,
+  fingers, speak body, sway, limb guard, joint limits). While it holds the body the matcher's orientation and stride
+  warps are let go and turning in place is the model's.
+- `src/engine/vk_engine/player/mbricks_player.{h,cpp}` - the glue: who may (above), the planner made on first need
+  (not at start-up: the model then loads and makes one warm-up call on the worker while the matcher has the body),
+  `VIBE_LOG_MBRICKS=1` (a line a second: weight, buffered seconds, call times, the frame thread's cost), the test
+  script `VIBE_TEST_MBRICKS=<frame>`. Hook points: `player_body.cpp` (before the pose job), `tps.cpp` (the script's keys).
+- **Response to the controls** (the owner: "also for our walking: strafe, jump etc."; measured offline with the game's
+  own controller, animator and planner, the real model, synchronous calls of 45 - 80 ms; the body's hips moving within 45
+  degrees of the new way after the key): motion matching alone 0 / 33 / 33 / 67 ms for a start / a sudden strafe / a
+  backpedal / a stop; the model alone (re-planning from its buffer) 0 / 300 / 267 / 33 ms - its buffer holds the old wish
+  for the call's time plus the lead, and its new motion starts from that old motion. So the planner hands a SHARP change
+  (a new way by more than 60 degrees, a start, a stop) to the matcher at once (`hold_`; `PlannerStats::handovers`), throws
+  the buffer away and starts the next call from the pose on screen; the model's motion comes back, blended, when that
+  call has started: 0 / 100 / 100 / 133 ms. In the game the calls are slower (45 - 250 ms on a busy PC) - the matcher
+  has the body for that long after a sharp change, so the response stays the matcher's; gentle changes (a curve, a
+  change of pace) stay the model's (it re-plans within 0.2 s). The honest split: the model for steady locomotion in
+  every direction, curves, starts and stops once settled, turning, crouching and the seats; the matcher for the first
+  0.1 - 0.3 s of every sharp change, the air, water and everything else it had before.
+- **Not done (step 2)**: jumping - the model is not asked in the air (the matcher's flight and landing); vaulting (the game
+  has no vault action); stairs and slopes have no own targets (the targets stand on the body's ground; the feet's ground
+  fit does the rest).
+- **On a seat** (state/player_seat.h, the "sit" work's `PlayerSeat`; `src/engine/vk_engine/player/seat_body.{h,cpp}`, tests
+  `[seatbody]`): the body side for the local player (player_body.cpp) and every remote player (net/multiplayer.cpp,
+  `seat_from_net`), WITH OR WITHOUT the model - the NPC world's own seated paths. A chair or a bar stool: walking up is
+  locomotion; the `sit_down` clip over phase 0.6 - 1 with the hips carried to the seat (motion warping); seated, the loop
+  (`sit_idle` on a chair, `bar_sit` on a stool with the feet on its ring: action_feet_up); getting up, `stand_up` over the
+  first 60 % of leave_phase from the seat. A sunbed or a towel: the lying pose (engine/lying_pose.h, as the beach's people
+  lie), the body's frame blended from standing to lying as `seat_choice.h down()` goes, the limb guard's bed boxes and
+  settled arms. Seated or lying the hands are empty. The eye follows the posed head (`seat_pose_eye`: first person then
+  shows the seated body). With MotionBricks on (the local player, the model warm: `mbricks_player::drives_seat`) the
+  approach and the sitting down on a chair or a stool are the model's - its target is the seated pose ON the seat - and
+  the seated loop and getting up the clips' (the switch is the animator's inertialised one). Lying is not the model's
+  (no lying targets). Remote players: always the clips and the lying pose (they are on motion matching).
+- Vault: the game has no vault action - not done.
+- Network: unchanged. Remote players see the player as before (motion matching from the replicated state); nothing
+  replicated changed, no protocol bump.
+- Build: CMakeLists.txt "MotionBricks" (FetchContent, pins and the fix: `third_party/motionbricks_cpp/README.md`);
+  CPU only; static in vibe.exe.
+- Weights: `assets/mbricks/` (0.72 GB, git-ignored): `tools/anim/mbricks_weights.sh` fetches and converts them; a
+  release ships the folder (`tools/release/stage.sh`) with the licence text and the NOTICE line. Not in git and not in
+  LFS: 0.72 GB a version would eat the LFS quota (the MetaHuman cooks already take ~280 MB each) for a file anyone can
+  fetch from NVIDIA's own pinned revision with checked hashes. Missing weights: one log line, motion matching.
+- First person: the model's LEGS only (`mbricks_player.cpp`). With its whole body the trunk leans, turns with the
+  steps and sits up to 0.3 m off the body's origin, and in first person the camera is at the eye: the first run showed
+  the sweater's collar and a trouser leg across the picture. The matcher's hips, trunk, head and arms keep the chest
+  under the camera as before; the model's legs step under them (the hook: no hips in the mask = legs only, turning in
+  place and the crouch's depth stay the matcher's). Third person: the whole body.
+- **Measured** (2026-12-10, RTX 4080 + 16-thread Ryzen, the mall's car park: traffic, people, the nav thread; 1280 x 720
+  with a picture every 3rd frame): load on first need 0.33 s (model + 3183 target windows) + warm-up call 0.21 s, on the
+  worker; calls in the game 45 - 110 ms typical (offline 45 - 60 ms), the first few 190 - 275 ms and two of 53 at
+  0.8 / 1.4 s - a slow call never stalls the frame (the buffer had 0.5 - 1.9 s; it ran dry 5 times in the first second
+  after the load, before the lead grew - `lead()` now follows the calls); ~1.7 calls a second; frame thread 1 - 8 us a
+  frame (40 us at most); 0.75 GB RAM, no video memory. Frame time with it on and off in the same run: 7.1 - 7.4 ms
+  mean either way, `+physics` 0.08 ms both; the job workers' NPC sections (`+pose-npc` 2.26 -> 2.41 ms third person,
+  2.66 -> 3.12 first person, different spots of the car park) a little up while GGML's 4 threads run. The AMD test PC
+  (garage430): the same runtime (offline harness, CPU) 50 - 53 ms a call with a game running there - it needs no GPU,
+  so the card does not matter.
+- Known flaws: the VIBE_TEST_MBRICKS script's seat is a place, not a chair (the body sits on air there; real seats: VIBE_TEST_SIT);
+  the model's feet slide more than the capture (foot lock takes much of it in the game, not all); the model knows no
+  obstacles or slopes (targets are placed on the body's ground; the feet's ground fit does the rest).
+- Tests `[mbricks]` (vibe_anim_tests): the table's shape, canonical -> model -> canonical gives the pose back in any
+  body frame, the planner's blend in / fall back / back in / out with a stand-in model.
 
 ## 7. AMD (the test PC's RX 9070 XT)
 
@@ -150,13 +216,10 @@ Blocked first on a decision (section 8). With motion-bricks.cpp as the runtime i
 - motion-bricks.cpp Vulkan: runs on AMD (tested on this PC's integrated Radeon: 75 ms per call); its CPU path runs on
   any x64 CPU. Not run on the 9070 XT itself this round.
 
-## 8. Open decision for the owner (stops the build round until answered)
+## 8. The decision (2026-12-10)
 
-The owner asked for "that GitHub repo" itself, not an imitation. The repo's runtime is Python + TensorRT; it cannot be
-linked into our engine. Choices:
-- (A) motion-bricks.cpp (third party, not NVIDIA; Apache-2.0; runs the released weights unchanged; C API; CPU/Vulkan,
-  AMD included). Cost 30 - 80 ms per call on a worker.
-- (B) the released ONNX through ONNX Runtime (CUDA/TensorRT EP) in C++ - NVIDIA cards only, faster on the GPU, but
-  the repo's Python pre/post-processing (encoding, decoding, endpoint correction, target placing) would have to be
-  written again in C++ by us: exactly the "own re-implementation" the owner ruled out, and no AMD.
-- (C) ship the Python runtime in the game - no (size, CUDA-only, a second process).
+The repo's own runtime (Python + TensorRT, NVIDIA only) cannot be linked into the engine. The owner chose option A:
+the released NVIDIA weights unchanged, through motion-bricks.cpp (third party, Apache-2.0) on a CPU worker, the
+canonical skeleton kept with the fixed table at the model's edge. Not chosen: (B) the ONNX files through ONNX Runtime
+CUDA/TensorRT (NVIDIA only, and the repo's Python encoding/decoding/target placing written again by us); (C) shipping
+the Python runtime.

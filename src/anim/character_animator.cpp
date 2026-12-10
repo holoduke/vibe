@@ -354,6 +354,7 @@ void CharacterAnimator::update(const CharacterAnimationInput& in) {
     }
 
     if (in.seated || (in.action_clip >= 0 && in.action_clip < rt.num_clips())) { legs_yaw_ = 0.0f; legs_turning_ = false; posture_init_ = false; }
+    if (in.seated || (in.action_clip >= 0 && in.action_clip < rt.num_clips())) base_w_ = 0.0f;
     if (in.seated) seated(in);
     else if (in.action_clip >= 0 && in.action_clip < rt.num_clips()) action(in);
     else {
@@ -361,8 +362,11 @@ void CharacterAnimator::update(const CharacterAnimationInput& in) {
     if (!in.grounded && in.ground_height) ground_dist = std::max(0.0f, -ground_at(in, glm::vec3(0.0f)));
 
     lower_body(in, v_local, speed, yaw_rate_, ground_dist);
+    base_w_ = 0.0f;
+    if (in.base_override) apply_base_override(*in.base_override);      // (MotionBricks: anim/mbricks_hook.cpp)
     pelvis_and_warp(in, v_local, speed, yaw_rate_, a_local);
-    turn_in_place(in, speed);
+    if (base_w_ < 0.5f) turn_in_place(in, speed);
+    else { legs_yaw_ = 0.0f; legs_turning_ = false; }                 // (the model turns the body itself)
     upper_body(in);
     rt.local_to_model(*ctx_, pose_, model_);
     if (tuning.foot_ik && in.lod <= 1) feet(in, v_local, speed, glm::length(a_local));

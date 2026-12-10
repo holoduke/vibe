@@ -487,6 +487,47 @@ add_library(vibe_anim STATIC
 )
 target_link_libraries(vibe_anim PUBLIC vibe_core PRIVATE ozz_animation ozz_base)
 
+# MotionBricks (docs/animation/motionbricks.md): NVIDIA's released in-between motion model, run through
+# motion-bricks.cpp (github.com/localai-org/motion-bricks.cpp, Apache-2.0; licence in third_party/motionbricks_cpp/)
+# on the CPU. Pinned: the port at 5d84b64e (2026-11-23) and GGML at 076861cd - the port's own GGML pin (0a249dd)
+# is gone from upstream; 076861cd is the last commit before `ggml_mul_mat_set_prec`, which the port uses, was pruned.
+# Our one source fix (a missing #include <span> in its src/soma.hpp) is a forced include below, not a patched file.
+# CPU only: no second Vulkan device next to the renderer (the test round measured 1 s spikes there).
+FetchContent_Declare(mb_ggml
+    GIT_REPOSITORY https://github.com/ggml-org/ggml.git
+    GIT_TAG 076861cdfcc5b37ffbbcaa392513786bce9d5b70
+    SOURCE_SUBDIR do-not-add)          # (only its sources: motion-bricks.cpp adds it itself)
+FetchContent_MakeAvailable(mb_ggml)
+set(MOTIONBRICKS_GGML_SOURCE_DIR "${mb_ggml_SOURCE_DIR}" CACHE PATH "" FORCE)
+set(MOTIONBRICKS_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(MOTIONBRICKS_ENABLE_VULKAN OFF CACHE BOOL "" FORCE)
+set(MOTIONBRICKS_CPU_ALL_VARIANTS OFF CACHE BOOL "" FORCE)
+set(MOTIONBRICKS_ENABLE_PHYSICS OFF CACHE BOOL "" FORCE)
+set(MOTIONBRICKS_DOWNLOAD_MODELS OFF CACHE BOOL "" FORCE)
+set(GGML_OPENMP OFF CACHE BOOL "" FORCE)            # (GGML's own thread pool, at normal priority)
+set(GGML_AVX2 ON CACHE BOOL "" FORCE)               # (the game needs AVX2 + FMA anyway: src/cpu_check.cpp)
+set(GGML_FMA ON CACHE BOOL "" FORCE)
+set(GGML_F16C ON CACHE BOOL "" FORCE)
+FetchContent_Declare(motionbricks_cpp
+    GIT_REPOSITORY https://github.com/localai-org/motion-bricks.cpp.git
+    GIT_TAG 5d84b64e756c5a5241ee419f0afec4c1ad32c541
+    GIT_SUBMODULES ""                  # (its ggml submodule points at the vanished commit: mb_ggml above instead)
+    EXCLUDE_FROM_ALL)
+FetchContent_MakeAvailable(motionbricks_cpp)
+if(MSVC)
+    target_compile_options(motionbricks_static PRIVATE /FIspan /W0)
+    foreach(_t ggml ggml-base ggml-cpu)
+        if(TARGET ${_t})
+            target_compile_options(${_t} PRIVATE /W0)
+        endif()
+    endforeach()
+endif()
+# The game's side: the fixed SOMA <-> canonical table and the base-pose hook live in vibe_anim (no model needed: the
+# tests use them); the planner, its worker and the model in vibe_mbricks.
+target_sources(vibe_anim PRIVATE src/anim/mbricks_table.cpp src/anim/mbricks_hook.cpp)
+add_library(vibe_mbricks STATIC src/anim/mbricks_planner.cpp src/anim/mbricks_model.cpp)
+target_link_libraries(vibe_mbricks PUBLIC vibe_anim PRIVATE motionbricks_static)
+
 # Offline half: importers, retargeting, cooking (never linked into the game).
 add_library(vibe_anim_offline STATIC
     src/anim/offline/bvh.cpp
@@ -618,6 +659,8 @@ add_library(vibe_engine STATIC
     src/engine/vk_engine/render/glass.cpp
     src/engine/vk_engine/render/skin_blur.cpp
     src/engine/vk_engine/player/tps.cpp
+    src/engine/vk_engine/player/mbricks_player.cpp
+    src/engine/vk_engine/player/seat_body.cpp
     src/engine/vk_engine/nature/vegetation.cpp
     src/engine/vk_engine/nature/veg_impostor.cpp
     src/engine/vk_engine/render/clutter_shadow.cpp
@@ -778,6 +821,7 @@ target_link_libraries(vibe_engine PUBLIC
     vibe_server_core
     vibe_live_engine
     vibe_anim
+    vibe_mbricks
     Vulkan::Vulkan
     glfw
     vk-bootstrap::vk-bootstrap

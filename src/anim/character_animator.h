@@ -297,8 +297,13 @@ struct AnimTuning {
     bool  stride_warp = true, orient_warp = true, foot_ik = true, foot_lock = true, hand_ik = true;
 };
 
+struct BaseOverride;                     // (anim/mbricks_hook.h)
+
 struct CharacterAnimationInput {
     float     dt = 0.0f;
+    // A BASE POSE FROM ELSEWHERE (2026-12-10, MotionBricks for the player: anim/mbricks_hook.h). On foot only: it takes
+    // the place of the motion matcher's pose by its weight, before every layer (lean, aim, feet, arms, hands, face).
+    const BaseOverride* base_override = nullptr;
     glm::vec3 position{0.0f};            // world: the model's origin (on the ground under the body)
     glm::vec3 velocity{0.0f};            // world
     glm::vec3 desired_velocity{0.0f};    // world, horizontal: wish direction x wish speed
@@ -601,6 +606,8 @@ public:
     const AnimationSet& set() const { return set_; }
 
 private:
+    void apply_base_override(const BaseOverride& o);      // (anim/mbricks_hook.cpp)
+    float base_w_ = 0.0f;                                 // the base override's weight this frame
     void lower_body(const CharacterAnimationInput& in, glm::vec2 v_local, float speed, float yaw_rate, float ground_dist);
     void pelvis_and_warp(const CharacterAnimationInput& in, glm::vec2 v_local, float speed, float yaw_rate, glm::vec2 accel_local);
     void upper_body(const CharacterAnimationInput& in);
