@@ -340,26 +340,51 @@ void VulkanEngine::wanted_tick(float dt) {
             log::infof("[wanted] test: the player put at (%.0f, %.1f, %.0f) at frame %d", double(x), double(player_.position.y), double(z), at);
         }
     }
+    // VIBE_TEST_WANTED_SCENE=<stars>,<frames>: the local player's level set that many frames after an officer busy at a scene
+    // (armed.h busy_officer) is first within 150 m of him; VIBE_WANTED_SHOTS' frames then count from that first sight.
+    static int shot_base = 0;
+    if (static const char* ts = std::getenv("VIBE_TEST_WANTED_SCENE"); ts && authority) {
+        static int st = 2, after = 1200, seen_at = -1; static bool parsed = false, done = false;
+        if (!parsed) { parsed = true; std::sscanf(ts, "%d,%d", &st, &after); shot_base = -100000000; }
+        if (seen_at < 0) {
+            for (const npc::View& v : npc_views_)
+                if (ar::busy_officer(v) && glm::distance(v.pos, player_.position) < 150.0f) {
+                    seen_at = int(frame_number_); shot_base = seen_at;
+                    log::infof("[wanted] test: an officer busy at a scene %.0f m from the player at frame %d", double(glm::distance(v.pos, player_.position)), seen_at);
+                    break;
+                }
+        } else if (!done && int(frame_number_) >= seen_at + after) {
+            done = true;
+            wt::State& s = W.players[self]; s.clear(); s.stars = std::clamp(st, 0, wt::kMaxStars);
+            log::infof("[wanted] test: %d star(s) at frame %d (the scene's)", s.stars, int(frame_number_));
+        }
+    }
     if (static const char* sh = std::getenv("VIBE_WANTED_SHOTS"); sh && !opts_.screenshot_path.empty()) {      // VIBE_WANTED_SHOTS=<frame>,<frame>,...: pictures P_w0.png .. at those frames
-        static std::vector<int> at;
-        if (at.empty()) for (const char* q = sh; q && *q; q = std::strchr(q, ','), q = q ? q + 1 : q) at.push_back(std::atoi(q));
-        static const bool look = std::getenv("VIBE_WANTED_LOOK") != nullptr;      // VIBE_WANTED_LOOK=1: before each picture the view turns to the nearest unit or armed person who fires
+        static std::vector<int> at0;
+        if (at0.empty()) for (const char* q = sh; q && *q; q = std::strchr(q, ','), q = q ? q + 1 : q) at0.push_back(std::atoi(q));
+        std::vector<int> at = at0;
+        for (int& f : at) f += shot_base;
+        static const bool look = std::getenv("VIBE_WANTED_LOOK") != nullptr;      // VIBE_WANTED_LOOK=1: before each picture the view turns to the nearest unit or armed person who fires (or an officer busy at a scene)
         for (size_t k = 0; k < at.size(); ++k) {
             if (look && int(frame_number_) == at[k] - 2) {
                 const glm::vec3 eye = player_.eye_position();
                 float best = 1e9f; glm::vec3 to(0.0f);
+                bool any_firing = false;
+                for (size_t i = 0; i < npc_views_.size() && i < W.aim_until.size(); ++i) any_firing |= W.aim_until[i] >= float(W.clock);
                 for (size_t i = 0; i < npc_views_.size(); ++i) {
                     const npc::View& v = npc_views_[i];
                     const bool firing = i < W.aim_until.size() && W.aim_until[i] >= float(W.clock);
                     const bool unit = v.kind == npc::Kind::Car && (v.style & npc::kCarPolice) && wanted_owns_unit(int(i));
-                    if (!firing && !unit) continue;
+                    const bool busy = !any_firing && ar::busy_officer(v);
+                    if (!firing && !unit && !busy) continue;
+                    if (any_firing && !firing) continue;      // (somebody fires: the one who fires)
                     const float d = glm::distance(v.pos, eye);
                     if (d < best) { best = d; to = v.pos + glm::vec3(0.0f, firing ? 1.4f : 0.8f, 0.0f); }
                 }
                 if (best < 400.0f) {
                     const glm::vec3 d = glm::normalize(to - eye);
                     player_.yaw = std::atan2(d.x, -d.z); player_.pitch = std::asin(glm::clamp(d.y, -1.0f, 1.0f));
-                    log::infof("[wanted] test: the view turned to what hunts, %.0f m away", double(best));
+                    log::infof("[wanted] test: the view turned to what hunts, %.0f m away%s", double(best), any_firing ? " (one who fires)" : "");
                 }
             }
             if (int(frame_number_) == at[k]) {
