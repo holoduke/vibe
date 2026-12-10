@@ -4012,19 +4012,16 @@ private:
 
     void init_fsr3_fg();
     void destroy_fsr3_fg();
-    void dispatch_fsr3_fg(VkCommandBuffer cmd);
     bool dispatch_fsr3_fg_prepare(VkCommandBuffer cmd);     // (every frame while frame generation runs through the swapchain proxy: fsr3.cpp)
-    void dispatch_fsr3_fg_generate(VkCommandBuffer cmd);
+    void fsr3_fg_generation_off();                          // (before either FG context or proxy goes: fsr3.cpp)
+    void fsr3_fg_ratio_tick();                              // (after each present: the presented / rendered log line)
+    float fg_present_ratio_ = 0.0f;                         // FSR 3: presented / rendered, last measured
 
     void capture_hudless_snapshot(VkCommandBuffer cmd, uint32_t swapchain_idx);
     void update_fsr3_fg_per_frame_config();
-    // Session 6 — auto-disable FG when base render FPS sustains below
-    // ~50 (interpolation between 20 fps frames produces visible
-    // judder + inflates input latency). Rolling 60-frame average of
-    // the engine's render dt; flips fg_runtime_disabled_ when the
-    // average crosses the threshold either way.
+    // FSR 3 generation off / on by the scene's GPU cost (frame.cpp "THE LOW-FRAME-RATE SWITCH"):
+    // the running average of gpu_timers_.scene_ms; fg_runtime_disabled_ is the switch.
     float fg_dt_avg_ms_         = 16.6f;
-    int   fg_dt_below_count_    = 0;
     bool  fg_runtime_disabled_  = false;
     void init_fsr3_swapchain();
     void destroy_fsr3_swapchain();
@@ -4032,6 +4029,11 @@ private:
     VkResult acquire_next_image(uint64_t timeout, VkSemaphore sem, VkFence fence,
                                 uint32_t* out_image_index);
     VkResult queue_present_image(uint32_t image_index, VkSemaphore wait_sem);
+    // An acquire waits at most this long (a locked screen or a display that is off can hold it for
+    // good); VK_TIMEOUT / VK_NOT_READY from acquire or present: the frame is skipped (swapchain_busy
+    // says so in the log, at most every few seconds). fsr3.cpp.
+    static constexpr uint64_t kAcquireTimeoutNs = 500ull * 1000ull * 1000ull;
+    bool swapchain_busy(VkResult r, const char* where);
 
     // --- ReSTIR GI session 2 — reservoir SSBO foundation ---
     // Two ping-pong storage buffers sized at render_extent_.w * h *

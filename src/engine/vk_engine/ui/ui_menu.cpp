@@ -612,11 +612,8 @@ bool VulkanEngine::settings_window_ui(const float rect[4], float font_scale) {
                 "FSR3 unavailable on this device (CreateContext AVed in SDK DLL "
                 "— see vibe.log). Backend auto-reverted to FSR2.");
         }
-        // FSR3 Frame Generation. Only meaningful when FSR3 backend is
-        // active. Session 3 dispatches FG to a private image that
-        // isn't presented yet — toggle visibly costs GPU time but
-        // produces no perceptible delta. Session 4 wires the present
-        // chain so this becomes the FPS-doubling switch.
+        // FSR3 Frame Generation (FSR3 backend only): the swapchain proxy shows a generated frame
+        // between every two rendered ones (fsr3.cpp).
         if (rt_.fsr_backend == 1 && !fsr3_->fatal) {
             ImGui::Checkbox("FSR3 Frame Generation (perceived FPS ×2)",
                             &rt_.fg_enabled);
@@ -625,8 +622,8 @@ bool VulkanEngine::settings_window_ui(const float rect[4], float font_scale) {
                     "FG unavailable (init failed) — see vibe.log");
             } else if (rt_.fg_enabled && fg_runtime_disabled_) {
                 ImGui::TextColored(ImVec4(1.0f, 0.7f, 0.3f, 1.0f),
-                    "FG auto-disabled (render < 50 fps base — interpolation "
-                    "judder dominates below this; will re-enable above 60).");
+                    "FG off for now: the scene renders under 35 fps (generated frames "
+                    "would smear and judder); back on above 45 fps.");
             } else if (rt_.fg_enabled && fsr3_->swapchain_active) {
                 ImGui::TextColored(ImVec4(0.4f, 1.0f, 0.5f, 1.0f),
                     "FG active — SDK pacing real + generated frames");

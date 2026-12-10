@@ -38,16 +38,21 @@
 #include <sl_reflex.h>
 #include <sl_pcl.h>
 #endif
+#include <GLFW/glfw3.h>
+#include "engine/window.h"
 #include <fstream>
 #include <string>
 
 namespace vibe {
+
+const char* fg_window_state(void* hwnd);   // (dlss.cpp: for the frame-generation log lines)
 
 #ifdef VIBE_HAVE_STREAMLINE
 namespace {
 void sl_log(sl::LogType type, const char* msg) {
     if (type == sl::LogType::eError) log::errorf("[streamline] %s", msg);
     else if (type == sl::LogType::eWarn) log::warnf("[streamline] %s", msg);
+    else if (std::getenv("VIBE_SL_LOG")) log::infof("[streamline] %s", msg);      // VIBE_SL_LOG=1: Streamline's own info lines too (verbose)
 }
 sl::float4x4 to_sl(const glm::mat4& m) {
     // SL: row-major, row vectors (v * M). GLM: column-major, M * v.
@@ -105,7 +110,7 @@ void VulkanEngine::sl_init_early() {
 #ifdef VIBE_HAVE_STREAMLINE
     sl::Preferences pref{};
     pref.showConsole = false;
-    pref.logLevel = sl::LogLevel::eDefault;
+    pref.logLevel = std::getenv("VIBE_SL_LOG") ? sl::LogLevel::eVerbose : sl::LogLevel::eDefault;
     pref.logMessageCallback = &sl_log;
     pref.flags |= sl::PreferenceFlags::eUseManualHooking | sl::PreferenceFlags::eUseFrameBasedResourceTagging;
     pref.renderAPI = sl::RenderAPI::eVulkan;
@@ -558,8 +563,15 @@ void VulkanEngine::sl_marker(int m) {
     // switch it off instead of interpolating garbage).
     if (m == 4) sl_update_frame_gen(dlssg_tagged_this_frame_ && state_ == State::Playing);
     slPCLSetMarker(static_cast<sl::PCLMarker>(m), *static_cast<sl::FrameToken*>(sl_->frame_token));
-    // Every ~2 s on the present thread: frames presented per rendered frame.
+    // Every ~3 s on the present thread: frames presented per rendered frame.
+    // (1.00 with the mode on: no generated frame is shown. Measured 2026-12-11: DLSS-G generates
+    //  only while the game's window is the FOREGROUND window - a test window (it takes no focus)
+    //  gave 1.00, also when made topmost, and 2.00 the moment it got the foreground
+    //  (VIBE_TEST_FOCUS_AT); the owner's own play log: 2.00 while he played, 1.00 in 325 lines
+    //  while he was away from it. The line says which, so a 1.00 is not taken for a broken
+    //  integration again.)
     static uint32_t rendered = 0, presented = 0;
+    static double t0 = 0.0;
     if (m == 5 && dlssg_mode_on_) {
         ++rendered;
         sl::DLSSGState st{};
@@ -570,11 +582,19 @@ void VulkanEngine::sl_marker(int m) {
                 if (warned++ < 3) log::warnf("[dlss-g] status 0x%x (1 res too low, 2 no Reflex, 4 HDR fmt, 8 constants)", unsigned(st.status));
             }
         }
-        if (rendered >= 240) {
+        const double now = glfwGetTime();
+        if (t0 == 0.0) t0 = now;
+        if (now - t0 >= 3.0 && rendered > 0) {
             dlssg_present_ratio_ = float(presented) / float(rendered);
-            log::infof("[dlss-g] %.2f frames presented per rendered frame", dlssg_present_ratio_);
+            log::infof("[fg] DLSS-G: %.2f frames presented per rendered frame (%u rendered, %.0f fps shown) - window %s",
+                       double(dlssg_present_ratio_), rendered, double(presented) / (now - t0),
+                       fg_window_state(window_->native_handle()));
             rendered = presented = 0;
+            t0 = now;
         }
+    } else if (m == 5) {
+        rendered = presented = 0;
+        t0 = 0.0;
     }
 #else
     (void)m;
@@ -682,3 +702,39 @@ void VulkanEngine::dlssg_capture_hudless(VkCommandBuffer cmd, uint32_t img_index
 }
 
 } // namespace vibe
+
+namespace vibe {
+// VIBE_TEST_FOCUS_AT=<frame> (frame.cpp): the window is brought to the front at that frame -
+// the frame-generation ratio with and without focus in one test run. Windows lets a background
+// process take the foreground only through the foreground thread's input queue.
+void fg_test_bring_to_front(void* hwnd_v) {
+    HWND hwnd = static_cast<HWND>(hwnd_v);
+    if (!hwnd) return;
+    HWND fg = GetForegroundWindow();
+    const DWORD fg_thread = fg ? GetWindowThreadProcessId(fg, nullptr) : 0;
+    const DWORD me = GetCurrentThreadId();
+    if (fg_thread && fg_thread != me) AttachThreadInput(me, fg_thread, TRUE);
+    // (a key event from this process lifts Windows' foreground lock for its next SetForegroundWindow: an Alt tap)
+    keybd_event(VK_MENU, 0, KEYEVENTF_EXTENDEDKEY, 0);
+    keybd_event(VK_MENU, 0, KEYEVENTF_EXTENDEDKEY | KEYEVENTF_KEYUP, 0);
+    ShowWindow(hwnd, SW_SHOWNORMAL);
+    // (topmost: shown above every other window even where Windows refuses the foreground to a background process)
+    SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+    BringWindowToTop(hwnd);
+    SetForegroundWindow(hwnd);
+    SetFocus(hwnd);
+    if (fg_thread && fg_thread != me) AttachThreadInput(me, fg_thread, FALSE);
+    log::infof("[fg] test: window brought to the front (topmost; %s)", GetForegroundWindow() == hwnd ? "and in the foreground" : "Windows refused it the foreground");
+}
+
+// For the frame-generation log lines: whether the window is the one in front. (GLFW_FOCUSED said "in front" for a
+// test window that never had the foreground.)
+const char* fg_window_state(void* hwnd_v) {
+    HWND hwnd = static_cast<HWND>(hwnd_v);
+    if (!hwnd) return "unknown";
+    if (IsIconic(hwnd)) return "minimised";
+    if (GetForegroundWindow() == hwnd) return "in front";
+    if (GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST) return "topmost, not in the foreground";
+    return "NOT in front (another window is)";
+}
+}  // namespace vibe

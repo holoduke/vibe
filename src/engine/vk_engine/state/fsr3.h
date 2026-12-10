@@ -39,9 +39,6 @@ struct VulkanEngine::Fsr3State {
     void*         fg_context       = nullptr;
     bool          fg_context_valid = false;
     bool          fg_fatal         = false;
-    VkImage       fg_output_image  = VK_NULL_HANDLE;
-    VmaAllocation fg_output_alloc  = nullptr;
-    VkImageView   fg_output_view   = VK_NULL_HANDLE;
     uint64_t      fg_frame_id      = 0;  // must increment by exactly 1
     // --- FSR3 SwapChain proxy (session 4 of docs/fsr3_plan.md) ---
     // The SDK takes ownership of our VkSwapchainKHR and gives back its
@@ -74,13 +71,16 @@ struct VulkanEngine::Fsr3State {
     // surface) lives on until this is called. Not calling it left the surface "in use" and every
     // plain-swapchain build after a teardown failed with VK_ERROR_NATIVE_WINDOW_IN_USE_KHR.
     void (*destroy_swapchain_fn)(VkDevice, VkSwapchainKHR, const VkAllocationCallbacks*, void*) = nullptr;
+    uint64_t (*get_present_count_fn)(VkSwapchainKHR) = nullptr;   // presents on the real swapchain (real + generated)
+    uint64_t ratio_presents0 = 0, ratio_frames0 = 0, ratio_generated0 = 0;   // the ratio log's window (fsr3_fg_ratio_tick)
+    double   ratio_t0 = 0.0;
     // Frame-generation auto off/on (frame.cpp, by render frame time). It only switches
     // generation in the FG configure call; the proxy swapchain stays. It waits while the
     // background shader builds run and for a while after start (that low frame rate is the
     // compile, not the scene). hold_until_s: glfwGetTime() before which nothing is decided.
     double fg_auto_hold_until_s = 0.0;
     double fg_auto_last_flip_s  = 0.0;
-    int    fg_dt_above_count    = 0;     // frames in a row fast enough to switch back on
+    double fg_auto_cond_since_s = 0.0;   // since when the switch's condition has held (0: it does not)
     // Plain swapchain rebuild after a proxy teardown that failed: retried from run() each
     // loop pass until this time (glfwGetTime), then the error stands.
     bool   plain_rebuild_pending  = false;

@@ -517,8 +517,9 @@ void VulkanEngine::loader_frame_() {
 
     uint32_t img_idx = 0;
     // Routes through FSR3 SwapChain proxy fns when active, plain Vulkan otherwise.
-    VkResult acq = acquire_next_image(UINT64_MAX, frame.swapchain_semaphore, VK_NULL_HANDLE, &img_idx);
+    VkResult acq = acquire_next_image(kAcquireTimeoutNs, frame.swapchain_semaphore, VK_NULL_HANDLE, &img_idx);
     if (acq == VK_ERROR_OUT_OF_DATE_KHR) { resize_requested_ = true; g_ld.last_frame = ld_now(); return; }
+    if (swapchain_busy(acq, "loader acquire")) { g_ld.last_frame = ld_now(); return; }      // (no image in time: this loading frame is skipped)
     if (acq != VK_SUCCESS && acq != VK_SUBOPTIMAL_KHR) VIBE_VK_CHECK(acq, "loader: vkAcquireNextImageKHR");
 
     VIBE_VK_CHECK(vkResetFences(device_, 1, &frame.render_fence), "loader: vkResetFences");
@@ -562,6 +563,7 @@ void VulkanEngine::loader_frame_() {
     // Loader-frame present — same proxy-aware path as the gameplay one.
     VkResult pres = queue_present_image(img_idx, render_semaphores_[img_idx]);
     if (pres == VK_ERROR_OUT_OF_DATE_KHR || pres == VK_SUBOPTIMAL_KHR) resize_requested_ = true;
+    else if (swapchain_busy(pres, "loader present")) {}
     else if (pres != VK_SUCCESS) VIBE_VK_CHECK(pres, "loader: vkQueuePresentKHR");
 
     ++frame_number_;

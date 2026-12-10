@@ -21,6 +21,7 @@
 #include "engine/upscale_inputs.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cstring>
 
 #ifdef VIBE_HAVE_FSR3
@@ -36,8 +37,12 @@
   #include "vk/ffx_api_vk.h"
   #include "vk/ffx_api_framegeneration_vk.h"
 #endif
+#include <GLFW/glfw3.h>
+#include "engine/window.h"
 
 namespace vibe {
+
+const char* fg_window_state(void* hwnd);   // (dlss.cpp: for the frame-generation log lines)
 
 #ifdef VIBE_HAVE_FSR3
 namespace {
@@ -158,6 +163,70 @@ bool allocate_fsr3_output(VmaAllocator allocator, VkDevice device,
         return false;
     }
     return true;
+}
+
+// THE GENERATION CALLBACK (2026-12-10). The frame-generation swapchain makes the in-between frame
+// only when it has a way to: this callback, or a command list fetched from it every frame
+// (FrameInterpolationSwapchainVK.cpp queuePresent: runInterpolation = enabled && (callback ||
+// command list)). We gave neither - generation was "on" but every present took the plain path, the
+// frame thread did the real swapchain's acquire and present itself, and no generated frame was ever
+// shown. The SDK calls this on the present path with the presented image as presentColor and its
+// own output; user = &Fsr3State::fg_context (stable: the state lives as long as the engine).
+std::atomic<uint64_t> g_fg_generated{ 0 };   // frames the callback generated (the ratio log)
+ffxReturnCode_t fg_generate_cb(ffxDispatchDescFrameGeneration* params, void* user) {
+    ffxContext* ctx = static_cast<ffxContext*>(user);
+    if (!ctx || !*ctx || !params) return FFX_API_RETURN_ERROR;
+    const ffxReturnCode_t rc = g_ffx.Dispatch(ctx, &params->header);
+    if (rc == FFX_API_RETURN_OK) g_fg_generated.fetch_add(1, std::memory_order_relaxed);
+    return rc;
+}
+
+// The swapchain's wait callback: called every millisecond while the SDK waits (for a buffer of
+// the proxy, the presenter thread, the GPU) with no time limit of its own. It cannot end the
+// wait; it says in the log that the frame thread is held there, once a wait has lasted 2 s.
+thread_local double t_wait_start = -1.0;
+thread_local double t_wait_last  = -1.0;
+thread_local uint64_t t_wait_value = ~0ull;
+int32_t fg_wait_cb(wchar_t* /*fence_name*/, uint64_t value) {
+    const double now = glfwGetTime();
+    const bool same_wait = value == t_wait_value && t_wait_start >= 0.0 && now - t_wait_last < 0.1;   // (calls of one wait come a millisecond apart)
+    t_wait_last = now;
+    if (!same_wait) { t_wait_value = value; t_wait_start = now; return 0; }
+    static std::atomic<int> warned{ 0 };
+    const double waited = now - t_wait_start;
+    if (waited > 2.0 && warned.load() < 20) {
+        warned.fetch_add(1);
+        log::warnf("[fsr3 sc] the frame-generation swapchain has waited %.1f s for its presenter "
+                   "(display off, screen locked, or the driver holding the present)", waited);
+        t_wait_start = now;   // (again in 2 s if it goes on)
+    }
+    return 0;
+}
+
+// The configure every call uses: the same callbacks and queue choice each time - a call that
+// differs from the last in any of them makes the SDK wait for all presents and restart its
+// presenter thread (setFrameGenerationConfig).
+void fill_fg_config(ffxConfigureDescFrameGeneration& cfg, VkSwapchainKHR sc, bool enabled,
+                    void* fg_ctx_storage, uint32_t w, uint32_t h, uint64_t frame_id) {
+    cfg = {};
+    cfg.header.type = FFX_API_CONFIGURE_DESC_TYPE_FRAMEGENERATION;
+    // cfg.swapChain is the FrameInterpolationSwapChainVK* that the proxy VkSwapchainKHR handle
+    // is (NOT the swapchain's ffxContext: that AVed at RtlEnterCriticalSection).
+    cfg.swapChain = sc;
+    cfg.frameGenerationEnabled = enabled;
+    cfg.allowAsyncWorkloads    = true;   // generation on the async compute queue
+    cfg.flags = 0;
+    cfg.frameGenerationCallback            = enabled ? fg_generate_cb : nullptr;
+    cfg.frameGenerationCallbackUserContext = enabled ? fg_ctx_storage : nullptr;
+    cfg.presentCallback            = nullptr;   // the SDK's own UI composition (from HUDLessColor)
+    cfg.presentCallbackUserContext = nullptr;
+    cfg.HUDLessColor = FfxApiResource{};
+    cfg.onlyPresentGenerated = false;
+    cfg.generationRect.left = 0;
+    cfg.generationRect.top  = 0;
+    cfg.generationRect.width  = w;
+    cfg.generationRect.height = h;
+    cfg.frameID = frame_id;
 }
 
 } // namespace
@@ -587,32 +656,42 @@ void VulkanEngine::init_fsr3_swapchain() {
 
     // Configure FG with this swapchain so the pacer knows to insert
     // generated frames. Requires the FG context (session 3) to exist.
+    // The presents the proxy has made on the real swapchain (real + generated: the ratio log).
+    fsr3_->get_present_count_fn = reinterpret_cast<uint64_t (*)(VkSwapchainKHR)>(qfns.pOutGetLastPresentCountFFXAPI);
+    fsr3_->ratio_presents0 = 0; fsr3_->ratio_frames0 = frame_number_; fsr3_->ratio_t0 = glfwGetTime();
+    fsr3_->ratio_generated0 = g_fg_generated.load();
+    // HDR10: the generation reads the back buffer in PQ and needs the display's peak to map it
+    // (the proxy's luminance range is 0 .. 0 until told; the SDK passes it to every generation).
+    if (swapchain_colorspace_ != VK_COLOR_SPACE_SRGB_NONLINEAR_KHR && qfns.pOutSetHdrMetadataEXT) {
+        VkHdrMetadataEXT md{ VK_STRUCTURE_TYPE_HDR_METADATA_EXT };
+        md.displayPrimaryRed   = { 0.708f, 0.292f };   // BT.2020
+        md.displayPrimaryGreen = { 0.170f, 0.797f };
+        md.displayPrimaryBlue  = { 0.131f, 0.046f };
+        md.whitePoint          = { 0.3127f, 0.3290f };
+        md.maxLuminance        = std::max(rt_.hdr_peak_nits, rt_.hdr_paper_nits);
+        md.minLuminance        = 0.0f;
+        md.maxContentLightLevel      = md.maxLuminance;
+        md.maxFrameAverageLightLevel = rt_.hdr_paper_nits;
+        qfns.pOutSetHdrMetadataEXT(device_, 1, &swapchain_, &md);
+        log::infof("[fsr3 sc] HDR10 swapchain: generation told peak %.0f nits", double(md.maxLuminance));
+    }
+    // A wait inside the SDK has no time limit; this callback at least says so in the log.
+    {
+        ffxConfigureDescFrameGenerationSwapChainKeyValueVK kv{};
+        kv.header.type = FFX_API_CONFIGURE_DESC_TYPE_FRAMEGENERATIONSWAPCHAIN_KEYVALUE_VK;
+        kv.key = FFX_API_CONFIGURE_FG_SWAPCHAIN_KEY_WAITCALLBACK;
+        kv.ptr = reinterpret_cast<void*>(&fg_wait_cb);
+        ffxContext sc_ctx = ctx;
+        if (g_ffx.Configure(&sc_ctx, &kv.header) != FFX_API_RETURN_OK)
+            log::warn("[fsr3 sc] wait callback not taken");
+    }
+
     if (fsr3_->fg_context_valid) {
+        // (the same configure as every frame's - update_fsr3_fg_per_frame_config - with the
+        //  generation callback; without it the swapchain never generates)
         ffxConfigureDescFrameGeneration cfg{};
-        cfg.header.type = FFX_API_CONFIGURE_DESC_TYPE_FRAMEGENERATION;
-        // CRITICAL: cfg.swapChain expects the underlying
-        // FrameInterpolationSwapChainVK* (cast as void*), NOT the
-        // ffx-api ffxContext wrapper. The SDK gives us back a
-        // VkSwapchainKHR via init_fsr3_swapchain that is internally
-        // exactly that pointer cast — pass `swapchain_` directly.
-        // Passing `ctx` here AVs at RtlEnterCriticalSection because
-        // the SDK reinterpret_casts it to the wrong type, then deref's
-        // an uninitialized critical-section field at struct offset.
-        cfg.swapChain   = swapchain_;
-        cfg.frameGenerationEnabled = true;
-        cfg.allowAsyncWorkloads    = true;  // session 6 tuning
-        cfg.flags = 0;
-        cfg.frameGenerationCallback        = nullptr;  // we dispatch manually
-        cfg.frameGenerationCallbackUserContext = nullptr;
-        cfg.presentCallback                = nullptr;
-        cfg.presentCallbackUserContext     = nullptr;
-        cfg.HUDLessColor                   = FfxApiResource{};
-        cfg.onlyPresentGenerated           = false;
-        cfg.generationRect.left = 0;
-        cfg.generationRect.top  = 0;
-        cfg.generationRect.width  = swapchain_extent_.width;
-        cfg.generationRect.height = swapchain_extent_.height;
-        cfg.frameID = fsr3_->fg_frame_id;
+        fill_fg_config(cfg, swapchain_, true, &fsr3_->fg_context,
+                       swapchain_extent_.width, swapchain_extent_.height, fsr3_->fg_frame_id);
 
         ffxContext fg_ctx = static_cast<ffxContext>(fsr3_->fg_context);
         ffxReturnCode_t crc = FFX_API_RETURN_ERROR;
@@ -703,16 +782,9 @@ void VulkanEngine::update_fsr3_fg_per_frame_config() {
     const bool fg_should_run = rt_.fsr2_enabled && rt_.fg_enabled &&
                                !fg_runtime_disabled_ && !fsr3_->fg_fatal;
     ffxConfigureDescFrameGeneration cfg{};
-    cfg.header.type = FFX_API_CONFIGURE_DESC_TYPE_FRAMEGENERATION;
-    cfg.swapChain   = swapchain_;       // wrapped VkSwapchainKHR (= proxy ptr)
-    cfg.frameGenerationEnabled = fg_should_run;
-    cfg.allowAsyncWorkloads    = true;
-    cfg.flags = 0;
+    fill_fg_config(cfg, swapchain_, fg_should_run, &fsr3_->fg_context,
+                   swapchain_extent_.width, swapchain_extent_.height, fsr3_->fg_frame_id);
     cfg.HUDLessColor = hudless;         // SDK extracts UI by diffing
-    cfg.onlyPresentGenerated = false;
-    cfg.generationRect.width  = swapchain_extent_.width;
-    cfg.generationRect.height = swapchain_extent_.height;
-    cfg.frameID = fsr3_->fg_frame_id;
 
     ffxContext fg_ctx = static_cast<ffxContext>(fsr3_->fg_context);
     ffxReturnCode_t rc = g_ffx.Configure(&fg_ctx, &cfg.header);
@@ -730,14 +802,8 @@ void VulkanEngine::destroy_fsr3_swapchain() {
         // Tell the FG context to stop generating BEFORE we kill the
         // SwapChain context — otherwise the next FG dispatch could
         // reference a dangling swapchain pointer.
-        if (fsr3_->fg_context_valid) {
-            ffxConfigureDescFrameGeneration cfg{};
-            cfg.header.type = FFX_API_CONFIGURE_DESC_TYPE_FRAMEGENERATION;
-            cfg.swapChain   = swapchain_;       // same handle, matched type
-            cfg.frameGenerationEnabled = false;
-            ffxContext fg_ctx = static_cast<ffxContext>(fsr3_->fg_context);
-            g_ffx.Configure(&fg_ctx, &cfg.header);
-        }
+        // (destroy_fsr3_fg does the same when the FG context goes first, as on every resize)
+        fsr3_fg_generation_off();
         ffxContext ctx = static_cast<ffxContext>(fsr3_->swapchain_context);
         g_ffx.DestroyContext(&ctx, nullptr);
         fsr3_->swapchain_context = nullptr;
@@ -761,6 +827,7 @@ void VulkanEngine::destroy_fsr3_swapchain() {
     fsr3_->present_fn = nullptr;
     fsr3_->get_images_fn = nullptr;
     fsr3_->destroy_swapchain_fn = nullptr;
+    fsr3_->get_present_count_fn = nullptr;
 #endif
 }
 
@@ -795,15 +862,46 @@ VkResult VulkanEngine::queue_present_image(uint32_t image_index,
     return vkQueuePresentKHR(graphics_queue_, &present);
 }
 
+bool VulkanEngine::swapchain_busy(VkResult r, const char* where) {
+    if (r != VK_TIMEOUT && r != VK_NOT_READY) return false;
+    static double last_log = -100.0;
+    static int skipped = 0;
+    ++skipped;
+    const double now = glfwGetTime();
+    if (now - last_log > 5.0) {
+        log::warnf("[swapchain] %s: %s - %d frame(s) skipped since the last line (display off, screen locked, "
+                   "or the presents held up)", where, r == VK_TIMEOUT ? "no image in time" : "not ready", skipped);
+        last_log = now;
+        skipped = 0;
+    }
+    return true;
+}
+
 // ============================================================================
-// FSR3 Frame Generation — session 3 of docs/fsr3_plan.md
+// FSR3 Frame Generation
 // ============================================================================
 //
-// Creates the FG context, runs Prepare + Generation each frame to a
-// private HR output image. Does NOT integrate with the swapchain
-// (session 4) — the generated frame sits in fsr3_->fg_output_image
-// and goes nowhere. Goal of session 3: prove the SDK can dispatch
-// without crashing, validation clean, no GPU device-lost.
+// The FG context; every frame its prepare pass (dispatch_fsr3_fg_prepare, in the frame's command
+// buffer) and its configure (update_fsr3_fg_per_frame_config, before the present). The generated
+// frame itself is made by the swapchain proxy at present time through fg_generate_cb - the
+// SDK's intended path (its Vulkan sample's "use callback"). Until 2026-12-10 the game dispatched
+// generation itself into a private image nothing read, and gave the swapchain no callback: no
+// generated frame ever reached the screen.
+
+// Generation off at the swapchain before either context goes (the SDK's order: generation off,
+// FG context, swapchain context, swapchain). Called by destroy_fsr3_fg AND destroy_fsr3_swapchain:
+// on a resize the FG context goes first, and the swapchain's call then had nothing to do it with.
+void VulkanEngine::fsr3_fg_generation_off() {
+#ifdef VIBE_HAVE_FSR3
+    if (!fsr3_->fg_context_valid || !fsr3_->fg_context || !fsr3_->swapchain_active || !swapchain_ || !g_ffx_loaded) return;
+    ffxConfigureDescFrameGeneration cfg{};
+    fill_fg_config(cfg, swapchain_, false, &fsr3_->fg_context,
+                   swapchain_extent_.width, swapchain_extent_.height, fsr3_->fg_frame_id);
+    ffxContext fg_ctx = static_cast<ffxContext>(fsr3_->fg_context);
+    const ffxReturnCode_t rc = g_ffx.Configure(&fg_ctx, &cfg.header);
+    log::infof("[fsr3 fg] generation off at the swapchain%s", rc == FFX_API_RETURN_OK ? "" : " - Configure failed");
+#endif
+}
 
 void VulkanEngine::init_fsr3_fg() {
 #ifdef VIBE_HAVE_FSR3
@@ -821,19 +919,22 @@ void VulkanEngine::init_fsr3_fg() {
     ffxCreateContextDescFrameGeneration fg{};
     fg.header.type     = FFX_API_CREATE_CONTEXT_DESC_TYPE_FRAMEGENERATION;
     fg.header.pNext    = &backend.header;
-    // No HDR flag — our actual swapchain is B8G8R8A8_UNORM (LDR). The
-    // SwapChain proxy in session 4 will reject FG creation if the FG
-    // backBufferFormat doesn't match the real swapchain format.
-    // ASYNC_WORKLOAD_SUPPORT lets the FG context dispatch its
-    // generation work onto the asyncCompute queue we passed at
-    // SwapChain context creation. Without it FG steals graphics queue
-    // time from the next real frame's render, eating the perf benefit.
-    fg.flags           = FFX_FRAMEGENERATION_ENABLE_ASYNC_WORKLOAD_SUPPORT | (vkpipe::kSceneDepthReversed ? FFX_FRAMEGENERATION_ENABLE_DEPTH_INVERTED : 0);
+    // The back buffer's format is the swapchain's: 8-bit BGRA, or A2B10G10R10 with HDR10 on
+    // (it was always given as 8-bit BGRA - wrong on every HDR display). The colour the generation
+    // reads is HDR then (PQ-encoded; the proxy knows the transfer function from the colour space).
+    // ASYNC_WORKLOAD_SUPPORT: generation on the async compute queue given to the proxy.
+    // DEPTH_INFINITE as the upscaler (the far plane is effectively infinite).
+    const bool hdr = swapchain_colorspace_ != VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
+    fg.flags = FFX_FRAMEGENERATION_ENABLE_ASYNC_WORKLOAD_SUPPORT
+             | FFX_FRAMEGENERATION_ENABLE_DEPTH_INFINITE
+             | (hdr ? FFX_FRAMEGENERATION_ENABLE_HIGH_DYNAMIC_RANGE : 0)
+             | (vkpipe::kSceneDepthReversed ? FFX_FRAMEGENERATION_ENABLE_DEPTH_INVERTED : 0);
     fg.displaySize.width   = swapchain_extent_.width;
     fg.displaySize.height  = swapchain_extent_.height;
     fg.maxRenderSize.width  = swapchain_extent_.width;
     fg.maxRenderSize.height = swapchain_extent_.height;
-    fg.backBufferFormat = FFX_API_SURFACE_FORMAT_B8G8R8A8_UNORM;
+    const uint32_t bb = vk_to_ffx_format(swapchain_format_);
+    fg.backBufferFormat = bb != FFX_API_SURFACE_FORMAT_UNKNOWN ? bb : uint32_t(FFX_API_SURFACE_FORMAT_B8G8R8A8_UNORM);
 
     ffxContext ctx = nullptr;
     ffxReturnCode_t rc = FFX_API_RETURN_ERROR;
@@ -854,20 +955,9 @@ void VulkanEngine::init_fsr3_fg() {
         return;
     }
 
-    if (!allocate_fsr3_output(allocator_, device_, swapchain_extent_,
-                              VK_FORMAT_R16G16B16A16_SFLOAT,
-                              fsr3_->fg_output_image, fsr3_->fg_output_alloc,
-                              fsr3_->fg_output_view)) {
-        log::warnf("[fsr3 fg] FG output image alloc failed");
-        ffxContext c = ctx;
-        g_ffx.DestroyContext(&c, nullptr);
-        fsr3_->fg_fatal = true;
-        return;
-    }
-
-    // Session 5 — hudless snapshot at swapchain extent + format. Used
-    // by the SDK to extract UI pixels from the final backbuffer. UNDEFINED
-    // → SHADER_READ_ONLY transition happens on the first frame's copy.
+    // The hudless snapshot at swapchain extent + format: the SDK takes the UI out of the back
+    // buffer by the difference (HUDLessColor), so the HUD is not interpolated. UNDEFINED ->
+    // SHADER_READ_ONLY happens on the first frame's copy.
     {
         VkImageCreateInfo ici{ VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO };
         ici.imageType = VK_IMAGE_TYPE_2D;
@@ -896,8 +986,8 @@ void VulkanEngine::init_fsr3_fg() {
     fsr3_->fg_context       = ctx;
     fsr3_->fg_context_valid = true;
     fsr3_->fg_frame_id      = 0;
-    log::infof("[fsr3 fg] context created (display=%ux%u)",
-               swapchain_extent_.width, swapchain_extent_.height);
+    log::infof("[fsr3 fg] context created (display=%ux%u, back buffer format %u%s)",
+               swapchain_extent_.width, swapchain_extent_.height, fg.backBufferFormat, hdr ? ", HDR" : "");
 #endif
 }
 
@@ -905,43 +995,21 @@ void VulkanEngine::destroy_fsr3_fg() {
 #ifdef VIBE_HAVE_FSR3
     if (fsr3_->fg_context_valid && fsr3_->fg_context && g_ffx_loaded) {
         if (device_) vkDeviceWaitIdle(device_);
+        fsr3_fg_generation_off();   // (the swapchain still holds this context's callback)
         ffxContext ctx = static_cast<ffxContext>(fsr3_->fg_context);
         g_ffx.DestroyContext(&ctx, nullptr);
         fsr3_->fg_context = nullptr;
     }
     fsr3_->fg_context_valid = false;
-    if (fsr3_->fg_output_view)  { vkDestroyImageView(device_, fsr3_->fg_output_view, nullptr); fsr3_->fg_output_view = VK_NULL_HANDLE; }
-    if (fsr3_->fg_output_image) { vmaDestroyImage(allocator_, fsr3_->fg_output_image, fsr3_->fg_output_alloc); fsr3_->fg_output_image = VK_NULL_HANDLE; fsr3_->fg_output_alloc = nullptr; }
     if (fsr3_->hudless_view)    { vkDestroyImageView(device_, fsr3_->hudless_view, nullptr); fsr3_->hudless_view = VK_NULL_HANDLE; }
     if (fsr3_->hudless_image)   { vmaDestroyImage(allocator_, fsr3_->hudless_image, fsr3_->hudless_alloc); fsr3_->hudless_image = VK_NULL_HANDLE; fsr3_->hudless_alloc = nullptr; }
 #endif
 }
 
-void VulkanEngine::dispatch_fsr3_fg(VkCommandBuffer cmd) {
-#ifdef VIBE_HAVE_FSR3
-    if (!fsr3_->fg_context_valid || !fsr3_->fg_output_image) return;
-    // FG dispatch needs the FSR3 upscaler output as presentColor — must
-    // already be in SHADER_READ from dispatch_fsr3 above.
-    if (!fsr3_->output_image) return;
-
-    // FG output → GENERAL for the SDK's compute writes.
-    vkinit::transition_image(cmd, fsr3_->fg_output_image,
-                             VK_IMAGE_LAYOUT_UNDEFINED,
-                             VK_IMAGE_LAYOUT_GENERAL);
-
-    // 1. Prepare pass (dispatch_fsr3_fg_prepare).
-    if (!dispatch_fsr3_fg_prepare(cmd)) return;
-    dispatch_fsr3_fg_generate(cmd);
-#else
-    (void)cmd;
-#endif
-}
-
 // THE PREPARE PASS of frame generation - the low-resolution depth and motion, from which the SDK
-// builds the dilated motion field the generated frame is made from. With the swapchain proxy the
-// SDK generates the frames itself, but the prepare must still be dispatched every frame, with the
-// frame ID that frame's configure uses (update_fsr3_fg_per_frame_config: after the submit, same id,
-// then counts on). It was never dispatched (2026-11-28): generation ran on stale inputs.
+// builds the dilated motion field the generated frame is made from. Dispatched every frame, with
+// the frame ID that frame's configure uses (update_fsr3_fg_per_frame_config: after the submit,
+// same id, then counts on). It was never dispatched (2026-11-28): generation ran on stale inputs.
 bool VulkanEngine::dispatch_fsr3_fg_prepare(VkCommandBuffer cmd) {
 #ifdef VIBE_HAVE_FSR3
     if (!fsr3_->fg_context_valid) return false;
@@ -990,54 +1058,30 @@ bool VulkanEngine::dispatch_fsr3_fg_prepare(VkCommandBuffer cmd) {
 #endif
 }
 
-// The manual generation pass (dispatch_fsr3_fg; with the swapchain proxy the SDK does this itself).
-void VulkanEngine::dispatch_fsr3_fg_generate(VkCommandBuffer cmd) {
+// Every ~3 s after a present through the proxy: frames presented on the real swapchain per frame
+// rendered (about 2 while generation runs, 1 when it is off), and how many the callback made.
+void VulkanEngine::fsr3_fg_ratio_tick() {
 #ifdef VIBE_HAVE_FSR3
-    // 2. Generation pass — consumes presentColor (HR FSR3 upscale
-    //    output), produces 1 in-between frame in outputs[0].
-    {
-        ffxDispatchDescFrameGeneration gen{};
-        gen.header.type = FFX_API_DISPATCH_DESC_TYPE_FRAMEGENERATION;
-        gen.commandList = reinterpret_cast<void*>(cmd);
-        gen.presentColor = make_resource(fsr3_->output_image,
-                                         swapchain_extent_.width, swapchain_extent_.height,
-                                         vk_to_ffx_format(VK_FORMAT_R16G16B16A16_SFLOAT),
-                                         FFX_API_RESOURCE_STATE_COMPUTE_READ);
-        gen.outputs[0] = make_resource(fsr3_->fg_output_image,
-                                       swapchain_extent_.width, swapchain_extent_.height,
-                                       vk_to_ffx_format(VK_FORMAT_R16G16B16A16_SFLOAT),
-                                       FFX_API_RESOURCE_STATE_UNORDERED_ACCESS,
-                                       FFX_API_RESOURCE_USAGE_UAV);
-        gen.numGeneratedFrames = 1;
-        gen.reset = false;
-        gen.backbufferTransferFunction = 0; // SRGB-ish, our scene_color is linear HDR
-        gen.minMaxLuminance[0] = 0.001f;
-        gen.minMaxLuminance[1] = 1000.0f;
-        gen.generationRect.left = 0;
-        gen.generationRect.top  = 0;
-        gen.generationRect.width  = swapchain_extent_.width;
-        gen.generationRect.height = swapchain_extent_.height;
-        gen.frameID = fsr3_->fg_frame_id;
-
-        ffxContext ctx = static_cast<ffxContext>(fsr3_->fg_context);
-        ffxReturnCode_t rc = g_ffx.Dispatch(&ctx, &gen.header);
-        if (rc != FFX_API_RETURN_OK) {
-            log::warnf("[fsr3 fg] Generation dispatch failed: %u (frame=%llu)",
-                       rc, (unsigned long long)fsr3_->fg_frame_id);
-        }
+    if (!fsr3_->swapchain_active || !fsr3_->get_present_count_fn || !swapchain_) return;
+    const double now = glfwGetTime();
+    if (now - fsr3_->ratio_t0 < 3.0) return;
+    const uint64_t presents = fsr3_->get_present_count_fn(swapchain_);
+    const uint64_t gen = g_fg_generated.load();
+    const uint64_t frames = frame_number_ - fsr3_->ratio_frames0;
+    if (frames > 0 && fsr3_->ratio_presents0 > 0) {
+        const bool on = rt_.fg_enabled && !fg_runtime_disabled_ && fsr3_->fg_context_valid;
+        fg_present_ratio_ = float(double(presents - fsr3_->ratio_presents0) / double(frames));
+        log::infof("[fg] FSR 3: %.2f frames presented per rendered frame (%llu rendered, %llu generated, %.0f fps shown) - generation %s, window %s",
+                   double(fg_present_ratio_), (unsigned long long)frames,
+                   (unsigned long long)(gen - fsr3_->ratio_generated0),
+                   double(presents - fsr3_->ratio_presents0) / (now - fsr3_->ratio_t0),
+                   on ? "on" : (fg_runtime_disabled_ ? "off (low frame rate)" : "off"),
+                   fg_window_state(window_->native_handle()));
     }
-
-    // FG output → SHADER_READ for compose to sample later (session 4
-    // will wire that up; today it just sits unused).
-    vkinit::transition_image(cmd, fsr3_->fg_output_image,
-                             VK_IMAGE_LAYOUT_GENERAL,
-                             VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-
-    // SDK contract: frameID must increment by exactly 1 each frame.
-    // Any other delta resets the FG state machine.
-    ++fsr3_->fg_frame_id;
-#else
-    (void)cmd;
+    fsr3_->ratio_presents0 = presents;
+    fsr3_->ratio_generated0 = gen;
+    fsr3_->ratio_frames0 = frame_number_;
+    fsr3_->ratio_t0 = now;
 #endif
 }
 

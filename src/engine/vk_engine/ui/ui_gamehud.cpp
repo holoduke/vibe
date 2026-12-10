@@ -6,6 +6,7 @@
 #include "engine/vk_engine.h"
 #include "engine/vk_engine/internal.h"
 #include "engine/vk_engine/state/multiplayer.h"
+#include "engine/vk_engine/state/fsr3.h"
 #include "engine/vk_engine/hud_mode.h"
 #include "engine/vk_engine/ui/hud_style.h"
 #include "game/minigame.h"
@@ -254,8 +255,10 @@ void VulkanEngine::draw_game_hud() {
         std::snprintf(buf, sizeof(buf), "%.1f MS", last_frame_dt_ * 1000.0f);
         label(ImVec2(x0 + nw + 8.0f * s, y0 + 24.0f * s), IM_COL32(150, 156, 166, 210), buf);
         float y = y0 + 50.0f * s;
-        if (dlss_fg_active()) {
-            const float ratio = dlssg_present_ratio_ > 0.5f ? dlssg_present_ratio_ : float(dlssg_frames_sent_ + 1);
+        const bool fsr_fg = fsr3_->swapchain_active && rt_.fg_enabled && !fg_runtime_disabled_;      // (FSR 3's: the measured ratio, fsr3.cpp fsr3_fg_ratio_tick)
+        if (dlss_fg_active() || fsr_fg) {
+            const float ratio = fsr_fg ? (fg_present_ratio_ > 0.5f ? fg_present_ratio_ : 2.0f)
+                                       : dlssg_present_ratio_ > 0.5f ? dlssg_present_ratio_ : float(dlssg_frames_sent_ + 1);
             std::snprintf(buf, sizeof(buf), "%.0f SHOWN  (FRAME GEN %.1fX)", ema_fps_ * ratio, ratio);
             label(ImVec2(x0, y), IM_COL32(120, 200, 255, 230), buf);
             y += 22.0f * s;

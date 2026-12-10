@@ -934,10 +934,14 @@ void VulkanEngine::run(const RunOptions& opts) {
             uint32_t img_index = 0;
             VkResult acq;
             { CPU_SCOPE("acquire");
-            acq = acquire_next_image(UINT64_MAX,
+            acq = acquire_next_image(kAcquireTimeoutNs,
                                               frame.swapchain_semaphore,
                                               VK_NULL_HANDLE, &img_index); }
             if (acq == VK_ERROR_OUT_OF_DATE_KHR) { resize_requested_ = true; continue; }
+            // (no image in time - the display off, the screen locked, a present held by the driver - or the
+            //  frame-generation proxy saying "too far ahead": this pass is skipped, the loop goes on with the
+            //  window's events. It waited without a limit before: the game stood in the driver for good.)
+            if (swapchain_busy(acq, "acquire")) continue;
             if (acq != VK_SUCCESS && acq != VK_SUBOPTIMAL_KHR) {
                 VIBE_VK_CHECK(acq, "vkAcquireNextImageKHR");
             }

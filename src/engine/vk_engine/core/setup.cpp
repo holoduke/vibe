@@ -784,7 +784,9 @@ void VulkanEngine::recreate_swapchain() {
     vkDeviceWaitIdle(device_);
     // (with the FSR3 frame-generation proxy, the FG context goes BEFORE the proxy swapchain -
     //  the order the SDK documents, as the FG-off path in run() does; it used to be torn down
-    //  after the proxy was already gone, on every resize, alt-tab and display change)
+    //  after the proxy was already gone, on every resize, alt-tab and display change; and
+    //  destroy_fsr3_fg switches generation off at the swapchain first - the proxy's own
+    //  teardown, which used to do that, then found no FG context)
     const bool fg_was = fsr3_->fg_context_valid;
     if (fg_was) destroy_fsr3_fg();
     destroy_swapchain();
@@ -1184,7 +1186,10 @@ void VulkanEngine::anti_lag_mark(bool present_stage) {
     pi.frameIndex = frame_number_;
     VkAntiLagDataAMD d{};
     d.sType = VK_STRUCTURE_TYPE_ANTI_LAG_DATA_AMD;
-    d.mode = rt_.anti_lag ? VK_ANTI_LAG_MODE_ON_AMD : VK_ANTI_LAG_MODE_OFF_AMD;
+    // OFF while FSR 3's frame-generation swapchain is in use: Anti-Lag paces by the presents it
+    // sees, and the SDK's Vulkan swapchain does not tell it which of them are generated (its DX12
+    // swapchain does) - it would pace the game against twice the frames it rendered.
+    d.mode = (rt_.anti_lag && !fsr3_->swapchain_active) ? VK_ANTI_LAG_MODE_ON_AMD : VK_ANTI_LAG_MODE_OFF_AMD;
     d.maxFPS = 0;
     d.pPresentationInfo = &pi;
     anti_lag_fn_(device_, &d);
