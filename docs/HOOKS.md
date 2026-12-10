@@ -1050,7 +1050,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_TEST_SMOKE_ENGINE` | `engine/vk_engine/car_smoke.cpp` |  | The station's life, round two (2026-11-25, v0.4.0) |
 | `VIBE_TEST_SMOKE_OLD` | `engine/vk_engine/jeep.cpp` | tests: as it was, to compare | Engines and gearboxes: each kind of car its own (2026-11-25) |
 | `VIBE_TEST_SPOT_BUY` | `engine/vk_engine/places/spotting.cpp` | VIBE_TEST_SPOT_BUY=<frame>[,<n>]: buys at the counter from that frame on, one every 30 frames (tests) | The HUD's look (2026-12-07) |
-| `VIBE_TEST_STAGES` | `engine/vk_engine/player/tps.cpp` | VIBE_TEST_STAGES=<start>,<frames>:<weapon><f/t>[<orbit>]/..: several views of the held weapon in one run (weapon, first or third person, the picture camera) | Human joint ranges, pops, the head's look (2026-12-08, agent "anim2") |
+| `VIBE_TEST_STAGES` | `engine/vk_engine/player/tps.cpp` | VIBE_TEST_STAGES=<start>,<frames>:<weapon><f/t>[<orbit>][@<body>]/..: several views of the held weapon in one run (weapon, first or third person, the picture... | Human joint ranges, pops, the head's look (2026-12-08, agent "anim2") |
 | `VIBE_TEST_STEP_OUT` | `engine/vk_engine/car_hits.cpp`, `engine/vk_engine/game_loop_test.cpp` | VIBE_TEST_RACE=run/quick/results/wreck/armed: a race at the dirt track run by hooks (places/race_game.cpp); the camera's hold is off with it (and off with VI... | Hit physics: bullets, cars, blasts (2026-12-03) |
 | `VIBE_TEST_STRIKE` | `engine/vk_engine/core/settings.cpp`, `engine/vk_engine/fx.cpp` |  |  |
 | `VIBE_TEST_SWAPCHAIN_FAIL` | `engine/vk_engine/core/setup.cpp` |  | The second machine (AMD): revalidation and the checklist (2026-12-04) |

@@ -102,6 +102,29 @@ glm::vec3 clear_target(const Trunk& clip, const Trunk& own, glm::vec3 q_clip, gl
     return glm::vec3(q_own.x + d.x, q_own.y, q_own.z + d.y);
 }
 
+float clav_reach(std::span<glm::mat3> R, std::span<glm::vec3> P, const Limbs& L, int s, glm::vec3 target) {
+    const int n = int(std::min(R.size(), P.size()));
+    const Limb& l = L.arms[s];
+    const int c = L.clav[s];
+    if (c < 0 || c >= n || l.root < 0 || l.mid < 0 || l.end < 0 || l.root >= n || l.mid >= n || l.end >= n) return 0.0f;
+    const glm::vec3 pc = P[size_t(c)], pa = P[size_t(l.root)];
+    const float arm = (glm::distance(pa, P[size_t(l.mid)]) + glm::distance(P[size_t(l.mid)], P[size_t(l.end)])) * 0.985f;
+    const float deficit = glm::distance(target, pa) - arm, lc = glm::distance(pa, pc);
+    if (deficit <= 0.0f || lc < 1e-4f || glm::distance(target, pc) < 1e-4f) return 0.0f;
+    // (the shoulder joint swung about the collarbone's root toward the grip: the turn that takes it most of the way, at most clav_most)
+    const glm::vec3 d0 = glm::normalize(pa - pc), d1 = glm::normalize(target - pc);
+    const float full = std::acos(std::clamp(glm::dot(d0, d1), -1.0f, 1.0f));
+    if (full < 1e-4f) return 0.0f;
+    const float ang = std::min({ 1.3f * deficit / lc, full, L.clav_most });
+    const glm::vec3 axis = glm::cross(d0, d1);
+    if (glm::dot(axis, axis) < 1e-12f) return 0.0f;
+    const glm::mat3 A = glm::mat3_cast(glm::angleAxis(ang, glm::normalize(axis)));
+    R[size_t(c)] = A * R[size_t(c)];
+    for (int j : L.below_clav[s])
+        if (j >= 0 && j < n) { R[size_t(j)] = A * R[size_t(j)]; P[size_t(j)] = pc + A * (P[size_t(j)] - pc); }
+    return glm::distance(P[size_t(l.root)], pa);
+}
+
 float fit_pose(std::span<glm::mat3> R, std::span<glm::vec3> Pb, std::span<const glm::vec3> P, std::span<const glm::vec3> rest,
                std::span<const glm::vec3> g, const Limbs& L, const float hand_w[2], float drawn, float seat) {
     const int n = int(std::min({ R.size(), Pb.size(), P.size(), rest.size(), g.size() }));
@@ -115,6 +138,8 @@ float fit_pose(std::span<glm::mat3> R, std::span<glm::vec3> Pb, std::span<const 
     for (int s = 0; s < 2; ++s) {
         const int h = L.arms[s].end;
         if (h < 0 || h >= n || !hand_w || hand_w[s] <= 0.0f) continue;
+        const glm::vec3 want = glm::mix(P[size_t(h)], P[size_t(h)] / std::max(drawn, 0.5f), seat);
+        most = std::max(most, clav_reach(R, Pb, L, s, glm::mix(Pb[size_t(h)], want, std::min(hand_w[s], 1.0f))));
         most = std::max(most, reach(R, Pb, L.arms[s], glm::mix(P[size_t(h)], P[size_t(h)] / std::max(drawn, 0.5f), seat), hand_w[s], L.below[2 + s]));
     }
     // a free arm round this body's own trunk (see Trunk): the elbow about the shoulder, then the wrist about the elbow

@@ -146,8 +146,9 @@ void VulkanEngine::init_viewmodel() {
                     if (std::abs(p.z - gz) < 0.02f && p.y < ylo + 0.03f) { xlo = std::min(xlo, p.x); xhi = std::max(xhi, p.x); }
                 }
             if (xhi > xlo) {
-                fore = glm::vec4(0.5f * (xlo + xhi), ylo, gz, 1.0f);
-                log::infof("viewmodel: %s fore-end at z %.3f: underside y %.3f (top %.3f), x %.3f .. %.3f", path, gz, ylo, yhi, xlo, xhi);
+                // (w: its half width there - WeaponDef::fore_r, what the support hand closes round; 2026-12-10)
+                fore = glm::vec4(0.5f * (xlo + xhi), ylo, gz, std::clamp(0.5f * (xhi - xlo), 0.008f, 0.05f));
+                log::infof("viewmodel: %s fore-end at z %.3f: underside y %.3f (top %.3f), x %.3f .. %.3f, half width %.3f", path, gz, ylo, yhi, xlo, xhi, double(fore.w));
             }
         }
         // A sight's tube is modelled solid: flat faces of the housing close it in front of or

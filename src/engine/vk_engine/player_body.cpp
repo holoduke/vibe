@@ -593,7 +593,8 @@ void VulkanEngine::update_player_body(float dt) {
     // The support hand goes under THIS gun's fore-end (measured from the model: props.cpp).
     {
         const glm::vec4 fore = gun_fore_[weapon_ == 2 && !rifle_gltf_.empty() ? 1 : 0];
-        body_animator_->weapon.grip_l = fore.w > 0.5f ? glm::vec3(fore) : anim::default_rifle().grip_l;
+        body_animator_->weapon.grip_l = fore.w > 0.0f ? glm::vec3(fore) : anim::default_rifle().grip_l;
+        body_animator_->weapon.fore_r = fore.w > 0.0f ? fore.w : anim::default_rifle().fore_r;      // (its half width: the fingers close round it)
         // (the bore of the gun in the hand: where its line is aimed through the crosshair's point in third person)
         body_animator_->weapon.muzzle = held_muzzle(weapon_ == 2);
         body_animator_->weapon.sight = held_sight(weapon_ == 2);      // (third person, aiming: the eye behind it - tps.cpp)
@@ -899,7 +900,7 @@ int VulkanEngine::body_push_pose(std::vector<glm::vec4>* keep, int build, bool o
         const glm::vec3 d = build_fit::seat_shift(body_P_[size_t(kHips)], body_Pb_[size_t(kHips)], drawn, seat);
         for (size_t i = 0; i < nb; ++i) body_Pb_[i] += d;
     }
-    struct Fit { build_fit::Limbs L; std::vector<int> below[4]; };
+    struct Fit { build_fit::Limbs L; std::vector<int> below[4], below_clav[2]; };
     static const Fit F = [&] {          // (once; the skeleton is the canonical one for every build)
             Fit f;
             f.L.legs[0] = { body_bone("LeftUpLeg"), body_bone("LeftLeg"), body_bone("LeftFoot") };
@@ -911,11 +912,18 @@ int VulkanEngine::body_push_pose(std::vector<glm::vec4>* keep, int build, bool o
                     const int e = k < 2 ? f.L.legs[k].end : f.L.arms[k - 2].end;
                     for (int x = body_bones_[j].parent; x >= 0; x = body_bones_[size_t(x)].parent) if (x == e) { f.below[k].push_back(int(j)); break; }
                 }
+            // (the collarbones: a held hand beyond this body's arm is reached with them - build_fit.h Limbs::clav)
+            f.L.clav[0] = body_bone("LeftShoulder"); f.L.clav[1] = body_bone("RightShoulder");
+            for (int s = 0; s < 2; ++s)
+                if (f.L.clav[s] >= 0)
+                    for (size_t j = 0; j < body_bones_.size(); ++j)
+                        for (int x = body_bones_[j].parent; x >= 0; x = body_bones_[size_t(x)].parent) if (x == f.L.clav[s]) { f.below_clav[s].push_back(int(j)); break; }
             return f;
         }();
     if ((g || seated) && t_build_fit) {
         build_fit::Limbs L = F.L;
         for (int k = 0; k < 4; ++k) L.below[k] = F.below[k];
+        for (int s = 0; s < 2; ++s) L.below_clav[s] = F.below_clav[s];
         // (a free arm round this body's own trunk, not the soldier's: build_fit.h Trunk - VIBE_NO_ARM_CLEAR=1: without, to compare)
         static const bool kArmClear = !std::getenv("VIBE_NO_ARM_CLEAR");
         static const int kSpine = body_bone("Spine"), kChest = body_bone("Spine2");
@@ -974,6 +982,10 @@ int VulkanEngine::body_push_pose(std::vector<glm::vec4>* keep, int build, bool o
         for (size_t i = 0; i < nb; ++i) { q[i] = glm::normalize(glm::quat_cast(body_R_[i])); par[i] = body_bones_[i].parent; }
         if (anim::limits::clamp_pose(q, std::span<glm::vec3>(body_Pb_.data(), nb), par, J, T, scratch))
             for (size_t i = 0; i < nb; ++i) body_R_[i] = glm::mat3_cast(q[i]);
+        build_fit::Limbs Lh = F.L;              // (a collarbone the limits turned back helps again: build_fit.h Limbs::clav)
+        for (int s = 0; s < 2; ++s) Lh.below_clav[s] = F.below_clav[s];
+        for (int s = 0; s < 2; ++s)
+            if (held_w[s] > 0.0f) build_fit::clav_reach(std::span<glm::mat3>(body_R_.data(), nb), body_Pb_, Lh, s, glm::mix(body_Pb_[size_t(F.L.arms[s].end)], held_p[s], held_w[s]));
         for (int s = 0; s < 2; ++s)
             if (held_w[s] > 0.0f) build_fit::hold(std::span<glm::mat3>(body_R_.data(), nb), body_Pb_, F.L.arms[s], held_p[s], held_r[s], held_w[s], F.below[2 + s]);
     }

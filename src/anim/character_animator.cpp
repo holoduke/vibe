@@ -90,6 +90,14 @@ bool AnimationSet::init(const AnimAsset& asset, std::string* why) {
             h.b0 = glm::cross(h.a0, h.n0);
             h.palm = glm::length(s.rest_pos[size_t(m1)] - s.rest_pos[size_t(hd)]);
             h.index_side = glm::dot(h.b0, s.rest_pos[size_t(i1)] - s.rest_pos[size_t(p1)]) < 0.0f ? 1.0f : -1.0f;
+            for (int f = 0; f < 4; ++f) {           // (the last bone's length: its tail, else as long as the bone before it)
+                const int l = h.finger[f][2], m = h.finger[f][1];
+                if (l < 0) continue;
+                glm::vec3 t = size_t(l) < s.rest_tail.size() ? s.rest_tail[size_t(l)] - s.rest_pos[size_t(l)] : glm::vec3(0.0f);
+                const glm::vec3 prev = m >= 0 ? s.rest_pos[size_t(l)] - s.rest_pos[size_t(m)] : h.a0 * 0.02f;
+                if (glm::length(t) < 1e-4f || glm::length(t) > 2.0f * glm::length(prev)) t = prev * 0.85f;
+                h.tip[f] = t;
+            }
         }
     }
     // Standing height of the hips: the median over the idle captures.
@@ -1988,7 +1996,8 @@ void CharacterAnimator::arms(const CharacterAnimationInput& in) {
     }
     mag_visible_ = false;
     const glm::mat3 Wr(W), Vr(V);
-    auto wpt = [&](glm::vec3 v) { return glm::vec3(W * glm::vec4(v, 1.0f)); };
+    weapon_frame_ = W;
+    auto wpt =[&](glm::vec3 v) { return glm::vec3(W * glm::vec4(v, 1.0f)); };
     muzzle_pos_ = wpt(weapon.muzzle);
     muzzle_dir_ = glm::normalize(Wr * glm::vec3(0.0f, 0.0f, -1.0f));
     if (!tuning.hand_ik || in.lod >= 3) return;
@@ -2006,7 +2015,9 @@ void CharacterAnimator::arms(const CharacterAnimationInput& in) {
         float curl[3] = { 0.9f, 1.15f, 0.8f };
         float index_curl = 1.0f;
         bool free_arm = false, grip_thumb = false;
-        const HandPose* hp = nullptr;                           // (the fingers one by one, where what is held has a pose for them)
+        glm::quat hand_q(1.0f, 0.0f, 0.0f, 0.0f);
+        glm::vec3 hand_p(0.0f);
+        const HandPose* hp = nullptr;                          // (the fingers one by one, where what is held has a pose for them)
         if (held_ == HeldItem::Torch && side == 1) {
             // Fist round the torch body, thumb forward along it.
             const glm::vec3 f = glm::normalize(in.torch_fwd), r = glm::normalize(in.torch_right), u = glm::cross(r, f);
@@ -2023,10 +2034,13 @@ void CharacterAnimator::arms(const CharacterAnimationInput& in) {
             index_curl = 0.45f;
             hp = &weapon.pose_r;
         } else if (held_ == HeldItem::Rifle && side == 0) {
-            // Left hand under the fore-end; during a reload it goes to the magazine and back.
-            grip = wpt(weapon.grip_l);
+            // Left hand round the fore-end; during a reload it goes to the magazine and back.
+            // (the palm's centre on the fore-end's surface, facing its axis: grip_l is the middle of its underside)
+            const glm::vec3 lp = glm::normalize(weapon.l_palm);
+            const glm::vec3 on_gun = weapon.fore_r > 0.0f ? weapon.grip_l + glm::vec3(0.0f, weapon.fore_r, 0.0f) - lp * weapon.fore_r : weapon.grip_l;
+            grip = wpt(on_gun);
             if (reload_w_ > 1e-3f) {
-                const glm::vec3 a = weapon.grip_l, m = weapon.reload_hand, d = m + glm::vec3(0.0f, -0.12f, 0.02f);
+                const glm::vec3 a = on_gun, m = weapon.reload_hand, d = m + glm::vec3(0.0f, -0.12f, 0.02f);
                 const float u = reload_u_;
                 glm::vec3 path;
                 if (u < 0.25f) path = glm::mix(a, m, smooth01(u / 0.25f));
@@ -2055,7 +2069,7 @@ void CharacterAnimator::arms(const CharacterAnimationInput& in) {
         }
         if (!free_arm) {
             n1 = glm::normalize(n1 - a1 * glm::dot(n1, a1));
-            const glm::vec3 wrist = grip - a1 * (H.palm * 0.80f) - n1 * 0.028f;
+            glm::vec3 wrist = grip - a1 * (H.palm * 0.80f) - n1 * 0.028f;
             // The shoulder girdle goes a little of the way toward a far reach.
             // and as far as it takes (within what a shoulder can do) when the arm alone is too short.
             const float reach = (glm::length(glm::vec3(model_[size_t(fa)][3]) - glm::vec3(model_[size_t(ua)][3])) +
@@ -2079,6 +2093,17 @@ void CharacterAnimator::arms(const CharacterAnimationInput& in) {
                 rt.local_to_model(*ctx_, pose_, model_, sh);
                 if (deficit <= 0.0f) break;
             }
+            // (2026-12-10, grip3: the support hand slides BACK along the fore-end - never off it - by what the arm still
+            //  cannot reach, up to 6 cm: seen from outside at the low ready the hand stopped 5 cm short of its grip in
+            //  the air. The fingers close on the same fore-end wherever the hand is along it.)
+            if (side == 0 && held_ == HeldItem::Rifle && weapon.fore_r > 0.0f && reload_w_ < 1.0f) {
+                const glm::vec3 pa(model_[size_t(ua)][3]), back = glm::normalize(Wr * glm::vec3(0.0f, 0.0f, 1.0f));
+                float s = 0.0f;
+                while (s < 0.06f && glm::length(wrist + back * s - pa) > reach) s += 0.005f;
+                s *= 1.0f - reload_w_;
+                wrist += back * s;
+                grip += back * s;
+            }
             // (2026-12-04, the player's own view: what the arm still cannot reach - crouched, the body stands a
             //  quarter of a metre behind the eye; a look up lifts the weapon away over the shoulders - the
             //  shoulder joint itself goes to. Nobody sees his own shoulder; a hand that hangs short of the
@@ -2097,6 +2122,8 @@ void CharacterAnimator::arms(const CharacterAnimationInput& in) {
             const glm::quat G = glm::quat_cast(F1 * glm::transpose(F0));
             const glm::quat Rf = glm::quat_cast(glm::mat3(model_[size_t(fa)]));
             pose_[size_t(hd)].r = glm::normalize(glm::inverse(Rf) * G);
+            hand_q = G;
+            hand_p = glm::vec3(model_[size_t(hd)][3]);
             dbg_.hand_target[side] = wrist;
             grip_pin_[side] = 1.0f;
         } else {
@@ -2104,12 +2131,48 @@ void CharacterAnimator::arms(const CharacterAnimationInput& in) {
         }
         if (in.lod >= 2) continue;
         if (hp) {
+            // THE SUPPORT FINGERS CLOSE ON THE FORE-END (2026-12-10): each joint, knuckle to tip, is bent from straight
+            // until the bone after it lies on the fore-end's surface (its axis through grip_l + fore_r up, along the bore;
+            // weapon.finger_r off it; within a finger's joint ranges; none touches: the nearest) - a thin gun is gripped as
+            // tightly as a thick one, whatever this skeleton's finger lengths. The pose's curl while the hand is away for a
+            // reload or the gun is lowered.
+            const float close = side == 0 && held_ == HeldItem::Rifle && weapon.fore_r > 0.0f && !free_arm ? (1.0f - reload_w_) * (1.0f - lowered) : 0.0f;
+            const glm::vec3 ax_p = wpt(weapon.grip_l + glm::vec3(0.0f, weapon.fore_r, 0.0f)), ax_d = glm::normalize(Wr * glm::vec3(0.0f, 0.0f, 1.0f));
+            const float touch = weapon.fore_r + weapon.finger_r;
+            auto off_axis = [&](glm::vec3 p) { glm::vec3 d = p - ax_p; d -= ax_d * glm::dot(d, ax_d); return glm::length(d); };
             for (int f = 0; f < 4; ++f) {
                 const float fan = hp->spread[f] * (f <= 1 ? 1.0f : -1.0f) * H.index_side;
+                glm::quat R = hand_q;
+                glm::vec3 P = hand_p;
                 for (int j = 0; j < 3; ++j) {
                     if (H.finger[f][j] < 0) continue;
-                    const glm::quat bend = glm::angleAxis(hp->curl[f][j], H.b0);
-                    pose_[size_t(H.finger[f][j])].r = j == 0 ? glm::angleAxis(fan, H.n0) * bend : bend;
+                    float c = hp->curl[f][j];
+                    const glm::quat base = j == 0 ? glm::angleAxis(fan, H.n0) : glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+                    if (close > 1e-3f) {
+                        P += R * pose_[size_t(H.finger[f][j])].t;
+                        const int nx = j < 2 ? H.finger[f][j + 1] : -1;
+                        const glm::vec3 seg = nx >= 0 ? pose_[size_t(nx)].t : H.tip[f];
+                        // (the bend that puts the bone's end on the surface: the first that reaches it from outside, else
+                        //  the nearest. The middle and last joints start from a third of the pose's bend - a finger laid
+                        //  out straight along the gun read as pointing (the hero's index, the first game run) - unless that
+                        //  already takes the end into the gun: then back to where it is on the surface)
+                        static constexpr float kMost[3] = { 1.50f, 1.75f, 1.30f };      // (a finger's joints bend no further)
+                        auto end_off = [&](float a) { return off_axis(P + R * base * glm::angleAxis(a, H.b0) * seg); };
+                        const float least = j == 0 ? 0.0f : 0.35f * c;
+                        float got = -1.0f, best = least, best_e = 1e9f;
+                        if (least > 0.0f && end_off(least) <= touch) {
+                            got = 0.0f;
+                            for (float a = least; a > 0.0f; a -= 0.04f) if (end_off(a) >= touch) { got = a; break; }
+                        } else
+                            for (float a = least; a <= kMost[j]; a += 0.04f) {
+                                const float d = end_off(a);
+                                if (d <= touch) { got = a; break; }
+                                if (std::abs(d - touch) < best_e) { best_e = std::abs(d - touch); best = a; }
+                            }
+                        c = glm::mix(c, got >= 0.0f ? got : best, close);
+                        R = R * base * glm::angleAxis(c, H.b0);
+                    }
+                    pose_[size_t(H.finger[f][j])].r = base * glm::angleAxis(c, H.b0);
                 }
             }
             for (int j = 0; j < 3; ++j)

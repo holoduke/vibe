@@ -7666,6 +7666,32 @@ docs/animation/actions.md "Human joint ranges".
   bore vs the crosshair's point, each held hand's wrist and finger bends as made and as drawn),
   `VIBE_TEST_STAGES=<start>,<frames>:<weapon><f|t>[<orbit>]/..` (several views of the held weapon in ONE run - weapon,
   first / third person, the third-person picture camera as `VIBE_TEST_TPS_ORBIT`; with `VIBE_SHOT_SEQ` a picture per stage).
+- **The support hand GRIPS the fore-end** (2026-12-10, agent "grip3"; the owner, after "grip2": "the hand is not holding the
+  gun properly", then "fix the grip hand position as well"). Seen in the hero's own view: a big flat palm beside and under the
+  gun, facing the eye, the fingers hardly round it. Causes: (1) the hand's frame on the weapon (`WeaponDef::l_fingers` /
+  `l_palm`) pointed the hand straight ACROSS under the gun, palm up, its centre on the underside's middle - on a fore-end
+  4.5 cm wide (rifle 3.5) the heel and half the palm stood 4 - 8 cm out to the left, facing the camera; (2) the fingers bent
+  by a fixed pose whatever the gun's thickness; (3) the hero's arm (build_fit `reach`, its own lengths) stopped 7 - 12 cm short
+  of the grip at the third-person low ready. Rules: `grip_l` is now the middle of the fore-end's UNDERSIDE and `fore_r` its half
+  width, both measured per model (`props.cpp load_gun`: the slice at grip_l.z, `gun_fore_[].w`); the palm's centre is put ON
+  the fore-end's surface where `l_palm` (from the palm to the axis: up and in, (0.62, 0.78, 0.06)) meets it, the hand pointing
+  forward along the gun and across under it (`l_fingers` (0.55, -0.40, -0.73)) - the palm against the lower near side, turned
+  from the eye (its normal's dot with the way to the eye 0.07 in first person at the ready, was about 0.55), the thumb along
+  the near side (`l_thumb`, as grip2). The support FINGERS CLOSE ON THE FORE-END (`CharacterAnimator::arms`): per finger, knuckle
+  to tip, each joint is bent until the bone after it lies `finger_r` (1.1 cm) off the surface - the first bend that reaches it
+  from outside, else the nearest, within the joint's range; the middle and last joints start from a third of `pose_l`'s bend
+  (a finger laid straight along the gun read as pointing) unless that already takes the end into the gun. Not while the hand
+  is away for a reload or the gun is lowered. The support hand sits further forward (`grip_l.z` -0.47, was -0.43). What the
+  soldier's arm (girdle included) still cannot reach slides the hand BACK along the fore-end, up to 6 cm - never off it into the
+  air (the third-person low ready stopped 5 cm short of the moved grip in the second game run). THE REACH:
+  `build_fit::clav_reach` - a held hand beyond a build's arm turns that side's collarbone (`Limbs::clav`, every joint below it
+  carried) toward the grip, up to `clav_most` 0.5 rad, before the arm is bent to it; also before `hold` after the joint limits.
+  Every body goes through the same code (the animator on the canonical skeleton, then build_fit on the build's joints).
+  Tests: "[grip]" (vibe_anim_tests, the real skeleton: palm on the fore-end, every support finger's joints and tip on it, index
+  and middle tips round on the far side, palm turned from the eye - first / third person, ready / aimed), "[buildfit]" "a held
+  hand beyond a shorter arm is reached with the collarbone's help". Hooks: `VIBE_LOG_GRIP=1` now also logs the support hand as
+  DRAWN on the body's own joints (palm centre off the fore-end, palm to the eye, each finger's joints and tip off the surface,
+  the tip's side); `VIBE_TEST_STAGES=..:<stage>@<body>` switches the player's body per stage (settings player_mh).
 - **The look** (`life_layers.cpp look_layer`): the head's spring has a top speed (3.5 rad/s, 7 busy) and a top acceleration
   (30 rad/s^2) - `spring_to_limited` (types.h); past 0.55 rad the chest (Spine1 + Spine2) takes 35 % of the rest of a turn.
   `AnimTuning::look_speed_max / look_speed_busy / look_accel_max / look_chest_from / look_chest_share`.

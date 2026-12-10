@@ -106,8 +106,8 @@ void VulkanEngine::tps_keys(InputFrame& in) {
     // VIBE_TEST_STAGES=<start>,<frames>:<stage>/<stage>/..: several views of the held weapon in ONE run - stage k from frame
     // start + k * frames (the first from the beginning), each "<weapon><f|t>[<orbit>]": the weapon in the hand (as
     // VIBE_TEST_WEAPON: 0, 2; 3 empty hands), first person or third, and in third person the picture's camera as
-    // VIBE_TEST_TPS_ORBIT says (e.g. "2t90,1.3,0.35"). With VIBE_SHOT_SEQ=<frames>,<stages-1>: a picture at the end of each.
-    if (static const char* st = std::getenv("VIBE_TEST_STAGES"); st && state_ == State::Playing) {      // VIBE_TEST_STAGES=<start>,<frames>:<weapon><f|t>[<orbit>]/..: several views of the held weapon in one run (weapon, first or third person, the picture camera)
+    // VIBE_TEST_TPS_ORBIT says (e.g. "2t90,1.3,0.35"), and "@<n>" at the end: the player's body (settings player_mh). With VIBE_SHOT_SEQ=<frames>,<stages-1>: a picture at the end of each.
+    if (static const char* st = std::getenv("VIBE_TEST_STAGES"); st && state_ == State::Playing) {      // VIBE_TEST_STAGES=<start>,<frames>:<weapon><f|t>[<orbit>][@<body>]/..: several views of the held weapon in one run (weapon, first or third person, the picture camera, the body)
         static int start = 0, every = 0;
         static std::vector<std::string> stages;
         if (every == 0) {
@@ -121,7 +121,9 @@ void VulkanEngine::tps_keys(InputFrame& in) {
         }
         if (every > 0 && !stages.empty()) {
             const int k = std::min(std::max(int(frame_number_) - start, 0) / every, int(stages.size()) - 1);
-            const std::string& g = stages[size_t(k)];
+            std::string g = stages[size_t(k)];
+            // ("...@<n>": the player's body for that stage, as the setting player_mh - 0 soldier, 1 man, 2 woman)
+            if (const size_t at = g.find('@'); at != std::string::npos) { game_.player_mh = std::atoi(g.c_str() + at + 1); g.resize(at); }
             if (g.size() >= 2) {
                 weapon_ = std::clamp(g[0] - '0', 0, 3); holstered_ = weapon_ == 3; if (holstered_) weapon_ = 0;
                 game_.third_person = g[1] == 't';
@@ -602,6 +604,34 @@ void VulkanEngine::grip_log() {
             }
         }
         log::infof("%s", line);
+    }
+    {   // the support hand ON the fore-end as drawn (this body's own joints): its palm's turn to the eye (+1 facing it), and
+        // each finger's middle joint, last joint and tip off the fore-end's surface (cm; - inside), the tip's side (+ far)
+        const anim::AnimationSet::Hand& H = anim_set_.hand[0];
+        const int hj = body_bone("LeftHand");
+        const anim::WeaponDef& w = body_animator_->weapon;
+        if (H.ok && hj >= 0 && size_t(hj) < body_Pb_.size() && w.fore_r > 0.0f) {
+            const glm::vec3 axp(Wd * glm::vec4(w.grip_l + glm::vec3(0.0f, w.fore_r, 0.0f), 1.0f)), axd = glm::normalize(glm::mat3(Wd) * glm::vec3(0.0f, 0.0f, 1.0f));
+            const glm::vec3 side_x = glm::normalize(glm::mat3(Wd) * glm::vec3(1.0f, 0.0f, 0.0f));
+            const glm::mat3 M(body_model_);
+            auto wpos = [&](int j) { return glm::vec3(body_model_ * glm::vec4(body_Pb_[size_t(j)], 1.0f)); };
+            auto off = [&](glm::vec3 p) { glm::vec3 d = p - axp; d -= axd * glm::dot(d, axd); return 100.0f * (glm::length(d) - w.fore_r); };
+            const glm::vec3 eye = third ? tps_->cam : glm::vec3(current_frame_view_.inv_view[3]);
+            const glm::vec3 pn = glm::normalize(M * (body_R_[size_t(hj)] * H.n0)), pa = glm::normalize(M * (body_R_[size_t(hj)] * H.a0));
+            const glm::vec3 pc = wpos(hj) + pa * (H.palm * 0.8f * game::Player::kBodyScale) + pn * 0.028f;
+            char line[512]; int n = 0;
+            n += std::snprintf(line + n, sizeof(line) - size_t(n), "[grip]   support hand on the fore-end (r %.1f cm): palm centre %.1f cm off it, palm to the eye %.2f; fingers mid/last/tip cm off, tip side cm:",
+                               double(100.0f * w.fore_r), double(off(pc)), double(glm::dot(pn, glm::normalize(eye - pc))));
+            static const char* const kF[4] = { "Index", "Middle", "Ring", "Pinky" };
+            for (int f = 0; f < 4; ++f) {
+                const int j2 = body_bone((std::string("LeftHand") + kF[f] + "2").c_str()), j3 = body_bone((std::string("LeftHand") + kF[f] + "3").c_str());
+                if (j2 < 0 || j3 < 0 || size_t(std::max(j2, j3)) >= body_Pb_.size()) continue;
+                const glm::vec3 tip = wpos(j3) + M * (body_R_[size_t(j3)] * H.tip[f]);
+                n += std::snprintf(line + n, sizeof(line) - size_t(n), " %s %.1f/%.1f/%.1f %+.1f", kF[f], double(off(wpos(j2))), double(off(wpos(j3))), double(off(tip)),
+                                   double(100.0f * glm::dot(tip - axp, side_x)));
+            }
+            log::infof("%s", line);
+        }
     }
 }
 

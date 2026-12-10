@@ -1897,3 +1897,65 @@ TEST_CASE("real asset: lying down the legs are out as far as the body's own legs
         CHECK(std::abs(glm::length(F - H) / len - 0.965f) < 0.02f);
     }
 }
+
+// THE SUPPORT HAND GRIPS THE FORE-END (2026-12-10, agent "grip3"; the owner: "the hand is not holding the gun properly").
+// On the real skeleton, in the player's own view and seen from outside, at the ready and aimed: the palm on the fore-end's
+// surface, every support finger's joints and tip on it (not in it, not standing off), the index and middle fingertips
+// round on the far side, and the palm not turned to the player's eye.
+TEST_CASE("real asset: the support hand is closed round the fore-end, its palm on it and turned from the eye", "[anim][animator][asset][grip]") {
+    AnimationSet set;
+    if (!load_real(set)) return;
+    const AnimationSet::Hand& H = set.hand[0];
+    REQUIRE(H.ok);
+    const Rig& rig = set.runtime->rig();
+    for (int view = 0; view < 2; ++view)
+        for (int aimed = 0; aimed < 2; ++aimed) {
+            CharacterAnimator a(set);
+            CharacterAnimationInput in;
+            in.dt = 1.0f / 60.0f;
+            in.ground_height = flat_ground;
+            in.eye_local = glm::vec3(0.0f, 1.62f, -0.11f);
+            in.held = HeldItem::Rifle;
+            in.first_person = view == 0;
+            in.aiming = aimed != 0;
+            for (int i = 0; i < 150; ++i) a.update(in);
+            REQUIRE(pose_is_valid(a.model()));
+            const WeaponDef& w = a.weapon;
+            const glm::mat4 W = a.weapon_frame(), Wi = glm::inverse(W);
+            auto in_w = [&](int j) { return glm::vec3(Wi * glm::vec4(glm::vec3(a.model()[size_t(j)][3]), 1.0f)); };
+            const glm::vec2 axis(w.grip_l.x, w.grip_l.y + w.fore_r);
+            auto off = [&](glm::vec3 p) { return glm::length(glm::vec2(p.x, p.y) - axis); };
+            const int hd = rig[Role::LeftHand];
+            const glm::mat3 Rh = glm::mat3(Wi) * glm::mat3(a.model()[size_t(hd)]);
+            const glm::vec3 palm_n = glm::normalize(Rh * H.n0), along = glm::normalize(Rh * H.a0);
+            const glm::vec3 palm = in_w(hd) + along * (H.palm * 0.80f) + palm_n * 0.028f;
+            const glm::vec3 eye(Wi * glm::vec4(in.eye_local, 1.0f));
+            const float to_eye = glm::dot(palm_n, glm::normalize(eye - palm));
+            INFO((view == 0 ? "first person" : "third person") << (aimed ? ", aimed" : ", at the ready") << ": palm centre " << off(palm) - w.fore_r
+                 << " m off the fore-end, palm normal to the eye " << to_eye);
+            CHECK(std::abs(off(palm) - w.fore_r) < 0.012f);
+            CHECK(glm::distance(glm::vec3(a.model()[size_t(hd)][3]), a.debug().hand_target[0]) < 0.01f);      // (the arm reaches it: seen from outside it stopped 5 cm short)
+            CHECK(palm.z < w.grip_l.z + 0.065f);                     // (on the fore-end, toward its front)
+            if (view == 0) CHECK(to_eye < 0.35f);
+            static const char* const kName[4] = { "index", "middle", "ring", "pinky" };
+            for (int f = 0; f < 4; ++f) {
+                const int j3 = H.finger[f][2];
+                if (j3 < 0) continue;
+                const glm::mat3 R3 = glm::mat3(Wi) * glm::mat3(a.model()[size_t(j3)]);
+                const glm::vec3 tip = in_w(j3) + R3 * H.tip[f];
+                std::string row = std::string(kName[f]) + ": joints/tip off the surface (cm)";
+                for (int j = 1; j < 3; ++j) if (H.finger[f][j] >= 0) row += " " + std::to_string(100.0f * (off(in_w(H.finger[f][j])) - w.fore_r));
+                row += " bends (deg)";
+                for (int j = 0; j < 3; ++j) if (H.finger[f][j] >= 0) { const glm::quat q = a.local()[size_t(H.finger[f][j])].r; row += " " + std::to_string(int(glm::degrees(2.0f * std::acos(std::min(std::abs(q.w), 1.0f))))); }
+                row += " tip " + std::to_string(100.0f * (off(tip) - w.fore_r)) + ", tip x from the axis " + std::to_string(100.0f * (tip.x - axis.x)) +
+                       " y " + std::to_string(100.0f * (tip.y - axis.y));
+                INFO(row);
+                CHECK(off(tip) > w.fore_r - 0.004f);                      // not inside the gun
+                CHECK(off(tip) < w.fore_r + w.finger_r + 0.012f);         // on it, not standing off
+                if (f <= 1) CHECK(tip.x > axis.x);                        // round on the far side
+                WARN(row);
+            }
+            WARN((view == 0 ? "first person" : "third person") << (aimed ? ", aimed" : ", at the ready") << ": palm centre " << off(palm) - w.fore_r
+                 << " m off the fore-end, palm normal to the eye " << to_eye << ", palm normal (weapon) " << palm_n.x << " " << palm_n.y << " " << palm_n.z);
+        }
+}

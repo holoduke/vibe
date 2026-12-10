@@ -116,3 +116,29 @@ TEST_CASE("build fit: a held hand goes back to its grip after a later step moved
     build_fit::hold(R2, P2, arm, P0[2], R0[2], 0.5f, below);
     CHECK_THAT(glm::distance(P2[2], P0[2]), WithinAbs(0.5 * glm::length(off), 1e-3));
 }
+
+TEST_CASE("build fit: a held hand beyond a shorter arm is reached with the collarbone's help", "[buildfit]") {
+    // 0 collarbone root, 1 shoulder, 2 elbow, 3 wrist, 4 a finger; the arm 0.54 m, the grip 0.60 m from the shoulder
+    std::vector<glm::mat3> R(5, glm::mat3(1.0f));
+    std::vector<glm::vec3> P{ { 0.02f, 1.42f, 0.0f }, { 0.18f, 1.40f, 0.0f }, { 0.20f, 1.12f, 0.0f }, { 0.22f, 0.86f, -0.02f }, { 0.22f, 0.78f, -0.03f } };
+    const glm::vec3 grip(-0.02f, 1.10f, -0.48f);
+    build_fit::Limbs L;
+    L.arms[0] = { 1, 2, 3 };
+    const std::vector<int> below{ 4 }, below_clav{ 1, 2, 3, 4 };
+    L.below[2] = below;
+    L.clav[0] = 0; L.below_clav[0] = below_clav;
+    const float arm = glm::distance(P[1], P[2]) + glm::distance(P[2], P[3]);
+    REQUIRE(glm::distance(P[1], grip) > arm + 0.05f);
+    std::vector<glm::mat3> R1 = R; std::vector<glm::vec3> P1 = P;
+    build_fit::reach(R1, P1, L.arms[0], grip, 1.0f, below);
+    const float short_alone = glm::distance(P1[3], grip);
+    CHECK(build_fit::clav_reach(R, P, L, 0, grip) > 0.02f);
+    build_fit::reach(R, P, L.arms[0], grip, 1.0f, below);
+    INFO("the arm alone stops " << short_alone << " m short, with the collarbone " << glm::distance(P[3], grip) << " m");
+    CHECK(short_alone > 0.05f);
+    CHECK(glm::distance(P[3], grip) < 0.015f);
+    CHECK_THAT(glm::distance(P[1], P[0]), WithinAbs(0.16f, 2e-3));              // (the collarbone keeps its length)
+    // within reach: the collarbone is left alone
+    std::vector<glm::mat3> R2(5, glm::mat3(1.0f)); std::vector<glm::vec3> P2{ { 0.02f, 1.42f, 0.0f }, { 0.18f, 1.40f, 0.0f }, { 0.20f, 1.12f, 0.0f }, { 0.22f, 0.86f, -0.02f }, { 0.22f, 0.78f, -0.03f } };
+    CHECK(build_fit::clav_reach(R2, P2, L, 0, glm::vec3(0.1f, 1.1f, -0.35f)) == 0.0f);
+}

@@ -90,9 +90,17 @@ glm::vec3 clear_target(const Trunk& clip, const Trunk& own, glm::vec3 q_clip, gl
 // drawn, seat: see seat_shift - seated, the feet's and the held hands' places are the world's (divided by the drawn scale).
 struct Limbs {
     Limb legs[2], arms[2]; std::span<const int> below[4];
+    // A HELD HAND BEYOND THIS BODY'S ARM (2026-12-10, agent "grip3": the hero's support hand stopped 7 - 12 cm short of the
+    // fore-end at the low ready): the collarbone (clav: the Left/RightShoulder joint; below_clav every joint under it)
+    // turns toward the grip, up to clav_most radians, before the arm is bent to it - as the animator does on the soldier.
+    int clav[2] = { -1, -1 }; std::span<const int> below_clav[2];
+    float clav_most = 0.50f;
     int spine = -1, chest = -1;                                  // the Spine and Spine2 joints, and the two trunks (the clip's body, this one):
     const Trunk *trunk_clip = nullptr, *trunk_own = nullptr;     // a free arm is kept round this body's own trunk (nullptr: not)
 };
+// The collarbone of arm `s` turned so its shoulder joint comes toward `target` when the arm alone is too short for it
+// (Limbs::clav; nothing when it reaches). Returns how far the shoulder joint moved.
+float clav_reach(std::span<glm::mat3> R, std::span<glm::vec3> P, const Limbs& L, int s, glm::vec3 target);
 float fit_pose(std::span<glm::mat3> R, std::span<glm::vec3> Pb, std::span<const glm::vec3> P, std::span<const glm::vec3> rest,
                std::span<const glm::vec3> g, const Limbs& L, const float hand_w[2], float drawn = 1.0f, float seat = 0.0f);
 

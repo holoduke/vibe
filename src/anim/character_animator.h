@@ -46,6 +46,7 @@ struct AnimationSet {
         glm::vec3 a0{0.0f}, n0{0.0f}, b0{0.0f};  // at rest: wrist -> knuckles, out of the palm, a0 x n0
         float     palm = 0.08f;               // wrist to knuckles, metres
         float     index_side = 1.0f;          // +1 / -1: the turn about n0 that takes a finger towards the index finger's side
+        glm::vec3 tip[4]{};                   // each finger's last bone, its joint to the tip (rest axes; rest_tail)
         bool      ok = false;
     };
     Hand   hand[2]{};                    // left, right
@@ -85,9 +86,20 @@ struct HandPose {
 // Where the hands go on what is carried, in view space (x right, y up, z toward the viewer),
 // and how it kicks and reloads. Gameplay aim places the view frame; the hands follow it.
 struct WeaponDef {
-    glm::vec3 grip_r{0.165f, -0.300f, -0.120f}, grip_l{0.178f, -0.243f, -0.430f};   // palm centres
+    // grip_r: the trigger hand's palm centre. grip_l: the middle of the fore-end's UNDERSIDE where the support hand holds
+    // it, fore_r its half thickness there (both measured from the drawn model: props.cpp load_gun). fore_r 0: grip_l is
+    // the support palm's own place (as before 2026-12-10). grip_l.z -0.47 (was -0.43; the owner, 2026-12-10: "fix the grip hand
+    // position as well" - the support hand toward the front of the fore-end, where a person holds it).
+    glm::vec3 grip_r{0.165f, -0.300f, -0.120f}, grip_l{0.178f, -0.243f, -0.470f};
+    float     fore_r = 0.022f;
     glm::vec3 r_fingers{-0.10f, 0.25f, -1.0f}, r_palm{-1.0f, 0.0f, 0.10f};          // direction of the fingers, palm normal
-    glm::vec3 l_fingers{0.95f, 0.20f, -0.35f}, l_palm{0.05f, 1.0f, 0.15f};
+    // THE SUPPORT HAND ROUND THE FORE-END (2026-12-10, agent "grip3"; the owner: "the hand is not holding the gun
+    // properly"): the palm against the fore-end's lower near (left) side, facing its axis (l_palm: from the palm to the
+    // axis), the hand pointing forward along the gun and across under it (l_fingers), so the fingers wrap round the far
+    // side and the thumb lies along the near one. Was (0.95, 0.20, -0.35) / (0.05, 1.0, 0.15): straight across, palm up,
+    // its centre under a 4.5 cm gun - the heel and the open palm stood out to the left, facing the player's eye.
+    glm::vec3 l_fingers{0.55f, -0.40f, -0.73f}, l_palm{0.62f, 0.78f, 0.06f};
+    float     finger_r = 0.011f;     // half a finger's thickness: the support fingers close until they are this far off the fore-end
     // The right hand on a pistol grip: three fingers wrapped, tighter towards the little finger
     // (it has the least to go round); the index finger laid on the trigger, hardly bent; the
     // thumb round the other side, pointing forward.
@@ -479,6 +491,8 @@ public:
     // Where the weapon is the moment a shot leaves it: as weapon_offset, but level (a weapon at
     // the ready comes level to fire) and before the recoil. What a tracer starts from.
     const glm::mat4& weapon_fire_offset() const { return weapon_fire_offset_; }
+    // The weapon frame the hands were fitted to, in model space (tests, the grip log).
+    const glm::mat4& weapon_frame() const { return weapon_frame_; }
     // What the head is doing (debug views, tests): 0 at rest, 1 looking to a side, 2 looking at
     // look_at, 3 a slow sweep.
     int   gaze_mode() const { return gaze_mode_; }
@@ -647,6 +661,7 @@ private:
     float  recoil_t_ = 0.0f, reload_t_ = -1.0f, reload_u_ = 0.0f, reload_w_ = 0.0f, equip_t_ = 1.0f;
     HeldItem held_ = HeldItem::Rifle;
     glm::mat4 weapon_offset_{1.0f};
+    glm::mat4 weapon_frame_{1.0f};
     glm::vec3 muzzle_pos_{0.0f}, muzzle_dir_{0.0f, 0.0f, -1.0f};
     glm::vec3 mag_pos_{0.0f};
     glm::mat4 weapon_fire_offset_{1.0f};
