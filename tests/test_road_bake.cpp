@@ -62,6 +62,10 @@ TEST_CASE("roadbake: a searched network written and read back is the same, bit f
     REQUIRE(highway::ready());
     REQUIRE(std::string(highway::roadnet::source()) == "search");
     REQUIRE(highway::line_count() > 10);
+    // (the terrain's hit pass hands the land back at once far from every road - highway.h far_is_plain: every lane's
+    //  junction of the level lies where the field holds the road it leaves. A lane off a narrow road, or one under a
+    //  bridge, turns this off - the picture stays right, the march from the air is 1.3 ms slower: look at the lane.)
+    REQUIRE(highway::far_is_plain());
     const std::string searched = highway::roadnet::state();
     const std::string q_searched = answers();
     const std::vector<uint8_t> file = highway::roadnet::save(kWl);
@@ -73,6 +77,7 @@ TEST_CASE("roadbake: a searched network written and read back is the same, bit f
     std::string why;
     REQUIRE(highway::roadnet::load(file, kWl, &why));
     REQUIRE(std::string(highway::roadnet::source()) == "bake");
+    REQUIRE(highway::far_is_plain());      // (asked again of the network read back)
     CHECK(highway::roadnet::state() == searched);
     CHECK(answers() == q_searched);
 

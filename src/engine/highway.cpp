@@ -275,6 +275,7 @@ glm::vec3 g_lane_end(0.0f), g_lane_end_dir(0.0f);
 Junction g_jn;                                       // where it leaves the highway (highway.h)
 float g_south_len = 0.0f;                             // the south highway (build_south_highway): its length, and lowest / highest / steepest / line
 glm::vec4 g_south_info{0.0f};
+int g_far_plain = -1;                                // far_is_plain's answer (-1: not asked since the junctions were made)
 std::vector<Junction> g_jns;                         // every junction: the lane's, the airfield's mouth (build)
 
 void build_castle_lane(float wl) {
@@ -1457,6 +1458,7 @@ template <typename IO> void walk(IO& io) {
     n = uint32_t(g_jns.size());
     if (!io.count(n, 60)) return;
     if (IO::reading) g_jns.assign(n, Junction{});
+    g_far_plain = -1;
     for (Junction& J : g_jns) walk_jn(io, J);
     for (int r = 0; r < 4; ++r) { io.v(g_ix_len[r]); io.v(g_ix_line[r]); }
     uint64_t gate = g_tower_gate_n; io.v(gate); g_tower_gate_n = size_t(gate);
@@ -1799,6 +1801,7 @@ static void search_network(float water_level) {
     // The junctions (highway.h Junction): the castle lane's, then the airfield's mouth - its access
     // road (a model on the airfield's terrace, airfield.h) meets the coast road at the gate's z.
     g_jns.clear();
+    g_far_plain = -1;
     if (g_jn.on) g_jns.push_back(g_jn);
     if (!g_lines.empty() && !std::getenv("VIBE_NO_JUNCTION") && !std::getenv("VIBE_NO_AIRFIELD")) {
         const Line& H = g_lines[0];
@@ -2229,6 +2232,27 @@ bool nearest(float x, float z, float reach, float& d, float& h, float& s, int& l
 
 const Junction& junction() { return g_jn; }
 const std::vector<Junction>& junctions() { return g_jns; }
+
+// (terrain_rm_noise_road.glsl rm_highway's way out far from every road - the why is there and in highway.h.)
+bool far_is_plain() {
+    if (g_far_plain >= 0) return g_far_plain != 0;
+    bool ok = true;
+    for (const Junction& J : g_jns) {
+        if (!J.on || J.kind != Junction::kLane) continue;
+        const glm::vec2 side(-J.w.y, J.w.x);
+        const float reach = 30.0f * J.k + 2.0f;
+        for (float u = 0.0f; u <= 46.0f && ok; u += 2.0f)
+            for (float v = -reach; v <= reach; v += 2.0f) {
+                const glm::vec2 p = J.j + J.w * u + side * v;
+                float d = 0.0f, h = 0.0f, s = 0.0f; int li = 0;
+                // (without the lane itself: the field does not hold it this near its junction. 6 under the field's
+                //  "far": a bilinear read of 4 m texels, some of them far, is not the distance itself)
+                if (!nearest_but(p.x, p.y, kFieldMaxD, d, h, s, li, J.line) || std::abs(d) > kFieldMaxD - 6.0f || in_span_far(uint32_t(li), s)) { ok = false; break; }
+            }
+    }
+    g_far_plain = ok ? 1 : 0;
+    return ok;
+}
 
 // (terrain_rm_noise_road.glsl rm_jn_lane_h - keep in step.) The lane's line is a Catmull-Rom
 // curve through its 8 m points, cut into four straight pieces a span (build_castle_lane): the

@@ -306,6 +306,14 @@ struct Junction {
 };
 const Junction& junction();                     // the castle lane's (on = false when there is none)
 const std::vector<Junction>& junctions();       // every junction, in the order of the shaders' records
+// True when the field's "far" (no road within kFieldMaxD in a road's measure) means that no road changes the ground
+// there: the shelf, a bay, a cut track and the station's ramp all end short of it by their own rules; a lane's
+// junction (kLane: rm_jn_ground lays the lane's first 46 m, which the field does not hold) is the one rule that is
+// not tied to the field's distance - so every point where a lane's junction lays ground is looked up here: the road
+// it leaves must be within the field's reach there (it is not for a lane leaving a narrow road, or under a bridge,
+// where the field says "far"). The terrain's hit pass then hands the land back at once far from the roads
+// (scene hw_info.z = 2; measured 2026-12-10: 1.6 of 3.8 ms from the air). Worked out once after the roads are made.
+bool  far_is_plain();
 // The side road's centre line height u metres from J (0..48), as its line has it (a mouth: level).
 float junction_lane_h(const Junction& J, float u);
 // "How far from the asphalt" at the junction, as a distance from a centre line in a road's

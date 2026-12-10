@@ -431,6 +431,17 @@ void VulkanEngine::prof_sweep_tick() {
         { "terrain: bounce light 0", 0, [](R& r) { r.terrain_gi_samples_cap = 0; } },
         { "terrain: soft shadow rays 1", 0, [](R& r) { r.terrain_pcss_samples_cap = 1; } },
         { "terrain: shadow steps 8", 0, [](R& r) { r.terrain_raymarch_shadow_steps = 8; } },
+        // -- the hit pass's height formula in parts (2026-12-10; VIBE_PROF_SWEEP_ONLY=height): terrain_rm_noise_road.glsl
+        //    HSKIP(n) - bit 8388608 and the part's number in bits 4 / 16 / 256. Read `terrain_hit` only: the ground and
+        //    the water take these bits for other things --
+#define HPART(n) (8388608 | (((n) & 1) ? 4 : 0) | (((n) & 2) ? 16 : 0) | (((n) & 4) ? 256 : 0))
+        { "height: 1 no ground shapes", HPART(1), [](R&) {} },
+        { "height: 2 no river", HPART(2), [](R&) {} },
+        { "height: 3 no streams", HPART(3), [](R&) {} },
+        { "height: 4 no roads", HPART(4), [](R&) {} },
+        { "height: 5 none of the four", HPART(5), [](R&) {} },
+        { "height: 6 the roads in full far from them (as before 2026-12-10)", HPART(6), [](R&) {} },
+#undef HPART
         { "terrain: resolution 75%", 0, [](R& r) { r.terrain_raymarch_scale = 0.75f; } },
         { "terrain: resolution 50%", 0, [](R& r) { r.terrain_raymarch_scale = 0.5f; } },
         { "terrain: resolution 50% + temporal", 0, [](R& r) { r.terrain_raymarch_scale = 0.5f; r.terrain_rm_temporal = true; } },

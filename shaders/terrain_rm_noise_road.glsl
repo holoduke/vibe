@@ -117,6 +117,11 @@ bool rm_flat_on() { return !rm_far_chart() || rm_ring(); }
 #else
 #define RMDBG(bit) ((int(scene.globe_info.w) & (bit)) != 0)
 #endif
+// The hit pass's height formula in parts, to measure them (VIBE_PROF_SWEEP_ONLY=height, gfx_quality.cpp): bit 8388608
+// and the part's number in bits 4 / 16 / 256. The hit pass's build only - the other builds are as they were.
+#if defined(VIBE_HIT) && !defined(VIBE_LITE)
+#define HSKIP(n) (RMDBG(8388608) && ((RMDBG(4) ? 1 : 0) + (RMDBG(16) ? 2 : 0) + (RMDBG(256) ? 4 : 0)) == (n))
+#endif
 // Distance from home for the rules that tell home's lakes from the open sea (a far chart is far).
 float rm_home_dist(vec2 wp) { return rm_far_chart() ? (scene.ring_info.x > 0.5 ? length(scene.ring_h0.xy + vec2(dot(scene.ring_j.xy, wp - scene.ring_info.yz), dot(scene.ring_j.zw, wp - scene.ring_info.yz))) : 1.0e9) : length(wp); }
 // A chart position's ground point, as an offset (m) from the chart origin's ground point, in
@@ -193,6 +198,15 @@ float rm_cut_carve(float h, float hr, float ad, float k) {
 float rm_highway(float h, vec2 wp) {
     if (!rm_hw_in(wp)) return h;
     vec2 dh = rm_hw_dh(wp);
+#ifdef HSKIP
+    // FAR FROM EVERY ROAD (2026-12-10; the hit pass's march from the air, where this function was 1.6 of its 3.8 ms):
+    // the field reads "far" over most of the land, and all that follows - the bays' and the junctions' records, 32 of
+    // them walked twice, the width's look-up - was worked out to hand h back. Far, no shelf reaches (30, a bay a few
+    // metres more), no cut track (63.9), not the station's ramp (60); a lane's junction lies within 55 m of the road it
+    // leaves, which the field then holds - unless that road is a narrow one or a bridge's "far" lies over it:
+    // hw_info.z is 2 only when the level's junctions were checked for that (highway.h far_is_plain).
+    if (abs(dh.x) >= 63.9 && scene.hw_info.z > 1.5 && !HSKIP(6)) return h;
+#endif
     // (a cut track - the hill track: its own cross-section, out to the field's reach; highway.cpp ground_but)
     if (abs(dh.x) < 63.9) { float wk = rm_hw_width(wp); if (abs(wk - 0.33) < 0.006) return rm_cut_carve(h, dh.y, rm_bay_ad(abs(dh.x), rm_bay_w(wp)), 0.33); }      // (its pull-out: a bus bay's rule)
     // (a bus bay: the shelf moves out with the paving, the 2 % fall runs on over the bay - highway.cpp ground_but)
@@ -268,7 +282,17 @@ float rm_world_h(float a, vec2 wp) {
         float h = a * 120.0;
         float w = smoothstep(1450.0, 1900.0, length(wp));     // (as wm_height_land: home's own formula within)
         if (w > 0.0) { vec2 vr = rm_world_vr(wp); h = wm_height_core(h, a, w, vr.y, vr.x, RM_WATER_LEVEL); }
+#ifdef HSKIP
+        // (1 the ground shapes, 2 the river, 3 the streams, 4 the roads, 5 all four: left out - never by an early return;
+        //  6: the roads worked out in full far from them, as before 2026-12-10)
+        if (!(HSKIP(1) || HSKIP(5))) h = wm_stamps(h, wp);
+        if (!(HSKIP(2) || HSKIP(5))) h = wm_river(h, wp, RM_WATER_LEVEL);
+        if (!(HSKIP(3) || HSKIP(5))) h = wc_stream_carve(h, wp);
+        if (!(HSKIP(4) || HSKIP(5))) h = rm_highway(h, wp);
+        return h;
+#else
         return rm_highway(wc_stream_carve(wm_river(wm_stamps(h, wp), wp, RM_WATER_LEVEL), wp), wp);      // (CPU: terrain.cpp world_ground_height_impl, rm_terrain; the airfield: world_map.glsl wm_airfield)
+#endif
     }
     vec2 vr = rm_world_vr(wp);
     float hg = wm_height_core(a * 120.0, a, 1.0, vr.y, vr.x, RM_WATER_LEVEL);
