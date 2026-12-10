@@ -875,6 +875,7 @@ void VulkanEngine::update_player_body(float dt) {
     // arms and weapon are not drawn, nor their shadow (tools/splash/capture.sh). At a car's wheel
     // the driver stays: there the hands belong to the picture.
     if (static const bool kNoBody = std::getenv("VIBE_SHOT_NO_BODY") != nullptr; kNoBody && !body_seated_) body_drawn_ = false;
+    if (story_active()) body_drawn_ = false;        // (a story scene: the player is carried with its camera, unseen - story/story.cpp)
 }
 
 // What the animation is doing, drawn over the game: the chosen clip and frame, the match's cost

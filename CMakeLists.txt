@@ -743,6 +743,7 @@ add_library(vibe_engine STATIC
     src/engine/vk_engine/places/spotting.cpp
     src/engine/vk_engine/places/tow_yard.cpp
     src/engine/vk_engine/people/talk.cpp
+    src/engine/vk_engine/story/story.cpp
     src/engine/vk_engine/people/works_world.cpp
     src/engine/vk_engine/places/station_detail.cpp
     src/engine/vk_engine/places/residential.cpp

@@ -79,6 +79,14 @@ public:
     // render frame.
     void set_listener(glm::vec3 pos, glm::vec3 forward);
 
+    // MUSIC (2026-12-10, the story scenes - vk_engine/story/story.cpp): a sound file played as it is, stereo, not
+    // placed anywhere (no distance, no Doppler), streamed from disk, faded in and out. 0: not started.
+    uint32_t music_start(const std::string& path, float volume, float fade_in_s);
+    void     music_volume(uint32_t h, float volume, float fade_s);       // (eased to it over fade_s)
+    void     music_stop(uint32_t h, float fade_s);                       // fades out, then frees itself
+    float    music_time(uint32_t h) const;                               // seconds played (-1: none)
+    static uint64_t played_frames();                                     // the device's frames played since the start (VIBE_AUDIO_RECORD: where in the file)
+
     // Pre-load a clip and bind it to an enum slot. Subsequent trigger
     // calls reference the ClipID directly (no string lookup). File
     // path is relative to CWD; falls back silently if missing.

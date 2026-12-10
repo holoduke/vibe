@@ -6,7 +6,7 @@ reads (tests, measurements, opt-outs): `VIBE_X=1 build/vibe.exe`, or `VAR=val` a
 file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of them (search the name there).
 `tests/test_hooks.cpp` fails while this table and the code name different hooks.
 
-1179 hooks.
+1183 hooks.
 
 | Hook | Read in (`src/`) | What the code says | Told in `ARCHITECTURE.md` under |
 |---|---|---|---|
@@ -31,6 +31,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_ANIM_SERIAL` | `engine/vk_engine/player_body.cpp` | A/B: one after the other | Loading and hiccups while moving, 2026-12-10 (agent "hitch") |
 | `VIBE_ANIM_TUNE` | `engine/vk_engine/player_body.cpp` |  | Character animation (`src/anim`, `docs/animation/`) |
 | `VIBE_ASYNC_NO_BATCH` | `engine/mesh.cpp` | VIBE_ASYNC_NO_BATCH=1: one submit per upload / build, as before | Frame time round, 2026-12-08 (agent "fps1"): where a frame goes per scene, the trees, two kinds of hitch |
+| `VIBE_AUDIO_RECORD` | `engine/audio.cpp` | VIBE_AUDIO_RECORD=<file.wav>: the game's whole mix is written to that file too (a video's soundtrack) | Story and cutscenes (2026-12-10, agent "intro") |
 | `VIBE_BAKE_K_STEPS` | `engine/vk_engine/terrain/terrain_bake.cpp` | VIBE_BAKE_K_STEPS=1: the camera's height factor in the hash in 11 steps, every step all ten levels made again (before 2026-12-07) | 4. Frame time |
 | `VIBE_BAR_COUNTER_BOARD` | `engine/vk_engine/npc_world.cpp` | VIBE_BAR_COUNTER_BOARD=1: the bar keeper's counter is a 6 cm board for the limb guard, as before 2026-12-10 (to compare) | Leftovers: the bartender's brows and smile, long sleeves, out of a high cab, a talker's elbow, the keeper's wrists (2026-12-10, agent "left") |
 | `VIBE_BENCH_PLACES` | `engine/place_index.h` | VIBE_BENCH_PLACES=<n>[,<km>]: n made-up place packages scattered over a square of <km> km (60) round home - index records, slots and ground shapes without mo... | Step 2: nothing far away costs at start-up; packages are found by coordinates |
@@ -344,6 +345,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_LOG_SPREAD` | `engine/vk_engine/player/combat.cpp` |  | "I want to change ..." -> open this |
 | `VIBE_LOG_STATION` | `engine/vk_engine/places/station_detail.cpp` |  | Fine detail and music (2026-12-03) |
 | `VIBE_LOG_STEPS` | `engine/vk_engine/core/game_loop.cpp` |  | World sound and live engines (2026-11-30) |
+| `VIBE_LOG_STORY` | `engine/vk_engine/story/story.cpp` | VIBE_LOG_STORY=1: a story scene logs its camera and actors once a second | Story and cutscenes (2026-12-10, agent "intro") |
 | `VIBE_LOG_STREAM` | `engine/vk_engine/water/water_fx.cpp`, `engine/water_course.cpp` |  | The stream, running water, rocks in the water (2026-11-26, later) |
 | `VIBE_LOG_STREAM_BANKS` | `engine/vk_engine/places/world.cpp` |  | White water as lace, the stream's banks, the bed from scanned sets (2026-11-26, late) |
 | `VIBE_LOG_STUCK` | `engine/vk_engine/jeep.cpp`, `engine/vk_engine/npc_world.cpp` | VIBE_OLD_LEVEL=1: as before. VIBE_LOG_STUCK=1 says each car the old rule would have put under a deck. | Cars, the round of 2026-12-04: who sits in a car, calipers, brake lamps, lorries that steer |
@@ -868,6 +870,8 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_SSDM_WHOLE` | `engine/vk_engine/part_lod.h` | VIBE_SSDM_WHOLE=1: displaced parts never take a coarser level (as before 2026-12-04) | World sound and live engines (2026-11-30) |
 | `VIBE_STARTUP_BUILDS_OLD` | `engine/vk_pipelines.cpp` |  | Start-up: the timeline and what was done about it (2026-12-04) |
 | `VIBE_START_AGAIN` | `engine/crash_handler.cpp`, `engine/log.cpp`, `engine/vk_engine/core/setup.cpp` | VIBE_START_AGAIN=<n>: set by the game itself for the copy it starts - how many times in a row it has started again | The second machine (AMD): revalidation and the checklist (2026-12-04) |
+| `VIBE_STORY` | `engine/vk_engine/story/story.cpp` | VIBE_STORY=<scene>[:<frame>]: plays assets/story/<scene>.seq at that frame (default 60) | Story and cutscenes (2026-12-10, agent "intro") |
+| `VIBE_STORY_AT` | `engine/vk_engine/story/story.cpp` | VIBE_STORY_AT=<seconds>: a story scene starts that far in (its actors stepped there) | Story and cutscenes (2026-12-10, agent "intro") |
 | `VIBE_STREAM_ALL` | `engine/vk_engine/render/cluster_draw.cpp` | keep everything loaded | Cluster LOD (Nanite-style) - rocks |
 | `VIBE_SWAY_WIND` | `engine/vk_engine/people/sway_people.cpp` | VIBE_SWAY_WIND=<x>: how much of the game's wind cloth and hair take (0.5) | Sway: loose cloth and long hair on spring bones (2026-12-09, agent "sway") |
 | `VIBE_SW_STEPS` | `engine/vk_engine/water/water_solver.cpp` |  | The local shallow-water solver, its foam particles, spray (2026-11-26, evening) |

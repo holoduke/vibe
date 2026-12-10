@@ -398,6 +398,7 @@ const std::vector<const VulkanEngine::CastleMeshGpu*>& VulkanEngine::mesh_parts_
     rbreak_parts(mesh_parts_now_);                                                              // (signs, lamps, posts that broke loose: roadside_break.cpp)
     src("broken roadside");
     bus_parts(mesh_parts_now_);                                                              // (the shuttle bus and its stops: rocket.cpp)                                                                            // (the cockpit, from the pilot's eye: pilot.cpp)              // (jeep.cpp)       // (a highway's roadside objects: highway_furniture.cpp)
+    story_parts(mesh_parts_now_);                                                            // (a story scene's props: the lizard, its stone - story/story.cpp)
     src("bus and stops");
     // The ones that can move - the aircraft, the cars, the cockpit, the bus (and its stops, with it):
     // kept out of what is cached of the sun's shadows (sun_shadow.cpp, ground_sun.cpp; mesh_part_moves).

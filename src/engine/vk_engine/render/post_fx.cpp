@@ -631,13 +631,16 @@ void VulkanEngine::post_fx_upload(VkCommandBuffer cmd) {
         // Motion blur: x strength (shutter share of a frame's motion), y longest blur (px),
         // z camera-turn blur, w the reference's 4-pixel dead zone (at 1080 lines).
         // (the car's boost: the motion blur of what streams past - the road's edge, the verges - is 80 % longer while it pushes: car_smoke.cpp)
-        g.mb = glm::vec4(rt_.motion_blur * (1.0f + 0.8f * car_boost_view()), 48.0f * hk, rt_.motion_blur_camera ? 1.0f : 0.0f, 4.0f * hk);
+        g.mb = glm::vec4(rt_.motion_blur * (1.0f + 0.8f * car_boost_view()), 48.0f * hk * story_blur_reach(), rt_.motion_blur_camera ? 1.0f : 0.0f, 4.0f * hk);
         // Depth of field, while aiming down the sights: x amount, y largest radius (half-size
         // pixels; 3.5 at 1080 lines - subtle: 6 blurred the castle away), w the aperture term A of the reference's coc.
         const float aim = pfx_aim();
         float talk_focus = 0.0f;
         const float talk_k = talk_dof(talk_focus);      // (a talk's film camera: a shallower field, sharp on the face - people/talk.cpp)
         g.dof = glm::vec4(std::max(aim * rt_.dof_strength, talk_k), 3.5f * hk * (talk_k > aim * rt_.dof_strength ? 1.6f : 1.0f), talk_k > 0.0f ? talk_focus : 0.0f, 1.0f);
+        // (a story scene's lens: a thin lens's blur, sharp at its focus - story/story.cpp story_dof)
+        float sf = 0.0f, sa = 1.0f, sr = 0.0f;
+        if (story_dof(sf, sa, sr, float(swapchain_extent_.height)) > 0.0f) g.dof = glm::vec4(1.0f, sr, sf, sa);
         const glm::mat4& pj = current_frame_view_.proj;
         glm::mat4 pu = pj;
         pu[2][0] -= current_frame_view_.jitter.x;     // (the motion vectors are unjittered)
@@ -920,7 +923,9 @@ void VulkanEngine::post_fx_run(VkCommandBuffer cmd) {
     const int slot = history_write_slot_;
     float talk_focus = 0.0f;
     const float talk_k = talk_dof(talk_focus);
-    const bool dof_on = ((rt_.dof_strength > 0.0f && pfx_aim() > 0.01f) || talk_k > 0.01f) && P.p_dof_pre.pipe && P.s_dof_pre[slot];
+    float story_f = 0.0f, story_a = 1.0f, story_r = 0.0f;
+    const float story_k = story_dof(story_f, story_a, story_r, float(P.out_ext.height));      // (a story scene's lens: story/story.cpp)
+    const bool dof_on = ((rt_.dof_strength > 0.0f && pfx_aim() > 0.01f) || talk_k > 0.01f || story_k > 0.0f) && P.p_dof_pre.pipe && P.s_dof_pre[slot];
     const bool mb_on = rt_.motion_blur > 0.0f && P.p_mb_gather.pipe && P.s_mb_gather[slot] && P.s_mb_gather[2];
     const bool glare_on = rt_.glare_strength > 0.0f && P.glare_draw_pipe && P.s_glare_find[slot];
     if (!(dof_on || mb_on || glare_on)) return;
@@ -930,7 +935,7 @@ void VulkanEngine::post_fx_run(VkCommandBuffer cmd) {
         const VkExtent2D he = P.dof_half.ext;
         pfx_dispatch(cmd, P.p_dof_pre, P.s_dof_pre[slot], glm::vec4(float(he.width), float(he.height), 0, 0), he.width, he.height);
         pfx_barrier(cmd);
-        const float R = std::max(3.5f * hk * std::min(rt_.dof_strength, 2.0f) * pfx_aim(), 5.6f * hk * talk_k);
+        const float R = std::max(std::max(3.5f * hk * std::min(rt_.dof_strength, 2.0f) * pfx_aim(), 5.6f * hk * talk_k), story_k > 0.0f ? story_r : 0.0f);
         pfx_dispatch(cmd, P.p_dof_gather, P.s_dof_gather, glm::vec4(float(he.width), float(he.height), std::max(R, 1.0f), 0), he.width, he.height);
         pfx_barrier(cmd);
         pfx_dispatch(cmd, P.p_dof_comb, P.s_dof_comb[slot][mb_on ? 1 : 0], glm::vec4(float(oe.width), float(oe.height), 0, 0), oe.width, oe.height);

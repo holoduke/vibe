@@ -1,0 +1,531 @@
+// STORY SCENES: THE CUTSCENE PLAYER (2026-12-10; the rules and the file's grammar: game/story_seq.h; the lizard:
+// game/story_lizard.h; docs/ARCHITECTURE.md "Story and cutscenes"). A scene is assets/story/<name>.seq. While it plays:
+//   - the player's keys are off (story_input); Esc / pad Start / pad B skip it;
+//   - the camera is the scene's (story_view, from world_render.cpp compute_frame_view) and the player is carried with it
+//     in free flight, unseen, so the world streams, the listener hears and the LODs choose from where the camera is;
+//   - the HUD is the cutscene's (HudMode::Cutscene: nothing of the game) - letterbox, fades, title cards (story_hud);
+//   - the light, the weather and the camera's look (motion blur, flares, grain, depth of field) are the scene's
+//     (story_env after apply_environment; story_dof for post_fx.cpp); everything the player had is given back after;
+//   - the settings are not saved (maybe_autosave_settings waits);
+//   - actors: a bus on rails is handed to bus_place as one more bus view (the shuttle bus's model, wheels, engine
+//     sound with its Doppler: rocket.cpp) and the traffic stops behind it (story_obstacles); the lizard and its
+//     stone are props drawn here (story_parts).
+// Hooks: VIBE_STORY=<scene>[:<frame>] plays a scene from that frame (default 60); VIBE_STORY_AT=<seconds> starts it
+// that far in; VIBE_LOG_STORY=1 logs the camera and the actors once a second.
+#include "engine/vk_engine.h"
+#include "engine/vk_engine/internal.h"
+#include "engine/vk_engine/state/story.h"
+#include "engine/vk_engine/state/environment.h"
+#include "engine/vk_engine/ui/hud_style.h"
+#include "engine/audio.h"
+#include "engine/world_sound.h"
+#include "engine/gpu_particles.h"
+#include "engine/highway.h"
+#include "engine/log.h"
+#include "engine/terrain.h"
+#include "game/film_shot.h"
+#include "game/mesh_pack.h"
+#include "npc/npc.h"
+
+#include <imgui.h>
+#include <glm/gtc/matrix_transform.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+
+namespace vibe {
+
+void dress_group(game::LevelMesh& m, const std::string& name);       // rocket.cpp: a model part's material
+
+namespace st = game::story;
+namespace film = game::film;
+
+namespace {
+constexpr float kPreroll = 4.0f;         // black at the start while the place streams in, its grass included (the clock held at 0)
+std::string read_text(const std::string& path) {
+    std::ifstream f(path, std::ios::binary);
+    if (!f) return {};
+    std::stringstream ss; ss << f.rdbuf();
+    return ss.str();
+}
+int kind_of(const std::string& k) { return k == "bus" ? 1 : k == "lizard" ? 2 : k == "stone" ? 3 : 0; }
+}  // namespace
+
+bool VulkanEngine::story_active() const { return story_ && story_->active; }
+
+// The ground as drawn from close by (the raymarch's full relief): what the lizard and its stone sit on.
+float VulkanEngine::story_ground(float x, float z) const {
+    const float wl = rt_.water_level;
+    const int oct = std::clamp(rt_.terrain_raymarch_octaves, 4, 24);
+    const float h = world_ground_height(x, z, wl, oct);
+    return h + std::max(0.0f, raymarch_ground_relief(x, z, h, wl));
+}
+
+bool VulkanEngine::story_start(const std::string& name) {
+    if (story_active()) return false;
+    if (jeep_driving() || jeep_ride_ >= 0 || pilot_flying() || talk_active()) { log::warnf("[story] '%s' not started: the player is busy (a car, an aircraft, a talk)", name.c_str()); return false; }
+    const std::string path = "assets/story/" + name + ".seq";
+    const std::string text = read_text(path);
+    if (text.empty()) { log::warnf("[story] %s: not there", path.c_str()); return false; }
+    st::Seq seq = st::parse(text);
+    for (const auto& e : seq.errors) log::warnf("[story] %s %s", path.c_str(), e.c_str());
+    if (seq.shots.empty() || seq.length <= 0.0f) { log::warnf("[story] %s: no shots - not played", path.c_str()); return false; }
+    if (!story_) story_ = new StoryState();
+    StoryState& S = *story_;
+    // (the props' models stay loaded; everything else is this scene's)
+    S.seq = std::move(seq); S.name = name;
+    S.active = true; S.t = 0.0f; S.preroll = kPreroll; S.ending = false; S.end_k = 0.0f;
+    S.next_cue = 0; S.last_shot = -1; S.have_view = false; S.prev_skip = true;
+    S.srcs.clear();
+    // ---- what the player has now, to give back
+    if (env_->applied) env_swap_base();
+    S.saved_rt = rt_;
+    if (env_->applied) env_swap_base();
+    for (int i = 0; i < 4; ++i) S.saved_season_w[i] = season_w_[i];
+    S.saved_pos = player_.position; S.saved_yaw = player_.yaw; S.saved_pitch = player_.pitch;
+    S.saved_fly = fly_mode_; S.saved_holster = holstered_;
+    fly_mode_ = true; holstered_ = true; player_.velocity = glm::vec3(0.0f);
+    // ---- the scene's light and weather: a still clock at its hour, no weather of the game's, its season
+    const st::Env& E = S.seq.env;
+    if (E.hour >= 0.0f) { rt_.day_night_enabled = true; rt_.day_length_minutes = 0.0f; rt_.time_of_day = E.hour; }
+    rt_.weather_enabled = false;
+    if (E.dry) {
+        rt_.season = 2;                  // (autumn's dry, brown land: no snow, no frost - whatever month the game is in)
+        for (int i = 0; i < 4; ++i) season_w_[i] = i == 2 ? 1.0f : 0.0f;
+    }
+    // ---- the camera profile (look <key> <value>)
+    for (const auto& L : S.seq.look) {
+        if (L.key == "motion_blur") { rt_.motion_blur = std::clamp(L.v, 0.0f, 2.0f); rt_.motion_blur_camera = true; }
+        else if (L.key == "flare") { rt_.lens_flare_enabled = L.v > 0.0f; rt_.lens_flare_strength = L.v; }
+        else if (L.key == "sun_glare") rt_.sun_glare_strength = L.v;
+        else if (L.key == "glare") rt_.glare_strength = L.v;
+        else if (L.key == "grain") rt_.film_grain = L.v;
+        else if (L.key == "vignette") rt_.vignette_strength = L.v;
+        else if (L.key == "shafts") rt_.sun_shaft_intensity = L.v;
+        else if (L.key == "bloom") rt_.bloom_strength = L.v;
+        else if (L.key == "exposure") rt_.exposure_comp_ev = L.v;
+    }
+    // ---- the actors
+    S.live.assign(S.seq.actors.size(), StoryState::Live{});
+    S.props.clear(); S.has_stone = false;
+    for (size_t i = 0; i < S.seq.actors.size(); ++i) {
+        const st::Actor& A = S.seq.actors[i];
+        StoryState::Live& L = S.live[i];
+        L.kind = kind_of(A.kind);
+        L.yaw = glm::radians(S.seq.heading + A.yaw);
+        L.pos = story_place(A.at);
+        for (const st::Place& p : A.path) L.path.push_back(story_place(p));
+        if (!A.road.empty()) {          // (on rails along a road of the network: its centre line, a lane's width to the right)
+            const float dir = A.road_s1 >= A.road_s0 ? 1.0f : -1.0f;
+            const int n = std::max(2, int(std::abs(A.road_s1 - A.road_s0) / 4.0f) + 1);
+            for (int k = 0; k < n; ++k) {
+                const float s = A.road_s0 + (A.road_s1 - A.road_s0) * float(k) / float(n - 1);
+                glm::vec3 p; glm::vec2 d;
+                if (!highway::road_point(A.road, s, p, d)) continue;
+                d *= dir;
+                L.path.push_back(p + glm::vec3(-d.y, 0.0f, d.x) * A.road_lane);
+            }
+            if (L.path.size() < 2) log::warnf("[story] actor %s: road '%s' %.0f .. %.0f not found", A.name.c_str(), A.road.c_str(), double(A.road_s0), double(A.road_s1));
+        }
+        if (L.kind == 2) {
+            L.liz = st::Lizard{}; L.liz.pos = L.pos; L.liz.yaw = L.yaw;
+            for (const st::Act& X : A.acts) {
+                st::LizardAct a; a.t = X.t; a.what = X.what; a.a = X.a; a.b = X.b;
+                if (X.has_at) { a.has_at = true; a.at = story_place(X.at); }
+                if (X.has_yaw) { a.has_yaw = true; a.yaw = glm::radians(S.seq.heading + X.yaw); }
+                L.acts.push_back(a);
+            }
+            std::stable_sort(L.acts.begin(), L.acts.end(), [](const st::LizardAct& x, const st::LizardAct& y) { return x.t < y.t; });
+        }
+    }
+    story_props_setup();
+    // VIBE_STORY_AT=<seconds>: the scene from that far in (its actors stepped there; music and sounds from there on)
+    if (static const char* at = std::getenv("VIBE_STORY_AT"); at) {      // VIBE_STORY_AT=<seconds>: a story scene starts that far in (its actors stepped there)
+        const float t0 = std::max(0.0f, float(std::atof(at)));
+        while (S.next_cue < S.seq.cues.size() && S.seq.cues[S.next_cue].t < t0 - 0.05f) {
+            // (a music cue before t0 still starts, from where it would be - only the last one)
+            ++S.next_cue;
+        }
+        for (float u = 0.0f; u < t0; u += 1.0f / 60.0f) { S.t = u; story_actors(1.0f / 60.0f); }
+        S.t = t0;
+    }
+    log::infof("[story] '%s' starts: %.1f s, %zu shots, %zu actors, %zu cues (Esc / pad B skips)", name.c_str(), double(S.seq.length),
+               S.seq.shots.size(), S.seq.actors.size(), S.seq.cues.size());
+    return true;
+}
+
+// A place of the file in the world now (the scene's frame or an actor's).
+glm::vec3 VulkanEngine::story_place(const st::Place& p) const {
+    const StoryState& S = *story_;
+    if (p.actor >= 0 && size_t(p.actor) < S.live.size()) {
+        const StoryState::Live& L = S.live[size_t(p.actor)];
+        st::Frame f; f.o = L.kind == 2 ? L.liz.pos : L.pos; f.yaw = L.kind == 2 ? L.liz.yaw : L.yaw;
+        return f.at(p.p);
+    }
+    return st::scene_point(S.seq, p.p, [this](float x, float z) { return story_ground(x, z); });
+}
+
+void VulkanEngine::story_stop(bool skipped) {
+    if (!story_active()) return;
+    StoryState& S = *story_;
+    log::infof("[story] '%s' %s at %.1f s", S.name.c_str(), skipped ? "skipped" : "ends", double(S.t));
+    S.active = false;
+    // the sounds
+    if (audio_) { if (S.music) audio_->music_stop(S.music, skipped ? 0.6f : 2.5f); S.music = 0; }
+    for (auto& q : S.srcs) {
+        if (q.music_like) { if (audio_) audio_->music_stop(q.id, 0.3f); }
+        else if (world_sound_) world_sound_->source_stop(q.id);
+    }
+    S.srcs.clear();
+    // what the player had (the clock and weather driver recomputes its values from them next frame)
+    rt_ = S.saved_rt;
+    env_->applied = false;
+    for (int i = 0; i < 4; ++i) season_w_[i] = S.saved_season_w[i];
+    player_.position = S.saved_pos; prev_player_position_ = S.saved_pos;
+    player_.yaw = S.saved_yaw; player_.pitch = S.saved_pitch; player_.velocity = glm::vec3(0.0f);
+    fly_mode_ = S.saved_fly; holstered_ = S.saved_holster;
+    prev_view_proj_valid_ = false;         // (a cut back to the game: no history across it)
+    prev_menu_key_ = true;                 // (the Esc that skipped does not open the menu as well)
+    for (auto& P : S.props) P.drawn = false;
+}
+
+void VulkanEngine::story_input(InputFrame& in, float /*dt*/) {
+    // VIBE_STORY=<scene>[:<frame>]: plays that scene at that frame (default 60) - a test, or a start straight into it
+    if (static const char* hook = std::getenv("VIBE_STORY"); hook && state_ == State::Playing) {      // VIBE_STORY=<scene>[:<frame>]: plays assets/story/<scene>.seq at that frame (default 60)
+        static bool done = false;
+        std::string s = hook; int at = 60;
+        if (const size_t c = s.find(':'); c != std::string::npos) { at = std::atoi(s.c_str() + c + 1); s.resize(c); }
+        if (!done && int(frame_number_) >= at) { done = true; story_start(s); }
+    }
+    if (!story_active()) return;
+    StoryState& S = *story_;
+    const bool skip = in.menu_key || in.nav.back;
+    if (skip && !S.prev_skip) { story_stop(true); in = InputFrame{}; return; }
+    S.prev_skip = skip;
+    InputFrame keep{};
+    keep.using_pad = in.using_pad; keep.pad_connected = in.pad_connected; keep.screenshot = in.screenshot;
+    in = keep;
+}
+
+// The actors one step on (the scene's clock is already at S.t).
+void VulkanEngine::story_actors(float dt) {
+    StoryState& S = *story_;
+    for (size_t i = 0; i < S.live.size(); ++i) {
+        StoryState::Live& L = S.live[i];
+        const st::Actor& A = S.seq.actors[i];
+        if (L.kind == 1 && L.path.size() >= 2) {          // a bus on rails
+            const float dist = (S.t - A.start) * A.speed;
+            const st::RailPose r = st::rail_at(L.path, dist);
+            float total = 0.0f;
+            for (size_t k = 0; k + 1 < L.path.size(); ++k) total += glm::length(glm::vec2(L.path[k + 1].x - L.path[k].x, L.path[k + 1].z - L.path[k].z));
+            L.pos = r.p; L.pos.y = car_ground(r.p.x, r.p.z); L.yaw = r.yaw;
+            L.speed = (dist > 0.0f && dist < total) ? A.speed : 0.0f;
+        } else if (L.kind == 2) {
+            auto surface = [&](float x, float z) {
+                const float g = story_ground(x, z);
+                if (!S.has_stone) return g;
+                const glm::vec3 d(x - S.stone_c.x, 0.0f, z - S.stone_c.z);
+                const float c = std::cos(S.stone_yaw), s = std::sin(S.stone_yaw);
+                const float lx = d.x * c + d.z * s, lz = -d.x * s + d.z * c;      // (the stone's own x, z)
+                const float q = (lx * lx) / (S.stone_r.x * S.stone_r.x) + (lz * lz) / (S.stone_r.y * S.stone_r.y);
+                if (q >= 1.0f) return g;
+                return std::max(g, S.stone_c.y + S.stone_top * std::sqrt(std::max(0.0f, 1.0f - q * q)));
+            };
+            st::lizard_step(L.liz, L.acts, dt, surface);
+        }
+    }
+}
+
+void VulkanEngine::story_tick(float dt) {
+    if (!story_active()) return;
+    StoryState& S = *story_;
+    float sdt = 0.0f;
+    if (S.preroll > 0.0f) {
+        S.preroll -= dt;
+        if (S.preroll <= 0.0f) log::infof("[story] the clock starts: frame %llu, audio frame %llu", static_cast<unsigned long long>(frame_number_), static_cast<unsigned long long>(AudioEngine::played_frames()));
+    }
+    else { sdt = dt; S.t += dt; }
+    story_actors(sdt);
+    // ---- cues
+    while (S.next_cue < S.seq.cues.size() && S.seq.cues[S.next_cue].t <= S.t) {
+        const st::Cue& Q = S.seq.cues[S.next_cue++];
+        if (!audio_) continue;
+        if (Q.kind == 0) {
+            if (S.music) audio_->music_stop(S.music, 1.0f);
+            S.music = audio_->music_start(Q.file, Q.vol, Q.fade);
+            log::infof("[story] %.2f s: music %s%s", double(S.t), Q.file.c_str(), S.music ? "" : " (could not be played)");
+        } else if (Q.kind == 1) {
+            if (S.music) audio_->music_stop(S.music, Q.fade);
+            S.music = 0;
+        } else {
+            StoryState::Src q; q.follow = Q.follow; q.until = Q.until; q.vol = Q.vol;
+            q.at = Q.positional && Q.follow < 0 ? story_place(Q.at) : glm::vec3(0.0f);
+            // (a placed sound is one of the game's clips, by its file's name; anything else plays as it is, unplaced)
+            ClipID clip = ClipID::Count;
+            const std::string stem = std::filesystem::path(Q.file).stem().string();
+            for (int c = 0; c < int(ClipID::Count); ++c) if (audio_->clip_name(ClipID(c)) == stem) { clip = ClipID(c); break; }
+            if (Q.positional && clip != ClipID::Count && world_sound_) {
+                q.id = world_sound_->source_start(clip, sound_space::Shape{}, Q.loop);
+            } else {
+                q.id = audio_->music_start(Q.file, Q.vol, 0.05f); q.music_like = true;
+            }
+            if (q.id) S.srcs.push_back(q);
+            log::infof("[story] %.2f s: sound %s%s", double(S.t), Q.file.c_str(), q.id ? "" : " (could not be played)");
+        }
+    }
+    for (size_t i = 0; i < S.srcs.size();) {
+        StoryState::Src& q = S.srcs[i];
+        if (q.until >= 0.0f && S.t >= q.until) {
+            if (q.music_like) audio_->music_stop(q.id, 0.4f); else world_sound_->source_stop(q.id);
+            S.srcs.erase(S.srcs.begin() + std::ptrdiff_t(i));
+            continue;
+        }
+        if (!q.music_like && world_sound_) {
+            glm::vec3 p = q.at, v(0.0f);
+            if (q.follow >= 0 && size_t(q.follow) < S.live.size()) {
+                const StoryState::Live& L = S.live[size_t(q.follow)];
+                p = L.pos + glm::vec3(0.0f, 0.6f, 0.0f);
+                v = glm::vec3(std::sin(L.yaw), 0.0f, -std::cos(L.yaw)) * L.speed;
+            }
+            world_sound_->source_update(q.id, p, v, q.vol);
+        }
+        ++i;
+    }
+    // ---- the camera
+    const float W = float(std::max(render_extent_.width, 1u)), H = float(std::max(render_extent_.height, 1u));
+    auto resolve = [this](const st::Place& p) { return story_place(p); };
+    S.cam = st::camera_at(S.seq, S.t, resolve, [&](int a) {
+        if (a < 0 || size_t(a) >= S.live.size()) return 10.0f;
+        const StoryState::Live& L = S.live[size_t(a)];
+        const glm::vec3 p = L.kind == 2 ? L.liz.pos + glm::vec3(0.0f, 0.015f, 0.0f) : L.pos + glm::vec3(0.0f, 1.2f, 0.0f);
+        return glm::length(p - S.cam.eye);
+    });
+    if (S.cam.valid) {
+        if (S.cam.shot != S.last_shot) { prev_view_proj_valid_ = false; S.last_shot = S.cam.shot; }    // (a cut: no history across it)
+        glm::vec3 eye = S.cam.eye, fwd = S.cam.target - S.cam.eye;
+        fwd = glm::length(fwd) > 1e-4f ? glm::normalize(fwd) : glm::vec3(0.0f, 0.0f, -1.0f);
+        float roll = 0.0f;
+        if (S.cam.handheld > 0.0f) {
+            const film::Drift d = film::drift(S.t, S.cam.handheld);
+            fwd = film::forward_of(film::yaw_of(fwd) + d.yaw, film::pitch_of(fwd) + d.pitch);
+            eye += d.shift; roll = d.roll;
+        }
+        S.eye = eye;
+        S.view = glm::lookAt(eye, eye + fwd, glm::vec3(0.0f, 1.0f, 0.0f));
+        if (roll != 0.0f) S.view = glm::rotate(glm::mat4(1.0f), roll, glm::vec3(0.0f, 0.0f, 1.0f)) * S.view;
+        S.fov = st::fov_of_mm(S.cam.mm, W / H);
+        S.have_view = true;
+        // the player goes with the camera, unseen: the world streams, the ear hears, the LODs choose from here
+        player_.position = eye - glm::vec3(0.0f, player_.eye_offset_y() - player_.step_smooth_offset, 0.0f);
+        prev_player_position_ = player_.position;
+        player_.velocity = glm::vec3(0.0f);
+        player_.yaw = film::yaw_of(fwd); player_.pitch = film::pitch_of(fwd);
+    }
+    // ---- the bus's dust: sand off the verge whirled up in its wake (look dust <x>)
+    if (gpup::on()) {
+        const float dust_k = S.seq.look_v("dust", 1.0f);
+        for (StoryState::Live& L : S.live) {
+            if (L.kind != 1 || L.speed < 4.0f || glm::distance(L.pos, S.eye) > 120.0f || sdt <= 0.0f) continue;
+            const glm::vec3 f(std::sin(L.yaw), 0.0f, -std::cos(L.yaw)), r(std::cos(L.yaw), 0.0f, std::sin(L.yaw));
+            const float rate = 110.0f * dust_k * glm::smoothstep(4.0f, 20.0f, L.speed);
+            if (const uint32_t n = gpup::take_rate(L.dust_acc, rate, sdt)) {
+                for (int side = -1; side <= 1; side += 2) {
+                    gpup::Burst b; b.kind = gpup::Dust; b.count = std::max(1u, n / 2);
+                    b.pos = L.pos - f * 5.2f + r * (1.25f * float(side)) + glm::vec3(0.0f, 0.25f, 0.0f);
+                    b.pos_jit = glm::vec3(0.6f, 0.2f, 1.4f);
+                    b.vel = f * (L.speed * 0.30f) + r * (1.4f * float(side)) + glm::vec3(0.0f, 1.1f, 0.0f);
+                    b.vel_jit = 1.6f; b.size = 0.5f; b.size_jit = 0.45f; b.life = 5.5f; b.life_jit = 0.35f;
+                    b.color = glm::vec3(0.72f, 0.62f, 0.48f); b.opacity = 0.30f;
+                    b.floor_y = story_ground(b.pos.x, b.pos.z) - 0.05f;
+                    gpup::emit(b);
+                }
+            }
+        }
+    }
+    story_props_place();
+    if (static const bool lg = std::getenv("VIBE_LOG_STORY") != nullptr; lg) {      // VIBE_LOG_STORY=1: a story scene logs its camera and actors once a second
+        static float acc = 0.0f; acc += dt;
+        if (acc >= 1.0f) {
+            acc = 0.0f;
+            log::infof("[story] t %.2f shot %d eye (%.2f, %.2f, %.2f) mm %.0f focus %.2f f/%.1f", double(S.t), S.cam.shot, double(S.eye.x), double(S.eye.y), double(S.eye.z),
+                       double(S.cam.mm), double(S.cam.focus), double(S.cam.fstop));
+            for (size_t i = 0; i < S.live.size(); ++i) {
+                const StoryState::Live& L = S.live[i];
+                const glm::vec3 p = L.kind == 2 ? L.liz.pos : L.pos;
+                log::infof("[story]   %s at (%.2f, %.2f, %.2f) speed %.1f", S.seq.actors[i].name.c_str(), double(p.x), double(p.y), double(p.z), double(L.kind == 2 ? L.liz.speed : L.speed));
+            }
+        }
+    }
+    if (S.t >= S.seq.end_t()) story_stop(false);
+}
+
+// After apply_environment: the scene's sun, clouds and haze over what the clock and weather made.
+void VulkanEngine::story_env() {
+    if (!story_active()) return;
+    const StoryState& S = *story_;
+    const st::Env& E = S.seq.env;
+    if (E.sun_elev > -90.0f) {
+        rt_.sun_pitch_deg = E.sun_elev;
+        rt_.sun_yaw_deg = 180.0f - (S.seq.heading + E.sun_az);       // (rt_.sun_yaw_deg: 0 = +z; the scene's heading: 0 = -z)
+        const float p = glm::radians(rt_.sun_pitch_deg), y = glm::radians(rt_.sun_yaw_deg);
+        env_->sun_dir = glm::vec3(std::cos(p) * std::sin(y), std::sin(p), std::cos(p) * std::cos(y));
+    }
+    if (E.clouds >= 0.0f) rt_.cloud_coverage = E.clouds;
+    if (E.haze >= 0.0f) env_->haze_k = E.haze;
+    if (const float fog = S.seq.look_v("fog", -1.0f); fog >= 0.0f) rt_.fog_density *= fog;
+    if (E.dry) { env_->snow = 0.0f; env_->snowfall = 0.0f; env_->rain = 0.0f; env_->wet = 0.0f; }
+}
+
+// Depth of field: the lens's own blur (a thin lens of the shot's focal length and f-number, sharp at its focus).
+// Returns 1 when on; radius: the largest blur (half-size pixels), aperture: the coc's scale (post_fx.cpp g.dof).
+float VulkanEngine::story_dof(float& focus, float& aperture, float& radius, float out_height) const {
+    if (!story_active() || !story_->have_view || story_->cam.fstop <= 0.0f) return 0.0f;
+    const StoryState& S = *story_;
+    focus = S.cam.focus;
+    // (the circle of a point at infinity, in half-size pixels as a radius; the gather's reach is capped - beyond it
+    //  everything far is equally soft, which is how a long lens wide open looks anyway)
+    const float inf_r = st::coc_inf_share(S.cam.mm, S.cam.fstop, focus) * out_height * 0.25f;
+    const float cap = 12.0f * out_height / 1080.0f;
+    radius = std::max(1.0f, std::min(inf_r, cap));
+    aperture = std::max(1.0f, inf_r / radius);
+    return 1.0f;
+}
+float VulkanEngine::story_blur_reach() const { return story_active() ? story_->seq.look_v("blur_reach", 1.0f) : 1.0f; }
+
+bool VulkanEngine::story_view(glm::vec3& eye, glm::mat4& view, float& fov) const {
+    if (!story_active() || !story_->have_view) return false;
+    eye = story_->eye; view = story_->view; fov = story_->fov;
+    return true;
+}
+
+// One more bus among the NPC world's (bus_place draws it with the shuttle's model, its wheels and its engine).
+void VulkanEngine::story_bus_views(std::vector<npc::View>& views) const {
+    if (!story_active()) return;
+    for (const StoryState::Live& L : story_->live) {
+        if (L.kind != 1) continue;
+        npc::View v;
+        v.id = 0xFFFE; v.kind = npc::Kind::Car; v.style = npc::kCarBus;
+        v.pos = L.pos; v.yaw = L.yaw; v.speed = L.speed;
+        views.push_back(v);
+    }
+}
+// The traffic stops behind (and keeps clear of) a bus on rails: it is not one of the NPC world's.
+void VulkanEngine::story_obstacles(std::vector<npc::Obstacle>& obs) const {
+    if (!story_active()) return;
+    for (const StoryState::Live& L : story_->live) {
+        if (L.kind != 1) continue;
+        npc::Obstacle o;
+        o.id = 60000u; o.pos = L.pos; o.yaw = L.yaw; o.vel = glm::vec3(std::sin(L.yaw), 0.0f, -std::cos(L.yaw)) * L.speed;
+        o.half_w = 1.3f; o.half_l = 6.2f;
+        obs.push_back(o);
+    }
+}
+
+// ---- the HUD: the letterbox, fades, title cards -------------------------------------------------------------------
+void VulkanEngine::story_hud() {
+    if (!story_active()) return;
+    const StoryState& S = *story_;
+    ImDrawList* dl = ImGui::GetForegroundDrawList();
+    const ImVec2 disp = ImGui::GetIO().DisplaySize;
+    const float W = disp.x, H = disp.y, s = hud::scale(H);
+    const float bar = st::bar_share(st::letterbox_aspect(S.seq, S.t, W / H), W / H) * H;
+    if (bar > 0.5f) {
+        dl->AddRectFilled(ImVec2(0.0f, 0.0f), ImVec2(W, bar), IM_COL32(0, 0, 0, 255));
+        dl->AddRectFilled(ImVec2(0.0f, H - bar), ImVec2(W, H), IM_COL32(0, 0, 0, 255));
+    }
+    // title cards: small and calm, bottom left inside the picture, above the lower bar
+    for (const st::Card& C : S.seq.cards) {
+        const float a = st::card_alpha(C, S.t);
+        if (a <= 0.003f) continue;
+        ImFont* f = font_hud_ ? font_hud_ : ImGui::GetFont();
+        const float px = 25.0f * s;
+        const ImVec2 sz = f->CalcTextSizeA(px, 1e9f, 0.0f, C.text.c_str());
+        const ImVec2 p(W * 0.055f, H - bar - sz.y - H * 0.045f);
+        // (a soft shadow, no box)
+        dl->AddText(f, px, ImVec2(p.x + 1.5f * s, p.y + 1.5f * s), IM_COL32(0, 0, 0, int(120.0f * a)), C.text.c_str());
+        dl->AddText(f, px, p, IM_COL32(236, 232, 224, int(235.0f * a)), C.text.c_str());
+    }
+    // fades (black at the start while the place streams in)
+    glm::vec3 col(0.0f);
+    float k = st::fade_level(S.seq, S.t, col);
+    if (S.preroll > 0.0f) { k = 1.0f; col = glm::vec3(0.0f); }
+    if (k > 0.002f)
+        dl->AddRectFilled(ImVec2(0.0f, 0.0f), ImVec2(W, H), IM_COL32(int(col.r * 255.0f), int(col.g * 255.0f), int(col.b * 255.0f), int(std::min(k, 1.0f) * 255.0f)));
+}
+
+// ---- the props: the lizard (ten parts) and its stone (tools/story/make_lizard.py) ------------------------------------
+void VulkanEngine::story_props_setup() {
+    StoryState& S = *story_;
+    if (!S.props_tried) {
+        S.props_tried = true;
+        auto load = [&](const std::string& file, std::vector<CastleMeshGpu>& out) {
+            for (auto& g : game::load_mesh_groups(file.c_str())) {
+                dress_group(g.mesh, g.name);
+                std::vector<CastleMeshGpu> one{ make_mesh_part(g.mesh) };
+                build_mesh_part_blas(one);
+                out.push_back(one[0]);
+            }
+            if (out.empty()) log::warnf("[story] %s missing (blender -b --python tools/story/make_lizard.py)", file.c_str());
+        };
+        for (int k = 0; k < st::liz::kParts; ++k) load(std::string("assets/story/lizard/") + st::liz::part_file(k) + ".mesh", S.liz_proto[k]);
+        load("assets/story/lizard/stone.mesh", S.stone_proto);
+    }
+    for (size_t i = 0; i < S.live.size(); ++i) {
+        const StoryState::Live& L = S.live[i];
+        if (L.kind != 2 && L.kind != 3) continue;
+        StoryState::PropInst P; P.actor = int(i);
+        if (L.kind == 2) for (int k = 0; k < st::liz::kParts; ++k) P.parts[k] = S.liz_proto[k];
+        else {
+            P.stone = S.stone_proto;
+            // (where the lizard can stand on it: its middle, its top over the ground, its half sizes)
+            glm::vec3 lo(1e9f), hi(-1e9f);
+            for (const auto& g : S.stone_proto) { lo = glm::min(lo, g.bmin); hi = glm::max(hi, g.bmax); }
+            S.has_stone = !S.stone_proto.empty();
+            S.stone_c = glm::vec3(L.pos.x, story_ground(L.pos.x, L.pos.z), L.pos.z);
+            S.stone_top = S.has_stone ? hi.y : 0.0f;
+            S.stone_r = S.has_stone ? glm::vec2(std::max(hi.x, -lo.x), std::max(hi.z, -lo.z)) * 0.92f : glm::vec2(0.1f);
+            S.stone_yaw = L.yaw;
+        }
+        S.props.push_back(std::move(P));
+    }
+}
+
+void VulkanEngine::story_props_place() {
+    StoryState& S = *story_;
+    for (auto& P : S.props) {
+        const StoryState::Live& L = S.live[size_t(P.actor)];
+        const bool was = P.drawn;
+        if (L.kind == 2) {
+            const st::LizardPose pose = st::lizard_pose(L.liz);
+            for (int k = 0; k < st::liz::kParts; ++k)
+                for (CastleMeshGpu& g : P.parts[k]) {
+                    g.xf_prev = was ? g.xf : pose.part[k]; g.xf = pose.part[k];
+                    g.bmin = L.liz.pos - glm::vec3(0.4f); g.bmax = L.liz.pos + glm::vec3(0.4f);
+                }
+            P.tongue = pose.tongue > 0.04f;
+        } else {
+            const glm::vec3 f(std::sin(L.yaw), 0.0f, -std::cos(L.yaw)), r(std::cos(L.yaw), 0.0f, std::sin(L.yaw));
+            const glm::mat4 M(glm::vec4(r, 0.0f), glm::vec4(0.0f, 1.0f, 0.0f, 0.0f), glm::vec4(-f, 0.0f), glm::vec4(S.stone_c, 1.0f));
+            for (CastleMeshGpu& g : P.stone) { g.xf = g.xf_prev = M; g.bmin = S.stone_c - glm::vec3(0.5f); g.bmax = S.stone_c + glm::vec3(0.5f); }
+        }
+        P.drawn = true;
+    }
+}
+
+void VulkanEngine::story_parts(std::vector<const CastleMeshGpu*>& out) const {
+    if (!story_active()) return;
+    for (const auto& P : story_->props) {
+        if (!P.drawn) continue;
+        for (int k = 0; k < st::liz::kParts; ++k) {
+            if (k == st::liz::kTongue && !P.tongue) continue;
+            for (const CastleMeshGpu& g : P.parts[k]) out.push_back(&g);
+        }
+        for (const CastleMeshGpu& g : P.stone) out.push_back(&g);
+    }
+}
+
+}  // namespace vibe

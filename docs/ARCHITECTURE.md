@@ -207,6 +207,7 @@ its local variables and are not self-contained.
 | A power line (where it runs, a new line, a substation); the towers' rule, spans, clearances; how wires are drawn | data: `assets/world/home.powerlines`; rules: `engine/power_line.h` (`parse`, `place`, `Catenary`, `rule_of`; tests `[power]`); towers, yards: `tools/power/make_pylons.py`; engine: `vk_engine/places/power_lines.cpp` (`power_lines_fx`: the ribbons; `kWirePx`, `kWireReach`), `shaders/fx_ribbon.frag` kind 16 |
 | The airfield (runway, hangar, tower, operations building, gate, fence; its ground, people, based aircraft) | model: `tools/airfield/make_airfield.py`; place and ground: `engine/airfield.h` + `shaders/world_map.glsl wm_airfield` (keep in step); engine: `vk_engine/places/airfield.cpp` - section "The airfield" |
 | The plane spotters' viewpoint at the hill track's end (the food caravan, buying at its counter, the spotters, the parked cars) | a place PACKAGE: `assets/places/spotting/` (made by `tools/spotting/make_spotting.py`: model, sidecar, nav, level block); numbers both sides need: `engine/spotting.h` (tests `[spotting]`); behaviour: `vk_engine/places/spotting.cpp` (E at the counter, the HUD, the one wallet `player_cash()` in `race_game.cpp`); people: `npc_world.cpp` (add_site of the package's nav), roles `Spotter` / `Vendor` and items `Binoculars` / `Camera` (`npc_people.cpp`, `npc_world.cpp` carry::); cars: `jeep.cpp` "THE SPOTTERS' CARS" - section "The airfield round (2026-12-07)" |
+| Story scenes / cutscenes (the intro: the road, the lizard, the bus, the drone; letterbox, cards, fades, the scene's light and lens) | scenes: `assets/story/*.seq` (grammar and rules `game/story_seq.h`, the lizard `game/story_lizard.h`, tests `[story]`); engine side `vk_engine/story/story.cpp`, state `state/story.h`; props `tools/story/make_lizard.py` -> `assets/story/lizard/`; music `AudioEngine::music_*` - section "Story and cutscenes (2026-12-10)" |
 | Talking to people (E at the beach-bar keeper: dialogue, film camera, subtitles, choices, the drink served) | words: `assets/world/*.dialog` (format and runner `game/dialog.h`, shots `game/film_shot.h`, tests `[dialog]`); voices and face curves `assets/voice/<who>/` (hers, the player's man `hero` and woman `heroine`; `tools/voice/make_voice.sh`, mouth shaping `engine/face_curve.h`, live face `engine/talk_calm.h`); engine side `vk_engine/people/talk.cpp`, state `state/talk.h`; the person's pose and face `npc_world.cpp` (`talk_person`), held by `npc::World::hold` - section "Talking to people (2026-12-07)" |
 | The airfield's staff car park (commuters who live there park and walk to the operations building, the tower, the hangar) | layout: `engine/airfield.h` kStaff* + `make_airfield.py staff_car_park` (keep in step); lanes, bays, walks: `npc_world.cpp commute_setup`; a home's own car park: `npc/commute.cpp` "HOME'S OWN CAR PARK" (`CommuteSetup::Bay::home`, tests `[staff]`) |
 | Loading screen | "The loading screen" below: `loader_screen.cpp`, `loader_early.cpp`, `engine/load_progress.h`; art in `assets/loader/` made by `tools/splash/make_splash.py` |
@@ -12860,3 +12861,51 @@ beach 640 (59 950 -> 68 431 triangles), hospital 700 (76 715 -> 76 907), houses 
   points (`power_station.h kRoadVia` in step), `end 40` (a kEnd record: the road's ground stops square at the edge),
   straight 6 / 20. Steepest 14.2 % -> 11.8 %. `assets/world/home.roadnet` baked again (`vibe_roadbake`).
 
+## Story and cutscenes (2026-12-10, agent "intro")
+
+The story mode's scenes are plain-text timelines, played by one small sequencer. The first is the intro's road scene:
+`assets/story/intro.seq` - the access road between the power station and the airbase, a lizard on a stone, the bus
+rushing past, a drone shot after it. Start it with `VIBE_STORY=intro` or the main menu's STORY MODE (it starts the story - the intro, for now; the game's own start stays free play).
+
+- **Files.** Grammar, parse and every rule without the engine: `game/story_seq.h` (the camera between keys, letterbox,
+  fades, cards, rails, the lens). The lizard's acts and pose: `game/story_lizard.h`. The engine side: `vk_engine/story/story.cpp`,
+  state `state/story.h`. Tests: `tests/test_story.cpp` `[story]` (it also reads `intro.seq`: a scene with a mistake fails it).
+  The lizard and its stone: `tools/story/make_lizard.py` -> `assets/story/lizard/*.mesh` (ten rigid parts, each about its
+  joint; materials `l_*` in `rocket.cpp` kMats). The score: `assets/story/intro_score.ogg` (generated, instrumental, 90 s).
+- **The format** (`story_seq.h` has it in full): one statement a line, `#` comments, times in seconds.
+  `scene`, `length`, `end`; `anchor x z heading` (the scene's frame: every place is *right up forward* metres in it, and
+  *up is above the ground as drawn there* - a scene moved to another road is one line); a place may be `@actor r u f`, in an
+  actor's own frame at that moment. `env hour .. sun <elev> <azimuth from the anchor's forward> clouds .. haze .. dry`;
+  `look <key> <value>..` (the camera profile: `motion_blur`, `blur_reach`, `flare`, `sun_glare`, `glare`, `grain`, `vignette`,
+  `shafts`, `bloom`, `exposure`, `fog`, `dust`); `letterbox t aspect|off [fade]`; `fade t s black|white|r,g,b in|out|flash`;
+  `card t0 t1 fade text..`; `shot t [smooth] [handheld k]` followed by `key t pos <place> look <place> [mm] [focus m|@actor]
+  [fstop]`; `music t file [vol] [fade]`, `music_stop t [fade]`, `sound t file [at <place> | follow @actor] [vol] [loop] [until t]`;
+  `actor name kind [at] [yaw] [path <place>..] [road id lane from to] [speed] [start]` with `act t what [numbers]` lines.
+- **Rules.**
+  - *The camera*: a shot is a cut (the history of TAA / the upscaler is dropped: `prev_view_proj_valid_`); its keys are a
+    Catmull-Rom through the keys' places *resolved at the current time* (a key on `@bus` moves with the bus, so a camera eases
+    from a fixed place onto a moving one); `smooth` eases the whole move in and out. `mm` is a full-frame focal length on a
+    36 mm wide picture (the HORIZONTAL view is fixed, the letterbox only crops). `fstop` > 0 gives a thin lens's depth of
+    field (`coc_inf_share`): the blur grows with the lens and the aperture as a real one's; the gather's reach is capped at
+    12 half-size pixels at 1080 lines - beyond that the far land is equally soft, as a long lens wide open looks anyway.
+  - *The player* is carried with the camera in free flight, unseen (body off, `HudMode::Cutscene`): the world streams, the
+    ear hears and the LODs choose from where the camera is. His keys are off; Esc / pad Start / pad B skip (an edge: a key
+    held at the start does not). At the end he is put back where he was, with his settings: the light, weather, season
+    and look are the scene's while it plays (forced after `apply_environment` by `story_env`), and **nothing of it is saved**
+    (`maybe_autosave_settings` waits while a scene plays; `story_stop` restores `rt_` and sets `env_->applied = false` so the
+    clock's driver recomputes from his own values).
+  - *Actors*: `bus` on rails (`path` or, better, `road <id> <lane> <from> <to>`: the network's own centre line, a lane's
+    width to the right of the way it goes) is handed to `bus_place` as one more bus view, so it is the shuttle bus's model
+    with its wheels, its tilt on the ground and its engine sound with Doppler; the traffic keeps clear of it
+    (`story_obstacles`). `lizard` and `stone` are props drawn by `story_parts` (after the bus: moving parts, no cached
+    shadow). The lizard stands on the stone's top inside its footprint and on the ground (as drawn) outside it.
+  - *Sound*: `music` is played as it is - stereo, unplaced, streamed - through `AudioEngine::music_start/volume/stop`
+    (new; fades by miniaudio). A placed `sound` is one of the game's clips by its file's stem (`bird_4`, `tyre_roll`) through
+    the spatialiser (Doppler for `follow`); any other file plays unplaced.
+  - *Timing*: two seconds of black before the clock runs (`kPreroll`, the place streams in); the clock is the frame's time.
+    `VIBE_STORY_AT=<s>` starts a scene that far in (actors stepped there) for a look at one moment.
+- **Adding a scene** (the bus interior, the flashback): a new `.seq` in `assets/story/` (chained from the one before when the story goes on) and,
+  when it needs one, a new actor kind in `story.cpp` (`kind_of`, `story_actors`, `story_props_*`). A flashback's cut is a
+  `fade t 0.4 white flash` and a `sound`; a scene at night is `env hour 23 ...`.
+- **Hooks**: `VIBE_STORY=<scene>[:<frame>]`, `VIBE_STORY_AT=<s>`, `VIBE_LOG_STORY=1`; `VIBE_AUDIO_RECORD=<file.wav>` writes the game's whole mix to a file as it plays (a video's soundtrack: the log's "[story] the clock starts: ... audio frame N" says where in it the scene begins - frames from a `--screenshot-burst` run are not in real time, so the sound is taken from a second, real-time run).
+- **Menu**: STORY MODE on the pause menu's Main page (under RESUME) starts the story (`story_start("intro")`); the game's own start is free play as before. At a scene's end the player plays on where he was.

@@ -9,6 +9,7 @@
 #include <fstream>
 #include <set>
 #include <sstream>
+#include <string>
 
 using namespace vibe::game;
 using Catch::Matchers::WithinAbs;
@@ -148,7 +149,7 @@ TEST_CASE("menu: the pointer chooses when it moves, a click presses what is unde
     menu::Input moved = lying; moved.pointer_moved = true;
     menu::step(s, moved, kCfg);
     CHECK(s.sel == 3);
-    menu::Input click; click.hover = 2; click.click = true;        // a click without a move (a touch): chooses and presses
+    menu::Input click; click.hover = int(menu::Item::Location); click.click = true;        // a click without a move (a touch): chooses and presses
     CHECK(menu::step(s, click, kCfg) == menu::Cmd::None);
     CHECK(s.page == menu::Page::Location);
     menu::Input nowhere; nowhere.click = true;                     // a click beside the list: nothing
@@ -303,5 +304,14 @@ TEST_CASE("menu: MAP closes the menu and asks for the full map", "[menu]") {
     menu::State s; menu::open(s);
     go_to(s, menu::Item::Map);
     CHECK(menu::step(s, accept(), kCfg) == menu::Cmd::Map);
+    CHECK_FALSE(s.open());
+}
+
+TEST_CASE("menu: STORY MODE starts the story at once", "[menu]") {
+    menu::State s; menu::open(s);
+    menu::step(s, key_down(), kCfg);
+    REQUIRE(s.sel == int(menu::Item::Story));
+    CHECK(std::string(menu::item_label(menu::Item::Story)) == "STORY MODE");
+    CHECK(menu::step(s, accept(), kCfg) == menu::Cmd::Story);
     CHECK_FALSE(s.open());
 }

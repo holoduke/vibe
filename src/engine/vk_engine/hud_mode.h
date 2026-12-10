@@ -15,6 +15,7 @@ enum class HudMode : int {
     FullScreen,     // a view that covers the world (a map, a photo mode): nothing of the game HUD
     Boarding,       // getting into or out of a car (car_entry.cpp): the hands on the door - no weapon, no crosshair
     Talk,           // talking to somebody (people/talk.cpp): the film camera, subtitles - nothing of the game HUD; the body is drawn
+    Cutscene,       // a story scene (story/story.cpp): its camera, letterbox and cards - nothing of the game's, no body, no weapon
 };
 
 struct HudSet {
@@ -59,6 +60,7 @@ constexpr HudSet hud_set_for(HudMode m) {
         s.cash = false;
         break;
     case HudMode::FullScreen:
+    case HudMode::Cutscene:
         s.health = false; s.weapon = false; s.crosshair = false; s.status = false;
         s.target_bar = false; s.edit = false; s.rocket = false; s.vehicle = false; s.viewmodel = false;
         s.minimap = false;

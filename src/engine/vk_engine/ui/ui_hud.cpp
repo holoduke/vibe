@@ -30,6 +30,7 @@ HudMode VulkanEngine::hud_mode() const {
     static const char* forced = std::getenv("VIBE_TEST_HUD_MODE");
     if (forced) return HudMode(std::clamp(std::atoi(forced), 0, 6));
     if (map_is_open()) return HudMode::FullScreen;        // (the full map: ui_map.cpp)
+    if (story_active()) return HudMode::Cutscene;         // (a story scene: story/story.cpp)
     if (talk_active()) return HudMode::Talk;              // (talking to somebody: people/talk.cpp)
     if (rocket_.cam) return HudMode::RocketView;
     if (car_entry_busy()) return HudMode::Boarding;

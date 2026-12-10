@@ -28,6 +28,8 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cstdio>
+#include <cstdlib>
 #include <list>
 #include <cmath>
 #include <fstream>
@@ -57,6 +59,20 @@ std::atomic<uint64_t> g_mix_ns{ 0 }, g_mix_frames{ 0 }, g_mix_blocks{ 0 };
 constexpr float kLimitPeak = 0.891f, kLimitReleaseS = 0.15f;
 float g_limit_gain = 1.0f;                                   // (audio thread only)
 std::atomic<float> g_limit_min{ 1.0f };
+// THE MIX TO A FILE (2026-12-10, a story scene's video): VIBE_AUDIO_RECORD=<file.wav> - everything the game plays goes
+// to that file as well (32-bit float, the device's rate and channels; written on the audio thread - a test's hook).
+// g_played: the frames played since the start (AudioEngine::played_frames - where in the file a moment is).
+FILE* g_rec = nullptr;
+uint32_t g_rec_ch = 2, g_rec_sr = 48000;
+std::atomic<uint64_t> g_played{ 0 };
+void rec_header(FILE* f, uint32_t ch, uint32_t sr, uint64_t frames) {
+    const uint32_t data = uint32_t((std::min<uint64_t>)(frames * ch * 4u, 0xFFFFFF00u));
+    auto u32 = [&](uint32_t v) { std::fwrite(&v, 4, 1, f); };
+    auto u16 = [&](uint16_t v) { std::fwrite(&v, 2, 1, f); };
+    std::fwrite("RIFF", 1, 4, f); u32(36u + data); std::fwrite("WAVEfmt ", 1, 8, f);
+    u32(16); u16(3); u16(uint16_t(ch)); u32(sr); u32(sr * ch * 4u); u16(uint16_t(ch * 4u)); u16(32);
+    std::fwrite("data", 1, 4, f); u32(data);
+}
 void timed_data_callback(ma_device* dev, void* out, const void*, ma_uint32 frames) {
     const auto t0 = std::chrono::steady_clock::now();
     ma_engine_read_pcm_frames(static_cast<ma_engine*>(dev->pUserData), out, frames, nullptr);
@@ -75,7 +91,9 @@ void timed_data_callback(ma_device* dev, void* out, const void*, ma_uint32 frame
         }
         g_limit_gain = g;
         if (lo < g_limit_min.load(std::memory_order_relaxed)) g_limit_min.store(lo, std::memory_order_relaxed);
+        if (g_rec) std::fwrite(out, sizeof(float) * ch, frames, g_rec);
     }
+    g_played.fetch_add(frames, std::memory_order_relaxed);
     const auto t1 = std::chrono::steady_clock::now();
     g_mix_ns.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(t1 - t0).count()), std::memory_order_relaxed);
     g_mix_frames.fetch_add(frames, std::memory_order_relaxed);
@@ -167,6 +185,10 @@ struct AudioEngine::Impl {
         bool        has_lpf = false;
     };
     std::list<Effect> effects;
+    // MUSIC: streamed, stereo, unplaced (music_start); a stopped one is freed once its fade is over.
+    struct Music { ma_sound* s = nullptr; double stop_at = -1.0; };
+    std::unordered_map<uint32_t, Music> music;
+    uint32_t next_music = 1;
 
     // Tracked voices (jet flybys): heap-allocated so the ma_sound never
     // moves while miniaudio's mixer thread references it.
@@ -262,6 +284,10 @@ AudioEngine::AudioEngine() : impl_(std::make_unique<Impl>()) {
     impl_->ok = true;
     impl_->sr = float(ma_engine_get_sample_rate(&impl_->engine));
     impl_->ch = int(ma_engine_get_channels(&impl_->engine));
+    if (const char* rec = std::getenv("VIBE_AUDIO_RECORD"); rec && *rec) {      // VIBE_AUDIO_RECORD=<file.wav>: the game's whole mix is written to that file too (a video's soundtrack)
+        g_rec_ch = uint32_t(impl_->ch); g_rec_sr = uint32_t(impl_->sr);
+        if (FILE* f = std::fopen(rec, "wb")) { rec_header(f, g_rec_ch, g_rec_sr, 0x7FFFFFFF / (g_rec_ch * 4u)); g_rec = f; log::infof("[audio] recording the mix to %s (%u Hz, %u channels)", rec, g_rec_sr, g_rec_ch); }
+    }
     {   // the one reverb
         impl_->reverb.ch = impl_->ch;
         impl_->reverb.dsp.prepare(impl_->sr);
@@ -280,6 +306,8 @@ AudioEngine::AudioEngine() : impl_(std::make_unique<Impl>()) {
 AudioEngine::~AudioEngine() {
     if (!impl_->ok) return;
     for (auto& s : impl_->oneshots) ma_sound_uninit(&s);
+    for (auto& kv : impl_->music) { ma_sound_uninit(kv.second.s); delete kv.second.s; }
+    impl_->music.clear();
     for (auto& kv : impl_->tracked) { ma_sound_uninit(kv.second); delete kv.second; }
     for (auto& kv : impl_->tracked_sp) impl_->spatial_free(kv.second);
     impl_->tracked_sp.clear();
@@ -289,6 +317,14 @@ AudioEngine::~AudioEngine() {
         if (e.has_lpf) ma_lpf_node_uninit(&e.lpf, nullptr);
     }
     impl_->closing = true;
+    if (g_rec) {          // (the recording's true length in its header)
+        ma_engine_stop(&impl_->engine);
+        FILE* f = g_rec; g_rec = nullptr;
+        const long end = std::ftell(f);
+        std::fseek(f, 0, SEEK_SET);
+        rec_header(f, g_rec_ch, g_rec_sr, uint64_t((std::max)(end - 44L, 0L)) / (g_rec_ch * 4u));
+        std::fclose(f);
+    }
     jobs::wait(impl_->voice_jobs);          // (voices still being made or taken down)
     while (!impl_->engines.empty()) engine_stop(impl_->engines.begin()->first);
 
@@ -699,8 +735,58 @@ AudioEngine::MixerCost AudioEngine::mixer_cost_take() {
 bool AudioEngine::ok() const { return impl_ && impl_->ok; }
 size_t AudioEngine::active_effects() const { return impl_ ? impl_->effects.size() : 0; }
 
+// ---- MUSIC ---------------------------------------------------------------------------------------------------
+namespace {
+double music_now() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+}
+uint32_t AudioEngine::music_start(const std::string& path, float volume, float fade_in_s) {
+    if (!impl_->ok) return 0;
+    // (the ones whose fade has ended are freed here and in set_listener)
+    for (auto it = impl_->music.begin(); it != impl_->music.end();) {
+        if (it->second.stop_at >= 0.0 && music_now() > it->second.stop_at) { ma_sound_uninit(it->second.s); delete it->second.s; it = impl_->music.erase(it); }
+        else ++it;
+    }
+    ma_sound* s = new ma_sound;
+    if (ma_sound_init_from_file(&impl_->engine, path.c_str(), MA_SOUND_FLAG_STREAM | MA_SOUND_FLAG_NO_SPATIALIZATION,
+                                nullptr, nullptr, s) != MA_SUCCESS) {
+        delete s;
+        return 0;
+    }
+    ma_sound_set_volume(s, 1.0f);
+    ma_sound_set_fade_in_milliseconds(s, 0.0f, volume, ma_uint64((std::max)(fade_in_s, 0.0f) * 1000.0f));
+    ma_sound_start(s);
+    const uint32_t h = impl_->next_music++;
+    impl_->music[h] = Impl::Music{ s, -1.0 };
+    return h;
+}
+void AudioEngine::music_volume(uint32_t h, float volume, float fade_s) {
+    if (!impl_->ok) return;
+    const auto it = impl_->music.find(h);
+    if (it == impl_->music.end() || it->second.stop_at >= 0.0) return;
+    ma_sound_set_fade_in_milliseconds(it->second.s, -1.0f, volume, ma_uint64((std::max)(fade_s, 0.0f) * 1000.0f));
+}
+void AudioEngine::music_stop(uint32_t h, float fade_s) {
+    if (!impl_->ok) return;
+    const auto it = impl_->music.find(h);
+    if (it == impl_->music.end() || it->second.stop_at >= 0.0) return;
+    ma_sound_set_fade_in_milliseconds(it->second.s, -1.0f, 0.0f, ma_uint64((std::max)(fade_s, 0.0f) * 1000.0f));
+    it->second.stop_at = music_now() + double(fade_s) + 0.1;
+}
+uint64_t AudioEngine::played_frames() { return g_played.load(std::memory_order_relaxed); }
+float AudioEngine::music_time(uint32_t h) const {
+    const auto it = impl_->music.find(h);
+    if (!impl_->ok || it == impl_->music.end()) return -1.0f;
+    float c = 0.0f;
+    ma_sound_get_cursor_in_seconds(it->second.s, &c);
+    return c;
+}
+
 void AudioEngine::set_listener(glm::vec3 pos, glm::vec3 forward) {
     if (!impl_->ok) return;
+    for (auto it = impl_->music.begin(); it != impl_->music.end();) {          // (music whose fade-out is over)
+        if (it->second.stop_at >= 0.0 && music_now() > it->second.stop_at) { ma_sound_uninit(it->second.s); delete it->second.s; it = impl_->music.erase(it); }
+        else ++it;
+    }
     ma_engine_listener_set_position(&impl_->engine, 0, pos.x, pos.y, pos.z);
     ma_engine_listener_set_direction(&impl_->engine, 0,
                                        forward.x, forward.y, forward.z);

@@ -1000,6 +1000,7 @@ void VulkanEngine::loop_upkeep(InputFrame& in, float frame_dt) {
     { CPU_SCOPE("+uk-cloud"); ensure_cloud_target(); }
     // Day / night clock + weather drive the sun, sky, clouds, fog and wind.
     { CPU_SCOPE("env"); apply_environment(state_ == State::Playing ? frame_dt : 0.0f); }
+    story_env();                       // (story/story.cpp: a story scene's sun, clouds and haze over the clock's and the weather's)
     { CPU_SCOPE("+uk-horizon"); tick_sun_horizon(); }      // far-mountain sun shadow follows the light
 
     // Heightmap-shadow texture is sampled by cube.frag's mesh-terrain

@@ -5036,6 +5036,11 @@ void VulkanEngine::npc_car_add(const JeepState& T) {
 }
 
 void VulkanEngine::npc_cars_place(const std::vector<npc::View>& views, float dt) {
+    if (story_active()) {                  // (a story scene's bus on rails: one more bus view - story/story.cpp)
+        std::vector<npc::View> with = views;
+        story_bus_views(with);
+        bus_place(with, dt);
+    } else
     bus_place(views, dt);                  // (the shuttle bus is not one of the cars' models: rocket.cpp)
     if (npc_cars_.empty()) return;
     const glm::vec3 eye = player_.eye_position();
@@ -5948,6 +5953,7 @@ void VulkanEngine::npc_feed_obstacles() {
     if (!off) quarry_obstacles(obs);       // (and the quarry's lorries: quarry.cpp)
     if (!off) works_obstacles(obs);        // (and the road works' vehicles and cones: works_world.cpp)
     if (!off) hazard_obstacles(obs);       // (and the holes bombs left in the road: security_world.cpp, npc/hazard.h)
+    story_obstacles(obs);                  // (and a story scene's bus on rails: story/story.cpp)
     signals_obstacles(obs);                // (and the bars of the red traffic lights: signals.cpp)
     npc_->set_obstacles(obs);
 }

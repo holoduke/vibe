@@ -51,6 +51,7 @@
 
 struct ImFont;      // Dear ImGui (HUD fonts)
 namespace vibe::npc { class World; struct View; struct Obstacle; class VehicleSpace; class Works; class NavQuery; }
+namespace vibe::game::story { struct Place; }    // (game/story_seq.h)
 namespace vibe::anim { struct AnimationSet; class CharacterAnimator; struct CharacterAnimationInput; struct AnimTuning; struct WeaponDef; struct SeatExtras; }
 namespace vibe::anim::limb { struct World; }
 
@@ -2887,6 +2888,27 @@ private:
     const struct TalkPerson* talk_person(uint16_t view_id) const;   // (npc_world.cpp) how the person talked to is posed
     float     talk_dof(float& focus) const;                   // (post_fx.cpp) depth of field (0 none) and where it is sharp
     bool      talk_glass(glm::mat4& at, int& kind) const;     // (npc_world.cpp) the drink served on the counter
+    // STORY SCENES (2026-12-10; vk_engine/story/story.cpp - the rules: game/story_seq.h, game/story_lizard.h; data assets/story/*.seq)
+    struct StoryState;
+    StoryState* story_ = nullptr;
+    bool      story_start(const std::string& name);           // plays assets/story/<name>.seq (false: not there, or the player is busy)
+    void      story_stop(bool skipped);                       // ends it and gives the player back what he had
+    bool      story_active() const;
+    void      story_input(InputFrame& in, float dt);          // its keys (skip); the game's are blanked while it runs
+    void      story_tick(float dt);                           // the clock, the actors, the cues, the camera
+    void      story_actors(float dt);
+    void      story_env();                                    // (game_loop.cpp, after apply_environment) the scene's sun, clouds, haze
+    bool      story_view(glm::vec3& eye, glm::mat4& view, float& fov) const;   // (world_render.cpp) the scene's camera
+    float     story_dof(float& focus, float& aperture, float& radius, float out_height) const;   // (post_fx.cpp) the lens's depth of field
+    float     story_blur_reach() const;                       // (post_fx.cpp) how much longer the motion blur may reach
+    void      story_hud();                                    // the letterbox, the fades, the title cards
+    void      story_bus_views(std::vector<npc::View>& views) const;   // (jeep.cpp) a bus on rails, drawn as the shuttle bus
+    void      story_obstacles(std::vector<npc::Obstacle>& obs) const; // (jeep.cpp) ... and the traffic keeps clear of it
+    void      story_parts(std::vector<const CastleMeshGpu*>& out) const;   // (castle_mesh.cpp) the props: the lizard, its stone
+    void      story_props_setup();
+    void      story_props_place();
+    float     story_ground(float x, float z) const;
+    glm::vec3 story_place(const game::story::Place& p) const;
     uint64_t  wdoor_signature() const;
     void      gates_space(npc::VehicleSpace& V, float dt);
     void      gates_obstacles(std::vector<npc::Obstacle>& obs) const;

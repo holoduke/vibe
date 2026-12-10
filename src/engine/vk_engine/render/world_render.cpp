@@ -116,6 +116,10 @@ VulkanEngine::FrameView VulkanEngine::compute_frame_view() {
                    double(fv.eye_pos.x), double(fv.eye_pos.z), double(fv.eye_pos.y), double(fv.render_pos.y), double(player_.step_smooth_offset), double(body_cam_bob_.y), int(player_.on_ground));
     }
     if (tps_view) fv.eye_pos = in_bed ? bed_eye : on_seat ? seat_eye : tps_camera_pos();
+    // A STORY SCENE's camera (story/story.cpp): its eye, its view and (below) its lens, over everything of the player's.
+    glm::vec3 story_eye(0.0f); glm::mat4 story_vw(1.0f); float story_fov = 0.0f;
+    const bool story_cam = story_view(story_eye, story_vw, story_fov);
+    if (story_cam) { fv.view = story_vw; fv.eye_pos = story_eye; }
     player_.position = saved;
     player_.step_smooth_offset = saved_ease;
     // From the air the far plane moves out (the near plane stays: the weapon in the hand).
@@ -147,6 +151,7 @@ VulkanEngine::FrameView VulkanEngine::compute_frame_view() {
         view_fov_deg_ = glm::mix(base_fov, aim_fov, glm::smoothstep(0.0f, 1.0f, aim_zoom_));
         view_fov_deg_ = std::min(view_fov_deg_ + jeep_fov_extra() + view_shake_out_.fov_deg, 115.0f);       // (driving: a little wider with speed and the boost - jeep.cpp)
         if (tps_view) { glm::vec3 te; glm::mat4 tv; float tf = 0.0f; if (talk_view(te, tv, tf)) view_fov_deg_ = tf; }      // (a talk's film camera: its lens - people/talk.cpp)
+        if (story_cam) view_fov_deg_ = story_fov;
     }
 #ifdef VIBE_REVZ
     // (reversed depth: the same two planes the other way round - the near plane at 1, the far at 0. The

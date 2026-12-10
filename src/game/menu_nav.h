@@ -6,9 +6,11 @@
 // and controller already merged, window.cpp `InputFrame::nav`) and draws what it says
 // (vk_engine/ui/ui_pause.cpp). tests/test_menu_nav.cpp, tag [menu].
 //
-//   PAGES     Main (Resume, Restart, Location, Settings, Quit) -> Confirm (the restart's "are you
+//   PAGES     Main (Resume, Story mode, Restart, Location, Map, Settings, Quit) -> Confirm (the restart's "are you
 //             sure": Cancel is chosen first) | Location (a list as long as the level has spots) |
 //             Settings (the settings window: its widgets are ImGui's, only Back is ours).
+//             STORY MODE (2026-12-10, the owner) starts the story at once (its first scene: story/story.cpp);
+//             the game's own start stays free play.
 //   KEYS      up / down move with wrap-around on the short pages and stop at the ends of the long
 //             list; accept chooses; back goes one page up and from Main resumes; toggle (Esc / Start)
 //             does the same as back - so Esc always leads out, one page at a time.
@@ -24,11 +26,11 @@ namespace vibe::game::menu {
 
 enum class Page : uint8_t { Closed, Main, Confirm, Location, Settings };
 // What the game is asked to do by a step (at most one thing).
-enum class Cmd : uint8_t { None, Resume, Restart, Travel, Quit, Map };      // (Map: close the menu, open the full map - ui/ui_map.cpp)
+enum class Cmd : uint8_t { None, Resume, Restart, Travel, Quit, Map, Story };      // (Map: close the menu, open the full map - ui/ui_map.cpp; Story: start the story mode)
 // Main's entries, in order. Quit is left out when the game has no way to quit (Config::quit).
-enum class Item : uint8_t { Resume, Restart, Location, Map, Settings, Quit, Count };
+enum class Item : uint8_t { Resume, Story, Restart, Location, Map, Settings, Quit, Count };
 inline const char* item_label(Item i) {
-    static const char* const k[] = { "RESUME", "RESTART", "LOCATION", "MAP", "SETTINGS", "QUIT" };
+    static const char* const k[] = { "RESUME", "STORY MODE", "RESTART", "LOCATION", "MAP", "SETTINGS", "QUIT" };
     return k[int(i) < int(Item::Count) ? int(i) : 0];
 }
 
@@ -118,6 +120,7 @@ inline Cmd step(State& s, const Input& in, const Config& c) {
         case Item::Resume:   close(s); return Cmd::Resume;
         case Item::Restart:  detail::enter(s, Page::Confirm, 0); return Cmd::None;
         case Item::Location: detail::enter(s, Page::Location, 0); return Cmd::None;
+        case Item::Story:    close(s); return Cmd::Story;
         case Item::Map:      close(s); return Cmd::Map;
         case Item::Settings: detail::enter(s, Page::Settings, 0); return Cmd::None;
         case Item::Quit:     return Cmd::Quit;

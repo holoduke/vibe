@@ -1,0 +1,164 @@
+// Story scenes: the sequencer's file and timeline (src/game/story_seq.h) and the lizard (src/game/story_lizard.h).
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
+
+#include "game/story_lizard.h"
+#include "game/story_seq.h"
+
+#include <fstream>
+#include <sstream>
+
+using namespace vibe::game::story;
+using Catch::Matchers::WithinAbs;
+
+namespace {
+std::string read(const char* p) {
+    std::ifstream f(p, std::ios::binary);
+    std::stringstream ss; ss << f.rdbuf();
+    return ss.str();
+}
+const char* kSmall = R"(
+scene test
+length 10
+anchor 100 200 90          # looking along +x
+env hour 7 sun 4 -10 clouds 0.1 haze 2 dry
+look motion_blur 1.5 grain 0.2
+letterbox 0 2.39
+letterbox 8 off 1
+fade 0 1 black in
+fade 9 1 white out
+card 1 5 1 A title card
+shot 0
+  key 0 pos 0 1 0  look 0 1 10  mm 50 focus 4 fstop 2
+  key 4 pos 0 2 0  look 0 1 10  mm 100
+shot 5 smooth handheld 0.5
+  key 5 pos @car 0 3 -10  look @car 0 1 0  mm 35 focus @car
+  key 9 pos @car 0 6 -20  look @car 0 1 0
+actor car bus path 0 0 0  0 0 100 speed 10 start 2
+actor liz lizard at 1 0 1 yaw 0
+  act 1 head 30 0.5
+  act 2 walk 0.1 1
+music 3 assets/story/x.ogg vol 0.5 fade 2
+sound 4 tyre_roll follow @car vol 0.8 loop until 9
+)";
+}  // namespace
+
+TEST_CASE("story: a scene file is read; its words and errors", "[story]") {
+    const Seq S = parse(kSmall);
+    INFO((S.errors.empty() ? std::string() : S.errors.front()));
+    CHECK(S.errors.empty());
+    CHECK(S.name == "test");
+    CHECK_THAT(S.length, WithinAbs(10.0, 1e-6));
+    CHECK_THAT(S.heading, WithinAbs(90.0, 1e-6));
+    CHECK(S.env.dry);
+    CHECK_THAT(S.env.sun_az, WithinAbs(-10.0, 1e-6));
+    CHECK_THAT(S.look_v("motion_blur", 0.0f), WithinAbs(1.5, 1e-6));
+    REQUIRE(S.shots.size() == 2);
+    CHECK(S.shots[1].smooth);
+    CHECK_THAT(S.shots[1].handheld, WithinAbs(0.5, 1e-6));
+    REQUIRE(S.actors.size() == 2);
+    CHECK(S.shots[1].keys[0].pos.actor == 0);           // @car resolved to its index
+    CHECK(S.shots[1].keys[0].focus_actor == 0);
+    CHECK(S.actors[1].acts.size() == 2);
+    CHECK(S.cards.size() == 1);
+    CHECK(S.cards[0].text == "A title card");
+    REQUIRE(S.cues.size() == 2);
+    CHECK(S.cues[1].follow == 0);
+    CHECK(S.cues[1].loop);
+    // mistakes are named with their line
+    const Seq bad = parse("scene x\nlength 3\nshot 0\n  key 0 pos 1 2\nfrobnicate 3\nactor a bus\n  act 1 walk 1 1\nkey 2 pos @nobody 0 0 0 look 0 0 1\n");
+    CHECK(bad.errors.size() >= 3);
+}
+
+TEST_CASE("story: the intro's file is read without an error", "[story]") {
+    const std::string text = read("assets/story/intro.seq");
+    REQUIRE_FALSE(text.empty());
+    const Seq S = parse(text);
+    for (const auto& e : S.errors) WARN(e);
+    CHECK(S.errors.empty());
+    CHECK(S.shots.size() >= 3);
+    CHECK(S.actor("bus") >= 0);
+    CHECK(S.actor("lizard") >= 0);
+    CHECK(S.cards.size() == 1);
+    CHECK(S.length > 20.0f);
+}
+
+TEST_CASE("story: letterbox, fades and cards over time", "[story]") {
+    const Seq S = parse(kSmall);
+    const float sa = 16.0f / 9.0f;
+    CHECK_THAT(letterbox_aspect(S, 1.0f, sa), WithinAbs(2.39, 1e-4));
+    CHECK_THAT(bar_share(2.39f, sa), WithinAbs(0.5 * (1.0 - sa / 2.39), 1e-5));
+    CHECK(letterbox_aspect(S, 9.5f, sa) == 0.0f);                       // off after its fade
+    glm::vec3 c;
+    CHECK_THAT(fade_level(S, 0.0f, c), WithinAbs(1.0, 1e-5));           // black at the start ...
+    CHECK_THAT(fade_level(S, 1.5f, c), WithinAbs(0.0, 1e-5));           // ... gone after a second
+    CHECK(fade_level(S, 9.5f, c) > 0.3f);
+    CHECK(c.x > 0.9f);                                                   // to white at the end
+    CHECK(card_alpha(S.cards[0], 0.5f) == 0.0f);
+    CHECK_THAT(card_alpha(S.cards[0], 3.0f), WithinAbs(1.0, 1e-5));
+    CHECK(card_alpha(S.cards[0], 4.6f) < 0.5f);
+}
+
+TEST_CASE("story: the camera between keys; a cut; an actor's frame; the lens", "[story]") {
+    const Seq S = parse(kSmall);
+    // (the scene's places on flat ground at height 0; the car's frame at its rail position)
+    auto car_at = [&](float t) {
+        std::vector<glm::vec3> pts{ scene_point(S, glm::vec3(0, 0, 0), {}), scene_point(S, glm::vec3(0, 0, 100), {}) };
+        return rail_at(pts, (t - 2.0f) * 10.0f);
+    };
+    float now = 0.0f;
+    auto resolve = [&](const Place& p) {
+        if (p.actor == 0) { const RailPose r = car_at(now); Frame f; f.o = r.p; f.yaw = r.yaw; return f.at(p.p); }
+        return scene_point(S, p.p, {});
+    };
+    now = 2.0f;
+    CamOut a = camera_at(S, now, resolve);
+    REQUIRE(a.valid);
+    CHECK(a.shot == 0);
+    CHECK_THAT(a.eye.y, WithinAbs(1.5, 0.05));                          // half way up
+    CHECK_THAT(a.eye.x, WithinAbs(100.0, 1e-3));                         // (the anchor)
+    CHECK_THAT(a.mm, WithinAbs(75.0, 2.0));
+    CHECK_THAT(a.focus, WithinAbs(7.02, 0.05));                         // (4 m eased to the second key's, the distance to its look: 10.05)
+    // the anchor's heading 90: forward is +x
+    CHECK(a.target.x > a.eye.x + 9.0f);
+    now = 7.0f;
+    const CamOut b = camera_at(S, now, resolve);
+    CHECK(b.shot == 1);
+    const RailPose r = car_at(now);
+    CHECK(glm::length(b.eye - (r.p + glm::vec3(0, 4.5f, 0) - glm::vec3(1, 0, 0) * 15.0f)) < 2.0f);    // behind the car, eased
+    CHECK(b.target.x > b.eye.x);
+    // a focal length on a 36 mm wide picture: 90 mm sees 22.6 degrees across
+    const float v = fov_of_mm(90.0f, 16.0f / 9.0f);
+    CHECK_THAT(2.0 * std::atan(std::tan(glm::radians(v) * 0.5) * 16.0 / 9.0), WithinAbs(glm::radians(22.62), 1e-3));
+    CHECK(coc_inf_share(90.0f, 2.0f, 1.5f) > coc_inf_share(90.0f, 4.0f, 1.5f));
+    CHECK(coc_inf_share(35.0f, 2.0f, 1.5f) < coc_inf_share(90.0f, 2.0f, 1.5f));
+    CHECK(coc_inf_share(90.0f, 0.0f, 1.5f) == 0.0f);
+}
+
+TEST_CASE("story: the lizard walks the distance asked, darts, flicks its tongue", "[story]") {
+    std::vector<LizardAct> acts;
+    auto act = [&](float t, const char* w, float a, float b) { LizardAct x; x.t = t; x.what = w; x.a = a; x.b = b; acts.push_back(x); };
+    act(0.5f, "tongue", 0, 0);
+    act(1.0f, "walk", 0.05f, 1.5f);
+    act(4.0f, "head", 30.0f, 0.5f);
+    act(5.0f, "dart", 90.0f, 0.8f);
+    Lizard L; L.yaw = 0.0f;
+    auto flat = [](float, float) { return 0.0f; };
+    bool tongue_out = false;
+    float t = 0.0f;
+    for (; t < 3.9f; t += 1.0f / 120.0f) {
+        lizard_step(L, acts, 1.0f / 120.0f, flat);
+        if (lizard_pose(L).tongue > 0.5f) tongue_out = true;
+    }
+    CHECK(tongue_out);
+    CHECK_THAT(-L.pos.z, WithinAbs(0.05, 0.01));                        // 5 cm forward (yaw 0 looks along -z)
+    CHECK(L.speed < 0.01f);
+    for (; t < 5.0f; t += 1.0f / 120.0f) lizard_step(L, acts, 1.0f / 120.0f, flat);
+    // the head turned to its right: the head part's forward has turned toward +x
+    const LizardPose P = lizard_pose(L);
+    const glm::vec3 hf = -glm::vec3(P.part[liz::kHead][2]);
+    CHECK(hf.x > 0.3f);
+    for (; t < 6.5f; t += 1.0f / 120.0f) lizard_step(L, acts, 1.0f / 120.0f, flat);
+    CHECK(L.pos.x > 0.6f);                                               // darted off to its right, 0.8 m
+    CHECK_THAT(L.yaw, WithinAbs(glm::radians(90.0f), 1e-3));
+}
