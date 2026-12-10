@@ -11,6 +11,7 @@
 // of its layout and where it stands: engine/residential.h.
 #include "engine/vk_engine/internal.h"
 #include "engine/resource.h"
+#include "engine/mall_park.h"
 #include "engine/place_package.h"
 #include "engine/place_plots.h"
 #include "engine/world_places.h"
@@ -132,6 +133,8 @@ void  resi_read_car_parts(int kind, std::vector<std::pair<std::string, game::Lev
 // and the bays next to them on either side - a car turning into its bay or backing out of it swings its nose over
 // them (npc/beach_cars.h, residential.h THE CAR PARK). `base`: the package's origin; `bay`: in the world.
 bool place_bay_reserved(const std::string& id, glm::vec3 base, glm::vec3 bay) {
+    // (the shopping centre: of every five bays three are the visitors' who drive there - engine/mall_park.h, npc_world.cpp commute_setup)
+    if (id == "mall") { static const bool off = std::getenv("VIBE_NO_MALL_TRAFFIC") != nullptr; return !off && mall_park::bay_reserved(bay.x - base.x, bay.z - base.z); }
     if (id != "shoreside") return false;
     const npc::beachcars::Park park{ base + glm::vec3(resi::kParkMouthX, resi::kStreetTop, resi::kParkMouthZ), glm::vec2(0.0f, -1.0f), resi::kParkLength };
     if (bay.z > park.mouth.z + 0.5f) return false;      // (a drive, not the car park)

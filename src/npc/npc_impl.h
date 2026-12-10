@@ -14,6 +14,7 @@
 #include "npc/car_kinds.h"
 #include "npc/car_slide.h"
 #include "npc/commute.h"
+#include "npc/crossing.h"
 #include "npc/cost.h"
 #include "npc/vehicle_space.h"
 #include "npc/hazard.h"
@@ -137,7 +138,7 @@ struct Agent {
     bool  hk_on = false;                 // ... it is somewhere in the land (not waiting to be put there)
     // a commuter (THE BUS): 0 waits at its stop, 1 walks to the bus's door, 2 rides, 3 walks to its
     // work, 4 is at work, 5 walks back to the stop
-    uint8_t cm_state = 0; int cm_stop = 0, cm_place = 0, cm_to = 0, cm_bus = -1, cm_seat = -1, cm_leg = 0; float cm_t = 0.0f; glm::vec3 cm_spot{0.0f}, cm_work{0.0f};
+    int cm_from = -1; uint8_t cm_state = 0; int cm_stop = 0, cm_place = 0, cm_to = 0, cm_bus = -1, cm_seat = -1, cm_leg = 0; float cm_t = 0.0f; glm::vec3 cm_spot{0.0f}, cm_work{0.0f};
     // the bus itself (a car): the stop it drives to, the one it stands at (-1), how long yet, who sits where
     bool bus = false; int bus_next = 0, bus_at = -1, bus_last = -1; float bus_wait = 0.0f, bus_dwell = 0.0f, bus_held = 0.0f, bus_push = 0.0f; uint32_t bus_seats = 0u;
     float stall_t = 0.0f, stall_d = 1e9f;        // how long it has not come nearer its target, and the nearest it was
@@ -313,8 +314,14 @@ struct World::Impl {
     std::function<bool(float, float)>  ground_ok;
     struct BusStop { float s = 0.0f; glm::vec3 kerb{0.0f}, dest{0.0f}; glm::vec2 fwd{0.0f, -1.0f}; int dir = 1, place = 0; float bay = 0.0f; };      // bay: its kerb this much further from the lane (a bus bay)
     std::vector<glm::vec3> peds, all_w;      // the commuters on foot near the road: the traffic brakes for them as for a player
+    class Crossings* crossings = nullptr;              // (npc/crossing.h: asked before a step on to a zebra - cross_ok)
+    bool cross_ok(const Agent& a, glm::vec3 to);
     std::vector<BusStop> bus_stops;
     std::vector<glm::vec3> bus_hint, bus_dest; int bus_n = 0;
+    std::vector<std::vector<std::vector<glm::vec3>>> bus_routes;      // per place: the ways between its stops and where its riders go (World::set_bus_routes)
+    std::vector<uint8_t> bus_inside;                                  // per place: at the way's end he is indoors
+    const std::vector<glm::vec3>* bus_route(int place, int stop) const;      // the way of that place that begins nearest that stop, nullptr: none
+    bool walk_route(Agent& a, const std::vector<glm::vec3>& R, bool forward, float dt);
     std::vector<float> bus_bay;                        // per place: the depth of its bus bay (0: the bus stops at the lane's edge)
 
     std::vector<Agent> agents;

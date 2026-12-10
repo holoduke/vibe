@@ -1,0 +1,29 @@
+// THE SHOPPING CENTRE'S CAR PARK as the commuters drive it (2026-12-10; the model: tools/mall/make_mall.py car_park,
+// in the place's frame - x east, z south from the plot's middle; vk_engine/npc_world.cpp commute_setup lays the lanes).
+// Three aisles, each cut in two by the middle islands and closed at both ends by a kerbed island: a half is entered
+// from the ring road over its outer end, by a lane in and a lane out. The ring road is driven one way: the north leg
+// westward, the west leg south, the road before the front eastward, the east leg north.
+// Of every five bays along a row three are kept free of the package's own parked cars (place_bay_reserved): the middle
+// one is a commuter's, the two beside it stay empty - a car turning in from a lane 1.4 m off the aisle's middle sweeps them.
+#pragma once
+#include <cmath>
+
+namespace vibe::mall_park {
+
+constexpr float kAisleZ[3] = { -63.75f, -44.5f, -25.25f };
+constexpr float kRingN = -77.35f, kRingX = 74.75f, kFrontZ = -10.5f;      // the ring's north leg, its west / east legs (-/+), the road before the front
+constexpr float kLaneOff = 1.4f;                                         // a half aisle's lanes, either side of its middle
+constexpr float kBay0 = 6.78f, kBayPitch = 2.56f;                        // the first bay's middle from the plot's axis, a bay's width
+constexpr float kWalkX = -52.86f;                                        // the marked walkway from the main gate to the plaza
+constexpr float kTop = 0.06f, kPlaza = 0.20f;
+
+inline int  bay_slot(float x) { return int(std::lround((std::abs(x) - kBay0) / kBayPitch)); }
+inline bool in_park(float x, float z) { return std::abs(x) < 70.0f && z > -73.0f && z < -16.0f; }
+// A commuter's bay / a bay kept free of the package's parked cars.
+inline bool bay_commuter(float x, float z) { return in_park(x, z) && bay_slot(x) % 5 == 2; }
+// (... and the two outermost of a row: a car turning in over the end island swings past them)
+inline bool bay_reserved(float x, float z) { const int s = bay_slot(x) % 5; return in_park(x, z) && ((s >= 1 && s <= 3) || bay_slot(x) >= 23); }
+// The aisle a bay opens to (0..2), -1: none.
+inline int  bay_aisle(float z) { for (int k = 0; k < 3; ++k) if (std::abs(std::abs(z - kAisleZ[k]) - 5.75f) < 0.6f) return k; return -1; }
+
+}  // namespace vibe::mall_park

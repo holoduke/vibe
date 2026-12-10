@@ -374,6 +374,7 @@ void VulkanEngine::security_tick(float dt) {
     if (!G.roads_given && !shown && highway::ready()) {
         G.roads_given = true;
         npc_->set_traffic_centre(&srv_world().centre);      // (the commuters tell it where a road is closed: commute.cpp note_block)
+        npc_->set_crossings(&srv_world().crossings);        // (who walks asks before he steps on to a zebra: npc/crossing.h)
         std::vector<npc::RoadGraph::LineIn> lines;
         for (int li = 0; li < highway::line_count(); ++li) {
             npc::RoadGraph::LineIn L;

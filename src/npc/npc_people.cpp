@@ -675,7 +675,13 @@ void World::Impl::walk_toward(Agent& a, glm::vec3 target, float dt, bool& arrive
     a.walk_v += std::clamp(v - a.walk_v, -3.0f * dt, (run > 0.0f ? 5.0f : 2.2f) * dt);
     // (the last steps: straight to the place - it need not circle it)
     const glm::vec2 dir = dist < 0.45f ? d / dist : glm::vec2(std::sin(a.yaw), -std::cos(a.yaw));
-    const float stepd = std::min(a.walk_v * dt, dist);
+    float stepd = std::min(a.walk_v * dt, dist);
+    // (A ZEBRA - npc/crossing.h: asked before the step off the kerb; not his now: he stands there, and that is no stall. On it: briskly.)
+    if (crossings && run <= 0.0f) {
+        const float look = std::min(std::max(stepd, 0.35f), dist);
+        if (!cross_ok(a, a.pos + glm::vec3(dir.x, 0.0f, dir.y) * look)) { a.walk_v = 0.0f; a.speed = 0.0f; a.pose = Pose::Stand; a.stall_t = 0.0f; return; }
+        if (crossings->on_road(a.pos)) { a.walk_v = std::max(a.walk_v, std::min(kCxWalk, dist / std::max(dt, 1e-3f))); stepd = std::min(a.walk_v * dt, dist); }
+    }
     a.pos.x += dir.x * stepd; a.pos.z += dir.y * stepd;
     a.pos.y += (target.y - a.pos.y) * std::min(1.0f, stepd / std::max(dist, 1e-3f));
     keep_apart(a);
@@ -880,10 +886,19 @@ bool World::Impl::walk_ground(Agent& a, glm::vec3 to, float dt, float v) {
     if (dl < 0.25f) { a.speed = 0.0f; a.walk_v = 0.0f; a.pose = Pose::Stand; return true; }
     a.yaw = wrap_pi(a.yaw + std::clamp(wrap_pi(yaw_of(d / dl) - a.yaw), -3.5f * dt, 3.5f * dt));
     a.walk_v += std::clamp(std::min(v, 0.4f + dl * 1.5f) - a.walk_v, -3.0f * dt, 2.2f * dt);
+    if (crossings) {      // (a zebra: npc/crossing.h)
+        const glm::vec2 f(std::sin(a.yaw), -std::cos(a.yaw));
+        if (!cross_ok(a, a.pos + glm::vec3(f.x, 0.0f, f.y) * std::max(a.walk_v * dt, 0.35f))) { a.walk_v = 0.0f; a.speed = 0.0f; a.pose = Pose::Stand; return false; }
+        if (crossings->on_road(a.pos)) a.walk_v = std::max(a.walk_v, std::min(kCxWalk, 0.4f + dl * 1.5f));
+    }
     p += glm::vec2(std::sin(a.yaw), -std::cos(a.yaw)) * (a.walk_v * dt);
     a.pos = glm::vec3(p.x, stop_floor(p, ground_h ? ground_h(p.x, p.y) : to.y), p.y);
     a.speed = a.walk_v; a.pose = Pose::Walk; a.style = 0;
     return false;
+}
+
+bool World::Impl::cross_ok(const Agent& a, glm::vec3 to) {
+    return !crossings || crossings->may_step(0x10000u + uint32_t(&a - agents.data()), a.pos, to);
 }
 
 float World::Impl::stop_floor(glm::vec2 p, float h) const {
@@ -904,6 +919,35 @@ bool World::Impl::walk_in_bus(Agent& a, glm::vec3 to, float dt) {
     if (glm::length(glm::vec2(d.x, d.z)) > 0.05f) a.yaw = wrap_pi(a.yaw + std::clamp(wrap_pi(yaw_of(glm::vec2(d.x, d.z)) - a.yaw), -4.0f * dt, 4.0f * dt));
     a.speed = 0.85f; a.pose = Pose::Walk; a.style = 0;
     return false;
+}
+
+// The way of a place that begins nearest a stop of it (bus_routes), and walking it: point after point, forward (to where he
+// goes) or back (to the stop). True at its end.
+const std::vector<glm::vec3>* World::Impl::bus_route(int place, int stop) const {
+    if (place < 0 || size_t(place) >= bus_routes.size() || stop < 0 || size_t(stop) >= bus_stops.size()) return nullptr;
+    const std::vector<glm::vec3>* best = nullptr; float bd = 1e30f;
+    for (const auto& r : bus_routes[size_t(place)]) {
+        if (r.size() < 2) continue;
+        const float d = glm::distance(glm::vec2(r.front().x, r.front().z), glm::vec2(bus_stops[size_t(stop)].kerb.x, bus_stops[size_t(stop)].kerb.z));
+        if (d < bd) { bd = d; best = &r; }
+    }
+    return best;
+}
+bool World::Impl::walk_route(Agent& a, const std::vector<glm::vec3>& R, bool forward, float dt) {
+    const int n = int(R.size());
+    if (a.cm_leg <= 0) {      // (begun from wherever he is: the way's point nearest him - one whom the bus left behind is at the stop, not at the doors)
+        a.cm_leg = 0; float bd = 1e30f;
+        for (int k = 0; k < n; ++k) { const glm::vec3& w = R[size_t(forward ? k : n - 1 - k)]; const float d = glm::distance(glm::vec2(w.x, w.z), glm::vec2(a.pos.x, a.pos.z)); if (d < bd) { bd = d; a.cm_leg = k; } }
+        a.cm_leg = std::max(a.cm_leg, 1);
+    }
+    while (a.cm_leg < n) {
+        const glm::vec3& w = R[size_t(forward ? a.cm_leg : n - 1 - a.cm_leg)];
+        const float d = glm::distance(glm::vec2(w.x, w.z), glm::vec2(a.pos.x, a.pos.z));
+        if (d < (a.cm_leg + 1 < n ? 1.1f : 0.4f)) { ++a.cm_leg; continue; }
+        walk_ground(a, w, dt, 1.4f);
+        return false;
+    }
+    return true;
 }
 
 void World::Impl::commuter_plan(Agent& a) {      // (he has arrived at cm_place: where his work is there, and where he waits afterwards)
@@ -1004,21 +1048,31 @@ void World::Impl::step_commuter(Agent& a, float dt) {
         else if (walk_in_bus(a, bus_door_out(bus) + glm::vec3(0.0f, (ground_h ? ground_h(bus_door_out(bus).x, bus_door_out(bus).z) : bus.pos.y) - bus.pos.y, 0.0f), dt)) {
             bus.bus_seats &= ~(1u << a.cm_seat);
             a.cm_place = bus_stops[size_t(bus.bus_at >= 0 ? bus.bus_at : a.cm_stop)].place;
+            a.cm_from = bus.bus_at >= 0 ? bus.bus_at : a.cm_stop;
             a.cm_bus = -1; a.cm_seat = -1; a.cm_leg = 0; a.cm_state = 3;
             commuter_plan(a);
         }
         break; }
     case 3:         // to his work at this end
         { a.ped = true; a.ped_at = a.pos; }
+        // (a place with a way of its own - the shopping centre: along the pavement and over the zebras to its doors, and in)
+        if (const std::vector<glm::vec3>* R = bus_route(a.cm_place, a.cm_from)) {
+            if (walk_route(a, *R, true, dt)) { a.cm_state = 4; a.cm_leg = 0; a.cm_t = hrng.range(90.0f, 240.0f); a.style = 0; if (size_t(a.cm_place) < bus_inside.size() && bus_inside[size_t(a.cm_place)]) a.hidden = true; }
+            break;
+        }
         if (walk_ground(a, a.cm_work, dt)) { a.cm_state = 4; a.cm_t = hrng.range(50.0f, 140.0f); a.style = (me & 1) ? 6 : 0; }
         break;
     case 4:         // at work
         a.pose = Pose::Stand; a.speed = 0.0f; a.cm_t -= dt;
-        if (a.cm_t <= 0.0f) { a.cm_state = 5; a.style = 0; }
+        if (a.cm_t <= 0.0f) { a.cm_state = 5; a.style = 0; a.cm_leg = 0; a.hidden = false; }
         break;
     default:        // to the stop for the way back
         { a.ped = true; a.ped_at = a.pos; }
-        if (walk_ground(a, a.cm_spot, dt)) a.cm_state = 0;
+        if (const std::vector<glm::vec3>* R = bus_route(a.cm_place, a.cm_stop); R && a.cm_leg >= 0) {
+            if (!walk_route(a, *R, false, dt)) break;
+            a.cm_leg = -1;      // (off the way's end: the last steps to his place at the stop)
+        }
+        if (walk_ground(a, a.cm_spot, dt)) { a.cm_state = 0; a.cm_leg = 0; }
         break;
     }
 }

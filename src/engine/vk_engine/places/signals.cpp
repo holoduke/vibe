@@ -27,6 +27,10 @@
 #include "engine/log.h"
 #include "npc/npc.h"
 #include "npc/traffic_centre.h"
+#include "npc/crossing.h"
+#include "engine/place_marks.h"
+#include "engine/place_package.h"
+#include "engine/world_places.h"
 #include "npc/vehicle_space.h"
 
 #include <cmath>
@@ -37,6 +41,10 @@
 namespace vibe {
 
 void dress_group(game::LevelMesh& m, const std::string& name);       // rocket.cpp: a model part's material
+std::vector<place_marks::Mark> place_marks_read(const char* uri, glm::vec3 base);      // places/crossings.cpp
+void crossings_setup();
+void crossings_obstacles(std::vector<npc::Obstacle>& obs);
+void crossings_report(float dt);
 
 namespace {
 struct Sig {
@@ -45,8 +53,12 @@ struct Sig {
     glm::vec3 bar{0.0f};      // the bar's middle (2 m past the stop line, in the lane)
     int       junction = 0, approach = 0;      // the centre's
     bool      barred = false;
+    float     half_w = 0.5f;   // the bar's half width
 };
+// A walkers' head at a junction's zebra (the mall's): red or green with the junction's phase (npc/crossing.h cx_walk_green).
+struct Ped { glm::vec3 foot{0.0f}; int junction = 0; size_t body = 0, lamp = 0; glm::mat4 xf{1.0f}; };      // (body: its parts in sig_pole_; lamp: red, then green, in sig_lamp_ - after every light's)
 struct Signals {
+    std::vector<Ped> peds;
     bool tried = false;
     std::vector<Sig> sigs;
     npc::TrafficCentre& centre = srv_world().centre;      // (the server module's world: its Server steps it on the host, a client is told its phases - src/server)
@@ -354,12 +366,182 @@ void VulkanEngine::signals_setup() {
             junction("airfield", M.j, sb, M.j - into * 11.0f, into, 2.5f, tower_like ? kTower : kSplit);
             break;
         }
+    // THE SHOPPING CENTRE'S TWO JUNCTIONS (2026-12-10, the owner: "the entrance to the shopping mall must be much more
+    // serious, also from the other side ... including stoplights"): mall/main on the coast road, mall/east on the south
+    // highway. The poles stand at the marks of the place's sidecar (engine/place_marks.h; the way out's stop line is
+    // painted by its model), the stop lines on the public road are laid here, 20 m before the mouth's middle.
+    //   PHASES (npc/crossing.h kPhMain / kPhTurn / kPhSide; the centre: npc/traffic_centre.h)
+    //     0  the public road, both ways - the rest. The left turn into the side road gives way to the oncoming lane.
+    //        The walkers over the side road have green with it; a car turning in gives way to who is on the zebra.
+    //     1  THE PROTECTED TURN: called when the lane of the way whose turn crosses the oncoming one stands at green
+    //        (somebody at its head waits to turn) - that way alone, the oncoming one has red.
+    //     2  the side road out, called by who waits there (and by who waits behind him).
+    //   Amber 3 s and all red 2 s between them; the all red lasts until the middle is empty and nobody walks on the zebra.
+    // A lane with a SLIP LANE beside it (the interchange's, on the coast road) has one bar across both.
+    // VIBE_NO_MALL_SIGNALS=1: no lights at the shopping centre's junctions (its turns out give way).
+    if (!std::getenv("VIBE_NO_MALL_SIGNALS") && !std::getenv("VIBE_NO_PLACE_PACKAGES") && !place_package::hook_names(std::getenv("VIBE_NO_PLACE"), "mall")) {
+        const glm::vec3 O = places::home().origin("mall", glm::vec3(0.0f));
+        const std::vector<place_marks::Mark> marks = place_marks_read("pkg:mall/mall.col", O);
+        // the walkers' head (no model in assets/signal: made here - a post, a head, a red and a green field)
+        std::vector<CastleMeshGpu> ped_body, ped_lamp[2];
+        {
+            auto quad = [](game::LevelMesh& m, glm::vec3 a, glm::vec3 b, glm::vec3 c, glm::vec3 d, glm::vec3 n) {
+                const uint32_t i0 = uint32_t(m.verts.size());
+                for (const glm::vec3& p : { a, b, c, d }) { m.verts.push_back({ p, n, p.x, p.y }); m.bmin = glm::min(m.bmin, p); m.bmax = glm::max(m.bmax, p); }
+                const bool ok = glm::dot(glm::cross(b - a, c - a), n) > 0.0f;
+                if (ok) m.idx.insert(m.idx.end(), { i0, i0 + 1, i0 + 2, i0, i0 + 2, i0 + 3 }); else m.idx.insert(m.idx.end(), { i0, i0 + 2, i0 + 1, i0, i0 + 3, i0 + 2 });
+            };
+            auto box = [&](game::LevelMesh& m, glm::vec3 lo, glm::vec3 hi) {
+                quad(m, { lo.x, lo.y, hi.z }, { hi.x, lo.y, hi.z }, { hi.x, hi.y, hi.z }, { lo.x, hi.y, hi.z }, { 0, 0, 1 });
+                quad(m, { lo.x, lo.y, lo.z }, { hi.x, lo.y, lo.z }, { hi.x, hi.y, lo.z }, { lo.x, hi.y, lo.z }, { 0, 0, -1 });
+                quad(m, { hi.x, lo.y, lo.z }, { hi.x, lo.y, hi.z }, { hi.x, hi.y, hi.z }, { hi.x, hi.y, lo.z }, { 1, 0, 0 });
+                quad(m, { lo.x, lo.y, lo.z }, { lo.x, lo.y, hi.z }, { lo.x, hi.y, hi.z }, { lo.x, hi.y, lo.z }, { -1, 0, 0 });
+                quad(m, { lo.x, hi.y, lo.z }, { hi.x, hi.y, lo.z }, { hi.x, hi.y, hi.z }, { lo.x, hi.y, hi.z }, { 0, 1, 0 });
+                quad(m, { lo.x, lo.y, lo.z }, { hi.x, lo.y, lo.z }, { hi.x, lo.y, hi.z }, { lo.x, lo.y, hi.z }, { 0, -1, 0 });
+            };
+            auto gpu = [&](game::LevelMesh& m, const char* mat, std::vector<CastleMeshGpu>& out) {
+                dress_group(m, mat);
+                std::vector<CastleMeshGpu> one{ make_mesh_part(m) };
+                build_mesh_part_blas(one);
+                out.push_back(one[0]);
+            };
+            game::LevelMesh post, head, off, r, g;      // (local: x right, y up, the lenses look along +z)
+            box(post, { -0.05f, 0.0f, -0.05f }, { 0.05f, 2.15f, 0.05f });
+            box(head, { -0.17f, 2.15f, -0.09f }, { 0.17f, 2.87f, 0.09f });
+            box(head, { -0.20f, 2.87f, -0.09f }, { 0.20f, 2.90f, 0.16f });      // (a hood)
+            quad(off, { -0.12f, 2.54f, 0.092f }, { 0.12f, 2.54f, 0.092f }, { 0.12f, 2.80f, 0.092f }, { -0.12f, 2.80f, 0.092f }, { 0, 0, 1 });
+            quad(off, { -0.12f, 2.22f, 0.092f }, { 0.12f, 2.22f, 0.092f }, { 0.12f, 2.48f, 0.092f }, { -0.12f, 2.48f, 0.092f }, { 0, 0, 1 });
+            // (the red: a standing figure's block - head and body; the green: a striding one's - told apart by shape too)
+            quad(r, { -0.05f, 2.72f, 0.096f }, { 0.05f, 2.72f, 0.096f }, { 0.05f, 2.79f, 0.096f }, { -0.05f, 2.79f, 0.096f }, { 0, 0, 1 });
+            quad(r, { -0.07f, 2.55f, 0.096f }, { 0.07f, 2.55f, 0.096f }, { 0.07f, 2.70f, 0.096f }, { -0.07f, 2.70f, 0.096f }, { 0, 0, 1 });
+            quad(g, { -0.03f, 2.40f, 0.096f }, { 0.05f, 2.40f, 0.096f }, { 0.05f, 2.47f, 0.096f }, { -0.03f, 2.47f, 0.096f }, { 0, 0, 1 });
+            quad(g, { -0.06f, 2.31f, 0.096f }, { 0.06f, 2.31f, 0.096f }, { 0.08f, 2.39f, 0.096f }, { -0.04f, 2.39f, 0.096f }, { 0, 0, 1 });
+            quad(g, { -0.11f, 2.23f, 0.096f }, { -0.05f, 2.23f, 0.096f }, { 0.0f, 2.31f, 0.096f }, { -0.06f, 2.31f, 0.096f }, { 0, 0, 1 });
+            quad(g, { 0.05f, 2.23f, 0.096f }, { 0.11f, 2.23f, 0.096f }, { 0.07f, 2.31f, 0.096f }, { 0.01f, 2.31f, 0.096f }, { 0, 0, 1 });
+            gpu(post, "g_metal", ped_body); gpu(head, "g_black", ped_body); gpu(off, "g_sig_off", ped_body);
+            gpu(r, "g_sig_r", ped_lamp[0]); gpu(g, "g_sig_g", ped_lamp[1]);
+        }
+        auto mall_junction = [&](const char* name, const char* mk, const std::vector<glm::vec3>& H, const std::vector<glm::vec3>* Rp, const char* near_pole, const char* far_pole) {
+            const place_marks::Mark* sl = place_marks::find(marks, "stopline", mk);
+            if (!Rp || Rp->size() < 6 || H.size() < 8 || !sl) { log::warnf("[signals] %s: no road or no stop line mark - no lights", name); return; }
+            // the side road's end on the public road, the public road's point there, and the way of the lane the side road leaves from
+            std::vector<glm::vec3> R = *Rp;
+            { float df = 1e30f, db = 1e30f; for (const glm::vec3& p : H) { df = std::min(df, glm::distance(xz(p), xz(R.front()))); db = std::min(db, glm::distance(xz(p), xz(R.back()))); } if (db < df) std::reverse(R.begin(), R.end()); }
+            size_t hi = 0; float hd = 1e30f;
+            for (size_t i = 0; i < H.size(); ++i) { const float d = glm::distance(xz(H[i]), xz(R.front())); if (d < hd) { hd = d; hi = i; } }
+            if (hd > 30.0f) { log::warnf("[signals] %s: its road does not meet the public road", name); return; }
+            const size_t ha = hi > 0 ? hi - 1 : H.size() - 1, hb = hi + 1 < H.size() ? hi + 1 : 0;
+            const glm::vec2 jc = xz(H[hi]);
+            glm::vec2 d = glm::normalize(xz(H[hb]) - xz(H[ha]));
+            const glm::vec2 into = glm::normalize(xz(R[std::min<size_t>(4, R.size() - 1)]) - jc);
+            if (glm::dot(right_of(d), into) < 0.0f) d = -d;                    // (d: the near lane's way - the side road is on its right)
+            // a slip lane beside the lane at a stop line: a ramp's line 3 - 10 m right of the middle, at the road's height
+            auto slip = [&](glm::vec2 c, glm::vec2 f) {
+                float best = 0.0f;
+                const float cy = H[hi].y;      // (a flyover's line overhead is no slip lane)
+                for (int r = 0; r < 4; ++r) {
+                    const int li = highway::ramp_line(r);
+                    if (li < 0) continue;
+                    for (const glm::vec3& p : highway::line_points(li)) {
+                        const glm::vec2 rel = xz(p) - c;
+                        const float lat = glm::dot(rel, right_of(f));
+                        if (std::abs(glm::dot(rel, f)) < 3.0f && lat > 3.0f && lat < 10.0f && std::abs(p.y - cy) < 1.5f) best = std::max(best, lat);
+                    }
+                }
+                return best;
+            };
+            constexpr float kBack = 20.0f;
+            struct Ap { const char* nm; glm::vec2 c, f; int phase; uint32_t also; int turn; const place_marks::Mark* pole; bool side; };
+            const Ap aps[3] = {
+                { "near way", jc - d * kBack, d, npc::kPhMain, 0u, -1, place_marks::find(marks, "signal", near_pole), false },
+                { "far way (turns across)", jc + d * kBack, -d, npc::kPhMain, 1u << npc::kPhTurn, npc::kPhTurn, place_marks::find(marks, "signal", far_pole), false },
+                { "way out", glm::vec2(sl->p.x, sl->p.z), sl->fwd(), npc::kPhSide, 0u, -1, place_marks::find(marks, "signal", (std::string(mk) + ":out").c_str()), true },
+            };
+            npc::TcJunction J; J.name = name; J.centre = jc; J.box_r = 14.0f; J.n_phase = 3;
+            struct Geo { glm::vec2 lane_c, bar; float half_w; };
+            Geo geo[3];
+            for (int a = 0; a < 3; ++a) {
+                const Ap& p = aps[a];
+                const glm::vec2 r = right_of(p.f);
+                npc::TcApproach A; A.name = p.nm; A.dir = p.f; A.phase = p.phase; A.also = p.also; A.turn = p.turn;
+                if (p.side) { geo[a] = { p.c, p.c + r * 0.5f + p.f * 2.0f, server::kLightBarW }; A.stop = p.c; }
+                else {
+                    const float sp = slip(p.c, p.f);
+                    if (sp > 0.0f) {
+                        geo[a] = { p.c + r * 1.9f, p.c + r * (0.5f * (0.9f + sp + 1.6f)) + p.f * 2.0f, 0.5f * (sp + 1.6f - 0.9f) };
+                        A.stop = p.c + r * (0.5f * (1.9f + sp)); A.half = 0.5f * (sp - 1.9f) + 2.2f;
+                        log::infof("[signals] %s, %s: a slip lane %.1f m right of the middle - one bar across both", name, p.nm, double(sp));
+                    } else { geo[a] = { p.c + r * 1.9f, p.c + r * 2.4f + p.f * 2.0f, server::kLightBarW }; A.stop = p.c + r * 1.9f; }
+                }
+                J.app.push_back(A);
+            }
+            const int ji = G.centre.add(J);
+            for (int a = 0; a < 3; ++a) {
+                const Ap& p = aps[a];
+                const glm::vec2 r = right_of(p.f);
+                Sig s;
+                s.junction = ji; s.approach = a; s.half_w = geo[a].half_w;
+                const glm::vec2 foot = p.pole ? glm::vec2(p.pole->p.x, p.pole->p.z) : geo[a].lane_c + r * 3.1f + p.f * 1.0f;
+                s.foot = glm::vec3(foot.x, people_ground(foot.x, foot.y), foot.y);
+                s.bar = glm::vec3(geo[a].bar.x, people_ground(geo[a].bar.x, geo[a].bar.y), geo[a].bar.y);
+                s.yaw = std::atan2(p.f.x, -p.f.y);
+                const glm::vec3 fw(p.f.x, 0.0f, p.f.y), rt(r.x, 0.0f, r.y);
+                const glm::mat4 M(glm::vec4(rt, 0.0f), glm::vec4(0.0f, 1.0f, 0.0f, 0.0f), glm::vec4(-fw, 0.0f), glm::vec4(s.foot, 1.0f));
+                auto place = [&](std::vector<CastleMeshGpu> parts) {
+                    for (CastleMeshGpu& g : parts) { g.xf = g.xf_prev = M; g.bmin = s.foot - glm::vec3(5.0f, 0.5f, 5.0f); g.bmax = s.foot + glm::vec3(5.0f, 7.0f, 5.0f); }
+                    return parts;
+                };
+                sig_pole_.push_back(place(proto));
+                if (!p.side) {      // (the stop line on the public road: painted across its lane)
+                    const glm::vec2 lc = geo[a].lane_c;
+                    const glm::vec3 lp(lc.x, people_ground(lc.x, lc.y) + 0.03f, lc.y);
+                    const glm::mat4 L(glm::vec4(rt * 3.5f, 0.0f), glm::vec4(0.0f, 1.0f, 0.0f, 0.0f), glm::vec4(-fw, 0.0f), glm::vec4(lp, 1.0f));
+                    for (CastleMeshGpu g : line) { g.xf = g.xf_prev = L; g.bmin = lp - glm::vec3(3.0f, 0.5f, 3.0f); g.bmax = lp + glm::vec3(3.0f, 0.5f, 3.0f); sig_dress_.push_back(g); }
+                }
+                for (int k = 0; k < 3; ++k) sig_lamp_.push_back(place(lamp[k]));
+                world_.aabbs.push_back({ s.foot - glm::vec3(0.16f, 0.0f, 0.16f), s.foot + glm::vec3(0.16f, 6.2f, 0.16f) });
+                log::infof("[signals] %s: a light at (%.0f, %.1f, %.0f) for the %s, its stop line at (%.0f, %.0f), the bar %.1f m wide", name, s.foot.x, s.foot.y, s.foot.z, p.nm, geo[a].lane_c.x, geo[a].lane_c.y, double(2.0f * s.half_w));
+                server::LightHead lh{ s.foot, s.bar, s.yaw, s.junction, s.approach, false };
+                lh.half_w = s.half_w;
+                srv_world().lights.push_back(lh);
+                G.sigs.push_back(std::move(s));
+            }
+            // the walkers' heads at the zebra over the side road: each looks across it
+            const place_marks::Mark* zebra = place_marks::find(marks, "crossing", mk);
+            for (int k = 0; k < 2 && zebra; ++k) {
+                const place_marks::Mark* w = place_marks::find(marks, "signal", (std::string(mk) + ":walk").c_str(), k);
+                if (!w) break;
+                Ped pd; pd.junction = ji;
+                pd.foot = glm::vec3(w->p.x, people_ground(w->p.x, w->p.z), w->p.z);
+                glm::vec2 face = glm::vec2(zebra->p.x, zebra->p.z) - glm::vec2(w->p.x, w->p.z);
+                const glm::vec2 wk = zebra->fwd();
+                face = wk * (glm::dot(face, wk) >= 0.0f ? 1.0f : -1.0f);
+                const glm::vec3 fz(face.x, 0.0f, face.y), fx(fz.z, 0.0f, -fz.x);
+                const glm::mat4 M(glm::vec4(fx, 0.0f), glm::vec4(0.0f, 1.0f, 0.0f, 0.0f), glm::vec4(fz, 0.0f), glm::vec4(pd.foot, 1.0f));
+                pd.xf = M;
+                world_.aabbs.push_back({ pd.foot - glm::vec3(0.07f, 0.0f, 0.07f), pd.foot + glm::vec3(0.07f, 2.9f, 0.07f) });
+                G.peds.push_back(std::move(pd));
+            }
+        };
+        mall_junction("mall-main", "main", highway::line_points(0), highway::road_points("mall/main"), "main:corner_west", "main:corner_east");
+        mall_junction("mall-east", "east", B, highway::road_points("mall/east"), "east:corner_north", "east:corner_south");
+        // (the walkers' heads' parts go after every light's: light k's lamps are sig_lamp_[3 k ..])
+        for (Ped& pd : G.peds) {
+            auto place = [&](std::vector<CastleMeshGpu> parts) {
+                for (CastleMeshGpu& g : parts) { g.xf = g.xf_prev = pd.xf; g.bmin = pd.foot - glm::vec3(0.6f, 0.2f, 0.6f); g.bmax = pd.foot + glm::vec3(0.6f, 3.1f, 0.6f); }
+                return parts;
+            };
+            pd.body = sig_pole_.size(); sig_pole_.push_back(place(ped_body));
+            pd.lamp = sig_lamp_.size(); sig_lamp_.push_back(place(ped_lamp[0])); sig_lamp_.push_back(place(ped_lamp[1]));
+        }
+    }
 }
 
 // (npc_tick, before the space is filled) the step the centre runs by. VIBE_NPC_FAST (tests): the world runs
 // that much faster, so do the lights.
 void VulkanEngine::signals_tick(float dt) {
     signals_setup();
+    if (S().tried) crossings_setup();      // (after the lights: a junction's zebra obeys them)
     static const float fast = std::getenv("VIBE_NPC_FAST") ? float(std::atof(std::getenv("VIBE_NPC_FAST"))) : 1.0f;
     S().dt = dt * fast;
 }
@@ -368,7 +550,8 @@ void VulkanEngine::signals_tick(float dt) {
 void VulkanEngine::signals_space(npc::VehicleSpace& V) {
     Signals& G = S();
     gates_space(V, G.dt);                  // (the gates' booms: gates.cpp)
-    if (G.sigs.empty()) return;
+    crossings_report(G.dt);
+    if (G.sigs.empty()) { if (srv_world().crossings.count() > 0) srv().step_lights(G.dt); return; }
     // THE CENTRE: it sees the space as the last step left it (every system's vehicles; the bars are no vehicles)
     // (2026-12-03: the server module steps the centre and the bars - server::Server::step_lights)
     srv().step_lights(G.dt);
@@ -398,9 +581,10 @@ void VulkanEngine::signals_obstacles(std::vector<npc::Obstacle>& obs) const {
         const Sig& s = G.sigs[k];
         if (!s.barred) continue;
         npc::Obstacle o;
-        o.id = 62000u + uint32_t(k); o.pos = s.bar; o.yaw = s.yaw; o.half_w = kBarW; o.half_l = 0.35f;
+        o.id = 62000u + uint32_t(k); o.pos = s.bar; o.yaw = s.yaw; o.half_w = s.half_w; o.half_l = 0.35f;
         obs.push_back(o);
     }
+    crossings_obstacles(obs);      // (the bars before the zebras: places/crossings.cpp)
 }
 
 void VulkanEngine::signals_parts(std::vector<const CastleMeshGpu*>& out) const {
@@ -416,6 +600,13 @@ void VulkanEngine::signals_parts(std::vector<const CastleMeshGpu*>& out) const {
         for (const CastleMeshGpu& g : sig_pole_[k]) out.push_back(&g);
         const int st = std::clamp(G.light(s), 0, 2);
         for (const CastleMeshGpu& g : sig_lamp_[k * 3 + size_t(2 - st)]) out.push_back(&g);      // (state 0 green -> lamp 2, 2 red -> lamp 0)
+    }
+    for (const Ped& p : G.peds) {
+        if (glm::distance(p.foot, eye) > 300.0f) continue;
+        for (const CastleMeshGpu& g : sig_pole_[p.body]) out.push_back(&g);
+        const auto& JS = G.centre.junctions();
+        const bool walk = p.junction < int(JS.size()) && npc::cx_walk_green(JS[size_t(p.junction)].phase, JS[size_t(p.junction)].stage);
+        for (const CastleMeshGpu& g : sig_lamp_[p.lamp + (walk ? 1 : 0)]) out.push_back(&g);
     }
 }
 

@@ -590,6 +590,11 @@ World::CommuteCount World::commute_count() const { return d_->commute ? d_->comm
 bool World::commute_route(const std::string& through, std::vector<glm::vec4>& pts) const { return d_->commute && d_->commute->route(through, pts); }
 
 void World::set_bus(std::vector<glm::vec3> stops, std::vector<glm::vec3> dests, int buses, std::vector<float> bays) { d_->bus_hint = std::move(stops); d_->bus_dest = std::move(dests); d_->bus_n = buses; d_->bus_bay = std::move(bays); }
+void World::set_bus_routes(int place, std::vector<std::vector<glm::vec3>> routes, bool inside) {
+    if (place < 0) return;
+    if (d_->bus_routes.size() <= size_t(place)) { d_->bus_routes.resize(size_t(place) + 1); d_->bus_inside.resize(size_t(place) + 1, 0); }
+    d_->bus_routes[size_t(place)] = std::move(routes); d_->bus_inside[size_t(place)] = inside ? 1 : 0;
+}
 bool World::bus_stop(int i, glm::vec3& kerb, float& yaw) const {
     if (i < 0 || size_t(i) >= d_->bus_stops.size()) return false;
     kerb = d_->bus_stops[size_t(i)].kerb; yaw = yaw_of(d_->bus_stops[size_t(i)].fwd);
@@ -837,6 +842,7 @@ void World::set_solid(std::function<bool(glm::vec3, float)> solid) { d_->solid =
 Manoeuvre& World::planner() { return d_->planner; }
 void World::set_land(const PlanLand& land) { d_->land = land; d_->planner.set_land(land); if (d_->commute) d_->commute->set_land(land); }
 void World::set_traffic_centre(TrafficCentre* centre) { if (d_->commute) d_->commute->set_centre(centre); }
+void World::set_crossings(Crossings* crossings) { d_->crossings = crossings; if (d_->commute) d_->commute->set_crossings(crossings); }
 int  World::roads_closed() const { return d_->commute ? d_->commute->roads_closed() : 0; }
 void World::set_road_lines(const std::vector<RoadGraph::LineIn>& lines) {
     Impl& w = *d_;

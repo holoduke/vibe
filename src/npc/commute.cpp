@@ -1,5 +1,6 @@
 // THE COMMUTERS: see commute.h.
 #include "npc/commute.h"
+#include "npc/crossing.h"
 #include "npc/brain.h"
 #include "npc/cost.h"
 #include "npc/turn_round.h"
@@ -183,6 +184,7 @@ struct Car {
     float far_hold = 0.0f;               // ... seconds it is not carried along FAR (something was on its way)
     bool stepped = false;                // ... it was stepped in this step of the world (what is shown of it: World "SHOWN OVER ITS OWN INTERVAL")
     int home = 0, bay = -1;
+    int work = 0;                        // where it goes: 0 the tower, 1 the shopping centre (CommuteSetup::Bay::work)
     int bay2 = -1;                       // the bay it drives to after backing out of this one (reserved: the tower's, or its home's own)
     float factor = 1.0f, gap_t = 1.4f;
     Phase phase = Home; float timer = 0.0f;
@@ -271,7 +273,9 @@ struct Commute::Impl {
     std::vector<std::vector<std::pair<int, float>>> adj; // node -> (node, seconds)
     std::vector<Car> cars;
     std::vector<int> bay_user;
-    struct BayGeo { float u_in, u_out; glm::vec3 door; std::vector<glm::vec3> walk; };
+    int work_bays[4] = { 0, 0, 0, 0 };      // (per place to go: its usable bays)
+    struct BayGeo { float u_in, u_out; glm::vec3 door; std::vector<glm::vec3> walk; int out = -1; };      // (out: the lane it backs out onto and leaves by - its aisle, or Bay::aisle_out)
+    int out_lane(int b) const { return bay_geo[size_t(b)].out; }
     std::vector<BayGeo> bay_geo;
     Rng rng;
     Brain* brain = nullptr;               // THE BRAIN (npc/brain.h; the world's): every car's level of simulation, and where the players are and look
@@ -310,6 +314,7 @@ struct Commute::Impl {
     std::vector<HoleGate> gates;
     static constexpr int kHoleRun = 4;
     TrafficCentre* centre = nullptr;
+    Crossings* crossings = nullptr;
     HoleGate& gate_at(glm::vec3 p, glm::vec2 dir) {
         for (HoleGate& G : gates) if (glm::distance(xz(G.p), xz(p)) < 4.0f) return G;
         HoleGate G; G.p = p; G.dir = dir; gates.push_back(G);
@@ -541,15 +546,20 @@ struct Commute::Impl {
             if (al < 2 || size_t(al) >= lanes.size()) { bay_user[b] = -2; continue; }
             const Lane& A = lanes[size_t(al)];
             const Near nb = lane_near(A, xz(B.p));
-            g.u_in = nb.u - 6.0f; g.u_out = nb.u - 3.2f;
+            g.u_in = nb.u - 6.0f; g.u_out = nb.u - 3.2f; g.out = al;
             if (g.u_in < 4.0f || nb.u > A.len - 4.0f) { bay_user[b] = -2; continue; }
+            if (B.aisle_out >= 0 && size_t(B.aisle_out + 2) < lanes.size() && B.aisle_out != B.aisle) {      // (a dead-end aisle: in by one lane, out by the one that runs the other way)
+                g.out = B.aisle_out + 2;
+                g.u_out = lane_near(lanes[size_t(g.out)], xz(B.p)).u - 3.2f;
+                if (g.u_out < 0.5f) { bay_user[b] = -2; continue; }
+            }
             // (the driver's door: on the car's left, a metre beyond its side)
             const glm::vec2 f = fwd_of(B.yaw), left(f.y, -f.x);
             g.door = B.p + glm::vec3(left.x, 0.0f, left.y) * 1.35f - glm::vec3(f.x, 0.0f, f.y) * 0.4f;
             // the walk: to the aisle, along it to the walkway, along the walkway to the lobby
             g.walk.push_back(g.door);
             const std::vector<glm::vec3>& WL = B.walk >= 0 && size_t(B.walk) < setup.walks.size() ? setup.walks[size_t(B.walk)] : setup.walk;      // (a home's car park: its own walk to its door)
-            if (B.walk >= 0 && WL.size() >= 2) {
+            if (B.walk >= 0 && WL.size() >= 2 && !B.via_aisle) {
                 // (a walk of its own is a FOOTPATH beside the rows: from the door straight to its nearest point and along it -
                 //  not along the aisle, where the airfield's staff car park locked: a car backing out held by somebody walking
                 //  the aisle behind it, who waited for the car - 2026-12-07)
@@ -583,7 +593,7 @@ struct Commute::Impl {
                 if (b0 < 0 || ol < 2 || il < 2 || size_t(ol) >= lanes.size() || size_t(il) >= lanes.size()) { ok = false; break; }
                 std::vector<Seg> a, b;
                 if (!plan(ol, 0.0f, setup.bays[size_t(b0)].aisle + 2, bay_geo[size_t(b0)].u_in, a) ||
-                    !plan(setup.bays[size_t(b0)].aisle + 2, bay_geo[size_t(b0)].u_out, il, lanes[size_t(il)].len, b)) {
+                    !plan(out_lane(b0), bay_geo[size_t(b0)].u_out, il, lanes[size_t(il)].len, b)) {
                     log << "[commute] home " << h.name << ": no way " << (a.empty() ? "to the car park" : "back") << '\n';
                     ok = false;
                 }
@@ -592,12 +602,22 @@ struct Commute::Impl {
                 for (size_t hb = 0; hb < setup.bays.size(); ++hb) {
                     if (setup.bays[hb].home != int(hi) || bay_user[hb] != -1) continue;
                     std::vector<Seg> x, y;
-                    if (!plan(setup.bays[size_t(b0)].aisle + 2, bay_geo[size_t(b0)].u_out, setup.bays[hb].aisle + 2, bay_geo[hb].u_in, x) ||
-                        !plan(setup.bays[hb].aisle + 2, bay_geo[hb].u_out, setup.bays[size_t(b0)].aisle + 2, bay_geo[size_t(b0)].u_in, y)) { bay_user[hb] = -2; continue; }
+                    if (!plan(out_lane(b0), bay_geo[size_t(b0)].u_out, setup.bays[hb].aisle + 2, bay_geo[hb].u_in, x) ||
+                        !plan(out_lane(int(hb)), bay_geo[hb].u_out, setup.bays[size_t(b0)].aisle + 2, bay_geo[size_t(b0)].u_in, y)) { bay_user[hb] = -2; continue; }
                     ++own;
                 }
                 if (own > 0) log << "[commute] home " << h.name << ": a car park of its own, " << own << " bays\n";
             }
+            // (another place to go: a bay of it that cannot be reached from the tower's, or left for it, is given up)
+            int wn[4] = { 0, 0, 0, 0 }, wbad = 0;
+            for (size_t wb = 0; ok && b0 >= 0 && wb < setup.bays.size(); ++wb) {
+                if (setup.bays[wb].home >= 0 || setup.bays[wb].work <= 0 || bay_user[wb] != -1) continue;
+                std::vector<Seg> x, y;
+                if (!plan(out_lane(b0), bay_geo[size_t(b0)].u_out, setup.bays[wb].aisle + 2, bay_geo[wb].u_in, x) ||
+                    !plan(out_lane(int(wb)), bay_geo[wb].u_out, setup.bays[size_t(b0)].aisle + 2, bay_geo[size_t(b0)].u_in, y)) { bay_user[wb] = -2; ++wbad; continue; }
+                ++wn[std::clamp(setup.bays[wb].work, 0, 3)];
+            }
+            for (int w = 1; w < 4; ++w) { work_bays[w] = wn[w]; if (wn[w] > 0 || (w == 1 && wbad > 0)) log << "[commute] place " << w << " (the shopping centre): " << wn[w] << " bays a car can drive to and leave, " << wbad << " given up\n"; }
         }
         // (the graph, for the log)
         log << "[commute] graph: " << lanes.size() << " lanes, " << links.size() << " joins, " << nodes.size() << " nodes, " << good_bays << " bays" << (ok ? "" : " - NOT USABLE") << '\n';
@@ -758,7 +778,7 @@ struct Commute::Impl {
     // out of the bay, backwards, to the aisle
     std::shared_ptr<Path> path_out_of_bay(int bay) const {
         const CommuteSetup::Bay& B = setup.bays[size_t(bay)];
-        const int al = B.aisle + 2;
+        const int al = out_lane(bay);
         glm::vec2 ta; const glm::vec3 a = lane_at(lanes[size_t(al)], bay_geo[size_t(bay)].u_out, &ta);
         auto pts = hermite(B.p, -fwd_of(B.yaw), a, -ta, 0.5f);
         return make_path({}, pts, 1.0f, true);
@@ -768,7 +788,7 @@ struct Commute::Impl {
         const CommuteSetup::Bay& B = setup.bays[size_t(bay)];
         const int il = setup.homes[size_t(c.home)].in_lane + 2;
         std::vector<Seg> segs;
-        if (!plan(B.aisle + 2, bay_geo[size_t(bay)].u_out, il, lanes[size_t(il)].len, segs)) return nullptr;
+        if (!plan(out_lane(bay), bay_geo[size_t(bay)].u_out, il, lanes[size_t(il)].len, segs)) return nullptr;
         return make_path(segs, {}, c.factor);
     }
 
@@ -932,7 +952,7 @@ struct Commute::Impl {
     //  12 m of where it would back to: it waits in its bay for the gap - LOOK BEFORE YOU BACK OUT, 2026-12-07)
     bool backing_near(const Car& c) const {
         glm::vec3 to = c.pos;
-        if (c.bay >= 0 && size_t(c.bay) < setup.bays.size() && setup.bays[size_t(c.bay)].aisle >= 0) to = lane_at(lanes[size_t(setup.bays[size_t(c.bay)].aisle + 2)], bay_geo[size_t(c.bay)].u_out);
+        if (c.bay >= 0 && size_t(c.bay) < setup.bays.size() && setup.bays[size_t(c.bay)].aisle >= 0) to = lane_at(lanes[size_t(out_lane(c.bay))], bay_geo[size_t(c.bay)].u_out);
         for (const Car& o : cars) {
             if (&o == &c || !o.present || o.dead) continue;
             if (o.phase == BackOut && glm::distance(xz(o.pos), xz(c.pos)) < 11.0f) return true;
@@ -943,13 +963,13 @@ struct Commute::Impl {
     bool home_bay(int b) const { return b >= 0 && size_t(b) < setup.bays.size() && setup.bays[size_t(b)].home >= 0; }
     bool has_own_park(int home) const { for (size_t b = 0; b < setup.bays.size(); ++b) if (setup.bays[b].home == home && bay_user[b] != -2) return true; return false; }
     // home -1: a bay of the tower's car park; else one of that home's own (unseen: where nobody sees a car put)
-    int pick_bay(int look = -1, int home = -1, bool unseen = false) {
+    int pick_bay(int look = -1, int home = -1, bool unseen = false, int work = 0) {
         // (of three free bays, the one nearest the lobby: most park near the door)
         int best = -1; float bd = 1e30f;
         const glm::vec3 lobby = setup.walk.empty() ? glm::vec3(0.0f) : setup.walk.back();
         std::vector<int> free_b;
         for (size_t b = 0; b < bay_user.size(); ++b)
-            if (bay_user[b] == -1 && setup.bays[b].home == home && (look < 0 || bay_fits(int(b), uint8_t(look))) && (!unseen || !seen(setup.bays[b].p, kWatch))) free_b.push_back(int(b));
+            if (bay_user[b] == -1 && setup.bays[b].home == home && (home >= 0 || setup.bays[b].work == work) && (look < 0 || bay_fits(int(b), uint8_t(look))) && (!unseen || !seen(setup.bays[b].p, kWatch))) free_b.push_back(int(b));
         if (free_b.empty()) return -1;
         // (2026-12-01, the stuck log: a car turning into a bay between two parked ones swept them - the tower's aisles are
         //  5.5 m wide, the bays 2.5 m: the guard held it there. So a bay with NOBODY either side of it is taken while there
@@ -966,7 +986,7 @@ struct Commute::Impl {
         }
         for (int k = 0; k < 3; ++k) {
             const int b = free_b[size_t(rng.pick(int(free_b.size())))];
-            const float d = glm::distance(setup.bays[size_t(b)].p, home >= 0 && !bay_geo[size_t(b)].walk.empty() ? bay_geo[size_t(b)].walk.back() : lobby);
+            const float d = glm::distance(setup.bays[size_t(b)].p, (home >= 0 || work > 0) && !bay_geo[size_t(b)].walk.empty() ? bay_geo[size_t(b)].walk.back() : lobby);
             if (d < bd) { bd = d; best = b; }
         }
         return best;
@@ -987,8 +1007,15 @@ struct Commute::Impl {
         for (size_t i = 1; i < c.walk.size(); ++i) c.walk_len += glm::distance(c.walk[i - 1], c.walk[i]);
         c.p_pos = c.walk.front(); c.p_hidden = false; c.p_in_car = false;
     }
+    // (A ZEBRA - npc/crossing.h: he asks before he steps off the kerb, waits there when it is not his, and crosses briskly)
     bool walk_on(Car& c, float dt) {
-        const float v = c.scared > 0.0f ? 4.2f : 1.35f;      // (frightened: it runs the rest of the way)
+        const bool zebra = crossings && crossings->on_road(c.p_pos);
+        const float v = c.scared > 0.0f ? 4.2f : zebra ? kCxWalk : 1.35f;      // (frightened: it runs the rest of the way)
+        if (crossings && c.scared <= 0.0f && c.walk.size() >= 2) {
+            float d = c.walk_s + std::max(v * dt, 0.35f); glm::vec3 np = c.walk.back();
+            for (size_t i = 1; i < c.walk.size(); ++i) { const float l = glm::distance(c.walk[i - 1], c.walk[i]); if (d <= l) { np = glm::mix(c.walk[i - 1], c.walk[i], d / std::max(l, 1e-4f)); break; } d -= l; }
+            if (!crossings->may_step(0x20000u + uint32_t(&c - cars.data()), c.p_pos - glm::vec3(-fwd_of(c.p_yaw).y, 0.0f, fwd_of(c.p_yaw).x) * c.p_side, np)) { c.p_v = 0.0f; return false; }
+        }
         c.scared = std::max(0.0f, c.scared - dt);
         c.walk_s += v * dt; c.p_v = v;
         float d = c.walk_s;
@@ -1019,7 +1046,7 @@ struct Commute::Impl {
         std::vector<const VBox*> nb;
         space->around(glm::vec2(raw.x, raw.z), 11.0f, nb);
         auto in_one = [&](glm::vec3 p, const VBox* o) { return vs_gap(vs_box(0, p, c.p_yaw, 0.22f, 0.22f), *o) < ((o->flags & kVsParked) ? -0.04f : 0.05f); };
-        auto clear_at = [&](glm::vec3 p) { for (const VBox* o : nb) if (!(o->flags & kVsPerson) && o->key != key_of(c) && in_one(p, o)) return false; return true; };
+        auto clear_at = [&](glm::vec3 p) { for (const VBox* o : nb) if (!(o->flags & kVsPerson) && vs_sys(o->key) != VSys::None && o->key != key_of(c) && in_one(p, o)) return false; return true; };      // (VSys::None: a bar that holds cars - a red light's, a zebra's: nothing to somebody on foot)
         // (the side he wants: the nearest to his line that is clear - kept to the side he took)
         float want = 0.0f;
         if (!clear_at(raw)) {
@@ -1033,7 +1060,7 @@ struct Commute::Impl {
         c.p_side = side0 + std::clamp(want - side0, -1.5f * dt, 1.5f * dt);
         c.p_pos = raw + glm::vec3(wr.x, 0.0f, wr.y) * c.p_side;
         for (const VBox* o : nb) {
-            if ((o->flags & kVsPerson) || o->key == key_of(c) || !in_one(c.p_pos, o)) continue;
+            if ((o->flags & kVsPerson) || vs_sys(o->key) == VSys::None || o->key == key_of(c) || !in_one(c.p_pos, o)) continue;
             if (vs_gap(vs_box(0, c.p_pos, c.p_yaw, 0.22f, 0.22f), *o) < vs_gap(vs_box(0, p0, y0, 0.22f, 0.22f), *o) - 1e-4f) {      // (only deeper into it: out of one is no harm)
                 c.walk_s = s0; c.scared = sc0; c.p_yaw = y0; c.p_v = 0.0f;
                 c.p_side = side0 + std::clamp(want - side0, -1.5f * dt, 1.5f * dt);      // (stood on his line: a step to the side at least)
@@ -1043,7 +1070,7 @@ struct Commute::Impl {
                 //  its bumper: he stood, the car stood, the aisle behind it filled up.)
                 bool deeper = false;
                 for (const VBox* q : nb) {
-                    if ((q->flags & kVsPerson) || q->key == key_of(c) || !in_one(c.p_pos, q)) continue;
+                    if ((q->flags & kVsPerson) || vs_sys(q->key) == VSys::None || q->key == key_of(c) || !in_one(c.p_pos, q)) continue;
                     if (vs_gap(vs_box(0, c.p_pos, c.p_yaw, 0.22f, 0.22f), *q) < vs_gap(vs_box(0, p0, y0, 0.22f, 0.22f), *q) - 1e-4f) { deeper = true; break; }
                 }
                 if (deeper) { c.p_side = side0; c.p_pos = p0; }
@@ -1101,6 +1128,12 @@ struct Commute::Impl {
             Car& c = cars[size_t(k)];
             float r = rng.uni() * share; c.home = 0;
             for (size_t h = 0; h < setup.homes.size(); ++h) { r -= std::max(setup.homes[h].share, 0.0f); if (r <= 0.0f) { c.home = int(h); break; } }
+            c.work = 0;
+            if (setup.work_share.size() > 1) {
+                float tot = 0.0f; for (size_t w = 0; w < setup.work_share.size() && w < 4; ++w) if (w == 0 || work_bays[w] > 0) tot += setup.work_share[w];
+                float wr = rng.uni() * tot;
+                for (size_t w = 0; w < setup.work_share.size() && w < 4; ++w) { if (w > 0 && work_bays[w] <= 0) continue; wr -= setup.work_share[w]; if (wr <= 0.0f) { c.work = int(w); break; } }
+            }
             int kind = car_kind_pick(rng.uni());
             if (kind == kTruck) kind = kSaloon;                   // (not into a bay)
             c.look = car_look(kind, uint8_t(rng.pick(256)));
@@ -1109,11 +1142,11 @@ struct Commute::Impl {
             c.factor = rng.range(0.86f, 1.06f); c.gap_t = rng.range(1.2f, 1.8f);
             const float roll = rng.uni();
             if (roll < 0.38f) {                                   // at work, the car in its bay
-                c.bay = pick_bay(c.look);
+                c.bay = pick_bay(c.look, -1, false, c.work);
                 if (c.bay < 0) { go_home(c, false); continue; }
                 bay_user[size_t(c.bay)] = k;
                 c.present = true; park_at_bay(c);
-                c.phase = Inside; c.timer = rng.range(0.0f, work_stay()); c.p_hidden = true;
+                c.phase = Inside; c.timer = rng.range(0.0f, work_stay() * (c.work > 0 ? 0.4f : 1.0f)); c.p_hidden = true;
             } else if (roll < 0.62f) {
                 go_home(c, false); c.timer = rng.range(0.0f, c.timer * 0.6f);
                 // (home has a car park of its own: half of those at home have their car standing there)
@@ -1122,12 +1155,12 @@ struct Commute::Impl {
                     if (hb >= 0) { c.bay = hb; bay_user[size_t(hb)] = k; c.present = true; park_at_bay(c); }
                 }
             } else {                                              // on the way, somewhere along its route
-                c.bay = pick_bay(c.look);
+                c.bay = pick_bay(c.look, -1, false, c.work);
                 if (c.bay < 0) { go_home(c, false); continue; }
                 bay_user[size_t(c.bay)] = k;
                 const bool to_work = roll < 0.81f;
                 const int hb = !to_work && has_own_park(c.home) ? pick_bay(c.look, c.home) : -1;
-                auto P = to_work ? path_to_bay(c, c.bay) : hb >= 0 ? path_to_bay(c, hb, bay_geo[size_t(c.bay)].u_out, setup.bays[size_t(c.bay)].aisle + 2) : path_home(c, c.bay);
+                auto P = to_work ? path_to_bay(c, c.bay) : hb >= 0 ? path_to_bay(c, hb, bay_geo[size_t(c.bay)].u_out, out_lane(c.bay)) : path_home(c, c.bay);
                 if (!P) { go_home(c, false); continue; }
                 if (hb >= 0) { bay_user[size_t(c.bay)] = -1; c.bay = hb; bay_user[size_t(hb)] = k; }
                 // (not on top of a car put there already: further back along the way)
@@ -1317,7 +1350,7 @@ struct Commute::Impl {
             if (!np) { np = home_way(); bay = -1; }
             what = "another way home";
             if (!np) {
-                const int b = pick_bay(c.look);
+                const int b = pick_bay(c.look, -1, false, c.work);
                 if (b >= 0) { np = path_to_bay(c, b, ou, ol); ph = ToWork; bay = b; what = "back to work"; }
             }
         }
@@ -3024,7 +3057,7 @@ struct Commute::Impl {
                 c.timer -= dt;
                 if (c.timer > 0.0f) break;
                 if (c.present && home_bay(c.bay)) {              // (still there: he comes out of his door to it)
-                    if (pick_bay(c.look) < 0) { c.timer = 30.0f; break; }
+                    if (pick_bay(c.look, -1, false, c.work) < 0) { c.timer = 30.0f; break; }
                     c.phase = WalkOut; begin_walk(c, false); publish_person(c);
                     break;
                 }
@@ -3041,7 +3074,7 @@ struct Commute::Impl {
                                               kCarKind[car_kind(c.look)].half_l, kCarKind[car_kind(c.look)].half_w), 1.0f);
                 }
                 if (!free) { c.timer = 5.0f; break; }
-                const int bay = pick_bay(c.look);
+                const int bay = pick_bay(c.look, -1, false, c.work);
                 if (bay < 0) { c.timer = 30.0f; break; }
                 c.bay = bay;
                 auto P = path_to_bay(c, bay);
@@ -3102,7 +3135,7 @@ struct Commute::Impl {
                 if (c.pdead) { c.phase = Inside; c.timer = 1e9f; break; }
                 if (walk_on_clear(c, dt)) {
                     if (home_bay(c.bay)) { c.phase = Home; c.timer = home_stay(); ++n_trips; }      // (in at his own door: home - the car stays in its bay while seen; a trip done)
-                    else { c.phase = Inside; c.timer = work_stay(); }
+                    else { c.phase = Inside; c.timer = work_stay() * (c.work > 0 ? 0.4f : 1.0f); }      // (a visit to the shops is shorter than a day's work)
                     c.p_hidden = true;
                 }
                 publish_person(c);             // (at once: a car stepped after him in this step sees where he is)
@@ -3140,10 +3173,10 @@ struct Commute::Impl {
                     //  within 11 m: the next waits in its bay until the one before has gone off along the aisle.)
                     if (backing_near(c)) break;
                     if (home_bay(c.bay)) {       // (he leaves home from its own car park: to work)
-                        const int tb = pick_bay(c.look);
+                        const int tb = pick_bay(c.look, -1, false, c.work);
                         if (tb < 0) { c.timer = 30.0f; break; }
                         auto out = path_out_of_bay(c.bay);
-                        auto to = path_to_bay(c, tb, bay_geo[size_t(c.bay)].u_out, setup.bays[size_t(c.bay)].aisle + 2);
+                        auto to = path_to_bay(c, tb, bay_geo[size_t(c.bay)].u_out, out_lane(c.bay));
                         if ((!out || !to) && !blocks.empty()) { c.timer = 20.0f; break; }
                         if (!out || !to) { ++n_fail; go_home(c, false); break; }
                         bay_user[size_t(tb)] = k; c.bay2 = tb;
@@ -3154,7 +3187,7 @@ struct Commute::Impl {
                     // THE TASK: home. The whole way is planned now: out of the bay, and the route.
                     auto out = path_out_of_bay(c.bay);
                     const int hb = has_own_park(c.home) ? pick_bay(c.look, c.home) : -1;      // (home's own car park, when it has a bay free)
-                    auto home = hb >= 0 ? path_to_bay(c, hb, bay_geo[size_t(c.bay)].u_out, setup.bays[size_t(c.bay)].aisle + 2) : nullptr;
+                    auto home = hb >= 0 ? path_to_bay(c, hb, bay_geo[size_t(c.bay)].u_out, out_lane(c.bay)) : nullptr;
                     const bool own = home != nullptr;
                     if (!own) home = path_home(c, c.bay);
                     // (the way home is closed: he waits in his car where he is and looks again - not put home)
@@ -3191,6 +3224,7 @@ bool Commute::shown(int k, int& every) const {
 }
 void Commute::set_solid(std::function<bool(glm::vec3 p, float r)> solid) { d_->solid = std::move(solid); }
 void Commute::set_centre(TrafficCentre* centre) { d_->centre = centre; }
+void Commute::set_crossings(Crossings* crossings) { d_->crossings = crossings; }
 void Commute::set_planner(Manoeuvre* planner) { d_->man = planner; }
 void Commute::set_land(const PlanLand& land) { d_->land = land; }
 int  Commute::roads_closed() const { int n = 0; for (const auto& b : d_->blocks) if (!b.soft) ++n; return n; }

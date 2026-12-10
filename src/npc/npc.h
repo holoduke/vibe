@@ -217,7 +217,13 @@ struct CommuteSetup {
     // walks to his door (`walk` >= 0: the line walks[walk], ending inside the door; -1: `walk` above) and is home;
     // his car stands there until nobody sees it, then it is gone. He leaves home the same way round: out of the
     // door to a car standing in a free bay (put there unseen) - or, when none can be, from the garage as before.
-    struct Bay { glm::vec3 p{0.0f}; float yaw = 0.0f; int aisle = -1; int home = -1; int walk = -1; };
+    // ANOTHER PLACE TO GO (2026-12-10, the shopping centre): `work` 0 is the tower, 1 the shopping centre - a commuter
+    // is given one of them for good (work_share: how many of every hundred go to each; a place without bays gets nobody)
+    // and parks only in its bays. `aisle_out`: the lane he backs out onto and leaves by when it is not the aisle he came in
+    // by (a dead-end aisle with a lane each way). `via_aisle`: with a walk of his own he still goes from his door to the
+    // aisle and along it to that walk (the tower's way), not straight to its nearest point (a footpath behind the rows).
+    struct Bay { glm::vec3 p{0.0f}; float yaw = 0.0f; int aisle = -1; int home = -1; int walk = -1; int aisle_out = -1; int work = 0; bool via_aisle = false; };
+    std::vector<float>     work_share;
     std::vector<Bay>       bays;
     std::vector<glm::vec3> walk;
     std::vector<std::vector<glm::vec3>> walks;
@@ -281,6 +287,11 @@ public:
     // `bays`: per place, how far its kerb stands back from where it would at the lane's edge - a bus bay that deep
     // (0 or missing: none): the bus pulls into it, stands out of the lane, and lets the lane's traffic by before it leaves.
     void set_bus(std::vector<glm::vec3> stops, std::vector<glm::vec3> dests, int buses, std::vector<float> bays = {});
+    // THE WAY BETWEEN A PLACE'S STOPS AND WHERE ITS RIDERS GO (2026-12-10, the shopping centre's stop: 235 m of pavement and
+    // two zebras from its doors): lines of points, each from beside one of the place's two stops to the destination. A
+    // rider who got out walks the line that begins nearest his stop, and back along the one that ends nearest the stop he
+    // leaves from. `inside`: at its end he is indoors (not in the world) for his stay. Without it: straight there, as before.
+    void set_bus_routes(int place, std::vector<std::vector<glm::vec3>> routes, bool inside);
     // A stop as it was laid out (after populate): the middle of its kerb edge on the verge and
     // the yaw of the road's direction there. False: no such stop.
     bool bus_stop(int i, glm::vec3& kerb, float& yaw) const;
@@ -438,6 +449,9 @@ public:
     void set_land(const struct PlanLand& land);
     // The traffic centre that is told of closed roads (Commute::set_centre), and how many are closed now.
     void set_traffic_centre(class TrafficCentre* centre);
+    // THE CROSSINGS (npc/crossing.h; null: none): whoever walks asks them before he steps off a kerb on to a zebra, and
+    // crosses briskly once he is let (the people of the sites, the bus's riders, the commuters' drivers).
+    void set_crossings(class Crossings* crossings);
     int  roads_closed() const;
     // Tests: every police car's siren on (and it stays on), or off.
     void set_sirens(bool on);
