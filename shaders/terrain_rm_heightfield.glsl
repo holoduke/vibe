@@ -628,7 +628,10 @@ float raymarch(vec3 ro, vec3 rd, float t_max, float t_start) {
     // every step, is large. The setting's count is for a factor of 0.55; a smaller factor
     // gets proportionally more (rm_step_budget). Only rays that need them walk them.
     int kSteps = int(pc.tex_params.x * rm_step_budget(kStep));
-    bool relax = pc.grass_params.y > 0.5;
+    // (negative: from the air this place carries the baked ground's distance, negated - world_render.cpp - and read as
+    //  the flag it switched the relaxation OFF for the whole march above 260 m, the very view the bake is to make
+    //  cheaper. The setting is on unless a test turns it off: negative counts as on.)
+    bool relax = pc.grass_params.y > 0.5 || pc.grass_params.y < 0.0;
     // Tiny initial offset; max half-cell so the surface hit shifts
     // sub-pixel only.
     t += jitter * 0.5;

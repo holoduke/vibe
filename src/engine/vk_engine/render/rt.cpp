@@ -1099,7 +1099,11 @@ void VulkanEngine::rebuild_tlas(VkCommandBuffer cmd) {
         inst.accelerationStructureReference = blas_ref;
         dst[n] = inst;
 
-        ref_hash = ref_hash * 0x100000001B3ULL ^ uint64_t(blas_ref);
+        // (a person's traced copy - sbt_off 1 - is built into another frame slot's structure every frame (body_rt.cpp:
+        //  body_rt_[frame % kFrameOverlap]): its address alternates, and hashed as it is the references "changed" every
+        //  frame - with one body near, the whole TLAS was BUILT every frame instead of refitted 29 in 30. A refit may
+        //  point an instance at another structure; the slot counts as the same.)
+        ref_hash = ref_hash * 0x100000001B3ULL ^ (sbt_off == 1u ? 0xB0D1ULL : uint64_t(blas_ref));
         tlas_dyn_mats_.push_back(glm::vec4(glm::vec3(color), full_emissive ? 1.0f : 0.0f));
         tlas_dyn_mats_.push_back(glm::vec4(emissive, 0.0f));
         tlas_dyn_mats_.push_back(tex_params);
