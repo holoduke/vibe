@@ -55,6 +55,7 @@
 #include "engine/gltf_loader.h"
 #include "engine/loader.h"
 #include "engine/cpu_prof.h"
+#include "engine/thread_prio.h"
 #include "engine/log.h"
 #include "engine/texture.h"
 #include "engine/window.h"
@@ -569,6 +570,12 @@ void VulkanEngine::run(const RunOptions& opts) {
         if (up > 3.0f) fly_mode_ = true;
     }
 
+    // THE FRAME THREAD KEEPS ITS CORE (2026-12-10, engine/thread_prio.h): one step above normal priority. At normal
+    // priority, with a build running beside the game, it was taken off its core in the middle of a frame for a time
+    // slice or more - 20 - 60 ms in whatever section it was in (`tlas`, the people's poses, the culls: the longer a
+    // section runs, the more often it was the one). It waits for the screen and the GPU every frame, so nothing starves.
+    { static const bool normal = std::getenv("VIBE_FRAME_NORMAL_PRIORITY") != nullptr;      // VIBE_FRAME_NORMAL_PRIORITY=1: the frame thread at normal priority, as before 2026-12-10 (to compare)
+      if (!normal) thread_prio::above_normal(); }
     while (!window_->should_close()) {
         // (the whole iteration is inside the try below - the resize, the upkeep and ImGui threw past
         //  it before: out of run() with no fault dump and no exit watchdog)

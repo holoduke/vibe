@@ -157,6 +157,8 @@ add_executable(vibe_tests
     ${CMAKE_SOURCE_DIR}/src/engine/water_course.cpp
     ${CMAKE_SOURCE_DIR}/src/engine/log.cpp
     ${CMAKE_SOURCE_DIR}/src/engine/jobs.cpp
+    ${CMAKE_SOURCE_DIR}/src/engine/thread_prio.cpp
+    ${CMAKE_SOURCE_DIR}/src/engine/cpu_prof.cpp
     ${CMAKE_SOURCE_DIR}/src/engine/garden.cpp
     ${CMAKE_SOURCE_DIR}/src/engine/eztree.cpp
     ${CMAKE_SOURCE_DIR}/src/engine/physics_world.cpp      # (the static cells with a real Jolt world: test_static_remove.cpp)

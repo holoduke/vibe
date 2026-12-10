@@ -707,6 +707,7 @@ add_library(vibe_engine STATIC
     src/engine/vk_engine/ui/ui_gamehud.cpp
     src/engine/cpu_prof.cpp
     src/engine/jobs.cpp
+    src/engine/thread_prio.cpp
     src/engine/vk_engine/render/dlss.cpp
     src/engine/vk_engine/render/bloom.cpp
     src/engine/vk_engine/render/taa.cpp

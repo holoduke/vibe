@@ -8,6 +8,7 @@
 #include "engine/veg_lod.h"
 #include "engine/vk_engine/internal.h"
 #include "engine/cpu_prof.h"
+#include "engine/thread_prio.h"
 #include "engine/terrain.h"
 #include "engine/vk_engine/state/jeep.h"      // (the NPC cars that stand: JeepState - below)
 
@@ -885,6 +886,7 @@ void VulkanEngine::bake_static_brushes() {
 
 void VulkanEngine::rebuild_tlas(VkCommandBuffer cmd) {
     if (!rt_initialized_) return;
+    thread_prio::Watch off_cpu("tlas");
     // The soldiers near the camera: skinned and rebuilt every frame (body_rt.cpp).
     { CPU_SCOPE("+tlas-body"); record_body_rt(cmd); }
 
@@ -1388,6 +1390,7 @@ void VulkanEngine::rebuild_tlas(VkCommandBuffer cmd) {
     static std::vector<const CastleMeshGpu*> parts_f;
     parts_f.clear();
     CPU_SCOPE("+tlas-parts");      // (to the end of the function: the mesh parts, objects, the build)
+    cpuprof::Lap tp_lap;           // (its steps: +tp-pick which parts, +tp-write their instances, +tp-rest the others and the upload)
     {
         const glm::vec3 eye = player_.eye_position();
         for (const CastleMeshGpu* gp : mesh_parts_now()) {
@@ -1437,6 +1440,7 @@ void VulkanEngine::rebuild_tlas(VkCommandBuffer cmd) {
                        static_n, uint32_t(veg_tlas_inst_.size()), n, parts_pick.size(), cand, room, tlas_max_instances_);
     }
     const uint32_t n_before_parts = n;       // (VIBE_CHECK_TLAS)
+    CPU_LAP(tp_lap, "+tp-pick");
     for (const CastleMeshGpu* gp : parts_pick) {       // (home's, and the site's where the engine is at one)
         const CastleMeshGpu& g = *gp;
         if (!g.blas_addr || gpu_async_as_pending((uint64_t)g.blas)) continue;      // (still being built on the graphics queue: mesh.h)
@@ -1480,6 +1484,7 @@ void VulkanEngine::rebuild_tlas(VkCommandBuffer cmd) {
         const glm::vec4 otex = tex_on ? glm::vec4(float(g.tex_albedo), float(g.tex_normal), g.triplanar ? g.uv_scale : 0.55f, 0.0f) : kNoTex;
         write_instance(od.xf, od.xf, glm::vec4(tex_on ? g.tint : g.fallback, 1.0f), glm::vec3(0.0f), false, g.blas_addr, otex, far_mask(0xFFu, od.lo, od.hi));
     }
+    CPU_LAP(tp_lap, "+tp-write");
     { static const bool lg = std::getenv("VIBE_LOG_TLAS") != nullptr;
       if (lg && frame_number_ % 120 == 0)
           log::infof("[rt] far mask%s: %u instances out of the GI / reflection masks (beyond %.0f m, diagonal under %.1f m)",
@@ -1595,6 +1600,7 @@ void VulkanEngine::rebuild_tlas(VkCommandBuffer cmd) {
     VkAccelerationStructureBuildRangeInfoKHR range{};
     range.primitiveCount = n;
     const VkAccelerationStructureBuildRangeInfoKHR* p_range = &range;
+    CPU_LAP(tp_lap, "+tp-rest");
     { CPU_SCOPE("+tlas-cmd"); g_rt.cmd_build_as(cmd, 1, &bgi, &p_range); }
 
     last_tlas_n_ = n;
