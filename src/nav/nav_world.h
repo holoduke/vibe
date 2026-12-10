@@ -52,6 +52,7 @@ struct Stats {
     int tiles_built = 0; float tile_ms_mean = 0.0f, tile_ms_max = 0.0f;
     int paths = 0, paths_unmeshed = 0, paths_partial = 0;
     int cover_mesh = 0, cover_fallback = 0;    // cover_candidates answered from the navmesh's cover / by the fallback (game thread, since the start)
+    int crossings = 0, crossings_whole = 0;    // paths from one mesh to another (a package's edge): all, and those one path of the world's mesh answered
     float path_us_mean = 0.0f;
     float busy = 0.0f;                         // the nav thread's share of the last second spent working (0..1)
     size_t bytes = 0;                          // the meshes' tiles and cover
@@ -182,6 +183,7 @@ private:
     double busy_s_ = 0.0, busy_window_t_ = 0.0, dbg_t_ = 0.0;
     float tile_ms_sum_ = 0.0f; int tile_n_ = 0; float tile_ms_max_ = 0.0f;
     double path_us_sum_ = 0.0; int path_n_ = 0, path_unmeshed_ = 0, path_partial_ = 0;
+    int cross_n_ = 0, cross_whole_n_ = 0;
 
     // ---- the game thread's own
     npc::NavQuery* fallback_ = nullptr;

@@ -11128,8 +11128,12 @@ avoidance - two who meet head on pass (0.71 m apart at the closest, radii 0.68),
 - crowd avoidance: 31 walkers in the crowd, 4 - 12 us a step of the NPC world for all of them (0.5 - 0.8 us a velocity);
 - the game thread's nav: 0.05 - 0.08 ms a frame (worst 0.33); the nav thread 1 - 2 % busy; 56 walks by the mesh in two
   minutes, none late, 12 by the graph (no mesh at their ends);
-- NOT SEEN in that run: the station and the guard's fight - VIBE_TEST_HOLD pinned the player at the beach, so the tour
-  never left it (fixed: the hold is off with VIBE_NAV_TOUR). Cover from the mesh in a fight: only the round-1 run.
+- the corrected run (the station at 14:00, then a 4-star fight at the power station's gate; pictures
+  `build/trshot/nav2_station.png`, `nav2_guard_cover.png`): the station's walkers 25 walks by the mesh, none late, none
+  without a way, 18 in the crowd; two walks crossed the package's edge (both by the package's leg and the world's leg, no
+  failure); in the fight the soldiers asked cover 44 times, every time answered from the navmesh (0 by the fallback), and
+  went to it by mesh paths; the game thread's nav 0.06 - 0.09 ms a frame (worst 0.84 at the teleport).
+  (The first run stayed at the beach: VIBE_TEST_HOLD pinned the player - the hold is off with VIBE_NAV_TOUR since.)
 
 **Measured** (2026-12-10, RTX 4080 PC, 1280 x 720, the mall and the open land west of it, `VIBE_NAV_DEBUG=1`; pictures
 `build/trshot/nav_mall_shops.png`, `nav_mall_atrium.png`, `nav_carpark_obstacles.png`, `nav_open_ground_road.png`):

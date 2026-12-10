@@ -499,7 +499,8 @@ NavWorld::Answer NavWorld::solve(glm::vec3 a, glm::vec3 b) {
         if (last == PathStatus::Partial) { ++path_partial_; A.pts = std::move(part); }
         return A;
     }
-    if (world_whole()) return A;
+    if (pa != pb) ++cross_n_;                                                 // (a package's edge between the two ends)
+    if (world_whole()) { if (pa != pb) ++cross_whole_n_; return A; }
     glm::vec3 cur = a;
     if (pa >= 0) {
         // out of the package toward b: as far as its mesh goes that way
@@ -615,7 +616,7 @@ void NavWorld::publish() {
     stats_.tiles_built = tile_n_;
     stats_.tile_ms_mean = tile_n_ ? tile_ms_sum_ / float(tile_n_) : 0.0f;
     stats_.tile_ms_max = tile_ms_max_;
-    stats_.paths = path_n_; stats_.paths_unmeshed = path_unmeshed_; stats_.paths_partial = path_partial_;
+    stats_.paths = path_n_; stats_.paths_unmeshed = path_unmeshed_; stats_.paths_partial = path_partial_; stats_.crossings = cross_n_; stats_.crossings_whole = cross_whole_n_;
     stats_.path_us_mean = path_n_ ? float(path_us_sum_ / path_n_) : 0.0f;
     stats_.bytes = bytes;
 }
