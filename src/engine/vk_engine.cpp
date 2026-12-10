@@ -614,7 +614,7 @@ void VulkanEngine::run(const RunOptions& opts) {
         float hz_ms[6] = {};
         const float hz_frame_ms = frame_dt * 1000.0f;
         if (static FILE* fms = std::getenv("VIBE_LOG_FRAME_MS") ? std::fopen(std::getenv("VIBE_LOG_FRAME_MS"), "w") : nullptr; fms)      // VIBE_LOG_FRAME_MS=<file>: every frame's number, wall time (ms) and the eye's height, a line each (a frame-time trace; use it with VIBE_TEST_REALTIME)
-            std::fprintf(fms, "%llu %.3f %.1f\n", static_cast<unsigned long long>(frame_number_), double(hz_frame_ms), double(player_.position.y)), std::fflush(fms);
+            std::fprintf(fms, "%llu %.3f %.1f\n", static_cast<unsigned long long>(frame_number_), double(hz_frame_ms), double(current_frame_view_.eye_pos.y)), std::fflush(fms);
         // (a hitch is a frame much longer than the ones around it - not every frame of a scene
         // that runs under 36 fps, which filled the log with thousands of these - and at most
         // two lines a second)

@@ -180,7 +180,10 @@ void VulkanEngine::pilot_tick(InputFrame& in, float dt) {
         const bool ok = pilot_use();
         if (ok && t_auto == 3) if (SpacejetFlight* af = pilot_plane()) {
             const float mx = 0.5f * (airfield::kRwyX0 + airfield::kRwyX1);
-            af->fm.pos = af->pos = glm::vec3(mx, car_ground(mx, airfield::kRwyZ) + 300.0f, airfield::kRwyZ);
+            // (VIBE_TEST_PILOT_CLIMB: at its first height, over the sea level's datum - see below)
+            const char* tcl = std::getenv("VIBE_TEST_PILOT_CLIMB");
+            const float y0 = tcl ? float(std::atof(tcl)) : car_ground(mx, airfield::kRwyZ) + 300.0f;
+            af->fm.pos = af->pos = glm::vec3(mx, y0, airfield::kRwyZ);
             af->fm.fwd = af->fwd = glm::vec3(1.0f, 0.0f, 0.0f); af->fm.up = af->up = glm::vec3(0.0f, 1.0f, 0.0f);
             af->fm.vel = af->fm.fwd * 90.0f; af->fm.on_ground = false;
             pilot_throttle_ = 0.8f; pilot_gear_ = false;
@@ -255,6 +258,22 @@ void VulkanEngine::pilot_tick(InputFrame& in, float dt) {
         c.pitch = f->fm.on_ground ? (sp > 1.15f * flight::stall_speed(flight::Airframe{}) ? 0.55f : 0.0f) : (h < 150.0f ? 0.25f : -0.1f * std::asin(glm::clamp(f->fm.fwd.y, -1.0f, 1.0f)) * 10.0f);
         if (h > 30.0f) pilot_gear_ = c.gear_down = false;
         if (!f->fm.on_ground && ta == 2) c.yaw = 0.0f;
+    }
+    // VIBE_TEST_PILOT_CLIMB=<y0>,<y1>,<frames>: with VIBE_TEST_PILOT=<frame>,3 the aircraft starts at height y0 (world y)
+    // and the test autopilot climbs it evenly to y1 over that many frames at about 90 m/s, wings level (timing flights
+    // through a band of heights, 2026-12-10)
+    if (static const char* tcl = std::getenv("VIBE_TEST_PILOT_CLIMB"); tcl && t_auto == 3 && t_at >= 0) {      // VIBE_TEST_PILOT_CLIMB=<y0>,<y1>,<frames>: with VIBE_TEST_PILOT=<f>,3 the test autopilot climbs evenly from y0 to y1 at ~90 m/s
+        static const glm::vec3 cl = [] { glm::vec3 v(100.0f, 500.0f, 6000.0f); std::sscanf(std::getenv("VIBE_TEST_PILOT_CLIMB"), "%f,%f,%f", &v.x, &v.y, &v.z); return v; }();
+        const float fr = std::max(cl.z, 1.0f);
+        const float k = glm::clamp((float(frame_number_) - float(t_at)) / fr, 0.0f, 1.0f);
+        const float sp = std::max(glm::length(f->fm.vel), 1.0f);
+        const float want_vy = (k < 1.0f ? (cl.y - cl.x) / fr * 60.0f : 0.0f) + 0.5f * (glm::mix(cl.x, cl.y, k) - f->fm.pos.y);
+        const float gamma_want = std::asin(glm::clamp(want_vy / sp, -0.3f, 0.3f));
+        const float gamma = std::asin(glm::clamp(f->fm.vel.y / sp, -1.0f, 1.0f));
+        c.pitch = glm::clamp(3.0f * (gamma_want - gamma), -0.6f, 0.6f);
+        c.roll = 0.0f; c.yaw = 0.0f; c.afterburner = false; c.brake = 0.0f;
+        c.throttle = pilot_throttle_ = glm::clamp(0.7f + 0.05f * (90.0f - sp), 0.2f, 1.0f);
+        pilot_gear_ = c.gear_down = false;
     }
     // VIBE_TEST_PILOT_ROLL=<frame>,<stick>,<frames>: from that frame the roll stick is held that far over (-1 .. 1) for that many frames -
     // a roll flown under the test autopilot (video captures of the flown aircraft)
