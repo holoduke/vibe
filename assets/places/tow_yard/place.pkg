@@ -17,3 +17,5 @@ material post -2 0.42 0.43 0.45
 material gatepaint -1 0.80 0.58 0.06
 material sign_b -1 0.04 0.12 0.36
 material letters -1 0.92 0.92 0.90
+# The navmesh people walk on (vibe_navbake, src/nav/nav_file.h): baked from the colliders above, in the place's frame.
+navmesh tow_yard.navtiles

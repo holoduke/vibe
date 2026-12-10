@@ -30,3 +30,5 @@ material g_paver         41 1.00 1.00 1.00 tile 1.8
 material g_line          -1 0.82 0.82 0.80
 material g_chrome        -2 0.82 0.83 0.85
 material g_seat          50 0.92 0.07 0.06 tile 0.5 own 0.035 0.003 0.003
+# The navmesh people walk on (vibe_navbake, src/nav/nav_file.h): baked from the colliders above, in the place's frame.
+navmesh houses.navtiles

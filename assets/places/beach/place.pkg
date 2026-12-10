@@ -110,3 +110,5 @@ material p_navy      -1 0.03 0.06 0.18
 material p_pink      -1 0.82 0.25 0.38
 material p_grey      -1 0.30 0.31 0.32
 material p_black     -1 0.022 0.022 0.025
+# The navmesh people walk on (vibe_navbake, src/nav/nav_file.h): baked from the colliders above, in the place's frame.
+navmesh beach.navtiles

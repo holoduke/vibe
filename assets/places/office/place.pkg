@@ -32,3 +32,5 @@ material o_rug           29 0.95 0.88 0.80 tile 0.9
 material o_soil          -1 0.050 0.038 0.028
 material o_light         -1 1.0 0.95 0.84 glow 2.8 2.55 2.1 day
 material o_screen        36 1.25 1.25 1.25 glow 0.0 0.0 0.0 day
+# The navmesh people walk on (vibe_navbake, src/nav/nav_file.h): baked from the colliders above, in the place's frame.
+navmesh office.navtiles

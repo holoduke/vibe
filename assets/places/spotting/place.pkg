@@ -43,3 +43,5 @@ material bin -1 0.10 0.22 0.14
 material orange -1 0.90 0.32 0.04
 material glow -1 1.0 0.88 0.62 glow 1.0 0.80 0.48
 material worktop -1 0.62 0.62 0.60
+# The navmesh people walk on (vibe_navbake, src/nav/nav_file.h): baked from the colliders above, in the place's frame.
+navmesh spotting.navtiles

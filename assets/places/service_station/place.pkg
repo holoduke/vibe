@@ -74,3 +74,5 @@ material g_table         -1 0.78 0.76 0.70 own 0.04 0.04 0.035
 material g_seat          50 0.92 0.07 0.06 tile 0.5 own 0.035 0.003 0.003
 material g_soil          -1 0.050 0.038 0.028
 material g_fridge        -1 0.92 0.95 1.0 own 0.55 0.60 0.66
+# The navmesh people walk on (vibe_navbake, src/nav/nav_file.h): baked from the colliders above, in the place's frame.
+navmesh service_station.navtiles

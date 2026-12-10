@@ -36,3 +36,5 @@ material g_t_leather     -1 0.085 0.050 0.030 own 0.006 0.004 0.002
 material g_light         -1 1.0 0.97 0.90 glow 2.6 2.5 2.25 day
 material g_lcd           -1 0.5 0.8 1.0 glow 0.28 0.55 0.75 day
 material g_neon_r        -1 1.0 0.12 0.08 glow 3.2 0.22 0.12 day
+# The navmesh people walk on (vibe_navbake, src/nav/nav_file.h): baked from the colliders above, in the place's frame.
+navmesh tower.navtiles

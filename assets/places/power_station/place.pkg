@@ -65,3 +65,5 @@ material p_foam         -1 0.62 0.72 0.72
 material p_lamp_w       -1 1.0 0.97 0.90 glow 3.4 3.3 3.0 night lamp 4 4
 material p_lamp_r       -1 1.0 0.10 0.06 glow 3.4 0.30 0.20 day point 0.6
 material p_lamp_a       -1 1.0 0.55 0.05 glow 3.0 1.6 0.15 day
+# The navmesh people walk on (vibe_navbake, src/nav/nav_file.h): baked from the colliders above, in the place's frame.
+navmesh power_station.navtiles

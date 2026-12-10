@@ -48,3 +48,5 @@ material g_glass         -3 0.055 0.085 0.095
 material g_p_red         -1 0.66 0.05 0.04 own 0.02 0.0 0.0
 material g_p_yellow      -1 0.88 0.70 0.06 own 0.02 0.016 0.0
 material g_p_blue        -1 0.05 0.18 0.58 own 0.0 0.004 0.016
+# The navmesh people walk on (vibe_navbake, src/nav/nav_file.h): baked from the colliders above, in the place's frame.
+navmesh launch_site.navtiles

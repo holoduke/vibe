@@ -10,9 +10,10 @@
 //   vibe_navbake assets/places/mall
 //   vibe_navbake --all            (every package under assets/places that has a `col`)
 //
-// Packages whose colliders come from designs on plots (a quarter of houses) are not baked yet: their plots' colliders
-// are made at run time; the world's runtime tiles cover them.
+// Designs on plots (a quarter of houses): every plot's copy of its design's sidecar - boxes and flat pads carried by
+// its quarter turns, a pad at the plot's level - as package_stream.cpp puts them in the game (engine/place_plots.h).
 #include "engine/place_package.h"
+#include "engine/place_plots.h"
 #include "engine/resource.h"
 #include "nav/nav_file.h"
 
@@ -40,6 +41,22 @@ int bake(const std::string& folder) {
     if (manifest.empty() || !place_package::parse(manifest, p, &err)) { std::printf("%s: not a place package (%s)\n", folder.c_str(), err.c_str()); return 1; }
     std::vector<nav::Box> boxes;
     for (const std::string& c : p.cols) nav::col_boxes(read_text(folder + "/" + c), boxes);
+    // designs on plots: each plot's copy of its design's boxes and flat pads (package_stream.cpp does the same)
+    size_t plotted = 0;
+    for (const place_package::Plot& pp : p.plots) {
+        if (pp.design < 0 || size_t(pp.design) >= p.designs.size() || p.designs[size_t(pp.design)].col.empty()) continue;
+        std::vector<nav::Box> d;
+        nav::col_boxes(read_text(folder + "/" + p.designs[size_t(pp.design)].col), d);
+        const plots::Placement L{ pp.at, pp.turns, pp.mirror };
+        for (nav::Box b : d) {
+            const bool pad = b.lo.y == -0.7f;                          // (a flat pad: a slab at the plot's level)
+            glm::vec3 lo, hi;
+            plots::box_to_site(L, b.lo, b.hi, lo, hi);
+            if (pad) { lo.y = -0.7f; hi.y = pp.at.y + b.hi.y; }
+            boxes.push_back({ lo, hi, b.area });
+            ++plotted;
+        }
+    }
     if (boxes.empty()) { std::printf("%s (%s): no colliders - nothing to bake\n", folder.c_str(), p.id.c_str()); return 0; }
     float ms = 0.0f;
     const nav::Baked bk = nav::bake_boxes(boxes, &ms);
@@ -48,6 +65,7 @@ int bake(const std::string& folder) {
     if (!nav::write_baked(folder + "/" + name, bk, &why)) { std::printf("%s: %s\n", folder.c_str(), why.c_str()); return 1; }
     size_t layers = 0, bytes = 0, cover = 0;
     for (const nav::TileLayers& t : bk.tiles) { layers += t.layers.size(); for (const auto& l : t.layers) bytes += l.size(); cover += t.cover.size(); }
+    if (plotted) std::printf("  (%zu of them from %zu plots)\n", plotted, p.plots.size());
     std::printf("%s: %zu boxes -> %zu tiles, %zu layers, %zu cover points, %.0f KB, in %.0f ms (%.1f ms a tile on %u threads)\n",
                 p.id.c_str(), boxes.size(), bk.tiles.size(), layers, cover, double(fs::file_size(folder + "/" + name)) / 1024.0, double(ms),
                 bk.tiles.empty() ? 0.0 : double(ms) / double(bk.tiles.size()), 8u);
