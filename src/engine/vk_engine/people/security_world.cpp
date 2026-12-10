@@ -64,6 +64,7 @@
 namespace vibe {
 
 npc::VehicleSpace* vspace_ptr();        // (vehicle_space_world.cpp)
+bool wanted_owns_unit(int id);           // (wanted_world.cpp: a police car on the hunt)
 
 namespace {
 struct CraterState {
@@ -421,10 +422,12 @@ void VulkanEngine::security_tick(float dt) {
         std::vector<npc::World::PoliceUnit> pu;
         npc_->police_units(pu);
         std::vector<npc::SecUnit> units;
-        for (const auto& u : pu) { npc::SecUnit s; s.id = u.id; s.pos = u.pos; s.state = u.state; s.able = u.able; units.push_back(s); }
+        // (a unit on the hunt - wanted_world.cpp - is not the centre's: it cannot be sent, and no order of the centre's reaches it)
+        for (const auto& u : pu) { npc::SecUnit s; s.id = u.id; s.pos = u.pos; s.state = u.state; s.able = u.able; if (wanted_owns_unit(u.id)) { s.able = false; s.state = 0; } units.push_back(s); }
         std::vector<npc::SecOrder> orders;
         G.centre.tick(step, units, orders);
         for (const npc::SecOrder& o : orders) {
+            if (wanted_owns_unit(o.unit)) { if (o.what == npc::SecOrder::Send) G.centre.cannot(o.incident); continue; }
             if (o.what == npc::SecOrder::Release) { npc_->police_release(o.unit); continue; }
             if (!npc_->police_send(o.unit, o.pos, o.hold_s, o.stand_off, o.radius)) G.centre.cannot(o.incident);
         }

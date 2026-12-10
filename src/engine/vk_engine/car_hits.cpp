@@ -238,6 +238,7 @@ void VulkanEngine::player_struck(glm::vec3 car_vel, float closing, float car_mas
     }
     body_reload_left_ = 0.0f;
     mp_->health = 100.0f;
+    wanted_died(net_ ? net_->id() : 0u);      // (WANTED: death clears the stars)
 }
 
 void VulkanEngine::car_hits_tick(float dt) {
@@ -359,6 +360,7 @@ void VulkanEngine::car_hits_tick(float dt) {
                     continue;
                 }
                 if (!npc_struck(int(i), n * closing, closing, fr.mass, fr.edge, true)) continue;
+                wanted_crime(net_ ? net_->id() : 0u, hit::car_kills(closing, uint32_t(v.id)) ? 2 : 1, v.pos);      // (WANTED: the player's car struck somebody - hurt 2 stars, killed 3)
                 const hit::CarBlow blow = hit::car_blow(closing, fr.mass);
                 physics_->vehicle_impulse(-n * (fr.mass * blow.car_loss), at);
                 if (cdmg_) {

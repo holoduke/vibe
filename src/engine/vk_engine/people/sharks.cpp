@@ -393,6 +393,7 @@ void VulkanEngine::sharks_tick(float dt) {
             player_.on_ground = false;
         }
         mp_->health = 100.0f;
+        wanted_died(net_ ? net_->id() : 0u);      // (WANTED: death clears the stars)
     }
 
     // THE POSES: each one near enough to be seen

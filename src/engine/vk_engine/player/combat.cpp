@@ -4,6 +4,7 @@
 
 #include "engine/vk_engine/internal.h"
 #include "npc/npc.h"
+#include "engine/net/net.h"
 #include "engine/vk_engine/beam_pieces.h"
 #include "engine/vk_engine/state/voxel.h"
 #include "engine/vk_engine/state/fx.h"
@@ -28,6 +29,8 @@
 #include <limits>
 
 namespace vibe {
+
+bool wanted_npc_firing();      // (wanted_world.cpp: an armed NPC's shot is being made)
 
 void VulkanEngine::apply_player_pushes(glm::vec3 pre_velocity) {
     if (!physics_) return;
@@ -290,7 +293,8 @@ void VulkanEngine::fire_projectile(glm::vec3 origin, glm::vec3 direction, bool r
     }
     // THE CROWD (npc/crowd.h): a shot is heard by the people round - the host's world decides (a replica ignores it)
     if (npc_) npc_->threat(npc::Threat{ origin, rifle ? npc::crowd::kShotDb : npc::crowd::kShotDb - 12.0f, npc::ThreatKind::Shot });
-    security_report(2, origin, rifle ? 0.45f : 0.35f, 0.0f);      // (shots fired: the security centre - security_world.cpp)
+    if (!wanted_npc_firing()) security_report(2, origin, rifle ? 0.45f : 0.35f, 0.0f);      // (shots fired: the security centre - security_world.cpp; not an armed NPC's own: wanted_world.cpp)
+    if (!mp_->remote_shot) wanted_shot(net_ ? net_->id() : 0u, origin, direction);      // (WANTED: this machine's player fired - a client's shots come to the host as Fire events: multiplayer.cpp)
 
     mp_on_local_fire(origin, direction, rifle);   // multiplayer: tell the others (no-op for a replayed remote shot)
     if (!mp_->remote_shot) {                // (a remote shot: their avatar kicks, the sound comes from there)

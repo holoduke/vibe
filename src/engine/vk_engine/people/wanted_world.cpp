@@ -1,0 +1,519 @@
+// WANTED IN THE GAME (2026-12-10, the owner: "shooting someone gives 3 stars; police hunt you; armed military personnel
+// shoot you"). Three things, each a thin layer over a module without engine types:
+//
+//   THE STARS (game/wanted.h). Every player's level, kept by the machine that steps the NPC world (the host, or a game
+//   alone): crimes come in through wanted_crime (a person shot: npc_hits.cpp; struck by the player's car: car_hits.cpp;
+//   a client's, from its NpcHit event) and wanted_shot (a shot fired - combat.cpp, a client's Fire event: one star when
+//   somebody is near enough to hear it). Seen: a police car within kCarSees or an armed person who sees the player
+//   (npc/armed.h in_view and a clear line). The level decays only unseen; death (wanted_died) or an arrest clears it.
+//   A client is told its own level by Event::Wanted; the HUD draws it (ui_gamehud.cpp, under the cash).
+//
+//   THE HUNT. One police car a star (units_for) - the nearest of the traffic's police cars, taken from the security
+//   centre while they hunt (security_world.cpp skips the units wanted_owns_unit names). A unit is sent to the player
+//   by the roads with its siren (npc::World::police_send; again when the player has moved on); at its stopping place
+//   its officer gets out and runs after the player (police_chase: to 7 m of him, facing him). Too far from its car
+//   (the player drove off) it is called back and sent again. From three stars, when the traffic has fewer cars than
+//   are wanted, more join it out of sight (npc::World::add_police, at most kMaxAdded; they patrol afterwards). The
+//   traffic makes way for the sirens (npc/vehicle_space.h kVsSiren); every police car is in the shared space - no
+//   ghosting.
+//
+//   THE ARMED PEOPLE'S FIRE (npc/armed.h). Every person armed_now says is armed (npc.h role_of, a police officer on foot): a soldier
+//   (Dress::Soldier) fires at a player with game::wanted::kSoldierFireStars or more, anybody else armed (an officer)
+//   from kOfficerFireStars. A soldier who fires is held where he stands, turned to the player (npc::World::hold) and
+//   let go again a few seconds after he last saw him. A shot: a visible tracer from the body's gun (fire_projectile,
+//   as a replayed shot - it hits nothing itself), the rifle's sound, the muzzle flash; its hit decided here by
+//   armed::hit_chance - this machine's player is hurt at once (wanted_player_hit), another player by Event::Hit to
+//   him. Every machine is told the shot (Event::NpcFire) and draws the same.
+//
+// Hooks: VIBE_LOG_WANTED=1 (every 2 s: each wanted player's level, the units and what they do, the armed who fire),
+// VIBE_TEST_WANTED=<frame>,<stars> (the local player's level set at that frame), VIBE_TEST_WANTED_GO=<frame>,<x>,<z>,<yaw>
+// (the player put there at that frame), VIBE_WANTED_SHOTS=<frame>,<frame>,... (pictures P_w0.png .. at those frames, with
+// --screenshot P.png; VIBE_WANTED_LOOK=1 turns the view to the nearest unit or armed person who fires first),
+// VIBE_WANTED_GOD=1 (the NPCs' hits are logged, not taken), VIBE_NO_WANTED=1 (no stars, no hunt, no fire).
+#include "engine/vk_engine.h"
+#include "engine/vk_engine/internal.h"
+#include "engine/vk_engine/state/multiplayer.h"
+#include "engine/audio.h"
+#include "engine/log.h"
+#include "engine/net/net.h"
+#include "game/wanted.h"
+#include "npc/armed.h"
+#include "npc/npc.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+namespace vibe {
+
+void hud_notice(const char* text, float seconds);      // (ui_gamehud.cpp)
+long long& player_cash();                               // (race_game.cpp: the one wallet)
+
+namespace wt = game::wanted;
+namespace ar = npc::armed;
+
+namespace {
+constexpr float kCarSees = 60.0f;          // a police car sees a player this near (with a clear line)
+constexpr float kResend = 30.0f;           // a unit on its way is sent again when the player has moved this far
+constexpr float kRecall = 90.0f;           // an officer this far from his car is called back (the player drove off)
+constexpr float kFootFrom = 300.0f, kSlowV = 3.0f, kSlowS = 8.0f;   // a unit on its way within kFootFrom of him, slower than kSlowV
+                                                                    // for kSlowS (held in traffic): it stops there and its officer runs on
+constexpr int   kMaxAdded = 3;             // police cars added to the traffic by the hunt, at most
+constexpr float kAimShow = 2.5f;           // seconds an armed body keeps aiming after it last fired / saw its target
+constexpr float kHoldFor = 4.0f;           // seconds a soldier stays held after he last saw his target
+
+struct Target { uint32_t id = 0; glm::vec3 chest{0.0f}, eye{0.0f}, vel{0.0f}; bool in_car = false, local = false; };
+struct Unit { int id = -1; uint32_t who = 0; glm::vec3 sent{1e9f}; glm::vec3 last{1e9f}; float slow = 0.0f; float reach = 90.0f; };
+struct ArmedOne { ar::Gun gun; ar::Rng rng; float los_t = 0.0f; bool los = false; uint32_t los_for = 0; float held = 0.0f; bool holding = false; };
+
+struct WantedState {
+    std::unordered_map<uint32_t, wt::State> players;      // (the authority's: every player's level)
+    std::unordered_map<uint32_t, wt::Arrest> arrests;
+    std::unordered_map<uint32_t, int> told;               // (the level last told to each client, x2 + searching)
+    float tell_t = 0.0f;
+    wt::State own;                                        // (a client: its own level as told)
+    std::vector<Unit> units;                              // police cars on the hunt
+    int added = 0; float add_t = 0.0f;
+    float hunt_t = 0.0f, seen_t = 0.0f, log_t = 0.0f;
+    std::unordered_map<uint32_t, bool> seen;              // (who was seen at the last look)
+    std::vector<ArmedOne> armed;                          // (by view number)
+    std::vector<float> aim_until; std::vector<glm::vec3> aim_at;      // (by view number: the body aims there - every machine)
+    bool firing = false;                                  // (an NPC's shot is being made: combat.cpp reports no incident for it)
+    double clock = 0.0;
+    int shots = 0, hits = 0;
+};
+WantedState& ws() { static WantedState s; return s; }
+bool off() { static const bool o = std::getenv("VIBE_NO_WANTED") != nullptr; return o; } // VIBE_NO_WANTED=1: no stars, no hunt, no fire
+bool lg() { static const bool l = std::getenv("VIBE_LOG_WANTED") != nullptr; return l; } // VIBE_LOG_WANTED=1: every 2 s each wanted player, the units, the shots
+bool is_soldier(const npc::View& v) { return npc::dress_of(v.look) == npc::Dress::Soldier; }
+bool armed_view(const npc::View& v) { return ar::armed_now(v); }      // (npc/armed.h: npc.h role_of, a police officer on foot)
+}  // namespace
+
+// For the other files (no engine needed): what the HUD shows, whether a body aims, who hunts.
+void wanted_local(int& stars, bool& searching, uint32_t self, bool authority) {
+    WantedState& W = ws();
+    if (authority) { auto it = W.players.find(self); stars = it == W.players.end() ? 0 : it->second.stars; searching = it != W.players.end() && it->second.searching(); }
+    else { stars = W.own.stars; searching = W.own.unseen > 0.5f; }
+}
+bool wanted_npc_aim(int view, glm::vec3& at) {
+    WantedState& W = ws();
+    if (view < 0 || size_t(view) >= W.aim_until.size() || W.aim_until[size_t(view)] < float(W.clock)) return false;
+    at = W.aim_at[size_t(view)];
+    return true;
+}
+bool wanted_owns_unit(int id) { for (const Unit& u : ws().units) if (u.id == id) return true; return false; }
+bool wanted_npc_firing() { return ws().firing; }
+
+// ------------------------------------------------------------------------------------------------
+// THE STARS
+// ------------------------------------------------------------------------------------------------
+void VulkanEngine::wanted_crime(uint32_t who, int crime, glm::vec3 at) {
+    if (off() || !npc_ || npc_->replica() || crime < 0 || crime >= int(wt::Crime::kCount)) return;
+    wt::State& s = ws().players[who];
+    const int was = s.stars;
+    s.crime(wt::Crime(crime));
+    log::infof("[wanted] player %u: %s at (%.0f, %.0f) - %d star(s)%s", who, wt::crime_name(wt::Crime(crime)), double(at.x), double(at.z), s.stars, s.stars > was ? " (up)" : "");
+}
+
+void VulkanEngine::wanted_shot(uint32_t who, glm::vec3 origin, glm::vec3 dir) {
+    if (off() || !npc_ || npc_->replica() || ws().firing) return;
+    // A crime when somebody is near enough to hear it (as the security centre's "shots fired"), or the shot's line
+    // passes an armed person (firing at a soldier or an officer).
+    const glm::vec3 d = glm::normalize(dir + glm::vec3(1e-6f, 0.0f, 0.0f));
+    bool heard = false, at_armed = false;
+    for (const npc::View& v : npc_views_) {
+        if (v.kind != npc::Kind::Person || v.hidden) continue;
+        const glm::vec3 c = v.pos + glm::vec3(0.0f, 1.2f, 0.0f) - origin;
+        const float l2 = glm::dot(c, c);
+        if (l2 < 45.0f * 45.0f) heard = true;
+        if (armed_view(v) && l2 < 400.0f * 400.0f) {
+            const float along = glm::dot(c, d);
+            if (along > 0.0f && glm::length(c - d * along) < 4.0f) at_armed = true;
+        }
+    }
+    if (!heard && !at_armed) return;
+    wt::State& s = ws().players[who];
+    if (s.stars >= 1) { s.unseen = 0.0f; s.decay = 0.0f; return; }      // (no more stars for more shots: the search starts again)
+    wanted_crime(who, int(wt::Crime::ShotsFired), origin);
+}
+
+void VulkanEngine::wanted_died(uint32_t who) {
+    WantedState& W = ws();
+    if (npc_ && !npc_->replica()) {
+        auto it = W.players.find(who);
+        if (it != W.players.end() && it->second.stars > 0) log::infof("[wanted] player %u died: %d star(s) cleared", who, it->second.stars);
+        W.players[who].clear();
+    } else if (!net_ || who == net_->id()) W.own.clear();
+}
+
+// This machine's player hit by an NPC's shot: hurt, and with no health left back where the session began (as shot by
+// a player: multiplayer.cpp), the stars cleared.
+void VulkanEngine::wanted_player_hit(float dmg, glm::vec3 from, glm::vec3 dir) {
+    if (!mp_ || mp_->health <= 0.0f) return;
+    static const bool god = std::getenv("VIBE_WANTED_GOD") != nullptr;      // VIBE_WANTED_GOD=1: the NPCs' hits are logged, not taken
+    log::infof("[wanted] the player is hit from (%.0f, %.0f, %.0f): %.0f%s, health %.0f", double(from.x), double(from.y), double(from.z), double(dmg), god ? " (not taken: VIBE_WANTED_GOD)" : "", double(mp_->health));
+    if (god) return;
+    mp_->health -= dmg;
+    mp_->hurt = 1.0f;
+    ++body_hit_seq_;
+    body_hit_dir_ = dir;
+    if (audio_) audio_->play_local(ClipID::Impact, 0.8f);
+    spawn_blood(player_.position + glm::vec3(0.0f, 0.4f, 0.0f), dir, false);
+    if (mp_->health > 0.0f) return;
+    const uint32_t self = net_ ? net_->id() : 0u;
+    if (net_) {
+        net::Event d{}; d.kind = net::Event::Death; d.from = self; d.to = self;
+        net_->send_event(d);
+        mp_feed(net_->name_of(self) + " was shot down");
+    }
+    log::infof("[wanted] the player was shot dead");
+    hud_notice("WASTED", 3.0f);
+    if (jeep_driving() || car_entry_busy()) jeep_use(true);
+    if (jeep_ride_ >= 0) jeep_use(true);
+    if (glm::dot(mp_->spawn, mp_->spawn) > 1.0f) {
+        player_.position = mp_->spawn;
+        player_.velocity = glm::vec3(0.0f);
+        prev_player_position_ = player_.position;
+        player_.crouch_factor = 0.0f;
+        player_.step_smooth_offset = 0.0f; player_.step_smooth_vel = 0.0f; player_.step_smooth_prev = 0.0f;
+        player_.on_ground = false;
+    }
+    fly_mode_ = false;
+    body_reload_left_ = 0.0f;
+    mp_->health = 100.0f;
+    wanted_died(self);
+}
+
+// ------------------------------------------------------------------------------------------------
+// From the host (a client): a shot of an armed NPC, a level
+// ------------------------------------------------------------------------------------------------
+void VulkanEngine::wanted_event(const net::Event& e) {
+    if (!net_ || e.from == net_->id() || !npc_ || !npc_->replica()) return;      // (only the host's word, and only to a client)
+    WantedState& W = ws();
+    if (e.kind == net::Event::Wanted) {
+        if (e.to != net_->id()) return;
+        const int was = W.own.stars;
+        W.own.stars = std::clamp(int(e.v), 0, wt::kMaxStars);
+        W.own.unseen = e.b[0] > 0.5f ? 1.0f : 0.0f;
+        if (e.b[1] > 0.5f) {      // (arrested: the fine)
+            player_cash() = std::max(0LL, player_cash() - (long long)(e.b[1]));
+            hud_notice("BUSTED", 3.0f);
+        }
+        if (W.own.stars != was) log::infof("[wanted] the host says: %d star(s)%s", W.own.stars, W.own.unseen > 0.5f ? ", searching" : "");
+    } else if (e.kind == net::Event::NpcFire) {
+        const int view = int(e.to);
+        if (view < 0 || view >= npc::kMaxViews) return;
+        const glm::vec3 o(e.a[0], e.a[1], e.a[2]), d(e.b[0], e.b[1], e.b[2]);
+        if (glm::dot(d, d) < 0.5f) return;
+        if (W.aim_until.size() < size_t(npc::kMaxViews)) { W.aim_until.assign(size_t(npc::kMaxViews), -1.0f); W.aim_at.assign(size_t(npc::kMaxViews), glm::vec3(0.0f)); }
+        W.aim_until[size_t(view)] = float(W.clock) + kAimShow; W.aim_at[size_t(view)] = o + d * 30.0f;
+        MpAvatar* body = nullptr;
+        for (MpAvatar& a : npc_bodies_) if (a.id == uint32_t(view) + 1u && a.present) body = &a;
+        W.firing = true;
+        mp_->remote_shot = true;
+        if (body && body->animator) shot_weapon_offset_ = &body->fire_offset;
+        fire_projectile(body && body->drawn ? body->eye : o, d, true);
+        shot_weapon_offset_ = nullptr;
+        mp_->remote_shot = false;
+        W.firing = false;
+        if (audio_) play_rifle_shot(o, false);
+        if (body) { body->muzzle_t = kMuzzleFlashDuration; body->recoil_t = kRecoilDuration; }
+    }
+}
+
+// ------------------------------------------------------------------------------------------------
+// Every frame
+// ------------------------------------------------------------------------------------------------
+void VulkanEngine::wanted_tick(float dt) {
+    if (off() || !npc_ || dt <= 0.0f) return;
+    WantedState& W = ws();
+    W.clock += double(dt);
+    if (W.armed.size() < size_t(npc::kMaxViews)) {
+        W.armed.resize(size_t(npc::kMaxViews));
+        for (size_t i = 0; i < W.armed.size(); ++i) W.armed[i].rng.s = uint32_t(i) * 2654435761u + 0x9E3779B9u;
+    }
+    if (W.aim_until.size() < size_t(npc::kMaxViews)) { W.aim_until.assign(size_t(npc::kMaxViews), -1.0f); W.aim_at.assign(size_t(npc::kMaxViews), glm::vec3(0.0f)); }
+    for (MpAvatar& a : npc_bodies_) { a.muzzle_t = std::max(0.0f, a.muzzle_t - dt); a.recoil_t = std::max(0.0f, a.recoil_t - dt); }
+    const bool authority = !npc_->replica();
+    const uint32_t self = net_ ? net_->id() : 0u;
+
+    // ---- the test hooks: a level, a place, pictures
+    if (static const char* tw = std::getenv("VIBE_TEST_WANTED"); tw && authority) {      // VIBE_TEST_WANTED=<frame>,<stars>: the local player's level set at that frame
+        int at = 0, st = 3; std::sscanf(tw, "%d,%d", &at, &st);
+        if (int(frame_number_) == at) { wt::State& s = W.players[self]; s.clear(); s.stars = std::clamp(st, 0, wt::kMaxStars); log::infof("[wanted] test: %d star(s) at frame %d", s.stars, at); }
+    }
+    if (static const char* tg = std::getenv("VIBE_TEST_WANTED_GO"); tg) {      // VIBE_TEST_WANTED_GO=<frame>,<x>,<z>,<yaw>: the player put there at that frame
+        int at = 0; float x = 0.0f, z = 0.0f, yaw = 0.0f;
+        if (std::sscanf(tg, "%d,%f,%f,%f", &at, &x, &z, &yaw) >= 3 && int(frame_number_) == at) {
+            if (jeep_driving() || jeep_ride_ >= 0) jeep_use(true);
+            player_.position = glm::vec3(x, car_ground(x, z) + game::Player::kHalfExtents.y + 0.15f, z);
+            player_.velocity = glm::vec3(0.0f); prev_player_position_ = player_.position; player_.yaw = yaw; player_.pitch = 0.0f;
+            log::infof("[wanted] test: the player put at (%.0f, %.1f, %.0f) at frame %d", double(x), double(player_.position.y), double(z), at);
+        }
+    }
+    if (static const char* sh = std::getenv("VIBE_WANTED_SHOTS"); sh && !opts_.screenshot_path.empty()) {      // VIBE_WANTED_SHOTS=<frame>,<frame>,...: pictures P_w0.png .. at those frames
+        static std::vector<int> at;
+        if (at.empty()) for (const char* q = sh; q && *q; q = std::strchr(q, ','), q = q ? q + 1 : q) at.push_back(std::atoi(q));
+        static const bool look = std::getenv("VIBE_WANTED_LOOK") != nullptr;      // VIBE_WANTED_LOOK=1: before each picture the view turns to the nearest unit or armed person who fires
+        for (size_t k = 0; k < at.size(); ++k) {
+            if (look && int(frame_number_) == at[k] - 2) {
+                const glm::vec3 eye = player_.eye_position();
+                float best = 1e9f; glm::vec3 to(0.0f);
+                for (size_t i = 0; i < npc_views_.size(); ++i) {
+                    const npc::View& v = npc_views_[i];
+                    const bool firing = i < W.aim_until.size() && W.aim_until[i] >= float(W.clock);
+                    const bool unit = v.kind == npc::Kind::Car && (v.style & npc::kCarPolice) && wanted_owns_unit(int(i));
+                    if (!firing && !unit) continue;
+                    const float d = glm::distance(v.pos, eye);
+                    if (d < best) { best = d; to = v.pos + glm::vec3(0.0f, firing ? 1.4f : 0.8f, 0.0f); }
+                }
+                if (best < 400.0f) {
+                    const glm::vec3 d = glm::normalize(to - eye);
+                    player_.yaw = std::atan2(d.x, -d.z); player_.pitch = std::asin(glm::clamp(d.y, -1.0f, 1.0f));
+                    log::infof("[wanted] test: the view turned to what hunts, %.0f m away", double(best));
+                }
+            }
+            if (int(frame_number_) == at[k]) {
+                std::string p = opts_.screenshot_path;
+                const size_t dot = p.rfind('.');
+                pending_screenshot_path_ = p.substr(0, dot) + "_w" + std::to_string(k) + (dot == std::string::npos ? std::string(".png") : p.substr(dot));
+                pending_shot_ui_ = true;      // (with the HUD: the stars)
+            }
+        }
+    }
+    if (!authority) return;      // (a client: told the rest - wanted_event)
+
+    // ---- the players, as targets
+    std::vector<Target> targets;
+    {
+        Target t; t.id = self; t.local = true; t.eye = player_.eye_position(); t.chest = t.eye - glm::vec3(0.0f, 0.3f, 0.0f);
+        t.vel = player_.velocity; t.in_car = jeep_driving() || jeep_ride_ >= 0;
+        if (mp_->health > 0.0f) targets.push_back(t);
+    }
+    if (net_)
+        for (const MpAvatar& a : mp_->avatars) {
+            if (!a.id || !a.present || a.die || a.st.health == 0) continue;
+            Target t; t.id = a.id; t.eye = glm::vec3(a.st.px, a.st.py + 0.7f, a.st.pz); t.chest = t.eye - glm::vec3(0.0f, 0.3f, 0.0f);
+            t.vel = glm::vec3(a.st.vx, a.st.vy, a.st.vz); t.in_car = a.st.ride_key != 0;
+            targets.push_back(t);
+        }
+    auto stars_of = [&](uint32_t id) { auto it = W.players.find(id); return it == W.players.end() ? 0 : it->second.stars; };
+    auto clear_line = [&](glm::vec3 a, glm::vec3 b) {
+        if (!physics_) return true;
+        const glm::vec3 d = b - a;
+        const float l = glm::length(d);
+        if (l < 1.0f) return true;
+        const auto h = physics_->raycast_static(a, d / l, l - 0.8f);
+        return !h.hit;
+    };
+
+    // ---- THE ARMED PEOPLE: who sees whom, who fires
+    std::unordered_map<uint32_t, bool> seen_now;
+    for (size_t i = 0; i < npc_views_.size() && i < W.armed.size(); ++i) {
+        const npc::View& v = npc_views_[i];
+        ArmedOne& A = W.armed[i];
+        const bool able = armed_view(v) && v.pose != npc::Pose::Sit && v.act == npc::Act::None
+                          && npc::mood_of(v.mood) != npc::Mood::Flee && npc::mood_of(v.mood) != npc::Mood::Hide;
+        const bool soldier = is_soldier(v);
+        const ar::Spec& sp = soldier ? ar::kSoldier : ar::kOfficer;
+        const int from = soldier ? wt::kSoldierFireStars : wt::kOfficerFireStars;
+        const Target* tg = nullptr; float td = 1e9f;
+        if (able)
+            for (const Target& t : targets) {
+                const int st = stars_of(t.id);
+                if (st <= 0) continue;
+                const float d = glm::distance(t.chest, v.pos);
+                if (d < td && d <= sp.range) { td = d; tg = &t; }
+            }
+        bool sees = false;
+        const glm::vec3 eye = v.pos + glm::vec3(0.0f, 1.55f, 0.0f);
+        if (tg) {
+            if (ar::in_view(sp, eye, v.yaw, tg->chest, A.gun.alert > 0.0f)) {
+                A.los_t -= dt;
+                if (A.los_t <= 0.0f || A.los_for != tg->id) { A.los_t = 0.25f; A.los_for = tg->id; A.los = clear_line(eye, tg->eye); }
+                sees = A.los;
+            }
+            if (sees) seen_now[tg->id] = true;
+        }
+        const bool hostile = tg && stars_of(tg->id) >= from;
+        const bool fire = A.gun.tick(sp, dt, sees && hostile, A.rng);
+        if (sees && hostile) {
+            W.aim_until[i] = float(W.clock) + kAimShow; W.aim_at[i] = tg->chest;
+            A.held = kHoldFor;
+            // (a soldier stands and turns to him; an officer on the hunt is turned by his own step: police_chase)
+            if (soldier && !A.holding && npc_->hold(int(i), true, tg->eye)) A.holding = true;
+            else if (A.holding) npc_->hold(int(i), true, tg->eye);
+        } else if (A.holding && (A.held -= dt) <= 0.0f) { npc_->hold(int(i), false); A.holding = false; }
+        if (!fire || !tg) continue;
+        // ---- a shot: hit or miss, the tracer, the sound, the flash; the others told
+        const float speed = glm::length(glm::vec2(tg->vel.x, tg->vel.z));
+        const bool hit = A.rng.next() < ar::hit_chance(sp, td, speed, tg->in_car, A.gun.seen);
+        MpAvatar* body = nullptr;
+        for (MpAvatar& a : npc_bodies_) if (a.id == uint32_t(i) + 1u && a.present) body = &a;
+        const glm::vec3 fwd(std::sin(v.yaw), 0.0f, -std::cos(v.yaw));
+        const glm::vec3 o = (body && body->drawn) ? body->eye : eye + fwd * 0.3f;
+        const glm::vec3 d = ar::shot_dir(o, tg->chest, hit, A.rng);
+        ++W.shots; W.hits += hit ? 1 : 0;
+        // (the others armed near him hear it: they look all round - a guard with his back to the road turns)
+        for (size_t j = 0; j < npc_views_.size() && j < W.armed.size(); ++j)
+            if (j != i && armed_view(npc_views_[j]) && glm::distance(npc_views_[j].pos, v.pos) < 80.0f) W.armed[j].gun.alert = ar::kAlertS;
+        W.firing = true;
+        mp_->remote_shot = true;
+        if (body && body->animator && body->drawn) shot_weapon_offset_ = &body->fire_offset;
+        fire_projectile(o, d, true);
+        shot_weapon_offset_ = nullptr;
+        mp_->remote_shot = false;
+        W.firing = false;
+        if (audio_) play_rifle_shot(o, false);
+        if (body) { body->muzzle_t = kMuzzleFlashDuration; body->recoil_t = kRecoilDuration; }
+        if (net_) {
+            net::Event e{}; e.kind = net::Event::NpcFire; e.from = self; e.to = uint32_t(i);
+            e.a[0] = o.x; e.a[1] = o.y; e.a[2] = o.z; e.b[0] = d.x; e.b[1] = d.y; e.b[2] = d.z; e.v = hit ? 1.0f : 0.0f;
+            net_->send_event(e);
+        }
+        if (lg()) log::infof("[wanted] %s %zu fires at player %u, %.0f m: %s", soldier ? "soldier" : "officer", i, tg->id, double(td), hit ? "HIT" : "miss");
+        if (!hit) continue;
+        if (tg->local) wanted_player_hit(sp.damage, o, d);
+        else if (net_) {
+            net::Event h{}; h.kind = net::Event::Hit; h.from = tg->id; h.to = tg->id;      // (his own machine hurts him; from = himself: nobody's kill - sharks.cpp does the same)
+            h.a[0] = tg->chest.x; h.a[1] = tg->chest.y; h.a[2] = tg->chest.z; h.b[0] = d.x; h.b[1] = d.y; h.b[2] = d.z;
+            h.v = glm::clamp(sp.damage, 1.0f, net::kMaxHitDamage);
+            net_->send_event(h);
+        }
+    }
+
+    // ---- THE HUNT, five times a second: the police cars that hunt, seen by them, arrests
+    std::vector<npc::World::PoliceUnit> pu;
+    W.hunt_t -= dt;
+    const bool hunt_now = W.hunt_t <= 0.0f;
+    if (hunt_now) {
+        W.hunt_t = 0.2f;
+        npc_->police_units(pu);
+        // (seen by a police car: near, with a clear line - it is the officers' eyes too while they sit in it)
+        for (const Target& t : targets)
+            for (const auto& u : pu)
+                if (glm::distance(u.pos, t.eye) < kCarSees && clear_line(u.pos + glm::vec3(0.0f, 1.3f, 0.0f), t.eye)) { seen_now[t.id] = true; break; }
+        W.seen = seen_now;
+    }
+    for (auto& [id, s] : W.players) s.tick(dt, W.seen.count(id) > 0);
+    if (std::none_of(W.players.begin(), W.players.end(), [](const auto& p) { return p.second.stars > 0; })) W.added = 0;      // (a new hunt, new reinforcements)
+    if (hunt_now) {
+        // which units hunt whom: the nearest ones to each wanted player, units_for(stars) of them
+        std::vector<Unit> keep;
+        std::vector<int> taken;
+        for (const Target& t : targets) {
+            const int st = stars_of(t.id);
+            if (st <= 0) continue;
+            const int want = wt::units_for(st);
+            std::vector<std::pair<float, int>> cand;
+            for (const auto& u : pu) {
+                if (std::find(taken.begin(), taken.end(), u.id) != taken.end()) continue;
+                const bool ours = wanted_owns_unit(u.id);
+                if (!ours && !u.able) continue;
+                cand.push_back({ glm::distance(u.pos, t.eye) - (ours ? 150.0f : 0.0f), u.id });      // (one already on it keeps it)
+            }
+            std::sort(cand.begin(), cand.end());
+            for (int k = 0; k < want && k < int(cand.size()); ++k) {
+                Unit un; un.id = cand[size_t(k)].second; un.who = t.id;
+                for (const Unit& o : W.units) if (o.id == un.id && o.who == t.id) un = o;
+                keep.push_back(un); taken.push_back(un.id);
+            }
+            // (fewer than wanted from three stars, or the nearest more than 1.2 km off: one more joins the traffic out of
+            //  sight - a new car, or in a full world a far one brought near - every 10 s at most)
+            W.add_t -= 0.2f;
+            const bool far_off = cand.empty() || cand.front().first > 1200.0f;
+            if (((int(cand.size()) < want && st >= 3) || far_off) && W.added < kMaxAdded && W.add_t <= 0.0f) {
+                W.add_t = 10.0f;
+                const int id = npc_->add_police(t.eye, 450.0f);
+                if (id >= 0) { ++W.added; log::infof("[wanted] a police car more joins the hunt: unit %d (%d added)", id, W.added); }
+                else log::infof("[wanted] no police car could be added (no free road out of sight, or the world is full)");
+            }
+        }
+        // released: those no longer wanted
+        for (const Unit& o : W.units)
+            if (std::find(taken.begin(), taken.end(), o.id) == taken.end()) { npc_->police_release(o.id); if (lg()) log::infof("[wanted] unit %d is let go", o.id); }
+        W.units = keep;
+        for (Unit& un : W.units) {
+            const Target* t = nullptr;
+            for (const Target& x : targets) if (x.id == un.who) t = &x;
+            const npc::World::PoliceUnit* u = nullptr;
+            for (const auto& x : pu) if (x.id == un.id) u = &x;
+            if (!t || !u) continue;
+            const glm::vec3 feet = t->eye - glm::vec3(0.0f, 1.6f, 0.0f);
+            switch (u->state) {
+            case 0:
+                if (npc_->police_send(un.id, feet, 900.0f, 10.0f)) { un.sent = feet; log::infof("[wanted] unit %d sent after player %u, %.0f m away", un.id, un.who, double(glm::distance(u->pos, feet))); }
+                break;
+            case 1: {
+                const float d = glm::distance(u->pos, feet);
+                const float v = un.last.x < 1e8f ? glm::distance(glm::vec2(u->pos.x, u->pos.z), glm::vec2(un.last.x, un.last.z)) / 0.2f : 99.0f;
+                un.last = u->pos;
+                un.slow = d < kFootFrom && v < kSlowV ? un.slow + 0.2f : 0.0f;
+                if (un.slow >= kSlowS && npc_->police_stop(un.id)) {
+                    un.reach = d + 40.0f; un.slow = 0.0f;
+                    log::infof("[wanted] unit %d held in traffic %.0f m off: it stops, its officer runs on", un.id, double(d));
+                } else if (glm::distance(un.sent, feet) > kResend && npc_->police_send(un.id, feet, 900.0f, 10.0f)) un.sent = feet;
+                break;
+            }
+            case 2:
+                if (glm::distance(u->pos, feet) > std::max(kRecall, un.reach)) { npc_->police_release(un.id); un.sent = glm::vec3(1e9f); un.reach = kRecall; }
+                else npc_->police_chase(un.id, feet, stars_of(un.who) >= wt::kOfficerFireStars ? 7.0f : 2.0f);      // (below that: he comes to arrest him)
+                break;
+            default: break;
+            }
+        }
+        // ARRESTS: an officer (armed, not a soldier) beside a player who keeps still
+        for (const Target& t : targets) {
+            const int st = stars_of(t.id);
+            float od = 1e9f;
+            if (st > 0)
+                for (const npc::View& v : npc_views_)
+                    if (armed_view(v) && !is_soldier(v)) od = std::min(od, glm::distance(glm::vec2(v.pos.x, v.pos.z), glm::vec2(t.eye.x, t.eye.z)));
+            if (!W.arrests[t.id].tick(0.2f, st, od, glm::length(glm::vec2(t.vel.x, t.vel.z)), !t.in_car)) continue;
+            const long long fine = (long long)(wt::kFinePerStar) * st;
+            log::infof("[wanted] player %u ARRESTED with %d star(s): fined $%lld", t.id, st, fine);
+            W.players[t.id].clear();
+            if (t.local) { player_cash() = std::max(0LL, player_cash() - fine); hud_notice("BUSTED", 3.0f); }
+            else if (net_) {
+                net::Event e{}; e.kind = net::Event::Wanted; e.from = self; e.to = t.id; e.v = 0.0f; e.b[1] = float(fine);
+                net_->send_event(e); W.told[t.id] = 0;
+            }
+        }
+    }
+    // ---- the clients told their level (when it changes, and every 3 s while they have one)
+    if (net_) {
+        W.tell_t -= dt;
+        const bool again = W.tell_t <= 0.0f;
+        if (again) W.tell_t = 3.0f;
+        for (const Target& t : targets) {
+            if (t.local) continue;
+            const wt::State& s = W.players[t.id];
+            const int code = s.stars * 2 + (s.searching() ? 1 : 0);
+            auto it = W.told.find(t.id);
+            if (it != W.told.end() && it->second == code && !(again && s.stars > 0)) continue;
+            W.told[t.id] = code;
+            net::Event e{}; e.kind = net::Event::Wanted; e.from = self; e.to = t.id; e.v = float(s.stars); e.b[0] = s.searching() ? 1.0f : 0.0f;
+            net_->send_event(e);
+        }
+    }
+    if (lg() && hunt_now && (W.log_t -= 0.2f) <= 0.0f) {
+        W.log_t = 2.0f;
+        for (const auto& [id, s] : W.players) {
+            if (s.stars <= 0) continue;
+            std::string us;
+            for (const Unit& un : W.units) {
+                if (un.who != id) continue;
+                for (const auto& x : pu) if (x.id == un.id) { char b[96]; std::snprintf(b, sizeof(b), " unit %d %s %.0f m off", un.id, x.state == 0 ? "patrols" : x.state == 1 ? "on its way" : x.state == 2 ? "at him" : "leaving", double(glm::distance(x.pos, targets.empty() ? x.pos : targets[0].eye))); us += b; }
+            }
+            int engaged = 0;
+            for (size_t i = 0; i < W.aim_until.size(); ++i) engaged += W.aim_until[i] >= float(W.clock) ? 1 : 0;
+            log::infof("[wanted] player %u: %d star(s), %s%.0f s unseen; %d armed aiming; shots %d, hits %d; health %.0f;%s", id, s.stars, s.searching() ? "SEARCHING, " : "", double(s.unseen), engaged, W.shots, W.hits, double(mp_->health), us.empty() ? " no unit yet" : us.c_str());
+        }
+    }
+}
+
+}  // namespace vibe

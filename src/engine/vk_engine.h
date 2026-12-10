@@ -1975,6 +1975,14 @@ private:
     bool offroad_solid(glm::vec3 p, float r) const;                        // what stands off the road there (going round a hole)
     void security_report(int kind, glm::vec3 pos, float severity, float radius = 0.0f);   // THE ONE WAY IN for an incident (npc/security.h IncidentKind)
     void security_tick(float dt);                                          // (tick_fx) dispatch, the flares
+    // WANTED (people/wanted_world.cpp, game/wanted.h, npc/armed.h; its state is that file's): the players' stars, the
+    // police that hunt them, the armed people's fire. The host's (or a game alone) decides; a client is told.
+    void wanted_crime(uint32_t who, int crime, glm::vec3 at);              // a crime by that player (game::wanted::Crime); who: net id, 0 alone
+    void wanted_shot(uint32_t who, glm::vec3 origin, glm::vec3 dir);       // a shot of that player's: near people, near armed people
+    void wanted_died(uint32_t who);                                        // that player died: his stars go
+    void wanted_tick(float dt);                                            // (tick_fx) seen, decay, the hunt, arrests, the armed people's fire
+    void wanted_event(const net::Event& e);                                // (multiplayer.cpp) Event NpcFire / Wanted from the host
+    void wanted_player_hit(float dmg, glm::vec3 from, glm::vec3 dir);      // this machine's player hit by an NPC's shot
     bool blast_dirt(glm::vec3 pos, float size, bool on_road);              // (spawn_explosion) false: not done (too small, or off)
     void blast_dirt_tick(float dt);                                        // (tick_fx)
     void record_terrain_blas_refit(VkCommandBuffer cb, VkBuffer* scratch, VmaAllocation* scratch_alloc);

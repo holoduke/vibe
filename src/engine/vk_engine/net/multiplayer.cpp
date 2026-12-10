@@ -155,6 +155,9 @@ void VulkanEngine::mp_update(float dt) {
             mp_->remote_shot = false;
             if (audio_) { if (rifle) play_rifle_shot(o, false); else world_sound_->play_at(ClipID::Laser, o, 0.8f); }      // (the rifle: a machine gun, combat.cpp)
             for (auto& a : mp_->avatars) if (a.id == e.from) { a.recoil_t = kRecoilDuration; a.muzzle_t = kMuzzleFlashDuration; a.combat_t = 0.0f; }
+            wanted_shot(e.from, o, d);                      // (WANTED: the host counts a client's shot near people - wanted_world.cpp)
+        } else if (e.kind == net::Event::NpcFire || e.kind == net::Event::Wanted) {
+            wanted_event(e);                                // (WANTED: an armed NPC's shot, a level - the host's word: wanted_world.cpp)
         } else if (e.kind == net::Event::PropBreak) {
             rbreak_told(e.to, e.a, e.b, e.v, e.from);           // (a sign, a lamp, a post fell on another machine: roadside_break.cpp)
         } else if (e.kind == net::Event::Juke) {
@@ -202,6 +205,7 @@ void VulkanEngine::mp_update(float dt) {
                     fly_mode_ = false;
                     body_reload_left_ = 0.0f;
                     mp_->health = 100.0f;
+                    wanted_died(net_->id());                // (WANTED: death clears the stars)
                 }
             }
         } else if (e.kind == net::Event::Airstrike) {
@@ -209,6 +213,7 @@ void VulkanEngine::mp_update(float dt) {
             mp_feed(net_->name_of(e.from) + " called an airstrike");
         } else if (e.kind == net::Event::Death) {
             for (auto& a : mp_->avatars) if (a.id == e.from) a.die = true;      // their body falls where it is (ragdoll.cpp)
+            wanted_died(e.from);                            // (WANTED: the host clears his stars)
             if (e.to == net_->id()) ++mp_->kills;
             mp_feed(net_->name_of(e.to) + " killed " + net_->name_of(e.from));
         } else if (e.kind == net::Event::CarEntry) {

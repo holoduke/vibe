@@ -11,6 +11,8 @@
 #include "engine/log.h"
 #include "game/collision.h"
 #include "npc/npc.h"
+#include "npc/hit_physics.h"
+#include "npc/armed.h"
 
 #include <glm/gtc/matrix_transform.hpp>
 
@@ -55,6 +57,11 @@ bool VulkanEngine::npc_bolt_hits(glm::vec3 a, glm::vec3 b, glm::vec3& hit) {
     if (best < 0) return false;
     hit = a + (b - a) * bt;
     const glm::vec3 dir = glm::normalize(b - a + glm::vec3(1e-6f, 0.0f, 0.0f));
+    {   // (WANTED: somebody shot - three stars; an armed one, an officer or a soldier, four. A client's: the host counts it from its NpcHit)
+        const npc::View& v = npc_views_[size_t(best)];
+        const bool armed = npc::armed::armed_now(v) || npc::is_police(v.look);
+        wanted_crime(net_ ? net_->id() : 0u, armed ? 3 : 2, hit);
+    }
     npc_hit(best, hit, dir);
     if (net_) {
         net::Event e{};
@@ -150,7 +157,12 @@ void VulkanEngine::npc_event(const net::Event& e) {
         //  v - 1 its front edge's height; v <= -1 - thrown by a blast: b the velocity it gives)
         if (e.v >= 1.0f) npc_struck(int(e.to), dir, glm::clamp(hit.x, 0.0f, 80.0f), glm::clamp(hit.y, 300.0f, 40000.0f), glm::clamp(e.v - 1.0f, 0.3f, 3.0f), false);
         else if (e.v <= -1.0f) npc_blasted(int(e.to), dir);
-        else npc_hit(int(e.to), hit, dir);
+        else {
+            // (WANTED: a client shot somebody - the host counts it; game/wanted.h Crime Kill / KillArmed)
+            if (e.to < npc_views_.size()) { const npc::View& v = npc_views_[e.to]; wanted_crime(e.from, (npc::armed::armed_now(v) || npc::is_police(v.look)) ? 3 : 2, hit); }
+            npc_hit(int(e.to), hit, dir);
+        }
+        if (e.v >= 1.0f && e.to < npc_views_.size()) wanted_crime(e.from, ::vibe::hit::car_kills(glm::clamp(hit.x, 0.0f, 80.0f), uint32_t(npc_views_[e.to].id)) ? 2 : 1, hit);      // (a client's car struck somebody)
     } else if (e.kind == net::Event::NpcCarTake) {
         // (the host's to answer; refused without a word when the car drove off meanwhile)
         if (net_->role() == net::Role::Host && e.to < uint32_t(net::kMaxTakeView)) npc_host_take(int(e.to), e.from);

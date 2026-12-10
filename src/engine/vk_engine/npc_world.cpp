@@ -43,6 +43,7 @@ namespace vibe { glm::vec3 places_origin_power(); }      // (power_station.cpp)
 #include <filesystem>
 #include <glm/gtc/matrix_transform.hpp>
 #include "npc/npc.h"
+#include "npc/armed.h"
 #include "npc/cost.h"
 #include "npc/brain.h"
 #include "npc/road_table.h"
@@ -67,6 +68,8 @@ namespace vibe { glm::vec3 places_origin_power(); }      // (power_station.cpp)
 #include "engine/vk_engine/state/talk.h"              // (the person talked to: people/talk.cpp)
 
 namespace vibe {
+
+bool wanted_npc_aim(int view, glm::vec3& at);      // (people/wanted_world.cpp: an armed person who fires aims there)
 bool beach_sound_place(glm::vec3& p);                                                                    // (places/beach.cpp)
 void beach_music_tick(WorldSound* ws, bool there, glm::vec3 place, glm::vec3 eye, float hours, float fair, double session_s, float dt);   // (places/beach_music.cpp)
 
@@ -2125,6 +2128,14 @@ void VulkanEngine::npc_pose(float dt) {
                 if (L > 1e-3f) { s.px += d.x / L * step; s.pz += d.y / L * step; }
             }
         }
+        // ARMED AND AIMING (wanted_world.cpp: an armed person who fires, or has just): turned to the target, the rifle up
+        glm::vec3 aim_at(0.0f);
+        const bool aims = near_[k].car < 0 && npc::armed::armed_now(v) && v.act == npc::Act::None && v.pose != npc::Pose::Sit && wanted_npc_aim(near_[k].view, aim_at);
+        if (aims) {
+            const glm::vec3 d = aim_at - (v.pos + glm::vec3(0.0f, 1.5f, 0.0f));
+            const float hd = glm::length(glm::vec2(d.x, d.z));
+            if (hd > 0.3f) { s.yaw = std::atan2(d.x, -d.z); s.pitch = std::atan2(d.y, hd); }
+        }
         s.move = (v.pose == npc::Pose::Walk || run) ? net::kMoveFwd : 0;
         if (run) s.move |= net::kMoveSprint;
         anim::CharacterAnimationInput in;
@@ -2135,11 +2146,14 @@ void VulkanEngine::npc_pose(float dt) {
         // (and nobody who runs from a shot - THE CROWD, npc/crowd.h; crouched while hiding)
         // (2026-12-09, agent cast2: and the guards at their posts - npc.h ARMED GUARDS, role_of: the rifle at low ready)
         const bool guard_post = v.pose == npc::Pose::Stand && v.style == npc::kStyleGuard && v.act == npc::Act::None && near_[k].car < 0;
-        const bool armed = (run || guard_post) && npc::dress_of(v.look) == npc::Dress::Soldier && npc::mood_of(v.mood) != npc::Mood::Flee;
+        const bool armed_soldier = (run || guard_post) && npc::dress_of(v.look) == npc::Dress::Soldier && npc::mood_of(v.mood) != npc::Mood::Flee;
+        // (2026-12-10, WANTED: and whoever aims his rifle now - wanted_world.cpp -, and a police officer out of his car: npc/armed.h armed_now)
+        const bool armed_cop = npc::is_police(v.look) && npc::armed::armed_now(v) && near_[k].car < 0 && npc::mood_of(v.mood) != npc::Mood::Flee;
+        const bool armed = armed_soldier || aims || armed_cop;
         if (npc::mood_of(v.mood) == npc::Mood::Hide && v.pose == npc::Pose::Stand && v.act == npc::Act::None) in.crouch = 1.0f;
         a.unarmed = !armed;
         if (!armed) in.held = anim::HeldItem::None;     // (nothing in the hands)
-        in.aiming = false;
+        in.aiming = aims;
         if (armed) in.carry = 1.0f;                     // (and carry them low across the body, not at the ready: anim WeaponDef carry_*)
         in.desired_velocity = in.velocity;              // (a stroll, not a soldier's pace)
         // Upright. The soldier's walk is a patrol walk: hunched, the head down over a rifle. Somebody
@@ -2150,6 +2164,7 @@ void VulkanEngine::npc_pose(float dt) {
         //  it was 0.15, which is what levels the head; a walk now gets 0.26.)
         static const float kUp = std::getenv("VIBE_NPC_UPRIGHT") ? float(std::atof(std::getenv("VIBE_NPC_UPRIGHT"))) : 0.26f;
         in.aim_pitch = run ? 0.12f : kUp * (0.56f + 0.44f * glm::clamp(std::abs(v.speed) / 1.35f, 0.0f, 1.0f));
+        if (aims) { in.aim_pitch = s.pitch; in.carry = 0.0f; }
         a.seated = false;
         // On a seat: the hips on it, the animator's seat pose, the hands where they belong.
         auto sit = [&](const glm::mat4& hip, glm::vec3 hand_l, glm::vec3 hand_r, float legs) {
@@ -3108,12 +3123,16 @@ void VulkanEngine::npc_pose(float dt) {
 
 void VulkanEngine::draw_npc_bodies(
 VkCommandBuffer cmd, const glm::mat4& vp) {
+    // (an armed body holds the rifle and shows its own shots - wanted_world.cpp - not the local player's weapon and flash)
+    const float sv_recoil = recoil_timer_, sv_muzzle = muzzle_flash_timer_; const int sv_weapon = weapon_; const bool sv_flash = flashlight_on_;
     for (MpAvatar& a : npc_bodies_) {
         if (!a.id || !a.drawn) continue;
+        recoil_timer_ = a.recoil_t; muzzle_flash_timer_ = a.muzzle_t; weapon_ = 2; flashlight_on_ = false;
         mp_->draw = &a;
         draw_viewmodel(cmd, vp, a.view_inv);       // (the body alone: `unarmed`)
         mp_->draw = nullptr;
     }
+    recoil_timer_ = sv_recoil; muzzle_flash_timer_ = sv_muzzle; weapon_ = sv_weapon; flashlight_on_ = sv_flash;
     for (NpcDying& d : npc_dying_) {
         if (!d.av.drawn) continue;
         d.av.unarmed = true;

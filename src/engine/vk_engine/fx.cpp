@@ -445,6 +445,7 @@ void VulkanEngine::tick_fx(float dt) {
                       explosions_.end());
     craters_frame();              // (security_world.cpp: the craters the shaders see, the holes in the road)
     security_tick(dt);            // (the security centre: incidents, the police sent, the flares)
+    wanted_tick(dt);              // (wanted_world.cpp: the players' stars, the police that hunt them, the armed people's fire)
     blast_dirt_tick(dt);          // (blast_dirt.cpp: what follows a blast)
 
     // Test hook: VIBE_TEST_CHUTE=1 hangs an opened parachute bomb in front of the camera.

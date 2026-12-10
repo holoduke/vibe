@@ -228,6 +228,7 @@ void VulkanEngine::game_restart() {
     weapon_ = 0;
     holstered_ = false;
     if (mp_) { mp_->health = 100.0f; mp_->hurt = 0.0f; }
+    wanted_died(net_ ? net_->id() : 0u);      // (WANTED: a restart clears the stars)
     int cars = 0;
     if (!shared) {
         // The players' cars: as new, and back where they stood at the start - by the code that put them

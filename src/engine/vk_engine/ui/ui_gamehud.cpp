@@ -9,6 +9,9 @@
 #include "engine/vk_engine/hud_mode.h"
 #include "engine/vk_engine/ui/hud_style.h"
 #include "game/minigame.h"
+#include "game/wanted.h"
+#include "engine/net/net.h"
+#include "npc/npc.h"
 
 #include <imgui.h>
 #include <GLFW/glfw3.h>
@@ -22,6 +25,7 @@
 namespace vibe {
 
 long long& player_cash();      // (race_game.cpp: the one wallet)
+void wanted_local(int& stars, bool& searching, uint32_t self, bool authority);      // (wanted_world.cpp)
 
 namespace {
 // What the HUD remembers between frames (one local player).
@@ -120,6 +124,38 @@ void VulkanEngine::draw_game_hud() {
             const float dpx = 20.0f * s;
             const ImVec2 ds = size_of(fs, dpx, d.c_str());
             hud::text(dl, fs, dpx, ImVec2(x1 - ds.x, y + ts.y + 2.0f * s + 10.0f * s * glm::clamp(since / 0.3f, 0.0f, 1.0f) - 10.0f * s), tint, d.c_str(), a);
+        }
+    }
+
+    // ---------------- WANTED (top right, under the cash): five stars, the level's filled; they flash while the police
+    //                  search (nobody sees the player) - wanted_world.cpp, game/wanted.h ----------------
+    if (hs.cash) {
+        int stars = 0; bool searching = false;
+        wanted_local(stars, searching, net_ ? net_->id() : 0u, !npc_ || !npc_->replica());
+        static int shown = 0; static float up_t = -100.0f;
+        if (stars > shown) up_t = now;
+        shown = stars;
+        if (stars > 0) {
+            const float r = 11.0f * s, gap = 4.0f * s, x1 = W - 34.0f * s, cy = 28.0f * s + 30.0f * s + 26.0f * s;
+            const float flash = searching ? 0.35f + 0.65f * (0.5f + 0.5f * std::cos(now * 6.5f)) : 1.0f;
+            const float pop = glm::clamp(1.0f - (now - up_t) / 0.5f, 0.0f, 1.0f);      // (a new star: a moment larger)
+            for (int i = 0; i < game::wanted::kMaxStars; ++i) {
+                const bool on = i < stars;
+                const float cx = x1 - r - float(game::wanted::kMaxStars - 1 - i) * (2.0f * r + gap);
+                const float rr = r * (on && i == stars - 1 ? 1.0f + 0.35f * pop : 1.0f);
+                ImVec2 p[10];
+                for (int k = 0; k < 10; ++k) {
+                    const float a = -1.5707963f + float(k) * 0.62831853f, q = (k & 1) ? rr * 0.45f : rr;
+                    p[k] = ImVec2(cx + std::cos(a) * q, cy + std::sin(a) * q);
+                }
+                if (on) {
+                    const ImU32 fill = hud::fade(IM_COL32(255, 214, 90, 255), flash), shadow = hud::fade(IM_COL32(0, 0, 0, 120), flash);
+                    for (int k = 0; k < 10; ++k) dl->AddTriangleFilled(ImVec2(cx + 1.5f * s, cy + 1.5f * s), ImVec2(p[k].x + 1.5f * s, p[k].y + 1.5f * s), ImVec2(p[(k + 1) % 10].x + 1.5f * s, p[(k + 1) % 10].y + 1.5f * s), shadow);
+                    for (int k = 0; k < 10; ++k) dl->AddTriangleFilled(ImVec2(cx, cy), p[k], p[(k + 1) % 10], fill);
+                } else {
+                    dl->AddPolyline(p, 10, hud::fade(IM_COL32(210, 216, 225, 150), 0.8f), ImDrawFlags_Closed, 1.3f * s);
+                }
+            }
         }
     }
 
