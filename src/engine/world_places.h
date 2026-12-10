@@ -266,5 +266,19 @@ const Registry& home();
 // frames). `changed`: the boxes (x0, z0, x1, z1) of the ground and woods shapes its places lay - the caller tells
 // what stands on that ground. False, and why: its blocks do not parse; the level stays as it was.
 bool home_add(const std::string& text, std::vector<glm::vec4>* changed = nullptr, std::string* error = nullptr);
+// The same in two halves (2026-12-10: an arrival into a level of thousands - the parse is 0.1 s there - is not made on
+// the frame thread): home_prepare parses on any thread and swaps nothing; home_commit puts it in place on the frame
+// thread, in microseconds. False from home_commit: the level changed between the two (another arrival) - prepare again.
+// One arrival in flight at a time.
+struct Prepared {
+    Registry* reg = nullptr;                // (owned until committed)
+    std::string all;                        // the level's whole text with the new blocks
+    size_t base = 0;                        // the length of the text it was prepared on
+    std::vector<glm::vec4> changed;
+    std::string error;
+    ~Prepared();
+};
+bool home_prepare(const std::string& text, Prepared& out);
+bool home_commit(Prepared& p);
 
 }  // namespace vibe::places

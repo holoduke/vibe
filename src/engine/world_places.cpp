@@ -690,24 +690,46 @@ void home_rules(Registry& R) {
 }
 }  // namespace
 
-bool home_add(const std::string& text, std::vector<glm::vec4>* changed, std::string* error) {
+Prepared::~Prepared() { delete reg; }
+bool home_prepare(const std::string& text, Prepared& out) {
     home();
-    std::lock_guard<std::mutex> lk(g_home_m);
-    auto* R = new Registry;
-    home_rules(*R);
-    const std::string all = g_home_text + "\n# ---- a package that arrived while the game ran\n" + text;
-    if (!R->parse(all, error)) { delete R; return false; }
-    if (changed) {      // (the boxes of the shapes its places lay: what stands on that ground is told)
-        std::vector<std::string> ids;
-        std::istringstream in(text);
-        std::string line, w, id;
-        while (std::getline(in, line)) { std::istringstream ls(line); if ((ls >> w >> id) && w == "place") ids.push_back(id); }
-        for (const Stamp& s : R->stamps())
-            if (std::find(ids.begin(), ids.end(), R->all()[s.place].id) != ids.end()) changed->push_back(s.box);
+    {
+        std::lock_guard<std::mutex> lk(g_home_m);
+        out.base = g_home_text.size();
+        out.all = g_home_text + "\n# ---- a package that arrived while the game ran\n" + text;
     }
-    g_home_text = all;
-    g_home.store(R, std::memory_order_release);
+    delete out.reg;
+    out.reg = new Registry;
+    home_rules(*out.reg);
+    out.changed.clear();
+    if (!out.reg->parse(out.all, &out.error)) { delete out.reg; out.reg = nullptr; return false; }
+    // (the boxes of the shapes its places lay: what stands on that ground is told)
+    std::vector<std::string> ids;
+    std::istringstream in(text);
+    std::string line, w, id;
+    while (std::getline(in, line)) { std::istringstream ls(line); if ((ls >> w >> id) && w == "place") ids.push_back(id); }
+    for (const Stamp& s : out.reg->stamps())
+        if (std::find(ids.begin(), ids.end(), out.reg->all()[s.place].id) != ids.end()) out.changed.push_back(s.box);
     return true;
+}
+bool home_commit(Prepared& p) {
+    if (!p.reg) return false;
+    std::lock_guard<std::mutex> lk(g_home_m);
+    if (g_home_text.size() != p.base) return false;      // (another arrival came first: prepare again)
+    g_home_text = std::move(p.all);
+    g_home.store(p.reg, std::memory_order_release);
+    p.reg = nullptr;
+    return true;
+}
+bool home_add(const std::string& text, std::vector<glm::vec4>* changed, std::string* error) {
+    Prepared p;
+    for (int tries = 0; tries < 4; ++tries) {
+        if (!home_prepare(text, p)) { if (error) *error = p.error; return false; }
+        if (changed) *changed = p.changed;
+        if (home_commit(p)) return true;
+    }
+    if (error) *error = "the level kept changing";
+    return false;
 }
 
 const Registry& home() {

@@ -65,3 +65,22 @@ TEST_CASE("the index finds a package 150 km out from the near chart round it", "
     CHECK(hits.empty());
 }
 
+// An arrival in two halves (engine/world_places.h home_prepare / home_commit): parsed on a worker, put in place on the
+// frame thread; one prepared on a level that changed meanwhile is refused (and prepared again by the caller).
+#include "engine/world_places.h"
+TEST_CASE("an arrival is parsed apart and swapped in; a stale one is refused", "[placeframe][arrive]") {
+    places::home();
+    const size_t n0 = places::home().all().size();
+    places::Prepared a, b;
+    REQUIRE(places::home_prepare("place planet_test_a\n  shape rect 150000 150000 150060 150060\n  at 150030 900 150030\n", a));
+    REQUIRE(places::home_prepare("place planet_test_b\n  shape rect 160000 150000 160060 150060\n  at 160030 900 150030\n", b));
+    CHECK(places::home().find("planet_test_a") == nullptr);          // (nothing swapped yet)
+    REQUIRE(places::home_commit(a));
+    CHECK(places::home().find("planet_test_a") != nullptr);
+    CHECK(places::home().all().size() == n0 + 1);
+    CHECK_FALSE(places::home_commit(b));                               // (prepared on the level before a came)
+    REQUIRE(places::home_prepare("place planet_test_b\n  shape rect 160000 150000 160060 150060\n  at 160030 900 150030\n", b));
+    REQUIRE(places::home_commit(b));
+    CHECK(places::home().find("planet_test_a") != nullptr);
+    CHECK(places::home().find("planet_test_b") != nullptr);
+}

@@ -2619,6 +2619,7 @@ private:
     const std::vector<collision::AABB>& pkg_colliders() const;
     uint64_t  pkg_colliders_gen() const;
     bool      pkg_stream_arrive(const std::string& folder);      // a package that arrives while the game runs (a server's): package_stream.cpp
+    void      pkg_arrive_poll();      // (package_stream.cpp: an arrival prepared on a worker is put in place)
     bool      pkg_slot_add(const void* record);                  // (a place_package::Record)
     void      pkg_side_apply(uint32_t slot, void* side);         // (package_stream.cpp's SideData, read on a worker)
     void      airfield_lamps_near(glm::vec3 eye, float reach, std::vector<glm::vec3>& out) const;

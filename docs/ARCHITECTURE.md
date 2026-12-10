@@ -10297,6 +10297,30 @@ of it). Test-script flaw of that run: its last view was written in chart numbers
 chart - its numbers are not a view of home.
 
 
+### Step K: an arrival is prepared on a worker (2026-12-10, agent "planet")
+
+`pkg_stream_arrive(folder)` queued the work on the frame thread: the folder's files read (`add_folder`) and the whole
+level parsed again with the new blocks (`places::home_add`) - 0.1 s in a level of 5 000 places. Now the slow half runs
+on a worker (`places::home_prepare`: parses, swaps nothing) and the frame thread only puts it in place
+(`places::home_commit`, `pkg_arrive_poll`: the registry swapped, the ground's boxes told, the slot made). Arrivals queue
+and are prepared one at a time (each is parsed on top of the one before; a prepared one whose level changed meanwhile
+is refused by `home_commit` - a test `[arrive]`). The log line says both times.
+
+**Still NOT taken late** (on purpose, with the reason): its ROADS - the network is built once at start-up and its road
+field, junction records and furniture are baked for the whole level (the way out is the streamed highways of the plan
+in step E: a package's road would then be one more road of its sectors); its PEOPLE (`nav`) - the NPC world is
+populated once and its agents are numbered for the network (`npc::kMaxAgents`, the protocol: another session's subject,
+and the plan in "Limits that block a much larger world"); the DOORS of its designs - hung at start-up and named on the
+wire (`doors.cpp`): a door hung late needs a name every machine agrees on (its package id and number), a protocol
+change.
+
+**Measured** (RTX 4080, one run: the 5 000 made-up packages of `make_bench.pl out 5000 60` with their packed index, the
+demo pavilion arriving at frame 900 - `VIBE_TEST_PLACE_ARRIVE`): **117 ms on a worker** (its folder read, the level of
+5 038 places parsed again), **0.98 ms on the frame thread** (the registry swapped, three ground boxes told, the slot);
+its model in 0.03 s after (106 m away) and given back when the camera left. The loader a frame at the pavilion: 23 us
+with 41 packages within reach of 5 016.
+
+
 ### Step G: the server's level written again (2026-12-09, agent "pkgd")
 
 `assets/world/home.server.level` is the game's dump of today (`VIBE_DUMP_LEVEL`): the eleven sites' `.nav` paths

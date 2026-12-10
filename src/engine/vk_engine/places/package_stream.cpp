@@ -59,6 +59,7 @@
 #include <future>
 #include <iterator>
 #include <map>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -442,6 +443,9 @@ struct VulkanEngine::PackageStreamState {
     std::vector<uint32_t> active, was_active;           // slots of pkgs
     glm::vec3 asked_at{1e9f};
     uint32_t asked_serial = ~0u;
+    struct Arrival;                                     // (a package that arrives while the game runs: pkg_arrive_poll)
+    std::vector<std::string> arriving;
+    std::future<std::unique_ptr<Arrival>> arrival;
     Package ghost;                                      // (VIBE_BENCH_PLACES: the made-up packages' one manifest)
     bool cost_log = false;
     double cost_ns = 0.0; int cost_frames = 0; size_t cost_active = 0;
@@ -762,6 +766,7 @@ void VulkanEngine::pkg_stream_poll() {
         int f = 0; char folder[400] = {};
         if (arrive && std::sscanf(arrive, "%d:%399[^\n]", &f, folder) == 2 && uint64_t(f) == frame_number_) pkg_stream_arrive(folder);
     }
+    pkg_arrive_poll();
     // the physics' static cells of the packages' boxes: made again when the set changed (a sidecar came)
     // (and when the chart changed: they are the chart's copy then - pkg_colliders)
     if (S.phys_gen != pkg_colliders_gen() && physics_) {
@@ -1226,35 +1231,71 @@ bool VulkanEngine::pkg_stream_room_lights(glm::vec3 eye_c, std::vector<glm::vec4
 }
 
 // A PACKAGE THAT ARRIVES WHILE THE GAME RUNS (a server's, fetched into `folder`): its record made and mounted, its
-// level-file blocks taken into the level's registry (places::home_add: the whole level parsed again with them, the
-// registry swapped), what stands on the ground of its shapes' boxes told - the baked ground and the patch terrain's
-// bounds, the grass, the woods' cells -, a slot and an index record made. Its sidecar and models then come as any
-// package's: when the eye is within reach. NOT taken late: its roads (the network is built at start-up).
+// level-file blocks taken into the level's registry (the whole level parsed again with them), what stands on the ground
+// of its shapes' boxes told - the baked ground and the patch terrain's bounds, the grass, the woods' cells -, a slot and
+// an index record made. Its sidecar and models then come as any package's: when the eye is within reach.
+// 2026-12-10: THE SLOW HALF ON A WORKER - the folder's files read and the level parsed again (0.1 s in a level of 5 000
+// places) by places::home_prepare; the frame thread only swaps the registry in (home_commit), tells the ground and makes
+// the slot (pkg_arrive_poll). Arrivals queue: one is prepared at a time (each is parsed on top of the one before).
+// NOT taken late: its roads (the network is built at start-up), its people (`nav`: the NPC world is populated once, and
+// its agents are numbered for the network), the doors of its designs (hung at start-up, named on the wire).
+struct VulkanEngine::PackageStreamState::Arrival {
+    std::string folder;
+    const place_package::Record* rec = nullptr;
+    places::Prepared prep;
+    bool parsed = false;
+    std::string err;
+    double worker_ms = 0.0;
+};
 bool VulkanEngine::pkg_stream_arrive(const std::string& folder) {
     if (!pkgs_) return false;
+    pkgs_->arriving.push_back(folder);
+    return true;
+}
+void VulkanEngine::pkg_arrive_poll() {
     PackageStreamState& S = *pkgs_;
-    const auto t0 = std::chrono::steady_clock::now();
-    std::string err;
-    const place_package::Record* r = place_package::add_folder(folder, &err);
-    if (!r) { log::warnf("[packages] %s: did not arrive - %s", folder.c_str(), err.c_str()); return false; }
-    std::vector<glm::vec4> changed;
-    if (!r->places_text.empty() && !places::home_add(r->places_text, &changed, &err)) { log::warnf("[packages] %s: its places do not parse (%s) - it stands on the ground as it is", r->id.c_str(), err.c_str()); }
-    for (const glm::vec4& bx : changed) {
-        regions_box_changed(bx.x, bx.y, bx.z, bx.w);
-        wv_ground_changed(glm::vec2(0.5f * (bx.x + bx.z), 0.5f * (bx.y + bx.w)), 0.5f * glm::length(glm::vec2(bx.z - bx.x, bx.w - bx.y)) + 2.0f);
+    if (S.arrival.valid() && S.arrival.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+        const auto t0 = std::chrono::steady_clock::now();
+        std::unique_ptr<PackageStreamState::Arrival> A = S.arrival.get();
+        if (!A->rec) { log::warnf("[packages] %s: did not arrive - %s", A->folder.c_str(), A->err.c_str()); return; }
+        const place_package::Record* r = A->rec;
+        if (A->parsed && !places::home_commit(A->prep)) {      // (cannot happen while arrivals are one at a time; then on the spot)
+            std::string e;
+            places::home_add(r->places_text, &A->prep.changed, &e);
+        }
+        if (!A->parsed && !r->places_text.empty()) log::warnf("[packages] %s: its places do not parse (%s) - it stands on the ground as it is", r->id.c_str(), A->prep.error.c_str());
+        for (const glm::vec4& bx : A->prep.changed) {
+            regions_box_changed(bx.x, bx.y, bx.z, bx.w);
+            wv_ground_changed(glm::vec2(0.5f * (bx.x + bx.z), 0.5f * (bx.y + bx.w)), 0.5f * glm::length(glm::vec2(bx.z - bx.x, bx.w - bx.y)) + 2.0f);
+        }
+        if (!A->prep.changed.empty()) wv_nf_invalidate();
+        const bool placed = pkg_slot_add(r);
+        S.asked_at = glm::vec3(1e9f);      // (the active set is asked for again)
+        log::infof("[packages] %s arrived from %s: %zu ground shapes' boxes told, %s - %.1f ms on a worker (its files, the level of %zu places parsed again), %.2f ms on the frame thread",
+                   r->id.c_str(), A->folder.c_str(), A->prep.changed.size(), placed ? "a slot and an index record made" : "NOT placed", A->worker_ms,
+                   places::home().all().size(), std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
     }
-    if (!changed.empty()) wv_nf_invalidate();
-    const bool placed = pkg_slot_add(r);
-    S.asked_at = glm::vec3(1e9f);      // (the active set is asked for again)
-    log::infof("[packages] %s arrived from %s: %zu ground shapes' boxes told, %s - %.1f ms", r->id.c_str(), folder.c_str(), changed.size(), placed ? "a slot and an index record made" : "NOT placed",
-               std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
-    return placed;
+    if (!S.arrival.valid() && !S.arriving.empty()) {
+        std::string folder = std::move(S.arriving.front());
+        S.arriving.erase(S.arriving.begin());
+        S.arrival = std::async(std::launch::async, [folder]() {
+            jobs::Background bg;
+            const auto t0 = std::chrono::steady_clock::now();
+            auto A = std::make_unique<PackageStreamState::Arrival>();
+            A->folder = folder;
+            A->rec = place_package::add_folder(folder, &A->err);
+            if (A->rec && !A->rec->places_text.empty()) A->parsed = places::home_prepare(A->rec->places_text, A->prep);
+            A->worker_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+            return A;
+        });
+    }
 }
 
 void VulkanEngine::pkg_stream_destroy() {
 
     if (!pkgs_) return;
     PackageStreamState& S = *pkgs_;
+    if (S.arrival.valid()) S.arrival.wait();
     for (auto& P : S.pkgs) if (P.side_job.valid()) P.side_job.wait();
     for (auto& P : S.pkgs)
         for (size_t si = 0; si < P.streams.size(); ++si) {
