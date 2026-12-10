@@ -281,7 +281,16 @@ void NavWorld::step_round() {
             std::vector<int64_t> keys;
             world_->each_tile([&](int x, int z) { keys.push_back(tile_key(x, z)); });
             for (int64_t k : keys) world_->remove_tile(key_tx(k), key_tz(k));
-            for (auto& kv : obs_) if (kv.second.world_ref) { world_->remove_obstacle(kv.second.world_ref); kv.second.world_ref = 0; kv.second.live = kv.second.pkg_ref != 0; }
+            // (Detour queues at most 64 obstacle requests between updates and refuses the rest: the queue is emptied as it
+            // fills, or the boxes past the 64th would stay in the pool for good and no car would cut the mesh any more)
+            world_->update(50.0f);
+            int queued = 0;
+            for (auto& kv : obs_) if (kv.second.world_ref) {
+                if (queued >= kObstacleQueue) { world_->update(50.0f); queued = 0; }
+                world_->remove_obstacle(kv.second.world_ref); ++queued;
+                kv.second.world_ref = 0; kv.second.live = kv.second.pkg_ref != 0;
+            }
+            world_->update(50.0f);
             in_tiles_.clear();
             cover_dirty_ = true; busy = true;
         }
@@ -290,7 +299,7 @@ void NavWorld::step_round() {
     do_packages();
     do_tiles();
     do_streaming();
-    do_obstacles();
+    if (!cache_behind_) do_obstacles();        // (a round's requests fit Detour's queue of 64 only when the last round's are worked off)
     // the TileCache's work: one tile at a time, the lock taken for each (the game's raycast waits for none)
     {
         const double t0 = now_s();
@@ -301,6 +310,7 @@ void NavWorld::step_round() {
             for (auto& P : pkgs_) if (P->ok) done = P->mesh.update(0.0f) && done;
         }
         if (!done) busy = true;
+        cache_behind_ = !done;
     }
     do_paths();
     publish();
@@ -322,7 +332,8 @@ void NavWorld::do_packages() {
             Baked bk; std::string why;
             const double t0 = now_s();
             if (!read_baked_file(op.file, bk, &why)) { std::lock_guard<std::mutex> lk(out_m_); log_.push_back("[nav] the package " + op.id + "'s navmesh (" + op.file + ") not used: " + why); continue; }
-            P->mesh.init(int(std::max<size_t>(64, bk.tiles.size() * 4)), 128);
+            // (2048 is the most a mesh takes - nav_mesh.cpp, the bits of a poly ref; a bake past it is refused, not crashed on)
+            if (!P->mesh.init(int(std::min<size_t>(2048, std::max<size_t>(64, bk.tiles.size() * 4))), 128)) { std::lock_guard<std::mutex> lk(out_m_); log_.push_back("[nav] the package " + op.id + "'s navmesh not used: its mesh could not be made"); continue; }
             for (const TileLayers& t : bk.tiles) P->mesh.add_tile(t);
             P->rect = op.plot != glm::vec4(0.0f) ? op.plot : bk.rect;
             P->gq = P->mesh.new_query();

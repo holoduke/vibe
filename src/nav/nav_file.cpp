@@ -73,7 +73,8 @@ bool read_baked(const uint8_t* data, size_t size, Baked& out, std::string* why) 
         t.tx = tx; t.tz = tz;
         for (uint32_t k = 0; k < nl; ++k) {
             uint32_t s = 0;
-            if (!b.get(s) || b.at + s > b.n) return no("cut short");
+            if (!b.get(s) || s > b.n - b.at) return no("cut short");
+            if (s < sizeof(dtTileCacheLayerHeader)) return no("a layer smaller than its own head (a damaged file)");
             t.layers.emplace_back(b.p + b.at, b.p + b.at + s); b.at += s;
         }
         if (!b.get(nc)) return no("cut short");

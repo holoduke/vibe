@@ -42,6 +42,7 @@
 namespace vibe::nav {
 
 constexpr int kMaxObstacles = 400;
+constexpr int kObstacleQueue = 48;             // obstacle requests between two updates (Detour queues 64 a mesh and drops the rest)
 constexpr int kObstacleOps = 24;               // obstacle adds / removes a round of the thread (TileCache takes 64)
 
 // Something in the way: an upright box, `pos` its middle (half.y up and down from it), yaw the game's.
@@ -173,6 +174,7 @@ private:
     // ---- the nav thread's own
     std::thread th_;
     std::atomic<bool> quit_{false}, idle_{true};
+    bool cache_behind_ = false;                                 // nav thread: the last round left tile rebuilds waiting
     std::atomic<int> work_seq_{0};
     std::vector<glm::vec3> centres_; float want_ = 96.0f, keep_ = 160.0f;
     std::unordered_set<int64_t> handed_;                      // tiles handed to the game for their ground

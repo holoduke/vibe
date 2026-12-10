@@ -17,6 +17,7 @@
 #include "nav/nav_mesh.h"
 #include "nav/nav_world.h"
 #include "npc/avoid.h"
+#include "test_tmp.h"
 
 using namespace vibe;
 using namespace vibe::nav;
@@ -127,7 +128,7 @@ TEST_CASE("nav: a baked package reads back and is placed by its frame", "[nav]")
     float ms = 0.0f;
     const Baked bk = bake_boxes(small_level(), &ms);
     REQUIRE(bk.tiles.size() == 1);
-    const std::string file = "build_nav_test.navtiles";
+    const std::string file = vibe::test::tmp_path("nav_test.navtiles").string();      // (this run's own: two runs at once)
     REQUIRE(write_baked(file, bk));
     Baked back; std::string why;
     REQUIRE(read_baked_file(file, back, &why));
@@ -268,7 +269,7 @@ TEST_CASE("nav: a walker crosses a package's edge on one path, and a package's i
     // the package: two decks 0.3 m high on the floor, 3 m apart (a bar's decks on the sand); its bake has only them
     const std::vector<Box> decks = { { glm::vec3(20.0f, 0.0f, 25.0f), glm::vec3(23.0f, 0.3f, 29.0f), kAreaPaved },
                                      { glm::vec3(26.0f, 0.0f, 25.0f), glm::vec3(29.0f, 0.3f, 29.0f), kAreaPaved } };
-    const std::string file = "build_nav_test_decks.navtiles";
+    const std::string file = vibe::test::tmp_path("nav_test_decks.navtiles").string();
     REQUIRE(write_baked(file, bake_boxes(decks)));
     NavWorld w;
     w.start();
@@ -338,4 +339,17 @@ TEST_CASE("nav: crowd avoidance - two who meet pass each other, eight who cross 
     REQUIRE(arrived == 8);
     REQUIRE(closest > 0.5f);
     REQUIRE(us < 50.0);
+}
+
+TEST_CASE("nav: a baked file whose layer is smaller than a layer's head is refused, not read past its end", "[nav]") {
+    Baked bk = bake_boxes(small_level());
+    REQUIRE(bk.tiles.size() == 1);
+    REQUIRE_FALSE(bk.tiles[0].layers.empty());
+    bk.tiles[0].layers[0].resize(8);                   // (a damaged or made-up package: the sum is right, the layer is not)
+    const std::string file = vibe::test::tmp_path("nav_test_short.navtiles").string();
+    REQUIRE(write_baked(file, bk));
+    Baked back; std::string why;
+    REQUIRE_FALSE(read_baked_file(file, back, &why));
+    REQUIRE_FALSE(why.empty());
+    std::remove(file.c_str());
 }
