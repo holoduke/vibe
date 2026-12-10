@@ -61,3 +61,12 @@ TEST_CASE("officer: at the scene he looks round, kneels at a body, phones, point
     for (uint32_t s = 1; s <= 20; ++s) { const float l = officer_beat(1.0f, s, true).look; lo = std::min(lo, l); hi = std::max(hi, l); }
     REQUIRE(hi - lo > 1.2f);
 }
+
+TEST_CASE("officer: his car creeps over to the shoulder before it stands - not past its run, not without him", "[security][officer]") {
+    REQUIRE(call_pull_over(1.9f, 4.4f, 0.0f, true) == kPullOverV);         // in its lane at its stop: on, over
+    REQUIRE(call_pull_over(4.2f, 4.4f, -5.0f, true) == kPullOverV);        // half over, a little past it: still on
+    REQUIRE(call_pull_over(4.36f, 4.4f, 0.0f, true) < 0.0f);               // on the shoulder: stands
+    REQUIRE(call_pull_over(1.9f, 4.4f, -kPullOverRun - 1.0f, true) < 0.0f);     // no further than its run
+    REQUIRE(call_pull_over(1.9f, 4.4f, 0.0f, false) < 0.0f);               // its officer out: nobody drives it
+    REQUIRE(call_pull_over(1.9f, 4.4f, 600.0f, true) == kPullOverV);       // held up far short of its place (police_stop)
+}

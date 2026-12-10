@@ -757,6 +757,32 @@ TEST_CASE("npc traffic: a police car taken and come back still has its officer a
     REQUIRE(w.state()[size_t(car)].pose == npc::Pose::Drive);         // ... and drove on with him in it
 }
 
+// OFF THE LANE BEFORE IT STANDS (2026-12-10, the queue at the service station: a unit at its scene stood with part of its
+// body in the lane - it braked to a stand before its move to the shoulder was done - and the lane behind it stood with
+// it; held up by the hunt, World::police_stop, it stood in the middle of its lane). Both now stand on the shoulder.
+TEST_CASE("npc traffic: a police car at its scene, or stopped on its way, stands on the shoulder, clear of the lane", "[npc][traffic][police]") {
+    const auto unit_state = [](npc::World& w, int car) { std::vector<npc::World::PoliceUnit> u; w.police_units(u); for (const auto& x : u) if (x.id == car) return int(x.state); return -1; };
+    for (int held = 0; held < 2; ++held) {
+        npc::World w;
+        w.set_road(oval_road());
+        w.populate(3, 0);
+        const int car = w.add_police(glm::vec3(0.0f, 0.0f, 400.0f), 250.0f);      // (on the straight, z 150, northbound: its lane at x -1.9)
+        REQUIRE(car >= 0);
+        run(w, 2.0f);
+        REQUIRE(w.police_send(car, glm::vec3(0.0f, 0.0f, held ? 1300.0f : 500.0f), 30.0f, 10.0f));
+        if (held) { run(w, 5.0f); REQUIRE(w.police_stop(car)); }
+        bool on = false;
+        for (float t = 0.0f; t < 120.0f && !on; t += npc::kStep) { w.update(npc::kStep); on = unit_state(w, car) == 2; }
+        REQUIRE(on);
+        run(w, 15.0f);
+        const npc::View& v = w.state()[size_t(car)];
+        INFO((held ? "held up" : "at its scene") << ": the car at x " << v.pos.x << " z " << v.pos.z << ", " << v.speed << " m/s");
+        REQUIRE(-v.pos.x > 4.3f);                      // on the shoulder (kCallLat 4.4): clear of what a car in the lane stops for (1.9 + 1.02 + 1.37)
+        REQUIRE(std::abs(v.speed) < 0.05f);             // and stands there
+        REQUIRE(v.pos.z < 1500.0f);                     // (still on the straight)
+    }
+}
+
 // POLICE CARS ARE LOCKED (2026-12-09): a police car that stands is not taken; a plain car beside it is.
 TEST_CASE("npc traffic: a police car can never be taken, a plain one can", "[npc][traffic][police]") {
     npc::World w;

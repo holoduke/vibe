@@ -87,4 +87,21 @@ inline OfficerBeat officer_beat(float t, uint32_t seed, bool kneel) {
     return b;
 }
 
+// OFF THE LANE BEFORE IT STANDS (2026-12-10, the queue at the service station - traced to ONE car: it stood 16 s with a
+// police car at its scene as its lead, 2.5 m beside its nose, and the cars behind it with it; nobody may pass there,
+// by the station's mouths). A unit at its scene (or stopped where the hunt held it up, World::police_stop) asks for the
+// shoulder, kCallLat, but it braked to a stand before its sideways move was done - and a standing car cannot move
+// sideways: it stood for the whole hold with a part of its body in the lane, its own officer out, the lane closed.
+// Now it rolls on at a crawl, steering over, until it is on the shoulder - with its officer still in it (he gets out
+// when it stands), and no more than kPullOverRun metres past its stopping place; what is ahead of it still stops it
+// (the traffic's rules, the guard). `lat`: how far right of the centre line it is; `ahead`: metres to its stopping
+// place (past it: < 0). The speed to ask for - or a negative number: stand.
+constexpr float kPullOverRun = 20.0f;
+constexpr float kPullOverV = 2.0f;
+constexpr float kPullOverTol = 0.06f;      // (to 4.34 of kCallLat 4.4: the traffic stops for anything within its own half width + 1.37 m of its lane's middle - 1.9 + 1.02 + 1.37 = 4.29)
+inline float call_pull_over(float lat, float call_lat, float ahead, bool officer_in) {
+    if (!officer_in || ahead < -kPullOverRun || lat >= call_lat - kPullOverTol) return -1.0f;
+    return kPullOverV;
+}
+
 }  // namespace vibe::npc

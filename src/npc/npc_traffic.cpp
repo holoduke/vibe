@@ -223,6 +223,9 @@ float World::Impl::police_on_call(Agent& c, float dt, float v, float& lat_want) 
     const bool in_car = c.officer < 0 || agents[size_t(c.officer)].cm_state == 0 || agents[size_t(c.officer)].gone > 0.0f;
     c.call_out = !in_car;
     if (c.call == 3 && in_car && c.call_t > 1.0f) { c.call = 0; c.lights = false; c.call_out = false; c.siren_t = rng.range(60.0f, 170.0f); c.held = 0.0f; c.jam = 0.0f; }
+    // (OFF THE LANE BEFORE IT STANDS - npc/officer_scene.h call_pull_over: still partly in the lane, it creeps on over
+    //  to the shoulder; what is ahead still stops it - `v`, the traffic's rules)
+    if (c.call == 2) { const float pv = call_pull_over(c.lat, kCallLat, ahead, in_car); if (pv > 0.0f) return std::min(v, pv); }
     return 0.0f;
 }
 
