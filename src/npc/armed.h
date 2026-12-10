@@ -61,6 +61,30 @@ struct Rng {
     float range(float a, float b) { return a + (b - a) * next(); }
 };
 
+// A POLICE OFFICER BUSY AT A SCENE (2026-12-10, the owner: busy officers "are drawn holding the rifle but aren't allowed
+// to fire"): looking round it, on a knee at it, on the phone, pointing (npc/officer_scene.h officer_beat - the crowd's
+// Mood::Gather, the phone in his hand). He keeps his task until he is CALLED to the fight - a player hostile to him
+// (the stars officers fire from) near, or a shot fired near him - and drops it after a short reaction (Wake); then the
+// fight has him (combat_ai.h) and his phone is put away (npc::World::fight). Not called: his task goes on.
+inline bool busy_officer(const View& v) {
+    if (v.kind != Kind::Person || v.hidden || !is_police(v.look) || v.car != kNoCar || v.pose == Pose::Sit) return false;
+    return mood_of(v.mood) == Mood::Gather || Item(v.item & 15) == Item::Phone;
+}
+constexpr float kWakeMin = 0.6f, kWakeMax = 1.3f;      // seconds from the call to his dropping the task
+struct Wake {
+    float t = -1.0f;      // < 0: not called; else seconds left of his reaction
+    bool  on = false;     // he has dropped his task
+    // `called`: he is called this frame. True from the moment he has dropped his task.
+    bool tick(bool called, float dt, Rng& r) {
+        if (on) return true;
+        if (t < 0.0f) { if (called) t = r.range(kWakeMin, kWakeMax); return false; }
+        t -= dt;
+        on = t <= 0.0f;
+        return on;
+    }
+    void reset() { t = -1.0f; on = false; }
+};
+
 // Within range and his field of view (yaw: 0 looks toward -z, as a View's). Alert: all round.
 inline bool in_view(const Spec& sp, glm::vec3 eye, float yaw, glm::vec3 target, bool alert) {
     const glm::vec3 d = target - eye;

@@ -10883,6 +10883,13 @@ The owner: "shooting someone gives 3 stars; police hunt you; armed military pers
   takes its place behind the same interface. `npc::World::fight` (new) moves him (crouched = `Mood::Hide`); let go he walks
   back to where it took him from (an officer: his car's call has him). NPC bullets draw a warm tracer (`Projectile::rifle`;
   the player's MR-7 too - before, every streak was the laser's magenta) and a muzzle flash (`wanted_flashes`, fx.cpp).
+- **A BUSY OFFICER** (2026-12-10, `npc/armed.h busy_officer`, `Wake`, tests `[armed]`; the owner: busy officers "are drawn
+  holding the rifle but aren't allowed to fire"): an officer at a scene - looking round, kneeling, on the phone, pointing
+  (`npc/officer_scene.h officer_beat`: `Mood::Gather`, the phone in his hand) - keeps his task until he is CALLED: a player
+  with the stars officers fire from within twice his range, or a player's shot fired within 30 m of him or passing within
+  4 m (`wanted_shot`; such a shot is a shot at the police: two stars). He drops the task after 0.6 - 1.3 s, looks round
+  (alert) and knows where the player is (on the radio: `Sense::heard`); the fight has him from then on, his phone put away
+  (`npc::World::fight`). Let go, his car's call gives him his task back. Not called: the task goes on, nothing changes.
 - **Hooks**: `VIBE_LOG_WANTED=1`, `VIBE_TEST_WANTED=<frame>,<stars>`, `VIBE_TEST_WANTED_GO=<frame>,<x>,<z>,<yaw>`,
   `VIBE_WANTED_SHOTS=<frame>,...` (+ `VIBE_WANTED_LOOK=1`), `VIBE_WANTED_GOD=1`, `VIBE_NO_WANTED=1` (docs/HOOKS.md).
 - **Open**: a police car does not leave the road to follow a player into the open - its officer runs the rest; no navmesh yet (nav_simple.h: a straight line and one detour); the arrest has no animation (the stars go, the fine is paid); added police cars stay in the

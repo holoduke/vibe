@@ -77,11 +77,13 @@ constexpr int   kMaxAdded = 3;             // police cars added to the traffic b
 constexpr float kAimShow = 2.5f;           // seconds an armed body keeps aiming after it last fired / saw its target
 constexpr float kHoldFor = 4.0f;           // seconds a soldier stays held after he last saw his target
 constexpr float kFlashS = 0.07f;           // seconds an armed NPC's muzzle flash shows
+constexpr float kBusyCallM = 30.0f;        // a player's shot fired this near a busy officer (or passing him) calls him to the fight
 
 struct Target { uint32_t id = 0; glm::vec3 chest{0.0f}, eye{0.0f}, vel{0.0f}; bool in_car = false, local = false; };
 struct Unit { int id = -1; uint32_t who = 0; glm::vec3 sent{1e9f}; glm::vec3 last{1e9f}; float slow = 0.0f; float reach = 90.0f; };
 struct ArmedOne {
     ar::Gun gun; ar::Rng rng; float los_t = 0.0f; bool los = false; uint32_t los_for = 0; float held = 0.0f; bool holding = false;
+    ar::Wake wake; bool called = false;                // (a busy officer: called to the fight, dropping his task - armed.h busy_officer)
     // THE FIGHT (npc/combat_ai.h): his brain, whether the fight has him (npc::World::fight), the way he follows
     npc::combat::Brain brain; bool fighting = false;
     uint32_t path_req = 0; std::vector<glm::vec3> path; size_t path_i = 0; glm::vec3 path_goal{1e9f};
@@ -188,15 +190,18 @@ void VulkanEngine::wanted_shot(uint32_t who, glm::vec3 origin, glm::vec3 dir) {
         const glm::vec3 c = v.pos + glm::vec3(0.0f, 1.2f, 0.0f);
         const float dist = glm::distance(c, origin);
         if (dist < 45.0f) heard = true;
-        if (!armed_view(v)) continue;
+        const bool busy = ar::busy_officer(v);      // (an officer at a scene: a shot near him calls him to the fight - armed.h busy_officer)
+        if (!armed_view(v) && !busy) continue;
         bool alert = false;
         if (i < W.armed.size()) {
             ArmedOne& A = W.armed[i];
             alert = A.gun.alert > 0.0f;
             if (dist < ar::kHearM) { A.gun.alert = ar::kAlertS; A.heard = true; A.heard_at = origin - glm::vec3(0.0f, 1.6f, 0.0f); }      // (THE FIGHT: he knows where it came from)
             if (ar::shot_passes(origin, d, c, 3.0f)) A.brain.shot_near();      // (under fire: combat_ai.h suppress)
+            if (busy && (dist < kBusyCallM || ar::shot_passes(origin, d, c, ar::kShotNearM))) A.called = true;
         }
         if (at_armed) continue;
+        if (busy && dist < kBusyCallM) { at_armed = true; continue; }      // (fired beside the police at work: at them)
         const ar::Spec& sp = is_soldier(v) ? ar::kSoldier : ar::kOfficer;
         const glm::vec3 eye = v.pos + glm::vec3(0.0f, 1.55f, 0.0f);
         if (ar::shot_passes(origin, d, c, ar::kShotNearM) || (ar::in_view(sp, eye, v.yaw, origin, alert) && clear_line(eye, origin))) at_armed = true;
@@ -393,7 +398,10 @@ void VulkanEngine::wanted_tick(float dt) {
         const npc::View& v = npc_views_[i];
         ArmedOne& A = W.armed[i];
         // (crouched behind cover - Mood::Hide - is the fight's own: npc::World::fight; the crowd's hiding is not)
-        const bool able = armed_view(v) && v.pose != npc::Pose::Sit && v.act == npc::Act::None
+        // (an officer busy at a scene - armed.h busy_officer - is one of them, but keeps his task until he is called)
+        const bool at_task = ar::busy_officer(v);      // (in the fight already, his view may show the task a frame longer)
+        const bool busy = !A.fighting && at_task;
+        const bool able = (armed_view(v) || at_task) && v.pose != npc::Pose::Sit && v.act == npc::Act::None
                           && npc::mood_of(v.mood) != npc::Mood::Flee && (A.fighting || npc::mood_of(v.mood) != npc::Mood::Hide);
         const bool soldier = is_soldier(v);
         const ar::Spec& sp = soldier ? ar::kSoldier : ar::kOfficer;
@@ -407,8 +415,22 @@ void VulkanEngine::wanted_tick(float dt) {
                 const float d = glm::distance(t.chest, v.pos);
                 if (d < td && d <= sp.range * 2.0f) { td = d; tg = &t; }
             }
-        bool sees = false;
         const glm::vec3 eye = v.pos + glm::vec3(0.0f, 1.55f, 0.0f);
+        // ---- A BUSY OFFICER (armed.h busy_officer): his task goes on until he is called - a player he would fire at near
+        //      him, or a shot near him (wanted_shot) - and then he drops it after his reaction time and joins the fight
+        if (busy) {
+            const bool called = A.called || (tg && stars_of(tg->id) >= from);
+            A.called = false;
+            const bool was = A.wake.on;
+            if (!A.wake.tick(called, dt, A.rng)) continue;
+            if (!was) {
+                A.gun.alert = ar::kAlertS;                     // (he looks round for him now)
+                if (tg) { A.heard = true; A.heard_at = tg->eye - glm::vec3(0.0f, 1.6f, 0.0f); }      // (and knows where he is: on the radio)
+                if (lg()) log::infof("[wanted] officer %zu drops his task at the scene and joins the fight", i);
+            }
+            if (!called && !(tg && stars_of(tg->id) >= from)) { A.wake.reset(); continue; }      // (nobody to fight after all: his task goes on)
+        } else if (!A.fighting) A.wake.reset();
+        bool sees = false;
         if (tg) {
             if (ar::in_view(sp, eye, v.yaw, tg->chest, A.gun.alert > 0.0f)) {
                 A.los_t -= dt;

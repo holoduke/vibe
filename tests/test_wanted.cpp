@@ -3,6 +3,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <cmath>
+#include <vector>
 
 #include "game/wanted.h"
 #include "npc/armed.h"
@@ -197,6 +198,33 @@ TEST_CASE("wanted: a shot at or near the police gives two stars at once, so they
     wt::State k; k.shot(false, true); k.crime(wt::Crime::KillArmed);
     CHECK(k.stars >= 3);
     CHECK(wt::floor_of(wt::Crime::ShotAtArmed) == 2);
+}
+
+TEST_CASE("armed: an officer busy at a scene keeps his task until called, then drops it after a short reaction", "[armed]") {
+    npc::View p; p.kind = npc::Kind::Person; p.look = uint8_t((uint8_t(npc::Dress::Garrison) << 4) | npc::kLookPolice);
+    CHECK_FALSE(ar::busy_officer(p));                            // (on foot, nothing to do: armed, in the fight's hands)
+    npc::View kneel = p; kneel.mood = uint8_t(npc::Mood::Gather);
+    CHECK(ar::busy_officer(kneel));                              // (at the scene: kneeling, pointing, looking round)
+    npc::View phone = p; phone.item = uint8_t(npc::Item::Phone);
+    CHECK(ar::busy_officer(phone));
+    CHECK_FALSE(ar::armed_now(phone));                           // (not armed with the phone in his hand - but busy: he can be called)
+    npc::View in_car = kneel; in_car.car = 2;
+    CHECK_FALSE(ar::busy_officer(in_car));
+    npc::View soldier = kneel; soldier.look = uint8_t(uint8_t(npc::Dress::Soldier) << 4);
+    CHECK_FALSE(ar::busy_officer(soldier));
+    // (not called: his task goes on, however long)
+    ar::Wake w; ar::Rng r; r.s = 7u;
+    for (int i = 0; i < 600; ++i) CHECK_FALSE(w.tick(false, 1.0f / 60.0f, r));
+    // (called once: he drops it after kWakeMin .. kWakeMax, even if the call is not repeated)
+    float t = 0.0f;
+    bool on = w.tick(true, 1.0f / 60.0f, r);
+    while (!on && t < 5.0f) { t += 1.0f / 60.0f; on = w.tick(false, 1.0f / 60.0f, r); }
+    CHECK(on);
+    CHECK(t >= ar::kWakeMin - 0.02f);
+    CHECK(t <= ar::kWakeMax + 0.02f);
+    CHECK(w.tick(false, 1.0f / 60.0f, r));                      // (stays dropped)
+    w.reset();
+    CHECK_FALSE(w.tick(false, 1.0f / 60.0f, r));
 }
 
 // ---- THE FIGHT (npc/combat_ai.h)

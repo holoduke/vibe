@@ -682,6 +682,7 @@ bool World::fight(int id, bool on, glm::vec3 to, float speed, bool crouch, glm::
     if (!a.fight && !a.fight_back) { a.fight_home = a.pos; a.fight_home_yaw = a.yaw; a.fight_home_style = a.style; a.fight_homed = true; }
     else if (a.fight_back) a.fight_homed = true;      // (taken again on his way back: home is still where it was)
     a.fight = true; a.fight_back = false;
+    if (Item(a.item & 15) == Item::Phone || Item(a.item & 15) == Item::Cup || Item(a.item & 15) == Item::Clipboard) a.item = uint8_t(a.item & 0xF0u);      // (a busy officer called to the fight puts his phone away: npc/armed.h busy_officer)
     a.fight_to = to; a.fight_v = std::max(speed, 0.0f); a.fight_crouch = crouch; a.fight_face = face;
     return true;
 }
