@@ -6,7 +6,7 @@ reads (tests, measurements, opt-outs): `VIBE_X=1 build/vibe.exe`, or `VAR=val` a
 file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of them (search the name there).
 `tests/test_hooks.cpp` fails while this table and the code name different hooks.
 
-1126 hooks.
+1129 hooks.
 
 | Hook | Read in (`src/`) | What the code says | Told in `ARCHITECTURE.md` under |
 |---|---|---|---|
@@ -145,6 +145,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_GROUND_SUN_CACHE` | `engine/vk_engine/render/ground_sun.cpp` |  | The sun's shadows: where the rays' time is (2026-11-24) |
 | `VIBE_GROUND_SUN_DEG` | `engine/vk_engine/render/ground_sun.cpp` |  | The sun's shadows: where the rays' time is (2026-11-24) |
 | `VIBE_GROUND_VT_RAW` | `engine/vk_engine/terrain/terrain_bake.cpp` |  | Levels of detail and shader builds |
+| `VIBE_GUARD_NO_WATCH` | `engine/vk_engine/npc_world.cpp` | VIBE_GUARD_NO_WATCH=1: guards keep their post's way when the player comes near (side views of the low ready) |  |
 | `VIBE_HANG_DUMP` | `engine/crash_handler.cpp` | VIBE_HANG_DUMP=<s>: a run still going after <s> seconds logs every thread's stack and ends | Static colliders by cell (2026-12-01) |
 | `VIBE_HIZ_OLD` | `engine/vk_engine/nature/vegetation.cpp`, `engine/vk_engine/terrain/terrain_patches.cpp` |  | Cluster LOD (Nanite-style) - rocks |
 | `VIBE_HOT` | `engine/shader_hot.cpp` |  | Build speed (2026-12-03, second round) |
@@ -664,6 +665,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_NPC_ACT` | `engine/vk_engine/npc_world.cpp` |  |  |
 | `VIBE_NPC_BRAIN` | `engine/vk_engine/npc_world.cpp` |  | The brain: one scheduler for every NPC agent's level of simulation (2026-12-04) |
 | `VIBE_NPC_CAM` | `engine/vk_engine/npc_world.cpp` |  | Cluster LOD (Nanite-style) - rocks |
+| `VIBE_NPC_CAM_AT` | `engine/vk_engine/npc_world.cpp` | VIBE_NPC_CAM_AT=<frame>:<spec>;<frame>:<spec>..: VIBE_NPC_CAM specs by frame (several people in one run) | Officers who look like officers; the NPCs' weapon hold (2026-12-10, agent "cops") |
 | `VIBE_NPC_CAM_MOVE` | `engine/vk_engine/npc_world.cpp` | VIBE_NPC_CAM_MOVE=<deg/s>,<m/s>,<from frame>[,<m/s up>]: the VIBE_NPC_CAM eye moves (captures) | The loading screen (2026-12-03) |
 | `VIBE_NPC_CAM_STAY` | `engine/vk_engine/npc_world.cpp` |  | Animation round 5 (2026-12-09, agent "anim5"): shot bodies thrown by their reaction clip, small people, arms in the air, the player's height |
 | `VIBE_NPC_CAR_LANE_Y` | `engine/vk_engine/jeep.cpp` | height and the pitch of its way are good enough. VIBE_NPC_CAR_LANE_Y=1: as before everywhere. | Cars, 2026-11-27: burnout, speed in the view, the seat view, the chase view in a roll, handling, NPC cars on the ground, snow, head lights by day |
@@ -989,6 +991,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_TEST_NO_LAMP_SHADOW` | `engine/vk_engine/render/lights.cpp` | 1: no light of the list casts a shadow ray (to measure what the lamps' shadow rays cost) | The visibility pass (2026-12-05): shadow and occlusion rays before the lighting, by tiles, at the quarter rate |
 | `VIBE_TEST_NO_UPSCALER` | `engine/vk_engine/core/setup.cpp` | VIBE_TEST_NO_UPSCALER=1: as an exe built without any upscaler (the fallback: full size, plain anti-aliasing) | Frame time: how to measure it, and the speed settings (state: 2026-11-21) |
 | `VIBE_TEST_NPC_CAR` | `engine/vk_engine/jeep.cpp` |  | Sound in space (2026-11-25; car sound, fifth pass) |
+| `VIBE_TEST_NPC_HOLD` | `engine/vk_engine/npc_world.cpp` | VIBE_TEST_NPC_HOLD=<frame>,<frame>..: the NPCs' weapon hold as before 2026-12-10 until the first frame, the new one until the next, and so on (before / after... | Officers who look like officers; the NPCs' weapon hold (2026-12-10, agent "cops") |
 | `VIBE_TEST_NPC_KILL` | `engine/vk_engine/npc_world.cpp` |  | Sound in space (2026-11-25; car sound, fifth pass) |
 | `VIBE_TEST_NPC_SHOOT` | `engine/vk_engine/core/game_loop.cpp`, `engine/vk_engine/people/npc_hits.cpp` |  | Ragdolls (`vk_engine/people/ragdoll.cpp`, `PhysicsWorld::add_ragdoll`) |
 | `VIBE_TEST_OBJECTS` | `engine/vk_engine/places/objects.cpp` |  | World sound and live engines (2026-11-30) |

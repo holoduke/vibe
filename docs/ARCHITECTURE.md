@@ -10965,3 +10965,50 @@ pictures `build/trshot/polish_r1_*` / `polish_r2_*`, the view list in the run's 
   views read as grass (the race track, the castle lane: as in `world1_r2_s5`) - not looked into.
 - Cost: not measured (no view was held long enough beside the shader compile; the changes are a few ALU in the ground
   pass, one bilinear abs in the road field's rare branch, two more shadow-free flat quads a slat stretch).
+
+## Officers who look like officers; the NPCs' weapon hold (2026-12-10, agent "cops")
+The owner: "Some police men are dressed as civilians and carrying guns, but are not shooting when I shoot. Also their gun
+posture is really bad." Then: "Make all guards carry guns: the machine gun, not the laser."
+- **WHY OFFICERS LOOKED LIKE CIVILIANS** (two causes): (1) the police UNIFORM was a plain light-blue fitted shirt over dark
+  trousers (cast2's `police` outfit) - the same garment and nearly the same blue as Walter's everyday rolled shirt, no
+  marks: an officer on foot with a rifle read as a civilian with a gun. (2) A police car's DRIVER (the person drawn at the
+  wheel for the car's view, not the hidden officer agent) was made from the car's own look byte with Dress::Garrison: the
+  police bits were almost never both set, so he was the garrison off duty in his civilian clothes.
+  Fixes: `npc.h driver_look(car_look, car_style)` - a police car's driver has the police look (`npc_world.cpp`, the
+  person's number); the police shirt is NAVY (`wardrobe.json` / `make_mh_people.py` palette `police_shirt`, the three
+  `mh_<who>.outfits` tint lines - no recook needed: the tint is the game's); and the uniform carries POLICE MARKS drawn by
+  the shader: look row 3's a = -3 (`player_body.cpp` UNIFORMS) -> `people.glsl people_mh_surface` lays a band of reflective
+  yellow / blue squares, two rows of 4.2 cm, round the chest (1.17 - 1.26 m on the canonical scale, the sleeves where they
+  pass it) and a black duty belt at 0.98 - 1.03 m on whichever garment is there. Every police officer (is_police) is one of
+  the cast in that uniform when the cast has walter / orlando / grace (pick_uniform); without a police uniform in the cast an officer is one of the soldiers in uniform (never the garrison off-duty pick he had first - civilian clothes with a rifle), the MakeHuman fatigues without those; armed people are soldiers (army
+  identities) or police - `npc::armed::armed_now` names no other kind. Tests `[npc][police]`.
+- **THE WEAPON HOLD** (`npc_world.cpp` "THE WEAPON HOLD", `tps.cpp held_weapon_def`). Causes of the bad posture: the NPCs'
+  animators had `anim::default_rifle()` - the support hand fitted to the LR-9's fore-end (`gun_fore_[0]`) while the MR-7 is
+  drawn, the muzzle and sight of neither, none of the outside style (`tps_weapon_style`: the low ready's place, 30 degrees
+  down); every armed person carried the rifle ACROSS the body (carry 1), standing guards too; an aiming one had no shouldered
+  pose (`in.sight_aim` was the players' only): the gun hung at the eye's frame. Now `held_weapon_def(w, rifle, third_person)`
+  is the ONE place a WeaponDef gets the drawn gun's measures + the outside style - the player's body, every other player's copy
+  (`multiplayer.cpp`: they now get the fore-end too) and the NPCs. An armed NPC: standing or walking - the LOW READY (butt at
+  the lower ribs, muzzle about 30 degrees down, both hands on); running - carried across the body as before; aiming (firing or
+  just fired, `wanted_npc_aim`) - SHOULDERED (`sight_aim`, the aim point = the target: the line of sight and the bore through
+  it). The hands are fitted, kept and closed round the gun on the body's own skeleton by the player's chain (animator `arms`,
+  `build_fit` hold / clav_reach, `wrap_fingers`). His shots kick the gun (the animator's `shot_seq` from the body's recoil
+  timer). No pistol: there is no pistol model - officers hold the MR-7 too.
+- **GUN ITEMS** (npc.h `Item::Rifle` / `Item::Pistol`, 2026-12-10): a person with one in his hands is drawn armed, holding the MR-7 - also for the pistol: there is no handgun model yet (a two-hand pistol grip waits for one).
+- **THE GUN** NPCs draw is the MR-7 (`assets/rifle.glb`, weapon 2: `draw_npc_bodies`, all distances - it is one model), the
+  LR-9 (`assets/gun.glb`) only when rifle.glb is missing. Before the wanted round (79a2c84f) a runner held whatever the local
+  player held - the laser rifle when the player had it out.
+- **`VulkanEngine::npc_muzzle(agent_index, pos, dir)`** (vk_engine.h, public; `npc_world.cpp`): the drawn gun's muzzle tip
+  (world) and the bore's direction for a view index, from the last pose (view frame x the animator's weapon offset, recoil
+  included; `engine/held_muzzle.h held::muzzle_world`, tests `[muzzle]`); false when that person is not drawn, unarmed or
+  dead. `wanted_world.cpp` takes the flash's place from it at both shots (its `muzzle_of` - the fire offset or the eye - is the fallback).
+- **Hooks**: `VIBE_TEST_NPC_HOLD=<frame>,<frame>..` (the hold as before until the first frame, the new one until the next, ...:
+  before / after in one run), `VIBE_NPC_CAM_AT=<frame>:<spec>;..` (VIBE_NPC_CAM specs by frame), VIBE_NPC_CAM selectors
+  `guard`, `officer`, `armed`.
+- **Seen in the game** (two runs, `build/trshot/cops_r1_w*.png`, `cops_r2_w*.png`; before / after by `VIBE_TEST_NPC_HOLD` in the
+  same run): the power station's gate guard at the low ready from the side (`cops_r2_w0` before: across the body, the support
+  hand open beside it; `cops_r2_w1` after: forward and down, both hands on it) and from the front (`w3` / `w2`), a guard aiming
+  shouldered (`cops_r1_w2`); a hunting officer in the navy uniform with the chest band and belt, aiming (`cops_r2_w8` after,
+  `w7` before: the gun at the chest). NOT seen: the police car's driver close up (dark at 6 m through the window), an officer at
+  the low ready (the one seen walked out of his car without the gun drawn, `w6`), the pistol (no model), recoil on a shot,
+  the hold at night or at LOD 2. Cost: none measured - the same chain every armed body already ran.

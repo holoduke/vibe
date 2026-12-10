@@ -145,6 +145,13 @@ inline Dress dress_of(uint8_t look) { return Dress((look >> 4) & 7); }
 // police cars' officers so; dressed() never gives another garrison person both). The renderer draws a police uniform.
 constexpr uint8_t kLookPolice = 0x88;
 inline bool is_police(uint8_t look) { return dress_of(look) == Dress::Garrison && (look & kLookPolice) == kLookPolice; }
+// THE DRIVER A CAR'S VIEW STANDS FOR (2026-12-10, agent "cops"; the owner: "some police men are dressed as civilians"): who is
+// drawn at a car's wheel when the NPC engine has no person of his own there is made from the CAR's look byte - random bits, so a
+// police car's driver came out as the garrison off duty, in civilian clothes, nearly always. A police car's driver is an officer
+// (the police look); any other car's keeps the car's byte, as before. npc_world.cpp (the person's number), tests [npc][police].
+inline uint8_t driver_look(uint8_t car_look, uint8_t car_style) {
+    return (car_style & kCarPolice) ? uint8_t((car_look & 0x0Fu) | (uint8_t(Dress::Garrison) << 4) | kLookPolice) : car_look;
+}
 
 // ARMED GUARDS (2026-12-09, agent cast2; the owner: "military guards with guns at all checkpoints"). A guard (the
 // sites' "guard" spots: the airbase's gate, the launch site's gate, the power station's lock and fence) stands at his

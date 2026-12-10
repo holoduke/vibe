@@ -327,9 +327,7 @@ void VulkanEngine::mp_pose_avatars(float dt) {
         in.sight_aim = true;                // (aiming - the replicated flag - is the shouldered pose, as on their own screen in third person: character_animator.cpp arms)
         if (a.animator) {                   // (... and the same low ready, hip fire, recoil, sight and muzzle as the own third-person body: tps.cpp)
             const bool rifle_held = (s.weapon & 3) == 2;
-            tps_weapon_style(a.animator->weapon, true);
-            a.animator->weapon.muzzle = held_muzzle(rifle_held);
-            a.animator->weapon.sight = held_sight(rifle_held);
+            held_weapon_def(a.animator->weapon, rifle_held, true);      // (2026-12-10: also the fore-end of the gun they hold - tps.cpp)
         }
         if (dying) in.dying = glm::clamp(a.dying_t / std::max(kDying, 1e-3f), 0.0f, 1.0f);
         // At the wheel of a car: in its seat, hands on the wheel, as the local driver is posed

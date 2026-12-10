@@ -55,6 +55,7 @@ namespace vibe { glm::vec3 places_origin_power(); }      // (power_station.cpp)
 #include "engine/vk_engine/people/talk_arms_log.h"
 #include "engine/talk_calm.h"
 #include "anim/limb_guard.h"
+#include "engine/held_muzzle.h"
 
 #include <algorithm>
 #include <chrono>
@@ -1471,7 +1472,18 @@ void VulkanEngine::npc_tick(float dt) {
     // in the face, 90 from their right side, 180 from behind; <height> above their feet.
     // A fifth number, <aim>: the height over the feet the eye looks at (default 1.05, sitting
     // 0.95; 1.6 for a face close up).
-    if (static const char* nc = std::getenv("VIBE_NPC_CAM"); nc) {
+    // VIBE_NPC_CAM_AT=<frame>:<spec>;<frame>:<spec>..: from each frame the eye is with that VIBE_NPC_CAM spec (several people
+    // in one run: a guard, then an officer ...; 2026-12-10, agent "cops")
+    static std::string cam_spec;
+    const char* nc = std::getenv("VIBE_NPC_CAM");
+    bool spec_changed = false;
+    if (static const char* at = std::getenv("VIBE_NPC_CAM_AT"); at) {      // VIBE_NPC_CAM_AT=<frame>:<spec>;<frame>:<spec>..: VIBE_NPC_CAM specs by frame (several people in one run)
+        std::string cur; std::stringstream ss(at); std::string t;
+        while (std::getline(ss, t, ';')) { const size_t c = t.find(':'); if (c != std::string::npos && int(frame_number_) >= std::atoi(t.c_str())) cur = t.substr(c + 1); }
+        if (cur != cam_spec) { cam_spec = cur; spec_changed = true; }
+        nc = cam_spec.empty() ? nc : cam_spec.c_str();
+    }
+    if (nc) {
         char who[32] = { 0 }; float dist = 3.0f, ang = 35.0f, up = 1.45f, aim = -1.0f;
         std::sscanf(nc, "%31[^,],%f,%f,%f,%f", who, &dist, &ang, &up, &aim);
         // VIBE_NPC_CAM_MOVE=<degrees a second>,<metres a second>,<from frame>[,<metres a second up>]: from that
@@ -1486,6 +1498,7 @@ void VulkanEngine::npc_tick(float dt) {
         const bool heavy = std::strncmp(who, "h-", 2) == 0;      // (h-<who>: a man of the heavy build - the limb guard's captures)
         const std::string w(woman || heavy ? who + 2 : who);
         static int held = -1;
+        if (spec_changed) held = -1;
         auto fits = [&](const npc::View& v) {
             if (woman && (v.kind != npc::Kind::Person || !people_look(((uint32_t(v.id)) << 8 | uint32_t(v.look)) + 1u, uint8_t(npc::dress_of(v.look))).female)) return false;
             if (heavy && (v.kind != npc::Kind::Person || people_body_build(((uint32_t(v.id)) << 8 | uint32_t(v.look)) + 1u, uint8_t(npc::dress_of(v.look))) != 2)) return false;
@@ -1518,6 +1531,9 @@ void VulkanEngine::npc_tick(float dt) {
             if (w == "tech") return v.pose == npc::Pose::Work && v.style == 0 && v.car == npc::kNoCar && glm::distance(v.pos, launch_pad_) < 120.0f;
             if (w == "wait") return v.pose == npc::Pose::Stand && v.style == 0;          // (at a bus stop)
             if (w == "run") return v.pose == npc::Pose::Run;
+            if (w == "guard") return v.style == npc::kStyleGuard && npc::dress_of(v.look) == npc::Dress::Soldier && v.car == npc::kNoCar;      // (a guard at his post: ARMED GUARDS)
+            if (w == "officer") return npc::is_police(v.look) && v.car == npc::kNoCar && v.pose != npc::Pose::Sit;      // (a police officer on foot)
+            if (w == "armed") return npc::armed::armed_now(v);
             if (w.rfind("walk", 0) == 0) return v.pose == npc::Pose::Walk && std::abs(v.speed) > 0.3f && (w.size() == 4 || int(v.look % 8) == std::atoi(w.c_str() + 4));
             return false;
         };
@@ -1793,8 +1809,9 @@ void VulkanEngine::npc_pose(float dt) {
         const TalkPerson* tp = (near_[k].car < 0 && v.kind == npc::Kind::Person) ? talk_person(v.id) : nullptr;
         // WHO IT IS TO LOOK AT (player_body.cpp people_look): the agent and its look byte - the same on
         // every machine; a car's driver that the NPC engine does not have is the car's. Dressed as the
-        // NPC engine says (npc::Dress); a police car's driver is a soldier of the base.
-        a.person = ((uint32_t(v.id) + (v.kind == npc::Kind::Car ? 1000u : 0u)) << 8 | uint32_t(v.look)) + 1u;
+        // NPC engine says (npc::Dress); a police car's driver is a police officer in uniform (npc.h driver_look - he was a
+        // soldier of the base off duty, in civilian clothes, until 2026-12-10).
+        a.person = ((uint32_t(v.id) + (v.kind == npc::Kind::Car ? 1000u : 0u)) << 8 | uint32_t(v.kind == npc::Kind::Car ? npc::driver_look(v.look, v.style) : v.look)) + 1u;
         a.dress = v.kind == npc::Kind::Person ? uint8_t(npc::dress_of(v.look)) : uint8_t((v.style & npc::kCarPolice) ? npc::Dress::Garrison : npc::Dress::Civilian);
         a.build = uint8_t(people_body_build(a.person, a.dress));       // (the body its pose is put on - and drawn with)
         a.palette_prev = a.fresh_pose ? -1 : a.palette;
@@ -2115,7 +2132,8 @@ void VulkanEngine::npc_pose(float dt) {
             // A GUARD AT HIS POST (npc.h ARMED GUARDS, 2026-12-09) turns to watch the player who comes within kGuardWatch m - at a
             // guard's pace (slower than a talker's turn), back to his post's way when the player has gone. This machine's own player.
             constexpr float kGuardWatch = 25.0f;
-            const bool watch = v.style == npc::kStyleGuard && npc::dress_of(v.look) == npc::Dress::Soldier && near_[k].car < 0 &&
+            static const bool kNoWatch = std::getenv("VIBE_GUARD_NO_WATCH") != nullptr;      // VIBE_GUARD_NO_WATCH=1: guards keep their post's way when the player comes near (side views of the low ready)
+            const bool watch = !kNoWatch && v.style == npc::kStyleGuard && npc::dress_of(v.look) == npc::Dress::Soldier && near_[k].car < 0 &&
                                glm::distance(glm::vec2(player_.position.x, player_.position.z), glm::vec2(v.pos.x, v.pos.z)) < kGuardWatch;
             if (watch) want = std::atan2(player_.position.x - v.pos.x, -(player_.position.z - v.pos.z));
             face_yaw[fb] += std::remainder(want - face_yaw[fb], 6.2831853f) * std::min(1.0f, dt * (v.style == npc::kStyleGuard ? 1.6f : 2.5f));
@@ -2149,12 +2167,47 @@ void VulkanEngine::npc_pose(float dt) {
         const bool armed_soldier = (run || guard_post) && npc::dress_of(v.look) == npc::Dress::Soldier && npc::mood_of(v.mood) != npc::Mood::Flee;
         // (2026-12-10, WANTED: and whoever aims his rifle now - wanted_world.cpp -, and a police officer out of his car: npc/armed.h armed_now)
         const bool armed_cop = npc::is_police(v.look) && npc::armed::armed_now(v) && near_[k].car < 0 && npc::mood_of(v.mood) != npc::Mood::Flee;
-        const bool armed = armed_soldier || aims || armed_cop;
+        // (2026-12-10, agent "cops": and whoever has a gun item in his hands - npc.h Item::Rifle / Item::Pistol: the MR-7 is drawn for both,
+        //  there is no handgun model yet; the item itself is not drawn as a carried thing)
+        const bool gun_item = npc::armed::gun_in_hands(v.item) && near_[k].car < 0 && v.pose != npc::Pose::Sit;
+        const bool armed = armed_soldier || aims || armed_cop || gun_item;
         if (npc::mood_of(v.mood) == npc::Mood::Hide && v.pose == npc::Pose::Stand && v.act == npc::Act::None) in.crouch = 1.0f;
         a.unarmed = !armed;
         if (!armed) in.held = anim::HeldItem::None;     // (nothing in the hands)
         in.aiming = aims;
-        if (armed) in.carry = 1.0f;                     // (and carry them low across the body, not at the ready: anim WeaponDef carry_*)
+        // THE WEAPON HOLD (2026-12-10, agent "cops"; the owner: "their gun posture is really bad"). An armed person holds THE gun
+        // that is drawn (the MR-7: draw_npc_bodies) as a player seen from outside does - tps.cpp held_weapon_def: its fore-end
+        // for the support hand, its muzzle and sight, the outside low ready - and the hands are fitted, closed round it and kept
+        // on it on his own skeleton by the same chain as the player's (CharacterAnimator::arms, build_fit, wrap_fingers).
+        //   standing or walking: the LOW READY - the butt at the lower ribs, the muzzle about 30 degrees down, both hands on;
+        //   running: carried low across the body (anim WeaponDef carry_*), as before;
+        //   aiming (he fires, or has just): SHOULDERED - the butt in the shoulder's pocket, the line of sight through the
+        //   target (in.sight_aim + the aim point), the bore on it.
+        // Until then every armed person carried it across the body (carry 1, standing too), the hands fitted to the defaults
+        // (the LR-9's fore-end), and an aiming one held it at the eye's frame beside the head (no shouldered pose).
+        // VIBE_TEST_NPC_HOLD=<frame>,<frame>..: the hold as before until the first frame, the new one until the next, ... (pictures).
+        const bool new_hold = [&] {
+            static std::vector<int> sw = [] { std::vector<int> f; if (const char* e = std::getenv("VIBE_TEST_NPC_HOLD")) { std::stringstream ss(e); std::string t; while (std::getline(ss, t, ',')) f.push_back(std::atoi(t.c_str())); } return f; }();      // VIBE_TEST_NPC_HOLD=<frame>,<frame>..: the NPCs' weapon hold as before 2026-12-10 until the first frame, the new one until the next, and so on (before / after pictures in one run)
+            if (sw.empty()) return true;
+            size_t n = 0; while (n < sw.size() && int(frame_number_) >= sw[n]) ++n;
+            return (n & 1u) != 0;
+        }();
+        if (armed && new_hold) held_weapon_def(a.animator->weapon, true, true);
+        else if (armed) a.animator->weapon = anim::default_rifle();
+        if (armed) in.carry = new_hold ? (run ? 1.0f : 0.0f) : 1.0f;
+        if (aims && new_hold) {
+            in.sight_aim = true;
+            in.has_aim_point = true;
+            in.aim_point = glm::vec3(glm::inverse(rf.model) * glm::vec4(aim_at, 1.0f));
+        }
+        {   // (his shots kick the gun as a player's do: the animator's recoil, from the shot's timer - wanted_world.cpp)
+            static float last_recoil[kNpcBodies] = {};
+            static uint32_t shots[kNpcBodies] = {};
+            const size_t b = size_t(body_of[k]);
+            if (a.recoil_t > last_recoil[b] + 1e-4f) ++shots[b];
+            last_recoil[b] = a.recoil_t;
+            in.shot_seq = shots[b];
+        }
         in.desired_velocity = in.velocity;              // (a stroll, not a soldier's pace)
         // Upright. The soldier's walk is a patrol walk: hunched, the head down over a rifle. Somebody
         // strolling to a shop door carries the head up - the spine, neck and head are raised by what
@@ -3119,6 +3172,19 @@ void VulkanEngine::npc_pose(float dt) {
         a.mesh_lod = body_mesh_lod(r.rf.eye, a.mesh_lod);
         a.drawn = a.lod < 3 && a.palette >= 0;
     }
+}
+
+// AN NPC'S MUZZLE (2026-12-10, agent "cops"; vk_engine.h npc_muzzle): the gun draw_npc_bodies draws for that body - the MR-7
+// at its view frame times the animator's weapon offset (recoil included) - and its muzzle (props.cpp rifle_muzzle_), as
+// engine/held_muzzle.h. A body of the NPC world is the view index + 1 (`a.id`, as wanted_world.cpp finds it).
+bool VulkanEngine::npc_muzzle(uint32_t agent_index, glm::vec3& pos, glm::vec3& dir) const {
+    for (const MpAvatar& a : npc_bodies_) {
+        if (a.id != agent_index + 1u) continue;
+        if (!a.present || !a.drawn || a.unarmed || a.corpse || !a.animator) return false;
+        held::muzzle_world(a.view_inv, a.weapon_offset, held_muzzle(true), pos, dir);
+        return true;
+    }
+    return false;
 }
 
 void VulkanEngine::draw_npc_bodies(

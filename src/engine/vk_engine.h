@@ -1743,6 +1743,13 @@ private:
     bool tps_net_aim(float& yaw, float& pitch) const;  // (mp_update) third person: the body's aim as sent to the others
     glm::vec3 held_sight(bool rifle) const;            // the gun's rear sight (its rearmost lens) in the weapon frame (tps.cpp)
     void tps_weapon_style(anim::WeaponDef& w, bool on) const;      // a player seen from outside: low ready, hip fire, recoil, eye relief (tps.cpp)
+    void held_weapon_def(anim::WeaponDef& w, bool rifle, bool third_person) const;      // THE gun in the hands as drawn - fore-end, muzzle, sight, sight shift + the outside style: the player, other players, the NPCs (tps.cpp)
+public:
+    // AN NPC'S MUZZLE (2026-12-10, agent "cops"; for the firing code - wanted_world.cpp): the drawn gun's muzzle tip in world space
+    // and its bore's direction, from the pose last made for that view index (npc_views_, the agent's index); false when that
+    // person is not drawn or holds no gun (then: eye height + the aim). Host and clients alike (npc_world.cpp, engine/held_muzzle.h).
+    bool npc_muzzle(uint32_t agent_index, glm::vec3& pos, glm::vec3& dir) const;
+private:
     void tps_after_pose(glm::vec3 eye, float yaw, float pitch);      // (update_player_body) what draws the body this frame
     struct TpsState;
     TpsState* tps_ = nullptr;                          // made on first use (tps.cpp), freed by destroy_player_body

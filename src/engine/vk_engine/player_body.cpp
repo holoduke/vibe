@@ -594,21 +594,12 @@ void VulkanEngine::update_player_body(float dt) {
 
     // Aiming brings the held gun's sight onto the crosshair: each model's sight sits elsewhere.
     // (VIBE_ADS="x,y,z": where the aimed weapon goes in the player's own view, metres from its usual place)
-    body_animator_->weapon.ads_shift_fp = weapon_ == 2 && !rifle_gltf_.empty() ? kRifleAdsShift : anim::default_rifle().ads_shift_fp;
+    // The support hand goes under THIS gun's fore-end, the bore and the sight are this gun's (measured from the model:
+    // props.cpp); third person: the low ready, hip fire and recoil seen from outside - one place for every body (tps.cpp held_weapon_def).
+    held_weapon_def(body_animator_->weapon, weapon_ == 2, tps);
     if (static const char* e = std::getenv("VIBE_ADS"); e) {
         glm::vec3 v = body_animator_->weapon.ads_shift_fp;
         if (std::sscanf(e, "%f,%f,%f", &v.x, &v.y, &v.z) == 3) body_animator_->weapon.ads_shift_fp = v;
-    }
-    // The support hand goes under THIS gun's fore-end (measured from the model: props.cpp).
-    {
-        const glm::vec4 fore = gun_fore_[weapon_ == 2 && !rifle_gltf_.empty() ? 1 : 0];
-        body_animator_->weapon.grip_l = fore.w > 0.0f ? glm::vec3(fore) : anim::default_rifle().grip_l;
-        body_animator_->weapon.fore_r = fore.w > 0.0f ? fore.w : anim::default_rifle().fore_r;      // (its half width: the fingers close round it)
-        // (the bore of the gun in the hand: where its line is aimed through the crosshair's point in third person)
-        body_animator_->weapon.muzzle = held_muzzle(weapon_ == 2);
-        body_animator_->weapon.sight = held_sight(weapon_ == 2);      // (third person, aiming: the eye behind it - tps.cpp)
-        // (third person: the low ready, hip fire and recoil of a player seen from outside - tps.cpp; other players' copies get the same)
-        tps_weapon_style(body_animator_->weapon, tps);
     }
     // (VIBE_READY="x,y,z": where the weapon is held when NOT aiming, in the player's own view - right, up, towards the eye)
     if (static const char* e = std::getenv("VIBE_READY"); e) {
@@ -1547,6 +1538,15 @@ PersonLook people_look(uint32_t person, uint8_t dress) {
             const mhp::UniformPick u = mhp::pick_uniform(g_mh_cast, g_mh_live, job, L.female, hi);
             if (u.id >= 0) { k = u.id; job_outfit = u.outfit; L.female = g_mh_cast[k].female; }
             else if (job != mhp::kPolice) k = -1;
+            // (2026-12-10, agent "cops"; the owner: "police men dressed as civilians and carrying guns") NO police uniform in the cast
+            // (its files missing): an officer never keeps the garrison's off-duty pick above - civilian clothes with a rifle - but
+            // is one of the soldiers in uniform; without those, the MakeHuman garrison body in fatigues (below).
+            else {
+                const int ka = mhp::pick_identity(g_mh_cast, g_mh_live, mhp::kArmy, L.female, hi);
+                k = ka;
+                if (ka >= 0) L.female = g_mh_cast[ka].female;
+                else { L.outfit = L.female ? kOutfitKit : kOutfitFatigues; L.gear = 0; }
+            }
         }
         // VIBE_MH_ID=<identity>: every MetaHuman person is that one of the cast (the cast sheet's pictures)
         static const int kOnly = std::getenv("VIBE_MH_ID") ? std::atoi(std::getenv("VIBE_MH_ID")) : -1;
@@ -1575,7 +1575,8 @@ PersonLook people_look(uint32_t person, uint8_t dress) {
             L.row[1] = glm::vec4(g_mh_cast[k].hair * v.range(0.9f, 1.1f), 1.0f);
             L.row[2] = glm::vec4(kTops[v.pick(10)] * v.range(0.85f, 1.15f), 0.0f);      // (a third colour: a jacket, an over-shirt)
             // (the reflective bands - people.glsl people_mh_surface, as the MakeHuman uniforms: -1 a paramedic, -2 a worker)
-            L.row[3].w = job_outfit > 0 && job == mhp::kMedic ? -1.0f : job_outfit > 0 && job == mhp::kWorker ? -2.0f : 0.0f;
+            L.row[3].w = job_outfit > 0 && job == mhp::kMedic ? -1.0f : job_outfit > 0 && job == mhp::kWorker ? -2.0f
+                       : job_outfit > 0 && job == mhp::kPolice ? -3.0f : 0.0f;      // (-3: the police marks - people.glsl people_mh_surface, 2026-12-10 "cops")
             L.row[4].w = 0.0f;
             // (2026-12-08, mh4c: the tinted garments in colours made for them - cargo trousers khaki, olive, grey; a hoodie grey,
             //  navy, burgundy ... - the rig's "tint" lines, one each by a hash of the person and the identity: the same

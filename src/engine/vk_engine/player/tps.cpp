@@ -462,6 +462,24 @@ glm::vec3 VulkanEngine::held_sight(bool rifle) const {
     return glm::vec3(-w.ads_shift_fp.x, -w.ads_shift_fp.y, w.butt.z - 0.15f);
 }
 
+// THE GUN IN THE HANDS, AS DRAWN (2026-12-10, agent "cops"; the owner: the NPCs' "gun posture is really bad"). Everything an
+// animator needs of the gun it fits the hands to, measured from the model that is drawn (props.cpp load_gun): the sight's
+// shift in the own view, the fore-end the support hand closes on (grip_l, fore_r), the muzzle and the rear sight; then the
+// outside style (tps_weapon_style: the low ready 30 degrees down, hip fire, recoil, eye relief). ONE place for the player's
+// own body, every other player's copy (multiplayer.cpp) and the NPC world's armed people (npc_world.cpp): the NPCs had the
+// defaults - the support hand fitted to the LR-9's fore-end round an MR-7, the muzzle and sight of neither.
+void VulkanEngine::held_weapon_def(anim::WeaponDef& w, bool rifle, bool third_person) const {
+    const anim::WeaponDef& d0 = anim::default_rifle();
+    const bool mr7 = rifle && !rifle_gltf_.empty();
+    w.ads_shift_fp = mr7 ? kRifleAdsShift : d0.ads_shift_fp;
+    const glm::vec4 fore = gun_fore_[mr7 ? 1 : 0];
+    w.grip_l = fore.w > 0.0f ? glm::vec3(fore) : d0.grip_l;
+    w.fore_r = fore.w > 0.0f ? fore.w : d0.fore_r;      // (its half width: the fingers close round it)
+    w.muzzle = held_muzzle(rifle);                       // (the bore: through the aim point in third person)
+    w.sight = held_sight(rifle);                         // (third person, aiming: the eye behind it)
+    tps_weapon_style(w, third_person);
+}
+
 // A LOW READY for a player seen from outside (2026-12-01, the owner: "more natural"): the stock at the
 // lower ribs, the muzzle about 30 degrees down and a little across the body; a shot from the hip snaps
 // it level for a moment (hip_fire_hold) and it sinks again; the recoil a short kick; the shouldered

@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "npc/npc.h"
+#include "npc/npc_impl.h"       // (dressed(): who is drawn as what - [npc][police])
 #include "npc/vehicle_space.h"
 #include <sstream>
 #include "npc/manoeuvre.h"
@@ -1817,6 +1818,20 @@ TEST_CASE("npc: who is armed - the guards at their posts and the soldiers on the
     CHECK(is_police(uint8_t((uint8_t(Dress::Garrison) << 4) | kLookPolice)));
     CHECK_FALSE(is_police(uint8_t((uint8_t(Dress::Garrison) << 4) | 0x80)));
     CHECK_FALSE(is_police(uint8_t((uint8_t(Dress::Civilian) << 4) | kLookPolice)));
+}
+
+// (2026-12-10, agent "cops"; the owner: "some police men are dressed as civilians") The driver drawn for a car's view is made
+// from the car's look byte: a police car's must be an officer whatever that byte is, any other car's keeps it.
+TEST_CASE("npc: a police car's driver is drawn as a police officer, other cars' drivers as before", "[npc][police]") {
+    using namespace npc;
+    for (int b = 0; b < 256; ++b) {
+        CHECK(is_police(driver_look(uint8_t(b), kCarPolice)));
+        CHECK(is_police(driver_look(uint8_t(b), uint8_t(kCarPolice | kCarSiren))));
+        CHECK(driver_look(uint8_t(b), 0) == uint8_t(b));
+        CHECK(driver_look(uint8_t(b), kCarBus) == uint8_t(b));
+    }
+    // and nobody made by a role other than the police cars' officers is one (dressed() clears the pair)
+    for (int b = 0; b < 256; ++b) for (int r = 0; r <= int(Shopper); ++r) CHECK_FALSE(is_police(dressed(uint8_t(b), Role(r))));
 }
 
 // THE SHOPPING CENTRE'S PEOPLE (2026-12-10, agent mall2): the package's own nav (tools/mall/make_mall.py) as an added

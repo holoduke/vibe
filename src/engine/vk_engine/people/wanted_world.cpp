@@ -117,7 +117,7 @@ bool is_soldier(const npc::View& v) { return npc::dress_of(v.look) == npc::Dress
 bool armed_view(const npc::View& v) { return ar::armed_now(v); }      // (npc/armed.h: npc.h role_of, a police officer on foot)
 // THE MUZZLE of an armed NPC's gun: where his flash shows (and his shot leaves - fire_projectile places the tracer by the same
 // fire offset). The body's drawn rifle tip when it is drawn, else a little ahead of the eye along the aim. (The peer's
-// `bool npc_muzzle(uint32_t agent, glm::vec3& pos, glm::vec3& dir)` replaces the body's part here: one line.)
+// `bool npc_muzzle(uint32_t agent, glm::vec3& pos, glm::vec3& dir)` is used first at both shots - 2026-12-10, agent cops - this is the fallback.)
 template <class Body>
 void muzzle_of(const Body* body, glm::vec3 tip, glm::vec3 eye, glm::vec3 aim, glm::vec3& pos, glm::vec3& dir) {
     dir = aim;
@@ -287,7 +287,7 @@ void VulkanEngine::wanted_event(const net::Event& e) {
         shot_weapon_offset_ = nullptr;
         mp_->remote_shot = false;
         W.firing = false;
-        { glm::vec3 mp, md; muzzle_of(body, held_muzzle(true), o, d, mp, md); add_flash(mp, md); }
+        { glm::vec3 mp, md; if (!npc_muzzle(uint32_t(view), mp, md)) muzzle_of(body, held_muzzle(true), o, d, mp, md); add_flash(mp, md); }      // (the drawn gun's tip: npc_world.cpp npc_muzzle)
         if (audio_) play_rifle_shot(o, false);
         if (body) { body->muzzle_t = kMuzzleFlashDuration; body->recoil_t = kRecoilDuration; }
     }
@@ -488,7 +488,7 @@ void VulkanEngine::wanted_tick(float dt) {
         shot_weapon_offset_ = nullptr;
         mp_->remote_shot = false;
         W.firing = false;
-        { glm::vec3 mp, md; muzzle_of(body, held_muzzle(true), o, d, mp, md); add_flash(mp, md); }
+        { glm::vec3 mp, md; if (!npc_muzzle(uint32_t(i), mp, md)) muzzle_of(body, held_muzzle(true), o, d, mp, md); add_flash(mp, md); }      // (the drawn gun's tip: npc_world.cpp npc_muzzle)
         if (audio_) play_rifle_shot(o, false);
         if (body) { body->muzzle_t = kMuzzleFlashDuration; body->recoil_t = kRecoilDuration; }
         if (net_) {

@@ -5,5 +5,5 @@ tint top 0.880 0.300 0.020 0.820 0.260 0.020   # hivis_orange
 tint bottom 0.030 0.040 0.070 0.050 0.060 0.100 0.025 0.025 0.030   # work_trousers
 tint third 0.800 0.800 0.780 0.820 0.620 0.040   # hardhat
 outfit police 1.000 for police
-tint top 0.400 0.520 0.700 0.360 0.470 0.640   # police_shirt
+tint top 0.035 0.045 0.100 0.030 0.040 0.085   # police_shirt
 tint bottom 0.020 0.025 0.050 0.025 0.028 0.045   # police_trousers

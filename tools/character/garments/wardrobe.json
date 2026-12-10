@@ -266,7 +266,7 @@
    "garments": []
   },
   "police": {
-   "about": "(2026-12-09, agent cast2) A police officer: the made fitted shirt in light blue over the wearer's own trousers in navy. For the job only.",
+   "about": "(2026-12-09, agent cast2) A police officer: the made fitted shirt in navy (light blue until 2026-12-10, agent cops: read as a civilian) over the wearer's own trousers in navy; the game adds the chest band and belt. For the job only.",
    "weight": 1,
    "for": "police",
    "keep": [
@@ -283,7 +283,7 @@
      "print": "plain",
      "kind": "top",
      "palette": "police_shirt",
-     "tint": "0.40,0.52,0.70",
+     "tint": "0.035,0.045,0.100",
      "over": [
       "kit:$bottom"
      ]

@@ -394,10 +394,23 @@ vec3 people_mh_surface(int region, vec2 uv, int base, inout vec3 N, vec3 pgu, ve
         //  stitching, a zipper, buttons - the rgb is the garment's own colour; the cook, make_mh_people.py "THE PERSON'S COLOURS")
         // (2026-12-09, agent cast2: a paramedic's and a worker's uniform - L3.a -1 / -2, player_body.cpp UNIFORMS - has the reflective
         //  bands round the jacket and the trousers at the MakeHuman uniform's heights: every MetaHuman file is on the canonical scale)
-        if ((part == 2 || part == 3) && L3.a < -0.5) {
+        if ((part == 2 || part == 3) && L3.a < -0.5 && L3.a > -2.5) {
             float band = part == 2 ? max(step(abs(p.y - 1.20), 0.030), step(abs(p.y - 1.03), 0.030))
                                    : max(step(abs(p.y - 0.33), 0.026), step(abs(p.y - 0.22), 0.026));
             if (band > 0.5) { g_people_rough = 0.32; g_people_mat = 1; return vec3(0.62, 0.63, 0.62); }
+        }
+        // (2026-12-10, agent "cops": A POLICE OFFICER - L3.a -3, player_body.cpp UNIFORMS - the owner saw officers "dressed as
+        //  civilians": a plain shirt over dark trousers is what half the street wears. Marked as police: a band of reflective
+        //  yellow and blue squares, two rows, round the chest (and the sleeves where they pass it), and a black duty belt at the
+        //  waist on whichever garment is there. Heights on the canonical scale, as the bands above.)
+        if ((part == 2 || part == 3) && L3.a < -2.5) {
+            if (abs(p.y - 1.005) < 0.026) { g_people_rough = 0.45; g_people_mat = 1; return vec3(0.018, 0.018, 0.02); }     // (the belt: leather)
+            if (part == 2 && abs(p.y - 1.215) < 0.042) {
+                float round_m = atan(p.x, p.z) * 0.16;                                     // (metres round the chest, about)
+                float chk = mod(floor(round_m / 0.042) + floor((p.y - 1.173) / 0.042), 2.0);
+                g_people_rough = 0.32; g_people_mat = 1;
+                return chk < 0.5 ? vec3(0.80, 0.66, 0.03) : vec3(0.015, 0.035, 0.20);
+            }
         }
         return mix(c.rgb, c.r * 2.0 * (part == 2 ? L3.rgb : part == 3 ? L4.rgb : L2.rgb), c.a);
     }

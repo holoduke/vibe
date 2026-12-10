@@ -115,6 +115,7 @@ add_executable(vibe_tests
     test_mh_people.cpp
     test_sway.cpp
     test_build_fit.cpp
+    test_held_muzzle.cpp
     test_face_curve.cpp
     test_gpu_particles.cpp
     test_car_smoke.cpp
