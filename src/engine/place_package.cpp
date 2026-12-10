@@ -107,7 +107,7 @@ bool parse(std::string_view text, Package& out, std::string* error) {
             if (!(ls >> p.id) || !word_ok(p.id)) return fail("id <word>");
         } else if (kw == "version") {
             if (!(ls >> p.version) || p.version < 0) return fail("version <n>");
-        } else if (kw == "places" || kw == "model" || kw == "col" || kw == "nav" || kw == "roads" || kw == "tex") {
+        } else if (kw == "places" || kw == "model" || kw == "col" || kw == "nav" || kw == "navmesh" || kw == "roads" || kw == "tex") {      // (navmesh: the baked navmesh, src/nav/nav_file.h)
             std::string f;
             if (!(ls >> f) || !path_ok(f)) return fail(kw + " <file inside the package>");
             if (kw == "places") { if (!p.places.empty()) return fail("one places file"); p.places = f; }
@@ -491,6 +491,21 @@ struct Store {
 Store& store() { static Store s; return s; }
 bool index_on() { const char* e = std::getenv("VIBE_PLACE_INDEX"); return !(e && e[0] == '0'); }      // VIBE_PLACE_INDEX=0: a package folder's packed index (places.index) is not used - every manifest is read at start-up, as before step F
 uint64_t sig_of(std::string_view bytes) { uint64_t k = 1469598103934665603ull; for (const char ch : bytes) { k ^= uint64_t(static_cast<unsigned char>(ch)); k *= 1099511628211ull; } return k; }
+// WHAT THE INDEX HOLDS A PACKAGE TO: its manifest's bytes - and, when it names a baked navmesh (`navmesh <file>`, src/nav/nav_file.h),
+// the first 16 bytes of that file (its format and the checksum of its tiles: a new bake changes them). Read without parsing.
+uint64_t record_sig(const std::string& root, std::string_view manifest) {
+    uint64_t k = sig_of(manifest);
+    for (size_t a = 0; a < manifest.size();) {
+        size_t e = manifest.find(char(10), a); if (e == std::string_view::npos) e = manifest.size();
+        const std::string_view ln = manifest.substr(a, e - a); a = e + 1;
+        if (ln.substr(0, 8) != "navmesh ") continue;
+        std::string f(ln.substr(8)); while (!f.empty() && (f.back() == char(13) || f.back() == ' ')) f.pop_back();
+        char head[16] = {};
+        if (FILE* fp = std::fopen((root + "/" + f).c_str(), "rb")) { const size_t n = std::fread(head, 1, sizeof(head), fp); std::fclose(fp); k ^= sig_of(std::string_view(head, n)) * 31u; }
+        else k ^= 0x6e61766d657368ull;          // (named but missing: not the index's state either)
+    }
+    return k;
+}
 void record_of(const Package& p, Record& r) {
     r.id = p.id; r.version = p.version; r.root = p.root;
     r.has_box = p.plot_given;
@@ -630,7 +645,7 @@ bool make_record(const std::string& folder, Record& out, std::string* error) {
     if (!parse(m.text(), p, error)) return false;
     p.root = folder;
     record_of(p, out);
-    out.sig = sig_of(m.text());
+    out.sig = record_sig(folder, m.text());
     return true;
 }
 
@@ -703,7 +718,7 @@ bool index_fresh(const std::string& places_folder, const std::vector<Record>& re
     }
     for (const Record& r : recs) {
         const res::Blob m = res::read("file:" + r.root + "/place.pkg");
-        if (!m.ok || sig_of(m.text()) != r.sig) return no(r.id + ": its manifest has changed");
+        if (!m.ok || record_sig(r.root, m.text()) != r.sig) return no(r.id + ": its manifest has changed");
         if (!r.places_file.empty()) { const res::Blob b = res::read("file:" + r.root + "/" + r.places_file); if (!b.ok || b.text() != r.places_text) return no(r.id + ": " + r.places_file + " has changed"); }
         if (!r.roads_file.empty()) { const res::Blob b = res::read("file:" + r.root + "/" + r.roads_file); if (!b.ok || b.text() != r.roads_text) return no(r.id + ": " + r.roads_file + " has changed"); }
     }

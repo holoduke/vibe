@@ -188,3 +188,5 @@ material fruit_r     -1 0.62 0.06 0.05
 material fruit_o     -1 0.88 0.42 0.05
 material fruit_y     -1 0.90 0.78 0.15
 material fruit_g     -1 0.30 0.55 0.12
+# The navmesh people walk on (vibe_navbake, src/nav/nav_file.h): baked from the colliders above, in the place's frame.
+navmesh mall.navtiles

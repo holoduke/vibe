@@ -30,7 +30,7 @@ endif()
 # The dependencies' SOURCES are fetched once, into build/_deps, and every other build folder of this tree
 # reads them from there (their objects are each folder's own).
 if(NOT FETCHCONTENT_BASE_DIR AND NOT VIBE_OWN_DEPS AND NOT CMAKE_BINARY_DIR STREQUAL "${CMAKE_SOURCE_DIR}/build")
-    foreach(_dep glfw glm vk_bootstrap vma catch2 joltphysics imgui tinygltf tinyexr miniaudio fastnoiselite enet meshoptimizer ozz)
+    foreach(_dep glfw glm vk_bootstrap vma catch2 joltphysics imgui tinygltf tinyexr miniaudio fastnoiselite enet meshoptimizer ozz recastnavigation)
         string(TOUPPER ${_dep} _DEP)
         if(NOT FETCHCONTENT_SOURCE_DIR_${_DEP} AND EXISTS "${CMAKE_SOURCE_DIR}/build/_deps/${_dep}-src/.git")
             set(FETCHCONTENT_SOURCE_DIR_${_DEP} "${CMAKE_SOURCE_DIR}/build/_deps/${_dep}-src" CACHE PATH "shared with build/")
@@ -244,7 +244,24 @@ FetchContent_Declare(ozz
     GIT_TAG 0.17.0
     GIT_SHALLOW TRUE)
 
-FetchContent_MakeAvailable(glfw glm vk_bootstrap vma Catch2 JoltPhysics imgui tinygltf tinyexr miniaudio fastnoiselite enet meshoptimizer ozz)
+# Recast & Detour - navigation meshes: voxelised walkable surface, tiles, path queries, moving obstacles (TileCache),
+# crowd steering (zlib licence). src/nav builds on it (docs/ARCHITECTURE.md "Navigation"). Only the libraries.
+set(RECASTNAVIGATION_DEMO OFF CACHE BOOL "" FORCE)
+set(RECASTNAVIGATION_TESTS OFF CACHE BOOL "" FORCE)
+set(RECASTNAVIGATION_EXAMPLES OFF CACHE BOOL "" FORCE)
+FetchContent_Declare(recastnavigation
+    GIT_REPOSITORY https://github.com/recastnavigation/recastnavigation.git
+    GIT_TAG v1.6.0
+    GIT_SHALLOW TRUE)
+
+FetchContent_MakeAvailable(glfw glm vk_bootstrap vma Catch2 JoltPhysics imgui tinygltf tinyexr miniaudio fastnoiselite enet meshoptimizer ozz recastnavigation)
+if(MSVC)
+    foreach(_t Recast Detour DetourTileCache DetourCrowd DebugUtils)
+        if(TARGET ${_t})
+            target_compile_options(${_t} PRIVATE /W0)
+        endif()
+    endforeach()
+endif()
 # Jolt is built with warnings as errors; at link-time code generation its vehicle sources warn
 # that a __forceinline operator delete was not inlined (C4714) - harmless, but it failed the link.
 if(TARGET Jolt AND CMAKE_CXX_COMPILER_LAUNCHER)
@@ -428,6 +445,25 @@ target_compile_definitions(vibe_core PUBLIC
     # The scalar path with /arch:AVX2 + /fp:fast gets auto-vectorised
     # by the compiler anyway.
 )
+
+# vibe_nav: NAVIGATION (src/nav; docs/ARCHITECTURE.md "Navigation") - navmesh tiles from the walkable world on Recast &
+# Detour, moving obstacles (TileCache), cover points, its own thread answering the game's requests. No engine headers:
+# the tests and the bake tool link it as the game does.
+add_library(vibe_nav STATIC
+    src/nav/nav_build.cpp
+    src/nav/nav_mesh.cpp
+    src/nav/nav_file.cpp
+    src/nav/nav_world.cpp
+    src/nav/nav_crowd.cpp
+    src/nav/fastlz_unit.cpp
+)
+target_include_directories(vibe_nav PUBLIC src)
+# (the layers' compressor: FastLZ, MIT, as it comes with Recast's demo)
+target_include_directories(vibe_nav PRIVATE ${recastnavigation_SOURCE_DIR}/RecastDemo/Contrib/fastlz)
+target_link_libraries(vibe_nav PUBLIC vibe_core PRIVATE Recast Detour DetourTileCache DetourCrowd)
+# Bakes a place package's navmesh tiles into the package (src/nav/nav_file.h): vibe_navbake <package folder> | --all
+add_executable(vibe_navbake tools/nav/navbake_main.cpp src/engine/log.cpp)
+target_link_libraries(vibe_navbake PRIVATE vibe_nav)
 
 # vibe_anim: character animation (skeleton + clip runtime on ozz, motion matching, layers, IK).
 # No Vulkan, no engine headers; tests and the cook tool link it directly.
@@ -733,6 +769,7 @@ target_include_directories(vibe_engine PRIVATE
     ${fastnoiselite_SOURCE_DIR}/Cpp)
 target_link_libraries(vibe_engine PUBLIC
     vibe_core
+    vibe_nav
     vibe_server_core
     vibe_live_engine
     vibe_anim

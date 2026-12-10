@@ -147,6 +147,7 @@ add_executable(vibe_tests
     test_track_dress.cpp
     test_minigame.cpp
     test_hud_mode.cpp
+    test_nav.cpp
     ${CMAKE_SOURCE_DIR}/src/engine/road_joins.cpp
     ${CMAKE_SOURCE_DIR}/src/engine/mesh_lod.cpp
     ${CMAKE_SOURCE_DIR}/src/engine/far_model.cpp
@@ -160,6 +161,7 @@ add_executable(vibe_tests
 
 target_link_libraries(vibe_tests PRIVATE
     vibe_core
+    vibe_nav
     Jolt
     vibe_server_core
     meshoptimizer
