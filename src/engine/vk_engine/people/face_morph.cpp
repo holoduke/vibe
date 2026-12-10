@@ -381,7 +381,10 @@ float VulkanEngine::face_morph_gp_w(uint32_t id, const SkinMesh* drawn) const {
         // (a MetaHuman's facial hair: the hair file of the very level its head was shaped at, when it has bindings)
         const int m = S.head - kPeopleHeads;
         const FaceMorphState::Beard& B = face_morph_->beards[m];
-        if (!B.ok || &people_->mh_hair[m / FaceMorphState::kMhLevels][m % FaceMorphState::kMhLevels] != drawn) return 0.0f;
+        // (... or an outfit's hair under a hat: the same vertices in the same order, fewer triangles - state/people.h mh_hat_hair)
+        bool its_hair = &people_->mh_hair[m / FaceMorphState::kMhLevels][m % FaceMorphState::kMhLevels] == drawn;
+        for (int o = 0; o < mhp::kMaxOutfits && !its_hair; ++o) its_hair = &people_->mh_hat_hair[m / FaceMorphState::kMhLevels][o][m % FaceMorphState::kMhLevels] == drawn;
+        if (!B.ok || !its_hair) return 0.0f;
         const uint32_t region = uint32_t(frame_number_ % kFrameOverlap) * FaceMorphState::kSlots + s;
         return FaceMorphState::kHairFlag + float(region + 16u * B.table);
     }

@@ -125,6 +125,9 @@ struct WeaponDef {
     glm::vec3 muzzle{0.18f, -0.18f, -0.72f};
     glm::vec3 butt{0.172f, -0.175f, 0.03f};                // the end of the stock (weapon frame)
     glm::vec3 shoulder_offset{-0.035f, 0.020f, -0.07f};    // where the butt sits from the right shoulder joint (aim frame: +x right, -z forward)
+    // (2026-12-10, agent "kit") 1: a long gun, its butt in the shoulder. 0: a pistol held out in two hands - the shouldered
+    // pose turns no collarbone to the "butt" (the slide's rear), cants no head to a stock, leans the chest half as much
+    float     stock = 1.0f;
     float     recoil_stroke = 0.05f;     // metres the weapon comes back
     float     recoil_duration = 0.14f;
     float     recoil_pitch = 0.035f;     // radians the muzzle climbs

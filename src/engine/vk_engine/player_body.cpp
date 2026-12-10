@@ -1177,6 +1177,13 @@ VkCommandBuffer cmd, const glm::mat4& vp, const glm::vec3& cam) {
         const bool own_view = head == nullptr;      // (the player's own eyes: no head, no hair)
         head = own_view ? nullptr : level(people_->mh_head[mh]);
         extra[0] = own_view ? nullptr : level(people_->mh_hair[mh]);
+        // (an outfit with a hat: the hair that is left under it - none where the hat covers it all)
+        if (const int oi = look.mh == mh ? mh_outfit_of_slot(look.outfit) : 0; !own_view && oi >= 1 && size_t(oi - 1) < people_->mh_rig[mh].outfits.more.size() &&
+                                                                                 people_->mh_rig[mh].outfits.more[size_t(oi - 1)].hat)
+            extra[0] = level(people_->mh_hat_hair[mh][oi - 1]);
+        // (his own eyes, his first outfit: the body whose sleeves end short of the wrists. VIBE_NO_FP_BODY=1: the body everybody sees)
+        static const bool kNoFpBody = std::getenv("VIBE_NO_FP_BODY") != nullptr;      // VIBE_NO_FP_BODY=1: the player's own view draws the body everybody sees, not the one with the sleeves' ends pulled back (mh_<who>_body_fp_lod0)
+        if (own_view && !mp_->draw && !kNoFpBody && people_->mh_body_fp[mh].index_count && !(look.mh == mh && look.outfit != kOutfitTee)) body = &people_->mh_body_fp[mh];
     } else if (person) {
         // (the build its pose was put on: the same choice, made when it was posed)
         const int build = mp_->draw->build;
@@ -1584,18 +1591,20 @@ PersonLook people_look(uint32_t person, uint8_t dress) {
         // is one of the cast in the outfit made for that job, whatever the place's pick above; nobody for the job: a medic and a
         // worker stay the MakeHuman ones in their uniforms, an officer the garrison's.
         uint32_t job = d == npc::Dress::Medic ? mhp::kMedic : d == npc::Dress::Worker ? mhp::kWorker
-                     : (d == npc::Dress::Garrison && npc::is_police(uint8_t(lk))) ? mhp::kPolice : 0u;      // (the dress too: a car's driver carries the CAR's look byte - 8 of its 252 values read as police)
+                     : (d == npc::Dress::Garrison && npc::is_police(uint8_t(lk))) ? mhp::kPolice      // (the dress too: a car's driver carries the CAR's look byte - 8 of its 252 values read as police)
+                     : (d == npc::Dress::Garrison && npc::is_pilot(uint8_t(lk))) ? mhp::kPilot : 0u;      // (2026-12-10, agent kit: the airfield's pilots - a white shirt with shoulder boards)
         // VIBE_MH_JOB=1: every civilian, office person, technician and garrison person wears a uniform - by turns a paramedic's, a
         // worker's, a police officer's (pictures of the uniforms without staging a call)
         if (static const bool kJobs = std::getenv("VIBE_MH_JOB") != nullptr; kJobs && !job &&
             (d == npc::Dress::Civilian || d == npc::Dress::Office || d == npc::Dress::Technician || d == npc::Dress::Garrison)) {
-            static const uint32_t kJob[3] = { mhp::kMedic, mhp::kWorker, mhp::kPolice };
-            job = kJob[(person >> 8) % 3u];
+            static const uint32_t kJob[4] = { mhp::kMedic, mhp::kWorker, mhp::kPolice, mhp::kPilot };
+            job = kJob[(person >> 8) % 4u];
         }
         int job_outfit = -1;
         if (job) {
             const mhp::UniformPick u = mhp::pick_uniform(g_mh_cast, g_mh_live, job, L.female, hi);
             if (u.id >= 0) { k = u.id; job_outfit = u.outfit; L.female = g_mh_cast[k].female; }
+            else if (job == mhp::kPilot) {}      // (no pilot's outfit in the cast: the garrison off duty, as before)
             else if (job != mhp::kPolice) k = -1;
             // (2026-12-10, agent "cops"; the owner: "police men dressed as civilians and carrying guns") NO police uniform in the cast
             // (its files missing): an officer never keeps the garrison's off-duty pick above - civilian clothes with a rifle - but
@@ -1809,10 +1818,14 @@ void VulkanEngine::init_people() {
                 bool got = load(who + "_body_" + o.name + "_lod0", P.bodies[b][slot][0]);
                 for (int l = 1; l < kBodyLods && got; ++l) load(who + "_body_" + o.name + kLod[l], P.bodies[b][slot][l]);
                 if (!got) o.weight = 0.0f;
+                if (got && o.hat)
+                    for (int l = 0; l < kBodyLods; ++l)
+                        if (const std::string hn = who + "_hair_" + o.name + (l ? kLod[l] : "_lod0"); segpack::file_or_packed_exists("assets/people_mh/" + hn + ".qchar")) load(hn, P.mh_hat_hair[k][i][l]);
                 log::infof("[people] MetaHuman %d %s: outfit %zu '%s' weight %.2f%s, %u / %u / %u triangles", k, who.c_str() + 3, i + 1, o.name.c_str(), double(o.weight),
                            got ? "" : " (files missing)", P.bodies[b][slot][0].index_count / 3, P.bodies[b][slot][1].index_count / 3, P.bodies[b][slot][2].index_count / 3);
             }
         }
+        if (segpack::file_or_packed_exists("assets/people_mh/" + who + "_body_fp_lod0.qchar")) load(who + "_body_fp_lod0", P.mh_body_fp[k]);
         P.mh_ok[k] = true;
         g_mh_eye[k] = P.mh_rig[k].eye_m;
         static_assert(kMhIds <= people_caps::kMhGirths, "people_caps.h g_mh_girth holds one number an identity");
@@ -1891,6 +1904,8 @@ void VulkanEngine::destroy_people() {
     for (auto& o : P.cap) for (SkinMesh& m : o) kill(m);
     for (auto& o : P.mh_head) for (SkinMesh& m : o) kill(m);      // (the MetaHumans' heads and hair were left at shutdown before 2026-12-08)
     for (auto& o : P.mh_hair) for (SkinMesh& m : o) kill(m);
+    for (auto& o : P.mh_hat_hair) for (auto& h : o) for (SkinMesh& m : h) kill(m);
+    for (SkinMesh& m : P.mh_body_fp) kill(m);
     sway_shutdown();
     delete people_;
     people_ = nullptr;

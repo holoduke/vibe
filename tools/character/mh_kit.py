@@ -285,3 +285,251 @@ class Kit:
             return True
         hit = tree.ray_cast(Vector(p), d.normalized(), 0.15)
         return hit[0] is not None
+
+
+# ------------------------------------------------------------------ HATS AND MARKS OF A JOB (2026-12-10, agent "kit")
+# A police officer's PEAKED CAP and a pilot's EPAULETTES: small meshes made here, on the kit tile's two plain patches (the
+# steel one and the tile's dark ground), appended to the outfit's body file as the vest is. No new texture: what is navy or
+# gold is a tinted part (third / bottom: the outfit's "tint" lines), what is silver or black is the tile's own colour ("own").
+STEEL_UV = (288.0 / 1024.0, (int(1024 * VEST_ROWS) + 32) / 1024.0)       # (the dog tags' steel patch, 0.74 grey)
+DARK_UV = (640.0 / 1024.0, (int(1024 * VEST_ROWS) + 128) / 1024.0)       # (the tile's ground beside the helmet's picture, 0.08 grey)
+
+
+class Soup:
+    """Triangles with a way out: every face is turned to face its hint, normals smooth over a piece's own shared corners."""
+    def __init__(self):
+        self.P, self.T, self.H = [], [], []
+
+    def v(self, p):
+        self.P.append(np.asarray(p, np.float64))
+        return len(self.P) - 1
+
+    def tri(self, a, b, c, out):
+        self.T.append((a, b, c)); self.H.append(np.asarray(out, np.float64))
+
+    def quad(self, a, b, c, d, out):
+        self.tri(a, b, c, out); self.tri(a, c, d, out)
+
+    def done(self, flat=False):
+        P = np.array(self.P); T = np.array(self.T, np.int64); H = np.array(self.H)
+        n = np.cross(P[T[:, 1]] - P[T[:, 0]], P[T[:, 2]] - P[T[:, 0]])
+        flip = np.einsum("ij,ij->i", n, H) < 0.0
+        T[flip] = T[flip][:, ::-1]; n[flip] *= -1.0
+        if flat:
+            X = P[T.ravel()]
+            N = np.repeat(n / np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-12), 3, axis=0)
+            return X, N, np.arange(len(X)).reshape(-1, 3)
+        N = np.zeros_like(P)
+        for k in range(3):
+            np.add.at(N, T[:, k], n)
+        N /= np.maximum(np.linalg.norm(N, axis=1, keepdims=True), 1e-12)
+        return P, N, T
+
+
+def _piece(soup, uv, bone, kind, flat=False, bw=None):
+    X, N, T = soup.done(flat)
+    b = np.zeros((len(X), 4), np.uint8); w = np.zeros((len(X), 4), np.uint8)
+    if bw is None:
+        b[:, 0] = bone; w[:, 0] = 255
+    else:
+        b, w = bw(X)
+    return X, N.astype(np.float32), np.full(len(X), uv[0]), np.full(len(X), uv[1]), b, w, T, kind
+
+
+def _kit_cap(self, level, head_pts, eye_y, G, CI, log):
+    """A peaked cap on this head: a band with two rows of checks, a crown wider than the band and higher at the front, a
+    peak, a badge of our own (an eight-pointed star with a round boss). Rigid on the head. Returns pieces with their part."""
+    fs = 1.0 if G[CI["LeftEye"]][2] >= G[CI["Head"]][2] else -1.0
+    top = head_pts[head_pts[:, 1] > eye_y + 0.035]
+    top_y = float(top[:, 1].max())
+    y0 = max(eye_y + 0.048, top_y - 0.082)        # (the band's lower rim: over the brows and the ears' tops)
+    y1 = y0 + 0.040                               # (two rows of 2 cm)
+    ring = head_pts[(head_pts[:, 1] > y0 - 0.005) & (head_pts[:, 1] < y1 + 0.01)]
+    cz = 0.5 * (ring[:, 2].max() + ring[:, 2].min())
+    rx = float(np.abs(ring[:, 0]).max()) + 0.009  # (room for the hair that is left under the rim)
+    rz = 0.5 * float(ring[:, 2].max() - ring[:, 2].min()) + 0.009
+    seg = (32, 16, 8)[level]
+    ang = np.arange(seg) * 2.0 * np.pi / seg      # (0: the front)
+    cs, sn = np.cos(ang), np.sin(ang)
+    c0 = np.array([0.0, 0.0, cz])
+
+    def at(k, y, grow=1.0, fwd=0.0):
+        return np.array([rx * grow * sn[k % seg], y, cz + fs * (rz * grow * cs[k % seg] + fwd)])
+    out_of = lambda p: np.array([p[0], 0.0, p[2] - cz])
+    pieces = []
+    navy, silver, dark = Soup(), Soup(), Soup()
+    # the band: two rows of squares, navy and silver by turns (level 2: plain navy, one row)
+    rows = 2 if level < 2 else 1
+    for r in range(rows):
+        ya, yb = y0 + (y1 - y0) * r / rows, y0 + (y1 - y0) * (r + 1) / rows
+        for k in range(seg):
+            s = silver if (level < 2 and (k + r) % 2 == 0) else navy
+            a, b, c, d = s.v(at(k, ya)), s.v(at(k + 1, ya)), s.v(at(k + 1, yb)), s.v(at(k, yb))
+            s.quad(a, b, c, d, out_of(0.5 * (at(k, ya) + at(k + 1, ya))))
+    # the crown: out from the band's top to a wider edge - higher and further forward at the front -, then in over the top
+    lift = lambda k: 0.5 * (1.0 + cs[k % seg])     # (1 at the front, 0 behind)
+    edge = [at(k, y1 + 0.022 + 0.026 * lift(k), 1.16, 0.010 * lift(k)) for k in range(seg)]
+    roof = [at(k, y1 + 0.030 + 0.030 * lift(k), 0.80, 0.006) for k in range(seg)]
+    mid_y = max(y1 + 0.046, top_y + 0.012)
+    b0 = [navy.v(at(k, y1)) for k in range(seg)]
+    e0 = [navy.v(p) for p in edge]
+    r0 = [navy.v(np.array([p[0], max(p[1], mid_y - 0.004), p[2]])) for p in roof]
+    mid = navy.v(np.array([0.0, mid_y + 0.004, cz + fs * 0.012]))
+    for k in range(seg):
+        k1 = (k + 1) % seg
+        navy.quad(b0[k], b0[k1], e0[k1], e0[k], out_of(edge[k]) + np.array([0.0, -0.3 * rx, 0.0]))
+        navy.quad(e0[k], e0[k1], r0[k1], r0[k], np.array([0.0, 1.0, 0.0]) + 0.3 * out_of(edge[k]) / rx)
+        navy.tri(r0[k], r0[k1], mid, np.array([0.0, 1.0, 0.0]))
+    # ... and its lower rim closed in to the head (seen from below the band is not a hollow ring)
+    i0 = [navy.v(at(k, y0)) for k in range(seg)]
+    i1 = [navy.v(at(k, y0 + 0.004, 0.90)) for k in range(seg)]
+    for k in range(seg):
+        k1 = (k + 1) % seg
+        navy.quad(i0[k], i0[k1], i1[k1], i1[k], np.array([0.0, -1.0, 0.0]))
+    # the peak: a crescent out of the band's front, drooping; black above and below
+    half = max(2, seg // 5)                        # (segments to each side of the front)
+    for side, up in ((0.0, 1.0), (-0.003, -1.0)):
+        rim, tip = [], []
+        for k in range(-half, half + 1):
+            t = 1.0 - (abs(k) / float(half)) ** 2          # (1 in the middle, 0 at the ends)
+            p = at(k, y0 + 0.002 + side, 0.985)
+            q = at(k, y0 + 0.002 + side - 0.020 * t, 1.0, 0.0) + np.array([0.0, 0.0, fs * 0.062 * t])
+            q[0] *= 1.0 + 0.10 * t
+            rim.append(dark.v(p)); tip.append(dark.v(q))
+        for j in range(len(rim) - 1):
+            dark.quad(rim[j], rim[j + 1], tip[j + 1], tip[j], np.array([0.0, up, 0.25 * fs * up]))
+    # the badge on the crown's front, over the band: a star of eight points, silver, a navy boss in its middle
+    if level < 2:
+        bc = 0.5 * (at(0, y1) + edge[0]) + np.array([0.0, 0.002, 0.0])
+        slope = edge[0] - at(0, y1); slope /= np.linalg.norm(slope)
+        bx = np.array([1.0, 0.0, 0.0]); bn = np.cross(bx, slope) * 1.0
+        if bn[2] * fs < 0.0:
+            bn = -bn
+        bc = bc + bn * 0.004
+        star = Soup()
+        pts = 16 if level == 0 else 8
+        hub = star.v(bc + bn * 0.003)
+        rim = [star.v(bc + (bx * np.sin(a) + slope * np.cos(a)) * ((0.021 if i % 2 == 0 else 0.011) if level == 0 else 0.017))
+               for i, a in enumerate(np.arange(pts) * 2.0 * np.pi / pts)]
+        for i in range(pts):
+            star.tri(hub, rim[i], rim[(i + 1) % pts], bn)
+        pieces.append(_piece(star, STEEL_UV, CI["Head"], "own", flat=True))
+        boss = Soup()
+        hub = boss.v(bc + bn * 0.0065)
+        rim = [boss.v(bc + bn * 0.0035 + (bx * np.sin(a) + slope * np.cos(a)) * 0.0065) for a in np.arange(8) * 2.0 * np.pi / 8]
+        for i in range(8):
+            boss.tri(hub, rim[i], rim[(i + 1) % 8], bn)
+        pieces.append(_piece(boss, STEEL_UV, CI["Head"], "third"))
+    pieces.append(_piece(navy, STEEL_UV, CI["Head"], "third"))
+    if silver.T:
+        pieces.append(_piece(silver, STEEL_UV, CI["Head"], "own", flat=True))
+    pieces.append(_piece(dark, DARK_UV, CI["Head"], "own"))
+    # what the cap covers (the hair under it is left out: covered()): the band and the crown
+    X, _, T = navy.done()
+    self.helmet_tree[level] = (tree_of(X, T), np.array([0.0, y0 + 0.015, cz]))
+    log(f"  kit: cap level {level}: {sum(len(p[6]) for p in pieces)} triangles; band {y0 - eye_y:.3f} .. {y1 - eye_y:.3f} m over the eyes, "
+        f"{2 * rx * 100:.1f} x {2 * rz * 100:.1f} cm, crown top {mid_y - top_y:+.3f} m over the skull's")
+    return pieces
+
+
+def _kit_epaulettes(self, level, body_pts, body_tris, body_b, body_w, G, CI, log):
+    """A pilot's shoulder boards: a dark board on each shoulder, lying on the shirt just written (rays from above), three
+    gold bars across its outer half. Each vertex takes the weights of the nearest vertex of the cloth under it."""
+    from mathutils.kdtree import KDTree
+    tree = tree_of(body_pts, body_tris)
+    kd = KDTree(len(body_pts))
+    for i, p in enumerate(body_pts):
+        kd.insert(Vector(p), i)
+    kd.balance()
+
+    def bw(X):
+        idx = np.array([kd.find(Vector(p))[1] for p in X])
+        return body_b[idx], body_w[idx]
+    board, bars = Soup(), Soup()
+    made = 0
+    for side in ("Left", "Right"):
+        a, b = np.array(G[CI[side + "Shoulder"]]), np.array(G[CI[side + "Arm"]])
+        d = b - a; d[1] = 0.0
+        L = float(np.linalg.norm(d))
+        if L < 0.05:
+            continue
+        d /= L
+        z = np.array([-d[2], 0.0, d[0]])           # (across the board, level)
+        zc = float(a[2] + (b[2] - a[2]) * 0.7)
+
+        def on(t, s, lift):
+            o = a + d * (L * t) + z * s
+            hit = tree.ray_cast(Vector((o[0], b[1] + 0.20, zc + (o[2] - (a[2] + d[2] * L * t)))), Vector((0.0, -1.0, 0.0)), 0.40)
+            return None if hit[0] is None else np.array(hit[0]) + np.array([0.0, lift, 0.0])
+        ts = np.linspace(0.45, 0.85, 6 if level == 0 else 3)      # (clear of the collar, short of the shoulder's round)
+        ss = (-0.024, 0.0, 0.024)
+        grid = [[on(t, s, 0.005) for s in ss] for t in ts]
+        foot = [[on(t, s * 1.12, 0.0005) for s in ss] for t in ts]
+        if any(p is None for row in grid + foot for p in row):
+            log(f"  kit: {side.lower()} epaulette left out (no cloth under it)")
+            continue
+        gi = [[board.v(p) for p in row] for row in grid]
+        fi = [[board.v(p) for p in row] for row in foot]
+        up = np.array([0.0, 1.0, 0.0])
+        for i in range(len(ts) - 1):
+            for j in range(2):
+                board.quad(gi[i][j], gi[i + 1][j], gi[i + 1][j + 1], gi[i][j + 1], up)
+            for j, o in ((0, -z), (2, z)):         # (the long sides down to the cloth)
+                board.quad(gi[i][j], gi[i + 1][j], fi[i + 1][j], fi[i][j], o + 0.3 * up)
+        for i, o in ((0, -d), (len(ts) - 1, d)):   # (the two ends)
+            for j in range(2):
+                board.quad(gi[i][j], gi[i][j + 1], fi[i][j + 1], fi[i][j], o + 0.3 * up)
+        if level < 2:
+            for k in range(3):                     # (three bars, 7 mm wide, 5 mm apart, on the outer half)
+                t0 = 0.85 - (0.010 + k * 0.012 + 0.007) / L
+                t1 = t0 + 0.007 / L
+                q = [[on(t, s, 0.0062) for s in (-0.0225, 0.0, 0.0225)] for t in (t0, t1)]
+                if any(p is None for row in q for p in row):
+                    continue
+                qi = [[bars.v(p) for p in row] for row in q]
+                for j in range(2):
+                    bars.quad(qi[0][j], qi[1][j], qi[1][j + 1], qi[0][j + 1], up)
+        made += 1
+    if not made:
+        return []
+    pieces = [_piece(board, STEEL_UV, 0, "bottom", bw=bw)]
+    if bars.T:
+        pieces.append(_piece(bars, STEEL_UV, 0, "third", flat=True, bw=bw))
+    log(f"  kit: epaulettes level {level}: {made} boards, {sum(len(p[6]) for p in pieces)} triangles")
+    return pieces
+
+
+def hat_hair(self, level, src, dst, log):
+    """THE HAIR UNDER A HAT, FOR ANY OUTFIT (2026-12-10, agent "kit"): the identity's hair file with the triangles the hat of
+    this level covers left out - the SAME vertices in the same order (the beard's bindings, the spring bones and the scalp
+    hair's uv all hold), only fewer indices. No hair file: none written. Returns (triangles before, after)."""
+    if os.path.exists(dst):
+        os.remove(dst)
+    if not os.path.exists(src) or level not in self.helmet_tree:
+        return 0, 0
+    d = open(src, "rb").read()
+    _, nb, nv, ni = struct.unpack_from("<4sIII", d, 0)
+    o = 16 + nb * 60
+    v = np.frombuffer(d, VT, nv, o)
+    tri = np.frombuffer(d, "<u4", ni, o + nv * 40).reshape(-1, 3)
+    # (under it: on a line from the hat's middle that meets the hat - inside it or standing out through it; a triangle with
+    #  one such corner goes, so nothing pokes up past the rim from below)
+    tree, c = self.helmet_tree[level]
+    def under(p):
+        dv = Vector(p) - Vector(c)
+        return dv.length < 1e-5 or tree.ray_cast(Vector(c), dv.normalized(), 0.6)[0] is not None
+    cov = np.array([under(p) for p in v["p"].astype(np.float64)])
+    keep = ~cov[tri].any(1)
+    out = tri[keep]
+    if len(out) == 0:                 # (wholly under it: the engine draws no hair for this outfit - the .outfits line says "hat")
+        log(f"  hat: {os.path.basename(dst)}: all {len(tri)} hair triangles are under it - no file")
+        return len(tri), 0
+    with open(dst, "wb") as f:
+        f.write(d[:8]); f.write(struct.pack("<II", nv, out.size)); f.write(d[16:o + nv * 40]); f.write(out.astype("<u4").tobytes())
+    log(f"  hat: {os.path.basename(dst)}: {len(out)} of {len(tri)} hair triangles left (the rest is under the hat)")
+    return len(tri), len(out)
+
+
+Kit.cap = _kit_cap
+Kit.epaulettes = _kit_epaulettes
+Kit.hat_hair = hat_hair

@@ -1832,6 +1832,9 @@ TEST_CASE("npc: a police car's driver is drawn as a police officer, other cars' 
     }
     // and nobody made by a role other than the police cars' officers is one (dressed() clears the pair)
     for (int b = 0; b < 256; ++b) for (int r = 0; r <= int(Shopper); ++r) CHECK_FALSE(is_police(dressed(uint8_t(b), Role(r))));
+    // A PILOT (2026-12-10, agent kit): the airfield's pilots and nobody else (a police officer is none)
+    for (int b = 0; b < 256; ++b) for (int r = 0; r <= int(Shopper); ++r) CHECK(is_pilot(dressed(uint8_t(b), Role(r))) == (Role(r) == Pilot));
+    CHECK_FALSE(is_pilot(uint8_t((uint8_t(Dress::Garrison) << 4) | kLookPolice)));
 }
 
 // THE SHOPPING CENTRE'S PEOPLE (2026-12-10, agent mall2): the package's own nav (tools/mall/make_mall.py) as an added

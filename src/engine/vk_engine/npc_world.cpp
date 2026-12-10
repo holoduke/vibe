@@ -2232,7 +2232,14 @@ void VulkanEngine::npc_pose(float dt) {
             size_t n = 0; while (n < sw.size() && int(frame_number_) >= sw[n]) ++n;
             return (n & 1u) != 0;
         }();
-        if (armed && new_hold) held_weapon_def(a.animator->weapon, true, true);
+        // THE SERVICE PISTOL (2026-12-10, agent "kit"): a police officer on foot holds the pistol, in two hands - with Item::Pistol
+        // in his hands or with his hands free (armed_now) -; the rifle only with Item::Rifle. Soldiers keep the rifle. Only what
+        // is drawn and held: who is armed and who fires is npc/armed.h's, as before. No pistol model: the rifle, as before.
+        a.pistol = armed && new_hold && !pistol_gltf_[0].empty() && npc::is_police(v.look) && npc::Item(v.item & 15) != npc::Item::Rifle;
+        static const bool kAllPistol = std::getenv("VIBE_TEST_NPC_PISTOL") != nullptr;      // VIBE_TEST_NPC_PISTOL=1: every armed person holds the service pistol (pictures of the two-hand hold on a guard at his post)
+        if (kAllPistol && armed && new_hold && !pistol_gltf_[0].empty()) a.pistol = true;
+        if (a.pistol) held_pistol_def(a.animator->weapon);
+        else if (armed && new_hold) held_weapon_def(a.animator->weapon, true, true);
         else if (armed) a.animator->weapon = anim::default_rifle();
         if (armed) in.carry = new_hold ? (run ? 1.0f : 0.0f) : 1.0f;
         if (aims && new_hold) {
@@ -3254,7 +3261,7 @@ bool VulkanEngine::npc_muzzle(uint32_t agent_index, glm::vec3& pos, glm::vec3& d
     for (const MpAvatar& a : npc_bodies_) {
         if (a.id != agent_index + 1u) continue;
         if (!a.present || !a.drawn || a.unarmed || a.corpse || !a.animator) return false;
-        held::muzzle_world(a.view_inv, a.weapon_offset, held_muzzle(true), pos, dir);
+        held::muzzle_world(a.view_inv, a.weapon_offset, a.pistol ? pistol_muzzle_ : held_muzzle(true), pos, dir);
         return true;
     }
     return false;

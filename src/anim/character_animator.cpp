@@ -1892,12 +1892,13 @@ void CharacterAnimator::arms(const CharacterAnimationInput& in) {
             };
             const glm::vec3 axr = glm::normalize(glm::mat3(V) * glm::vec3(1.0f, 0.0f, 0.0f)), axf = glm::normalize(glm::mat3(V) * glm::vec3(0.0f, 0.0f, -1.0f));
             // a: square chest (no turn toward the gun), the upper body a little forward
-            rotate_in_model(rig[Role::Spine1], glm::angleAxis(-0.07f * sw, axr));
-            rotate_in_model(rig[Role::Spine2], glm::angleAxis(-0.07f * sw, axr));
+            const float stock = std::clamp(weapon.stock, 0.0f, 1.0f);      // (0: a pistol - no butt in the shoulder)
+            rotate_in_model(rig[Role::Spine1], glm::angleAxis(-0.07f * sw * (0.5f + 0.5f * stock), axr));
+            rotate_in_model(rig[Role::Spine2], glm::angleAxis(-0.07f * sw * (0.5f + 0.5f * stock), axr));
             rt.local_to_model(*ctx_, pose_, model_, rig[Role::Spine1]);
             // b: the head nearly upright - down a little, a touch toward the stock
             if (neck >= 0) rotate_in_model(neck, glm::angleAxis(-0.03f * sw, axr));
-            if (head >= 0) rotate_in_model(head, glm::angleAxis(0.12f * sw, axf) * glm::angleAxis(-0.06f * sw, axr));      // (a cant of about 7 degrees over to the stock, a little down)
+            if (head >= 0) rotate_in_model(head, glm::angleAxis(0.12f * sw * stock, axf) * glm::angleAxis(-0.06f * sw, axr));      // (a cant of about 7 degrees over to the stock, a little down)
             if (neck >= 0) rt.local_to_model(*ctx_, pose_, model_, neck);
             // the aim point (other players' copies: 60 m along their aim)
             const glm::vec3 eye0 = eye_now();
@@ -1915,14 +1916,14 @@ void CharacterAnimator::arms(const CharacterAnimationInput& in) {
             // d: the shoulder up to the (kicked) butt
             const glm::vec3 butt_k(A * offset_for(kick) * glm::vec4(weapon.butt, 1.0f));
             const int clav = rig[Role::RightShoulder];
-            if (clav >= 0) {
+            if (clav >= 0 && stock > 1e-3f) {
                 const glm::vec3 want_joint = butt_k - glm::mat3(A) * weapon.shoulder_pocket;
                 const glm::vec3 pc(model_[size_t(clav)][3]), a = shoulder - pc, b = want_joint - pc;
                 if (glm::dot(a, a) > 1e-6f && glm::dot(b, b) > 1e-6f) {
                     const glm::quat q = quat_from_to(glm::normalize(a), glm::normalize(b));
                     const float ang = 2.0f * std::acos(std::clamp(std::abs(q.w), 0.0f, 1.0f));
                     // (up and forward to the butt, never down more than girdle::kMaxDrop: anim/shoulder_girdle.h)
-                    rotate_in_model(clav, glm::normalize(glm::quat_cast(girdle::turn(a, b, std::min(ang, 0.9f) * sw, clav_floor[1]))));
+                    rotate_in_model(clav, glm::normalize(glm::quat_cast(girdle::turn(a, b, std::min(ang, 0.9f) * sw * stock, clav_floor[1]))));
                     rt.local_to_model(*ctx_, pose_, model_, clav);
                 }
                 shoulder_now = glm::vec3(model_[size_t(shj)][3]);
@@ -2106,7 +2107,7 @@ void CharacterAnimator::arms(const CharacterAnimationInput& in) {
             const float reach = (glm::length(glm::vec3(model_[size_t(fa)][3]) - glm::vec3(model_[size_t(ua)][3])) +
                                  glm::length(glm::vec3(model_[size_t(hd)][3]) - glm::vec3(model_[size_t(fa)][3]))) * 0.985f;
             float budget = 0.55f;
-            if (side == 1 && held_ == HeldItem::Rifle) budget *= 1.0f - sw;      // (shouldered: the butt is in this shoulder - it stays where it is)
+            if (side == 1 && held_ == HeldItem::Rifle) budget *= 1.0f - sw * std::clamp(weapon.stock, 0.0f, 1.0f);      // (shouldered: the butt is in this shoulder - it stays where it is)
             for (int it = 0; it < 3 && budget > 1e-3f; ++it) {
                 const glm::vec3 ps(model_[size_t(sh)][3]), pa(model_[size_t(ua)][3]);
                 const glm::vec3 d0 = pa - ps, d1 = wrist - ps;

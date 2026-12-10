@@ -67,6 +67,7 @@ uint32_t place_bits(std::string_view words) {
         else if (w == "medic") b |= kMedic;
         else if (w == "worker") b |= kWorker;
         else if (w == "police") b |= kPolice;
+        else if (w == "pilot") b |= kPilot;
         i = j + 1;
     }
     return b;
@@ -127,6 +128,7 @@ bool parse_outfits(std::string_view text, Outfits& out) {
             for (std::string f, ws; l >> f >> ws;) {
                 if (f == "for") o.places = place_bits(ws);       // (a uniform: "for medic")
                 else if (f == "at") o.at = scene_bits(ws);       // (only there: "at day", "at bar")
+                else if (f == "hat") o.hat = ws != "0";          // (a hat: the outfit's own hair files)
             }
             out.more.push_back(std::move(o));
             cur = &out.more.back();

@@ -1173,6 +1173,12 @@ private:
     // Where each gun's fore-end is, measured from its model (props.cpp load_gun): the middle of its
     // underside where the support hand holds it, weapon frame. [0] the laser, [1] the rifle; w = 1 when measured.
     glm::vec4 gun_fore_[2]{};
+    // The service pistol (2026-12-10, agent "kit"; assets/pistol.glb + pistol_lod1.glb, tools/weapons/make_pistol.py): what a
+    // police officer on foot holds (npc.h Item::Pistol; npc_world.cpp). [0] near, [1] from the middle level of detail on.
+    std::vector<ViewmodelMesh> pistol_gltf_[2];
+    glm::mat4 pistol_root_offset_[2]{ glm::mat4(1.0f), glm::mat4(1.0f) };
+    glm::vec3 pistol_muzzle_{ 0.165f, -0.224f, -0.36f };
+    void held_pistol_def(anim::WeaponDef& w) const;      // the pistol in two hands, seen from outside (tps.cpp)
     const glm::vec3& held_muzzle(bool rifle) const { return rifle && !rifle_gltf_.empty() ? rifle_muzzle_ : viewmodel_muzzle_; }
 
     // Spacejet flyover system — glTF asset loaded once, rendered as
@@ -1600,6 +1606,7 @@ private:
         bool          corpse = false;                  // drawn as a body on the ground: head, no weapon
         float         npc_phase = 0.0f;                // seconds into the loop it plays (npc_world.cpp)
         bool          unarmed = false;                 // nothing in the hands (the station's people: npc_world.cpp)
+        bool          pistol = false;                  // armed with the service pistol, not the rifle (an officer on foot: npc_world.cpp)
         bool          own = false;                     // the local player's own body seen in third person (tps.cpp): weapon_offset is its animator's
         float         face[8] = {};                    // the face's expression now (npc_world.cpp kEmotions: smile, wide, furrow, cheek, nose, jaw, brow, lid), eased
         float         face_pack = 0.0f;                // ... the mouth's part of it for the shader (player_body.cpp -> cube_skin.vert)

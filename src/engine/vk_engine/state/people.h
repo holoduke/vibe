@@ -76,6 +76,11 @@ struct VulkanEngine::PeopleState {
     // places, hair colour); the files' joints at rest, every row (build_joints holds the first 62, as every build's)
     SkinMesh mh_head[kMhIds][kBodyLods];
     SkinMesh mh_hair[kMhIds][kBodyLods];
+    // (2026-12-10, agent kit) an outfit with a hat (mhp::Outfit::hat): its own hair, the identity's less what the hat covers -
+    // the same vertices, fewer triangles; [k][outfit - 1]. And the body for its own eyes (mh_<who>_body_fp_lod0: the sleeves'
+    // ends pulled back from the wrists - make_mh_people.py --fp-cuff), drawn in the player's own view only.
+    SkinMesh mh_hat_hair[kMhIds][mhp::kMaxOutfits][kBodyLods];
+    SkinMesh mh_body_fp[kMhIds];
     mhp::Rig mh_rig[kMhIds];
     std::string mh_name[kMhIds];             // the files' name: assets/people_mh/mh_<name>_*
     bool     mh_ok[kMhIds] = {};

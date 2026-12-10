@@ -11763,3 +11763,60 @@ run; the one-copy lock held), so whole-frame times are not a result; the frame t
 - Memory over the two laps (`VIBE_LOG_MEM`): video memory 9.56 - 9.88 GB, RAM in use 3.2 - 5.6 GB, the same at the same places
   on both laps - no growth. Each place's near model was read 4 times a lap (the route passes it four times, beyond its `free`
   between): by design, on workers.
+
+## People's kit leftovers: a police cap, pilots, women workers, the service pistol, the hero's wrist (2026-12-10, agent "kit")
+Five small leftovers of the cast, police and grip rounds (the index finger of the fifth is not solved). Cooked files: 3 new kinds, no atlas change, no protocol change.
+- **HATS AND THE HAIR UNDER THEM, FOR ANY OUTFIT** (`tools/character/mh_kit.py hat_hair`, `make_mh_people.py`). Until now only an
+  identity's FIRST cook cut hair (the soldiers' helmets): an outfit cook wrote body files only, so a hard hat sat in the
+  hair and no woman could be a worker. Now an outfit with a hat (game.json `"hardhat"` or `"cap"`) writes hair files of its
+  own, `mh_<who>_hair_<outfit>_lod{0,1,2}.qchar`: the identity's hair file with the SAME vertices in the same order (the
+  beard's `.qfb` bindings, the spring bones' rows and the uv all hold) and fewer triangles - a triangle goes when one of
+  its corners is under the hat (on a line from the hat's middle that meets the hat: inside it, or standing out through
+  it). All of it under the hat: no file. The outfit's line in `mh_<who>.outfits` says `hat 1` (`mhp::Outfit::hat`); the
+  engine then draws `PeopleState::mh_hat_hair[id][outfit - 1]` instead of the identity's hair (`player_body.cpp`), nothing
+  where there is no file; `face_morph_gp_w` takes it as the identity's hair (a beard still follows the jaw under a cap).
+  Recooked with it: the men's worker outfits (orlando, victor) and the three police outfits.
+- **THE POLICE CAP** (`mh_kit.py cap`, game.json `"cap": true`, `wardrobe.json` `police`): a peaked cap made in the cook on
+  each head - band 4 cm with two rows of 2 cm checks, a crown wider than the band and higher at the front, a drooping
+  peak, a badge of our own (an eight-pointed star with a round boss; no real insignia) - rigid on the head joint, appended
+  to the outfit's body file as the vest is: 424 / 216 / 88 triangles. No new texture: navy is the THIRD colour (palette
+  `police_cap`), silver checks and star are the kit tile's steel patch as it is (`own`), the peak the tile's dark ground.
+- **PILOTS** (`npc.h is_pilot`, `npc_impl.h dressed`, `mhp::kPilot`, `wardrobe.json` `pilot`): the airfield's pilots (role
+  Pilot) are Dress::Garrison with bit 7 of the look set and bit 3 clear - nobody else of the garrison keeps bit 7 (their
+  look bytes change: half of the garrison's people are another face of the cast than before) - and wear the outfit `for
+  pilot` when the cast has one (`pick_uniform`; none: the garrison off duty, as before): the made fitted shirt in white
+  (`pilot_shirt`) over the wearer's own trousers, dark (`pilot_trousers`), and SHOULDER BOARDS (`mh_kit.py epaulettes`,
+  game.json `"epaulettes"`): a dark board on each shoulder lying on the shirt as written (rays from above), three gold
+  bars (THIRD colour, `pilot_gold`), each vertex with the weights of the cloth under it. jurgen, victor, grace.
+  `VIBE_MH_JOB=1` now turns through four uniforms.
+- **WOMEN WORKERS** (`wardrobe.json` `worker_f`; etta, sanne): the women's own tops are camisoles and crop tops, so their
+  worker outfit is the made fitted shirt in high-vis orange over their own trousers in navy, the shader's bands, the hard
+  hat, the hair under it left out. `pick_uniform` gives a woman worker one of them (it fell back to the men).
+- **THE SERVICE PISTOL** (`tools/weapons/make_pistol.py` -> `assets/pistol.glb` 3 860 triangles, `assets/pistol_lod1.glb`
+  1 147; an invented striker-fired pistol, no make, no markings; plain colours as the other guns). `props.cpp load_gun`
+  takes the drawn length (0.217 m; rifles 0.85) and places it so that the middle of its grip lies on `WeaponDef::grip_r`.
+  WHO HOLDS IT (`npc_world.cpp`, `MpAvatar::pistol`): a police officer on foot who is armed (`npc::armed::armed_now`,
+  unchanged) - with Item::Pistol in his hands or his hands free; Item::Rifle and every soldier: the rifle. Only what is
+  drawn and held changes; who is armed and who fires is as it was. THE TWO-HAND HOLD is the rifle's chain with a pistol's
+  measures (`tps.cpp held_pistol_def`): the "butt" is the slide's rear, held out before the chest's middle; low ready with
+  the muzzle 45 degrees down before the belly (running too); aimed, the rear sight on the eye's line to the target 44 cm
+  out; the support hand wraps the firing hand - `fore_r` 0, so `grip_l` is the palm's own place on the grip's left side,
+  the fingers by `pose_l` round the front, no in-line elbow; `WeaponDef::stock` 0 (new; 1 for a long gun): no collarbone
+  turned to a butt, no head canted to a stock. `npc_muzzle` gives the pistol's bore end. From the middle level of detail
+  on the coarse model. `VIBE_TEST_NPC_PISTOL=1`: every armed person holds it (pictures).
+- **THE HERO'S WRIST IN HIS OWN VIEW** (`make_mh_people.py --fp-cuff=<m>`, `PeopleState::mh_body_fp`): the sweater's sleeve
+  ended ON the wrist joint (measured on the file: sleeve to 0.0 cm, skin to 1.5 cm up the forearm). One more body file,
+  `mh_hero_body_fp_lod0.qchar`: the first outfit with the last 9 cm of each sleeve pressed together along the forearm so
+  the cuff ends 2.5 cm short of the wrist; the skin rules run against the sleeve as moved, and the build's own body has the
+  skin (to 4 cm up the forearm now: 1.5 cm under the cuff). Drawn for the player's own eyes only (`player_body.cpp`;
+  `VIBE_NO_FP_BODY=1`: the body everybody sees); grip4's thinning of the forearm rows stays.
+  `blender -b --python tools/character/make_mh_people.py -- <raw>/c_hero hero <out> --tiles=<tiles> --fp-cuff=0.025 --no-face --no-pack`.
+- **OPEN: the hero's support index still lies flat.** Measured in the game (`VIBE_LOG_GRIP`, which now logs each knuckle's
+  distance too): 30 / 28 / 14 degrees from the animator, 7 / 6 / 3 as drawn, the tip 2.6 cm off the fore-end. The knuckle
+  is NOT at the surface (2.4 cm off it): the finger's first bone comes down onto the fore-end, its MIDDLE joint is the part
+  in the gun, and `wrap_fingers` opening the finger as one movement lays it flat. Two rules were tried in the game and
+  taken out again: counting depth from the knuckle (no change), and letting the middle and last joint curl on after the
+  opening (6 -> 9 and 3 -> 5 degrees: the last joint meets the fore-end at once). What it needs is the hand's place on this
+  body (the palm 0.3 cm off, the knuckle row too close over the fore-end), not another finger rule.
+- **A look without the game**: `tools/character/qchar_sheet.py -- <cooked dir> <who>[@<outfit>] <out.png> [--tiles=<dir>]` -
+  body, head and (hat) hair of the cooked files in flat part colours, six views (hats, boards, hair cut under a hat).

@@ -94,14 +94,15 @@ void VulkanEngine::init_viewmodel() {
     // `place`. Each model's `place` is measured so its pistol grip lands on WeaponDef::grip_r
     // and its fore-end near grip_l (the hands are fitted there) - another model needs it
     // measured again. Returns false when the file is missing.
+    // (`length`: the longest side as drawn - a rifle 0.85 m, the pistol its own 0.217)
     auto load_gun = [&](const char* path, glm::vec3 place, std::vector<ViewmodelMesh>& meshes,
-                        glm::mat4& root, glm::vec3& muzzle, glm::vec4& fore) {
+                        glm::mat4& root, glm::vec3& muzzle, glm::vec4& fore, float length = 0.85f) {
         GltfModel gltf = load_gltf(path);
         if (gltf.primitives.empty()) return false;
         glm::vec3 center = (gltf.aabb_min + gltf.aabb_max) * 0.5f;
         glm::vec3 extent = gltf.aabb_max - gltf.aabb_min;
         float max_side = std::max({extent.x, extent.y, extent.z, 1e-3f});
-        float scale = 0.85f / max_side;
+        float scale = length / max_side;
         glm::mat4 rot_yaw = glm::rotate(glm::mat4(1.0f), glm::radians(-90.0f), glm::vec3(0.0f, 1.0f, 0.0f));
         root = glm::translate(glm::mat4(1.0f), place) *
                glm::scale(glm::mat4(1.0f), glm::vec3(scale)) *
@@ -284,6 +285,17 @@ void VulkanEngine::init_viewmodel() {
     }
     if (!load_gun("assets/rifle.glb", glm::vec3(0.1617f, -0.2798f, -0.2809f), rifle_gltf_, rifle_root_offset_, rifle_muzzle_, gun_fore_[1]))
         log::info("viewmodel: no assets/rifle.glb - weapon 3 draws the laser gun");
+    // The service pistol (tools/weapons/make_pistol.py): its box's centre placed so that the middle of its grip - 6.7 cm
+    // behind, 2.4 cm under that centre, the script prints it - lies on WeaponDef::grip_r, where the firing hand is fitted.
+    {
+        const glm::vec3 place = anim::default_rifle().grip_r - glm::vec3(0.0004f, -0.0236f, 0.0667f);
+        glm::vec4 none(0.0f); glm::vec3 mz(pistol_muzzle_);
+        if (load_gun("assets/pistol.glb", place, pistol_gltf_[0], pistol_root_offset_[0], pistol_muzzle_, none, 0.2172f)) {
+            pistol_muzzle_ = place + glm::vec3(0.0004f, 0.0524f, -0.1081f);      // (the bore's end, as the script prints it - not the slide's upper front edge)
+            // (the coarse one: the same box but for what the decimation moved - placed by its own centre the same way)
+            if (!load_gun("assets/pistol_lod1.glb", place, pistol_gltf_[1], pistol_root_offset_[1], mz, none, 0.2172f)) pistol_gltf_[1].clear();
+        } else log::info("viewmodel: no assets/pistol.glb - an officer with a pistol holds the rifle");
+    }
 }
 
 void VulkanEngine::destroy_viewmodel() {
@@ -298,6 +310,7 @@ void VulkanEngine::destroy_viewmodel() {
     destroy_landmarks();
     for (auto& vm : viewmodel_gltf_) destroy_mesh(allocator_, vm.mesh);
     viewmodel_gltf_.clear();
+    for (auto& list : pistol_gltf_) { for (auto& vm : list) destroy_mesh(allocator_, vm.mesh); list.clear(); }
     for (auto& vm : rifle_gltf_) destroy_mesh(allocator_, vm.mesh);
     rifle_gltf_.clear();
     viewmodel_proc_parts_.clear();
@@ -466,6 +479,13 @@ void VulkanEngine::draw_viewmodel(VkCommandBuffer cmd, const glm::mat4& vp_world
                                   glm::rotate(glm::mat4(1.0f), glm::radians(8.0f), glm::vec3(1.0f, 0.0f, 0.0f)) *
                                   glm::scale(glm::mat4(1.0f), glm::vec3(0.028f, 0.105f, 0.050f)),
                       glm::vec4(0.09f, 0.10f, 0.11f, 1.0f), glm::vec3(0.0f), false);
+    }
+    // An officer's service pistol (MpAvatar::pistol - npc_world.cpp): the coarse model from the middle level of detail on.
+    if (mp_->draw && mp_->draw->pistol && !pistol_gltf_[0].empty()) {
+        const int l = mp_->draw->mesh_lod >= 1 && !pistol_gltf_[1].empty() ? 1 : 0;
+        const glm::mat4 root = view_inv_recoil * pistol_root_offset_[l];
+        for (const auto& vm : pistol_gltf_[l]) draw_part(vm.mesh, root, vm.base_color, vm.emissive, false);
+        return;
     }
     {   // weapon 2 is the rifle (when its model is there), otherwise the laser gun
         const bool rifle = weapon_ == 2 && !rifle_gltf_.empty();

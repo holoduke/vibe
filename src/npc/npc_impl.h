@@ -96,7 +96,9 @@ inline uint8_t dressed(uint8_t look, Role role) {
     default: d = Dress::Civilian; break;
     }
     uint8_t out = uint8_t((look & 0x8F) | (uint8_t(d) << 4));
-    if (d == Dress::Garrison && (out & kLookPolice) == kLookPolice) out = uint8_t(out & ~0x08u);      // (both bits: the police - npc.h is_police; only officers have them)
+    // (bits 7 and 3 of a garrison look: both the police - npc.h is_police, only the police cars' officers have them; bit 7
+    //  alone a pilot - is_pilot, 2026-12-10; nobody else of the garrison keeps bit 7)
+    if (d == Dress::Garrison) out = role == Pilot ? uint8_t((out | kLookPilot) & ~0x08u) : uint8_t(out & ~kLookPilot);
     return out;
 }
 enum TaskType : uint8_t { GoNode, GoPoint, Sit, Stand, EnterCar, DoAct };

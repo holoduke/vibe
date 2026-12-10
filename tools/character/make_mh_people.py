@@ -42,6 +42,9 @@
      "paint": {"<part of a material's name>": "camo"} (optional: that garment in woodland camouflage over its own folds),
      "uniform": true (optional: the soldier's vest and helmet on this body - mh_kit.py; the hair under the helmet left out),
      "dogtags": true (optional: a chain with two tags round the neck - mh_kit.py),
+     "hardhat": true / "cap": true (optional: a worker's hard hat / a police officer's peaked cap on the head - mh_kit.py; with
+               --outfit the hair under it is left out of mh_<who>_hair_<outfit>_lod*.qchar and the .outfits line says "hat 1"),
+     "epaulettes": true (optional: a pilot's shoulder boards with three bars on the top garment - mh_kit.py),
      "scalp": <0..1> / "brow_paint": <0..1> (optional: how much of the skin under the hair cards / the brow cards is painted
                in the hair's colour, default 0.85 / 0.5; 0: not - THE SCALP UNDER THE HAIR),
      "tail": {"y": <m>, "z": <m>, "k": <times>, "lean": <m per m>} (optional: a pony tail made longer - the cards behind y
@@ -279,6 +282,9 @@ SKIN_OF = GAME.get("skin_of")                  # (the same person in another out
 UNIFORM = bool(GAME.get("uniform"))            # (the soldier's vest and helmet: mh_kit.py)
 DOGTAGS = bool(GAME.get("dogtags"))            # (a soldier off duty: a chain and two tags on the chest - mh_kit.py)
 HARDHAT = bool(GAME.get("hardhat"))            # (2026-12-09, agent cast2: a worker's hard hat - the kit's helmet in the THIRD colour, a plain patch of the kit's tile)
+CAP = bool(GAME.get("cap"))                    # (2026-12-10, agent kit: a police officer's peaked cap - mh_kit.py cap; navy in the THIRD colour, checks and badge the tile's steel)
+EPAULETTES = bool(GAME.get("epaulettes"))      # (2026-12-10, agent kit: a pilot's shoulder boards - mh_kit.py epaulettes; the board in the BOTTOM colour, the bars in the THIRD)
+HAT = HARDHAT or CAP                           # (an outfit with a hat: the hair under it is left out of a hair file of the outfit's own - mh_kit.py hat_hair)
 
 
 def hair_colour(h):
@@ -1454,6 +1460,11 @@ PALETTES = {      # (linear albedo; x the cloth's shade, whose mean is 1 after t
     "hardhat": [(0.80, 0.80, 0.78), (0.82, 0.62, 0.04)],
     "police_shirt": [(0.035, 0.045, 0.100), (0.030, 0.040, 0.085)],
     "police_trousers": [(0.02, 0.025, 0.05), (0.025, 0.028, 0.045)],
+    # (2026-12-10, agent kit: the police cap's cloth; a pilot's white shirt, dark trousers and the gold of the bars)
+    "police_cap": [(0.030, 0.040, 0.085)],
+    "pilot_shirt": [(0.74, 0.74, 0.72), (0.72, 0.73, 0.74)],
+    "pilot_trousers": [(0.020, 0.024, 0.040), (0.025, 0.025, 0.030)],
+    "pilot_gold": [(0.78, 0.56, 0.12)],
 }
 
 
@@ -2609,6 +2620,10 @@ def write_qchar(fname, parts, kit_level=None, out_dir=None, head_file=None):
         if HARDHAT:       # (the helmet's shape as a hard hat: every vertex on the steel patch of the tile, flat grey - tinted by the third colour)
             X, N_, u, row, b_, w_, tri = KIT.helmet(kit_level, HEAD_REST, CANON[CI["LeftEye"]][2].y, log)
             pieces.append((X, N_, np.full(len(X), 288.0 / 1024.0), np.full(len(X), (int(1024 * mh_kit.VEST_ROWS) + 32) / 1024.0), b_, w_, tri, "third"))
+        if CAP:           # (a peaked cap, rigid on the head: mh_kit.py cap)
+            pieces += KIT.cap(kit_level, HEAD_REST, CANON[CI["LeftEye"]][2].y, G, CI, log)
+        if EPAULETTES:    # (shoulder boards on the cloth just written)
+            pieces += KIT.epaulettes(kit_level, bp, bt, np.array([v_[3] for v_ in out_v], np.uint8), np.array([v_[4] for v_ in out_v], np.uint8), G, CI, log)
         for X, N_, u, row, b_, w_, tri, kpart in pieces:
             base = len(out_v)
             for i in range(len(X)):
@@ -2698,7 +2713,7 @@ if "--check-outfit" in FLAGS:      # (only the outfit rule: tools/character/make
 
 # THE SOLDIER'S KIT (2026-12-08, agent army; game.json "uniform": true): the game's own vest and helmet, fitted - mh_kit.py
 KIT = KIT_KEY = HEAD_REST = None
-if UNIFORM or DOGTAGS or HARDHAT:
+if UNIFORM or DOGTAGS or HARDHAT or CAP or EPAULETTES:
     sys.path.insert(0, HERE)
     import mh_kit
     KIT = mh_kit.Kit(REPO)
@@ -2716,8 +2731,43 @@ if UNIFORM or DOGTAGS or HARDHAT:
     STATS.update(_stats)
 
 counts = {}
-BODY_ONLY = "--body-only" in FLAGS             # (only the body files of the first outfit: SKIN UNDER CLOTHES is a body change)
-BODY_NAME = f"mh_{WHO}_body{'_' + OUTFIT if OUTFIT else ''}"
+HAT_HAIR = {}
+# THE BODY FOR ITS OWN EYES (2026-12-10, agent "kit"; the owner: the hero's "sweater cuff still covers the wrist"):
+# --fp-cuff=<m> writes ONE more body file, mh_<who>_body_fp_lod0.qchar - the first outfit with each sleeve's end pulled back
+# from the wrist by that much (the last 9 cm of the sleeve pressed together along the forearm, the cuff keeps its shape). The
+# skin rules below run against the sleeve as moved: the skin under it stays 2 cm in (FIT_MARGIN), so the wrist shows skin,
+# never the void. The engine draws that file for the player's own view only (player_body.cpp); nothing else is written.
+FP_CUFF = float(OPT.get("--fp-cuff", 0.0))
+BODY_ONLY = "--body-only" in FLAGS or FP_CUFF > 0.0      # (only the body files of the first outfit: SKIN UNDER CLOTHES is a body change)
+BODY_NAME = f"mh_{WHO}_body{'_' + OUTFIT if OUTFIT else ''}" + ("_fp" if FP_CUFF > 0.0 else "")
+if FP_CUFF > 0.0:
+    for g in GARMENTS:
+        o = lod_of(g, 1)
+        if o is None:
+            continue
+        mw = o.matrix_world; mwi = mw.inverted()
+        moved = 0
+        for side in ("Left", "Right"):
+            e, w_ = bind[CI[side + "ForeArm"]], bind[CI[side + "Hand"]]
+            ax = (w_ - e); L = ax.length; ax = ax / L
+            near = []
+            for v_ in o.data.vertices:
+                p_ = Vector(to_game(mw @ v_.co)) * S
+                t_ = (p_ - e).dot(ax)
+                if 0.3 * L < t_ < L + 0.06 and ((p_ - e) - ax * t_).length < 0.075:
+                    near.append((v_, p_, L - t_))             # (how far up the forearm from the wrist)
+            if not near:
+                continue
+            end = min(d_ for _, _, d_ in near)                # (the sleeve's end)
+            span = 0.09
+            for v_, p_, d_ in near:
+                if d_ < end + span:
+                    nd = end + FP_CUFF + (d_ - end) * (span - FP_CUFF) / span
+                    q_ = (p_ - ax * (nd - d_)) / S
+                    v_.co = mwi @ Vector((-q_[0], q_[2], q_[1]))
+                    moved += 1
+        if moved:
+            log(f"fp cuff: {o.name}: {moved} sleeve vertices pulled back, the ends by {FP_CUFF * 100:.1f} cm")
 STAGE = os.path.join(OUT, "_clip_stage", BODY_NAME)          # (the body files are written here first, then checked: THE CLIP RULE)
 os.makedirs(STAGE, exist_ok=True)
 
@@ -2733,6 +2783,8 @@ def worn(o):
 
 # game level: (body, face, garment, hair cards, brows) - the hair one level finer than stage 1 (cards LOD1: more layers)
 for game_lod, (bl, fl, ol, hl, brl) in enumerate([(1, 1, 1, 1, 1), (2, 2, 2, 3, 4), (3, 3, 3, None, None)]):
+    if FP_CUFF > 0.0 and game_lod > 0:         # (the own view's body: the nearest level only)
+        break
     sfx = f"_lod{game_lod}"
     level = [lod_of(g, ol) for g in GARMENTS]
     worn_lv = [x for x in level if x is not None and worn(x)]
@@ -2748,8 +2800,10 @@ for game_lod, (bl, fl, ol, hl, brl) in enumerate([(1, 1, 1, 1, 1), (2, 2, 2, 3, 
         if brl is not None and brl in BROWS and BROW_KEY:
             head_parts.append(Part(BROWS[brl], lambda si: ("brow", BROW_KEY), rigid=CI["Head"], uv_name="LightMapUV"))
         counts[f"head{sfx}"] = write_qchar(f"mh_{WHO}_head{sfx}.qchar", head_parts)
-    counts[f"body{sfx}"] = write_qchar(f"{BODY_NAME}{sfx}.qchar", parts, kit_level=game_lod if (UNIFORM or DOGTAGS or HARDHAT) else None, out_dir=STAGE,
+    counts[f"body{sfx}"] = write_qchar(f"{BODY_NAME}{sfx}.qchar", parts, kit_level=game_lod if (UNIFORM or DOGTAGS or HARDHAT or CAP or EPAULETTES) else None, out_dir=STAGE,
                                        head_file=os.path.join(OUT, f"mh_{WHO}_head{sfx}.qchar") if CLIP_FIX else None)
+    if OUTFIT and HAT:                         # (THE HAIR UNDER A HAT, for any outfit - 2026-12-10, agent kit: the identity's hair file less what this outfit's hat covers)
+        HAT_HAIR[game_lod] = KIT.hat_hair(game_lod, os.path.join(OUT, f"mh_{WHO}_hair{sfx}.qchar"), os.path.join(OUT, f"mh_{WHO}_hair_{OUTFIT}{sfx}.qchar"), log)
     if OUTFIT or BODY_ONLY:                    # (another outfit: the body files only)
         continue
     hcut = (lambda p_, l_=game_lod: KIT.covered(l_, p_)) if UNIFORM else None
@@ -2828,7 +2882,7 @@ shutil.rmtree(STAGE, ignore_errors=True)
 if not os.listdir(os.path.join(OUT, "_clip_stage")):
     os.rmdir(os.path.join(OUT, "_clip_stage"))
 if BODY_ONLY:
-    with open(os.path.join(OUT, f"mh_{WHO}_cook.log"), "w") as f:
+    with open(os.path.join(OUT, f"mh_{WHO}{'_fp' if FP_CUFF > 0.0 else ''}_cook.log"), "w") as f:
         f.write("\n".join(LOG) + "\n")
     log("done (body files only)", WHO, "->", OUT)
     sys.exit(0)
@@ -2838,10 +2892,15 @@ if BODY_ONLY:
 # The list the engine reads is mh_<who>.outfits (engine/mh_people.h parse_outfits):
 #     mhoutfits 1
 #     own <weight>                          how often the identity's first outfit is worn (0: never - a uniform replaced)
-#     outfit <name> <weight> [for <job>] [at <scene>]   then that outfit's own "tint top|bottom|third r g b ..." lines
+#     outfit <name> <weight> [for <job>] [at <scene>] [hat 1]   then that outfit's own "tint top|bottom|third r g b ..." lines
+#                                           ("hat 1": the outfit has a hat - its hair is mh_<who>_hair_<outfit>_lod*, none where no such file)
 # Each cook with --outfit=<name> puts its entry in (the others stay).
 if HARDHAT and "third" not in TINTS:          # (the hard hat is drawn in the third colour: white or yellow)
     TINTS["third"] = (GAME.get("palette") or {}).get("third") or "hardhat"
+if CAP and "third" not in TINTS:              # (the cap's cloth: navy)
+    TINTS["third"] = (GAME.get("palette") or {}).get("third") or "police_cap"
+if EPAULETTES and "third" not in TINTS:       # (the bars on the shoulder boards: gold)
+    TINTS["third"] = (GAME.get("palette") or {}).get("third") or "pilot_gold"
 if OUTFIT:
     op = os.path.join(OUT, f"mh_{WHO}.outfits")
     own_w, ents = 1.0, {}
@@ -2858,7 +2917,7 @@ if OUTFIT:
     own_w = float(GAME.get("own_weight", own_w))
     # (2026-12-09, agent cast2: game.json "for": a uniform - "medic", "worker", "police" -, worn only by who has that job; "at": a
     #  scene - "day", "bar" -, worn only there: engine/mh_people.h Outfit places / at)
-    ents[OUTFIT] = [f"outfit {OUTFIT} {float(GAME.get('weight', 1.0)):.3f}" + (f" for {GAME['for']}" if GAME.get("for") else "") + (f" at {GAME['at']}" if GAME.get("at") else "")]
+    ents[OUTFIT] = [f"outfit {OUTFIT} {float(GAME.get('weight', 1.0)):.3f}" + (f" for {GAME['for']}" if GAME.get("for") else "") + (f" at {GAME['at']}" if GAME.get("at") else "") + (" hat 1" if HAT else "")]
     for slot in ("top", "bottom", "third"):
         if slot in TINTS:
             ents[OUTFIT].append(f"tint {slot} " + " ".join(f"{x:.3f}" for c in PALETTES[TINTS[slot]] for x in c) + f"   # {TINTS[slot]}")

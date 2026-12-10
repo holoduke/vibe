@@ -145,6 +145,11 @@ inline Dress dress_of(uint8_t look) { return Dress((look >> 4) & 7); }
 // police cars' officers so; dressed() never gives another garrison person both). The renderer draws a police uniform.
 constexpr uint8_t kLookPolice = 0x88;
 inline bool is_police(uint8_t look) { return dress_of(look) == Dress::Garrison && (look & kLookPolice) == kLookPolice; }
+// A PILOT (2026-12-10, agent kit): Dress::Garrison with bit 7 set and bit 3 clear (dressed() gives a Pilot that pair and no
+// other garrison person bit 7). The renderer draws a pilot's shirt when the cast has one. The look byte goes over the wire
+// as before: no protocol change (an older build draws him as the garrison off duty).
+constexpr uint8_t kLookPilot = 0x80;
+inline bool is_pilot(uint8_t look) { return dress_of(look) == Dress::Garrison && (look & kLookPolice) == kLookPilot; }
 // THE DRIVER A CAR'S VIEW STANDS FOR (2026-12-10, agent "cops"; the owner: "some police men are dressed as civilians"): who is
 // drawn at a car's wheel when the NPC engine has no person of his own there is made from the CAR's look byte - random bits, so a
 // police car's driver came out as the garrison off duty, in civilian clothes, nearly always. A police car's driver is an officer

@@ -3,3 +3,7 @@ own 1.000
 outfit medic 1.000 for medic
 tint top 0.500 0.660 0.030 0.470 0.620 0.030   # hivis_medic
 tint bottom 0.035 0.110 0.050 0.030 0.090 0.045   # medic_trousers
+outfit worker_f 1.000 for worker hat 1
+tint top 0.880 0.300 0.020 0.820 0.260 0.020   # hivis_orange
+tint bottom 0.030 0.040 0.070 0.050 0.060 0.100 0.025 0.025 0.030   # work_trousers
+tint third 0.800 0.800 0.780 0.820 0.620 0.040   # hardhat

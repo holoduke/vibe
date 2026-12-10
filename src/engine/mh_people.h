@@ -37,7 +37,8 @@ enum Place : uint32_t { kBeach = 1u, kBeachStaff = 2u, kCivil = 4u, kOffice = 8u
                         kPlayer = 256u,     // ("places player": the player's own body out of uniform - settings player_mh 1; nobody of the NPC world is given it)
                         // UNIFORMS (2026-12-09, agent cast2): never an identity's place - an OUTFIT's ("outfit <name> <weight> for medic"): a
                         // paramedic, a quarry / road worker, a police officer is one of the cast in that uniform (pick_uniform)
-                        kMedic = 512u, kWorker = 1024u, kPolice = 2048u };
+                        kMedic = 512u, kWorker = 1024u, kPolice = 2048u,
+                        kPilot = 4096u };   // (2026-12-10, agent kit: "for pilot" - the airfield's pilots, npc.h is_pilot)
 uint32_t place_bits(std::string_view words);       // "beach,civil" -> kBeach | kCivil (unknown words ignored)
 
 enum class Kind : uint8_t { Slerp, TwistUp, TwistLo, Rigid };
@@ -63,6 +64,7 @@ struct Outfit {
     uint32_t places = 0;                          // a UNIFORM ("for medic"): worn only by who has that job (pick_uniform), never by the weights
     uint32_t at = 0;                              // SCENES ("at day" / "at bar", Scene bits): worn only there - the beach by day, the beach bar at night
     std::vector<glm::vec3> tint[3];               // its tinted garments' colours (top, bottom, third), as the rig's
+    bool hat = false;                             // "hat 1" (2026-12-10, agent kit): a hat is part of it - its hair is mh_<who>_hair_<name>_lod*, the identity's hair less what the hat covers (no such file: no hair shows)
 };
 struct Outfits {
     float own = 1.0f;                             // the first outfit's weight ("own 0": never worn - a made uniform took its place)

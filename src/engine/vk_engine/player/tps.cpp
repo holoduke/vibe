@@ -480,6 +480,43 @@ void VulkanEngine::held_weapon_def(anim::WeaponDef& w, bool rifle, bool third_pe
     tps_weapon_style(w, third_person);
 }
 
+// THE SERVICE PISTOL IN TWO HANDS, seen from outside (2026-12-10, agent "kit"; npc.h Item::Pistol - an officer on foot). The
+// same chain as a rifle's (CharacterAnimator::arms: the weapon's frame, the hands fitted to grip_r / grip_l, build_fit on
+// the body's own joints), with a pistol's measures - there is no stock and no fore-end:
+//   the "butt" is the slide's rear end, held out in front of the chest's middle (no shoulder to seat it in: stock 0 - the
+//     collarbone is not turned to it, the head not canted);
+//   LOW READY: both hands in front of the belly, the muzzle about 45 degrees down; running the same;
+//   AIMED (sight_aim): the rear sight on the line from the eye to the target at nearly arm's length (eye_relief 0.44 m);
+//   the SUPPORT HAND wraps the firing hand (fore_r 0: grip_l is the palm's own place, the fingers by pose_l): its palm on
+//     the grip's left side, the hand pointing forward and up from under the grip, the fingers closed round the front over
+//     the firing hand's, the thumb forward along the frame; both elbows down and out (no in-line elbow rule).
+void VulkanEngine::held_pistol_def(anim::WeaponDef& w) const {
+    const anim::WeaponDef& d0 = anim::default_rifle();
+    w = d0;
+    const glm::vec3 g = d0.grip_r;
+    w.muzzle = pistol_muzzle_;
+    w.butt = glm::vec3(pistol_muzzle_.x, pistol_muzzle_.y, pistol_muzzle_.z + 0.191f);       // (the slide's rear, on the bore)
+    w.sight = glm::vec3(pistol_muzzle_.x, pistol_muzzle_.y + 0.0185f, w.butt.z - 0.007f);    // (the rear notch)
+    w.stock = 0.0f;
+    w.fore_r = 0.0f;
+    w.grip_l = g + glm::vec3(-0.027f, -0.014f, 0.002f);
+    w.l_palm = glm::vec3(1.0f, 0.05f, -0.12f);
+    w.l_fingers = glm::vec3(0.10f, 0.42f, -0.90f);
+    w.l_thumb = glm::vec3(0.12f, 0.30f, -1.0f);
+    w.l_inline = 0.0f;
+    w.pose_l = anim::HandPose{ { { 1.05f, 1.15f, 0.55f }, { 1.10f, 1.20f, 0.60f }, { 1.15f, 1.22f, 0.62f }, { 1.20f, 1.25f, 0.65f } },
+                               { 0.03f, 0.0f, 0.02f, 0.04f }, { 0.30f, 0.12f, 0.20f } };
+    w.shoulder_offset = glm::vec3(-0.15f, -0.06f, -0.40f);
+    w.ready_shift = glm::vec3(0.0f, -0.24f, 0.13f);
+    w.ready_pitch = -0.80f; w.ready_yaw = 0.0f;
+    w.carry_yaw = 0.0f; w.carry_pitch = -0.80f; w.carry_roll = 0.0f;
+    w.carry_shift = w.ready_shift;
+    w.shoulder_pocket = glm::vec3(-0.16f, 0.20f, -0.50f);
+    w.eye_relief = 0.44f;
+    w.hip_fire_hold = 0.4f;
+    w.recoil_stroke = 0.025f; w.recoil_duration = 0.12f; w.recoil_pitch = 0.11f;
+}
+
 // A LOW READY for a player seen from outside (2026-12-01, the owner: "more natural"): the stock at the
 // lower ribs, the muzzle about 30 degrees down and a little across the body; a shot from the hip snaps
 // it level for a moment (hip_fire_hold) and it sinks again; the recoil a short kick; the shouldered
@@ -648,6 +685,8 @@ void VulkanEngine::grip_log() {
                 const glm::vec3 tip = wpos(j3) + M * (body_R_[size_t(j3)] * H.tip[f]);
                 n += std::snprintf(line + n, sizeof(line) - size_t(n), " %s %.1f/%.1f/%.1f %+.1f", kF[f], double(off(wpos(j2))), double(off(wpos(j3))), double(off(tip)),
                                    double(100.0f * glm::dot(tip - axp, side_x)));
+                if (const int j1 = body_bone((std::string("LeftHand") + kF[f] + "1").c_str()); j1 >= 0 && size_t(j1) < body_Pb_.size())      // (the knuckle: anim/finger_wrap.h A KNUCKLE AT THE SURFACE)
+                    n += std::snprintf(line + n, sizeof(line) - size_t(n), " (knuckle %.1f)", double(off(wpos(j1))));
             }
             log::infof("%s", line);
         }

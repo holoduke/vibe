@@ -254,7 +254,7 @@
    "garments": []
   },
   "worker": {
-   "about": "(2026-12-09, agent cast2) A worker's uniform: the wearer's own top in high-vis orange, work trousers dark navy, the bands (L3.a -2) and a hard hat (the kit's helmet shape, white or yellow). For the job only.",
+   "about": "(2026-12-09, agent cast2) A worker's uniform: the wearer's own top in high-vis orange, work trousers dark navy, the bands (L3.a -2) and a hard hat (the kit's helmet shape, white or yellow). For the job only. The hair under the hat is left out of the outfit's own hair file (2026-12-10, agent kit).",
    "weight": 1,
    "for": "worker",
    "hardhat": true,
@@ -266,7 +266,7 @@
    "garments": []
   },
   "police": {
-   "about": "(2026-12-09, agent cast2) A police officer: the made fitted shirt in navy (light blue until 2026-12-10, agent cops: read as a civilian) over the wearer's own trousers in navy; the game adds the chest band and belt. For the job only.",
+   "about": "(2026-12-09, agent cast2) A police officer: the made fitted shirt in navy (light blue until 2026-12-10, agent cops: read as a civilian) over the wearer's own trousers in navy; the game adds the chest band and belt. For the job only. A peaked cap (2026-12-10, agent kit: \"cap\" - mh_kit.py: navy, two rows of checks, a badge of our own); the hair under it is left out (the outfit's own hair file).",
    "weight": 1,
    "for": "police",
    "keep": [
@@ -275,7 +275,8 @@
     "$bottom"
    ],
    "palette": {
-    "bottom": "police_trousers"
+    "bottom": "police_trousers",
+    "third": "police_cap"
    },
    "garments": [
     {
@@ -303,7 +304,8 @@
    "under_out": {
     "mi_body": 0.03,
     "$bottom": 0.03
-   }
+   },
+   "cap": true
   },
   "shirt_long": {
    "about": "The fitted shirt with long sleeves to the wrist and a 6 cm cuff (2026-12-10, agent left), over the wearer's own trousers. Draped with the elbow straightened (sew.py \"straighten\" in the pattern's variant), bent back by its weights.",
@@ -321,6 +323,90 @@
      "print": "$print",
      "kind": "top",
      "palette": "$palette",
+     "over": [
+      "kit:$bottom"
+     ]
+    }
+   ],
+   "under": {
+    "mi_body": [
+     "made_",
+     "_shs_",
+     "shoes",
+     "$bottom"
+    ],
+    "$bottom": [
+     "fitted_shirt"
+    ]
+   },
+   "under_out": {
+    "mi_body": 0.03,
+    "$bottom": 0.03
+   }
+  },
+  "pilot": {
+   "about": "(2026-12-10, agent kit) A pilot: the made fitted shirt in white with dark shoulder boards and three gold bars (\"epaulettes\" - mh_kit.py) over the wearer's own trousers, dark. For the job only.",
+   "weight": 1,
+   "for": "pilot",
+   "keep": [
+    "_shs_",
+    "shoes",
+    "$bottom"
+   ],
+   "palette": {
+    "bottom": "pilot_trousers",
+    "third": "pilot_gold"
+   },
+   "garments": [
+    {
+     "pattern": "fitted_shirt",
+     "print": "plain",
+     "kind": "top",
+     "palette": "pilot_shirt",
+     "tint": "0.74,0.74,0.72",
+     "over": [
+      "kit:$bottom"
+     ]
+    }
+   ],
+   "under": {
+    "mi_body": [
+     "made_",
+     "_shs_",
+     "shoes",
+     "$bottom"
+    ],
+    "$bottom": [
+     "fitted_shirt"
+    ]
+   },
+   "under_out": {
+    "mi_body": 0.03,
+    "$bottom": 0.03
+   },
+   "epaulettes": true
+  },
+  "worker_f": {
+   "about": "(2026-12-10, agent kit) The worker's uniform for the women of the cast (their own tops are camisoles and crop tops): the made fitted shirt in high-vis orange over the wearer's own trousers in dark navy, the bands (L3.a -2) and the hard hat; long hair is left out under the hat (the outfit's own hair file). For the job only.",
+   "weight": 1,
+   "for": "worker",
+   "hardhat": true,
+   "keep": [
+    "_shs_",
+    "shoes",
+    "$bottom"
+   ],
+   "palette": {
+    "bottom": "work_trousers",
+    "third": "hardhat"
+   },
+   "garments": [
+    {
+     "pattern": "fitted_shirt",
+     "print": "plain",
+     "kind": "top",
+     "palette": "hivis_orange",
+     "tint": "0.88,0.30,0.02",
      "over": [
       "kit:$bottom"
      ]
@@ -563,6 +649,46 @@
    "outfit": "police",
    "set": {
     "bottom": "khaosmdf503"
+   }
+  },
+  {
+   "who": "jurgen",
+   "raw": "c_jurgen",
+   "outfit": "pilot",
+   "set": {
+    "bottom": "cargopants"
+   }
+  },
+  {
+   "who": "victor",
+   "raw": "c_victor",
+   "outfit": "pilot",
+   "set": {
+    "bottom": "cargopants"
+   }
+  },
+  {
+   "who": "grace",
+   "raw": "c_grace",
+   "outfit": "pilot",
+   "set": {
+    "bottom": "khaosmdf503"
+   }
+  },
+  {
+   "who": "etta",
+   "raw": "c_etta2",
+   "outfit": "worker_f",
+   "set": {
+    "bottom": "sweatpants"
+   }
+  },
+  {
+   "who": "sanne",
+   "raw": "c_sanne",
+   "outfit": "worker_f",
+   "set": {
+    "bottom": "yogapants"
    }
   }
  ]
