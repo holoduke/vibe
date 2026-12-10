@@ -6,6 +6,7 @@
 // BUILD only happens on count changes (spawn / despawn).
 
 #include "engine/veg_lod.h"
+#include "engine/veg_rt_slots.h"
 #include "engine/vk_engine/internal.h"
 #include "engine/cpu_prof.h"
 #include "engine/thread_prio.h"
@@ -884,6 +885,10 @@ void VulkanEngine::bake_static_brushes() {
     terrain_in_tlas_baked_ = tlas_includes_terrain_blas();
 }
 
+// The traced trees and rocks, each in a slot it keeps (engine/veg_rt_slots.h); veg_rt_list_ is its list.
+static vegrt::Slots g_veg_rt_slots;
+static uint32_t g_veg_rt_picks = 0, g_veg_rt_picks_same = 0, g_veg_rt_moved = 0;      // (VIBE_LOG_TLAS: picks, picks that changed no slot, trees that came or left)
+
 void VulkanEngine::rebuild_tlas(VkCommandBuffer cmd) {
     if (!rt_initialized_) return;
     thread_prio::Watch off_cpu("tlas");
@@ -958,11 +963,23 @@ void VulkanEngine::rebuild_tlas(VkCommandBuffer cmd) {
             veg_rt_pick_x_ = eye.x; veg_rt_pick_z_ = eye.z; veg_rt_valid_ = true;
             ++veg_rt_cell_x_;   // now a re-pick counter (feeds the signature below)
             CPU_SCOPE("+tlas-vegpick");
-            collect_veg_rt_instances(eye, 7000, veg_rt_list_);
-            // Different instance set at the same count: a refit (UPDATE) would
-            // stretch the old BVH over unrelated trees -> 50-170 ms ray
-            // traversal spikes in deferred lighting. Force a full build.
-            prev_tlas_n_ = UINT32_MAX;
+            // EVERY TREE KEEPS ITS SLOT (2026-12-10, engine/veg_rt_slots.h): the pick used to replace the whole list
+            // and force a full build - also when a wood cell far away changed and the set was the same. Now only
+            // the trees that came or left change a slot, and those make the build a full one (ref_hash below: a
+            // refit would stretch the old tree of boxes over a tree somewhere else).
+            static const bool old_pick = std::getenv("VIBE_VEG_RT_OLD_PICK") != nullptr;      // VIBE_VEG_RT_OLD_PICK=1: every pick of the traced trees is a new list and a full build, as before 2026-12-10 (to compare)
+            static std::vector<uint32_t> want;
+            collect_veg_rt_instances(eye, 7000, want);
+            if (old_pick) { g_veg_rt_slots.clear(); prev_tlas_n_ = UINT32_MAX; }
+            const auto ch = g_veg_rt_slots.merge(want, [&](uint32_t i) {
+                const VegInstance& I = veg_inst_cpu_[i];
+                uint32_t b[4]; std::memcpy(b, &I.pos_scale, 16);
+                return (((uint64_t(b[0]) << 32) | b[2]) ^ (uint64_t(b[3]) * 0x9E3779B97F4A7C15ULL) ^ (uint64_t(b[1]) << 17) ^ uint64_t(I.rot_arch_phase.y + 0.5f)) | 1ULL;
+            }, 7000u, veg_count_, old_pick ? 62u : vegrt::kEnterShrink);
+            veg_rt_list_ = g_veg_rt_slots.list;
+            ++g_veg_rt_picks;
+            if (ch.entered + ch.left == 0) ++g_veg_rt_picks_same;
+            g_veg_rt_moved += ch.entered + ch.left;
         }
         sig = mix64(sig, uint64_t(uint32_t(veg_rt_cell_x_)) * 73856093ull);
     }
@@ -1172,28 +1189,76 @@ void VulkanEngine::rebuild_tlas(VkCommandBuffer cmd) {
         static uint32_t veg_cap_used = 0;
         static uint32_t veg_far_masked_n = 0;      // (the cached trees and rocks taken out of the GI / reflection masks)
         const uint32_t veg_cap_now = tlas_max_instances_ > static_n + 1024u + mesh_reserve ? tlas_max_instances_ - static_n - 1024u - mesh_reserve : 0u;
-        if (veg_tlas_cache_list_ != veg_rt_list_ || veg_tlas_cache_base_ != static_mats ||
-            veg_tlas_cache_tex_ != tex_on || veg_tlas_cache_season_ != season_sig || veg_cap_used != veg_cap_now) {
+        // A RECORD PER SLOT, MADE AGAIN ONLY WHEN ITS SLOT CHANGED (2026-12-10): veg_rt_list_ is the slots' list
+        // (engine/veg_rt_slots.h) - a slot's number is its place in the structure and its material slot. All of
+        // them are made again when what they are made from changes (the material base, textures, the season, the
+        // room, the trees' structures); otherwise only the slots whose tree or shape changed, and the far mask
+        // of the others is read again after a pick. An empty slot is an instance no ray sees (mask 0).
+        static std::vector<uint64_t> who_cache;           // (what stood in each slot when its record was made)
+        static std::vector<glm::vec4> vmats;              // (3 a slot)
+        static std::vector<glm::mat4> vprevs;
+        static std::vector<float> vradius;                // (a slot's radius, for the far mask)
+        static uint64_t veg_refs = 0;                     // (the slots' part of ref_hash)
+        static uint64_t blas_sig_used = 0;
+        static uint32_t picks_used = 0;
+        uint64_t blas_sig = veg_blas_.size();
+        VkDeviceAddress any_blas = 0;
+        for (const VegBlas& b : veg_blas_) { blas_sig = blas_sig * 0x100000001B3ULL ^ uint64_t(b.addr); if (!any_blas) any_blas = b.addr; }
+        const bool veg_all = veg_tlas_cache_base_ != static_mats || veg_tlas_cache_tex_ != tex_on || veg_tlas_cache_season_ != season_sig ||
+                             veg_cap_used != veg_cap_now || blas_sig_used != blas_sig;
+        if (veg_all || picks_used != g_veg_rt_picks || veg_tlas_cache_list_ != veg_rt_list_ || who_cache != g_veg_rt_slots.who) {
             CPU_SCOPE("+tlas-veg");
             veg_cap_used = veg_cap_now;
             veg_tlas_cache_season_ = season_sig;
-            veg_tlas_cache_list_ = veg_rt_list_;
             veg_tlas_cache_base_ = static_mats;
             veg_tlas_cache_tex_ = tex_on;
-            veg_tlas_inst_.clear();
-            veg_far_masked_n = 0;
-            std::vector<glm::vec4> vmats;
-            std::vector<glm::mat4> vprevs;
+            blas_sig_used = blas_sig;
+            picks_used = g_veg_rt_picks;
             // Leave room for the mesh parts (above), jets, crates, projectiles and particles.
-            const uint32_t veg_cap = veg_cap_now;
-            for (uint32_t ve : veg_rt_list_) {
-                if (veg_tlas_inst_.size() >= veg_cap) break;
+            const size_t ns = std::min<size_t>(veg_rt_list_.size(), veg_cap_now);
+            const size_t ns_was = veg_all ? 0 : std::min(ns, veg_tlas_inst_.size());
+            veg_tlas_inst_.resize(ns);
+            vmats.resize(3 * ns);
+            vprevs.resize(ns);
+            vradius.resize(ns);
+            veg_tlas_cache_list_.resize(veg_rt_list_.size(), vegrt::kNone);
+            who_cache.resize(veg_rt_list_.size(), 0);
+            for (size_t slot = 0; slot < ns; ++slot) {
+                VkAccelerationStructureInstanceKHR& inst_out = veg_tlas_inst_[slot];
+                const uint32_t ve = veg_rt_list_[slot];
+                if (slot < ns_was && veg_tlas_cache_list_[slot] == ve && who_cache[slot] == g_veg_rt_slots.who[slot]) {
+                    // (unchanged: only the far mask, which goes by the eye's distance)
+                    if (ve != vegrt::kNone && inst_out.mask != 0u) {
+                        const glm::vec3 p(inst_out.transform.matrix[0][3], inst_out.transform.matrix[1][3], inst_out.transform.matrix[2][3]);
+                        const float r = vradius[slot];
+                        const bool far_one = kFarMaskOn && 2.0f * r < kFarMaskDiag && glm::distance(mask_eye, p) - r > kFarMaskD;
+                        inst_out.mask = far_one ? (0x7Fu & ~kRtMaskGiRefl) : 0x7Fu;
+                    }
+                    continue;
+                }
+                veg_tlas_cache_list_[slot] = ve;
+                who_cache[slot] = g_veg_rt_slots.who[slot];
+                // (empty, or no structure for it: an instance no ray sees. It keeps the structure it had - or any -
+                //  so that it stays a live instance: a refit may not turn an instance on or off.)
+                auto hole = [&] {
+                    if (slot >= ns_was || !inst_out.accelerationStructureReference) {
+                        inst_out = {};
+                        inst_out.transform.matrix[0][0] = inst_out.transform.matrix[1][1] = inst_out.transform.matrix[2][2] = 1.0f;
+                        inst_out.accelerationStructureReference = any_blas;
+                        vprevs[slot] = glm::mat4(1.0f);
+                    }
+                    inst_out.instanceCustomIndex = static_mats + uint32_t(slot);
+                    inst_out.mask = 0;
+                    vmats[3 * slot] = vmats[3 * slot + 1] = vmats[3 * slot + 2] = glm::vec4(0.0f);
+                    vradius[slot] = 0.0f;
+                };
+                if (ve == vegrt::kNone) { hole(); continue; }
                 const uint32_t vi = ve & 0x00FFFFFFu, lvl = ve >> 30;
                 const float rim_k = 1.0f - float((ve >> 24) & 63u) / 63.0f;      // (a tree at the rim of the traced set: its shape shrinks away - vegetation.cpp collect_veg_rt_instances)
                 const VegInstance& I = veg_inst_cpu_[vi];
                 int a = int(I.rot_arch_phase.y + 0.5f);
                 const size_t bq = size_t(a) * kVegRtLevels + lvl;
-                if (a < 0 || bq >= veg_blas_.size() || !veg_blas_[bq].addr) continue;
+                if (a < 0 || bq >= veg_blas_.size() || !veg_blas_[bq].addr) { hole(); continue; }
                 float s = I.pos_scale.w * rim_k, ysq = I.rot_arch_phase.w > 0.0f ? I.rot_arch_phase.w : 1.0f;
                 glm::mat4 m = glm::translate(glm::mat4(1.0f), glm::vec3(I.pos_scale)) *
                               glm::rotate(glm::mat4(1.0f), -I.rot_arch_phase.x, glm::vec3(0, 1, 0)) *
@@ -1223,12 +1288,13 @@ void VulkanEngine::rebuild_tlas(VkCommandBuffer cmd) {
                 VkAccelerationStructureInstanceKHR inst{};
                 for (int row = 0; row < 3; ++row)
                     for (int col4 = 0; col4 < 4; ++col4) inst.transform.matrix[row][col4] = m[col4][row];
-                inst.instanceCustomIndex = static_mats + uint32_t(veg_tlas_inst_.size());
+                inst.instanceCustomIndex = static_mats + uint32_t(slot);
                 inst.mask = 0x7F;
                 {   // far small bush / rock: out of the GI and reflection masks (above; picked again every 12 m)
                     const float r = veg_arch_[size_t(a)].radius * s * std::max(ysq, 1.0f);
                     const float dv = glm::distance(mask_eye, glm::vec3(I.pos_scale)) - r;
-                    if (kFarMaskOn && 2.0f * r < kFarMaskDiag && dv > kFarMaskD) { inst.mask &= ~kRtMaskGiRefl; ++veg_far_masked_n; }
+                    if (kFarMaskOn && 2.0f * r < kFarMaskDiag && dv > kFarMaskD) inst.mask &= ~kRtMaskGiRefl;
+                    vradius[slot] = r;
                 }
                 inst.flags = VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR;
                 inst.accelerationStructureReference = veg_blas_[bq].addr;
@@ -1240,11 +1306,19 @@ void VulkanEngine::rebuild_tlas(VkCommandBuffer cmd) {
                     if (sp == 1 && season_w_[3] > 0.5f && inst.instanceShaderBindingTableRecordOffset != 0u)
                         inst.instanceShaderBindingTableRecordOffset = 100u;
                 }
-                veg_tlas_inst_.push_back(inst);
-                vmats.push_back(col);
-                vmats.push_back(glm::vec4(0.0f));
-                vmats.push_back(tex);
-                vprevs.push_back(m);
+                inst_out = inst;
+                vmats[3 * slot] = col;
+                vmats[3 * slot + 1] = glm::vec4(0.0f);
+                vmats[3 * slot + 2] = tex;
+                vprevs[slot] = m;
+            }
+            for (size_t slot = ns; slot < veg_rt_list_.size(); ++slot) { veg_tlas_cache_list_[slot] = veg_rt_list_[slot]; who_cache[slot] = g_veg_rt_slots.who[slot]; }      // (no room for these: not asked again every frame)
+            // (which tree in which slot: a slot that got another tree makes the next build a full one - ref_hash)
+            veg_refs = 0xcbf29ce484222325ULL;
+            veg_far_masked_n = 0;
+            for (size_t slot = 0; slot < ns; ++slot) {
+                veg_refs = veg_refs * 0x100000001B3ULL ^ (uint64_t(veg_tlas_inst_[slot].accelerationStructureReference) + who_cache[slot] * 0x9E3779B97F4A7C15ULL);
+                if (veg_tlas_inst_[slot].mask != 0u && (veg_tlas_inst_[slot].mask & kRtMaskGiRefl) == 0u) ++veg_far_masked_n;
             }
             if (!veg_tlas_inst_.empty()) {
                 upload(materials_buffer_, sizeof(glm::vec4) * 3 * static_mats, vmats.data(),
@@ -1256,7 +1330,7 @@ void VulkanEngine::rebuild_tlas(VkCommandBuffer cmd) {
         const uint32_t nv = uint32_t(veg_tlas_inst_.size());
         n_far_masked += veg_far_masked_n;
         if (nv > 0) std::memcpy(dst + n, veg_tlas_inst_.data(), sizeof(VkAccelerationStructureInstanceKHR) * nv);
-        for (uint32_t i = 0; i < nv; ++i) ref_hash = ref_hash * 0x100000001B3ULL ^ uint64_t(veg_tlas_inst_[i].accelerationStructureReference);
+        ref_hash = ref_hash * 0x100000001B3ULL ^ veg_refs;
         n += nv;
         mat_idx += nv;
     }
@@ -1568,6 +1642,17 @@ void VulkanEngine::rebuild_tlas(VkCommandBuffer cmd) {
     prev_ref_hash = ref_hash;
     const bool can_update = same_refs && (n == prev_tlas_n_) && rt_initialized_ && tlas_last_built_slot_ >= 0 &&
                             (++tlas_refits_ % 30u) != 0u;
+    {   // (VIBE_LOG_TLAS: how often the structure is built from nothing, and what the traced trees' picks changed)
+        static const bool lg = std::getenv("VIBE_LOG_TLAS") != nullptr;
+        static uint32_t builds = 0, refits = 0;
+        static uint64_t next_log = 0;
+        ++(can_update ? refits : builds);
+        if (lg && frame_number_ >= next_log) {
+            next_log = frame_number_ + 600u;
+            log::infof("[rt] TLAS so far: %u built, %u refitted; the traced trees picked %u times (%u changed no slot), %u trees came or left; %zu slots",
+                       builds, refits, g_veg_rt_picks, g_veg_rt_picks_same, g_veg_rt_moved, veg_rt_list_.size());
+        }
+    }
     VkAccelerationStructureBuildGeometryInfoKHR bgi{};
     bgi.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR;
     bgi.type = VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR;

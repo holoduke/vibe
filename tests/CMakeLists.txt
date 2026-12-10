@@ -100,6 +100,7 @@ add_executable(vibe_tests
     test_plants_first.cpp
     test_object_field.cpp
     test_jobs.cpp
+    test_veg_rt_slots.cpp
     test_world_places.cpp
     test_residential.cpp
     test_package_levels.cpp
