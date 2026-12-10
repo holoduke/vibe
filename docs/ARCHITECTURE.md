@@ -200,7 +200,7 @@ its local variables and are not self-contained.
 | The streams and small rivers running into the big river (where they run, how wide and deep) | data: `assets/world/home.streams` (one `stream` block each: guide line, widths, depth, bends); laid out by `engine/water_course.cpp build_streams`, GPU twin `shaders/water_course.glsl` ("Streams as data", 2026-12-10) |
 | The AI air traffic: how often what flies, patrol routes (from the sea, along the coast, round the area), groups, the airfield's arrivals and departures | rules: `game/air_traffic.h` (tests `[air]`, `tests/test_air_traffic.cpp`); engine: `vehicles/spacejets.cpp` (the schedule, routes followed in `choose_next`), `places/airfield.cpp airfield_jets_tick` (the movements on the runway); setting "Air traffic" ("Air traffic: a plane once in a while", 2026-12-08) |
 | Aircraft that taxi (parked aircraft that start up, taxi to the hangar / fuel / another stand / the runway, fly a circuit) | sim: `npc/taxi.h/.cpp` (network, ways, steering, reservations, runway token, circuit; `tests/test_taxi.cpp` "[taxi]"); data + paint: `tools/airfield/make_taxi.py` -> `assets/airfield/taxi.net`, `taxi_marks.mesh`; game: `vk_engine/people/taxi_world.cpp` (flights of `JetMode::Taxi`, the shared space, runway busy, lights, hooks `VIBE_*TAXI*`); wheels / exhaust / sound of them: `airfield.cpp airfield_jet_state`, `pilot.cpp pilot_audio_tick` |
-| The shopping centre by the interchange, Kestrel Court (the mall, its shops and signs, the car park, parked cars, the pylon sign; its place, road, levels of detail; since 2026-12-10 its designed galleria and atrium, real shops, products, people) | a place package, `assets/places/mall/` (`place.pkg`: files, levels, materials, parked cars; `mall.places` its ground; `mall.roads` its two roads and its bus stop - what stands along them: `tools/mall/mall_roads.py`, section "Kestrel Court's entrances"; `mall.col`; `mall.shelf` + `mall.kit` its products - `shop_goods.cpp`; `mall.nav` its people - an NPC site; `tex/` its granite and atlas, slots 57 / 58); model: `tools/mall/make_mall.py` (+ `mall_inside.py`, `mall_shops.py`, `mall_geo.py`, `mall_atlas.py`, `make_mall_tex.py`, `make_mall_kit.py`); no code of its own - the loader of every streamed package is `vk_engine/places/package_stream.cpp`; tests `[pkglevels]` - sections "Kestrel Court" and "Places as data: the place package format" |
+| The shopping centre by the interchange, Kestrel Court (the mall, its shops and signs, the car park, parked cars, the pylon sign; its place, road, levels of detail; since 2026-12-10 its designed galleria and atrium, real shops, products, people) | a place package, `assets/places/mall/` (`place.pkg`: files, levels, materials, parked cars; `mall.places` its ground; `mall.roads` its two roads and its bus stop - what stands along them: `tools/mall/mall_roads.py`, section "Kestrel Court's entrances"; `mall.col`; `mall.shelf` + `mall.kit` its products - `shop_goods.cpp`; `mall.nav` its people - an NPC site; `tex/` its granite, atlas and brand atlas, slots 57 / 58 / 59); model: `tools/mall/make_mall.py` (+ `mall_inside.py`, `mall_shops.py`, `mall_geo.py`, `mall_atlas.py`, `make_mall_tex.py`, `make_mall_kit.py`, `mall_brand.py` + `make_brand_tex.py` - its logos, sources `tools/mall/brand_src/`); no code of its own - the loader of every streamed package is `vk_engine/places/package_stream.cpp`; tests `[pkglevels]` - sections "Kestrel Court" (with "Kestrel Court's brand") and "Places as data: the place package format" |
 | A place as data: the package format, the streamed loader, package roads, the per-package hooks | `engine/place_package.h` (the manifest), `engine/package_levels.h` (levels by distance, bays), `engine/place_roads.h`, `vk_engine/places/package_stream.cpp`, `engine/place_frame.h` (a package in any chart: its frame, its rectangles, the ground shapes' windows), `engine/place_fetch.h` (fetched on demand: two steps, retries, the bounded cache), `highway.cpp build_package_roads` - section "Places as data: the place package format" |
 | The nuclear power station (cooling towers, reactors, hall, switchyard, fences, the gate's lock; its place, road, steam, guards) | model: `tools/power/make_station.py` (+ `power_lib.py`); place: `engine/power_station.h` + `power_station` in `assets/world/home.places`; engine: `vk_engine/places/power_station.cpp` (materials `kPMats`, streaming, `power_fx`); its road: `highway.cpp build_power_road`; its booms: `gates.cpp`; its people: `assets/power/station.nav` - section "The power station and the power lines" |
 | A power line (where it runs, a new line, a substation); the towers' rule, spans, clearances; how wires are drawn | data: `assets/world/home.powerlines`; rules: `engine/power_line.h` (`parse`, `place`, `Catenary`, `rule_of`; tests `[power]`); towers, yards: `tools/power/make_pylons.py`; engine: `vk_engine/places/power_lines.cpp` (`power_lines_fx`: the ribbons; `kWirePx`, `kWireReach`), `shaders/fx_ribbon.frag` kind 16 |
@@ -9584,7 +9584,7 @@ blender -b --python tools/mall/make_mall.py        ->  mall.mesh, mall_in.mesh +
   caps and hanging aisle numbers, wall shelving, produce stands of fruit in crates, three CHECKOUTS (belt, scanner,
   screen, card reader, bagging shelf), twelve nested wire TROLLEYS. FERNLEY & ROOK, the department store: rows of rails,
   mannequins on marble plinths, tables of folded tops, a beauty hall of glass counters, a shoe wall, five fitting rooms.
-  The FOOD COURT: oak baffles under its ceiling, three counters (NOODLE YARD, BUN & EMBER, GELATO GIRO) with lit menu
+  The FOOD COURT: oak baffles under its ceiling, three counters (NOODLE YARD, BUN & EMBER, GELATO GIRO - since 2026-12-10 LANTERN NOODLES, EMBER & BUN, HEARTH & CRUMB: "Kestrel Court's brand") with lit menu
   boards (the atlas' menus), curved glass display cases of pastries, steel kitchens with hoods, pans, a grill, a fryer,
   gelato tubs and an espresso machine each, twelve marble and oak tables with four cafe chairs (bent steel, oak seat and
   back) and a pendant over each. The COPPER KETTLE cafe in the atrium: a U-shaped counter, an espresso machine and
@@ -9991,6 +9991,78 @@ and jambs are `bronze_p`, a satin paint (the brushed metal streaked every spot i
 atrium's six floor spots are 9.0 at 5 / 10 degrees, each over a round INLAY of lighter granite 2.6 m across in a
 bronze ring (`granite_l`) - the pool lies on the stone that takes it; the slat picture's slat is 40 of 64 pixels (was
 28) and the near slats 6.8 cm of 11.
+
+### Kestrel Court's brand: logos on every sign, in one atlas (2026-12-10, agent "brand")
+
+The owner: "nice logos and branding for the shopping centre, also shown outside". The artwork (generated; every name
+invented) is `tools/mall/brand_src/` - per unit `<slug>_mark.png` (1024^2), `_mark_light`, `_word_dark` (2048 x 512 lockup),
+`_word_light`, and the centre's `kestrel_court_pylon.png` / `_banner.png` (opaque, gold frame on charcoal); its
+`README.txt` lists every file. It was first put in `assets/places/mall/tex/brand/`; moved to `tools/` because the package
+folder ships whole and the game reads only the packed atlas (as the menu pictures' sources, `tools/mall/src_img/`). Not
+in Git LFS: 14 MB of sources a script reads, as `src_img` (16 MB) - the tree's LFS is for files the game loads.
+
+```
+blender -b --python tools/mall/make_brand_tex.py   ->  assets/places/mall/tex/brand.png 4096^2   (2.5 min)
+blender -b --python tools/mall/make_mall_tex.py -- --only atlas   (the menu boards' headers - below)
+blender -b --python tools/mall/make_mall.py ; vibe_navbake assets/places/mall   (the totems and the portal are solid)
+```
+
+- **One texture, slot 59** (`kTexMall + 2`; `kTerrainMatCount` 53, `kTextureCount` 60 in `vk_engine.h`, `cube.frag`,
+  `deferred_lighting.frag LP_TEX_COUNT`, `lsd_capture.frag`, `nm_height.glsl`, `part_imp_bake.frag`, `light_port.cpp`;
+  `world_textures.cpp` loads it with the granite and the atlas, label `shop/mall_brand`: streamed by need, mip-mapped and
+  BC7 in the texture cache as every picture; no normal map - a self-lit part is not shaded). Layout: `tools/mall/mall_brand.py`
+  (imported by the packer and by the model scripts, as `mall_atlas.py`): the centre's and the anchors' wordmarks
+  2048 x 512, the shops' 1024 x 256, 17 marks 512^2 (with a margin), the pylon 512 x 1536, the centre's banner and two
+  shop banners (Saltline, Dapple: made by the packer in the banner's likeness - frame, mark, the name cut from its lockup)
+  512 x 1280.
+- **Why opaque cells, no alpha**: a self-lit textured part (`cube.frag`: `emissive.a > 0.5` with a texture slot) writes
+  `texture * tint` as its light and has no alpha test (only the vegetation's cards cut). So the packer composites each
+  light-on-dark picture onto its charcoal panel (#1E1E20, area-scaled in premultiplied colour) and the sign quad IS the
+  panel: lit letters on dark, the panel's 0.013 x tint stays dark at night, the logo glows. The dark-on-light versions are
+  not packed (no sign of the centre is dark on light).
+- **Materials** (`place.pkg`): `brand` (out of doors: tint 2.4, `glow 0 0 0` - by day the renderer shows a self-lit part
+  at 0.45, a white letter ~1.1, as the old letters) and `brand_d` (indoors, `day`: 1.35 day and night). The quads:
+  `mall_inside.py brand_quad / brand_face` (a picture looking along any horizontal direction, never mirrored).
+- **Where**: the porch fascia (now charcoal `panel_k`): the KESTREL COURT lockup 2.7 x 10.8 m; the anchors' fronts their
+  wordmarks 2.2 m over the entrances and on their side walls 2.8 m on a charcoal board; the six shops' bands over the canopy
+  (charcoal now) their wordmarks 1.4 m; INSIDE every shop's fascia (charcoal) its wordmark 1.06 m and a BLADE SIGN with its
+  mark (0.8 m square, both faces, bronze frame, on a steel arm 4.35 - 5.15 m up by the front's left pier); the anchors'
+  fascias 1.26 m; the supermarket's back wall over the gap between its fridge runs 2.1 x 8.4 m, facing the doors; the
+  food court's three counters LANTERN NOODLES, EMBER & BUN and HEARTH & CRUMB (were Noodle Yard, Bun & Ember, Gelato Giro;
+  the third is a bakery: loaves where the gelato tubs were) their wordmarks over the menus, and the boards' pictures a
+  charcoal header with the wordmark (`make_mall_tex.py menu_header`); Hearth & Crumb's board is painted there
+  (`bakery_menu`: breads, pastries, drinks); the Copper Kettle kiosk its wordmark on a charcoal panel over the bar. OUT
+  OF DOORS: the 17 m pylon at the plot's corner is the pylon picture 4 x 12 m both faces (was letters on four panels); a
+  TOTEM at each junction (`mall_roads.py totem`: the pylon picture 2.4 x 7.2 m both faces, a steel frame on a stone plinth,
+  its faces along the public road) - main: 13 m down the main road, 11.6 m west of it; east: in the mouth's south corner
+  (s 4.5, 11.5 m south) - the flyover of `interchange/r3` crosses the east road at s 8 - 15 (deck 6.7 m over it) and
+  would hide it from the highway further in; a PORTAL over the east road 5 m before the gate (`gate_portal`: two steel
+  posts beyond the pavements, a beam with the lockup both faces, 5.0 m clear); the main gate's island sign the centre's
+  banner on both faces (a blue P under it); the two direction boards the centre's mark at their left (boards 1 m longer);
+  the 17 car park masts two banners each, across the aisles' way, 4.2 - 6.2 m up: the centre's, and on every other mast
+  a shop's on the other side. The mid model has the facade's, the pylon's, the totems' and the portal's; the far model
+  the porch's lockup and the pylon's picture.
+- **Cost**: the groups (mesh parts) went DOWN - 420 -> 413 (`mall.mesh` 136 -> 130, `mall_in.mesh` 174 -> 171, `mall_in.2.mesh`
+  103 -> 105, the far model 7): the font's letters of every sign (tens of thousands of triangles) are 2 triangles a sign
+  now, in one `brand` / `brand_d` group a set. The one texture: 4096^2 (BC7 ~22 MB with its mips in video memory, streamed
+  with the shop's pictures). Measured (RTX 4080, the owner's settings - render scale 0.5, FSR -, 1280 x 720 test window,
+  NPCs on, `gpu frame` median of a view's ~10 lines; one run on main b3082b5f's build, one on this; the same 36 views,
+  12 of them warm-up; `build/trshot/brand_before.log` / `brand_after.log` of the two worktrees), before -> after, ms:
+  by day the front 3.79 -> 3.78, the front's west end 3.68 -> 3.59, the car park (banners) 3.92 -> 3.91, the galleria 4.75 ->
+  4.69, the food court 4.23 -> 4.16, the atrium 4.44 -> 4.37, the supermarket 3.76 -> 3.62; at 22:00 the front 4.15 -> 4.02,
+  the car park 4.52 -> 4.39, the galleria 5.03 -> 4.71, the food court 4.47 -> 4.26, the atrium 4.67 -> 4.60. Nothing dearer;
+  the small gains are fewer triangles and run to run. (The day views out by the roads were taken while the after run's
+  terrain shader was still compiling - roads missing from the ground in the pictures - so their times are not compared.)
+- **Not done / open**: (1) the galleria's PIERS: one list of party walls served both sides, so the south side's walls (x -32,
+  -20, 20, 32) stood in the middle of the north shops' fronts - before their names and in Voltworks' and Saltline's
+  doorways; each side now has its own (`mall_inside.py galleria`, 6 piers fewer, navmesh baked again) - made after the
+  last run, NOT seen in the game. (2) The day pictures of the two entrances were taken before the ground's shader had
+  compiled (the night ones are right); no third run was allowed. (3) The 17 m pylon's and the totems' pictures are mostly
+  charcoal: from 75 m at night the pylon reads as a dark slab with small lit logos - brighter artwork (a lit field behind
+  the lockup) would carry further. (4) The far model's two brand quads are not checked from far. (5) No LAN client,
+  no AMD PC. (6) Only the light-on-dark artwork is used; the shops' fascias are all charcoal (their own colours stay on the
+  window displays) - a coloured fascia would need the picture's panel in that colour (a cell a colour) or alpha in the
+  self-lit path.
 
 ## Places as data: the place package format (2026-12-09, agent "pkg")
 

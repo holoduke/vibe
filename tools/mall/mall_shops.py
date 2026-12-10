@@ -387,6 +387,9 @@ def _supermarket(zone, x0, x1, y0, y1):
             box('steel_w@90', (x0 + 1.0, yy - 0.08, 4.9), (x1 - 1.0, yy + 0.08, 5.0), bottom=True, top=False)
             fD('lamp_in@120', x0 + 1.05, yy - 0.05, x1 - 1.05, yy + 0.05, 4.899)
     for yy in (16.0, 30.0, 47.0, 62.0): light_in((x0 + x1) / 2, yy, 4.4, 1.1)
+    with part(zone):                                    # ITS BIG SIGN INSIDE (2026-12-10, agent "brand"): the wordmark on the back wall, seen from the doors
+        fE('panel_k@200', 30.6, 39.4, 2.55, 4.75, x0 + 0.01)
+        brand_face('brand_d@200', x0 + 0.02, 35.0, 2.6, 2.1, 'E', MB.WORD['bigbarn'])
     frame, glass, lit, shelves = t_fridge_bay()
     for (ya, yb) in ((y0 + 1.0, 28.6), (48.6, y1 - 1.0)):
         n = int((yb - ya) / 1.25)
@@ -535,7 +538,9 @@ def _food_court(zone, fx0, fx1, fy0, fy1):
             box('oak_l@80', (x - 0.03, fy0 + 0.6, 5.0), (x + 0.03, fy1 - 4.0, 5.6), bottom=True)
             x += 0.3
         text('sign_w_d', 'FOOD COURT', 0.75, (0, CY1 - 0.2, 5.95), 'S', 0.03)
-    for k, (nm, pc, sg) in enumerate((('NOODLE YARD', 'a', 'sign_y_d'), ('BUN & EMBER', 'k', 'sign_o_d'), ('GELATO GIRO', 'f', 'sign_w_d'))):
+    # (2026-12-10, agent "brand": the counters are LANTERN NOODLES, EMBER & BUN and HEARTH & CRUMB, a bakery - each one's
+    #  wordmark from the brand atlas over its menu board; the boards' headers carry the same names: make_mall_tex.py)
+    for k, (nm, slug) in enumerate((('LANTERN NOODLES', 'lantern_noodles'), ('EMBER & BUN', 'ember_bun'), ('HEARTH & CRUMB', 'hearth_crumb'))):
         x0 = -11.0 + k * 7.5
         xm = x0 + 3.25
         with part(zone):
@@ -559,13 +564,13 @@ def _food_court(zone, fx0, fx1, fy0, fy1):
             elif k == 1:
                 gr = Mesh(); rbox(gr, (-0.8, -0.3, 0.0), (0.8, 0.3, 0.06), 0.005, 1); put_at('black@40', gr, xm - 0.8, 57.5, FL + 0.93)
                 fy = Mesh(); rbox(fy, (-0.25, -0.3, 0.0), (0.25, 0.3, 0.3), 0.01, 1); put_at('brushed@40', fy, xm + 1.2, 57.5, FL + 0.93)
-            else:
-                tub = Mesh(); rbox(tub, (-0.16, -0.12, 0.0), (0.16, 0.12, 0.1), 0.01, 1)
+            else:                                               # (the bakery: loaves on the counter, where the gelato tubs were)
+                loaf = Mesh(); GE.ellip(loaf, (0.0, 0.0, 0.05), 0.15, 0.08, 0.06, 10, 5)
                 for i in range(8):
-                    put_at(['fruit_r', 'food_c', 'fruit_g', 'food_k', 'fruit_y', 'fruit_o', 'food_c', 'fruit_r'][i] + '@25', tub, xm - 1.3 + (i % 4) * 0.36, 54.85 + (i // 4) * 0.28 - 0.14, FL + 1.04)
+                    put_at(['food_br', 'food_c', 'food_br', 'food_k'][i % 4] + '@25', loaf, xm - 1.3 + (i % 4) * 0.36, 54.85 + (i // 4) * 0.28 - 0.14, FL + 1.0, 0.3 * i)
             steel, black, litm = t_espresso()
             put_at('chrome@40', steel, xm + 2.4, 57.55, FL + 0.92, math.pi); put_at('black@40', black, xm + 2.4, 57.55, FL + 0.92, math.pi); put_at('lamp_in@30', litm, xm + 2.4, 57.55, FL + 0.92, math.pi)
-            fS('panel_' + pc + '@90', x0, x0 + 6.5, 4.5, 5.3, 57.98); text(sg, nm, 0.42, (xm, 57.96, 4.7), 'S', 0.0, 0.9)
+            fS('panel_k@90', x0, x0 + 6.5, 4.5, 5.3, 57.98); brand_face('brand_d@120', xm, 57.975, 4.53, 0.74, 'S', MB.WORD[slug])
             picture_face('atlas_lit@90', xm, 57.965, 3.08, 2.31, 1.3, 'S', MA.MENU[k], 0.0)
             box('black@80', (xm - 1.2, 57.97, 3.03), (xm + 1.2, 58.0, 4.43))
             for i in range(3): pendant(xm - 2.0 + i * 2.0, 55.0, 5.0, 0.14, 1.6)
@@ -612,7 +617,8 @@ def cafe():
         for sx in (-2.15, 2.15): tube_put('bronze@90', [(kx + sx, ky - 1.45, FL + 1.03), (kx + sx, ky - 1.45, 3.4)], 0.03, 8)
         box('bronze@90', (kx - 2.25, ky - 1.5, 3.4), (kx + 2.25, ky - 1.4, 3.5))
         picture_face('atlas_lit@90', kx, ky - 1.51, 2.1, 2.2, 1.24, 'S', MA.MENU[3], 0.0)
-        text('sign_o_d', 'COPPER KETTLE', 0.26, (kx, ky - 1.52, 3.42), 'S', 0.02)
+        box('panel_k@90', (kx - 1.3, ky - 1.49, 3.5), (kx + 1.3, ky - 1.43, 4.18), bottom=True)      # (its wordmark over the bar: 2026-12-10, agent "brand")
+        brand_face('brand_d@120', kx, ky - 1.495, 3.53, 0.62, 'S', MB.WORD['copper_kettle'])
         for i in range(3): pendant(kx - 1.4 + i * 1.4, ky, HALL_C, 0.16, 3.3)
     collide((kx - 2.2, ky - 1.5, 0), (kx + 2.2, ky - 0.9, FL + 1.03)); collide((kx - 2.2, ky + 0.9, 0), (kx + 2.2, ky + 1.5, FL + 1.03)); collide((kx - 2.2, ky - 1.5, 0), (kx - 1.6, ky + 1.5, FL + 1.03))
     spot('clerk', kx - 0.6, ky - 0.4, kx - 0.6, ky - 1.2, 1.05)
@@ -637,13 +643,13 @@ def inside():
     galleria()
     atrium()
     concourse_furniture()
-    shop_front_y(-CX, 'E', 'BIGBARN FOODS', 'k', 'sign_y', 'iW'); shop_front_y(CX, 'W', 'FERNLEY & ROOK', 'k', 'sign_w', 'iE')
+    shop_front_y(-CX, 'E', 'BIGBARN FOODS', 'k', 'sign_y', 'iW', 'bigbarn'); shop_front_y(CX, 'W', 'FERNLEY & ROOK', 'k', 'sign_w', 'iE', 'fernley_rook')
     themes_s = ['shoes', 'books', 'sport', 'optic', 'kids', 'stationery']
     themes_n = ['home', 'electronics', 'surf', 'pharmacy']
     for i, (x0, x1) in enumerate(UNITS_S):
-        n, pc, sg = NAMES_S[i]
+        n, pc, sg, slug = NAMES_S[i]
         z = 'iS%d' % i
-        shop_front(x0, x1, CY0, 'N', n, pc, sg, z)
+        shop_front(x0, x1, CY0, 'N', n, pc, sg, z, slug)
         rx0, rx1, ry0, ry1 = x0 + 0.3, x1 - 0.3, BY0 + 0.25, CY0 - 0.12
         t = themes_s[i]
         with part(z):
@@ -677,9 +683,9 @@ def inside():
                 for dx in (-0.9, 0.9): shelf(kind, (xm + dx - 0.3, ry0 + 0.5, FL + 0.95), (xm + dx + 0.3, ry0 + 0.5, FL + 0.95), (0, -1), 0.5, 0.5)
         collide((rx0 + 0.6, ry0 + 0.15, 0), (rx1 - 0.6, ry0 + 1.3, FL + 0.3))
     for i, (x0, x1) in enumerate(UNITS_N):
-        n, pc, sg = NAMES_N[i]
+        n, pc, sg, slug = NAMES_N[i]
         z = 'iN%d' % i
-        shop_front(x0, x1, CY1, 'S', n, pc, sg, z)
+        shop_front(x0, x1, CY1, 'S', n, pc, sg, z, slug)
         rx0, rx1, ry0, ry1 = x0 + 0.3, x1 - 0.3, CY1 + 0.12, 57.8
         t = themes_n[i]
         with part(z):

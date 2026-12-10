@@ -329,10 +329,55 @@ def slats():
         HM[Y0:A, x + 12:x + 12 + SW] = hp[None, :]
 
 
+def brand_word(slug, w, h):
+    """A light-on-dark wordmark of the centre's brand artwork (tools/mall/brand_src) scaled to w x h: RGB and alpha."""
+    img = bpy.data.images.load(os.path.join(HERE, 'brand_src', slug + '_word_dark.png'))
+    img.alpha_mode = 'STRAIGHT'
+    img.scale(w, h)
+    px = np.array(img.pixels[:], np.float32).reshape(h, w, 4)[::-1]
+    bpy.data.images.remove(img)
+    return px[..., :3], px[..., 3:4]
+
+
+def menu_header(rect, slug, band):
+    """THE COUNTERS' NAMES ON THEIR MENU BOARDS (2026-12-10, agent "brand"): the food court's counters are Lantern Noodles,
+    Ember & Bun and Hearth & Crumb - the boards' pictures (an image model's, tools/mall/src_img) carried the old names in
+    their headers; a charcoal band with the counter's wordmark over them now."""
+    x, y, w, h = rect
+    C[y:y + band, x:x + w] = (0x1E / 255.0, 0x1E / 255.0, 0x20 / 255.0)
+    C[y + band - 3:y + band, x:x + w] = (0.85, 0.66, 0.36)                  # a brass rule under it
+    ww = int((band - 10) * 4)
+    rgb, a = brand_word(slug, ww, band - 10)
+    x0, y0 = x + (w - ww) // 2, y + 4
+    C[y0:y0 + band - 10, x0:x0 + ww] = rgb * a + C[y0:y0 + band - 10, x0:x0 + ww] * (1 - a)
+
+
+def bakery_menu(r_):
+    """Hearth & Crumb's board (the third counter is a bakery since 2026-12-10; it was a gelato parlour's picture): painted
+    here - a warm dark board, its wordmark, three columns of breads, pastries and drinks with their prices."""
+    x, y, w, h = r_
+    rect(x, y, x + w, y + h, (0.13, 0.085, 0.06))
+    menu_header((x, y, w, h), 'hearth_crumb', 112)
+    cols = (('BREADS', [('SOURDOUGH', '4.20'), ('DARK RYE', '3.80'), ('SEEDED LOAF', '4.00'), ('BAGUETTE', '2.50'), ('FOCACCIA', '3.60')]),
+            ('PASTRIES', [('CROISSANT', '2.20'), ('PAIN AU CHOC', '2.50'), ('CINNAMON BUN', '2.80'), ('ALMOND TWIST', '2.90'), ('FRUIT TART', '3.40')]),
+            ('DRINKS', [('ESPRESSO', '2.20'), ('FLAT WHITE', '3.10'), ('CAPPUCCINO', '3.20'), ('TEA', '2.40'), ('HOT CHOCOLATE', '3.30')]))
+    cw = w // 3
+    for i, (head, items) in enumerate(cols):
+        cx = x + i * cw
+        rect(cx + 18, y + 138, cx + cw - 18, y + 184, (0.55, 0.33, 0.17))
+        text(cx + cw / 2, y + 146, 30, head, (0.98, 0.94, 0.86), wt=0.17, align='c', maxw=cw - 60)
+        for j, (nm, pr) in enumerate(items):
+            yy = y + 212 + j * 70
+            text(cx + 26, yy, 24, nm, (0.95, 0.91, 0.84), wt=0.15, maxw=cw - 120)
+            text(cx + cw - 26, yy, 24, pr, (0.90, 0.70, 0.40), wt=0.15, align='r')
+        if i: rect(cx - 1, y + 140, cx + 1, y + h - 24, (0.45, 0.30, 0.18))
+
+
 def atlas():
     C[:] = 0.5
     HM[:] = 0.5
     for i in range(4): put(M.MENU[i], load_png(src(i), 1024, 576))
+    menu_header(M.MENU[0], 'lantern_noodles', 84); menu_header(M.MENU[1], 'ember_bun', 104); bakery_menu(M.MENU[2])
     for i, s in enumerate((4, 5, 6, 7, 9, 10)): put(M.POSTER[i], load_png(src(s), 682, 1024))
     G['HM'][0:2176, :] = 0.5
     screens_and_devices()

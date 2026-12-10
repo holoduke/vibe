@@ -9,8 +9,8 @@
 // reads right without the shader knowing which is which.
 //
 // Every read of a height out of u_normal[...].a that can meet one of those slots goes through these.
-// (59 = cube.frag kTextureCount - keep the same.)
-layout(set = 0, binding = 74) uniform sampler2D u_nheight[59];
+// (60 = cube.frag kTextureCount - keep the same.)
+layout(set = 0, binding = 74) uniform sampler2D u_nheight[60];
 
 float nm_height(int slot, float alpha, vec2 uv) { return min(alpha, texture(u_nheight[slot], uv).r); }
 float nm_height_lod(int slot, float alpha, vec2 uv, float lod) { return min(alpha, textureLod(u_nheight[slot], uv, lod).r); }

@@ -271,6 +271,22 @@ def lamp_mast(x, y, h=9.0):
         for sx in (-1, 1): fD('lamp', x + sx * 0.80, y - 0.13, x + sx * 1.40, y + 0.13, h - 0.145)
     collide((x - 0.25, y - 0.25, 0), (x + 0.25, y + 0.25, h))
     light_out(x, y, h - 0.6)
+    mast_banners(x, y)
+
+
+def mast_banners(x, y):
+    """THE CENTRE'S BANNERS on a car park mast (2026-12-10, agent "brand"): two hung either side of it across the aisles'
+    way (a driver in an aisle sees their faces), 0.8 x 2.0 m, 4.2 - 6.2 m up, on steel arms; the centre's own on one side,
+    on every other mast a shop's (the brand atlas' banner cells) on the other. Self-lit (`brand`): lit at night, a
+    panel by day; drawn within 150 m."""
+    k = int(round(abs(x) * 0.37 + abs(y) * 0.71)) % 4
+    with part('p'):
+        for sy in (-1, 1):
+            slug = 'kestrel_court' if (sy < 0 or k < 2) else ('saltline', 'dapple')[k % 2]
+            yc = y + sy * 0.58
+            for z in (4.15, 6.25): cyl('steel@150', (x, y + sy * 0.08, z), (x, y + sy * 1.0, z), 0.018, 6)
+            box('panel_k@150', (x - 0.012, yc - 0.41, 4.18), (x + 0.012, yc + 0.41, 6.22), bottom=True)
+            for fc in ('E', 'W'): brand_face('brand@150', x, yc, 4.2, 2.0, fc, MB.BANNER[slug], 0.014, w=0.8)
 
 
 def trolley_shelter(x0, y0):
@@ -407,31 +423,28 @@ def plaza():
 
 
 def pylon(x, y):
-    """The sign the highways see: two posts, the centre's name on a lit head, the anchors' panels under it."""
+    """The sign the highways see: two posts and between them the centre's PYLON PANEL (2026-12-10, agent "brand": the brand
+    atlas' pylon picture - the stacked lockup and the two anchors on charcoal in a gold frame - on both faces, 4 x 12 m,
+    self-lit; it was letters of Blender's font on four coloured panels)."""
     with upto(1):
         for sx in (-2.4, 2.4): box('clad_d', (x + sx - 0.35, y - 0.35, TOP), (x + sx + 0.35, y + 0.35, 17.0))
-        box('panel_k', (x - 3.2, y - 0.45, 12.4), (x + 3.2, y + 0.45, 16.6), bottom=True)
-        for (z0, z1, g) in ((10.3, 12.0, 'panel_a'), (8.4, 10.1, 'panel_c'), (6.5, 8.2, 'panel_d'), (4.6, 6.3, 'panel_e')): box(g, (x - 2.05, y - 0.3, z0), (x + 2.05, y + 0.3, z1), bottom=True)
-        for (f, yy) in (('S', y - 0.46), ('N', y + 0.46)):
-            text('sign_w', 'KESTREL', 1.25, (x, yy, 14.75), f, 0.03); text('sign_w', 'COURT', 1.25, (x, yy, 13.25), f, 0.03)
-            fr = (lambda a, b, c, d, yy=yy, f=f: (fS if f == 'S' else fN)('sign_o', x + a, x + b, c, d, yy))
-            fr(-3.0, 3.0, 12.6, 12.78); fr(-3.0, 3.0, 16.25, 16.4)
-    for (f, yy) in (('S', y - 0.31), ('N', y + 0.31)):
-        for (z, s, sq) in ((10.75, 'FERNLEY & ROOK', 0.62), (8.9, 'BIGBARN FOODS', 0.68), (7.0, 'FOOD COURT', 0.8), (5.1, '300 FREE SPACES', 0.6)):
-            text('sign_w', s, 0.78, (x, yy, z), f, 0.0, sq)
+        box('panel_k', (x - 2.05, y - 0.3, 4.4), (x + 2.05, y + 0.3, 16.8), bottom=True)
     with only(2):
-        box('clad_d', (x - 2.8, y - 0.4, TOP), (x + 2.8, y + 0.4, 12.4), top=False)
-        box('panel_k', (x - 3.2, y - 0.45, 12.4), (x + 3.2, y + 0.45, 16.6))
-        fS('sign_w', x - 2.6, x + 2.6, 13.3, 15.7, y - 0.47); fN('sign_w', x - 2.6, x + 2.6, 13.3, 15.7, y + 0.47)
+        box('clad_d', (x - 2.8, y - 0.4, TOP), (x + 2.8, y + 0.4, 4.4), top=False)
+        box('panel_k', (x - 2.05, y - 0.3, 4.4), (x + 2.05, y + 0.3, 16.8))
+    with upto(2):
+        for f in ('S', 'N'): brand_face('brand', x, y, 4.6, 12.0, f, MB.PYLON, 0.31)
     collide((x - 2.75, y - 0.35, 0), (x - 2.05, y + 0.35, 17)); collide((x + 2.05, y - 0.35, 0), (x + 2.75, y + 0.35, 17))
+    collide((x - 2.05, y - 0.3, 4.4), (x + 2.05, y + 0.3, 16.8))
     light_out(x, y - 3.0, 9.0)
 
 
 # ------------------------------------------------------------------ the building's outside
 UNITS_S = [(-44, -32), (-32, -20), (-20, -8), (8, 20), (20, 32), (32, 44)]       # the shops south of the concourse (their windows look on the car park)
 UNITS_N = [(-44, -28), (-28, -12), (12, 28), (28, 44)]                              # ... and north of it
-NAMES_S = [('PELLO SHOES', 'a', 'sign_w'), ('MIRU BOOKS', 'c', 'sign_y'), ('TANDEM SPORT', 'd', 'sign_w'), ('LUMO OPTIC', 'e', 'sign_w'), ('DAPPLE KIDS', 'f', 'sign_y'), ('QUILL & INK', 'b', 'sign_w')]
-NAMES_N = [('NOOKERY HOME', 'e', 'sign_w'), ('VOLTWORKS', 'b', 'sign_y'), ('SALTLINE SURF', 'c', 'sign_w'), ('SORREL PHARMACY', 'c', 'sign_w')]
+# (name, livery of its window display, the old sign's colour, its slug in the brand atlas - tools/mall/mall_brand.py)
+NAMES_S = [('PELLO SHOES', 'a', 'sign_w', 'pello'), ('MIRU BOOKS', 'c', 'sign_y', 'miru'), ('TANDEM SPORT', 'd', 'sign_w', 'tandem'), ('LUMO OPTIC', 'e', 'sign_w', 'lumo'), ('DAPPLE KIDS', 'f', 'sign_y', 'dapple'), ('QUILL & INK', 'b', 'sign_w', 'quill_ink')]
+NAMES_N = [('NOOKERY HOME', 'e', 'sign_w', 'nookery'), ('VOLTWORKS', 'b', 'sign_y', 'voltworks'), ('SALTLINE SURF', 'c', 'sign_w', 'saltline'), ('SORREL PHARMACY', 'c', 'sign_w', 'sorrel')]
 
 
 def glazing(x0, x1, y, z0, z1, face, g='glass', bays=None, mull=0.08, col=True, lit='win_lit', backed=False):
@@ -474,7 +487,7 @@ def outside():
         box('clad', (BX0, BY0, 0), (BX1, BY1, P), top=False); fU('roof', BX0, BY0, BX1, BY1, P)
         fS('win_lit', -44, -9, 0.6, 3.8, BY0 - 0.05); fS('win_lit', 9, 44, 0.6, 3.8, BY0 - 0.05)
         box('win_lit', (-9, BY0 - 6, 0), (9, BY0, 9.5)); box('clad_d', (-11, BY0, 8.6), (11, BY0 + 1.2, 14.0))
-        box('clad_d', (-9.15, BY0 - 6.2, 9.5), (9.15, BY0 - 5.5, 12.5)); fS('sign_w', -8.0, 8.0, 10.3, 11.8, BY0 - 6.25)
+        box('clad_d', (-9.15, BY0 - 6.2, 9.5), (9.15, BY0 - 5.5, 12.5)); brand_face('brand', 0.0, BY0 - 6.25, 9.7, 2.6, 'S', MB.WORD['kestrel_court'])
         box('clad_d', (BX0, BY0 - 4.2, 4.0), (-9, BY0, 4.5), bottom=True); box('clad_d', (9, BY0 - 4.2, 4.0), (BX1, BY0, 4.5), bottom=True)
         box('win_lit', (-42, 31, P), (42, 39, P + 1.8)); box('win_lit', (-5, 13, P), (5, 28, P + 2.2))
     # ---- the roof (near and mid)
@@ -534,9 +547,9 @@ def outside():
     for (x, sg) in ((BX0, -1), (BX1, 1)):                        # staff doors, signs on the anchors' side walls
         box('door_g@160', (x + sg * 0.0, 46.0, FL), (x + sg * 0.06, 47.1, 2.3))
         box('door_g@160', (x + sg * 0.0, 22.0, FL), (x + sg * 0.06, 23.1, 2.3))
-    with upto(1):
-        text('sign_w', 'FERNLEY & ROOK', 1.5, (BX1 + 0.2, 40.0, 5.6), 'E', 0.04)
-        text('sign_y', 'BIGBARN FOODS', 1.5, (BX0 - 0.2, 40.0, 5.6), 'W', 0.04)
+    with upto(1):                                                # (the anchors' wordmarks on their side walls, on a charcoal board: 2026-12-10, agent "brand")
+        box('panel_k', (BX1 + 0.01, 34.4, 4.6), (BX1 + 0.26, 45.6, 7.6), bottom=True); brand_face('brand', BX1 + 0.26, 40.0, 4.7, 2.8, 'E', MB.WORD['fernley_rook'], 0.006)
+        box('panel_k', (BX0 - 0.26, 34.4, 4.6), (BX0 - 0.01, 45.6, 7.6), bottom=True); brand_face('brand', BX0 - 0.26, 40.0, 4.7, 2.8, 'W', MB.WORD['bigbarn'], 0.006)
     # ---- the loading dock at the back: a raised platform, three roller doors, a canopy
     DX0, DX1 = 18.0, 52.0
     with upto(1):
@@ -564,11 +577,11 @@ def outside():
         box(('goods_k@90', 'goods_w@90', 'goods_y@90')[k % 3], (x + 0.05, BY1 + 1.45, 1.34), (x + 1.15, BY1 + 2.35, 2.2 + 0.2 * (k % 2)), col=True)
     # ---- the front
     # the anchors' fronts: brick and cladding, a high band of windows, the name
-    for (x0, x1, name, g) in ((BX0, -CX, 'BIGBARN FOODS', 'sign_y'), (CX, BX1, 'FERNLEY & ROOK', 'sign_w')):
+    for (x0, x1, name, slug) in ((BX0, -CX, 'BIGBARN FOODS', 'bigbarn'), (CX, BX1, 'FERNLEY & ROOK', 'fernley_rook')):
         wall_x(x0, x1, BY0, 'S')
         collide((x0, BY0, 0), (x1, BY0 + 0.4, P))
         with upto(1): fS('panel_k', x0 + 1.0, x1 - 1.0, 5.0, 7.4, BY0 - 0.06)
-        with upto(1): text(g, name, 1.15, ((x0 + x1) / 2, BY0 - 0.08, 5.75), 'S', 0.04, 0.82 if len(name) > 13 else 0.92)
+        with upto(1): brand_face('brand', (x0 + x1) / 2, BY0 - 0.065, 5.1, 2.2, 'S', MB.WORD[slug])      # (its wordmark over its entrance: 2026-12-10, agent "brand")
         # (2026-12-10, agent "mall3": the band of windows was glass over a blank lit quad - grey by day. Behind each pane now
         #  a dark reveal and a lit poster, as a store's window bills.)
         glazing(x0 + 2.0, x1 - 2.0, BY0 - 0.04, 0.7, 3.6, 'S', bays=4, col=False, backed=False)
@@ -580,7 +593,7 @@ def outside():
         box('brick@200', (x0 - 0.0, BY0 - 0.2, 0), (x0 + 0.6, BY0, P)); box('brick@200', (x1 - 0.6, BY0 - 0.2, 0), (x1, BY0, P))
     # the shops' windows on the car park, a sign band over the canopy
     for i, (x0, x1) in enumerate(UNITS_S):
-        name, pc, sg = NAMES_S[i]
+        name, pc, sg, slug = NAMES_S[i]
         with upto(1): fS('brick', x0, x1, 0, 0.6, BY0)
         glazing(x0 + 0.3, x1 - 0.3, BY0 + 0.1, 0.6, 3.8, 'S', bays=4)
         box('brick@200', (x0 - 0.3, BY0 - 0.15, 0), (x0 + 0.3, BY0 + 0.2, 4.0)); box('brick@200', (x1 - 0.3, BY0 - 0.15, 0), (x1 + 0.3, BY0 + 0.2, 4.0))
@@ -591,10 +604,9 @@ def outside():
         if x0 == 8: pa = 12.0
         with upto(1):
             fS('clad', x0, x1, 3.8, P, BY0)
-            fS('panel_' + pc, pa, pb, 4.7, 6.3, BY0 - 0.05)
-        narrow = (pb - pa) < 9.0
-        text(sg, name, 0.85 if not narrow else 0.72, ((pa + pb) / 2, BY0 - 0.07, 5.15 if not narrow else 5.22), 'S', 0.03, 0.9 if len(name) < 12 else 0.78)
-        with only(1): fS(sg, (pa + pb) / 2 - 2.8, (pa + pb) / 2 + 2.8, 5.25, 5.75, BY0 - 0.07)
+            fS('panel_k', pa, pb, 4.7, 6.3, BY0 - 0.05)
+            # (the shop's wordmark, self-lit, on the charcoal band - 2026-12-10, agent "brand"; were letters on a band in its colour)
+            brand_face('brand', (pa + pb) / 2, BY0 - 0.055, 4.8, 1.4, 'S', MB.WORD[slug])
         collide((x0, BY0, 0), (x1, BY0 + 0.3, P))
     # the canopy along the front: a slab on steel posts, lights under it
     for (x0, x1) in ((BX0, -9.5), (9.5, BX1)):
@@ -626,10 +638,11 @@ def outside():
         # box: from the plaza and the car park the box's head bar and roof edge lay across the letters. A dark fascia on
         # the box's front edge now, carried by its corner posts, the letters and their two bars on it - nothing stands
         # before it. The wall behind is its plain backdrop.
-        box('clad_d', (-9.15, PY0 - 0.2, PH + 0.15), (9.15, PY0 + 0.5, PH + 3.0), bottom=True)
+        box('panel_k', (-9.15, PY0 - 0.2, PH + 0.15), (9.15, PY0 + 0.5, PH + 3.0), bottom=True)
         for sx in (-9, 9): box('frame', (sx - 0.15, PY0 - 0.15, PH + 0.1), (sx + 0.15, PY0 + 0.15, PH + 0.15))
-        text('sign_w', 'KESTREL COURT', 1.8, (0, PY0 - 0.21, PH + 0.95), 'S', 0.06)
-        fS('sign_o', -8.6, 8.6, PH + 0.42, PH + 0.55, PY0 - 0.21); fS('sign_o', -8.6, 8.6, PH + 2.6, PH + 2.73, PY0 - 0.21)
+        # (2026-12-10, agent "brand": the centre's LOCKUP - the kestrel and KESTREL COURT, gold, self-lit - 2.7 x 10.8 m on
+        #  a charcoal fascia; it was letters of Blender's font between two lit bars)
+        brand_face('brand', 0.0, PY0 - 0.205, PH + 0.22, 2.7, 'S', MB.WORD['kestrel_court'])
     text('sign_w@150', 'ENTRANCE', 0.42, (0, PY0 - 0.27, 3.16), 'S', 0.02)
 
     # the doors stand open: two glass leaves slid aside

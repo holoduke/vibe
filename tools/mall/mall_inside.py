@@ -18,6 +18,7 @@ import sys as _sys, os as _os
 _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)) if '__file__' in globals() else _os.path.join(ROOT, 'tools', 'mall'))
 import mall_geo as GE
 import mall_atlas as MA
+import mall_brand as MB
 from mall_geo import Mesh, rbox, lathe, tube, ellip, torus, placed
 
 SHELF = []                                  # mall.shelf lines (the game's frame)
@@ -76,6 +77,29 @@ def picture_face(g, cx, cy, z0, w, h, face, rect, out=0.0):
     elif face == 'N': atlas_quad(g, (cx + w / 2, cy + out, z0), (cx - w / 2, cy + out, z0), (cx - w / 2, cy + out, z0 + h), (cx + w / 2, cy + out, z0 + h), rect)
     elif face == 'E': atlas_quad(g, (cx + out, cy - w / 2, z0), (cx + out, cy + w / 2, z0), (cx + out, cy + w / 2, z0 + h), (cx + out, cy - w / 2, z0 + h), rect)
     else: atlas_quad(g, (cx - out, cy + w / 2, z0), (cx - out, cy - w / 2, z0), (cx - out, cy - w / 2, z0 + h), (cx - out, cy + w / 2, z0 + h), rect)
+
+
+FACE_N = {'S': (0.0, -1.0), 'N': (0.0, 1.0), 'E': (1.0, 0.0), 'W': (-1.0, 0.0)}
+
+
+def brand_quad(g, c, n, w, h, rect):
+    """A picture of the BRAND ATLAS (tools/mall/mall_brand.py; material `brand` / `brand_d`, texture slot kTexMall + 2):
+    w x h, its lower middle at c, looking along the horizontal unit n (the script's x, y). Seen from its front, its right is
+    (-ny, nx) - the picture is never mirrored, whichever way it looks (2026-12-10, agent "brand")."""
+    if skip(): return
+    nx, ny = n
+    rx, ry = -ny, nx
+    cx, cy, cz = c
+    a = (cx - rx * w / 2, cy - ry * w / 2, cz); b = (cx + rx * w / 2, cy + ry * w / 2, cz)
+    d = (a[0], a[1], cz + h); e = (b[0], b[1], cz + h)
+    uv = [MB.uv(rect, 0, 1), MB.uv(rect, 1, 1), MB.uv(rect, 1, 0), MB.uv(rect, 0, 0)]
+    tri(g, a, b, e, None, (uv[0], uv[1], uv[2])); tri(g, a, e, d, None, (uv[0], uv[2], uv[3]))
+
+
+def brand_face(g, cx, cy, z0, h, face, rect, out=0.0, w=None):
+    """A brand picture h tall (w: its own aspect if not given), its lower middle at (cx, cy, z0), looking `face`."""
+    nx, ny = FACE_N[face]
+    brand_quad(g, (cx + nx * out, cy + ny * out, z0), (nx, ny), h * MB.aspect(rect) if w is None else w, h, rect)
 
 
 FACE_YAW = {'S': -math.pi / 2, 'N': math.pi / 2, 'E': 0.0, 'W': math.pi}   # a template made facing +x, turned to look that way
@@ -869,11 +893,13 @@ def galleria():
         with part('ic'):
             for (k0, n) in runs: slat_panel('oak_slat', f, y + sg * 0.157, -CX + 0.06 + k0 * 0.12, 0.12, n, 5.42, CEIL - 0.02)
     # the piers between the shops: bronze, a slot of light up the middle
-    xs = sorted(set([a for (a, b) in UNITS_S] + [b for (a, b) in UNITS_S] + [a for (a, b) in UNITS_N] + [b for (a, b) in UNITS_N] + [-HALL, HALL, -12.0, 12.0]))
+    # (2026-12-10, agent "brand": each side's piers at ITS OWN shops' party walls. One list for both sides stood the south
+    #  side's walls - x -32, -20, 20, 32 - in the middle of the north shops' fronts: before the middle of their names and in
+    #  their doorways.)
+    xs_s = sorted(set([a for (a, b) in UNITS_S] + [b for (a, b) in UNITS_S] + [-HALL, HALL]))
+    xs_n = sorted(set([a for (a, b) in UNITS_N] + [b for (a, b) in UNITS_N]))
     for (y, f, sg) in ((CY0, 'N', 1), (CY1, 'S', -1)):
-        for x in xs:
-            if f == 'S' and abs(x) == HALL: continue
-            if f == 'N' and abs(x) == 12.0: continue
+        for x in (xs_s if f == 'N' else xs_n):
             with part('ic'):
                 pier = Mesh(); rbox(pier, (x - 0.32, -0.28, 0.0), (x + 0.32, 0.28, CEIL - 0.02), 0.03, 2)
                 put_at('bronze@200', pier, 0.0, y, FL - 0.2 + 0.2)
@@ -1011,7 +1037,7 @@ def concourse_furniture():
 
 
 # ------------------------------------------------------------------ shop fronts
-def shop_front(x0, x1, y, face, name, pc, sg, zone):
+def shop_front(x0, x1, y, face, name, pc, sg, zone, slug):
     """A shop's front on the concourse: bronze-framed glass either side of an open doorway 3.2 m wide, the fascia
     with its lit name and a line of light under it."""
     f = fS if face == 'S' else fN
@@ -1029,19 +1055,30 @@ def shop_front(x0, x1, y, face, name, pc, sg, zone):
     #  streak of every spot across the walk made them flare white from top to bottom at night; 2026-12-10, agent "mall3")
     for xx in (xm - 1.6, xm + 1.6): box('bronze_p@150', (xx - 0.05, y - 0.08, FL), (xx + 0.05, y + 0.08, SHOP_H))
     fU('bronze', xm - 1.55, y - 0.08, xm + 1.55, y + 0.08, FL + 0.003)        # the threshold
-    # the fascia: a box from the glass' head to 5.4, the shop's colour, the name lit, a lip of light under it
-    f('panel_' + pc, x0 + 0.32, x1 - 0.32, SHOP_H, 5.4, y + sgn * 0.16)
+    # the fascia: a box from the glass' head to 5.4, a lip of light under it - and THE SHOP'S WORDMARK (2026-12-10, agent
+    # "brand"): its light-on-dark lockup from the brand atlas, self-lit (`brand_d`: the picture is the light, as bright by
+    # day), on a charcoal fascia the colour of the picture's own panel - lit letters on dark, the panel does not glow.
+    f('panel_k', x0 + 0.32, x1 - 0.32, SHOP_H, 5.4, y + sgn * 0.16)
     fD('bronze_p', x0 + 0.32, min(y, y + sgn * 0.16), x1 - 0.32, max(y, y + sgn * 0.16), SHOP_H)
     collide((x0, min(y, y + sgn * 0.16), SHOP_H), (x1, max(y, y + sgn * 0.16), CEIL))
     with part(zone):
-        text(sg + '_d', name, 0.55, (xm, y + sgn * 0.17, SHOP_H + 0.33), face, 0.03, 0.92 if len(name) < 12 else 0.8)
+        brand_face('brand_d@200', xm, y + sgn * 0.165, SHOP_H + 0.08, 1.06, face, MB.WORD[slug])
+        # ... and its MARK on a blade sign into the galleria, by the front's left pier (seen from the walk both ways):
+        # a charcoal panel 0.8 m square in a bronze frame on a steel arm, 4.35 - 5.15 m up (well over every head)
+        bx = x0 + 0.95 if face == 'N' else x1 - 0.95
+        out = y + sgn * (0.16 + 0.62)
+        box('panel_k@120', (bx - 0.015, out - 0.4, SHOP_H + 0.15), (bx + 0.015, out + 0.4, SHOP_H + 0.95), bottom=True)
+        box('bronze_p@120', (bx - 0.02, out - 0.43, SHOP_H + 0.95), (bx + 0.02, out + 0.43, SHOP_H + 0.99), bottom=True)
+        box('bronze_p@120', (bx - 0.02, out - 0.43, SHOP_H + 0.11), (bx + 0.02, out + 0.43, SHOP_H + 0.15), bottom=True)
+        box('steel_b@90', (bx - 0.015, min(y + sgn * 0.16, out), SHOP_H + 1.0), (bx + 0.015, max(y + sgn * 0.16, out), SHOP_H + 1.03), bottom=True)
+        for fc in ('E', 'W'): brand_face('brand_d@120', bx, out, SHOP_H + 0.18, 0.74, fc, MB.MARK[slug], 0.017)
         box('bronze_p@120', (x0 + 0.32, min(y + sgn * 0.16, y + sgn * 0.26), SHOP_H - 0.06), (x1 - 0.32, max(y + sgn * 0.16, y + sgn * 0.26), SHOP_H), bottom=True)
         fD('lamp_cove@120', x0 + 0.4, min(y + sgn * 0.17, y + sgn * 0.25), x1 - 0.4, max(y + sgn * 0.17, y + sgn * 0.25), SHOP_H - 0.061)
     # where shoppers look in
     spot('window', xm - 3.2, y + sgn * 1.4, xm - 3.2, y - sgn * 3.0); spot('window', xm + 3.3, y + sgn * 1.5, xm + 3.3, y - sgn * 3.0)
 
 
-def shop_front_y(x, face, name, pc, sg, zone):
+def shop_front_y(x, face, name, pc, sg, zone, slug):
     """An anchor's front across the concourse's end (along y at x, looking `face`)."""
     f = fE if face == 'E' else fW
     sgn = 1 if face == 'E' else -1
@@ -1055,7 +1092,7 @@ def shop_front_y(x, face, name, pc, sg, zone):
     (fW if face == 'E' else fE)('wall_w', CY0, CY1, SHOP_H, 5.0, x - sgn * 0.02)
     f('black', CY0, CY1, 5.6, CEIL, x + sgn * 0.1)
     with part(zone):
-        text(sg + '_d', name, 0.62, (x + sgn * 0.17, ym, SHOP_H + 0.4), face, 0.03, 0.8)
+        brand_face('brand_d@200', x + sgn * 0.165, ym, SHOP_H + 0.07, 1.26, face, MB.WORD[slug])      # (the anchor's wordmark: 2026-12-10, agent "brand")
         f('lamp_cove@120', CY0 + 0.3, CY1 - 0.3, SHOP_H - 0.08, SHOP_H - 0.02, x + sgn * 0.17)
     for (ya, yb) in ((8.4, CY0), (CY1, 71.6)):
         (fW if face == 'E' else fE)('wall_w', ya, yb, FL, 5.0, x - sgn * 0.3)

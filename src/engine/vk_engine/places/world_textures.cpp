@@ -1115,14 +1115,19 @@ void VulkanEngine::load_foliage_textures() {
     // black granite (one 1.2 m tile with its joint: the floor's uv repeats it), + 1 its atlas (menu boards, posters,
     // screens, packaging, book spines, garment prints - read by the model's own uv). The relief from <name>_h.png
     // (the granite's joints and crystals, the atlas' print edges); without it flat. Inside the package's folder, so a
-    // release ships them with it.
-    for (int k = 0; k < 2; ++k) {
-        const char* name = k == 0 ? "granite" : "atlas";
+    // release ships them with it. + 2 (2026-12-10, agent "brand"; tools/mall/make_brand_tex.py): the BRAND atlas - the
+    // centre's and its shops' logos, every self-lit sign of the place (the picture is the sign's light: cube.frag); no
+    // relief and no normal map of its own (a self-lit part is not shaded - the slot keeps its flat placeholder).
+    for (int k = 0; k < 3; ++k) {
+        const char* name = k == 0 ? "granite" : k == 1 ? "atlas" : "brand";
         const std::string p = resolve(std::string("../places/mall/tex/") + name + ".png"), ph = resolve(std::string("../places/mall/tex/") + name + "_h.png");
         int w = 0, h = 0, c = 0, hw = 0, hh = 0, hc = 0;
         unsigned char* px = p.empty() ? nullptr : early_img_load(p.c_str(), &w, &h, &c, 4);
         unsigned char* hx = ph.empty() ? nullptr : early_img_load(ph.c_str(), &hw, &hh, &hc, 1);
-        if (px) {
+        if (px && k == 2) {
+            put(albedo_textures_[kTexMall + k], px, w, h, VK_FORMAT_R8G8B8A8_SRGB, "shop/mall_brand");
+            ++loaded;
+        } else if (px) {
             put(albedo_textures_[kTexMall + k], px, w, h, VK_FORMAT_R8G8B8A8_SRGB, "shop/mall_albedo");
             std::vector<unsigned char> nrm(size_t(w) * size_t(h) * 4, 128);
             const bool hok = hx && hw == w && hh == h;
@@ -1845,6 +1850,7 @@ void VulkanEngine::bake_terrain_materials() {
         { TM_DIRT,  kTexMetaHuman + 1, "people_mh/placeholder" },
         { TM_ROCK,  kTexMall + 0, "mall/placeholder" },          // (the shopping centre's granite and atlas: load_foliage_textures)
         { TM_ROCK,  kTexMall + 1, "mall/placeholder" },
+        { TM_ROCK,  kTexMall + 2, "mall/placeholder" },          // (the brand atlas: 2026-12-10, agent "brand")
     };
     // CPU generation of all materials in parallel (pure functions of
     // kind + size); uploads stay on this thread (queue owner).

@@ -212,17 +212,21 @@ def street_lamp(wx, wz, to_road, h=7.0):
 
 
 def direction_sign(wx, wz, face, lines):
-    """A board on two posts: white letters on blue. face: the way it looks in this frame ('E' = the world's west ...)."""
+    """A board on two posts: white letters on blue, the centre's MARK at its left (2026-12-10, agent "brand": a lit tile of
+    the brand atlas; the board 1 m longer for it). face: the way it looks in this frame ('E' = the world's west ...)."""
     X, Y, Z = S(wx, wz)
     along_x = face in ('S', 'N')
+    nx, ny = FACE_N[face]
+    rx, ry = -ny, nx                                     # (its right, seen from its front)
     with upto(1):
         for k in (-1.3, 1.3):
             px, py = (X + k, Y) if along_x else (X, Y + k)
             cyl('steel', (px, py, Z), (px, py, Z + 3.9), 0.06, 8)
             collide((px - 0.07, py - 0.07, Z), (px + 0.07, py + 0.07, Z + 3.9))
-        if along_x: box('panel_b', (X - 1.7, Y - 0.04, Z + 2.2), (X + 1.7, Y + 0.04, Z + 3.9), bottom=True)
-        else: box('panel_b', (X - 0.04, Y - 1.7, Z + 2.2), (X + 0.04, Y + 1.7, Z + 3.9), bottom=True)
-    d = {'S': (0, -0.05), 'N': (0, 0.05), 'E': (0.05, 0), 'W': (-0.05, 0)}[face]
+        if along_x: box('panel_b', (X - 2.2, Y - 0.04, Z + 2.2), (X + 2.2, Y + 0.04, Z + 3.9), bottom=True)
+        else: box('panel_b', (X - 0.04, Y - 2.2, Z + 2.2), (X + 0.04, Y + 2.2, Z + 3.9), bottom=True)
+        brand_face('brand', X - rx * 1.5, Y - ry * 1.5, Z + 2.47, 1.16, face, MB.MARK['kestrel_court'], 0.045)
+    d = (nx * 0.05 + rx * 0.62, ny * 0.05 + ry * 0.62)
     for i, (body, size) in enumerate(lines):
         text('sign_w', body, size, (X + d[0], Y + d[1], Z + 3.35 - i * 0.62), face, 0.0, 0.8)
 
@@ -288,13 +292,15 @@ def roads_outside():
     with part('p'):
         for o in (-0.55, 0.55): paint('line_y@60', main, zg[0] + 0.1, zg[1] - 0.1, o - 0.2, o + 0.2)      # tactile strips in the gap
     X, Y, Z = ring[len(ring) // 2][4]; Z += 0.15
-    with upto(1):                                        # the entrance sign: a dark slab, the name lit on both faces
+    # THE ENTRANCE SIGN: a dark slab with the centre's BANNER (the kestrel over KESTREL COURT, gold frame - the brand atlas,
+    # self-lit) on both faces, a blue P under it (2026-12-10, agent "brand"; were letters and two bars)
+    with upto(1):
         box('clad_d', (X - 0.62, Y - 0.16, Z), (X + 0.62, Y + 0.16, Z + 3.4))
-        box('panel_k', (X - 0.7, Y - 0.2, Z + 2.0), (X + 0.7, Y + 0.2, Z + 3.3), bottom=True)
-        for (f, yy) in (('S', Y - 0.21), ('N', Y + 0.21)):
-            text('sign_w', 'KESTREL', 0.25, (X, yy, Z + 2.78), f, 0.02, 0.9); text('sign_w', 'COURT', 0.25, (X, yy, Z + 2.38), f, 0.02, 0.9)
-            (fS if f == 'S' else fN)('sign_o', X - 0.62, X + 0.62, Z + 2.12, Z + 2.2, yy)
-            text('sign_w', 'P', 0.5, (X, yy + (0.045 if f == 'N' else -0.045), Z + 1.2), f, 0.0)
+        box('panel_k', (X - 0.7, Y - 0.2, Z + 0.95), (X + 0.7, Y + 0.2, Z + 3.4), bottom=True)
+        for f in ('S', 'N'):
+            brand_face('brand', X, Y, Z + 1.0, 2.35, f, MB.BANNER['kestrel_court'], 0.205, w=0.94)
+            box('panel_b', (X - 0.32, Y - 0.17, Z + 0.15), (X + 0.32, Y + 0.17, Z + 0.79), bottom=True)
+            text('sign_w', 'P', 0.5, (X, Y + (0.175 if f == 'N' else -0.175), Z + 0.27), f, 0.0)
     collide((X - 0.7, Y - 0.2, Z - 0.3), (X + 0.7, Y + 0.2, Z + 3.4))
     keep_right_post(ring[1][4])                          # keep right of it: a post with a blue band at its nose
     # the direction sign for the coast road's eastbound traffic, and trees on the verges
@@ -304,6 +310,8 @@ def roads_outside():
         (x, z), _ = main.at(s, o)
         plant('tree', ORG[0] - x, z - ORG[2], gh(x, z), 5.0 + 1.6 * RNG.random())
     junction_poles(Road('course', (960.0, 1480.0, 1420.0, 1640.0)), main, 'main', ((8.4, 'main:corner_west'), (-8.4, 'main:corner_east')), 1.4, 5.95)
+    # the centre's TOTEM at the junction with the coast road, its faces along the coast road (2026-12-10, agent "brand")
+    totem(main, TOTEM_MAIN[0], TOTEM_MAIN[1], Road('course', (960.0, 1480.0, 1420.0, 1640.0)))
     # (5.95 m: the coast road's far verge is 45 cm of ground - the deck of the ramp from the south highway, interchange/r4, runs
     #  8.8 m north of the centre line and 5.6 m over the road; a pole further out would stand in it)
     # ---- THE EAST ENTRANCE (off the south highway; in on the north half, out on the south half)
@@ -315,6 +323,68 @@ def roads_outside():
         (x, z), _ = east.at(s, o)
         plant('tree', ORG[0] - x, z - ORG[2], gh(x, z), 5.0 + 1.6 * RNG.random())
     junction_poles(Road('south', (1440.0, 1560.0, 1560.0, 1780.0)), east, 'east', ((5.8, 'east:corner_north'), (-5.8, 'east:corner_south')), 0.8, 9.2)      # (9.2 m: beyond the slip lane interchange/r2, whose sheet reaches 8.1 m)
+    totem(east, TOTEM_EAST[0], TOTEM_EAST[1], Road('south', (1440.0, 1560.0, 1560.0, 1780.0)))
+    gate_portal(east, L - GATE_PORTAL_BACK)
+
+
+# THE CENTRE'S SIGNS AT ITS JUNCTIONS (2026-12-10, agent "brand"; the owner: "nice logos and branding for the shopping
+# centre, also shown outside"). Where: (metres along the side road, metres to its right) - on the verge beyond the
+# pavement, clear of the poles' marks, the zebra, the direction board and the trees; and under no deck (the east road
+# passes under the flyover of the ramp from the coast road at s 8 - 15 - roadbake --print; the totem and the portal stand clear of it).
+TOTEM_MAIN = (13.0, 11.6)
+TOTEM_EAST = (4.5, -11.5)                    # (in the mouth's south corner, between the south highway and the flyover of interchange/r3 - which crosses the east road at s 8 - 15, its deck 6.7 m over it: west of it the deck would hide the totem from the highway)
+GATE_PORTAL_BACK = 5.0
+
+
+def obox(g, c, u, hu, hv, z0, z1, top=True):
+    """A box turned to the horizontal unit u (the script's x, y): hu along it, hv across, from z0 to z1."""
+    ux, uy = u; vx, vy = -uy, ux
+    P = lambda su, sv, z: (c[0] + ux * su * hu + vx * sv * hv, c[1] + uy * su * hu + vy * sv * hv, z)
+    for (a, b, out) in (((-1, -1), (1, -1), (-vx, -vy)), ((1, -1), (1, 1), (ux, uy)), ((1, 1), (-1, 1), (vx, vy)), ((-1, 1), (-1, -1), (-ux, -uy))):
+        face_to(g, P(*a, z0), P(*b, z0), P(*b, z1), P(*a, z1), (out[0], out[1], 0))
+    if top: face_to(g, P(-1, -1, z1), P(1, -1, z1), P(1, 1, z1), P(-1, 1, z1), (0, 0, 1))
+
+
+def totem(road, s, off, pub):
+    """A TOTEM by a junction: the brand atlas' pylon panel (the centre's lockup over its two anchors, 1 : 3) 2.4 x 7.2 m on
+    both faces, self-lit, in a steel frame on a stone plinth - its faces look along the public road `pub` both ways, so the
+    traffic on it reads it from either side. Near and mid model; a collider round it."""
+    (wx, wz), _ = road.at(s, off)
+    X, Y, Z = S(wx, wz)
+    sj, _ = pub.project(wx, wz)
+    _, (tx, tz) = pub.at(sj)
+    n = (-tx, tz)                                        # (the world's direction -> this frame: x turned round)
+    ln = math.hypot(*n); n = (n[0] / ln, n[1] / ln)
+    v = (-n[1], n[0])                                    # (across: along the panel)
+    with upto(1):
+        obox('conc_p', (X, Y), v, 1.6, 0.5, Z - 0.4, Z + 0.7)                    # the plinth (dressed stone)
+        obox('metal_d', (X, Y), v, 1.32, 0.22, Z + 0.7, Z + 8.25)                # the steel frame round the panel
+        for sd in (1, -1):
+            nn = (n[0] * sd, n[1] * sd)
+            brand_quad('brand', (X + nn[0] * 0.225, Y + nn[1] * 0.225, Z + 0.92), nn, 2.4, 7.2, MB.PYLON)
+    for k in range(-3, 4):                               # (a turned box: colliders in a row along it)
+        cx, cy = X + v[0] * k * 0.45, Y + v[1] * k * 0.45
+        collide((cx - 0.35, cy - 0.35, Z - 0.4), (cx + 0.35, cy + 0.35, Z + 8.25))
+
+
+def gate_portal(road, s):
+    """A PORTAL over the east road just outside the plot: two steel posts beyond its pavements and a charcoal beam with the
+    centre's wordmark on both faces - who drives in reads it before the gate, who drives out as he leaves. 5.0 m clear."""
+    for sd in (1, -1):
+        (wx, wz), _ = road.at(s, sd * 6.4)
+        X, Y, Z = S(wx, wz)
+        with upto(1): cyl('metal_d', (X, Y, Z - 0.3), (X, Y, Z + 6.7), 0.17, 10)
+        collide((X - 0.18, Y - 0.18, Z - 0.3), (X + 0.18, Y + 0.18, Z + 6.7))
+    (wx, wz), (tx, tz) = road.at(s)
+    X, Y, _ = S(wx, wz)
+    Z = max(gh(*road.at(s, 6.4)[0]), gh(*road.at(s, -6.4)[0]), gh(wx, wz))
+    u = (-tx, tz)
+    v = (-u[1], u[0])
+    with upto(1):
+        obox('panel_k', (X, Y), v, 6.6, 0.18, Z + 5.0, Z + 6.6)
+        for sd in (1, -1):
+            nn = (u[0] * sd, u[1] * sd)
+            brand_quad('brand', (X + nn[0] * 0.185, Y + nn[1] * 0.185, Z + 5.1), nn, 5.6, 1.4, MB.WORD['kestrel_court'])
 
 
 def junction_poles(pub, road, name, corners, s_corner, far_verge):

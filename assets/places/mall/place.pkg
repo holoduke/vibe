@@ -136,6 +136,13 @@ material s.granite   57 1.00 1.00 1.00 tile 2.4 night room 0.18 0.16 0.12
 material granite_k   57 1.00 1.00 1.00 tile 2.4
 material atlas       58 1.00 1.00 1.00 own 0.03 0.03 0.03
 material atlas_lit   58 1.35 1.35 1.35 glow 0.0 0.0 0.0 day
+# THE BRAND (2026-12-10, agent "brand"; tools/mall/make_brand_tex.py, mall_brand.py): every sign of the centre is a picture
+# of its BRAND ATLAS, texture slot 59 (assets/places/mall/tex/brand.png) - the light-on-dark logos on their charcoal panel,
+# self-lit: the picture is the light (cube.frag), so the logo glows and the panel stays dark. `brand` out of doors (by day
+# the renderer shows a lit part at 0.45 of its night strength: 2.4 -> a white letter ~1.1, as the old letters by day),
+# `brand_d` indoors, as bright by day and night.
+material brand       59 2.40 2.40 2.40 glow 0.0 0.0 0.0
+material brand_d     59 1.35 1.35 1.35 glow 0.0 0.0 0.0 day
 material bronze      -21 0.36 0.24 0.14
 material brushed     -21 0.62 0.63 0.65
 material steel_b     -1 0.028 0.028 0.032
