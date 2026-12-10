@@ -1625,6 +1625,12 @@ void dl_main() {
             const float kOpenLo = 1e-4, kOpenHi = 1e-3;      // (shut keep: < 5e-5; its open door lights the far walls 2e-4 .. 1e-3; outdoors > 0.1)
             float o_ratio = dot(gi_indirect, kLumO) / max(dot(scene.sky_color.rgb, kLumO), 1e-6);
             open_k = smoothstep(0.0, 1.0, log2(max(o_ratio, 1e-8) / kOpenLo) / log2(kOpenHi / kOpenLo));      // (on a log scale: a doorway's little light already counts)
+            // A CROWN IS NOT A SHUT ROOM (2026-12-10; Shoreside's park trees stood pure black from underneath, in full
+            // sun). The bounce rays take leaves as solid: from inside a dense crown every one of them ends on a leaf
+            // in the crown's own shade, the traced light is nothing, and the rule above read "no light gets in here" -
+            // all the ambient light off, the shaded leaves black against the sky. Leaves let light through and hand it
+            // on; out of doors a leaf is never in a shut room. (Under a roof - a house plant - the room's rule holds.)
+            if (leafy && !scene_sheltered(world_pos)) open_k = 1.0;
         }
         gi_indirect *= gi_strength;
         gi_w = gi_strength;      // (the flat share, gi_inj, is added below once the ambient is known)
@@ -1711,7 +1717,11 @@ void dl_main() {
     // 0.70 upper edge (was 0.60) + lower 0.06 floor: partially enclosed
     // areas (corners, doorways, under-arches) read noticeably darker
     // while open ground keeps full sky ambient.
-    float sky_factor   = mix(0.06, 1.0, smoothstep(0.0, 0.7, sky_vis));
+    // (a crown is not a shut room - open_k above: nor does it shut the sky out. With no bounce ray reaching the sky
+    //  the open-sky share came out 0, the back of a cellar - 6 % of the sky, under the canopy's own 45 %. At a
+    //  crown's heart a quarter of the sky still arrives through the leaves. Not under a roof.)
+    float sky_open     = (leafy && !scene_sheltered(world_pos)) ? max(sky_vis, 0.25) : sky_vis;
+    float sky_factor   = mix(0.06, 1.0, smoothstep(0.0, 0.7, sky_open));
     // Non-terrain receivers attenuate the ground term too (else interior
     // brick reads as bright as exterior), but with a 0.25 floor so we
     // never collapse to true black.
