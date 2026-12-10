@@ -1053,6 +1053,7 @@ def scalp_under_cards(cards, reach=SCALP_REACH):
 # (hairfix: the shade is worked out per TEXEL of the head picture now - each texel's own place on the head against the
 #  cards' triangles - and only in the brows' zone of the face. Per vertex of the head, as the scalp is, it spread over the
 #  head's coarse triangles: onto the upper lids, and across the nose's bridge into one brow.)
+BROW_GROOM_D, BROW_TAPER_D = 0.75, [0.55, 0.6]         # (the cast's rule since 2026-12-10, agent "brows"; "brow_groom": 0 = the old shade)
 BROW_DENS = float(GAME.get("brow_paint", 0.5))
 BROW_REACH = float(GAME.get("brow_reach", 0.0025))
 # (2026-12-10, agent "left": a person's own brows. "brow_reach" (m) how far round the cards the shade goes, "brow_tone" its
@@ -1062,14 +1063,27 @@ BROW_REACH = float(GAME.get("brow_reach", 0.0025))
 #  band at the tile's size, the same dots from the second mip on). What makes them a scribble is the CONTRAST of those dots
 #  with the half-covered shade under them; with the shade dense and in the cards' colour the dots sink into it and the
 #  brow reads as one soft shape with a few hairs.)
-BROW_TONE = float(GAME.get("brow_tone", 0.6))
+BROW_TONE = float(GAME.get("brow_tone", 0.8))
 #  The shade itself was what read as a scribble close up (left_nadia_brow_paint_*.png): a grainy fill (the scalp's noise in
 #  cover and colour) with a ragged outline (the coarse edge noise). A person's own: "brow_blur" (texels) softens the
 #  shade's edge, "brow_edge" (0.9 as the scalp) how much its outline is broken, "brow_grain" (1 as the scalp) how much the
 #  colour varies - a filled, soft-edged brow in one colour with the cards' hairs over it.
-BROW_BLUR = float(GAME.get("brow_blur", 0.0))
-BROW_EDGE = float(GAME.get("brow_edge", 0.9))
-BROW_GRAIN = float(GAME.get("brow_grain", 1.0))
+BROW_BLUR = float(GAME.get("brow_blur", 1.0))
+BROW_EDGE = float(GAME.get("brow_edge", 0.4))
+BROW_GRAIN = float(GAME.get("brow_grain", 0.5))
+# (2026-12-10, agent "brows": the shade stood 2.5 mm round EVERY point of every card, tips included - a brow's hairs lie over
+#  each other and their tips fan out past the brow's body, so the shade was a filled bar half again as high as the brow
+#  with the cards' ragged outline (the whole cast, build/trshot/brows_cast_sheet_before.png). "brow_groom" (0: as before;
+#  0.3 .. 1): the shade is a GROOMED shape made from the cards - along the brow (24 steps from the nose out) the middle
+#  `brow_groom` share of the cards' points in height, both brows' cards taken together (mirrored: one shape for both), the
+#  two lines evened along the brow, a soft edge of BROW_SOFT round it. So the shade is the brow's body, its arch the
+#  groom's own, and the cards' tips lie over bare skin. "brow_taper" [from, to]: the shade thins toward the tail - full up
+#  to `from` of the brow's length from the nose, `to` of it at the tip. (Tried and dropped: only the root half of each
+#  card - a brow card's uv does not say which end the root is; the old shape smoothed and cut at a level - where the two
+#  brows' cards differ the cut makes the brows differ more.))
+BROW_GROOM = float(GAME.get("brow_groom", BROW_GROOM_D))
+BROW_SOFT = 0.0012
+BROW_TAPER = GAME.get("brow_taper", BROW_TAPER_D)
 
 
 def brow_zone(up, f, side):
@@ -1091,6 +1105,57 @@ def head_pos():
         pos, wt = head_draw(P)
         _HEAD_POS = (pos, wt > 0, pos[..., 2], np.clip((-pos[..., 1] - f0) / max(f1 - f0, 1e-3), 0.0, 1.0), np.abs(pos[..., 0]))
     return _HEAD_POS
+
+
+def brow_lines(A, share, steps=24):
+    """Along the brow (steps from the nose out; x: metres from the middle line) the lower and the upper line (metres over
+    the eyes' middle) that hold the middle `share` of the cards' points - both brows' cards together, evened along the brow."""
+    cs, cu = np.abs(A[:, 0]), A[:, 2]
+    s0, s1 = float(cs.min()), float(cs.max())
+    k = np.clip(((cs - s0) / max(s1 - s0, 1e-4) * steps).astype(np.int32), 0, steps - 1)
+    lo, hi = np.zeros(steps, np.float32), np.zeros(steps, np.float32)
+    for i in range(steps):
+        u = cu[np.abs(k - i) <= 1]
+        if len(u) < 4:
+            u = cu
+        lo[i], hi[i] = np.percentile(u, 50.0 - 50.0 * share), np.percentile(u, 50.0 + 50.0 * share)
+    for _ in range(3):
+        lo = np.convolve(np.pad(lo, 1, mode="edge"), [0.25, 0.5, 0.25], mode="valid")
+        hi = np.convolve(np.pad(hi, 1, mode="edge"), [0.25, 0.5, 0.25], mode="valid")
+    return (np.arange(steps) + 0.5) / steps * (s1 - s0) + s0, lo, hi, s0, s1
+
+
+def brow_groomed(A, up, side):
+    """The brow's body as a clean band (BROW_GROOM), soft-edged."""
+    x, lo, hi, s0, s1 = brow_lines(A, BROW_GROOM)
+    d = np.maximum(np.maximum(np.interp(side, x, lo) - up, up - np.interp(side, x, hi)), np.maximum(s0 - side, side - s1))
+    return smooth(BROW_SOFT, -BROW_SOFT, d).astype(np.float32)
+
+
+def brow_cards_thin(objs, k, k_tail):
+    """A THINNER BROW ("brow_cards": [k, k at the tail]): every level's cards drawn toward the brow's middle line - their
+    height over it x k, going to k_tail over the outer 60 % of the brow. After the shade is painted (it is made from the
+    groom as exported)."""
+    E = 0.5 * (JW["FACIAL_L_Eye"] + JW["FACIAL_R_Eye"])
+    cw = objs[1].matrix_world
+    A = np.array([tuple(cw @ v.co - E) for v in objs[1].data.vertices], np.float32)
+    x, lo, hi, s0, s1 = brow_lines(A, 0.5)
+    most = 0.0
+    for o in objs.values():
+        w, wi = o.matrix_world, o.matrix_world.inverted()
+        for v in o.data.vertices:
+            p = w @ v.co
+            s = abs(p.x - E.x)
+            mid = float(np.interp(s, x, 0.5 * (lo + hi)))
+            kk = float(np.interp((s - s0) / max(s1 - s0, 1e-4), [0.4, 1.0], [k, k_tail]))
+            z = E.z + mid + kk * (p.z - E.z - mid)
+            most = max(most, abs(z - p.z))
+            p.z = z
+            v.co = wi @ p
+        o.data.update()
+        o.data.update_tag()
+    dg.update()                                 # (the writer reads the evaluated meshes)
+    return most
 
 
 def brow_under_cards(cards, reach=BROW_REACH):
@@ -1116,6 +1181,11 @@ def brow_under_cards(cards, reach=BROW_REACH):
     d = np.array([kd.find(pos[y, x])[2] for y, x in zip(ys, xs)], np.float32)
     m = np.zeros((1024, 1024), np.float32)
     m[ys, xs] = smooth(reach + 0.0012, reach - 0.0012, d)
+    if BROW_GROOM > 0.0:
+        m = brow_groomed(A, up, side) * (m > 0.0)        # (never beyond the old shade: the cards' own reach)
+    if BROW_TAPER:
+        s0, s1 = float(np.abs(A[:, 0]).min()), float(np.abs(A[:, 0]).max())
+        m *= np.interp((side - s0) / max(s1 - s0, 1e-4), [BROW_TAPER[0], 1.0], [1.0, BROW_TAPER[1]]).astype(np.float32)
     return np.clip(blur(m, 0.8, 0.8), 0.0, 1.0) * zone, inside
 
 
@@ -1136,6 +1206,9 @@ if BROW_NAME and 1 in BROWS and BROW_DENS > 0.0:
         f"the cards inside the brows' zone)")
     if _in < 0.85:
         log(f"WARNING brows: {100 - _in * 100:.0f} % of the brow cards lie outside the brows' zone of the face (brow_zone) - not shaded there")
+    if GAME.get("brow_cards"):
+        log(f"brow cards drawn to the brow's middle line x {GAME['brow_cards'][0]} (x {GAME['brow_cards'][1]} at the tail): "
+            f"a card vertex moved {brow_cards_thin(BROWS, *GAME['brow_cards']) * 1000:.1f} mm at most")
 
 
 # ------------------------------------------------------------------ THE PAINT RULE (2026-12-09, agent hairfix): hair is

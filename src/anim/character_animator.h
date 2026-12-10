@@ -428,6 +428,9 @@ struct CharacterAnimationInput {
     // fast); gesture_blend: seconds the arm takes to go in and to come out again (0: the gesture's own, about 1 s).
     // Read when a gesture begins and while it plays; the defaults are the gestures as before.
     float     gesture_amp = 1.0f, gesture_rate = 1.0f, gesture_blend = 0.0f;
+    // SPEAKING (2026-12-10; anim/speak_body.h): head_nod - radians the head dips (a nod with a stressed syllable), head_tilt -
+    // radians it leans to its right (+) or left. Added after the look, not eased here (the caller's are); neck and head share them.
+    float     head_nod = 0.0f, head_tilt = 0.0f;
     // AT A DESK (with `seated`, not at a wheel): seat_hand_* are the wrists over a keyboard, a
     // mouse or the desk - the hands lie flat, fingers forward. seat_typing 0 .. 1: how busily
     // the fingers go.

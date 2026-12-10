@@ -28,6 +28,8 @@
 #include "engine/vk_engine/state/limb_guard.h"
 #include "engine/build_fit.h"
 #include "anim/shoulder_girdle.h"
+#include "anim/speak_body.h"
+#include "engine/talk_calm.h"
 #include "engine/people_caps.h"
 
 #include <GLFW/glfw3.h>
@@ -602,6 +604,35 @@ void VulkanEngine::update_player_body(float dt) {
         in.has_look_at = true;
         in.look_at = to_model(player_.eye_position() + player_.forward() * 1.6f);
         in.look_weight = 4.0f; in.look_id = 4243u;
+    }
+    // HE SPEAKS (2026-12-10, agent "brows"; the owner: the player says his lines now and his body stood still while his
+    // voice was heard): calm speaking body language while his line plays - anim/speak_body.h: a nod with each stressed
+    // syllable, a slight tilt of the head for the line, and one move a line: the talking hand, low and slow (the calm
+    // talk's own pace, in and out: engine/talk_calm.h), or a shift of the weight. From the talk's two numbers
+    // (talk_player_speaking: is he speaking, his stress now). Every body: the soldier and the MetaHumans are posed by the
+    // same animator. The soldier in kit has no face shapes, so his JAW goes with the same stress (the animator's jaw
+    // joint; a MetaHuman's mouth is its face shapes' - people/talk.cpp). VIBE_NO_SPEAK_BODY=1: none of it.
+    {
+        static const bool kNoSpeak = std::getenv("VIBE_NO_SPEAK_BODY") != nullptr;      // VIBE_NO_SPEAK_BODY=1: the player's body does not move with his line in a talk (no nods, tilt, talking hand, soldier's jaw - as before 2026-12-10)
+        static anim::speak::State speak;
+        float energy = 0.0f;
+        const bool speaking = !kNoSpeak && tps && talk_player_speaking(&energy);
+        const anim::speak::Out so = anim::speak::update(speak, dt, speaking, energy, talkcalm::kLineGestureAt, talkcalm::kMinGap);
+        in.head_nod = so.nod; in.head_tilt = so.tilt;
+        if (so.move != anim::speak::kNone && !kNoSpeak) {
+            const talkcalm::GestureStyle gs = talkcalm::line_gesture(talkcalm::kTalk);
+            in.gesture = so.move == anim::speak::kHand ? anim::Gesture::Talk : anim::Gesture::Shift;
+            in.gesture_seq = 0x5EA0000u + so.seq;
+            in.gesture_amp = 1.2f * gs.amp;      // (0.54 of the way: the hand in front of the stomach - at 0.36 it stayed under a counter's edge in the talk's shot) in.gesture_rate = gs.rate; in.gesture_blend = gs.blend;
+        }
+        if (speaking && player_build_ < kBuildMh) in.face_jaw = std::max(in.face_jaw, 0.03f + 0.30f * energy);      // (0.33 rad at full stress: a MakeHuman talker's 0.38 x jawOpen, npc_world.cpp)
+        if (static const bool kLog = std::getenv("VIBE_LOG_SPEAK_BODY") != nullptr; kLog && speaking && frame_number_ % 6u == 0u)      // VIBE_LOG_SPEAK_BODY=1: while the player says a line in a talk, every 6 frames his stress, the nod and tilt (degrees), the move asked for and the animator's gesture
+            log::infof("[speak] energy %.2f nod %.1f tilt %.1f deg, move %d seq %u; gesture %d (w %.2f), jaw %.2f", double(energy), double(glm::degrees(so.nod)), double(glm::degrees(so.tilt)), so.move, so.seq,
+                       int(body_animator_->gesture()), double(body_animator_->gesture_weight()), double(body_animator_->jaw()));
+        if (static const char* kShots = std::getenv("VIBE_TEST_SPEAK_SHOTS"); kShots && speaking && pending_screenshot_path_.empty() && frame_number_ % 9u == 0u) {      // VIBE_TEST_SPEAK_SHOTS=<tag>: while the player says a line in a talk, a picture every 9 frames - build/trshot/<tag>_speak_NN.png (60 at most)
+            static int shot_n = 0;
+            if (shot_n < 60) { char b[200]; std::snprintf(b, sizeof(b), "build/trshot/%s_speak_%02d.png", kShots, ++shot_n); pending_screenshot_path_ = b; pending_shot_ui_ = true; }
+        }
     }
     // A respawn or a jump to another place: nothing remembered in world space survives it.
     static glm::vec3 last_feet(1e9f);

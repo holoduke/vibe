@@ -515,6 +515,15 @@ void CharacterAnimator::look_layer(const CharacterAnimationInput& in, float dt, 
         rotate_in_model(rig[Role::Neck], turn(0.375f * rest, 0.35f * gaze_pitch_));
         rotate_in_model(head, turn(0.625f * rest, 0.65f * gaze_pitch_));
     }
+    // (speaking - anim/speak_body.h: a nod about the head's own side-to-side axis as it is now, a tilt about its forward one)
+    if (in.head_nod != 0.0f || in.head_tilt != 0.0f) {
+        const glm::vec3 f = model_rotation(head) * glm::vec3(0.0f, 0.0f, -1.0f);
+        const glm::vec3 fl = glm::length(glm::vec2(f.x, f.z)) > 1e-3f ? glm::normalize(glm::vec3(f.x, 0.0f, f.z)) : glm::vec3(0.0f, 0.0f, -1.0f);
+        const glm::vec3 side = glm::cross(fl, kY);                         // (the head's right)
+        const float nod = std::clamp(in.head_nod, -0.2f, 0.2f), tilt = std::clamp(in.head_tilt, -0.15f, 0.15f);
+        rotate_in_model(rig[Role::Neck], glm::angleAxis(-0.3f * nod, side) * glm::angleAxis(-0.3f * tilt, fl));
+        rotate_in_model(head, glm::angleAxis(-0.7f * nod, side) * glm::angleAxis(-0.7f * tilt, fl));
+    }
 }
 
 }  // namespace vibe::anim

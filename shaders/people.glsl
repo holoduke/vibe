@@ -417,7 +417,7 @@ vec3 people_mh_surface(int region, vec2 uv, int base, inout vec3 N, vec3 pgu, ve
     float k = people_hash(gl_FragCoord.xy + vec2(float(scene.rt_flags.w & 63) * 3.17, 0.0));
     if (part == 4 || part == 5 || part == 8) {     // cards: the coverage dithered (the temporal filter softens it), kept as the mip shrinks
         float lod = log2(max(max(length(pdu1 * 8192.0), length(pdu2 * 8192.0)), 1.0));
-        if (clamp(c.a * (1.0 + 0.25 * lod), 0.0, 1.0) < mix(0.25, 0.75, k)) discard;
+        if (clamp(c.a * (1.0 + 0.25 * lod), 0.0, 1.0) * (part == 5 ? 0.75 : 1.0) < mix(0.25, 0.75, k)) discard;
         if (part == 4) {
             g_people_mat = 9;
             g_people_rough = kPeopleHairRough;
@@ -436,7 +436,13 @@ vec3 people_mh_surface(int region, vec2 uv, int base, inout vec3 N, vec3 pgu, ve
         }
         g_people_mat = 1;
         g_people_rough = 0.65;
-        return L1.rgb * (part == 8 ? 0.30 : 0.60) + vec3(0.006);
+        // (2026-12-10, agent "brows": the brows were the hair's colour x 0.6 - but the hair itself is drawn well above its colour
+        //  (the strand lobes, people_light.glsl), so mid-brown hair came with near-black brows. A brow is a little darker than
+        //  the hair AS SEEN and still the hair's hue: dark hair's colour x 1.9, going to x 0.85 for fair hair (red 0.3 up) -
+        //  brown 0.076 -> 0.14 (was 0.046), black 0.012 -> 0.023, blond 0.35 -> 0.30. And three quarters of the cards'
+        //  coverage: single hairs over the shade painted under them, not a dotted bar. The lashes stay deep.)
+        if (part == 5) return L1.rgb * mix(1.9, 0.85, smoothstep(0.03, 0.30, L1.r)) + vec3(0.004);
+        return L1.rgb * 0.30 + vec3(0.006);
     }
     if (part == 6) {                           // the eyes: the MetaHuman's own iris and white, wet
         g_people_mat = 10;

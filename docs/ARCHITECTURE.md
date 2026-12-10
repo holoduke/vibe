@@ -11820,3 +11820,67 @@ Five small leftovers of the cast, police and grip rounds (the index finger of th
   body (the palm 0.3 cm off, the knuckle row too close over the fore-end), not another finger rule.
 - **A look without the game**: `tools/character/qchar_sheet.py -- <cooked dir> <who>[@<outfit>] <out.png> [--tiles=<dir>]` -
   body, head and (hat) hair of the cooked files in flat part colours, six views (hats, boards, hair cut under a hat).
+
+## Brows that are brows; the player's body speaks; the soldier's jaw (2026-12-10, agent "brows")
+The owner, on the bartender in the new talk's close-up: brows far too heavy and dark - thick black painted bars.
+- **What it was** (`build/trshot/brows_nadia_before_closeup.png`, `brows_cast_sheet_before.png`): two things, and for the whole
+  cast, not her alone. (1) THE CARDS: `people.glsl` drew a MetaHuman's brow cards at 0.6 of the hair's colour - but hair
+  itself is seen well above its colour (the strand lobes of `people_light.glsl`), so mid-brown hair came with near-black
+  brows, dithered to black dots. (2) THE SHADE under them (`make_mh_people.py` "THE BROWS"): 2.5 mm round EVERY point of
+  every card, tips included - a brow's hairs lie over each other and their tips fan out past its body, so the shade was a
+  filled bar half again as high as the brow with the cards' ragged outline.
+- **The cards' colour and cover** (`people.glsl people_mh_surface`, part 5): dark hair's colour x 1.9, going to x 0.85 for
+  fair hair (linear red 0.3 up) - a little darker than the hair as seen, and its hue (red: brown 0.076 -> 0.14, was 0.046;
+  black 0.012 -> 0.023; blond 0.35 -> 0.30); and three quarters of the cards' coverage - single hairs over the shade, not a
+  dotted bar. Lashes as before. (First try, colour^0.8 x 0.75 at full cover: still near black in the bar's shade -
+  `brows_nadia_after_closeup_run1.png`.)
+- **The shade is a GROOMED shape** (`brow_lines`, `brow_groomed`; game.json `"brow_groom"`, default 0.75, 0 = the old shade):
+  along the brow, in 24 steps from the nose out, the lower and upper line that hold the middle 75 % of the cards' points in
+  height - both brows' cards together, mirrored, so the two brows are one shape -, evened along the brow, a soft edge of
+  1.2 mm; never beyond the old shade (a gap in a groom stays a gap). `"brow_taper"` [from, to] (default [0.55, 0.6]): the
+  shade thins toward the tail. New defaults for everybody: tone 0.8 of the hair's colour (was 0.6), edge blurred 1 texel,
+  outline noise 0.4 (was 0.9), colour grain 0.5 (was 1). Tried and dropped: only the root half of each card (a brow card's
+  uv does not say which end is the root - the two brows came out different); the old shape smoothed and cut at a level
+  (where the two brows' cards differ the cut makes them differ more).
+- **Her own** (`mh_project/cast.json` nadia, `mh_raw/_game_brows/nadia.json`): `brow_groom` 0.6, `brow_paint` 0.45,
+  `brow_tone` 1.1 (a LIGHT shade in her hair's brown), `brow_blur` 1.5, `brow_edge` 0.25, `brow_grain` 0.3, `brow_taper`
+  [0.5, 0.45], and **thinner cards**: `"brow_cards"` [0.65, 0.5] (`brow_cards_thin`) - every level's brow cards drawn toward
+  the brow's middle line, their height over it x 0.65, x 0.5 at the tail (a vertex moves 4.3 mm at most); done after the
+  shade is painted. Her head files and face shapes are cooked again for it.
+- **Lashes and liner**: looked at in the same close-ups - see the pictures; not changed.
+- **Recook**: the 34 identities with a skin tile cooked again for their tile only (`--no-pack --no-face` into a scratch
+  folder; outside the brows' box no texel of colour or normal tile changed - checked on three), then Nadia fully and the
+  pack. Against the master: the two skin atlases, Nadia's head levels and `.qfm`.
+
+**The player's body speaks** (`anim/speak_body.h`, tests `[speakbody]`; `player_body.cpp` "HE SPEAKS"; the animator's new
+inputs `head_nod` / `head_tilt`, applied at the end of `look_layer`). From the talk's `talk_player_speaking(&energy)`:
+- a NOD with each stressed syllable (6 degrees at full stress, down over 0.07 s, back over 0.24 s; neck 30 %, head 70 %; the
+  stress handed in x 2.5 - the slow low voice's stressed syllables measure 0.2 - 0.35, and at x 1 the nods were under 2
+  degrees: not seen);
+  an unvoiced line nods slowly by itself every 1.7 s;
+- a slight TILT of the head for the line (2.4 - 4.3 degrees, the side the line's own, eased over 0.55 s);
+- ONE MOVE a line, 0.35 s in (`talk_calm.h kLineGestureAt`): the talking hand - `Gesture::Talk` at 1.2 of the calm talk's
+  size (0.54 of the way up: in front of the stomach, under chest height; at 0.36 it stayed under the counter's edge in the
+  talk's shot), its pace and its 1.5 s in and out - when the last
+  hand began 6 s ago (`kMinGap`), else a shift of the weight (`Gesture::Shift`) when the last of those is 3 s ago;
+- his eyes stay on the listener (the look of round 3; the darts and blinks are the talk's own face layer).
+Every body: the soldier and the MetaHumans are posed by the same animator. `VIBE_NO_SPEAK_BODY=1`: none of it;
+`VIBE_LOG_SPEAK_BODY=1`; `VIBE_TEST_SPEAK_SHOTS=<tag>` (a picture every 9 frames while he speaks).
+
+**The soldier in kit moves his jaw** (player_mh 0; `player_body.cpp`, same block): he has no face shapes, but the canonical
+skeleton has a jaw joint and the animator already turns it (`in.face_jaw`, 0.06 s spring - how MakeHuman talkers spoke).
+While he speaks: 0.03 + 0.30 x min(2.5 x energy, 1) radians. The energy is the STRESS of his line (0 under a jaw opening of 0.14), so
+soft syllables leave the mouth nearly shut: an opening and shutting on the stressed syllables, not lip sync. Better with
+no new asset: the talk handing out the curve's own jaw opening (`w[JawOpen]` before the stress curve) as a second number.
+Real lips would need the hero's shaped head under the helmet (the kit on the MetaHuman body, as the soldiers of the cast).
+
+**Seen in the game** (two runs, the talk at the beach bar, every line of hers in the close-up, the shaders ready;
+`build/trshot/brows_*.png`): her brows before (`brows_nadia_before_closeup.png`), after the first shader try in the
+afternoon's shade (`brows_nadia_after_closeup_run1.png`), final in the morning (`brows_nadia_after_closeup_morning.png`):
+thin, arched, tapering, brown, single hairs - still dithered dots close up, as every card is. The cast's shade as
+texture crops: `brows_cast_sheet_before.png` / `_after.png`. The player speaking: the MetaHuman man with the first
+numbers (`brows_player_speaking_strip_run1.png`: nods under 2 degrees, the hand under the counter's edge - hence the
+gain and the larger hand), the soldier with the final ones (`brows_soldier_speaking_strip.png`; logged: nods up to 5.9
+degrees, tilt up to 3.4, jaw up to 0.17 rad, a talking hand on four lines and a weight shift on the fifth).
+**Not seen**: the final nods / tilt / hand on the MetaHuman bodies and the woman (player_mh 2: same code, no run left);
+the cast's new brows in the game on anybody but Nadia (texture sheet only); fair-haired brows with the new card colour.

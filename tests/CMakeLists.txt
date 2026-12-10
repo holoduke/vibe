@@ -195,6 +195,7 @@ add_executable(vibe_anim_tests
     anim/test_limb_guard.cpp
     anim/test_audit.cpp
     anim/test_joint_limits.cpp
+    anim/test_speak_body.cpp
 )
 target_link_libraries(vibe_anim_tests PRIVATE
     vibe_anim_offline
