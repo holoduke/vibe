@@ -1245,6 +1245,11 @@ bool VulkanEngine::pkg_see_through(glm::vec3 p, glm::vec3 dir, float& through) c
     }
     return false;
 }
+bool VulkanEngine::pkg_collider_see(size_t i) const {      // (the navmesh: no cover behind it - nav_glue.cpp)
+    if (!pkgs_) return false;
+    for (const uint32_t k : pkgs_->cols_see) if (k == i) return true;
+    return false;
+}
 // (what asks the set again when this changes: a sidecar came, glass changed, or the chart did)
 uint64_t VulkanEngine::pkg_colliders_gen() const { return pkgs_ ? pkgs_->cols_gen + (uint64_t(globe::chart_serial()) << 32) : 0u; }
 // Whether the package's nearest level is what is drawn of it now (its own code asks: its lamps, its sounds).

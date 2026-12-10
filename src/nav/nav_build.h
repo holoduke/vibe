@@ -23,7 +23,7 @@ struct dtTileCacheCompressor;
 
 namespace vibe::nav {
 
-struct Box { glm::vec3 lo{0.0f}, hi{0.0f}; uint8_t area = kAreaPaved; };      // (area: what its top is, when walkable)
+struct Box { glm::vec3 lo{0.0f}, hi{0.0f}; uint8_t area = kAreaPaved; bool see = false; };      // (area: what its top is, when walkable; see: a see-through collider - a fence's mesh, the sidecar's `box .. see` - a wall, never cover)
 
 struct Ground {
     float x0 = 0.0f, z0 = 0.0f, step = 1.0f;       // the first sample, and the samples' spacing

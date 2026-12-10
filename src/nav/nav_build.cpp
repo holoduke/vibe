@@ -227,6 +227,17 @@ bool build_tile(const TileInput& in, TileLayers& out, std::string* why) {
     if (!rcErodeWalkableArea(&ctx, kRadius, *wk.chf)) { if (why) *why = "eroding failed"; return false; }
 
     find_cover(*wk.solid, *wk.chf, out.cover);
+    // (no cover behind a see-through collider - a fence's mesh: what one hides behind there is seen and, for sight, not there.
+    //  The point's obstacle lies along its normal within 1.2 m.)
+    out.cover.erase(std::remove_if(out.cover.begin(), out.cover.end(), [&](const npc::CoverPoint& c) {
+        for (const Box& b : in.boxes) {
+            if (!b.see) continue;
+            for (float d = 0.2f; d <= 1.25f; d += 0.15f) {
+                const glm::vec3 q = c.pos + c.normal * d + glm::vec3(0.0f, 0.5f, 0.0f);
+                if (q.x >= b.lo.x - 0.05f && q.x <= b.hi.x + 0.05f && q.z >= b.lo.z - 0.05f && q.z <= b.hi.z + 0.05f && q.y >= b.lo.y && q.y <= b.hi.y) return true;
+            }
+        }
+        return false; }), out.cover.end());
 
     wk.lset = rcAllocHeightfieldLayerSet();
     if (!wk.lset || !rcBuildHeightfieldLayers(&ctx, *wk.chf, kBorder, kWalkH, *wk.lset)) { if (why) *why = "layers failed"; return false; }

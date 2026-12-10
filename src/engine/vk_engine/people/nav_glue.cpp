@@ -168,7 +168,7 @@ void VulkanEngine::nav_tick(float dt) {
             for (; G.scan < end; ++G.scan) {
                 const bool first = G.scan < lists[0]->size();
                 const collision::AABB& b = first ? (*lists[0])[G.scan] : (*lists[1])[G.scan - lists[0]->size()];
-                if (b.max.x >= r.x && b.min.x <= r.z && b.max.z >= r.y && b.min.z <= r.w) G.in.boxes.push_back({ b.min, b.max, nav::kAreaPaved });
+                if (b.max.x >= r.x && b.min.x <= r.z && b.max.z >= r.y && b.min.z <= r.w) G.in.boxes.push_back({ b.min, b.max, nav::kAreaPaved, !first && pkg_collider_see(G.scan - lists[0]->size()) });
             }
         }
         while (G.scan >= total && G.next < n) {

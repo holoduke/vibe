@@ -95,7 +95,7 @@ void col_boxes(const std::string& text, std::vector<Box>& out) {
     std::string line;
     while (std::getline(in, line)) {
         glm::vec3 p, q; float h0 = 0.0f, h1 = 0.0f;
-        if (std::sscanf(line.c_str(), "box %f %f %f %f %f %f", &p.x, &p.y, &p.z, &q.x, &q.y, &q.z) == 6) out.push_back({ glm::min(p, q), glm::max(p, q), kAreaPaved });
+        if (std::sscanf(line.c_str(), "box %f %f %f %f %f %f", &p.x, &p.y, &p.z, &q.x, &q.y, &q.z) == 6) out.push_back({ glm::min(p, q), glm::max(p, q), kAreaPaved, std::strstr(line.c_str(), " see") != nullptr });
         else if (std::sscanf(line.c_str(), "pad %f %f %f %f %f %f", &p.x, &p.z, &q.x, &q.z, &h0, &h1) == 6 && std::abs(h1 - h0) < 1e-3f)
             out.push_back({ glm::vec3(std::min(p.x, q.x), -0.7f, std::min(p.z, q.z)), glm::vec3(std::max(p.x, q.x), h0, std::max(p.z, q.z)), kAreaPaved });
     }
