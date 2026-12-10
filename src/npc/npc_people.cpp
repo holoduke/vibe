@@ -73,7 +73,7 @@ bool World::Impl::zone_stand(Agent& a, std::vector<Task>& plan, const char* kind
         for (size_t k = 0; k < spots.size(); ++k) {
             if (spots[k].user >= 0 || spots[k].zone != a.zone || spots[k].kind != "point") continue;
             for (const Place& s : seats)
-                if (s.user >= 0 && s.kind == "desk" && glm::distance(s.p, spots[k].p) < 1.2f && agents[size_t(s.user)].pose == Pose::Sit) { c.push_back(int(k)); break; }
+                if (s.user >= 0 && s.user < int(agents.size()) && s.kind == "desk" && glm::distance(s.p, spots[k].p) < 1.2f && agents[size_t(s.user)].pose == Pose::Sit) { c.push_back(int(k)); break; }
         }
         if (!c.empty()) i = c[size_t(zrng.pick(int(c.size())))];
     } else if (std::string(kind) == "group") {

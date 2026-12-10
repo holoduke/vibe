@@ -624,6 +624,27 @@ void VulkanEngine::talk_tick(float dt) {
     if (!T.loaded) talk_load(T);
     dt = glm::clamp(dt, 0.0f, 0.1f);
     long long& cash = player_cash();
+    // ROOM AT THE COUNTER, BEFORE THE TALK (2026-12-10; the owner: a guest sat on the stool right beside the player
+    // and overlapped his arm in the reverse shot): the stools within kKeep of where the player stands are kept free
+    // (npc.h keep_stools) while a talk runs - and already while he stands still within reach of somebody he can
+    // talk to, so the guest beside him has got up and gone to another seat before the first shot. They are let go
+    // when the talk ends or he walks on. (The host's: a client's guests are the host's to move.)
+    if (npc_ && !npc_->replica()) {
+        constexpr float kKeep = 1.35f;
+        const glm::vec3 feet = player_.position - glm::vec3(0.0f, game::Player::kHalfExtents.y, 0.0f);
+        bool keep = talk_active();
+        int who = keep ? int(T.who) : -1;
+        if (!keep && state_ == State::Playing && !T.dialogs.empty() && !jeep_driving() && jeep_ride_ < 0 && !fly_mode_ && glm::length(glm::vec2(player_.velocity.x, player_.velocity.z)) < 1.0f) {
+            int di = -1;
+            const int vi = talk_find(npc_views_, T.dialogs, feet, player_.eye_position(), player_.forward(), 3.0f, false, di);
+            keep = vi >= 0;
+            if (keep) who = int(npc_views_[size_t(vi)].id);
+        }
+        static bool kept = false;
+        if (keep != kept) log::infof("[talk] the stools within %.2f m of the player are %s", double(kKeep), keep ? "kept free: a guest on one gets up" : "let go");
+        kept = keep;
+        if (const int n = npc_->keep_stools(feet, keep ? kKeep : 0.0f, who); n > 0) log::infof("[talk] %d guest(s) on the stools beside the player asked to move to another seat", n);
+    }
     // ---- the test hook
     static bool test_read = false;
     if (!test_read) {

@@ -1946,3 +1946,35 @@ TEST_CASE("npc traffic: a police car whose driver was shot is a dead unit - it a
     for (const auto& x : u) REQUIRE(x.dead == (x.id == shot));
     for (const auto& x : u) if (x.id == shot) REQUIRE_FALSE(x.able);
 }
+
+// 2026-12-10, ROOM FOR A TALK AT THE BAR (npc.h keep_stools): a guest on a stool beside the player sat in his arm in
+// the talk's reverse shot. While the stools round a place are kept, whoever sits there gets up and nobody takes one.
+TEST_CASE("npc: a kept stool - who sits on it gets up, nobody sits there until it is let go", "[npc][talk]") {
+    npc::World w;
+    REQUIRE(w.load_site_text(kSite, glm::vec3(0.0f)));
+    w.set_road(ring_road());
+    w.populate(7);
+    const glm::vec3 stool(-15.0f, 0.8f, 11.0f);
+    auto on_stool = [&]() { for (const npc::View& v : w.state()) if (v.kind == npc::Kind::Person && !v.hidden && v.pose == npc::Pose::Sit && glm::distance(v.pos, stool) < 0.4f) return true; return false; };
+    float t = 0.0f;
+    for (; t < 3600.0f && !on_stool(); t += 0.05f) w.update(0.05f);
+    REQUIRE(on_stool());                                    // (somebody took the stool)
+    // the player stops beside it: kept every frame
+    const glm::vec3 feet = stool + glm::vec3(0.6f, -0.8f, 0.5f);
+    CHECK(w.keep_stools(feet, 1.35f) == 1);                 // (he is asked to leave it)
+    float up_after = -1.0f;
+    for (float s = 0.0f; s < 600.0f; s += 0.05f) {
+        w.keep_stools(feet, 1.35f);
+        w.update(0.05f);
+        if (up_after < 0.0f && !on_stool()) up_after = s;
+        if (up_after >= 0.0f) REQUIRE_FALSE(on_stool());    // (and nobody sits there while it is kept)
+        REQUIRE(w.sane());
+    }
+    std::printf("kept stool: the guest was off it %.1f s after the player stopped beside it\n", double(up_after));
+    CHECK(up_after >= 0.0f);
+    CHECK(up_after < 12.0f);
+    // let go: it is a seat like any other again
+    w.keep_stools(feet, 0.0f);
+    for (t = 0.0f; t < 3600.0f && !on_stool(); t += 0.05f) w.update(0.05f);
+    CHECK(on_stool());
+}

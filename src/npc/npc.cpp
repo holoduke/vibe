@@ -809,6 +809,27 @@ bool World::tow_wreck(int view) {
     return true;
 }
 
+// ROOM FOR A TALK AT THE BAR (npc.h keep_stools).
+int World::keep_stools(glm::vec3 at, float r, int except) {
+    Impl& w = *d_;
+    int asked = 0;
+    if (w.is_replica || (r <= 0.0f && w.keep_r <= 0.0f)) return 0;
+    w.keep_at = at; w.keep_r = r;
+    for (size_t i = 0; i < w.seats.size(); ++i) {
+        Place& s = w.seats[i];
+        const bool in = r > 0.0f && s.kind == "stool" && std::abs(s.p.y - at.y) < 1.6f && glm::distance(glm::vec2(s.p.x, s.p.z), glm::vec2(at.x, at.z)) < r;
+        if (!in) { if (s.user == Impl::kSeatKept) s.user = -1; continue; }
+        if (s.user < 0) { s.user = Impl::kSeatKept; continue; }
+        if (s.user >= int(w.agents.size()) || s.user == except || w.agents[size_t(s.user)].talk_hold) continue;
+        Agent& a = w.agents[size_t(s.user)];
+        if (a.kind != Kind::Person || a.seat != int(i) || a.tasks.empty() || a.act != 0) continue;      // (in the middle of sitting down or getting up: next time)
+        Task& t = a.tasks.back();
+        if (t.type == Sit && a.pose == Pose::Sit) { if (t.time > 0.0f) ++asked; t.time = 0.0f; }                   // (he gets up now, as he would have later - and his next seat is another)
+        else if (a.pose != Pose::Sit) { a.tasks.clear(); a.route.clear(); w.release(a); s.user = Impl::kSeatKept; ++asked; }      // (on his way to it: he thinks again)
+    }
+    return asked;
+}
+
 // THE POLICE ON A CALL (npc.h).
 void World::set_solid(std::function<bool(glm::vec3, float)> solid) { d_->solid = std::move(solid); if (d_->commute) d_->commute->set_solid(d_->solid); }
 Manoeuvre& World::planner() { return d_->planner; }

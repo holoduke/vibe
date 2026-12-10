@@ -334,6 +334,12 @@ public:
     // turns to `face` (a player's head) and does nothing else until let go (on = false) - then its day goes on from
     // where it stopped. False: not a person of this world.
     bool hold(int id, bool on, glm::vec3 face = glm::vec3(0.0f));
+    // ROOM FOR A TALK AT THE BAR (the authority's; 2026-12-10, the owner: a seated guest sat right beside the player
+    // and overlapped his arm in the reverse shot): the stools within `r` of `at` are KEPT - whoever sits on one gets
+    // up now and finds another seat, whoever is on his way to one thinks again, nobody takes one - until another
+    // call moves the place or ends it (r = 0). The game calls it every frame while a talk runs, and while the player
+    // stands still within reach of somebody he can talk to.
+    int  keep_stools(glm::vec3 at, float r, int except = -1);      // (except: the one he talks to - a guest on a stool stays on it; returns how many were asked to leave a stool by this call)
     // IN A FIGHT (the authority's; 2026-12-10, npc/combat_ai.h, vk_engine/people/wanted_world.cpp): that person is the fight's -
     // he goes straight to `to` at `speed` m/s (0: stands; over the open land, round nothing solid: what stops him stops him),
     // crouched (Mood::Hide) or not, turned to `face` while he stands. on = false lets him go: he walks back to where the
