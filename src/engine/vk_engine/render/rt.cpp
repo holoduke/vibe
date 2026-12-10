@@ -174,7 +174,9 @@ void VulkanEngine::init_rt() {
     // (2026-11-27: 16384 - at 8192 it was full every frame: some 7000 trees and rocks took all but
     //  1024, and of some 6000 mesh parts - the rock formations' among them - only the first few hundred
     //  got in; the rest had no traced shadow. VIBE_TLAS_MAX=<n> to measure another size.)
-    tlas_max_instances_ = [] { const char* e = std::getenv("VIBE_TLAS_MAX"); const long v = e ? std::atol(e) : 16384L; return uint32_t(std::clamp(v, 4096L, 65536L)); }();
+    // (2026-12-10: 32768 - the shopping centre's food court wanted ~16.6 k (7 k trees and rocks, 9.8 k mesh parts);
+    //  the instance buffers are 64 B an instance, the structure ~350 B: ~15 MB more in all.)
+    tlas_max_instances_ = [] { const char* e = std::getenv("VIBE_TLAS_MAX"); const long v = e ? std::atol(e) : 32768L; return uint32_t(std::clamp(v, 4096L, 65536L)); }();
 
     {
         VkDeviceSize ibuf_size = sizeof(VkAccelerationStructureInstanceKHR) *
@@ -1051,6 +1053,15 @@ void VulkanEngine::rebuild_tlas(VkCommandBuffer cmd) {
                     sizeof(VkAccelerationStructureInstanceKHR) * static_n);
     }
     uint32_t n = static_n;
+    // WHICH STRUCTURE IN WHICH SLOT (2026-12-10): a refit (UPDATE) keeps the tree of the last full build and only
+    // refreshes its boxes, so it is only good while every slot holds the same BLAS as then. Every structure
+    // reference written below goes into this hash; a refit needs it unchanged (can_update, at the end).
+    // Without it, a TLAS full to its cap had the same instance COUNT every frame, so it was refitted 29 frames
+    // in 30 while the picked mesh parts came in another order (nth_element by size over distance, with cars
+    // and the aircraft moving): each slot's box swung across the world, and the lighting passes went from
+    // 1-2 ms to 9-12 ms each (the shopping centre's food court).
+    uint64_t ref_hash = 0xcbf29ce484222325ULL;
+    for (uint32_t i = 0; i < static_n; ++i) ref_hash = ref_hash * 0x100000001B3ULL ^ uint64_t(static_brush_instances_[i].accelerationStructureReference);
     // Dynamic customIndex starts past the static-mat block (brushes+terrain).
     uint32_t mat_idx = static_mats;
 
@@ -1088,6 +1099,7 @@ void VulkanEngine::rebuild_tlas(VkCommandBuffer cmd) {
         inst.accelerationStructureReference = blas_ref;
         dst[n] = inst;
 
+        ref_hash = ref_hash * 0x100000001B3ULL ^ uint64_t(blas_ref);
         tlas_dyn_mats_.push_back(glm::vec4(glm::vec3(color), full_emissive ? 1.0f : 0.0f));
         tlas_dyn_mats_.push_back(glm::vec4(emissive, 0.0f));
         tlas_dyn_mats_.push_back(tex_params);
@@ -1238,6 +1250,7 @@ void VulkanEngine::rebuild_tlas(VkCommandBuffer cmd) {
         const uint32_t nv = uint32_t(veg_tlas_inst_.size());
         n_far_masked += veg_far_masked_n;
         if (nv > 0) std::memcpy(dst + n, veg_tlas_inst_.data(), sizeof(VkAccelerationStructureInstanceKHR) * nv);
+        for (uint32_t i = 0; i < nv; ++i) ref_hash = ref_hash * 0x100000001B3ULL ^ uint64_t(veg_tlas_inst_[i].accelerationStructureReference);
         n += nv;
         mat_idx += nv;
     }
@@ -1390,18 +1403,29 @@ void VulkanEngine::rebuild_tlas(VkCommandBuffer cmd) {
         if (cand <= room) {
             for (const CastleMeshGpu* gp : parts_all) parts_pick.push_back(gp);
         } else {
-            static std::vector<std::pair<float, const CastleMeshGpu*>> pr;
+            static std::vector<std::pair<float, uint32_t>> pr;      // (-size over distance, index in parts_all)
             pr.clear();
             const glm::vec3 eye = player_.eye_position();
-            for (const CastleMeshGpu* gp : parts_all) {
+            for (size_t i = 0; i < parts_all.size(); ++i) {
+                const CastleMeshGpu* gp = parts_all[i];
                 if (!gp->blas_addr || gp->tex_albedo == -3 || gp->emissive.a > 0.5f) continue;
                 const float r = 0.5f * glm::length(gp->bmax - gp->bmin);
                 const float d = std::max(glm::distance(eye, glm::clamp(eye, gp->bmin, gp->bmax)), 1.0f);
-                pr.push_back({ -(r / d), gp });
+                pr.push_back({ -(r / d), uint32_t(i) });
             }
             const size_t keep = std::min<size_t>(pr.size(), room);
             std::nth_element(pr.begin(), pr.begin() + ptrdiff_t(keep), pr.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
-            for (size_t i = 0; i < keep; ++i) parts_pick.push_back(pr[i].second);
+            // The picked ones in the parts list's order, not nth_element's: the same set gives the same slots, so the
+            // structure can be refitted (ref_hash above) instead of being built anew because the order moved.
+            std::sort(pr.begin(), pr.begin() + ptrdiff_t(keep), [](const auto& a, const auto& b) { return a.second < b.second; });
+            for (size_t i = 0; i < keep; ++i) parts_pick.push_back(parts_all[pr[i].second]);
+            // Full: say so (every 10 s at most) - the far small parts have no traced shadow or bounce light now.
+            static uint64_t warned_frame = 0;
+            if (warned_frame == 0 || frame_number_ >= warned_frame + 600u) {
+                warned_frame = frame_number_ + 1u;
+                log::warnf("[rt] TLAS full: %zu of %zu mesh parts taken (room %u of %u instances; %u trees and rocks) - the far small ones are left out (VIBE_TLAS_MAX=<n> for a bigger structure)",
+                           keep, cand, room, tlas_max_instances_, uint32_t(veg_tlas_inst_.size()));
+            }
         }
         static const bool lg = std::getenv("VIBE_LOG_TLAS") != nullptr;
         if (lg && frame_number_ % 120 == 0)
@@ -1514,7 +1538,12 @@ void VulkanEngine::rebuild_tlas(VkCommandBuffer cmd) {
     // UPDATE mode if instance count is unchanged; BUILD mode otherwise.
     // Refits degrade as dynamic instances (jets, crates) drift; rebuild
     // from scratch every 30 updates to keep traversal fast.
-    const bool can_update = (n == prev_tlas_n_) && rt_initialized_ && tlas_last_built_slot_ >= 0 &&
+    // And only if every slot holds the same structure as at the last build (ref_hash, above): the count alone
+    // stays the same when the TLAS is full to its cap while what is in it changes.
+    static uint64_t prev_ref_hash = 0;
+    const bool same_refs = ref_hash == prev_ref_hash;
+    prev_ref_hash = ref_hash;
+    const bool can_update = same_refs && (n == prev_tlas_n_) && rt_initialized_ && tlas_last_built_slot_ >= 0 &&
                             (++tlas_refits_ % 30u) != 0u;
     VkAccelerationStructureBuildGeometryInfoKHR bgi{};
     bgi.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR;
