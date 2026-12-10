@@ -42,7 +42,7 @@
   ["ac", "2.5"]
  ],
  "variants": {
-  "long": {"about": "Sleeves to the wrist with a 6 cm cuff.", "vars": {"sl": "uparm + forearm - 11", "cb": "6.0", "au": "9.5", "ac": "13"}},
+  "long": {"about": "Sleeves to the wrist with a 6 cm cuff. Draped with the elbow straightened (sew.py \"straighten\"), bent back after.", "straighten": 4, "vars": {"sl": "uparm + forearm - 11", "cb": "6.0", "au": "9.5", "ac": "13"}},
   "rolled": {"about": "Sleeves rolled up to above the elbow: a thick 4.5 cm band.", "vars": {"sl": "uparm * 0.72", "cb": "4.5", "au": "6"}}
  },
  "button_geo": {"overlay": "buttons", "uv_of": "placket", "on": ["front_l", "front_r"], "lift": 0.45, "sides": 8, "rim": 0.12},

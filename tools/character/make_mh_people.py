@@ -777,6 +777,19 @@ for x0, base, nrm, srmf in ((0, "Head_Basecolor", "Head_Normal", "Head_SRMF"), (
     #  specular (SRMF r) has its mean at 0.6 on every identity: x 0.5 / 0.6, its own variation kept. The export has no
     #  cavity map of the person - SRMF b is empty, a is a mask with the eyes and lips cut out.)
     skin_n[:, x0:x0 + 1024, 3] = np.clip(s[..., 0] * (0.5 / 0.6), 0.0, 1.0)
+# YOUNGER SKIN (2026-12-10, agent "left"; game.json "skin_smooth": 0..1, the face's picture only): the export's normal map
+# carries the preset's own lines and pores at its age, and its roughness map dry and oily patches. A share k of the fine
+# relief is taken out (the normal toward flat, blurred detail kept: the face's forms stay) and the roughness evened toward
+# its own mean - the bartender's cheeks and the lines beside her nose read twenty-something, not forty, in a smile.
+SKIN_SMOOTH = float(GAME.get("skin_smooth", 0.0))
+if SKIN_SMOOTH > 0.0:
+    _n = skin_n[:, 0:1024, 0:2] - 0.5
+    _coarse = np.stack([blur(_n[..., 0], 3.0, 3.0), blur(_n[..., 1], 3.0, 3.0)], -1)
+    skin_n[:, 0:1024, 0:2] = 0.5 + _coarse + (_n - _coarse) * (1.0 - SKIN_SMOOTH)
+    _r = skin_n[:, 0:1024, 2]
+    _rm = float(_r[_r > 0.05].mean()) if (_r > 0.05).any() else 0.5
+    skin_n[:, 0:1024, 2] = _rm + (_r - _rm) * (1.0 - 0.5 * SKIN_SMOOTH)
+    log(f"skin_smooth {SKIN_SMOOTH:.2f}: the face's fine relief x{1.0 - SKIN_SMOOTH:.2f}, its roughness evened toward {_rm:.2f}")
 
 
 # --- THE BODY PICTURE'S SPORTS TOP (2026-12-08, agent mh6c). The MetaHuman body picture has grey underwear painted on it (a
@@ -902,8 +915,9 @@ def beard_fn(up, f, side, W):
     return m * (~lips)
 
 
-def paint_hair(mask, dens, grain, rough, tone=1.0, speckle=1.0):
-    """Fine grain in the hair's colour over the head picture where mask says, `dens` of the skin covered."""
+def paint_hair(mask, dens, grain, rough, tone=1.0, speckle=1.0, edge=0.9, col_grain=1.0):
+    """Fine grain in the hair's colour over the head picture where mask says, `dens` of the skin covered (edge: how much the
+    coarse noise breaks the mask's edge; col_grain: how much the fine noise varies the colour - a person's own brows)."""
     rng = np.random.default_rng(int(hashlib.md5(WHO.encode()).hexdigest()[:8], 16))
     nz = blur(rng.random((1024, 1024)).astype(np.float32), grain, grain)
     nz = (nz - nz.mean()) / max(float(nz.std()), 1e-6)
@@ -911,10 +925,10 @@ def paint_hair(mask, dens, grain, rough, tone=1.0, speckle=1.0):
     #  irregularly over a centimetre instead of a painted line; the grain itself a little stronger)
     nc = blur(rng.random((1024, 1024)).astype(np.float32), 4.0, 4.0)
     nc = (nc - nc.mean()) / max(float(nc.std()), 1e-6)
-    m = np.clip(mask + 0.9 * nc * mask * (1.0 - mask), 0.0, 1.0)
+    m = np.clip(mask + edge * nc * mask * (1.0 - mask), 0.0, 1.0)
     cover = np.clip(m * dens * (1.0 + 0.5 * speckle * nz), 0.0, 1.0)[..., None]      # (speckle < 1: an even shade - the brows)
     skin = np.power(np.clip(skin_c[:, 0:1024, 0:3], 0.0, 1.0), 2.2)
-    hair = np.array(HAIR_RGB, np.float32) * tone * np.clip(0.75 + 0.25 * nz, 0.4, 1.4)[..., None]
+    hair = np.array(HAIR_RGB, np.float32) * tone * np.clip(1.0 + col_grain * (0.25 * nz - 0.25), 0.4, 1.4)[..., None]
     skin_c[:, 0:1024, 0:3] = np.power(skin * (1.0 - cover) + hair * cover, 1.0 / 2.2)
     skin_n[:, 0:1024, 2] = skin_n[:, 0:1024, 2] * (1.0 - cover[..., 0]) + rough * cover[..., 0]
     skin_n[:, 0:1024, 0:2] += (0.06 * nz * mask)[..., None]
@@ -1034,7 +1048,22 @@ def scalp_under_cards(cards, reach=SCALP_REACH):
 #  cards' triangles - and only in the brows' zone of the face. Per vertex of the head, as the scalp is, it spread over the
 #  head's coarse triangles: onto the upper lids, and across the nose's bridge into one brow.)
 BROW_DENS = float(GAME.get("brow_paint", 0.5))
-BROW_REACH = 0.0025
+BROW_REACH = float(GAME.get("brow_reach", 0.0025))
+# (2026-12-10, agent "left": a person's own brows. "brow_reach" (m) how far round the cards the shade goes, "brow_tone" its
+#  darkness against the hair's colour (0.6 = the cards' own: the shader draws MetaHuman brow cards at 0.6 of the hair).
+#  The brow groom's cards are single hairs, thinner than a pixel at a talk's distance: their coverage is dithered to dots
+#  whatever the tile does (tried: fuller locks, a two-valued coverage - 28 % -> 10 % of a card's texels in the dither's
+#  band at the tile's size, the same dots from the second mip on). What makes them a scribble is the CONTRAST of those dots
+#  with the half-covered shade under them; with the shade dense and in the cards' colour the dots sink into it and the
+#  brow reads as one soft shape with a few hairs.)
+BROW_TONE = float(GAME.get("brow_tone", 0.6))
+#  The shade itself was what read as a scribble close up (left_nadia_brow_paint_*.png): a grainy fill (the scalp's noise in
+#  cover and colour) with a ragged outline (the coarse edge noise). A person's own: "brow_blur" (texels) softens the
+#  shade's edge, "brow_edge" (0.9 as the scalp) how much its outline is broken, "brow_grain" (1 as the scalp) how much the
+#  colour varies - a filled, soft-edged brow in one colour with the cards' hairs over it.
+BROW_BLUR = float(GAME.get("brow_blur", 0.0))
+BROW_EDGE = float(GAME.get("brow_edge", 0.9))
+BROW_GRAIN = float(GAME.get("brow_grain", 1.0))
 
 
 def brow_zone(up, f, side):
@@ -1094,7 +1123,9 @@ if HAIR_NAME and 1 in HAIR and SCALP_DENS > 0.0:
 if BROW_NAME and 1 in BROWS and BROW_DENS > 0.0:
     _m, _in = brow_under_cards(BROWS[1])
     PAINT_ZONES.append(head_pos()[1] & brow_zone(*head_pos()[2:5]))
-    paint_hair(_m, BROW_DENS, 0.7, 0.7, tone=0.6, speckle=0.3)
+    if BROW_BLUR > 0.0:
+        _m = np.clip(blur(_m, BROW_BLUR, BROW_BLUR), 0.0, 1.0) * (head_pos()[1] & brow_zone(*head_pos()[2:5]))
+    paint_hair(_m, BROW_DENS, 0.7, 0.7, tone=BROW_TONE, speckle=0.3, edge=BROW_EDGE, col_grain=BROW_GRAIN)
     log(f"brows painted under their cards ({BROW_NAME}: {float(_m.mean()) * 100:.2f} % of the head picture; {_in * 100:.0f} % of "
         f"the cards inside the brows' zone)")
     if _in < 0.85:
@@ -2846,7 +2877,7 @@ if OUTFIT:
 if "--no-face" not in FLAGS:
     sys.path.insert(0, HERE)
     import mh_face_shapes
-    mh_face_shapes.cook(RAW, WHO, OUT)
+    mh_face_shapes.cook(RAW, WHO, OUT, game=GAME)
 
 # ------------------------------------------------------------------ girth: the trunk's width at the waist against an average man's
 ys = bind[CI["Spine"]].y

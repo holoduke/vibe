@@ -8535,6 +8535,7 @@ smudge, the armpit tore with the arms up, the sleeve's underside lay in the ribs
   round the arm's two lines (`Frame.lower`), every row on a circle of its own width (`"taper"`), the whole cuff pinned on
   the wrist (`anchor_cm` / `anchor_up` are expressions now; new measurement `forearm`). What it still needs: the under-arm
   seam closed in the pattern (a tube laid round the arm, no seam to sew there) or the arm straightened for the drape.
+  (2026-12-10, agent "left": the arm is straightened for the drape now - "Leftovers" below; outfit `shirt_long`.)
 - **`sew.py` besides**: `SEW_CACHE=<file.npy>` keeps the simulated cloth for work on the finish; `SEW_DEBUG` prints the
   collar's columns and how far its fall lies off the cloth after each pass; `"taper"`, `"seg1"`, `"uv_of"`, `"level0"`
   on panels; "outside what is worn under it" runs again after the passes that even cloth out (a hem went back in under
@@ -11163,3 +11164,64 @@ avoidance - two who meet head on pass (0.71 m apart at the closest, radii 0.68),
 - the nav thread: 1 - 2 % busy (tiles coming in round a moving player, 240 obstacles, the mall's walkers' paths at
   65 - 100 us each); memory 1 MB for 50 world tiles and the mall's mesh;
 - the mall's people: every walk by the mesh answered in time (38 walks in two minutes, none late, none without a way).
+
+## Leftovers: the bartender's brows and smile, long sleeves, out of a high cab, a talker's elbow, the keeper's wrists (2026-12-10, agent "left")
+Five open items of the MetaHuman / animation rounds. Cook-side changes work on a COPY of the cooked people
+(`mh_raw/_cooked/people_mh_left`, tiles `_tiles_left`); `assets/people_mh` of the repo is not changed by this round.
+- **Nadia's brows** (`make_mh_people.py` "THE BROWS"; new game.json keys `brow_reach`, `brow_tone`, `brow_blur`, `brow_edge`,
+  `brow_grain`; `paint_hair(..., edge, col_grain)`). The brow groom's cards are single hairs, thinner than a pixel at a talk's
+  distance: their coverage is dithered to dots whatever the tile does (tried and dropped: fuller locks and a two-valued
+  coverage - 28 % -> 10 % of a card's texels in the dither's band at the tile's size, the same dots from the second mip on). The
+  scribble was the SHADE under them as much: a grainy fill (the scalp's noise in cover and colour) with a ragged outline (its
+  coarse edge noise) and a gap in the middle. Her own now: the shade's edge blurred 2 texels, the outline broken at 0.25 of
+  the scalp's, the colour's grain at 0.3, density 0.7, tone 0.62 (the cards' own shade) - a filled, soft-edged brow in one
+  colour with the cards' hairs over it. Tried in the game first at density 0.85 / tone 0.6 / no blur: heavy, marker-drawn
+  brows (`build/trshot/left_heavybrows_talk_left_*.png`) - the numbers above are lighter than that and were looked at only as
+  the painted texture (`left_nadia_brow_paint_master_heavy_final.png`: the master's, the heavy try, the final). Defaults keep
+  everybody else's brows byte for byte (the colour formula is the old one at `col_grain` 1).
+- **Her smile read older**: the face shapes (`mh_face_shapes.py`, game.json `"face"`, read by `cook()` from the person's game
+  file - `make_mh_people.py` passes its own): `"gain"` multiplies `KEY_GAIN` for that person (Nadia: cheek squint x0.7,
+  smile x0.9, eye squint x0.85), `"soften"` evens out the moves of `SOFT_KEYS` (smile, cheek / eye squint, dimples, the
+  smile pairs) over the skin, welded across uv seams, keeping each unit's largest moves (the mouth's corners) - the cheek
+  rises as one soft mass instead of a crease (6 passes: folds evened by up to 4.4 / 5.3 mm at levels 0 / 1), `"turn_most"`
+  her skin normals' cap (14 degrees, everybody's 20). And her skin tile (`make_mh_people.py` "YOUNGER SKIN", game.json
+  `"skin_smooth"` 0.45): the head picture's fine relief x0.55 (the blurred form kept) and its roughness evened toward its mean
+  (0.67). Seen in a real talk (lip sync: "Hello stranger", the answer, "No worries..." - jaw and lips move, the smile is soft);
+  the brows in those pictures are the heavy try.
+- **Long sleeves** (`tools/character/garments/sew.py` "THE ELBOW STRAIGHTENED FOR THE DRAPE", pattern key `"straighten"`:
+  degrees of bend left; `fitted_shirt.json` variant `long` sets 4). The cast's arms are made bent 37 degrees: a long sleeve
+  laid round the arm's two lines and sewn under it was pulled across the inside of the bend and closed OVER the forearm. Now
+  the body's forearm (its own weights under `lowerarm_<s>`) is turned straight about the elbow in the bend's plane before the
+  drape - the joints, the colliders and what the cloth is sewn round follow - and the garment is taken back to the made pose by
+  its own weights at the end, the bend included (`pose()` blends the shoulder's and the elbow's turns per vertex; the arms-
+  hanging pass, `hang_fix`, works from the made pose and turns only the shoulders). Outfit `shirt_long` (wardrobe.json) on
+  Walter over his cargo trousers: drape 181 s; level 0 / 1 / 2 5 572 / 1 500 / 400 triangles; pose sheet (`$MADE/shirt_long/
+  sheet_c_walter.png`, `build/trshot/left_shirt_long_sheet.png`): the sleeve a tube to a cuff at the wrist in every pose;
+  vertices in the body made 28, hanging 54, up 54, sitting 69, bowing 80 (the rolled shirt's round-3 numbers); the cook's
+  clip rule passes (2 / 3 / 20 skin vertices in front at levels 0 / 1 / 2). Not seen in the game.
+- **Out of a high cab** (`car_out_high`): a new generated take, "a person sitting in the driver seat of a tall SUV turns on the
+  seat to the left, puts the left foot down onto the step and then onto the road, holds the door frame with the right hand,
+  steps down and closes the door" (`hy-motion/vibe_prompts/left_out_high.txt`, 3 prompts x seeds 11 / 23 / 37; chosen
+  `out_high_a_s23` frames 13 - 126: no wrist over the head at any frame - the old take had both over it 86 % of the time -, the
+  left foot down first, the right hand at the door frame's height, standing on the road at the end; the door is shut by the
+  plan's own `PushShut`, so the take's last turn back to the door is cut). Cooked through the same line (`fix_climb`: "a climb
+  down (its height made again) - moved +10.6 cm onto its ground"); the audit: score 28.0 -> 10.2, skate 55.7 -> 18.9 cm/s, no
+  "feet hardly ever on the ground" warning. `build/trshot/left_car_out_high_old_new.png` (`vibe_animbench sheet`, old above,
+  new below). Not seen in the game on a car.
+- **The bar group talker's elbow every few seconds** (`npc_world.cpp`, the talker's calm arm layer; `engine/loop_time.h`,
+  tests `[looptime]`). The talker plays the listening loop's arms over the talking clip at half weight on the CALLER's clock
+  (`layer_time`), and `clip_layer` does not fade a timed layer at its wrap - `grp_listen` is not made to loop, so at every
+  wrap the arms jumped from its last frame to its first (whatever the talking clip under it; with a glass in the hand through
+  the collarbone: the hold layer turns the arm from its parent's turn). Now the layer's place goes back and forth
+  (`looptime::back_and_forth`); `VIBE_TALK_LAYER_WRAP=1` as before. Seen before the fix in this round's run: body 282 (talker,
+  `grp_talk_b`) right elbow 832 / 1087 deg/s in two frames. NOT seen after (no run left). `engine/talk_calm.h` is not changed.
+- **The keeper's wrists in her counter** (`npc_world.cpp`, the limb guard's counter for style 12). `VIBE_LOG_BAR_HANDS` now
+  also prints the DRAWN wrists (her own joints after build_fit, the limb guard and the joint limits) and the counter's top -
+  the line before is the animator's pose on the canonical skeleton. Measured (top 1.08 m, its edge 0.21 m in front of her):
+  in `wk_mix` 9 of 178 wrist samples more than 2 cm past the edge lay under the top, 6 cm on average, 17 cm at most; `wk_slice`
+  keeps its hands in front of the edge. The guard's counter was a 6 cm board, and a wrist more than 5 cm under its underside is
+  taken as "a hand under a table" (`kTopFull` .. `kTopNone`) and left there. Now it is a block 0.30 m deep under the top, so a
+  hand past the edge comes up onto it (`kTop`); `VIBE_BAR_COUNTER_BOARD=1` as before. NOT seen after (no run left).
+- **Lesson**: `tools/dev/run.sh` starts the game again (up to four times) when the run leaves no picture - a run that ends
+  itself (`VIBE_TEST_TALK_SHOTS` closes the game after the talk) is started again: give such a run its own picture or run the
+  exe directly when runs are counted.

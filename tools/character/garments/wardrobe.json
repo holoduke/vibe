@@ -304,6 +304,43 @@
     "mi_body": 0.03,
     "$bottom": 0.03
    }
+  },
+  "shirt_long": {
+   "about": "The fitted shirt with long sleeves to the wrist and a 6 cm cuff (2026-12-10, agent left), over the wearer's own trousers. Draped with the elbow straightened (sew.py \"straighten\" in the pattern's variant), bent back by its weights.",
+   "weight": 1,
+   "own_weight": 1,
+   "keep": [
+    "_shs_",
+    "shoes",
+    "$bottom"
+   ],
+   "garments": [
+    {
+     "pattern": "fitted_shirt",
+     "variant": "long",
+     "print": "$print",
+     "kind": "top",
+     "palette": "$palette",
+     "over": [
+      "kit:$bottom"
+     ]
+    }
+   ],
+   "under": {
+    "mi_body": [
+     "made_",
+     "_shs_",
+     "shoes",
+     "$bottom"
+    ],
+    "$bottom": [
+     "fitted_shirt"
+    ]
+   },
+   "under_out": {
+    "mi_body": 0.03,
+    "$bottom": 0.03
+   }
   }
  },
  "wear": [
@@ -321,6 +358,17 @@
    "who": "walter",
    "raw": "c_walter",
    "outfit": "shirt_rolled",
+   "set": {
+    "bottom": "cargopants",
+    "print": "plain",
+    "palette": "shirt",
+    "tint": "0.35,0.42,0.55"
+   }
+  },
+  {
+   "who": "walter",
+   "raw": "c_walter",
+   "outfit": "shirt_long",
    "set": {
     "bottom": "cargopants",
     "print": "plain",

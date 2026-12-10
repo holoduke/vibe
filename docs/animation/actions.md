@@ -466,3 +466,13 @@ begins, -1 lower) - the cook then takes the ground from the end that stands on i
 the lower ankle's middle height over the take, and for a climb down makes the hips' height again on the curve the
 animator's warp has. The cook's log says "a climb up / down - moved ... onto its ground". A take that stays on one level
 needs nothing.
+
+## A new take for getting out of a high cab (2026-12-10, agent "left")
+`car_out_high` was the generator's "climbing down a ladder" (both hands over the head 86 % of the take). New prompts in
+`C:/Users/gillis/dev/hy-motion/vibe_prompts/left_out_high.txt` (out of the driver seat of a tall SUV, the left foot onto the
+step then the road, a hand on the door frame), seeds 11 / 23 / 37 -> `vibe_out_left`; chosen `out_high_a_s23`, cut to frames
+13 - 126 with `vibe_trim.sh` (the take's own door shut at the end left out - the plan shuts it, `PushShut`), copied to
+`hy_actions/car_out_high.bvh` (the old take is the master's until the owner takes the new one; the new one is kept with the
+round's assets). Cooked with the full line above: `fix_climb` still applies (the name), +10.6 cm onto its ground; audit score
+28.0 -> 10.2. Judge a take by its numbers first: a small FK script over the BVH (hips / head / wrists / ankles per 10 % of the
+take, how often a wrist is over the head) found the ladder takes at once.

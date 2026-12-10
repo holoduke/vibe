@@ -558,6 +558,7 @@ def main():
             out += below(c_.name)
         return out
     ARMS = {s_: set(below(f"upperarm_{s_}")) for s_ in ("l", "r")}
+    FORE = {s_: set(below(f"lowerarm_{s_}")) for s_ in ("l", "r")}      # (the forearm and the hand: "straighten" below)
     PAR = {b.name: (b.parent.name if b.parent else None) for b in arm_o.data.bones}
     d = mh_body.dump(raw, 0)
     Mx, worst = mh_body.align(d, fbx0)
@@ -601,21 +602,55 @@ def main():
         ang = max(now - math.radians(float(pat.get("arm_deg", 90.0))), 0.0) * (-1.0 if s_ == "l" else 1.0)
         ca, sa = math.cos(ang), math.sin(ang)
         POSE[s_] = (a, np.array([[ca, 0.0, -sa], [0.0, 1.0, 0.0], [sa, 0.0, ca]]))
+    # THE ELBOW STRAIGHTENED FOR THE DRAPE ("straighten": degrees of bend left at the elbow; 2026-12-10, agent "left"). The
+    # cast's arms are made bent ~35 degrees at the elbow: a long sleeve laid round the arm's two lines and sewn closed under
+    # it was pulled across the inside of the bend by its seam and closed OVER the forearm between the elbow and the cuff.
+    # With the forearm turned straight (about the elbow, in the plane of the bend, by the body's own weights) the sleeve is a
+    # tube round a straight arm; at the end the garment is taken back to the made pose by ITS weights, the bend included -
+    # as the game bends it.
+    ELB = {}
+    if pat.get("straighten") is not None:
+        for s_ in ("l", "r"):
+            a, b = np.array(J[f"upperarm_{s_}"]), np.array(J[f"lowerarm_{s_}"])
+            if f"hand_{s_}" not in J:
+                continue
+            h = np.array(J[f"hand_{s_}"])
+            u1, u2 = (b - a) / np.linalg.norm(b - a), (h - b) / np.linalg.norm(h - b)
+            ax = np.cross(u2, u1)
+            bend = math.atan2(float(np.linalg.norm(ax)), float(u1 @ u2))
+            ang = bend - math.radians(float(pat["straighten"]))
+            if ang <= 1e-3 or np.linalg.norm(ax) < 1e-6:
+                continue
+            k = ax / np.linalg.norm(ax)
+            Kx = np.array([[0.0, -k[2], k[1]], [k[2], 0.0, -k[0]], [-k[1], k[0], 0.0]])
+            ELB[s_] = (b, np.eye(3) + math.sin(ang) * Kx + (1.0 - math.cos(ang)) * (Kx @ Kx))
+            log(f"drape: elbow {s_} straightened from {math.degrees(bend):.0f} to {float(pat['straighten']):.0f} degrees")
+    ELB_ON = [True]
     def arm_w(names, W):
-        return {s_: W[:, [i for i, n_ in enumerate(names) if n_ in ARMS[s_]]].sum(1) for s_ in ("l", "r")}
+        out = {s_: W[:, [i for i, n_ in enumerate(names) if n_ in ARMS[s_]]].sum(1) for s_ in ("l", "r")}
+        out.update({s_ + "f": W[:, [i for i, n_ in enumerate(names) if n_ in FORE[s_]]].sum(1) for s_ in ("l", "r")})
+        return out
     def pose(P, w, back=False):
-        """Linear blend of the turn about each shoulder (w: {side: weight per point}); back: the made pose again."""
+        """Linear blend of the turn about each shoulder (w: {side: weight per point}) and, for the forearm's weights, of
+        the elbow's turn before it (ELB); back: the made pose again."""
         P = P.copy()
         for s_ in ("l", "r"):
             c_, R = POSE[s_]
             ws = np.clip(w[s_], 0.0, 1.0)[:, None, None]
+            t = (c_ - R @ c_)[None, :]
             Mm = (1.0 - ws) * np.eye(3) + ws * R
-            t = ws[:, :, 0] * (c_ - R @ c_)
-            m = ws[:, 0, 0] > 1e-6
+            tt = ws[:, :, 0] * t
+            if s_ in ELB and ELB_ON[0] and (s_ + "f") in w:
+                ce, Re = ELB[s_]
+                wf = np.minimum(np.clip(w[s_ + "f"], 0.0, 1.0), ws[:, 0, 0])[:, None, None]
+                RRe, tRe = R @ Re, R @ (ce - Re @ ce) + (c_ - R @ c_)
+                Mm = Mm + wf * (RRe - R)
+                tt = tt + wf[:, :, 0] * (tRe - t)
+            m = (ws[:, 0, 0] > 1e-6)
             if back:
-                P[m] = np.einsum("nij,nj->ni", np.linalg.inv(Mm[m]), P[m] - t[m])
+                P[m] = np.einsum("nij,nj->ni", np.linalg.inv(Mm[m]), P[m] - tt[m])
             else:
-                P[m] = np.einsum("nij,nj->ni", Mm[m], P[m]) + t[m]
+                P[m] = np.einsum("nij,nj->ni", Mm[m], P[m]) + tt[m]
         return P
     aw_ = arm_w(d["joints"], BW)
     M = measure(BP, is_arm, J, np.array([tuple(v.co) for v in head.data.vertices]), aw_["l"] + aw_["r"])
@@ -624,6 +659,10 @@ def main():
     body.data.vertices.foreach_set("co", BP.ravel()); body.data.update()
     for s_ in ("l", "r"):
         c_, R = POSE[s_]
+        if s_ in ELB:
+            ce, Re = ELB[s_]
+            for n_ in FORE[s_]:
+                J[n_] = tuple(Re @ (np.array(J[n_]) - ce) + ce)
         for n_ in ARMS[s_]:
             J[n_] = tuple(R @ (np.array(J[n_]) - c_) + c_)
     # ---- what the cloth collides with: the body, the garments under this one
@@ -1778,7 +1817,7 @@ def main():
             ang = max(now - math.radians(float(pat["hang_fix"])), 0.0) * (-1.0 if s_ == "l" else 1.0)
             ca, sa = math.cos(ang), math.sin(ang)
             HP[s_] = (a_, np.array([[ca, 0.0, -sa], [0.0, 1.0, 0.0], [sa, 0.0, ca]]))
-        keep_pose = dict(POSE); POSE.update(HP)
+        keep_pose = dict(POSE); POSE.update(HP); ELB_ON[0] = False      # (from the made pose: the shoulders' turn only)
         bh_ = pose(BP_made, aw_)
         th_ = BVHTree.FromPolygons([Vector(q_) for q_ in bh_], btris)
         G3 = pose(W3, gaw)
@@ -1799,7 +1838,7 @@ def main():
             sm_[laid_all & ~hit_] = 0.0           # (a collar, a strap, a patch stay as they were laid)
             G3 += sm_
         W3 = pose(G3, gaw, back=True)
-        POSE.clear(); POSE.update(keep_pose)
+        POSE.clear(); POSE.update(keep_pose); ELB_ON[0] = True
         if all(abs(POSE[s_][1][0, 2]) < 1e-9 for s_ in ("l", "r")):      # (draped as made: what is worn under it lies where it was)
             W3 = outside_over(W3, False)
         log(f"finish: arms hanging at {float(pat['hang_fix']):.0f} degrees: {n_in0} vertices were closer than {gap * 1000:.0f} mm to the body there, set outside it")

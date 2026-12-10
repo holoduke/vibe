@@ -39,6 +39,7 @@ namespace vibe { glm::vec3 places_origin_power(); }      // (power_station.cpp)
 #include "engine/audio.h"
 #include "engine/world_sound.h"
 #include "engine/glass_synth.h"
+#include "engine/loop_time.h"
 #include "engine/scream_synth.h"
 #include <filesystem>
 #include <glm/gtc/matrix_transform.hpp>
@@ -2589,7 +2590,15 @@ void VulkanEngine::npc_pose(float dt) {
                     //  would swing out to the talking loop's there)
                     const float ld = std::max(rtm0.clip(in.layer_clip).duration, 0.1f);
                     in.layer_weight = talkcalm::kTalkArmsCalm;
-                    in.layer_time = float(std::fmod(life_now * double(who.rate) + double(who.phase) * double(ld), double(ld)));
+                    // (2026-12-10, agent "left": BACK AND FORTH, not round. On the caller's clock the animator does not fade the
+                    //  layer at a wrap (clip_layer: `timed`), and grp_listen is not made to loop - at every wrap the listening
+                    //  loop's arms jumped from its last frame to its first at half weight: the talker's elbow 25 - 50 degrees in a
+                    //  frame or two, every loop of the layer (~4.6 s / rate), whatever the talking clip under it; with a glass in
+                    //  the hand the jump came through the collarbone (the hold layer turns the arm from the parent's turn). Played
+                    //  forward and then backward the layer's place never jumps. VIBE_TALK_LAYER_WRAP=1: as before, to compare)
+                    static const bool kWrap = std::getenv("VIBE_TALK_LAYER_WRAP") != nullptr;      // VIBE_TALK_LAYER_WRAP=1: the bar group talker's calm arm layer wraps from its end to its start (as before 2026-12-10, to compare)
+                    const double x = life_now * double(who.rate) + double(who.phase) * double(ld);
+                    in.layer_time = kWrap ? float(std::fmod(x, double(ld))) : float(looptime::back_and_forth(x, double(ld)));      // (engine/loop_time.h)
                 }
             }
         }
@@ -2893,9 +2902,17 @@ void VulkanEngine::npc_pose(float dt) {
             } else if (v.style == 12 && v.pose != npc::Pose::Sit) {
                 // the beach bar's keeper at her work (wk_mix, wk_slice: made without a counter - her wrists dipped 1 - 4 cm
                 // into its top; 2026-12-09): the counter's top from its inner edge (her spot's aim, beach.nav) on, as a top
+                // (2026-12-10, agent "left": the counter as a BLOCK 0.30 m deep under its top, not a 6 cm board. Measured with the
+                //  drawn joints (VIBE_LOG_BAR_HANDS "drawn wrists"): on her own body the clips' wrists come to 0.95 - 1.03 m at
+                //  0.21 - 0.29 m in front of her - at the edge, 5 - 13 cm under the 1.08 m top; the board's underside is at 1.02, so
+                //  the guard took those as "under the table" (kTopFull .. kTopNone) and let them be: the hands in the counter's
+                //  front. As a block, a hand past the edge and under the top comes UP onto it (kTop); a hand that hangs at her
+                //  side or works in front of the edge is not in it)
                 const float ahead = glm::dot(v.aim - v.pos, fwd), over = v.aim.y - v.pos.y;
+                static const bool kBoard = std::getenv("VIBE_BAR_COUNTER_BOARD") != nullptr;      // VIBE_BAR_COUNTER_BOARD=1: the bar keeper's counter is a 6 cm board for the limb guard, as before 2026-12-10 (to compare)
+                const float half_h = kBoard ? 0.03f : 0.15f;
                 if (ahead > 0.1f && ahead < 0.6f && over > 0.8f && over < 1.3f)
-                    to.box(lw, v.aim + fwd * 0.30f - up * 0.03f, glm::vec3(1.2f, 0.03f, 0.30f), right, up, -fwd, lb::kArms | lb::kTop);
+                    to.box(lw, v.aim + fwd * 0.30f - up * half_h, glm::vec3(1.2f, half_h, 0.30f), right, up, -fwd, lb::kArms | lb::kTop);
             } else if (loop_seat || (a.seated && !at_desk)) {
                 to.box(lw, v.pos - up * 0.05f, glm::vec3(0.19f, 0.025f, 0.19f), right, up, -fwd, lb::kLegs);     // (a chair's seat, under the thighs)
             }
@@ -3059,6 +3076,20 @@ void VulkanEngine::npc_pose(float dt) {
                                a.id, double(o.x), double(o.y), double(o.z), double(f.x), double(f.z),
                                r.in.action_clip >= 0 ? rtx.clip(r.in.action_clip).name.c_str() : "the plain stand", double(r.in.action_time),
                                double(W(j[0]).y - o.y), fw(W(j[0])), double(W(j[1]).y - o.y), fw(W(j[1])), double(W(j[2]).y - o.y), fw(W(j[2])), fw(W(j[3])), fw(W(j[4])));
+                    // (2026-12-10, agent "left": the line above is the ANIMATOR's pose - the clip on the canonical skeleton, before
+                    //  her own body's fit and the limb guard. What is DRAWN - her own joints after build_fit, the limb guard and the
+                    //  joint limits, as body_push_pose left them - and the counter's top as the guard has it)
+                    static const int kH[2] = { body_bone("LeftHand"), body_bone("RightHand") };
+                    if (kH[0] >= 0 && kH[1] >= 0 && size_t(std::max(kH[0], kH[1])) < body_Pb_.size() && a.palette >= 0) {
+                        const PersonLook L = people_look(a.person, a.dress);
+                        const glm::mat4 D = r.rf.model * glm::scale(glm::mat4(1.0f), glm::vec3(L.width, L.height, L.width));
+                        auto Wd = [&](int s) { return glm::vec3(D * glm::vec4(body_Pb_[size_t(kH[s])], 1.0f)); };
+                        const npc::View* vv = r.view >= 0 && size_t(r.view) < npc_views_.size() ? &npc_views_[size_t(r.view)] : nullptr;
+                        float top = -1.0f;
+                        for (int i = 0; i < r.lw.n; ++i) if (r.lw.touch[i] & anim::limb::kTop) top = vv ? vv->aim.y - o.y : -1.0f;
+                        log::infof("[bar-hands]   drawn wrists L %.3f up %.2f fwd, R %.3f up %.2f fwd; the counter's top %.3f up (%s; guard weight %.2f)",
+                                   double(Wd(0).y - o.y), fw(Wd(0)), double(Wd(1).y - o.y), fw(Wd(1)), double(top), top > 0.0f ? "a guard shape" : "no guard shape", double(r.lw.weight));
+                    }
                 }
             }
             // (VIBE_LOG_NPC: at the bar, where the clip had the wrists against the counter - in front of its edge, over its top - and how much the rest layer moved them)

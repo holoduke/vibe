@@ -69,6 +69,52 @@ LEVELS = {0: 3, 1: 5}
 PART_MESH = {0: ("head",), 7: ("teeth",), 6: ("eyeLeft", "eyeRight"), 8: ("eyelashes",)}
 BROW_PART = 5
 TURN_MOST = np.radians(20.0)     # (a unit turns a skin normal by 20 degrees at most - own_normal_deltas)
+# A PERSON'S OWN TUNING (2026-12-10, agent "left"; game.json "face": {...}, read by cook() from the person's game file).
+# The bartender's smile read older than she is: the smile's gain (x1.3) and the cheek squint's (x1.5) pushed the cheek up
+# into a deep fold beside the nose and the mouth, and the fold's vertices turned up to the 20-degree cap - a dark crease.
+#   "gain":   {unit: factor}  multiplies KEY_GAIN for this person (1: as everybody);
+#   "soften": passes          the units of SOFT_KEYS have their move evened out over the skin round each vertex, that many
+#                             passes (vertices welded across uv seams) - the cheek rises as one soft mass instead of a crease;
+#                             the largest moves (the mouth's corners, more than ~55 % of the unit's most) are kept as they are;
+#   "turn_most": degrees      the normal's cap for this person's skin (own_normal_deltas).
+SOFT_KEYS = ("mouthSmileLeft", "mouthSmileRight", "cheekSquintLeft", "cheekSquintRight", "eyeSquintLeft", "eyeSquintRight",
+             "mouthDimpleLeft", "mouthDimpleRight", "pair_smileL_stretchL", "pair_smileR_stretchR")
+
+
+def soften_deltas(tri, part, gp, keys, D, passes):
+    """Each unit of SOFT_KEYS: its skin deltas evened out with their welded neighbours' (half a step a pass), weighted so the
+    unit's largest moves stay. Returns how much the deepest fold (largest change of a delta) was evened, in mm."""
+    if passes <= 0:
+        return 0.0
+    _, w = np.unique(np.column_stack([part, np.round(gp * 1e5)]).astype(np.int64), axis=0, return_inverse=True)
+    w = w.reshape(-1)
+    nw = int(w.max()) + 1
+    tw = w[tri]
+    ea = np.concatenate([tw[:, 0], tw[:, 1], tw[:, 2]]); eb = np.concatenate([tw[:, 1], tw[:, 2], tw[:, 0]])
+    skin_w = np.zeros(nw, bool); skin_w[w[part == 0]] = True
+    keep = skin_w[ea] & skin_w[eb]
+    ea, eb = ea[keep], eb[keep]
+    deg = np.bincount(ea, minlength=nw) + np.bincount(eb, minlength=nw)
+    most = 0.0
+    for k in SOFT_KEYS:
+        if k not in keys:
+            continue
+        i = keys.index(k)
+        dw = np.zeros((nw, 3)); np.add.at(dw, w, D[i]); dw /= np.maximum(np.bincount(w, minlength=nw), 1)[:, None]
+        mag = np.linalg.norm(dw, axis=1)
+        if mag.max() < 1e-6:
+            continue
+        rel = mag / mag.max()
+        a = 0.5 * np.clip(1.0 - (rel - 0.35) / 0.20, 0.0, 1.0) * skin_w * (deg > 0)
+        d0 = dw.copy()
+        for _ in range(passes):
+            acc = np.zeros_like(dw); np.add.at(acc, ea, dw[eb]); np.add.at(acc, eb, dw[ea])
+            mean = acc / np.maximum(deg, 1)[:, None]
+            dw = dw + a[:, None] * (mean - dw)
+        most = max(most, float(np.linalg.norm(dw - d0, axis=1).max()))
+        sk = part == 0
+        D[i, sk] = dw[w[sk]]
+    return most * 1000.0
 EPS_P = 1e-4          # (model metres: a delta under 0.1 mm and a normal turn under ~0.6 degrees is left out: -24 % entries)
 EPS_N = 1e-2
 
@@ -265,7 +311,8 @@ def mouth_depth(q, dna, s, R, t):
 
 
 # ------------------------------------------------------------------ one level of one person
-def bake_level(q, dna, poses):
+def bake_level(q, dna, poses, tune=None):
+    tune = tune or {}
     v = q["v"]
     part = np.floor(v["uv"][:, 0] * 0.25).astype(int) - 16
     gp = v["p"].astype(np.float64)
@@ -349,11 +396,18 @@ def bake_level(q, dna, poses):
             D[:, bsel[s0:s0 + 1024]] = (D[:, skin[nn]] * w[None, :, :, None]).sum(2)
     for k, g in KEY_GAIN.items():          # (the units that read mild: stronger for everybody - KEY_GAIN; positions only)
         D[keys.index(k)] *= g
-    DN = own_normal_deltas(q["idx"], part, gp, gnu, keys, D, poses)
+    for k, g in (tune.get("gain") or {}).items():      # (the person's own: game.json "face" "gain")
+        if k in keys:
+            D[keys.index(k)] *= float(g)
+    if tune:
+        mm = soften_deltas(q["idx"], part, gp, keys, D, int(tune.get("soften", 0)))
+        log(f"  own face tuning: gains {tune.get('gain', {})}, soften {int(tune.get('soften', 0))} passes (a fold evened by up to {mm:.1f} mm), "
+            f"normal cap {float(tune.get('turn_most', np.degrees(TURN_MOST))):.0f} degrees")
+    DN = own_normal_deltas(q["idx"], part, gp, gnu, keys, D, poses, np.radians(float(tune.get("turn_most", np.degrees(TURN_MOST)))))
     return keys, D, DN, (s, R, t), worst, found
 
 
-def own_normal_deltas(tri, part, gp, gnu, keys, D, poses):
+def own_normal_deltas(tri, part, gp, gnu, keys, D, poses, turn_most=TURN_MOST):
     """THE NORMAL DELTAS FROM THE COOKED MESH ITSELF (2026-12-08, agent facen). Before, a normal was turned the way the rig's
     coarser mesh turns there and the delta multiplied by the unit's gain (brown blots at the cheeks in a laugh).
     Now per unit: the area-weighted vertex normals of the cooked triangles with the (gained) positions moved, against those
@@ -400,7 +454,7 @@ def own_normal_deltas(tri, part, gp, gnu, keys, D, poses):
             p0 = gp + sum(D[j] for j in under)
             n0, ok0 = normals(p0)
         n1, ok1 = normals(p0 + D[i])
-        dn = np.where((part == 0)[:, None], rotate_onto(n0, n1, gnu, TURN_MOST), rotate_onto(n0, n1, gnu)) - gnu
+        dn = np.where((part == 0)[:, None], rotate_onto(n0, n1, gnu, turn_most), rotate_onto(n0, n1, gnu)) - gnu
         dn[~(ok0 & ok1) | (part == BROW_PART)] = 0.0
         DN[i] = dn
     return DN
@@ -455,8 +509,12 @@ def write_cavity(q, path, c):
 
 
 # ------------------------------------------------------------------ one person
-def cook(raw, who, out=None, work=None):
+def cook(raw, who, out=None, work=None, game=None):
     out = out or os.path.join(REPO, "assets", "people_mh")
+    if game is None:                                   # (the person's game file beside the export: its "face" tuning)
+        gp_ = os.path.join(raw, "game.json")
+        game = json.load(open(gp_)) if os.path.exists(gp_) else {}
+    tune = game.get("face") or {}
     name = os.path.basename(raw.rstrip("/\\"))
     dna_path = os.path.join(raw, "dcc", name, "head.dna")
     mapping = os.path.join(os.path.dirname(raw.rstrip("/\\")), "_archetype", "arkit_mapping.json")
@@ -474,7 +532,7 @@ def cook(raw, who, out=None, work=None):
         if q["tail"]:
             log(f"{qpath}: {q['tail']} bytes after the indices - left as it is"); continue
         dna = run_bake(dna_path, lod, poses, work)
-        keys, D, DN, (s, R, t), worst, found = bake_level(q, dna, poses)
+        keys, D, DN, (s, R, t), worst, found = bake_level(q, dna, poses, tune)
         c = mouth_depth(q, dna, s, R, t)
         DN *= (1.0 + 4.0 * c)[None, :, None]          # (the normal is that long in the file: people_cavity)
         write_cavity(q, qpath, c)
