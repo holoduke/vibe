@@ -2289,10 +2289,12 @@ struct Commute::Impl {
             if (on_road && c.rr_cool <= 0.0f) {
                 RerouteSeen rs;
                 int head = -1;
-                for (int h = c.q_by, n = 0; h >= 0 && size_t(h) < cars.size() && h != k && n < 60; ++n) {
+                for (int h = c.q_by, n = 0, was = k; h >= 0 && size_t(h) < cars.size() && h != k && n < 60; ++n) {
                     const Car& o = cars[size_t(h)];
                     if (!o.present || o.v > 3.0f) break;
-                    ++rs.queue; head = h; h = o.q_by;
+                    ++rs.queue; head = h;
+                    if (o.q_by == was) break;      // (two that hold each other - tow_rule.h's mutual hold: counted once each, not thirty times round, which made the wait eight minutes and any detour worth it)
+                    was = h; h = o.q_by;
                 }
                 rs.stood = c.still_t; rs.slow = c.rr_slow; rs.tries = c.rr_n;
                 rs.patience = jam_patience(uint32_t(k) * 7919u + 13u);

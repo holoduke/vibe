@@ -4496,6 +4496,7 @@ void VulkanEngine::npc_taken_record(int agent, net::NpcCarTaken& t) const {
             if (const int k = dir_kind(c.car->dir); k == npc::kMuscle) { t.kind = uint8_t(npc::kSaloon); t.look = npc::car_look_muscle(t.look); }      // (a saloon on the wire, its look says which model)
             else if (k == npc::kJeep) { t.kind = uint8_t(npc::kSuv); t.look = npc::car_look_jeep(t.look); }      // (2026-12-05: an SUV on the wire, its look says the jeep)
             else if (k == npc::kTow) { t.kind = uint8_t(npc::kTruck); t.look = npc::kTowLook; }                   // (a truck on the wire, the recovery trucks' livery)
+            else if (k == npc::kPoliceCar) t.kind = uint8_t(npc::kSaloon);      // (the police model is shown only, no kind of the wire - taken_is_sane refused the record and a towed police wreck "could not be made"; the paint's flag says police)
             else if (k >= 0) {
                 t.kind = uint8_t(k);
                 if (k == npc::kSaloon && npc::car_show_kind(t.look) == npc::kMuscle) t.look = uint8_t(t.look % npc::kCarKinds);
