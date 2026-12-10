@@ -12087,3 +12087,42 @@ clothes, nobody at the hospital, a pad technician in a T-shirt - and people near
 - **Open**: the technicians' and the staff's outfits are recolours, not garments of their own (no polo, no coverall, no name
   badge); four staff faces, five technicians; the hospital's staff stand outside only; the bob
   hair's inner cards show under the chin from below (a card set made for strands).
+
+## People's light, round three: the same hair in sun and shade, shade beside sunlit ground, the edge down the nose, eyes (2026-12-10, agent "plight3")
+
+Measured first, with a false-colour ruler in `deferred_lighting.frag` swapped in by hot reload during one run (flat light and
+bounce against the sun's light): in the open 5 - 10 % each; under the beach bar's roof 2 - 5 % each; on a face under a parasol
+10 % together. People got what the furniture beside them got - the closed-room rule (`open_k`) was 1 everywhere under these
+roofs, the fine occlusion near 1, and leaving people out of the irradiance cache cost nothing. The picture's contrast does the
+rest: 10 % of the sun on skin of albedo 0.2 comes out near black beside shaded sand (albedo 0.6, lit by the ground's own path).
+
+- **Openness for people** (`deferred_lighting.frag` PEOPLE-11): a person's `sky_vis` was the share of its bounce rays that end
+  in the sky; under a parasol or a roof on posts most rays that miss the roof land on sunlit ground, counted as closed, so the
+  flat light was cut as in a room. A hit now counts by its brightness against a quarter of the sun's (`lit_hits`); the step to
+  "open" is at 0.45 for people. And PEOPLE-11b: where a person's place is open the traced bounce is taken in full instead of at
+  the bounce strength (0.3 as shipped) - the flat light that makes up for the thin bounce elsewhere is small by design where
+  the sky is hidden. By day only (`people_day_k`: at night all of it is off and the numbers are as before). Measured in the
+  picture: a face under a parasol x 2.9, the shirt x 2.7. RULE: a new measure of "how enclosed" for people goes through
+  `sky_vis` in the bounce loop, not through a second probe. Not done: the same for things (a chair under a parasol keeps the
+  sky-only measure, through the irradiance cache), and the parts of a person drawn as material 1 (brow cards, teeth).
+- **Hair** (`people_light.glsl` THE SAME HAIR IN SUN AND SHADE): in shade hair is its colour x the place's light; in the sun
+  every term was paler than its colour (white R lobe over half the crown, TT in the colour's square root, scattering in
+  colour ^ 0.75). Now TT is the colour per crossing, the scattering the colour itself (`kPeopleHairScatter` 0.6), TRT stays
+  colour ^ 0.8, and R is 0.6 of the width at a third of a lone fibre's share (`kHairRWidth`, `kHairRShare`). A hair tile's
+  colour is the colour the hair is to HAVE - RULE for new hair terms: they come out in `base`, not in a root of it.
+- **The edge down the nose** (`dl_vis.glsl` THE HARD EDGE DOWN THE NOSE; the lamps: `skin_band` in `deferred_lighting.frag`):
+  skin asked "does the light reach the person" up to N.L 0.04 and "from the skin" above it; grazing rays from the skin meet the
+  coarse traced copy's facets while the wrapped diffuse is still at 0.2 - 0.45: a ruled line. Between 0.04 and 0.32 the
+  question is picked per pixel and frame. No extra ray. Not changed: `light_vis_pick.comp` (the reuse pick's visibility) and
+  `lamp_shadow_dn.comp`, which leaves people out.
+- **Eyes** (PEOPLE-12): the eye's ambient took the socket's occlusion squared; it counts once, never under 0.55, and the
+  catch-light follows the brighter of the flat light and the bounce.
+- **Review of two edits in `people.glsl`**: the brow cards' colour by the hair's (x 1.9 dark .. x 0.85 fair) rises with the
+  hair's colour and touches no specular or guide (material 1) - kept; it was tuned against hair drawn above its colour, and
+  with hair now at its colour dark brows are 1.9 x the hair in the same light (looked right on the hero and the bartender).
+  The skin lift (x 2.2 at luminance 0.02, none from 0.12) was not monotonic on its smoothstep - 0.08 .. 0.11 all came out
+  0.113 - and is now `1 + 1.2 (1 - t)^1.5`: same ends, slope never under 0.3. It changes the colour only; specular, roughness
+  and normal are untouched, and the lighting pass and the denoiser's guides read the same lifted colour from the G-buffer.
+- Cost: none measured apart from this (no ray added; a few multiplies on people's pixels). Pictures: `build/trshot/plight_before_v*.png`
+  against `plight_after_v*.png` (0 hero in the sun from behind, 1 his face, 2 / 3 under a parasol, 5 a sunbed under a
+  parasol, 7 the bartender), `plight_talk_*.png`.

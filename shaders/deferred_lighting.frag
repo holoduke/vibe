@@ -1013,6 +1013,7 @@ void dl_main() {
     vec3 gi_indirect = vec3(0.0);
     float sky_vis = 1.0;
     float open_k = 1.0;        // (how much of the flat ambient this pixel gets: "A CLOSED ROOM IS DARK" below)
+    float people_day_k = clamp(2.0 * dot(scene.sun_color.rgb, vec3(0.2126, 0.7152, 0.0722)) * scene.sun_color.a, 0.0, 1.0);      // (PEOPLE-11: 1 by day, 0 at night)
     vec3  gi_inj = vec3(0.0);  // (the bounce rays' flat-ambient share, gated: kept apart so the radiance cache does not hold it)
     float gi_w = 0.0;          // (gi_strength where bounce light is traced, else 0)
     int N_gi = max(0, scene.rt_flags2.x);
@@ -1089,6 +1090,18 @@ void dl_main() {
         vec3 ro    = wp_safe + Ng * (bark && cam_dist < 60.0 ? 0.08 + cam_dist * 0.005 : foliage ? 0.4 : 0.02);
         float gi_radius = max(8.0, scene.rt_params2.y);
         int sky_hits = 0;
+        // PEOPLE-11 (2026-12-10, "people are near black under a parasol"): what a person's pixel knows of how open its place is
+        // was the share of its rays that end in the SKY. Under a parasol or a roof on posts most rays that miss the roof land on
+        // sunlit sand or a sunlit deck a few metres off - counted as "closed", so the flat light of the place (the sky's fill and
+        // the ground's) was cut as in a room and the form shading (PEOPLE-1) took it for one. Measured against the sun's light:
+        // the flat light and the bounce 5 - 10 % each in the open, 2 - 5 % each under the beach bar's roof, 10 % together on a
+        // face under a parasol. A ray that ends on something as bright as sunlit ground is as open as one that ends in the sky:
+        // `lit_hits` counts each hit by its brightness against a quarter of the sun's (sand in the sun: 1; a shaded wall, a
+        // lamp-lit ceiling: ~0). For people's pixels only - they trace their own ray every frame; the places' cells (the
+        // irradiance cache) keep the sky's share as it was - and by day only (`people_day`: at night all of PEOPLE-11 is off).
+        float lit_hits = 0.0;
+        float people_day = people_day_k;
+        float lit_thr = max(0.25 * dot(scene.sun_color.rgb, vec3(0.2126, 0.7152, 0.0722)) * scene.sun_color.a, 0.05);
         // Frame-cycled seed offset: the temporal accumulator below needs
         // DIFFERENT ray directions every frame to converge to the true
         // irradiance — a frame-stable seed would just freeze the grain.
@@ -1169,6 +1182,7 @@ void dl_main() {
                 lp_screen_march(ro, dir, clamp(cam_dist * 0.25, 1.0, 8.0),
                                 hash12(gl_FragCoord.xy + fseed + vec2(i * 13.0, 211.0)), sm_rad)) {
                 gi_indirect += sm_rad;
+                lit_hits += clamp(dot(sm_rad, vec3(0.2126, 0.7152, 0.0722)) / lit_thr, 0.0, 1.0);
             } else
             if (closest_hit_m(ro, dir, gi_radius, 0x04u, t)) {
                 vec3 hit_pos = ro + dir * t;
@@ -1181,6 +1195,7 @@ void dl_main() {
                     // Radiance cache hit: real surface colour + all
                     // bounces, no shadow / second-bounce rays needed.
                     gi_indirect += rc_rad;
+                    lit_hits += clamp(dot(rc_rad, vec3(0.2126, 0.7152, 0.0722)) / lit_thr, 0.0, 1.0);
                 } else if (!skip_gi_inner) {
                     // Sun-shadow at the hit point: one any-hit ray; if
                     // clear, hit gets sun + ambient; otherwise just
@@ -1303,6 +1318,7 @@ void dl_main() {
                     if (gi_leaf1 && cam_dist < 40.0)
                         hit_light += 0.1 * scene.sky_color.rgb;      // (its flat-ambient half: see hit_light)
                     gi_indirect += hit_alb * hit_light;
+                    lit_hits += clamp(dot(hit_alb * hit_light, vec3(0.2126, 0.7152, 0.0722)) / lit_thr, 0.0, 1.0);
                 }
             } else {
                 // Miss → sky. Use sky_color tinted by direction.up so
@@ -1318,6 +1334,7 @@ void dl_main() {
         gi_indirect /= float(taken_gi);
         }
         float sv_raw = float(sky_hits) / float(taken_gi);
+        if (person && ic_trace) sv_raw = min((float(sky_hits) + lit_hits * people_day) / float(taken_gi), 1.0);      // (PEOPLE-11, above)
         if (ic_on && ic_trace) ic_store(world_pos, N, ic_ra, gi_indirect, sv_raw);
         if (ic_hit) { gi_indirect = ic_irr; sv_raw = ic_sv; }
         // (under Ray Reconstruction the cell's value goes out as it is - it is settled already,
@@ -1626,7 +1643,13 @@ void dl_main() {
             float o_ratio = dot(gi_indirect, kLumO) / max(dot(scene.sky_color.rgb, kLumO), 1e-6);
             open_k = smoothstep(0.0, 1.0, log2(max(o_ratio, 1e-8) / kOpenLo) / log2(kOpenHi / kOpenLo));      // (on a log scale: a doorway's little light already counts)
         }
-        gi_indirect *= gi_strength;
+        // PEOPLE-11b: THE BOUNCE ON PEOPLE. The bounce strength (0.3 as shipped) thins the traced bounce for every surface and the
+        // flat light of the place makes up for it - but in shade beside sunlit ground the flat part is small by design (the sky
+        // is hidden) and the thinned bounce is most of what there is: measured under a beach parasol, 10 % of the sun's light
+        // on skin where the sand's bounce and the sky from the sides bring about twice that - with the picture's contrast, a
+        // face near black beside shaded sand that reads well. A person's pixels take the bounce in full where their
+        // place is open (the openness above: sky and sunlit hits), as set where it is not (a room keeps its look).
+        gi_indirect *= person ? mix(gi_strength, 1.0, smoothstep(0.0, 0.5, sky_vis) * people_day) : gi_strength;
         gi_w = gi_strength;      // (the flat share, gi_inj, is added below once the ambient is known)
         // sky_vis was assigned the ACCUMULATED value inside the temporal
         // block above; never consume the raw per-frame ray count here.
@@ -1711,7 +1734,8 @@ void dl_main() {
     // 0.70 upper edge (was 0.60) + lower 0.06 floor: partially enclosed
     // areas (corners, doorways, under-arches) read noticeably darker
     // while open ground keeps full sky ambient.
-    float sky_factor   = mix(0.06, 1.0, smoothstep(0.0, 0.7, sky_vis));
+    // (a person by day: sky_vis is the openness of PEOPLE-11 - a third of the rays open is an open-sided shelter, not a room)
+    float sky_factor   = mix(0.06, 1.0, smoothstep(0.0, person ? mix(0.7, 0.45, people_day_k) : 0.7, sky_vis));
     // Non-terrain receivers attenuate the ground term too (else interior
     // brick reads as bright as exterior), but with a 0.25 floor so we
     // never collapse to true black.
