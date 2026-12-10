@@ -57,6 +57,8 @@
 
 namespace vibe {
 
+const void* tow_yard_truck();      // (jeep.cpp: the tow yard's own recovery truck, a players' car; nullptr: none)
+
 const std::vector<CraterRec>& crater_list_home();       // (security_world.cpp)
 npc::VehicleSpace* vspace_ptr();                        // (vehicle_space_world.cpp)
 
@@ -678,18 +680,19 @@ void VulkanEngine::works_place() {
                 build_mesh_part_blas(made);
                 for (auto& g : made) jeep_owned_.push_back(g);
                 W.tow_bed_n = bed.size(); W.tow_per = made.size(); W.tow_first = jeep_draw_.size();
-                for (int i = 0; i < W_::kTows; ++i)
+                for (int i = 0; i < W_::kTows + 1; ++i)      // (+ 1: the tow yard's own truck, a players' car - jeep.cpp tow_yard_truck)
                     for (size_t p = 0; p < W.tow_per; ++p) { CastleMeshGpu g = made[p]; g.xf = g.xf_prev = away; g.bmin = g.bmax = kAway; jeep_draw_.push_back(g); }
             }
         }
-        for (int i = 0; W.tow_per > 0 && i < W_::kTows; ++i) {
+        for (int i = 0; W.tow_per > 0 && i < W_::kTows + 1; ++i) {
             CastleMeshGpu* g0 = &jeep_draw_[W.tow_first + size_t(i) * W.tow_per];
             const JeepState* J = nullptr;
             const W_::Tow* T = globe::current().home && size_t(i) < W.tows.size() && !W.tows[size_t(i)].car.gone ? &W.tows[size_t(i)] : nullptr;
             if (T) for (const NpcCar& nc : npc_cars_) if (nc.agent == int(W.tow_view0) + 2 * i && nc.car && nc.car->posed) { J = nc.car; break; }
+            if (i == W_::kTows) { T = nullptr; J = static_cast<const JeepState*>(tow_yard_truck()); if (J && !J->posed) J = nullptr; }      // (the yard's: its deck level, its bar dark)
             glm::mat4 bedX = away, barX = away;
             if (J) {
-                const W_::BedPose B = W_::tow_bed(T->bed);
+                const W_::BedPose B = W_::tow_bed(T ? T->bed : 0.0f);
                 bedX = J->st.body * glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, B.tail_h, -B.tail_along)) * glm::rotate(glm::mat4(1.0f), B.slope, glm::vec3(1.0f, 0.0f, 0.0f));
                 float top = 2.2f;
                 for (const auto& b : J->boxes) top = std::max(top, b.center.y + b.half_extents.y);

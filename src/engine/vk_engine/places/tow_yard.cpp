@@ -52,13 +52,14 @@ void hud_notice(const char* text, float seconds);      // (ui/ui_gamehud.cpp)
 namespace {
 constexpr uint32_t kPlayersWreck = 0x40000000u;         // a wreck id that is a players' car (+ its number); NPC wrecks are their view + 1
 constexpr const char* kId = "tow_yard";
-const glm::vec3 kAtFallback(1524.0f, 53.0f, 2043.0f);   // (tow_yard.places `at`: used only when the level has no such place)
+const glm::vec3 kAtFallback(1524.0f, 53.3f, 2054.0f);   // (tow_yard.places `at`: used only when the level has no such place)
 
 struct Yard {
     bool tried = false, ok = false;
     glm::vec3 base{0.0f};
     std::vector<glm::vec4> bays;        // where a towed car stands (world), and its yaw (forward = (sin yaw, -cos yaw))
     glm::vec4 gate{0.0f};               // where one stands when every bay is taken
+    glm::vec4 truck{0.0f};              // where the yard's own recovery truck is parked (the sidecar's `towtruck`; all 0: none)
     std::vector<float> left;            // per players' car: the clock of tow_left_clock
     struct Kept { uint32_t wreck = 0; net::NpcCarTaken t; };
     std::vector<Kept> kept;             // NPC cars on a truck's bed, on their way to the yard
@@ -87,10 +88,20 @@ static bool yard_load() {
         glm::vec3 p; float yaw = 0.0f;
         if (std::sscanf(ln.c_str(), "towbay %f %f %f %f", &p.x, &p.y, &p.z, &yaw) == 4) Y.bays.push_back(glm::vec4(Y.base + p, yaw));
         else if (std::sscanf(ln.c_str(), "towgate %f %f %f %f", &p.x, &p.y, &p.z, &yaw) == 4) Y.gate = glm::vec4(Y.base + p, yaw);
+        else if (std::sscanf(ln.c_str(), "towtruck %f %f %f %f", &p.x, &p.y, &p.z, &yaw) == 4) Y.truck = glm::vec4(Y.base + p, yaw);
     }
     Y.ok = !Y.bays.empty();
     log::infof("[tow] the tow yard at (%.0f, %.0f): %zu bays", double(Y.base.x), double(Y.base.z), Y.bays.size());
     return Y.ok;
+}
+
+// THE YARD'S OWN RECOVERY TRUCK (2026-12-10; the owner: "the yard is completely empty ... a tow truck parked there"): where
+// it is parked - the sidecar's `towtruck x y z yaw` (forward = (sin yaw, -cos yaw)). A players' car made by init_jeep
+// (jeep.cpp), with its deck drawn by works_world.cpp; false: the level or the package has no such place.
+bool tow_yard_truck_spot(glm::vec3& pos, float& yaw) {
+    if (!yard_load() || yard().truck == glm::vec4(0.0f)) return false;
+    pos = glm::vec3(yard().truck); yaw = yard().truck.w;
+    return true;
 }
 
 // WHERE A TOWED CAR IS STOOD (the 2026-12-10 review; NO GHOSTING). A bay counted as taken only with a car's middle

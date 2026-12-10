@@ -338,6 +338,10 @@ static void* g_roller_model = nullptr;
 static void* g_police_model = nullptr;
 #define POLICE_MODEL (static_cast<JeepState*>(g_police_model))
 static std::vector<std::pair<const void*, glm::vec3>> g_spot_cars;
+// (2026-12-10: the tow yard's own recovery truck - a players' car; works_world.cpp draws its deck on it)
+static const void* g_yard_truck = nullptr;
+const void* tow_yard_truck() { return g_yard_truck; }
+bool tow_yard_truck_spot(glm::vec3& pos, float& yaw);      // (places/tow_yard.cpp: where it is parked)
 // The hill track as a test drive's route (VIBE_TEST_DRIVE=hill): its points, w = the speed to hold there (8 m/s, 5 in its tight bends).
 static bool hill_route(std::vector<glm::vec4>& route) {
     const int li = highway::hill_track_line();
@@ -604,6 +608,13 @@ void VulkanEngine::init_jeep() {
         t.downforce = 0.10f; t.drag = 0.58f;
     };
     add("assets/ambulance", { 0.86f, 0.86f, 0.84f }, van, -1.0f);       // (2026-12-01: the hospital's - npc/medic.h; the van with its kit, it drives like one)
+    // (2026-12-10, the owner: "the hospital has no vehicles (no ambulance parked)" - the service's ten stand in their shed
+    //  behind the building. This one, the players', stood in the launch site's car park: it stands before the emergency
+    //  wing now, beside the island, clear of the ambulances' ways - hospital.col `in` / `stop` / `out`.)
+    if (!jeep_all_.empty() && jeep_all_.back()->dir == "assets/ambulance" && places::home().find("hospital")) {
+        const glm::vec3 at = places::home().origin("hospital", glm::vec3(1799.0f, 66.0f, 3960.0f));
+        g_spot_cars.push_back({ jeep_all_.back(), glm::vec3(at.x + 38.6f, at.z - 16.5f, 3.14159265f) });      // (nose south, toward the way in)
+    }
     // (2026-12-01: the quarry's tipper - npc/quarry.h; the truck's cab and chassis with a tipper body, a slow-revving
     //  straight-six diesel - its sound the bus's, 600 - 2800 rpm - and a long box, heavier than the truck)
     add("assets/tipper", { 0.85f, 0.40f, 0.05f }, [&](PhysicsWorld::VehicleDesc& t) {
@@ -709,13 +720,14 @@ void VulkanEngine::init_jeep() {
     // truck's cab and chassis with a tilting flatbed (drawn by works_world.cpp works_place), a winch behind the cab.
     // Loaded and tuned with the others, then taken out of the players' cars as the bus is (below): only the NPC
     // pool's copies and a taken one are drawn. Drives as the truck, heavier.
-    add("assets/towtruck", { 0.86f, 0.62f, 0.05f }, [&](PhysicsWorld::VehicleDesc& t) {
+    const std::function<void(PhysicsWorld::VehicleDesc&)> tow_tune = [&](PhysicsWorld::VehicleDesc& t) {
         truck(t);
         t.mass = 6200.0f; t.front_drive = 0.0f;
         t.gears = { 6.80f, 4.20f, 2.70f, 1.80f, 1.30f, 1.00f };
         t.engine_torque = 1300.0f; t.engine_max_rpm = 3000.0f; t.engine_idle_rpm = 650.0f; t.final_drive = 5.2f;
         t.torque_peak = 0.45f; t.shift_time = 0.7f;
-    }, -1.0f, -6);
+    };
+    add("assets/towtruck", { 0.86f, 0.62f, 0.05f }, tow_tune, -1.0f, -6);
     // THE POLICE CAR (2026-12-10; tools/police/make_police.py -> assets/police): the saloon in a patrol car's livery - white,
     // a yellow-and-navy check band, POLICE on the flanks, bonnet and boot (the officers' uniform: people.glsl). Taken out of
     // the players' cars as the recovery truck (below): every police car of the NPC world is drawn with it (npc_cars_place).
@@ -807,6 +819,21 @@ void VulkanEngine::init_jeep() {
             add(p.dir, p.paint, hatch ? std::function<void(PhysicsWorld::VehicleDesc&)>(hatchback) : est ? std::function<void(PhysicsWorld::VehicleDesc&)>(estate) : std::function<void(PhysicsWorld::VehicleDesc&)>(saloon), -1.0f);
             if (jeep_all_.size() > before)
                 g_spot_cars.push_back({ jeep_all_.back(), glm::vec3(at.x + spotting::kBays[p.bay].x, at.z + spotting::kBays[p.bay].y, -spotting::kBayYaw) });      // (a car's yaw turns the other way: east is -pi/2)
+        }
+    }
+    // THE TOW YARD'S OWN RECOVERY TRUCK (2026-12-10; the owner: "the yard is completely empty ... a tow truck parked there"):
+    // a players' car of the recovery trucks' kind, parked inside the yard's fence (tow_yard.col `towtruck`) - enterable,
+    // driven, solid, sent over the network as every players' car is; its deck is drawn by works_world.cpp (works_place).
+    // After every other car: the ones before keep their numbers; the FIRST truck of this kind stays the NPC pool's model.
+    {
+        glm::vec3 pos; float heading = 0.0f;
+        if (tow_yard_truck_spot(pos, heading)) {
+            const size_t before = jeep_all_.size();
+            add("assets/towtruck", { 0.86f, 0.62f, 0.05f }, tow_tune, -1.0f, -6);
+            if (jeep_all_.size() > before) {
+                g_yard_truck = jeep_all_.back();
+                g_spot_cars.push_back({ jeep_all_.back(), glm::vec3(pos.x, pos.z, -heading) });      // (a car's yaw turns the other way)
+            }
         }
     }
     g_mesh_file_cache_on = false; g_mesh_file_cache.clear(); g_body_cut_cache.clear();
@@ -1400,7 +1427,7 @@ void VulkanEngine::destroy_jeep() {
     for (JeepState* c : jeep_all_) delete c;
     delete TOW_MODEL; g_tow_model = nullptr;
     delete POLICE_MODEL; g_police_model = nullptr;
-    delete ROLLER_MODEL; g_roller_model = nullptr; g_spot_cars.clear();
+    delete ROLLER_MODEL; g_roller_model = nullptr; g_spot_cars.clear(); g_yard_truck = nullptr;
     if (audio_) for (auto& kv : car_voices_) world_sound_->engine_stop(kv.second);
     if (audio_) for (auto& kv : g_roll) world_sound_->source_stop(kv.second);
     g_roll.clear();

@@ -1,20 +1,26 @@
 # The level-file blocks of the place package `tow_yard` (engine/world_places.h; home coordinates): a gravel yard on a
 # small terrace south of the road works depot's access road, west of the depot's gate (tools/towyard/make_towyard.pl).
+# 2026-12-10: it stood 3 m from the road at 53.0 m, where the road is 0.1 - 1.7 m higher: the road's bank lay in the
+# yard's north-west corner, the drive 0.8 m under the road. Now 17 m from the road's middle (its bank ends 16.4 m out),
+# level at 53.3 m - the road's height at the gate, which is at the yard's east end - with a drive between.
 place tow_yard
   order 250
-  shape rect 1510 2031 1538 2055
+  shape rect 1510 2042 1538 2066
+  shape rect 1528 2030 1538 2044      # the drive from the gate to the road (the road's own ground wins near it)
   clear rocks 6
   clear props 4
   clear trees 6
-  at 1524 53.0 2043
+  at 1524 53.3 2054
   tag roadside
-  ground flat 53.0 blend 14
+  ground flat 53.3 blend 14
   woods 4 16
 
-# ... and under its gravel the ground lies 40 cm lower (no grass or clods through it)
+# ... and under its gravel the ground lies 40 cm lower (no grass or clods through it). The drive's rectangle runs 2 m
+# into the yard's: the sink fades out inside EACH rectangle's own edge, two that only touch leave a band between them.
 place tow_yard_paving
   order 260
-  shape rect 1510.4 2031.4 1537.6 2054.6
+  shape rect 1510.4 2042.4 1537.6 2065.6
+  shape rect 1528.4 2030 1537.6 2044.4
   tag roadside
   tag paving
   ground sink 0.40 feather -0.8 -0.3
