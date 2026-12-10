@@ -8,6 +8,7 @@
 #include "anim/inertializer.h"
 #include "anim/arm_swivel.h"
 #include "anim/shoulder_girdle.h"
+#include "engine/lying_pose.h"
 #include <glm/gtc/matrix_transform.hpp>
 #include "fixtures.h"
 #include "game/player.h"
@@ -1898,6 +1899,51 @@ TEST_CASE("real asset: lying down the legs are out as far as the body's own legs
         INFO("heels given " << heel_at << " m out: hip to ankle " << glm::length(F - H) << " m of a leg of " << len << " m");
         CHECK(std::abs(glm::length(F - H) / len - 0.965f) < 0.02f);
     }
+}
+
+// LYING, THE HANDS HAVE A LIE (2026-12-10, the owner: "people on beach chairs are lying, but some have their hands half
+// in the air"; engine/lying_pose.h, CharacterAnimationInput::seat_fingers_* / seat_palm_*). Without one a hand pointed
+// "forward and a little down" in the model's space - on a body tipped back to lie, fingers 21 (sunbed) to 49 (towel)
+// degrees up into the air.
+TEST_CASE("real asset: lying down a hand lies flat - fingers along what it is given, palm on it", "[anim][animator][asset][life][lying]") {
+    AnimationSet set;
+    if (!load_real(set)) return;
+    const Rig& rig = set.runtime->rig();
+    const int hands[2] = { rig[Role::LeftHand], rig[Role::RightHand] };
+    REQUIRE((hands[0] >= 0 && hands[1] >= 0 && set.hand[0].ok && set.hand[1].ok));
+    const glm::vec3 pos(0.0f), fwd(0.0f, 0.0f, -1.0f), right(1.0f, 0.0f, 0.0f);
+    for (int towel = 0; towel < 2; ++towel)
+        for (int belly = 0; belly < 2; ++belly)
+            for (int rest = 0; rest < 2; ++rest) {
+                const vibe::lying::Pose lp = vibe::lying::pose(pos, fwd, right, towel != 0, belly != 0, 0.0f, rest != 0);
+                const glm::mat4 M = lp.hip * glm::translate(glm::mat4(1.0f), -set.runtime->skeleton().rest_pos[size_t(rig[Role::Hips])]), Mi = glm::inverse(M);
+                auto pt = [&](glm::vec3 p) { return glm::vec3(Mi * glm::vec4(p, 1.0f)); };
+                CharacterAnimator a(set);
+                CharacterAnimationInput in;
+                in.dt = 1.0f / 60.0f;
+                in.seated = true; in.held = HeldItem::None;
+                in.individuality = 1.0f; in.life_on_clip = true;
+                in.seat_legs = 1.0f; in.seat_back = lp.back; in.seat_feet = true;
+                in.seat_hand_l = pt(lp.hand[0]); in.seat_hand_r = pt(lp.hand[1]);
+                in.seat_heel_l = pt(lp.heel[0]); in.seat_ball_l = pt(lp.ball[0]);
+                in.seat_heel_r = pt(lp.heel[1]); in.seat_ball_r = pt(lp.ball[1]);
+                in.seat_lie_l = lp.lie[0]; in.seat_lie_r = lp.lie[1];
+                in.seat_fingers_l = glm::mat3(Mi) * lp.fingers[0]; in.seat_fingers_r = glm::mat3(Mi) * lp.fingers[1];
+                in.seat_palm_l = glm::mat3(Mi) * lp.palm[0]; in.seat_palm_r = glm::mat3(Mi) * lp.palm[1];
+                for (int i = 0; i < 90; ++i) a.update(in);
+                REQUIRE(pose_is_valid(a.model()));
+                for (int s = 0; s < 2; ++s) {
+                    const glm::mat3 Rw = glm::mat3(M) * glm::mat3(a.model()[size_t(hands[s])]);
+                    const glm::vec3 fingers = glm::normalize(Rw * set.hand[s].a0), palm = glm::normalize(Rw * set.hand[s].n0);
+                    const float up_deg = glm::degrees(std::asin(glm::clamp(fingers.y, -1.0f, 1.0f)));
+                    INFO((towel ? "towel" : "sunbed") << (belly ? ", belly" : ", beside the hips") << (rest ? ", resting" : ", as before") << ", hand " << s << ": fingers " << up_deg << " degrees up from level");
+                    if (!rest) { CHECK(up_deg > 15.0f); continue; }      // (what was wrong: the hand stood up into the air)
+                    CHECK(glm::dot(fingers, lp.fingers[s]) > 0.99f);
+                    CHECK(glm::dot(palm, lp.palm[s]) > 0.99f);
+                    if (!belly) CHECK(std::abs(up_deg) < 3.0f);          // (beside the hips: flat on the mattress)
+                    CHECK(palm.y < -0.5f);                               // (the palm on what is under it, never up)
+                }
+            }
 }
 
 // THE SUPPORT HAND GRIPS THE FORE-END (2026-12-10, agent "grip3"; the owner: "the hand is not holding the gun properly").

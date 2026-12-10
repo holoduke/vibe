@@ -14,12 +14,14 @@
 #include "engine/vk_engine/server_world.h"
 #include "engine/vk_engine/state/multiplayer.h"
 #include "engine/highway.h"
+#include "engine/lying_pose.h"
 #include "engine/platform_carry.h"
 #include "engine/airfield.h"
 #include "engine/quarry.h"
 #include "engine/works_depot.h"
 #include "engine/power_station.h"
 namespace vibe { glm::vec3 places_origin_power(); }      // (power_station.cpp)
+namespace vibe { extern thread_local const glm::mat4* t_lying_log; }      // (VIBE_LOG_LYING: player_body.cpp)
 #include "engine/world_places.h"
 #include "engine/place_package.h"
 #include "engine/resource.h"
@@ -2256,6 +2258,7 @@ void VulkanEngine::npc_pose(float dt) {
         in.aim_pitch = run ? 0.12f : kUp * (0.56f + 0.44f * glm::clamp(std::abs(v.speed) / 1.35f, 0.0f, 1.0f));
         if (aims) { in.aim_pitch = s.pitch; in.carry = 0.0f; }
         a.seated = false;
+        uint8_t lying_settle = 0;      // (lying: the arms whose hands rest - engine/lying_pose.h)
         // On a seat: the hips on it, the animator's seat pose, the hands where they belong.
         auto sit = [&](const glm::mat4& hip, glm::vec3 hand_l, glm::vec3 hand_r, float legs) {
             rf.model = hip * glm::translate(glm::mat4(1.0f), -rest);
@@ -2335,33 +2338,24 @@ void VulkanEngine::npc_pose(float dt) {
             // trunk leaning further at the spine, so that the back lies along the raised backrest (make_beach.py
             // sunbed: 32 degrees from level, the seat point on the mattress 0.22 m in front of its hinge) or nearly
             // flat on a towel; the legs along the mattress, heels on it; the hands on the belly or beside the hips.
+            // (the pose and its numbers: engine/lying_pose.h - the offline table and the unit tests pose the same body)
             const bool towel = v.style == 6;
-            const float tip = glm::radians(towel ? 64.0f : 36.0f);
-            const glm::vec3 right(std::cos(v.yaw), 0.0f, std::sin(v.yaw)), up(0.0f, 1.0f, 0.0f);
-            const glm::vec3 y1 = up * std::cos(tip) - fwd * std::sin(tip), z1 = -fwd * std::cos(tip) - up * std::sin(tip);
-            // (2026-12-06, "make poses of npcs better": the hips AT THE HINGE - the seat point is 0.22 m foot-ward of it.
-            //  With the hips 0.27 m in front of the hinge the back, leaning as the backrest does, was a hand and a half
-            //  above it: the trunk hung in the air. Somebody who lies back on a sunbed has the seat in the fold.)
-            const glm::vec3 at = v.pos + fwd * (towel ? 0.0f : -0.13f) + up * 0.105f;
-            const glm::mat4 hip(glm::vec4(right, 0.0f), glm::vec4(y1, 0.0f), glm::vec4(z1, 0.0f), glm::vec4(at, 1.0f));
-            const bool belly = (v.id % 3u) != 0u;
-            // (the hands: on the belly - a hand's breadth over the trunk's line, a quarter of a metre up it from the hips -
-            //  or on the mattress beside the hips; both follow the hips)
-            const glm::vec3 hp = at - up * 0.105f;
-            const glm::vec3 hl = belly ? hp - right * 0.10f - fwd * (towel ? 0.20f : 0.15f) + up * (towel ? 0.24f : 0.33f) : hp - right * 0.27f + fwd * 0.08f + up * 0.07f;
-            const glm::vec3 hr = belly ? hp + right * 0.07f - fwd * (towel ? 0.16f : 0.11f) + up * (towel ? 0.25f : 0.34f) : hp + right * 0.27f + fwd * 0.10f + up * 0.07f;
-            sit(hip, hl, hr, 1.0f);
-            in.seat_back = towel ? 14.0f : 22.0f;
-            // (the heels on the mattress - one leg a little drawn up on two in three - the toes up)
+            const glm::vec3 right(std::cos(v.yaw), 0.0f, std::sin(v.yaw));
+            // (VIBE_LYING_REST_FROM=<frame>: the hands rest on the body / the bed only from that frame on - before it the fixed
+            //  places of before 2026-12-10; before / after pictures in one run)
+            static const int kRestFrom = std::getenv("VIBE_LYING_REST_FROM") ? std::atoi(std::getenv("VIBE_LYING_REST_FROM")) : 0;      // VIBE_LYING_REST_FROM=<frame>: somebody lying has the hands resting on the body / the bed only from that frame on (before: as until 2026-12-10; before / after pictures in one run)
+            const lying::Pose lp = lying::pose(v.pos, fwd, right, towel, (v.id % 3u) != 0u, (v.id % 3u) == 1u ? 0.16f : 0.0f, int(frame_number_) >= kRestFrom);
+            lying_settle = lp.settle;
+            sit(lp.hip, lp.hand[0], lp.hand[1], 1.0f);
+            in.seat_back = lp.back;
             const glm::mat4 inv = glm::inverse(rf.model);
-            const float draw = (v.id % 3u) == 1u ? 0.16f : 0.0f;
             auto pt = [&](glm::vec3 p) { return glm::vec3(inv * glm::vec4(p, 1.0f)); };
-            const glm::vec3 heel_l = v.pos - right * 0.11f + fwd * 0.88f, heel_r = v.pos + right * 0.12f + fwd * (0.86f - draw);
             in.seat_feet = true;
-            // (the legs out as far as this body's own go - character_animator.h seat_lie_*; one a little drawn up on one in three)
-            in.seat_lie_l = 0.965f; in.seat_lie_r = draw > 0.0f ? 0.88f : 0.955f;
-            in.seat_heel_l = pt(heel_l); in.seat_ball_l = pt(heel_l + up * 0.16f + fwd * 0.05f - right * 0.03f);
-            in.seat_heel_r = pt(heel_r); in.seat_ball_r = pt(heel_r + up * 0.16f + fwd * 0.05f + right * 0.03f);
+            in.seat_lie_l = lp.lie[0]; in.seat_lie_r = lp.lie[1];
+            in.seat_heel_l = pt(lp.heel[0]); in.seat_ball_l = pt(lp.ball[0]);
+            in.seat_heel_r = pt(lp.heel[1]); in.seat_ball_r = pt(lp.ball[1]);
+            in.seat_fingers_l = glm::mat3(inv) * lp.fingers[0]; in.seat_fingers_r = glm::mat3(inv) * lp.fingers[1];      // (the hands' lie: zero = the animator's own)
+            in.seat_palm_l = glm::mat3(inv) * lp.palm[0]; in.seat_palm_r = glm::mat3(inv) * lp.palm[1];
         } else if (v.pose == npc::Pose::Sit && !loop_seat) {
             // (a hand above the cushion's top; the hands on the knees)
             const glm::vec3 right(std::cos(v.yaw), 0.0f, std::sin(v.yaw));
@@ -2926,15 +2920,9 @@ void VulkanEngine::npc_pose(float dt) {
             } else if (v.pose == npc::Pose::Sit && (v.style == 5 || v.style == 6) && !loop_seat) {
                 // lying: a towel on the ground, or a sunbed's mattress (flat to the feet, the back raised 32 degrees from
                 // its hinge 0.22 m behind the seat point - make_beach.py sunbed); they carry the body
-                const uint8_t all = lb::kArms | lb::kLegs | lb::kCarry;
-                if (v.style == 6) to.box(lw, v.pos + fwd * 0.30f - up * 0.05f, glm::vec3(0.5f, 0.05f, 1.2f), right, up, -fwd, all);
-                else {
-                    const glm::vec3 hinge = v.pos - fwd * 0.22f;
-                    to.box(lw, hinge + fwd * 0.60f - up * 0.05f, glm::vec3(0.33f, 0.05f, 0.60f), right, up, -fwd, all);
-                    const float c32 = std::cos(glm::radians(32.0f)), s32 = std::sin(glm::radians(32.0f));
-                    const glm::vec3 along = -fwd * c32 + up * s32, n = up * c32 + fwd * s32;
-                    to.box(lw, hinge + along * 0.40f - n * 0.05f, glm::vec3(0.33f, 0.40f, 0.05f), right, along, n, all);
-                }
+                lying::boxes(lw, to, v.pos, fwd, right, v.style == 6);
+                // (the hands at rest come down onto this body's own belly / the bed: anim/limb_guard.h World::settle)
+                lw.settle = lying_settle; lw.down = glm::normalize(glm::mat3(to.Mi) * glm::vec3(0.0f, -1.0f, 0.0f));
             } else if (v.style == 12 && v.pose != npc::Pose::Sit) {
                 // the beach bar's keeper at her work (wk_mix, wk_slice: made without a counter - her wrists dipped 1 - 4 cm
                 // into its top; 2026-12-09): the counter's top from its inner edge (her spot's aim, beach.nav) on, as a top
@@ -2969,7 +2957,23 @@ void VulkanEngine::npc_pose(float dt) {
             // (SWAY - people/sway_people.cpp: whose pose this is, so that loose cloth and long hair swing on the people near the eye)
             SwayCtx sway_c;
             if (a.lod < 3 && sway_ctx(a.id, a.build, a.person, a.dress, r.rf.model, r.in.dt, a.lod == 0 && !a.die, sway_c)) sway_pending_ = &sway_c;
-            pose_finish(*a.animator, r.in, a.lod >= 3 ? nullptr : &a.palette, &a.pose_rows, a.build, &r.lw);
+            {
+                // VIBE_LOG_LYING=1: who lies on a sunbed or a towel near the eye, every 300 frames - the body, and (body_push_pose) its elbows and wrists after each step
+                glm::mat4 bedm(1.0f);
+                const npc::View* lv = r.view >= 0 && size_t(r.view) < npc_views_.size() ? &npc_views_[size_t(r.view)] : nullptr;
+                static const bool kLy = std::getenv("VIBE_LOG_LYING") != nullptr;      // VIBE_LOG_LYING=1: who lies on a sunbed or a towel near the eye, every 300 frames - the elbows and wrists after each step of the drawn pose, in the bed's frame (right, up, toward the feet)
+                if (kLy && lv && lv->pose == npc::Pose::Sit && (lv->style == 5 || lv->style == 6) && a.lod <= 1 && frame_number_ % 300 == 0) {
+                    const PersonLook L = people_look(a.person, a.dress);
+                    const glm::vec3 rt(std::cos(lv->yaw), 0.0f, std::sin(lv->yaw)), fw(std::sin(lv->yaw), 0.0f, -std::cos(lv->yaw));
+                    const glm::mat4 bed(glm::vec4(rt, 0.0f), glm::vec4(0, 1, 0, 0), glm::vec4(fw, 0.0f), glm::vec4(lv->pos, 1.0f));
+                    bedm = glm::inverse(bed) * r.rf.model * glm::scale(glm::mat4(1.0f), glm::vec3(L.width, L.height, L.width));
+                    t_lying_log = &bedm;
+                    log::infof("[lying] body %u id %d style %d build %d mh %d female %d height %.3f width %.3f belly %d hold_hands %d held %d seated %d guard weight %.2f shapes %d frame %llu", a.id, int(lv->id), int(lv->style), a.build, int(L.mh), int(L.female),
+                               double(L.height), double(L.width), int((lv->id % 3u) != 0u), int(r.in.hold_hands), int(r.in.held), int(r.in.seated), double(r.lw.weight), r.lw.n, static_cast<unsigned long long>(frame_number_));
+                }
+                pose_finish(*a.animator, r.in, a.lod >= 3 ? nullptr : &a.palette, &a.pose_rows, a.build, &r.lw);
+                t_lying_log = nullptr;
+            }
             sway_pending_ = nullptr;
             // VIBE_LOG_TABLE_HANDS=1: who sits or stands at a top (a table, a counter, a desk) near the eye - the largest move of a DRAWN wrist in one frame (after the build's
             // fit, the limb guard and the joint limits: body_push_pose), every 300 frames. A snap shows as centimetres.

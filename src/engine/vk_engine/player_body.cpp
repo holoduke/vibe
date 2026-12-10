@@ -45,6 +45,8 @@
 
 namespace vibe {
 
+thread_local const glm::mat4* t_lying_log = nullptr;      // (VIBE_LOG_LYING: this pose's joints into the bed's frame - npc_world.cpp)
+
 namespace {
 
 // A pose of the animator being written (pose_finish -> body_push_pose): how much each hand is held to a point - a build's
@@ -892,6 +894,16 @@ void VulkanEngine::anim_debug_overlay() {
 // on_build: body_P_ are the build's own joints already (a ragdoll made on them: people/ragdoll.cpp) - nothing to carry.
 int VulkanEngine::body_push_pose(std::vector<glm::vec4>* keep, int build, bool on_build) {
     const size_t nb = std::min<size_t>(body_bones_.size(), kSkinBones);
+    // (VIBE_LOG_LYING: the elbows, wrists, hips and chest after each step, in the bed's frame - right, up, toward the feet)
+    auto lylog = [&](const char* stage, const std::vector<glm::vec3>& J) {
+        if (!t_lying_log) return;
+        static const int kJ[6] = { body_bone("LeftForeArm"), body_bone("LeftHand"), body_bone("RightForeArm"), body_bone("RightHand"), body_bone("Hips"), body_bone("Spine2") };
+        glm::vec3 q[6]{};
+        for (int i = 0; i < 6; ++i) if (kJ[i] >= 0 && size_t(kJ[i]) < J.size()) q[i] = glm::vec3(*t_lying_log * glm::vec4(J[size_t(kJ[i])], 1.0f));
+        log::infof("[lying]   %-9s elbowL (%.2f %.2f %.2f) wristL (%.2f %.2f %.2f) elbowR (%.2f %.2f %.2f) wristR (%.2f %.2f %.2f) hips (%.2f %.2f %.2f) chest (%.2f %.2f %.2f)", stage,
+                   q[0].x, q[0].y, q[0].z, q[1].x, q[1].y, q[1].z, q[2].x, q[2].y, q[2].z, q[3].x, q[3].y, q[3].z, q[4].x, q[4].y, q[4].z, q[5].x, q[5].y, q[5].z);
+    };
+    lylog("animator", body_P_);
     const std::vector<glm::vec3>* g = build > 0 && build < kPeopleBuilds && people_ && people_->build_joints[build].size() >= nb ? &people_->build_joints[build] : nullptr;
     body_Pb_.resize(nb);
     if (g && !on_build) {
@@ -927,6 +939,7 @@ int VulkanEngine::body_push_pose(std::vector<glm::vec4>* keep, int build, bool o
         const glm::vec3 d = build_fit::seat_shift(body_P_[size_t(kHips)], body_Pb_[size_t(kHips)], drawn, seat);
         for (size_t i = 0; i < nb; ++i) body_Pb_[i] += d;
     }
+    lylog("seat", body_Pb_);
     struct Fit { build_fit::Limbs L; std::vector<int> below[4], below_clav[2]; };
     static const Fit F = [&] {          // (once; the skeleton is the canonical one for every build)
             Fit f;
@@ -966,7 +979,9 @@ int VulkanEngine::body_push_pose(std::vector<glm::vec4>* keep, int build, bool o
                             g ? std::span<const glm::vec3>(g->data(), nb) : std::span<const glm::vec3>(rest), L, t_build_fit->hand, drawn, seat);
     }
     // NO LIMB INSIDE A BODY OR WHAT IT TOUCHES (people/limb_guard.cpp): the pose's turns and joints corrected in place
+    lylog("fit", body_Pb_);
     if (limb_guard_pending_) limb_guard_apply(body_Pb_, build, limb_guard_pending_);
+    lylog("guard", body_Pb_);
     // HUMAN JOINT RANGES (anim/joint_limits.h; 2026-12-08): the very last step on the pose that is drawn - after the look,
     // the aim, the IKs, build_fit and the limb guard - so no layer leaves a knee bent backward, an elbow sideways or a head
     // turned past the shoulder. Soft (nothing changes inside the ranges), the ankles and wrists kept where they are.
@@ -1018,6 +1033,7 @@ int VulkanEngine::body_push_pose(std::vector<glm::vec4>* keep, int build, bool o
         for (int s = 0; s < 2; ++s)
             if (held_w[s] > 0.0f) build_fit::hold(std::span<glm::mat3>(body_R_.data(), nb), body_Pb_, F.L.arms[s], held_p[s], held_r[s], held_w[s], F.below[2 + s]);
     }
+    lylog("limits", body_Pb_);
     // THE SHOULDERS' DROP (VIBE_LOG_GRIP, every 250 frames, each body with a held hand): how far each collarbone sank under
     // the pose's own before any reach - the animator's (canonical skeleton) and as drawn on this body (after build_fit and the
     // joint limits). Degrees, + lower; the floor allows anim/shoulder_girdle.h kMaxDrop (about 3).

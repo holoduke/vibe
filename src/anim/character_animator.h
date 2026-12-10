@@ -345,6 +345,11 @@ struct CharacterAnimationInput {
     //     at a fixed distance gave everybody both knees in the air. The head then rests back with the trunk
     //     instead of being held level.
     float     seat_lie_l = 0.0f, seat_lie_r = 0.0f;
+    //   seat_fingers_* / seat_palm_* (2026-12-10; model space, zero = not given): a hand that LIES somewhere - on the
+    //     belly, on a mattress - has its fingers along the first and its palm facing the second (what it lies on).
+    //     Without them the hand points forward and a little down in the MODEL's space, which is a hand on a knee on an
+    //     upright seat and a hand sticking up into the air on a body tipped back to lie.
+    glm::vec3 seat_fingers_l{0.0f}, seat_fingers_r{0.0f}, seat_palm_l{0.0f}, seat_palm_r{0.0f};
     // (the same in the caller's space - the world - brought into the model's)
     using SeatExtras = ::vibe::anim::SeatExtras;      // (anim/seat_extras.h)
     void take_seat(const SeatExtras& e, const glm::mat4& to_model) {

@@ -471,6 +471,50 @@ void guard_pose(const Body& body, std::span<glm::mat3> R, std::span<glm::vec3> P
                 if (stats) ++stats->moved;
             }
     }
+    // 3. AT REST THE HANDS LIE ON SOMETHING (World::settle; 2026-12-10, the owner: "people on beach chairs are lying, but some
+    // have their hands half in the air"). Steps 1 and 2 only take a limb OUT of things; a hand whose place was made for
+    // another body's belly, or for a mattress this body was lifted off, was left a hand's breadth over it. An arm named
+    // in `settle` is let DOWN (World::down: the way things fall, in the pose's space): its hand - wrist, palm, knuckles -
+    // travels that way until the first of them lies on something that is UNDER it (a surface facing up: the body's own
+    // belly or thigh, the bed; a hip it merely passes beside does not hold a hand up). Further than kSettleMost over
+    // everything it is left alone, fading out from kSettleNear, so the result is a smooth function of the pose.
+    if (world.settle && glm::dot(world.down, world.down) > 0.5f) {
+        const glm::vec3 down = glm::normalize(world.down);
+        for (int ci = 0; ci < body.chains; ++ci) {
+            const Body::Chain& ch = body.chain[ci];
+            const uint8_t bit = ch.group == Group::ArmL ? 1 : 2;
+            if (ch.leg || !(world.settle & bit) || (world.skip_arms & bit)) continue;
+            pose_parts(body, R, P, parts);
+            const Obst ob = obstacles(body, ch, parts, world);
+            glm::vec3 ea, eb;
+            ends(parts[ch.part[2]], ea, eb);
+            const float rl = parts[ch.part[1]].r, re = parts[ch.part[2]].r;
+            const struct { glm::vec3 p; float r; } smp[4] = { { P[size_t(ch.joint[2])], rl * 0.9f }, { ea, re }, { (ea + eb) * 0.5f, re }, { eb, re } };
+            float fall = kSettleMost;                              // (how far the hand can come down)
+            for (const auto& s : smp) {
+                float t = 0.0f;
+                for (int it = 0; it < 24 && t < fall; ++it) {      // (sphere tracing: the distances are true ones)
+                    float step = fall - t;
+                    bool lies = false;
+                    for (int o = 0; o < ob.n; ++o) {
+                        glm::vec3 dir;
+                        const float d = distance(*ob.s[o], s.p + down * t, dir) - s.r;
+                        if (stats) ++stats->tests;
+                        if (glm::dot(dir, down) > -0.35f) continue;          // (not under it)
+                        if (d <= 1e-3f) { lies = true; break; }
+                        step = std::min(step, d);
+                    }
+                    if (lies) break;
+                    t += step;
+                }
+                fall = std::min(fall, t);
+            }
+            if (fall <= 1e-3f || fall >= kSettleMost) continue;
+            const float k = std::clamp((kSettleMost - fall) / (kSettleMost - kSettleNear), 0.0f, 1.0f);
+            fix_end(ch, R, P, down * (fall * k * k * (3.0f - 2.0f * k) * wgt));
+            if (stats) ++stats->moved;
+        }
+    }
 }
 
 float deepest(const Body& body, std::span<const glm::mat3> R, std::span<const glm::vec3> P, const World& world) {

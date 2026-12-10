@@ -374,3 +374,66 @@ TEST_CASE("limb guard: a correction that flips is eased from frame to frame, one
     corrected(0, Rw, Pw);
     for (size_t i = 0; i < P.size(); ++i) CHECK(glm::distance(P[i], Pw[i]) < 1e-6f);
 }
+
+// AT REST THE HANDS LIE ON SOMETHING (limb::World::settle; 2026-12-10, the owner: "people on beach chairs are lying, but
+// some have their hands half in the air").
+TEST_CASE("limb guard: a resting hand comes down onto what is under it; far above it, or with nothing under it, it stays", "[anim][limbguard][lying]") {
+    const Made m;
+    const limb::Body body = m.fit();
+    const int wrist = m.s.find("LeftHand"), fore = 6, hand = 7;      // (kSpec: fore_l, hand_l)
+    std::vector<glm::mat3> R;
+    std::vector<glm::vec3> P;
+    // (the lowest point of the left hand as the guard sees it: the wrist at 0.9 of the forearm's radius, the hand's capsule)
+    auto lowest = [&](const std::vector<glm::mat3>& Rq, const std::vector<glm::vec3>& Pq) {
+        const int hb = body.bone[hand];
+        const glm::vec3 c = Rq[size_t(hb)] * (body.rest[hand].c - body.rest_head[size_t(hb)]) + Pq[size_t(hb)], u = Rq[size_t(hb)] * body.rest[hand].u[1];
+        float y = Pq[size_t(wrist)].y - body.rest[fore].r * 0.9f;
+        for (float t : { -1.0f, 0.0f, 1.0f }) y = std::min(y, (c + u * (body.rest[hand].h[1] * t)).y - body.rest[hand].r);
+        return y;
+    };
+    m.rest(R, P);
+    m.turn(R, P, m.s.find("LeftArm"), glm::angleAxis(glm::radians(35.0f), glm::vec3(1, 0, 0)));      // (the arm a little forward, off the body)
+    const float low = lowest(R, P);
+    const glm::vec3 w0 = P[size_t(wrist)];
+    for (float gap : { 0.03f, 0.06f, 0.09f }) {      // (a hanging arm has about 10 cm of reach left downward)
+        std::vector<glm::mat3> R2 = R;
+        std::vector<glm::vec3> P2 = P;
+        limb::World w;
+        w.add(limb::box(glm::vec3(w0.x, low - gap - 0.05f, w0.z), glm::vec3(0.4f, 0.05f, 0.4f)), limb::kArms);
+        // (without settle: a hand over a thing is left there)
+        limb::guard_pose(body, R2, P2, w);
+        CHECK(glm::distance(P2[size_t(wrist)], w0) < 1e-4f);
+        w.settle = 1;
+        limb::guard_pose(body, R2, P2, w);
+        INFO("the hand " << gap * 100.0f << " cm over a top: its lowest point ends " << (lowest(R2, P2) - (low - gap)) * 100.0f << " cm over it");
+        CHECK(std::abs(lowest(R2, P2) - (low - gap)) < 0.006f);
+        CHECK(limb::deepest(body, R2, P2, w) < 0.004f);
+        // (the other arm is not named: left alone)
+        CHECK(glm::distance(P2[size_t(m.s.find("RightHand"))], P[size_t(m.s.find("RightHand"))]) < 1e-4f);
+    }
+    {   // (held up on purpose - further than kSettleMost over everything - or nothing under it: stays)
+        std::vector<glm::mat3> R2 = R;
+        std::vector<glm::vec3> P2 = P;
+        limb::World w;
+        w.settle = 3;
+        w.add(limb::box(glm::vec3(w0.x, low - limb::kSettleMost - 0.02f - 0.05f, w0.z), glm::vec3(0.4f, 0.05f, 0.4f)), limb::kArms);
+        w.add(limb::box(glm::vec3(w0.x - 0.45f, low, w0.z), glm::vec3(0.05f, 0.4f, 0.4f)), limb::kArms);      // (a wall beside it does not hold a hand up, nor pull it)
+        limb::guard_pose(body, R2, P2, w);
+        CHECK(glm::distance(P2[size_t(wrist)], w0) < 1e-4f);
+    }
+    {   // (smooth: the hand's height follows the top's without a jump, right through the fade)
+        float prev = 0.0f;
+        bool first = true;
+        for (float gap = 0.02f; gap < 0.10f; gap += 0.005f) {
+            std::vector<glm::mat3> R2 = R;
+            std::vector<glm::vec3> P2 = P;
+            limb::World w;
+            w.settle = 1;
+            w.add(limb::box(glm::vec3(w0.x, low - gap - 0.05f, w0.z), glm::vec3(0.4f, 0.05f, 0.4f)), limb::kArms);
+            limb::guard_pose(body, R2, P2, w);
+            const float y = P2[size_t(wrist)].y;
+            if (!first) { INFO("the top " << gap * 100.0f << " cm under the hand"); CHECK(std::abs(y - prev) < 0.02f); }      // (5 mm of the top at a time; a jump would be the whole fall)
+            prev = y; first = false;
+        }
+    }
+}

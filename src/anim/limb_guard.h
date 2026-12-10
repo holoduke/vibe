@@ -16,6 +16,7 @@
 //     stays where it is - or, on a limb that is nearly straight, the limb is turned at its root;
 //   - its end (wrist, ankle) is moved out by a two-bone fit, the hand / foot keeping its turn;
 //   - shapes that CARRY the body (a seat, a sunbed's mattress) lift the whole body out of them first.
+//   - an arm AT REST (World::settle: somebody lying) has its hand let down onto what is under it - the body, the bed.
 // The correction grows with the depth (depths, not yes/no) and `weight` fades it in and out with distance; guard_pose
 // itself has no state and allocates nothing. Where its answer still jumps from one pose to the next (the way out of a
 // shape changes side) the caller eases what it changed from frame to frame: ease_correction, below.
@@ -105,6 +106,8 @@ struct World {
     uint8_t touch[kMax]{};               // which may push what: kArms | kLegs | kCarry
     bool  free_feet = false;             // the feet may be moved (seated, lying): standing feet stay where they are
     uint8_t skip_arms = 0;               // arms left alone (1 left, 2 right): a hand on a rifle, on what it carries
+    uint8_t settle = 0;                  // arms AT REST (1 left, 2 right): the hand is let down onto what is under it - guard_pose step 3, kSettle*
+    glm::vec3 down{0.0f, -1.0f, 0.0f};   // the way things fall, in the pose's space (a lying body's model is tipped back): settle
     float weight = 1.0f;                 // 0 .. 1: how much of the correction is applied (near people 1, far 0)
     float drawn = 1.0f;                  // the height the body is drawn at against the pose's model space (a person's look: the engine
                                          // draws model * scale) - a seated body is set on its seat by it (engine/build_fit.h seat_shift)
@@ -123,6 +126,14 @@ constexpr uint8_t kTop = 8;
 constexpr float kTopFull = 0.05f, kTopNone = 0.13f;
 // How far the point p (a sample of radius r) is over the top face of a kTop shape (negative: lift it by that along dir).
 float top_distance(const Shape& s, glm::vec3 p, float r, glm::vec3& out_dir);
+// AT REST THE HANDS LIE ON SOMETHING (World::settle; 2026-12-10, the owner: "people on beach chairs are lying, but some
+// have their hands half in the air"). A resting pose's wrists are places made for ONE body - a hand's breadth over the
+// soldier's belly, 7 cm over a mattress - and every other body's belly and hips are somewhere else: the guard took a
+// hand out of a deeper belly sideways and left it there, and a hand that was over the surface stayed over it. The caller
+// gives places a little ABOVE any body and names the arms in `settle`: after the pushes, such an arm's hand comes down
+// (World::down) until it lies on what is under it - its own body, the bed. Within kSettleNear over it the whole way;
+// the fall fades to nothing at kSettleMost (a hand held up on purpose stays up).
+constexpr float kSettleNear = 0.14f, kSettleMost = 0.24f;
 
 // THE CORRECTION EASED IN TIME (2026-12-09). guard_pose is a function of ONE pose, and not a smooth one everywhere: a
 // sample that passes the middle of what it is in goes out the other way, the deepest of a limb's samples decides for all

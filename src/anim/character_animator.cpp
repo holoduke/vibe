@@ -577,6 +577,22 @@ void CharacterAnimator::seated(const CharacterAnimationInput& in) {
             }
         } else {
             // A hand that lies somewhere (a knee): its fingers forward, down a little and inward.
+            // (a hand whose lie is given - lying on a sunbed: the fingers along seat_fingers_*, the palm on seat_palm_*)
+            const glm::vec3 lay_a = s == 0 ? in.seat_fingers_l : in.seat_fingers_r, lay_n = s == 0 ? in.seat_palm_l : in.seat_palm_r;
+            if (const AnimationSet::Hand& HL = set_.hand[s]; HL.ok && glm::dot(lay_a, lay_a) > 1e-6f && glm::dot(lay_n, lay_n) > 1e-6f) {
+                const glm::vec3 fa = glm::normalize(lay_a);
+                glm::vec3 fn = lay_n - fa * glm::dot(lay_n, fa);
+                if (glm::dot(fn, fn) > 1e-8f) {
+                    fn = glm::normalize(fn);
+                    const glm::mat3 F0(HL.a0, HL.n0, HL.b0), F1(fa, fn, glm::cross(fa, fn));
+                    pose_[size_t(c)].r = glm::normalize(glm::inverse(glm::quat_cast(glm::mat3(model_[size_t(b)]))) * glm::quat_cast(F1 * glm::transpose(F0)));
+                    // (the fingers a little bent, as a hand at rest has them)
+                    if (in.lod < 2)
+                        for (int fi = 0; fi < 4; ++fi)
+                            for (int j = 0; j < 3; ++j)
+                                if (HL.finger[fi][j] >= 0) pose_[size_t(HL.finger[fi][j])].r = glm::angleAxis(j == 0 ? 0.16f : 0.24f, HL.b0);
+                }
+            } else {
             const glm::vec3 cur = glm::normalize(model_rotation(c) * glm::inverse(rest_rot[s]) * fingers[s]);
             const glm::vec3 want = in.seat_desk ? glm::normalize(glm::vec3(s == 0 ? 0.20f : -0.20f, -0.10f, -0.97f))
                                  : in.seat_wheel || in.seat_feet ? glm::normalize(glm::vec3(s == 0 ? 0.22f : -0.22f, -0.20f, -0.95f))
@@ -584,6 +600,7 @@ void CharacterAnimator::seated(const CharacterAnimationInput& in) {
             const glm::vec3 ax = glm::cross(cur, want);
             const float sl = glm::length(ax), cl = glm::dot(cur, want);
             if (sl > 1e-5f) rotate_in_model(c, glm::angleAxis(std::atan2(sl, cl), ax / sl));
+            }
             // At a desk: the fingers a little bent over the keys - and, typing, each going down
             // and up at its own moment, in bursts (a pause now and then, as somebody thinks).
             const AnimationSet::Hand& H = set_.hand[s];

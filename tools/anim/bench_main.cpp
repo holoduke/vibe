@@ -6,6 +6,7 @@
 //   vibe_animbench <soldier.qanim> limits                            (the run-time joint clamp's cost per person: anim/joint_limits.h)
 //   vibe_animbench <soldier.qanim> sheet <clip> <out.png> [frames] [seconds]   (a contact sheet of stick figures)
 //   vibe_animbench <soldier.qanim> poses <out.txt>                   (the clothes' test poses: tools/character/clip_check.py)
+//   vibe_animbench <soldier.qanim> lying                             (somebody lying on a sunbed / a towel, every build, the hands step by step)
 //
 // Every character is a CharacterAnimator on the real asset, driven by the real character
 // controller with its own scripted input (running, strafing, turning, jumping, firing). Measured:
@@ -21,6 +22,7 @@
 #include "game/player.h"
 #include "engine/mh_people.h"
 #include "engine/build_fit.h"
+#include "engine/lying_pose.h"
 #include "engine/people_caps.h"
 
 #include <algorithm>
@@ -1201,7 +1203,7 @@ int builds_table(const anim::AnimationSet& set, const char* out_md, const char* 
         std::vector<float> v = acc[b].guard_move, lv = acc[b].guard_left;
         std::sort(v.begin(), v.end());
         std::sort(lv.begin(), lv.end());
-        std::snprintf(line, sizeof(line), "| %d %s | %.1f / %.1f / %.1f | %.2f / %.1f |\n", b, bs.label[b].c_str(), mean(v) * 100.0,
+        std::snprintf(line, sizeof(line), "| %d %s | %.1f / %.1f / %.1f | %.0f / %.0f | %.2f / %.1f |\n", b, bs.label[b].c_str(), mean(v) * 100.0,
                       v.empty() ? 0.0 : double(v[v.size() * 95 / 100]) * 100.0, v.empty() ? 0.0 : double(v.back()) * 100.0,
                       mean(lv) * 100.0, lv.empty() ? 0.0 : double(lv[lv.size() * 95 / 100]) * 100.0);
         md += line;
@@ -1556,9 +1558,164 @@ int shoulders_table(const anim::AnimationSet& set, const char* clip_name) {
                 mo[now] += d / 24.0;
                 wo[now] = std::max(wo[now], d);
             }
-        std::printf("| %s | %.1f | %.1f | %.1f | %.1f | %.1f | %.1f | %.1f / %.1f | %.1f / %.1f |\n", w.empty() ? "(soldier)" : w.c_str(), rh, re, dh, de, dh - rh, re - de,
+        std::printf("| %s | %.1f | %.1f | %.1f | %.1f | %.1f | %.1f | %.1f / %.1f | %.0f / %.0f | %.1f / %.1f |\n", w.empty() ? "(soldier)" : w.c_str(), rh, re, dh, de, dh - rh, re - de,
                     mo[0], wo[0], mo[1], wo[1]);
     }
+    return 0;
+}
+
+// LYING (vibe_animbench <asset> lying; 2026-12-10, agent "sunbed"; the owner: "people on beach chairs are lying, but some
+// have their hands half in the air"). Somebody lying on a sunbed or a towel as npc_world.cpp poses him (the seat pose
+// tipped back: engine/lying_pose.h), on every build's own body, through the steps of the drawn pose (player_body.cpp
+// body_push_pose): the animator's pose, on the build and on the seat, the build's fit, the limb guard with the bed
+// as the engine gives it, the joint ranges. Per step the elbows and wrists in the BED's frame - x to the lying
+// person's right, y over the mattress (the towel) where the hips are, z toward the feet from the seat point - cm.
+int lying_table(const anim::AnimationSet& set) {
+    const anim::IAnimationRuntime& rt = *set.runtime;
+    const anim::SkeletonDef& sk = rt.skeleton();
+    const int J = sk.size();
+    auto ctx = rt.create_context(1);
+    std::vector<anim::Transform> local(static_cast<size_t>(J));
+    std::vector<glm::mat4> model(static_cast<size_t>(J));
+    std::vector<glm::vec3> rest(static_cast<size_t>(J));
+    rt.rest_pose(local);
+    rt.local_to_model(*ctx, local, model);
+    for (int j = 0; j < J; ++j) rest[size_t(j)] = glm::vec3(model[size_t(j)][3]);
+    BuildSet bs;
+    load_builds(rt, rest, bs);
+    if (!bs.n || !bs.limb[0].ok) { std::fprintf(stderr, "lying: the soldier's body is needed\n"); return 1; }
+    auto bone = [&](const char* n) { for (int j = 0; j < J; ++j) if (sk.names[size_t(j)] == n) return j; return -1; };
+    const int hips = bone("Hips"), neck = bone("Neck");
+    const build_fit::Limb legs[2] = { { bone("LeftUpLeg"), bone("LeftLeg"), bone("LeftFoot") }, { bone("RightUpLeg"), bone("RightLeg"), bone("RightFoot") } };
+    const build_fit::Limb arms[2] = { { bone("LeftArm"), bone("LeftForeArm"), bone("LeftHand") }, { bone("RightArm"), bone("RightForeArm"), bone("RightHand") } };
+    std::vector<int> below[4];
+    for (int j = 0; j < J; ++j)
+        for (int k = 0; k < 4; ++k) {
+            const int e = k < 2 ? legs[k].end : arms[k - 2].end;
+            for (int x = sk.parents[size_t(j)]; x >= 0; x = sk.parents[size_t(x)]) if (x == e) { below[k].push_back(j); break; }
+        }
+    build_fit::Limbs fl{ { legs[0], legs[1] }, { arms[0], arms[1] }, { below[0], below[1], below[2], below[3] } };
+    fl.spine = bone("Spine"); fl.chest = bone("Spine2");
+    std::vector<build_fit::Trunk> trunks(kBenchBuilds);
+    for (int b = 0; b < kBenchBuilds; ++b) {
+        if (!bs.limb[b].ok || bs.limb[b].parts < 3) continue;
+        glm::vec3 c[3]; float hw[3], hd[3];
+        for (int i = 0; i < 3; ++i) { c[i] = bs.limb[b].rest[i].c; hw[i] = bs.limb[b].rest[i].h[0] + bs.limb[b].rest[i].r; hd[i] = bs.limb[b].rest[i].r; }
+        trunks[size_t(b)] = build_fit::trunk_of(c, hw, hd, bs.g[b][size_t(hips)], bs.g[b][size_t(fl.spine)], bs.g[b][size_t(fl.chest)], bs.g[b][size_t(neck)]);
+    }
+    const anim::limits::Joints jt = anim::limits::joints_of(rt.rig());
+    const anim::limits::Table T = anim::limits::runtime_table();
+    anim::limits::Scratch scratch;
+    const bool no_guard = std::getenv("VIBE_NO_LIMB_GUARD") != nullptr, no_clear = std::getenv("VIBE_NO_ARM_CLEAR") != nullptr;
+    const char* only = std::getenv("LYING_ONLY");      // LYING_ONLY=<build>: one build, every step
+    const bool old = std::getenv("LYING_OLD") != nullptr;      // LYING_OLD=1: the hands' fixed places of before 2026-12-10 (engine/lying_pose.h), to compare
+    std::vector<glm::mat3> R(static_cast<size_t>(J));
+    std::vector<glm::vec3> P(static_cast<size_t>(J)), Pb(static_cast<size_t>(J));
+    for (int towel = 0; towel < 2; ++towel)
+        for (int belly = 0; belly < 2; ++belly) {
+            // (the place: the seat point at the origin, facing -z, as wide as it is drawn)
+            const glm::vec3 pos(0.0f), fwd(0.0f, 0.0f, -1.0f), right(1.0f, 0.0f, 0.0f), up(0.0f, 1.0f, 0.0f);
+            const lying::Pose lp = lying::pose(pos, fwd, right, towel != 0, belly != 0, 0.0f, !old);
+            const glm::mat4 M = lp.hip * glm::translate(glm::mat4(1.0f), -rest[size_t(hips)]), Mi = glm::inverse(M);
+            anim::CharacterAnimator a(set);
+            anim::CharacterAnimationInput in;
+            in.dt = 1.0f / 60.0f;
+            in.seated = true; in.held = anim::HeldItem::None;
+            in.individuality = 1.0f; in.life_on_clip = true;
+            in.seat_hand_l = glm::vec3(Mi * glm::vec4(lp.hand[0], 1.0f)); in.seat_hand_r = glm::vec3(Mi * glm::vec4(lp.hand[1], 1.0f));
+            in.seat_legs = 1.0f; in.seat_back = lp.back; in.seat_feet = true;
+            in.seat_lie_l = lp.lie[0]; in.seat_lie_r = lp.lie[1];
+            in.seat_fingers_l = glm::mat3(Mi) * lp.fingers[0]; in.seat_fingers_r = glm::mat3(Mi) * lp.fingers[1];
+            in.seat_palm_l = glm::mat3(Mi) * lp.palm[0]; in.seat_palm_r = glm::mat3(Mi) * lp.palm[1];
+            in.seat_heel_l = glm::vec3(Mi * glm::vec4(lp.heel[0], 1.0f)); in.seat_ball_l = glm::vec3(Mi * glm::vec4(lp.ball[0], 1.0f));
+            in.seat_heel_r = glm::vec3(Mi * glm::vec4(lp.heel[1], 1.0f)); in.seat_ball_r = glm::vec3(Mi * glm::vec4(lp.ball[1], 1.0f));
+            for (int i = 0; i < 120; ++i) a.update(in);
+            const std::span<const glm::mat4> m = a.model();
+            std::printf("\n%s, the hands %s (the animator's hand targets: left %.0f %.0f %.0f, right %.0f %.0f %.0f cm)\n", towel ? "TOWEL" : "SUNBED", belly ? "on the belly" : "beside the hips",
+                        lp.hand[0].x * 100.0, lp.hand[0].y * 100.0, -lp.hand[0].z * 100.0, lp.hand[1].x * 100.0, lp.hand[1].y * 100.0, -lp.hand[1].z * 100.0);
+            std::printf("| build | drawn | step | left elbow x y z | left wrist x y z | right elbow x y z | right wrist x y z | wrist over what is under it: left / right (cm) |\n|---|---:|---|---|---|---|---|---:|\n");
+            for (int b = 0; b < kBenchBuilds; ++b) {
+                if (!bs.limb[b].ok || (only && std::atoi(only) != b)) continue;
+                for (float drawn : { 1.0f, 0.93f }) {
+                    if (drawn != 1.0f && !(b >= 3 && b != 6 && b != 7)) continue;      // (the women are drawn smaller)
+                    for (int j = 0; j < J; ++j) { R[size_t(j)] = glm::mat3(m[size_t(j)]); P[size_t(j)] = glm::vec3(m[size_t(j)][3]); }
+                    const glm::mat4 W = M * glm::scale(glm::mat4(1.0f), glm::vec3(drawn));
+                    const limbworld::Into to{ glm::inverse(W) };
+                    anim::limb::World lw;
+                    lw.free_feet = true; lw.drawn = drawn; lw.settle = lp.settle;
+                    lw.down = glm::normalize(glm::mat3(to.Mi) * glm::vec3(0.0f, -1.0f, 0.0f));
+                    lying::boxes(lw, to, pos, fwd, right, towel != 0);
+                    // (the air under a hand: how far it could still come straight down - its wrist, palm and knuckles as the limb guard
+                    //  has them - before one of them lies on something under it: the bed, this body's trunk and legs. 0 = it rests.)
+                    auto over = [&](const std::vector<glm::vec3>& Q, const std::vector<glm::mat3>& Rq, int s) {
+                        const anim::limb::Body& B = bs.limb[b];
+                        anim::limb::Shape sh[anim::limb::World::kMax + anim::limb::kMaxParts], part[anim::limb::kMaxParts];
+                        int n = 0;
+                        for (int i = 0; i < lw.n; ++i) sh[n++] = lw.shape[i];
+                        for (int i = 0; i < B.parts; ++i) {
+                            part[i] = B.rest[i];
+                            const int bj = B.bone[i];
+                            part[i].c = Rq[size_t(bj)] * (part[i].c - B.rest_head[size_t(bj)]) + Q[size_t(bj)];
+                            for (glm::vec3& u : part[i].u) u = Rq[size_t(bj)] * u;
+                            const anim::limb::Group gr = B.group[i];
+                            if (gr == anim::limb::Group::Trunk || gr == anim::limb::Group::LegL || gr == anim::limb::Group::LegR) sh[n++] = part[i];
+                        }
+                        const anim::limb::Body::Chain* ch = nullptr;
+                        for (int ci = 0; ci < B.chains; ++ci) if (!B.chain[ci].leg && B.chain[ci].group == (s == 0 ? anim::limb::Group::ArmL : anim::limb::Group::ArmR)) ch = &B.chain[ci];
+                        if (!ch) return 0.0f;
+                        const anim::limb::Shape& hs = part[ch->part[2]];
+                        const glm::vec3 ea = hs.c - hs.u[1] * hs.h[1], eb = hs.c + hs.u[1] * hs.h[1];
+                        const struct { glm::vec3 p; float r; } smp[4] = { { Q[size_t(arms[s].end)], part[ch->part[1]].r * 0.9f }, { ea, hs.r }, { (ea + eb) * 0.5f, hs.r }, { eb, hs.r } };
+                        float fall = 0.6f;
+                        for (const auto& sm : smp) {
+                            float t = 0.0f;
+                            for (int it = 0; it < 48 && t < fall; ++it) {
+                                float step = fall - t;
+                                bool lies = false;
+                                for (int i = 0; i < n; ++i) {
+                                    glm::vec3 dv;
+                                    const float d = anim::limb::distance(sh[i], sm.p + lw.down * t, dv) - sm.r;
+                                    if (glm::dot(dv, lw.down) > -0.35f) continue;
+                                    if (d <= 1e-3f) { lies = true; break; }
+                                    step = std::min(step, d);
+                                }
+                                if (lies) break;
+                                t += step;
+                            }
+                            fall = std::min(fall, t);
+                        }
+                        return fall * drawn * 100.0f;
+                    };
+                    auto row = [&](const char* step, const std::vector<glm::vec3>& Q, const std::vector<glm::mat3>& Rq) {
+                        glm::vec3 q[4];
+                        const int js[4] = { arms[0].mid, arms[0].end, arms[1].mid, arms[1].end };
+                        for (int i = 0; i < 4; ++i) q[i] = glm::vec3(W * glm::vec4(Q[size_t(js[i])], 1.0f)) * 100.0f;
+                        float fe[2];
+                        for (int s = 0; s < 2; ++s) fe[s] = glm::degrees(std::asin(glm::clamp(glm::normalize(glm::mat3(M) * (Rq[size_t(arms[s].end)] * set.hand[s].a0)).y, -1.0f, 1.0f)));
+                        std::printf("| %s | %.2f | %s | %.0f %.0f %.0f | %.0f %.0f %.0f | %.0f %.0f %.0f | %.0f %.0f %.0f | %.1f / %.1f | %.0f / %.0f |\n", bs.label[b].c_str(), double(drawn), step,
+                                    q[0].x, q[0].y, -q[0].z, q[1].x, q[1].y, -q[1].z, q[2].x, q[2].y, -q[2].z, q[3].x, q[3].y, -q[3].z, double(over(Q, Rq, 0)), double(over(Q, Rq, 1)), double(fe[0]), double(fe[1]));
+                    };
+                    std::vector<glm::mat3> Rq = R;
+                    if (only) row("animator", P, Rq);
+                    pose_on_build(sk.parents, rest, bs.g[b], R, P, Pb);
+                    const glm::vec3 d = build_fit::seat_shift(P[size_t(hips)], Pb[size_t(hips)], drawn, 1.0f);
+                    for (glm::vec3& p : Pb) p += d;
+                    if (only) row("on the seat", Pb, Rq);
+                    build_fit::Limbs flb = fl;
+                    if (!no_clear && b > 0) { flb.trunk_clip = &trunks[0]; flb.trunk_own = &trunks[size_t(b)]; }
+                    const float hw[2] = { a.hand_pin(0), a.hand_pin(1) };
+                    build_fit::fit_pose(Rq, Pb, P, rest, bs.g[b], flb, hw, drawn, 1.0f);
+                    if (only) row("fit", Pb, Rq);
+                    if (!no_guard) anim::limb::guard_pose(bs.limb[b], Rq, Pb, lw);
+                    if (only) row("limb guard", Pb, Rq);
+                    std::vector<glm::quat> q(static_cast<size_t>(J));
+                    for (int j = 0; j < J; ++j) q[size_t(j)] = glm::normalize(glm::quat_cast(Rq[size_t(j)]));
+                    if (anim::limits::clamp_pose(q, Pb, sk.parents, jt, T, scratch))
+                        for (int j = 0; j < J; ++j) Rq[size_t(j)] = glm::mat3_cast(q[size_t(j)]);
+                    row("drawn", Pb, Rq);
+                }
+            }
+        }
     return 0;
 }
 
@@ -1576,6 +1733,12 @@ int main(int argc, char** argv) {
         std::string swhy;
         if (!sset.load(argv[1], &swhy)) { std::fprintf(stderr, "%s: %s\n", argv[1], swhy.c_str()); return 1; }
         return shoulders_table(sset, argc > 3 ? argv[3] : nullptr);
+    }
+    if (argc > 2 && std::string(argv[2]) == "lying") {      // (2026-12-10: somebody lying on a sunbed / a towel, every build, step by step)
+        anim::AnimationSet sset;
+        std::string swhy;
+        if (!sset.load(argv[1], &swhy)) { std::fprintf(stderr, "%s: %s\n", argv[1], swhy.c_str()); return 1; }
+        return lying_table(sset);
     }
     if (argc > 2 && std::string(argv[2]) == "twist") {
         anim::AnimationSet sset;
