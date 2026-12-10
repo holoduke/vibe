@@ -443,3 +443,10 @@ TEST_CASE("fight: come to cover with the target unseen on the run, he looks befo
     for (int i = 0; i < 120 && o.st == cb::State::Fire; ++i) o = b.tick(s, 1.0f / 60.0f);
     CHECK(o.st != cb::State::Fire);
 }
+
+TEST_CASE("wanted: a player at the wheel is in a car - known by the car he owns and sits in, not by a passenger's key", "[wanted]") {
+    REQUIRE(ar::drives(7u, true, 7u));                 // his car, and he sits in it
+    REQUIRE_FALSE(ar::drives(7u, false, 7u));          // his car, left standing: he is on foot
+    REQUIRE_FALSE(ar::drives(9u, true, 7u));           // somebody else's
+    REQUIRE_FALSE(ar::drives(0u, true, 0u));           // nobody's car, nobody
+}

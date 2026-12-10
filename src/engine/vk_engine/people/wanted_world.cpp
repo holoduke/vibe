@@ -41,6 +41,7 @@
 // VIBE_WANTED_GOD=1 (the NPCs' hits are logged, not taken), VIBE_NO_WANTED=1 (no stars, no hunt, no fire).
 #include "engine/vk_engine.h"
 #include "engine/vk_engine/internal.h"
+#include "engine/vk_engine/state/jeep.h"
 #include "engine/vk_engine/state/multiplayer.h"
 #include "engine/audio.h"
 #include "engine/log.h"
@@ -102,6 +103,10 @@ struct WantedState {
     std::vector<Unit> units;                              // police cars on the hunt
     int added = 0; float add_t = 0.0f;
     float hunt_t = 0.0f, seen_t = 0.0f, log_t = 0.0f;
+    float hunt_acc = 0.0f;                                // (the time since the last hunt tick: what its clocks count - not a fixed 0.2 s)
+    std::vector<Target> targets;                          // (each frame's lists, kept: no allocation a frame)
+    std::unordered_map<uint32_t, bool> seen_now;
+    std::vector<npc::World::PoliceUnit> pu;
     std::unordered_map<uint32_t, bool> seen;              // (who was seen at the last look)
     std::vector<ArmedOne> armed;                          // (by view number)
     std::vector<float> aim_until; std::vector<glm::vec3> aim_at;      // (by view number: the body aims there - every machine)
@@ -420,7 +425,8 @@ void VulkanEngine::wanted_tick(float dt) {
     if (!authority) return;      // (a client: told the rest - wanted_event)
 
     // ---- the players, as targets
-    std::vector<Target> targets;
+    std::vector<Target>& targets = W.targets;
+    targets.clear();
     {
         Target t; t.id = self; t.local = true; t.eye = player_.eye_position(); t.chest = t.eye - glm::vec3(0.0f, 0.3f, 0.0f);
         t.vel = player_.velocity; t.in_car = jeep_driving() || jeep_ride_ >= 0;
@@ -430,7 +436,11 @@ void VulkanEngine::wanted_tick(float dt) {
         for (const MpAvatar& a : mp_->avatars) {
             if (!a.id || !a.present || a.die || a.st.health == 0) continue;
             Target t; t.id = a.id; t.eye = glm::vec3(a.st.px, a.st.py + 0.7f, a.st.pz); t.chest = t.eye - glm::vec3(0.0f, 0.3f, 0.0f);
-            t.vel = glm::vec3(a.st.vx, a.st.vy, a.st.vz); t.in_car = a.st.ride_key != 0;
+            t.vel = glm::vec3(a.st.vx, a.st.vy, a.st.vz);
+            // (ride_key names the car of a PASSENGER only: a client at the wheel counted as on foot - hit as easily as a
+            //  man in the open, arrested while he sat in his stopped car. The car he drives is his on the network.)
+            t.in_car = a.st.ride_key != 0;
+            for (const JeepState* J : jeep_all_) if (ar::drives(J->net_owner, J->net_driven, a.id)) { t.in_car = true; break; }
             targets.push_back(t);
         }
     auto stars_of = [&](uint32_t id) { auto it = W.players.find(id); return it == W.players.end() ? 0 : it->second.stars; };
@@ -443,7 +453,8 @@ void VulkanEngine::wanted_tick(float dt) {
     // (the navmesh when there is one - people/nav_glue.cpp, src/nav: paths round what stands, cover from its tiles; it asks
     //  W.nav itself where it has no tile. VIBE_NO_NAV=1: W.nav alone, as before)
     npc::NavQuery& Q = nav_query() ? *nav_query() : static_cast<npc::NavQuery&>(W.nav);
-    std::unordered_map<uint32_t, bool> seen_now;
+    std::unordered_map<uint32_t, bool>& seen_now = W.seen_now;
+    seen_now.clear();
     for (size_t i = 0; i < npc_views_.size() && i < W.armed.size(); ++i) {
         const npc::View& v = npc_views_[i];
         ArmedOne& A = W.armed[i];
@@ -594,11 +605,15 @@ void VulkanEngine::wanted_tick(float dt) {
     }
 
     // ---- THE HUNT, five times a second: the police cars that hunt, seen by them, arrests
-    std::vector<npc::World::PoliceUnit> pu;
-    W.hunt_t -= dt;
+    // (its clocks - the arrest, a unit held in traffic, the next car added, a unit's speed - count the time that really
+    //  passed since the last tick: with a fixed 0.2 s they ran slow by a frame a tick, an arrest at 30 fps took a sixth longer)
+    std::vector<npc::World::PoliceUnit>& pu = W.pu;
+    pu.clear();
+    W.hunt_t -= dt; W.hunt_acc += dt;
     const bool hunt_now = W.hunt_t <= 0.0f;
+    const float hdt = std::clamp(W.hunt_acc, 0.01f, 1.0f);
     if (hunt_now) {
-        W.hunt_t = 0.2f;
+        W.hunt_t = 0.2f; W.hunt_acc = 0.0f;
         npc_->police_units(pu);
         // (seen by a police car: near, with a clear line - it is the officers' eyes too while they sit in it)
         for (const Target& t : targets)
@@ -620,6 +635,7 @@ void VulkanEngine::wanted_tick(float dt) {
             for (const auto& u : pu) {
                 if (std::find(taken.begin(), taken.end(), u.id) != taken.end()) continue;
                 const bool ours = wanted_owns_unit(u.id);
+                if (u.dead) continue;                           // (its driver or its officer shot: it hunts nobody - its place is another unit's, and it is let go below)
                 if (!ours && !u.able) continue;
                 cand.push_back({ glm::distance(u.pos, t.eye) - (ours ? 150.0f : 0.0f), u.id });      // (one already on it keeps it)
             }
@@ -631,7 +647,7 @@ void VulkanEngine::wanted_tick(float dt) {
             }
             // (fewer than wanted from three stars, or the nearest more than 1.2 km off: one more joins the traffic out of
             //  sight - a new car, or in a full world a far one brought near - every 10 s at most)
-            W.add_t -= 0.2f;
+            W.add_t -= hdt;
             const bool far_off = cand.empty() || cand.front().first > 1200.0f;
             if (((int(cand.size()) < want && st >= 3) || far_off) && W.added < kMaxAdded && W.add_t <= 0.0f) {
                 W.add_t = 10.0f;
@@ -657,9 +673,9 @@ void VulkanEngine::wanted_tick(float dt) {
                 break;
             case 1: {
                 const float d = glm::distance(u->pos, feet);
-                const float v = un.last.x < 1e8f ? glm::distance(glm::vec2(u->pos.x, u->pos.z), glm::vec2(un.last.x, un.last.z)) / 0.2f : 99.0f;
+                const float v = un.last.x < 1e8f ? glm::distance(glm::vec2(u->pos.x, u->pos.z), glm::vec2(un.last.x, un.last.z)) / hdt : 99.0f;
                 un.last = u->pos;
-                un.slow = d < kFootFrom && v < kSlowV ? un.slow + 0.2f : 0.0f;
+                un.slow = d < kFootFrom && v < kSlowV ? un.slow + hdt : 0.0f;
                 if (un.slow >= kSlowS && npc_->police_stop(un.id)) {
                     un.reach = d + 40.0f; un.slow = 0.0f;
                     log::infof("[wanted] unit %d held in traffic %.0f m off: it stops, its officer runs on", un.id, double(d));
@@ -680,7 +696,7 @@ void VulkanEngine::wanted_tick(float dt) {
             if (st > 0)
                 for (const npc::View& v : npc_views_)
                     if (armed_view(v) && !is_soldier(v)) od = std::min(od, glm::distance(glm::vec2(v.pos.x, v.pos.z), glm::vec2(t.eye.x, t.eye.z)));
-            if (!W.arrests[t.id].tick(0.2f, st, od, glm::length(glm::vec2(t.vel.x, t.vel.z)), !t.in_car)) continue;
+            if (!W.arrests[t.id].tick(hdt, st, od, glm::length(glm::vec2(t.vel.x, t.vel.z)), !t.in_car)) continue;
             const long long fine = (long long)(wt::kFinePerStar) * st;
             log::infof("[wanted] player %u ARRESTED with %d star(s): fined $%lld", t.id, st, fine);
             W.players[t.id].clear();

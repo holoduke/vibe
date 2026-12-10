@@ -1926,3 +1926,20 @@ TEST_CASE("npc: somebody shot while a fight has him is let go by it - later some
     for (size_t k = 0; k < shot.size(); ++k) REQUIRE(back[k]);
     REQUIRE(on_foot >= 4);
 }
+
+TEST_CASE("npc traffic: a police car whose driver was shot is a dead unit - it answers no call", "[npc][traffic][police]") {
+    npc::World w;
+    w.set_road(oval_road());
+    w.populate(11);
+    run(w, 5.0f);
+    std::vector<npc::World::PoliceUnit> u;
+    w.police_units(u);
+    REQUIRE(!u.empty());
+    for (const auto& x : u) REQUIRE_FALSE(x.dead);
+    int shot = -1;
+    for (const auto& x : u) if (shot < 0 && w.kill(x.id)) shot = x.id;      // (the driver, by the car's number)
+    REQUIRE(shot >= 0);
+    w.police_units(u);
+    for (const auto& x : u) REQUIRE(x.dead == (x.id == shot));
+    for (const auto& x : u) if (x.id == shot) REQUIRE_FALSE(x.able);
+}

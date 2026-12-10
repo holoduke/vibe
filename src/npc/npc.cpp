@@ -804,6 +804,7 @@ void World::police_units(std::vector<PoliceUnit>& out) const {
         if (a.kind != Kind::Car || a.cls != Police) continue;
         PoliceUnit u; u.id = int(i); u.pos = a.pos; u.state = a.call;
         u.able = a.gone <= 0.0f && !a.driverless && !a.hidden && (a.cs == Cruise || a.cs == Approach || a.cs == OnRoute);
+        u.dead = a.gone > 0.0f || a.driverless || (a.officer >= 0 && size_t(a.officer) < w.agents.size() && w.agents[size_t(a.officer)].gone > 0.0f);
         out.push_back(u);
     }
 }

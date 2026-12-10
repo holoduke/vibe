@@ -380,7 +380,8 @@ public:
     // its officer gets out and holds the scene for `hold_s`, then they drive on. False: not a police car that can
     // go, or the place is nowhere near its road. police_release: the call is over now (on its way: it patrols
     // again; at the scene: the officer gets back in).
-    struct PoliceUnit { int id = -1; glm::vec3 pos{0.0f}; uint8_t state = 0; bool able = false; };
+    // dead: its driver or its officer was shot (or the car is gone) - it answers no call until somebody new has it.
+    struct PoliceUnit { int id = -1; glm::vec3 pos{0.0f}; uint8_t state = 0; bool able = false, dead = false; };
     void police_units(std::vector<PoliceUnit>& out) const;
     // THE POLICE OFF THE COURSE (2026-12-03): every road as one network (npc/road_graph.h - the lines the ambulances
     // and the lorries plan on; the closed one is the course). With it police_send takes a place on ANY road: the car

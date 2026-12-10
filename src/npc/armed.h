@@ -124,6 +124,10 @@ struct Sight {
 };
 
 // Within range and his field of view (yaw: 0 looks toward -z, as a View's). Alert: all round.
+// Is that player at the wheel of this car, as the network has it? (A player's state names the car he rides in as a
+// PASSENGER - ride_key; a driver is known by his car: its owner, and that the owner sits in it.)
+inline bool drives(uint32_t car_owner, bool car_driven, uint32_t player) { return player != 0 && car_driven && car_owner == player; }
+
 inline bool in_view(const Spec& sp, glm::vec3 eye, float yaw, glm::vec3 target, bool alert) {
     const glm::vec3 d = target - eye;
     const float l = glm::length(d);
