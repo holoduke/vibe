@@ -35,6 +35,7 @@
 #include <glm/vec4.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -243,6 +244,26 @@ constexpr float kJnStopA = 4.80f, kJnStopB = 5.25f;   // the stop line: a bar fr
 // on a slab a road runs up to, that drew the road's wheel tracks and dusty edges on as a fan round its end. Beyond
 // the record's line (u > 0, |v| < kPaved * k) a mesh's asphalt is open paving - nothing else. distance(), ground()
 // and the roadside furniture do not know it. VIBE_NO_ROAD_END=1: none.
+//   A BELL MOUTH (2026-12-10, the owner: "the road ending at the car park for the castle bridge is not a nice
+//   connection - must really be nice"). `flare` > 0 (metres; [1].z of the record): the road widens into the slab
+//   with a quarter circle of that radius each side - from its own edge `flare` metres before the record's line, to
+//   kPaved * k_road + flare from its axis at the line (end_mouth_out: the rule, here and in road_field.glsl
+//   rm_hw_ad - keep in step). Its edge lines end where the widening begins. The castle lane's end at its car park.
+constexpr float kLaneMouthR = 3.0f;                   // the castle lane's bell mouth: its corners' radius (m)
+// Metres OUTSIDE the paving of a road's end with a bell mouth (negative inside): u metres along the record's way
+// (the slab from 0 on), v to the side, hw the road's half width of asphalt (m), R the corners' radius.
+inline float end_mouth_out(float u, float v, float hw, float R) {
+    const float av = std::abs(v);
+    if (av <= hw || u <= -R) return av - hw;
+    if (av <= hw + R) {
+        if (u >= 0.0f) return av - (hw + R);
+        const float du = u + R, dv = av - (hw + R);
+        return R - std::sqrt(du * du + dv * dv);      // (the corner's arc, centre at (-R, hw + R))
+    }
+    if (u >= 0.0f) return av - (hw + R);
+    const float du = u, dv = av - (hw + R);
+    return std::sqrt(du * du + dv * dv);
+}
 constexpr float kBayDepth = 3.0f, kBayHalf = 10.0f, kBayTaper = 14.0f, kBayStopOff = 12.0f, kBayIn = 4.0f;
 // And the verge beside a bay is half the bay's depth wider (the stop's platform stands on it: no grass through it).
 inline float bay_ad(float ad, float widen) {
@@ -264,6 +285,7 @@ struct Junction {
     float     k = 1.0f;            // the lane's width class
     float     km = 1.0f;           // the width class of the road it leaves (kDirtMouth: 1 a highway; the castle lane's 0.364 for the hill track's mouth)
     float     s0 = 0.0f;           // the lane's metres at J
+    float     flare = 0.0f;        // kEnd: a bell mouth's corner radius (m), 0 none (end_mouth_out)
     float     hs[8]{};             // the lane's centre line heights at u = 0, 8 .. 56
 };
 const Junction& junction();                     // the castle lane's (on = false when there is none)

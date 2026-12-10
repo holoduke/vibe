@@ -33,7 +33,8 @@ inline float ground_relief_keep(float x, float z) {
     const float ad = highway::ready() ? highway::distance(x, z) : 1e9f;
     if (ad < 20.0f) keep = ss(5.4f, 9.0f, ad) * (0.5f + 0.5f * ss(11.0f, 20.0f, ad));
     // (the service station's paving and its way in: terrain.h kStation*)
-    const float st = std::max(std::max(1585.0f - x, x - (std::abs(z - 545.0f) < 17.0f ? 1662.0f : 1643.6f)), std::max(507.5f - z, z - 582.5f));
+    const float st = std::min(std::max(std::max(1585.0f - x, x - (std::abs(z - 545.0f) < 17.0f ? 1662.0f : 1643.6f)), std::max(507.5f - z, z - 582.5f)),
+                              std::max(std::max(kCastlePark[0] - x, x - kCastlePark[2]), std::max(kCastlePark[1] - z, z - kCastlePark[3])));      // (and the castle car park's slab: terrain.h kCastlePark)
     if (st < 1.0f) keep *= ss(0.0f, 1.0f, st);
     return keep;
 }

@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <cstring>
 #include <atomic>
+#include <unordered_set>
 #include <mutex>
 #include <thread>
 
@@ -21,7 +22,7 @@ uint64_t fnv1a(const void* data, size_t n, uint64_t h) {
     for (size_t i = 0; i < n; ++i) { h ^= p[i]; h *= 1099511628211ull; }
     return h;
 }
-constexpr uint32_t kCacheVersion = 6;      // bump when the levels are made another way (4: the halving chain, eight levels; 5: loose pieces pruned from the first level; 6: a step that will not go is tried with a later step's error)
+constexpr uint32_t kCacheVersion = 7;      // bump when the levels are made another way (4: the halving chain, eight levels; 5: loose pieces pruned from the first level; 6: a step that will not go is tried with a later step's error; 7: two-sided sheets get none)
 constexpr size_t   kMinTris = 64;           // a mesh under this keeps its one list
 constexpr size_t   kFloorTris = 24;         // no level under this many triangles
 // The error each step may make at most, as a share of the mesh's size (meshopt_simplifyScale):
@@ -29,6 +30,29 @@ constexpr size_t   kFloorTris = 24;         // no level under this many triangle
 // error; this only stops a step from flattening the thing outright.
 constexpr float kStepMaxErr[kMeshLods] = { 0.004f, 0.008f, 0.016f, 0.03f, 0.06f, 0.1f, 0.15f, 0.2f };
 constexpr int   kPruneFrom = 3;             // from this level on, pieces under the error go whole
+
+// A TWO-SIDED SHEET (2026-12-10; the beach's parasols lost their white gores within metres). Cloth, awnings, thatch
+// are made as sheets with every triangle twice, back to back (tools/beach/beach_lib.py sheet). Welded by position
+// the two sides close every edge, so the simplifier finds no border: it folds a sheet onto itself in its own plane
+// and reports an error of millimetres - a parasol's first level had lost a third of its cloth at 2 mm "error"
+// (tests/test_mesh_lod.cpp). A mesh whose triangles are mostly such pairs gets no levels: it is drawn whole, and
+// its own small size cuts it far off. (Such parts are small: 3 % of the beach's triangles, a fifth of the bus.)
+bool mostly_two_sided(const std::vector<uint32_t>& welded) {
+    const size_t n = welded.size() / 3;
+    if (n == 0) return false;
+    auto key = [](uint32_t a, uint32_t b, uint32_t c) {        // (the same key for a triangle's three rotations)
+        if (b < a && b < c) { const uint32_t t = a; a = b; b = c; c = t; }
+        else if (c < a && c < b) { const uint32_t t = c; c = b; b = a; a = t; }
+        uint64_t h = (uint64_t(a) * 0x9E3779B97F4A7C15ull) ^ (uint64_t(b) * 0xC2B2AE3D27D4EB4Full + 0x165667B19E3779F9ull);
+        return (h ^ (h >> 29)) * 0xBF58476D1CE4E5B9ull ^ uint64_t(c) * 0x94D049BB133111EBull;
+    };
+    std::unordered_set<uint64_t> tris;
+    tris.reserve(n * 2);
+    for (size_t t = 0; t < n; ++t) tris.insert(key(welded[3 * t], welded[3 * t + 1], welded[3 * t + 2]));
+    size_t twins = 0;
+    for (size_t t = 0; t < n; ++t) twins += tris.count(key(welded[3 * t], welded[3 * t + 2], welded[3 * t + 1]));
+    return twins * 2 > n;
+}
 }  // namespace
 
 MeshLods build_mesh_lods(const Vertex* verts, size_t vertex_count, const uint32_t* indices, size_t index_count) {
@@ -42,6 +66,7 @@ MeshLods build_mesh_lods(const Vertex* verts, size_t vertex_count, const uint32_
     // for a step the careful simplifier cannot make (a face then borrows a neighbour's normal).
     std::vector<uint32_t> welded(index_count);
     meshopt_generateShadowIndexBuffer(welded.data(), indices, index_count, &verts[0].position.x, vertex_count, sizeof(glm::vec3), sizeof(Vertex));
+    if (mostly_two_sided(welded)) return L;
 
     // (each vertex's representative in the welded mesh)
     std::vector<uint32_t> rep(vertex_count);

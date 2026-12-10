@@ -551,11 +551,13 @@ void main() {
         vec3 gcl;
         if (sc_ground_colour(vInst.xz, vDistToCam, gcl)) {
             float hgt  = max(wpos.y - vInst.y, 0.0);                          // (over the piece's base, metres)
-            float foot = 1.0 - smoothstep(0.004, part == 27 ? 0.045 : 0.018, hgt);
+            float foot = 1.0 - smoothstep(0.004, part == 27 ? 0.06 : 0.018, hgt);
             vec3  tone = mix(vec3(dot(gcl, vec3(0.333))), gcl, 0.55);
-            albedo = mix(albedo, tone * (albedo / 0.34) * 0.9, 0.65);            // (0.34: the grey tuft_place.comp gives them)
+            // (0.34: the grey tuft_place.comp gives them - their own colour a variation round it, held to 0.6 .. 1.25 x the
+            //  ground's tone: 2026-12-10, the sandstone country's stones were 1.5 x and lay chalk white on the quarry's floor)
+            albedo = mix(albedo, tone * clamp(albedo / 0.34, vec3(0.6), vec3(1.25)) * 0.9, 0.65);
             albedo = mix(albedo, gcl * 0.8, foot * foot * 0.8);
-            albedo *= 1.0 - 0.35 * smoothstep(0.6, 1.0, foot);
+            albedo *= 1.0 - (part == 27 ? 0.45 : 0.35) * smoothstep(0.6, 1.0, foot);      // (a stone's crease deeper: it reads as lying in the ground)
         }
     }
     // Half-Lambert wrap (same reason as grass.frag): hard Lambert on

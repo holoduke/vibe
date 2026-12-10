@@ -46,7 +46,8 @@ Net from_highway() {
     net.jn_name.assign(net.jn.size(), std::string());
     struct Named { const char* name; int line; };
     const Named roads[] = { { "tower", highway::tower_road_line() }, { "hospital", highway::hospital_road_line() }, { "shoreside", highway::shoreside_road_line() },
-                            { "depot", highway::depot_road_line() }, { "quarry", highway::quarry_road_line() } };
+                            { "depot", highway::depot_road_line() }, { "quarry", highway::quarry_road_line() },
+                            { "castle", highway::road_line("castle_lane") } };      // (the castle lane: its end at the car park is a kEnd record since 2026-12-10)
     for (const Named& nr : roads) {
         if (nr.line < 0 || nr.line >= highway::line_count()) continue;
         const std::vector<glm::vec3>& p = highway::line_points(nr.line);
@@ -106,7 +107,9 @@ Net from_highway() {
     // a seam that is none: the middle of a lane of the coast road, across the way - what the method itself shows
     { glm::vec3 cp(0.0f); glm::vec2 cd(1.0f, 0.0f); if (highway::point_along(150.0f, cp, cd)) { net.control = true; net.control_p = cp + glm::vec3(-cd.y, 0.0f, cd.x) * 1.9f; net.control_dir = cd; } }
     glm::vec3 lp(0.0f), ld(0.0f);
-    if (highway::lane_end(lp, ld)) { net.lane_end = true; net.lane_end_p = lp; net.lane_end_dir = unit(glm::vec2(ld.x, ld.z)); }
+    bool castle_end = false;      // (the castle lane's end has its record now: the join is "castle_gate", fitted - not a plain lane_end)
+    for (const std::string& nm : net.jn_name) castle_end = castle_end || nm == "castle";
+    if (!castle_end && highway::lane_end(lp, ld)) { net.lane_end = true; net.lane_end_p = lp; net.lane_end_dir = unit(glm::vec2(ld.x, ld.z)); }
     return net;
 }
 

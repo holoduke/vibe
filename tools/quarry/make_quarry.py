@@ -322,8 +322,59 @@ def mound(x, y, rx, ry, h, g='q_spoil', seed=0):
         bx, by = x + rx * t * math.cos(a), y + ry * t * math.sin(a)
         bz = h * math.cos(0.5 * math.pi * t) * 0.9
         s = R.uniform(0.3, 0.9)
-        rock_block(bx, by, bz - s * 0.4, s * R.uniform(1.0, 1.8), s, s * R.uniform(0.7, 1.1), R.uniform(0, TAU), 'q_block_raw')
+        sx_ = s * R.uniform(1.0, 1.8); sz_ = s * R.uniform(0.7, 1.1)        # (the draws in the order they were: the heap's other boulders stay put)
+        stone_in_ground(bx, by, bz, sx_, s, sz_, R.uniform(0, TAU), 0.4 * s, 0.12 + 0.1 * s, skirt=False)
     collide((x - rx * 0.6, y - ry * 0.6, 0.0), (x + rx * 0.6, y + ry * 0.6, h * 0.7))
+
+
+def stone_in_ground(x, y, z, sx, sy, sz, ang, sink, foot, skirt=True):
+    """(2026-12-10, the owner: the quarry's white angular stones "look pasted on the ground") A raw block LYING
+    IN the ground, by the rule for every stone on the ground (docs/ARCHITECTURE.md "Stones lie in the ground"):
+    let in by `sink` (m) of its height; its lower band, from the ground line up `foot` m, the soil's colour
+    (q_block_foot: stained, as the ground's dust and wet cling to a block's foot); and - `skirt` - a low fillet of
+    soil heaped against its sides that runs out under the ground (q_soil at the foot, q_dust further out: the
+    contact shade, and no crease where block meets ground; its outer edge lies under the floor, so the ground's
+    own relief cuts it raggedly). `z`: the ground's height where it lies. No random numbers are drawn (the
+    model's other blocks stay where they were)."""
+    fr = Frame(x, y, z - sink, ang)
+    c = min(sx, sy, sz) * 0.09
+    hx, hy = sx * 0.5, sy * 0.5
+    zf = sink + foot                                    # (the band's top, over the block's base)
+    # ONE closed solid (rock_block is three boxes through each other: in the ray-traced light a face inside
+    # another box's volume is in its shadow - the raw blocks came out near black): an eight-sided prism, its
+    # corners and its top edge broken by c. Rings: the base, the band's top, the top edge's start, the top.
+    plan = [(hx - c, -hy), (hx, -hy + c), (hx, hy - c), (hx - c, hy), (-hx + c, hy), (-hx, hy - c), (-hx, -hy + c), (-hx + c, -hy)]
+    def inset(p, d):
+        return (p[0] - math.copysign(d, p[0]) * (1.0 if abs(p[0]) > hx - c - 1e-6 else 0.0), p[1] - math.copysign(d, p[1]) * (1.0 if abs(p[1]) > hy - c - 1e-6 else 0.0))
+    rings = [(0.0, plan), (min(zf, sz - c), plan), (sz - c, plan), (sz, [inset(p, c) for p in plan])]
+    mats = ['q_block_foot', 'q_block_raw', 'q_block_raw']
+    for r in range(3):
+        (za, A), (zb, Bp) = rings[r], rings[r + 1]
+        if zb - za < 1e-4: continue
+        for k in range(8):
+            a0, a1, b0, b1 = A[k], A[(k + 1) % 8], Bp[k], Bp[(k + 1) % 8]
+            fr.quad(mats[r], (a0[0], a0[1], za), (a1[0], a1[1], za), (b1[0], b1[1], zb), (b0[0], b0[1], zb))
+    top = rings[3][1]
+    for k in range(1, 7): fr.tri('q_block_raw', (top[0][0], top[0][1], sz), (top[k][0], top[k][1], sz), (top[k + 1][0], top[k + 1][1], sz))
+    if not skirt: return
+    n, ph = 20, 7.3 * x + 3.1 * y                       # (its ragged outline from its place, not the generator)
+    m = min(sx, sy)
+    def ring(off, h, k):
+        t = TAU * k / n
+        ct, st = math.cos(t), math.sin(t)
+        e = 1.0 + 0.22 * math.sin(3.0 * t + ph) + 0.12 * math.sin(5.0 * t + 2.0 * ph)
+        o = off * e
+        # (a rounded rectangle: the block's outline, pushed out by o)
+        px = (hx + o) * math.copysign(abs(ct) ** 0.35, ct)
+        py = (hy + o) * math.copysign(abs(st) ** 0.35, st)
+        return fr((px, py, sink + h))
+    rows = [(-0.03, 0.07 + 0.05 * m), (0.10 + 0.06 * m, 0.03 + 0.02 * m), (0.32 + 0.16 * m, -0.06)]      # (out from the side, over the ground)
+    for r in range(2):
+        g = 'q_soil' if r == 0 else 'q_dust'
+        for k in range(n):
+            a0, a1 = ring(rows[r][0], rows[r][1], k), ring(rows[r][0], rows[r][1], k + 1)
+            b0, b1 = ring(rows[r + 1][0], rows[r + 1][1], k), ring(rows[r + 1][0], rows[r + 1][1], k + 1)
+            quad(g, a0, b0, b1, a1)
 
 
 def rock_block(x, y, z, sx, sy, sz, ang, g='q_block'):
@@ -863,7 +914,8 @@ def block_yard(x0, y0, nx, ny):
 def raw_blocks(x, y, n, seed):
     R = random.Random(seed)
     for k in range(n):
-        rock_block(x + R.uniform(-6, 6), y + R.uniform(-3, 3), 0.0, R.uniform(1.6, 2.8), R.uniform(1.2, 1.8), R.uniform(1.0, 1.5), R.uniform(-0.3, 0.3), 'q_block_raw')
+        bx, by, sx, sy, sz = x + R.uniform(-6, 6), y + R.uniform(-3, 3), R.uniform(1.6, 2.8), R.uniform(1.2, 1.8), R.uniform(1.0, 1.5)
+        stone_in_ground(bx, by, 0.0, sx, sy, sz, R.uniform(-0.3, 0.3), 0.22 * sz, 0.16 * sz)
 
 
 # ------------------------------------------------------------------ the place

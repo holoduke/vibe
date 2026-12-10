@@ -1681,6 +1681,20 @@ void build(float water_level) {
         for (float& h : J.hs) h = kTowerH;
         g_jns.push_back(J);
     }
+    // ... and where the castle lane ends at its car park's slab (2026-12-10; terrain.h kCastlePark, rocket.cpp
+    // place_castle_parking): a kEnd with a BELL MOUTH (highway.h end_mouth_out). Before, the lane's round end lay
+    // under a 3 m box of mesh asphalt as wide as the gate - a lip, the field's fan of wheel tracks on it, a narrow
+    // slot between two kerbs. Now the ground draws the road through, widening with 3 m corners to the slab's edge,
+    // and the slab dives under it there (road_joins fit_mesh). VIBE_NO_ROAD_END=1: none.
+    if (g_lane_end != glm::vec3(0.0f) && !std::getenv("VIBE_NO_JUNCTION") && !std::getenv("VIBE_NO_ROAD_END") && int(g_jns.size()) < kJnMax) {
+        Junction J;
+        J.on = true; J.kind = Junction::kEnd; J.line = -1;
+        J.j = glm::vec2(kCastlePark[2], g_lane_end.z); J.w = glm::vec2(-1.0f, 0.0f);      // (the slab's east edge; the lane arrives along -x)
+        J.flare = kLaneMouthR;
+        J.k = (kPaved * kLaneWidth + kLaneMouthR + 0.5f) / kPaved;                      // (the open paving beyond: the mouth's width at the slab)
+        for (float& h : J.hs) h = g_lane_end.y;
+        g_jns.push_back(J);
+    }
     if (g_quarry_road >= 0 && !std::getenv("VIBE_NO_JUNCTION") && !std::getenv("VIBE_NO_DIRT_MOUTH") && int(g_jns.size()) < kJnMax) {
         Junction J;
         J.on = true; J.kind = Junction::kDirtMouth; J.line = g_quarry_road;
@@ -2222,7 +2236,7 @@ bool bake(glm::vec2 center, std::vector<uint8_t>& A, std::vector<uint8_t>& B, gl
         }
         glm::vec4* o = jn + 4 * r;
         o[0] = glm::vec4(rj, rw);
-        o[1] = glm::vec4(float(J.kind), J.k, J.kind == Junction::kLane ? J.s0 - s_ref : 0.0f, J.stop_side);
+        o[1] = glm::vec4(float(J.kind), J.k, J.kind == Junction::kLane ? J.s0 - s_ref : (J.kind == Junction::kEnd ? J.flare : 0.0f), J.stop_side);      // ([1].z: a road end's bell mouth - road_field.glsl rm_hw_ad)
         o[2] = glm::vec4(J.hs[0], J.hs[1], J.hs[2], J.hs[3]);
         o[3] = glm::vec4(J.hs[4], J.hs[5], J.hs[6], J.hs[7]);
         if (J.kind == Junction::kDirtMouth || J.kind == Junction::kSideMouth) {

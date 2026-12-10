@@ -1139,7 +1139,8 @@ float raymarch_ground_relief(float x, float z, float h, float water_level) {
     // (none under the service station's paving and its way in: terrain_rm_heightfield.glsl
     //  rm_ground_detail - keep the same)
     {
-        const float st = std::max(std::max(1585.0f - x, x - (std::abs(z - 545.0f) < 17.0f ? 1662.0f : 1643.6f)), std::max(507.5f - z, z - 582.5f));
+        const float st = std::min(std::max(std::max(1585.0f - x, x - (std::abs(z - 545.0f) < 17.0f ? 1662.0f : 1643.6f)), std::max(507.5f - z, z - 582.5f)),
+                                  std::max(std::max(kCastlePark[0] - x, x - kCastlePark[2]), std::max(kCastlePark[1] - z, z - kCastlePark[3])));      // (and the castle car park's slab)
         if (st < 1.0f) {
             const float k = std::clamp(st, 0.0f, 1.0f);
             hw_keep *= k * k * (3.0f - 2.0f * k);

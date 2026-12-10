@@ -36,6 +36,10 @@ material q_sand_c     24 1.80 1.48 1.04 tile 1.4
 material q_spoil      -1 0.44 0.36 0.27
 material q_block      24 1.00 0.86 0.64 tile 2.0
 material q_block_raw  24 0.92 0.78 0.58 tile 3.0
+# (2026-12-10, stones in the ground: a raw block's foot stained by the soil, the soil heaped against it, the dust round that)
+material q_block_foot 24 0.62 0.52 0.38 tile 3.0
+material q_soil       -1 0.34 0.29 0.22
+material q_dust       -1 0.50 0.44 0.35
 material q_concrete   24 0.95 0.95 0.92 tile 4.0
 material q_cabin      40 0.86 0.86 0.82 tile 2.0
 material q_cabin_d    -1 0.22 0.24 0.25

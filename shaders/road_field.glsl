@@ -215,7 +215,17 @@ float rm_hw_ad(vec2 wp, float d) {
             vec2  uv6 = rm_jn_uv(r, wp);
             float k6 = scene.hw_jn[4 * r + 1].y;
             if (kd6 == 6 && uv6.x > 0.0 && uv6.x < 12.0) ad -= 1.6 * (1.0 - smoothstep(5.5 * k6 - 0.5, 5.5 * k6 + 0.5, abs(uv6.y))) * smoothstep(4.5, 5.5, ad);
-            if (kd6 == 7 && uv6.x > -6.0 && uv6.x < 1.6 && abs(uv6.y) < 10.0) ad = min(ad, abs(uv6.y) / max(rm_hw_width(wp), 0.2));
+            if (kd6 == 7 && uv6.x > -6.0 && uv6.x < 1.6 && abs(uv6.y) < 10.0) {
+                float wk7 = max(rm_hw_width(wp), 0.2);
+                // (2026-12-10: a BELL MOUTH, [1].z its corners' radius - highway.h end_mouth_out, keep in step: the road
+                //  widens with a quarter circle each side from its own edge R before the line to hw + R at it)
+                float R7 = scene.hw_jn[4 * r + 1].z, hw7 = 5.5 * wk7, av7 = abs(uv6.y), out7 = av7 - hw7;
+                if (R7 > 0.0 && uv6.x > -R7 && av7 > hw7) {
+                    if (av7 <= hw7 + R7) out7 = uv6.x >= 0.0 ? av7 - (hw7 + R7) : R7 - length(vec2(uv6.x + R7, av7 - hw7 - R7));
+                    else                 out7 = uv6.x >= 0.0 ? av7 - (hw7 + R7) : length(vec2(uv6.x, av7 - hw7 - R7));
+                }
+                ad = min(ad, (hw7 + out7) / wk7);
+            }
             continue;
         }
         if (rm_jn_kind(r) == 0 || rm_jn_kind(r) == 4 || rm_jn_kind(r) >= 6) continue;
@@ -266,8 +276,9 @@ void rm_hw_jn_surface(vec2 wp, float t, inout float d, inout float s, inout floa
     if (kind == 4) continue;
     vec2 uv = rm_jn_uv(r, wp);
     // (a road's end at a slab, kind 7: its paint ends square at the line's end - the asphalt runs on under the slab's
-    //  edge (rm_hw_ad), the lines do not: round a line's end the field's distance turns, and they curled outward)
-    if (kind == 7) { if (uv.x > -0.05 && uv.x < 3.0 && abs(uv.y) < 10.0) mk = vec2(-1.0, 0.0); continue; }
+    //  edge (rm_hw_ad), the lines do not: round a line's end the field's distance turns, and they curled outward.
+    //  With a bell mouth ([1].z) they end where the widening begins: the mouth is open paving.)
+    if (kind == 7) { if (uv.x > -0.05 - scene.hw_jn[4 * r + 1].z && uv.x < 3.0 && abs(uv.y) < 10.0) mk = vec2(-1.0, 0.0); continue; }
     if (kind == 6) {
         // (no edge dust across the opening either: it lay as a pale band on the forecourt along the highway)
         if (uv.x > 0.0 && uv.x < 14.0) g_hw_dust = min(g_hw_dust, smoothstep(5.5 * scene.hw_jn[4 * r + 1].y - 1.5, 5.5 * scene.hw_jn[4 * r + 1].y + 1.5, abs(uv.y)));

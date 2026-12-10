@@ -545,6 +545,20 @@ void VulkanEngine::init_world() {
                     // (inside the car park the terrace is the ground, whatever the lane's banks say;
                     //  round it, the lane's own shelf is left alone)
                     hv = glm::mix(hv, pad, d <= 0.0f ? 1.0f : (1.0f - glm::smoothstep(0.0f, blend, d)) * (1.0f - on_lane));
+                    // (2026-12-10: the lane's BELL MOUTH - highway.h kEnd, end_mouth_out - lies at the road's own level, and
+                    //  so does the strip under the slab's edge the ground's road runs on under (1.6 m); the ground round
+                    //  the mouth eases to it over 3 m. Else its corners were paving on the knoll's slope, or 45 cm down
+                    //  where the terrace reached them.)
+                    {
+                        const float u = kCastlePark[2] - wx, v = wz - le.z;
+                        if (u > -highway::kLaneMouthR - 4.0f && u < 2.6f && std::abs(v) < 12.0f) {
+                            const float hwl = highway::kPaved * highway::line_width(highway::road_line("castle_lane"));
+                            const float out = u >= 0.0f ? (u < 1.6f ? std::abs(v) - (hwl + highway::kLaneMouthR) : 1e9f)
+                                                        : highway::end_mouth_out(u, v, hwl, highway::kLaneMouthR);
+                            const float w = 1.0f - glm::smoothstep(0.3f, 3.0f, out);
+                            if (w > 0.0f) hv = glm::mix(hv, le.y, w);
+                        }
+                    }
                 }
             }
             log::infof("[lane] the car park's terrace at %.2f m (%.0f..%.0f, %.0f..%.0f); the lane ends at (%.1f, %.1f)", pad, kCastlePark[0], kCastlePark[2], kCastlePark[1], kCastlePark[3], le.x, le.z);

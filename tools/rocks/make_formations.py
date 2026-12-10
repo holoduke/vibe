@@ -656,11 +656,18 @@ CLIFF_GEO = {
     #   dipl / dipr - tilted strata: slab edges running across the face at 40 degrees, down to the
     #          left / to the right, their undersides in shadow
     #   mass - massive rock, rounded by weather, with fracture lines (low faces, beds along the face)
-    "vert": dict(bed=2.4, joint=7.0, amp=1.25, missing=0.06, warp=0.6, rake=90.0, lean=0.02),
-    "col":  dict(bed=1.7, joint=9.0, amp=1.0, missing=0.12, warp=0.45, rake=88.0, joint_angle=0.05, lean=0.0),
-    "dipl": dict(bed=1.2, joint=4.5, amp=1.35, missing=0.07, warp=0.6, rake=40.0),
-    "dipr": dict(bed=1.2, joint=4.5, amp=1.35, missing=0.07, warp=0.6, rake=-40.0),
-    "mass": dict(bed=4.5, joint=9.0, amp=0.3, missing=0.0, warp=1.6, bosses=1.4, rake=78.0),
+    # (2026-12-10, the owner on the mountains' ridges: "too spiky - bigger and rounder and less spiky". The five
+    #  kinds of the TALL faces are now weathered rock: broad rounded bosses and buttresses instead of ribs and
+    #  pillars, beds and joints a third as deep and twice as far apart, no blocks fallen out (`missing` 0), and
+    #  two roundings - `round`: Taubin passes on the fused block-out before the dense mesh (edges of a metre or
+    #  two), `soft`: after the beds and joints (their ledges and grooves rounded off). Both weighted by
+    #  cliff_round_w, so a piece's edges stay in the slope's plane and pieces still meet without a step.
+    #  `pillow` "boss": the relief in front is swelling domes with hollows between (as `mass` had).)
+    "vert": dict(bed=3.4, joint=12.0, amp=0.42, missing=0.0, warp=0.9, rake=90.0, lean=0.02, pillow="boss", bosses=1.1, round=16, soft=14),
+    "col":  dict(bed=3.0, joint=13.0, amp=0.38, missing=0.0, warp=0.8, rake=88.0, joint_angle=0.05, lean=0.0, pillow="boss", bosses=1.2, round=18, soft=16),
+    "dipl": dict(bed=2.2, joint=9.0, amp=0.55, missing=0.0, warp=0.8, rake=40.0, round=14, soft=12),
+    "dipr": dict(bed=2.2, joint=9.0, amp=0.55, missing=0.0, warp=0.8, rake=-40.0, round=14, soft=12),
+    "mass": dict(bed=4.5, joint=12.0, amp=0.3, missing=0.0, warp=1.6, pillow="boss", bosses=1.4, rake=78.0, round=16, soft=12),
     #   layer - (2026-11-28, the owner on a river bank's walls: "super spiky rocks, like the tail of a
     #          dinosaur - make realistic formations, layers on top of each other, not sticking out so
     #          much") near-level beds stacked up the face, a little tilted and wavering, each standing
@@ -676,13 +683,39 @@ def cliff_window(co, P):
     return sstep(0.0, 0.22 * W, 0.5 * W - np.abs(x)) * sstep(0.0, 0.16 * H, z) * sstep(0.0, 0.2 * H, H - z)
 
 
+def cliff_round_w(co, P):
+    """How much a cliff wall's point may be rounded (2026-12-10): all of it but a band round the piece's
+    four edges, which stays where the block-out put it (in the slope's plane: pieces meet there)."""
+    W, H = P["W"], P["H"]
+    x, z = co[:, 0], co[:, 2]
+    return sstep(0.0, 0.07 * W, 0.5 * W - np.abs(x)) * sstep(0.0, 0.06 * H, z) * sstep(0.0, 0.06 * H, H - z)
+
+
+def taubin(me, w, iters, lam=0.5, mu=-0.53):
+    """Taubin smoothing of a mesh's points, weighted per point by w (0..1): rounds edges and takes off what
+    sticks out sharply without shrinking the whole (a plain Laplacian pass would deflate the bosses)."""
+    nv = len(me.vertices)
+    e = np.empty(len(me.edges) * 2, dtype=np.int64)
+    me.edges.foreach_get("vertices", e)
+    e = e.reshape(-1, 2)
+    a = np.concatenate([e[:, 0], e[:, 1]]); b = np.concatenate([e[:, 1], e[:, 0]])
+    deg = np.maximum(np.bincount(a, minlength=nv).astype(np.float64), 1.0)[:, None]
+    co = coords(me)
+    w = np.clip(w, 0.0, 1.0)[:, None]
+    for it in range(2 * int(iters)):
+        f = lam if it % 2 == 0 else mu
+        s = np.stack([np.bincount(a, weights=co[b, i], minlength=nv) for i in range(3)], 1)
+        co += (f * w) * (s / deg - co)
+    set_coords(me, co)
+
+
 def cliff_pillow(P, seed):
     W, H, r = P["W"], P["H"], P["relief"]
     def fn(co, no):
         fw = sstep(0.25, 0.7, no @ CLIFF_NF)
         x, z = co[:, 0], co[:, 2]
         zero = np.zeros(len(co))
-        if P["geo"] == "mass":     # (bosses: swelling domes with hollows between)
+        if P.get("pillow") == "boss":     # (bosses: swelling domes with hollows between)
             b = vnoise(np.stack([x / (0.22 * W), z / (0.22 * H), zero], 1), seed + 33)
             sh = 0.35 + 0.75 * np.sqrt(np.clip(1.0 - np.abs(2.0 * b - 1.0), 0.0, 1.0))
         else:
@@ -810,7 +843,33 @@ def f_columns(n):
     return f
 
 
-def f_strata(rake_deg, n, out=1.0):
+def f_boss(x, h, w, hh, out=1.0, a=0.0):
+    """A weathered BOSS (2026-12-10): a broad rounded mass of rock half sunk into the face at (x, h) of its
+    width / height, w x hh of them across, standing out `out` x the relief's share; a few broad facets (the
+    roundings that follow take their edges off). `a`: turned about the face's normal (radians)."""
+    def f(bm, cuts, rng, W, H, rel, k):
+        z = h * H + rng.uniform(-0.02, 0.02) * H
+        o = 0.6 * out * rel * rng.uniform(0.9, 1.1)
+        c = (x * W + rng.uniform(-0.02, 0.02) * W, plane_y(z) - 0.3 * o, z)
+        lump_m(bm, rng, face_mat(a + rng.uniform(-0.12, 0.12), c), (0.5 * w * W, 0.5 * o + 0.8, 0.5 * hh * H), chops=5, sub=3, boxy=0.08)
+    return f
+
+
+def f_sheets(n, out=0.7, x0=-0.36, x1=0.36):
+    """Sheeting (2026-12-10): n broad rounded slabs laid over each other down the face like scales, each a
+    little proud of the one above - the curved, layered skin of weathered granite, not fins."""
+    def f(bm, cuts, rng, W, H, rel, k):
+        for i in range(n):
+            z = (0.82 - 0.66 * (i + 0.5) / n) * H
+            cx = (x0 + (x1 - x0) * rng.uniform(0.3, 0.7)) * W
+            ww = (x1 - x0) * W * rng.uniform(0.45, 0.65)
+            o = 0.45 * out * rel * (0.8 + 0.4 * i / max(1, n - 1))
+            c = (cx, plane_y(z) - 0.35 * o, z)
+            lump_m(bm, rng, face_mat(rng.uniform(-0.15, 0.15), c), (0.5 * ww, 0.5 * o + 0.6, 0.55 * H / n), chops=4, sub=3, boxy=0.25)
+    return f
+
+
+def f_strata(rake_deg, n, out=1.0, boxy=0.8):
     """Tilted strata: n beds whose edges run across the face at the rake (down to the right for a
     positive rake), each standing out by its own hardness, a shadowed groove under each. `out`: how far
     they stand out (x the relief's share)."""
@@ -830,13 +889,13 @@ def f_strata(rake_deg, n, out=1.0):
                 if abs(d) > 1e-4:
                     t1, t2 = (lo - p) / d, (hi - p) / d
                     L = min(L, max(t1, t2) - min(t1, t2))
-            L = 0.75 * L
+            L = (0.75 if boxy > 0.5 else 0.6) * L      # (round beds bulge further at their ends: kept inside the piece)
             if L < 2.0: continue
             t = 0.5 * sp * rng.uniform(0.85, 1.05)
             o = rel * rng.uniform(0.35, 0.75)
             sh = rng.uniform(-0.08, 0.08) * L
             c = (cx + g[0] * sh, plane_y(cz) - 0.3 * o, cz + g[1] * sh)
-            lump_m(bm, rng, face_mat(a + rng.uniform(-0.03, 0.03), c), (0.5 * L, 0.5 * o + 0.9, t), chops=12, sub=3, boxy=0.8)
+            lump_m(bm, rng, face_mat(a + rng.uniform(-0.03, 0.03), c), (0.5 * L, 0.5 * o + 0.9, t), chops=12 if boxy > 0.5 else 6, sub=3, boxy=boxy)
             # (the groove under it: the softer bed eaten back, in shadow)
             gc = (c[0] - e[0] * 0.75 * t, plane_y(c[2] - e[1] * 0.75 * t) - 0.2 * rel, c[2] - e[1] * 0.75 * t)
             cuts.append(cutter_m("sg%d_%d" % (k, i), face_mat(a, gc), (0.8 * L, 0.7 * rel + 0.5, max(0.2, 0.18 * t))))
@@ -873,34 +932,39 @@ def cliff_blockout(geo, W, H, feats):
     return fn
 
 
-CLIFF_SHAPES = {   # per kind: (size + n, W, H, features) - taller than wide: a face is cut by its grain, not shelved
-    "vert": [
-        ("l1", 22.0, 32.0, [f_rib(-0.32, 0.13, 1.2), f_rib(-0.05, 0.16, 1.7, h0=0.02, h1=0.97), f_rib(0.25, 0.12, 1.0, h0=0.1, h1=0.86),
-                            f_gully(-0.19, 0.07), f_gully(0.1, 0.08), f_overhang(0.9, x=-0.05, w=0.16, out=1.2)]),
-        ("l2", 26.0, 30.0, [f_rib(-0.3, 0.18, 1.4), f_rib(0.02, 0.1, 1.0, h0=0.15), f_rib(0.27, 0.15, 1.5, h1=0.95),
-                            f_gully(-0.13, 0.09), f_gully(0.15, 0.07), f_notch(0.0, 0.2)]),
-        ("m1", 11.0, 18.0, [f_rib(-0.2, 0.22, 1.3), f_rib(0.22, 0.18, 1.1, h0=0.12), f_gully(0.0, 0.12)]),
-        ("s1", 6.0, 10.0, [f_rib(0.02, 0.36, 1.2, h0=0.08, h1=0.9), f_gully(-0.33, 0.12)]),
+CLIFF_SHAPES = {   # per kind: (size + n, W, H, features)
+    # (2026-12-10: the tall faces' kinds redone as big, rounded, weathered rock - see CLIFF_GEO. The ribs, the
+    #  jointed pillars and the sharp-edged strata stood on the mountains' ridges as rows of spikes. Larger too:
+    #  30 - 34 m, 15 - 20 m and 8 - 10 m against 22 - 26, 11 - 13 and 6 - 7: fewer pieces cover a face. The same
+    #  names, sizes classes and triangle budgets per class, so nothing that places them changes.)
+    "vert": [       # rounded buttresses: two or three broad bosses up the face, hollows between them
+        ("l1", 30.0, 36.0, [f_boss(-0.24, 0.48, 0.36, 0.8, 1.2), f_boss(0.14, 0.55, 0.4, 0.84, 1.5), f_boss(-0.02, 0.86, 0.34, 0.22, 0.8),
+                            f_boss(0.3, 0.3, 0.18, 0.4, 0.9)]),
+        ("l2", 34.0, 32.0, [f_boss(-0.22, 0.52, 0.4, 0.78, 1.4), f_boss(0.2, 0.45, 0.36, 0.72, 1.2), f_boss(0.0, 0.18, 0.5, 0.22, 0.8),
+                            f_notch(0.1, 0.25)]),
+        ("m1", 15.0, 20.0, [f_boss(-0.17, 0.5, 0.46, 0.8, 1.3), f_boss(0.2, 0.44, 0.38, 0.66, 1.1)]),
+        ("s1", 8.0, 10.0, [f_boss(0.0, 0.5, 0.72, 0.76, 1.2)]),
     ],
-    "col": [
-        ("l1", 22.0, 30.0, [f_columns(7)]),
-        ("m1", 11.0, 18.0, [f_columns(4)]),
-        ("s1", 6.0, 10.0, [f_columns(2)]),
+    "col": [        # granite: big rounded domes with curved sheets over them
+        ("l1", 32.0, 34.0, [f_boss(-0.22, 0.38, 0.44, 0.56, 1.5), f_boss(0.18, 0.64, 0.48, 0.5, 1.4), f_boss(0.06, 0.18, 0.5, 0.24, 0.9),
+                            f_sheets(3, 0.6)]),
+        ("m1", 15.0, 20.0, [f_boss(-0.12, 0.38, 0.56, 0.52, 1.3), f_boss(0.16, 0.7, 0.5, 0.4, 1.1), f_sheets(2, 0.5)]),
+        ("s1", 8.0, 10.0, [f_boss(0.0, 0.48, 0.74, 0.72, 1.3)]),
     ],
-    "dipl": [
-        ("l1", 24.0, 28.0, [f_strata(-40.0, 5), f_fracture(0.18, 80.0)]),
-        ("m1", 12.0, 16.0, [f_strata(-40.0, 3)]),
-        ("s1", 7.0, 9.0, [f_strata(-40.0, 2)]),
+    "dipl": [       # tilted beds, thick and with rounded broken ends; a boss where the beds are worn through
+        ("l1", 32.0, 32.0, [f_strata(-40.0, 4, 0.8, 0.25), f_boss(0.2, 0.3, 0.3, 0.3, 0.8), f_fracture(0.18, 80.0)]),
+        ("m1", 16.0, 18.0, [f_strata(-40.0, 3, 0.8, 0.25)]),
+        ("s1", 9.0, 10.0, [f_strata(-40.0, 2, 0.8, 0.25)]),
     ],
     "dipr": [
-        ("l1", 24.0, 28.0, [f_strata(40.0, 5), f_fracture(-0.18, 80.0)]),
-        ("m1", 12.0, 16.0, [f_strata(40.0, 3)]),
-        ("s1", 7.0, 9.0, [f_strata(40.0, 2)]),
+        ("l1", 32.0, 32.0, [f_strata(40.0, 4, 0.8, 0.25), f_boss(-0.2, 0.3, 0.3, 0.3, 0.8), f_fracture(-0.18, 80.0)]),
+        ("m1", 16.0, 18.0, [f_strata(40.0, 3, 0.8, 0.25)]),
+        ("s1", 9.0, 10.0, [f_strata(40.0, 2, 0.8, 0.25)]),
     ],
-    "mass": [
-        ("l1", 26.0, 26.0, [f_notch(-0.15, 0.3), f_fracture(0.2, 78.0), f_fracture(-0.3, 70.0, 0.45)]),
-        ("m1", 13.0, 15.0, [f_fracture(0.1, 82.0), f_notch(0.2, 0.3)]),
-        ("s1", 7.0, 8.0, [f_fracture(-0.1, 75.0)]),
+    "mass": [       # massive rock: swelling bosses, a soft fracture or two, a hollow at the foot
+        ("l1", 34.0, 32.0, [f_boss(-0.18, 0.55, 0.5, 0.6, 1.1), f_boss(0.22, 0.35, 0.4, 0.45, 1.0), f_notch(-0.15, 0.3), f_fracture(0.2, 78.0)]),
+        ("m1", 17.0, 17.0, [f_boss(0.0, 0.5, 0.6, 0.6, 1.1), f_fracture(0.1, 82.0)]),
+        ("s1", 9.0, 9.0, [f_boss(0.0, 0.5, 0.7, 0.7, 1.0)]),
     ],
     "layer": [      # (wider than tall: bands along the bank, not a row of upright blocks)
         ("l1", 28.0, 14.0, [f_strata(5.0, 7, 0.55), f_fracture(0.22, 84.0, 0.2)]),
@@ -1629,7 +1693,7 @@ def preview(ob, name):
         lo, hi = co.min(0), co.max(0)
         c = 0.5 * (lo + hi); c[2] = max(c[2], 0.3 * hi[2])
         r = float(np.linalg.norm(hi - lo))
-        for tag, d in (("a", Vector((-0.55, -1.0, 0.38))), ("b", Vector((0.85, 0.75, 0.3)))):
+        for tag, d in (("a", Vector((-0.55, -1.0, 0.38))), ("b", Vector((0.85, 0.75, 0.3))), ("c", Vector((1.0, -0.22, 0.12)))):      # (c: along the face - its outline, what stands out)
             cam_d = bpy.data.cameras.new("cam"); cam = bpy.data.objects.new("cam", cam_d)
             sc.collection.objects.link(cam)
             cam.location = Vector(c) + d.normalized() * r * 1.25
@@ -1963,6 +2027,11 @@ def make(name, seed, blockout):
     # 3. holes
     for c in cuts: cut(ob, c)
     if P.get("style") in ("worn", "sand", "sea"): worn_round(ob, big, P)          # (water-worn / wind-worn: every edge rounded before the dense mesh)
+    elif P.get("style") == "cliff" and P.get("round"):
+        # (a weathered cliff wall, 2026-12-10: the fused block-out rounded - edges of a metre or two - but not
+        #  its outer band, which must stay in the slope's plane)
+        remesh(ob, big / 110.0)
+        taubin(ob.data, cliff_round_w(coords(ob.data), P), P["round"])
     elif SET == "kit" and P.get("style") not in ("face", "cliff"):
         # (the main kit, 2026-11-28 - the owner: "really make sure we dont have those spikey rocks,
         #  much more smooth": every block-out rounded a little before the geology, and the beds and
@@ -1986,6 +2055,9 @@ def make(name, seed, blockout):
     if SET == "kit" and not face and P.get("style") not in ("worn", "cliff"):
         # SOFT_AFTER: the beds' ledges and the joints' grooves rounded off (no knife edges, no spikes)
         m = ob.modifiers.new("soft", "SMOOTH"); m.factor = 1.0; m.iterations = int(P.get("soft_after", 40)); apply_mod(ob, m)
+    if P.get("style") == "cliff" and P.get("soft"):
+        # (a weathered cliff wall: the beds' ledges and the joints' grooves rounded off, the edges kept)
+        taubin(ob.data, cliff_round_w(coords(ob.data), P), P["soft"])
     if P.get("late") is not None:
         # (what lies loose in front - fallen blocks - joins now, so the relief of the face leaves it alone)
         late = new_obj("late", P["late"])

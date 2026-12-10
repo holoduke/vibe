@@ -856,15 +856,17 @@ void VulkanEngine::place_castle_parking() {
     game::LevelMesh lamp = start(-1, glm::vec3(1.0f, 0.96f, 0.86f), glm::vec4(2.6f, 2.4f, 2.0f, 1.0f));
     game::LevelMesh sign = start(-1, glm::vec3(0.04f, 0.16f, 0.55f));
 
-    // -- the slab, and the apron where the lane comes in through the gate (in the east side) --
-    const float gz0 = le.z - 3.4f, gz1 = le.z + 3.4f;          // the gate
+    // -- the slab. Where the lane comes in (the east side) the GROUND draws the road on to the slab's edge, widening
+    //    into it with a bell mouth (highway.h kEnd + end_mouth_out, kLaneMouthR), and the slab's edge dives under it
+    //    (fit_at_joins below) - one surface, no lip. (Before 2026-12-10: a 3 m box of mesh asphalt as wide as the gate
+    //    lay over the lane's round end.) --
+    const int lane = highway::road_line("castle_lane");
+    const float hw = highway::kPaved * (lane >= 0 ? highway::line_width(lane) : 0.364f), R = highway::kLaneMouthR;
+    const float gz0 = le.z - (hw + R), gz1 = le.z + (hw + R);  // the gate: the mouth's width at the slab's edge
     box(asphalt, { X0, T - 3.0f, Z0 }, { X1, T, Z1 }, 3.0f);
-    box(asphalt, { X1, T - 3.0f, gz0 }, { X1 + 3.0f, T, gz1 }, 3.0f);
     world_.aabbs.push_back({ glm::vec3(X0, T - 3.0f, Z0), glm::vec3(X1, T - 0.06f, Z1) });       // (its top under the ground's: nothing to walk into at its edge)
-    world_.aabbs.push_back({ glm::vec3(X1, T - 3.0f, gz0), glm::vec3(X1 + 3.0f, T - 0.06f, gz1) });      // (the gate's apron too: the player stood 0.48 m under it - paved_colliders)
     home_grass_cuts_.push_back(glm::vec4(X0 - 0.8f, Z0 - 0.8f, X1 + 3.5f, Z1 + 0.8f));
     drive_pads_.push_back({ X0, Z0, X1, Z1, T, T });
-    drive_pads_.push_back({ X1, gz0, X1 + 3.0f, gz1, T, T });
     // -- bays: a row along each long side (north and south), nose to the kerb; the aisle between --
     const float bay_w = 2.7f, bay_d = 5.2f, ln = 0.12f, py = T + 0.03f;
     {
@@ -887,6 +889,30 @@ void VulkanEngine::place_castle_parking() {
     kerb_run({ X0 - kw, T - 0.4f, Z0 }, { X0, T + kh, Z1 });
     kerb_run({ X1, T - 0.4f, Z0 }, { X1 + kw, T + kh, gz0 });
     kerb_run({ X1, T - 0.4f, gz1 }, { X1 + kw, T + kh, Z1 });
+    // -- the bell mouth's kerbs: the east kerb turns out of the gate along each quarter circle (centre R east of the
+    //    slab's edge, hw + R to the side of the lane's axis) and runs down to nothing where the road's own edge begins
+    //    (the lane has a verge, no kerb). Its inner face is the paving's edge (end_mouth_out = 0). --
+    {
+        const float yb = le.y - 0.35f;
+        constexpr int kSeg = 10;
+        for (int side = -1; side <= 1; side += 2) {
+            const glm::vec2 c(X1 + R, le.z + float(side) * (hw + R));            // (x, z) of the arc's centre
+            for (int k = 0; k < kSeg; ++k) {
+                // phi 0: at the road's edge (x = X1 + R, |v| = hw); phi pi/2: at the slab's edge (x = X1, |v| = hw + R)
+                const float p0 = 1.5707963f * float(k) / float(kSeg), p1 = 1.5707963f * float(k + 1) / float(kSeg);
+                auto at = [&](float ph, float rad) { return glm::vec2(c.x - rad * std::sin(ph), c.y - float(side) * rad * std::cos(ph)); };
+                auto rise = [&](float ph) { const float t = std::clamp(ph / 0.6f, 0.0f, 1.0f); return le.y + 0.005f + (T + kh - le.y - 0.005f) * t * t * (3.0f - 2.0f * t); };
+                const glm::vec2 i0 = at(p0, R), i1 = at(p1, R), o0 = at(p0, R - kw), o1 = at(p1, R - kw);
+                const float t0 = rise(p0), t1 = rise(p1);
+                const glm::vec3 I0(i0.x, t0, i0.y), I1(i1.x, t1, i1.y), O0(o0.x, t0, o0.y), O1(o1.x, t1, o1.y);
+                const glm::vec3 Ib0(i0.x, yb, i0.y), Ib1(i1.x, yb, i1.y), Ob0(o0.x, yb, o0.y), Ob1(o1.x, yb, o1.y);
+                // (wound so that each face looks out: the top up, the inner face to the paving, the outer one away)
+                if (side < 0) { quad(kerb, I0, O0, O1, I1, 4.0f); quad(kerb, Ib0, I0, I1, Ib1, 4.0f); quad(kerb, Ob1, O1, O0, Ob0, 4.0f); }
+                else          { quad(kerb, I1, O1, O0, I0, 4.0f); quad(kerb, Ib1, I1, I0, Ib0, 4.0f); quad(kerb, Ob0, O0, O1, Ob1, 4.0f); }
+                if (std::max(t0, t1) > le.y + 0.06f) world_.aabbs.push_back({ glm::min(glm::min(Ob0, Ib1), glm::min(Ob1, Ib0)), glm::max(glm::max(I0, I1), glm::max(O0, O1)) });
+            }
+        }
+    }
     // -- two lamps on the south side, and a "P" board by the gate --
     for (const glm::vec2& lp : { glm::vec2(X0 + 6.5f, Z1 + 0.12f), glm::vec2(X1 - 6.5f, Z1 + 0.12f) }) {
         box(steel, { lp.x - 0.07f, T, lp.y - 0.07f }, { lp.x + 0.07f, T + 6.0f, lp.y + 0.07f }, 1.0f);
@@ -905,6 +931,7 @@ void VulkanEngine::place_castle_parking() {
         box(paint, { sx + 0.06f, T + 2.22f, sz - 0.16f }, { sx + 0.075f, T + 2.5f, sz - 0.08f }, 1.0f, true);
         world_.aabbs.push_back({ glm::vec3(sx - 0.08f, T, sz - 0.08f), glm::vec3(sx + 0.08f, T + 2.6f, sz + 0.08f) });
     }
+    fit_at_joins(asphalt, rt_.water_level, std::clamp(rt_.terrain_raymarch_octaves, 4, 24));      // (the slab's edge under the ground's road: road_joins "castle_gate")
     finish(asphalt); finish(paint); finish(kerb); finish(steel); finish(lamp); finish(sign);
     log::infof("[lane] the castle car park: %.0f x %.0f m at %.2f m, its gate at z %.1f", X1 - X0, Z1 - Z0, T, le.z);
 }

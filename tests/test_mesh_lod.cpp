@@ -199,3 +199,57 @@ TEST_CASE("far cards take every static building part, not what moves, glass, roc
     CHECK(imp_skip_reason(5, false, false, -1, false, glm::vec3(30.0f, 1.2f, 18.0f)) == ImpSkip::Flat);    // a canopy's roof slab
     CHECK(std::string(vibe::imp_skip_name(ImpSkip::Flat)) == "flat");
 }
+
+// THE BEACH'S PARASOLS (2026-12-10): their white gores (`beds<n>.f_white`, one group of a few parasols) vanished
+// close up - a coarser level was picked within metres. A gore is a TWO-SIDED sheet (tools/beach/beach_lib.py sheet:
+// each triangle twice, back to back). Welded by position the two sides close every edge, so the simplifier finds no
+// border: it folds a gore onto itself along its own plane and reports almost no error. A level must not lose a
+// sheet and still call its error small.
+namespace {
+float tri_area(const std::vector<Vertex>& v, const uint32_t* t, size_t n) {
+    float a = 0.0f;
+    for (size_t k = 0; k + 2 < n; k += 3) a += 0.5f * glm::length(glm::cross(v[t[k + 1]].position - v[t[k]].position, v[t[k + 2]].position - v[t[k]].position));
+    return a;
+}
+// The white half of a few parasols: 8 gores each, every other one white, a 4 x 2 grid of quads a gore, two-sided.
+void parasol_gores(std::vector<Vertex>& v, std::vector<uint32_t>& idx) {
+    v.clear(); idx.clear();
+    const float r = 1.55f;
+    for (int p = 0; p < 3; ++p) {
+        const glm::vec3 c(float(p) * 6.5f, 2.25f, 0.0f);
+        for (int g = 0; g < 8; g += 2) {
+            const float a0 = 6.2831853f * float(g) / 8.0f, a1 = 6.2831853f * float(g + 1) / 8.0f;
+            auto P = [&](int t, int s) {
+                const float a = a0 + (a1 - a0) * float(s) / 2.0f, tt = float(t) / 4.0f;
+                return c + glm::vec3(r * tt * std::cos(a), 0.1f - 0.52f * tt + 0.06f * std::sin(3.14159f * tt), r * tt * std::sin(a));
+            };
+            for (int t = 0; t < 4; ++t)
+                for (int s = 0; s < 2; ++s) {
+                    const glm::vec3 q[4] = { P(t, s), P(t, s + 1), P(t + 1, s + 1), P(t + 1, s) };
+                    const glm::vec3 n = glm::normalize(glm::cross(q[1] - q[0], q[3] - q[0]));
+                    for (int side = 0; side < 2; ++side)
+                        for (int k : { 0, 1, 2, 0, 2, 3 }) {
+                            const int kk = side ? (k == 1 ? 3 : k == 3 ? 1 : k) : k;
+                            idx.push_back(uint32_t(v.size()));
+                            v.push_back({ q[kk], side ? -n : n, glm::vec2(0.0f) });
+                        }
+                }
+        }
+    }
+}
+}  // namespace
+
+TEST_CASE("mesh_lod: a two-sided sheet (cloth) never loses its area at a level that claims a small error", "[mesh_lod]") {
+    std::vector<Vertex> v; std::vector<uint32_t> idx;
+    parasol_gores(v, idx);                              // 3 x 4 gores x 32 triangles = 384
+    const MeshLods L = build_mesh_lods(v.data(), v.size(), idx.data(), idx.size());
+    const float whole = tri_area(v, idx.data(), idx.size());
+    for (int k = 0; k < L.levels; ++k) {
+        const float kept = tri_area(v, L.indices.data() + L.first[k], L.count[k]) / whole;
+        INFO("level " << k << ": " << L.count[k] / 3 << " triangles, error " << L.error[k] << " m, area kept " << kept);
+        if (L.error[k] < 0.3f) REQUIRE(kept > 0.85f);    // (a gore is 1.5 m long: an error of a fifth of it would show)
+    }
+    // ... and so the parasol is whole at the distance the owner stood (5 m, a 1280 x 720 picture)
+    const float diag = 14.0f;
+    REQUIRE(pick_mesh_lod(L.error, L.count, L.levels, uint32_t(idx.size()), diag, 5.0f, 624.0f, 360.0f, kMeshLodPxDefault, 1.0f) == -1);
+}

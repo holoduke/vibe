@@ -104,6 +104,7 @@ float rm_ground_detail(vec2 wp, float t, float h) {
     // the paving lies a hand above the level ground, and the relief stood up through it.
     {
         float st = max(max(1585.0 - wp.x, wp.x - (abs(wp.y - 545.0) < 17.0 ? 1662.0 : 1643.6)), max(507.5 - wp.y, wp.y - 582.5));
+        st = min(st, max(max(100.0 - wp.x, wp.x - 126.0), max(324.0 - wp.y, wp.y - 346.0)));      // (and the castle lane's car park, terrain.h kCastlePark: its slab lies 45 cm over the terrace and the relief stood up through it in patches - 2026-12-10)
         if (st < 1.0) { keep *= smoothstep(0.0, 1.0, st); if (keep <= 0.0) return 0.0; }
     }
     return rm_ground_detail_raw(wp, t, h) * keep;
