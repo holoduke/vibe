@@ -342,6 +342,14 @@ static long talk_sight_hit(const std::vector<glm::vec3>& tris, glm::vec3 a, glm:
 }
 static bool talk_sight_clear(const std::vector<glm::vec3>& tris, glm::vec3 a, glm::vec3 b) { return talk_sight_hit(tris, a, b) < 0; }
 
+// (player_body.cpp / src/anim: the player's body language while he speaks) Is the player saying his line, and how
+// strongly right now - 0 .. 1, the eased stress of the line's face curve (0 on an unvoiced line).
+bool VulkanEngine::talk_player_speaking(float* energy) const {
+    const bool on = talk_ && talk_->run.active() && !talk_->leaving && talk_->run.phase == dlg::Phase::Answer && talk_->line_t >= 0.0f;
+    if (energy) *energy = on ? V().own_stress : 0.0f;
+    return on;
+}
+
 const TalkPerson* VulkanEngine::talk_person(uint16_t view_id) const {
     if (!talk_ || talk_->person.id == 0xFFFF || talk_->person.id != view_id) return nullptr;
     return &talk_->person;
@@ -455,6 +463,9 @@ bool VulkanEngine::talk_use() {
         // counter's top to over the wide shot's lens (film_shot.h "A CLEAR VIEW OF THE FACE")
         const auto t0 = std::chrono::steady_clock::now();
         talk_sight_gather(world_.meshes, glm::min(N, P) - glm::vec3(3.8f, 0.7f, 3.8f), glm::max(N, P) + glm::vec3(3.8f, 1.1f, 3.8f), T.sight_tris);
+        // (a streamed place - the beach and its bar since 2026-12-10 - has no triangles in world_.meshes: its own come
+        //  from its model files on a worker and are added when they are in, the shot fitted again then)
+        T.sight_job = pkg_triangles_near(glm::min(N, P) - glm::vec3(3.8f, 0.7f, 3.8f), glm::max(N, P) + glm::vec3(3.8f, 1.1f, 3.8f));
         T.fix = {}; T.refit = true;
         // VIBE_TALK_SIGHT_SWEEP=1: which plain shots would see her face blocked if the player stood elsewhere along the
         // counter (standing and crouched, both sides of the line), and by what (the blocking triangle's middle)
@@ -663,6 +674,12 @@ void VulkanEngine::talk_tick(float dt) {
         return;
     }
     T.t += dt; T.line_t += dt;
+    if (T.sight_job.valid() && T.sight_job.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+        const std::vector<glm::vec3> more = T.sight_job.get();
+        T.sight_tris.insert(T.sight_tris.end(), more.begin(), more.end());
+        T.refit = true;
+        log::infof("[talk] %zu triangles of streamed places near the two, %.1f s into the talk (%zu in all)", more.size() / 3, T.t, T.sight_tris.size() / 3);
+    }
     // ---- she is still there?
     const npc::View* v = nullptr;
     for (const npc::View& o : npc_views_) if (o.id == T.who && o.kind == npc::Kind::Person) { v = &o; break; }

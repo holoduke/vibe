@@ -2649,6 +2649,7 @@ private:
     void      pkg_stream_init();
     void      pkg_stream_poll();
     void      pkg_stream_parts(std::vector<const CastleMeshGpu*>& out) const;
+    std::future<std::vector<glm::vec3>> pkg_triangles_near(glm::vec3 lo, glm::vec3 hi) const;      // (package_stream.cpp: the streamed places' triangles that touch the box, read again from their files on a worker)
     void      pkg_stream_destroy();
     void      pkg_stream_lamps_near(glm::vec3 eye, float reach, std::vector<glm::vec3>& out, std::vector<glm::vec3>* in_rooms = nullptr) const;      // (in_rooms: the `roomlights .. day` lamps at night - lamps in rooms, a lantern's light kept low)
     bool      pkg_stream_room_lights(glm::vec3 eye, std::vector<glm::vec4>& out) const;      // (appends; true if it added any)
@@ -2831,6 +2832,7 @@ private:
     bool      talk_use();                                     // E: talk to the person looked at
     void      talk_input(InputFrame& in, float dt);           // the talk's keys; the game's are blanked while it runs
     void      talk_tick(float dt);                            // the dialogue, the camera's shots, what the person does
+    bool      talk_player_speaking(float* energy = nullptr) const;   // (people/talk.cpp) the player is saying his line in a talk; energy 0 .. 1: his stress now (the eased jaw opening of his line's face curve)
     bool      talk_active() const;                            // a talk (or its camera's way back) is on
     bool      talk_view(glm::vec3& eye, glm::mat4& view, float& fov);   // (world_render.cpp) the film camera
     void      talk_hud();                                     // the prompt, the letterbox, subtitles and choices

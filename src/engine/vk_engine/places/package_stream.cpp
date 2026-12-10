@@ -1422,4 +1422,40 @@ void VulkanEngine::pkg_nav_list(std::vector<PkgNav>& out, bool probes) const {
     }
 }
 
+// THE PACKAGES' TRIANGLES IN A BOX (2026-12-10; people/talk.cpp "A CLEAR VIEW OF THE FACE"): a streamed place keeps no
+// triangles in memory once they are on the GPU, and its colliders are boxes for walking (the blender on the bar's
+// counter has none). Whoever needs the real surfaces near a point - the talk camera's sight rays - gets them from the
+// model files again: the files of the streams that are IN, read on a worker, the triangles that touch lo .. hi kept
+// (corners in the chart the engine is in, three a triangle). 40 MB of model is ~0.2 s there; the caller polls the future.
+std::future<std::vector<glm::vec3>> VulkanEngine::pkg_triangles_near(glm::vec3 lo, glm::vec3 hi) const {
+    struct Job { std::string path; glm::vec3 lo, hi; glm::mat4 X; };      // (lo / hi: in the file's own frame - from the package's base)
+    std::vector<Job> jobs;
+    if (pkgs_) for (const uint32_t k : pkgs_->active) {
+        const auto& P = pkgs_->pkgs[k];
+        if (P.side != PackageStreamState::kSideIn || !P.p) continue;
+        // (the box in the package's frame: its eight corners taken there)
+        glm::vec3 a(1e30f), b(-1e30f);
+        for (int c = 0; c < 8; ++c) {
+            const glm::vec3 q = glm::vec3(P.Xi * glm::vec4((c & 1) ? hi.x : lo.x, (c & 2) ? hi.y : lo.y, (c & 4) ? hi.z : lo.z, 1.0f));
+            a = glm::min(a, q); b = glm::max(b, q);
+        }
+        for (size_t si = 0; si < P.streams.size() && si < P.p->streams.size(); ++si)
+            if (P.p->streams[si].kind == place_package::Stream::kFile && P.streams[si].stage == PackageStreamState::In) jobs.push_back({ P.streams[si].path, a, b, P.X });
+    }
+    return std::async(std::launch::async, [jobs = std::move(jobs)]() {
+        jobs::Background bg;
+        std::vector<glm::vec3> out;
+        for (const Job& j : jobs)
+            for (const auto& g : game::load_mesh_groups(j.path.c_str())) {
+                const game::LevelMesh& m = g.mesh;
+                for (size_t i = 0; i + 2 < m.idx.size(); i += 3) {
+                    const glm::vec3 p0 = m.verts[m.idx[i]].p, p1 = m.verts[m.idx[i + 1]].p, p2 = m.verts[m.idx[i + 2]].p;
+                    if (glm::any(glm::greaterThan(glm::min(p0, glm::min(p1, p2)), j.hi)) || glm::any(glm::lessThan(glm::max(p0, glm::max(p1, p2)), j.lo))) continue;
+                    for (glm::vec3 p : { p0, p1, p2 }) out.push_back(glm::vec3(j.X * glm::vec4(p, 1.0f)));
+                }
+            }
+        return out;
+    });
+}
+
 }  // namespace vibe

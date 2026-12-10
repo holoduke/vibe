@@ -5,6 +5,7 @@
 #include "game/dialog.h"
 #include "game/film_shot.h"
 
+#include <future>
 #include <string>
 #include <vector>
 
@@ -61,6 +62,7 @@ struct VulkanEngine::TalkState {
     // a clear view of her face (film_shot.h "A CLEAR VIEW OF THE FACE"): the place's triangles near the two (taken
     // when the talk begins), the present shot's move, and whether it is to be found again (a cut, a new line)
     std::vector<glm::vec3> sight_tris;
+    std::future<std::vector<glm::vec3>> sight_job;      // (a streamed place's triangles near the two, on their way from its files: package_stream.cpp pkg_triangles_near)
     game::film::Fix fix;
     bool       refit = true;
     // the choices

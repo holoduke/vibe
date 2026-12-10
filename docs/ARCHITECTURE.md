@@ -7232,6 +7232,15 @@ over the access road into the junction. **Protocol 47.**
     line of the player's for both bodies has its recording and curve), `[voice]` (the new mouth: less open, shut
     under the threshold, monotone; p / b / m sealed, f / v; the player's curves read and end shut), `[talkcalm]`
     (the listening nod, blinks, eye darts, stress).
+  - *The sight rays at a streamed place* (the same day): since the beach became a streamed package its triangles are
+    not in `world_.meshes` (the loader keeps them on the GPU only), so the clear-view rays tested against nothing
+    ("0 triangles near the two"). `pkg_triangles_near(lo, hi)` (`places/package_stream.cpp`) reads the model files of
+    the streams that are in again on a worker and keeps the triangles that touch the box; the talk adds them when the
+    future is ready (logged, with the seconds into the talk) and fits the shot again. The colliders were not enough:
+    the blender on the counter has none.
+  - *For the player's body language* (`src/anim`'s side): `VulkanEngine::talk_player_speaking(float* energy)` - true
+    while he says his line; energy 0 .. 1 is his eased stress (the jaw opening of the line's face curve through
+    `talkcalm::stress_of`, eased over 0.16 s; 0 on an unvoiced line).
   - *Open*: the player's body makes no gesture and no head motion of its own while he speaks (`src/anim` is the other
     session's); his head nod on stress would go there. The soldier's helmeted head has no face shapes. On a LAN the
     other players do not hear or see a talk (it is local, as before).
