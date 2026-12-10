@@ -54,9 +54,9 @@ float glass_fresnel(float ndv) { return 0.075 + 0.925 * pow(1.0 - ndv, 5.0); }
 // ON IT, from what is on the screen: the mirrored line of sight marched through the depth
 // buffer in world space, each step projected by `vp` (world -> clip), up to ~70 m. A hit is a
 // step that went behind what is drawn there by less than the step's own length; it is refined
-// by halving. rgb: the lit scene there (the frame copy), a: how sure (0 = nothing found: off the
-// screen, the sky, or it went behind the eye - then the caller's fallback shows).
-vec4 glass_ssr(vec3 P, vec3 R, mat4 vp) {
+// by halving. xy: where on the screen the lit scene is taken (the frame copy), z: how sure (0 =
+// nothing found: off the screen, the sky, or it went behind the eye - then the caller's fallback shows).
+vec3 glass_ssr(vec3 P, vec3 R, mat4 vp) {
     float t = 0.12, prev = 0.0;
     for (int i = 0; i < 30; ++i) {
         vec4 c = vp * vec4(P + R * t, 1.0);
@@ -79,12 +79,12 @@ vec4 glass_ssr(vec3 P, vec3 R, mat4 vp) {
             vec2 sh = ch.xy / ch.w * 0.5 + 0.5;
             vec2 e = min(sh, 1.0 - sh);
             float conf = smoothstep(0.0, 0.08, min(e.x, e.y)) * (1.0 - smoothstep(40.0, 70.0, t));
-            return vec4(textureLod(u_scene_copy, clamp(sh, vec2(0.001), vec2(0.999)), 0.0).rgb, conf);
+            return vec3(clamp(sh, vec2(0.001), vec2(0.999)), conf);
         }
         prev = t;
         t = t * 1.22 + 0.05;
     }
-    return vec4(0.0);
+    return vec3(0.0);
 }
 
 // A room seen in its own window (the eye indoors): what is behind the eye is not on the screen,
@@ -106,7 +106,16 @@ vec3 glass_room(vec2 uv) {
 // room (eye indoors: `indoor` 1) or the sky and the ground (outdoors), and - outdoors - the sun.
 // (scene.lp_params: this frame's projection, filled every frame by light_port.cpp.)
 vec3 glass_reflection(vec3 P, vec3 R, mat4 vp, vec2 uv, float indoor) {
-    vec4 ssr = glass_ssr(P, R, vp);
+    vec3 hit = glass_ssr(P, R, vp);
+    // A PICTURE ENLARGED IS NO MIRROR IMAGE (2026-12-10, the mall's vault: blocky patches in every pane). A pane
+    // overhead mirrors the floor far down the hall, which the screen holds at a grazing angle - a row or two of
+    // pixels for metres of floor. The mirrored ray finds those few pixels, or steps behind a planter or a sign
+    // and gives up, from one of them to the next: enlarged eight times in the pane that was blocks of hall and
+    // blocks of the fallback. Where a pane's pixel takes less than about half a pixel's step on the screen the
+    // screen has not got what the pane would show: the fallback (the room, the sky) takes over, evenly.
+    vec2 hpx = hit.xy * vec2(textureSize(u_scene_copy, 0));
+    float hstep = min(length(dFdx(hpx)), length(dFdy(hpx)));
+    vec4 ssr = vec4(textureLod(u_scene_copy, hit.xy, 0.0).rgb, hit.z * smoothstep(0.2, 0.6, hstep));
     vec3 fall = mix(glass_mirror(R) + glass_glint(R, 900.0, 60.0, 24.0, 0.12), glass_room(uv), clamp(indoor, 0.0, 1.0));
     return mix(fall, ssr.rgb, ssr.a);
 }
