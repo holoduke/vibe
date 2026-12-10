@@ -837,8 +837,12 @@ void VulkanEngine::talk_tick(float dt) {
     T.blend = T.leaving ? std::max(0.0f, T.blend - dt / kBlendS) : std::min(1.0f, T.blend + dt / kBlendS);
     {
         const float aspect = float(swapchain_extent_.width) / float(std::max(1u, swapchain_extent_.height));
-        const film::Pose plain = film::shot(T.shot, N, P, T.side, aspect);
-        auto pulled = [&](film::Pose p) {      // (kept in front of walls and the counter: a ray from the head framed to the lens)
+        film::Pose plain = film::shot(T.shot, N, P, T.side, aspect);
+        // (his line: the reverse shot with a longer lens - his face fills the picture as hers does in her close-up,
+        //  her shoulder still at the edge)
+        if (T.shot == dlg::Shot::Reverse && T.run.active() && T.run.phase == dlg::Phase::Answer) { plain.fov = film::kSpeakerFov; film::reframe(plain, aspect); }
+        auto pulled
+ = [&](film::Pose p) {      // (kept in front of walls and the counter: a ray from the head framed to the lens)
             const float full = glm::distance(p.pivot, p.eye);
             const float fr = talk_free(physics_.get(), tick_aabbs_, tick_static_count_, p.pivot, p.eye);
             if (fr < full - 1e-3f) {

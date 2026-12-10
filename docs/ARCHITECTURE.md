@@ -7190,7 +7190,7 @@ over the access road into the junction. **Protocol 47.**
     `[calm, low, confident, unhurried]` (144 Hz, the lowest of the women). About 20 credits for the 34 new lines.
     `bash tools/voice/make_voice.sh hero|heroine|nadia <raw dir> [emotions]` makes the `.ogg` and `.face` files.
   - *The engine* (`people/talk.cpp` "THE PLAYER SPEAKS"): `Phase::Answer` plays his recording through the talk's ONE
-    stream, moved to his mouth for it; the camera cuts to `Shot::Reverse` (over her shoulder onto his face - the same
+    stream, moved to his mouth for it; the camera cuts to `Shot::Reverse` with a longer lens (`film::kSpeakerFov` 25 degrees; over her shoulder onto his face - the same
     placing, wall pull and six unblocking rays as her shots, `film_shot.h`); the key and fill light go to his face;
     the subtitle "YOU" is typed to the recording; she listens and nods once when he has said it
     (`talk_calm.h listen_nod`). While the choices are shown the camera now stays on HER (over his shoulder; it was the

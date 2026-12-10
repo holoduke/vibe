@@ -117,6 +117,9 @@ inline Pose shot(Shot s, glm::vec3 N, glm::vec3 P, float side, float aspect) {
     return p;
 }
 
+// The reverse shot while the player SAYS his line (2026-12-10): the same stand, a longer lens.
+constexpr float kSpeakerFov = 25.0f;
+
 // The camera moved (pulled in front of a wall): its view turned again so the subject stays where the shot wants it.
 inline void reframe(Pose& p, float aspect) { p.fwd = frame_dir(p.eye, p.subject, p.fov, aspect, p.fx, p.fy); }
 
