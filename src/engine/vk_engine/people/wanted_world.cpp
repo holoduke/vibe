@@ -24,6 +24,8 @@
 //   as a replayed shot - it hits nothing itself), the rifle's sound, the muzzle flash; its hit decided here by
 //   armed::hit_chance - this machine's player is hurt at once (wanted_player_hit), another player by Event::Hit to
 //   him. Every machine is told the shot (Event::NpcFire) and draws the same.
+//   Its muzzle flash (muzzle_of, wanted_flashes: fx.cpp draws it at the drawn rifle's tip) and a warm tracer (combat.cpp
+//   Projectile::rifle) on every machine.
 //
 // Hooks: VIBE_LOG_WANTED=1 (every 2 s: each wanted player's level, the units and what they do, the armed who fire),
 // VIBE_TEST_WANTED=<frame>,<stars> (the local player's level set at that frame), VIBE_TEST_WANTED_GO=<frame>,<x>,<z>,<yaw>
@@ -65,6 +67,7 @@ constexpr float kFootFrom = 300.0f, kSlowV = 3.0f, kSlowS = 8.0f;   // a unit on
 constexpr int   kMaxAdded = 3;             // police cars added to the traffic by the hunt, at most
 constexpr float kAimShow = 2.5f;           // seconds an armed body keeps aiming after it last fired / saw its target
 constexpr float kHoldFor = 4.0f;           // seconds a soldier stays held after he last saw his target
+constexpr float kFlashS = 0.07f;           // seconds an armed NPC's muzzle flash shows
 
 struct Target { uint32_t id = 0; glm::vec3 chest{0.0f}, eye{0.0f}, vel{0.0f}; bool in_car = false, local = false; };
 struct Unit { int id = -1; uint32_t who = 0; glm::vec3 sent{1e9f}; glm::vec3 last{1e9f}; float slow = 0.0f; float reach = 90.0f; };
@@ -82,6 +85,8 @@ struct WantedState {
     std::unordered_map<uint32_t, bool> seen;              // (who was seen at the last look)
     std::vector<ArmedOne> armed;                          // (by view number)
     std::vector<float> aim_until; std::vector<glm::vec3> aim_at;      // (by view number: the body aims there - every machine)
+    struct Flash { glm::vec3 pos{0.0f}, dir{0.0f}; float t = 0.0f; };
+    std::vector<Flash> flashes;                           // (the armed NPCs' muzzle flashes now - every machine; fx.cpp draws them)
     bool firing = false;                                  // (an NPC's shot is being made: combat.cpp reports no incident for it)
     double clock = 0.0;
     int shots = 0, hits = 0;
@@ -91,6 +96,19 @@ bool off() { static const bool o = std::getenv("VIBE_NO_WANTED") != nullptr; ret
 bool lg() { static const bool l = std::getenv("VIBE_LOG_WANTED") != nullptr; return l; } // VIBE_LOG_WANTED=1: every 2 s each wanted player, the units, the shots
 bool is_soldier(const npc::View& v) { return npc::dress_of(v.look) == npc::Dress::Soldier; }
 bool armed_view(const npc::View& v) { return ar::armed_now(v); }      // (npc/armed.h: npc.h role_of, a police officer on foot)
+// THE MUZZLE of an armed NPC's gun: where his flash shows (and his shot leaves - fire_projectile places the tracer by the same
+// fire offset). The body's drawn rifle tip when it is drawn, else a little ahead of the eye along the aim. (The peer's
+// `bool npc_muzzle(uint32_t agent, glm::vec3& pos, glm::vec3& dir)` replaces the body's part here: one line.)
+template <class Body>
+void muzzle_of(const Body* body, glm::vec3 tip, glm::vec3 eye, glm::vec3 aim, glm::vec3& pos, glm::vec3& dir) {
+    dir = aim;
+    pos = body && body->drawn ? glm::vec3(body->view_inv * body->fire_offset * glm::vec4(tip, 1.0f)) : eye + aim * 0.6f;
+}
+void add_flash(glm::vec3 pos, glm::vec3 dir) {
+    auto& f = ws().flashes;
+    if (f.size() >= 32) f.erase(f.begin());
+    f.push_back({ pos, dir, kFlashS });
+}
 }  // namespace
 
 // For the other files (no engine needed): what the HUD shows, whether a body aims, who hunts.
@@ -107,6 +125,10 @@ bool wanted_npc_aim(int view, glm::vec3& at) {
 }
 bool wanted_owns_unit(int id) { for (const Unit& u : ws().units) if (u.id == id) return true; return false; }
 bool wanted_npc_firing() { return ws().firing; }
+// The muzzle flashes of the armed NPCs' shots (fx.cpp): where, which way, how much is left of it (1 .. 0).
+void wanted_flashes(const std::function<void(glm::vec3, glm::vec3, float)>& f) {
+    for (const auto& x : ws().flashes) f(x.pos, x.dir, std::clamp(x.t / kFlashS, 0.0f, 1.0f));
+}
 
 // ------------------------------------------------------------------------------------------------
 // THE STARS
@@ -241,6 +263,7 @@ void VulkanEngine::wanted_event(const net::Event& e) {
         shot_weapon_offset_ = nullptr;
         mp_->remote_shot = false;
         W.firing = false;
+        { glm::vec3 mp, md; muzzle_of(body, held_muzzle(true), o, d, mp, md); add_flash(mp, md); }
         if (audio_) play_rifle_shot(o, false);
         if (body) { body->muzzle_t = kMuzzleFlashDuration; body->recoil_t = kRecoilDuration; }
     }
@@ -259,6 +282,8 @@ void VulkanEngine::wanted_tick(float dt) {
     }
     if (W.aim_until.size() < size_t(npc::kMaxViews)) { W.aim_until.assign(size_t(npc::kMaxViews), -1.0f); W.aim_at.assign(size_t(npc::kMaxViews), glm::vec3(0.0f)); }
     for (MpAvatar& a : npc_bodies_) { a.muzzle_t = std::max(0.0f, a.muzzle_t - dt); a.recoil_t = std::max(0.0f, a.recoil_t - dt); }
+    for (auto& f : W.flashes) f.t -= dt;
+    W.flashes.erase(std::remove_if(W.flashes.begin(), W.flashes.end(), [](const WantedState::Flash& f) { return f.t <= 0.0f; }), W.flashes.end());
     const bool authority = !npc_->replica();
     const uint32_t self = net_ ? net_->id() : 0u;
 
@@ -389,6 +414,7 @@ void VulkanEngine::wanted_tick(float dt) {
         shot_weapon_offset_ = nullptr;
         mp_->remote_shot = false;
         W.firing = false;
+        { glm::vec3 mp, md; muzzle_of(body, held_muzzle(true), o, d, mp, md); add_flash(mp, md); }
         if (audio_) play_rifle_shot(o, false);
         if (body) { body->muzzle_t = kMuzzleFlashDuration; body->recoil_t = kRecoilDuration; }
         if (net_) {

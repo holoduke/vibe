@@ -53,9 +53,11 @@
 namespace vibe {
 void beach_party_fx(glm::vec3 eye, const std::function<void(glm::vec3, glm::vec3, float, float, float, float, glm::vec3)>& beam,
                     const std::function<void(glm::vec3, float, glm::vec3)>& blob);      // (places/beach.cpp)
+void wanted_flashes(const std::function<void(glm::vec3, glm::vec3, float)>& f);      // (people/wanted_world.cpp: the armed NPCs' muzzle flashes)
 
 namespace {
 constexpr float kFxG = 9.81f;
+constexpr glm::vec3 kBulletTint(1.0f, 0.62f, 0.24f);      // a bullet's tracer (the MR-7, an armed NPC's): warm, as the rifle's own colour in combat.cpp
 }
 
 // ---------------------------------------------------------------------
@@ -932,7 +934,7 @@ void VulkanEngine::render_fx(VkCommandBuffer cmd) {
             // Gradient: bright head, fading to nothing along the tail.
             glow.strip({ tail, mid, head },
                        { min_w(tail, 0.015f, 1.0f), min_w(mid, 0.03f, 1.3f), min_w(head, 0.04f, 1.4f) },
-                       { 0.0f, 0.30f * near_k(mid), near_k(head) }, glm::vec3(1.0f, 0.25f, 0.75f));
+                       { 0.0f, 0.30f * near_k(mid), near_k(head) }, pr.rifle ? kBulletTint : glm::vec3(1.0f, 0.25f, 0.75f));      // (a bullet: a warm tracer - 2026-12-10, the owner: "bullets, not lasers")
         }
     }
     });
@@ -955,6 +957,12 @@ void VulkanEngine::render_fx(VkCommandBuffer cmd) {
         glm::vec3 mz = glm::vec3(m[2] * glm::vec4(aa_muzzle_[v.flash_barrel], 1.0f));
         flash.billboard(mz, 1.1f, cam_right, cam_up, glm::vec3(1.0f, 0.55f, 0.25f) * 3.0f);
     }
+    // The armed NPCs' muzzle flashes (people/wanted_world.cpp): a hot core at the muzzle and a short tongue along the shot
+    wanted_flashes([&](glm::vec3 p, glm::vec3 d, float k) {
+        const float i = k * k;
+        flash.billboard(p, min_w(p, 0.22f + 0.10f * k, 2.5f), cam_right, cam_up, glm::vec3(1.0f, 0.72f, 0.32f) * (6.0f * i));
+        glow.segment(p, p + d * (0.35f * k + 0.1f), min_w(p, 0.06f, 1.5f), 1.6f * i, glm::vec3(1.0f, 0.6f, 0.22f));
+    });
     // Missiles: dense white motor smoke that spreads and thins, the motor
     // flame while it burns, and a bright flash at ignition.
     for (const auto& s : sam_missiles_) {
@@ -1149,7 +1157,7 @@ void VulkanEngine::render_fx(VkCommandBuffer cmd) {
             const float tk = t.beam ? 1.0f : glm::smoothstep(1.2f, 2.4f, glm::distance(mid, eye));
             const float start = t.beam ? glm::smoothstep(0.0f, 0.3f, 0.5f * (s0 + s1)) : 1.0f;
             const float w = std::min(min_w(mid, 0.03f * fade + 0.01f, 1.0f), std::max(dnear, 0.01f) * px_ang * 4.0f);
-            if (tk * start > 0.001f) glow.segment(p0, p1, w, 0.8f * fade * fade * tk * start, glm::vec3(1.0f, 0.25f, 0.75f));
+            if (tk * start > 0.001f) glow.segment(p0, p1, w, 0.8f * fade * fade * tk * start, t.rifle ? kBulletTint : glm::vec3(1.0f, 0.25f, 0.75f));
         });
     }
     });

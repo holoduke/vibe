@@ -1002,6 +1002,7 @@ private:
         glm::vec3 trail_prev{0.0f};
         glm::vec3 trail_offset{0.0f};  // barrel tip minus muzzle spawn
         bool      remote = false;      // another player's shot (multiplayer): looks only, no hit decisions
+        bool      rifle = false;       // a bullet (the MR-7, an armed NPC's): a warm tracer, not the laser's magenta
         // THE LASER IS A STRAIGHT RAY (2026-12-01, combat.cpp): no body, no gravity, no flight time. Its way is
         // tested in steps along the aim line in the next update (the same tests as a bolt's), up to hs_end:
         // what the physics' ray (hs_stop 1) or a car (2: hs_car, a JeepState) stopped it at, else its range.
@@ -1025,6 +1026,7 @@ private:
         glm::vec3 b{0.0f};
         float age = 0.0f;
         bool  beam = false;      // a laser shot's whole beam (fades over kBeamFade, not kTracerFade)
+        bool  rifle = false;     // a bullet's tracer: warm, not magenta
     };
     static constexpr float  kBeamFade = 0.16f;
     std::vector<TracerSeg> tracer_segs_;

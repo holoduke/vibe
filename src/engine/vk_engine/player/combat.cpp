@@ -383,6 +383,7 @@ void VulkanEngine::fire_projectile(glm::vec3 origin, glm::vec3 direction, bool r
         p.beam_from    = barrel;                   // (the laser's beam: from the muzzle, fixed in the world; drawn coming up over its first 0.3 m)
     }
     p.remote = mp_->remote_shot;
+    p.rifle = rifle;
     if (hitscan) {
         // where its way ends: the first thing a bolt would stop on (the physics: level, terrain, buildings, crates),
         // or a car's body (car_shot.cpp - the players' and the NPC world's), or the range
@@ -960,7 +961,7 @@ void VulkanEngine::update_projectiles(float dt) {
                             // new segment near the player.
                             tracer_segs_.erase(tracer_segs_.begin());
                         }
-                        tracer_segs_.push_back({ta, vis, 0.0f});
+                        tracer_segs_.push_back({ta, vis, 0.0f, false, it->rifle});
                     }
                     it->trail_prev = vis;
                     it->prev_pos = bp;
