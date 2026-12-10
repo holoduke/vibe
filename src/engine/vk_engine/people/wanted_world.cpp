@@ -340,6 +340,29 @@ void VulkanEngine::wanted_tick(float dt) {
             log::infof("[wanted] test: the player put at (%.0f, %.1f, %.0f) at frame %d", double(x), double(player_.position.y), double(z), at);
         }
     }
+    // VIBE_TEST_GO_POLICE=<frame>[,<aside m>]: at that frame the local player's stars go and he is put that far (12 m) to the
+    // right of the first police unit, facing it (with VIBE_TEST_INCIDENT_NEAR_POLICE: a scene beside him)
+    if (static const char* tp = std::getenv("VIBE_TEST_GO_POLICE"); tp && authority) {
+        int at = 0; float aside = 12.0f;
+        if (std::sscanf(tp, "%d,%f", &at, &aside) >= 1 && int(frame_number_) == at) {
+            std::vector<npc::World::PoliceUnit> pu;
+            npc_->police_units(pu);
+            if (!pu.empty()) {
+                W.players[self].clear();
+                const npc::View* cv = size_t(pu[0].id) < npc_views_.size() ? &npc_views_[size_t(pu[0].id)] : nullptr;
+                const float yaw = cv ? cv->yaw : 0.0f;
+                const glm::vec3 right(std::cos(yaw), 0.0f, std::sin(yaw));
+                const glm::vec3 p = pu[0].pos + right * aside;
+                if (jeep_driving() || jeep_ride_ >= 0) jeep_use(true);
+                player_.position = glm::vec3(p.x, car_ground(p.x, p.z) + game::Player::kHalfExtents.y + 0.15f, p.z);
+                player_.velocity = glm::vec3(0.0f); prev_player_position_ = player_.position;
+                const glm::vec3 d = pu[0].pos - p;
+                player_.yaw = std::atan2(d.x, -d.z); player_.pitch = -0.05f;
+                globe_moved_player_ = true;      // (VIBE_TEST_HOLD holds this place now)
+                log::infof("[wanted] test: stars cleared, the player put %.0f m beside police unit %d at (%.0f, %.0f) at frame %d", double(aside), pu[0].id, double(p.x), double(p.z), at);
+            }
+        }
+    }
     // VIBE_TEST_WANTED_SCENE=<stars>,<frames>: the local player's level set that many frames after an officer busy at a scene
     // (armed.h busy_officer) is first within 150 m of him; VIBE_WANTED_SHOTS' frames then count from that first sight.
     static int shot_base = 0;
@@ -360,27 +383,26 @@ void VulkanEngine::wanted_tick(float dt) {
         }
     }
     if (static const char* sh = std::getenv("VIBE_WANTED_SHOTS"); sh && !opts_.screenshot_path.empty()) {      // VIBE_WANTED_SHOTS=<frame>,<frame>,...: pictures P_w0.png .. at those frames
-        static std::vector<int> at0;
-        if (at0.empty()) for (const char* q = sh; q && *q; q = std::strchr(q, ','), q = q ? q + 1 : q) at0.push_back(std::atoi(q));
+        static std::vector<int> at0; static std::vector<char> abs0;      // (a frame written a<n>: that frame itself, not counted from VIBE_TEST_WANTED_SCENE's)
+        if (at0.empty()) for (const char* q = sh; q && *q; q = std::strchr(q, ','), q = q ? q + 1 : q) { abs0.push_back(*q == 'a'); at0.push_back(std::atoi(*q == 'a' ? q + 1 : q)); }
         std::vector<int> at = at0;
-        for (int& f : at) f += shot_base;
+        for (size_t k = 0; k < at.size(); ++k) if (!abs0[k]) at[k] += shot_base;
         static const bool look = std::getenv("VIBE_WANTED_LOOK") != nullptr;      // VIBE_WANTED_LOOK=1: before each picture the view turns to the nearest unit or armed person who fires (or an officer busy at a scene)
         for (size_t k = 0; k < at.size(); ++k) {
             if (look && int(frame_number_) == at[k] - 2) {
                 const glm::vec3 eye = player_.eye_position();
                 float best = 1e9f; glm::vec3 to(0.0f);
-                bool any_firing = false;
-                for (size_t i = 0; i < npc_views_.size() && i < W.aim_until.size(); ++i) any_firing |= W.aim_until[i] >= float(W.clock);
+                // (the nearest of the first kind there is within 400 m: one who fires, an officer busy at a scene, a police car)
+                int kind_best = 9;
                 for (size_t i = 0; i < npc_views_.size(); ++i) {
                     const npc::View& v = npc_views_[i];
                     const bool firing = i < W.aim_until.size() && W.aim_until[i] >= float(W.clock);
-                    const bool unit = v.kind == npc::Kind::Car && (v.style & npc::kCarPolice) && wanted_owns_unit(int(i));
-                    const bool busy = !any_firing && ar::busy_officer(v);
-                    if (!firing && !unit && !busy) continue;
-                    if (any_firing && !firing) continue;      // (somebody fires: the one who fires)
+                    const int kind = firing ? 0 : ar::busy_officer(v) ? 1 : (v.kind == npc::Kind::Car && !v.hidden && (v.style & npc::kCarPolice)) ? 2 : 9;
                     const float d = glm::distance(v.pos, eye);
-                    if (d < best) { best = d; to = v.pos + glm::vec3(0.0f, firing ? 1.4f : 0.8f, 0.0f); }
+                    if (kind == 9 || d > 400.0f || kind > kind_best || (kind == kind_best && d >= best)) continue;
+                    kind_best = kind; best = d; to = v.pos + glm::vec3(0.0f, kind == 0 ? 1.4f : 0.8f, 0.0f);
                 }
+                const bool any_firing = kind_best == 0;
                 if (best < 400.0f) {
                     const glm::vec3 d = glm::normalize(to - eye);
                     player_.yaw = std::atan2(d.x, -d.z); player_.pitch = std::asin(glm::clamp(d.y, -1.0f, 1.0f));
