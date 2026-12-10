@@ -10589,7 +10589,9 @@ The owner: "a few more small rivers flowing into the big river". The one stream 
 ## Wanted: stars, the police hunt, armed people who fire (2026-12-10, agent "wanted")
 The owner: "shooting someone gives 3 stars; police hunt you; armed military personnel shoot you."
 - **THE STARS** (`game/wanted.h`, tests `[wanted]`): 0..5 a player. A crime raises the level to its floor at once - shots
-  fired with somebody within 45 m to hear them, or along a line past an armed person: 1; somebody struck by the player's car
+  fired with somebody within 45 m to hear them: 1; a shot AT the armed - its line within 4 m of an armed person or 5 m of a
+  police car, or fired where an armed person (in his view, clear line) or a police car (60 m, clear line) sees it -: 2 at
+  once, so officers fire back (2026-12-10, `State::shot`, `Crime::ShotAtArmed`; the owner: "they are not shooting when I shoot"); somebody struck by the player's car
   and left alive: 2; somebody shot or run down dead: 3; a police officer or a soldier killed: 4; a kill from three stars on:
   one more. The level decays ONLY UNSEEN - no police car within 60 m with a clear line, no armed person who sees the player
   (`npc/armed.h in_view` + a static ray): after 4 s the HUD's stars flash (searching), every 75 s unseen one goes. Death
@@ -10615,7 +10617,8 @@ The owner: "shooting someone gives 3 stars; police hunt you; armed military pers
   car that cruises unseen - idle, or on its way along the course - is moved there instead and sent again.
   The officers of `add_police` wear the police look (`npc::kLookPolice`).
 - **WHO IS ARMED** (`npc/armed.h armed_now(View)`): `npc::role_of(v).armed` (cast2's ARMED GUARDS: guards at their posts and
-  the runners) or a police officer (`npc::is_police`) on foot with nothing in his hands. No flag, nothing on the wire - every
+  the runners) or a police officer (`npc::is_police`) on foot with nothing in his hands or a gun in them (`Item::Rifle`,
+  `Item::Pistol`: `armed::gun_in_hands`; a cup or a phone in them: not armed). No flag, nothing on the wire - every
   machine derives it from the view. A new armed kind of person: make `role_of` say so (npc.h).
 - **THEIR FIRE** (`npc/armed.h`, tests `[armed]`, decided by the host alone): a soldier fires at a player with 1 star or more,
   an officer from 2 (below that he comes to arrest). He must see him: within range (soldier 110 m, officer 55 m), in his

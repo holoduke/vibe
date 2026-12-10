@@ -61,7 +61,8 @@ constexpr float kActTime[7] = { 0.0f, 3.2f, 2.6f, 3.6f, 3.4f, 1.7f, 1.6f };     
 // WHAT PEOPLE CARRY (View::item: the low four bits are in the hands, the high four what this person
 // has set down where it is - on the table in front of its seat, on its desk, on the floor beside
 // it: item_place). The renderer has the meshes and the holds (npc_world.cpp "WHAT THEY CARRY").
-enum class Item : uint8_t { None = 0, Box = 1, Clipboard = 2, Cup = 3, Bag = 4, Toolbox = 5, Phone = 6, Tablet = 7, Binoculars = 8, Camera = 9 };      // (8, 9: the spotters', 2026-12-07)
+enum class Item : uint8_t { None = 0, Box = 1, Clipboard = 2, Cup = 3, Bag = 4, Toolbox = 5, Phone = 6, Tablet = 7, Binoculars = 8, Camera = 9,      // (8, 9: the spotters', 2026-12-07)
+                          Rifle = 10, Pistol = 11 };      // (guns, 2026-12-10: an officer with one in his hands is armed - npc/armed.h gun_in_hands; the renderer draws its own weapon)
 // Where somebody sets a thing down from where it is: `pos` / `yaw` of a seat (its top, the way it
 // faces) or of where it stands. kind: 0 the floor beside (a spot), 1 the table in front of a
 // seat (or the counter in front of a stool), 2 a desk (`desk_keys`: the keyboard's middle),

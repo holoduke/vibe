@@ -144,3 +144,56 @@ TEST_CASE("armed: who is armed - a guard, a soldier on the run, a police officer
     npc::View h = g; h.hidden = true;
     CHECK_FALSE(ar::armed_now(h));
 }
+
+TEST_CASE("armed: an officer holding a gun is armed, one holding a cup is not", "[armed]") {
+    npc::View p; p.kind = npc::Kind::Person; p.look = uint8_t((uint8_t(npc::Dress::Garrison) << 4) | npc::kLookPolice);
+    npc::View rifle = p; rifle.item = uint8_t(npc::Item::Rifle);
+    CHECK(ar::armed_now(rifle));
+    npc::View pistol = p; pistol.item = uint8_t(uint8_t(npc::Item::Pistol) | (uint8_t(npc::Item::Cup) << 4));      // (a cup set down beside him)
+    CHECK(ar::armed_now(pistol));
+    npc::View cup = p; cup.item = uint8_t(npc::Item::Cup);
+    CHECK_FALSE(ar::armed_now(cup));
+    npc::View seated = rifle; seated.pose = npc::Pose::Sit;
+    CHECK_FALSE(ar::armed_now(seated));
+    npc::View civ; civ.kind = npc::Kind::Person; civ.look = uint8_t(uint8_t(npc::Dress::Civilian) << 4); civ.item = uint8_t(npc::Item::Rifle);
+    CHECK_FALSE(ar::armed_now(civ));                             // (a gun alone makes nobody an officer)
+    CHECK(ar::gun_in_hands(uint8_t(npc::Item::Rifle)));
+    CHECK_FALSE(ar::gun_in_hands(uint8_t(uint8_t(npc::Item::Rifle) << 4)));      // (set down, not in the hands)
+}
+
+TEST_CASE("armed: a shot's line passes near somebody ahead, not behind or far off", "[armed]") {
+    const glm::vec3 o(0.0f), d(0.0f, 0.0f, -1.0f);
+    CHECK(ar::shot_passes(o, d, glm::vec3(2.0f, 0.0f, -30.0f), ar::kShotNearM));
+    CHECK_FALSE(ar::shot_passes(o, d, glm::vec3(6.0f, 0.0f, -30.0f), ar::kShotNearM));
+    CHECK_FALSE(ar::shot_passes(o, d, glm::vec3(0.0f, 0.0f, 30.0f), ar::kShotNearM));      // (behind the shooter)
+    CHECK_FALSE(ar::shot_passes(o, d, glm::vec3(0.0f, 0.0f, -500.0f), ar::kShotNearM));    // (beyond the reach)
+    CHECK(ar::shot_passes(o, d, glm::vec3(0.0f, 1.0f, 1.0f), ar::kShotNearM));             // (beside the muzzle)
+}
+
+TEST_CASE("wanted: a shot at or near the police gives two stars at once, so they fire back", "[wanted]") {
+    wt::State s;
+    CHECK(s.shot(false, true));
+    CHECK(s.stars == 2);
+    CHECK(s.stars >= wt::kOfficerFireStars);
+    CHECK(s.stars >= wt::kSoldierFireStars);
+    // (one star already from shots near civilians: a shot at the police still raises it to two)
+    wt::State t;
+    CHECK(t.shot(true, false));
+    CHECK(t.stars == 1);
+    CHECK(t.stars < wt::kOfficerFireStars);
+    CHECK_FALSE(t.shot(true, false));
+    CHECK(t.stars == 1);
+    CHECK(t.shot(true, true));
+    CHECK(t.stars == 2);
+    // (never lowers; nobody near: nothing)
+    wt::State u; u.stars = 4;
+    CHECK_FALSE(u.shot(true, true));
+    CHECK(u.stars == 4);
+    wt::State n;
+    CHECK_FALSE(n.shot(false, false));
+    CHECK(n.stars == 0);
+    // (shooting an officer: at least three - npc_hits.cpp gives KillArmed)
+    wt::State k; k.shot(false, true); k.crime(wt::Crime::KillArmed);
+    CHECK(k.stars >= 3);
+    CHECK(wt::floor_of(wt::Crime::ShotAtArmed) == 2);
+}

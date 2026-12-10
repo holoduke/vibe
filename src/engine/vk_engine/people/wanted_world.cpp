@@ -4,7 +4,7 @@
 //   THE STARS (game/wanted.h). Every player's level, kept by the machine that steps the NPC world (the host, or a game
 //   alone): crimes come in through wanted_crime (a person shot: npc_hits.cpp; struck by the player's car: car_hits.cpp;
 //   a client's, from its NpcHit event) and wanted_shot (a shot fired - combat.cpp, a client's Fire event: one star when
-//   somebody is near enough to hear it). Seen: a police car within kCarSees or an armed person who sees the player
+//   somebody is near enough to hear it, two when it goes at or near the police or a soldier or one of them sees it). Seen: a police car within kCarSees or an armed person who sees the player
 //   (npc/armed.h in_view and a clear line). The level decays only unseen; death (wanted_died) or an arrest clears it.
 //   A client is told its own level by Event::Wanted; the HUD draws it (ui_gamehud.cpp, under the cash).
 //
@@ -121,24 +121,45 @@ void VulkanEngine::wanted_crime(uint32_t who, int crime, glm::vec3 at) {
 
 void VulkanEngine::wanted_shot(uint32_t who, glm::vec3 origin, glm::vec3 dir) {
     if (off() || !npc_ || npc_->replica() || ws().firing) return;
-    // A crime when somebody is near enough to hear it (as the security centre's "shots fired"), or the shot's line
-    // passes an armed person (firing at a soldier or an officer).
+    // A crime when somebody is near enough to hear it (as the security centre's "shots fired"): one star. A shot AT the
+    // armed (2026-12-10, the owner: "they are not shooting when I shoot") - its line passing an armed person or a police
+    // car, or fired where an armed person or a police car sees it -: two stars at once, so the officers fire back
+    // (game/wanted.h State::shot, npc/armed.h shot_passes). Every armed person within armed::kHearM looks all round.
+    WantedState& W = ws();
     const glm::vec3 d = glm::normalize(dir + glm::vec3(1e-6f, 0.0f, 0.0f));
+    auto clear_line = [&](glm::vec3 a, glm::vec3 b) {
+        if (!physics_) return true;
+        const glm::vec3 e = b - a;
+        const float l = glm::length(e);
+        return l < 1.0f || !physics_->raycast_static(a, e / l, l - 0.8f).hit;
+    };
     bool heard = false, at_armed = false;
-    for (const npc::View& v : npc_views_) {
-        if (v.kind != npc::Kind::Person || v.hidden) continue;
-        const glm::vec3 c = v.pos + glm::vec3(0.0f, 1.2f, 0.0f) - origin;
-        const float l2 = glm::dot(c, c);
-        if (l2 < 45.0f * 45.0f) heard = true;
-        if (armed_view(v) && l2 < 400.0f * 400.0f) {
-            const float along = glm::dot(c, d);
-            if (along > 0.0f && glm::length(c - d * along) < 4.0f) at_armed = true;
+    for (size_t i = 0; i < npc_views_.size(); ++i) {
+        const npc::View& v = npc_views_[i];
+        if (v.kind == npc::Kind::Car) {      // (a police car: the officers in it)
+            if (!(v.style & npc::kCarPolice) || v.hidden) continue;
+            const glm::vec3 c = v.pos + glm::vec3(0.0f, 1.0f, 0.0f);
+            if (!at_armed && (ar::shot_passes(origin, d, c, ar::kShotNearCarM) || (glm::distance(c, origin) < kCarSees && clear_line(c + glm::vec3(0.0f, 0.3f, 0.0f), origin))))
+                at_armed = true;
+            continue;
         }
+        if (v.kind != npc::Kind::Person || v.hidden) continue;
+        const glm::vec3 c = v.pos + glm::vec3(0.0f, 1.2f, 0.0f);
+        const float dist = glm::distance(c, origin);
+        if (dist < 45.0f) heard = true;
+        if (!armed_view(v)) continue;
+        bool alert = false;
+        if (i < W.armed.size()) { alert = W.armed[i].gun.alert > 0.0f; if (dist < ar::kHearM) W.armed[i].gun.alert = ar::kAlertS; }
+        if (at_armed) continue;
+        const ar::Spec& sp = is_soldier(v) ? ar::kSoldier : ar::kOfficer;
+        const glm::vec3 eye = v.pos + glm::vec3(0.0f, 1.55f, 0.0f);
+        if (ar::shot_passes(origin, d, c, ar::kShotNearM) || (ar::in_view(sp, eye, v.yaw, origin, alert) && clear_line(eye, origin))) at_armed = true;
     }
     if (!heard && !at_armed) return;
-    wt::State& s = ws().players[who];
-    if (s.stars >= 1) { s.unseen = 0.0f; s.decay = 0.0f; return; }      // (no more stars for more shots: the search starts again)
-    wanted_crime(who, int(wt::Crime::ShotsFired), origin);
+    wt::State& s = W.players[who];
+    const int was = s.stars;
+    if (s.shot(heard, at_armed))
+        log::infof("[wanted] player %u: %s at (%.0f, %.0f) - %d star(s) (up from %d)", who, wt::crime_name(at_armed ? wt::Crime::ShotAtArmed : wt::Crime::ShotsFired), double(origin.x), double(origin.z), s.stars, was);
 }
 
 void VulkanEngine::wanted_died(uint32_t who) {

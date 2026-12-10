@@ -5,7 +5,7 @@
 //
 // WHO IS ARMED (armed_now): what every machine already knows of a person - npc.h role_of (the guards at their posts, the
 // soldiers on the run: the peer's ARMED GUARDS, 2026-12-09) and a police officer out of his car (npc.h is_police) with
-// nothing else in his hands. No flag of its own, nothing more on the wire. The game decides WHEN he fires (vk_engine/people/wanted_world.cpp,
+// nothing but a gun in his hands. No flag of its own, nothing more on the wire. The game decides WHEN he fires (vk_engine/people/wanted_world.cpp,
 // the host's only): at a player he is hostile to (game/wanted.h: the level each kind fires from) and can see.
 //
 //   SEEING     within Spec::range, inside his field of view (fov_cos) - all round once he is alert (has seen the
@@ -41,11 +41,17 @@ struct Spec {
 constexpr Spec kOfficer{ 55.0f, 0.34f, 1.0f, 0.30f, 2, 3, 1.2f, 2.2f, 0.42f, 0.10f, 8.0f, 9.0f, 1.6f };
 constexpr Spec kSoldier{ 110.0f, 0.34f, 0.75f, 0.13f, 3, 5, 1.4f, 2.6f, 0.36f, 0.08f, 12.0f, 10.0f, 1.2f };
 constexpr float kAlertS = 6.0f;        // seconds he keeps looking all round after he last saw the target
-// Is that person armed now? A guard or a patrolling soldier (role_of), or a police officer on foot, hands free.
+// A gun in the hands (View::item's low four bits)?
+inline bool gun_in_hands(uint8_t item) {
+    const Item h = Item(item & 15);
+    return h == Item::Rifle || h == Item::Pistol;
+}
+// Is that person armed now? A guard or a patrolling soldier (role_of), or a police officer on foot with his hands free or
+// a gun in them (a cup or a clipboard in them: not - 2026-12-10, an officer holding a gun counted as unarmed).
 inline bool armed_now(const View& v) {
     if (v.kind != Kind::Person || v.hidden) return false;
     if (role_of(v).armed) return true;
-    return is_police(v.look) && v.car == kNoCar && (v.item & 15) == 0 && v.pose != Pose::Sit;
+    return is_police(v.look) && v.car == kNoCar && ((v.item & 15) == 0 || gun_in_hands(v.item)) && v.pose != Pose::Sit;
 }
 
 // A small random number source of his own (the same seed, the same shots: tests).
@@ -65,6 +71,20 @@ inline bool in_view(const Spec& sp, glm::vec3 eye, float yaw, glm::vec3 target, 
     const glm::vec2 h(d.x, d.z);
     const float hl = glm::length(h);
     return hl < 1e-3f || glm::dot(f, h / hl) >= sp.fov_cos;
+}
+
+// A PLAYER'S SHOT (2026-12-10, the owner: "they are not shooting when I shoot"): every armed person within kHearM looks
+// all round (alert); a shot whose line passes within kShotNearM of an armed person (kShotNearCarM of a police car), or
+// that one of them sees fired, is a shot at them (game/wanted.h Crime::ShotAtArmed: two stars - they fire back).
+constexpr float kHearM = 80.0f;
+constexpr float kShotNearM = 4.0f, kShotNearCarM = 5.0f;
+constexpr float kShotReachM = 400.0f;
+// Does the line from `origin` along the unit `dir` pass within r of p (ahead of the muzzle, within kShotReachM)?
+inline bool shot_passes(glm::vec3 origin, glm::vec3 dir, glm::vec3 p, float r) {
+    const glm::vec3 c = p - origin;
+    const float along = glm::dot(c, dir);
+    if (along < -r || along > kShotReachM) return false;
+    return glm::length(c - dir * std::max(along, 0.0f)) < r;
 }
 
 // The chance one shot hits.
