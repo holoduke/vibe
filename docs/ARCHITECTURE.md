@@ -10286,3 +10286,96 @@ girls at the bar and beach, proper models with variations".
   women workers fall back to the men (no woman has a worker outfit: long hair under a hat is not cut in an outfit cook); the
   sundress over the shorts crumpled in the drape (kit garments under a simulated skirt - sew.py); bikini briefs are the
   wearer's own shorts; the guards' turn to the player is this machine's own (each machine shows its own player).
+
+## Skin through clothes: measured in the cook, cut, pushed and carried with the cloth (2026-12-10, agent "clip")
+The owner: "skin of NPCs is sometimes coming through the clothing - can we prevent that?" Made systematic: a check that
+poses every cooked body through the game's own clips, and three cook rules for every person, outfit and level. No engine,
+shader, format or network change: only the body files (`mh_<who>_body[_<outfit>]_lod{0,1,2}.qchar`, their `.sway`) change.
+- **THE CHECK** (`tools/character/clip_check.py`; Blender's python for its BVH; `blender -b --python
+  tools/character/clip_check.py -- <cooked dir> [<who>[@<outfit>]] [--lods=0,1,2] [--detail] [--picture=<png> --pose=<clip@t>]`).
+  Everything comes from the COOKED files - what the game draws: the vertices and their four joints, the rig's extra joints
+  (`engine/mh_people.cpp extra_rows` ported: twist shares, slerps), the spring bones of loose cloth in their rigid mode
+  (`engine/sway.cpp targets / write_rows` ported). The poses: **`tools/character/clip_poses.txt`** - 72 moments of 30 of the
+  game's clips (walking, brisk, hands in pockets, sprint, run start, sitting, sitting down, the bar stool, the table, leaning
+  on the counter, the bar's talk, the till, mixing, stretching, the overhead clap, jumping jacks, waving, bowing, picking up,
+  the group's talk and laugh, two shrugs, crossed arms, the phone, a handshake, driving) as the canonical skeleton's model
+  turns and places, written by `vibe_animbench <asset> poses <out>` (`tools/anim/bench_main.cpp clip_poses`; make it again
+  when the clips change), plus the rest pose. A pose goes on the person's own joints as `body_push_pose` does; `build_fit`'s
+  corrections (feet, held hands, the arm round the trunk) are left out - they move skin and cloth alike.
+  THROUGH: a body-skin vertex (region 17) within 4 cm of a garment at rest that, posed, has no garment over it (a ray out
+  along its normal, 3 cm) but one BEHIND it (a ray in, 1.5 cm, more than 0.5 mm deep) facing the same way, whose triangle
+  lay within 8 cm of it at rest (not the other arm's sleeve the arm went into). The number of a file: vertices through in ANY
+  pose, and the worst single pose. The HEAD's skin of the same level is posed and tested the same way (the head mesh reaches
+  down over the neck's base and the tops of the shoulders, under every collar and yoke), counted apart; so are the body's
+  vertices on the neck ring the head meets (they can neither move nor go). Shoes (region 27) are not counted: a sole stands
+  ON a sandal's footbed. ~3 - 10 s a person.
+- **Why skin came through** (the check on the master files, and its pictures): (a) skin left under clothes - the build cuts
+  the skin under ITS outfit with a margin of its own and leaves patches (the shoulders under a shirt, the armpits); the made
+  outfits' `"under"` key cut only where the cloth lay within 3 cm, so wherever a seam or a fold let the cover test slip,
+  an island of skin stayed, and a 2 - 3 cm ring round it (Walter's rolled shirt: both shoulder tops - the owner's "a hand's
+  width when he shrugs"); (b) weights - the build's garments carry weights of their own, sew.py's made garments the field
+  of round 3 with the twist folded into the main bones, the skin its own twists and correctives: when an arm rises and turns,
+  skin and the cloth over it part by centimetres at the shoulder, the armpit, the elbow; (c) the levels - a garment's level
+  is decimated to its cap apart from the body's, and the coarse body's flat triangles stand out through a finer garment's
+  curve (the soldiers' level 2: 140 - 150 vertices through the uniform - Cole's specks); (d) the HEAD: the head mesh's
+  lower rim (neck, trapezius, the shoulders' tops next to the neck) lies under the collar and the shoulder seam, weighted to
+  neck and clavicles, while the made shirts carried sew.py's weights there - the file's rest frame is already a turn of the
+  clavicles, so even at rest Walter's head skin stood up to 1.2 cm out of his rolled shirt's shoulders: THE hand's width the
+  owner saw (in the first game run of this round both shoulders showed it; the body skin was already cut there).
+- **THE FIX** (`make_mh_people.py` "SKIN UNDER CLOTHES"; per level, against the garments AS WRITTEN - every Decimate of a
+  level is put on before anything is measured):
+  - CUT: a body vertex is UNDER a garment when the garment is on its normal's line from 2 cm inside to 5 cm outside, or - where
+    that ray slips through a seam or past a fold - the garment's nearest point within 2.5 cm has the skin on its inner side;
+    ISLANDS of skin not under a garment smaller than 10 cm across and away from the neck ring count as under it. A vertex
+    under a garment is cut when it is 2 cm or more along the skin from any that is not (`FIT_MARGIN`: an opening - a cuff, a
+    hem, a neckline - shows skin into it, never the void) and away from the neck ring the head meets; a triangle goes when
+    its three vertices are cut. This replaces the `"under": {"mi_body": ...}` key for the skin (that key still works for
+    garments under garments).
+  - PUSH: the skin under a garment that is still drawn (the margin, and the cut triangles' edge) lies at least 4 / 6 / 9 mm
+    (levels 0 / 1 / 2) under it: moved in along its normal, at most 2 cm, 0.8 of that at the very edge of the covered
+    skin and all of it 1.2 cm in, evened out; not within 4 mm of the neck ring, in full from 2 cm.
+  - RIDE: that same skin takes the weights of the garment over it (the mean of its 8 nearest vertices, as written), 0.8 at
+    the edge, all of it 1.2 cm in - it moves as the cloth does.
+  - FIELD: a build garment's vertices take the skin weights of the skin under them - the WHOLE body of the same level and the
+    head's skin of the same level (made garments round 3's field: the 24 nearest vertices, each by how little farther it is
+    than the nearest; with the twists - the same rows the skin uses). The whole body comes from `body.dna`
+    (`garments/mh_body.py`) for everyone now, as a weight source; the build's own (cut) body is still the one drawn for a
+    build outfit. Made garments keep sew.py's weights (collar and armpit rules) except toward the head: within 3 cm of the
+    head's skin the field in full, none from 7 cm (`HEAD_FIELD`); their body skin RIDES.
+  - HEAD GUARD (in the file's own rest frame, after the body file's vertices are made; the head of that level is written
+    first): a garment vertex less than 4 mm outside the head's skin is set out to it; a head-skin vertex outside the garment
+    lifts the garment's vertices within 2.5 cm round it by as much and 4 mm more, falling off. The head files are not
+    touched (they are the face's, and one head serves every outfit).
+- **THE CLIP RULE** (as the paint rule): the cook writes the body files into `<out>/_clip_stage/<file>/`, checks them, and only
+  then moves them into `<out>`; more than `clip_check.limit(skin) = LIMIT_MIN + LIMIT_SHARE x skin vertices` through at any
+  level stops it (exit 5) with the files and its log left in the stage folder. `VIBE_CLIP_LIMIT=<min>,<share>` to try other
+  numbers; `--no-clip-check` no check; `--no-clip-fix` the cook as before (to compare). `VIBE_FIT_DEBUG=<x>,<y>,<z>` (file
+  metres) logs the cut / push state of the body vertices within 2 cm of that point.
+- **Recook**: `tools/character/recook_bodies.sh <out dir> [<who> ...]` - every identity's first outfit with
+  `make_mh_people.py --body-only` (new: only the body files and their `.sway`; heads, hair, face shapes, rigs, atlases,
+  `cast.txt` untouched) and every further outfit of `mh_<who>.outfits` with the game file it was last cooked with (the newest
+  `<raw root>/_made*/<outfit>/<who>.json`); RAW / TILES / BLENDER from the environment. ~20 - 60 s a cook.
+- **Walter's rolled shirt** (`wardrobe.json` `shirt_rolled`) is worn now: weight 1 (was 0 for the shoulders).
+- **Measured** (`clip_check.py` over the whole cast, 41 identities + 27 further outfits = 68 bodies x 3 levels; body skin +
+  head skin through, in any of the 73 poses; the neck ring apart): master 6 044 / 3 104 / 3 636 (levels 0 / 1 / 2; of it
+  head skin 1 733 / 932 / 698) -> recooked 1 151 / 707 / 869 (head 494 / 431 / 522): -81 / -77 / -76 %. The worst before:
+  Walter's rolled shirt 299 / 109 / 68 -> 35 / 29 / 36, police shirts 230 - 291 -> 9 - 55, the soldiers' uniforms 111 - 206
+  -> 9 - 36, Dominic's jacket 207 -> 4, Nadia's bar outfits ~200 -> 4 - 7. What is left: 0 - 3 vertices a person in the
+  everyday poses (walking, sitting, the counter, talking); most of the rest is with both arms over the head (the clap, the
+  jumping jacks, stretching: skin at an armhole's edge, the margin) and the collar line at level 2. A few people who had
+  little got slightly more (Asha 11 -> 16, Nina 13 -> 30, Sofia 5 -> 14 at level 0 - kit garments near the neck now take the
+  skin's weights, not their own). Body skin vertices drawn over the cast: 382 k / 178 k / 57 k -> 336 k / 151 k / 47 k (more is cut under cloth;
+  the made outfits keep a little more, the margin). Per person: run `clip_check.py` on both folders.
+- **The gate's numbers**: `LIMIT_MIN, LIMIT_SHARE = 40, 0.02` - every recooked file passes; 46 of the master's 204 would not.
+- **In the game** (two runs, `VIBE_MH_ID=13 VIBE_MH_OUTFIT=1 VIBE_NPC_CAM=group VIBE_FACE_CAM=1.5 VIBE_FACE_CAM_TURN=45,300,1200
+  VIBE_SHOT_SEQ=300,7`, every person of the group as Walter in the rolled shirt): `build/trshot/clip_game_before_s*.png` - the
+  body fix alone: skin-coloured patches on both shoulders' tops (the head mesh) -, `clip_game_after_s*.png` - none.
+  Offline sheets: `clip_walter_rolled_before_lod0.png` / `clip_walter_rolled_after_lod0.png` (jumping jacks, skin through in red).
+- **Files that change** on a recook: every body file (204 `.qchar`), the `.sway` of 14 bodies (the field weights move their
+  chains' weights), two new (`isaiah`, `trey`: long T-shirt hems - they were never cooked under the sway rules), one gone
+  (`jelena`: her top is tucked in by game.json - the sway rules make it rigid; her last file was older than that key),
+  `mh_walter.outfits` (shirt_rolled 1). Heads, hair, `.qfm`, rigs, atlases, `cast.txt`: unchanged.
+- **Open**: skin inside closed shoes is not counted; build_fit's corrections and the live sway are not in the poses; the head's
+  skin is only cleared by moving the cloth (the head files are untouched: one head for every outfit); the neck ring (21 / 102 /
+  229 vertices through over the cast, levels 0 / 1 / 2) cannot move; skin under cloth that stands more than 5 cm off it is kept (a loose sleeve, a skirt: by design,
+  so no opening shows the void); only one game check (Walter, the rolled shirt, `VIBE_NPC_CAM=group`).

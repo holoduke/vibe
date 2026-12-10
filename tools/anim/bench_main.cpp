@@ -5,6 +5,7 @@
 //   vibe_animbench <soldier.qanim> audit [out.md] [filter]           (every clip: feet, joint ranges, pops, seams, shake, limbs)
 //   vibe_animbench <soldier.qanim> limits                            (the run-time joint clamp's cost per person: anim/joint_limits.h)
 //   vibe_animbench <soldier.qanim> sheet <clip> <out.png> [frames] [seconds]   (a contact sheet of stick figures)
+//   vibe_animbench <soldier.qanim> poses <out.txt>                   (the clothes' test poses: tools/character/clip_check.py)
 //
 // Every character is a CharacterAnimator on the real asset, driven by the real character
 // controller with its own scripted input (running, strafing, turning, jumping, firing). Measured:
@@ -755,6 +756,59 @@ void sheet(const anim::AnimationSet& set, const char* clip_name, const char* out
     else std::printf("%s: %d frames over %.2f s of %s (%.2f s long)\n", out, frames, double(dur), clip_name, double(rt.clip(id).duration));
 }
 
+// THE CLOTHES' TEST POSES (vibe_animbench <asset> poses <out.txt>; 2026-12-10, agent "clip"): a fixed set of moments of
+// the game's own clips - walking, running, sitting, leaning on the counter, arms up, bowing, talking, shrugging - as the
+// canonical skeleton's model turns and places, for tools/character/clip_check.py (skin through clothes, measured in the
+// cook without the game). The file is in the repo (tools/character/clip_poses.txt); make it again when the clips change.
+// Format: "clippose 1", "joints <n>", per joint "j <name> <parent> <rest x y z>", then per pose "pose <clip> <seconds>"
+// and n lines "<qx qy qz qw> <x y z>" (model turn from the rest, model place; the root's x / z at 0).
+int clip_poses(const anim::AnimationSet& set, const char* out) {
+    const anim::IAnimationRuntime& rt = *set.runtime;
+    const auto& sk = rt.skeleton();
+    const int J = sk.size();
+    auto ctx = rt.create_context(1);
+    std::vector<anim::Transform> local(static_cast<size_t>(J));
+    std::vector<glm::mat4> model(static_cast<size_t>(J));
+    FILE* f = std::fopen(out, "wb");
+    if (!f) { std::fprintf(stderr, "poses: cannot write %s\n", out); return 1; }
+    std::fprintf(f, "clippose 1\njoints %d\n", J);
+    rt.rest_pose(local);
+    rt.local_to_model(*ctx, local, model);
+    for (int j = 0; j < J; ++j)
+        std::fprintf(f, "j %s %d %.5f %.5f %.5f\n", sk.names[size_t(j)].c_str(), sk.parents[size_t(j)], double(model[size_t(j)][3].x), double(model[size_t(j)][3].y), double(model[size_t(j)][3].z));
+    // (clip, moments over its length): what a person in the game does most, and what stretches clothes most
+    static const std::pair<const char*, int> kSet[] = {
+        { "walk_relaxed", 4 }, { "walk_brisk", 2 }, { "walk_pockets", 2 }, { "hy_sprint_s23", 3 }, { "hy_run_start_s23", 2 },
+        { "sit_idle", 2 }, { "sit_down", 2 }, { "bar_sit", 2 }, { "table_eat", 2 }, { "table_talk", 2 },
+        { "bar_idle", 2 }, { "bar_talk", 2 }, { "cashier", 2 }, { "wk_mix", 2 }, { "till", 1 },
+        { "st_stretch_yawn", 4 }, { "dance_clap_overhead", 3 }, { "ex_jacks", 3 }, { "st_wave", 2 },
+        { "st_bow", 3 }, { "wk_pickup", 3 },
+        { "grp_talk_a", 3 }, { "grp_talk_b", 3 }, { "grp_laugh", 2 }, { "st_shrug", 5 }, { "st_shrug_b", 3 },
+        { "look_crossed", 2 }, { "look_phone", 1 }, { "st_handshake", 2 }, { "drive", 1 } };
+    int n = 0;
+    for (const auto& [name, k] : kSet) {
+        const anim::ClipId id = rt.find_clip(name);
+        if (id < 0) { std::fprintf(stderr, "poses: no clip %s (left out)\n", name); continue; }
+        const float dur = rt.clip(id).duration;
+        for (int i = 0; i < k; ++i) {
+            const float t = dur * (float(i) + 0.5f) / float(k);
+            rt.sample(*ctx, 0, id, t, local);
+            local[0].t.x = local[0].t.z = 0.0f;
+            rt.local_to_model(*ctx, local, model);
+            std::fprintf(f, "pose %s %.3f\n", name, double(t));
+            for (int j = 0; j < J; ++j) {
+                const glm::quat q = glm::normalize(glm::quat_cast(glm::mat3(model[size_t(j)])));
+                std::fprintf(f, "%.6f %.6f %.6f %.6f %.5f %.5f %.5f\n", double(q.x), double(q.y), double(q.z), double(q.w),
+                             double(model[size_t(j)][3].x), double(model[size_t(j)][3].y), double(model[size_t(j)][3].z));
+            }
+            ++n;
+        }
+    }
+    std::fclose(f);
+    std::printf("%s: %d poses of %d joints\n", out, n, J);
+    return 0;
+}
+
 // THE CLIP AUDIT (vibe_animbench <asset> audit [out.md] [name filter]; 2026-12-08, anim/clip_audit.h): every clip
 // sampled frame by frame, measured (feet, joint ranges, pops, seams, shake, shoulders) and the limbs tested against
 // the body of every build (the limb guard's shapes fitted to each build's mesh, as people/limb_guard.cpp does in the
@@ -1454,6 +1508,12 @@ int main(int argc, char** argv) {
         if (!sset.load(argv[1], &swhy)) { std::fprintf(stderr, "%s: %s\n", argv[1], swhy.c_str()); return 1; }
         sheet(sset, argv[3], argv[4], argc > 5 ? std::max(1, std::atoi(argv[5])) : 6, argc > 6 ? float(std::atof(argv[6])) : 0.0f);
         return 0;
+    }
+    if (argc > 3 && std::string(argv[2]) == "poses") {
+        anim::AnimationSet sset;
+        std::string swhy;
+        if (!sset.load(argv[1], &swhy)) { std::fprintf(stderr, "%s: %s\n", argv[1], swhy.c_str()); return 1; }
+        return clip_poses(sset, argv[3]);
     }
     if (argc > 2 && std::string(argv[2]) == "moves") {
         anim::AnimationSet sset;

@@ -115,8 +115,8 @@
    }
   },
   "shirt_rolled": {
-   "about": "The fitted shirt with its long sleeves rolled up to above the elbow (round 3), over the wearer's own trousers. Weight 0 - cooked but not worn - until the skin that shows at the shoulders in a shrug is fixed.",
-   "weight": 0,
+   "about": "The fitted shirt with its long sleeves rolled up to above the elbow (round 3), over the wearer's own trousers. Worn since 2026-12-10 (agent clip): the skin that showed at the shoulders in a shrug is cut / rides with the cloth (make_mh_people.py SKIN UNDER CLOTHES).",
+   "weight": 1,
    "own_weight": 1,
    "keep": [
     "_shs_",

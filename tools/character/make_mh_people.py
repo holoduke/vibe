@@ -18,6 +18,9 @@
                     ("outfit <name> <weight>" + its "tint" lines; "own <weight>": the identity's first outfit). The head, the
                     hair, the rig, the skin tile and the cast list are not touched. game.json "weight" / "own_weight": how
                     often it is worn (engine/mh_people.h pick_outfit).
+    --body-only     only the body files of the first outfit (and its .sway): a cook change that touches bodies alone
+                    (tools/character/recook_bodies.sh; 2026-12-10, agent clip)
+    --no-clip-fix   SKIN UNDER CLOTHES off (the cook as before it, to compare); --no-clip-check: THE CLIP RULE off
 
 <raw dir>/game.json (optional; written by hand or by the UE-side cast script, never in the repo):
     {"sex": "m"|"f", "places": "beach,civil" (engine/mh_people.h Place: beach, beachstaff, civil, office, tech),
@@ -421,6 +424,24 @@ if MADE:
         whole = mh_body.build(f"whole_body_LOD{l}", d, Mx)
         log(f"whole body level {l}: {len(whole.data.vertices)} vertices (the build's: {len(BODY[l].data.vertices)})")
         BODY[l] = whole
+# SKIN UNDER CLOTHES (2026-12-10, agent clip; below): the build's garments take their weights from the skin under them - the
+# WHOLE body (the build's body has that skin cut away). With made garments the body is the whole one already.
+CLIP_FIX = "--no-clip-fix" not in FLAGS
+WHOLE = {}
+if MADE:
+    WHOLE = dict(BODY)
+elif CLIP_FIX and GARMENTS:
+    sys.path.insert(0, os.path.join(HERE, "garments"))
+    import mh_body
+    for l in (1, 2, 3):
+        if l not in BODY:
+            continue
+        d = mh_body.dump(RAW, l)
+        Mx, worst = mh_body.align(d, BODY[l])
+        if worst > 0.01:
+            log(f"skin under clothes: the DNA's body level {l} does not lie on the FBX's ({worst:.4f} m) - the garments keep the build's weights")
+            continue
+        WHOLE[l] = mh_body.build(f"whole_src_LOD{l}", d, Mx)
 def join_groups(objs):
     """A groom's card GROUPS of one level as one mesh. (2026-12-08, mh7: only Group0 was read - a long style keeps its
     back and sides in Group1, an updo its fringe: Celeste was bare from behind. The groups share the one card atlas.)"""
@@ -1692,11 +1713,13 @@ def place(role, uv, ut=0):
 
 # ================================================================== meshes
 class Part:
-    def __init__(self, obj, role_of_slot, rigid=None, uv_name=None, max_tris=0, others=None, cut=None, sway=None):
+    def __init__(self, obj, role_of_slot, rigid=None, uv_name=None, max_tris=0, others=None, cut=None, sway=None, fit=None, field=None):
         self.obj, self.role_of_slot, self.rigid, self.uv_name, self.max_tris = obj, role_of_slot, rigid, uv_name, max_tris
         self.others = others        # (the other garments of this level: what may cover it - COVERED LAYERS)
         self.cut = cut              # (cut(rest position) -> True: a triangle whose three corners are cut is left out - hair under a helmet)
         self.sway = sway            # (("body", n) a garment, ("hair", 0) the hair: what of it hangs free is skinned to spring bones - SWAY)
+        self.fit = fit              # (the body: (garments of the level, the head, game level) - SKIN UNDER CLOTHES cut + push)
+        self.field = field          # (a build garment: the whole body whose skin weights it takes - SKIN UNDER CLOTHES field)
 
 
 # LAYERS (2026-12-08, agent mh4c): where the build left an inner garment poking through an outer one, game.json says which
@@ -1826,6 +1849,352 @@ def soften_folds(me, mw, nm):
             cur = nxt
         out.update({v: n for v, n in cur.items() if n.length > 0.5})
     return out
+
+
+# ================================================================== SKIN UNDER CLOTHES (2026-12-10, agent clip; docs/ARCHITECTURE.md
+# "Skin through clothes"). The owner: "skin of NPCs is sometimes coming through the clothing". Three causes, measured with
+# tools/character/clip_check.py (the cooked files posed through moments of the game's clips):
+#   (a) skin left under a garment - the build cuts the skin under ITS outfit with a margin of its own, the made garments'
+#       "under" key only where named, and never at the coarser levels as they are drawn;
+#   (b) the build's garments carry weights of their own - not those of the skin under them: in a shrug, a bend, a raised arm
+#       the skin and the cloth over it turn differently and the skin comes out (shoulders, armpits, elbows);
+#   (c) the body's and the garments' levels are simplified apart - a coarse body's flat triangles stand out through a finer
+#       garment's curve.
+# So, for EVERY person and level, automatically (no keys):
+#   CUT    a body vertex is UNDER a garment of the same level (as drawn: decimated to the file's cap) when that garment is on
+#          its normal's line from FIT_IN inside to FIT_OUT outside (or, where that ray slips through a seam, the garment's
+#          nearest point within FIT_NEAR has the skin on its inner side); it is cut when it is also FIT_MARGIN or more along the
+#          skin from any vertex that is not under one (so an opening - a cuff, a hem, a neckline - shows skin into it, never
+#          the void) and not near the head (the neck ring: FIT_HEAD); a triangle goes when its three vertices are cut.
+#   PUSH   the skin under a garment that stays (the margin) lies at least FIT_CLEAR[level] under it: moved in along its
+#          normal, at most FIT_PUSH_MAX, from FIT_EDGE of it at the edge of the covered skin to all of it over FIT_FADE, evened out.
+#   FIELD  a build garment's vertex takes the skin weights of the body under it as a FIELD (made garments round 3): the
+#          mean of the FIELD_K nearest vertices of the whole body of the same level, each by how little farther it is than
+#          the nearest - the same four joints (and twists) as the skin it lies on. Made garments keep sew.py's (the same
+#          field, with its collar and armpit rules) - but toward the head (HEAD_FIELD) the field takes over: the head mesh
+#          reaches down over the neck's base and the shoulders' tops, and its skin is in the field too.
+#   HEAD GUARD (head_guard, in the file's rest frame): garments set clear of the head's skin of the same level.
+# THE CLIP RULE: after the body files are written the cook poses them (clip_check.py) and stops, loudly, when skin comes
+# through in any test pose at any level more than clip_check.limit(skin vertices); the files stay in OUT/_clip_stage. --no-clip-fix:
+# none of this (the cook as before, for a comparison); --no-clip-check: no check.
+FIT_IN, FIT_OUT, FIT_MARGIN, FIT_HEAD, FIT_NEAR = 0.02, 0.05, 0.02, 0.02, 0.025
+FIT_CLEAR = (0.004, 0.006, 0.009)
+FIT_PUSH_MAX, FIT_FADE, FIT_EDGE = 0.02, 0.012, 0.8      # (FIT_EDGE: the share of the push the covered skin right at a hem gets - the hem hides the step)
+FIELD_K, FIT_RIDE_K = 24, 8
+HEAD_FIELD, HEAD_CLEAR, HEAD_GUARD_REACH = (0.03, 0.07), 0.004, 0.025
+OUT_I_NOW = []
+FIT_ISLAND = 0.10
+BODY_LEVEL_OF = {0: 1, 1: 2, 2: 3}      # (game level -> the body FBX level drawn at it)
+
+
+def cover_tree_all(objs):
+    """A BVH (blender metres, world) of every drawn polygon of the garments `objs` (not the sections the build hides), as
+    evaluated - with a level's Decimate on, as written."""
+    from mathutils.bvhtree import BVHTree
+    vs, ps = [], []
+    for o in objs:
+        roles = garment_roles(o)
+        rs = {}
+        ev = o.evaluated_get(dg); me = ev.to_mesh(); mw = o.matrix_world
+        base = len(vs)
+        vs += [mw @ v.co for v in me.vertices]
+        for p in me.polygons:
+            if p.material_index not in rs:
+                rs[p.material_index] = roles(p.material_index)
+            if rs[p.material_index] is not None:
+                ps.append([base + i for i in p.vertices])
+        ev.to_mesh_clear()
+    return BVHTree.FromPolygons(vs, ps) if ps else None
+
+
+def body_fit(obj, garments, head, game_lod):
+    """(cut: per vertex True = cut, move: {vertex: world offset}) for a body mesh under the garments of its level (CUT, PUSH)."""
+    import heapq
+    from mathutils import kdtree
+    tree = cover_tree_all(garments)
+    me = obj.data
+    n = len(me.vertices)
+    if tree is None or not n:
+        return None, {}, {}
+    mw = obj.matrix_world
+    nm = mw.to_3x3().inverted().transposed()
+    P = [mw @ v.co for v in me.vertices]
+    N = [(nm @ v.normal).normalized() for v in me.vertices]
+    t = np.full(n, np.nan)                      # (how far out along the normal the garment is; < 0: the skin is outside it)
+    for i in range(n):
+        hit = tree.ray_cast(P[i] - N[i] * FIT_IN, N[i], FIT_IN + FIT_OUT)
+        if hit[0] is not None:
+            t[i] = hit[3] - FIT_IN
+        else:                                   # (the ray slipped through a seam's gap or past a fold: the cloth's nearest point, with the skin on its inner side)
+            loc, nrm, _, d = tree.find_nearest(P[i], FIT_NEAR)
+            if loc is not None and (P[i] - loc).dot(nrm) < 0.002:
+                t[i] = -(P[i] - loc).dot(nrm)
+    under = ~np.isnan(t)
+    dh = np.full(n, 1.0)
+    if head is not None:
+        hm = head.evaluated_get(dg).to_mesh(); hw = head.matrix_world
+        kd = kdtree.KDTree(len(hm.vertices))
+        for i, v in enumerate(hm.vertices):
+            kd.insert(hw @ v.co, i)
+        kd.balance()
+        head.evaluated_get(dg).to_mesh_clear()
+        ring = [i for i, p in enumerate(P) if kd.find(p)[2] < 0.001]      # (the neck ring the head meets - the head mesh itself reaches over the shoulders)
+        if ring:
+            kr = kdtree.KDTree(len(ring))
+            for k, i in enumerate(ring):
+                kr.insert(P[i], k)
+            kr.balance()
+            dh = np.array([kr.find(p)[2] for p in P])
+    nb = [[] for _ in range(n)]
+    for e in me.edges:
+        a, b = e.vertices
+        l_ = (P[a] - P[b]).length
+        nb[a].append((b, l_)); nb[b].append((a, l_))
+    # ISLANDS: a patch of skin not under a garment that is all inside one - smaller across than FIT_ISLAND and away from the
+    # neck ring (an armpit's hollow the sleeve stands off, a fold of the cloth) - counts as under it: a margin round such a
+    # hole kept the skin about it, and it came through the shoulders in a shrug.
+    seen = under.copy()
+    islands = 0
+    for s0 in range(n):
+        if seen[s0]:
+            continue
+        comp, todo = [], [s0]
+        seen[s0] = True
+        while todo:
+            i = todo.pop(); comp.append(i)
+            for j, _ in nb[i]:
+                if not seen[j]:
+                    seen[j] = True; todo.append(j)
+        cp = np.array([tuple(P[i]) for i in comp])
+        if float(np.linalg.norm(cp.max(0) - cp.min(0))) < FIT_ISLAND and float(dh[comp].min()) > 0.002:
+            under[comp] = True
+            t[comp] = FIT_CLEAR[game_lod]
+            islands += 1
+    # (along the skin, how far each vertex is from the nearest one NOT under a garment - Dijkstra over the edges)
+    dist = np.full(n, np.inf)
+    heap = []
+    for i in np.where(~under | (dh < FIT_HEAD))[0]:
+        dist[i] = 0.0; heap.append((0.0, int(i)))
+    heapq.heapify(heap)
+    while heap:
+        d0, i = heapq.heappop(heap)
+        if d0 > dist[i] or d0 > FIT_MARGIN + FIT_FADE:
+            continue
+        for j, l_ in nb[i]:
+            if d0 + l_ < dist[j]:
+                dist[j] = d0 + l_; heapq.heappush(heap, (d0 + l_, j))
+    cut = under & (dist >= FIT_MARGIN)
+    if os.environ.get("VIBE_FIT_DEBUG"):
+        for i in range(n):
+            g_ = Vector(to_game(P[i])) * S
+            if (g_ - Vector([float(x) for x in os.environ["VIBE_FIT_DEBUG"].split(",")])).length < 0.02:
+                log(f"  fitdbg {i} file {g_.x:.3f} {g_.y:.3f} {g_.z:.3f} under {under[i]} cut {cut[i]} t {t[i]:.3f} dist {dist[i]:.3f} dh {dh[i]:.3f}")
+    hf = np.clip((dh - 0.004) / (FIT_HEAD - 0.004), 0.0, 1.0)
+    drawn = np.zeros(n, bool)                   # (a vertex of a triangle that stays - a cut vertex too, at the edge of the cut)
+    for p in me.polygons:
+        if not all(cut[v] for v in p.vertices):
+            drawn[list(p.vertices)] = True
+    push = np.where(under & drawn, np.clip(FIT_CLEAR[game_lod] - np.nan_to_num(t, nan=1.0), 0.0, FIT_PUSH_MAX), 0.0)
+    push *= (FIT_EDGE + (1.0 - FIT_EDGE) * np.clip(dist / FIT_FADE, 0.0, 1.0)) * hf
+    for _ in range(4):                          # (evened out among the vertices under cloth: no dents)
+        nxt = push.copy()
+        for i in np.where(push > 0.0)[0]:
+            js = [j for j, _ in nb[i] if under[j]]
+            if js:
+                nxt[i] = max(push[i], 0.5 * push[i] + 0.5 * float(np.mean(push[js])))
+        push = nxt * hf
+    move = {int(i): -N[i] * float(push[i]) for i in np.where(push > 1e-5)[0]}
+    # RIDE: the skin that stays under a garment moves as the cloth over it does - its weights go over to the garment's (the
+    # mean of the FIT_RIDE_K garment vertices nearest it, as the garment is written), from none at the edge of the covered
+    # skin to all of it FIT_FADE in. (Made garments carry sew.py's weights - the twist folded into the main bones -, the skin
+    # its own twists: with the arm raised and turned the two parted by centimetres at the shoulder.)
+    ride = {}
+    st_ = dict(STATS)
+    band = np.where(under & drawn)[0]
+    if len(band):
+        gp, gw = [], []
+        for o in garments:
+            ev = o.evaluated_get(dg); gm = ev.to_mesh(); gmw = o.matrix_world
+            src = skin_sources(BODY_LEVEL_OF.get(game_lod), game_lod)
+            ws = vert_weights(o, gm) if src is None else field_weights(gm, gmw, src, None if not is_made(o) else vert_weights(o, gm))
+            gp += [gmw @ v.co for v in gm.vertices]
+            gw += [quant(w) for w in ws]
+            ev.to_mesh_clear()
+        kd = kdtree.KDTree(len(gp))
+        for i, p in enumerate(gp):
+            kd.insert(p, i)
+        kd.balance()
+        own = vert_weights(obj, me)
+        STATS.update(st_)
+        for i in band:
+            s = (FIT_EDGE + (1.0 - FIT_EDGE) * float(np.clip(dist[i] / FIT_FADE, 0.0, 1.0))) * float(hf[i])
+            if s <= 0.0:
+                continue
+            near = kd.find_n(P[i], FIT_RIDE_K)
+            ds = np.array([x[2] for x in near]); g = np.exp(-((ds - ds.min()) / (0.01 + 0.5 * float(ds.min()))) ** 2)
+            acc = {}
+            for (_, k_, _), gk in zip(near, g):
+                b_, w_ = gw[k_]
+                for bb, ww in zip(b_, w_):
+                    acc[bb] = acc.get(bb, 0.0) + s * gk / g.sum() * ww / 255.0
+            tot = sum(w for w, _ in own[i]) or 1.0
+            for w, r in own[i]:
+                acc[r] = acc.get(r, 0.0) + (1.0 - s) * w / tot
+            ride[int(i)] = sorted(((w, r) for r, w in acc.items() if w > 1e-4), reverse=True)[:4]
+    log(f"  skin under clothes, level {game_lod}: {int(under.sum())} of {n} body vertices under a garment, {int(cut.sum())} cut ({islands} islands), "
+        f"{len(move)} moved in (most {1000.0 * float(push.max() if n else 0.0):.1f} mm), {len(ride)} ride with the cloth")
+    return cut.tolist(), move, ride
+
+
+_FIELD = {}
+
+
+def skin_sources(bl, game_lod):
+    """What a garment of this level takes its weights from: the whole body and the head's skin of the same level (or None)."""
+    fl = BODY_LEVEL_OF.get(game_lod)
+    if bl not in WHOLE:
+        return None
+    return [(WHOLE[bl], None)] + ([(FACE[fl], fl)] if fl in FACE else [])
+
+
+def head_skin_ids(head, fl):
+    """The vertices of the head mesh's skin (its "head" slot: not the teeth, eyes, lashes)."""
+    roles = FACE_ROLES.get(fl, ["head"])
+    ids = set()
+    for p in head.data.polygons:
+        if p.material_index < len(roles) and roles[p.material_index] == "head":
+            ids.update(p.vertices)
+    return sorted(ids)
+
+
+def field_source(objs):
+    """(KD tree of the skin's vertices - the body's and the head's skin -, their weights as written (the four joints a vertex,
+    dense by palette row), KD tree of the head's skin alone or None)."""
+    from mathutils import kdtree
+    key = tuple((o.name, fl) for o, fl in objs)
+    if key not in _FIELD:
+        P, W, HP = [], [], []
+        for o, fl in objs:
+            me = o.data; mw = o.matrix_world
+            st = dict(STATS)
+            ws = [quant(w) for w in vert_weights(o, me)]
+            STATS.update(st)
+            ids = range(len(me.vertices)) if fl is None else head_skin_ids(o, fl)
+            for i in ids:
+                P.append(mw @ me.vertices[i].co); W.append(ws[i])
+                if fl is not None:
+                    HP.append(P[-1])
+        R = max(max(b) for b, _ in W) + 1
+        Wd = np.zeros((len(W), R))
+        for i, (b, w) in enumerate(W):
+            for b_, w_ in zip(b, w):
+                Wd[i, b_] += w_ / 255.0
+        kd = kdtree.KDTree(len(P))
+        for i, p in enumerate(P):
+            kd.insert(p, i)
+        kd.balance()
+        kh = None
+        if HP:
+            kh = kdtree.KDTree(len(HP))
+            for i, p in enumerate(HP):
+                kh.insert(p, i)
+            kh.balance()
+        _FIELD[key] = (kd, Wd, kh)
+    return _FIELD[key]
+
+
+def field_weights(me, mw, src, own=None):
+    """Per vertex of a garment: the [(weight, row)] of the skin under it (FIELD) - the body's and, at the neck, the head's.
+    own (a made garment's weights): kept, but toward the head's skin the field takes over (HEAD_FIELD)."""
+    kd, Wd, kh = field_source(src)
+    out = []
+    for i, v in enumerate(me.vertices):
+        p = mw @ v.co
+        s = 1.0
+        if own is not None:
+            dh = kh.find(p)[2] if kh is not None else 1.0
+            s = float(np.clip(1.0 - (dh - HEAD_FIELD[0]) / (HEAD_FIELD[1] - HEAD_FIELD[0]), 0.0, 1.0))
+            if s <= 0.0:
+                out.append(own[i]); continue
+        near = kd.find_n(p, FIELD_K)
+        ids = np.array([x[1] for x in near]); ds = np.array([x[2] for x in near])
+        sg = 0.012 + 0.6 * float(ds.min())
+        g = np.exp(-((ds - ds.min()) / sg) ** 2)
+        w = s * (g[:, None] * Wd[ids]).sum(0) / g.sum()
+        if s < 1.0:
+            tot = sum(x for x, _ in own[i]) or 1.0
+            for x, r in own[i]:
+                if r >= len(w):
+                    w = np.concatenate([w, np.zeros(r + 1 - len(w))])
+                w[r] += (1.0 - s) * x / tot
+        top = np.argsort(-w)[:4]
+        out.append([(float(w[r]), int(r)) for r in top if w[r] > 1e-4])
+    return out
+
+
+def head_guard(out_v, head_file):
+    """HEAD GUARD, in the file's own rest frame (the frame clip_check.py and the game pose): the head mesh reaches down over
+    the neck's base and the shoulders' tops, under a collar or a yoke. (1) a garment vertex less than HEAD_CLEAR outside the
+    head's skin is set out to it; (2) a head-skin vertex outside the garment (the garment's triangles are wider than the
+    head's: the skin bulges through between their corners) lifts the garment's vertices round it, within HEAD_GUARD_REACH,
+    out by as much and HEAD_CLEAR more, falling off. Returns how many garment vertices moved and the most (file metres)."""
+    import clip_check
+    from mathutils.bvhtree import BVHTree
+    from mathutils import kdtree
+    if not head_file or not os.path.exists(head_file):
+        return 0, 0.0
+    hq = clip_check.read_qchar(head_file)
+    hs = hq["part"] == clip_check.HEAD_PART
+    ht = [t_ for t_ in hq["i"].tolist() if hs[t_[0]] and hs[t_[1]] and hs[t_[2]]]
+    if not ht:
+        return 0, 0.0
+    hb = BVHTree.FromPolygons([Vector(p) for p in hq["p"]], ht)
+    reg = lambda uv: int(math.floor(uv[0] / 4.0)) - 16
+    gv = [i for i, v_ in enumerate(out_v) if reg(v_[2]) in clip_check.GARMENT_PARTS]
+    if not gv:
+        return 0, 0.0
+    lim = HEAD_GUARD_REACH * S
+    lift = {}
+    for i in gv:
+        p = Vector(out_v[i][0])
+        loc, nrm, _, d = hb.find_nearest(p, lim)
+        if loc is not None:
+            sd = (p - loc).dot(nrm)
+            if sd < HEAD_CLEAR * S:
+                lift[i] = nrm * (HEAD_CLEAR * S - sd)
+    # (2): the garment's surface as written
+    gi = {i: k for k, i in enumerate(gv)}
+    tris = []
+    for k in range(0, len(OUT_I_NOW), 3):
+        a, b, c = OUT_I_NOW[k:k + 3]
+        if a in gi and b in gi and c in gi:
+            tris.append([gi[a], gi[b], gi[c]])
+    gp = [Vector(out_v[i][0]) for i in gv]
+    gt = BVHTree.FromPolygons(gp, tris) if tris else None
+    kg = kdtree.KDTree(len(gp))
+    for k, p in enumerate(gp):
+        kg.insert(p, k)
+    kg.balance()
+    for h in np.where(hs)[0]:
+        if gt is None:
+            break
+        p, n = Vector(hq["p"][h]), Vector(hq["n"][h]).normalized()
+        hit = gt.ray_cast(p, -n, 0.02 * S)
+        if hit[0] is None or hit[1].dot(n) < 0.2:
+            continue
+        need = hit[3] + HEAD_CLEAR * S
+        for q_, k, d in kg.find_range(p, lim):
+            f = (1.0 - d / lim) ** 2
+            l_ = n * (need * f)
+            i = gv[k]
+            if i not in lift or l_.length > lift[i].length:
+                lift[i] = l_
+    most = 0.0
+    for i, l_ in lift.items():
+        co, n_, uv, b_, w_ = out_v[i]
+        out_v[i] = (tuple(Vector(co) + l_), n_, uv, b_, w_)
+        most = max(most, l_.length)
+    return len(lift), most / S
 
 
 # ================================================================== SWAY (2026-12-09, agent sway; docs/ARCHITECTURE.md "Sway";
@@ -2076,8 +2445,8 @@ def sway_part(part, obj, me, mw, vw):
 SWAY_HAIR_HOLD = 0.0        # (from the head joint - the skull's base: what is below hangs on the neck and the back)
 
 
-def sway_write(key, fname):
-    path = os.path.join(OUT, fname)
+def sway_write(key, fname, out_dir=None):
+    path = os.path.join(out_dir or OUT, fname)
     chains = SWAY_CHAINS[key]
     if not chains:
         if os.path.exists(path):
@@ -2094,15 +2463,22 @@ def sway_write(key, fname):
     log(f"{fname}: {len(chains)} chains, {sum(c['bones'] for c in chains)} bones")
 
 
-def write_qchar(fname, parts, kit_level=None):
+def write_qchar(fname, parts, kit_level=None, out_dir=None, head_file=None):
     out_v, out_i, vmap = [], [], {}
+    decs = {}
+    for part in parts:                  # (every part at this level's size first: the body's fit is against the garments as written)
+        obj = part.obj
+        tris0 = sum(len(p.vertices) - 2 for p in obj.data.polygons)
+        if part.max_tris and tris0 > part.max_tris and obj.name not in decs:      # (a garment without levels of its own, or too fine for this level: collapsed)
+            dec = obj.modifiers.new("vibe_lod", "DECIMATE"); dec.decimate_type = "COLLAPSE"; dec.ratio = part.max_tris / tris0
+            decs[obj.name] = (obj, dec)
+    if decs:
+        bpy.context.view_layer.update()
     for pi_, part in enumerate(parts):
         obj = part.obj
-        dec = None
-        tris0 = sum(len(p.vertices) - 2 for p in obj.data.polygons)
-        if part.max_tris and tris0 > part.max_tris:      # (a garment without levels of its own, or too fine for this level: collapsed)
-            dec = obj.modifiers.new("vibe_lod", "DECIMATE"); dec.decimate_type = "COLLAPSE"; dec.ratio = part.max_tris / tris0
-            bpy.context.view_layer.update()
+        drop, move, ride = None, {}, {}
+        if part.fit is not None:
+            drop, move, ride = body_fit(obj, *part.fit)
         ev = obj.evaluated_get(dg)
         me = ev.to_mesh()
         bm = bmesh.new(); bm.from_mesh(me)
@@ -2116,8 +2492,12 @@ def write_qchar(fname, parts, kit_level=None):
             vw = [quant(part.rigid(Vector(to_game(mw @ v.co)) * S)) for v in me.vertices]
         elif part.rigid is not None:
             vw = [quant([(1.0, part.rigid)]) for _ in me.vertices]
+        elif part.field is not None:          # (SKIN UNDER CLOTHES: the skin's weights under the garment - a made one's only toward the head)
+            vw = [quant(w) for w in field_weights(me, mw, part.field[0], vert_weights(obj, me) if part.field[1] else None)]
         else:
             vw = [quant(w) for w in vert_weights(obj, me)]
+        for v, w in ride.items():               # (SKIN UNDER CLOTHES: the skin under cloth rides with it)
+            vw[v] = quant(w)
         sw = sway_part(part, obj, me, mw, vw)
         cn = me.corner_normals if hasattr(me, "corner_normals") and len(me.corner_normals) else None
         folds = soften_folds(me, mw, nm) if part.rigid is None and part.others is not None else {}      # (garments, and the skin among them)
@@ -2144,7 +2524,11 @@ def write_qchar(fname, parts, kit_level=None):
             role = roles[mi]
             if role is None:
                 continue
-            if unders[mi] is not None and all(unders[mi][v] for v in poly.vertices):
+            if drop is not None:                # (SKIN UNDER CLOTHES: the body's cut replaces its "under" key)
+                if all(drop[v] for v in poly.vertices):
+                    dropped += 1
+                    continue
+            elif unders[mi] is not None and all(unders[mi][v] for v in poly.vertices):
                 dropped += 1
                 continue
             if part.cut is not None and all(part.cut(to_rest(Vector(to_game(mw @ me.vertices[v].co)) * S, Vector((0.0, 1.0, 0.0)), vw[v][0], vw[v][1])[0]) for v in poly.vertices):
@@ -2153,7 +2537,7 @@ def write_qchar(fname, parts, kit_level=None):
             kept += 1
             ut = math.floor(sum(uvl[li].uv[0] for li in poly.loop_indices) / poly.loop_total) if uvl is not None else 0
             for li, v in zip(poly.loop_indices, poly.vertices):
-                co = Vector(to_game(mw @ me.vertices[v].co)) * S
+                co = Vector(to_game(mw @ me.vertices[v].co + move[v] if v in move else mw @ me.vertices[v].co)) * S
                 if pushes[mi] is not None:      # (an inner layer pushed in along the vertex's own normal: no crack at split normals)
                     d = pushes[mi](co)
                     if d > 0.0:
@@ -2174,8 +2558,13 @@ def write_qchar(fname, parts, kit_level=None):
         ev.to_mesh_clear()
         log(f"  {fname}: {obj.name} tris {kept}" + (f" ({dropped} covered by an outer garment left out)" if dropped else "")
             + (f" ({len(folds)} vertices of ground-facing folds take the normals round them)" if folds and isinstance(part.role_of_slot(0), tuple) and part.role_of_slot(0)[0] != "shoes" else ""))
-        if dec is not None:
-            obj.modifiers.remove(dec)
+    for obj, dec in decs.values():
+        obj.modifiers.remove(dec)
+    if head_file:                   # (HEAD GUARD: the garments clear of the head's skin, in the file's frame)
+        OUT_I_NOW[:] = out_i
+        sys.path.insert(0, HERE)
+        n_, most_ = head_guard(out_v, head_file)
+        log(f"  head guard: {n_} garment vertices set out over the head's skin (most {most_ * 1000.0:.1f} mm)")
     if kit_level is not None:       # (THE SOLDIER'S KIT, mh_kit.py: the vest fitted on what was just written - skin and garments -, the helmet on the head; off duty the dog tags)
         bp = np.array([v_[0] for v_ in out_v], np.float64)
         bt = np.array(out_i, np.int64).reshape(-1, 3)
@@ -2196,12 +2585,13 @@ def write_qchar(fname, parts, kit_level=None):
                               ((x + float(u[i]) * w) / WAT + 4.0 * (16 + PART[kpart]), (y + float(row[i]) * h) / WAT),
                               tuple(int(c_) for c_ in b_[i]), tuple(int(c_) for c_ in w_[i])))
             out_i += [base + int(i) for i in tri.ravel()]
+    od = out_dir or OUT
     if not out_i:                   # (nothing left - hair wholly under a helmet: no file)
-        if os.path.exists(os.path.join(OUT, fname)):
-            os.remove(os.path.join(OUT, fname))
+        if os.path.exists(os.path.join(od, fname)):
+            os.remove(os.path.join(od, fname))
         log(f"{fname}: nothing to write")
         return 0, 0
-    with open(os.path.join(OUT, fname), "wb") as f:
+    with open(os.path.join(od, fname), "wb") as f:
         table = []
         for i, (n, p, h, t) in enumerate(CANON):
             table.append((n, p, ROW_G[i]))
@@ -2295,23 +2685,43 @@ if UNIFORM or DOGTAGS or HARDHAT:
     STATS.update(_stats)
 
 counts = {}
+BODY_ONLY = "--body-only" in FLAGS             # (only the body files of the first outfit: SKIN UNDER CLOTHES is a body change)
+BODY_NAME = f"mh_{WHO}_body{'_' + OUTFIT if OUTFIT else ''}"
+STAGE = os.path.join(OUT, "_clip_stage", BODY_NAME)          # (the body files are written here first, then checked: THE CLIP RULE)
+os.makedirs(STAGE, exist_ok=True)
+
+
+def is_made(o):
+    return any(s_.material is not None and s_.material.name.startswith("made_") for s_ in o.material_slots)
+
+
+def worn(o):
+    r_ = garment_roles(o)
+    return any(r_(si) is not None for si in range(max(len(o.material_slots), 1)))
+
+
 # game level: (body, face, garment, hair cards, brows) - the hair one level finer than stage 1 (cards LOD1: more layers)
 for game_lod, (bl, fl, ol, hl, brl) in enumerate([(1, 1, 1, 1, 1), (2, 2, 2, 3, 4), (3, 3, 3, None, None)]):
     sfx = f"_lod{game_lod}"
     level = [lod_of(g, ol) for g in GARMENTS]
-    parts = [Part(BODY[bl], lambda si: "body", others=[x for x in level if x is not None] if MADE else None)]
+    worn_lv = [x for x in level if x is not None and worn(x)]
+    parts = [Part(BODY[bl], lambda si: "body", others=[x for x in level if x is not None] if MADE else None,
+                  fit=(worn_lv, FACE.get(fl), game_lod) if CLIP_FIX and worn_lv else None)]
     for gi_, o in enumerate(level):
         if o is not None:
-            parts.append(Part(o, garment_roles(o), max_tris=(6000, 1500, 400)[game_lod], others=[x for x in level if x is not None and x is not o], sway=("body", gi_)))
-    counts[f"body{sfx}"] = write_qchar(f"mh_{WHO}_body{'_' + OUTFIT if OUTFIT else ''}{sfx}.qchar", parts, kit_level=game_lod if (UNIFORM or DOGTAGS or HARDHAT) else None)
-    if OUTFIT:                                 # (another outfit: the body files only)
+            parts.append(Part(o, garment_roles(o), max_tris=(6000, 1500, 400)[game_lod], others=[x for x in level if x is not None and x is not o], sway=("body", gi_),
+                              field=(skin_sources(bl, game_lod), is_made(o)) if CLIP_FIX and worn(o) and skin_sources(bl, game_lod) else None))
+    if not (OUTFIT or BODY_ONLY):              # (the head first: the body's garments are set clear of it - HEAD GUARD)
+        roles = FACE_ROLES[fl]
+        head_parts = [Part(FACE[fl], lambda si, r=roles: face_role(r, si))]
+        if brl is not None and brl in BROWS and BROW_KEY:
+            head_parts.append(Part(BROWS[brl], lambda si: ("brow", BROW_KEY), rigid=CI["Head"], uv_name="LightMapUV"))
+        counts[f"head{sfx}"] = write_qchar(f"mh_{WHO}_head{sfx}.qchar", head_parts)
+    counts[f"body{sfx}"] = write_qchar(f"{BODY_NAME}{sfx}.qchar", parts, kit_level=game_lod if (UNIFORM or DOGTAGS or HARDHAT) else None, out_dir=STAGE,
+                                       head_file=os.path.join(OUT, f"mh_{WHO}_head{sfx}.qchar") if CLIP_FIX else None)
+    if OUTFIT or BODY_ONLY:                    # (another outfit: the body files only)
         continue
     hcut = (lambda p_, l_=game_lod: KIT.covered(l_, p_)) if UNIFORM else None
-    roles = FACE_ROLES[fl]
-    head_parts = [Part(FACE[fl], lambda si, r=roles: face_role(r, si))]
-    if brl is not None and brl in BROWS and BROW_KEY:
-        head_parts.append(Part(BROWS[brl], lambda si: ("brow", BROW_KEY), rigid=CI["Head"], uv_name="LightMapUV"))
-    counts[f"head{sfx}"] = write_qchar(f"mh_{WHO}_head{sfx}.qchar", head_parts)
     if hl is not None and hl in HAIR and HAIR_KEY:
         # (the hair file's triangles - scalp hair, beard, moustache together - at most 20 k at level 0, 6 k at level 1: the
         #  part with the most triangles one level coarser until it fits; a groom with dense cards - cornrows: 38 k at LOD1;
@@ -2343,11 +2753,54 @@ for game_lod, (bl, fl, ol, hl, brl) in enumerate([(1, 1, 1, 1, 1), (2, 2, 2, 3, 
         counts[f"hair{sfx}"] = write_qchar(f"mh_{WHO}_hair{sfx}.qchar", hparts)
     elif HELMET is not None:
         counts[f"hair{sfx}"] = write_qchar(f"mh_{WHO}_hair{sfx}.qchar", [Part(HELMET, lambda si: ("helmet", None), rigid=CI["Head"], cut=hcut, sway=("hair", 0))])
-sway_write("body", f"mh_{WHO}_body{'_' + OUTFIT if OUTFIT else ''}.sway")
-if not OUTFIT:
+sway_write("body", f"{BODY_NAME}.sway", out_dir=STAGE)
+if not OUTFIT and not BODY_ONLY:
     sway_write("hair", f"mh_{WHO}_hair.sway")
 log(f"weights: {STATS['over4']} of {STATS['verts']} vertices had more than 4 influences; weight left out: mean "
     f"{STATS['lost'] / max(STATS['over4'], 1) * 100:.1f} %, max {STATS['lost_max'] * 100:.1f} % (renormalised)")
+
+# ------------------------------------------------------------------ THE CLIP RULE (2026-12-10, agent clip): the body files just
+# written, posed through the test poses of the game's clips (clip_check.py, the rig's extra joints as written below - the
+# rig is written later, so its extras are handed over here): skin in front of a garment in any pose, at any level, more
+# than clip_check.limit(its skin vertices) stops the cook - the files stay in OUT/_clip_stage/<file>, the old ones in OUT.
+_body_files = [f"{BODY_NAME}_lod{l}.qchar" for l in range(3)]
+if "--no-clip-check" not in FLAGS and GARMENTS:
+    sys.path.insert(0, HERE)
+    import clip_check
+    _rig = os.path.join(STAGE, f"mh_{WHO}.rig")      # (only the extra joints: what clip_check reads)
+    with open(_rig, "w") as f:
+        for row, name, kind, a, b, t in extras_out:
+            f.write(f"extra {row} {kind} {a} {b} {t:.4f} {name}\n")
+    _bad = []
+    for l, fn in enumerate(_body_files):
+        if not os.path.exists(os.path.join(STAGE, fn)):
+            continue
+        r_ = clip_check.check_body(os.path.join(STAGE, fn), _rig, os.path.join(STAGE, f"{BODY_NAME}.sway"), head=os.path.join(OUT, f"mh_{WHO}_head_lod{l}.qchar"))
+        log(f"clip rule: {fn}: {r_['through']} of {r_['skin']} skin vertices in front of a garment in some test pose, {r_['ring']} more on the neck ring, {r_['head']} of the head's skin (worst: {r_['worst'][0]} in {r_['worst'][1] or '-'})")
+        if r_["through"] + r_["head"] > clip_check.limit(r_["skin"]):
+            _bad.append(f"{fn} {r_['through']} + head {r_['head']} (worst {r_['worst'][0]} in {r_['worst'][1]})")
+    if _bad:
+        msg = (f"CLIP RULE: {WHO}{'@' + OUTFIT if OUTFIT else ''}: skin comes through the clothes in the test poses: " + "; ".join(_bad) +
+               f". The new files are in {STAGE}; picture: blender -b --python tools/character/clip_check.py -- {STAGE} ... --picture=<png> --pose=<clip>")
+        print("[mh] ERROR", msg)
+        sys.stderr.write(msg + "\n")
+        with open(os.path.join(STAGE, "cook.log"), "w") as f:
+            f.write("\n".join(LOG) + "\n")
+        sys.exit(5)
+for fn in _body_files + [f"{BODY_NAME}.sway"]:
+    if os.path.exists(os.path.join(STAGE, fn)):
+        os.replace(os.path.join(STAGE, fn), os.path.join(OUT, fn))
+    elif fn.endswith(".sway") and os.path.exists(os.path.join(OUT, fn)):
+        os.remove(os.path.join(OUT, fn))
+import shutil
+shutil.rmtree(STAGE, ignore_errors=True)
+if not os.listdir(os.path.join(OUT, "_clip_stage")):
+    os.rmdir(os.path.join(OUT, "_clip_stage"))
+if BODY_ONLY:
+    with open(os.path.join(OUT, f"mh_{WHO}_cook.log"), "w") as f:
+        f.write("\n".join(LOG) + "\n")
+    log("done (body files only)", WHO, "->", OUT)
+    sys.exit(0)
 
 # ------------------------------------------------------------------ OUTFITS (2026-12-09, agent cloth2; docs/ARCHITECTURE.md "Outfits
 # as their own axis"). An identity's further outfits are body files of their own beside its first: mh_<who>_body_<outfit>_lod*.
