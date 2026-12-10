@@ -377,10 +377,17 @@ vec3 people_mh_surface(int region, vec2 uv, int base, inout vec3 N, vec3 pgu, ve
         // of the cast's skin tiles (zuri, mikel, kaia: the darkest preset) have a base colour of 0.04 / 0.013 / 0.008 linear - made
         // for a skin shader whose scattering and sheen give most of what the eye sees of very dark skin; lit here as a surface it
         // is a silhouette in the sun and nothing in the shade (the other tiles: 0.09 .. 0.42). The colour is lifted where it is
-        // darker than skin is: x 2.2 at luminance 0.02 and under, nothing from 0.12 up (monotonic; the hue kept). Lighter tiles
+        // darker than skin is: x 2.2 at luminance 0.02 and under, nothing from 0.12 up (the hue kept). Lighter tiles
         // are untouched but for their creases and nostrils.
+        // (2026-12-10, agent "plight", the review: with the gain on a smoothstep the lifted luminance was NOT monotonic - 0.08 ->
+        //  0.1138, 0.09 -> 0.1130, 0.10 -> 0.1125, 0.11 -> 0.1137: everything between 0.07 and 0.12 came out as one tone, so the
+        //  pores and creases of the darker tiles (0.09 on average) lost their contrast. The same end points on a curve that
+        //  always rises - 0.04 -> 0.075, 0.06 -> 0.093, 0.09 -> 0.108, 0.12 -> 0.12, slope never under 0.3. Only the colour
+        //  changes: the specular (the map's own, g_people_spec), the roughness and the normal are untouched, and the lighting
+        //  pass and the denoiser's guides read the same lifted colour from the G-buffer.)
         float sl = dot(c.rgb, vec3(0.2126, 0.7152, 0.0722));
-        return c.rgb * mix(2.2, 1.0, smoothstep(0.02, 0.12, sl));
+        float lt = clamp((sl - 0.02) / 0.10, 0.0, 1.0);
+        return c.rgb * (1.0 + 1.2 * pow(1.0 - lt, 1.5));
     }
     // THE WARDROBE'S SECOND PAGE (2026-12-09, agent cast2): a file's wardrobe v counts in the atlas' WIDTH (8192 texels = 1), so the
     // atlas can grow downward past its first square (make_mh_people.py WAT_H) without a single file cooked again: v is
