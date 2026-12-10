@@ -80,7 +80,7 @@ def quad2(g, a, b, c, d):
 
 
 STRUCT = {'g_brick', 'g_clad', 'g_glass', 'g_wall', 'g_ceiling', 'g_asphalt', 'g_paver', 'g_kerb', 'g_conc', 'g_line', 'g_roof',
-          'g_checker', 'g_subway', 'g_light', 'g_light_c', 'g_lcd', 'g_poster', 'g_neon_r', 'g_neon_w', 'g_neon_b', 'g_neon_g', 'g_neon_y',
+          'g_checker', 'g_subway', 'g_light', 'g_lamp_can', 'g_light_c', 'g_lcd', 'g_poster', 'g_neon_r', 'g_neon_w', 'g_neon_b', 'g_neon_g', 'g_neon_y',
           'o_concrete', 'g_soil'}
 
 
@@ -715,10 +715,10 @@ def canopy():
     # the frame under the soffit: two beams over the islands and purlins
     for x in ISL_X:
         box('g_steel', (x - 0.16, CAN_Y0 + 0.4, CAN_Z0 - 0.02), (x + 0.16, CAN_Y1 - 0.4, CAN_Z0 + 0.02))
-    # recessed lights, a grid of them
+    # recessed lights, a grid of them (their own material: lamps out of doors, toned down by day - place.pkg, night lamp)
     for x in (5.5, 9.0, 13.0, 17.0, 20.5):
         for y in (-10.0, -5.0, 0.0, 5.0, 10.0):
-            box(LIGHT, (x - 0.38, y - 0.38, CAN_Z0 - 0.025), (x + 0.38, y + 0.38, CAN_Z0 + 0.004))
+            box('g_lamp_can', (x - 0.38, y - 0.38, CAN_Z0 - 0.025), (x + 0.38, y + 0.38, CAN_Z0 + 0.004))
             box('g_steel', (x - 0.43, y - 0.43, CAN_Z0 - 0.015), (x + 0.43, y + 0.43, CAN_Z0 + 0.002))
     for x in (9.0, 17.0):
         for y in (-7.0, 0.0, 7.0): LIGHTS.append((x, y, CAN_Z0 - 0.5))
