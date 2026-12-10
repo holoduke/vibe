@@ -6,6 +6,7 @@
 
 #include "engine/vk_engine.h"
 #include "game/level.h"
+#include "engine/mesh_lod.h"
 
 #include <glm/glm.hpp>
 
@@ -55,6 +56,9 @@ struct VulkanEngine::ShopState {
         std::future<Fill> job;
     };
     std::vector<Site> sites;
+    // A BIN'S LEVEL, merged on a worker (shop_poll): the mesh, and its coarser index levels when they were made there.
+    struct Built { int bin = -1, lv = -1; game::LevelMesh lm; MeshLods lods; bool has_lods = false; };
+    std::future<Built> build;        // (one at a time: the nearest bin that wants a level)
     std::vector<CastleMeshGpu> parts;
     uint32_t tris = 0;
     std::vector<std::pair<int, std::vector<CastleMeshGpu>>> retired;

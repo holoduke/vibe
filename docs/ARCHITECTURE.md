@@ -11720,3 +11720,46 @@ Found in the tour's pictures (`build/trshot/tour_*`), each from its cause; pictu
 - **Board-marked concrete has boards** (`shaders/cube_main_surfaces.glsl`, the far "plain surfaces" patches). Slot 28's two enlarged, turned copies - meant as slow patches against tiling - were read sharp: its boards 7 and 34 times their size lay aslant over the station's 45 m retaining wall as planks and streaks. For slot 28 the copies are read from levels where a board is under a texel (7 and 6).
 - **The march from the air: far from every road is plain land** (`shaders/terrain_rm_noise_road.glsl rm_highway`, `highway::far_is_plain`, scene `hw_info.z` = 2). MEASURED first, one run (`VIBE_PROF_SWEEP=400 VIBE_PROF_SWEEP_ONLY=height VIBE_PROF_WARM=<frame>` after the views; new sweep steps "height: ..." - `HSKIP(n)`, the hit pass's build only, bit 8388608 + the part in bits 4 / 16 / 256): RTX 4080, a 1280 x 720 window, the owner's settings (render scale 0.5: 640 x 360 drawn, the upscaler he plays with), 13:00, clear, 300 m up (100, 300, 400 yaw 0.6 pitch -0.25), `terrain_hit` 3.78 ms - without the ground shapes 3.48, the river 3.41, the streams 2.58, the roads 2.13, none of the four 0.77. So the height formula's four additions were 3.0 of 3.8 ms, the roads most: `rm_highway` walked the junctions' 32 records twice (bays, lanes) and read the width for every step of every ray, also kilometres from a road. Where the field reads "far" it now hands the land back at once - right when no lane's junction lays ground where the field does not hold the road it leaves (a lane off a narrow road, or under a bridge's "far"): `far_is_plain` looks every lane's junction up once after the roads are made (test `[roadbake]`); otherwise the old way, as right as before. After: 2.56 ms (the same run's step 6, the old way: 3.91; the frame's passes 7.67 -> 6.64); the roads' share 1.65 -> 0.35. What is left: streams 0.9, river 0.3, shapes 0.25, the formula 0.87. TRIED, NOT KEPT: leaving the streams out of a step whose ray is well over the land and the water (3.91 with and without: the time is the pixels whose ground lies within the streams' 40 m reach, every step of theirs near the ground). The docs' 1.98 ms for this view was another machine at 986 x 554 - no regression against it was found, the cost had grown with the roads' records (16 -> 32, 2026-12-07) and the three new streams (2026-12-10).
 - Not found: the conifers that turned blue-white in one picture (`tour_c_015`; the same view 13 s before and after is right) - not reproduced. The hospital's car park that "reads dusk" is the tower's own shadow at that hour (from above the paving beside it is sunlit); its lamps burning at noon are the `day` material above.
+
+## Loading and hiccups while moving, 2026-12-10 (agent "hitch")
+
+The owner: "walking around has some hiccups. It might be because the computer is doing a lot of other stuff." Measured with a
+scripted traverse (`VIBE_TEST_ROUTE`, below: a drive, walks, a fast drive and a low flight through the station, the interchange,
+the shopping centre and inside it, the depot, the tow yard, Shoreside and the beach - two laps, 47 000 frames, the owner's
+settings, `VIBE_LOG_FRAME_TIMES` + `VIBE_LOG_CPU_STALL=4`). **The machine was never quiet** (2 - 16 compilers ran beside every
+run; the one-copy lock held), so whole-frame times are not a result; the frame thread's own sections are.
+- **A thread that waits for its frame jobs keeps its core** (`engine/jobs.cpp wait`). It yielded after 64 empty turns - a few
+  hundred nanoseconds - and then slept to the next timer tick. With every core taken by other programs the yield gives the
+  frame thread's core away for a whole time slice: `jobs::parallel_for` of 1 ms of work cost 10 - 90 ms. Seen as `+pose-npc`
+  (the people's animation, 8 animators a batch: new scope `+np-anim`) wherever people stand - 12 to 180 ms frames, the same on
+  the second lap, so not loading. Now it spins (pause) for up to 2 ms since it last had a job, then yields, then sleeps; the
+  frame workers run above normal priority (they only run short jobs and sleep between). Walk inside the shopping centre, 3 500
+  frames, 6 - 8 compilers beside it: `+np-anim` 7 311 ms in 582 frames (worst 75) -> 52 ms in 16 frames (worst 18); frames over
+  16.7 ms 305 -> 117, over 50 ms 36 -> 7, the 1 % worst frame 50.4 -> 26.6 ms. One after the other on the frame thread
+  (`VIBE_ANIM_SERIAL=1`) the same animation is 223 ms in all: the work was never the cost. The workers' priority alone changed
+  nothing (the traverse's second run). `VIBE_JOBS_OLD_WAIT=1`, `VIBE_JOBS_NORMAL_PRIORITY=1`: as before.
+  **Rule: a frame-thread wait for short jobs spins before it yields; `yield` and `sleep` on the frame thread cost a time slice
+  on a busy machine.**
+- **A shop bin's level is merged on a worker** (`places/shop_goods.cpp shop_poll`, `ShopState::Built`): the products of a bin
+  were put together and the merged mesh's index levels made (`build_mesh_lods_cached`: simplified the first time, then a hash
+  and a file read) on the frame thread, a bin a frame - the shopping centre's supermarket: 198 frames, 10.1 s, worst 1 022 ms
+  the first time; 50 frames, 292 ms, worst 25 ms once the levels are in the cache. Now a streaming job makes both and the
+  frame thread uploads: 4 frames over 1 ms, 16 ms in all, worst 4.9 (first time, cache emptied); 1 frame the second lap.
+  `VIBE_SHOP_SYNC=1`: as before.
+- **A streamed package's parts in one submit a frame** (`places/package_stream.cpp`, `GpuAsyncBatch` as the home places and the
+  roadside have it): second lap `place packages` 46 frames over 1 ms, 101 ms, worst 9.0 -> 13 frames, 30 ms, worst 5.6.
+  `VIBE_PKG_NO_BATCH=1`: as before.
+- New scopes in the people's step: `+npc-feet`, `+npc-hits`, `+npc-pose`, `+np-anim` (the animators on the workers),
+  `+np-finish` (palettes, limb guard, sway, faces). `VIBE_TEST_ROUTE=<from frame>[,<laps>];<m/s>,<eye m>,x,z,x,z..;..`
+  (`game_loop_test.cpp`): the held camera travels leg after leg, `[route]` lines name each leg's first frame.
+- **Not loading, and left**: `tlas` is 1.5 - 2.5 ms on most frames and 20 - 60 ms in a few dozen a lap (`+tlas-parts`,
+  `+parts-list`); `+physics` 20 - 44 ms some 50 - 100 times a lap (the physics' own job threads - likely the same waiting under
+  load, not looked at); `+hw-build` is a worker's and is listed by `VIBE_LOG_CPU_STALL` only because its name has no `-job`.
+  Read by code, not measured as a stall on this route: a package sidecar with planting that arrives late asks for a whole
+  replant (`package_stream.cpp` -> `veg_replant_request_` -> `finish_veg_replant` + `rebuild_scatter`, both wait for the
+  device); every change of the packages' colliders makes the whole static group again (`static_set_group`); any wood cell that
+  changes re-picks the traced trees and forces a whole TLAS build (`veg_stream.cpp` -> `veg_rt_valid_`); the road field is baked
+  on the frame thread after it was dropped (`highway_field.cpp`); a power line's wire tubes get index levels nobody draws.
+- Memory over the two laps (`VIBE_LOG_MEM`): video memory 9.56 - 9.88 GB, RAM in use 3.2 - 5.6 GB, the same at the same places
+  on both laps - no growth. Each place's near model was read 4 times a lap (the route passes it four times, beyond its `free`
+  between): by design, on workers.

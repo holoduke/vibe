@@ -62,6 +62,7 @@
 #include <iterator>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -917,6 +918,10 @@ void VulkanEngine::pkg_stream_poll() {
                     return false;
                 }
                 const FrameBudget fb(2.0);                 // (6 parts a frame, and no more than 2 ms of them - the first always: engine/frame_budget.h)
+                // (this frame's parts - each an upload and a ray-tracing build - in ONE submit, as the home places' and the roadside's: mesh.h GpuAsyncBatch)
+                static const bool no_batch = std::getenv("VIBE_PKG_NO_BATCH") != nullptr;      // VIBE_PKG_NO_BATCH=1: a streamed place package's parts one submit per upload and per build, as before 2026-12-10 (to compare)
+                std::optional<GpuAsyncBatch> upload_batch;
+                if (!no_batch) upload_batch.emplace(device_, graphics_queue_, graphics_queue_family_);
                 for (int k = 0; k < 6 && T.next < T.items.size() && (k == 0 || !fb.spent()); ++k, ++T.next) {
                     PItem& it = T.items[T.next];
                     if (it.mesh.idx.empty()) continue;

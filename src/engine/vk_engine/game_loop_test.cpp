@@ -498,6 +498,60 @@ void VulkanEngine::loop_test_input(InputFrame& in, float frame_dt, bool autodemo
                 if (static const char* dg = std::getenv("VIBE_TEST_DOLLY_GROUND"); dg)
                     hold_pos.y = std::max(sample_terrain_height(hold_pos.x, hold_pos.z), rt_.water_level) + float(std::atof(dg)) - 0.75f;
             }
+            // VIBE_TEST_ROUTE=<from frame>[,<laps>];<m/s>,<eye m>,x,z,x,z,..;<m/s>,<eye m>,x,z,..: the held camera travels
+            // leg after leg along each leg's line at that speed, the eye that high over the ground the CPU knows, looking
+            // where it goes; a leg starts where the one before ended. `[route]` lines name the frame each leg starts
+            // (a loading test: a walk, a drive and a low flight through the same places in one run, lap after lap).
+            if (static const char* route = std::getenv("VIBE_TEST_ROUTE"); route) {
+                struct Leg { float v = 10.0f, eye = 2.0f; std::vector<glm::vec2> p; };
+                static int from = 0, laps = 1, lap = 0, leg = -1, seg = 0;
+                static std::vector<Leg> legs = [] {
+                    std::vector<Leg> L;
+                    const char* c = std::getenv("VIBE_TEST_ROUTE");
+                    std::sscanf(c, "%d,%d", &from, &laps);
+                    for (c = std::strchr(c, ';'); c; c = std::strchr(c, ';')) {
+                        ++c;
+                        Leg g; std::vector<float> v;
+                        for (const char* s = c; s && *s && *s != ';';) { v.push_back(float(std::atof(s))); while (*s && *s != ',' && *s != ';') ++s; if (*s == ',') ++s; }
+                        if (v.size() < 4) continue;
+                        g.v = std::max(v[0], 0.1f); g.eye = v[1];
+                        for (size_t i = 2; i + 1 < v.size(); i += 2) g.p.push_back({ v[i], v[i + 1] });
+                        L.push_back(std::move(g));
+                    }
+                    return L;
+                }();
+                if (int(frame_number_) >= from && lap < laps && !legs.empty()) {
+                    auto begin_leg = [&](int k) {
+                        leg = k; seg = 0;
+                        log::infof("[route] lap %d leg %d starts at frame %llu: %.0f m/s, eye %.0f m, from (%.0f, %.0f)", lap, leg, static_cast<unsigned long long>(frame_number_),
+                                   double(legs[size_t(k)].v), double(legs[size_t(k)].eye), double(hold_pos.x), double(hold_pos.z));
+                    };
+                    if (leg < 0) begin_leg(0);
+                    float step = legs[size_t(leg)].v * frame_dt;
+                    while (step > 0.0f && lap < laps) {
+                        const Leg& G = legs[size_t(leg)];
+                        const glm::vec2 at(hold_pos.x, hold_pos.z), d = G.p[size_t(seg)] - at;
+                        const float L = glm::length(d);
+                        if (L > step) {
+                            const glm::vec2 n = at + d * (step / L);
+                            hold_pos.x = n.x; hold_pos.z = n.y; step = 0.0f;
+                            float turn = std::atan2(d.x, -d.y) - player_.yaw;
+                            while (turn > kPi) turn -= 2.0f * kPi;
+                            while (turn < -kPi) turn += 2.0f * kPi;
+                            player_.yaw += glm::clamp(turn, -1.5f * frame_dt, 1.5f * frame_dt);
+                            player_.pitch = 0.0f;
+                        } else {
+                            hold_pos.x = G.p[size_t(seg)].x; hold_pos.z = G.p[size_t(seg)].y; step -= L;
+                            if (++seg >= int(G.p.size())) {
+                                if (leg + 1 < int(legs.size())) begin_leg(leg + 1);
+                                else if (++lap < laps) begin_leg(0);
+                                else log::infof("[route] done at frame %llu", static_cast<unsigned long long>(frame_number_));
+                            }
+                        }
+                    }
+                    hold_pos.y = std::max(sample_terrain_height(hold_pos.x, hold_pos.z), rt_.water_level) + legs[size_t(std::max(leg, 0))].eye - 0.75f;
+                }
+            }
             // (not while the player flies an aircraft: the view - and the ear - is the aircraft's camera
             //  then (pilot.cpp pilot_after); pinned here it heard the flown aircraft from where it was
             //  boarded, kilometres off. On leaving it the hold takes the place the player was set down.)

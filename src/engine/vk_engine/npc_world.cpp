@@ -1276,10 +1276,11 @@ void VulkanEngine::npc_tick(float dt) {
     }
     cost_step += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t_step).count();
     npc_->views(npc_views_);
+    { CPU_SCOPE("+npc-feet");
     npc_feet_on_ground_impl(npc_views_, dt, player_.eye_position(), physics_.get(), [this](float x, float z) { return people_ground(x, z); },
                             [this](float x, float z, float stand, float ed) {      // (the land as drawn from close by: vk_engine/ground_close.h)
                                 return ground_close(x, z, stand, sample_terrain_height(x, z), rt_.water_level, std::clamp(rt_.terrain_raymarch_octaves, 4, 24), ed);
-                            });
+                            }); }
     for (float& t : npc_nodriver_) t = std::max(0.0f, t - dt);
     // (shot or taken a moment ago, and this copy of the host's world has not heard yet)
     for (size_t i = 0; i < npc_views_.size() && i < size_t(npc::kMaxViews); ++i) {
@@ -1307,7 +1308,7 @@ void VulkanEngine::npc_tick(float dt) {
     road_fit_log(npc_views_);      // (VIBE_LOG_ROADFIT: medic_world.cpp)
     views_overlap_check(npc_views_, player_.eye_position());      // (VIBE_LOG_OVERLAP_DRAWN: vehicle_space_world.cpp)
     { CPU_SCOPE("+npc-cars"); npc_cars_place(npc_views_, dt); }
-    { npc::cost::Scope cs_(npc::cost::Hits); car_hits_tick(dt); }                     // (cars that strike people: car_hits.cpp)
+    { CPU_SCOPE("+npc-hits"); npc::cost::Scope cs_(npc::cost::Hits); car_hits_tick(dt); }                     // (cars that strike people: car_hits.cpp)
     // VIBE_LOG_NPC_SMOOTH=1: how evenly the NPC cars' drawn bodies move (2026-12-01, "the ambulances and the
     // lorries move in steps"): per shown car that drives, the drawn speed (the body's ground-plan move over the
     // VIBE_LOG_PILE=1 (2026-12-04, "a car parked with dozens of people inside"): every 5 s, every car of the
@@ -1395,7 +1396,7 @@ void VulkanEngine::npc_tick(float dt) {
     police_place(dt);                          // (the police cars' light bars and sirens; VIBE_LOG_TRAFFIC - jeep.cpp)
     {
         const auto t_pose = std::chrono::steady_clock::now();
-        npc_pose(dt);
+        { CPU_SCOPE("+npc-pose"); npc_pose(dt); }
         cost_pose += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t_pose).count();
     }
     npc_dying_pose(dt);                    // (blood_update: frame.cpp, every frame whatever the NPC world does)
@@ -2948,8 +2949,9 @@ void VulkanEngine::npc_pose(float dt) {
         PoseJob jobs[8];
         int nj = 0;
         for (size_t i = i0; i < std::min(posed.size(), i0 + 8); ++i) if (!posed[i].skip) jobs[nj++] = { posed[i].a->animator.get(), &posed[i].in };
-        if (nj) pose_update_all(jobs, nj);
+        if (nj) { CPU_SCOPE("+np-anim"); pose_update_all(jobs, nj); }
     }
+    CPU_SCOPE("+np-finish");      // (the poses made into palettes: the fit, the limb guard, sway, faces - to the end of the function)
     for (Posed& r : posed) {
         MpAvatar& a = *r.a;
         if (r.skip) a.palette = body_push_rows(a.pose_rows);

@@ -5,6 +5,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstdlib>
+#include <immintrin.h>
 #include <deque>
 #include <exception>
 #include <mutex>
@@ -80,6 +81,15 @@ bool try_pop_own(Group& g, Job& out) {
 void worker_loop(Lane* lane, bool low) {
     std::optional<LowPriority> lp;
     if (low) lp.emplace();
+    // A FRAME WORKER RUNS ABOVE NORMAL PRIORITY (2026-12-10): the frame thread waits for its jobs, so a worker that
+    // another program's threads keep off its core (a compiler on every core) holds the whole frame up for as long as
+    // Windows leaves it waiting - the people's animation, 8 jobs a batch, took 12 - 90 ms a frame in a crowd while
+    // builds ran. A frame worker only ever runs short jobs and sleeps between them, so it takes nothing from anybody.
+    // VIBE_JOBS_NORMAL_PRIORITY=1: at normal priority, as before (to compare).
+#ifdef _WIN32
+    static const bool normal = std::getenv("VIBE_JOBS_NORMAL_PRIORITY") != nullptr;      // VIBE_JOBS_NORMAL_PRIORITY=1: the frame's job workers at normal priority, as before 2026-12-10 (to compare)
+    if (!low && !normal) SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
+#endif
     for (;;) {
         Job j;
         {
@@ -160,15 +170,29 @@ void run(Group& g, std::function<void()> fn) { push(g_frame, g, std::move(fn)); 
 void run_long(Group& g, std::function<void()> fn) { push(g_long, g, std::move(fn)); }
 
 void wait(Group& g) {
-    // Help with the group's own queued jobs instead of sleeping; once none is queued the rest
-    // are already on workers. Frame jobs finish within microseconds, so a short spin is cheaper
-    // than a block; a long job (shutdown waits for one) is slept on.
+    // Help with the group's own queued jobs instead of sleeping; once none is queued the rest are already on
+    // workers, and frame jobs finish within microseconds - so the waiting thread KEEPS ITS CORE (2026-12-10): it
+    // spins (pause) for up to 2 ms since it last had something to do before it gives the core away. It used to
+    // yield after 64 empty turns, a few hundred nanoseconds: on a machine whose cores are all taken (a build
+    // beside the game) the yield hands the frame thread's core to another program for a whole time slice, and the
+    // sleep after it lasts to the next timer tick - the people's animation (a batch of 8 on the workers, 1 ms of
+    // work a frame in all) took 10 - 50 ms a frame in a crowd, every recording section the same way.
+    // A long job (shutdown waits for one) is slept on, as before. VIBE_JOBS_OLD_WAIT=1: the old wait (to compare).
+    static const bool old_wait = std::getenv("VIBE_JOBS_OLD_WAIT") != nullptr;      // VIBE_JOBS_OLD_WAIT=1: a thread that waits for its frame jobs yields after 64 turns, as before 2026-12-10 (to compare)
     int spins = 0;
+    auto idle_since = std::chrono::steady_clock::now();
     while (g.busy()) {
         Job j;
-        if (try_pop_own(g, j)) { execute(j); spins = 0; continue; }
-        if (++spins < 64) { /* spin */ }
-        else if (spins < 4096) std::this_thread::yield();
+        if (try_pop_own(g, j)) { execute(j); spins = 0; idle_since = std::chrono::steady_clock::now(); continue; }
+        if (old_wait) {
+            if (++spins < 64) { /* spin */ }
+            else if (spins < 4096) std::this_thread::yield();
+            else std::this_thread::sleep_for(std::chrono::microseconds(200));
+            continue;
+        }
+        const auto idle = std::chrono::steady_clock::now() - idle_since;
+        if (idle < std::chrono::milliseconds(2)) { for (int k = 0; k < 16 && g.busy(); ++k) _mm_pause(); }
+        else if (idle < std::chrono::milliseconds(20)) std::this_thread::yield();
         else std::this_thread::sleep_for(std::chrono::microseconds(200));
     }
 }

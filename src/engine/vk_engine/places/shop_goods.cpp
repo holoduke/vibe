@@ -34,6 +34,7 @@
 #include "engine/world_places.h"
 #include "engine/place_package.h"
 #include "engine/jobs.h"
+#include "engine/mesh_lod.h"
 
 #include <glm/gtc/matrix_transform.hpp>
 
@@ -418,20 +419,25 @@ void VulkanEngine::shop_poll() {
         if (want >= 0) B.lv[want].last_used = now;
         if (want != B.level) { B.level = want; changed = true; }
     }
-    // one bin's level merged a frame
-    if (build >= 0) {
-        ShopState::Bin& B = S.bin[size_t(build)];
-        const int want = build_lv;
-        game::LevelMesh lm;
-        lm.tex_albedo = lm.tex_normal = B.tex;
+    // ONE BIN'S LEVEL AT A TIME, MERGED ON A WORKER (2026-12-10): the products of a bin put together and the merged
+    // mesh's coarser index levels (engine/mesh_lod.h: simplified the first time ever, read from the cache after) are
+    // made on a streaming job; the frame thread takes the result - an upload and a ray-tracing build. It was all done
+    // here: 100 - 750 ms a frame, bin after bin, when the shopping centre's supermarket came into reach (43 000
+    // triangles a bin). The kit is not changed after start-up; the bin's products are copied for the job.
+    // VIBE_SHOP_SYNC=1: on the frame thread, as before (to compare).
+    static const bool sync = std::getenv("VIBE_SHOP_SYNC") != nullptr;      // VIBE_SHOP_SYNC=1: a shop bin's level is merged and its levels of detail made on the frame thread, as before 2026-12-10 (to compare)
+    static const bool no_lod = std::getenv("VIBE_NO_MESH_LOD") != nullptr;
+    auto merge = [](const std::vector<ShopState::Sku>* kit, const std::vector<ShopState::Item>& its, int bin, int want, int tex, bool lods) {
+        ShopState::Built R; R.bin = bin; R.lv = want;
+        game::LevelMesh& lm = R.lm;
+        lm.tex_albedo = lm.tex_normal = tex;
         lm.tint = glm::vec3(1.0f); lm.fallback = glm::vec3(0.55f, 0.45f, 0.35f);
         lm.relief = 0.0f; lm.uv_scale = 1.0f;
         lm.bmin = glm::vec3(1e9f); lm.bmax = glm::vec3(-1e9f);
-        for (uint32_t ii : B.its) {
-            const ShopState::Item& it = S.items[ii];
+        for (const ShopState::Item& it : its) {
             if (want == 2 && it.hidden) continue;
             const int lod = it.hidden ? (it.row >= 2 ? 2 : std::max(want, 1)) : want;
-            const game::LevelMesh& src = S.kit[size_t(it.sku)].lod[lod];
+            const game::LevelMesh& src = (*kit)[size_t(it.sku)].lod[lod];
             const glm::mat3 N = glm::mat3(it.m);
             const uint32_t base = uint32_t(lm.verts.size());
             for (const game::LevelVertex& v : src.verts) {
@@ -443,17 +449,38 @@ void VulkanEngine::shop_poll() {
             }
             for (uint32_t i : src.idx) lm.idx.push_back(base + i);
         }
-        ShopState::Level& L = B.lv[want];
+        if (lods && !lm.idx.empty()) {
+            R.lods = build_mesh_lods_cached(reinterpret_cast<const Vertex*>(lm.verts.data()), lm.verts.size(), lm.idx.data(), lm.idx.size());
+            R.has_lods = true;
+        }
+        return R;
+    };
+    auto take = [&](ShopState::Built& R) {
+        ShopState::Level& L = S.bin[size_t(R.bin)].lv[R.lv];
+        if (L.made) return;
         L.made = true; L.last_used = now;
-        if (lm.idx.empty()) L.empty = true;
+        if (R.lm.idx.empty()) L.empty = true;
         else {
+            if (R.has_lods) stash_mesh_lods(reinterpret_cast<const Vertex*>(R.lm.verts.data()), R.lm.verts.size(), R.lm.idx.data(), R.lm.idx.size(), std::move(R.lods));
             std::vector<CastleMeshGpu> one;
-            one.push_back(make_mesh_part(lm));
+            one.push_back(make_mesh_part(R.lm));
             build_mesh_part_blas(one);
             L.part = one[0];
-            L.tris = uint32_t(lm.idx.size() / 3);
+            L.tris = uint32_t(R.lm.idx.size() / 3);
         }
         changed = true;
+    };
+    if (S.build.valid() && S.build.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+        ShopState::Built R = S.build.get();
+        take(R);
+    }
+    if (build >= 0 && !S.build.valid() && !S.bin[size_t(build)].lv[build_lv].made) {
+        const ShopState::Bin& B = S.bin[size_t(build)];
+        std::vector<ShopState::Item> its;
+        its.reserve(B.its.size());
+        for (uint32_t ii : B.its) its.push_back(S.items[ii]);
+        if (sync) { ShopState::Built R = merge(&S.kit, its, build, build_lv, B.tex, false); take(R); }
+        else S.build = std::async(std::launch::async, [merge, kit = &S.kit, its = std::move(its), bin = build, lv = build_lv, tex = B.tex]() { jobs::Background bg; return merge(kit, its, bin, lv, tex, !no_lod); });
     }
     // levels not drawn for a while go back (after the frames in flight)
     for (ShopState::Bin& B : S.bin)
@@ -492,6 +519,7 @@ bool VulkanEngine::shop_owns(const CastleMeshGpu* g) const {
 void VulkanEngine::shop_destroy() {
     if (!shop_) return;
     for (ShopState::Site& St : shop_->sites) if (St.job.valid()) St.job.wait();      // (a fill still on its worker: it reads the kit)
+    if (shop_->build.valid()) shop_->build.wait();      // (a bin still on its worker: it reads the kit)
     for (ShopState::Bin& B : shop_->bin)                 // (the drawn parts are copies of these)
         for (ShopState::Level& L : B.lv)
             if (L.made && !L.empty) { std::vector<CastleMeshGpu> one{ L.part }; destroy_mesh_parts(one); }
