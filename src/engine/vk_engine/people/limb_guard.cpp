@@ -114,9 +114,19 @@ void VulkanEngine::init_limb_guard() {
             const int jh = body_bone("Hips"), js = body_bone("Spine"), j2 = body_bone("Spine2"), jn = body_bone("Neck");
             if (B.parts >= 3 && jh >= 0 && js >= 0 && j2 >= 0 && jn >= 0) G.trunk[b] = build_fit::trunk_of(c, hw, hd, heads[size_t(jh)], heads[size_t(js)], heads[size_t(j2)], heads[size_t(jn)]);
         }
-        log::infof("[limbguard] build %d: chest %.2f x %.2f m, belly %.2f x %.2f, upper arm r %.3f, forearm %.3f, thigh %.3f, shin %.3f",
+        {      // (the forearm near the wrist, both sides: the sleeve trim in the player's own view - player_body.cpp body_push_pose)
+            float r = 0.0f; int k = 0;
+            for (const char* s : { "Left", "Right" }) {
+                const int fa = body_bone((std::string(s) + "ForeArm").c_str()), hd = body_bone((std::string(s) + "Hand").c_str());
+                if (fa < 0 || hd < 0) continue;
+                const float c = build_fit::cuff_radius(p0, b0, fa, heads[size_t(fa)], heads[size_t(hd)]);
+                if (c > 0.0f) { r += c; ++k; }
+            }
+            G.cuff[b] = k ? r / float(k) : 0.0f;
+        }
+        log::infof("[limbguard] build %d: chest %.2f x %.2f m, belly %.2f x %.2f, upper arm r %.3f, forearm %.3f, thigh %.3f, shin %.3f, forearm at the wrist r %.3f",
                    b, 2.0f * (B.rest[2].h[0] + B.rest[2].r), 2.0f * B.rest[2].r, 2.0f * (B.rest[1].h[0] + B.rest[1].r), 2.0f * B.rest[1].r,
-                   B.rest[5].r, B.rest[6].r, B.rest[11].r, B.rest[12].r);
+                   B.rest[5].r, B.rest[6].r, B.rest[11].r, B.rest[12].r, G.cuff[b]);
         ++fitted;
     }
     G.on = fitted > 0;

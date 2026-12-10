@@ -253,6 +253,7 @@ void CharacterAnimator::update(const CharacterAnimationInput& in) {
     dbg_.lod = in.lod;
     dbg_.search_ms = 0.0f;
     grip_pin_[0] = grip_pin_[1] = 0.0f;
+    wrap_w_ = 0.0f;
     // THE FRAME MOVED under the character (CharacterAnimationInput::frame_shift): what was shown is taken into
     // the new frame, and whatever makes this pose blends from there.
     frame_jump_ = false;
@@ -2131,49 +2132,36 @@ void CharacterAnimator::arms(const CharacterAnimationInput& in) {
         }
         if (in.lod >= 2) continue;
         if (hp) {
-            // THE SUPPORT FINGERS CLOSE ON THE FORE-END (2026-12-10): each joint, knuckle to tip, is bent from straight
-            // until the bone after it lies on the fore-end's surface (its axis through grip_l + fore_r up, along the bore;
-            // weapon.finger_r off it; within a finger's joint ranges; none touches: the nearest) - a thin gun is gripped as
-            // tightly as a thick one, whatever this skeleton's finger lengths. The pose's curl while the hand is away for a
-            // reload or the gun is lowered.
+            // THE SUPPORT FINGERS CLOSE ON THE FORE-END (2026-12-10, grip3; one curl per finger since grip4): each finger curls
+            // (weapon.wrap_share) until its tip lies on the fore-end's surface (its axis through grip_l + fore_r up, along the
+            // bore; weapon.finger_r off it) or a joint rests on it - a thin gun is gripped as tightly as a thick one, whatever
+            // this skeleton's finger lengths (a build's own are closed again as drawn: engine/build_fit.h wrap_fingers). The
+            // pose's curl while the hand is away for a reload or the gun is lowered.
             const float close = side == 0 && held_ == HeldItem::Rifle && weapon.fore_r > 0.0f && !free_arm ? (1.0f - reload_w_) * (1.0f - lowered) : 0.0f;
             const glm::vec3 ax_p = wpt(weapon.grip_l + glm::vec3(0.0f, weapon.fore_r, 0.0f)), ax_d = glm::normalize(Wr * glm::vec3(0.0f, 0.0f, 1.0f));
-            const float touch = weapon.fore_r + weapon.finger_r;
-            auto off_axis = [&](glm::vec3 p) { glm::vec3 d = p - ax_p; d -= ax_d * glm::dot(d, ax_d); return glm::length(d); };
+            const wrap::Cyl cyl{ ax_p, ax_d, weapon.fore_r + weapon.finger_r, weapon.fore_r + 0.3f * weapon.finger_r };      // (the tip on the surface; a joint may lie on it, pressed in)
+            if (side == 0 && close > 1e-3f) { wrap_cyl_ = cyl; wrap_w_ = close; }
             for (int f = 0; f < 4; ++f) {
                 const float fan = hp->spread[f] * (f <= 1 ? 1.0f : -1.0f) * H.index_side;
-                glm::quat R = hand_q;
-                glm::vec3 P = hand_p;
-                for (int j = 0; j < 3; ++j) {
-                    if (H.finger[f][j] < 0) continue;
-                    float c = hp->curl[f][j];
-                    const glm::quat base = j == 0 ? glm::angleAxis(fan, H.n0) : glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
-                    if (close > 1e-3f) {
-                        P += R * pose_[size_t(H.finger[f][j])].t;
-                        const int nx = j < 2 ? H.finger[f][j + 1] : -1;
-                        const glm::vec3 seg = nx >= 0 ? pose_[size_t(nx)].t : H.tip[f];
-                        // (the bend that puts the bone's end on the surface: the first that reaches it from outside, else
-                        //  the nearest. The middle and last joints start from a third of the pose's bend - a finger laid
-                        //  out straight along the gun read as pointing (the hero's index, the first game run) - unless that
-                        //  already takes the end into the gun: then back to where it is on the surface)
-                        static constexpr float kMost[3] = { 1.50f, 1.75f, 1.30f };      // (a finger's joints bend no further)
-                        auto end_off = [&](float a) { return off_axis(P + R * base * glm::angleAxis(a, H.b0) * seg); };
-                        const float least = j == 0 ? 0.0f : 0.35f * c;
-                        float got = -1.0f, best = least, best_e = 1e9f;
-                        if (least > 0.0f && end_off(least) <= touch) {
-                            got = 0.0f;
-                            for (float a = least; a > 0.0f; a -= 0.04f) if (end_off(a) >= touch) { got = a; break; }
-                        } else
-                            for (float a = least; a <= kMost[j]; a += 0.04f) {
-                                const float d = end_off(a);
-                                if (d <= touch) { got = a; break; }
-                                if (std::abs(d - touch) < best_e) { best_e = std::abs(d - touch); best = a; }
-                            }
-                        c = glm::mix(c, got >= 0.0f ? got : best, close);
-                        R = R * base * glm::angleAxis(c, H.b0);
-                    }
-                    pose_[size_t(H.finger[f][j])].r = base * glm::angleAxis(c, H.b0);
+                const glm::quat base = glm::angleAxis(fan, H.n0);
+                // (2026-12-10, grip4: ONE curl per finger - its bends in the shares weapon.wrap_share, scaled together until the
+                //  tip, a joint or a bone touches the fore-end (anim/finger_wrap.h). Was each joint by itself, its bone laid on
+                //  the surface: the index came out straight along the gun - "pointing" - the others bent at the knuckle only.)
+                float bend[3] = { hp->curl[f][0], hp->curl[f][1], hp->curl[f][2] };
+                const bool whole = H.finger[f][0] >= 0 && H.finger[f][1] >= 0 && H.finger[f][2] >= 0;
+                if (close > 1e-3f && whole) {
+                    wrap::Finger F;
+                    F.parent = glm::mat3_cast(hand_q);
+                    F.knuckle = hand_p + hand_q * pose_[size_t(H.finger[f][0])].t;
+                    F.pre[0] = base;
+                    F.b = H.b0;
+                    for (int j = 0; j < 3; ++j) { F.c[j] = 0.0f; F.share[j] = weapon.wrap_share[j]; }
+                    F.bone[0] = pose_[size_t(H.finger[f][1])].t; F.bone[1] = pose_[size_t(H.finger[f][2])].t; F.bone[2] = H.tip[f];
+                    const float s = wrap::close(F, cyl, 0.0f, 0.0f, 1.6f);
+                    for (int j = 0; j < 3; ++j) bend[j] = glm::mix(bend[j], wrap::bend_at(F, j, s), close);
                 }
+                for (int j = 0; j < 3; ++j)
+                    if (H.finger[f][j] >= 0) pose_[size_t(H.finger[f][j])].r = (j == 0 ? base : glm::quat(1.0f, 0.0f, 0.0f, 0.0f)) * glm::angleAxis(bend[j], H.b0);
             }
             for (int j = 0; j < 3; ++j)
                 if (H.thumb[j] >= 0)

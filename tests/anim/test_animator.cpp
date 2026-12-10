@@ -1953,9 +1953,50 @@ TEST_CASE("real asset: the support hand is closed round the fore-end, its palm o
                 CHECK(off(tip) > w.fore_r - 0.004f);                      // not inside the gun
                 CHECK(off(tip) < w.fore_r + w.finger_r + 0.012f);         // on it, not standing off
                 if (f <= 1) CHECK(tip.x > axis.x);                        // round on the far side
+                for (int j = 1; j < 3; ++j) {                             // curled, not laid straight along the gun (2026-12-10, grip4: the index pointed)
+                    const glm::quat q = a.local()[size_t(H.finger[f][j])].r;
+                    CHECK(glm::degrees(2.0f * std::acos(std::min(std::abs(q.w), 1.0f))) > 8.0f);
+                }
                 WARN(row);
             }
             WARN((view == 0 ? "first person" : "third person") << (aimed ? ", aimed" : ", at the ready") << ": palm centre " << off(palm) - w.fore_r
                  << " m off the fore-end, palm normal to the eye " << to_eye << ", palm normal (weapon) " << palm_n.x << " " << palm_n.y << " " << palm_n.z);
         }
+}
+
+// THE SUPPORT ARM IN THE PLAYER'S OWN VIEW (2026-12-10, agent "grip4"; the owner: "fix the grip and sleeve" - the support
+// forearm came up from just under the camera, seen end-on, its sleeve hiding the hand). On the real skeleton at the ready,
+// the camera where the game puts it (player_body.cpp: the eye 4 cm in front of the body looking level, 1.68 m up, the
+// body drawn at kBodyScale): the hand on the screen, the elbow below the picture, the forearm rising into the picture from
+// its lower edge and seen from the side (its line at least 60 degrees off the line of sight to the wrist), not end-on.
+TEST_CASE("real asset: in the player's own view the support forearm rises into the picture from its lower edge", "[anim][animator][asset][grip][fpview]") {
+    AnimationSet set;
+    if (!load_real(set)) return;
+    const Rig& rig = set.runtime->rig();
+    CharacterAnimator a(set);
+    const float S = game::Player::kBodyScale;
+    CharacterAnimationInput in;
+    in.dt = 1.0f / 60.0f;
+    in.ground_height = flat_ground;
+    in.eye_local = glm::vec3(0.0f, game::Player::kBodyEyeHeight, -0.04f / S);
+    in.held = HeldItem::Rifle;
+    in.first_person = true;
+    in.aiming = false;
+    for (int i = 0; i < 150; ++i) a.update(in);
+    REQUIRE(pose_is_valid(a.model()));
+    const float tan_x = 1.0f, tan_y = 0.5625f;                      // (90 degrees across a 16:9 picture: settings fov_horizontal_deg)
+    auto view = [&](int j) { return (glm::vec3(a.model()[size_t(j)][3]) - in.eye_local) * S; };
+    const glm::vec3 el = view(rig[Role::LeftForeArm]), wr = view(rig[Role::LeftHand]);
+    const glm::vec2 wr_s(wr.x / -wr.z / tan_x, wr.y / -wr.z / tan_y), el_s(el.x / -el.z / tan_x, el.y / -el.z / tan_y);
+    const glm::vec3 fore = glm::normalize(wr - el);
+    const float side_on = glm::degrees(std::acos(std::abs(glm::dot(fore, glm::normalize(wr)))));
+    INFO("wrist on the screen (" << wr_s.x << ", " << wr_s.y << "), " << -wr.z << " m out; elbow (" << el_s.x << ", " << el_s.y << ") "
+         << -el.z << " m out; forearm (" << fore.x << ", " << fore.y << ", " << fore.z << "), " << side_on << " degrees off the line of sight");
+    CHECK(std::abs(wr_s.x) < 0.8f);
+    CHECK(wr_s.y > -0.85f);
+    CHECK(wr_s.y < -0.3f);
+    CHECK((el.z > -0.05f || el_s.y < -1.0f));                   // (the elbow below the picture)
+    CHECK(fore.y > 0.45f);                                       // (rising into it)
+    CHECK(side_on > 60.0f);                                      // (seen from the side, not end-on)
+    WARN("wrist (" << wr_s.x << ", " << wr_s.y << ") elbow (" << el_s.x << ", " << el_s.y << ") forearm " << side_on << " deg off the line of sight");
 }

@@ -7694,6 +7694,42 @@ docs/animation/actions.md "Human joint ranges".
   hand beyond a shorter arm is reached with the collarbone's help". Hooks: `VIBE_LOG_GRIP=1` now also logs the support hand as
   DRAWN on the body's own joints (palm centre off the fore-end, palm to the eye, each finger's joints and tip off the surface,
   the tip's side); `VIBE_TEST_STAGES=..:<stage>@<body>` switches the player's body per stage (settings player_mh).
+- **The grip and the sleeve in the player's own view** (2026-12-10, agent "grip4"; the owner, after "grip3": "Fix the grip and
+  sleeve"). Seen in the hero's own view: the support forearm came up from just under the camera, its olive sleeve filling the
+  lower left of the picture, the hand only a bit of skin at its end; the support index finger lay straight along the gun
+  ("pointing"); on the hero the support fingertips ended up to 2 cm inside the gun. Causes and rules:
+  (1) THE ARM'S LINE. The first-person body stood 11 cm behind the eye (player_body.cpp `back`) and the fore-end is 40 - 45 cm
+  out and right of the eye: the support arm was nearly straight from a shoulder level with the camera to the hand, so the
+  forearm ran almost along the line of sight - seen end-on, its cuff in front of the hand. Now, in first person, looking level,
+  the body stands 4 cm behind the eye (`VIBE_BODY_BACK_FP`, back to 11 as the look goes down, where the chest would come into
+  the picture; third person and other players unchanged) and the weapon 2 cm higher (`ready_shift_fp.y` 0.05 -> 0.07): the
+  arm bends, the elbow drops below the picture (screen y -1.9) and the forearm rises into it from the lower edge, 64 degrees
+  off the line of sight (was about 50), the hand at (0.21, -0.49) of the half screen (was (0.30, -0.78)). The body's own eye
+  is not the camera's (its head is not drawn in its own view; the canonical skeleton's eyes are 4 cm under and 6 cm in front
+  of the camera at the ready) - not used. FOV (90 across) and the near plane (5 cm) unchanged. Test "[fpview]"
+  (vibe_anim_tests: the real skeleton where the game puts it - the hand on the screen, the elbow below it, the forearm rising,
+  at least 60 degrees off the line of sight).
+  (2) THE SLEEVE. In first person only, each forearm's palette rows (a MetaHuman's twist joints on it too) are made thinner
+  about the forearm's line (`build_fit::thin_row`) so that the body's forearm near the wrist is no thicker than 2.8 cm
+  (`VIBE_FP_CUFF`): measured per body on its mesh at start (`build_fit::cuff_radius`, `limb_guard.cpp`: the 90th percentile
+  of the forearm's vertices in the last 40 % before the wrist) - hero 4.1 cm (his sweater: thinned to 0.68), the woman 3.5
+  (bare: 0.80), the soldier 5.8 (sleeve and glove: 0.6 at most). The hands keep their size; nobody else sees it.
+  (3) THE FINGERS (`anim/finger_wrap.h`, one rule for the animator and the drawn body): each support finger curls as ONE
+  movement - its three bends in the shares `WeaponDef::wrap_share` (1.1, 1.0, 0.5) scaled together - until its tip lies on
+  the fore-end (`fore_r + finger_r` off the axis) or its middle / last joint rests on it (pressed to `fore_r + 0.3 finger_r`).
+  Was each joint by itself, its bone laid on the surface: the index (nearest the muzzle, lowest on the fore-end) came out
+  5 / 0 / 4 degrees, straight along the gun, the others bent at the knuckle only (77 - 85 degrees, then straight). The hand
+  points more across the gun (`l_fingers` (0.70, -0.50, -0.50), was (0.55, -0.40, -0.73)): every fingertip ends round the
+  far side (index 25 / 22 / 11 degrees on the canonical skeleton). (4) A BUILD'S OWN FINGERS: after the fit, the joint limits
+  and the hold (`body_push_pose`), `build_fit::wrap_fingers` closes each support finger again by the same rule on the body's
+  own joints (its own bone lengths, the tip scaled as its middle bone): a finger IN the gun is opened until it is not (or
+  as little in as opening can make it), one standing off is closed, one touching is left. `VIBE_NO_FINGER_WRAP=1`: without.
+  The animator tells the engine the fore-end it closed on (`CharacterAnimator::support_wrap`). Third person, the soldier:
+  the slide-back rule of grip3 holds (the drawn palm centre 0.2 cm off the fore-end, the hand 1.2 - 1.6 cm short of its slid
+  target along the fore-end). `VIBE_LOG_GRIP=1` adds the trigger index tip in the weapon frame and, in first person, the
+  head, shoulder, elbow and wrist from the camera and on the screen. Tests: "[grip]" (every support finger's middle and last
+  joint bent at least 8 degrees), "[fpview]", "[buildfit]" (a finger closed onto a cylinder and opened out of it; the cuff
+  measured and thinned).
 - **The look** (`life_layers.cpp look_layer`): the head's spring has a top speed (3.5 rad/s, 7 busy) and a top acceleration
   (30 rad/s^2) - `spring_to_limited` (types.h); past 0.55 rad the chest (Spine1 + Spine2) takes 35 % of the rest of a turn.
   `AnimTuning::look_speed_max / look_speed_busy / look_accel_max / look_chest_from / look_chest_share`.

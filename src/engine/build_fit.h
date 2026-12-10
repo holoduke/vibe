@@ -13,7 +13,10 @@
 // No Vulkan, no engine: tests/test_build_fit.cpp "[buildfit]".
 #include <glm/glm.hpp>
 
+#include "anim/finger_wrap.h"
+
 #include <algorithm>
+#include <cstdint>
 #include <span>
 
 namespace vibe::build_fit {
@@ -44,6 +47,29 @@ inline glm::vec3 foot_target(glm::vec3 Pb_end, float g_y, float clip_y, float re
 // much it is held. The weapon / the wheel / the counter is where it is; the hand follows it, not the other way round.
 // Returns how far the wrist was moved back (m).
 float hold(std::span<glm::mat3> R, std::span<glm::vec3> P, const Limb& arm, glm::vec3 wrist, const glm::mat3& turn, float w, std::span<const int> below);
+
+// THE SUPPORT FINGERS ON THE FORE-END, AS DRAWN (2026-12-10, agent "grip4"; the owner: "fix the grip"). The animator
+// closes the fingers round the fore-end on the canonical skeleton's fingers; a build's own (a MetaHuman's longer
+// fingers, another palm) carried by the same turns ended up to 2 cm INSIDE the gun on the hero. Here, on the build's own
+// joints and after every other step, each finger is closed again by the animator's rule (anim/finger_wrap.h: one curl
+// per finger, its bends in the shares `share`, until its tip or a joint touches the cylinder `cyl`) from the bends it has:
+// opened when it is in the gun, closed when it stands off. fingers[f][3]: the joints (index, middle, ring, pinky; -1
+// absent); tip[f]: the last bone, joint to tip, rest axes (this build's length); bend: the joints' bend axis (rest axes:
+// the finger joints' frames are the hand's at rest); `w` how much. Returns the largest change of curl.
+struct Wrap { anim::wrap::Cyl cyl; glm::vec3 share{1.0f}; float w = 0.0f; };
+float wrap_fingers(std::span<glm::mat3> R, std::span<glm::vec3> P, std::span<const glm::vec3> g, std::span<const int> parent,
+                   const int (&fingers)[4][3], const glm::vec3 (&tip)[4], glm::vec3 bend, const Wrap& wr);
+
+// THE SLEEVE IN THE PLAYER'S OWN VIEW (2026-12-10, agent "grip4"; the owner: "fix the grip and sleeve" - the hero's
+// sweater sleeve, seen from just behind it, filled the lower left of the picture and the hand showed as a bit of skin at
+// its end). cuff_radius: how thick a body's forearm is near the wrist - of the vertices whose strongest bone is the
+// forearm (`bone[i] == fore`), those in the last 40 % of the way from the elbow to the wrist, the 90th percentile of
+// their distance from that line (model units; 0 when there are too few). A bare forearm is about 3 cm, a sleeve more.
+float cuff_radius(std::span<const glm::vec3> pos, std::span<const uint8_t> bone, int fore, glm::vec3 elbow, glm::vec3 wrist);
+// The trim: a palette row (three rows of a 3x4 matrix, rest -> model) made thinner about the line through c along d by k
+// (0..1; along the line nothing changes) - the forearm's rows, so a sleeve's thickness comes down to a forearm's while the
+// hand, on rows of its own, keeps its size.
+void thin_row(glm::vec4* row3, glm::vec3 c, glm::vec3 d, float k);
 
 // SEATED (2026-12-08, the skeleton audit: docs/ARCHITECTURE.md "Seated bodies"). A seat holds the buttocks, not the feet.
 // The pose's hips (clip_hips, model space) are where the seat is; the body is drawn at `drawn` times its size about the

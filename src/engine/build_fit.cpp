@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <vector>
 
 namespace vibe::build_fit {
 
@@ -68,6 +69,80 @@ float hold(std::span<glm::mat3> R, std::span<glm::vec3> P, const Limb& arm, glm:
     for (int j : below)
         if (j >= 0 && j < n) { R[size_t(j)] = U * R[size_t(j)]; P[size_t(j)] = P[h] + U * (P[size_t(j)] - P[h]); }
     return moved;
+}
+
+float wrap_fingers(std::span<glm::mat3> R, std::span<glm::vec3> P, std::span<const glm::vec3> g, std::span<const int> parent,
+                   const int (&fingers)[4][3], const glm::vec3 (&tip)[4], glm::vec3 bend, const Wrap& wr) {
+    const int n = int(std::min({ R.size(), P.size(), g.size(), parent.size() }));
+    const float w = std::clamp(wr.w, 0.0f, 1.0f);
+    if (w <= 0.0f || wr.cyl.touch <= 0.0f || glm::dot(bend, bend) < 1e-8f) return 0.0f;
+    bend = glm::normalize(bend);
+    float most = 0.0f;
+    for (int f = 0; f < 4; ++f) {
+        const int* J = fingers[f];
+        if (J[0] < 0 || J[1] < 0 || J[2] < 0 || J[0] >= n || J[1] >= n || J[2] >= n) continue;
+        const int hp = parent[size_t(J[0])];
+        if (hp < 0 || hp >= n) continue;
+        anim::wrap::Finger F;
+        F.parent = R[size_t(hp)];
+        F.knuckle = P[size_t(J[0])];
+        F.b = bend;
+        // (each joint's turn from its parent split into its bend about the axis and what comes before it: a fan)
+        for (int j = 0; j < 3; ++j) {
+            const glm::mat3& Rp = j == 0 ? R[size_t(hp)] : R[size_t(J[j - 1])];
+            const glm::quat L = glm::normalize(glm::quat_cast(glm::transpose(Rp) * R[size_t(J[j])]));
+            const float c = 2.0f * std::atan2(glm::dot(glm::vec3(L.x, L.y, L.z), bend), L.w);
+            F.c[j] = c;
+            F.pre[j] = glm::normalize(L * glm::angleAxis(-c, bend));
+            F.share[j] = wr.share[j];
+            F.lo[j] = std::min(F.lo[j], c);           // (never further than it is, either way: the range is the animator's)
+            F.hi[j] = std::max(F.hi[j], c);
+        }
+        F.bone[0] = g[size_t(J[1])] - g[size_t(J[0])];
+        F.bone[1] = g[size_t(J[2])] - g[size_t(J[1])];
+        F.bone[2] = tip[f];
+        const float s = anim::wrap::close(F, wr.cyl, 0.0f, -1.2f, 1.2f) * w;
+        if (std::abs(s) < 1e-5f) continue;
+        most = std::max(most, std::abs(s));
+        glm::vec3 x[4]; glm::quat q[3];
+        anim::wrap::pose(F, s, x, q);
+        for (int j = 0; j < 3; ++j) { R[size_t(J[j])] = glm::mat3_cast(q[j]); P[size_t(J[j])] = x[j]; }
+    }
+    return most;
+}
+
+float cuff_radius(std::span<const glm::vec3> pos, std::span<const uint8_t> bone, int fore, glm::vec3 elbow, glm::vec3 wrist) {
+    const glm::vec3 ax = wrist - elbow;
+    const float len2 = glm::dot(ax, ax);
+    if (len2 < 1e-8f || fore < 0) return 0.0f;
+    std::vector<float> r;
+    for (size_t i = 0; i < std::min(pos.size(), bone.size()); ++i) {
+        if (int(bone[i]) != fore) continue;
+        const glm::vec3 v = pos[i] - elbow;
+        const float t = glm::dot(v, ax) / len2;
+        if (t < 0.6f || t > 1.0f) continue;
+        r.push_back(glm::length(v - ax * t));
+    }
+    if (r.size() < 8) return 0.0f;
+    const size_t k = std::min(r.size() - 1, size_t(0.9f * float(r.size())));
+    std::nth_element(r.begin(), r.begin() + ptrdiff_t(k), r.end());
+    return r[k];
+}
+
+void thin_row(glm::vec4* row3, glm::vec3 c, glm::vec3 d, float k) {
+    if (!row3 || glm::dot(d, d) < 1e-10f) return;
+    d = glm::normalize(d);
+    k = std::clamp(k, 0.0f, 1.0f);
+    // A = k I + (1 - k) d d^T about c: the matrix M (rows) becomes A M, its translation A T + (c - A c)
+    const glm::mat3 A = glm::mat3(k) + (1.0f - k) * glm::outerProduct(d, d);
+    const glm::vec3 shift = c - A * c;
+    glm::vec4 out[3];
+    for (int r = 0; r < 3; ++r) {
+        out[r] = glm::vec4(0.0f);
+        for (int m = 0; m < 3; ++m) out[r] += A[m][r] * row3[m];      // (glm: A[column][row])
+        out[r].w += shift[r];
+    }
+    for (int r = 0; r < 3; ++r) row3[r] = out[r];
 }
 
 namespace {

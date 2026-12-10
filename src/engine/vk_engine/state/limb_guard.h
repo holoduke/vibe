@@ -15,6 +15,7 @@ namespace vibe {
 struct VulkanEngine::LimbGuardState {
     anim::limb::Body body[kPeopleBuilds];
     build_fit::Trunk trunk[kPeopleBuilds];      // each body's trunk for build_fit's free arms ("a free arm round the body's own trunk")
+    float cuff[kPeopleBuilds] = {};             // each body's forearm near the wrist (build_fit.h cuff_radius, model units; 0 unknown): the sleeve trim in the own view
     bool on = false;
     // THE CORRECTION EASED IN TIME (anim/limb_guard.h ease_correction): per body - by its animator, set by pose_finish for the
     // pose being written - what the guard changed last time, and the frame that was

@@ -25,6 +25,7 @@
 //   e  the look: head, neck, chest and eyes to what is worth one           within limits
 // and only then what fits the body to the world (feet, the seat's hips, hands on a weapon).
 #include "anim/airborne.h"
+#include "anim/finger_wrap.h"
 #include "anim/inertializer.h"
 #include "anim/motion_matcher.h"
 #include "anim/person_style.h"
@@ -98,8 +99,11 @@ struct WeaponDef {
     // axis), the hand pointing forward along the gun and across under it (l_fingers), so the fingers wrap round the far
     // side and the thumb lies along the near one. Was (0.95, 0.20, -0.35) / (0.05, 1.0, 0.15): straight across, palm up,
     // its centre under a 4.5 cm gun - the heel and the open palm stood out to the left, facing the player's eye.
-    glm::vec3 l_fingers{0.55f, -0.40f, -0.73f}, l_palm{0.62f, 0.78f, 0.06f};
+    glm::vec3 l_fingers{0.70f, -0.50f, -0.50f}, l_palm{0.62f, 0.78f, 0.06f};
     float     finger_r = 0.011f;     // half a finger's thickness: the support fingers close until they are this far off the fore-end
+    // (2026-12-10, grip4) how the support fingers curl round it: the knuckle, middle and last joint's bends per unit of the one
+    // curl that closes each finger until it touches (anim/finger_wrap.h; radians)
+    glm::vec3 wrap_share{1.10f, 1.00f, 0.50f};
     // The right hand on a pistol grip: three fingers wrapped, tighter towards the little finger
     // (it has the least to go round); the index finger laid on the trigger, hardly bent; the
     // thumb round the other side, pointing forward.
@@ -126,7 +130,7 @@ struct WeaponDef {
     // while nothing is fired; 0 = it never does. It read as a weapon pointing the wrong way.)
     glm::vec3 ready_shift{0.015f, -0.135f, 0.015f};     // aim frame, added to shoulder_offset
     float     ready_pitch = 0.0f, ready_yaw = 0.0f;     // radians: muzzle down, and to the left
-    glm::vec3 ready_shift_fp{0.015f, 0.050f, 0.020f};       // (was -0.045: the owner, "head slightly to the left, the gun more to the right"; before that 0.020, -0.045, 0.030: only the barrel's end showed in the corner)
+    glm::vec3 ready_shift_fp{0.015f, 0.070f, 0.020f};       // (2026-12-10, grip4: 0.050 -> 0.070, the support hand higher in the picture; was -0.045: the owner, "head slightly to the left, the gun more to the right"; before that 0.020, -0.045, 0.030: only the barrel's end showed in the corner)
     float     ready_pitch_fp = 0.0f, ready_yaw_fp = 0.0f, ready_roll_fp = -0.07f;
     // Aiming, in the player's own view only: the weapon comes to the middle of the screen, its
     // sights under the crosshair. Nobody else sees this: for them it is in the shoulder.
@@ -567,8 +571,15 @@ public:
     // How much each hand is held to a point this frame - a weapon's grip, what it carries, a counter (0 .. 1): a body of other
     // proportions bends its own arm to that point (engine/build_fit.h, player_body.cpp body_push_pose; 2026-12-08)
     float hand_pin(int side) const { return std::max(grip_pin_[side & 1], std::max(hold_w_[side & 1], rest_k_[side & 1])); }
+public:
+    // The fore-end the support fingers closed on this frame (anim/finger_wrap.h, model space) and how much (0: none): a body
+    // of other finger lengths closes its own on it as drawn (engine/build_fit.h wrap_fingers; 2026-12-10, grip4)
+    const wrap::Cyl& support_wrap() const { return wrap_cyl_; }
+    float support_wrap_weight() const { return wrap_w_; }
 private:
     float grip_pin_[2] = { 0.0f, 0.0f };      // (the hand on the held weapon / torch / tablet: character_animator.cpp)
+    wrap::Cyl wrap_cyl_{};
+    float     wrap_w_ = 0.0f;
     void rotate_in_model(int joint, const glm::quat& q);              // turns a joint about model axes (local pose)
     glm::quat model_rotation(int joint) const;                        // from pose_, by walking the parents
     void fit_limb(int a, int b, int c, glm::vec3 target, const glm::vec3* pole, bool from_rest = false);

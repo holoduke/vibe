@@ -6,6 +6,7 @@
 
 #include <glm/gtc/quaternion.hpp>
 
+#include <cmath>
 #include <vector>
 
 using namespace vibe;
@@ -141,4 +142,61 @@ TEST_CASE("build fit: a held hand beyond a shorter arm is reached with the colla
     // within reach: the collarbone is left alone
     std::vector<glm::mat3> R2(5, glm::mat3(1.0f)); std::vector<glm::vec3> P2{ { 0.02f, 1.42f, 0.0f }, { 0.18f, 1.40f, 0.0f }, { 0.20f, 1.12f, 0.0f }, { 0.22f, 0.86f, -0.02f }, { 0.22f, 0.78f, -0.03f } };
     CHECK(build_fit::clav_reach(R2, P2, L, 0, glm::vec3(0.1f, 1.1f, -0.35f)) == 0.0f);
+}
+
+// THE SUPPORT FINGERS AS DRAWN (2026-12-10, agent "grip4"): a build's own finger closed on the fore-end by the animator's
+// rule - one curl until the tip or a joint touches; one pushed into the gun opened until it is on it.
+TEST_CASE("build fit: a finger is closed onto a cylinder, and opened out of it", "[buildfit][grip]") {
+    // 0 hand, 1 knuckle, 2 middle, 3 last joint; straight along +x; bends about -z (toward -y, the palm's side)
+    std::vector<glm::mat3> R(4, glm::mat3(1.0f));
+    std::vector<glm::vec3> g{ { -0.01f, 0.0f, 0.0f }, { 0.0f, 0.0f, 0.0f }, { 0.04f, 0.0f, 0.0f }, { 0.065f, 0.0f, 0.0f } };
+    std::vector<glm::vec3> P = g;
+    const std::vector<int> parent{ -1, 0, 1, 2 };
+    const int fingers[4][3] = { { 1, 2, 3 }, { -1, -1, -1 }, { -1, -1, -1 }, { -1, -1, -1 } };
+    const glm::vec3 tip[4] = { { 0.02f, 0.0f, 0.0f }, {}, {}, {} };
+    build_fit::Wrap wr;
+    wr.cyl.p = glm::vec3(0.05f, -0.045f, 0.0f); wr.cyl.d = glm::vec3(0.0f, 0.0f, 1.0f); wr.cyl.touch = 0.025f;
+    wr.share = glm::vec3(1.1f, 1.0f, 0.5f); wr.w = 1.0f;
+    auto points = [&] {
+        std::vector<glm::vec3> q{ P[2], P[3], P[3] + R[3] * tip[0], 0.5f * (P[1] + P[2]), 0.5f * (P[2] + P[3]) };
+        return q;
+    };
+    auto nearest = [&] { float m = 1e9f; for (const glm::vec3& q : points()) m = std::min(m, wr.cyl.off(q)); return m; };
+    REQUIRE(nearest() > wr.cyl.touch + 0.01f);                  // (straight, it stands off)
+    const float t1 = build_fit::wrap_fingers(R, P, g, parent, fingers, tip, glm::vec3(0.0f, 0.0f, -1.0f), wr);
+    CHECK(t1 > 0.1f);
+    CHECK(nearest() > wr.cyl.touch - 0.004f);                   // closed onto it ...
+    CHECK(nearest() < wr.cyl.touch + 0.004f);                   // ... touching
+    CHECK_THAT(glm::distance(P[2], P[1]), WithinAbs(0.04f, 1e-4f));      // (the bones keep their lengths)
+    // pushed in: every joint bent another 0.4 rad (as a longer finger carried by the canonical turns would be)
+    for (int j = 1; j <= 3; ++j) {
+        const glm::mat3 U = glm::mat3_cast(glm::angleAxis(0.4f, glm::normalize(R[size_t(j)] * glm::vec3(0.0f, 0.0f, -1.0f))));
+        for (int k = j; k <= 3; ++k) { R[size_t(k)] = U * R[size_t(k)]; if (k > j) P[size_t(k)] = P[size_t(j)] + U * (P[size_t(k)] - P[size_t(j)]); }
+    }
+    REQUIRE(nearest() < wr.cyl.touch - 0.004f);
+    build_fit::wrap_fingers(R, P, g, parent, fingers, tip, glm::vec3(0.0f, 0.0f, -1.0f), wr);
+    CHECK(nearest() > wr.cyl.touch - 0.004f);                   // opened out of it, onto it
+    CHECK(nearest() < wr.cyl.touch + 0.006f);
+}
+
+// THE SLEEVE IN THE OWN VIEW (2026-12-10, agent "grip4"): the cuff measured on the mesh, the forearm's rows thinned about its line.
+TEST_CASE("build fit: a forearm's cuff is measured near the wrist and thinned about the forearm's line", "[buildfit]") {
+    std::vector<glm::vec3> pos;
+    std::vector<uint8_t> bone;
+    const glm::vec3 elbow(0.0f), wrist(0.0f, 0.0f, -0.25f);
+    for (int i = 0; i < 64; ++i) {
+        const float a = 6.2831853f * float(i) / 64.0f;
+        pos.emplace_back(0.045f * std::cos(a), 0.045f * std::sin(a), -0.25f * 0.8f); bone.push_back(7);      // (the cuff: near the wrist)
+        pos.emplace_back(0.070f * std::cos(a), 0.070f * std::sin(a), -0.25f * 0.3f); bone.push_back(7);      // (near the elbow: not counted)
+        pos.emplace_back(0.090f * std::cos(a), 0.090f * std::sin(a), -0.25f * 0.8f); bone.push_back(8);      // (another bone: not counted)
+    }
+    CHECK_THAT(build_fit::cuff_radius(pos, bone, 7, elbow, wrist), WithinAbs(0.045f, 0.001f));
+    CHECK(build_fit::cuff_radius(pos, bone, 3, elbow, wrist) == 0.0f);
+    // a row (rest -> model: here a shift) thinned by half about the line through (0, 1, 0) along z
+    glm::vec4 row[3] = { { 1, 0, 0, 0.5f }, { 0, 1, 0, 1.0f }, { 0, 0, 1, 0.0f } };
+    build_fit::thin_row(row, glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3(0.0f, 0.0f, 1.0f), 0.5f);
+    auto apply = [&](glm::vec3 v) { return glm::vec3(glm::dot(glm::vec3(row[0]), v) + row[0].w, glm::dot(glm::vec3(row[1]), v) + row[1].w, glm::dot(glm::vec3(row[2]), v) + row[2].w); };
+    const glm::vec3 on = apply(glm::vec3(-0.5f, 0.0f, 0.3f)), out = apply(glm::vec3(-0.5f + 0.04f, 0.02f, -0.1f));
+    CHECK_THAT(glm::distance(on, glm::vec3(0.0f, 1.0f, 0.3f)), WithinAbs(0.0f, 1e-5f));      // (on the line: stays)
+    CHECK_THAT(glm::distance(out, glm::vec3(0.02f, 1.01f, -0.1f)), WithinAbs(0.0f, 1e-5f));  // (off it: half as far, along it unchanged)
 }

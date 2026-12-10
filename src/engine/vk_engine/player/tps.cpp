@@ -633,6 +633,36 @@ void VulkanEngine::grip_log() {
             log::infof("%s", line);
         }
     }
+    {   // (2026-12-10, grip4) the trigger hand's index tip in the weapon's frame (cm: right, up, toward the butt; grip_r is the
+        // palm), and in the player's own view where the arms are from the camera (m: right, up, back) and on the screen
+        // (-1..1 each way), the body's head joint against the camera
+        const anim::AnimationSet::Hand& Hr = anim_set_.hand[1];
+        const glm::mat3 M(body_model_);
+        auto wpos = [&](int j) { return glm::vec3(body_model_ * glm::vec4(body_Pb_[size_t(j)], 1.0f)); };
+        const glm::mat4 Wi = glm::inverse(Wd);
+        if (Hr.ok && Hr.finger[0][2] >= 0 && size_t(Hr.finger[0][2]) < body_Pb_.size()) {
+            const int j3 = Hr.finger[0][2];
+            const glm::vec3 tip = wpos(j3) + M * (body_R_[size_t(j3)] * Hr.tip[0]);
+            const glm::vec3 ti = glm::vec3(Wi * glm::vec4(tip, 1.0f)) * 100.0f, gr = body_animator_->weapon.grip_r * 100.0f;
+            log::infof("[grip]   trigger index tip in the weapon frame (%.1f, %.1f, %.1f) cm; the grip's palm centre (%.1f, %.1f, %.1f)",
+                       double(ti.x), double(ti.y), double(ti.z), double(gr.x), double(gr.y), double(gr.z));
+        }
+        if (!third) {
+            const glm::mat4 V = glm::inverse(current_frame_view_.inv_view);
+            const float ty = current_frame_view_.proj[1][1] != 0.0f ? 1.0f / std::abs(current_frame_view_.proj[1][1]) : 0.56f;
+            const float tx = current_frame_view_.proj[0][0] != 0.0f ? 1.0f / std::abs(current_frame_view_.proj[0][0]) : 1.0f;
+            char line[640]; int n = 0;
+            n += std::snprintf(line + n, sizeof(line) - size_t(n), "[grip]   own view (m from the camera; screen):");
+            for (const char* name : { "Head", "LeftArm", "LeftForeArm", "LeftHand" }) {
+                const int j = body_bone(name);
+                if (j < 0 || size_t(j) >= body_Pb_.size()) continue;
+                const glm::vec3 v(V * glm::vec4(wpos(j), 1.0f));
+                n += std::snprintf(line + n, sizeof(line) - size_t(n), " %s (%.2f %.2f %.2f)", name, double(v.x), double(v.y), double(v.z));
+                if (v.z < -0.02f) n += std::snprintf(line + n, sizeof(line) - size_t(n), " [%.2f %.2f]", double(v.x / -v.z / tx), double(v.y / -v.z / ty));
+            }
+            log::infof("%s", line);
+        }
+    }
 }
 
 bool VulkanEngine::tps_draw_body(VkCommandBuffer cmd, const glm::mat4& vp) {
