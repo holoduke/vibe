@@ -185,6 +185,7 @@ its local variables and are not self-contained.
 | A car's damage (dents, scratches, pieces that come off, the parts behind them), off-road springs, grip by the ground | `engine/car_damage.h` (the maths), `engine/car_inner_parts.h` (what is behind a piece), `vk_engine/car_damage.cpp` (blows, meshes, network), `jeep.cpp` "OFF-ROAD" / "THE GROUND UNDER EACH WHEEL"; section "Cars: off-road springs, grip by the ground; damage" |
 | Cars striking cars, pushing them (a struck car on its tyres: `npc/car_slide.h`; the race cars: `race_game.cpp race_car_impulse`); the NPC traffic's following and overtaking; the police cars and their siren | `jeep.cpp` `cars_collide`, `police_place`, `siren_audio_tick`; `npc/npc.cpp` "THE TRAFFIC"; `engine/siren_synth.h`; state `vk_engine/state/car_traffic.h` |
 | People running from shots, hiding, gathering round a body (fear, its spread and decay, the ring) | rules: `npc/crowd.h` (tests `tests/test_npc.cpp` "crowd"); applied: `npc/npc.cpp` "THE CROWD", `npc/commute.cpp` `scare`; game: `vk_engine/npc_world.cpp` `npc_crowd_show`, threats from `combat.cpp` `fire_projectile`, `fx.cpp` `spawn_explosion`, `car_damage.cpp` (crash) - section "The crowd" |
+| Wanted stars, the police hunt, armed people who fire (guards, soldiers, officers): rules, perception, aim, fire rate, arrests | rules: `game/wanted.h` (tests `[wanted]`), `npc/armed.h` (`armed_now`, `Gun`, `hit_chance`; tests `[armed]`); game: `vk_engine/people/wanted_world.cpp`; the officer's chase: `npc_traffic.cpp step_officer`, `World::police_chase` / `add_police`; HUD: `ui_gamehud.cpp` - section "Wanted" |
 | The hospital, the ambulances (dispatch, drives, paramedics, stretchers), the road graph they plan on | model: `tools/hospital/make_hospital.py`, `tools/ambulance/make_ambulance.py`; service: `npc/medic.h`, `npc/road_graph.h`; game: `vk_engine/people/medic_world.cpp` (state `vk_engine/state/medic.h`) - section "The hospital and the ambulances" |
 | The colour far things fade into | `shaders/ground_haze.glsl` |
 | Stored ground anywhere on the planet (height tiles), the address of a piece of the planet | `engine/sector.h`, `engine/region_tile.h`, `vk_engine/terrain/regions.cpp`, `shaders/region_tiles.glsl` - section "Regions" |
@@ -10526,3 +10527,59 @@ The owner: "a few more small rivers flowing into the big river". The one stream 
 - **What follows by itself**: the channel cut into the formula (CPU grid in the home tile, `rm_world_h` on the GPU), its water found by the hit pass (also from the air and with the air bake: the bake hashes the points), the surface falling to the river's level at the mouth and the confluence's blend (`wt_stream_share`, now at the nearest mouth), the current's direction and speed, stones, wet shores, no trees (`world_props.cpp`), no grass (lawn mask, `ScatterParams::blocked`), no snow along its line.
 - **Test hooks**: `VIBE_TEST_VIEWS` takes `S<course>,<along>,<side>,<up>,<look along>,<look side>` (negative along: from the mouth) and `VIBE_TEST_VIEWS_SHOT=<path.png>` takes a picture per view; `VIBE_TEST_AT_STREAM` a sixth value (the course). Tests `[water]`: the file is read, two courses laid over a test valley (a stream point: on its line, its own depth, flowing downhill, carved under the surface; nothing between the valleys).
 - **Measured** (RTX 4080, 1280 x 720, `gperf_ab2_shot_fly3.cfg`; ONE run): 300 m over `south_glen`: terrain_hit 8.48, ground 1.73, water 0.70 ms; an earlier run at the fly3 view (2026-12-09, same settings): 7.61 / 1.70 / 0.92. My own fly3 numbers came while the split terrain shaders still compiled (one-draw fallback, 11.2 ms) and do not count. Not checked: the far view beyond the march (the stream is not in `compose.frag`'s far field - nor was the old one), night, winter, a stream seen from a car, the minimap.
+
+## Wanted: stars, the police hunt, armed people who fire (2026-12-10, agent "wanted")
+The owner: "shooting someone gives 3 stars; police hunt you; armed military personnel shoot you."
+- **THE STARS** (`game/wanted.h`, tests `[wanted]`): 0..5 a player. A crime raises the level to its floor at once - shots
+  fired with somebody within 45 m to hear them, or along a line past an armed person: 1; somebody struck by the player's car
+  and left alive: 2; somebody shot or run down dead: 3; a police officer or a soldier killed: 4; a kill from three stars on:
+  one more. The level decays ONLY UNSEEN - no police car within 60 m with a clear line, no armed person who sees the player
+  (`npc/armed.h in_view` + a static ray): after 4 s the HUD's stars flash (searching), every 75 s unseen one goes. Death
+  (every way of dying: shot by a player or an NPC, run over, a shark, the menu's restart) or an ARREST (an officer within
+  2.8 m of a player on foot who keeps under 1 m/s for 3 s: "BUSTED", $150 a star) clears it.
+- **WHERE**: `vk_engine/people/wanted_world.cpp` (its state is that file's). Crimes come in by `wanted_crime(who, crime, at)`
+  (`npc_hits.cpp npc_bolt_hits` - this machine's shot; `npc_event` - a client's NpcHit; `car_hits.cpp` - the driven car) and
+  `wanted_shot(who, origin, dir)` (`combat.cpp fire_projectile` for this machine's player, `multiplayer.cpp` for a client's
+  Fire event). `wanted_died(who)` from every death. `wanted_tick` runs in `tick_fx` after the security centre. HUD: five
+  stars under the cash (`ui_gamehud.cpp`, shown only with a level).
+- **THE HUNT**: one police car a star - the nearest of `npc::World::police_units`, taken away from the security centre while
+  they hunt (`security_world.cpp` asks `wanted_owns_unit`: such a unit is not able for the centre, and no order of the
+  centre's reaches it). Each is sent with `police_send` (by the road graph, the siren on; the traffic makes way - the
+  shared space's kVsSiren) and sent again when the player is 30 m further; at its stopping place `World::police_chase`
+  (new) makes its officer run after the player (`npc_traffic.cpp step_officer`, state 3 with `Agent::chase`: 3.4 m/s over walkable
+  ground, round nothing solid, to 2 m of him below two stars - to arrest him - or 7 m from two on, then he stands facing
+  him). A unit HELD UP on its way - within 300 m of him, slower than 3 m/s for 8 s (a queue the siren cannot clear) -
+  stops there (`World::police_stop`, new) and its officer runs the rest. More than 90 m from his car (the player drove
+  off) the unit is released and sent again. From three stars when the traffic has fewer police cars than wanted, or at any level when the nearest is more than
+  1.2 km off, ONE MORE every 10 s (at most 3 a hunt) - `World::add_police(near, back)` (new): a spot on the course 450 m
+  off, only where its lane is free in the shared space and out of every player's sight (no ghosting, no popping in). A
+  new car with an officer while the world has room; in a FULL world (the usual case: `kMaxAgents`) the farthest police
+  car that cruises unseen - idle, or on its way along the course - is moved there instead and sent again.
+  The officers of `add_police` wear the police look (`npc::kLookPolice`).
+- **WHO IS ARMED** (`npc/armed.h armed_now(View)`): `npc::role_of(v).armed` (cast2's ARMED GUARDS: guards at their posts and
+  the runners) or a police officer (`npc::is_police`) on foot with nothing in his hands. No flag, nothing on the wire - every
+  machine derives it from the view. A new armed kind of person: make `role_of` say so (npc.h).
+- **THEIR FIRE** (`npc/armed.h`, tests `[armed]`, decided by the host alone): a soldier fires at a player with 1 star or more,
+  an officer from 2 (below that he comes to arrest). He must see him: within range (soldier 110 m, officer 55 m), in his
+  120-degree field of view (all round for 6 s after he last saw him), a clear static ray (checked four times a second); a shot makes every armed person within 80 m look all round.
+  `Gun::tick`: a reaction time (0.75 / 1.0 s), then bursts (3-5 shots 0.13 s apart / 2-3 shots 0.3 s apart) with rests of
+  1.2 - 2.6 s. `hit_chance`: 36 % (soldier) / 42 % (officer) near, falling to 8 / 10 % at the range, / (1 + 0.12 x the
+  target's speed), x 0.55 in a car, half until he has settled 1.2 / 1.6 s. A hit takes 10 / 9 health; a miss's line passes
+  0.7 - 1.6 m beside or over the target (`shot_dir`). A soldier who fires is held standing and turned to the player
+  (`npc::World::hold`, let go 4 s after he last saw him); an officer is turned by his chase. The shot itself is drawn as a
+  REPLAYED shot (`fire_projectile` with `mp_->remote_shot`: the tracer from the body's gun - `shot_weapon_offset_` = the
+  avatar's fire offset -, it hits nothing; no security incident: `wanted_npc_firing`), the rifle's sound, the body's muzzle
+  flash and recoil (`draw_npc_bodies` now draws every NPC body's weapon as the rifle with its own flash timers - before, a
+  runner held whatever the local player held). The body aims (`npc_world.cpp`: `wanted_npc_aim` - yaw and pitch to the
+  target, `in.aiming`, no carry) while he fires and 2.5 s after.
+- **NETWORK** (protocol 50): the host decides the stars and the fire. `Event::NpcFire` (20: to = the view, a = the muzzle,
+  b = the way, v = hit) - every client draws the shot and aims the body; `Event::Wanted` (21: to = the player, v = stars,
+  b[0] = searching, b[1] = an arrest's fine) when a client's level changes and every 3 s while he has one. A hit on a client
+  is an `Event::Hit` to him with from = himself (as a shark's bite): his machine hurts him and, dead, sends Death - the
+  host clears his stars from that. A client's crimes reach the host as before (NpcHit, Fire). The headless server
+  (`tools/server`) has no wanted system: its NPCs never fire.
+- **Hooks**: `VIBE_LOG_WANTED=1`, `VIBE_TEST_WANTED=<frame>,<stars>`, `VIBE_TEST_WANTED_GO=<frame>,<x>,<z>,<yaw>`,
+  `VIBE_WANTED_SHOTS=<frame>,...` (+ `VIBE_WANTED_LOOK=1`), `VIBE_WANTED_GOD=1`, `VIBE_NO_WANTED=1` (docs/HOOKS.md).
+- **Open**: a police car does not leave the road to follow a player into the open - its officer runs the rest; no cover
+  rules (they stand and fire); the arrest has no animation (the stars go, the fine is paid); added police cars stay in the
+  traffic after the hunt.

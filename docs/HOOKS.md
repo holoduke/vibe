@@ -6,7 +6,7 @@ reads (tests, measurements, opt-outs): `VIBE_X=1 build/vibe.exe`, or `VAR=val` a
 file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of them (search the name there).
 `tests/test_hooks.cpp` fails while this table and the code name different hooks.
 
-1115 hooks.
+1123 hooks.
 
 | Hook | Read in (`src/`) | What the code says | Told in `ARCHITECTURE.md` under |
 |---|---|---|---|
@@ -353,6 +353,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_LOG_VRAM` | `engine/vk_engine.cpp`, `engine/vk_engine/core/mem_log.cpp`, `engine/vk_engine/render/mesh_part_cull.cpp` |  | Video memory and RAM: the report, BC7 at run time, the budget (2026-12-01) |
 | `VIBE_LOG_VRAM_TOP` | `engine/vk_engine/core/mem_log.cpp` |  | Video memory and RAM: the report, BC7 at run time, the budget (2026-12-01) |
 | `VIBE_LOG_WALK` | `engine/vk_engine/core/game_loop.cpp` |  | Walking, glass, debris, the control house's path (2026-11-27) |
+| `VIBE_LOG_WANTED` | (not committed yet) `engine/vk_engine/people/wanted_world.cpp` | VIBE_LOG_WANTED=1: every 2 s each wanted player, the units, the shots | Wanted: stars, the police hunt, armed people who fire (2026-12-10, agent "wanted") |
 | `VIBE_LOG_WATER` | `engine/vk_engine/water/water_fx.cpp` |  | The water reviewed (2026-11-26, late) |
 | `VIBE_LOG_WATER_SIM` | `engine/vk_engine/water/water_sim.cpp` |  |  |
 | `VIBE_LOG_WEATHER` | `engine/vk_engine/places/weather_shelter.cpp`, `engine/vk_engine/render/environment.cpp` | VIBE_LOG_WEATHER=1: the weather on surfaces once a second | Atmosphere, fog and camera weather after the reference game (2026-11-26) |
@@ -644,6 +645,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_NO_VSPACE` | `engine/vk_engine/people/vehicle_space_world.cpp` |  | One space for every vehicle: no vehicle passes through another (2026-12-01) |
 | `VIBE_NO_VTEX` | `engine/tex_pack.cpp` |  | A release ships packed assets (2026-12-01) |
 | `VIBE_NO_VTEX_WRITE` | `engine/tex_cache.cpp` | VIBE_NO_VTEX_WRITE=1: no <source>.vtex is written next to a texture file (its copy goes to the cache folder) | Video memory and RAM: the report, BC7 at run time, the budget (2026-12-01) |
+| `VIBE_NO_WANTED` | (not committed yet) `engine/vk_engine/people/wanted_world.cpp` | VIBE_NO_WANTED=1: no stars, no hunt, no fire | Wanted: stars, the police hunt, armed people who fire (2026-12-10, agent "wanted") |
 | `VIBE_NO_WATER_FROXEL` | `engine/vk_engine/water/water_wet.cpp` |  | Materials at the water, a wider stream, the sea's projected grid (2026-11-26, night) |
 | `VIBE_NO_WATER_GROWTH` | `engine/vk_engine/water/water_wet.cpp` |  | Materials at the water, a wider stream, the sea's projected grid (2026-11-26, night) |
 | `VIBE_NO_WATER_REFRACT` | `engine/vk_engine/water/water_sim.cpp` |  | The water after the reference game, second round: one set of wave functions (2026-11-26, evening) |
@@ -846,7 +848,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_TEST_ANIM_FROM` | `engine/vk_engine.cpp` | VIBE_TEST_ANIM_FROM=<seconds>: the animation clock reads that at the first game frame and runs on (a long play's water, wind and clouds without playing an hour) | Water round (2026-12-08, agent "water"): the river's racing waves, the beach's breakers, tyre-mark relief |
 | `VIBE_TEST_ANIM_TIME` | `engine/vk_engine.cpp`, `engine/vk_engine/render/environment.cpp` |  | Graphics quality rows (2026-11-23) |
 | `VIBE_TEST_AT_RIVER` | `engine/vk_engine/game_loop_test.cpp` |  | The local shallow-water solver, its foam particles, spray (2026-11-26, evening) |
-| `VIBE_TEST_AT_STREAM` | `engine/vk_engine/game_loop_test.cpp` | (a sixth value: which course of assets/world/home.streams)  | Water round of 2026-11-27: the stream's edge, a longer stream, relief, the sea's waves, a falling river, waterfalls |
+| `VIBE_TEST_AT_STREAM` | `engine/vk_engine/game_loop_test.cpp` |  | Water round of 2026-11-27: the stream's edge, a longer stream, relief, the sea's waves, a falling river, waterfalls |
 | `VIBE_TEST_AUTO_FPS` | `engine/vk_engine/core/gfx_quality.cpp` |  | Graphics quality rows (2026-11-23) |
 | `VIBE_TEST_BAR_TOAST` | `engine/vk_engine/npc_world.cpp` | VIBE_TEST_BAR_TOAST=<s>: the bar's groups toast every <s> seconds (captures) | Fourth pass (2026-12-07): dance clips on the beat, groups that talk |
 | `VIBE_TEST_BEACH` | `engine/vk_engine/npc_world.cpp` | VIBE_TEST_BEACH=<hour>[,<fair 0..1>[,<hours a minute>]]: the hour the NPC world is told (the beach's people keep hours: npc/beach_day.h) whatever the sky's c... | Second pass (2026-12-06, evening): cars, lying down, music, the night, detail |
@@ -1077,9 +1079,11 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_TEST_TYRES` | `engine/vk_engine/places/tyre_walls.cpp` | VIBE_TEST_TYRES=<frame>[,<km/h>[,<cam>]]: the car driven square into the tyre wall nearest the eye (cam 1: the eye put beside it) | The race track's tyre walls: loose tyres (2026-12-05, protocol 38) |
 | `VIBE_TEST_USE` | `engine/vk_engine/jeep.cpp` | VIBE_TEST_USE=<frame>,<frame>: twice - in, and out again | The station's life, round two (2026-11-25, v0.4.0) |
 | `VIBE_TEST_VIEWS` | `engine/vk_engine/game_loop_test.cpp` | VIBE_TEST_VIEWS=<frames>:<x>,<y>,<z>,<yaw>,<pitch>/<x>,<y>,<z>,<yaw>,<pitch>/..: the held camera stands at each view in turn for <frames> frames, and the log... | Step H: ground shapes by cell - no list in the shader (2026-12-09, agent "shapes") |
-| `VIBE_TEST_VIEWS_SHOT` | `engine/vk_engine/game_loop_test.cpp` | VIBE_TEST_VIEWS_SHOT=<path.png>: a picture of each VIBE_TEST_VIEWS view, 20 frames before it ends (<path>_<n>.png); a view may also be S<course>,<along>,<side>,<up>,<look along>,<look side> (by a stream of assets/world/home.streams; negative: metres up from its mouth) | Streams as data (2026-12-10) |
+| `VIBE_TEST_VIEWS_SHOT` | `engine/vk_engine/game_loop_test.cpp` | VIBE_TEST_VIEWS_SHOT=<path.png>: a picture of each view, 20 frames before it ends (<path>_<n>.png) | Streams as data: small rivers into the big river (2026-12-10) |
 | `VIBE_TEST_VRS_NEAR` | `engine/vk_engine/render/world_render.cpp` | tests: the distance itself | The ground's shading rate (2026-11-23, night) |
 | `VIBE_TEST_WALK` | `engine/vk_engine/game_loop_test.cpp`, `engine/vk_engine/core/settings.cpp` | VIBE_TEST_WALK=run: sprinting straight on (the stairs' test: docs/ARCHITECTURE.md "Stairs"); =walk: a walk (the stick pushed 45 %: 1.8 m/s) | Remote cars: where they really are, which car it is, whose sky (2026-12-05) |
+| `VIBE_TEST_WANTED` | (not committed yet) `engine/vk_engine/people/wanted_world.cpp` | VIBE_TEST_WANTED=<frame>,<stars>: the local player's level set at that frame | Wanted: stars, the police hunt, armed people who fire (2026-12-10, agent "wanted") |
+| `VIBE_TEST_WANTED_GO` | (not committed yet) `engine/vk_engine/people/wanted_world.cpp` | VIBE_TEST_WANTED_GO=<frame>,<x>,<z>,<yaw>: the player put there at that frame | Wanted: stars, the police hunt, armed people who fire (2026-12-10, agent "wanted") |
 | `VIBE_TEST_WATER_WIND` | `engine/vk_engine/render/environment.cpp` |  | World sound and live engines (2026-11-30) |
 | `VIBE_TEST_WEAPON` | `engine/vk_engine/core/game_loop.cpp` | tests: which weapon is in the hand; 3 = empty hands | People who look like people; what people carry (2026-11-27) |
 | `VIBE_TEST_WEATHER_SCALE` | `engine/vk_engine/render/environment.cpp` |  | Atmosphere, fog and camera weather after the reference game (2026-11-26) |
@@ -1119,6 +1123,9 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_VK_VALIDATION` | `engine/vk_engine/internal.h` |  | Working on it |
 | `VIBE_WALK_OLD` | `engine/vk_engine/places/props.cpp`, `engine/vk_engine/core/game_loop.cpp` |  | Walking, glass, debris, the control house's path (2026-11-27) |
 | `VIBE_WALK_STEP` | `engine/vk_engine/core/game_loop.cpp` |  | Walking, glass, debris, the control house's path (2026-11-27) |
+| `VIBE_WANTED_GOD` | (not committed yet) `engine/vk_engine/people/wanted_world.cpp` | VIBE_WANTED_GOD=1: the NPCs' hits are logged, not taken | Wanted: stars, the police hunt, armed people who fire (2026-12-10, agent "wanted") |
+| `VIBE_WANTED_LOOK` | (not committed yet) `engine/vk_engine/people/wanted_world.cpp` | VIBE_WANTED_LOOK=1: before each picture the view turns to the nearest unit or armed person who fires | Wanted: stars, the police hunt, armed people who fire (2026-12-10, agent "wanted") |
+| `VIBE_WANTED_SHOTS` | (not committed yet) `engine/vk_engine/people/wanted_world.cpp` | VIBE_WANTED_SHOTS=<frame>,<frame>,...: pictures P_w0.png .. at those frames | Wanted: stars, the police hunt, armed people who fire (2026-12-10, agent "wanted") |
 | `VIBE_WARM_ROOMS` | `engine/vk_engine/core/descriptors.cpp` | =1: orange as before 2026-12-02 |  |
 | `VIBE_WATER_GROWTH` | `engine/vk_engine/water/water_wet.cpp` |  | Materials at the water, a wider stream, the sea's projected grid (2026-11-26, night) |
 | `VIBE_WINDOWED` | `engine/vk_engine.cpp` | VIBE_WINDOWED=1: a player's start as a window even when the game was left borderless | Frame time: how to measure it, and the speed settings (state: 2026-11-21) |
