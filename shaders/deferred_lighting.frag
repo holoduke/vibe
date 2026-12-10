@@ -2168,14 +2168,14 @@ void dl_main() {
             sun_term = sunE * lit * diff_albedo * (1.0 - Fs) * wrap + sp_s;
             skin_spec_lit += sp_s;
         } else {
-            // (the multiple-scattering share: the reference keeps it per material - 0.35 here)
+            // (the multiple-scattering share: the reference keeps it per material - kPeopleHairScatter here, people_light.glsl)
             // (HAIRLIT 2026-12-09: the light that reaches a strand on the shell's side away from the sun had to cross the head
             //  and the hair - it was lit in full. HAIR2 2026-12-09: people_hair_sun, the lobes and the scattering each
             //  with its own width of step into shade, in place of a hard exp(-32 (-N.L)) on both)
             vec2 hs = people_hair_sun(ndl_raw);
             sun_term = sunE * lit *
                        (people_hair_spec(hair_T, Vv, L, diff_albedo, roughness) * kPI * hs.x +
-                        people_hair_multi(hair_T, Vv, L, diff_albedo, lit) * 0.35 * hs.y);
+                        people_hair_multi(hair_T, Vv, L, diff_albedo, lit) * kPeopleHairScatter * hs.y);
         }
     }
     // Light thrown up by the water onto what stands over it and faces it (refl_caustic above).

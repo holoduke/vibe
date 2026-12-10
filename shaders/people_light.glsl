@@ -16,6 +16,21 @@
 // 0.035 and kPeopleHairRough here.
 float ph_gauss(float B, float th) { return exp(-0.5 * th * th / (B * B)) / (2.5066283 * B); }
 float ph_fresnel(float c) { float x = 1.0 - clamp(c, 0.0, 1.0); float x2 = x * x; return 0.04652056 + 0.95347944 * x2 * x2 * x; }
+// THE SAME HAIR IN SUN AND SHADE (2026-12-10, "the hero's hair is brown in shade and orange-blond in the sun"). Out of the
+// sun hair is lit as its colour x the light of the place; in the sun it was lit by terms that are all PALER than its
+// colour - the cuticle's white lobe (R) as wide as 14 degrees of the strand's tilt, so on a head of cards a sheet over
+// half the crown and 4 - 6 x the hair's own light; the light through a strand (TT) in the colour's square root (dark
+// brown 0.075 0.032 0.007 -> 0.27 0.18 0.08: straw); the scattering in colour ^ 0.75. The reference's model takes the
+// colour for the absorption of ONE fibre and gets the look of a head of hair from its scattering volume; here the colour
+// of a tile is the colour the hair is to HAVE (the shade already shows it so). Hence: what goes through or is scattered
+// by hair comes out in the hair's colour (TT: colour ^ 1 per crossing; the scattering: the colour itself, people_hair_multi),
+// the second highlight (TRT) stays the colour ^ 0.8 - a tinted band a little lighter than the hair - and the white
+// highlight is a narrow band: 0.6 of the width, a third of a lone fibre's share (strands in a head of hair shade each
+// other's cuticle from the sun and from the eye). By the numbers: where the place's light is 15 % of the
+// sun's, the body of sunlit hair is 2 - 3 x the same hair in shade, plus its highlights; on the hero (plight_*.png) the hue
+// in sun and shade is the same brown (red : green 1.6 and 1.55), where it was straw beside near black.
+const float kHairRWidth = 0.6, kHairRShare = 0.35;
+const float kPeopleHairScatter = 0.6;      // (the scattering's share of the sun, deferred_lighting.frag)
 // Returns the strand's BRDF x cos (physical units, as the reference: no separate N.L) - x pi by the caller.
 vec3 people_hair_spec(vec3 T, vec3 V, vec3 L, vec3 base, float rough) {
     base = max(base, vec3(1e-4));
@@ -27,14 +42,14 @@ vec3 people_hair_spec(vec3 T, vec3 V, vec3 L, vec3 base, float rough) {
     float r = clamp(rough, 0.098, 1.0), r2 = r * r;
     const float s = 0.035;
     float sum = sl + sv;
-    // R
-    vec3 S = vec3(ph_gauss(r2 * 1.4142136 * max(cosHalf, 0.05), sum + 2.0 * s) * 0.25 * cosHalf *
+    // R (kHairR: its width and its share - THE SAME HAIR IN SUN AND SHADE, above)
+    vec3 S = vec3(ph_gauss(r2 * 1.4142136 * kHairRWidth * max(cosHalf, 0.05), sum + 2.0 * s) * 0.25 * kHairRShare * cosHalf *
                   ph_fresnel(sqrt(clamp(0.5 + 0.5 * dot(L, V), 0.0, 1.0))));
     // TT
     float a = 1.0 / (1.19 / cosD + 0.36 * cosD);
     float h = cosHalf * (1.0 + a * (0.6 - 0.8 * cosPhi));
     float f = ph_fresnel(cosD * sqrt(clamp(1.0 - h * h, 0.0, 1.0)));
-    vec3  Ttt = pow(base, vec3(0.5 * sqrt(max(1.0 - (h * a) * (h * a), 0.0)) / cosD));
+    vec3  Ttt = pow(base, vec3(sqrt(max(1.0 - (h * a) * (h * a), 0.0)) / cosD));      // (the colour itself, not its square root: above)
     S += ph_gauss(r2 * 0.5, sum - s) * exp(-3.65 * cosPhi - 3.98) * (1.0 - f) * (1.0 - f) * Ttt;
     // TRT
     float f2 = ph_fresnel(cosD * 0.5);
@@ -61,7 +76,8 @@ vec3 people_hair_spec(vec3 T, vec3 V, vec3 L, vec3 base, float rough) {
 //  .y the multiple scattering (the hair's own colour): from N.L -0.2 to full at 0.4 - about 35 degrees of the head
 //     instead of 6. In that band the sun's shadow ray is asked (dl_vis.glsl SKIN_BAND_RAY), so hair in the shade of a
 //     wall or a roof does not take it.
-// And the scattering in the hair's colour to the power 0.75, not its square root (people_hair_multi).
+// And the scattering in the hair's colour to the power 0.75, not its square root (people_hair_multi) - since 2026-12-10 the
+// colour itself (THE SAME HAIR IN SUN AND SHADE, at the top).
 vec2 people_hair_sun(float ndl_shell) {
     return vec2(smoothstep(0.0, 0.3, ndl_shell), smoothstep(-0.2, 0.4, ndl_shell));
 }
@@ -90,9 +106,9 @@ vec3 people_hair_multi(vec3 T, vec3 V, vec3 L, vec3 base, float lit) {
     float kk = 1.0 - abs(dot(T, L));
     float luma = max(dot(base, vec3(0.2126, 0.7152, 0.0722)), 1e-3);
     vec3  tint = pow(max(base / luma, vec3(1e-3)), vec3(1.0 - lit));
-    // (2026-12-09 "hair2": base^0.75, was its square root - mid-brown (0.1) took 3.2 x its colour in the sun against 1 x in
-    //  the light of the place: straw in the sun beside near black in the shade; now 1.8 x)
-    return pow(max(base, vec3(1e-4)), vec3(0.75)) * mix(wrapped, kk, 0.33) * tint;
+    // (2026-12-09 "hair2": base^0.75, was its square root. 2026-12-10: the colour itself - THE SAME HAIR IN SUN AND SHADE, above;
+    //  the caller's share went from 0.35 to kPeopleHairScatter with it)
+    return max(base, vec3(1e-4)) * mix(wrapped, kk, 0.33) * tint;
 }
 
 // CLOTH: the reference's cloth class lights the sheen with an inverted-Gaussian distribution
