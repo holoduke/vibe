@@ -2052,6 +2052,7 @@ void VulkanEngine::npc_pose(float dt) {
                 if (v.style == 6) fidgets = 0.5f;
                 if (v.style == 5 || v.style == 7) fidgets = 0.3f;
                 if (v.style == 12) fidgets = 0.0f;      // (the bartender's hands are at work - 2026-12-07: a head scratch / neck rub over the shaker put the forearm through her head)
+                if (v.style == npc::kStyleGuard) { fidgets = 0.0f; free_hands = 0; layer_nm = nullptr; }      // (a guard: both hands on the rifle, no clip over the arms - ARMED GUARDS)
                 if (npc::mood_of(v.mood) != npc::Mood::Calm) { fidgets = 0.0f; layer_nm = nullptr; }
                 if (npc::mood_of(v.mood) == npc::Mood::Hide) { layer_nm = "st_scared"; layer_mask = anim::LayerMask::UpperBody; free_hands = 0; }
             } else if (v.pose == npc::Pose::Walk && std::abs(v.speed) > 0.3f) {
@@ -2099,7 +2100,13 @@ void VulkanEngine::npc_pose(float dt) {
                 const float dx = R.face_x - v.pos.x, dz = R.face_z - v.pos.z;
                 if (dx * dx + dz * dz > 0.04f) want = std::atan2(dx, -dz);
             }
-            face_yaw[fb] += std::remainder(want - face_yaw[fb], 6.2831853f) * std::min(1.0f, dt * 2.5f);
+            // A GUARD AT HIS POST (npc.h ARMED GUARDS, 2026-12-09) turns to watch the player who comes within kGuardWatch m - at a
+            // guard's pace (slower than a talker's turn), back to his post's way when the player has gone. This machine's own player.
+            constexpr float kGuardWatch = 25.0f;
+            const bool watch = v.style == npc::kStyleGuard && npc::dress_of(v.look) == npc::Dress::Soldier && near_[k].car < 0 &&
+                               glm::distance(glm::vec2(player_.position.x, player_.position.z), glm::vec2(v.pos.x, v.pos.z)) < kGuardWatch;
+            if (watch) want = std::atan2(player_.position.x - v.pos.x, -(player_.position.z - v.pos.z));
+            face_yaw[fb] += std::remainder(want - face_yaw[fb], 6.2831853f) * std::min(1.0f, dt * (v.style == npc::kStyleGuard ? 1.6f : 2.5f));
             if (R.doing != barcrowd::Doing::Alone || std::abs(std::remainder(face_yaw[fb] - v.yaw, 6.2831853f)) > 0.01f) s.yaw = face_yaw[fb];
             if (R.doing == barcrowd::Doing::Hug && R.look >= 0) {
                 const glm::vec3 o = npc_views_[size_t(near_[size_t(R.look)].view)].pos;
@@ -2117,7 +2124,9 @@ void VulkanEngine::npc_pose(float dt) {
         //  running to somebody wounded - npc/medic.h - had a rifle in his hands, 2026-12-01: the rifle went
         //  with the pose, not with who it is)
         // (and nobody who runs from a shot - THE CROWD, npc/crowd.h; crouched while hiding)
-        const bool armed = run && npc::dress_of(v.look) == npc::Dress::Soldier && npc::mood_of(v.mood) != npc::Mood::Flee;
+        // (2026-12-09, agent cast2: and the guards at their posts - npc.h ARMED GUARDS, role_of: the rifle at low ready)
+        const bool guard_post = v.pose == npc::Pose::Stand && v.style == npc::kStyleGuard && v.act == npc::Act::None && near_[k].car < 0;
+        const bool armed = (run || guard_post) && npc::dress_of(v.look) == npc::Dress::Soldier && npc::mood_of(v.mood) != npc::Mood::Flee;
         if (npc::mood_of(v.mood) == npc::Mood::Hide && v.pose == npc::Pose::Stand && v.act == npc::Act::None) in.crouch = 1.0f;
         a.unarmed = !armed;
         if (!armed) in.held = anim::HeldItem::None;     // (nothing in the hands)
@@ -2341,6 +2350,7 @@ void VulkanEngine::npc_pose(float dt) {
             const bool phone_clip = v.act == npc::Act::None && ((v.pose == npc::Pose::Walk && v.look % 8 == 4) || (v.pose == npc::Pose::Stand && v.style == 3));
             if (!item && near_[k].car < 0 && phone_clip) item = uint8_t(npc::Item::Phone);
             if (run || a.seated || v.pose == npc::Pose::Sit) item = 0;
+            if (!a.unarmed) item = 0;                                        // (a guard at his post: the rifle - ARMED GUARDS)
             if (sh.tool) item = 0;                                           // (the hands are the tool's)
             const bool act_item = near_[k].car < 0 && (v.act == npc::Act::PutDown || v.act == npc::Act::PickUp);
             if (act_item && !item) item = uint8_t(v.item >> 4);              // (taking up: what lies there)
@@ -2513,6 +2523,7 @@ void VulkanEngine::npc_pose(float dt) {
             glm::vec3 at(0.0f); float wt = 0.0f; uint32_t what = 0;
             const float dp = glm::distance(head, cam);
             if (dp < (sits ? 3.5f : 4.5f)) { at = cam; wt = 1.6f; what = 1; }
+            if (v.style == npc::kStyleGuard && !sits && dp < 25.0f) { at = cam; wt = 3.0f; what = 1; }      // (a guard watches the player who comes near: ARMED GUARDS)
             // The pavilion's and the pad's people. At a desk: the screen (a hand behind the
             // keyboard, 30 cm over it) most of the time, or the neighbour talked to, all of the
             // time. Standing: what is pointed at, mostly; what is looked at - the rocket, the

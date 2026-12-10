@@ -165,7 +165,11 @@ def blur(a, sx, sy):
 
 
 # ================================================================== the wardrobe's places (shared by every cook)
-WAT = 8192                                         # the wardrobe atlas (colour; its normal atlas is half that)
+WAT = 8192                                         # the wardrobe atlas' width (colour; its normal atlas is half that) - and the unit of a file's wardrobe u AND v
+# THE WARDROBE'S SECOND PAGE (2026-12-09, agent cast2): the atlas grows DOWNWARD past its first 8192 square, up to WAT_H rows, in
+# steps of 1024 as tiles need them. A file's v stays in units of WAT (y / 8192: 1.0 at the first square's foot, more below it);
+# shaders/people.glsl scales v by width / height - so nobody's files are cooked again when the atlas grows.
+WAT_H = 12288
 REG_PATH = os.path.join(TILES, "wardrobe.json")
 CAST_PATH = os.path.join(TILES, "cast.json")
 SKIN_OF_PATH = os.path.join(TILES, "skin_of.json")
@@ -180,7 +184,7 @@ def reg_place(reg, key, w, h):
     if key in reg["cells"]:
         return tuple(reg["cells"][key])
     used = [tuple(v) for v in reg["cells"].values()]
-    for y in range(0, WAT - h + 1, h):
+    for y in range(0, WAT_H - h + 1, h):
         for x in range(0, WAT - w + 1, w):
             if all(x + w <= ux or ux + uw <= x or y + h <= uy or uy + uh <= y for ux, uy, uw, uh in used):
                 reg["cells"][key] = [x, y, w, h]
@@ -218,8 +222,9 @@ def pack():
                 del reg["cells"][k]
             json.dump(reg, open(REG_PATH, "w"), indent=1)
             log(f"pack: pruned {len(gone)} wardrobe tiles nobody wears: {gone}")
-    C = np.zeros((WAT, WAT, 4), np.uint8)
-    N = np.zeros((WAT // 2, WAT // 2, 4), np.uint8); N[..., 0] = N[..., 1] = 128; N[..., 2] = 200; N[..., 3] = 128
+    HH = max([WAT] + [-(-(y + h) // 1024) * 1024 for (x, y, w, h, *_) in reg["cells"].values()])      # (the atlas' height: the first square, or more - THE SECOND PAGE)
+    C = np.zeros((HH, WAT, 4), np.uint8)
+    N = np.zeros((HH // 2, WAT // 2, 4), np.uint8); N[..., 0] = N[..., 1] = 128; N[..., 2] = 200; N[..., 3] = 128
     for key, (x, y, w, h) in reg["cells"].items():
         if not os.path.exists(tile_path(key, False)):
             log(f"pack: tile {key} missing"); continue
@@ -253,7 +258,7 @@ def pack():
     if "skin_micro" in reg["cells"]:
         x, y, w, h = reg["cells"]["skin_micro"]
         log(f"pack: the skin's micro normal tile at kMhMicroRect = vec4({x / WAT:.6f}, {y / WAT:.6f}, {w / WAT:.6f}, {h / WAT:.6f}) of the wardrobe normal atlas")
-    log(f"pack: {len(cast)} identities on {len(tiles)} skin tiles, {len(reg['cells'])} wardrobe tiles ({texels / 1e6:.1f} of {WAT * WAT / 1e6:.1f} M texels); skin atlas 8192 x {1024 * rows}")
+    log(f"pack: {len(cast)} identities on {len(tiles)} skin tiles, {len(reg['cells'])} wardrobe tiles ({texels / 1e6:.1f} of {WAT * WAT_H / 1e6:.1f} M texels; the atlas 8192 x {HH}); skin atlas 8192 x {1024 * rows}")
 
 
 if PACK_ONLY:
@@ -270,6 +275,7 @@ PLACES = GAME.get("places", "civil")
 SKIN_OF = GAME.get("skin_of")                  # (the same person in another outfit: no skin tile of its own)
 UNIFORM = bool(GAME.get("uniform"))            # (the soldier's vest and helmet: mh_kit.py)
 DOGTAGS = bool(GAME.get("dogtags"))            # (a soldier off duty: a chain and two tags on the chest - mh_kit.py)
+HARDHAT = bool(GAME.get("hardhat"))            # (2026-12-09, agent cast2: a worker's hard hat - the kit's helmet in the THIRD colour, a plain patch of the kit's tile)
 
 
 def hair_colour(h):
@@ -1386,6 +1392,16 @@ PALETTES = {      # (linear albedo; x the cloth's shade, whose mean is 1 after t
     "mil_shirt": [(0.30, 0.27, 0.17), (0.13, 0.15, 0.08), (0.42, 0.38, 0.28), (0.20, 0.22, 0.20)],
     # (a soldier off duty: issue T-shirts - olive, tan, grey, black, sand)
     "mil_tee": [(0.10, 0.12, 0.06), (0.34, 0.28, 0.18), (0.20, 0.20, 0.20), (0.025, 0.025, 0.027), (0.07, 0.09, 0.05), (0.42, 0.38, 0.28)],
+    # (2026-12-09, agent cast2 - UNIFORMS, the outfits "for" a job: the paramedic's high-vis yellow-green and dark green, the
+    #  worker's high-vis orange and dark navy with a white or yellow hard hat, the police's light blue shirt and navy trousers;
+    #  the MakeHuman uniforms' colours, player_body.cpp people_look)
+    "hivis_medic": [(0.50, 0.66, 0.03), (0.47, 0.62, 0.03)],
+    "medic_trousers": [(0.035, 0.11, 0.05), (0.03, 0.09, 0.045)],
+    "hivis_orange": [(0.88, 0.30, 0.02), (0.82, 0.26, 0.02)],
+    "work_trousers": [(0.03, 0.04, 0.07), (0.05, 0.06, 0.10), (0.025, 0.025, 0.03)],
+    "hardhat": [(0.80, 0.80, 0.78), (0.82, 0.62, 0.04)],
+    "police_shirt": [(0.40, 0.52, 0.70), (0.36, 0.47, 0.64)],
+    "police_trousers": [(0.02, 0.025, 0.05), (0.025, 0.028, 0.045)],
 }
 
 
@@ -2169,11 +2185,15 @@ def write_qchar(fname, parts, kit_level=None):
             pieces += [KIT.vest(kit_level, bp, bt, G, [c_[2] for c_ in CANON], log), KIT.helmet(kit_level, HEAD_REST, CANON[CI["LeftEye"]][2].y, log)]
         if DOGTAGS and kit_level < 2:
             pieces.append(KIT.dogtags(bp, bt, G, CI, log))
-        for X, N_, u, row, b_, w_, tri in [p_ for p_ in pieces if p_ is not None]:
+        pieces = [p_ + ("own",) for p_ in pieces if p_ is not None]
+        if HARDHAT:       # (the helmet's shape as a hard hat: every vertex on the steel patch of the tile, flat grey - tinted by the third colour)
+            X, N_, u, row, b_, w_, tri = KIT.helmet(kit_level, HEAD_REST, CANON[CI["LeftEye"]][2].y, log)
+            pieces.append((X, N_, np.full(len(X), 288.0 / 1024.0), np.full(len(X), (int(1024 * mh_kit.VEST_ROWS) + 32) / 1024.0), b_, w_, tri, "third"))
+        for X, N_, u, row, b_, w_, tri, kpart in pieces:
             base = len(out_v)
             for i in range(len(X)):
                 out_v.append((tuple(float(c_) for c_ in X[i]), tuple(float(c_) for c_ in N_[i]),
-                              ((x + float(u[i]) * w) / WAT + 4.0 * (16 + PART["own"]), (y + float(row[i]) * h) / WAT),
+                              ((x + float(u[i]) * w) / WAT + 4.0 * (16 + PART[kpart]), (y + float(row[i]) * h) / WAT),
                               tuple(int(c_) for c_ in b_[i]), tuple(int(c_) for c_ in w_[i])))
             out_i += [base + int(i) for i in tri.ravel()]
     if not out_i:                   # (nothing left - hair wholly under a helmet: no file)
@@ -2257,7 +2277,7 @@ if "--check-outfit" in FLAGS:      # (only the outfit rule: tools/character/make
 
 # THE SOLDIER'S KIT (2026-12-08, agent army; game.json "uniform": true): the game's own vest and helmet, fitted - mh_kit.py
 KIT = KIT_KEY = HEAD_REST = None
-if UNIFORM or DOGTAGS:
+if UNIFORM or DOGTAGS or HARDHAT:
     sys.path.insert(0, HERE)
     import mh_kit
     KIT = mh_kit.Kit(REPO)
@@ -2283,7 +2303,7 @@ for game_lod, (bl, fl, ol, hl, brl) in enumerate([(1, 1, 1, 1, 1), (2, 2, 2, 3, 
     for gi_, o in enumerate(level):
         if o is not None:
             parts.append(Part(o, garment_roles(o), max_tris=(6000, 1500, 400)[game_lod], others=[x for x in level if x is not None and x is not o], sway=("body", gi_)))
-    counts[f"body{sfx}"] = write_qchar(f"mh_{WHO}_body{'_' + OUTFIT if OUTFIT else ''}{sfx}.qchar", parts, kit_level=game_lod if (UNIFORM or DOGTAGS) else None)
+    counts[f"body{sfx}"] = write_qchar(f"mh_{WHO}_body{'_' + OUTFIT if OUTFIT else ''}{sfx}.qchar", parts, kit_level=game_lod if (UNIFORM or DOGTAGS or HARDHAT) else None)
     if OUTFIT:                                 # (another outfit: the body files only)
         continue
     hcut = (lambda p_, l_=game_lod: KIT.covered(l_, p_)) if UNIFORM else None
@@ -2334,8 +2354,10 @@ log(f"weights: {STATS['over4']} of {STATS['verts']} vertices had more than 4 inf
 # The list the engine reads is mh_<who>.outfits (engine/mh_people.h parse_outfits):
 #     mhoutfits 1
 #     own <weight>                          how often the identity's first outfit is worn (0: never - a uniform replaced)
-#     outfit <name> <weight>                then that outfit's own "tint top|bottom|third r g b ..." lines
+#     outfit <name> <weight> [for <job>] [at <scene>]   then that outfit's own "tint top|bottom|third r g b ..." lines
 # Each cook with --outfit=<name> puts its entry in (the others stay).
+if HARDHAT and "third" not in TINTS:          # (the hard hat is drawn in the third colour: white or yellow)
+    TINTS["third"] = (GAME.get("palette") or {}).get("third") or "hardhat"
 if OUTFIT:
     op = os.path.join(OUT, f"mh_{WHO}.outfits")
     own_w, ents = 1.0, {}
@@ -2350,7 +2372,9 @@ if OUTFIT:
             elif w[:1] == ["tint"] and cur:
                 ents[cur].append(ln.rstrip("\n"))
     own_w = float(GAME.get("own_weight", own_w))
-    ents[OUTFIT] = [f"outfit {OUTFIT} {float(GAME.get('weight', 1.0)):.3f}"]
+    # (2026-12-09, agent cast2: game.json "for": a uniform - "medic", "worker", "police" -, worn only by who has that job; "at": a
+    #  scene - "day", "bar" -, worn only there: engine/mh_people.h Outfit places / at)
+    ents[OUTFIT] = [f"outfit {OUTFIT} {float(GAME.get('weight', 1.0)):.3f}" + (f" for {GAME['for']}" if GAME.get("for") else "") + (f" at {GAME['at']}" if GAME.get("at") else "")]
     for slot in ("top", "bottom", "third"):
         if slot in TINTS:
             ents[OUTFIT].append(f"tint {slot} " + " ".join(f"{x:.3f}" for c in PALETTES[TINTS[slot]] for x in c) + f"   # {TINTS[slot]}")

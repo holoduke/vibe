@@ -1,0 +1,5 @@
+mhoutfits 1
+own 1.000
+outfit police 1.000 for police
+tint top 0.400 0.520 0.700 0.360 0.470 0.640   # police_shirt
+tint bottom 0.020 0.025 0.050 0.025 0.028 0.045   # police_trousers

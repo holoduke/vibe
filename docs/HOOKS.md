@@ -6,7 +6,7 @@ reads (tests, measurements, opt-outs): `VIBE_X=1 build/vibe.exe`, or `VAR=val` a
 file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of them (search the name there).
 `tests/test_hooks.cpp` fails while this table and the code name different hooks.
 
-1109 hooks.
+1110 hooks.
 
 | Hook | Read in (`src/`) | What the code says | Told in `ARCHITECTURE.md` under |
 |---|---|---|---|
@@ -380,6 +380,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_MH` | `engine/vk_engine/player_body.cpp` | VIBE_MH=<0 none, 1 most, 2 all but uniforms>: MetaHuman people (settings people_mh) | MetaHuman people, stage 1: a man and a woman beside the old people (2026-12-08, agent "mh1") |
 | `VIBE_MH_BARTENDER` | `engine/vk_engine/player_body.cpp` | VIBE_MH_BARTENDER=0: the bartender stays MakeHuman (by default she is her MetaHuman, nadia) | MetaHuman people, stage 3d: hair in several groups, the bartender "nadia" (2026-12-08, agent "mh7") |
 | `VIBE_MH_ID` | `engine/vk_engine/player_body.cpp` | VIBE_MH_ID=<identity>: every MetaHuman person is that one of the cast (the cast sheet's pictures) | MetaHuman people, stage 3b: dressed properly, their own colours (2026-12-08, agent "mh4c") |
+| `VIBE_MH_JOB` | `engine/vk_engine/player_body.cpp` |  | Armed guards at the checkpoints; every person a MetaHuman; the beach's new women (2026-12-09, agent "cast2") |
 | `VIBE_MH_OLD_SIZE` | `engine/vk_engine/player_body.cpp` | VIBE_MH_OLD_SIZE=1: MetaHumans drawn at eye / 1.73 of the soldier, as before 2026-12-09 (to compare) | Animation round 5 (2026-12-09, agent "anim5"): shot bodies thrown by their reaction clip, small people, arms in the air, the player's height |
 | `VIBE_MH_OUTFIT` | `engine/vk_engine/player_body.cpp` | VIBE_MH_OUTFIT=<k>: every MetaHuman wears outfit k of its identity (0 = the one it was made in) when it has that many | Made garments, round 2: a fitted shirt, a bartender's apron, outfits as their own axis (2026-12-09, agent "cloth2") |
 | `VIBE_MOON_GAIN` | `engine/vk_engine/render/lens_fx.cpp` |  | Atmosphere, fog and camera weather after the reference game (2026-11-26) |

@@ -234,3 +234,45 @@ TEST_CASE("mh people: drawn on the player's ruler, every one an adult", "[mhpeop
     }
     CHECK(mhp::drawn_scale(0.0f, 1.7927f, pscale, model_eye) == 1.0f);      // (no eye height in the rig: the model's size)
 }
+
+TEST_CASE("mh people: uniforms and scenes - outfits for a job, outfits for a place of the day", "[mhpeople]") {
+    // (2026-12-09, agent cast2: "outfit <name> <weight> for <job>" is worn only by who has that job - pick_uniform - and never by
+    //  the weights; "at <scene>" only there)
+    mhp::Outfits o;
+    REQUIRE(mhp::parse_outfits("mhoutfits 1\nown 1\noutfit medic 1 for medic\ntint top 0.5 0.66 0.03\noutfit bikini 2 at day\noutfit sundress 1 at bar\n", o));
+    REQUIRE(o.more.size() == 3);
+    CHECK(o.more[0].places == mhp::kMedic);
+    CHECK(o.more[0].tint[0].size() == 1);
+    CHECK(o.more[1].at == mhp::kAtDay);
+    CHECK(o.more[2].at == mhp::kAtBar);
+    CHECK(mhp::place_bits("worker,police") == (mhp::kWorker | mhp::kPolice));
+    int seen[4] = {};
+    for (uint32_t h = 0; h < 4096; h += 7) {
+        const int none = mhp::pick_outfit(o, h), day = mhp::pick_outfit(o, h, mhp::kAtDay), bar = mhp::pick_outfit(o, h, mhp::kAtBar);
+        CHECK(none == 0);                                  // (elsewhere: neither the uniform nor a scene's outfit)
+        CHECK((day == 0 || day == 2));
+        CHECK((bar == 0 || bar == 3));
+        ++seen[day]; ++seen[bar];
+    }
+    CHECK(seen[2] > seen[0] / 2);                          // (by day the bikini twice as often as the own outfit)
+    CHECK(seen[3] > 0);
+    CHECK(seen[1] == 0);                                   // (the uniform never)
+    // who of the cast does the job: an identity with an outfit for it, of the sex asked, else of the other
+    std::vector<mhp::Rig> cast(3);
+    for (mhp::Rig& r : cast) r.ok = true;
+    cast[1].female = true;
+    REQUIRE(mhp::parse_outfits("mhoutfits 1\nown 1\noutfit shirt 1\noutfit medic 1 for medic\n", cast[0].outfits));
+    REQUIRE(mhp::parse_outfits("mhoutfits 1\nown 1\noutfit police 1 for police\n", cast[1].outfits));
+    bool ok[3] = { true, true, true };
+    for (uint32_t h = 0; h < 16; ++h) {
+        const mhp::UniformPick m = mhp::pick_uniform(cast, ok, mhp::kMedic, false, h);
+        CHECK(m.id == 0); CHECK(m.outfit == 2);
+        const mhp::UniformPick f = mhp::pick_uniform(cast, ok, mhp::kMedic, true, h);      // (no woman for it: the man)
+        CHECK(f.id == 0);
+        const mhp::UniformPick p = mhp::pick_uniform(cast, ok, mhp::kPolice, false, h);
+        CHECK(p.id == 1); CHECK(p.outfit == 1);
+        CHECK(mhp::pick_uniform(cast, ok, mhp::kWorker, false, h).id == -1);
+    }
+    ok[0] = false;
+    CHECK(mhp::pick_uniform(cast, ok, mhp::kMedic, false, 3).id == -1);
+}

@@ -344,15 +344,17 @@ vec3 people_mh_micro(vec2 uv, vec3 N, vec3 gu, vec3 gv, vec2 du1, vec2 du2) {
     if (kMhMicroRect.z <= 0.0) return N;
     vec2  t  = uv * vec2(2.0, 1.0) * kMhMicroTiles;              // (each half of the tile its own repeats)
     vec2  g1 = du1 * vec2(2.0, 1.0) * kMhMicroTiles, g2 = du2 * vec2(2.0, 1.0) * kMhMicroTiles;
-    vec2  tx = vec2(textureSize(u_normal[kPeopleMhSlot + 1], 0)) * kMhMicroRect.zw;      // (the micro tile's texels a repeat)
+    vec2  ws = vec2(textureSize(u_normal[kPeopleMhSlot + 1], 0));
+    vec4  mr = kMhMicroRect * vec4(1.0, ws.x / ws.y, 1.0, ws.x / ws.y);      // (v in the atlas' width: THE WARDROBE'S SECOND PAGE)
+    vec2  tx = ws * mr.zw;                                      // (the micro tile's texels a repeat)
     float fw = max(length(g1 * tx), length(g2 * tx));           // (... the texels a pixel covers)
     float fade = 1.0 - smoothstep(0.5, 2.0, fw);
     if (fade <= 0.0) return N;
-    vec2  muv = kMhMicroRect.xy + fract(t) * kMhMicroRect.zw;
-    vec2  n = textureGrad(u_normal[kPeopleMhSlot + 1], muv, g1 * kMhMicroRect.zw, g2 * kMhMicroRect.zw).rg;
+    vec2  muv = mr.xy + fract(t) * mr.zw;
+    vec2  n = textureGrad(u_normal[kPeopleMhSlot + 1], muv, g1 * mr.zw, g2 * mr.zw).rg;
     return people_tangent_normal(mix(vec2(0.5), n, fade), N, gu, gv, kMhMicroK);
 }
-vec3 people_mh_surface(int region, vec2 uv, int base, inout vec3 N, vec3 pgu, vec3 pgv, vec3 pTu, vec3 pTv, vec2 pdu1, vec2 pdu2) {
+vec3 people_mh_surface(int region, vec2 uv, int base, inout vec3 N, vec3 pgu, vec3 pgv, vec3 pTu, vec3 pTv, vec2 pdu1, vec2 pdu2, vec3 p) {
     int  part = region - 16;
     vec4 L0 = people_rows[base + kPeopleLookRow + 0], L1 = people_rows[base + kPeopleLookRow + 1], L2 = people_rows[base + kPeopleLookRow + 2],
          L3 = people_rows[base + kPeopleLookRow + 3], L4 = people_rows[base + kPeopleLookRow + 4];
@@ -373,6 +375,14 @@ vec3 people_mh_surface(int region, vec2 uv, int base, inout vec3 N, vec3 pgu, ve
         N = people_mh_micro(uv, N, pgu, pgv, pdu1, pdu2);
         return c.rgb;
     }
+    // THE WARDROBE'S SECOND PAGE (2026-12-09, agent cast2): a file's wardrobe v counts in the atlas' WIDTH (8192 texels = 1), so the
+    // atlas can grow downward past its first square (make_mh_people.py WAT_H) without a single file cooked again: v is
+    // scaled here by width / height (1 for a square atlas, as before).
+    {
+        vec2 wsz = vec2(textureSize(u_albedo[kPeopleMhSlot + 1], 0));
+        float vs = wsz.x / wsz.y;
+        uv.y *= vs; pdu1.y *= vs; pdu2.y *= vs;
+    }
     vec4 c = textureGrad(u_albedo[kPeopleMhSlot + 1], uv, pdu1, pdu2);
     vec4 nm = textureGrad(u_normal[kPeopleMhSlot + 1], uv, pdu1, pdu2);
     if (part == 2 || part == 3 || part == 12 || part == 10 || part == 11) {     // garments: cloth (the sheen), their own normal map
@@ -382,6 +392,13 @@ vec3 people_mh_surface(int region, vec2 uv, int base, inout vec3 N, vec3 pgu, ve
         if (part >= 10 && part <= 11) return c.rgb;
         // (2026-12-08, mh4c: a tinted garment's a = how much of the person's colour; where it is 0 - a print, a trim,
         //  stitching, a zipper, buttons - the rgb is the garment's own colour; the cook, make_mh_people.py "THE PERSON'S COLOURS")
+        // (2026-12-09, agent cast2: a paramedic's and a worker's uniform - L3.a -1 / -2, player_body.cpp UNIFORMS - has the reflective
+        //  bands round the jacket and the trousers at the MakeHuman uniform's heights: every MetaHuman file is on the canonical scale)
+        if ((part == 2 || part == 3) && L3.a < -0.5) {
+            float band = part == 2 ? max(step(abs(p.y - 1.20), 0.030), step(abs(p.y - 1.03), 0.030))
+                                   : max(step(abs(p.y - 0.33), 0.026), step(abs(p.y - 0.22), 0.026));
+            if (band > 0.5) { g_people_rough = 0.32; g_people_mat = 1; return vec3(0.62, 0.63, 0.62); }
+        }
         return mix(c.rgb, c.r * 2.0 * (part == 2 ? L3.rgb : part == 3 ? L4.rgb : L2.rgb), c.a);
     }
     float k = people_hash(gl_FragCoord.xy + vec2(float(scene.rt_flags.w & 63) * 3.17, 0.0));
@@ -435,7 +452,7 @@ vec3 people_surface_base(sampler2D atlas, vec2 vuv, int base, inout vec3 N, vec3
     vec2  uv = vec2(vuv.x - 4.0 * float(region), vuv.y);
     vec3  pTu, pTv, pgu, pgv; vec2 pdu1, pdu2;
     people_uv_frame(uv, N, pTu, pTv, pgu, pgv, pdu1, pdu2);
-    if (region >= 16) return people_mh_surface(region, uv, base, N, pgu, pgv, pTu, pTv, pdu1, pdu2);
+    if (region >= 16) return people_mh_surface(region, uv, base, N, pgu, pgv, pTu, pTv, pdu1, pdu2, p);
     vec4  t = texture(atlas, uv);
     g_people_mat = 1;
     g_people_rough = 0.85;

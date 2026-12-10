@@ -26,7 +26,7 @@
 
 namespace vibe::mhp {
 
-constexpr int kMaxIds = 40;   // identities the engine holds (builds kBuildMh .. kBuildMh + 39; state/people.h). 32 until the soldiers (2026-12-08): six of them in two outfits each
+constexpr int kMaxIds = 48;   // identities the engine holds (builds kBuildMh .. kBuildMh + 47; state/people.h). 32 until the soldiers (2026-12-08): six of them in two outfits each; 40 until the beach's new women (2026-12-09, agent cast2)
 
 // THE CAST (2026-12-08, stage 3): where an identity belongs - a bit each. Its outfit is made for that place (the
 // beach's swimwear, the bar's and the street's casual clothes, the offices', the airfield's work clothes).
@@ -34,7 +34,10 @@ constexpr int kMaxIds = 40;   // identities the engine holds (builds kBuildMh ..
 // kArmy / kOffDuty (2026-12-08, the soldiers): a soldier in uniform - fatigues, vest, helmet - and the same people out of it
 // (a T-shirt, cargo trousers, boots): the garrison off duty, the service station's guests. Their faces are nobody else's.
 enum Place : uint32_t { kBeach = 1u, kBeachStaff = 2u, kCivil = 4u, kOffice = 8u, kTech = 16u, kBartender = 32u, kArmy = 64u, kOffDuty = 128u,
-                        kPlayer = 256u };   // ("places player": the player's own body out of uniform - settings player_mh 1; nobody of the NPC world is given it)
+                        kPlayer = 256u,     // ("places player": the player's own body out of uniform - settings player_mh 1; nobody of the NPC world is given it)
+                        // UNIFORMS (2026-12-09, agent cast2): never an identity's place - an OUTFIT's ("outfit <name> <weight> for medic"): a
+                        // paramedic, a quarry / road worker, a police officer is one of the cast in that uniform (pick_uniform)
+                        kMedic = 512u, kWorker = 1024u, kPolice = 2048u };
 uint32_t place_bits(std::string_view words);       // "beach,civil" -> kBeach | kCivil (unknown words ignored)
 
 enum class Kind : uint8_t { Slerp, TwistUp, TwistLo, Rigid };
@@ -57,6 +60,8 @@ constexpr int kMaxOutfits = 4;                    // further outfits an identity
 struct Outfit {
     std::string name;                             // the files: mh_<who>_body_<name>_lod{0,1,2}.qchar
     float weight = 1.0f;                          // how often it is worn against the others (0: never; set to 0 when its files are missing)
+    uint32_t places = 0;                          // a UNIFORM ("for medic"): worn only by who has that job (pick_uniform), never by the weights
+    uint32_t at = 0;                              // SCENES ("at day" / "at bar", Scene bits): worn only there - the beach by day, the beach bar at night
     std::vector<glm::vec3> tint[3];               // its tinted garments' colours (top, bottom, third), as the rig's
 };
 struct Outfits {
@@ -66,7 +71,17 @@ struct Outfits {
 // The cook's .outfits text: "mhoutfits 1", "own <weight>", "outfit <name> <weight>" followed by that outfit's "tint" lines.
 bool parse_outfits(std::string_view text, Outfits& out);
 // Which outfit a person wears: 0 the identity's first, k (1 ..) = more[k - 1] - by the weights and the hash h.
-int pick_outfit(const Outfits& o, uint32_t h);
+// SCENES (2026-12-09, agent cast2): where somebody is seen, for outfits made for one place of an identity's - the beach by day
+// (swimwear), the beach bar at night (a summer dress). 0: anywhere else - no outfit with an "at" is worn there.
+enum Scene : uint32_t { kAtDay = 1u, kAtBar = 2u };
+uint32_t scene_bits(std::string_view words);       // "day,bar" -> kAtDay | kAtBar
+// (a uniform - an outfit with places - is never picked here; an outfit "at" a scene only in it)
+int pick_outfit(const Outfits& o, uint32_t h, uint32_t scene = 0);
+// A UNIFORM (2026-12-09): who of the cast does a job (place kMedic / kWorker / kPolice) - an identity with an outfit for it, of the
+// sex asked when the cast has one (else of the other: the cast decides), by the hash h. id -1: nobody (the old body stays).
+struct Rig;
+struct UniformPick { int id = -1, outfit = 0; };
+UniformPick pick_uniform(std::span<const Rig> rigs, std::span<const bool> ok, uint32_t place, bool female, uint32_t h);
 // One of a list of colours by the hash h; `fallback` when the list is empty.
 glm::vec3 pick_tint(std::span<const glm::vec3> colours, uint32_t h, glm::vec3 fallback);
 

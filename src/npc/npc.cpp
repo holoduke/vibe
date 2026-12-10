@@ -337,7 +337,7 @@ void World::populate(uint32_t seed, int traffic) {
     for (size_t i = 0, n0 = w.agents.size(); i < n0 && int(w.agents.size()) < kMaxAgents; ++i) {
         if (w.agents[i].kind != Kind::Car || w.agents[i].cls != Police) continue;
         Agent a; a.kind = Kind::Person; a.role = Officer; a.hidden = true; a.cm_place = int(i); a.cm_state = 0;
-        a.look = uint8_t(((uint32_t(i) * 2654435761u >> 24) & 0x8Fu) | (uint32_t(Dress::Garrison) << 4));
+        a.look = uint8_t(((uint32_t(i) * 2654435761u >> 24) & 0x8Fu) | (uint32_t(Dress::Garrison) << 4) | kLookPolice);      // (kLookPolice: drawn in a police uniform - npc.h is_police, 2026-12-09)
         a.pos = w.agents[i].pos;
         w.agents[i].officer = int(w.agents.size());
         w.agents.push_back(a);
@@ -415,7 +415,11 @@ void World::populate(uint32_t seed, int traffic) {
                     Agent& a = w.agents.back();
                     a.b_who = uint8_t(who); a.b_num = uint16_t(car >= 0 ? beachday::kCarKey + uint32_t(car) : uint32_t(num));
                     // (how the renderer tells them apart - npc.h Dress::Beach: bit 7 the staff, bit 3 the bartender)
-                    a.look = uint8_t(who == beachday::Barman ? (a.look | 0x88) : who == beachday::Lifeguard ? ((a.look | 0x80) & ~0x08) : (a.look & 0x7F));
+                    // (2026-12-09, agent cast2: a guest's bit 3 says where he is seen - set the bar's evening guests and the DJ, clear the
+                    //  day's: the renderer's SCENES, player_body.cpp - swimwear by day, a summer dress at the bar)
+                    const bool bar_guest = who == beachday::Evening || who == beachday::Dj;
+                    a.look = uint8_t(who == beachday::Barman ? (a.look | 0x88) : who == beachday::Lifeguard ? ((a.look | 0x80) & ~0x08)
+                                   : bar_guest ? ((a.look & 0x7F) | 0x08) : (a.look & 0x77));
                     if (car >= 0) riders[size_t(car)].push_back(int(n0));
                 }
                 ++num;

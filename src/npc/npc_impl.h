@@ -91,7 +91,9 @@ inline uint8_t dressed(uint8_t look, Role role) {
     case Traveller: d = h < 90 ? Dress::Garrison : Dress::Civilian; break;
     default: d = Dress::Civilian; break;
     }
-    return uint8_t((look & 0x8F) | (uint8_t(d) << 4));
+    uint8_t out = uint8_t((look & 0x8F) | (uint8_t(d) << 4));
+    if (d == Dress::Garrison && (out & kLookPolice) == kLookPolice) out = uint8_t(out & ~0x08u);      // (both bits: the police - npc.h is_police; only officers have them)
+    return out;
 }
 enum TaskType : uint8_t { GoNode, GoPoint, Sit, Stand, EnterCar, DoAct };
 struct Task { TaskType type; int a = -1; glm::vec3 p{0.0f}; float yaw = 0.0f; float time = 0.0f; Pose pose = Pose::Stand; uint8_t style = 0; glm::vec3 aim{0.0f}; bool has_aim = false; uint8_t step = 0; };

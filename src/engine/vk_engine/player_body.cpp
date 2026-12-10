@@ -1406,8 +1406,11 @@ PersonLook people_look(uint32_t person, uint8_t dress) {
     // its identity was made in, the tinted garments in the colours drawn above; its own hair and its colour; drawn as tall
     // as it was made. Medics and quarry workers keep their uniforms (MakeHuman); soldiers: THE SOLDIERS, below. The bartender, whom the player
     // talks to, is her own identity (nadia, place "bartender") and nobody else's.
-    if (const int mode = g_mh_mode; mode > 0 && d != npc::Dress::Medic && d != npc::Dress::Worker) {
-        const uint32_t hm = ((person * 0xC2B2AE35u) ^ 0x27d4eb2fu) >> 9;
+    // (2026-12-09, agent cast2 - the owner: "make all people have the new human models": with people_mh above 0 EVERYBODY is a
+    //  MetaHuman when the cast has somebody for them - mode 1 no longer half the civilians, office people and technicians; the
+    //  paramedics, the workers and the police in UNIFORMS of the cast (engine/mh_people.h pick_uniform). The MakeHuman body stays
+    //  the fallback: people_mh 0, no files, or nobody in the cast for a job.)
+    if (const int mode = g_mh_mode; mode > 0) {
         const uint32_t lk = (person - 1u) & 0xFFu;
         const bool staff = d == npc::Dress::Beach && (lk & 0x80u) != 0, talker = staff && (lk & 0x08u) != 0;
         const uint32_t place = d == npc::Dress::Beach ? (staff ? mhp::kBeachStaff : mhp::kBeach)
@@ -1416,7 +1419,7 @@ PersonLook people_look(uint32_t person, uint8_t dress) {
         // The bartender is the MetaHuman made for her (the identity with "places bartender", nadia) - the default since
         // 2026-12-08 (agent "nadia": her lip sync on the MetaHuman face).
         static const bool kMhBar = !std::getenv("VIBE_MH_BARTENDER") || std::atoi(std::getenv("VIBE_MH_BARTENDER")) != 0;      // VIBE_MH_BARTENDER=0: the bartender stays MakeHuman (by default she is her MetaHuman, nadia)
-        const bool pick = talker ? kMhBar : (mode >= 2 || d == npc::Dress::Beach || hm % 2u == 0u);
+        const bool pick = talker ? kMhBar : true;
         const uint32_t hi = ((person * 0x27d4eb2fu) ^ 0x165667b1u) >> 11;
         int k = pick ? mhp::pick_identity(g_mh_cast, g_mh_live, talker ? mhp::kBartender : place, L.female, hi) : -1;
         if (k < 0 && pick && !talker && place == mhp::kBeachStaff) k = mhp::pick_identity(g_mh_cast, g_mh_live, mhp::kBeach, L.female, hi);
@@ -1430,6 +1433,24 @@ PersonLook people_look(uint32_t person, uint8_t dress) {
             const int ka = mhp::pick_identity(g_mh_cast, g_mh_live, d == npc::Dress::Soldier ? mhp::kArmy : mhp::kOffDuty, L.female, hi);
             k = ka >= 0 ? ka : d == npc::Dress::Soldier ? -1 : k;
         }
+        // UNIFORMS (2026-12-09): a paramedic, a worker (the quarry, the road works, the race's pit), a police officer (npc.h is_police)
+        // is one of the cast in the outfit made for that job, whatever the place's pick above; nobody for the job: a medic and a
+        // worker stay the MakeHuman ones in their uniforms, an officer the garrison's.
+        uint32_t job = d == npc::Dress::Medic ? mhp::kMedic : d == npc::Dress::Worker ? mhp::kWorker
+                     : npc::is_police(uint8_t(lk)) ? mhp::kPolice : 0u;
+        // VIBE_MH_JOB=1: every civilian, office person, technician and garrison person wears a uniform - by turns a paramedic's, a
+        // worker's, a police officer's (pictures of the uniforms without staging a call)
+        if (static const bool kJobs = std::getenv("VIBE_MH_JOB") != nullptr; kJobs && !job &&
+            (d == npc::Dress::Civilian || d == npc::Dress::Office || d == npc::Dress::Technician || d == npc::Dress::Garrison)) {
+            static const uint32_t kJob[3] = { mhp::kMedic, mhp::kWorker, mhp::kPolice };
+            job = kJob[(person >> 8) % 3u];
+        }
+        int job_outfit = -1;
+        if (job) {
+            const mhp::UniformPick u = mhp::pick_uniform(g_mh_cast, g_mh_live, job, L.female, hi);
+            if (u.id >= 0) { k = u.id; job_outfit = u.outfit; L.female = g_mh_cast[k].female; }
+            else if (job != mhp::kPolice) k = -1;
+        }
         // VIBE_MH_ID=<identity>: every MetaHuman person is that one of the cast (the cast sheet's pictures)
         static const int kOnly = std::getenv("VIBE_MH_ID") ? std::atoi(std::getenv("VIBE_MH_ID")) : -1;
         if (k >= 0 && kOnly >= 0 && kOnly < kMhIds && g_mh_live[kOnly]) { k = kOnly; L.female = g_mh_cast[k].female; }
@@ -1441,7 +1462,11 @@ PersonLook people_look(uint32_t person, uint8_t dress) {
             // identity. VIBE_MH_OUTFIT=<k>: everybody wears their identity's outfit k (0 its first) when it has one (pictures).
             static const int kFit = std::getenv("VIBE_MH_OUTFIT") ? std::atoi(std::getenv("VIBE_MH_OUTFIT")) : -1;      // VIBE_MH_OUTFIT=<k>: every MetaHuman wears outfit k of its identity (0 = the one it was made in) when it has that many
             const mhp::Outfits& fits = g_mh_cast[k].outfits;
-            int oi = mhp::pick_outfit(fits, ((person * 0x85EBCA6Bu) ^ (uint32_t(k) * 0xC2B2AE35u)) >> 9);
+            // (SCENES, 2026-12-09: the beach's guests by day - swimwear - and the bar's at night - a summer dress -: bit 3 of a guest's
+            //  look byte, npc.cpp THE BEACH)
+            const uint32_t scene = d == npc::Dress::Beach && !staff ? ((lk & 0x08u) ? mhp::kAtBar : mhp::kAtDay) : 0u;
+            int oi = mhp::pick_outfit(fits, ((person * 0x85EBCA6Bu) ^ (uint32_t(k) * 0xC2B2AE35u)) >> 9, scene);
+            if (job_outfit > 0) oi = job_outfit;
             if (kFit >= 0 && kFit <= int(fits.more.size()) && (kFit == 0 || fits.more[size_t(kFit) - 1].weight > 0.0f)) oi = kFit;
             L.outfit = mh_outfit_slot(oi);
             L.gear = 0;
@@ -1452,7 +1477,9 @@ PersonLook people_look(uint32_t person, uint8_t dress) {
             L.row[0] = glm::vec4(0.0f, 0.0f, 0.0f, float(g_mh_tile[k]));   // (the identity: its tile of the skin atlas - people.glsl people_mh_surface)
             L.row[1] = glm::vec4(g_mh_cast[k].hair * v.range(0.9f, 1.1f), 1.0f);
             L.row[2] = glm::vec4(kTops[v.pick(10)] * v.range(0.85f, 1.15f), 0.0f);      // (a third colour: a jacket, an over-shirt)
-            L.row[3].w = L.row[4].w = 0.0f;                       // (no bands: the medic's and the worker's are not MetaHumans)
+            // (the reflective bands - people.glsl people_mh_surface, as the MakeHuman uniforms: -1 a paramedic, -2 a worker)
+            L.row[3].w = job_outfit > 0 && job == mhp::kMedic ? -1.0f : job_outfit > 0 && job == mhp::kWorker ? -2.0f : 0.0f;
+            L.row[4].w = 0.0f;
             // (2026-12-08, mh4c: the tinted garments in colours made for them - cargo trousers khaki, olive, grey; a hoodie grey,
             //  navy, burgundy ... - the rig's "tint" lines, one each by a hash of the person and the identity: the same
             //  person drawn as another identity wears other colours. The beach's staff keep their uniform's colours.)

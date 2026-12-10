@@ -50,7 +50,7 @@ void World::Impl::spot_manner(const Place& pl, Task& st, Rng& r) {
     else if (pl.kind == "roof") st.style = 6;                                 // (... talking under the thatch)
     else if (pl.kind == "queue") st.style = 0;                                // (... waiting for a drink)
     else if (pl.kind == "lifeguard") st.style = 4;                             // (... looking out over the water)
-    else if (pl.kind == "guard") st.style = r.chance(0.5f) ? 1 : 4;          // (the airfield's gate: arms crossed, or looking down the road)
+    else if (pl.kind == "guard") { (void)r.chance(0.5f); st.style = kStyleGuard; }          // (a checkpoint's post: at alert, the rifle at low ready - npc.h ARMED GUARDS; arms crossed or looking down the road until 2026-12-09)
     else if (pl.kind == "spotter" || pl.kind == "spotter_hi") st.style = 4;      // (the spotters' viewpoint: looking far, at the runway)
     else if (pl.kind == "vendor") st.style = 12;                               // (... the caravan's vendor: at the machine, slicing, at the till)
     else if (pl.kind == "counter") st.style = 0;                               // (... waiting at the hatch)
@@ -139,10 +139,15 @@ void World::Impl::think_zone(Agent& a, std::vector<Task>& plan) {
         zone_stand(a, plan, "drill", 120.0f, 300.0f);
         break;
     case Bather: think_beach(a, plan); break;      // (THE BEACH, below)
-    case Guard:          // (the airfield's gate: at the barrier and the road, now and then in the guard house)
-        if (r < 0.80f && zone_stand(a, plan, "guard", 40.0f, 120.0f)) break;
-        if (r < 0.93f && zone_sit(a, plan, free_in_zone(seats, "guardseat", a.zone), 30.0f, 90.0f)) break;
-        zone_stand(a, plan, "guard", 40.0f, 120.0f);
+    case Guard:          // (a checkpoint: AT HIS POST - npc.h ARMED GUARDS, 2026-12-09. Each guard has his own spot (the one he was made
+                         //  on) and goes back to it; nobody leaves a post for the guard house any more - so every gate is manned)
+        if (a.home_spot >= 0 && size_t(a.home_spot) < spots.size() && spots[size_t(a.home_spot)].user < 0) {
+            spots[size_t(a.home_spot)].user = int(&a - agents.data()); a.spot = a.home_spot;
+            plan_stay(a, plan, false, a.home_spot, zrng.range(240.0f, 600.0f), Pose::Stand);
+            spot_manner(spots[size_t(a.home_spot)], plan.back(), zrng);
+            break;
+        }
+        zone_stand(a, plan, "guard", 120.0f, 300.0f);
         break;
     default: break;
     }

@@ -64,6 +64,9 @@ uint32_t place_bits(std::string_view words) {
         else if (w == "army") b |= kArmy;
         else if (w == "offduty") b |= kOffDuty;
         else if (w == "player") b |= kPlayer;
+        else if (w == "medic") b |= kMedic;
+        else if (w == "worker") b |= kWorker;
+        else if (w == "police") b |= kPolice;
         i = j + 1;
     }
     return b;
@@ -75,6 +78,23 @@ int pick_identity(std::span<const Rig> rigs, std::span<const bool> ok, uint32_t 
     for (size_t k = 0; k < rigs.size() && k < ok.size() && n < kMaxIds; ++k)
         if (ok[k] && rigs[k].ok && (rigs[k].places & place) && rigs[k].female == female) fit[n++] = int(k);
     return n ? fit[h % uint32_t(n)] : -1;
+}
+
+UniformPick pick_uniform(std::span<const Rig> rigs, std::span<const bool> ok, uint32_t place, bool female, uint32_t h) {
+    UniformPick fit[2][kMaxIds];
+    int n[2] = { 0, 0 };
+    for (size_t k = 0; k < rigs.size() && k < ok.size(); ++k) {
+        if (!ok[k] || !rigs[k].ok) continue;
+        const std::vector<Outfit>& more = rigs[k].outfits.more;
+        for (size_t o = 0; o < more.size(); ++o)
+            if ((more[o].places & place) && more[o].weight > 0.0f) {
+                const int s = rigs[k].female == female ? 0 : 1;
+                if (n[s] < kMaxIds) fit[s][n[s]++] = UniformPick{ int(k), int(o) + 1 };
+                break;
+            }
+    }
+    const int s = n[0] ? 0 : 1;
+    return n[s] ? fit[s][h % uint32_t(n[s])] : UniformPick{};
 }
 
 glm::vec3 pick_tint(std::span<const glm::vec3> colours, uint32_t h, glm::vec3 fallback) {
@@ -104,6 +124,10 @@ bool parse_outfits(std::string_view text, Outfits& out) {
             if (!(l >> o.name) || o.name.empty() || int(out.more.size()) >= kMaxOutfits) continue;
             if (!(l >> o.weight)) o.weight = 1.0f;
             o.weight = std::max(o.weight, 0.0f);
+            for (std::string f, ws; l >> f >> ws;) {
+                if (f == "for") o.places = place_bits(ws);       // (a uniform: "for medic")
+                else if (f == "at") o.at = scene_bits(ws);       // (only there: "at day", "at bar")
+            }
             out.more.push_back(std::move(o));
             cur = &out.more.back();
             continue;
@@ -119,17 +143,32 @@ bool parse_outfits(std::string_view text, Outfits& out) {
     return head;
 }
 
-int pick_outfit(const Outfits& o, uint32_t h) {
+uint32_t scene_bits(std::string_view words) {
+    uint32_t b = 0;
+    size_t i = 0;
+    while (i < words.size()) {
+        size_t j = words.find(',', i);
+        if (j == std::string_view::npos) j = words.size();
+        const std::string_view w = words.substr(i, j - i);
+        if (w == "day") b |= kAtDay;
+        else if (w == "bar") b |= kAtBar;
+        i = j + 1;
+    }
+    return b;
+}
+
+int pick_outfit(const Outfits& o, uint32_t h, uint32_t scene) {
     float sum = o.own;
-    for (const Outfit& x : o.more) sum += x.weight;
+    auto w_of = [scene](const Outfit& x) { return x.places || (x.at && !(x.at & scene)) ? 0.0f : x.weight; };      // (uniforms: only by pick_uniform; an outfit for a scene only there)
+    for (const Outfit& x : o.more) sum += w_of(x);
     if (o.more.empty() || sum <= 0.0f) return 0;
     float t = float(h % 4096u) * (1.0f / 4096.0f) * sum - o.own;
     if (t < 0.0f) return 0;
     for (size_t k = 0; k < o.more.size(); ++k) {
-        t -= o.more[k].weight;
+        t -= w_of(o.more[k]);
         if (t < 0.0f) return int(k) + 1;
     }
-    for (size_t k = o.more.size(); k-- > 0;) if (o.more[k].weight > 0.0f) return int(k) + 1;      // (rounding at the very end)
+    for (size_t k = o.more.size(); k-- > 0;) if (w_of(o.more[k]) > 0.0f) return int(k) + 1;      // (rounding at the very end)
     return 0;
 }
 

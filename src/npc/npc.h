@@ -140,6 +140,26 @@ enum class Dress : uint8_t { Soldier = 0, Garrison = 1, Civilian = 2, Technician
                              Worker = 6,       // (the quarry's: a high-vis orange jacket with bands, work trousers, a hard hat - a site's "dress worker")
                              Beach = 7 };      // (Shoreside's beach: swimwear, some a shirt or a summer dress. Bit 7 of `look` set: its staff - bit 3 clear the lifeguard, set the bartender; player_body.cpp people_look)
 inline Dress dress_of(uint8_t look) { return Dress((look >> 4) & 7); }
+// A POLICE OFFICER (2026-12-09, agent cast2): Dress::Garrison with bits 7 and 3 of `look` both set (npc.cpp makes the
+// police cars' officers so; dressed() never gives another garrison person both). The renderer draws a police uniform.
+constexpr uint8_t kLookPolice = 0x88;
+inline bool is_police(uint8_t look) { return dress_of(look) == Dress::Garrison && (look & kLookPolice) == kLookPolice; }
+
+// ARMED GUARDS (2026-12-09, agent cast2; the owner: "military guards with guns at all checkpoints"). A guard (the
+// sites' "guard" spots: the airbase's gate, the launch site's gate, the power station's lock and fence) stands at his
+// post at alert, the rifle at low ready, turned toward a player who comes near (the renderer). View::style kStyleGuard.
+constexpr uint8_t kStyleGuard = 15;
+// WHO IS ARMED - for whoever hooks behaviour to it (firing AI, a challenge at the gate). Derived from what every machine
+// already has of a person (Kind, pose, the look's dress, the crowd's mood): no extra byte on the wire.
+//   Guard   a soldier who is not running: at a post (style kStyleGuard), or on his way to it; armed
+//   Patrol  a soldier on the run (the runners on the road); armed unless he flees
+enum class NpcRole : uint8_t { None = 0, Guard = 1, Patrol = 2 };
+struct NpcRoleOf { NpcRole role = NpcRole::None; bool armed = false; };
+inline NpcRoleOf role_of(const View& v) {
+    if (v.kind != Kind::Person || v.hidden || dress_of(v.look) != Dress::Soldier) return {};
+    if (v.pose == Pose::Run) return { NpcRole::Patrol, mood_of(v.mood) != Mood::Flee };
+    return { NpcRole::Guard, true };
+}
 
 struct Road {
     float length = 0.0f;

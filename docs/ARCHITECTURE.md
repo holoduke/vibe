@@ -10142,3 +10142,81 @@ stays out of the person's own legs, neck and shoulders. Tight clothes are untouc
   game: the owner began to play. The clips: `sway_dress_walk.mp4` (the sundress; the skirt particles still 1.2 cm),
   `sway_ponytail_turn.mp4` (Nadia, outfit `bar`), strips `sway_*_strip.png` (the long-hair one with the first, stiffer
   springs); left half rigid, right half sway. No clip of the long T-shirt's hem alone and none in wind only.
+
+## Armed guards at the checkpoints; every person a MetaHuman; the beach's new women (2026-12-09, agent "cast2")
+The owner: "military guards with guns at all checkpoints", "make all people have the new human models", "some attractive
+girls at the bar and beach, proper models with variations".
+- **ARMED GUARDS** (`npc/npc.h` "ARMED GUARDS", `npc/npc_people.cpp` Guard, `vk_engine/npc_world.cpp`). The checkpoints are the
+  sites' `guard` spots: the airbase's gate (`assets/places/airfield/airfield.nav`, 5 spots, a guard on 4), the launch site's
+  gate (`assets/rocket/gate.nav`, 5 / 4), the power station's lock and fence (`station.nav`, 22 / 21; four of them at the
+  gate's lock) - at least two guards at every gate. (The tower's car park boom and the tow yard are no checkpoints: no guards.)
+  - A guard is AT HIS POST: the spot he was made on, 4 - 10 minutes at a time, then the same spot again (no more walks to
+    the guard house's seat or to another post). Style `npc::kStyleGuard` (15): no stance clip, no fidgets, no clip over
+    the arms; the rifle in the hands (the runners' path: `armed`, `in.carry = 1` - low across the body, the hands on it;
+    props.cpp draws it, the grip is build_fit's); within 25 m of this machine's player he turns to him (1.6 rad/s, eased)
+    and looks at him; back to his post's way when the player has gone.
+  - **For the other session's firing AI**: `npc::role_of(const npc::View&)` (npc.h) -> `NpcRoleOf{ NpcRole role; bool armed; }`,
+    `enum class NpcRole : uint8_t { None, Guard, Patrol }`: Guard = a soldier (Dress::Soldier) not running - at his post
+    (`v.style == kStyleGuard`) or on his way to it -, armed; Patrol = a soldier running (the road's runners), armed unless
+    he flees. Derived from what every machine already has of a view (kind, pose, the look's dress, the crowd's mood):
+    NO protocol change. Query: `for (const npc::View& v : npc_views_) if (npc::role_of(v).armed) ...` (engine) or
+    `World::views()` (server). Tests `[npc][guard]`.
+- **EVERYBODY A METAHUMAN** (`player_body.cpp people_look`, the MetaHuman block). With `people_mh` above 0 every person is
+  one of the cast when the cast has somebody for them (mode 1 picked half of the civilians, office people and technicians
+  until now; 1 and 2 are the same now). The jobs that were left out wear UNIFORMS of the cast:
+  - `engine/mh_people.h`: an OUTFIT can be for a job - `.outfits` line `outfit <name> <weight> for medic|worker|police`
+    (place bits `kMedic`, `kWorker`, `kPolice`, never an identity's place) - and is then worn only by who has that job,
+    never by the weights (`pick_outfit` skips it); `pick_uniform(rigs, ok, job, female, h)` picks an identity with such an
+    outfit, of the sex asked, else of the other. Nobody for a job: the paramedic and the worker stay the MakeHuman ones.
+  - Who is a police officer: the police cars' officers (`npc.cpp`) are Dress::Garrison with bits 7 and 3 of the look both
+    set (`npc::kLookPolice`, `npc::is_police`; `dressed()` never gives another garrison person both). The look byte goes
+    over the wire as before: no protocol change (an older build draws the officer as before).
+  - The uniforms (cooked as further outfits of the cast, `tools/character/garments/wardrobe.json` `medic` / `worker` /
+    `police`; no new UE export): **paramedic** - the wearer's own top and trousers re-tinted high-vis yellow-green / dark
+    green (`PALETTES` `hivis_medic`, `medic_trousers`) with the reflective bands (jurgen, vivian, etta); **worker** - top
+    high-vis orange, trousers dark navy, the bands, and a HARD HAT (game.json `"hardhat": true`: the kit's helmet shape,
+    every vertex on the kit tile's plain steel patch, drawn as part 12 - the third colour, white or yellow) (orlando,
+    victor); **police** - the made fitted shirt (plain, `police_shirt` light blue) over the wearer's own trousers in navy
+    (walter, orlando, grace). No cap: there is no cap garment yet.
+  - THE BANDS on a MetaHuman (`shaders/people.glsl people_mh_surface`, which now takes the model position): look row 3's a
+    -1 (paramedic) / -2 (worker) lays the MakeHuman uniforms' tape on parts 2 (top: 1.20 and 1.03 m) and 3 (bottom: 0.33,
+    0.22 m) - every MetaHuman file is on the canonical scale, so the heights hold for every body.
+  - Pilots and crews were already MetaHumans (Garrison: the off-duty faces; Technician: tech) - now all of them, not half.
+- **SCENES: what the beach's guests wear by day and at night** (`engine/mh_people.h` `Scene`, `.outfits` `at day|bar`). An
+  outfit `at` a scene is worn only there; the beach's day guests are `kAtDay`, the bar's evening guests and the DJ
+  `kAtBar` - bit 3 of a guest's look byte (`npc.cpp` THE BEACH sets it for Evening / Dj, clears it for Day; the staff's bits
+  are as before). Anywhere else (scene 0) no outfit with an `at` is worn.
+- **THE NEW WOMEN** (UE: `mh_project/cast.json`, `scripts/army_batch.sh mila sofia elin nina kaia`; raw `mh_raw/c_<who>`):
+  five women in their twenties, places `beach`, each a mix of two presets' faces with skin of her own and a light natural
+  make-up - mila (Celeste + Jelena, long straight blonde hair), sofia (Vivian + Lani, long wavy dark hair), elin (Jelena +
+  Aera, auburn bun), nina (Grace + Celeste, light brown pony tail), kaia (Zuri + Asha, braids); heights 163 - 175 cm,
+  slim to average builds. First outfit (UE kit): a tank top or a crop top, shorts, flip-flops / sneakers. Further outfits
+  (made garments): `bikini` (at day, weight 2: a bandeau top - new pattern `patterns/bikini_top.json`, one pinned stretch
+  band round the bust with a gathered knot; `sew.py` now accepts a garment that is pinned whole - over her own shorts),
+  `sundress` (at bar: the round-1 sundress over her shorts, the skirt sways). lena and tessa have the bikini too.
+- **THE WARDROBE'S SECOND PAGE** (the atlas was 65.7 of 67.1 M texels). A file's wardrobe v is in units of the atlas'
+  WIDTH (8192 texels = 1), so the atlas grows DOWNWARD past its square (`make_mh_people.py` `WAT_H` = 12288, in steps of
+  1024 as tiles need them) and `people.glsl` scales v (and the micro tile's rect) by width / height. THE SHADER CONTRACT:
+  wardrobe uv = (x / 8192 + 4 x region, y / 8192), y counted from the atlas' top, may exceed 1; a square atlas is as
+  before. No file of the cast is cooked again when the atlas grows; no new texture slot.
+- **Hooks**: `VIBE_MH_JOB=1` - every civilian, office person, technician and garrison person in a uniform, by turns (pictures).
+- **Cooks**: `wardrobe.py cook <who>@<outfit>` cooks one outfit of a wearer (`<who>` alone: all of his). New cook keys:
+  game.json `"for"`, `"at"`, `"hardhat"`; palettes `hivis_medic`, `medic_trousers`, `hivis_orange`, `work_trousers`,
+  `hardhat`, `police_shirt`, `police_trousers`. `kMaxIds` 40 -> 48.
+- **Seen in the game** (two runs, `build/trshot/cast2_r1*.png` by day, `cast2_r2*.png` at 19:15, `VIBE_MH_JOB=1`): the
+  launch site's and the power station's guards in uniform with the rifle across the body, turned to the eye; the quarry's
+  workers in orange with the bands and white / yellow hard hats; the drill squad in the three uniforms (`VIBE_MH_JOB`).
+  NOT seen in the game: a bikini and the sundress (the beach's day guests were far from the eye; the bar's evening guests
+  had not come yet at 19:15) - judged from the cook's sheets (`cast2_sheet_*.png`); the tank top's hem over the shorts
+  (game.json `"under": {"shorts": ["tanktop"]}` for mila, elin, kaia, recooked after the runs); nina's eye height (made at
+  1.47 m, drawn at 1.52: game.json `eye_m`; the adult ruler of d4af3b9c clamps it as well).
+- **Cost** (RTX 4080, 1280 x 720, `gpu-passes` sum): the launch gate with its guards 7.05 ms, the airbase gate 7.16, the
+  quarry 5.96, the beach 6.48 - no measurable change from guards holding a rifle (the runners' path, one prop each). GPU
+  memory: the skin atlas 8192 x 8192 -> 8192 x 9216 and the wardrobe 8192 x 8192 -> 8192 x 9216 (normal 4096 x 4608): about
+  +36 MB of BC7 with mips; meshes +51 MB on disk for 5 identities x (3 levels of body / head / hair + 2 outfits) and 12
+  uniform / bikini outfits (a worker's outfit carries the 21.7 k triangle helmet at level 0 - 49 k triangles, as a
+  soldier's); face shapes +5 heads. Atlas fill: 72.5 of 100.7 M texels (the second page 1 024 rows used).
+- **Open**: no police cap and no pilot's shirt (pilots stay the off-duty faces); the hard hat is the soldier's helmet shape;
+  women workers fall back to the men (no woman has a worker outfit: long hair under a hat is not cut in an outfit cook); the
+  sundress over the shorts crumpled in the drape (kit garments under a simulated skirt - sew.py); bikini briefs are the
+  wearer's own shorts; the guards' turn to the player is this machine's own (each machine shows its own player).

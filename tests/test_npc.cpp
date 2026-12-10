@@ -1768,3 +1768,27 @@ TEST_CASE("npc: whoever the views show in a car can be shot - in a car that stan
     REQUIRE(standing >= 1);
     REQUIRE(w.sane());
 }
+
+TEST_CASE("npc: who is armed - the guards at their posts and the soldiers on the run, from what every machine has", "[npc][guard]") {
+    // (2026-12-09, agent cast2: npc.h ARMED GUARDS - role_of reads Kind, pose, the look's dress and the crowd's mood: no byte on the wire)
+    using namespace vibe::npc;
+    View v; v.kind = Kind::Person; v.look = uint8_t(uint8_t(Dress::Soldier) << 4); v.pose = Pose::Stand; v.style = kStyleGuard;
+    CHECK(role_of(v).role == NpcRole::Guard);
+    CHECK(role_of(v).armed);
+    v.pose = Pose::Walk;                                   // (on his way to his post)
+    CHECK(role_of(v).role == NpcRole::Guard);
+    v.pose = Pose::Run;
+    CHECK(role_of(v).role == NpcRole::Patrol);
+    CHECK(role_of(v).armed);
+    v.mood = uint8_t(Mood::Flee);
+    CHECK_FALSE(role_of(v).armed);
+    v.mood = 0; v.look = uint8_t(uint8_t(Dress::Garrison) << 4);
+    CHECK(role_of(v).role == NpcRole::None);
+    CHECK_FALSE(role_of(v).armed);
+    v.kind = Kind::Car; v.look = uint8_t(uint8_t(Dress::Soldier) << 4);
+    CHECK(role_of(v).role == NpcRole::None);
+    // a police officer: the garrison's dress with both bits
+    CHECK(is_police(uint8_t((uint8_t(Dress::Garrison) << 4) | kLookPolice)));
+    CHECK_FALSE(is_police(uint8_t((uint8_t(Dress::Garrison) << 4) | 0x80)));
+    CHECK_FALSE(is_police(uint8_t((uint8_t(Dress::Civilian) << 4) | kLookPolice)));
+}

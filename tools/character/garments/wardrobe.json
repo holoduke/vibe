@@ -2,55 +2,520 @@
  "about": "THE WARDROBE (round 2): outfits made of our own garments, and who of the cast wears them - tools/character/garments/wardrobe.py reads this. An outfit: the garments innermost first (pattern, variant = one of the pattern's \"variants\" - the garment is then <pattern>_<variant> -, print = which of the pattern's tiles, tint = the colour pose_sheet.py draws it in, kind = the cook's tile kind, palette = the colours it comes in - make_mh_people.py PALETTES, size = its tile's side in the atlas, over = what it is draped over: a pattern of this outfit or kit:<word> = the build's own garment with that word in a material name), keep = the build's garments still worn (parts of material names), under / under_out = the cook's covered-layer rule, weight / own_weight = how often the outfit and the identity's first one are worn. $name in an outfit is filled from the wearer's \"set\".",
  "outfits": {
   "bar": {
-   "weight": 1, "own_weight": 0,
-   "keep": ["_shs_", "shoes"],
-   "garments": [
-    {"pattern": "linen_shorts", "kind": "bottom", "palette": "bar_shorts", "tint": "0.03,0.03,0.035"},
-    {"pattern": "fitted_shirt", "print": "plain", "kind": "top", "palette": "bar_shirt", "tint": "0.72,0.72,0.70", "over": ["linen_shorts"]},
-    {"pattern": "bar_apron", "kind": "third", "palette": "bar_apron", "tint": "0.022,0.022,0.024", "size": 512, "over": ["fitted_shirt", "linen_shorts"]}
+   "weight": 1,
+   "own_weight": 0,
+   "keep": [
+    "_shs_",
+    "shoes"
    ],
-   "under": {"mi_body": ["made_", "_shs_", "shoes"], "linen_shorts": ["fitted_shirt", "bar_apron"], "fitted_shirt": ["bar_apron"]},
-   "under_out": {"mi_body": 0.03, "linen_shorts": 0.03, "fitted_shirt": 0.02}
+   "garments": [
+    {
+     "pattern": "linen_shorts",
+     "kind": "bottom",
+     "palette": "bar_shorts",
+     "tint": "0.03,0.03,0.035"
+    },
+    {
+     "pattern": "fitted_shirt",
+     "print": "plain",
+     "kind": "top",
+     "palette": "bar_shirt",
+     "tint": "0.72,0.72,0.70",
+     "over": [
+      "linen_shorts"
+     ]
+    },
+    {
+     "pattern": "bar_apron",
+     "kind": "third",
+     "palette": "bar_apron",
+     "tint": "0.022,0.022,0.024",
+     "size": 512,
+     "over": [
+      "fitted_shirt",
+      "linen_shorts"
+     ]
+    }
+   ],
+   "under": {
+    "mi_body": [
+     "made_",
+     "_shs_",
+     "shoes"
+    ],
+    "linen_shorts": [
+     "fitted_shirt",
+     "bar_apron"
+    ],
+    "fitted_shirt": [
+     "bar_apron"
+    ]
+   },
+   "under_out": {
+    "mi_body": 0.03,
+    "linen_shorts": 0.03,
+    "fitted_shirt": 0.02
+   }
   },
   "bar_bib": {
    "about": "The bar's second outfit (round 3): the same shorts and blouse under a bib apron with a neck strap.",
-   "weight": 0.5, "own_weight": 0,
-   "keep": ["_shs_", "shoes"],
-   "garments": [
-    {"pattern": "linen_shorts", "kind": "bottom", "palette": "bar_shorts", "tint": "0.03,0.03,0.035"},
-    {"pattern": "fitted_shirt", "print": "plain", "kind": "top", "palette": "bar_shirt", "tint": "0.72,0.72,0.70", "over": ["linen_shorts"]},
-    {"pattern": "bib_apron", "kind": "third", "palette": "bar_apron", "tint": "0.022,0.022,0.024", "size": 512, "over": ["fitted_shirt", "linen_shorts"]}
+   "weight": 0.5,
+   "own_weight": 0,
+   "keep": [
+    "_shs_",
+    "shoes"
    ],
-   "under": {"mi_body": ["made_", "_shs_", "shoes"], "linen_shorts": ["fitted_shirt", "bib_apron"], "fitted_shirt": ["bib_apron"]},
-   "under_out": {"mi_body": 0.03, "linen_shorts": 0.03, "fitted_shirt": 0.02}
+   "garments": [
+    {
+     "pattern": "linen_shorts",
+     "kind": "bottom",
+     "palette": "bar_shorts",
+     "tint": "0.03,0.03,0.035"
+    },
+    {
+     "pattern": "fitted_shirt",
+     "print": "plain",
+     "kind": "top",
+     "palette": "bar_shirt",
+     "tint": "0.72,0.72,0.70",
+     "over": [
+      "linen_shorts"
+     ]
+    },
+    {
+     "pattern": "bib_apron",
+     "kind": "third",
+     "palette": "bar_apron",
+     "tint": "0.022,0.022,0.024",
+     "size": 512,
+     "over": [
+      "fitted_shirt",
+      "linen_shorts"
+     ]
+    }
+   ],
+   "under": {
+    "mi_body": [
+     "made_",
+     "_shs_",
+     "shoes"
+    ],
+    "linen_shorts": [
+     "fitted_shirt",
+     "bib_apron"
+    ],
+    "fitted_shirt": [
+     "bib_apron"
+    ]
+   },
+   "under_out": {
+    "mi_body": 0.03,
+    "linen_shorts": 0.03,
+    "fitted_shirt": 0.02
+   }
   },
   "shirt_rolled": {
    "about": "The fitted shirt with its long sleeves rolled up to above the elbow (round 3), over the wearer's own trousers. Weight 0 - cooked but not worn - until the skin that shows at the shoulders in a shrug is fixed.",
-   "weight": 0, "own_weight": 1,
-   "keep": ["_shs_", "shoes", "$bottom"],
-   "garments": [
-    {"pattern": "fitted_shirt", "variant": "rolled", "print": "$print", "kind": "top", "palette": "$palette", "over": ["kit:$bottom"]}
+   "weight": 0,
+   "own_weight": 1,
+   "keep": [
+    "_shs_",
+    "shoes",
+    "$bottom"
    ],
-   "under": {"mi_body": ["made_", "_shs_", "shoes", "$bottom"], "$bottom": ["fitted_shirt"]},
-   "under_out": {"mi_body": 0.03, "$bottom": 0.03}
+   "garments": [
+    {
+     "pattern": "fitted_shirt",
+     "variant": "rolled",
+     "print": "$print",
+     "kind": "top",
+     "palette": "$palette",
+     "over": [
+      "kit:$bottom"
+     ]
+    }
+   ],
+   "under": {
+    "mi_body": [
+     "made_",
+     "_shs_",
+     "shoes",
+     "$bottom"
+    ],
+    "$bottom": [
+     "fitted_shirt"
+    ]
+   },
+   "under_out": {
+    "mi_body": 0.03,
+    "$bottom": 0.03
+   }
   },
   "shirt": {
-   "weight": 1, "own_weight": 1,
-   "keep": ["_shs_", "shoes", "$bottom"],
-   "garments": [
-    {"pattern": "fitted_shirt", "print": "$print", "kind": "top", "palette": "$palette", "over": ["kit:$bottom"]}
+   "weight": 1,
+   "own_weight": 1,
+   "keep": [
+    "_shs_",
+    "shoes",
+    "$bottom"
    ],
-   "under": {"mi_body": ["made_", "_shs_", "shoes", "$bottom"], "$bottom": ["fitted_shirt"]},
-   "under_out": {"mi_body": 0.03, "$bottom": 0.03}
+   "garments": [
+    {
+     "pattern": "fitted_shirt",
+     "print": "$print",
+     "kind": "top",
+     "palette": "$palette",
+     "over": [
+      "kit:$bottom"
+     ]
+    }
+   ],
+   "under": {
+    "mi_body": [
+     "made_",
+     "_shs_",
+     "shoes",
+     "$bottom"
+    ],
+    "$bottom": [
+     "fitted_shirt"
+    ]
+   },
+   "under_out": {
+    "mi_body": 0.03,
+    "$bottom": 0.03
+   }
+  },
+  "bikini": {
+   "about": "(2026-12-09, agent cast2) The beach by day: a bandeau bikini top (made) over the wearer's own shorts and shoes; worn only AT the beach by day (the guests' scene, engine/mh_people.h Scene).",
+   "weight": 2,
+   "at": "day",
+   "keep": [
+    "_shs_",
+    "shoes",
+    "$bottom"
+   ],
+   "garments": [
+    {
+     "pattern": "bikini_top",
+     "kind": "top",
+     "palette": "swim",
+     "tint": "0.45,0.04,0.05",
+     "size": 512
+    }
+   ],
+   "under": {
+    "mi_body": [
+     "made_",
+     "_shs_",
+     "shoes",
+     "$bottom"
+    ]
+   },
+   "under_out": {
+    "mi_body": 0.03
+   }
+  },
+  "sundress": {
+   "about": "(2026-12-09, agent cast2) The beach bar at night: the made sundress (its skirt sways) and the wearer's own shoes; worn only AT the bar. Draped on the bare body: over the shorts (kit:) the skirt's cloth crumpled in the drape (sew.py, 5 600 crumpled edges) - the shorts are left off.",
+   "weight": 1.2,
+   "at": "bar",
+   "keep": [
+    "_shs_",
+    "shoes"
+   ],
+   "garments": [
+    {
+     "pattern": "sundress",
+     "kind": "top",
+     "palette": "sundress",
+     "tint": "0.62,0.30,0.38"
+    }
+   ],
+   "under": {
+    "mi_body": [
+     "made_",
+     "_shs_",
+     "shoes"
+    ]
+   },
+   "under_out": {
+    "mi_body": 0.03
+   }
+  },
+  "medic": {
+   "about": "(2026-12-09, agent cast2) A paramedic's uniform: the wearer's own top and trousers in high-vis yellow-green and dark green, the reflective bands drawn by the shader (people.glsl, L3.a -1). For the job only.",
+   "weight": 1,
+   "for": "medic",
+   "palette": {
+    "top": "hivis_medic",
+    "bottom": "medic_trousers"
+   },
+   "garments": []
+  },
+  "worker": {
+   "about": "(2026-12-09, agent cast2) A worker's uniform: the wearer's own top in high-vis orange, work trousers dark navy, the bands (L3.a -2) and a hard hat (the kit's helmet shape, white or yellow). For the job only.",
+   "weight": 1,
+   "for": "worker",
+   "hardhat": true,
+   "palette": {
+    "top": "hivis_orange",
+    "bottom": "work_trousers",
+    "third": "hardhat"
+   },
+   "garments": []
+  },
+  "police": {
+   "about": "(2026-12-09, agent cast2) A police officer: the made fitted shirt in light blue over the wearer's own trousers in navy. For the job only.",
+   "weight": 1,
+   "for": "police",
+   "keep": [
+    "_shs_",
+    "shoes",
+    "$bottom"
+   ],
+   "palette": {
+    "bottom": "police_trousers"
+   },
+   "garments": [
+    {
+     "pattern": "fitted_shirt",
+     "print": "plain",
+     "kind": "top",
+     "palette": "police_shirt",
+     "tint": "0.40,0.52,0.70",
+     "over": [
+      "kit:$bottom"
+     ]
+    }
+   ],
+   "under": {
+    "mi_body": [
+     "made_",
+     "_shs_",
+     "shoes",
+     "$bottom"
+    ],
+    "$bottom": [
+     "fitted_shirt"
+    ]
+   },
+   "under_out": {
+    "mi_body": 0.03,
+    "$bottom": 0.03
+   }
   }
  },
  "wear": [
-  {"who": "nadia", "raw": "c_nadia3", "outfit": "bar"},
-  {"who": "nadia", "raw": "c_nadia3", "outfit": "bar_bib"},
-  {"who": "walter", "raw": "c_walter", "outfit": "shirt_rolled", "set": {"bottom": "cargopants", "print": "plain", "palette": "shirt", "tint": "0.35,0.42,0.55"}},
-  {"who": "cole_off", "raw": "c_cole", "outfit": "shirt", "set": {"bottom": "cargopants", "print": "plain", "palette": "mil_shirt", "tint": "0.30,0.27,0.17"}},
-  {"who": "harper_off", "raw": "c_harper", "outfit": "shirt", "set": {"bottom": "cargopants", "print": "plain", "palette": "mil_shirt", "tint": "0.30,0.27,0.17"}},
-  {"who": "mateo", "raw": "c_mateo", "outfit": "shirt", "set": {"bottom": "arcj_shorts", "print": "stripe", "palette": "shirt", "tint": "0.10,0.25,0.42"}},
-  {"who": "zuri", "raw": "c_zuri", "outfit": "shirt", "set": {"bottom": "btm_shorts", "print": "check", "palette": "shirt", "tint": "0.45,0.10,0.10"}}
+  {
+   "who": "nadia",
+   "raw": "c_nadia3",
+   "outfit": "bar"
+  },
+  {
+   "who": "nadia",
+   "raw": "c_nadia3",
+   "outfit": "bar_bib"
+  },
+  {
+   "who": "walter",
+   "raw": "c_walter",
+   "outfit": "shirt_rolled",
+   "set": {
+    "bottom": "cargopants",
+    "print": "plain",
+    "palette": "shirt",
+    "tint": "0.35,0.42,0.55"
+   }
+  },
+  {
+   "who": "cole_off",
+   "raw": "c_cole",
+   "outfit": "shirt",
+   "set": {
+    "bottom": "cargopants",
+    "print": "plain",
+    "palette": "mil_shirt",
+    "tint": "0.30,0.27,0.17"
+   }
+  },
+  {
+   "who": "harper_off",
+   "raw": "c_harper",
+   "outfit": "shirt",
+   "set": {
+    "bottom": "cargopants",
+    "print": "plain",
+    "palette": "mil_shirt",
+    "tint": "0.30,0.27,0.17"
+   }
+  },
+  {
+   "who": "mateo",
+   "raw": "c_mateo",
+   "outfit": "shirt",
+   "set": {
+    "bottom": "arcj_shorts",
+    "print": "stripe",
+    "palette": "shirt",
+    "tint": "0.10,0.25,0.42"
+   }
+  },
+  {
+   "who": "zuri",
+   "raw": "c_zuri",
+   "outfit": "shirt",
+   "set": {
+    "bottom": "btm_shorts",
+    "print": "check",
+    "palette": "shirt",
+    "tint": "0.45,0.10,0.10"
+   }
+  },
+  {
+   "who": "mila",
+   "raw": "c_mila",
+   "outfit": "bikini",
+   "set": {
+    "bottom": "arcj_shorts"
+   }
+  },
+  {
+   "who": "mila",
+   "raw": "c_mila",
+   "outfit": "sundress",
+   "set": {
+    "bottom": "arcj_shorts"
+   }
+  },
+  {
+   "who": "sofia",
+   "raw": "c_sofia",
+   "outfit": "bikini",
+   "set": {
+    "bottom": "btm_shorts"
+   }
+  },
+  {
+   "who": "sofia",
+   "raw": "c_sofia",
+   "outfit": "sundress",
+   "set": {
+    "bottom": "btm_shorts"
+   }
+  },
+  {
+   "who": "elin",
+   "raw": "c_elin",
+   "outfit": "bikini",
+   "set": {
+    "bottom": "arcj_shorts"
+   }
+  },
+  {
+   "who": "elin",
+   "raw": "c_elin",
+   "outfit": "sundress",
+   "set": {
+    "bottom": "arcj_shorts"
+   }
+  },
+  {
+   "who": "nina",
+   "raw": "c_nina",
+   "outfit": "bikini",
+   "set": {
+    "bottom": "btm_shorts"
+   }
+  },
+  {
+   "who": "nina",
+   "raw": "c_nina",
+   "outfit": "sundress",
+   "set": {
+    "bottom": "btm_shorts"
+   }
+  },
+  {
+   "who": "kaia",
+   "raw": "c_kaia",
+   "outfit": "bikini",
+   "set": {
+    "bottom": "arcj_shorts"
+   }
+  },
+  {
+   "who": "kaia",
+   "raw": "c_kaia",
+   "outfit": "sundress",
+   "set": {
+    "bottom": "arcj_shorts"
+   }
+  },
+  {
+   "who": "lena",
+   "raw": "c_lena",
+   "outfit": "bikini",
+   "set": {
+    "bottom": "arcj_shorts"
+   }
+  },
+  {
+   "who": "tessa",
+   "raw": "c_tessa",
+   "outfit": "bikini",
+   "set": {
+    "bottom": "btm_shorts"
+   }
+  },
+  {
+   "who": "jurgen",
+   "raw": "c_jurgen",
+   "outfit": "medic"
+  },
+  {
+   "who": "vivian",
+   "raw": "c_vivian",
+   "outfit": "medic"
+  },
+  {
+   "who": "etta",
+   "raw": "c_etta2",
+   "outfit": "medic"
+  },
+  {
+   "who": "orlando",
+   "raw": "c_orlando",
+   "outfit": "worker"
+  },
+  {
+   "who": "victor",
+   "raw": "c_victor",
+   "outfit": "worker"
+  },
+  {
+   "who": "walter",
+   "raw": "c_walter",
+   "outfit": "police",
+   "set": {
+    "bottom": "cargopants"
+   }
+  },
+  {
+   "who": "orlando",
+   "raw": "c_orlando",
+   "outfit": "police",
+   "set": {
+    "bottom": "khaosmdf503"
+   }
+  },
+  {
+   "who": "grace",
+   "raw": "c_grace",
+   "outfit": "police",
+   "set": {
+    "bottom": "khaosmdf503"
+   }
+  }
  ]
 }

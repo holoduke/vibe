@@ -1446,7 +1446,8 @@ def main():
             a, b = sew_pairs[k]
             log(f"  SEAM NOT CLOSED: {sn}: {g_ * 100:.1f} cm open at {np.round(X[a], 3).tolist()} - {np.round(X[b], 3).tolist()} (placed {np.round(P3[a], 3).tolist()} - {np.round(P3[b], 3).tolist()})")
     assert np.isfinite(X).all(), "the simulation blew up"
-    assert np.abs(X[vi] - P3[vi]).max() > 1e-6, "the simulation did not run (two vertices in one place?)"
+    # (2026-12-09, agent cast2: a garment that is pinned whole - a bandeau, a swimsuit's band - has nothing to simulate)
+    assert pin[vi].all() or np.abs(X[vi] - P3[vi]).max() > 1e-6, "the simulation did not run (two vertices in one place?)"
     t_sim = time.time() - t_sim
 
     # ---- finish: weld the seams

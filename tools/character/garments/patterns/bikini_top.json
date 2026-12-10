@@ -1,0 +1,59 @@
+{
+ "name": "bikini_top",
+ "about": "A bandeau bikini top (2026-12-09, agent cast2): one stretch band round the bust, pinned (it does not move: a swimsuit's fabric lies on the body), its ends sewn at the back. Laid round the body's own outline - over the bust and straight across between the breasts, as a bandeau is. A cord across its middle front (patch) makes the gathered knot. y is the height above the floor (cm); x runs round the chest from the back (-) over the front (0) to the back (+).",
+ "kind": "top",
+ "palette": "swim",
+ "fabric": {
+  "res": 1.0,
+  "mass": 0.12,
+  "tension": 80,
+  "shear": 25,
+  "bending": 0.6,
+  "frames": 30,
+  "sew_frames": 40,
+  "self": false,
+  "gap_mm": 3,
+  "thick_mm": 1.5,
+  "sew_force": 2.0,
+  "air": 3.0,
+  "friction": 6.0
+ },
+ "weight_smooth": 4,
+ "lods": [1600, 600, 200],
+ "vars": [
+  ["bl", "chest + 1"],
+  ["y_lo", "z_chest - 7.5"],
+  ["y_hi", "z_chest + 5.0"],
+  ["kw", "3.2"]
+ ],
+ "panels": [
+  {"name": "band", "pin": true, "place": {"wrap": "torso", "centre": 0, "circ": "bl", "margin": 0.3, "env": "body"},
+   "outline": [
+    {"p": ["-bl / 2", "y_lo"], "edge": "bot", "hem": 0.8},
+    {"p": ["bl / 2", "y_lo"], "edge": "end_p"},
+    {"p": ["bl / 2", "y_hi"], "edge": "top", "hem": 0.8},
+    {"p": ["-bl / 2", "y_hi"], "edge": "end_m"}
+   ]},
+  {"name": "knot", "on": ["band"], "lift": 0.35,
+   "about": "The gathered middle: a short wrap round the band between the breasts.",
+   "outline": [
+    {"p": ["-kw / 2", "y_lo - 0.3"], "edge": "a"},
+    {"p": ["kw / 2", "y_lo - 0.3"], "edge": "b"},
+    {"p": ["kw / 2 - 0.4", "y_hi + 0.3"], "edge": "c"},
+    {"p": ["-kw / 2 + 0.4", "y_hi + 0.3"], "edge": "d"}
+   ]}
+ ],
+ "seams": [
+  ["band.end_p", "band.end_m"]
+ ],
+ "print": {
+  "kind": "linen",
+  "seed": 11,
+  "slub": 0.15,
+  "rough": 0.45,
+  "bump": 0.05,
+  "overlays": [
+   {"panel": "knot", "type": "band", "from": ["-kw / 2", "y_lo - 0.3"], "to": ["kw / 2", "y_hi + 0.3"], "shade": 0.88}
+  ]
+ }
+}
