@@ -41,6 +41,7 @@ constexpr float kHideMin = 1.2f, kHideMax = 2.4f;  // s down in cover between pe
 constexpr float kPeekMin = 1.8f, kPeekMax = 3.0f;  // s up, firing
 constexpr float kCoverStay = 9.0f;                 // s in one cover before he moves to another (+ up to 4 s)
 constexpr float kLostS = 3.0f;                     // s unseen while he fights before he goes after him
+constexpr float kFlankedS = 2.0f;                  // s in a cover before "flanked" moves him on
 constexpr float kSearchS = 20.0f, kSearchR = 10.0f;
 constexpr float kFlankChance = 0.35f;
 constexpr float kSuppressHit = 0.35f, kSuppressDecay = 0.25f, kSuppressDown = 0.7f;
@@ -196,9 +197,11 @@ struct Brain {
             break;
         case State::Fire: {
             const bool covered_here = in_cover(s.me);
-            if (!s.sees && unseen > kLostS) { enter(State::Chase); return tick_again(s, o); }
+            // (just there: he looks before he gives up on him - 2026-12-10, the gate's guards came to cover with the player unseen
+            //  for 3 s on the run and chased on at once, cover to cover, never firing)
+            if (!s.sees && unseen > kLostS && t > kLostS) { enter(State::Chase); return tick_again(s, o); }
             if (s.sees && dist > s.range * 0.95f) { enter(State::Chase); return tick_again(s, o); }
-            if (covered_here && !s.covered) { reposition(); return tick_again(s, o); }      // (flanked)
+            if (covered_here && !s.covered && t > kFlankedS) { reposition(); return tick_again(s, o); }      // (flanked - and not the moment he gets there: an officer moved every 0.4 s, 2026-12-10)
             if (covered_here && t > kCoverStay + 4.0f * (float(rng & 255u) / 255.0f)) { reposition(); return tick_again(s, o); }
             if (!covered_here && t > 5.0f) { take_cover(); return tick_again(s, o); }      // (in the open: look for cover again)
             if (covered_here) {

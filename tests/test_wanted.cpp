@@ -375,7 +375,8 @@ TEST_CASE("fight: under fire he stays down longer and aims worse; flanked he mov
     cb::Brain b;
     b.tick(sense(c.pos, foe, true), 0.1f); b.cover(&c); b.tick(sense(c.pos, foe, true), 0.0f);
     cb::Sense s = sense(c.pos, foe, true); s.covered = false;
-    const cb::Order o = b.tick(s, 0.1f);
+    cb::Order o = b.tick(s, 0.1f);
+    for (int i = 0; i < 40 && o.st == cb::State::Fire; ++i) o = b.tick(s, 0.1f);      // (after kFlankedS in it)
     CHECK(o.st == cb::State::Reposition);
     CHECK(o.want_cover);
     REQUIRE(b.avoid() != nullptr);
@@ -418,4 +419,27 @@ TEST_CASE("fight: only a cover he can see the threat from when up; none - he fig
     o = b.tick(sense(me, foe, true), 0.016f);
     CHECK(o.st == cb::State::Fire);
     CHECK(o.may_fire);
+}
+
+TEST_CASE("fight: come to cover with the target unseen on the run, he looks before he chases; flanked only after a while", "[fight]") {
+    const glm::vec3 me(0.0f), foe(0.0f, 0.0f, -30.0f);
+    cb::Brain b;
+    cb::Order o = b.tick(sense(me, foe, true), 0.016f);
+    REQUIRE(o.want_cover);
+    npc::CoverPoint c; c.pos = glm::vec3(0.0f, 0.0f, -4.0f); c.normal = glm::vec3(0.0f, 0.0f, -1.0f); c.low = true;
+    b.cover(&c);
+    // he runs there 5 s without seeing him
+    glm::vec3 at = me;
+    for (int i = 0; i < 300; ++i) { at = glm::mix(me, c.pos, float(i) / 299.0f); o = b.tick(sense(at, foe, false), 1.0f / 60.0f); }
+    o = b.tick(sense(c.pos, foe, false), 1.0f / 60.0f);
+    CHECK(o.st == cb::State::Fire);                              // (there: he looks - not off on a chase at once)
+    for (int i = 0; i < 10; ++i) o = b.tick(sense(c.pos, foe, true), 1.0f / 60.0f);
+    CHECK(o.st == cb::State::Fire);
+    // his cover no longer between them: not at once ...
+    cb::Sense s = sense(c.pos, foe, true); s.covered = false;
+    o = b.tick(s, 1.0f / 60.0f);
+    CHECK(o.st == cb::State::Fire);
+    // ... after kFlankedS in it
+    for (int i = 0; i < 120 && o.st == cb::State::Fire; ++i) o = b.tick(s, 1.0f / 60.0f);
+    CHECK(o.st != cb::State::Fire);
 }
