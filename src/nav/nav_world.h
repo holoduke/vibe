@@ -51,6 +51,7 @@ struct Stats {
     int world_tiles = 0, package_meshes = 0, package_tiles = 0, obstacles = 0, wanted = 0;
     int tiles_built = 0; float tile_ms_mean = 0.0f, tile_ms_max = 0.0f;
     int paths = 0, paths_unmeshed = 0, paths_partial = 0;
+    int cover_mesh = 0, cover_fallback = 0;    // cover_candidates answered from the navmesh's cover / by the fallback (game thread, since the start)
     float path_us_mean = 0.0f;
     float busy = 0.0f;                         // the nav thread's share of the last second spent working (0..1)
     size_t bytes = 0;                          // the meshes' tiles and cover
@@ -184,6 +185,7 @@ private:
 
     // ---- the game thread's own
     npc::NavQuery* fallback_ = nullptr;
+    int cover_mesh_n_ = 0, cover_fb_n_ = 0;
     uint32_t next_id_ = 1;
     std::unordered_map<uint32_t, uint32_t> to_fallback_;      // our request -> the fallback's
     std::unordered_set<int64_t> handed_game_;

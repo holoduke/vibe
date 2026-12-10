@@ -11080,21 +11080,56 @@ asked of a thread of its own and answered a frame or more later; the game thread
 - *Who walks by it:* the fight (`people/wanted_world.cpp`: paths, cover, the line to the cover) and the SHOPPING CENTRE's
   people (`npc::World::set_nav` / `nav_site("pkg:mall/mall.nav")`: a `GoNode` walk - to a seat, a spot, a node - asks a
   path to where it ends, the walker stands for the step or two the answer takes, follows its corners with its own
-  steering (round people and cars), asks again after 4 s held up; no answer in a second, or no way: the graph). The
-  other sites: one line each (`nav_site(<their nav>)`) once their packages have bakes; the station and the beach are
-  not packages with sidecars of boxes yet - the world's runtime tiles cover them when a player is near.
+  steering (round people and cars), asks again after 4 s held up; no answer in a second, or no way: the graph).
+  ROUND 2: EVERY SITE's people do so (nav_glue.cpp kSiteNavs: the station, the beach, office, launch pad and gate,
+  airfield, quarry, depot, Shoreside, power station, viewpoint, mall); a path that ends short of its place (the sea for a
+  swimmer, a seat inside a booth) takes the last steps straight, as the graph did.
+- *Which mesh answers* (`NavWorld::solve`): both ends on one package's mesh and a whole way on it: the package's. Else,
+  where the WORLD's mesh has tiles at both ends, one path of it (its tiles hold the packages' colliders too): a walker
+  crosses a package's edge on one path, and a package's islands are joined (the beach's bake has its decks, not the sand
+  between them). Else the package legs and the world's leg between them, as in round 1.
+- *Crowd avoidance* (round 2, `npc/avoid.h`, `npc_people.cpp crowd_pick / crowd_avoid`): the 64 people nearest to a
+  player (on foot, within 120 m; picked again every 8 steps of the NPC world) choose their velocity by sampled reciprocal
+  velocities among their ten nearest neighbours (26 candidates; scored by the wanted and the current velocity, the time to
+  touch somebody within 2.2 s, passing on the right) - what DetourCrowd's avoidance does, as a plain function, on the game
+  thread with no navmesh lock. Everybody else keeps `steer_clear`'s push; `keep_apart` stays the hard rule for all.
+- *Doors* (round 2, `nav/nav_doors.h`): a world door (`npc/door.h`, `srv_world().doors`) within 150 m that stands shut
+  and that people do not open as they come (not automatic, not `kNpcOpens`) is an obstacle over its doorway; a locked one
+  always; an open one is none. A players' car's front door that stands open is an obstacle beside the car (its leaf).
+- *The bakes line up* (round 2): once a package's mesh is in, the tops of its 40 widest colliders - where the game put
+  them in the chart - are looked for on its mesh (`NavWorld::nearest_on_package`); the log says how many were found.
 - *Host-authoritative:* the host (or a game alone) runs it; a client has no NPC to walk and builds nothing.
-- *A new place package:* run `vibe_navbake <folder>` after the script that makes it, then `vibe_placepack --index`.
+- *A new place package:* run `vibe_navbake <folder>` after the script that makes it, then `vibe_placepack --index`. Every package is baked
+  since round 2 (designs on plots too: Shoreside's houses); `places.index` is not tracked - each tree writes its own.
 
 **Hooks:** `VIBE_NAV_DEBUG=1` draws the mesh round the player (outline yellow, inner edges dim blue, cover points low green
 / high blue with the way to their cover, the latest paths magenta, the obstacles' footprints red, a line of numbers) and
 logs every tile's build; `VIBE_LOG_NAV=1` the log alone (and every 10 s: the game thread's cost, the nav thread's load,
-tiles, obstacles, paths, memory, the NPC walks by the mesh); `VIBE_NO_NAV=1` none of it.
+tiles, obstacles, paths, memory, the NPC walks by the mesh, the crowd's walkers and cost, cover asked of the mesh and of the
+fallback); `VIBE_NO_NAV=1` none of it. The debug view is DEPTH-TESTED since round 2 (a line whose ends a ray of the
+physics' solids from the eye reaches; cached, 2500 new rays a frame); `VIBE_NAV_DEBUG=xray` draws through everything.
+`VIBE_NAV_TOUR=<frame>,<x>,<z>,<yaw>;...` puts the player at each place at its frame (one test run, several places).
 
 **Tests** (`tests/test_nav.cpp`, tag `[nav]`): a tile of a small level and its cover (low behind a low wall, high only at
 the wall's end), a path round a wall and the ray through it refused, a parked car that closes a gap and opens it again,
 two crowd agents that pass each other, a bake written, read back and placed by a turned frame, the thread building the
 tiles round a player and answering 50 paths (what asking costs the asking thread), the fallback where no tile is.
+Round 2: a shut door closes its doorway and an open one does not (doors people open never do, locked ones always); a
+path from the floor onto a package's deck and from deck to deck (the world's mesh joins the bake's islands); crowd
+avoidance - two who meet head on pass (0.71 m apart at the closest, radii 0.68), eight who cross a ring all get through
+(0.82 m), 0.1 - 0.7 us a velocity.
+
+**Measured, round 2** (2026-12-10, RTX 4080 PC, 1280 x 720, at the beach bar at 14:00, `VIBE_NAV_DEBUG=1`; pictures
+`build/trshot/nav2_beach_bar.png`, `nav2_beach_deck.png`):
+- the 14 new bakes: 4 - 659 KB on disk (the power station's 202 tiles the most), 3 - 96 ms each to bake; all 15 packages'
+  meshes read and put in at the start in 0.6 - 76 ms each on the nav thread, 2.5 MB with the world's tiles;
+- they line up: of the tops of each package's widest colliders, 25 - 40 of 40 on its mesh, 0.02 - 0.12 m above them
+  (the misses: tops under furniture or too high to stand on - the launch site, the power station, the quarry);
+- crowd avoidance: 31 walkers in the crowd, 4 - 12 us a step of the NPC world for all of them (0.5 - 0.8 us a velocity);
+- the game thread's nav: 0.05 - 0.08 ms a frame (worst 0.33); the nav thread 1 - 2 % busy; 56 walks by the mesh in two
+  minutes, none late, 12 by the graph (no mesh at their ends);
+- NOT SEEN in that run: the station and the guard's fight - VIBE_TEST_HOLD pinned the player at the beach, so the tour
+  never left it (fixed: the hold is off with VIBE_NAV_TOUR). Cover from the mesh in a fight: only the round-1 run.
 
 **Measured** (2026-12-10, RTX 4080 PC, 1280 x 720, the mall and the open land west of it, `VIBE_NAV_DEBUG=1`; pictures
 `build/trshot/nav_mall_shops.png`, `nav_mall_atrium.png`, `nav_carpark_obstacles.png`, `nav_open_ground_road.png`):

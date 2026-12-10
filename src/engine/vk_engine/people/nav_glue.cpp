@@ -106,6 +106,19 @@ void VulkanEngine::nav_tick(float dt) {
         log::infof("[nav] the navmesh thread is running (tiles %.0f m, voxels %.2f x %.2f m, walker %.2f m round)", double(nav::kTile), double(nav::kCs), double(nav::kCh), double(nav::kAgentRadius));
     }
     nav::NavWorld& W = *G.w;
+    // VIBE_NAV_TOUR=<frame>,<x>,<z>,<yaw>;... (a test run: the player put at each place at its frame - one run that looks at
+    // several places: the beach bar's crowd, the station, a fight) - the camera's hold (VIBE_TEST_HOLD) is off with it: it pinned
+    // the player where he began (game_loop_test.cpp)
+    if (static const char* tour = std::getenv("VIBE_NAV_TOUR"); tour) {
+        for (const char* q = tour; q && *q; q = std::strchr(q, ';'), q = q ? q + 1 : q) {
+            int at = 0; float x = 0.0f, z = 0.0f, yaw = 0.0f;
+            if (std::sscanf(q, "%d,%f,%f,%f", &at, &x, &z, &yaw) < 3 || int(frame_number_) != at) continue;
+            if (jeep_driving() || jeep_ride_ >= 0) jeep_use(true);
+            player_.position = glm::vec3(x, car_ground(x, z) + game::Player::kHalfExtents.y + 0.15f, z);
+            player_.velocity = glm::vec3(0.0f); prev_player_position_ = player_.position; player_.yaw = yaw; player_.pitch = -0.12f;
+            log::infof("[nav] tour: the player put at (%.0f, %.1f, %.0f) at frame %d", double(x), double(player_.position.y), double(z), at);
+        }
+    }
     // the fallback: the physics' rays and the standing cars (what the fight had before)
     G.fb.phys = physics_.get(); G.fb.views = &npc_views_;
     if (!G.fb.ground) G.fb.ground = [this](float x, float z) { return car_ground(x, z); };
@@ -317,10 +330,10 @@ void VulkanEngine::nav_tick(float dt) {
             npc::World::NavCount nc;
             if (npc_) nc = npc_->nav_count();
             log::infof("[nav] game thread %.3f ms a frame (worst %.3f); nav thread busy %.1f %%; world tiles %d (built %d, %.1f ms mean, %.1f worst), packages %d (%d tiles), "
-                       "obstacles %d, paths %d (%.0f us mean, %d without a mesh, %d partial), %.1f MB; colliders looked at %zu; NPC walks by the mesh %d (no way %d, late %d, walking now %d); crowd %d walkers, %.1f us a step of the NPC world (%d velocities picked)",
+                       "obstacles %d, paths %d (%.0f us mean, %d without a mesh, %d partial), %.1f MB; colliders looked at %zu; NPC walks by the mesh %d (no way %d, late %d, walking now %d); crowd %d walkers, %.1f us a step of the NPC world (%d velocities picked); cover asked %d times of the mesh, %d of the fallback",
                        G.us_sum / 1000.0 / G.frames, G.us_max / 1000.0, double(s.busy) * 100.0, s.world_tiles, s.tiles_built, double(s.tile_ms_mean), double(s.tile_ms_max),
                        s.package_meshes, s.package_tiles, s.obstacles, s.paths, double(s.path_us_mean), s.paths_unmeshed, s.paths_partial, double(s.bytes) / 1048576.0,
-                       G.aabbs_seen, nc.paths, nc.no_way, nc.late, nc.walking, nc.crowd, double(nc.crowd_us), nc.crowd_calls);
+                       G.aabbs_seen, nc.paths, nc.no_way, nc.late, nc.walking, nc.crowd, double(nc.crowd_us), nc.crowd_calls, s.cover_mesh, s.cover_fallback);
         }
         G.us_sum = 0.0; G.us_max = 0.0; G.frames = 0;
     }

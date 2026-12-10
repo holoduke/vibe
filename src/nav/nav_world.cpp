@@ -185,7 +185,7 @@ bool NavWorld::line_clear(glm::vec3 a, glm::vec3 b) {
 }
 
 void NavWorld::cover_candidates(glm::vec3 c, float radius, std::vector<npc::CoverPoint>& out) {
-    if (!has_mesh_at(c)) { if (fallback_) fallback_->cover_candidates(c, radius, out); return; }
+    if (!has_mesh_at(c)) { ++cover_fb_n_; if (fallback_) fallback_->cover_candidates(c, radius, out); return; }
     std::shared_ptr<const std::vector<npc::CoverPoint>> cv;
     { std::lock_guard<std::mutex> lk(out_m_); cv = cover_; }
     const size_t n0 = out.size();
@@ -211,6 +211,7 @@ void NavWorld::cover_candidates(glm::vec3 c, float radius, std::vector<npc::Cove
             out.push_back(p);
         }
     }
+    if (out.size() == n0) ++cover_fb_n_; else ++cover_mesh_n_;
     if (out.size() == n0 && fallback_) fallback_->cover_candidates(c, radius, out);
 }
 
@@ -221,7 +222,7 @@ bool NavWorld::has_mesh_at(glm::vec3 p) const {
     return false;
 }
 
-Stats NavWorld::stats() const { std::lock_guard<std::mutex> lk(out_m_); return stats_; }
+Stats NavWorld::stats() const { std::lock_guard<std::mutex> lk(out_m_); Stats s = stats_; s.cover_mesh = cover_mesh_n_; s.cover_fallback = cover_fb_n_; return s; }
 std::vector<std::string> NavWorld::take_log() { std::lock_guard<std::mutex> lk(out_m_); std::vector<std::string> v; v.swap(log_); return v; }
 void NavWorld::set_debug(bool on, glm::vec3 eye, float radius) { std::lock_guard<std::mutex> lk(inbox_m_); dbg_on_ = on; dbg_eye_ = eye; dbg_r_ = radius; }
 bool NavWorld::debug(DebugView& out) const {
