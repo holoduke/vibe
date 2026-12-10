@@ -46,7 +46,7 @@ TEST_CASE("minigame: the level's file reads; a line not understood is refused wi
     REQUIRE(!defs.empty());
     const minigame::Def& d = defs[0];
     CHECK(d.kind == "race");
-    CHECK(d.laps == 3);
+    CHECK(d.laps == 1);
     CHECK(d.countdown == 5.0f);
     CHECK(d.radius >= 2.0f);
     CHECK(d.prize[0] > d.prize[1]);

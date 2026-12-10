@@ -10,4 +10,4 @@
 # track's - the four cars on its grid, three AI drivers, the pit crew that puts the cars back).
 
 # THE DIRT TRACK'S RACE: the circle beside the starting grid, on the paddock's side (east) of the start straight.
-minigame dirt_race "Dirt Track Race" kind race place track_grid offset 11.5 5.5 radius 2.6 laps 3 countdown 5 prize 500 200 75 0 leave 60 grace 10 note "Get in a car to race"
+minigame dirt_race "Dirt Track Race" kind race place track_grid offset 11.5 5.5 radius 2.6 laps 1 countdown 5 prize 500 200 75 0 leave 60 grace 10 note "Get in a car to race"
