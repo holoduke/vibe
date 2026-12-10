@@ -898,8 +898,13 @@
                 float ml   = max(dot(mean, vec3(0.299, 0.587, 0.114)), 1e-3);
                 vec2  ra   = vec2(muv.x * 0.799 - muv.y * 0.602, muv.x * 0.602 + muv.y * 0.799) * 0.137;
                 vec2  rb   = vec2(muv.x * 0.326 + muv.y * 0.945, -muv.x * 0.945 + muv.y * 0.326) * 0.0291 + 0.37;
-                float pa   = dot(textureGrad(u_albedo[ai], ra, du1 * 0.137, du2 * 0.137).rgb, vec3(0.299, 0.587, 0.114)) / ml;
-                float pb   = dot(textureLod(u_albedo[ai], rb, 2.0).rgb, vec3(0.299, 0.587, 0.114)) / ml;
+                // (2026-12-10, the service station's retaining wall: slot 28 is BOARD-MARKED concrete, and its two enlarged
+                //  copies were read sharp - the boards' joints and grain 7 and 34 times their size, turned 37 and 71
+                //  degrees: planks three metres wide lying aslant over the wall, streaks metres long. Its copies are
+                //  read from levels where a board is under a texel: the slow patches are left, the boards are not.)
+                bool  boards = ai == 28;
+                float pa   = dot((boards ? textureLod(u_albedo[ai], ra, 7.0) : textureGrad(u_albedo[ai], ra, du1 * 0.137, du2 * 0.137)).rgb, vec3(0.299, 0.587, 0.114)) / ml;
+                float pb   = dot(textureLod(u_albedo[ai], rb, boards ? 6.0 : 2.0).rgb, vec3(0.299, 0.587, 0.114)) / ml;
                 float patch_ = clamp(mix(1.0, pa, 0.75) * mix(1.0, pb, 0.9), 0.72, 1.3);
                 vec3  plain = mean * vColor * mesh_pom_shade;
                 albedo = mix(albedo, plain, far) * mix(1.0, patch_, 0.35 + 0.65 * far);
