@@ -277,6 +277,7 @@ void signs_make(float wl, const std::function<float(float, float)>& drawn) {
         return true;
     };
     in.points["bus_stop"] = bus_stop_hints(wl);
+    for (const highway::BusPlace& b : highway::bus_places()) in.points["bus_stop"].push_back(b.at);      // (the packages' stops: place_roads.h `busstop`)
     for (const highway::Junction& jn : highway::junctions()) if (jn.on && jn.kind == highway::Junction::kBay) in.points["bus_bay"].push_back(jn.j);      // (its paving reaches further: no sign's foot along it)
     // (a bridge: at the point, or within two points of it either way - the foot stands 7 m to the side)
     in.on_span = [&in](int r, int i) {
@@ -460,7 +461,7 @@ void make_stations(glm::vec3 base, float wl) {
             const glm::vec2 r = glm::vec2(g_st[i].p.x, g_st[i].p.z) - jn.j;
             const float d2 = glm::dot(r, r);
             if (d2 < bd) { bd = d2; jn_station = int(i); }
-            if (std::abs(glm::dot(r, jn.w)) < 12.0f && std::abs(glm::dot(r, side)) < highway::kPaved * jn.k + highway::kJnFlare + 2.5f)
+            if (std::abs(glm::dot(r, jn.w)) < 12.0f && std::abs(glm::dot(r, side)) < highway::kPaved * jn.k + std::max(highway::kJnFlare, jn.flare) + 2.5f)
                 g_mouth[i] |= glm::dot(glm::vec2(g_st[i].sea.x, g_st[i].sea.z), jn.w) > 0.0f ? 2 : 1;
         }
         if (jn.kind == highway::Junction::kDirtMouth || jn.kind == highway::Junction::kSideMouth) continue;  // (a dirt road's mouth: no post or rail across it, as above - and no stop sign of its own; a side road's on another highway: its sign is the road signs')

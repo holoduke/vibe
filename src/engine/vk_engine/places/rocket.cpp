@@ -962,6 +962,31 @@ void VulkanEngine::bus_place(const std::vector<npc::View>& views, float dt) {
             world_.aabbs.push_back({ kerb + right * 2.0f - glm::vec3(2.1f, 0.0f, 2.1f) * 0.0f - glm::vec3(0.6f, 0.0f, 0.6f), kerb + right * 2.0f + glm::vec3(0.6f, 2.4f, 0.6f) });
             log::infof("[bus] stop %d at (%.0f, %.1f, %.0f)", i, kerb.x, kerb.y, kerb.z);
         }
+        // ... and the stops of the packages' bus places (highway::bus_places - a roads file's `busstop`) that the NPC world
+        // does not serve (yet): the same model at the same rule's kerb (npc.cpp: 12 m before the place as each bus comes,
+        // 5.3 m right of the centre line, a bay's depth further with a lay-by), so the stop stands there either way.
+        const size_t served = stop_inst_.size();
+        for (const highway::BusPlace& P : highway::bus_places()) {
+            float d = 0.0f, h = 0.0f, s = 0.0f; int li = -1;
+            if (!highway::nearest(P.at.x, P.at.y, 6.0f, d, h, s, li) || li != P.line) continue;
+            for (float dir : { 1.0f, -1.0f }) {
+                glm::vec3 p; glm::vec2 dv;
+                if (!highway::point_on(P.line, s - highway::kBayStopOff * dir, p, dv)) continue;
+                const glm::vec2 f = dv * dir;
+                glm::vec3 k = p + glm::vec3(-f.y, 0.0f, f.x) * (5.3f + (P.bay ? highway::kBayDepth + 0.2f : 0.0f));
+                bool have = false;
+                for (size_t q = 0; q < served && !have; ++q) have = glm::distance(glm::vec3(stop_inst_[q].front().xf[3]), k) < 10.0f;
+                if (have) continue;
+                k.y = world_ground_height(k.x, k.z, rt_.water_level, 9);
+                const float yw = std::atan2(f.x, -f.y);
+                const glm::vec3 fwd(std::sin(yw), 0.0f, -std::cos(yw)), right(std::cos(yw), 0.0f, std::sin(yw));
+                const glm::mat4 M(glm::vec4(-fwd, 0.0f), glm::vec4(0.0f, 1.0f, 0.0f, 0.0f), glm::vec4(-right, 0.0f), glm::vec4(k, 1.0f));
+                stop_inst_.push_back(stop_proto_);
+                for (CastleMeshGpu& g : stop_inst_.back()) { g.xf = g.xf_prev = M; g.bmin = k - glm::vec3(6.0f); g.bmax = k + glm::vec3(6.0f); }
+                world_.aabbs.push_back({ k + right * 2.0f - glm::vec3(0.6f, 0.0f, 0.6f), k + right * 2.0f + glm::vec3(0.6f, 2.4f, 0.6f) });
+                log::infof("[bus] stop of %s (not served by a bus yet) at (%.0f, %.1f, %.0f), yaw %.3f", P.id.c_str(), k.x, k.y, k.z, yw);
+            }
+        }
     }
     const glm::vec3 eye = player_.eye_position();
     size_t n = 0;

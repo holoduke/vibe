@@ -11,12 +11,19 @@
 //
 //   --water <m>   the water level to bake for (default: the settings' default, 20.9)
 //   --out <file>  where to write (default: assets/world/home.roadnet)
+//   --print       write nothing: every road of today's network as text - `road <id> width <m> points <n>`, then a
+//                 line `<x> <y> <z> <chainage>` a point - and every junction record (`junction <kind> <x> <z> <way x>
+//                 <way z> <width m> <road id>`). For whoever lays something out along a road at his desk (a place's
+//                 model: tools/mall/make_mall.py reads it).
+//   --at <file>   write nothing: the file holds `<x> <z>` a line; prints `<x> <z> <the land's own height> <the ground's
+//                 height with the places' shapes and the roads>` for each
 //   --check       write nothing: say whether the file is a bake of today's inputs and, if so, whether it is today's
 //                 search bit for bit (exit 0 when it is)
 #include "engine/highway.h"
 #include "engine/highway_roadnet.h"
 #include "engine/resource.h"
 #include "engine/log.h"
+#include "engine/terrain.h"
 
 #include <chrono>
 #include <cstdio>
@@ -35,14 +42,44 @@ double ms_since(std::chrono::steady_clock::time_point t) { return std::chrono::d
 int main(int argc, char** argv) {
     float water = highway::roadnet::kWaterLevel;
     std::string out;
-    bool check = false;
+    bool check = false, print = false;
+    std::string at_file;
     for (int i = 1; i < argc; ++i) {
         if (!std::strcmp(argv[i], "--water") && i + 1 < argc) water = std::strtof(argv[++i], nullptr);
         else if (!std::strcmp(argv[i], "--out") && i + 1 < argc) out = argv[++i];
         else if (!std::strcmp(argv[i], "--check")) check = true;
-        else { std::fprintf(stderr, "usage: vibe_roadbake [--check] [--water <m>] [--out <file>]\n"); return 2; }
+        else if (!std::strcmp(argv[i], "--print")) print = true;
+        else if (!std::strcmp(argv[i], "--at") && i + 1 < argc) at_file = argv[++i];
+        else { std::fprintf(stderr, "usage: vibe_roadbake [--check | --print | --at <file>] [--water <m>] [--out <file>]\n"); return 2; }
     }
     if (out.empty()) out = res::where(highway::roadnet::kFile);
+
+    if (print || !at_file.empty()) {
+        highway::roadnet::search(water);
+        if (print) {
+            for (const std::string& id : highway::road_ids()) {
+                const std::vector<glm::vec3>* p = highway::road_points(id);
+                float s0 = 0.0f, s1 = 0.0f;
+                if (!p || p->empty() || !highway::road_range(id, s0, s1)) continue;
+                std::printf("road %s width %.3f points %zu\n", id.c_str(), double(2.0f * highway::kPaved * highway::road_width(id)), p->size());
+                const int line = highway::road_line(id);
+                for (const glm::vec3& q : *p) {
+                    float d = 0.0f, h = 0.0f, s = 0.0f; int li = -1;
+                    // (its chainage there: asked of the road itself - point_on's metres)
+                    if (!(highway::nearest(q.x, q.z, 2.0f, d, h, s, li) && li == line)) s = -1.0f;
+                    std::printf("%.3f %.3f %.3f %.2f\n", double(q.x), double(q.y), double(q.z), double(s));
+                }
+            }
+            for (const highway::Junction& J : highway::junctions())
+                if (J.on) std::printf("junction %d %.3f %.3f %.4f %.4f %.3f %s\n", J.kind, double(J.j.x), double(J.j.y), double(J.w.x), double(J.w.y), double(2.0f * highway::kPaved * J.k), J.line >= 0 ? highway::road_id(J.line).c_str() : "-");
+        }
+        if (!at_file.empty()) {
+            std::ifstream f(at_file);
+            float x = 0.0f, z = 0.0f;
+            while (f >> x >> z) std::printf("%.3f %.3f %.3f %.3f\n", double(x), double(z), double(world_ground_height_natural(x, z, water, 9)), double(world_ground_height(x, z, water, 9)));
+        }
+        return 0;
+    }
 
     if (check) {
         std::ifstream f(out, std::ios::binary);

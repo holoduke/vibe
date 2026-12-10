@@ -22,6 +22,9 @@
 //     chainage <m>               where its metres start. Everything set along a road (lamps, signs, its paint's dashes)
 //                                is placed by its metres: with a number of its own a road keeps what stands along it
 //                                when other packages come and go. Roads are built in the order of their chainage.
+//     mouth <r>                  the corners of its mouth on the road it leaves rounded to <r> metres (4 without: wider for a
+//                                road that lorries and buses turn into; at most what the mouth's record holds - the
+//                                builder says so when it cuts it)
 //     surface asphalt | dirt     dirt: 5.2 m of earth, no asphalt, no paint (a haul road); its mouth is a dirt mouth
 //   A SEARCHED ROAD - its plan is found, not drawn: between the square-off point and each `via` in turn the cheapest way
 //   over the land (40 m stations free to lie 150 m either side; dear where it climbs, in water, in what it must avoid),
@@ -36,6 +39,13 @@
 //                                the surface: at least <m> over the water, smoothed, nowhere steeper than <g>, at
 //                                `arrive`'s height within <m> of it (`again`: set once more after the last smoothing);
 //                                `level`: level from bank to bank where it crosses water
+// A BUS STOP on a road of the level (2026-12-10; highway.cpp makes its lay-bys, highway::bus_places lists it):
+//   busstop <name>
+//     on <road id>               the road it is on (`course`: the buses run there)
+//     at <x> <z>                 the road's point nearest this is the middle of the bus's place: a stop each side of the
+//                                road, each 12 m before it as its bus comes
+//     bay                        with a lay-by either side (a bus bay: highway.h Junction::kBay - it takes a junction record)
+//     dest <x> <y> <z>           where who gets out there walks to
 // No engine types: tests/test_package_levels.cpp.
 
 #include <glm/glm.hpp>
@@ -61,6 +71,7 @@ struct AccessRoad {
     float ease0 = 3.0f, ease1 = 12.0f;
     float chainage = -1.0f;         // < 0: not given (the builder gives it one by its place among the unkeyed)
     bool dirt = false;
+    float mouth = 0.0f;             // its mouth's corner radius (0: the usual, highway::kJnFlare)
     // a searched road
     bool search = false;
     float grade_ref = 0.06f;
@@ -75,8 +86,17 @@ struct AccessRoad {
 };
 
 
-inline bool parse(std::string_view text, std::vector<AccessRoad>& out, std::string* error = nullptr) {
+struct BusStop {
+    std::string name, on = "course";
+    glm::vec2 at{0.0f};
+    glm::vec3 dest{0.0f};
+    bool bay = false, has_at = false, has_dest = false;
+};
+
+inline bool parse(std::string_view text, std::vector<AccessRoad>& out, std::string* error = nullptr, std::vector<BusStop>* stops_out = nullptr) {
     std::vector<AccessRoad> v;
+    std::vector<BusStop> stops;
+    bool in_stop = false;
     std::istringstream in{ std::string(text) };
     std::string line;
     int n = 0;
@@ -87,7 +107,17 @@ inline bool parse(std::string_view text, std::vector<AccessRoad>& out, std::stri
         std::istringstream ls(line);
         std::string kw;
         if (!(ls >> kw)) continue;
-        if (kw == "road") { AccessRoad r; if (!(ls >> r.name)) return fail("road <name>"); v.push_back(r); continue; }
+        if (kw == "road") { AccessRoad r; if (!(ls >> r.name)) return fail("road <name>"); v.push_back(r); in_stop = false; continue; }
+        if (kw == "busstop") { BusStop b; if (!(ls >> b.name)) return fail("busstop <name>"); stops.push_back(b); in_stop = true; continue; }
+        if (in_stop) {
+            BusStop& b = stops.back();
+            if (kw == "on") { if (!(ls >> b.on)) return fail("on <road id>"); }
+            else if (kw == "at") { if (!(ls >> b.at.x >> b.at.y)) return fail("at <x> <z>"); b.has_at = true; }
+            else if (kw == "bay") b.bay = true;
+            else if (kw == "dest") { if (!(ls >> b.dest.x >> b.dest.y >> b.dest.z)) return fail("dest <x> <y> <z>"); b.has_dest = true; }
+            else return fail("`" + kw + "` is not a statement of a bus stop");
+            continue;
+        }
         if (v.empty()) return fail("`" + kw + "` before any `road`");
         AccessRoad& r = v.back();
         if (kw == "width") { if (!(ls >> r.width) || !(r.width >= 2.0f && r.width <= 30.0f)) return fail("width <m> (2 .. 30)"); }
@@ -100,6 +130,7 @@ inline bool parse(std::string_view text, std::vector<AccessRoad>& out, std::stri
         else if (kw == "square") { float v = 0.0f; r.square.clear(); while (ls >> v) r.square.push_back(v); if (r.square.size() < 2 || r.square.size() > 3 || !(r.square[0] > 0.0f) || !(r.square[1] > r.square[0])) return fail("square <m> <m> [<m>], each farther out"); }
         else if (kw == "ease") { if (!(ls >> r.ease0 >> r.ease1) || r.ease0 < 0.0f || !(r.ease1 > r.ease0)) return fail("ease <m0> <m1>"); }
         else if (kw == "chainage") { if (!(ls >> r.chainage) || r.chainage < 0.0f) return fail("chainage <m>"); }
+        else if (kw == "mouth") { if (!(ls >> r.mouth) || !(r.mouth >= 1.0f && r.mouth <= 12.0f)) return fail("mouth <r> (1 .. 12)"); }
         else if (kw == "surface") { std::string s; if (!(ls >> s) || (s != "asphalt" && s != "dirt")) return fail("surface asphalt | dirt"); r.dirt = s == "dirt"; }
         else if (kw == "search") { std::string s; if (!(ls >> s >> r.grade_ref) || s != "grade" || !(r.grade_ref > 0.0f)) return fail("search grade <g>"); r.search = true; }
         else if (kw == "water") { AccessRoad::Water w; if (!(ls >> w.below >> w.cost)) return fail("water <below m> <cost>"); r.water.push_back(w); }
@@ -132,7 +163,9 @@ inline bool parse(std::string_view text, std::vector<AccessRoad>& out, std::stri
         if (!r.search && (!r.water.empty() || !r.avoid.empty())) return fail("road " + r.name + ": `water` and `avoid` are a searched road's (`search grade <g>`)");
         if (r.search && r.via.empty()) return fail("road " + r.name + ": a searched road needs a `via` to search to");
     }
+    for (const BusStop& b : stops) if (!b.has_at) return fail("busstop " + b.name + ": needs `at`");
     out = std::move(v);
+    if (stops_out) *stops_out = std::move(stops);
     return true;
 }
 

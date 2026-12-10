@@ -763,23 +763,28 @@ glm::vec3 g_quarry_T(0.0f);        // where the haul road leaves the highway: th
 glm::vec2 g_quarry_out(0.0f);      // ... and the way it leaves (unit, square off the highway)
 int g_power_road = -1;
 constexpr float kPkgRoadS0 = 170000.0f, kPkgRoadStep = 4000.0f;
-struct PkgRoad { int line; float end_width; std::string id; bool own_mouth; };
+struct PkgRoad { int line; float end_width; std::string id; bool own_mouth; float mouth = 0.0f; };
 std::vector<PkgRoad> g_pkg_roads;
 struct RoadDef { std::string pkg; place_roads::AccessRoad r; };
 std::vector<RoadDef> g_road_defs;
+struct StopDef { std::string pkg; place_roads::BusStop b; };
+std::vector<StopDef> g_stop_defs;          // (the packages' `busstop` blocks: read_road_defs)
+std::vector<BusPlace> g_bus_places;        // (... as built: bus_places)
 void read_road_defs() {
-    g_road_defs.clear(); g_pkg_roads.clear();
+    g_road_defs.clear(); g_pkg_roads.clear(); g_stop_defs.clear(); g_bus_places.clear();
     g_quarry_road = g_power_road = g_shoreside_road = g_depot_road = -1;
     int unkeyed = 0;
     for (const place_package::Record& pk : place_package::records()) {      // (a record holds its roads' text: no package's folder is opened for it)
         if (pk.roads_text.empty()) continue;
         std::vector<place_roads::AccessRoad> roads;
         std::string err;
-        if (!place_roads::parse(pk.roads_text, roads, &err)) { log::warnf("[highway] package %s: its roads file - %s: no road", pk.id.c_str(), err.c_str()); continue; }
+        std::vector<place_roads::BusStop> stops;
+        if (!place_roads::parse(pk.roads_text, roads, &err, &stops)) { log::warnf("[highway] package %s: its roads file - %s: no road", pk.id.c_str(), err.c_str()); continue; }
         for (place_roads::AccessRoad& R : roads) {
             if (R.chainage < 0.0f) R.chainage = kPkgRoadS0 + kPkgRoadStep * float(unkeyed++);
             g_road_defs.push_back({ pk.id, std::move(R) });
         }
+        for (place_roads::BusStop& b : stops) g_stop_defs.push_back({ pk.id, std::move(b) });
     }
     std::stable_sort(g_road_defs.begin(), g_road_defs.end(), [](const RoadDef& a, const RoadDef& b) { return a.r.chainage < b.r.chainage; });
 }
@@ -961,7 +966,7 @@ void build_data_roads(const std::string& parent, float wl) {
         else if (id == "shoreside/access") g_shoreside_road = line;
         else if (id == "works_depot/access") g_depot_road = line;
         else own_mouth = false;
-        g_pkg_roads.push_back({ line, R.end_width, D.pkg, own_mouth });
+        g_pkg_roads.push_back({ line, R.end_width, D.pkg, own_mouth, R.mouth });
         name_road(id, line);
         log::infof("[highway] road %s (%s%s, off `%s`): %.0f m from (%.1f, %.1f, %.1f) to (%.1f, %.1f, %.1f), %.1f %% on average, steepest %.1f %%", id.c_str(), R.dirt ? "dirt" : "asphalt", R.search ? ", searched" : "", parent.c_str(),
                    double(total), double(q.x), double(y0), double(q.y), double(gate.x), double(y1), double(gate.y), double(100.0f * std::abs(y1 - y0) / std::max(total, 1.0f)), double(steep * 100.0f));
@@ -1406,7 +1411,7 @@ float along_noise(float s) {
 // kBuilderVersion: bump it whenever the builder (or the land's formula under it) would make a different road from the
 // same inputs - the shipped bake is then not used until `vibe_roadbake` has written it again (the test
 // [roadbake] "the shipped bake" fails while a bake that claims today's inputs is not today's search).
-constexpr uint32_t kBuilderVersion = 1;
+constexpr uint32_t kBuilderVersion = 2;          // (2: a package road's `mouth` and the packages' bus stops - place_roads.h - are part of the state)
 constexpr uint32_t kBakeMagic = 0x42525656u;          // "VVRB"
 constexpr uint32_t kBakeFormat = 1;
 const char* g_source = "";                             // roadnet::source()
@@ -1466,9 +1471,13 @@ template <typename IO> void walk(IO& io) {
     io.vec(g_south_pts); io.vec(g_south_hs);
     io.v(g_quarry_road); io.v(g_mine_stop); io.flag(g_mine_stop_on); io.flag(g_mine_stop_bay); io.v(g_quarry_T); io.v(g_quarry_out); io.v(g_power_road);
     n = uint32_t(g_pkg_roads.size());
-    if (!io.count(n, 13)) return;
+    if (!io.count(n, 17)) return;
     if (IO::reading) g_pkg_roads.assign(n, PkgRoad{});
-    for (PkgRoad& r : g_pkg_roads) { io.v(r.line); io.v(r.end_width); io.str(r.id); io.flag(r.own_mouth); }
+    for (PkgRoad& r : g_pkg_roads) { io.v(r.line); io.v(r.end_width); io.str(r.id); io.flag(r.own_mouth); io.v(r.mouth); }
+    n = uint32_t(g_bus_places.size());
+    if (!io.count(n, 33)) return;
+    if (IO::reading) g_bus_places.assign(n, BusPlace{});
+    for (BusPlace& b : g_bus_places) { io.str(b.id); io.v(b.line); io.v(b.at); io.flag(b.bay); io.v(b.dest); }
     io.v(g_road_count); io.v(g_track_loop); io.v(g_track_access); io.v(g_track_pit); io.v(g_track_T); io.v(g_track_out);
     io.v(g_hill_track); io.v(g_wl); io.flag(g_pull_on); io.v(g_pull_c); io.v(g_pull_along); io.v(g_pull_out); io.v(g_hill_T); io.v(g_hill_out); io.v(g_hill_km);
 }
@@ -2065,6 +2074,10 @@ static void search_network(float water_level) {
             J.on = true; J.kind = Junction::kSideMouth; J.line = R.line;
             J.w = glm::normalize(p1 - p0); J.j = p0 - J.w * 7.0f;
             J.k = S.k; J.s0 = S.s[0] - 7.0f;
+            if (R.mouth > 0.0f) {       // (its corners' radius: the record's box is 16 m either side of the axis - road_field.glsl rm_jn_surf_in)
+                J.flare = std::min(R.mouth, 14.5f - kPaved * S.k);
+                if (J.flare < R.mouth) log::warnf("[highway] package %s: its road's `mouth %.1f` is cut to %.1f m (a mouth's record holds 14.5 m from the axis)", R.id.c_str(), double(R.mouth), double(J.flare));
+            }
             for (float& h : J.hs) h = S.p[0].y;
             g_jns.push_back(J);
             if (end && !std::getenv("VIBE_NO_ROAD_END")) {
@@ -2077,6 +2090,34 @@ static void search_network(float water_level) {
                 g_jns.push_back(E);
             }
         } else log::warnf("[highway] package %s: no junction record left (kJnMax %d): its road's mouth is the field's alone", R.id.c_str(), kJnMax);
+    }
+    // ... and the packages' bus stops (place_roads.h `busstop`): the place on its road's centre line, and with `bay` a kBay
+    // record as the mine's stop has (the lay-bys either side, their kerbs: highway_furniture.cpp).
+    for (const StopDef& D : g_stop_defs) {
+        int li = -1;
+        for (const NamedRoad& n : g_named) if (n.id == D.b.on) li = n.line;
+        if (D.b.on == "course" && !g_lines.empty()) li = 0;
+        if (li < 0 || g_lines[size_t(li)].p.size() < 8) { log::warnf("[highway] bus stop %s/%s: no road `%s` - no stop", D.pkg.c_str(), D.b.name.c_str(), D.b.on.c_str()); continue; }
+        const std::vector<glm::vec3>& C = g_lines[size_t(li)].p;
+        size_t at = 1; float bd = 1e30f;
+        for (size_t i = 1; i + 1 < C.size(); ++i) { const float d = glm::distance(glm::vec2(C[i].x, C[i].z), D.b.at); if (d < bd) { bd = d; at = i; } }
+        if (bd > 60.0f) { log::warnf("[highway] bus stop %s/%s: `%s` does not pass within 60 m of it - no stop", D.pkg.c_str(), D.b.name.c_str(), D.b.on.c_str()); continue; }
+        BusPlace P;
+        P.id = D.pkg + "/" + D.b.name; P.line = li; P.at = glm::vec2(C[at].x, C[at].z);
+        P.dest = D.b.has_dest ? D.b.dest : glm::vec3(P.at.x, 0.0f, P.at.y);
+        if (D.b.bay && !std::getenv("VIBE_NO_BUS_BAY") && int(g_jns.size()) < kJnMax) {
+            const glm::vec2 f = glm::normalize(glm::vec2(C[at + 1].x - C[at - 1].x, C[at + 1].z - C[at - 1].z));
+            Junction J;
+            J.on = true; J.kind = Junction::kBay; J.line = -1;
+            J.j = P.at; J.w = glm::vec2(-f.y, f.x);
+            J.k = kBayDepth;
+            for (float& h : J.hs) h = 0.0f;
+            J.hs[0] = kBayStopOff; J.hs[1] = -kBayStopOff; J.hs[2] = kBayHalf; J.hs[3] = kBayTaper;
+            g_jns.push_back(J);
+            P.bay = true;
+        }
+        log::infof("[bus] stop %s: on `%s` at (%.0f, %.0f)%s", P.id.c_str(), D.b.on.c_str(), double(P.at.x), double(P.at.y), P.bay ? "; a bay either side" : "; no bay");
+        g_bus_places.push_back(std::move(P));
     }
     log::infof("[highway] %zu of %d junction records in use", g_jns.size(), kJnMax);
     // (the roads by name: what highway::road_line answers - and each road's print, the same number while it is the same road)
@@ -2231,6 +2272,7 @@ bool nearest(float x, float z, float reach, float& d, float& h, float& s) { int 
 bool nearest(float x, float z, float reach, float& d, float& h, float& s, int& line) { return nearest_but(x, z, reach, d, h, s, line, -1); }
 
 const Junction& junction() { return g_jn; }
+const std::vector<BusPlace>& bus_places() { return g_bus_places; }
 const std::vector<Junction>& junctions() { return g_jns; }
 
 // (terrain_rm_noise_road.glsl rm_highway's way out far from every road - the why is there and in highway.h.)
@@ -2281,7 +2323,7 @@ float junction_lane_h(const Junction& J, float u) {
 // (terrain_rm_noise_road.glsl rm_jn_ad - keep in step.)
 float junction_ad(const Junction& J, float u, float v, float xh) {
     // (xh in metres; the road it leaves is J.km wide - a highway 1, the castle lane 0.364 for the hill track's mouth)
-    const float a = xh - kPaved * J.km, b = u > 0.0f ? std::abs(v) - kPaved * J.k : 1e3f, r = kJnFlare;
+    const float a = xh - kPaved * J.km, b = u > 0.0f ? std::abs(v) - kPaved * J.k : 1e3f, r = J.flare > 0.0f ? J.flare : kJnFlare;      // (a package road's `mouth <r>`: place_roads.h)
     // (the two pavings' union with the corner between them rounded to r)
     const float sd = std::max(r, std::min(a, b)) - glm::length(glm::max(glm::vec2(r - a, r - b), glm::vec2(0.0f)));
     // (in the lane's measure where it is the lane's edge, in the highway's by the highway)
@@ -2342,7 +2384,7 @@ float distance(float x, float z) {
         if (J.kind == Junction::kBay || J.kind == Junction::kGap || J.kind == Junction::kEnd) continue;
         const glm::vec2 uv = jn_uv(x, z, J);
         const float ue = J.kind != Junction::kLane ? kJnMouthU : 16.0f;
-        if (uv.x > 0.0f && uv.x < ue && std::abs(uv.y) < 12.0f) r = std::min(r, junction_ad(J, uv.x, uv.y, jn_main_dist(x, z, J)));
+        if (uv.x > 0.0f && uv.x < std::max(ue, kPaved * J.km + J.flare + 2.5f) && std::abs(uv.y) < std::max(12.0f, kPaved * J.k + J.flare + 2.5f)) r = std::min(r, junction_ad(J, uv.x, uv.y, jn_main_dist(x, z, J)));
     }
     return bay_ad(r, bay_widen(x, z));                 // (a bus bay: the paving reaches further out)
 }
@@ -2530,7 +2572,7 @@ bool bake(glm::vec2 center, std::vector<uint8_t>& A, std::vector<uint8_t>& B, gl
             if (nearest_but(J.j.x, J.j.y, kFieldMaxD, d, h, sj, li, J.line) && nearest_but(J.j.x + side.x * 4.0f, J.j.y + side.y * 4.0f, kFieldMaxD, d, h, sv, li, J.line)) dir = sv < sj ? -1.0f : 1.0f;
             o[1].w = sg;
             o[2] = glm::vec4(sj - s_ref, dir, J.s0 - s_ref, 0.0f);
-            o[3] = glm::vec4(J.km, 0.0f, 0.0f, 0.0f);      // ([3].x: the width class of the road it leaves - road_field.glsl rm_jn_km)
+            o[3] = glm::vec4(J.km, J.flare, 0.0f, 0.0f);      // ([3].x: the width class of the road it leaves - road_field.glsl rm_jn_km; [3].y: its corners' radius when it is not the usual 4 m - rm_jn_rr)
         }
     }
     for (int j = 0; j < N; ++j)

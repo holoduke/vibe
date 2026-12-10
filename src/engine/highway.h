@@ -326,6 +326,12 @@ float bay_widen(float x, float z);
 // about (false: none - no haul road, or VIBE_NO_MINE_STOP=1). `bay`: it has a bay (a kBay junction).
 bool  mine_stop(glm::vec2& at, bool* bay = nullptr);
 
+// BUS STOPS FROM DATA (2026-12-10; a place package's roads file, `busstop`: engine/place_roads.h): the middle of the bus's
+// place on the centre line of its road, whether it has lay-bys (a kBay record), where who gets out walks to (y = 0 and
+// x, z of `at` when the file gives none). The stops of a place stand kBayStopOff before `at` as each bus comes, one each side.
+struct BusPlace { std::string id; int line = 0; glm::vec2 at{0.0f}; bool bay = false; glm::vec3 dest{0.0f}; };
+const std::vector<BusPlace>& bus_places();
+
 // The lines themselves (for what is built along them: vk_engine/highway_furniture.cpp). The ROADS only: the race
 // track's lines (kTrackK) follow them in the table and are not counted (track_lines).
 int line_count();

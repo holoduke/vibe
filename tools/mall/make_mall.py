@@ -198,16 +198,19 @@ BAY_W, BAY_L = 2.56, 5.0
 HALF = ((-69.5, -5.5), (5.5, 69.5))
 
 
-def island(x0, y0, x1, y1, trees=0, lamp=None):
-    """A kerbed island with mulch and trees; `lamp`: x positions of lamp masts."""
-    with upto(1): fU('green', x0 + 0.15, y0 + 0.15, x1 - 0.15, y1 - 0.15, 0.17)
-    for (a, b) in (((x0, y0), (x1, y0 + 0.15)), ((x0, y1 - 0.15), (x1, y1)), ((x0, y0), (x0 + 0.15, y1)), ((x1 - 0.15, y0), (x1, y1))):
-        box('kerb@220', (a[0], a[1], TOP - 0.02), (b[0], b[1], 0.20))
-    collide((x0, y0, -0.3), (x1, y1, 0.20))
+def island(x0, y0, x1, y1, trees=0, lamp=None, gap=None):
+    """A kerbed island with mulch and trees; `lamp`: x positions of lamp masts; `gap`: (xa, xb) left open across it (a
+    walkway goes through: two islands, the trees keep their places but for one that would stand in it)."""
+    for (xa, xb) in (((x0, gap[0]), (gap[1], x1)) if gap and x0 < gap[0] and gap[1] < x1 else ((x0, x1),)):
+        with upto(1): fU('green', xa + 0.15, y0 + 0.15, xb - 0.15, y1 - 0.15, 0.17)
+        for (a, b) in (((xa, y0), (xb, y0 + 0.15)), ((xa, y1 - 0.15), (xb, y1)), ((xa, y0), (xa + 0.15, y1)), ((xb - 0.15, y0), (xb, y1))):
+            box('kerb@220', (a[0], a[1], TOP - 0.02), (b[0], b[1], 0.20))
+        collide((xa, y0, -0.3), (xb, y1, 0.20))
     long_x = (x1 - x0) > (y1 - y0)
     for k in range(trees):
         t = (k + 0.5) / trees
         px, py = (x0 + (x1 - x0) * t, (y0 + y1) / 2) if long_x else ((x0 + x1) / 2, y0 + (y1 - y0) * t)
+        if gap and gap[0] - 1.2 < px < gap[1] + 1.2: continue
         plant('tree', px, py, 0.17, 4.6 + 1.6 * RNG.random())
         collide((px - 0.12, py - 0.12, 0), (px + 0.12, py + 0.12, 2.2))
     for lx in (lamp or ()): lamp_mast(lx, (y0 + y1) / 2)
@@ -272,12 +275,16 @@ def car_park():
     for k, (y0, y1) in enumerate(ISL_Y):
         for (x0, x1) in HALF:
             lamps = [x0 + (x1 - x0) * t for t in (0.2, 0.8)] if k in (1, 2) else [x0 + (x1 - x0) * 0.5] if k == 0 else []
-            island(x0 - 2.0 if x0 < 0 else x0 - 2.0, y0, x1 + 2.0, y1, trees=4 if k in (1, 2) else 2, lamp=lamps)
+            island(x0 - 2.0 if x0 < 0 else x0 - 2.0, y0, x1 + 2.0, y1, trees=4 if k in (1, 2) else 2, lamp=lamps, gap=WALK)
     # the islands at the rows' ends
     for (ya, yb) in ((-72.0, -55.5), (-52.75, -36.25), (-33.5, -17.0)):
         for (xa, xb) in ((-71.5, -69.5), (-5.5, -3.5), (3.5, 5.5), (69.5, 71.5)): island(xa, ya + 0.6, xb, yb - 0.6, trees=1 if abs(xa) < 10 else 0)
     # the beds along the building's sides
-    for (xa, xb) in ((BX0 - 9.5, BX0 - 2.5), (BX1 + 2.5, BX1 + 9.5)): island(xa, BY0 - 13.0, xb, BY1 - 6.0, trees=4)
+    for (xa, xb) in ((BX0 - 9.5, BX0 - 2.5), (BX1 + 2.5, BX1 + 9.5)): island(xa, BY0 - (10.5 if xa < 0 else 13.0), xb, BY1 - 6.0, trees=4)
+    # ... and the plaza runs on east to the ring road, where the east gate's crossing lands (2026-12-10: mall_roads.py park_walks)
+    with upto(1): fU('paver', BX0 - 9.5, BY0 - 15.0, BX0 - 2.5, BY0 - 10.5, FL)
+    fS('kerb@220', BX0 - 9.5, BX0 - 2.5, TOP - 0.02, FL, BY0 - 15.0); fW('kerb@220', BY0 - 15.0, BY0 - 10.5, TOP - 0.02, FL, BX0 - 9.5)
+    rec(PAD, BX0 - 9.5, BY0 - 15.0, BX0 - 2.5, BY0 - 10.5, FL)
     # masts at the plot's corners of the front road and along the back
     for (x, y) in ((-66, -10.5), (-33, -10.5), (33, -10.5), (66, -10.5)): lamp_mast(x, y - 4.9)
     for x in (-52, -8, 62): lamp_mast(x, PY - 1.2)
@@ -292,6 +299,7 @@ def car_park():
                     fU('line@150', xx - 0.07, y0, xx + 0.07, y0 + BAY_L, TOP + 0.012)
                 k = 0
                 while k < n:
+                    if WALK[0] - 0.1 < x0 + (k + 0.5) * BAY_W < WALK[1] + 0.1: k += 1; continue      # (the marked walkway: mall_roads.py park_walks)
                     if (ri, hi, k) in shelters:
                         trolley_shelter(x0 + k * BAY_W, y0); k += 2; continue
                     # (the row nearest the doors, by the middle: wide bays with a blue field)
@@ -302,7 +310,7 @@ def car_park():
                     k += 1
         # arrows in the aisles, a crossing to the doors, stop lines
         for ya in (-66.25, -47.0, -27.75):
-            for xa in (-55, -25, 25, 55):
+            for xa in (-55, -25, 25, 44):      # (44: clear of the walkway at 51.6 .. 54.1)
                 z = TOP + 0.012
                 if int(ya) % 2:
                     tri('line@110', (xa + 1.2, ya, z), (xa + 0.2, ya + 0.5, z), (xa + 0.2, ya - 0.5, z)); fU('line@110', xa - 1.4, ya - 0.12, xa + 0.2, ya + 0.12, z)
@@ -316,7 +324,6 @@ def car_park():
     # with its 96 parked cars. 57 now: every other one here, four to an island.)
     for k in range(0, 13, 2):
         for sx in (-1, 1):
-            if sx > 0 and k < 2: continue                # (the gate's corner)
             plant('tree', sx * (PX - 0.9), -PY + 6 + k * 12.3, TOP, 5.2 + 1.8 * RNG.random())
     for k in range(0, 12, 2): plant('tree', -PX + 8 + k * 12.6, PY - 0.9, TOP, 5.5 + 1.5 * RNG.random())
 
@@ -326,7 +333,7 @@ def plaza():
     with part('p'):
         for k in range(47):
             x = -57.5 + k * 2.5
-            if abs(x) < 4.0: continue
+            if abs(x) < 4.0 or WALK[0] - 0.6 < x < WALK[1] + 0.6: continue
             cyl('steel@90', (x, BY0 - 14.5, FL), (x, BY0 - 14.5, FL + 0.9), 0.07, 8)
             collide((x - 0.08, BY0 - 14.58, 0), (x + 0.08, BY0 - 14.42, 1.1))
         for (x, turn) in ((-40, 1), (-28, 1), (-16, 1), (16, 1), (28, 1), (40, 1)):
@@ -567,20 +574,27 @@ def outside():
 # ------------------------------------------------------------------ inside (2026-12-10, agent mall2: a designed galleria and atrium, real shops)
 # The public space, the shops, the anchors, the food court and the cafe are made by tools/mall/mall_inside.py and
 # mall_shops.py, read here into this script's namespace (they use its writers, levels and sets).
-for _f in ('mall_inside.py', 'mall_shops.py'):
+for _f in ('mall_inside.py', 'mall_shops.py', 'mall_roads.py'):
     _p = os.path.join(os.path.dirname(os.path.abspath(__file__)), _f)
     exec(compile(open(_p, encoding='utf-8').read(), _p, 'exec'))
 
 
 # ------------------------------------------------------------------ build all levels
 def build():
-    car_park(); plaza(); pylon(-67.5, -73.0); outside()
+    car_park(); park_walks(); plaza(); pylon(-67.5, -73.0); roads_outside(); outside()
     if LOD == 0: inside()
 
 
+# (the roads' own pass first: it asks for the ground's heights it stands on - mall_roads.py - and what it made without them is thrown away)
+roads_read()
+LOD = 0
+roads_outside()
+heights_read()
+for _l in (G, COL, L, LIN, SH, PAD, TXT, BAYS, NAV, NOG): _l.clear()
 for LOD in (0, 1, 2):
     RNG.seed(5)
     build()
+if _WANT: raise SystemExit('mall_roads.py: %d heights were not asked in the first pass' % len(_WANT))
 LOD = 0
 
 
@@ -631,7 +645,8 @@ with open(os.path.join(OUT, 'mall.col'), 'w') as f:
     f.write('# Kestrel Court (tools/mall/make_mall.py): the plot in the game\'s frame from its origin (x east, y up, z south) -\n')
     f.write('# colliders, lamps, roofs, pads, planting, bays (x y z yaw toward: 0 the far rows, 1 the row by the doors)\n')
     f.write('building %.3f %.3f %.3f %.3f\n' % (-BX1, BY0, -BX0, BY1))
-    f.write('gate %.3f %.3f %.3f\n' % (-PX, TOP, -77.5))
+    f.write('gate %.3f %.3f %.3f\n' % (-GATE_X, TOP, -PY))
+    f.write('gate %.3f %.3f %.3f\n' % (PX, TOP, GATE_E_Y))
     for lo, hi in COL: f.write('box %.3f %.3f %.3f %.3f %.3f %.3f\n' % (-hi[0], lo[2], lo[1], -lo[0], hi[2], hi[1]))
     for p in L: f.write('light %.3f %.3f %.3f\n' % gp(p))
     for p in LIN:
@@ -642,6 +657,7 @@ with open(os.path.join(OUT, 'mall.col'), 'w') as f:
     for (t,) in TXT: f.write(t + '\n')
     for (x, y, nose, toward) in BAYS: f.write('bay %.3f %.3f %.3f %.4f %.2f\n' % (-x, TOP, y, gyaw(0, nose), toward))
     f.write('nograss %.3f %.3f %.3f %.3f\n' % (-PX - 0.4, -PY - 0.4, PX + 0.4, PY + 0.4))       # (no grass through the paving)
+    for (x0, y0, x1, y1) in NOG: f.write('nograss %.3f %.3f %.3f %.3f\n' % (-x1, y0, -x0, y1))       # (... nor through a pavement out in the land: mall_roads.py)
 with open(os.path.join(OUT, 'mall.shelf'), 'w') as f:
     f.write('# Kestrel Court (tools/mall/make_mall.py): its shelves for the goods (vk_engine/places/shop_goods.cpp) - game space from the plot\'s origin:\n')
     f.write('# shelf <kind> <front edge a xyz> <front edge b xyz> <facing x z> <depth> <clear height>\n')

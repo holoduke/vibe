@@ -200,7 +200,7 @@ its local variables and are not self-contained.
 | The streams and small rivers running into the big river (where they run, how wide and deep) | data: `assets/world/home.streams` (one `stream` block each: guide line, widths, depth, bends); laid out by `engine/water_course.cpp build_streams`, GPU twin `shaders/water_course.glsl` ("Streams as data", 2026-12-10) |
 | The AI air traffic: how often what flies, patrol routes (from the sea, along the coast, round the area), groups, the airfield's arrivals and departures | rules: `game/air_traffic.h` (tests `[air]`, `tests/test_air_traffic.cpp`); engine: `vehicles/spacejets.cpp` (the schedule, routes followed in `choose_next`), `places/airfield.cpp airfield_jets_tick` (the movements on the runway); setting "Air traffic" ("Air traffic: a plane once in a while", 2026-12-08) |
 | Aircraft that taxi (parked aircraft that start up, taxi to the hangar / fuel / another stand / the runway, fly a circuit) | sim: `npc/taxi.h/.cpp` (network, ways, steering, reservations, runway token, circuit; `tests/test_taxi.cpp` "[taxi]"); data + paint: `tools/airfield/make_taxi.py` -> `assets/airfield/taxi.net`, `taxi_marks.mesh`; game: `vk_engine/people/taxi_world.cpp` (flights of `JetMode::Taxi`, the shared space, runway busy, lights, hooks `VIBE_*TAXI*`); wheels / exhaust / sound of them: `airfield.cpp airfield_jet_state`, `pilot.cpp pilot_audio_tick` |
-| The shopping centre by the interchange, Kestrel Court (the mall, its shops and signs, the car park, parked cars, the pylon sign; its place, road, levels of detail; since 2026-12-10 its designed galleria and atrium, real shops, products, people) | a place package, `assets/places/mall/` (`place.pkg`: files, levels, materials, parked cars; `mall.places` its ground; `mall.roads` its road; `mall.col`; `mall.shelf` + `mall.kit` its products - `shop_goods.cpp`; `mall.nav` its people - an NPC site; `tex/` its granite and atlas, slots 57 / 58); model: `tools/mall/make_mall.py` (+ `mall_inside.py`, `mall_shops.py`, `mall_geo.py`, `mall_atlas.py`, `make_mall_tex.py`, `make_mall_kit.py`); no code of its own - the loader of every streamed package is `vk_engine/places/package_stream.cpp`; tests `[pkglevels]` - sections "Kestrel Court" and "Places as data: the place package format" |
+| The shopping centre by the interchange, Kestrel Court (the mall, its shops and signs, the car park, parked cars, the pylon sign; its place, road, levels of detail; since 2026-12-10 its designed galleria and atrium, real shops, products, people) | a place package, `assets/places/mall/` (`place.pkg`: files, levels, materials, parked cars; `mall.places` its ground; `mall.roads` its two roads and its bus stop - what stands along them: `tools/mall/mall_roads.py`, section "Kestrel Court's entrances"; `mall.col`; `mall.shelf` + `mall.kit` its products - `shop_goods.cpp`; `mall.nav` its people - an NPC site; `tex/` its granite and atlas, slots 57 / 58); model: `tools/mall/make_mall.py` (+ `mall_inside.py`, `mall_shops.py`, `mall_geo.py`, `mall_atlas.py`, `make_mall_tex.py`, `make_mall_kit.py`); no code of its own - the loader of every streamed package is `vk_engine/places/package_stream.cpp`; tests `[pkglevels]` - sections "Kestrel Court" and "Places as data: the place package format" |
 | A place as data: the package format, the streamed loader, package roads, the per-package hooks | `engine/place_package.h` (the manifest), `engine/package_levels.h` (levels by distance, bays), `engine/place_roads.h`, `vk_engine/places/package_stream.cpp`, `highway.cpp build_package_roads` - section "Places as data: the place package format" |
 | The nuclear power station (cooling towers, reactors, hall, switchyard, fences, the gate's lock; its place, road, steam, guards) | model: `tools/power/make_station.py` (+ `power_lib.py`); place: `engine/power_station.h` + `power_station` in `assets/world/home.places`; engine: `vk_engine/places/power_station.cpp` (materials `kPMats`, streaming, `power_fx`); its road: `highway.cpp build_power_road`; its booms: `gates.cpp`; its people: `assets/power/station.nav` - section "The power station and the power lines" |
 | A power line (where it runs, a new line, a substation); the towers' rule, spans, clearances; how wires are drawn | data: `assets/world/home.powerlines`; rules: `engine/power_line.h` (`parse`, `place`, `Catenary`, `rule_of`; tests `[power]`); towers, yards: `tools/power/make_pylons.py`; engine: `vk_engine/places/power_lines.cpp` (`power_lines_fx`: the ribbons; `kWirePx`, `kWireReach`), `shaders/fx_ribbon.frag` kind 16 |
@@ -9435,7 +9435,7 @@ names are invented.
   and `mall_paving` (40 cm lower under the paving: the plot is paved from edge to edge). The building stands along the
   south edge and looks NORTH over its car park to the coast road and the interchange; the pylon sign stands at the
   north-east corner, toward the highways.
-- **Its road** (`highway.cpp build_mall_road`; `highway::mall_road_line()`): two narrow lanes drawn by the field, as
+- **Its road** (SINCE 2026-12-10 TWO ROADS, `mall/main` and `mall/east`, with pavements, crossings and a bus stop: "Kestrel Court's entrances" below; what follows is the first road, gone now) (`highway.cpp build_mall_road`; `highway::mall_road_line()`): two narrow lanes drawn by the field, as
   every side road - from the coast road's south side at (1209, 1549), 70 m west of the ramp's nose, square off it,
   then up and round to the east through `mall::kRoadVia` (clear of the power line's tower) to the gate at the plot's
   north-west corner, 92 m at 6.8 %. Two junction records: a `kSideMouth` on the coast road and a `kEnd` at the
@@ -9729,6 +9729,99 @@ Data only (`tools/mall/mall_inside.py`, `make_mall_tex.py`, `mall_atlas.py`, `pl
   (`mallfix_before_20`); **they flare the same after** (`mallfix_after_20`) - the cause is not these spots. Open.
 - The galleria's night views measured 0.4 ms MORE after (4.71 -> 5.11) with lighting lower: other passes appear in the
   after run's lines (culling, occlusion) - run to run, not this data; not taken apart.
+
+### Kestrel Court's entrances: two roads, pavements, crossings, a bus stop (2026-12-10, agent "mallroad")
+
+The owner: "The entrance to the shopping mall must be much more serious. Also from the other side as well (direction
+residential town). Including stoplights etc." - then: pavements for pedestrians, zebra crossings, a bus stop on the
+other side. Before: one 6 m road of 92 m at 6.8 % from the coast road at (1209, 1549) to the plot's north-west corner.
+
+**The roads** (`assets/places/mall/mall.roads`, built by the package road builder; ids are stable):
+
+| id | from | leaves at | arrives | width | length, grade | chainage |
+|---|---|---|---|---|---|---|
+| `mall/main` | `course`, south side | (1263.1, 1535.3), heading (0.26, 0.97) | north edge (1290, 70.56, 1604), heading south | 11 m (the coast road's own section) | 68 m, 3.0 % on average, steepest 4.6 %, level for its last 9 m | 170 000 |
+| `mall/east` | `south`, west side | (1504.6, 1668.5), heading (-1.00, -0.06) | east edge (1428, 70.56, 1675.1), heading west | 7 m | 71 m, level (0.1 %) | 174 000 |
+
+- *Why there.* From x = 1080 east both shoulders of the coast road are the interchange's slip lanes (sheets of
+  asphalt 3.7 - 8.3 m from the centre line), and from x = 1275 the ramp to the south highway has left the road: the main
+  mouth is at x = 1263, the last place before the ramp's nose, where the coast road is 4 m higher than at the old mouth
+  (68.5 m against 64.3) - that, and 68 m of road in a long S, is what took the grade from 6.8 % to 3 %. The slip lane
+  that passes the mouth is the junction's deceleration lane. The east road leaves the south highway just south of the
+  interchange, at the bend's apex where the highway runs due south, and passes UNDER the flyover of the ramp from the
+  coast road (deck at 76.5 m over a road at 70.6); it enters the car park in line with the road before the centre's
+  front. Toward Shoreside that is the cleanest link: the depot's road is 260 m further south behind a 78 m knoll,
+  Shoreside's own road 900 m.
+- *The format gained two general things* (`engine/place_roads.h`, tests `[pkglevels]` "a roads file"): `mouth <r>` -
+  the corners of a road's mouth on the road it leaves, rounded to r metres instead of 4 (`Junction::flare` of a
+  `kSideMouth` record, at most 14.5 m less the road's half width: the record's box; `highway.cpp junction_ad` and its
+  twin `road_field.glsl rm_jn_rr` / `rm_jn_ad`, record `[3].y`); and a block `busstop <name>` (`on <road>`, `at <x> <z>`,
+  `bay`, `dest <x> <y> <z>`) - below. `kBuilderVersion` 2. **Junction records: 22 of 32 in use** (19 before: each of
+  the two roads a `kSideMouth` and a `kEnd`, the bus stop a `kBay`; the old road's two are gone).
+- *No ground shapes were added*: both roads' cuttings and fills are the road system's own shelf (the main road cuts
+  1 - 3 m through the rise north of the plot, the east road lies on the land), and they meet the plot's terrace at its
+  level - the slab's edge dives under the ground's asphalt at both gates as at every `kEnd` join (`road_joins`).
+
+**What stands along them is the package's model** - `tools/mall/mall_roads.py`, read by `make_mall.py` as its other
+parts. It does not copy the roads: it ASKS THE ROAD BUILDER, through two new switches of `vibe_roadbake` - `--print`
+(every road's centre line and every junction record as text) and `--at <file>` (the ground's height, roads and places'
+shapes included, at given points). The script runs once without heights to learn which points it stands on, asks for
+them, and builds again. So a road moved in `mall.roads` moves pavements, paint and marks with it: **run order after a
+change to mall.roads: build (`bld.sh <name> --all`), `vibe_roadbake`, Blender `make_mall.py`, `vibe_navbake
+assets/places/mall`.** `$VIBE_ROADBAKE` names the exe, else the newest `build*/vibe_roadbake.exe`.
+  - `pavement(road, s0, s1, side, d0, drops, ...)`: a kerbed pavement 2.4 m wide, 12 cm over the road's edge, lying on
+    the ground across (so a cutting's foot does not come through it), kerb dropped where a crossing lands (with a
+    tactile strip), run down to the paving at a gate; its boxes in the sidecar are what people walk on and what the
+    navmesh is baked from. `zebra`, `paint` (a patch of paint laid on the ground's asphalt, 2.5 cm over it), `arrow`,
+    `street_lamp`, `direction_sign`, `mark`.
+  - `junction_set`: what each entrance gets - pavements, a zebra one car's length back from the public road, the stop
+    line of the way out behind it, an arrow on each lane, and the marks. The ground itself paints each road's edge
+    lines, the main road's centre line and the give-way dashes at the mouths.
+  - *Main entrance*: pavements both sides (the west one goes round the mouth's corner to the coast road's edge), a
+    second zebra on the level stretch before the gate, and before that a kerbed SPLITTER ISLAND in the middle of the
+    road with the entrance sign (a dark slab, the centre's name lit on both faces) and a keep-right post; four lamps,
+    a direction board for the coast road's eastbound traffic, seven trees on the verges.
+  - *East entrance*: a pavement along the south side to the plot, a stub on the north side for the zebra's landing,
+    two lamps, a board for the south highway's southbound traffic, five trees.
+  - *In the car park* (`park_walks`; `make_mall.py`): the old gate at the north-west corner is gone; the ring road
+    joins both gates (no dead end). A MARKED WALKWAY from the main gate's east pavement to the plaza - one column of
+    bays given up (278 bays, were 284), zebras over the ring road and every aisle, a hatched lane between the bays,
+    the islands opened where it passes; the plaza runs on east to the ring road, where a zebra lands from the east
+    road's pavement; give-way bars for who drives out at both gates.
+
+**The bus stop** (`busstop coast` in mall.roads). Opposite the main entrance there is no sound place: the far shoulder
+is the ramp from the south highway coming down on its bank, the near one the exit lane. The stop stands where the slip
+lanes end, at (1036, 1582) on the coast road, 230 m west: a lay-by either side (a `kBay` record - paving, kerbs and
+footways are the road system's, as at the mine's stop), the game's own stop model at each kerb (shelter, bench, pole,
+timetable, lamp: `assets/bus/stop.mesh`), a zebra between the two stops with a stop line either way and kerb ramps, and
+a pavement along the coast road's south side back to the main entrance - behind the slip lane (8.8 m from the centre
+line), then behind the lay-by's footway.
+  - `highway::bus_places()` lists the stops from data (id, the place on the centre line, bay, where who gets out
+    goes); `highway_furniture.cpp` adds them to the signs' `bus_stop` points. `rocket.cpp` stands the stop model at
+    a place the NPC world does not serve, by the NPC world's own rule for the kerb - so it stands there either way.
+  - The stop lies 235 m from the plot, where the package's near model is never drawn (`place.pkg` `level near`): the
+    pavement to it, its lamps, the zebra and the stop lines are in the MID model too (`upto(1)`), and the pavement
+    has `nograss` rectangles in the sidecar (beyond a road's verge the grass is the land's). Both were added after the
+    last picture and are not looked at: in that picture the zebra was missing and grass stood through the pavers.
+  - **No bus stops there yet.** The buses' places are code (`npc_world.cpp set_bus`, `bus_stop_hints`); a fourth place
+    brings seven commuters and so a larger `kMaxAgents` and a new network protocol - left to whoever owns the traffic.
+    To serve it: append `highway::bus_places()` to the stops, dests and bays given to `set_bus`.
+
+**Marks for whoever stands signals and handles crossings** - lines of `mall.col` (plot frame: x east, y up, z south
+from the origin (1350, 70.5, 1685); yaw as everywhere, forward = (sin, ., -cos)); the loaders skip them:
+`mark signal <x> <y> <z> <yaw> <name>` (a pole's foot; yaw: the way the traffic it faces drives, for `:walk` the way
+across), `mark stopline <x> <y> <z> <yaw> <width> <name>` (its middle, the way the traffic drives),
+`mark crossing <x> <y> <z> <yaw> <metres across the road> <width> <name>` (its middle, the way one walks),
+`mark busstop <x> <y> <z> <yaw> <name>` (the kerb's middle, the way the bus drives). The airfield's two zebras (the
+only other crossings in the world: painted in its model, on its own paving) have `mark crossing` lines in
+`airfield.col` in the same form.
+
+**Not done / open**: no signal heads (the marks are for them) and no traffic routing onto either road; no zebra across
+the coast road AT the main entrance (nothing sound to walk to: the one at the bus stop is the crossing); one lane each
+way on the main road with a splitter island, not two lanes each way (a road of the system is one carriageway; wider
+would need a second line or a mesh); the kerbs at the lay-bys are not dropped at the zebra (they are the road
+system's: a wedge of kerb stone ramps up to them); the main road's pavements leave a strip of verge between the
+asphalt's edge and the kerb where the ground's edge dust shows; nobody walked or drove any of it in play.
 
 ## Places as data: the place package format (2026-12-09, agent "pkg")
 
@@ -10184,7 +10277,7 @@ variables. The log lists them: `[highway] road <id> line n, points, metres, prin
 points and metres as one number: the same number, the same road.
 
 **The roads file** (`engine/place_roads.h`, the syntax is there; tests `[pkglevels]` "a roads file") now says:
-`from course | south` (the road it leaves), `reach`, `square <m> <m> [<m>]` (its first points square off the
+`mouth <r>` and the block `busstop` (2026-12-10: "Kestrel Court's entrances"), `from course | south` (the road it leaves), `reach`, `square <m> <m> [<m>]` (its first points square off the
 parent), `ease`, `chainage` (where its metres start: what stands along a road is placed by its metres, so with a
 number of its own a road keeps its furniture when other packages come and go - a road without one still gets
 170 000 + 4 000 x its place among those; roads are built in the order of their chainage), `surface dirt`, and a

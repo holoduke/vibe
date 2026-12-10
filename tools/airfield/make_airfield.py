@@ -2103,6 +2103,10 @@ with open(os.path.join(OUT, 'airfield.col'), 'w') as f:
     for (x0, y0, x1, y1, top) in SHELTERS: f.write('shelter %.3f %.3f %.3f %.3f %.3f 10.000\n' % (x0, -y1, x1, -y0, top))      # (the sixth: metres of paving round it kept clear of snow)
     for (x0, y0, x1, y1) in NOGRASS: f.write('nograss %.3f %.3f %.3f %.3f\n' % (x0, -y1, x1, -y0))
     for (x0, y0, x1, y1, h0, h1) in PADS: f.write('pad %.3f %.3f %.3f %.3f %.3f %.3f\n' % (x0, -y1, x1, -y0, h0, h1))
+    # (2026-12-10: where its two zebras are, for whoever handles pedestrian crossings by one rule - the form of the shopping
+    #  centre's sidecar: mark crossing <x> <y> <z> <yaw of the walk> <metres across the road> <width> <name>; both on the model's own paving)
+    f.write('mark crossing 189.10 %.2f -12.00 0.0000 5.20 5.00 airfield:car_park_aisle\n' % PAVE)
+    f.write('mark crossing 189.80 %.2f 20.00 0.0000 10.80 6.60 airfield:road_in\n' % PAVE)
     for (x, y, z, fx, fy) in JETS: f.write('jet %.3f %.3f %.3f %.4f\n' % (x, z, -y, yaw(fx, fy)))
     for (kind, x, y, z, r, inside) in POTS: f.write('pot %s %.3f %.3f %.3f %.3f %s\n' % (kind, x, z, -y, r, 'in' if inside else 'out'))      # (src/engine/garden.h plants them)
     f.write('runway %.3f %.3f %.3f %.3f\n' % (RWY_X0, RWY_X1, -RWY_Y, RWY_HW))

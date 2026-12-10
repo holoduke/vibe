@@ -207,6 +207,21 @@ TEST_CASE("package levels: a roads file", "[package][pkglevels]") {
     REQUIRE_FALSE(place_roads::parse("road a\n  leave 1 2\n  arrive 1 2 3\n  surface gravel\n", v, &err));
     REQUIRE_FALSE(place_roads::parse("road a\n  leave 1 2\n  arrive 1 2 3\n  square 22 7\n", v, &err));              // each farther out
     REQUIRE(v.size() == 2);
+    // 2026-12-10 (agent "mallroad"): a wider mouth on the road it leaves
+    REQUIRE(v[0].mouth == 0.0f);
+    REQUIRE(place_roads::parse("road main\n  width 11\n  leave 1 2\n  arrive 3 4 5\n  end 40\n  mouth 8\n", v, &err));
+    REQUIRE(v.size() == 1); REQUIRE(v[0].mouth == 8.0f); REQUIRE(v[0].width == 11.0f);
+    REQUIRE_FALSE(place_roads::parse("road a\n  leave 1 2\n  arrive 1 2 3\n  mouth 40\n", v, &err));
+    REQUIRE(v.size() == 1);
+    // ... and a bus stop on a road of the level: its own block, after or between the roads
+    std::vector<place_roads::BusStop> stops;
+    REQUIRE(place_roads::parse("busstop coast\n  on course\n  at 10 20\n  bay\n  dest 1 2 3\nroad a\n  leave 1 2\n  arrive 1 2 3\nbusstop plain\n  at 5 6\n", v, &err, &stops));
+    REQUIRE(v.size() == 1); REQUIRE(v[0].name == "a"); REQUIRE(stops.size() == 2);
+    REQUIRE(stops[0].name == "coast"); REQUIRE(stops[0].on == "course"); REQUIRE(stops[0].at == glm::vec2(10.0f, 20.0f)); REQUIRE(stops[0].bay); REQUIRE(stops[0].dest == glm::vec3(1.0f, 2.0f, 3.0f));
+    REQUIRE_FALSE(stops[1].bay); REQUIRE_FALSE(stops[1].has_dest); REQUIRE(stops[1].on == "course");
+    REQUIRE_FALSE(place_roads::parse("busstop x\n  on course\n", v, &err, &stops));                                  // needs `at`
+    REQUIRE_FALSE(place_roads::parse("busstop x\n  at 1 2\n  width 6\n", v, &err, &stops));                         // a road's statement in a stop
+    REQUIRE(stops.size() == 2);
 }
 
 // THE SHOPPING CENTRE AS A PACKAGE: its files agree with each other.
@@ -232,11 +247,19 @@ TEST_CASE("package levels: the shopping centre's package - manifest, place, road
     // the road arrives on the plot's edge at the car park's level; its last `via` lies outside the plot
     std::vector<place_roads::AccessRoad> roads;
     REQUIRE(place_roads::parse(slurp(dir + p.file_of("roads")), roads, &err));
-    REQUIRE(roads.size() == 1);
+    // (2026-12-10, agent "mallroad": TWO entrances - `main` off the coast road to the north edge, `east` off the south
+    //  highway to the east edge; each with its own chainage, so that what stands along them keeps its place)
+    REQUIRE(roads.size() == 2);
     const place_roads::AccessRoad& road = roads[0];
-    REQUIRE(road.arrive.x == x0); REQUIRE(road.arrive.z > z0); REQUIRE(road.arrive.z < z1);
+    const place_roads::AccessRoad& east = roads[1];
+    REQUIRE(road.name == "main"); REQUIRE(road.from == "course"); REQUIRE(road.mouth > 4.0f);
+    REQUIRE(road.arrive.z == z0); REQUIRE(road.arrive.x > x0); REQUIRE(road.arrive.x < x1);
     REQUIRE(road.arrive.y > at.y); REQUIRE(road.arrive.y < at.y + 0.2f);
-    REQUIRE_FALSE(road.via.empty()); REQUIRE(road.via.back().x < x0);
+    REQUIRE_FALSE(road.via.empty()); REQUIRE(road.via.back().y < z0); REQUIRE(road.via.back().x == road.arrive.x);      // (it arrives square)
+    REQUIRE(east.name == "east"); REQUIRE(east.from == "south");
+    REQUIRE(east.arrive.x == x1); REQUIRE(east.arrive.z > z0); REQUIRE(east.arrive.z < z1); REQUIRE(east.arrive.y == road.arrive.y);
+    REQUIRE_FALSE(east.via.empty()); REQUIRE(east.via.back().x > x1);
+    REQUIRE(road.chainage >= 0.0f); REQUIRE(east.chainage > road.chainage);
 
     // the sidecar: the building where the manifest's box has it, the gate where the road arrives, every collider
     // on the plot, the bays on the asphalt north of the building and apart
@@ -246,28 +269,31 @@ TEST_CASE("package levels: the shopping centre's package - manifest, place, road
     std::istringstream in(slurp(dir + p.cols.at(0)));
     struct Bay { float x, z, yaw, toward; };
     std::vector<Bay> bays;
-    float b[4] = {}, gate[3] = {};
-    bool has_building = false, has_gate = false;
+    float b[4] = {}, gate[2][3] = {};
+    bool has_building = false;
+    int gates = 0, marks = 0;
     int boxes = 0, lamps = 0, cuts = 0;
     std::string line;
     while (std::getline(in, line)) {
         Bay v{}; float y = 0.0f, f[6];
         if (std::sscanf(line.c_str(), "building %f %f %f %f", &b[0], &b[1], &b[2], &b[3]) == 4) has_building = true;
-        else if (std::sscanf(line.c_str(), "gate %f %f %f", &gate[0], &gate[1], &gate[2]) == 3) has_gate = true;
+        else if (gates < 2 && std::sscanf(line.c_str(), "gate %f %f %f", &gate[gates][0], &gate[gates][1], &gate[gates][2]) == 3) ++gates;
+        else if (line.rfind("mark ", 0) == 0) ++marks;
         else if (std::sscanf(line.c_str(), "bay %f %f %f %f %f", &v.x, &y, &v.z, &v.yaw, &v.toward) == 5) { bays.push_back(v); REQUIRE(std::abs(at.y + y - road.arrive.y) < 1e-3f); }
         else if (std::sscanf(line.c_str(), "box %f %f %f %f %f %f", &f[0], &f[1], &f[2], &f[3], &f[4], &f[5]) == 6) {
             ++boxes;
             REQUIRE(f[0] <= f[3]); REQUIRE(f[1] <= f[4]); REQUIRE(f[2] <= f[5]);
-            REQUIRE(f[0] >= -hx - 0.01f); REQUIRE(f[3] <= hx + 0.01f);
-            REQUIRE(f[2] >= -hz - 0.01f); REQUIRE(f[5] <= hz + 0.01f);
+            REQUIRE(f[0] >= -hx - 340.0f); REQUIRE(f[3] <= hx + 140.0f);                  // (on the plot, or along its roads: pavements, lamps, signs - and the pavement to the bus stop, 320 m west)
+            REQUIRE(f[2] >= -hz - 140.0f); REQUIRE(f[5] <= hz + 0.01f);
         }
         else if (std::sscanf(line.c_str(), "light %f %f %f", &f[0], &f[1], &f[2]) == 3) ++lamps;
-        else if (std::sscanf(line.c_str(), "nograss %f %f %f %f", &f[0], &f[1], &f[2], &f[3]) == 4) { ++cuts; REQUIRE(f[0] <= -hx); REQUIRE(f[2] >= hx); REQUIRE(f[1] <= -hz); REQUIRE(f[3] >= hz); }
+        else if (std::sscanf(line.c_str(), "nograss %f %f %f %f", &f[0], &f[1], &f[2], &f[3]) == 4) { if (f[0] <= -hx && f[2] >= hx && f[1] <= -hz && f[3] >= hz) ++cuts; }      // (one covers the plot; small ones lie under the pavement to the bus stop)
     }
-    REQUIRE(has_building); REQUIRE(has_gate); REQUIRE(cuts == 1);
+    REQUIRE(has_building); REQUIRE(gates == 2); REQUIRE(cuts == 1);
+    REQUIRE(marks >= 12);                                             // (the places for signal heads, the stop lines, the crossings)
     REQUIRE(std::abs(b[0] - B.x0) < 1e-3f); REQUIRE(std::abs(b[1] - B.z0) < 1e-3f); REQUIRE(std::abs(b[2] - B.x1) < 1e-3f); REQUIRE(std::abs(b[3] - B.z1) < 1e-3f);
-    REQUIRE(std::abs(at.x + gate[0] - road.arrive.x) < 1e-3f);
-    REQUIRE(std::abs(at.z + gate[2] - road.arrive.z) < 1e-3f);
+    REQUIRE(std::abs(at.x + gate[0][0] - road.arrive.x) < 1e-3f); REQUIRE(std::abs(at.z + gate[0][2] - road.arrive.z) < 1e-3f);
+    REQUIRE(std::abs(at.x + gate[1][0] - east.arrive.x) < 1e-3f); REQUIRE(std::abs(at.z + gate[1][2] - east.arrive.z) < 1e-3f);
     REQUIRE(boxes > 100); REQUIRE(lamps >= 20);
     REQUIRE(bays.size() >= 250);
     for (size_t i = 0; i < bays.size(); ++i) {
