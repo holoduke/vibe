@@ -228,3 +228,12 @@ TEST_CASE("paving: no tyre-mark tile on a drive pad, an apron, the launch pad or
     CHECK(press_of(ground_kind(hard_ground(false, false, 300.0f, true, false), false, 1.0f), 0.0f).press == 0.0f);
     CHECK(press_of(ground_kind(hard_ground(false, false, 300.0f, false, false), false, 1.0f), 0.0f).press > 0.0f);
 }
+
+TEST_CASE("a car of the tow yard goes over the wire as nobody's view", "[vehicles][net][tow]") {
+    net::NpcCarTaken t;
+    t.agent = uint16_t(net::kNoTakeView); t.car = 20; t.kind = uint8_t(npc::kSaloon); t.look = 3;
+    t.p[0] = 1524.0f; t.p[1] = 53.0f; t.p[2] = 2043.0f; t.yaw = -3.14159f;
+    CHECK(net::taken_is_sane(t, net::kMaxCars));
+    CHECK(net::kNoTakeView >= npc::kMaxViews);          // (no view of the NPC world is hidden for it on a client: npc_gone_)
+    CHECK(int(net::unpack_taken(net::pack_taken(t)).agent) == net::kNoTakeView);
+}

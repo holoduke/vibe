@@ -64,6 +64,7 @@
 #include "npc/car_slide.h"
 #include "npc/medic.h"
 #include "npc/quarry.h"
+#include "npc/vehicle_space.h"
 #include "npc/works.h"
 #include "engine/machine_drive.h"           // (2026-12-05: the roller's articulated front half, a third axle drawn - the machines as cars)
 #include "engine/world_places.h"            // (the airfield's origin: its vehicles' places)
@@ -90,6 +91,7 @@
 
 namespace vibe {
 
+npc::VehicleSpace* vspace_ptr();       // (vehicle_space_world.cpp)
 void hud_notice(const char* text, float seconds);      // (ui/ui_gamehud.cpp: a short line under the crosshair)
 
 
@@ -4361,7 +4363,7 @@ int VulkanEngine::car_wire_kind(const JeepState& J) const { return dir_kind(J.di
 
 int VulkanEngine::npc_service_of(int agent, int& k) const {
     k = -1;
-    if (agent < npc::kMaxViews) return 0;
+    if (agent < npc::kMaxViews || agent == net::kNoTakeView) return 0;      // (kNoTakeView: a car of the tow yard - nobody's view)
     if (medic_ && medic_->sim && agent >= int(medic_->view0) && agent < int(medic_->view0 + 3 * medic_->units.size()) && (agent - int(medic_->view0)) % 3 == 0) { k = (agent - int(medic_->view0)) / 3; return 1; }
     if (quarry_ && quarry_->sim && agent >= int(quarry_->view0) && agent < int(quarry_->view0 + quarry_->units.size())) { k = agent - int(quarry_->view0); return 2; }
     // (2026-12-05, the owner: "make possible that we can drive all cars": the road works' tipper and pickup, the
@@ -5825,6 +5827,25 @@ void VulkanEngine::cars_collide(float dt) {
             for (const auto& a : wv_cols_) if (in(a)) { blocked = true; break; }
             if (!blocked) for (const auto& a : world_.aabbs) if (in(a)) { blocked = true; break; }
             if (!blocked) for (const auto& a : pkg_colliders()) if (in(a)) { blocked = true; break; }
+        }
+        // (NO GHOSTING, the 2026-12-10 review: nor into another vehicle - the one space's guard, as an NPC car's knock is
+        //  held by it (npc_step.cpp). On its tyres it slides three times as far as it did, and only walls were looked
+        //  for: it could come to rest inside the cars of a queue. Out of the car that struck it, it may move - the
+        //  guard's own rule. People on foot are car_hits.cpp's, as before.)
+        if (!blocked) if (npc::VehicleSpace* VS = vspace_ptr()) {
+            size_t ci = 0;
+            while (ci < jeep_all_.size() && jeep_all_[ci] != c) ++ci;
+            float hx, z0, z1; c->body_box(hx, z0, z1);
+            const glm::vec3 cc = glm::vec3(prev.body * glm::vec4(0.0f, 0.0f, 0.5f * (z0 + z1), 1.0f)) + (p1 - p0);
+            const glm::vec3 fw = -glm::vec3(prev.body[2]);
+            const npc::VBox to = npc::vs_box(npc::vs_key(npc::VSys::Player, uint32_t(ci)), cc, std::atan2(fw.x, -fw.z), 0.5f * (z1 - z0), hx, 0.0f, npc::kVsPhysical);
+            if (std::isfinite(cc.x + cc.z) && !VS->may_move(to, nullptr, [](const npc::VBox& o) {
+                    // (only what is a vehicle stops it: no person, no hole in the road, no cone, no red light's bar)
+                    const npc::VSys s = npc::vs_sys(o.key);
+                    const bool vehicle = s == npc::VSys::Traffic || s == npc::VSys::Commute || s == npc::VSys::Medic || s == npc::VSys::Quarry || s == npc::VSys::Player ||
+                                         s == npc::VSys::Aircraft || (s == npc::VSys::Works && npc::vs_index(o.key) < 1000u);
+                    return !vehicle || (o.flags & npc::kVsPerson) != 0;
+                })) blocked = true;
         }
         if (blocked) { S.v = glm::vec2(0.0f); S.w = 0.0f; p1 = p0; }
         p1.y += surface(p1.x, p1.z) - surface(p0.x, p0.z);

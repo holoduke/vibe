@@ -7,6 +7,8 @@
 #include <cmath>
 #include <vector>
 
+#include "npc/vehicle_space.h"
+
 namespace vibe::npc {
 
 // ---- an NPC car that is stuck in a lane with its people in it
@@ -48,6 +50,17 @@ inline int tow_yard_bay(const std::vector<bool>& taken, bool players_car) {
     if (first < 0) return -1;
     if (!players_car && free <= kYardKeepFree) return -1;
     return first;
+}
+
+// ---- is a place of the yard free? (the 2026-12-10 review: NO GHOSTING - a car is never stood into anything)
+// The place's outline - a car's, with room to spare - against the outlines of what is there (every players' car as
+// it stands, everybody on foot: VBox as the one space's). A car in the next bay, 3.2 m beside, does not take this one;
+// a car left across the aisle with its tail in the bay does.
+constexpr float kTowSpotHl = 2.6f, kTowSpotHw = 1.1f, kTowSpotMargin = 0.3f;
+inline bool tow_spot_free(glm::vec3 at, float yaw, const std::vector<VBox>& there) {
+    const VBox s = vs_box(0xFFFFFFFFu, at, yaw, kTowSpotHl, kTowSpotHw);
+    for (const VBox& o : there) if (vs_overlap(s, o, kTowSpotMargin)) return false;
+    return true;
 }
 
 }  // namespace vibe::npc

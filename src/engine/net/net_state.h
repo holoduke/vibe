@@ -116,6 +116,7 @@ inline bool event_is_sane(const Event& e) {
 // (protocol 22: `agent` is any view number that is a car - the NPC world's agents, the commuters' cars
 //  from npc::kMaxAgents, the ambulances' and the lorries' from npc::kMaxViews: under kMaxTakeView)
 constexpr int kMaxTakeView = 2048;
+constexpr int kNoTakeView = kMaxTakeView - 1;      // a car that was no view at all (the tow yard's: places/tow_yard.cpp) - no view is hidden for it, no service has it
 struct NpcCarTaken {
     uint16_t agent = 0;
     uint8_t  car = 0, kind = 0, look = 0;

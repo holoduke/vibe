@@ -48,3 +48,25 @@ TEST_CASE("tow: the yard - players' cars always find a bay, NPC cars leave two f
     taken[1] = false;                                  // a player fetched his car
     REQUIRE(npc::tow_yard_bay(taken, true) == 1);
 }
+
+TEST_CASE("tow: a place of the yard is free only when its outline touches nothing - no car is stood into another", "[tow]") {
+    // the yard's bays are 3.2 m apart, a car in each faces -z (yaw pi)
+    const glm::vec3 bay(0.0f, 0.0f, 7.0f);
+    const float yaw = 3.14159f;
+    std::vector<npc::VBox> there;
+    REQUIRE(npc::tow_spot_free(bay, yaw, there));
+    there.push_back(npc::vs_box(1u, glm::vec3(3.2f, 0.0f, 7.0f), yaw, 2.3f, 0.95f));       // a car in the next bay
+    there.push_back(npc::vs_box(1u, glm::vec3(-3.2f, 0.0f, 7.0f), yaw, 2.3f, 0.95f));      // ... and the other one
+    REQUIRE(npc::tow_spot_free(bay, yaw, there));
+    // a car left across the aisle, its middle 3.5 m from the bay's (the old rule: 2 m between middles - "free")
+    { auto t = there; t.push_back(npc::vs_box(1u, glm::vec3(0.5f, 0.0f, 3.5f), 1.5708f, 2.3f, 0.95f)); REQUIRE_FALSE(npc::tow_spot_free(bay, yaw, t)); }
+    // somebody standing in the bay
+    { auto t = there; t.push_back(npc::vs_box(2u, glm::vec3(0.4f, 0.0f, 8.5f), 0.0f, 0.35f, 0.35f)); REQUIRE_FALSE(npc::tow_spot_free(bay, yaw, t)); }
+    // ... and beside the fence behind it, well clear
+    { auto t = there; t.push_back(npc::vs_box(2u, glm::vec3(0.0f, 0.0f, 11.5f), 0.0f, 0.35f, 0.35f)); REQUIRE(npc::tow_spot_free(bay, yaw, t)); }
+    // the gate's one place: the second car there finds it taken
+    const glm::vec3 gate(0.0f, 0.0f, -6.0f);
+    REQUIRE(npc::tow_spot_free(gate, yaw, there));
+    there.push_back(npc::vs_box(1u, gate, yaw, 2.3f, 0.95f));
+    REQUIRE_FALSE(npc::tow_spot_free(gate, yaw, there));
+}
