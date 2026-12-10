@@ -9909,7 +9909,7 @@ junctions' lights, the gate's, seven in the car park, the bus stop's over the co
 - `VIBE_NO_CROSSINGS=1`, `VIBE_LOG_CROSSINGS=1` (every 30 s a line per crossing used).
 
 **The bus** stops at the centre's stop (`highway::bus_places()` appended to `set_bus`; `VIBE_NO_MALL_BUS=1`): a fourth
-place, seven riders more - `npc::kMaxAgents` 429, **protocol 51**. Its riders walk a way of their own
+place, seven riders more - `npc::kMaxAgents` 429, **protocol 52**. Its riders walk a way of their own
 (`npc::World::set_bus_routes`, built by `crossings.cpp mall_bus_routes` from the pavements' boxes in the sidecar): from
 the far stop over the stop's zebra, east along the coast road's pavement, down the entrance road's west pavement, over
 the zebra before the gate, along the car park's walkway and the plaza to the doors, where they are indoors for their stay.
