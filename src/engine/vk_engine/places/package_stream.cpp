@@ -336,6 +336,7 @@ struct SideData {
     bool col_ok = false;
     size_t boxes = 0;
     std::vector<collision::AABB> cols;
+    std::vector<uint32_t> see;                          // (which of cols are see-through: the sidecar's `box .. see` - a fence's mesh; sight passes, nothing else)
     std::vector<glm::vec3> lamps;
     std::vector<glm::vec4> room_lights;
     std::vector<int> room_light_plot;
@@ -435,6 +436,7 @@ struct VulkanEngine::PackageStreamState {
     // (pkg_colliders); `cols_gen` counts its changes, `phys_gen` the one the physics' static cells were made from.
     std::vector<collision::AABB> cols;
     std::vector<uint8_t> cols_glass;
+    std::vector<uint32_t> cols_see;                     // (the see-through ones among cols: pkg_see_through - sight passes them, armed.h line_seen)
     std::vector<uint32_t> cols_owner;                   // (each collider's slot: the chart's copy is carried by its package's frame)
     std::vector<collision::AABB> cols_chart;            // (the colliders in a chart that is not home's: made when the chart or the set changed)
     uint64_t chart_gen = 0;                    // (1: a glass sheet's box - not in the physics' group: bolts fly through glass)
@@ -514,7 +516,7 @@ SideData p_side_read(const std::string& id, glm::vec3 b) {
             const char* line = ln.c_str();
             glm::vec3 p, q; float h0 = 0.0f, h1 = 0.0f, yaw = 0.0f, toward = 0.0f, clear = 0.0f; char zn[48] = {};
             if (std::sscanf(line, "zone %47s %f %f %f %f %f %f %f", zn, &p.x, &p.y, &p.z, &q.x, &q.y, &q.z, &h0) == 8) D.zones.push_back({ zn, b + glm::min(p, q), b + glm::max(p, q), h0 });
-            else if (std::sscanf(line, "box %f %f %f %f %f %f", &p.x, &p.y, &p.z, &q.x, &q.y, &q.z) == 6) { D.cols.push_back({ b + glm::min(p, q), b + glm::max(p, q) }); ++D.boxes; }
+            else if (std::sscanf(line, "box %f %f %f %f %f %f", &p.x, &p.y, &p.z, &q.x, &q.y, &q.z) == 6) { if (std::strstr(line, " see")) D.see.push_back(uint32_t(D.cols.size())); D.cols.push_back({ b + glm::min(p, q), b + glm::max(p, q) }); ++D.boxes; }
             else if (std::sscanf(line, "lightin %f %f %f %f", &p.x, &p.y, &p.z, &h0) >= 3) { D.room_lights.push_back(glm::vec4(b + p, h0 > 0.0f ? h0 : 0.8f)); D.room_light_plot.push_back(-1); }
             else if (std::sscanf(line, "mown %f %f %f %f", &p.x, &p.z, &q.x, &q.z) == 4) D.mown.push_back(glm::vec4(b.x + p.x, b.z + p.z, b.x + q.x, b.z + q.z));      // (short grass: a lawn, a green - veg_stream.cpp)
             else if (std::sscanf(line, "bed %f %f %f %f %f %f %f", &p.x, &p.y, &p.z, &q.x, &q.y, &q.z, &h0) == 7) D.beds.push_back({ b + p, b + q, h0 });      // (where a player lies down: player/sleep.cpp)
@@ -687,6 +689,7 @@ void VulkanEngine::pkg_side_apply(uint32_t slot, void* side) {
     P.car_key = S.next_car_key; S.next_car_key += uint32_t(P.cars.size());
     // THE COLLIDERS: the packages' own set (pkg_colliders) - not the level's list, whose tail is the vegetation's and is
     // written again at every replant: a set of its own can take a package's boxes whenever its sidecar comes.
+    for (const uint32_t k : D.see) S.cols_see.push_back(uint32_t(S.cols.size()) + k);
     P.cols = std::move(D.cols);
     S.cols.insert(S.cols.end(), P.cols.begin(), P.cols.end());
     S.cols_owner.insert(S.cols_owner.end(), P.cols.size(), slot);
@@ -1212,6 +1215,27 @@ void VulkanEngine::pkg_glass_collider(size_t i, const collision::AABB& box, bool
     if (S.cols_glass.size() < S.cols.size()) S.cols_glass.resize(S.cols.size(), 0);
     S.cols_glass[i] = glass ? 1 : 0;
     ++S.cols_gen;
+}
+// SEE-THROUGH COLLIDERS (2026-12-10): a box of a sidecar's `box .. see` line - a chain-link fence's mesh, a railing - is
+// solid for walkers and cars (it is in the physics' group as any box) but not for sight (VulkanEngine::sight_clear, the
+// armed people's eyes). Is p (a ray's hit) on one? Then how far along dir to its far side.
+bool VulkanEngine::pkg_see_through(glm::vec3 p, glm::vec3 dir, float& through) const {
+    if (!pkgs_ || pkgs_->cols_see.empty()) return false;
+    const std::vector<collision::AABB>& cl = pkg_colliders();
+    constexpr float kOn = 0.03f;      // (a hit lies on the box's face: within this of it)
+    for (const uint32_t i : pkgs_->cols_see) {
+        if (i >= cl.size()) continue;
+        const collision::AABB& b = cl[i];
+        if (p.x < b.min.x - kOn || p.y < b.min.y - kOn || p.z < b.min.z - kOn || p.x > b.max.x + kOn || p.y > b.max.y + kOn || p.z > b.max.z + kOn) continue;
+        float t = 1e9f;      // (the ray's exit from the box)
+        for (int a = 0; a < 3; ++a) {
+            if (std::abs(dir[a]) < 1e-6f) continue;
+            t = std::min(t, ((dir[a] > 0.0f ? b.max[a] : b.min[a]) - p[a]) / dir[a]);
+        }
+        through = std::max(t, 0.0f);
+        return true;
+    }
+    return false;
 }
 // (what asks the set again when this changes: a sidecar came, glass changed, or the chart did)
 uint64_t VulkanEngine::pkg_colliders_gen() const { return pkgs_ ? pkgs_->cols_gen + (uint64_t(globe::chart_serial()) << 32) : 0u; }

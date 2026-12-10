@@ -82,7 +82,8 @@ constexpr float kBusyCallM = 30.0f;        // a player's shot fired this near a 
 struct Target { uint32_t id = 0; glm::vec3 chest{0.0f}, eye{0.0f}, vel{0.0f}; bool in_car = false, local = false; };
 struct Unit { int id = -1; uint32_t who = 0; glm::vec3 sent{1e9f}; glm::vec3 last{1e9f}; float slow = 0.0f; float reach = 90.0f; };
 struct ArmedOne {
-    ar::Gun gun; ar::Rng rng; float los_t = 0.0f; bool los = false; uint32_t los_for = 0; float held = 0.0f; bool holding = false;
+    ar::Gun gun; ar::Rng rng; float los_t = 0.0f; uint32_t los_for = 0; float held = 0.0f; bool holding = false;
+    ar::Sight sight;                                   // (a clear line to the target lately: several points, through see-through things - armed.h line_seen)
     ar::Wake wake; bool called = false;                // (a busy officer: called to the fight, dropping his task - armed.h busy_officer)
     // THE FIGHT (npc/combat_ai.h): his brain, whether the fight has him (npc::World::fight), the way he follows
     npc::combat::Brain brain; bool fighting = false;
@@ -151,6 +152,20 @@ void wanted_flashes(const std::function<void(glm::vec3, glm::vec3, float)>& f) {
     for (const auto& x : ws().flashes) f(x.pos, x.dir, std::clamp(x.t / kFlashS, 0.0f, 1.0f));
 }
 
+// A line of sight from a to b (the last `margin` metres not looked at): the static world's ray, on through what can be
+// seen through - a chain-link fence, a railing (the sidecar's `box .. see`: package_stream.cpp pkg_see_through).
+bool VulkanEngine::sight_clear(glm::vec3 a, glm::vec3 b, float margin) const {
+    if (!physics_) return true;
+    return ar::line_seen(a, b,
+        [&](glm::vec3 p, glm::vec3 u, float len, glm::vec3& hit) {
+            if (len <= 0.0f) return false;
+            const auto h = physics_->raycast_static(p, u, len);
+            if (h.hit) hit = h.position;
+            return h.hit;
+        },
+        [&](glm::vec3 p, glm::vec3 u, float& through) { return pkg_see_through(p, u, through); }, margin);
+}
+
 // ------------------------------------------------------------------------------------------------
 // THE STARS
 // ------------------------------------------------------------------------------------------------
@@ -170,12 +185,7 @@ void VulkanEngine::wanted_shot(uint32_t who, glm::vec3 origin, glm::vec3 dir) {
     // (game/wanted.h State::shot, npc/armed.h shot_passes). Every armed person within armed::kHearM looks all round.
     WantedState& W = ws();
     const glm::vec3 d = glm::normalize(dir + glm::vec3(1e-6f, 0.0f, 0.0f));
-    auto clear_line = [&](glm::vec3 a, glm::vec3 b) {
-        if (!physics_) return true;
-        const glm::vec3 e = b - a;
-        const float l = glm::length(e);
-        return l < 1.0f || !physics_->raycast_static(a, e / l, l - 0.8f).hit;
-    };
+    auto clear_line = [&](glm::vec3 a, glm::vec3 b) { return glm::distance(a, b) < 1.0f || sight_clear(a, b); };
     bool heard = false, at_armed = false;
     for (size_t i = 0; i < npc_views_.size(); ++i) {
         const npc::View& v = npc_views_[i];
@@ -377,14 +387,7 @@ void VulkanEngine::wanted_tick(float dt) {
             targets.push_back(t);
         }
     auto stars_of = [&](uint32_t id) { auto it = W.players.find(id); return it == W.players.end() ? 0 : it->second.stars; };
-    auto clear_line = [&](glm::vec3 a, glm::vec3 b) {
-        if (!physics_) return true;
-        const glm::vec3 d = b - a;
-        const float l = glm::length(d);
-        if (l < 1.0f) return true;
-        const auto h = physics_->raycast_static(a, d / l, l - 0.8f);
-        return !h.hit;
-    };
+    auto clear_line = [&](glm::vec3 a, glm::vec3 b) { return glm::distance(a, b) < 1.0f || sight_clear(a, b); };
 
     // ---- THE ARMED PEOPLE: who sees whom, who fires
     W.nav.phys = physics_.get(); W.nav.views = &npc_views_;
@@ -404,6 +407,7 @@ void VulkanEngine::wanted_tick(float dt) {
         const bool able = (armed_view(v) || at_task) && v.pose != npc::Pose::Sit && v.act == npc::Act::None
                           && npc::mood_of(v.mood) != npc::Mood::Flee && (A.fighting || npc::mood_of(v.mood) != npc::Mood::Hide);
         const bool soldier = is_soldier(v);
+        A.sight.tick(dt);
         const ar::Spec& sp = soldier ? ar::kSoldier : ar::kOfficer;
         const int from = soldier ? wt::kSoldierFireStars : wt::kOfficerFireStars;
         // (the nearest wanted player within his reach: in range to fire, twice that to go after him - THE FIGHT)
@@ -430,12 +434,19 @@ void VulkanEngine::wanted_tick(float dt) {
             }
             if (!called && !(tg && stars_of(tg->id) >= from)) { A.wake.reset(); continue; }      // (nobody to fight after all: his task goes on)
         } else if (!A.fighting) A.wake.reset();
+        // ---- SIGHT: in his view, and a clear line to the target's head or chest - through a fence's mesh (sight_clear) -
+        //      looked at 4 times a second, a clear look remembered kSightMemoryS (armed.h Sight)
         bool sees = false;
         if (tg) {
+            if (A.los_for != tg->id) { A.los_for = tg->id; A.los_t = 0.0f; A.sight.forget(); }
             if (ar::in_view(sp, eye, v.yaw, tg->chest, A.gun.alert > 0.0f)) {
                 A.los_t -= dt;
-                if (A.los_t <= 0.0f || A.los_for != tg->id) { A.los_t = 0.25f; A.los_for = tg->id; A.los = clear_line(eye, tg->eye); }
-                sees = A.los;
+                if (A.los_t <= 0.0f) {
+                    A.los_t = 0.25f;
+                    const glm::vec3 pts[2] = { tg->eye, tg->chest };
+                    A.sight.looked(ar::sees_any(pts, 2, [&](glm::vec3 p) { return clear_line(eye, p); }));
+                }
+                sees = A.sight.seen();
             }
             if (sees) seen_now[tg->id] = true;
         }

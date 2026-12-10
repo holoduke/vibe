@@ -136,7 +136,7 @@ def fence_run(a, b, H, coil, arms_out, zone_name, opening=None, mesh=True):
         # the concrete kerb the mesh is set in (nothing digs under it)
         k0, k1 = P(s0, 0), P(s1, 0)
         box('p_conc', (min(k0[0], k1[0]) - 0.12, min(k0[1], k1[1]) - 0.12, z0 - 0.3), (max(k0[0], k1[0]) + 0.12, max(k0[1], k1[1]) + 0.12, z0 + 0.14))
-        collide((min(k0[0], k1[0]) - 0.1, min(k0[1], k1[1]) - 0.1, z0 - 0.3), (max(k0[0], k1[0]) + 0.1, max(k0[1], k1[1]) + 0.1, z0 + H + 0.6))
+        collide((min(k0[0], k1[0]) - 0.1, min(k0[1], k1[1]) - 0.1, z0 - 0.3), (max(k0[0], k1[0]) + 0.1, max(k0[1], k1[1]) + 0.1, z0 + H + 0.6), see=True)      # (see=True: the mesh is seen through - sight passes, nothing else: the sidecar's `box .. see`)
         # welded mesh: close uprights, wires across (thin two-sided strips; fine detail)
         nv = int((s1 - s0) / 0.5) if mesh else -1
         for i in range(nv + 1):

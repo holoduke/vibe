@@ -227,6 +227,47 @@ TEST_CASE("armed: an officer busy at a scene keeps his task until called, then d
     CHECK_FALSE(w.tick(false, 1.0f / 60.0f, r));
 }
 
+TEST_CASE("armed: sight passes see-through things (a fence's mesh), not walls; one clear point and a short memory are enough", "[armed]") {
+    // the world along x: a fence (see-through) from 10 to 10.2, a wall from 30 to 30.3
+    struct Box { float x0, x1; bool see; };
+    std::vector<Box> world = { { 10.0f, 10.2f, true }, { 30.0f, 30.3f, false } };
+    auto cast = [&](glm::vec3 p, glm::vec3 u, float len, glm::vec3& hit) {
+        float best = 1e9f;
+        for (const Box& b : world) {
+            if (u.x <= 0.0f) continue;
+            const float t = (b.x0 - p.x) / u.x;
+            if (t >= 0.0f && t <= len && t < best) best = t;
+        }
+        if (best > 1e8f) return false;
+        hit = p + u * best;
+        return true;
+    };
+    auto screen = [&](glm::vec3 h, glm::vec3 u, float& through) {
+        for (const Box& b : world)
+            if (h.x >= b.x0 - 0.03f && h.x <= b.x1 + 0.03f) { through = (b.x1 - h.x) / u.x; return b.see; }
+        return false;
+    };
+    const glm::vec3 eye(0.0f, 1.55f, 0.0f);
+    CHECK(ar::line_seen(eye, glm::vec3(20.0f, 1.6f, 0.0f), cast, screen));          // (through the fence)
+    CHECK_FALSE(ar::line_seen(eye, glm::vec3(40.0f, 1.6f, 0.0f), cast, screen));    // (the wall stops it)
+    CHECK(ar::line_seen(eye, glm::vec3(5.0f, 1.6f, 0.0f), cast, screen));           // (nothing between)
+    auto no_screen = [](glm::vec3, glm::vec3, float&) { return false; };
+    CHECK_FALSE(ar::line_seen(eye, glm::vec3(20.0f, 1.6f, 0.0f), cast, no_screen)); // (as before: the fence's box blocked him)
+    // (several points of him: one clear line is enough)
+    const glm::vec3 pts[2] = { glm::vec3(40.0f, 1.6f, 0.0f), glm::vec3(20.0f, 1.3f, 0.0f) };
+    int asked = 0;
+    CHECK(ar::sees_any(pts, 2, [&](glm::vec3 q) { ++asked; return ar::line_seen(eye, q, cast, screen); }));
+    CHECK(asked == 2);
+    // (a look that fails between two that do not: still seen - no "seen / unseen" by turns)
+    ar::Sight s;
+    CHECK_FALSE(s.seen());
+    s.looked(true); CHECK(s.seen());
+    s.tick(0.25f); s.looked(false); CHECK(s.seen());
+    s.tick(0.25f); s.looked(true); CHECK(s.seen());
+    s.tick(0.3f); s.looked(false); s.tick(0.3f); s.looked(false);
+    CHECK_FALSE(s.seen());                                       // (gone for longer than kSightMemoryS)
+}
+
 // ---- THE FIGHT (npc/combat_ai.h)
 namespace cb = vibe::npc::combat;
 namespace {

@@ -12,6 +12,7 @@ from mathutils import Vector
 TAU = 2.0 * math.pi
 G = {}            # group -> [(p, n, uv)] three per triangle
 COL = []          # (lo, hi) boxes: solid for walkers, cars, aircraft
+SEE = set()      # indices into COL of see-through boxes (a fence's mesh): solid, but sight passes - the sidecar's `box .. see`
 LIGHTS = []       # (x, y, z) floodlights: light the ground at night
 LIGHTS_IN = []    # (x, y, z, strength) lamps under roofs / in rooms
 BEACONS = []      # (x, y, z) red aviation lights
@@ -54,7 +55,8 @@ def quad2(g, a, b, c, d, show=0):
     quad(g, a, b, c, d, None, show); quad(g, d, c, b, a, None, show)
 
 
-def collide(lo, hi):
+def collide(lo, hi, see=False):
+    if see: SEE.add(len(COL))
     COL.append((tuple(min(a, b) for a, b in zip(lo, hi)), tuple(max(a, b) for a, b in zip(lo, hi))))
 
 
@@ -241,7 +243,7 @@ def yaw_of(fx, fy): return math.atan2(fx, fy)        # the game's yaw of a way o
 
 
 def col_lines(f):
-    for lo, hi in COL: f.write('box %.3f %.3f %.3f %.3f %.3f %.3f\n' % (lo[0], lo[2], -hi[1], hi[0], hi[2], -lo[1]))
+    for i, (lo, hi) in enumerate(COL): f.write('box %.3f %.3f %.3f %.3f %.3f %.3f%s\n' % (lo[0], lo[2], -hi[1], hi[0], hi[2], -lo[1], ' see' if i in SEE else ''))
     for p in LIGHTS: f.write('light %.3f %.3f %.3f\n' % (p[0], p[2], -p[1]))
     for p in LIGHTS_IN: f.write('lightin %.3f %.3f %.3f %.2f\n' % (p[0], p[2], -p[1], p[3] if len(p) > 3 else 1.0))
     for p in BEACONS: f.write('beacon %.3f %.3f %.3f\n' % (p[0], p[2], -p[1]))

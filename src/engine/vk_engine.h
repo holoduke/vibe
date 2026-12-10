@@ -1992,6 +1992,8 @@ private:
     void wanted_tick(float dt);                                            // (tick_fx) seen, decay, the hunt, arrests, the armed people's fire
     void wanted_event(const net::Event& e);                                // (multiplayer.cpp) Event NpcFire / Wanted from the host
     void wanted_player_hit(float dmg, glm::vec3 from, glm::vec3 dir);      // this machine's player hit by an NPC's shot
+    bool sight_clear(glm::vec3 a, glm::vec3 b, float margin = 0.8f) const; // a line of sight: the static world, through see-through things (npc/armed.h line_seen)
+    bool pkg_see_through(glm::vec3 p, glm::vec3 dir, float& through) const; // (package_stream.cpp) p on a see-through collider (`box .. see`): how far along dir to its far side
     // NAVIGATION (people/nav_glue.cpp, src/nav; docs/ARCHITECTURE.md "Navigation"; its state is that file's): the navmesh
     // thread, fed the players, the tiles' ground, the packages' bakes and the obstacles; the host's (or a game alone).
     void nav_tick(float dt);                                               // (npc_tick) feed it, the debug view's snapshot, its log

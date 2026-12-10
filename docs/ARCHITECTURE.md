@@ -10890,6 +10890,18 @@ The owner: "shooting someone gives 3 stars; police hunt you; armed military pers
   4 m (`wanted_shot`; such a shot is a shot at the police: two stars). He drops the task after 0.6 - 1.3 s, looks round
   (alert) and knows where the player is (on the radio: `Sense::heard`); the fight has him from then on, his phone put away
   (`npc::World::fight`). Let go, his car's call gives him his task back. Not called: the task goes on, nothing changes.
+- **SIGHT THROUGH SEE-THROUGH THINGS** (2026-12-10, `npc/armed.h line_seen` / `sees_any` / `Sight`,
+  `VulkanEngine::sight_clear`; tests `[armed]`). Seen at the power station: a gate guard aimed for 20 s and fired nothing,
+  "seen / unseen" by turns - the double fence's colliders are solid boxes (a box a run, 4.3 m high), and one ray from his
+  eye to the player's eye went through them or not as either moved. Now (1) a sidecar's `box .. see` line is a
+  SEE-THROUGH collider (package_stream.cpp `cols_see`, `pkg_see_through`): solid for walkers, cars and bullets as before,
+  not for sight - `sight_clear` walks the static ray on past each one (the station's 42 fence runs: `tools/power/
+  power_lib.py collide(.., see=True)` from `make_station.py fence_run`); glass sheets were already out of the physics'
+  group; (2) he looks at the player's head AND chest, one clear line is enough; (3) a clear look is remembered 0.5 s
+  (looks are 4 a second: one failed look between two good ones no longer breaks his aim). The police cars' eyes and "an
+  armed person sees the shot fired" use the same sight. Kept simple: the player's bullets still stop at a fence (Jolt
+  bodies; a fence is not cover - the guard's shots are hit-by-chance replays and pass it). Other places' fences: add
+  ` see` to their sidecar's box lines.
 - **Hooks**: `VIBE_LOG_WANTED=1`, `VIBE_TEST_WANTED=<frame>,<stars>`, `VIBE_TEST_WANTED_GO=<frame>,<x>,<z>,<yaw>`,
   `VIBE_WANTED_SHOTS=<frame>,...` (+ `VIBE_WANTED_LOOK=1`), `VIBE_WANTED_GOD=1`, `VIBE_NO_WANTED=1` (docs/HOOKS.md).
 - **Open**: a police car does not leave the road to follow a player into the open - its officer runs the rest; no navmesh yet (nav_simple.h: a straight line and one detour); the arrest has no animation (the stars go, the fine is paid); added police cars stay in the

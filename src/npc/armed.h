@@ -85,6 +85,44 @@ struct Wake {
     void reset() { t = -1.0f; on = false; }
 };
 
+// SIGHT THROUGH WHAT CAN BE SEEN THROUGH (2026-12-10: a gate guard at the power station aimed for 20 s and fired
+// nothing, "seen / unseen" by turns - his rays met the chain-link fence's collider, a solid box). The colliders of
+// see-through things (a fence's mesh, a railing: the sidecar's `box .. see`) stop walkers and cars, not sight:
+// line_seen walks a ray from a to b - `cast(p, dir, len, hit)` the world's ray (true: it met something at `hit`),
+// `screen(hit, dir, through)` true when that is a see-through thing (through: how far along dir to its far side) -
+// on past each screen. `margin`: the last metres before b are not looked at (the target's own body, a car he is in).
+// He looks at several points of the target (sees_any: the head, the chest) and one clear line is enough; and a
+// short memory (Sight) bridges a look that failed between two that did not.
+template <class Cast, class Screen>
+bool line_seen(glm::vec3 a, glm::vec3 b, Cast&& cast, Screen&& screen, float margin = 0.8f) {
+    glm::vec3 p = a;
+    for (int k = 0; k < 8; ++k) {
+        const glm::vec3 d = b - p;
+        const float l = glm::length(d);
+        if (l <= margin + 0.05f) return true;
+        const glm::vec3 u = d / l;
+        glm::vec3 hit(0.0f);
+        if (!cast(p, u, l - margin, hit)) return true;
+        float through = 0.0f;
+        if (!screen(hit, u, through)) return false;
+        p = hit + u * (std::max(through, 0.0f) + 0.02f);
+    }
+    return false;      // (more screens than that in a row: a wall of them)
+}
+template <class Line>
+bool sees_any(const glm::vec3* pts, int n, Line&& line) {
+    for (int i = 0; i < n; ++i) if (line(pts[i])) return true;
+    return false;
+}
+constexpr float kSightMemoryS = 0.5f;      // seconds a target last seen still counts as seen
+struct Sight {
+    float since = 1e9f;      // seconds since a look found a clear line
+    void tick(float dt) { since += dt; }
+    void looked(bool clear) { if (clear) since = 0.0f; }
+    bool seen() const { return since <= kSightMemoryS; }
+    void forget() { since = 1e9f; }
+};
+
 // Within range and his field of view (yaw: 0 looks toward -z, as a View's). Alert: all round.
 inline bool in_view(const Spec& sp, glm::vec3 eye, float yaw, glm::vec3 target, bool alert) {
     const glm::vec3 d = target - eye;
