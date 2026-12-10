@@ -121,6 +121,18 @@ bool complete(const std::string& root) {
     return fs::is_regular_file(fs::u8path(root + "/place.pkg"), ec) && fs::is_regular_file(fs::u8path(root + "/.complete"), ec);
 }
 
+bool drop_if_stale(const std::string& root, int want_version) {
+    if (!remote_package(root) || !complete(root)) return false;
+    std::ifstream mf(fs::u8path(root + "/place.pkg"), std::ios::binary);
+    const std::string text((std::istreambuf_iterator<char>(mf)), std::istreambuf_iterator<char>());
+    mf.close();
+    place_package::Package p;
+    if (place_package::parse(text, p, nullptr) && p.version >= want_version) return false;
+    std::error_code ec;
+    fs::remove(fs::u8path(root + "/.complete"), ec);
+    return true;
+}
+
 bool ensure_package(const std::string& id, const std::string& root, std::string* err, uint64_t* bytes) {
     if (!remote_package(root) || complete(root)) return true;
     uint64_t total = 0, n = 0;

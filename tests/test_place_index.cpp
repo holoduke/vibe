@@ -193,6 +193,15 @@ TEST_CASE("place index: a folder's packed index gives the records its manifests 
     REQUIRE_FALSE(place_package::read_index((dir / "cut.index").generic_string(), dir.generic_string(), recs, &err));
     std::ofstream(dir / "other.index", std::ios::binary) << "vibe-place-index 99\n";
     REQUIRE_FALSE(place_package::read_index((dir / "other.index").generic_string(), dir.generic_string(), recs, &err));
+    // (review 2026-12-10) a record whose folder name leads out of the places folder, or whose lengths wrap, is refused
+    // (a remote's index is read from the network: engine/place_fetch.h)
+    const std::string head = "vibe-place-index " + std::to_string(place_package::kIndexFormat) + "\n";
+    std::ofstream(dir / "out.index", std::ios::binary) << head << "package evil 1 .. 100.000 0 0.000 0.000 0.000 0.000 0 0 0 0000000000000000 - -\n\n\n";
+    REQUIRE_FALSE(place_package::read_index((dir / "out.index").generic_string(), dir.generic_string(), recs, &err));
+    std::ofstream(dir / "wrap.index", std::ios::binary) << head << "package evil 1 evil 100.000 0 0.000 0.000 0.000 0.000 0 18446744073709551615 5 0000000000000000 - -\n\n\n";
+    REQUIRE_FALSE(place_package::read_index((dir / "wrap.index").generic_string(), dir.generic_string(), recs, &err));
+    std::ofstream(dir / "fine.index", std::ios::binary) << head << "package fine 1 fine 100.000 0 0.000 0.000 0.000 0.000 0 0 0 0000000000000000 - -\n\n\n";
+    REQUIRE(place_package::read_index((dir / "fine.index").generic_string(), dir.generic_string(), recs, &err));
     fs::remove_all(dir, ec);
 }
 

@@ -20,7 +20,7 @@ for who in "${whos[@]}"; do
   raw=$(sed -n "s/.*\"$who\": *\"\([^\"]*\)\".*/\1/p" "$TILES/raw.json" | head -1)
   [ -z "$raw" ] && { echo "[bodies] $who: no export in $TILES/raw.json"; failed+=("$who"); continue; }
   t0=$(date +%s)
-  "$BLENDER" -b --python tools/character/make_mh_people.py -- "$RAW/$raw" "$who" "$OUT" --tiles="$TILES" --body-only --no-face --no-pack > "$TEMP/bodies_$who.txt" 2>&1
+  "$BLENDER" -b --python-exit-code 9 --python tools/character/make_mh_people.py -- "$RAW/$raw" "$who" "$OUT" --tiles="$TILES" --body-only --no-face --no-pack > "$TEMP/bodies_$who.txt" 2>&1
   rc=$?
   echo "[bodies] $who: exit $rc ($(( $(date +%s) - t0 )) s) $(grep -o 'clip rule: [^(]*' "$TEMP/bodies_$who.txt" | sed 's/clip rule: //' | tr '\n' ' ')"
   [ $rc -ne 0 ] && { failed+=("$who"); grep -E "ERROR|Traceback|Error" "$TEMP/bodies_$who.txt" | head -5; }
@@ -29,7 +29,7 @@ for who in "${whos[@]}"; do
     game=$(ls -t "$RAW"/_made*/"$of"/"$who".json 2>/dev/null | head -1)
     [ -z "$game" ] && { echo "[bodies] $who@$of: no game file"; failed+=("$who@$of"); continue; }
     t0=$(date +%s)
-    "$BLENDER" -b --python tools/character/make_mh_people.py -- "$RAW/$raw" "$who" "$OUT" --tiles="$TILES" --game="$game" --outfit="$of" --no-pack > "$TEMP/bodies_${who}_$of.txt" 2>&1
+    "$BLENDER" -b --python-exit-code 9 --python tools/character/make_mh_people.py -- "$RAW/$raw" "$who" "$OUT" --tiles="$TILES" --game="$game" --outfit="$of" --no-pack > "$TEMP/bodies_${who}_$of.txt" 2>&1
     rc=$?
     echo "[bodies] $who@$of: exit $rc ($(( $(date +%s) - t0 )) s, $game) $(grep -o 'clip rule: [^(]*' "$TEMP/bodies_${who}_$of.txt" | sed 's/clip rule: //' | tr '\n' ' ')"
     [ $rc -ne 0 ] && { failed+=("$who@$of"); grep -E "ERROR|Traceback|Error" "$TEMP/bodies_${who}_$of.txt" | head -5; }

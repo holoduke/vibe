@@ -6,7 +6,7 @@ reads (tests, measurements, opt-outs): `VIBE_X=1 build/vibe.exe`, or `VAR=val` a
 file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of them (search the name there).
 `tests/test_hooks.cpp` fails while this table and the code name different hooks.
 
-1138 hooks.
+1139 hooks.
 
 | Hook | Read in (`src/`) | What the code says | Told in `ARCHITECTURE.md` under |
 |---|---|---|---|
@@ -944,6 +944,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_TEST_GLASS_BREAK` | `engine/vk_engine/render/glass.cpp` |  | Breakable glass, and the lenses of the sights (2026-11-26) |
 | `VIBE_TEST_GLASS_SHOTS` | `engine/vk_engine/render/glass.cpp` |  | Breakable glass, and the lenses of the sights (2026-11-26) |
 | `VIBE_TEST_GLOW_OLD` | `engine/vk_engine/fx.cpp`, `engine/vk_engine/jeep.cpp`, `engine/vk_engine/places/castle_mesh.cpp` | before. VIBE_TEST_GLOW_OLD=1: as it was. | Post effects after the reference game (2026-11-26) |
+| `VIBE_TEST_GO_POLICE` | `engine/vk_engine/people/wanted_world.cpp` |  |  |
 | `VIBE_TEST_GPU_MAP` | `engine/vk_engine.cpp` | VIBE_TEST_GPU_MAP=<frame>: the fault dump's address lookup tried on a live and a destroyed buffer (mem_log.cpp) | The second machine (AMD): revalidation and the checklist (2026-12-04) |
 | `VIBE_TEST_GRIP` | `engine/vk_engine/player_body.cpp` | VIBE_TEST_GRIP=<frame>: held hands are kept on their grips only from that frame on (before / after pictures in one run, with VIBE_SHOT_SEQ) | Human joint ranges, pops, the head's look (2026-12-08, agent "anim2") |
 | `VIBE_TEST_GROUND` | `engine/vk_engine/core/settings.cpp`, `engine/vk_engine/game_loop_test.cpp` |  | Leaving the planet (state: 2026-11-18) |
@@ -1141,7 +1142,6 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_WANTED_GOD` | `engine/vk_engine/people/wanted_world.cpp` | VIBE_WANTED_GOD=1: the NPCs' hits are logged, not taken | Wanted: stars, the police hunt, armed people who fire (2026-12-10, agent "wanted") |
 | `VIBE_WANTED_LOOK` | `engine/vk_engine/people/wanted_world.cpp` | VIBE_WANTED_LOOK=1: before each picture the view turns to the nearest unit or armed person who fires (or an officer busy at a scene) | Wanted: stars, the police hunt, armed people who fire (2026-12-10, agent "wanted") |
 | `VIBE_WANTED_SHOTS` | `engine/vk_engine/people/wanted_world.cpp` | VIBE_WANTED_SHOTS=<frame>,<frame>,...: pictures P_w0.png .. at those frames | Wanted: stars, the police hunt, armed people who fire (2026-12-10, agent "wanted") |
-| `VIBE_TEST_GO_POLICE` | `engine/vk_engine/people/wanted_world.cpp` | VIBE_TEST_GO_POLICE=<frame>[,<aside m>]: at that frame the player's stars go and he is put beside the first police unit, facing it (with VIBE_TEST_INCIDENT_NEAR_POLICE). VIBE_WANTED_SHOTS: a frame written a<n> is that frame itself; VIBE_WANTED_LOOK turns to one who fires, else a busy officer, else a police car | Wanted (2026-12-10) |
 | `VIBE_WARM_ROOMS` | `engine/vk_engine/core/descriptors.cpp` | =1: orange as before 2026-12-02 |  |
 | `VIBE_WATER_GROWTH` | `engine/vk_engine/water/water_wet.cpp` |  | Materials at the water, a wider stream, the sea's projected grid (2026-11-26, night) |
 | `VIBE_WINDOWED` | `engine/vk_engine.cpp` | VIBE_WINDOWED=1: a player's start as a window even when the game was left borderless | Frame time: how to measure it, and the speed settings (state: 2026-11-21) |

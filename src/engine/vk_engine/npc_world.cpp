@@ -838,8 +838,13 @@ void VulkanEngine::npc_dying_pose(float dt) {
             static const anim::limb::World kAlone{};
             PoseJob job{ d.av.animator.get(), &in, 1.0f };
             pose_update_all(&job, 1);
+            // (SWAY, review 2026-12-10: in the outfit it wears, carried by the body - key 0, as ragdoll.cpp. Without a context the
+            //  rows of loose cloth were the identity's FIRST outfit's: a uniform's or a dress's were zero or another person's)
+            SwayCtx sway_c;
+            if (sway_ctx(0, d.av.build, d.av.person, d.av.dress, d.model, 0.0f, false, sway_c)) sway_pending_ = &sway_c;
             if (kBuild0) pose_finish(*d.av.animator, in, &d.av.palette, &d.av.pose_rows);
             else pose_finish(*d.av.animator, in, &d.av.palette, &d.av.pose_rows, d.av.build, limb_guard_weight(glm::vec3(d.model[3]) + glm::vec3(0.0f, 0.9f, 0.0f)) > 0.0f ? &kAlone : nullptr);
+            sway_pending_ = nullptr;
         }
         glm::vec3 now[kCorpseParts];
         const bool have = corpse_part_centres(d.model, now);

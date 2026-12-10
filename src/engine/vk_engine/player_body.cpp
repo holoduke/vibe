@@ -1566,7 +1566,7 @@ PersonLook people_look(uint32_t person, uint8_t dress) {
         // is one of the cast in the outfit made for that job, whatever the place's pick above; nobody for the job: a medic and a
         // worker stay the MakeHuman ones in their uniforms, an officer the garrison's.
         uint32_t job = d == npc::Dress::Medic ? mhp::kMedic : d == npc::Dress::Worker ? mhp::kWorker
-                     : npc::is_police(uint8_t(lk)) ? mhp::kPolice : 0u;
+                     : (d == npc::Dress::Garrison && npc::is_police(uint8_t(lk))) ? mhp::kPolice : 0u;      // (the dress too: a car's driver carries the CAR's look byte - 8 of its 252 values read as police)
         // VIBE_MH_JOB=1: every civilian, office person, technician and garrison person wears a uniform - by turns a paramedic's, a
         // worker's, a police officer's (pictures of the uniforms without staging a call)
         if (static const bool kJobs = std::getenv("VIBE_MH_JOB") != nullptr; kJobs && !job &&
@@ -1797,6 +1797,7 @@ void VulkanEngine::init_people() {
         }
         P.mh_ok[k] = true;
         g_mh_eye[k] = P.mh_rig[k].eye_m;
+        static_assert(kMhIds <= people_caps::kMhGirths, "people_caps.h g_mh_girth holds one number an identity");
         people_caps::g_mh_girth[k] = P.mh_rig[k].girth;
         g_mh_cast[k] = P.mh_rig[k];
         g_mh_live[k] = true;

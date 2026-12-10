@@ -110,6 +110,13 @@ TEST_CASE("a sealed package is fetched from a remote folder, checked, whole", "[
     std::string perr;
     REQUIRE(place_package::load(root, p, &perr));      // (sealed: every file there and matching)
     CHECK(p.id == "demo_pavilion");
+    // (review 2026-12-10) a cached copy older than the version the remote's index names is fetched again
+    CHECK_FALSE(place_fetch::drop_if_stale(root, p.version));          // the same version: kept
+    CHECK(place_fetch::complete(root));
+    CHECK(place_fetch::drop_if_stale(root, p.version + 1));            // the remote has a newer one
+    CHECK_FALSE(place_fetch::complete(root));
+    REQUIRE(place_fetch::ensure_package("pavilion", root, &err, &bytes));
+    CHECK(place_fetch::complete(root));
     CHECK_FALSE(place_fetch::ensure_package("no_such_place", res::where("cache:places") + "/" + vibe::test::own_name("__fetch_test_none"), &err));
     fs::remove_all(fs::u8path(root), ec);
     fs::remove_all(fs::u8path(res::where("cache:places") + "/" + vibe::test::own_name("__fetch_test_none")), ec);

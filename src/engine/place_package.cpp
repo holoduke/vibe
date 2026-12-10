@@ -576,6 +576,8 @@ void make_records() {
             // (a remote's index is not held to the cache's folders: they are fetched when wanted, a sealed package checked file by file)
             if (read_index(file, dir, from_index, &err) && ((rank == 1 && place_fetch::on()) || index_fresh(dir, from_index, &err))) {
                 for (Record& r : from_index) {
+                    // (a remote's package cached at an older version than its index names: fetched again when wanted - place_fetch.h)
+                    if (rank == 1 && place_fetch::on() && place_fetch::drop_if_stale(r.root, r.version)) log::infof("[fetch] %s: the cached copy is older than the remote's version %d - it is fetched again when the player comes near", r.id.c_str(), r.version);
                     if (hook_names(std::getenv("VIBE_NO_PLACE"), r.id)) continue;
                     const auto it = best.find(r.id);
                     if (it != best.end() && (it->second.r.version > r.version || (it->second.r.version == r.version && it->second.rank > rank))) continue;
@@ -713,7 +715,7 @@ bool read_index(const std::string& file, const std::string& places_folder, std::
         char id[80] = {}, name[160] = {}, pf[200] = {}, rf[200] = {};
         Record r; int has_box = 0, doors = 0; size_t np = 0, nr = 0; unsigned long long sig = 0;
         if (std::sscanf(line.c_str(), "package %79s %d %159s %f %d %f %f %f %f %d %zu %zu %llx %199s %199s", id, &r.version, name, &r.reach, &has_box, &r.box.x, &r.box.y, &r.box.z, &r.box.w, &doors, &np, &nr, &sig, pf, rf) != 15 ||
-            a + np + 1 + nr + 1 > t.size()) { if (error) *error = "a record is cut short (after " + std::to_string(v.size()) + " records)"; return false; }
+            np > t.size() || nr > t.size() || a + np + 1 + nr + 1 > t.size() || !word_ok(id) || !path_ok(name) || std::strpbrk(name, "/\\") != nullptr) {      /* (lengths that wrap, an id or a folder name that leads out of the places folder: a remote's index is not trusted) */ if (error) *error = "a record is cut short (after " + std::to_string(v.size()) + " records)"; return false; }
         r.id = id; r.root = places_folder + "/" + name; r.has_box = has_box != 0; r.doors = doors != 0; r.sig = sig;
         if (std::strcmp(pf, "-")) r.places_file = pf;
         if (std::strcmp(rf, "-")) r.roads_file = rf;

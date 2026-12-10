@@ -89,3 +89,15 @@ TEST_CASE("people caps: a lamp's shade - an arm between, a body beside, its own 
     // ... and the floor on the lamp's side of it: lit
     REQUIRE(pk::light_left({ 0.45f, 0.0f, 0.0f }, lamp_dir, 4.0f, cone, caps.data(), pk::kCaps) > 0.95f);
 }
+
+// (review 2026-12-10) the table of the MetaHumans' girths holds every identity the engine holds: it was 32 long while
+// mhp::kMaxIds went to 48 - the cast's identities from 32 on were written past it and read as "no girth".
+#include "engine/mh_people.h"
+TEST_CASE("people caps: a girth for every MetaHuman identity", "[people_caps]") {
+    static_assert(vibe::people_caps::kMhGirths >= vibe::mhp::kMaxIds);
+    const int last = vibe::mhp::kMaxIds - 1;
+    const float was = vibe::people_caps::g_mh_girth[last];
+    vibe::people_caps::g_mh_girth[last] = 1.31f;
+    CHECK(vibe::people_caps::girth(7 + last) == 1.31f);
+    vibe::people_caps::g_mh_girth[last] = was;
+}

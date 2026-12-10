@@ -30,6 +30,11 @@ bool fetch_index(std::string* error = nullptr);
 // Whether the package `id` is one of the remote's (its folder is the cache's) and its manifest is not here yet.
 bool remote_package(const std::string& root);
 bool complete(const std::string& root);
+// A cached copy the remote has replaced (review 2026-12-10): the folder is complete, but its manifest is of an older
+// version than `want_version` (the remote index's) - its `.complete` mark is taken away, so that it is fetched again
+// when the player comes near. True: it was stale. (Without this a package fetched once was never fetched again: the
+// index said version 2, the ground was version 2's, the model and colliders stayed version 1's for ever.)
+bool drop_if_stale(const std::string& root, int want_version);
 // The package whose folder in the remote is `name` (its folder name: the index names it so) made complete in `root`
 // (cache:places/<name>): its manifest, then every file it names that is not
 // here or (sealed) does not match. A worker's call. False, and why.

@@ -7856,7 +7856,7 @@ docs/animation/actions.md "Human joint ranges".
   come from there), a camera that turns in place, the cliff walls close up.
 
 ## MetaHuman people, stage 3: the cast, their clothes, the hair (2026-12-08, agent "mh3")
-- **The cast**: up to 32 identities (`engine/mh_people.h kMaxIds`; builds `kBuildMh` 7 .. 38, `state/people.h`), listed in
+- **The cast**: up to 48 identities (`engine/mh_people.h kMaxIds`; builds `kBuildMh` 7 .. 54, `state/people.h`; `people_caps.h kMhGirths` is held to it by a static_assert), listed in
   **`assets/people_mh/cast.txt`** ("mh <identity> <who>": the order is each one's tile of the skin atlas; identities 0 and 1
   are stage 1's man and woman - the player's `player_mh` bodies). Each `mh_<who>.rig` now also says who it is: `sex m|f`,
   `places beach,beachstaff,civil,office,tech` (`mhp::place_bits`), `hair r g b` (linear, from the groom's melanin), `girth`
@@ -11317,3 +11317,18 @@ clothing: there is floating." Then: "With some NPCs the shoulders are too low as
   off 240 sides, mean 3.8, worst 31 degrees (the guards: left 20 - 28, right 9 - 10); on 212 sides, mean 0.2, the guards 2.9.
   Known: the log measures in model space, so a whole trunk bent forward reads as a drop on both sides (seen: 9.8 / 9.8 on
   two people with both hands held, floors on - not a collarbone turn).
+
+### Code review 2026-12-10 (agent "review"): what was fixed
+
+- **People's girth table** (`engine/people_caps.h g_mh_girth`): 32 long while the cast grew to 41 identities - `init_people` wrote
+  past it and builds 39.. read "no girth". Now `kMhGirths` = `mhp::kMaxIds`, held by a `static_assert` in `player_body.cpp`.
+- **A car's driver and the police look**: a car's view carries the CAR's look byte; `npc::is_police` on it called 8 of the 252
+  car looks police. `people_look` asks the dress too; `npc_hits.cpp` asks `driver_look` for a car's view (the wanted charge).
+- **The dying reaction** (`npc_world.cpp npc_dying_pose`) is posed with a sway context (key 0: carried, as `ragdoll.cpp`), so
+  the loose cloth of the outfit worn is carried, not the identity's first outfit's.
+- **A remote's package cached at an older version** (`engine/place_fetch.h drop_if_stale`, asked by `make_records` for the
+  remote index's records): its `.complete` mark is taken away at start-up, so it is fetched again when wanted. Before, a
+  package fetched once was never fetched again. `read_index` refuses a record whose folder name leads out of the places
+  folder or whose lengths wrap (a remote's index is read from the network).
+- **The bodies' cook** (`tools/character/recook_bodies.sh`): Blender is run with `--python-exit-code 9` - a cook that died
+  with a Python exception returned 0 and was not listed as failed.
