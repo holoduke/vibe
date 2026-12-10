@@ -4,6 +4,8 @@
 # Her voice: assets/voice/nadia/<node>.ogg, recorded per line; the face's curve beside it (<node>.face) - tools/voice/make_voice.sh.
 # The player speaks too (2026-12-10): under a choice, `line` is what he says and `voice` its recording for the man's
 # body (assets/voice/hero/); the woman's body has the same file names under assets/voice/heroine/.
+# The man's voice is fixed (2026-12-10): every new line of his is made with the settings in docs/ARCHITECTURE.md
+# "The player's fixed voice" (elevenlabs_v4, preset "Gideon", stability 0.5, similarity_boost 0.75).
 
 dialog tideline_bar
 who beach_bartender

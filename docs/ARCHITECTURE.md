@@ -7260,6 +7260,18 @@ over the access road into the junction. **Protocol 47.**
   - *Open*: the player's body makes no gesture and no head motion of its own while he speaks (`src/anim` is the other
     session's); his head nod on stress would go there. The soldier's helmeted head has no face shapes. On a LAN the
     other players do not hear or see a talk (it is local, as before).
+  - *The player's fixed voice* (2026-12-10, agent "ritler"; the owner made the voice himself and wants it for ALL of the
+    man's lines from now on). **Rule for every new line of the man's body (`assets/voice/hero/`)**: model
+    `elevenlabs_v4` through the Higgsfield MCP tools, a dialogue of one turn per line, preset voice "Gideon"
+    (`voice_type` preset, `voice_id` `1ad38ba4-9cc4-4f2f-9fde-b0fefdf67ae5`), `stability` 0.5, `similarity_boost` 0.75,
+    only the line's text with inline delivery tags in front (`[calm]`, `[dry]`, `[serious]`, `[slowly]`, `[low voice]`,
+    `[quietly]`, `[short pause]` between sentences). The character to match: the owner's 58 s reference narration -
+    calm, low, serious, unhurried (median pitch 78 Hz). Then `bash tools/voice/make_voice.sh hero <raw dir>` (no
+    emotions file, as before; -18 LUFS; a whispered line that the normaliser leaves under -18 because of the peak
+    limit gets a limiter by hand). All 14 lines were made again this way (the earlier "Gideon" lines were another
+    speech engine and sounded different); raw files in `dev/voice_raw/ritler`; about 3.5 credits (0.23 - 0.3 a
+    line). The player's name stays out of everything the player sees. The woman's body (`heroine`) and the
+    bartender keep their voices.
 
 ## A closed room is dark (2026-12-07, agent "indoor")
 
