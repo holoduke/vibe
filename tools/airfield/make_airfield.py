@@ -97,6 +97,14 @@ def box(g, lo, hi, col=False, bottom=True):
     if col: COL.append(((x0, y0, z0), (x1, y1, z1)))
 
 
+def coping(g, x0, y0, x1, y1, z0, z1, e):
+    """A band round the edge of a flat roof slab (x0, y0) .. (x1, y1): four boxes `e` thick outside it, from z0 to z1.
+    (2026-12-10: the roofs' white edges were whole boxes round the slab with their top in the slab's top plane - two
+    coplanar faces over the whole roof, which flickered. A band has no face over the slab; keep z1 over its top.)"""
+    box(g, (x0 - e, y0 - e, z0), (x1 + e, y0, z1)); box(g, (x0 - e, y1, z0), (x1 + e, y1 + e, z1))
+    box(g, (x0 - e, y0, z0), (x0, y1, z1)); box(g, (x1, y0, z0), (x1 + e, y1, z1))
+
+
 def collide(lo, hi):
     COL.append((tuple(min(a, b) for a, b in zip(lo, hi)), tuple(max(a, b) for a, b in zip(lo, hi))))
 
@@ -673,7 +681,7 @@ def hut(x0, x1, y0, y1):
             else:
                 yy = b + 0.3 + (d - b - 0.6) * k / 3.0; box(BLACK, (a, yy - 0.04, F + 1.0), (c, yy + 0.04, F + 2.4))
     box(CONC, (x0 - 0.6, y0 - 0.6, F + H), (x1 + 0.6, y1 + 0.6, F + H + 0.35), col=True)
-    box(WHITE, (x0 - 0.62, y0 - 0.62, F + H + 0.2), (x1 + 0.62, y1 + 0.62, F + H + 0.35))
+    coping(WHITE, x0 - 0.6, y0 - 0.6, x1 + 0.6, y1 + 0.6, F + H + 0.2, F + H + 0.38, 0.02)
     flat('a_floor', x0 + t, y0 + t, x1 - t, y1 - t, F + 0.005)
     flat(CEIL, x1 - t, y0 + t, x0 + t, y1 - t, F + H - 0.005)
     box(LIGHT, (x0 + 4.0, y0 + 4.0, F + H - 0.05), (x0 + 6.0, y0 + 4.6, F + H - 0.005)); LIGHTS_IN.append((x0 + 5.0, y0 + 4.3, F + H - 0.3))
@@ -1043,7 +1051,7 @@ def tower():
             q1 = (a2[0] + (b2[0] - a2[0]) * t, a2[1] + (b2[1] - a2[1]) * t, Z1)
             cyl(BLACK, q0, q1, 0.05, 4, caps=False)
     box(BLACK, (TX - c - lean - 0.3, TY - c - lean - 0.3, Z1), (TX + c + lean + 0.3, TY + c + lean + 0.3, Z1 + 0.6), col=True)
-    box(WHITE, (TX - c - lean - 0.32, TY - c - lean - 0.32, Z1 + 0.4), (TX + c + lean + 0.32, TY + c + lean + 0.32, Z1 + 0.6))
+    coping(WHITE, TX - c - lean - 0.3, TY - c - lean - 0.3, TX + c + lean + 0.3, TY + c + lean + 0.3, Z1 + 0.4, Z1 + 0.63, 0.02)
     collide((TX - c, TY - c, Z0), (TX + c, TY + c, Z1))
     # inside the cab: consoles round the windows, screens, two chairs
     flat('a_floor', TX - c, TY - c, TX + c, TY + c, Z0 + 0.11)
@@ -1162,10 +1170,11 @@ def ops():
     flat('a_floor', 190.0, CORR1, OX1 - 0.15, OY1 - 0.15, F + 0.004)          # lockers, kit store
     quad(CEIL, (OX0, OY1, F + OH), (OX1, OY1, F + OH), (OX1, OY0, F + OH), (OX0, OY0, F + OH))
     box('a_roofdeck', (OX0 - 0.5, OY0 - 0.5, R), (OX1 + 0.5, OY1 + 0.5, R + 0.25), col=True)
-    box(WHITE, (OX0 - 0.55, OY0 - 0.55, R + 0.05), (OX1 + 0.55, OY1 + 0.55, R + 0.25))
-    for (x, y) in ((165.0, 58.0), (205.0, 45.0)):         # roof plant
+    coping(WHITE, OX0 - 0.5, OY0 - 0.5, OX1 + 0.5, OY1 + 0.5, R + 0.05, R + 0.28, 0.05)
+    for (x, y) in ((165.0, 58.0), (205.0, 45.0)):         # the plant, under the wing (ops_roof)
         box(METAL, (x - 1.5, y - 1.0, R + 0.25), (x + 1.5, y + 1.0, R + 1.6))
         cyl(BLACK, (x, y, R + 1.6), (x, y, R + 1.7), 0.7, 14)
+    ops_roof()
     # ceiling lights: panels in every room, one light each for the shader by day
     for (x0, x1, y0, y1) in ((150.0, 182.0, 41.0, 50.0), (182.0, 198.0, 41.0, 50.0), (198.0, 230.0, 41.0, 50.0), (150.0, 230.0, 50.0, 53.0),
                              (150.0, 172.0, 53.0, 63.0), (172.0, 190.0, 53.0, 63.0), (190.0, 210.0, 53.0, 63.0), (210.0, 230.0, 53.0, 63.0)):
@@ -1450,6 +1459,150 @@ def entrance():
             box('a_lamp_w', (xx - 0.06, yy - 0.06, F - 0.012), (xx + 0.06, yy + 0.06, F - 0.004))
     NOGRASS.append((174.0, y - 9.0, 206.0, y))
     SPOTS.append(('terrace', 184.0, y - 4.0, F, 0.0, -1.0)); SPOTS.append(('terrace', 196.5, y - 3.2, F, 0.0, -1.0))
+
+
+# THE WING (2026-12-10, the owner: "make the roof nice, with fancy architecture"): a doubly curved roof floats over
+# the operations building - a wing rising from its north eaves (6 m) to a lifted front over the apron (9 m), its
+# eaves waving along the building (crests at both ends and over the entrance), 6 m overhang at the ends, 5.5 m at
+# the front, 3 m at the back. Standing-seam metal over, white under, a slim metal fascia (0.25 m at the eaves,
+# 0.8 m in the middle), a skylight ribbon along the ridge over the corridor, tapered steel beams under it, a band
+# of glass under the eaves all round (the old flat roof is the floor of the space under the wing), four white
+# branching steel trees holding the front, down-lights in its soffit.
+WX0, WX1, WY0, WY1 = OX0 - 6.0, OX1 + 6.0, OY0 - 5.5, OY1 + 3.0
+SKY0, SKY1 = 50.6, 53.4                 # the skylight ribbon (over the corridor)
+
+
+def wing_t(y): return (WY1 - y) / (WY1 - WY0)        # 0 at the north eaves, 1 at the front
+
+
+def wing_soffit(x, y):
+    t = wing_t(y)
+    return 6.0 + 3.0 * t + 1.2 * math.sin(math.pi * t) + 0.6 * math.cos(TAU * (x - 190.0) / 46.0) * (0.4 + 0.6 * abs(2.0 * t - 1.0))
+
+
+def wing_thick(y): return 0.25 + 0.55 * math.sin(math.pi * wing_t(y))
+
+
+def wing_top(x, y): return wing_soffit(x, y) + wing_thick(y)
+
+
+def ops_roof():
+    R = OH + 0.9
+    def nrm(f, x, y, up):
+        e = 0.05
+        n = Vector((-(f(x + e, y) - f(x - e, y)) / (2 * e), -(f(x, y + e) - f(x, y - e)) / (2 * e), 1.0)).normalized()
+        return n if up else -n
+    def quad_n(g, P, N):
+        tri(g, P[0], P[1], P[2], (N[0], N[1], N[2])); tri(g, P[0], P[2], P[3], (N[0], N[2], N[3]))
+    xs = [WX0 + (WX1 - WX0) * i / 40 for i in range(41)]
+    ys = [WY0 + (SKY0 - WY0) * j / 12 for j in range(12)] + [SKY0, 0.5 * (SKY0 + SKY1)] + [SKY1 + (WY1 - SKY1) * j / 10 for j in range(11)]
+    # the skin over, the soffit under, the skylight's glass between SKY0 and SKY1
+    for i in range(40):
+        x0, x1 = xs[i], xs[i + 1]
+        for j in range(len(ys) - 1):
+            y0, y1 = ys[j], ys[j + 1]
+            sky = y0 >= SKY0 - 1e-6 and y1 <= SKY1 + 1e-6
+            P = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+            if sky:
+                quad_n(GLASS, [(x, y, wing_top(x, y) - 0.04) for (x, y) in P], [nrm(wing_top, x, y, True) for (x, y) in P])
+            else:
+                quad_n('a_roof', [(x, y, wing_top(x, y)) for (x, y) in P], [nrm(wing_top, x, y, True) for (x, y) in P])
+                Q = P[::-1]
+                quad_n(WHITE, [(x, y, wing_soffit(x, y)) for (x, y) in Q], [nrm(wing_soffit, x, y, False) for (x, y) in Q])
+        # the skylight's kerbs over and its white reveals under, at both edges of the ribbon
+        for (y, s) in ((SKY0, 1.0), (SKY1, -1.0)):            # s: the way into the ribbon
+            a, b = (x1, x0) if s > 0 else (x0, x1)              # (a, b) faces into the ribbon, (b, a) out of it
+            quad(METAL, (a, y, wing_top(a, y) - 0.04), (b, y, wing_top(b, y) - 0.04), (b, y, wing_top(b, y) + 0.06), (a, y, wing_top(a, y) + 0.06))
+            quad(METAL, (b, y, wing_top(b, y)), (a, y, wing_top(a, y)), (a, y, wing_top(a, y) + 0.06), (b, y, wing_top(b, y) + 0.06))
+            quad(WHITE, (a, y, wing_soffit(a, y)), (b, y, wing_soffit(b, y)), (b, y, wing_top(b, y) - 0.04), (a, y, wing_top(a, y) - 0.04))
+    # standing seams along the slope every 2.3 m (fine detail: a_galv), the skylight's glazing bars on the same lines
+    for x in xs[1:-1]:
+        for j in range(len(ys) - 1):
+            y0, y1 = ys[j], ys[j + 1]
+            sky = y0 >= SKY0 - 1e-6 and y1 <= SKY1 + 1e-6
+            g, base, h, w = (METAL, -0.04, 0.05, 0.04) if sky else (GALV, 0.0, 0.05, 0.025)
+            z00, z01 = wing_top(x - w, y0) + base, wing_top(x - w, y1) + base
+            z10, z11 = wing_top(x + w, y0) + base, wing_top(x + w, y1) + base
+            quad(g, (x - w, y0, z00 + h), (x + w, y0, z10 + h), (x + w, y1, z11 + h), (x - w, y1, z01 + h))
+            quad(g, (x - w, y1, z01), (x - w, y0, z00), (x - w, y0, z00 + h), (x - w, y1, z01 + h))
+            quad(g, (x + w, y0, z10), (x + w, y1, z11), (x + w, y1, z11 + h), (x + w, y0, z10 + h))
+    # the fascia: a slim metal edge all round
+    for i in range(40):
+        x0, x1 = xs[i], xs[i + 1]
+        quad(METAL, (x0, WY0, wing_soffit(x0, WY0)), (x1, WY0, wing_soffit(x1, WY0)), (x1, WY0, wing_top(x1, WY0)), (x0, WY0, wing_top(x0, WY0)))
+        quad(METAL, (x1, WY1, wing_soffit(x1, WY1)), (x0, WY1, wing_soffit(x0, WY1)), (x0, WY1, wing_top(x0, WY1)), (x1, WY1, wing_top(x1, WY1)))
+    for j in range(len(ys) - 1):
+        y0, y1 = ys[j], ys[j + 1]
+        quad(METAL, (WX0, y1, wing_soffit(WX0, y1)), (WX0, y0, wing_soffit(WX0, y0)), (WX0, y0, wing_top(WX0, y0)), (WX0, y1, wing_top(WX0, y1)))
+        quad(METAL, (WX1, y0, wing_soffit(WX1, y0)), (WX1, y1, wing_soffit(WX1, y1)), (WX1, y1, wing_top(WX1, y1)), (WX1, y0, wing_top(WX1, y0)))
+    # tapered steel beams under the soffit every 9.2 m, deepest in the middle
+    for i in range(2, 40, 4):
+        x = xs[i]; w = 0.12
+        for j in range(len(ys) - 1):
+            y0, y1 = max(ys[j], WY0 + 0.3), min(ys[j + 1], WY1 - 0.3)
+            if y1 <= y0: continue
+            d0, d1 = 0.12 + 0.45 * math.sin(math.pi * wing_t(y0)), 0.12 + 0.45 * math.sin(math.pi * wing_t(y1))
+            a0, a1, b0, b1 = wing_soffit(x - w, y0), wing_soffit(x - w, y1), wing_soffit(x + w, y0), wing_soffit(x + w, y1)
+            quad(STEEL, (x - w, y1, a1 - d1), (x + w, y1, b1 - d1), (x + w, y0, b0 - d0), (x - w, y0, a0 - d0))          # under
+            quad(STEEL, (x - w, y0, a0 - d0), (x - w, y0, a0), (x - w, y1, a1), (x - w, y1, a1 - d1))                      # west face
+            quad(STEEL, (x + w, y1, b1 - d1), (x + w, y1, b1), (x + w, y0, b0), (x + w, y0, b0 - d0))                      # east face
+        for (y, s) in ((WY0 + 0.3, -1.0), (WY1 - 0.3, 1.0)):                                                            # its ends
+            d = 0.12 + 0.45 * math.sin(math.pi * wing_t(y))
+            a, b = (x - w, x + w) if s < 0 else (x + w, x - w)
+            quad(STEEL, (a, y, wing_soffit(a, y) - d), (b, y, wing_soffit(b, y) - d), (b, y, wing_soffit(b, y)), (a, y, wing_soffit(a, y)))
+    # glass under the eaves, all round: from the old roof up to the soffit, steel mullions on the roof's grid
+    zb = R + 0.25
+    def glaze_x(y, s):
+        cuts = [OX0] + [x for x in xs if OX0 + 0.3 < x < OX1 - 0.3] + [OX1]
+        for k in range(len(cuts) - 1):
+            a, b = cuts[k], cuts[k + 1]
+            za, zbb = wing_soffit(a, y), wing_soffit(b, y)
+            for o in (0.03 * s, -0.03 * s):                                         # its outer face (facing s), its inner face
+                p = [(a, y + o, zb), (b, y + o, zb), (b, y + o, zbb), (a, y + o, za)]          # (this order faces -Y)
+                quad(GLASS, *p) if (o * s > 0) == (s < 0) else quad(GLASS, *p[::-1])
+        for x in cuts:
+            z = wing_soffit(x, y)
+            box(STEEL, (x - 0.05, y - 0.09, zb), (x + 0.05, y + 0.09, z - 0.01))
+        collide((OX0, y - 0.15, zb), (OX1, y + 0.15, min(wing_soffit(x, y) for x in cuts)))
+    def glaze_y(x, s):
+        cuts = [OY0] + [y for y in ys if OY0 + 0.3 < y < OY1 - 0.3] + [OY1]
+        for k in range(len(cuts) - 1):
+            a, b = cuts[k], cuts[k + 1]
+            za, zbb = wing_soffit(x, a), wing_soffit(x, b)
+            for o in (0.03 * s, -0.03 * s):
+                p = [(x + o, b, zb), (x + o, a, zb), (x + o, a, za), (x + o, b, zbb)]          # (this order faces -X)
+                quad(GLASS, *p) if (o * s > 0) == (s < 0) else quad(GLASS, *p[::-1])
+        for y in cuts:
+            z = wing_soffit(x, y)
+            box(STEEL, (x - 0.09, y - 0.05, zb), (x + 0.09, y + 0.05, z - 0.01))
+        collide((x - 0.15, OY0, zb), (x + 0.15, OY1, min(wing_soffit(x, y) for y in cuts)))
+    glaze_x(OY0, -1.0); glaze_x(OY1, 1.0); glaze_y(OX0, -1.0); glaze_y(OX1, 1.0)
+    # the trees: white steel columns that branch into four arms under the front overhang
+    TY_ = OY0 - 3.8
+    for x in (156.0, 170.0, 210.0, 224.0):
+        box(CONC, (x - 0.6, TY_ - 0.6, -0.3), (x + 0.6, TY_ + 0.6, PAVE + 0.12))
+        top = (x, TY_, 4.8)
+        cyl(WHITE, (x, TY_, PAVE + 0.12), top, 0.32, 12, caps=False, r1=0.24)
+        ball(WHITE, top, 0.26, seg=12, rings=6)
+        for (dx, dy) in ((-2.6, -1.6), (2.6, -1.6), (-2.6, 1.6), (2.6, 1.6)):
+            ex, ey = x + dx, TY_ + dy
+            ez = wing_soffit(ex, ey) - 0.05
+            cyl(WHITE, top, (ex, ey, ez), 0.17, 10, caps=False, r1=0.09)
+            cyl(STEEL, (ex, ey, ez - 0.02), (ex, ey, ez + 0.06), 0.22, 10)                 # its shoe on the soffit
+        collide((x - 0.35, TY_ - 0.35, 0.0), (x + 0.35, TY_ + 0.35, 4.8))
+    # down-lights in the soffit (the entrance canopy has its own; the ground under the front is the forecourt's paving)
+    for k in range(12):
+        x = WX0 + 4.0 + k * 7.6
+        if 174.0 < x < 206.0: continue
+        y = OY0 - 2.4; z = wing_soffit(x, y)
+        cyl(LIGHT, (x, y, z - 0.03), (x, y, z + 0.02), 0.2, 12)
+        LIGHTS.append((x, y, z - 0.4))
+    # it is solid: coarse boxes round the shell, 9.2 x ~6 m each
+    for i in range(0, 40, 4):
+        for j in range(0, len(ys) - 1, 5):
+            jj = min(j + 5, len(ys) - 1)
+            pts = [(xs[a], ys[b]) for a in (i, i + 2, i + 4) for b in (j, (j + jj) // 2, jj)]
+            collide((xs[i], ys[j], min(wing_soffit(x, y) for (x, y) in pts)), (xs[i + 4], ys[jj], max(wing_top(x, y) for (x, y) in pts)))
 
 
 def award_poster(i, x, y, z0, face, w=0.8):
