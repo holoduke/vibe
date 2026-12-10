@@ -17,6 +17,7 @@
 #include "npc/cost.h"
 #include "npc/vehicle_space.h"
 #include "npc/hazard.h"
+#include "npc/nav_query.h"
 #include "npc/manoeuvre.h"
 #include "npc/road_graph.h"
 #include "npc/turn_round.h"
@@ -209,6 +210,9 @@ struct Agent {
     Mood mood = Mood::Calm; uint8_t manner = 0;
     float fear = 0.0f, since = 1e9f, mood_t = 0.0f;    // fear 0..1, seconds since the last threat that held it up, seconds in this mood
     float afraid_t = 0.0f, close_t = 1e9f, stuck_t = 0.0f, numb = 0.0f;      // seconds not calm, since a close threat (crowd::worn_out), running without getting anywhere, used to it (only a close threat counts)
+    // A WALK BY THE NAVMESH (World::set_nav; npc_people.cpp nav_walk): the request, the path's corners, the next one, how long
+    // it has waited for the answer, and how long it has not come nearer to that corner.
+    uint32_t nav_req = 0; std::vector<glm::vec3> nav_pts; uint16_t nav_i = 0; float nav_wait = 0.0f, nav_stuck = 0.0f, nav_best = 1e9f;
     glm::vec3 threat{0.0f};                            // where that was
     glm::vec3 safe{0.0f}; bool free_run = false;       // fleeing: where to (along `route` first, or straight over the land)
     uint32_t body = 0; int ring = -1; float stay = 0.0f;      // gathering: round which body, at which place of its ring, how long yet
@@ -259,6 +263,10 @@ static_assert(kMaxViews < 0xFFFF, "a view's id and car are two bytes on the wire
 }  // namespace world_impl
 
 struct World::Impl {
+    // NAVMESH PATHS (World::set_nav): who asks, for the people of which sites (bit = zone), and what came of it.
+    class NavQuery* nav = nullptr; uint64_t nav_zones = 0;
+    World::NavCount nav_n;
+    bool nav_walk(Agent& a, Task& t, float dt);           // (npc_people.cpp: false - the graph's way instead)
     glm::vec3 origin{0.0f};
     std::vector<Node> nodes;
     std::map<std::string, int> node_of;

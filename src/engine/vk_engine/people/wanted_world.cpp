@@ -385,6 +385,9 @@ void VulkanEngine::wanted_tick(float dt) {
     W.nav.phys = physics_.get(); W.nav.views = &npc_views_;
     if (!W.nav.ground) W.nav.ground = [this](float x, float z) { return car_ground(x, z); };
     W.nav.tick();
+    // (the navmesh when there is one - people/nav_glue.cpp, src/nav: paths round what stands, cover from its tiles; it asks
+    //  W.nav itself where it has no tile. VIBE_NO_NAV=1: W.nav alone, as before)
+    npc::NavQuery& Q = nav_query() ? *nav_query() : static_cast<npc::NavQuery&>(W.nav);
     std::unordered_map<uint32_t, bool> seen_now;
     for (size_t i = 0; i < npc_views_.size() && i < W.armed.size(); ++i) {
         const npc::View& v = npc_views_[i];
@@ -423,13 +426,13 @@ void VulkanEngine::wanted_tick(float dt) {
         se.heard = A.heard; se.heard_at = A.heard_at; A.heard = false;
         if (tg && A.brain.has_cover && A.brain.in_cover(v.pos) && (A.cov_t -= dt) <= 0.0f) {      // (is his cover still between them?)
             A.cov_t = 0.25f;
-            A.covered = !W.nav.line_clear(tg->eye, v.pos + glm::vec3(0.0f, A.brain.cover_at.low ? 0.6f : 1.4f, 0.0f));
+            A.covered = !Q.line_clear(tg->eye, v.pos + glm::vec3(0.0f, A.brain.cover_at.low ? 0.6f : 1.4f, 0.0f));
         }
         se.covered = A.covered;
         npc::combat::Order od = A.brain.tick(se, dt);
         if (od.want_cover) {
             W.covers.clear();
-            W.nav.cover_candidates(v.pos, npc::combat::kCoverRadius, W.covers);
+            Q.cover_candidates(v.pos, npc::combat::kCoverRadius, W.covers);
             const int k = npc::combat::pick_cover(W.covers, v.pos, se.target, sp.range, A.brain.flank, A.brain.avoid());
             A.brain.cover(k >= 0 ? &W.covers[size_t(k)] : nullptr);
             A.covered = true; A.cov_t = 0.0f;
@@ -441,8 +444,8 @@ void VulkanEngine::wanted_tick(float dt) {
             glm::vec3 to = v.pos;
             if (od.move) {
                 // (the way: asked of the nav query when the goal moved, followed point by point; straight on meanwhile)
-                if (glm::distance(od.go, A.path_goal) > 1.5f) { A.path_req = W.nav.request_path(v.pos, od.go, 0.35f); A.path_goal = od.go; A.path.clear(); A.path_i = 0; }
-                if (A.path_req && W.nav.path_ready(A.path_req, A.path)) { A.path_req = 0; A.path_i = A.path.size() > 1 ? 1 : 0; }
+                if (glm::distance(od.go, A.path_goal) > 1.5f) { A.path_req = Q.request_path(v.pos, od.go, 0.35f); A.path_goal = od.go; A.path.clear(); A.path_i = 0; }
+                if (A.path_req && Q.path_ready(A.path_req, A.path)) { A.path_req = 0; A.path_i = A.path.size() > 1 ? 1 : 0; }
                 while (A.path_i + 1 < A.path.size() && glm::distance(glm::vec2(v.pos.x, v.pos.z), glm::vec2(A.path[A.path_i].x, A.path[A.path_i].z)) < 0.8f) ++A.path_i;
                 to = A.path_i < A.path.size() ? A.path[A.path_i] : od.go;
             } else { A.path_goal = glm::vec3(1e9f); A.path.clear(); A.path_req = 0; }

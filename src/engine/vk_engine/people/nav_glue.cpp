@@ -1,0 +1,313 @@
+// NAVIGATION IN THE GAME (2026-12-10; src/nav, docs/ARCHITECTURE.md "Navigation"): the navmesh thread (nav/nav_world.h)
+// fed from the game thread, and given to whoever walks.
+//
+// EVERY FRAME (nav_tick, the host's or a game alone's - a client steps no NPC and needs no mesh):
+//   centres    where the players are: tiles within 96 m are built, beyond 160 m freed;
+//   ground     the tile the thread waits for: its ground sampled here, a few hundred samples a frame (kGatherMs) -
+//              people_ground (the land and the pads as people see them), water (nobody walks there), the highways'
+//              asphalt (a road area, dearer to walk on) - and the colliders over it (the level's and the packages');
+//              then handed over (give_tile). The game thread never voxelises: that is the nav thread's;
+//   obstacles  ten times a second: the NPC world's cars, the players' cars, the ambulances, the lorries, the road works'
+//              vehicles, the packages' parked cars (nav_world.h: capped, throttled);
+//   packages   once a second: every package whose sidecar is in and that has a baked navmesh (pkg_nav_list) - its mesh
+//              read on the thread, its frame given again when the chart changes;
+//   the people the shopping centre's walkers ask their paths of it (npc::World::set_nav / nav_site: the mall's site);
+//   the fight  nav_query() is what people/wanted_world.cpp asks (nav_simple.h answers where no tile is).
+// VIBE_NO_NAV=1: none of it (the fight on nav_simple, the people on their graphs). VIBE_NAV_DEBUG=1: the mesh round the
+// player drawn (its outline yellow, its polygons' edges dim, cover points - low green, high blue - the latest paths
+// magenta, the obstacles' footprints red) and every tile's build time in the log. VIBE_LOG_NAV=1: the log alone.
+#include "engine/vk_engine/internal.h"
+#include "engine/vk_engine/state/multiplayer.h"
+#include "engine/vk_engine/state/jeep.h"
+#include "engine/vk_engine/people/nav_simple.h"
+#include "engine/globe.h"
+#include "engine/log.h"
+#include "engine/resource.h"
+#include "engine/terrain.h"
+#include "game/level.h"
+#include "nav/nav_world.h"
+#include "npc/npc.h"
+
+#include <imgui.h>
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdlib>
+#include <memory>
+#include <string>
+#include <unordered_map>
+
+namespace vibe {
+
+namespace {
+
+constexpr double kGatherMs = 0.04;              // the game thread's time a frame for a tile's ground
+constexpr size_t kScanSlice = 12000;            // colliders looked at a frame for the tile being gathered (0.01 ms a thousand)
+
+// The NPC world's walkers: where no mesh is, no way (they have their site's graph) - not the fight's fallback.
+struct StrictNav final : public npc::NavQuery {
+    nav::NavWorld* w = nullptr;
+    uint32_t request_path(glm::vec3 a, glm::vec3 b, float r) override { return w->request_path_strict(a, b, r); }
+    bool path_ready(uint32_t id, std::vector<glm::vec3>& out) override { return w->path_ready(id, out); }
+    bool raycast_walkable(glm::vec3 a, glm::vec3 b) override { return w->raycast_walkable(a, b); }
+    bool line_clear(glm::vec3 a, glm::vec3 b) override { return w->line_clear(a, b); }
+    void cover_candidates(glm::vec3 c, float r, std::vector<npc::CoverPoint>& out) override { w->cover_candidates(c, r, out); }
+};
+
+struct NavGlue {
+    std::unique_ptr<nav::NavWorld> w;
+    NavSimple fb;                                // (the fight's answer where no tile is)
+    StrictNav strict;
+    // the tile being gathered
+    bool on = false;
+    nav::TileInput in;
+    std::vector<uint8_t> wet, road;
+    int next = 0;
+    size_t scan = 0;                             // (how far through the colliders' lists)
+    uint32_t chart = 0xFFFFFFFFu;
+    std::unordered_map<std::string, glm::mat4> pkgs;      // the packages given, and the frame they were given with
+    float pkg_t = 0.0f, obs_t = 0.0f, stat_t = 0.0f;
+    bool npc_wired = false;
+    npc::World* npc_was = nullptr;
+    // what it costs the game thread
+    double us_sum = 0.0, us_max = 0.0; int frames = 0;
+    size_t aabbs_seen = 0;
+};
+NavGlue& ng() { static NavGlue g; return g; }
+bool off() { static const bool o = std::getenv("VIBE_NO_NAV") != nullptr; return o; }          // VIBE_NO_NAV=1: no navmesh (the fight on nav_simple, the people on their graphs)
+bool dbg() { static const bool d = std::getenv("VIBE_NAV_DEBUG") != nullptr; return d; }       // VIBE_NAV_DEBUG=1: the navmesh round the player drawn, its paths, cover, obstacles; tile build times in the log
+bool lg() { static const bool l = dbg() || std::getenv("VIBE_LOG_NAV") != nullptr; return l; }  // VIBE_LOG_NAV=1: every tile's build time and a line of the nav's costs every 10 s
+double now_ms() { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+
+}  // namespace
+
+npc::NavQuery* VulkanEngine::nav_query() {
+    NavGlue& G = ng();
+    return G.w ? static_cast<npc::NavQuery*>(G.w.get()) : nullptr;
+}
+
+void VulkanEngine::nav_tick(float dt) {
+    if (off()) return;
+    if (net_ && net_->role() == net::Role::Client) return;          // (the host's: a client has no NPC to walk)
+    NavGlue& G = ng();
+    const double t0 = now_ms();
+    if (!G.w) {
+        G.w = std::make_unique<nav::NavWorld>();
+        G.w->set_fallback(&G.fb);
+        G.strict.w = G.w.get();
+        G.w->start();
+        log::infof("[nav] the navmesh thread is running (tiles %.0f m, voxels %.2f x %.2f m, walker %.2f m round)", double(nav::kTile), double(nav::kCs), double(nav::kCh), double(nav::kAgentRadius));
+    }
+    nav::NavWorld& W = *G.w;
+    // the fallback: the physics' rays and the standing cars (what the fight had before)
+    G.fb.phys = physics_.get(); G.fb.views = &npc_views_;
+    if (!G.fb.ground) G.fb.ground = [this](float x, float z) { return car_ground(x, z); };
+    G.fb.tick();
+
+    // ---- the chart: the world's tiles are in it
+    if (globe::chart_serial() != G.chart) {
+        if (G.chart != 0xFFFFFFFFu) { W.drop_world(); G.pkgs.clear(); }       // (packages: given again with their new frames)
+        G.chart = globe::chart_serial(); G.on = false;
+    }
+
+    // ---- the centres: every player
+    {
+        std::vector<glm::vec3> c;
+        const float half = game::Player::kHalfExtents.y;
+        c.push_back(player_.position - glm::vec3(0.0f, half, 0.0f));
+        if (mp_) for (const MpAvatar& a : mp_->avatars) if (a.id && a.present) c.push_back(glm::vec3(a.st.px, a.st.py - half, a.st.pz));
+        W.set_centres(c);
+    }
+
+    // ---- a tile's ground, a slice a frame
+    if (!G.on) {
+        int tx = 0, tz = 0;
+        if (W.tile_wanted(tx, tz)) {
+            G.on = true; G.next = 0;
+            G.in = nav::TileInput{}; G.in.tx = tx; G.in.tz = tz;
+            const glm::vec4 r = nav::tile_input_rect(tx, tz);
+            nav::Ground& g = G.in.ground;
+            g.step = 1.0f; g.x0 = std::floor(r.x); g.z0 = std::floor(r.y);
+            g.nx = int(std::ceil(r.z - g.x0)) + 1; g.nz = int(std::ceil(r.w - g.z0)) + 1;
+            g.h.assign(size_t(g.nx) * size_t(g.nz), 0.0f);
+            G.wet.assign(g.h.size(), 0); G.road.assign(g.h.size(), 0);
+            G.scan = 0;
+            G.aabbs_seen = world_.aabbs.size() + pkg_colliders().size();
+        }
+    }
+    if (G.on) {
+        nav::Ground& g = G.in.ground;
+        const int n = g.nx * g.nz;
+        const double tg = now_ms();
+        // the colliders over it - the level's, then the packages' - kScanSlice a frame (there are tens of thousands)
+        const std::vector<collision::AABB>* lists[2] = { &world_.aabbs, &pkg_colliders() };
+        const size_t total = lists[0]->size() + lists[1]->size();
+        if (G.scan < total) {
+            const glm::vec4 r = nav::tile_input_rect(G.in.tx, G.in.tz);
+            const size_t end = std::min(total, G.scan + kScanSlice);
+            for (; G.scan < end; ++G.scan) {
+                const bool first = G.scan < lists[0]->size();
+                const collision::AABB& b = first ? (*lists[0])[G.scan] : (*lists[1])[G.scan - lists[0]->size()];
+                if (b.max.x >= r.x && b.min.x <= r.z && b.max.z >= r.y && b.min.z <= r.w) G.in.boxes.push_back({ b.min, b.max, nav::kAreaPaved });
+            }
+        }
+        while (G.scan >= total && G.next < n) {
+            for (int k = 0; k < 8 && G.next < n; ++k, ++G.next) {
+                const int i = G.next % g.nx, j = G.next / g.nx;
+                const float x = g.x0 + float(i) * g.step, z = g.z0 + float(j) * g.step;
+                const float h = people_ground(x, z);
+                g.h[size_t(G.next)] = h;
+                G.wet[size_t(G.next)] = h < rt_.water_level + 0.3f;
+                G.road[size_t(G.next)] = world_highway_distance(x, z) < 5.0f;
+            }
+            if (now_ms() - tg > kGatherMs) break;
+        }
+        if (G.scan >= total && G.next >= n) {
+            g.area.assign(size_t(g.nx - 1) * size_t(g.nz - 1), nav::kAreaGround);
+            for (int j = 0; j + 1 < g.nz; ++j)
+                for (int i = 0; i + 1 < g.nx; ++i) {
+                    const size_t s[4] = { size_t(j) * size_t(g.nx) + size_t(i), size_t(j) * size_t(g.nx) + size_t(i + 1), size_t(j + 1) * size_t(g.nx) + size_t(i), size_t(j + 1) * size_t(g.nx) + size_t(i + 1) };
+                    uint8_t& a = g.area[size_t(j) * size_t(g.nx - 1) + size_t(i)];
+                    if (G.wet[s[0]] || G.wet[s[1]] || G.wet[s[2]] || G.wet[s[3]]) a = nav::kAreaNull;
+                    else if (G.road[s[0]] || G.road[s[1]] || G.road[s[2]] || G.road[s[3]]) a = nav::kAreaRoad;
+                }
+            W.give_tile(std::move(G.in));
+            G.on = false;
+        }
+    }
+
+    // ---- obstacles, ten times a second
+    if ((G.obs_t -= dt) <= 0.0f) {
+        G.obs_t = 0.1f;
+        std::vector<nav::Obstacle> obs;
+        for (const npc::View& v : npc_views_) {
+            if (v.kind != npc::Kind::Car || v.hidden) continue;
+            const float hl = (v.style & npc::kCarBus) ? 6.0f : 2.35f;
+            obs.push_back({ 1000u + uint32_t(v.id), v.pos + glm::vec3(0.0f, 0.7f, 0.0f), v.yaw, glm::vec3(1.02f, 1.0f, hl), std::abs(v.speed) > 0.5f });
+        }
+        std::vector<npc::Obstacle> o2;
+        for (size_t i = 0; i < jeep_all_.size(); ++i) {
+            const JeepState& J = *jeep_all_[i];
+            if (!J.loaded || !J.posed) continue;
+            float hx, z0, z1; J.body_box(hx, z0, z1);
+            npc::Obstacle o;
+            o.id = uint32_t(i);
+            o.pos = glm::vec3(J.st.body * glm::vec4(0.0f, 0.0f, 0.5f * (z0 + z1), 1.0f));
+            const glm::vec3 f = -glm::vec3(J.st.body[2]);
+            o.yaw = std::atan2(f.x, -f.z);
+            if (std::isfinite(J.st.velocity.x + J.st.velocity.z)) o.vel = J.st.velocity;
+            o.half_w = hx; o.half_l = 0.5f * (z1 - z0);
+            o2.push_back(o);
+        }
+        const size_t own = o2.size();
+        medic_obstacles(o2); quarry_obstacles(o2); works_obstacles(o2);
+        for (size_t i = 0; i < o2.size(); ++i) {
+            const npc::Obstacle& o = o2[i];
+            if (o.hole) continue;
+            obs.push_back({ (i < own ? 100000u : 200000u) + o.id + uint32_t(i) * 7919u, o.pos + glm::vec3(0.0f, 0.3f, 0.0f), o.yaw, glm::vec3(o.half_w, 1.0f, o.half_l), glm::length(o.vel) > 0.5f });
+        }
+        // the packages' parked cars (their bakes have none)
+        uint32_t k = 0;
+        std::vector<PkgNav> pn;
+        pkg_nav_list(pn);
+        for (const PkgNav& p : pn) {
+            const float fy = std::atan2(p.X[0][0], -p.X[0][2]) - 1.5707963f;      // (the frame's turn)
+            for (const glm::vec4& c : p.cars)
+                obs.push_back({ 0x40000000u + (k++), glm::vec3(p.X * glm::vec4(glm::vec3(c), 1.0f)) + glm::vec3(0.0f, 0.7f, 0.0f), c.w + fy, glm::vec3(0.92f, 1.0f, 2.35f), false });
+        }
+        W.set_obstacles(obs);
+    }
+
+    // ---- packages, once a second
+    if ((G.pkg_t -= dt) <= 0.0f) {
+        G.pkg_t = 1.0f;
+        std::vector<PkgNav> pn;
+        pkg_nav_list(pn);
+        std::unordered_map<std::string, glm::mat4> now;
+        for (const PkgNav& p : pn) {
+            now[p.id] = p.X;
+            const auto it = G.pkgs.find(p.id);
+            if (it == G.pkgs.end()) W.add_package(p.id, p.root + "/" + p.navmesh, glm::dmat4(p.X), p.plot);
+            else if (it->second != p.X) W.move_package(p.id, glm::dmat4(p.X));
+        }
+        for (const auto& kv : G.pkgs) if (!now.count(kv.first)) W.remove_package(kv.first);
+        G.pkgs.swap(now);
+    }
+
+    // ---- the NPC world's walkers: the shopping centre's people walk by the navmesh
+    if (npc_.get() != G.npc_was) { G.npc_was = npc_.get(); G.npc_wired = false; }
+    if (npc_ && !G.npc_wired && !npc_->replica()) {
+        G.npc_wired = true;
+        npc_->set_nav(&G.strict);
+        const std::string mall = res::resolve("pkg:mall/mall.nav");
+        const bool ok = !mall.empty() && npc_->nav_site(mall);
+        log::infof("[nav] the shopping centre's people walk by the navmesh: %s", ok ? "yes" : "no (its site is not in the NPC world)");
+    }
+
+    // ---- the debug view, the log, the costs
+    if (dbg()) {
+        W.set_debug(true, player_.position, 45.0f);
+        if (!pending_screenshot_path_.empty()) pending_shot_ui_ = true;      // (a test view's picture keeps the overlay: what it is for)
+    }
+    for (const std::string& l : W.take_log()) if (lg() || l.find("package") != std::string::npos || l.find("not") != std::string::npos) log::infof("%s", l.c_str());
+    const double us = (now_ms() - t0) * 1000.0;
+    G.us_sum += us; G.us_max = std::max(G.us_max, us); ++G.frames;
+    if ((G.stat_t -= dt) <= 0.0f) {
+        G.stat_t = 10.0f;
+        if (lg() && G.frames > 0) {
+            const nav::Stats s = W.stats();
+            npc::World::NavCount nc;
+            if (npc_) nc = npc_->nav_count();
+            log::infof("[nav] game thread %.3f ms a frame (worst %.3f); nav thread busy %.1f %%; world tiles %d (built %d, %.1f ms mean, %.1f worst), packages %d (%d tiles), "
+                       "obstacles %d, paths %d (%.0f us mean, %d without a mesh, %d partial), %.1f MB; colliders looked at %zu; NPC walks by the mesh %d (no way %d, late %d, walking now %d)",
+                       G.us_sum / 1000.0 / G.frames, G.us_max / 1000.0, double(s.busy) * 100.0, s.world_tiles, s.tiles_built, double(s.tile_ms_mean), double(s.tile_ms_max),
+                       s.package_meshes, s.package_tiles, s.obstacles, s.paths, double(s.path_us_mean), s.paths_unmeshed, s.paths_partial, double(s.bytes) / 1048576.0,
+                       G.aabbs_seen, nc.paths, nc.no_way, nc.late, nc.walking);
+        }
+        G.us_sum = 0.0; G.us_max = 0.0; G.frames = 0;
+    }
+}
+
+void VulkanEngine::nav_debug_draw() {
+    if (!dbg()) return;
+    if (!pending_screenshot_path_.empty()) pending_shot_ui_ = true;      // (a test view's picture keeps the overlay: what it is for)
+    NavGlue& G = ng();
+    if (!G.w) return;
+    nav::DebugView v;
+    if (!G.w->debug(v)) return;
+    ImDrawList* dl = ImGui::GetBackgroundDrawList();
+    const ImVec2 ds = ImGui::GetIO().DisplaySize;
+    const auto scr = [&](glm::vec3 p, ImVec2& out) {
+        const glm::vec4 c = last_view_proj_ * glm::vec4(p, 1.0f);
+        if (c.w < 0.3f) return false;
+        out = ImVec2((c.x / c.w * 0.5f + 0.5f) * ds.x, (c.y / c.w * 0.5f + 0.5f) * ds.y);
+        return std::abs(c.x / c.w) < 1.5f && std::abs(c.y / c.w) < 1.5f;
+    };
+    const glm::vec3 up(0.0f, 0.08f, 0.0f);
+    const auto lines = [&](const std::vector<glm::vec3>& L, ImU32 col, float w) {
+        for (size_t i = 0; i + 1 < L.size(); i += 2) { ImVec2 a, b; if (scr(L[i] + up, a) && scr(L[i + 1] + up, b)) dl->AddLine(a, b, col, w); }
+    };
+    lines(v.inner, IM_COL32(60, 200, 255, 70), 1.0f);
+    lines(v.border, IM_COL32(255, 220, 40, 220), 2.0f);
+    for (const npc::CoverPoint& c : v.cover) {
+        ImVec2 a, b;
+        if (!scr(c.pos + glm::vec3(0.0f, 0.15f, 0.0f), a) || !scr(c.pos + glm::vec3(0.0f, 0.15f, 0.0f) + c.normal * 0.5f, b)) continue;
+        const ImU32 col = c.low ? IM_COL32(60, 255, 90, 230) : IM_COL32(70, 120, 255, 230);
+        dl->AddCircleFilled(a, 3.5f, col); dl->AddLine(a, b, col, 1.5f);
+    }
+    for (const auto& p : v.paths)
+        for (size_t i = 0; i + 1 < p.size(); ++i) { ImVec2 a, b; if (scr(p[i] + glm::vec3(0.0f, 0.25f, 0.0f), a) && scr(p[i + 1] + glm::vec3(0.0f, 0.25f, 0.0f), b)) dl->AddLine(a, b, IM_COL32(255, 60, 230, 230), 2.5f); }
+    for (const nav::Obstacle& o : v.obstacles) {
+        const glm::vec3 f(std::sin(o.yaw), 0.0f, -std::cos(o.yaw)), r(std::cos(o.yaw), 0.0f, std::sin(o.yaw));
+        const glm::vec3 base(o.pos.x, o.pos.y - o.half.y + 0.1f, o.pos.z);
+        const glm::vec3 c4[4] = { base + f * o.half.z + r * o.half.x, base + f * o.half.z - r * o.half.x, base - f * o.half.z - r * o.half.x, base - f * o.half.z + r * o.half.x };
+        for (int k = 0; k < 4; ++k) { ImVec2 a, b; if (scr(c4[k], a) && scr(c4[(k + 1) % 4], b)) dl->AddLine(a, b, IM_COL32(255, 50, 40, 230), 2.0f); }
+    }
+    const nav::Stats s = G.w->stats();
+    char t[260];
+    std::snprintf(t, sizeof(t), "NAV  tiles %d + %d (packages %d)  obstacles %d  paths %d (%.0f us)  busy %.0f%%  %.1f MB", s.world_tiles, s.package_tiles, s.package_meshes, s.obstacles, s.paths, double(s.path_us_mean), double(s.busy) * 100.0, double(s.bytes) / 1048576.0);
+    dl->AddText(ImVec2(12.0f, ds.y - 26.0f), IM_COL32(255, 230, 120, 255), t);
+}
+
+}  // namespace vibe

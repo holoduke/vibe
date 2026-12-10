@@ -50,7 +50,7 @@
 #include "npc/limits.h"         // (npc::kMaxViews. NOT npc/npc.h since 2026-12-03 - forward declarations below; the files that use the NPC world include it)
 
 struct ImFont;      // Dear ImGui (HUD fonts)
-namespace vibe::npc { class World; struct View; struct Obstacle; class VehicleSpace; class Works; }
+namespace vibe::npc { class World; struct View; struct Obstacle; class VehicleSpace; class Works; class NavQuery; }
 namespace vibe::anim { struct AnimationSet; class CharacterAnimator; struct CharacterAnimationInput; struct AnimTuning; struct WeaponDef; struct SeatExtras; }
 namespace vibe::anim::limb { struct World; }
 
@@ -1992,6 +1992,13 @@ private:
     void wanted_tick(float dt);                                            // (tick_fx) seen, decay, the hunt, arrests, the armed people's fire
     void wanted_event(const net::Event& e);                                // (multiplayer.cpp) Event NpcFire / Wanted from the host
     void wanted_player_hit(float dmg, glm::vec3 from, glm::vec3 dir);      // this machine's player hit by an NPC's shot
+    // NAVIGATION (people/nav_glue.cpp, src/nav; docs/ARCHITECTURE.md "Navigation"; its state is that file's): the navmesh
+    // thread, fed the players, the tiles' ground, the packages' bakes and the obstacles; the host's (or a game alone).
+    void nav_tick(float dt);                                               // (npc_tick) feed it, the debug view's snapshot, its log
+    void nav_debug_draw();                                                 // (the HUD's pass) VIBE_NAV_DEBUG: the mesh, the paths, cover
+    npc::NavQuery* nav_query();                                            // the navmesh's queries (null: none yet) - the fight's, the people's
+    struct PkgNav { std::string id, root, navmesh; glm::mat4 X{1.0f}; glm::vec4 plot{0.0f}; std::vector<glm::vec4> cars; };      // (cars: x, y, z, yaw in the package's frame; w the yaw)
+    void pkg_nav_list(std::vector<PkgNav>& out) const;                    // (package_stream.cpp) the packages whose sidecar is in, with a baked navmesh
     bool blast_dirt(glm::vec3 pos, float size, bool on_road);              // (spawn_explosion) false: not done (too small, or off)
     void blast_dirt_tick(float dt);                                        // (tick_fx)
     void record_terrain_blas_refit(VkCommandBuffer cb, VkBuffer* scratch, VmaAllocation* scratch_alloc);

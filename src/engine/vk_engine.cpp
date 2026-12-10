@@ -788,6 +788,7 @@ void VulkanEngine::run(const RunOptions& opts) {
             { CPU_SCOPE("+ui-pilot"); pilot_hud(); }                       // (an aircraft's HUD, or the prompt at one: pilot.cpp)
             { CPU_SCOPE("+ui-sites"); site_labels_hud(); }                 // the sites' names, from high up (sites.cpp)
             anim_debug_overlay();
+            nav_debug_draw();                  // (VIBE_NAV_DEBUG: the navmesh, paths, cover, obstacles - people/nav_glue.cpp)
             // First start after a shader or driver change: what is compiling, how far, how long
             // (loader_screen.cpp; from the background build queue, vk_pipelines.cpp).
             draw_compile_notice();

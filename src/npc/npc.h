@@ -346,6 +346,16 @@ public:
     // rules of the road say, nothing passes through another vehicle, a player's car or a player on foot), make
     // way for any siren in it, and are put somewhere only where it is free.
     void set_space(class VehicleSpace* space);
+    // NAVMESH PATHS (2026-12-10; src/nav, docs/ARCHITECTURE.md "Navigation"). The people of the site read from `nav_file` (an
+    // add_site / load_site file, as given) walk where they go - to a seat, a spot, a node - by a path of the navmesh: asked of
+    // `nav` when they set out (answered a step or more later: they stand meanwhile), followed corner by corner with their own
+    // steering. No answer within a second, or no way (`nav` says none: no mesh there): the site's graph, as before.
+    // nav null (the default, the tests' world): nobody does. False: no such site file.
+    void set_nav(class NavQuery* nav);
+    bool nav_site(const std::string& nav_file, bool on = true);
+    // How many walks went by the navmesh, by the graph after the navmesh gave no way, by the graph after no answer (logs).
+    struct NavCount { int paths = 0, no_way = 0, late = 0, walking = 0; };
+    NavCount nav_count() const;
     // STRUCK (the authority's): something hit that car - its velocity changes by `dv` (world,
     // m/s) and it turns by `spin` (rad/s). What goes along the car changes its speed, the rest
     // slides it sideways and dies away; after a hard knock its driver stands a few seconds

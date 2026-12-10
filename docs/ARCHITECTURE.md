@@ -25,6 +25,8 @@ src/anim/                    character animation library (no Vulkan): docs/anima
 src/npc/                     people and traffic that live their own life (no engine types): npc.h is the door;
                              npc_impl.h says which npc_*.cpp holds what; commute, medic, security, taxi, works,
                              quarry, the brain (levels of simulation), the vehicle space, the traffic centre
+src/nav/                     navigation: navmesh tiles (Recast & Detour), moving obstacles, cover, its own thread
+                             answering paths - nav_world.h is the door; "Navigation" below (no engine types)
 src/server/                  the world decided in one place, replication by distance (no engine types): server.h
 src/engine/                  engine modules that are NOT the VulkanEngine class: terrain and its CPU twins, roads
                              (highway.cpp), places as data (world_places, place_package, site_store, sector, region_tile; every file by name: resource; far stand-ins: far_model), physics
@@ -11031,3 +11033,75 @@ posture is really bad." Then: "Make all guards carry guns: the machine gun, not 
   `w7` before: the gun at the chest). NOT seen: the police car's driver close up (dark at 6 m through the window), an officer at
   the low ready (the one seen walked out of his car without the gun drawn, `w6`), the pistol (no model), recoil on a shot,
   the hold at night or at LOD 2. Cost: none measured - the same chain every armed body already ran.
+
+## Navigation (2026-12-10; `src/nav`, `vk_engine/people/nav_glue.cpp`)
+
+**What it is.** One navigation foundation for everybody on foot - pedestrians, shop staff, police and guards in a fight,
+later helpers - on **Recast & Detour** (zlib; FetchContent `recastnavigation` v1.6.0; FastLZ for the layers). Paths are
+asked of a thread of its own and answered a frame or more later; the game thread never voxelises, never searches.
+
+**The pieces** (no engine types in `src/nav`; the library `vibe_nav`, linked by the engine, the tests and the bake tool):
+- `nav_config.h` - the walker (0.35 m round, 1.8 m tall, steps 0.45 m, slopes to 40 degrees), the voxels (0.2 x 0.15 m),
+  the tiles (32 m on a fixed grid of the mesh's frame), the areas (ground, paved, road - three times dearer - door).
+- `nav_build.h` - ONE TILE from its input: a height grid (the ground), solid boxes (colliders; a box's top is a floor only
+  when one can stand on it: not a wall's or a shelf's) and triangles. Voxelised, filtered, eroded by the walker's radius,
+  cut into TileCache height layers (a floor under a roof is two), compressed. Any thread.
+- `nav_build.cpp` COVER - per tile, from the voxels: every edge of the walkable surface with something solid rising from
+  its floor within 1.2 m: 0.8 - 1.6 m high = LOW cover (anywhere along it); higher = HIGH cover, only at a CORNER (within
+  0.8 m along the edge the wall ends or drops to low - where one steps out to fire). 1.2 m apart. `npc::CoverPoint`:
+  the feet, the way to what covers, low or not.
+- `nav_mesh.h` - one Detour navmesh + TileCache: tiles in and out, moving obstacles (upright turned boxes, cylinders),
+  path (string-pulled; partial = as near as it gets), raycast, nearest point, the debug edges. Single-threaded.
+- `nav_crowd.h` - DetourCrowd on a mesh (corridors + sampled-velocity avoidance) for agents handed over whole. Tested;
+  nobody in the game uses it yet (the site people keep their own steering - below).
+- `nav_file.h` - a PLACE PACKAGE'S BAKED MESH: `vibe_navbake <package folder> | --all` builds every tile of the package's
+  sidecars (`box`, flat `pad`) IN THE PACKAGE'S OWN FRAME and writes `<id>.navtiles` + the manifest line
+  `navmesh <id>.navtiles` (a new optional kind: `place_package.cpp`, `named_files` - so a remote package fetches it -
+  and the packed index holds a package to the bake's head too: `record_sig`, `index_fresh`; rewrite the index with
+  `vibe_placepack --index` after a bake). The land round a package is not in its bake.
+- `nav_world.h` - THE SYSTEM, `npc::NavQuery` (cops2's interface, `src/npc/nav_query.h`): the world's mesh in the
+  current chart (tiles within 96 m of a player built, beyond 160 m freed), a mesh per package with a bake (in its frame;
+  queries carried in and out by `place_frame`, so a package can stand anywhere), obstacles, cover, the thread.
+
+**Rules.**
+- *The game thread only copies.* Requests, tile inputs, obstacle lists go into an inbox (a mutex held for a copy); answers
+  come from an outbox. `raycast_walkable` is answered at once under a SHARED lock that the nav thread holds exclusively
+  only while it changes a mesh, one tile at a time; busy, or no mesh there: the fallback answers.
+- *No tile, the fallback.* The fight's fallback is `people/nav_simple.h` (collider rays): paths, cover and rays where no
+  tile is (far from every player, before the first tiles). The NPC world asks `request_path_strict`: no mesh = no way,
+  and the site's graph walks it as before.
+- *The ground is gathered on the game thread in slices* (`nav_glue.cpp`, 0.05 ms a frame): `people_ground` on a 1 m
+  grid, water (nobody walks there), the highways' asphalt (road area) and the colliders over the tile (the level's and the
+  packages'). The nav thread never calls engine code.
+- *Obstacles:* the NPC world's cars, the players' cars, ambulances, lorries, the road works' vehicles, the packages' parked
+  cars (their bakes have none). At most 400, the nearest to a player first; a moving one only within 60 m of a player and
+  moved at most once a second; at most 24 changes a round (the TileCache takes 64). An obstacle is put again on every tile
+  that comes later (TileCache applies one only to the tiles there when it came).
+- *Who walks by it:* the fight (`people/wanted_world.cpp`: paths, cover, the line to the cover) and the SHOPPING CENTRE's
+  people (`npc::World::set_nav` / `nav_site("pkg:mall/mall.nav")`: a `GoNode` walk - to a seat, a spot, a node - asks a
+  path to where it ends, the walker stands for the step or two the answer takes, follows its corners with its own
+  steering (round people and cars), asks again after 4 s held up; no answer in a second, or no way: the graph). The
+  other sites: one line each (`nav_site(<their nav>)`) once their packages have bakes; the station and the beach are
+  not packages with sidecars of boxes yet - the world's runtime tiles cover them when a player is near.
+- *Host-authoritative:* the host (or a game alone) runs it; a client has no NPC to walk and builds nothing.
+- *A new place package:* run `vibe_navbake <folder>` after the script that makes it, then `vibe_placepack --index`.
+
+**Hooks:** `VIBE_NAV_DEBUG=1` draws the mesh round the player (outline yellow, inner edges dim blue, cover points low green
+/ high blue with the way to their cover, the latest paths magenta, the obstacles' footprints red, a line of numbers) and
+logs every tile's build; `VIBE_LOG_NAV=1` the log alone (and every 10 s: the game thread's cost, the nav thread's load,
+tiles, obstacles, paths, memory, the NPC walks by the mesh); `VIBE_NO_NAV=1` none of it.
+
+**Tests** (`tests/test_nav.cpp`, tag `[nav]`): a tile of a small level and its cover (low behind a low wall, high only at
+the wall's end), a path round a wall and the ray through it refused, a parked car that closes a gap and opens it again,
+two crowd agents that pass each other, a bake written, read back and placed by a turned frame, the thread building the
+tiles round a player and answering 50 paths (what asking costs the asking thread), the fallback where no tile is.
+
+**Measured** (2026-12-10, RTX 4080 PC, 1280 x 720, the mall and the open land west of it, `VIBE_NAV_DEBUG=1`; pictures
+`build/trshot/nav_mall_shops.png`, `nav_mall_atrium.png`, `nav_carpark_obstacles.png`, `nav_open_ground_road.png`):
+- a world tile on the nav thread: 3.6 ms mean, 5.2 worst (32 m, a 1 m ground grid and the colliders over it, 3 - 4 thousand
+  triangles); the mall's bake: 36 tiles in 14 ms (8 threads), 166 KB on disk, read and put in in 30 ms on the nav thread;
+- the game thread: 0.06 - 0.08 ms a frame while a tile's ground is gathered (0.04 ms of samples + 12 000 of the 42 667
+  colliders a frame), 0.01 ms when nothing is wanted; asking a path 0.5 us, picking it up 0.1 us (tests);
+- the nav thread: 1 - 2 % busy (tiles coming in round a moving player, 240 obstacles, the mall's walkers' paths at
+  65 - 100 us each); memory 1 MB for 50 world tiles and the mall's mesh;
+- the mall's people: every walk by the mesh answered in time (38 walks in two minutes, none late, none without a way).

@@ -1348,4 +1348,22 @@ void VulkanEngine::pkg_stream_destroy() {
     pkgs_ = nullptr;
 }
 
+// THE PACKAGES AS THE NAVMESH SEES THEM (2026-12-10; people/nav_glue.cpp, src/nav): every package whose sidecar is in and
+// whose manifest names a baked navmesh (`navmesh <file>`) - its folder, its frame in the chart, its plot (its own frame),
+// and its parked cars (the bake has no cars: they are put on its mesh as obstacles), in the package's frame.
+void VulkanEngine::pkg_nav_list(std::vector<PkgNav>& out) const {
+    out.clear();
+    if (!pkgs_) return;
+    for (const auto& P : pkgs_->pkgs) {
+        if (P.side != PackageStreamState::kSideIn || !P.p) continue;
+        const std::string f = P.p->file_of("navmesh");
+        if (f.empty()) continue;
+        PkgNav n;
+        n.id = P.id; n.root = P.root; n.navmesh = f; n.X = P.X;
+        n.plot = glm::vec4(P.plot_box.x - P.base.x, P.plot_box.y - P.base.z, P.plot_box.z - P.base.x, P.plot_box.w - P.base.z);
+        for (const auto& c : P.cars) n.cars.push_back(glm::vec4(c.pos - P.base, c.yaw));
+        out.push_back(std::move(n));
+    }
+}
+
 }  // namespace vibe

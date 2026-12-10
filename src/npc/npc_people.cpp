@@ -1139,6 +1139,8 @@ void World::Impl::step_person(Agent& a, float dt) {
     Task& t = a.tasks.back();
     switch (t.type) {
     case GoNode: {
+        // (the people of a site that walks by the navmesh: World::set_nav, nav_walk below - unless it gave no way)
+        if (nav && t.step != 9 && a.zone < 64 && ((nav_zones >> a.zone) & 1u) && a.route.empty()) { if (nav_walk(a, t, dt)) break; }
         if (a.route.empty()) {
             if (a.at_node < 0) a.at_node = nearest_node(a.pos);
             if (a.at_node == t.a || t.a < 0) { a.tasks.pop_back(); break; }
@@ -1282,4 +1284,49 @@ void World::Impl::step_person(Agent& a, float dt) {
     }
 }
 
+}  // namespace vibe::npc
+
+namespace vibe::npc {
+// A WALK BY THE NAVMESH (World::set_nav; docs/ARCHITECTURE.md "Navigation"). Where the walk ends: the place it is for -
+// the stand point of the GoPoint that follows the GoNode (a seat's, a spot's) - or the node itself. t.step: 0 to ask,
+// 1 waiting for the answer (standing), 2 walking its corners, 9 the graph's way (no answer within a second, or none).
+// True: this step is done here; false: the graph's way from now on (t.step 9).
+bool World::Impl::nav_walk(Agent& a, Task& t, float dt) {
+    if (t.a < 0 || size_t(t.a) >= nodes.size()) return false;
+    if (t.step == 0) {
+        glm::vec3 to = nodes[size_t(t.a)].p;
+        if (a.tasks.size() >= 2 && &a.tasks.back() == &t && a.tasks[a.tasks.size() - 2].type == GoPoint) to = a.tasks[a.tasks.size() - 2].p;
+        if (glm::distance(a.pos, to) < 0.5f) { a.at_node = t.a; a.tasks.pop_back(); return true; }
+        a.nav_req = nav->request_path(a.pos, to, kBody);
+        a.nav_pts.clear(); a.nav_i = 0; a.nav_wait = 0.0f;
+        t.step = 1;
+    }
+    if (t.step == 1) {
+        a.pose = Pose::Stand; a.speed = a.walk_v = 0.0f;
+        std::vector<glm::vec3> pts;
+        if (!nav->path_ready(a.nav_req, pts)) {
+            a.nav_wait += std::min(dt, 0.2f);                                   // (a far walker steps seldom: at least five looks)
+            if (a.nav_wait < 1.0f) return true;
+            ++nav_n.late; t.step = 9; a.nav_req = 0; return false;          // (no answer: the graph's way)
+        }
+        a.nav_req = 0;
+        if (pts.size() < 2) { ++nav_n.no_way; t.step = 9; return false; }
+        ++nav_n.paths;
+        a.nav_pts = std::move(pts); a.nav_i = 1; a.nav_stuck = 0.0f; a.nav_best = 1e9f;
+        t.step = 2;
+    }
+    // walking: corner by corner, with the walker's own steering (walk_toward: round people and cars)
+    if (a.nav_i >= a.nav_pts.size()) { a.nav_pts.clear(); a.at_node = -1; a.tasks.pop_back(); return true; }
+    const bool last = a.nav_i + 1u >= a.nav_pts.size();
+    bool arrived = false;
+    glm::vec3 c = a.nav_pts[a.nav_i];
+    c.y = a.pos.y + glm::clamp(c.y - a.pos.y, -0.5f, 0.5f);             // (the mesh's height is the floor's; the walker's is the site's)
+    walk_toward(a, c, dt, arrived, last ? 0.3f : 0.5f);
+    const float d = glm::length(glm::vec2(c.x - a.pos.x, c.z - a.pos.z));
+    if (d < a.nav_best - 0.05f) { a.nav_best = d; a.nav_stuck = 0.0f; } else a.nav_stuck += dt;
+    if (arrived) { ++a.nav_i; a.nav_best = 1e9f; a.nav_stuck = 0.0f; }
+    else if (a.nav_stuck > 4.0f) { t.step = 0; a.nav_pts.clear(); }        // (held up four seconds: a new way from here)
+    if (a.nav_i >= a.nav_pts.size() && t.step == 2) { a.nav_pts.clear(); a.at_node = -1; a.tasks.pop_back(); }
+    return true;
+}
 }  // namespace vibe::npc
