@@ -11552,3 +11552,34 @@ clothing: there is floating." Then: "With some NPCs the shoulders are too low as
   folder or whose lengths wrap (a remote's index is read from the network).
 - **The bodies' cook** (`tools/character/recook_bodies.sh`): Blender is run with `--python-exit-code 9` - a cook that died
   with a Python exception returned 0 and was not listed as failed.
+
+## The tour's defects: tow yard, airfield, empty car parks (2026-12-10, agent "tourA")
+
+- **Two ground shapes that only touch leave a band between them.** A `ground sink` fades out over the last 80 cm inside
+  EACH rectangle's own edge (`Registry::ground`: the deepest inside of all its outlines), so where two slabs' rectangles
+  met edge to edge the ground was not sunk along the joint and came up through the paving (the airfield, between the
+  apron and the forecourt at x 1300). Rule: where slabs meet, one rectangle runs 2 m INTO the other - never out over
+  unpaved ground (that is a ditch beside the slab). `airfield.places` and `engine/airfield.h kPaved` have the same
+  numbers; the area they cover together is unchanged.
+- **A place beside a road must clear the road's bank or take its height.** A road lays its shelf and bank over the
+  places' ground (met by the land 30 x its width class out: 16.4 m for the depot's 6 m road). The tow yard stood 3 m
+  from the depot's access road at 53.0 m where the road is 53.1 - 54.7 m: the bank lay in the yard's corner and the
+  drive 0.8 m under the road. It now stands 17 m from the road's middle at 53.3 m with its gate at the east end, and a
+  drive laid on the road's own heights (`tools/towyard/make_towyard.pl @ROADH` - measured with `highway::nearest`;
+  measure again when the road moves). Its fence has a plinth 1.2 m into the ground.
+- **The tow yard's own**: three old cars along the west fence are the package's parked cars (`bay` lines, `parked take
+  1 1`), apart from the eight `towbay` places, which all stay free for towed cars; the yard's recovery truck is a
+  players' car (`tow_yard.col towtruck`, `tow_yard_truck_spot`, `jeep.cpp init_jeep` - after every other car, the
+  first truck of the kind stays the NPC pool's model) with its deck drawn by `works_world.cpp` (slot `kTows`).
+  Why no towed NPC car was ever seen there: a wreck nobody looks at is cleared from the traffic after some 50 s
+  ("went by other means"), before a truck reaches it - a car is delivered only when the winch has it in sight.
+- **Parked cars in a car park** are a package's `bay x y z yaw toward` lines and its `parked` line, with `cars` on the
+  near level. The hospital and the power station have them in a sidecar of their own, `parking.col`, written by their
+  scripts (the hospital's `bay` lines in hospital.col are the ambulances'). The castle car park is made in code
+  (`place_castle_parking`): the package `assets/places/castle_car_park` (`tools/castle/make_castle_parking.pl`) holds
+  only its bays and wheel stops; its place is home.places' block, whose `at` is the slab's middle and top. The
+  players' ambulance stands before the hospital's emergency wing (`init_jeep`, a spot car).
+- **The airfield**: the tower's shaft is smooth concrete (`a_tower`) - its texture coordinates were right; the
+  board-marked concrete's relief lit along the wall by a low sun read as diagonal streaks - with windows that have a
+  dark reveal behind the pane and a steel frame; the wing roof has a box-section verge all round and is painted light
+  zinc (`a_roof_l`; bare steel, -2, mirrors the sky and reads dark).

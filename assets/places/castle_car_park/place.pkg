@@ -1,0 +1,13 @@
+# THE CASTLE CAR PARK'S CARS - a place package (engine/place_package.h; a working copy: no checksums), made by
+# tools/castle/make_castle_parking.pl (2026-12-10). The car park itself is made in code (rocket.cpp
+# place_castle_parking); this stands parked cars in its bays the way every package does, and a wheel stop at each
+# bay's head. Its place is the level file's `castle_car_park` (assets/world/home.places).
+vibe-place 2
+id castle_car_park
+version 1
+stream main castle_car_park.mesh read 500 free 650
+level near in 400 out 460 draw main:* cars
+col castle_car_park.col
+# A parked car in four bays in nine, each drawn within 150 m.
+parked take 0.45 0.45 with main within 150 180
+material stop 24 0.86 0.86 0.84 tile 2.0

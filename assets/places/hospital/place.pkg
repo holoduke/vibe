@@ -7,9 +7,14 @@ id hospital
 version 1
 stream far  hospital_far.mesh read 12000 free 14000
 stream main hospital.mesh read 800 free 1000 joins
-level near in 620 out 700 draw main:*
+level near in 620 out 700 draw main:* cars
 level far draw far:*
 col hospital.col
+# THE VISITORS' CARS (2026-12-10): parking.col holds the car park's bays (`bay x y z yaw toward`; the script writes it);
+# a parked car in one bay in ten of the two far double rows, in one in three of the row by the plaza, each drawn
+# within 150 m.
+col parking.col
+parked take 0.10 0.34 with main within 150 180
 roomlights 80 110 day
 # materials: the level's own table (vk_engine/places/rocket.cpp kMats), the rows this model uses
 material g_brick         37 1.05 1.00 0.97 tile 1.6

@@ -12,9 +12,13 @@ places station.places
 roads station.roads
 stream far  station_far.mesh read 14000 free 16000
 stream main station.mesh     read 1500  free 1900
-level near in 1400 out 1700 draw main:*
+level near in 1400 out 1700 draw main:* cars
 level far                   draw far:*
 col station.col
+# THE FORECOURT'S CARS (2026-12-10): parking.col holds its bays (`bay x y z yaw toward`; the script writes it); a parked
+# car in three bays in ten of the row at the plot's edge, in half of those by the visitor centre, each drawn within 200 m.
+col parking.col
+parked take 0.30 0.50 with main within 200 240
 nav station.nav
 roomlights 110 150 night
 # slots: 24 concrete, 40 profiled cladding; -1 painted, -2 bare steel, -4 a mirror (still water)

@@ -46,6 +46,7 @@ place castle                  # the castle on its rock, at the origin
 
 place castle_car_park         # at the castle lane's end, east of the stone bridge
   shape rect 100 324 126 346
+  at 113 44.46 335              # (the slab's middle and its top - rocket.cpp place_castle_parking logs it: the package castle_car_park's parked cars stand on it)
   clear rocks 8
 
 place service_station         # the station, mart and diner on the coast highway

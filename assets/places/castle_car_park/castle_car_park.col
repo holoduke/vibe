@@ -1,0 +1,18 @@
+# the castle car park's sidecar (engine/place_package.h) - from its `at` (the slab's middle, its top), game space.
+# Written by tools/castle/make_castle_parking.pl. `bay x y z yaw toward`: a bay a parked car may stand in.
+bay -10.800 0.000 -7.900 0.0000 0.00
+bay -8.100 0.000 -7.900 0.0000 0.00
+bay -5.400 0.000 -7.900 0.0000 0.00
+bay -2.700 0.000 -7.900 0.0000 0.00
+bay 0.000 0.000 -7.900 0.0000 0.00
+bay 2.700 0.000 -7.900 0.0000 0.00
+bay 5.400 0.000 -7.900 0.0000 0.00
+bay 8.100 0.000 -7.900 0.0000 0.00
+bay -10.800 0.000 7.900 3.1416 0.00
+bay -8.100 0.000 7.900 3.1416 0.00
+bay -5.400 0.000 7.900 3.1416 0.00
+bay -2.700 0.000 7.900 3.1416 0.00
+bay 0.000 0.000 7.900 3.1416 0.00
+bay 2.700 0.000 7.900 3.1416 0.00
+bay 5.400 0.000 7.900 3.1416 0.00
+bay 8.100 0.000 7.900 3.1416 0.00

@@ -566,6 +566,9 @@ def tree(x, y, z):
     collide((x - 0.2, y - 0.2, 0.0), (x + 0.2, y + 0.2, 2.0))
 
 
+PARK = []      # (x, y, yaw, toward): the visitors' bays a parked car may stand in
+
+
 def ground():
     # the drive, the lane and the apron (one sheet), the car park; their kerbs
     box('g_asphalt', (EX1 + 4.4, -8.0, DEEP), (PX1, SHY0, ASPH)); PADS.append((EX1 + 4.4, -8.0, PX1, SHY0, ASPH, ASPH))
@@ -606,6 +609,17 @@ def ground():
     for k in range(6):                                  # disabled bays near the entrance
         x = -45.0 + 2.5 * k + 1.25
         box('g_p_blue', (x - 1.1, -16.9, ASPH), (x + 1.1, -12.1, ASPH + 0.003))
+    # THE VISITORS' CARS (2026-12-10; the owner: "the car park at the hospital is empty"): every bay a parked car may
+    # stand in, for the packages' loader (parking.col `bay x y z yaw toward`; place.pkg `parked`: which share of them
+    # has one) - not the two bays beside a mast (it stands at their head), not the disabled bays. toward 1: the row
+    # by the plaza, fuller than the two behind it.
+    for yr in (-17.0, -32.5, -48.0):
+        for k in range(56):
+            x = -70.0 + 2.5 * k + 1.25
+            if any(abs(x - xm) < 1.9 for xm in (-52.0, -17.0, 17.0, 52.0)): continue
+            for (dy, yaw) in ((2.5, math.pi), (-2.5, 0.0)):      # (nose to the row's middle line)
+                if yr == -17.0 and dy > 0.0 and -45.0 < x < -30.0: continue
+                PARK.append((x, yr + dy, yaw, 1.0 if yr == -17.0 else 0.0))
     # the entry road's markings: the middle line, the arrows, the stop line at the gate
     x = EX1 + 12.0
     while x < PX1 - 4.0:
@@ -787,6 +801,11 @@ with open(os.path.join(os.path.dirname(OUT), 'places', 'hospital', 'hospital.col
         f.write('plant %s %.3f %.3f %.3f %.3f out\n' % (kind, x, z, -y, h))
     for line in NAV:
         f.write(line + '\n')
+
+with open(os.path.join(os.path.dirname(OUT), 'places', 'hospital', 'parking.col'), 'w') as f:
+    f.write('# the hospital\'s visitors\' car park: the bays a parked car may stand in (the packages\' loader; place.pkg `parked`) -\n')
+    f.write('# `bay x y z yaw toward`, game space from its origin. A file of its own: hospital.col\'s `bay` lines are the ambulances\'.\n')
+    for (x, y, yaw, toward) in PARK: f.write('bay %.3f %.3f %.3f %.4f %.2f\n' % (x, ASPH, -y, yaw, toward))
 
 col = bpy.data.collections.new('hospital'); bpy.context.scene.collection.children.link(col)
 for g, v in G.items():

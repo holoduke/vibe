@@ -68,6 +68,9 @@ def road(x0, y0, x1, y1, w=7.0, centre=True):
     if centre: dashes(x0, y0, x1, y1, z + 0.02)
 
 
+PARK = []      # (x, y, yaw, toward): the forecourt's bays a parked car may stand in
+
+
 def ground():
     zone('ground')
     # the whole plot: stone chippings; a skirt into the ground on three sides, the sea wall on the east
@@ -108,6 +111,14 @@ def ground():
         x = 72.0 + i * 2.7
         for (y0, y1) in ((-292.0, -287.0), (-262.0, -257.0), (-257.0, -252.0)):
             rect('p_line_w', x - 0.06, y0, x + 0.06, y1, TOP + 0.05, 200)
+    # THE VISITORS' AND STAFF'S CARS (2026-12-10; the owner: "the car park at the power station is empty"): the bays a
+    # parked car may stand in (parking.col `bay x y z yaw toward`; place.pkg `parked`). Not the six bays before the big
+    # sign, not where the visitor centre's wall closes a bay or its people stand.
+    for i in range(15):
+        x = 72.0 + (i + 0.5) * 2.7
+        if x > 89.5: PARK.append((x, -289.5, yaw_of(0.0, -1.0), 0.0))                      # the row at the plot's edge
+        if abs(x - 86.0) > 2.0: PARK.append((x, -259.5, yaw_of(0.0, 1.0), 1.0))           # the double row by the visitor centre
+        if x < 94.0: PARK.append((x, -254.5, yaw_of(0.0, -1.0), 1.0))
     rect('p_line_y', 54.0, -246.0, 66.0, -245.6, TOP + 0.05, 200)        # the stop line before the lock
     text('p_line_w', 'STOP', (GATE_X + 1.75, -249.0, TOP + 0.05), (1, 0, 0), (0, 1, 0), 1.6, show=120, weight=0.2, out=(0, 0, 1))
 
@@ -1153,6 +1164,10 @@ with open(os.path.join(OUT, 'station.col'), 'w') as f:
     # (for the packages' loader: the plot's paving is a pad cars and people stand on, and no grass grows through it)
     f.write('pad %.3f %.3f %.3f %.3f %.3f %.3f\n' % (-HALF_X, -HALF_Z, HALF_X, HALF_Z, SLAB_TOP, SLAB_TOP))
     f.write('nograss %.3f %.3f %.3f %.3f\n' % (-HALF_X - 0.4, -HALF_Z - 0.4, HALF_X + 0.4, HALF_Z + 0.4))
+with open(os.path.join(OUT, 'parking.col'), 'w') as f:
+    f.write('# the power station\'s forecourt: the bays a parked car may stand in (the packages\' loader; place.pkg `parked`) -\n')
+    f.write('# `bay x y z yaw toward`, game space from the plot\'s centre on the ground\n')
+    for (x, y, yw, toward) in PARK: f.write('bay %.3f %.3f %.3f %.4f %.2f\n' % (x, TOP + 0.03, -y, yw, toward))
 # (a roof's sixth number: metres of paving round it kept clear of snow - the packages' loader reads it)
 _col = os.path.join(OUT, 'station.col')
 _lines = [(ln.rstrip('\n') + ' 6.000\n') if ln.startswith('shelter ') and len(ln.split()) == 6 else ln for ln in open(_col)]
