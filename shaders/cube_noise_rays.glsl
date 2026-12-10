@@ -295,11 +295,13 @@ bool closest_hit_m(vec3 origin, vec3 dir, float t_max, uint mask,
 }
 
 // Closest-hit ray cast. Returns true on hit, fills out_t.
+// (0xF7: every instance but those of the deferred reflections' bit alone - the self-lit signs, lenses and window
+//  bands put in for them, rt.cpp 2026-12-10: no shadow, bounce or seam ray of the forward path stops at one.)
 bool closest_hit(vec3 origin, vec3 dir, float t_max,
                  out float out_t) {
     rayQueryEXT rq;
     rayQueryInitializeEXT(rq, topLevelAS, gl_RayFlagsNoneEXT,
-                          0xFF, origin, 0.001, dir, t_max);
+                          0xF7, origin, 0.001, dir, t_max);
     RQ_PROCEED_LEAVES(rq)
     bool tlas = rayQueryGetIntersectionTypeEXT(rq, true) ==
                 gl_RayQueryCommittedIntersectionTriangleEXT;
@@ -321,7 +323,7 @@ bool closest_hit_material(vec3 origin, vec3 dir, float t_max,
                           out float out_t, out int out_inst, out int out_prim) {
     rayQueryEXT rq;
     rayQueryInitializeEXT(rq, topLevelAS, gl_RayFlagsNoneEXT,
-                          0xFF, origin, 0.001, dir, t_max);
+                          0xF7, origin, 0.001, dir, t_max);
     RQ_PROCEED_LEAVES(rq)
     if (rayQueryGetIntersectionTypeEXT(rq, true) !=
         gl_RayQueryCommittedIntersectionTriangleEXT) {

@@ -110,11 +110,13 @@ void VulkanEngine::hw_poll() {
             ici.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
             VmaAllocationCreateInfo aci{}; aci.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
             VkImage img = VK_NULL_HANDLE; VmaAllocation mem = nullptr; VkImageView view = VK_NULL_HANDLE;
-            if (vmaCreateImage(allocator_, &ici, &aci, &img, &mem, nullptr) != VK_SUCCESS) return;
+            // (no memory: the field is not valid - it said so before its images existed, and nothing tried again until
+            //  the eye had moved 600 m, with a picture never filled in the slot)
+            if (vmaCreateImage(allocator_, &ici, &aci, &img, &mem, nullptr) != VK_SUCCESS) { F.valid = false; return; }
             VkImageViewCreateInfo vci{ VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO };
             vci.image = img; vci.viewType = VK_IMAGE_VIEW_TYPE_2D; vci.format = VK_FORMAT_R8G8B8A8_UNORM;
             vci.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
-            if (vkCreateImageView(device_, &vci, nullptr, &view) != VK_SUCCESS) { vmaDestroyImage(allocator_, img, mem); return; }
+            if (vkCreateImageView(device_, &vci, nullptr, &view) != VK_SUCCESS) { vmaDestroyImage(allocator_, img, mem); F.valid = false; return; }
             TextureSlot old = normal_textures_[kTexRoadField + k];
             normal_textures_[kTexRoadField + k] = { img, mem, view };      // (freed with the other slots at shutdown)
             F.image[k] = img;
@@ -168,7 +170,7 @@ void VulkanEngine::record_hw_upload(VkCommandBuffer cmd, uint32_t slot) {
         aci.usage = VMA_MEMORY_USAGE_AUTO_PREFER_HOST;
         aci.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT;
         VmaAllocationInfo ai{};
-        if (vmaCreateBuffer(allocator_, &bci, &aci, &F.stage[slot], &F.stage_alloc[slot], &ai) != VK_SUCCESS) return;
+        if (vmaCreateBuffer(allocator_, &bci, &aci, &F.stage[slot], &F.stage_alloc[slot], &ai) != VK_SUCCESS) { F.upload_pending = true; return; }      // (tried again next frame: the bake is not lost)
         F.stage_map[slot] = ai.pMappedData;
     }
     for (int k = 0; k < 2; ++k) {

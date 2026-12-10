@@ -148,7 +148,7 @@
         // ternary on the ray-query function — closest_hit_m takes the mask
         // as an arg so a single function body inlines and the ray-query
         // call has no divergent control on it.
-        const uint blocker_mask = is_terrain_pre ? 0x02u : 0xFFu;
+        const uint blocker_mask = is_terrain_pre ? 0x02u : 0xF7u;      // (not 0x08 alone: the self-lit parts the reflections see - rt.cpp - cast no shadow)
         // Per-pixel rotation: ONE sin/cos covers the disk-rotation
         // dither for all blocker taps, instead of one sin/cos pair
         // per tap. Mixed with the Vogel constant table this drops the

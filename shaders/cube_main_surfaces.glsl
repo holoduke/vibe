@@ -585,7 +585,7 @@
                     rayQueryInitializeEXT(rq_seam, topLevelAS,
                                           gl_RayFlagsTerminateOnFirstHitEXT |
                                           gl_RayFlagsOpaqueEXT,
-                                          0xFFu,
+                                          0xF7u,
                                           origin, 0.001, dir, 0.12);
                     while (rayQueryProceedEXT(rq_seam)) {}
                     has_neighbour =
