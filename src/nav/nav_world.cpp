@@ -93,6 +93,26 @@ void NavWorld::drop_world() {
     wake_.notify_one();
 }
 
+void NavWorld::invalidate_tiles(const std::vector<std::pair<int, int>>& tiles) {
+    if (tiles.empty()) return;
+    std::unordered_set<int64_t> keys;
+    for (const auto& t : tiles) keys.insert(tile_key(t.first, t.second));
+    {
+        std::lock_guard<std::mutex> lk(inbox_m_);
+        in_stale_.insert(in_stale_.end(), keys.begin(), keys.end());
+        in_tiles_.erase(std::remove_if(in_tiles_.begin(), in_tiles_.end(), [&](const TileInput& in) { return keys.count(tile_key(in.tx, in.tz)) > 0; }), in_tiles_.end());
+    }
+    { std::lock_guard<std::mutex> lk(out_m_); for (int64_t k : keys) handed_game_.erase(k); }      // (handed out, thrown away above: asked for again)
+    wake_.notify_one();
+}
+
+std::vector<std::string> NavWorld::take_failed_packages() {
+    std::lock_guard<std::mutex> lk(out_m_);
+    std::vector<std::string> out;
+    out.swap(failed_pkgs_);
+    return out;
+}
+
 void NavWorld::add_package(const std::string& id, const std::string& file, const glm::dmat4& f, glm::vec4 plot) {
     { std::lock_guard<std::mutex> lk(inbox_m_); in_pkg_.push_back({ 0, id, file, f, plot }); }
     wake_.notify_one();
@@ -144,7 +164,13 @@ bool NavWorld::path_ready(uint32_t id, std::vector<glm::vec3>& out) {
     if (a.unmeshed && a.strict) { out.clear(); return true; }
     if (a.unmeshed) {
         // (no tile there: the fallback's way, asked now and picked up as it answers)
-        if (fallback_) { to_fallback_[id] = fallback_->request_path(a.a, a.b, a.r); return false; }
+        if (fallback_) {
+            // (those never asked for again - the asker asked anew or is gone - go by their age in numbers)
+            if (to_fallback_.size() > 256)
+                for (auto it = to_fallback_.begin(); it != to_fallback_.end();) it = uint32_t(id - it->first) > 4096u ? to_fallback_.erase(it) : std::next(it);
+            to_fallback_[id] = fallback_->request_path(a.a, a.b, a.r);
+            return false;
+        }
         out = { a.a, a.b };
         return true;
     }
@@ -264,7 +290,7 @@ void NavWorld::run() {
         std::unique_lock<std::mutex> lk(inbox_m_);
         const bool more = !idle_.load();
         wake_.wait_for(lk, std::chrono::milliseconds(more ? 1 : 10), [this] {
-            return quit_ || !in_reqs_.empty() || !in_tiles_.empty() || !in_pkg_.empty() || in_drop_;
+            return quit_ || !in_reqs_.empty() || !in_tiles_.empty() || !in_pkg_.empty() || in_drop_ || !in_stale_.empty();
         });
     }
 }
@@ -292,7 +318,13 @@ void NavWorld::step_round() {
             }
             world_->update(50.0f);
             in_tiles_.clear();
+            in_stale_.clear(); stale_.clear();
             cover_dirty_ = true; busy = true;
+        }
+        if (!in_stale_.empty()) {      // (only a tile that is built can be stale: one not built yet is built from what stands there then)
+            for (int64_t k : in_stale_) if (world_->has_tile(key_tx(k), key_tz(k))) stale_.insert(k);
+            in_stale_.clear();
+            busy = true;
         }
     }
     const int seq0 = work_seq_.load();
@@ -331,7 +363,7 @@ void NavWorld::do_packages() {
             P->id = op.id; P->file = op.file; P->set_frame(op.frame); P->plot = op.plot;
             Baked bk; std::string why;
             const double t0 = now_s();
-            if (!read_baked_file(op.file, bk, &why)) { std::lock_guard<std::mutex> lk(out_m_); log_.push_back("[nav] the package " + op.id + "'s navmesh (" + op.file + ") not used: " + why); continue; }
+            if (!read_baked_file(op.file, bk, &why)) { std::lock_guard<std::mutex> lk(out_m_); log_.push_back("[nav] the package " + op.id + "'s navmesh (" + op.file + ") not used: " + why); failed_pkgs_.push_back(op.id); continue; }
             // (2048 is the most a mesh takes - nav_mesh.cpp, the bits of a poly ref; a bake past it is refused, not crashed on)
             if (!P->mesh.init(int(std::min<size_t>(2048, std::max<size_t>(64, bk.tiles.size() * 4))), 128)) { std::lock_guard<std::mutex> lk(out_m_); log_.push_back("[nav] the package " + op.id + "'s navmesh not used: its mesh could not be made"); continue; }
             for (const TileLayers& t : bk.tiles) P->mesh.add_tile(t);
@@ -368,6 +400,7 @@ void NavWorld::do_tiles() {
         TileLayers t; std::string why;
         if (!build_tile(in, t, &why)) { std::lock_guard<std::mutex> lk(out_m_); log_.push_back("[nav] tile " + std::to_string(in.tx) + "," + std::to_string(in.tz) + " not built: " + why); continue; }
         { std::unique_lock<std::shared_mutex> ml(mesh_m_); world_->add_tile(t); }
+        stale_.erase(tile_key(in.tx, in.tz));
         // (the obstacles on it: TileCache applies one only to the tiles that were there when it came)
         for (auto& kv : obs_) if (in_rect(r, kv.second.at.pos, 6.0f)) kv.second.t = -1e9;
         cover_dirty_ = true;
@@ -391,7 +424,7 @@ void NavWorld::do_streaming() {
     if (!drop.empty()) {
         ++work_seq_;
         std::unique_lock<std::shared_mutex> ml(mesh_m_);
-        for (int64_t k : drop) world_->remove_tile(key_tx(k), key_tz(k));
+        for (int64_t k : drop) { world_->remove_tile(key_tx(k), key_tz(k)); stale_.erase(k); }
         cover_dirty_ = true;
     }
     // tiles within `want` of a centre and not built: nearest first
@@ -402,8 +435,8 @@ void NavWorld::do_streaming() {
         for (int z = cz - n; z <= cz + n; ++z)
             for (int x = cx - n; x <= cx + n; ++x) {
                 const float d = rect_dist(tile_rect(x, z), c.x, c.z);
-                if (d > want_ || world_->has_tile(x, z)) continue;
                 const int64_t k = tile_key(x, z);
+                if (d > want_ || (world_->has_tile(x, z) && !stale_.count(k))) continue;      // (a stale one: built anew in its place)
                 bool seen = false;
                 for (auto& m : miss) if (m.second == k) { m.first = std::min(m.first, d); seen = true; }
                 if (!seen) miss.push_back({ d, k });
@@ -569,8 +602,13 @@ void NavWorld::do_paths() {
         done.push_back({ r.id, std::move(A) });
     }
     std::lock_guard<std::mutex> lk(out_m_);
-    for (auto& d : done) answers_[d.first] = std::move(d.second);
-    if (answers_.size() > 4096) answers_.clear();                  // (nobody picks them up)
+    uint32_t newest = 0;
+    for (auto& d : done) { newest = d.first; answers_[d.first] = std::move(d.second); }
+    // (nobody picks them up - an asker who asked again, or is gone: the OLD ones go, by their numbers, which only
+    //  grow. Everything went at once before, the answers a walker was about to pick up with it: he stood, or walked
+    //  straight on, until his goal moved.)
+    if (answers_.size() > 4096)
+        for (auto it = answers_.begin(); it != answers_.end();) it = uint32_t(newest - it->first) > 2048u ? answers_.erase(it) : std::next(it);
 }
 
 void NavWorld::publish() {

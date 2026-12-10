@@ -353,3 +353,63 @@ TEST_CASE("nav: a baked file whose layer is smaller than a layer's head is refus
     REQUIRE_FALSE(why.empty());
     std::remove(file.c_str());
 }
+
+TEST_CASE("nav: a tile whose colliders changed is asked for again and built anew in its place", "[nav]") {
+    NavWorld w;
+    w.start();
+    w.set_centres({ glm::vec3(16.0f, 0.0f, 16.0f) }, 20.0f, 60.0f);
+    // what the game does every frame, with the level as it is at that moment
+    const auto feed = [&](const std::vector<Box>& lvl) {
+        int tx = 0, tz = 0, n = 0;
+        while (w.tile_wanted(tx, tz)) {
+            TileInput in; in.tx = tx; in.tz = tz;
+            const glm::vec4 r = tile_input_rect(tx, tz);
+            for (const Box& b : lvl) if (b.hi.x >= r.x && b.lo.x <= r.z && b.hi.z >= r.y && b.lo.z <= r.w) in.boxes.push_back(b);
+            w.give_tile(std::move(in));
+            ++n;
+        }
+        return n;
+    };
+    // the floor alone: the package's walls have not come yet
+    const std::vector<Box> floor = { small_level()[0] };
+    const glm::vec3 a(8.0f, 0.0f, 8.0f), b(24.0f, 0.0f, 8.0f);
+    for (int frame = 0, given = 0; frame < 400; ++frame) {
+        given += feed(floor);
+        w.wait_idle(20);
+        if (given > 0 && w.stats().world_tiles >= 4 && w.stats().wanted == 0) break;
+    }
+    REQUIRE(w.wait_idle());
+    REQUIRE(w.raycast_walkable(a, b));                             // nothing between them yet
+    const int tiles = w.stats().world_tiles;
+    // the walls come: the tile under them is stale - it is asked for again, the others are not
+    w.invalidate_tiles({ { 0, 0 } });
+    int again = 0;
+    for (int frame = 0; frame < 400 && w.raycast_walkable(a, b); ++frame) { again += feed(small_level()); w.wait_idle(20); }
+    REQUIRE(w.wait_idle());
+    REQUIRE(again == 1);
+    REQUIRE_FALSE(w.raycast_walkable(a, b));                       // the wall is in the mesh now
+    REQUIRE(w.stats().world_tiles == tiles);                       // built in its place: no tile was dropped for it
+    // a tile handed over BEFORE its colliders changed is thrown away, and asked for again
+    w.set_centres({ glm::vec3(5016.0f, 0.0f, 16.0f) }, 20.0f, 60.0f);
+    for (int i = 0; i < 100 && w.stats().wanted == 0; ++i) w.wait_idle(20);
+    int tx = 0, tz = 0;
+    REQUIRE(w.tile_wanted(tx, tz));
+    w.invalidate_tiles({ { tx, tz } });
+    int tx2 = 0, tz2 = 0;
+    bool asked = false;
+    for (int i = 0; i < 100 && !asked; ++i) { while (w.tile_wanted(tx2, tz2)) asked = asked || (tx2 == tx && tz2 == tz); w.wait_idle(20); }
+    REQUIRE(asked);
+}
+
+TEST_CASE("nav: answers nobody picks up are dropped oldest first - the newest is still there", "[nav]") {
+    NavWorld w;
+    w.start();
+    const glm::vec3 a(8.0f, 0.0f, 8.0f), b(24.0f, 0.0f, 8.0f);
+    std::vector<uint32_t> ids;
+    for (int i = 0; i < 4300; ++i) ids.push_back(w.request_path(a, b, 0.35f));      // (askers who asked again, or are gone)
+    REQUIRE(w.wait_idle());
+    std::vector<glm::vec3> p;
+    REQUIRE(w.path_ready(ids.back(), p));                          // (all 4300 went at once before, the newest with them)
+    REQUIRE(p.size() == 2);
+    REQUIRE_FALSE(w.path_ready(ids.front(), p));                   // the oldest are gone
+}

@@ -1090,6 +1090,8 @@ void VulkanEngine::run(const RunOptions& opts) {
     g_exit_stage.store("after run (main)");
 }
 
+void nav_shutdown();      // (people/nav_glue.cpp)
+
 void VulkanEngine::shutdown() {
     if (!initialized_) return;
     vkpipe::cancel_queued_builds();   // (large shader builds still waiting their turn: not started)
@@ -1126,6 +1128,7 @@ void VulkanEngine::shutdown() {
     };
 
     guarded("save_settings",  [&]{ save_settings(); });
+    guarded("nav_thread",     [&]{ nav_shutdown(); });   // (joined here, not when the statics go: people/nav_glue.cpp)
     // FSR2 owns Vulkan resources via its scratch + context — destroy
     // first so the device + descriptor pool tear-down below isn't
     // racing with the SDK's internal allocator.

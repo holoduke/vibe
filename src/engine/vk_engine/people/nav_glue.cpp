@@ -40,6 +40,7 @@
 #include <memory>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace vibe {
 
@@ -79,6 +80,12 @@ struct NavGlue {
     // what it costs the game thread
     double us_sum = 0.0, us_max = 0.0; int frames = 0;
     size_t aabbs_seen = 0;
+    // the colliders a tile was gathered from: the packages' set as it was (its changes are looked for box by box), the
+    // level's count
+    uint64_t col_gen = ~0ull; size_t lvl_n = 0;
+    std::vector<collision::AABB> cols_prev;
+    struct Retry { int tries = 0; float wait = 0.0f; };
+    std::unordered_map<std::string, Retry> pkg_retry;     // (packages whose baked navmesh could not be read: given again later)
 };
 NavGlue& ng() { static NavGlue g; return g; }
 bool off() { static const bool o = std::getenv("VIBE_NO_NAV") != nullptr; return o; }          // VIBE_NO_NAV=1: no navmesh (the fight on nav_simple, the people on their graphs)
@@ -87,6 +94,14 @@ bool lg() { static const bool l = dbg() || std::getenv("VIBE_LOG_NAV") != nullpt
 double now_ms() { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 
 }  // namespace
+
+// At shutdown (VulkanEngine::shutdown, before anything it asks is taken down): the nav thread is joined. It was joined
+// only when this file's statics went, after main - and nav_build.cpp's compressor, made later, went before it while
+// the thread could still be packing a tile. The glue stays (the NPC world and the fight hold its pointers).
+void nav_shutdown() {
+    NavGlue& G = ng();
+    if (G.w) G.w->stop();
+}
 
 npc::NavQuery* VulkanEngine::nav_query() {
     NavGlue& G = ng();
@@ -128,6 +143,44 @@ void VulkanEngine::nav_tick(float dt) {
     if (globe::chart_serial() != G.chart) {
         if (G.chart != 0xFFFFFFFFu) { W.drop_world(); G.pkgs.clear(); }       // (packages: given again with their new frames)
         G.chart = globe::chart_serial(); G.on = false;
+        G.cols_prev.clear(); G.col_gen = ~0ull;      // (every box is another one in the new chart; no tile is built yet)
+    }
+
+    // ---- THE COLLIDERS CHANGED (the 2026-12-10 review). A world tile is built once, from the boxes that stood on it
+    //      that frame: one built before a package's sidecar came kept no trace of its walls - paths ran through them
+    //      until the player went 160 m away and came back. And the gather of one tile runs over many frames, by its
+    //      place in the two lists: a sidecar that came (or a replant of the level's list) in between made it skip
+    //      boxes or take them twice. Now: when the packages' set changes, the tiles under every box that is new, gone
+    //      or moved (a burst glass sheet) are built anew (NavWorld::invalidate_tiles), and the gather under way
+    //      starts its boxes again. Looked at box by box: the set is a few ten thousand, the change is rare.
+    {
+        const uint64_t gen = pkg_colliders_gen();
+        const size_t lvl = world_.aabbs.size();
+        if (gen != G.col_gen || lvl != G.lvl_n) {
+            if (G.on) { G.scan = 0; G.in.boxes.clear(); }
+            if (gen != G.col_gen) {
+                const std::vector<collision::AABB>& now = pkg_colliders();
+                std::unordered_set<int64_t> keys;
+                const auto mark = [&](const collision::AABB& b) {
+                    if (!(b.max.x - b.min.x < 800.0f) || !(b.max.z - b.min.z < 800.0f)) return;      // (no real box; and not a NaN)
+                    for (int z = nav::tile_of(b.min.z - 1.0f); z <= nav::tile_of(b.max.z + 1.0f); ++z)
+                        for (int x = nav::tile_of(b.min.x - 1.0f); x <= nav::tile_of(b.max.x + 1.0f); ++x) keys.insert(nav::tile_key(x, z));
+                };
+                if (W.stats().world_tiles > 0) {      // (none built: nothing to build anew - the start, a new chart)
+                    const size_t both = std::min(now.size(), G.cols_prev.size());
+                    for (size_t i = 0; i < both; ++i)
+                        if (now[i].min != G.cols_prev[i].min || now[i].max != G.cols_prev[i].max) { mark(now[i]); mark(G.cols_prev[i]); }
+                    for (size_t i = both; i < now.size(); ++i) mark(now[i]);
+                    for (size_t i = both; i < G.cols_prev.size(); ++i) mark(G.cols_prev[i]);
+                }
+                std::vector<std::pair<int, int>> tiles;
+                for (int64_t k : keys) tiles.push_back({ nav::key_tx(k), nav::key_tz(k) });
+                W.invalidate_tiles(tiles);
+                if (lg() && !tiles.empty()) log::infof("[nav] the packages' colliders changed (%zu boxes, %zu before): %zu tiles to build anew where they are built", now.size(), G.cols_prev.size(), tiles.size());
+                G.cols_prev = now;
+            }
+            G.col_gen = gen; G.lvl_n = lvl;
+        }
     }
 
     // ---- the centres: every player
@@ -265,10 +318,21 @@ void VulkanEngine::nav_tick(float dt) {
         G.pkg_t = 1.0f;
         std::vector<PkgNav> pn;
         pkg_nav_list(pn);
+        // (a baked navmesh that could not be read - the file not fetched yet - was listed as given and never given again:
+        //  the package had no mesh for the session. Given again 5, 10, 15, 20 s later; after five tries it is left.)
+        for (const std::string& id : W.take_failed_packages()) {
+            NavGlue::Retry& r = G.pkg_retry[id];
+            if (++r.tries >= 5) { log::warnf("[nav] the package %s's navmesh could not be read in %d tries: it has none this session", id.c_str(), r.tries); continue; }
+            r.wait = 5.0f * float(r.tries);
+            G.pkgs.erase(id);
+        }
         std::unordered_map<std::string, glm::mat4> now;
         for (const PkgNav& p : pn) {
-            now[p.id] = p.X;
             const auto it = G.pkgs.find(p.id);
+            if (it == G.pkgs.end()) {
+                if (const auto rt = G.pkg_retry.find(p.id); rt != G.pkg_retry.end() && (rt->second.wait -= 1.0f) > 0.0f) continue;      // (not yet: and not listed, so it is given when its time comes)
+            }
+            now[p.id] = p.X;
             if (it == G.pkgs.end()) W.add_package(p.id, p.root + "/" + p.navmesh, glm::dmat4(p.X), p.plot);
             else if (it->second != p.X) W.move_package(p.id, glm::dmat4(p.X));
         }

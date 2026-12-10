@@ -88,6 +88,10 @@ public:
     void give_tile(TileInput&& in);
     // The chart changed: every world tile goes (packages stay - their frames are moved by move_package).
     void drop_world();
+    // What stands on these tiles changed (a package's colliders came or went, a glass sheet burst): each one that is
+    // built is asked for again (tile_wanted) and built anew in its place - the old one serves until then. A tile
+    // given before this call and not built yet is thrown away: its colliders are the old ones.
+    void invalidate_tiles(const std::vector<std::pair<int, int>>& tiles);
 
     // ---- place packages (game thread)
     // A package's baked navmesh file, its frame (package -> chart: place_frame::to_chart) and its plot (x0 z0 x1 z1 in
@@ -95,6 +99,9 @@ public:
     void add_package(const std::string& id, const std::string& file, const glm::dmat4& to_chart, glm::vec4 plot = glm::vec4(0.0f));
     void move_package(const std::string& id, const glm::dmat4& to_chart);
     void remove_package(const std::string& id);
+    // The packages whose baked navmesh could not be read since the last call (the file not fetched yet, or damaged):
+    // the game gives them again later (nav_glue.cpp).
+    std::vector<std::string> take_failed_packages();
 
     // ---- moving obstacles (game thread, every frame or so: the whole list)
     void set_obstacles(const std::vector<Obstacle>& obs);
@@ -151,12 +158,14 @@ private:
     struct PkgOp { int kind; std::string id, file; glm::dmat4 frame; glm::vec4 plot; };
     std::vector<PkgOp> in_pkg_;
     bool in_drop_ = false;
+    std::vector<int64_t> in_stale_;                           // invalidate_tiles
     bool dbg_on_ = false; glm::vec3 dbg_eye_{0.0f}; float dbg_r_ = 45.0f;
 
     // ---- the outbox (out_m_)
     mutable std::mutex out_m_;
     std::unordered_map<uint32_t, Answer> answers_;
     std::vector<std::pair<int, int>> wanted_;                 // nearest first
+    std::vector<std::string> failed_pkgs_;                    // take_failed_packages
     std::unordered_set<int64_t> world_keys_;                  // tiles in the world's mesh
     struct PkgPub { glm::mat4 inv{1.0f}; glm::vec4 rect{0.0f}; };
     std::vector<PkgPub> pkg_pub_;
@@ -174,6 +183,7 @@ private:
     // ---- the nav thread's own
     std::thread th_;
     std::atomic<bool> quit_{false}, idle_{true};
+    std::unordered_set<int64_t> stale_;                         // nav thread: world tiles to build anew (invalidate_tiles)
     bool cache_behind_ = false;                                 // nav thread: the last round left tile rebuilds waiting
     std::atomic<int> work_seq_{0};
     std::vector<glm::vec3> centres_; float want_ = 96.0f, keep_ = 160.0f;
