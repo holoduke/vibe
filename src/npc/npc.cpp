@@ -650,6 +650,9 @@ bool World::kill(int id) {
     // (THE CROWD: who sees him fall is frightened - a Fall where he stood)
     if (!a.hidden) { Threat t; t.pos = a.pos; t.loud = crowd::kFallDb; t.kind = ThreatKind::Fall; w.threats_in.push_back(t); w.falls.push_back({ a.pos, w.clock }); }
     a.mood = Mood::Calm; a.fear = 0.0f; a.taken = false; a.body = 0; a.ring = -1; a.rising = false;
+    // (shot IN A FIGHT or while held: the fight has him no more - step_person's fight branch comes before the count to
+    // somebody new, and World::fight lets nobody go who is hidden: he would never be replaced, his car never have him back)
+    a.fight = a.fight_back = a.fight_homed = false; a.fight_v = 0.0f; a.talk_hold = false;
     a.tasks.clear(); a.route.clear(); a.act = 0; a.car = -1; a.hidden = true; a.speed = 0.0f;
     a.gone = runner ? 1e9f : 75.0f;                // (a soldier who fell is not replaced)
     a.pos.y -= 20000.0f;                           // (out of everybody's way)

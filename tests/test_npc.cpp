@@ -1895,3 +1895,34 @@ TEST_CASE("npc: the shopping centre's clerks stay at their tills, its shoppers g
     REQUIRE(sat > 0);
     REQUIRE(queued > 0);
 }
+
+TEST_CASE("npc: somebody shot while a fight has him is let go by it - later somebody new is there", "[npc][fight]") {
+    npc::World w;
+    REQUIRE(w.load_site_text(kSite, glm::vec3(0.0f)));
+    w.set_road(ring_road());
+    w.populate(11);
+    run(w, 120.0f);
+    std::vector<npc::View> v;
+    w.views(v);
+    int on_foot = 0;
+    std::vector<int> shot;
+    for (const npc::View& p : v) {
+        if (p.kind != npc::Kind::Person || p.hidden) continue;
+        ++on_foot;
+        if (shot.size() < 4 && w.fight(int(p.id), true, p.pos + glm::vec3(30.0f, 0.0f, 0.0f), 3.0f)) shot.push_back(int(p.id));
+    }
+    REQUIRE(shot.size() == 4);
+    run(w, 1.0f);
+    for (int id : shot) { REQUIRE(w.kill(id)); w.fight(id, false); w.hold(id, false); }      // (as wanted_world does: let go after he fell)
+    run(w, 1.0f);
+    w.views(v);
+    for (int id : shot) REQUIRE(v[size_t(id)].hidden);
+    std::vector<bool> back(shot.size(), false);        // (each of them: somebody new seen in that place of the list)
+    for (int t = 0; t < 30; ++t) {
+        run(w, 10.0f);
+        for (size_t k = 0; k < shot.size(); ++k) if (!w.state()[size_t(shot[k])].hidden) back[k] = true;
+    }
+    REQUIRE(w.sane());
+    for (size_t k = 0; k < shot.size(); ++k) REQUIRE(back[k]);
+    REQUIRE(on_foot >= 4);
+}

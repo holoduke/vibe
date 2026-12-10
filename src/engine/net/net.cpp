@@ -623,6 +623,7 @@ void Session::update(double now, const PlayerState& local) {
                         double* heavy = m.e.kind == Event::Rocket ? &src->rocket_t : m.e.kind == Event::Airstrike ? &src->strike_t : nullptr;
                         if (heavy) { if (now - *heavy < 0.4) ok = false; else *heavy = now; }
                         m.e.from = src->id;
+                        if (m.e.kind == Event::NpcFire || m.e.kind == Event::Wanted) ok = false;      // (the host's own word - a client could give anybody stars and a fine)
                         if (m.e.kind == Event::CarFx && d_->car_taken_by_other(uint16_t(m.e.to >> 16), src->id, now)) ok = false;      // (a car's crash spectacle: told by the one who drives it)
                     }
                 } else if (ev.peer != d_->server) ok = false;

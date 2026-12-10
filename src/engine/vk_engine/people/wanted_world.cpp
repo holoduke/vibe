@@ -479,7 +479,7 @@ void VulkanEngine::wanted_tick(float dt) {
                 if (tg) { A.heard = true; A.heard_at = tg->eye - glm::vec3(0.0f, 1.6f, 0.0f); }      // (and knows where he is: on the radio)
                 if (lg()) log::infof("[wanted] officer %zu drops his task at the scene and joins the fight", i);
             }
-            if (!called && !(tg && stars_of(tg->id) >= from)) { A.wake.reset(); continue; }      // (nobody to fight after all: his task goes on)
+            if (!called && !(tg && stars_of(tg->id) >= from)) { A.wake.reset(); A.heard = false; continue; }      // (nobody to fight after all: his task goes on)
         } else if (!A.fighting) A.wake.reset();
         // ---- SIGHT: in his view, and a clear line to the target's head or chest - through a fence's mesh (sight_clear) -
         //      looked at 4 times a second, a clear look remembered kSightMemoryS (armed.h Sight)
