@@ -52,8 +52,14 @@ material a_floor        27 0.80 0.80 0.80 tile 3.0 own 0.06 0.06 0.06 near 260
 material a_carpet       29 0.36 0.40 0.46 tile 0.45 own 0.05 0.05 0.055 near 260
 material a_carpet_b     29 0.30 0.34 0.48 tile 0.45 own 0.05 0.05 0.06 near 260
 material a_render       28 0.90 0.88 0.83 tile 3.6 blast
+# (the control tower's shaft, 2026-12-10: smooth cast concrete. In a_render - board-marked - a low sun along the wall lit
+#  every board mark's relief: diagonal streaks, with the cab's shadow edge across them. Its texture coordinates were right.)
+material a_tower        27 0.84 0.83 0.80 tile 4.5 own 0.02 0.02 0.02 blast
 material a_clad         40 0.52 0.58 0.52 tile 2.0 blast
 material a_roof         -2 0.34 0.36 0.37 blast
+# (the operations building's wing roof and its verge: standing-seam zinc, light grey and matt - 2026-12-10, the owner found it
+#  dark in the hangar's bare steel, which mirrors the sky: painted, not -2)
+material a_roof_l       -1 0.60 0.62 0.63 blast
 material a_panel        -1 0.72 0.75 0.68 own 0.25 0.25 0.23
 material a_door         -1 0.17 0.23 0.19
 material a_door_h       40 0.40 0.45 0.40 tile 2.0 blast

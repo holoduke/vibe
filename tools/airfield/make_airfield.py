@@ -1011,6 +1011,22 @@ def work_stand(x, y):
 TX, TY = 123.0, 31.0
 
 
+def shaft_window(cx, cy, ox, oy, z, w=1.0, h=1.0):
+    """A small window in the tower's solid shaft, on the face through (cx, cy) that looks along (ox, oy).
+    (2026-12-10: they were panes of glass laid flat on the concrete - pale squares. Now: a dark reveal behind the
+    pane, the glass set 5 cm proud of it in a steel frame that stands 10 cm out of the wall, a sill under it.)"""
+    tx, ty = -oy, ox                                   # along the wall
+    def P(a, o, zz): return (cx + tx * a + ox * o, cy + ty * a + oy * o, zz)
+    def bx(g, a0, a1, o0, o1, z0, z1): box(g, P(a0, o0, z0), P(a1, o1, z1))
+    hw = 0.5 * w
+    bx(BLACK, -hw, hw, -0.04, 0.012, z, z + h)                       # the dark room behind
+    bx(GLASS, -hw, hw, 0.05, 0.062, z, z + h)                        # the pane
+    for a in (-hw - 0.06, hw): bx(STEEL, a, a + 0.06, -0.02, 0.10, z - 0.06, z + h + 0.06)      # jambs
+    bx(STEEL, -hw, hw, -0.02, 0.10, z + h, z + h + 0.06)             # head
+    bx(STEEL, -hw - 0.10, hw + 0.10, -0.02, 0.16, z - 0.07, z)       # sill
+    bx(STEEL, -0.02, 0.02, 0.04, 0.08, z, z + h)                     # a mullion
+
+
 def tower():
     F = PAVE
     s = 3.2; H = 15.0
@@ -1018,7 +1034,7 @@ def tower():
     # (2026-12-04: the door was a panel on the solid shaft. Now: the door kit's steel door, a stair lobby
     #  3.0 x 2.8 m behind it, and the door to the stair up to the cab - locked: controllers only.)
     TZ = F + 0.15
-    solid_but(box, collide, (TX - s, TY - s, TZ), (TX + s, TY + s, H), (TX - 1.5, TY - s - 0.1, TZ - 0.1), (TX + 1.5, TY - s + 2.8, TZ + 2.65), g='a_render')
+    solid_but(box, collide, (TX - s, TY - s, TZ), (TX + s, TY + s, H), (TX - 1.5, TY - s - 0.1, TZ - 0.1), (TX + 1.5, TY - s + 2.8, TZ + 2.65), g='a_tower')      # (2026-12-10: smooth cast concrete - the board-marked one's relief, lit along the wall by a low sun, read as diagonal streaks)
     door_room(box, collide, (TX - 1.5, TY - s, TZ), (TX + 1.5, TY - s + 2.8, TZ + 2.6), 'S', TX - 0.6, TX + 0.6, dh=2.15, wall='a_render', floor=CONC, ceil=WHITE, t=0.15, lights=LIGHTS_IN, lamp=LIGHT)
     put_door('steel', 's', 0, (TX - 0.6, TY - s + 0.07, TZ), 0.0, 1.2, 2.15, -100.0, 1.0, 4.0, 'steel')
     put_door('steel', 's', LOCKED, (TX + 0.5, TY - s + 2.61, TZ), 180.0, 1.0, 2.08, 95.0, 1.0, 0, 'white', 1)
@@ -1026,8 +1042,8 @@ def tower():
     box('a_lamp_r', (TX + 1.15, TY - s + 2.62, TZ + 1.2), (TX + 1.25, TY - s + 2.65, TZ + 1.3))          # (the card reader's red eye)
     for k in range(4):        # small windows up the shaft, south and west
         z = F + 2.5 + k * 3.0
-        box(GLASS, (TX - 0.5, TY - s - 0.02, z), (TX + 0.5, TY - s + 0.02, z + 1.0))
-        box(GLASS, (TX - s - 0.02, TY - 0.5, z), (TX - s + 0.02, TY + 0.5, z + 1.0))
+        shaft_window(TX, TY - s, 0.0, -1.0, z)
+        shaft_window(TX - s, TY, -1.0, 0.0, z)
     box(CONC, (TX - 1.2, TY - s - 1.5, F), (TX + 1.2, TY - s, F + 0.15))
     # the cab: wider than the shaft, a balcony round it, glass leaning out
     c = 4.6; Z0 = H; Z1 = H + 3.6
@@ -1038,7 +1054,7 @@ def tower():
         box(GALV, (a[0], a[1], Z0 + 0.5), (b[0], b[1], Z0 + 0.54))
     for (px, py) in ((TX - c - 0.85, TY - c - 0.85), (TX + c + 0.85, TY - c - 0.85), (TX - c - 0.85, TY + c + 0.85), (TX + c + 0.85, TY + c + 0.85)):
         box(GALV, (px - 0.04, py - 0.04, Z0 + 0.1), (px + 0.04, py + 0.04, Z0 + 1.08))
-    box('a_render', (TX - c, TY - c, Z0 + 0.1), (TX + c, TY + c, Z0 + 1.0))
+    box('a_tower', (TX - c, TY - c, Z0 + 0.1), (TX + c, TY + c, Z0 + 1.0))
     lean = 0.5
     for (p0, p1, o) in (((TX - c, TY - c), (TX + c, TY - c), (0, -1)), ((TX + c, TY - c), (TX + c, TY + c), (1, 0)),
                         ((TX + c, TY + c), (TX - c, TY + c), (0, 1)), ((TX - c, TY + c), (TX - c, TY - c), (-1, 0))):
@@ -1480,7 +1496,7 @@ def wing_soffit(x, y):
     return 6.0 + 3.0 * t + 1.2 * math.sin(math.pi * t) + 0.6 * math.cos(TAU * (x - 190.0) / 46.0) * (0.4 + 0.6 * abs(2.0 * t - 1.0))
 
 
-def wing_thick(y): return 0.25 + 0.55 * math.sin(math.pi * wing_t(y))
+def wing_thick(y): return 0.42 + 0.50 * math.sin(math.pi * wing_t(y))      # (2026-12-10: 0.25 at the eaves - a sheet with no depth from above)
 
 
 def wing_top(x, y): return wing_soffit(x, y) + wing_thick(y)
@@ -1506,7 +1522,7 @@ def ops_roof():
             if sky:
                 quad_n(GLASS, [(x, y, wing_top(x, y) - 0.04) for (x, y) in P], [nrm(wing_top, x, y, True) for (x, y) in P])
             else:
-                quad_n('a_roof', [(x, y, wing_top(x, y)) for (x, y) in P], [nrm(wing_top, x, y, True) for (x, y) in P])
+                quad_n('a_roof_l', [(x, y, wing_top(x, y)) for (x, y) in P], [nrm(wing_top, x, y, True) for (x, y) in P])      # (light zinc: the hangar's dark steel read as a black roof)
                 Q = P[::-1]
                 quad_n(WHITE, [(x, y, wing_soffit(x, y)) for (x, y) in Q], [nrm(wing_soffit, x, y, False) for (x, y) in Q])
         # the skylight's kerbs over and its white reveals under, at both edges of the ribbon
@@ -1535,6 +1551,32 @@ def ops_roof():
         y0, y1 = ys[j], ys[j + 1]
         quad(METAL, (WX0, y1, wing_soffit(WX0, y1)), (WX0, y0, wing_soffit(WX0, y0)), (WX0, y0, wing_top(WX0, y0)), (WX0, y1, wing_top(WX0, y1)))
         quad(METAL, (WX1, y0, wing_soffit(WX1, y0)), (WX1, y1, wing_soffit(WX1, y1)), (WX1, y1, wing_top(WX1, y1)), (WX1, y0, wing_top(WX1, y0)))
+    # THE EDGE (2026-12-10; the owner: "the roof has no edge thickness"): a box-section verge all round - it stands
+    # 12 cm out beyond the fascia, hangs 10 cm under the soffit, rises 12 cm over the skin as an upstand 32 cm wide.
+    # Seen from above the roof has a rim, from the ground a fascia half a metre and more deep.
+    EO, ED, EU, EW = 0.12, 0.10, 0.12, 0.32
+    def cl(x, y): return (min(max(x, WX0), WX1), min(max(y, WY0), WY1))
+    def facing(g, pts, d):
+        a, b, c = Vector(pts[0]), Vector(pts[1]), Vector(pts[2])
+        if (b - a).cross(c - a).dot(Vector(d)) < 0: pts = pts[::-1]
+        quad(g, *pts)
+    def verge(p0, p1, ox, oy):
+        def col_(p, o, dz, top):          # a point of the section: o metres out of the edge (negative: in), on the soffit or the skin
+            e = cl(p[0], p[1]); q = cl(p[0] + ox * min(o, 0.0), p[1] + oy * min(o, 0.0))
+            z = (wing_top(*e) if o > -1e-6 else max(wing_top(*q), wing_top(*e) - 0.02)) if top else wing_soffit(*e)
+            return (p[0] + ox * o, p[1] + oy * o, z + dz)
+        facing('a_roof_l', [col_(p0, EO, -ED, False), col_(p1, EO, -ED, False), col_(p1, EO, EU, True), col_(p0, EO, EU, True)], (ox, oy, 0))        # the outer face
+        o0, o1, i1, i0 = col_(p0, EO, EU, True), col_(p1, EO, EU, True), col_(p1, 0.0, EU, True), col_(p0, 0.0, EU, True)
+        j0 = (p0[0] - ox * EW, p0[1] - oy * EW, i0[2]); j1 = (p1[0] - ox * EW, p1[1] - oy * EW, i1[2])
+        facing('a_roof_l', [o0, o1, j1, j0], (0, 0, 1))                                                                                        # its top
+        facing('a_roof_l', [j0, j1, col_(p1, -EW, 0.0, True), col_(p0, -EW, 0.0, True)], (-ox, -oy, 0))                                         # the upstand's inner face
+        facing('a_roof_l', [col_(p0, EO, -ED, False), col_(p1, EO, -ED, False), col_(p1, 0.0, -ED, False), col_(p0, 0.0, -ED, False)], (0, 0, -1))   # under
+        facing('a_roof_l', [col_(p0, 0.0, -ED, False), col_(p1, 0.0, -ED, False), col_(p1, 0.0, 0.0, False), col_(p0, 0.0, 0.0, False)], (-ox, -oy, 0))   # its return to the soffit
+    for i in range(40):
+        a, b = xs[i] - (EO if i == 0 else 0.0), xs[i + 1] + (EO if i == 39 else 0.0)
+        verge((a, WY0), (b, WY0), 0.0, -1.0); verge((a, WY1), (b, WY1), 0.0, 1.0)
+    for j in range(len(ys) - 1):
+        verge((WX0, ys[j]), (WX0, ys[j + 1]), -1.0, 0.0); verge((WX1, ys[j]), (WX1, ys[j + 1]), 1.0, 0.0)
     # tapered steel beams under the soffit every 9.2 m, deepest in the middle
     for i in range(2, 40, 4):
         x = xs[i]; w = 0.12

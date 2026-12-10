@@ -48,22 +48,25 @@ constexpr float kTerrace[3][4] = {
     { 1030.0f, -625.0f, 1455.0f, -410.0f },    // the base: apron, hangar, tower, operations, car park
     { 1455.0f, -444.0f, 1510.0f, -420.0f },    // the access road to the coast road (to z -444 for the staff lane: 2026-12-07)
 };
-// The paved rectangles (the ground 40 cm under them).
+// The paved rectangles (the ground 40 cm under them). Where two slabs meet, one rectangle runs 2 m INTO the other
+// (2026-12-10; assets/places/airfield/airfield.places has the same numbers): the sink fades out inside each
+// rectangle's own edge, and two that only touched left a band of unsunk ground through the paving at the joint.
+// The area they cover together is what it was.
 constexpr int kPavedN = 11;
 constexpr float kPaved[kPavedN][4] = {
     { 120.0f, -352.5f, 1440.0f, -307.5f },     // the runway and its blast pads
-    { 1290.0f, -460.0f, 1310.0f, -352.5f },    // taxiway A (east connector)
-    { 1050.0f, -460.0f, 1070.0f, -352.5f },    // taxiway B (west connector)
+    { 1290.0f, -460.0f, 1310.0f, -350.0f },    // taxiway A (east connector)
+    { 1050.0f, -460.0f, 1070.0f, -350.0f },    // taxiway B (west connector)
     { 1050.0f, -460.0f, 1310.0f, -440.0f },    // the parallel taxiway
-    { 1070.0f, -570.0f, 1300.0f, -460.0f },    // the apron
+    { 1070.0f, -570.0f, 1300.0f, -458.0f },    // the apron
     { 1300.0f, -436.0f, 1505.0f, -424.0f },    // the road from the gate (in through the base; its last 18 m to the coast road lie on the ground: airfield.cpp)
-    { 1300.0f, -490.6f, 1440.0f, -436.0f },    // the car park and the forecourt of the tower and the operations building (to its slab: 2026-12-07)
+    { 1298.0f, -490.6f, 1440.0f, -434.0f },    // the car park and the forecourt of the tower and the operations building (to its slab: 2026-12-07)
     // ... and under the buildings' floors (2026-11-29: a floor is 20 cm over the terrace, and the
     // ground's close relief - rills, clods, stones to 17 cm - and its plants came up through it)
-    { 1139.0f, -616.0f, 1217.0f, -570.0f },    // the hangar
-    { 1349.6f, -513.4f, 1430.4f, -490.6f },    // the operations building
+    { 1139.0f, -616.0f, 1217.0f, -568.0f },    // the hangar
+    { 1349.6f, -513.4f, 1430.4f, -488.6f },    // the operations building
     { 1433.0f, -421.0f, 1448.0f, -410.0f },    // the guard house
-    { 1440.0f, -442.5f, 1485.0f, -436.0f },    // the staff lane outside the forecourt (2026-12-07; its taper to x 1500 lies on the ground unsunk)
+    { 1438.0f, -442.5f, 1485.0f, -434.0f },    // the staff lane outside the forecourt (2026-12-07; its taper to x 1500 lies on the ground unsunk)
 };
 // THE STAFF CAR PARK on the forecourt (2026-12-07; tools/airfield/make_airfield.py staff_car_park - KEEP IN STEP).
 // Model space (X east, Y north from the origin below; game x = kOriginX + X, z = kOriginZ - Y): one way round - in

@@ -27,19 +27,23 @@ place airfield_terrace
 
 # ... and under its paving and its buildings' floors the ground lies 40 cm lower (the slabs
 # cover it: nothing of the ground's relief or its plants comes up through them).
+# THE RECTANGLES OVERLAP WHERE TWO SLABS MEET (2026-12-10): the sink fades out over the last 80 cm inside EACH
+# rectangle's own edge, so two that only touched left a band of unsunk ground along the joint - mossy ground came up
+# through the paving between the apron and the forecourt (x 1300). Where slabs meet, one rectangle runs 2 m into the
+# other (never out over unpaved ground: that would be a ditch beside the slab).
 place airfield_paving
   order 50
   shape rect 120 -352.5 1440 -307.5   # the runway and its blast pads
-  shape rect 1290 -460 1310 -352.5    # taxiway A
-  shape rect 1050 -460 1070 -352.5    # taxiway B
+  shape rect 1290 -460 1310 -350      # taxiway A
+  shape rect 1050 -460 1070 -350      # taxiway B
   shape rect 1050 -460 1310 -440      # the parallel taxiway
-  shape rect 1070 -570 1300 -460      # the apron
+  shape rect 1070 -570 1300 -458      # the apron
   shape rect 1300 -436 1505 -424      # the road from the gate
-  shape rect 1300 -490.6 1440 -436    # the car park and the forecourt (to the operations building's slab: 2026-12-07)
-  shape rect 1139 -616 1217 -570      # the hangar's floor
-  shape rect 1349.6 -513.4 1430.4 -490.6      # the operations building's
+  shape rect 1298 -490.6 1440 -434    # the car park and the forecourt (to the operations building's slab: 2026-12-07)
+  shape rect 1139 -616 1217 -568      # the hangar's floor
+  shape rect 1349.6 -513.4 1430.4 -488.6      # the operations building's
   shape rect 1433 -421 1448 -410      # the guard house's
-  shape rect 1440 -442.5 1485 -436    # the staff lane outside the forecourt (2026-12-07)
+  shape rect 1438 -442.5 1485 -434    # the staff lane outside the forecourt (2026-12-07)
   tag roadside
   tag airfield
   tag paving
