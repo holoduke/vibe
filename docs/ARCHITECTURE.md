@@ -7730,6 +7730,28 @@ docs/animation/actions.md "Human joint ranges".
   head, shoulder, elbow and wrist from the camera and on the screen. Tests: "[grip]" (every support finger's middle and last
   joint bent at least 8 degrees), "[fpview]", "[buildfit]" (a finger closed onto a cylinder and opened out of it; the cuff
   measured and thinned).
+- **The support wrist straight** (2026-12-10, agent "grip5"; the owner on grip4's picture: "The hand in the last image is
+  good, but the wrist is bent way too much. Lower arm is too high"). Measured on the real skeleton in the player's own view
+  at the ready: the support wrist bent 63 degrees (forearm against the hand's wrist -> middle knuckle line, the skeleton's
+  own 5 degrees at rest taken off), seen from outside 31. Cause: the elbow came from a FIXED pole ("down and out",
+  `(-0.9, -1, 0.5)`), so the forearm rose steeply (42 degrees) into a hand that points across the fore-end and 30 degrees
+  DOWN (`l_fingers` y -0.50) - no elbow could fix that alone: the arm is nearly straight there (the wrist 48 of 53 cm from
+  the shoulder), the forearm's line can swing only about 27 degrees round the shoulder-wrist line, and the in-line side
+  is with the elbow up at the side (a winged arm). Rules: (1) the support hand lies a little more UNDER the fore-end
+  (`l_fingers` / `l_palm` turned 0.4 rad about the bore: (0.84, -0.19, -0.50) / (0.27, 0.96, 0.06); the palm centre still on
+  the surface, the fingers closed round the far side by the same rule); (2) the support ELBOW goes round the shoulder-wrist
+  line to where the forearm is most nearly in line with the hand, but no higher than the shoulder joint
+  (`anim/arm_swivel.h inline_pole`, `WeaponDef::l_inline` 1, `l_elbow_top` 0 m; continuous - halving, no samples; a hand
+  already on the line keeps the usual pole). A build's arm keeps the animator's elbow side (`build_fit::reach`), so every
+  body follows. Result on the canonical skeleton: own view at the ready 22 degrees (was 63), the forearm rising 12 degrees
+  instead of 35, the elbow level with the shoulder (was 6 cm under) and still under the picture; outside at the ready 9
+  (was 31), the elbow 9 cm under the shoulder (was 14). Aiming down the sight in the own view stays about 39: the fore-end
+  is up at the eye there and the elbow is kept under the shoulder. In the game (`VIBE_LOG_GRIP`, own view, at the ready): the
+  support wrist 28 - 33 degrees on all three bodies, both guns (the game's camera and pitch are not the test's exactly); the
+  forearm comes in from the lower left at a slant instead of straight up. Hooks: `VIBE_LOG_GRIP=1` adds "wrist bend (deg, animator
+  / drawn)" for both hands. Tests: "[wrist]" (vibe_anim_tests: the support wrist under 25 degrees in the own view and
+  outside, the elbow not over the shoulder, the hand on its target; `inline_pole` by itself), "[fpview]" (the forearm still
+  rises into the picture, now flatter).
 - **The look** (`life_layers.cpp look_layer`): the head's spring has a top speed (3.5 rad/s, 7 busy) and a top acceleration
   (30 rad/s^2) - `spring_to_limited` (types.h); past 0.55 rad the chest (Spine1 + Spine2) takes 35 % of the rest of a turn.
   `AnimTuning::look_speed_max / look_speed_busy / look_accel_max / look_chest_from / look_chest_share`.

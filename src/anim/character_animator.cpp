@@ -1,4 +1,5 @@
 #include "anim/character_animator.h"
+#include "anim/arm_swivel.h"
 
 #include "game/player.h"
 
@@ -2116,6 +2117,15 @@ void CharacterAnimator::arms(const CharacterAnimationInput& in) {
                     pose_[size_t(ua)].t += glm::inverse(model_rotation(sh)) * (glm::normalize(wrist - pa) * far);
                     rt.local_to_model(*ctx_, pose_, model_, sh);
                 }
+            }
+            // (2026-12-10, grip5: the support elbow round the shoulder-wrist line to where the forearm is in line with the
+            //  hand, no higher than the shoulder - anim/arm_swivel.h. A fixed "down and out" pole made the forearm rise
+            //  steeply into a hand that points across the fore-end: the wrist bent 63 degrees in the player's own view.)
+            if (side == 0 && held_ == HeldItem::Rifle && weapon.l_inline > 0.0f) {
+                const glm::vec3 ps(model_[size_t(ua)][3]);
+                const float l1 = glm::length(glm::vec3(model_[size_t(fa)][3]) - ps), l2 = glm::length(glm::vec3(model_[size_t(hd)][3]) - glm::vec3(model_[size_t(fa)][3]));
+                const glm::vec3 p_in = swivel::inline_pole(ps, wrist, l1, l2, a1, pole, ps.y + weapon.l_elbow_top);
+                pole = glm::mix(pole, p_in * glm::length(pole), weapon.l_inline);
             }
             fit_limb(ua, fa, hd, wrist, &pole, true);
             // The hand's orientation: its rest frame (fingers, palm) onto the grip's.

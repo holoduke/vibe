@@ -99,7 +99,13 @@ struct WeaponDef {
     // axis), the hand pointing forward along the gun and across under it (l_fingers), so the fingers wrap round the far
     // side and the thumb lies along the near one. Was (0.95, 0.20, -0.35) / (0.05, 1.0, 0.15): straight across, palm up,
     // its centre under a 4.5 cm gun - the heel and the open palm stood out to the left, facing the player's eye.
-    glm::vec3 l_fingers{0.70f, -0.50f, -0.50f}, l_palm{0.62f, 0.78f, 0.06f};
+    // (2026-12-10, grip5: both turned 0.4 rad about the bore, the hand a little more under the fore-end, from (0.70, -0.50,
+    //  -0.50) / (0.62, 0.78, 0.06): the fingers pointed 30 degrees down and the forearm rose into them - a 63 degree wrist)
+    glm::vec3 l_fingers{0.84f, -0.19f, -0.50f}, l_palm{0.27f, 0.96f, 0.06f};
+    // (2026-12-10, grip5) the support elbow turned round the shoulder-wrist line toward where the forearm is in line with
+    // the hand (anim/arm_swivel.h; l_inline 0..1 how far, 0 = the old fixed pole), never higher than l_elbow_top over the
+    // shoulder joint (m)
+    float     l_inline = 1.0f, l_elbow_top = 0.0f;
     float     finger_r = 0.011f;     // half a finger's thickness: the support fingers close until they are this far off the fore-end
     // (2026-12-10, grip4) how the support fingers curl round it: the knuckle, middle and last joint's bends per unit of the one
     // curl that closes each finger until it touches (anim/finger_wrap.h; radians)

@@ -6,6 +6,7 @@
 
 #include "anim/anim_lod.h"
 #include "anim/inertializer.h"
+#include "anim/arm_swivel.h"
 #include <glm/gtc/matrix_transform.hpp>
 #include "fixtures.h"
 #include "game/player.h"
@@ -1996,7 +1997,72 @@ TEST_CASE("real asset: in the player's own view the support forearm rises into t
     CHECK(wr_s.y > -0.85f);
     CHECK(wr_s.y < -0.3f);
     CHECK((el.z > -0.05f || el_s.y < -1.0f));                   // (the elbow below the picture)
-    CHECK(fore.y > 0.45f);                                       // (rising into it)
+    CHECK(fore.y > 0.0f);                                        // (rising into it; since grip5 flatter, in line with the hand)
     CHECK(side_on > 60.0f);                                      // (seen from the side, not end-on)
     WARN("wrist (" << wr_s.x << ", " << wr_s.y << ") elbow (" << el_s.x << ", " << el_s.y << ") forearm " << side_on << " deg off the line of sight");
+}
+
+// THE SUPPORT WRIST NEARLY STRAIGHT (2026-12-10, agent "grip5"; the owner on grip4's picture: "the wrist is bent way too
+// much. Lower arm is too high"). On the real skeleton, held at the ready and aimed, in the player's own view (the camera
+// where the game puts it) and seen from outside: the support forearm in line with the hand within 25 degrees (was 63 in
+// the own view at the ready), the elbow no higher than the shoulder, the hand on its target.
+TEST_CASE("real asset: the support wrist stays nearly straight on the fore-end", "[anim][animator][asset][grip][wrist]") {
+    AnimationSet set;
+    if (!load_real(set)) return;
+    const Rig& rig = set.runtime->rig();
+    const AnimationSet::Hand& H = set.hand[0];
+    REQUIRE(H.ok);
+    const SkeletonDef& sk = set.runtime->skeleton();
+    const int sh = rig[Role::LeftArm], fa = rig[Role::LeftForeArm], hd = rig[Role::LeftHand], m1 = H.finger[1][0];
+    const float rest = swivel::wrist_bend_deg(sk.rest_pos[size_t(fa)], sk.rest_pos[size_t(hd)], sk.rest_pos[size_t(m1)]);
+    const float S = game::Player::kBodyScale;
+    for (int view = 0; view < 2; ++view)
+        for (int aimed = 0; aimed < 2; ++aimed) {
+            CharacterAnimator a(set);
+            CharacterAnimationInput in;
+            in.dt = 1.0f / 60.0f;
+            in.ground_height = flat_ground;
+            in.eye_local = view == 0 ? glm::vec3(0.0f, game::Player::kBodyEyeHeight, -0.04f / S) : glm::vec3(0.0f, 1.62f, -0.11f);
+            in.held = HeldItem::Rifle;
+            in.first_person = view == 0;
+            in.aiming = aimed != 0;
+            for (int i = 0; i < 150; ++i) a.update(in);
+            REQUIRE(pose_is_valid(a.model()));
+            auto P = [&](int j) { return glm::vec3(a.model()[size_t(j)][3]); };
+            const float bend = swivel::wrist_bend_deg(P(fa), P(hd), P(m1), rest);
+            const char* what = view == 0 ? (aimed ? "own view, aimed" : "own view, at the ready") : (aimed ? "outside, aimed" : "outside, at the ready");
+            INFO(what << ": support wrist bent " << bend << " degrees, elbow " << (P(fa).y - P(sh)).y << " m over the shoulder");
+            // (aiming down the sight in the own view the fore-end is up at the eye, 15 cm over the shoulder: the elbow kept
+            //  under the shoulder leaves the wrist bent about 40 degrees there - not part of the owner's complaint, kept as is)
+            CHECK(bend < (view == 0 && aimed ? 45.0f : 25.0f));
+            CHECK(P(fa).y < P(sh).y + 0.005f);
+            CHECK(glm::distance(P(hd), a.debug().hand_target[0]) < 0.01f);
+            WARN(what << ": support wrist bent " << bend << " degrees (rest " << rest << " taken off), elbow " << (P(fa) - P(sh)).y << " m over the shoulder");
+        }
+}
+
+TEST_CASE("the support elbow goes round to put the forearm in line with the hand, no higher than its top", "[anim][wrist]") {
+    const glm::vec3 shoulder(0.0f), wrist(0.30f, 0.05f, -0.30f), down_out(-0.9f, -1.0f, 0.5f);
+    const float l1 = 0.28f, l2 = 0.26f;
+    auto elbow = [&](glm::vec3 pole) {            // (as CharacterAnimator::fit_limb places it)
+        const glm::vec3 d = wrist - shoulder; const float dist = glm::length(d); const glm::vec3 u = d / dist;
+        const float ca = (l1 * l1 + dist * dist - l2 * l2) / (2.0f * l1 * dist);
+        glm::vec3 p = pole - u * glm::dot(pole, u); p = glm::normalize(p);
+        return shoulder + u * (l1 * ca) + p * (l1 * std::sqrt(1.0f - ca * ca));
+    };
+    const glm::vec3 hand = glm::normalize(glm::vec3(0.8f, -0.2f, -0.5f)), knuckle = wrist + hand * 0.09f;
+    const float before = swivel::wrist_bend_deg(elbow(down_out), wrist, knuckle);
+    const glm::vec3 e_free = elbow(swivel::inline_pole(shoulder, wrist, l1, l2, hand, down_out, 1.0f));
+    const glm::vec3 e_top = elbow(swivel::inline_pole(shoulder, wrist, l1, l2, hand, down_out, 0.0f));
+    const float free_bend = swivel::wrist_bend_deg(e_free, wrist, knuckle), top_bend = swivel::wrist_bend_deg(e_top, wrist, knuckle);
+    INFO("bend: the fixed pole " << before << ", free " << free_bend << ", under the shoulder " << top_bend << " (elbow y " << e_top.y << ")");
+    CHECK(free_bend < before - 10.0f);
+    CHECK(free_bend <= top_bend + 1e-3f);
+    CHECK(top_bend < before);
+    CHECK(e_top.y < 0.001f);
+    // a hand already along the shoulder-wrist line: the usual pole, unturned
+    const glm::vec3 along = glm::normalize(wrist - shoulder);
+    glm::vec3 p_al = swivel::inline_pole(shoulder, wrist, l1, l2, along, down_out, 1.0f);
+    p_al -= along * glm::dot(p_al, along);
+    CHECK(glm::distance(glm::normalize(p_al), glm::normalize(down_out - along * glm::dot(down_out, along))) < 1e-3f);
 }

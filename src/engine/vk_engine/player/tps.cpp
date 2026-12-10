@@ -26,6 +26,7 @@
 #include "engine/vk_engine.h"
 #include "engine/vk_engine/internal.h"
 #include "anim/character_animator.h"
+#include "anim/arm_swivel.h"
 #include "engine/vk_engine/hud_mode.h"
 #include "engine/vk_engine/state/tps.h"
 #include "engine/vk_engine/state/multiplayer.h"
@@ -632,6 +633,22 @@ void VulkanEngine::grip_log() {
             }
             log::infof("%s", line);
         }
+    }
+    {   // (2026-12-10, grip5) each wrist's bend (anim/arm_swivel.h: forearm against the hand's wrist -> middle knuckle, less the
+        // canonical skeleton's own at rest), as the animator made it and as drawn on this body
+        const anim::SkeletonDef& sk = anim_set_.runtime->skeleton();
+        char line[256]; int n = std::snprintf(line, sizeof(line), "[grip]   wrist bend (deg, animator / drawn):");
+        for (int s = 0; s < 2; ++s) {
+            const std::string side = s == 0 ? "Left" : "Right";
+            const int e = body_bone((side + "ForeArm").c_str()), w = body_bone((side + "Hand").c_str()), k = body_bone((side + "HandMiddle1").c_str());
+            if (e < 0 || w < 0 || k < 0 || size_t(std::max({ e, w, k })) >= std::min({ am.size(), body_Pb_.size(), sk.rest_pos.size() })) continue;
+            const float rest = anim::swivel::wrist_bend_deg(sk.rest_pos[size_t(e)], sk.rest_pos[size_t(w)], sk.rest_pos[size_t(k)]);
+            auto ap = [&](int j) { return glm::vec3(am[size_t(j)][3]); };
+            n += std::snprintf(line + n, sizeof(line) - size_t(n), " %s %.1f / %.1f", s == 0 ? "support" : "trigger",
+                               double(anim::swivel::wrist_bend_deg(ap(e), ap(w), ap(k), rest)),
+                               double(anim::swivel::wrist_bend_deg(body_Pb_[size_t(e)], body_Pb_[size_t(w)], body_Pb_[size_t(k)], rest)));
+        }
+        log::infof("%s", line);
     }
     {   // (2026-12-10, grip4) the trigger hand's index tip in the weapon's frame (cm: right, up, toward the butt; grip_r is the
         // palm), and in the player's own view where the arms are from the camera (m: right, up, back) and on the screen
