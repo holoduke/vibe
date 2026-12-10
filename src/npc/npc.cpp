@@ -86,7 +86,7 @@ std::vector<int> World::Impl::route(int a, int b) const {
 }
 
 bool World::Impl::parse(std::istream& in, uint8_t zone) {
-    if (zone == 0) { nodes.clear(); node_of.clear(); seats.clear(); spots.clear(); bays.clear(); stops.clear(); paths.clear(); zones.clear(); worker_zones.clear(); }
+    if (zone == 0) { nodes.clear(); node_of.clear(); seats.clear(); spots.clear(); bays.clear(); stops.clear(); paths.clear(); zones.clear(); worker_zones.clear(); zone_shoppers.clear(); }
     const size_t node0 = nodes.size();
     std::string line;
     std::vector<std::pair<std::string, std::string>> links;
@@ -115,6 +115,8 @@ bool World::Impl::parse(std::istream& in, uint8_t zone) {
             std::string nm; glm::vec3 p; ls >> nm >> p.x >> p.y >> p.z; paths[nm].push_back(p + origin);
         } else if (kw == "dress") {             // ("dress worker": everybody of this site in high-vis and a hard hat - the quarry)
             std::string d; ls >> d; if (d == "worker" && zone > 0) worker_zones.push_back(zone);
+        } else if (kw == "shoppers") {          // ("shoppers <n>": that many shoppers walk this site - the shopping centre)
+            int n = 0; ls >> n; if (zone > 0 && n > 0) zone_shoppers[zone] = n;
         }
     }
     for (const auto& l : links) {
@@ -176,7 +178,10 @@ int World::Impl::free_place(std::vector<Place>& v, const char* kind, bool random
     bool beach[256] = {};
     for (const Place& s : seats) if (s.zone != 0 && s.kind == "sunbed") beach[s.zone] = true;
     std::vector<int> c;
-    for (size_t i = 0; i < v.size(); ++i) if (v[i].user < 0 && !beach[v[i].zone] && (!kind || v[i].kind == kind)) c.push_back(int(i));
+    // (2026-12-10, agent mall2: and no place of ANY added site - free_place serves the first site's people only (the added
+    //  sites' take theirs with free_in_zone). The shopping centre's 64 chairs and 38 benches were "free chairs" for the
+    //  station's travellers 1 km away, as Shoreside's benches were for its locals.)
+    for (size_t i = 0; i < v.size(); ++i) if (v[i].user < 0 && v[i].zone == 0 && !beach[v[i].zone] && (!kind || v[i].kind == kind)) c.push_back(int(i));
     if (c.empty()) return -1;
     return c[size_t(random ? rng.pick(int(c.size())) : 0)];
 }
@@ -396,6 +401,14 @@ void World::populate(uint32_t seed, int traffic) {
             const std::vector<int> fence = shuffled(of_kind(w.spots, "spotter")), high = of_kind(w.spots, "spotter_hi");
             for (size_t i = 0; i < fence.size() && i < (fence.size() * 3 + 3) / 4; ++i) add(Spotter, -1, fence[i]);
             for (int sp : high) add(Spotter, -1, sp);
+        }
+        // THE SHOPPING CENTRE (2026-12-10, agent mall2): a clerk at every till ("clerk" spots - a shop's counter, the
+        // food court's, the cafe's, the supermarket's checkouts), and the site's shoppers, each beginning at a place to
+        // look at goods ("browse") of his own
+        for (int sp : of_kind(w.spots, "clerk")) add(Clerk, -1, sp);
+        if (auto ns = w.zone_shoppers.find(zone); ns != w.zone_shoppers.end()) {
+            const std::vector<int> browse = shuffled(of_kind(w.spots, "browse"));
+            for (int i = 0; i < ns->second; ++i) add(Shopper, -1, browse.empty() ? -1 : browse[size_t(i) % browse.size()]);
         }
         // THE BEACH (npc/beach_day.h): a site with sunbeds has a bartender, a lifeguard, the day's guests (two in
         // three with a sunbed of their own) and the bar's evening guests - each there in his own hours.

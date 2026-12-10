@@ -1111,6 +1111,44 @@ void VulkanEngine::load_foliage_textures() {
         if (px) stbi_image_free(px);
         if (hx) stbi_image_free(hx);
     }
+    // THE SHOPPING CENTRE (2026-12-10, agent mall2; tools/mall/make_mall_tex.py): kTexMall + 0 the concourse's polished
+    // black granite (one 1.2 m tile with its joint: the floor's uv repeats it), + 1 its atlas (menu boards, posters,
+    // screens, packaging, book spines, garment prints - read by the model's own uv). The relief from <name>_h.png
+    // (the granite's joints and crystals, the atlas' print edges); without it flat. Inside the package's folder, so a
+    // release ships them with it.
+    for (int k = 0; k < 2; ++k) {
+        const char* name = k == 0 ? "granite" : "atlas";
+        const std::string p = resolve(std::string("../places/mall/tex/") + name + ".png"), ph = resolve(std::string("../places/mall/tex/") + name + "_h.png");
+        int w = 0, h = 0, c = 0, hw = 0, hh = 0, hc = 0;
+        unsigned char* px = p.empty() ? nullptr : early_img_load(p.c_str(), &w, &h, &c, 4);
+        unsigned char* hx = ph.empty() ? nullptr : early_img_load(ph.c_str(), &hw, &hh, &hc, 1);
+        if (px) {
+            put(albedo_textures_[kTexMall + k], px, w, h, VK_FORMAT_R8G8B8A8_SRGB, "shop/mall_albedo");
+            std::vector<unsigned char> nrm(size_t(w) * size_t(h) * 4, 128);
+            const bool hok = hx && hw == w && hh == h;
+            const float st = k == 0 ? 1.5f : 2.0f;
+            // (the granite tiles: wrapped at its edges; the atlas: clamped - its cells are not neighbours)
+            auto Hh = [&](int x, int y) {
+                if (!hok) return 0.5f;
+                if (k == 0) { x = (x + w) % w; y = (y + h) % h; } else { x = std::clamp(x, 0, w - 1); y = std::clamp(y, 0, h - 1); }
+                return float(hx[size_t(y) * size_t(w) + size_t(x)]) / 255.0f;
+            };
+            for (int y = 0; y < h; ++y)
+                for (int x = 0; x < w; ++x) {
+                    const float dx = (Hh(x + 1, y) - Hh(x - 1, y)) * st, dy = (Hh(x, y + 1) - Hh(x, y - 1)) * st;
+                    const float il = 1.0f / std::sqrt(dx * dx + dy * dy + 1.0f);
+                    unsigned char* o = &nrm[(size_t(y) * size_t(w) + size_t(x)) * 4];
+                    o[0] = static_cast<unsigned char>(std::clamp((-dx * il * 0.5f + 0.5f) * 255.0f, 0.0f, 255.0f));
+                    o[1] = static_cast<unsigned char>(std::clamp((dy * il * 0.5f + 0.5f) * 255.0f, 0.0f, 255.0f));
+                    o[2] = static_cast<unsigned char>(std::clamp((il * 0.5f + 0.5f) * 255.0f, 0.0f, 255.0f));
+                    o[3] = static_cast<unsigned char>(std::clamp(Hh(x, y) * 255.0f, 0.0f, 255.0f));
+                }
+            put_nh(kTexMall + k, nrm.data(), w, h, "shop/mall_normal");
+            ++loaded;
+        }
+        if (px) stbi_image_free(px);
+        if (hx) stbi_image_free(hx);
+    }
     if (std::string p = resolve("plant_atlas.png"); !p.empty()) {
         int w = 0, h = 0, c = 0;
         if (unsigned char* px = stbi_load(p.c_str(), &w, &h, &c, 4)) {
@@ -1805,6 +1843,8 @@ void VulkanEngine::bake_terrain_materials() {
         { TM_DIRT,  kTexPeople + 1, "character/normal_placeholder" },
         { TM_DIRT,  kTexMetaHuman + 0, "people_mh/placeholder" },      // (the MetaHuman identities: load_foliage_textures, when assets/people_mh is there)
         { TM_DIRT,  kTexMetaHuman + 1, "people_mh/placeholder" },
+        { TM_ROCK,  kTexMall + 0, "mall/placeholder" },          // (the shopping centre's granite and atlas: load_foliage_textures)
+        { TM_ROCK,  kTexMall + 1, "mall/placeholder" },
     };
     // CPU generation of all materials in parallel (pure functions of
     // kind + size); uploads stay on this thread (queue owner).

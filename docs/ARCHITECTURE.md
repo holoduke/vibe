@@ -196,7 +196,7 @@ its local variables and are not self-contained.
 | Anti-aircraft vehicles | `aa.cpp` |
 | The AI air traffic: how often what flies, patrol routes (from the sea, along the coast, round the area), groups, the airfield's arrivals and departures | rules: `game/air_traffic.h` (tests `[air]`, `tests/test_air_traffic.cpp`); engine: `vehicles/spacejets.cpp` (the schedule, routes followed in `choose_next`), `places/airfield.cpp airfield_jets_tick` (the movements on the runway); setting "Air traffic" ("Air traffic: a plane once in a while", 2026-12-08) |
 | Aircraft that taxi (parked aircraft that start up, taxi to the hangar / fuel / another stand / the runway, fly a circuit) | sim: `npc/taxi.h/.cpp` (network, ways, steering, reservations, runway token, circuit; `tests/test_taxi.cpp` "[taxi]"); data + paint: `tools/airfield/make_taxi.py` -> `assets/airfield/taxi.net`, `taxi_marks.mesh`; game: `vk_engine/people/taxi_world.cpp` (flights of `JetMode::Taxi`, the shared space, runway busy, lights, hooks `VIBE_*TAXI*`); wheels / exhaust / sound of them: `airfield.cpp airfield_jet_state`, `pilot.cpp pilot_audio_tick` |
-| The shopping centre by the interchange, Kestrel Court (the mall, its shops and signs, the car park, parked cars, the pylon sign; its place, road, levels of detail) | a place package, `assets/places/mall/` (`place.pkg`: files, levels, materials, parked cars; `mall.places` its ground; `mall.roads` its road; `mall.col`); model: `tools/mall/make_mall.py`; no code of its own - the loader of every streamed package is `vk_engine/places/package_stream.cpp`; tests `[pkglevels]` - sections "Kestrel Court" and "Places as data: the place package format" |
+| The shopping centre by the interchange, Kestrel Court (the mall, its shops and signs, the car park, parked cars, the pylon sign; its place, road, levels of detail; since 2026-12-10 its designed galleria and atrium, real shops, products, people) | a place package, `assets/places/mall/` (`place.pkg`: files, levels, materials, parked cars; `mall.places` its ground; `mall.roads` its road; `mall.col`; `mall.shelf` + `mall.kit` its products - `shop_goods.cpp`; `mall.nav` its people - an NPC site; `tex/` its granite and atlas, slots 57 / 58); model: `tools/mall/make_mall.py` (+ `mall_inside.py`, `mall_shops.py`, `mall_geo.py`, `mall_atlas.py`, `make_mall_tex.py`, `make_mall_kit.py`); no code of its own - the loader of every streamed package is `vk_engine/places/package_stream.cpp`; tests `[pkglevels]` - sections "Kestrel Court" and "Places as data: the place package format" |
 | A place as data: the package format, the streamed loader, package roads, the per-package hooks | `engine/place_package.h` (the manifest), `engine/package_levels.h` (levels by distance, bays), `engine/place_roads.h`, `vk_engine/places/package_stream.cpp`, `highway.cpp build_package_roads` - section "Places as data: the place package format" |
 | The nuclear power station (cooling towers, reactors, hall, switchyard, fences, the gate's lock; its place, road, steam, guards) | model: `tools/power/make_station.py` (+ `power_lib.py`); place: `engine/power_station.h` + `power_station` in `assets/world/home.places`; engine: `vk_engine/places/power_station.cpp` (materials `kPMats`, streaming, `power_fx`); its road: `highway.cpp build_power_road`; its booms: `gates.cpp`; its people: `assets/power/station.nav` - section "The power station and the power lines" |
 | A power line (where it runs, a new line, a substation); the towers' rule, spans, clearances; how wires are drawn | data: `assets/world/home.powerlines`; rules: `engine/power_line.h` (`parse`, `place`, `Catenary`, `rule_of`; tests `[power]`); towers, yards: `tools/power/make_pylons.py`; engine: `vk_engine/places/power_lines.cpp` (`power_lines_fx`: the ribbons; `kWirePx`, `kWireReach`), `shaders/fx_ribbon.frag` kind 16 |
@@ -9361,6 +9361,142 @@ names are invented.
   houses have (the concourse, two shops and the food court were looked at, not walked by the hook); the anchors and
   the shops are dressed rooms 6 - 8 m deep, not whole stores; one storey; no people; the second machine (AMD) not
   run; seen from the coast road the plot lies 6 m higher, so the car park is hidden there and the signs carry it.
+
+### Kestrel Court inside: a designed galleria and atrium, real shops, people (2026-12-10, agent "mall2")
+
+The owner: "Make the stores in the shopping mall much more high detail with actual interior, high poly objects with high
+res textures. Also people walking around." and, the same round, "Make the floor of the shopping mall some fancy black
+granite that is reflective. Must be an architectural masterpiece with well thought interior lighting and design."
+
+```
+blender -b --python tools/mall/make_mall_tex.py    ->  assets/places/mall/tex/granite(_h).png 2048, atlas(_h).png 4096   (9 s)
+blender -b --python tools/mall/make_mall_kit.py    ->  assets/places/mall/mall.kit                                    (3 s)
+blender -b --python tools/mall/make_mall.py        ->  mall.mesh, mall_in.mesh + mall_in.2.mesh (in parts: tools/mesh/mesh_parts.py),
+                                                       mall_far.mesh, mall.col, mall.nav, mall.shelf                   (6 s)
+```
+
+- **The public space** (`tools/mall/mall_inside.py`, read by `make_mall.py` into its namespace - it uses that script's
+  writers, levels and sets): the concourse is a skylit GALLERIA - its ceiling raised to 7.4 m, a glass BARREL VAULT
+  (8 m span, 2 m rise, 84 m) on white steel ribs every 4 m with purlins and tie rods, springing from curbs at 8.3 m; a
+  linear COVE of light along both curbs washes up the vault; downlights every 2.44 m in the soffits; bronze-clad PIERS
+  between the shops with a vertical slot of light; OAK SLATS over the shop fronts on a dark backing; every shop's FASCIA
+  in its colour with its lit name and a line of light under its bronze lip; hanging blade signs (the atlas' signs, lit),
+  two directory totems (the centre's plan on a screen), planters of black granite with bronze rims and benches of oak
+  slats on bronze frames, planted urns, bins. The entrance hall is a double-height ATRIUM: oak slat walls with a cove
+  at their foot, a COFFERED ceiling at 7.6 m round a hipped GLASS LANTERN (10 x 15 m, ridge at 11 m), and in its
+  middle a POOL (black granite ring, bronze lip, eight uplights) with 'Updraft' - two brushed steel ribbons climbing
+  4.3 m round each other to a polished sphere - and a ring of oak benches round it. The FLOOR of the galleria, the
+  atrium, the porch and the department store's walk is polished BLACK GRANITE (`granite`, slot 57).
+- **The shops** (`tools/mall/mall_shops.py`): every unit is a room you walk into through its 3.2 m doorway - its own
+  floor (oak, white tile, polished concrete, soft vinyl), a ceiling at the glass' head (4.2 m) with downlights or light
+  panels, two tracks of spots aimed at the side walls, lamps (`lightin`), its fixtures, a CASH DESK with a till (a
+  clerk's place behind it, a queue before it). A unit south of the galleria is 20 m deep and has its car park window at
+  its back: a 2.6 m partition stands 1.6 m inside the glass, a plinth for the window's display before it. What each holds:
+  PELLO SHOES (shoe walls of slanted ledges, a wall of shoe boxes, leather try-on benches with floor mirrors, two marble
+  plinths), MIRU BOOKS (walnut bookcases round the walls and in two double runs, tables of new books face up, a reading
+  armchair and lamp), TANDEM SPORT and SALTLINE SURF (mannequins on plinths, double rows of garment rails, side rails,
+  tables of folded tops, three fitting rooms with curtains, mirrors, a poster; surfboards on the wall), LUMO OPTIC
+  (walls of spectacles on glass ledges, fitting desks with mirrors and stools, an eye test room: chair, phoropter, the
+  chart), DAPPLE KIDS (toy shelving in yellow, gondolas of toy boxes, a play table with stools, a giant teddy), QUILL &
+  INK (oak shelving of stationery, tables), NOOKERY HOME (a living room on a rug: sofa, armchairs, a low table with
+  vases, a floor lamp; a dining table with chairs and pendants; shelves of household things), VOLTWORKS (a wall of eight
+  televisions and three more each side - the atlas' screens, lit -, display tables of phones, tablets, laptops,
+  headphones), SORREL PHARMACY (wall and gondola shelving of medicine and cosmetics, a dispensary counter with drawers
+  behind it and two tills, the lit green cross, a consultation booth). BIGBARN FOODS, the supermarket anchor (15 x 63 m):
+  long lines of light, 21 bays of wall FRIDGES with glass doors and lit canopies, 16 double GONDOLAS in aisles with end
+  caps and hanging aisle numbers, wall shelving, produce stands of fruit in crates, three CHECKOUTS (belt, scanner,
+  screen, card reader, bagging shelf), twelve nested wire TROLLEYS. FERNLEY & ROOK, the department store: rows of rails,
+  mannequins on marble plinths, tables of folded tops, a beauty hall of glass counters, a shoe wall, five fitting rooms.
+  The FOOD COURT: oak baffles under its ceiling, three counters (NOODLE YARD, BUN & EMBER, GELATO GIRO) with lit menu
+  boards (the atlas' menus), curved glass display cases of pastries, steel kitchens with hoods, pans, a grill, a fryer,
+  gelato tubs and an espresso machine each, twelve marble and oak tables with four cafe chairs (bent steel, oak seat and
+  back) and a pendant over each. The COPPER KETTLE cafe in the atrium: a U-shaped counter, an espresso machine and
+  grinder, a pastry case, its chalk menu on a bronze frame, pendants, four tables.
+- **Props are templates** (`tools/mall/mall_geo.py`): bevelled boxes (radius and steps on every edge and corner),
+  lathes with smooth normals from the profile, tubes along paths (rails, chair frames, trolley wires, the sculpture),
+  ellipsoids, tori, quads with an atlas picture; a template is made once and placed many times (`placed`, `put_at`).
+- **Products are instanced by the game** (`vk_engine/places/shop_goods.cpp`, the mart's system made general): a SITE is
+  a shelf file at a place - the service station's, and the centre's `pkg:mall/mall.shelf` (1 616 shelf lines, written by
+  `make_mall.py`'s `shelf()`) at the place `mall` - filled when the eye first comes within its reach (no longer at start-up;
+  160 m for the centre); a KIT is a product file with its atlas - the mart's `goods.kit` (kTexGoods) and the centre's
+  `mall.kit` (192 products in three levels: garments on hangers in four cuts and 16 cloths, folded tops, pairs of shoes,
+  shoe and toy boxes, teddies, 40 books spine out and 16 face up, phones and tablets on stands, laptops, headphones,
+  spectacles, medicine packs, bottles and tubes; 33 800 / 22 200 / 11 100 triangles a level over all of them; kTexMall + 1).
+  New shelf kinds: `rail` / `rail_coat` / `rail_short` (garments hung along the rail, each turned to face along it),
+  `books`, `covers`, `stationery`, `shoes`, `shoebox`, `toys`, `devices`, `glasses`, `pharma`, `beauty`, `folds` (stacks
+  of 2 - 5), `household`, `drinks`. Bins are per site AND atlas; the centre's bins are fine detail: none beyond 30 m of the
+  eye (`Site::bin_far`), levels 0 / 1 / 2 by 5 / 12 m as the mart's.
+- **Detail**: the dressing is six REGIONS in `mall_in.mesh` (`i<region>.<material>@<m>`): the shops south of the galleria
+  (`iS`), north of it (`iN`), the galleria with the atrium (`ic`), the supermarket (`iW`), the department store (`iE`), the
+  food court (`iF`) - each material of each region its own part (culled, its index levels by its own distance), 235 parts.
+  (The script makes a set a shop - `iS0` .. `iN3`, `ia` - and joins them at the end: 390 parts took the world past the
+  ray-tracing structure's room for mesh parts, below.) Distances: food, cups, fruit, pastries 25 m;
+  small lamps and kit 30 - 40 m; furniture 50 - 70 m; fixtures 80 - 120 m; the vault's ribs and signs 200 m. The whole
+  file is still the `inside` stream (read within 180 m, drawn within 75 m of the building); the rooms' floors, walls and
+  ceilings are the shell (`s`, the near level), so a shop seen through its window from the car park is a room, not a hole.
+- **Textures** (two new slots, `kTexMall` 57 / 58; `kTerrainMatCount` 52, `kTextureCount` 59 in `vk_engine.h`,
+  `cube.frag`, `deferred_lighting.frag` `LP_TEX_COUNT`, `lsd_capture.frag`, `nm_height.glsl`, `part_imp_bake.frag`,
+  `light_port.cpp`; the terrain shaders' smaller arrays are untouched): `granite.png` painted from periodic noise
+  (seamless by construction: speckled feldspar, a few quartz grains and glints, faint long veins, a little tone per tile,
+  2 mm joints sunk in its height), roughness 0.07 (`cube_surface_helpers.glsl surface_rough_metal`, case 57) - the
+  lighting pass's reflection ray makes it a mirror of the fronts and lamps; `atlas.png` holds four menu boards, two
+  television pictures and six posters made with an image model (`tools/mall/src_img/m00..m11.png`, 0.75 credits each, all
+  names invented, no real brand) and, painted in numpy with the goods' stroke letters (`make_goods.py`'s helpers, read,
+  not copied): a SALE screen, the centre's directory, 16 cloths, 128 book spines, 16 covers, shoe and toy boxes, medicine
+  packs, eight signs, small device screens, an eye chart, colour swatches. Loaded in `world_textures.cpp` (label
+  `shop/mall_*`: streamed by need as the goods' atlas).
+- **Materials** (`place.pkg`): `granite` (+ `s.granite` with a little of the rooms' night light), `atlas`, `atlas_lit`
+  (self-lit by day: menus, screens, signs), `bronze` and `brushed` (the brushed metal finish -21), `marble`, `terrazzo`,
+  `conc_pol`, `ceramic_*` (slot 27, polished: roughness 0.14), `oak`, `oak_l`, `oak_floor`, `walnut`, `wall_w`, `ceil_w`,
+  `floor_sm`, `tile_w_f`, `vinyl_k` (each floor and wall with its `s.` night variant), `lamp_cove`, `lamp_spot`, `mirror`,
+  `water`, `pool`, `steel_b`, `steel_w`, `rubber`, fabrics, paints, food and fruit.
+- **People** (`npc/npc_people.cpp`, `npc/npc.cpp`, `npc/npc_impl.h`; `vk_engine/npc_world.cpp` adds `pkg:mall/mall.nav` at
+  the place's origin, after the spotters' viewpoint): two roles - `Clerk` (Dress::Office; on its till's `clerk` spot 2 - 7
+  minutes at a time, style 12 - the vendor's till clips -, now and then a minute tidying goods) and `Shopper` (civilians:
+  `browse` spots before the goods 46 %, a shop `window` 12 %, a `queue` at a till 12 %, a `chair` 14 %, a `bench` 8 %, a
+  `group` - each with a bag, a phone or a coffee now and then). The nav: 20 clerk spots (every shop's till, three
+  checkouts, the department store's desk and beauty hall, three food counters, the cafe), 139 browse, 28 queue, 20 window,
+  11 group spots, 64 chairs, 38 benches; `shoppers 28` (a new nav line); nodes at every shop's door and down its walk
+  (each layout keeps that walk clear), a node in every supermarket aisle. 56 people in all (20 clerks, 28 shoppers, 8 in
+  the groups). They are an added site's: there only while a player is near. **Agents: none were free** (366 in use - 806
+  views with the commuters' 440) and there is no rule that lends agents of far sites, so `npc::kMaxAgents` 366 -> 422 and
+  **the protocol 48 -> 49** (`net_state.h`). Dress: no shop uniform garment was made (the made-garment pipeline is a cook
+  of its own) - the clerks wear the office people's clothes, so they read as staff.
+- **Found and fixed on the way**: `World::Impl::free_place` (the first site's people's seats and spots: the station's
+  locals and travellers) took a free seat of the kind ANYWHERE but the beach - the centre's 102 chairs and benches (and
+  Shoreside's benches) were "free" for the station's people a kilometre away. It takes only the first site's places now
+  (the added sites use `free_in_zone`). Test `[mall]` checks that the station's people are where they were without the
+  centre.
+- **Tests**: `[mall]` (tests/test_npc.cpp): the package's nav as an added site - the agents it adds (a clerk a till, 28
+  shoppers, the groups' talkers) within `kMaxAgents`, the first site unchanged, everybody inside the building or on its
+  plaza for ten minutes, the tills manned, shoppers walking, seated and queueing.
+- **Measured** (RTX 4080, 1280 x 720 test window, the owner's settings - render scale 0.5, FSR 3.1 -, 13:00 and 22:00, NPCs
+  on, `gpu-passes` sum, the median of a view's 20 lines, run 2 of 2, `build/trshot/mall2_run2.log`): entrance hall 6.1 ms,
+  the atrium's pool 6.2, the galleria from the crossing 7.0 / from its end 6.8, the vault 5.6, the shops 4.9 - 7.1 (fashion
+  7.0, books 7.1, shoes 6.9, electronics 5.3, pharmacy 5.1, kids 6.2, optician 6.5, home 4.9), the department store 5.2;
+  at night entrance 6.1, galleria 6.9. The concourse measured 6.34 - 6.39 before (2026-12-09, NPCs off): **the designed
+  inside costs about as much as the old one at this resolution**; of it `w_castle` (the mesh pass) 0.2 - 0.4 ms,
+  `light_vis` 0.7 - 1.6, `deferred_lighting` 1.4 - 2.4. **Not measured at 1440p** (the test window is 720p by rule); the
+  passes that grow with pixels (the two lighting passes) would be about four times as many pixels.
+  **Found: past the ray-tracing structure's room the frame's ray passes cost ten times as much.** In both runs, in the
+  food court and the supermarket (and the first minute at the entrance), `light_vis` went from ~1 to 10 - 12 ms and
+  `deferred_lighting` from ~2 to 9 - 12 (sum 22 - 28 ms) - EXACTLY while `rt.cpp`'s mesh-part candidates were more than
+  the room left after the trees (`VIBE_LOG_TLAS=1`: "mesh parts 9187 of 9280 .. 10165 taken (room 9187)"; every view
+  with all parts taken was 5 - 7 ms, every view with some left out 22 - 31). The pick of what to leave out (`-(r / d)`,
+  the smallest-looking first) is the engine's, not the centre's; why leaving some parts out makes the rays ten times
+  dearer was not found (a guess: a part left out lets rays that it stopped run on through the whole world's
+  structure). Done here: the centre's parts cut - the dressing's sets joined into six regions (390 -> 235 parts, after
+  run 2: not yet measured in the game) and the products' bins 6 m (`Site::bin_m`: ~170 -> ~50 drawn). **Open, for the
+  engine**: a world that grows past ~9 200 mesh parts near the eye anywhere hits this; look at what `parts_pick` leaves
+  out (log the left-out parts' names) and at `mesh_reserve`'s hysteresis.
+  Products drawn near the centre: 0.6 - 1.4 M triangles in 100 - 200 bins (`VIBE_LOG_SHOP=1`); the fill of 112 000
+  products took 0.75 s on the frame thread in run 1 - on a worker since.
+- **Rules**: a template's normals are its own (smooth); a picture's uv is the atlas' (`mall_atlas.py` is the one layout
+  both scripts import - add a cell there, paint it in `make_mall_tex.py`); a prop that people walk round must leave the
+  shop's walk clear (`shop_common`'s `aisle`); a shelf line is a front edge, a facing, a depth and a clear height in the
+  game's frame (`shelf()` converts); a new product category needs a `wants` line in `shop_goods.cpp`.
+- **New asset files** (the package folder ships whole): `assets/places/mall/tex/` (granite, granite_h, atlas, atlas_h),
+  `mall.kit`, `mall.shelf`, `mall_in.2.mesh`; sources `tools/mall/src_img/`.
 
 ## Places as data: the place package format (2026-12-09, agent "pkg")
 

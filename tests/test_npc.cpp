@@ -1792,3 +1792,65 @@ TEST_CASE("npc: who is armed - the guards at their posts and the soldiers on the
     CHECK_FALSE(is_police(uint8_t((uint8_t(Dress::Garrison) << 4) | 0x80)));
     CHECK_FALSE(is_police(uint8_t((uint8_t(Dress::Civilian) << 4) | kLookPolice)));
 }
+
+// THE SHOPPING CENTRE'S PEOPLE (2026-12-10, agent mall2): the package's own nav (tools/mall/make_mall.py) as an added
+// site - a clerk on every till, its shoppers spread over the shops, all of them inside the building, going from goods to
+// goods, into queues and onto seats; nobody out of the world's table.
+TEST_CASE("npc: the shopping centre's clerks stay at their tills, its shoppers go from shop to shop inside the building", "[npc][mall]") {
+    npc::World w;
+    REQUIRE(w.load_site_text(kSite, glm::vec3(0.0f)));
+    w.set_road(ring_road());
+    const glm::vec3 at(900.0f, 0.0f, 0.0f);
+    REQUIRE(w.add_site(VIBE_SOURCE_DIR "/assets/places/mall/mall.nav", at));
+    int clerk_spots = 0;
+    {
+        std::ifstream f(VIBE_SOURCE_DIR "/assets/places/mall/mall.nav");
+        std::string line;
+        while (std::getline(f, line)) if (line.rfind("spot clerk ", 0) == 0) ++clerk_spots;
+    }
+    REQUIRE(clerk_spots >= 15);
+    npc::World plain;
+    REQUIRE(plain.load_site_text(kSite, glm::vec3(0.0f)));
+    plain.set_road(ring_road());
+    plain.populate(7); w.populate(7);
+    const int n0 = plain.agent_count(), n1 = w.agent_count();
+    // (a clerk a till, 28 shoppers, and those who stand talking on its "group" spots: every one but each third three)
+    int groups = 0;
+    {
+        std::ifstream f(VIBE_SOURCE_DIR "/assets/places/mall/mall.nav");
+        std::string line;
+        while (std::getline(f, line)) if (line.rfind("spot group ", 0) == 0) ++groups;
+    }
+    int talkers = 0;
+    for (int i = 0; i < groups; ++i) talkers += (i / 3 != 2) ? 1 : 0;
+    REQUIRE(n1 == n0 + clerk_spots + 28 + talkers);
+    // the first site's people are where they were without the centre (its chairs and benches are not the station's)
+    for (int i = 0; i < n0; ++i) REQUIRE(plain.state()[size_t(i)].kind == w.state()[size_t(i)].kind);
+    for (int i = 0; i < n0; ++i) REQUIRE(glm::distance(plain.state()[size_t(i)].pos, w.state()[size_t(i)].pos) < 1e-3f);
+    REQUIRE(n1 <= npc::kMaxAgents);
+    w.set_eyes({ at + glm::vec3(0.0f, 1.7f, 30.0f) });
+    // (the building in the game's frame from the plot's origin: x -60 .. 60, z 8 .. 72 - make_mall.py BX0 .. BY1 - and the plaza before its doors)
+    auto inside = [&](glm::vec3 p) { return p.x > at.x - 60.5f && p.x < at.x + 60.5f && p.z > at.z - 12.0f && p.z < at.z + 72.5f; };
+    int at_till = 0, walked = 0, sat = 0, queued = 0;
+    for (int s = 0; s < 600; ++s) {
+        run(w, 1.0f);
+        int till_now = 0;
+        for (int i = n0; i < n1; ++i) {
+            const npc::View& v = w.state()[size_t(i)];
+            REQUIRE(!v.hidden);
+            REQUIRE(inside(v.pos));
+            if (v.pose == npc::Pose::Stand && v.style == 12) ++till_now;
+            walked += v.pose == npc::Pose::Walk ? 1 : 0;
+            sat += v.pose == npc::Pose::Sit ? 1 : 0;
+            queued += (v.pose == npc::Pose::Stand && v.style == 0) ? 1 : 0;
+        }
+        at_till = std::max(at_till, till_now);
+        if (s % 60 == 0) REQUIRE(w.sane());
+    }
+    std::printf("[mall] %d clerks' spots, %d agents of the site; at most %d at the tills at once; %d walking, %d seated, %d queueing person-seconds\n",
+                clerk_spots, n1 - n0, at_till, walked, sat, queued);
+    REQUIRE(at_till >= clerk_spots * 2 / 3);
+    REQUIRE(walked > 1000);
+    REQUIRE(sat > 0);
+    REQUIRE(queued > 0);
+}

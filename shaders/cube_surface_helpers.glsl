@@ -566,6 +566,8 @@ vec2 surface_rough_metal(int tex_idx, bool foliage, bool mesh_draw) {
         // horizon, the sun's glare) - a mesh of the same asphalt at the default 0.78 was matt beside it, and the
         // line where the two met showed from every low angle.
         case 32: return vec2(0.50, 0.0);
+        case 57: return vec2(0.07, 0.0);   // the shopping centre's polished black granite (2026-12-10, mall2: "fancy black granite that is reflective") - a mirror of the shop fronts and the lamps
+        case 58: return vec2(0.55, 0.0);   // the shopping centre's atlas (print, paper, screens)
         case 38: return vec2(0.56, 0.0);
         default: return vec2(0.78, 0.0);   // rock / stone clutter etc.
     }

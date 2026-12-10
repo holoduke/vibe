@@ -123,3 +123,66 @@ material goods_g     -1 0.10 0.38 0.16 own 0.005 0.02 0.008
 material goods_y     -1 0.80 0.60 0.08 own 0.04 0.03 0.004
 material goods_k     -1 0.045 0.045 0.05
 material goods_w     -1 0.84 0.83 0.80 own 0.04 0.04 0.04
+
+# THE DESIGNED INSIDE (2026-12-10, agent mall2: tools/mall/mall_inside.py, mall_shops.py). Two texture slots of its own
+# (assets/places/mall/tex, tools/mall/make_mall_tex.py): 57 the polished BLACK GRANITE of the galleria, the atrium and the
+# department store's walk (1.2 m tiles, four in the picture: tile 2.4; roughness 0.07 - cube_surface_helpers.glsl - so it
+# mirrors the shop fronts and the lamps), 58 the centre's ATLAS (menu boards, screens, posters, signs, packaging - read by
+# the model's own uv: tile 1). Brushed metals are the finish -21 (anisotropic, metal_finish.glsl); polished stone is slot 27
+# (polished concrete, roughness 0.14) in a stone's colour.
+material granite     57 1.00 1.00 1.00 tile 2.4
+material s.granite   57 1.00 1.00 1.00 tile 2.4 night room 0.18 0.16 0.12
+material granite_k   57 1.00 1.00 1.00 tile 2.4
+material atlas       58 1.00 1.00 1.00 own 0.03 0.03 0.03
+material atlas_lit   58 1.35 1.35 1.35 glow 0.0 0.0 0.0 day
+material bronze      -21 0.36 0.24 0.14
+material brushed     -21 0.62 0.63 0.65
+material steel_b     -1 0.028 0.028 0.032
+material steel_w     -1 0.86 0.86 0.85 own 0.04 0.04 0.04
+material mirror      -4 0.92 0.92 0.93
+material water       -3 0.02 0.045 0.05
+material pool        -1 0.015 0.04 0.06 own 0.004 0.012 0.02
+material marble      27 1.30 1.28 1.24 tile 2.0
+material terrazzo    27 1.15 1.10 1.02 tile 2.0 own 0.02 0.02 0.018
+material s.terrazzo  27 1.15 1.10 1.02 tile 2.0 own 0.02 0.02 0.018 night room 0.70 0.62 0.46
+material conc_pol    27 0.80 0.80 0.78 tile 3.0
+material s.conc_pol  27 0.80 0.80 0.78 tile 3.0 night room 0.55 0.50 0.40
+material oak         26 0.95 0.84 0.68 tile 1.2 own 0.02 0.018 0.014
+material oak_l       26 1.10 1.02 0.88 tile 1.2 own 0.03 0.028 0.022
+material oak_floor   26 0.98 0.88 0.72 tile 1.6 own 0.03 0.026 0.02
+material s.oak_floor 26 0.98 0.88 0.72 tile 1.6 own 0.03 0.026 0.02 night room 0.70 0.62 0.46
+material walnut      26 0.46 0.33 0.23 tile 1.2 own 0.008 0.006 0.004
+material wall_w      48 0.95 0.94 0.91 tile 2.0 own 0.13 0.13 0.12
+material s.wall_w    48 0.95 0.94 0.91 tile 2.0 own 0.13 0.13 0.12 night room 0.70 0.62 0.46
+material ceil_w      48 0.97 0.96 0.94 tile 2.0 own 0.18 0.18 0.17
+material s.ceil_w    48 0.97 0.96 0.94 tile 2.0 own 0.18 0.18 0.17 night room 0.70 0.62 0.46
+material floor_sm    27 1.05 1.04 1.00 tile 2.5 own 0.04 0.04 0.04
+material s.floor_sm  27 1.05 1.04 1.00 tile 2.5 own 0.04 0.04 0.04 night room 0.70 0.62 0.46
+material tile_w_f    42 1.00 1.00 1.00 tile 1.2 own 0.06 0.06 0.06
+material s.tile_w_f  42 1.00 1.00 1.00 tile 1.2 own 0.06 0.06 0.06 night room 0.70 0.62 0.46
+material vinyl_k     -1 0.52 0.70 0.80 own 0.03 0.04 0.045
+material s.vinyl_k   -1 0.52 0.70 0.80 own 0.03 0.04 0.045 night room 0.55 0.50 0.40
+# light: a cove's strip (washing the vault, under the fascias, up the piers), the spots' lenses
+material lamp_cove   -1 1.00 0.90 0.76 glow 3.0 2.55 1.9 day
+material lamp_spot   -1 1.00 0.97 0.90 glow 4.2 4.0 3.5 day
+# cloth, things, food
+material fab_d       29 0.32 0.32 0.34 tile 0.45 own 0.01 0.01 0.01
+material fab_g       29 0.16 0.30 0.22 tile 0.45 own 0.006 0.01 0.008
+material fab_o       29 0.62 0.42 0.14 tile 0.45 own 0.02 0.014 0.005
+material fab_s       29 0.10 0.12 0.16 tile 0.45 own 0.004 0.004 0.006
+material fab_t       29 0.55 0.38 0.20 tile 0.30 own 0.02 0.014 0.008
+material rubber      -1 0.02 0.02 0.022
+material paint_r     -1 0.70 0.10 0.08
+material paint_y     -1 0.90 0.72 0.12
+material paint_b     -1 0.10 0.28 0.62
+material paint_g     -1 0.14 0.50 0.24
+material ceramic_w   27 1.20 1.18 1.12 tile 0.5
+material ceramic_g   27 0.40 0.55 0.48 tile 0.5
+material ceramic_b   27 0.25 0.35 0.55 tile 0.5
+material food_br     -1 0.62 0.36 0.14
+material food_c      -1 0.90 0.80 0.62
+material food_k      -1 0.25 0.12 0.06
+material fruit_r     -1 0.62 0.06 0.05
+material fruit_o     -1 0.88 0.42 0.05
+material fruit_y     -1 0.90 0.78 0.15
+material fruit_g     -1 0.30 0.55 0.12

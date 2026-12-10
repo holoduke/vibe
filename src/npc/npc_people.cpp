@@ -54,6 +54,8 @@ void World::Impl::spot_manner(const Place& pl, Task& st, Rng& r) {
     else if (pl.kind == "spotter" || pl.kind == "spotter_hi") st.style = 4;      // (the spotters' viewpoint: looking far, at the runway)
     else if (pl.kind == "vendor") st.style = 12;                               // (... the caravan's vendor: at the machine, slicing, at the till)
     else if (pl.kind == "counter") st.style = 0;                               // (... waiting at the hatch)
+    else if (pl.kind == "clerk") st.style = 12;                                // (the shopping centre: at the till, serving - the vendor's clips)
+    else if (pl.kind == "browse") st.style = 7;                                // (... looking at the goods: its aim)
     else st.style = 7;                                   // (window, terrace, rail, watch, edge: looks at what is there)
     st.aim = pl.aim; st.has_aim = pl.has_aim;
 }
@@ -132,6 +134,24 @@ void World::Impl::think_zone(Agent& a, std::vector<Task>& plan) {
         if (zone_stand(a, plan, "group", 30.0f, 90.0f)) break;
         zone_stand(a, plan, "spotter", 60.0f, 240.0f);
         break;
+    case Clerk:          // (the shopping centre: at his till - the spot he was made on - most of the day; now and then a minute on the floor)
+        if (r < 0.88f && a.home_spot >= 0 && size_t(a.home_spot) < spots.size() && spots[size_t(a.home_spot)].user < 0) {
+            spots[size_t(a.home_spot)].user = int(&a - agents.data()); a.spot = a.home_spot;
+            plan_stay(a, plan, false, a.home_spot, zrng.range(120.0f, 420.0f), Pose::Stand);
+            spot_manner(spots[size_t(a.home_spot)], plan.back(), zrng);
+            break;
+        }
+        if (zone_stand(a, plan, "browse", 15.0f, 40.0f)) { plan.back().style = 6; break; }      // (tidying a shelf, a word with a shopper)
+        break;
+    case Shopper:        // (the shopping centre: from shop to shop - goods to look at, a shop window, a queue at a till, a seat in the food court or on a bench)
+        if (r < 0.46f && zone_stand(a, plan, "browse", 12.0f, 45.0f)) break;
+        if (r < 0.58f && zone_stand(a, plan, "window", 8.0f, 25.0f)) break;
+        if (r < 0.70f && zone_stand(a, plan, "queue", 20.0f, 60.0f)) break;
+        if (r < 0.84f && zone_sit(a, plan, free_in_zone(seats, "chair", a.zone), 40.0f, 150.0f)) break;
+        if (r < 0.92f && zone_sit(a, plan, free_in_zone(seats, "bench", a.zone), 30.0f, 100.0f)) break;
+        if (zone_stand(a, plan, "group", 20.0f, 60.0f)) break;
+        zone_stand(a, plan, "browse", 12.0f, 45.0f);
+        break;
     case Vendor:         // (in the caravan, at the hatch)
         zone_stand(a, plan, "vendor", 400.0f, 900.0f);
         break;
@@ -168,6 +188,7 @@ void World::Impl::zone_start(Agent& a) {
                : a.role == Desk ? uint8_t(h < 40 ? Item::Clipboard : Item::None)
                : a.role == Pilot ? uint8_t(h < 60 ? Item::Clipboard : h < 100 ? Item::Tablet : Item::None) 
                : a.role == Spotter ? uint8_t(h < 110 ? Item::Binoculars : h < 215 ? Item::Camera : Item::Cup)      // (the spotters: binoculars, a camera, now and then a coffee)
+               : a.role == Shopper ? uint8_t(h < 70 ? Item::Bag : h < 110 ? Item::Phone : h < 135 ? Item::Cup : Item::None)      // (the shopping centre's shoppers: a bag, a phone, a coffee)
                : uint8_t(Item::None);
     }
     a.b_away = a.b_leave = false;

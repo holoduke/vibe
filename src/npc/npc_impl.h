@@ -72,7 +72,9 @@ enum Role : uint8_t { Cashier, Cook, Server, Local, Traveller, Runner,
                       // Shoreside's beach (npc/beach_day.h, THE BEACH): its guests, the bartender, the lifeguard
                       Bather,
                       // the spotters' viewpoint (2026-12-07): at the fence with binoculars or a camera, the caravan's vendor
-                      Spotter, Vendor };
+                      Spotter, Vendor,
+                      // the shopping centre (2026-12-10, agent mall2; its nav: "clerk" spots, "shoppers <n>"): staff at the tills, shoppers
+                      Clerk, Shopper };
 // What a person of a role wears (npc.h Dress, in bits 4..6 of `look`; the rest of `look` as drawn).
 inline uint8_t dressed(uint8_t look, Role role) {
     const uint32_t h = (uint32_t(look) * 2654435761u) >> 24;          // (0 .. 255, of the person's own byte)
@@ -85,6 +87,7 @@ inline uint8_t dressed(uint8_t look, Role role) {
     case Pilot: d = Dress::Garrison; break;
     case Drill: d = Dress::Garrison; break;
     case Bather: d = Dress::Beach; break;
+    case Clerk: d = Dress::Office; break;          // (the shops' staff: neat, as the pavilion's office people - no uniform of their own yet)
     // (2026-12-08: the service station's guests are mostly the garrison off duty - four locals in five, a traveller in three;
     //  one in five of both before. Drawn as the soldiers' own faces out of uniform when those are there: people_look.)
     case Local: d = h < 205 ? Dress::Garrison : Dress::Civilian; break;
@@ -266,6 +269,7 @@ struct World::Impl {
     struct Zone { glm::vec3 centre{0.0f}; float radius = 0.0f; bool awake = false; };
     std::vector<Zone> zones;
     std::vector<uint8_t> worker_zones;       // (added sites whose people all wear Dress::Worker: "dress worker")
+    std::map<uint8_t, int> zone_shoppers;    // (added sites with shoppers: "shoppers <n>" - the shopping centre)
     std::vector<glm::vec3> eyes;             // where the players are (set_eyes)
     std::vector<glm::vec2> eye_dirs;         // where they look (set_eye_dirs)
     // THE BRAIN (npc/brain.h): every agent's level of simulation - when it is stepped and with how much time. Each

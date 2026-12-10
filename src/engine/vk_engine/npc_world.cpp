@@ -21,6 +21,7 @@
 #include "engine/power_station.h"
 namespace vibe { glm::vec3 places_origin_power(); }      // (power_station.cpp)
 #include "engine/world_places.h"
+#include "engine/place_package.h"
 #include "engine/resource.h"
 #include "engine/spotting.h"
 #include "engine/residential.h"
@@ -1049,6 +1050,14 @@ void VulkanEngine::npc_tick(float dt) {
             if (!std::getenv("VIBE_NO_SPOTTING") && !std::getenv("VIBE_NO_PLACE_PACKAGES")) {
                 const std::string nav = res::resolve("pkg:spotting/spotting.nav");
                 if (nav.empty() || !npc_->add_site(nav, places::home().origin(spotting::kId, spotting::kAt))) log::warnf("[npc] the spotters' viewpoint's nav (pkg:spotting/spotting.nav) missing - nobody there");
+            }
+            // THE SHOPPING CENTRE (2026-12-10, agent mall2; a place package, assets/places/mall - tools/mall/make_mall.py writes its nav):
+            // clerks at the tills of its shops, the food court and the checkouts, shoppers from shop to shop, in the queues, at the
+            // tables. After the viewpoint: everybody before keeps his number. VIBE_NO_PLACE=mall (or no packages): none.
+            if (!std::getenv("VIBE_NO_PLACE_PACKAGES") && !place_package::hook_names(std::getenv("VIBE_NO_PLACE"), "mall")) {
+                const std::string nav = res::resolve("pkg:mall/mall.nav");
+                const glm::vec3 at = places::home().origin("mall", glm::vec3(0.0f));
+                if (nav.empty() || at == glm::vec3(0.0f) || !npc_->add_site(nav, at)) log::warnf("[npc] the shopping centre's nav (pkg:mall/mall.nav) missing - nobody there");
             }
         }
         // The soldiers' run: from the launch pad along the coast road (on its edge, the side the

@@ -798,7 +798,8 @@ private:
     static constexpr int kTexInterior        = 48;    // room surfaces, 48..52: painted plaster, ceiling tiles, leather, painted metal, veneer (assets/airfield/tex; tools/airfield/make_interior_tex.py)
     static constexpr int kTexPeople          = 53;    // people (2026-12-07; tools/character/make_people.py, shaders/people.glsl): 53 albedo the faces (people_face.jpg), 53 normal their relief / roughness (people_face_n.jpg), 54 normal the atlas' normal maps (people_atlas_n.png)
     static constexpr int kTexMetaHuman       = 55;    // the MetaHuman identities (2026-12-08; tools/character/make_mh_people.py, assets/people_mh/ - git-ignored): 55 the man, 56 the woman - albedo the colour atlas (+ coverage), normal its normal xy, roughness, specular (shaders/people.glsl people_mh_surface)
-    static constexpr int kTerrainMatCount    = 50;    // +ProcGrass, Roof, Road, Leaf atlas, Bark
+    static constexpr int kTexMall            = 57;    // the shopping centre (2026-12-10, agent mall2; assets/places/mall/tex, tools/mall/make_mall_tex.py): 57 the concourse's polished black granite (tiles 1.2 m), 58 its atlas - menu boards, posters, screens, packaging, book spines, garment prints
+    static constexpr int kTerrainMatCount    = 52;    // +ProcGrass, Roof, Road, Leaf atlas, Bark
     static constexpr int kTextureCount       = kFileTextureCount +
                                                kTerrainMatCount;   // 20
     // Albedo/normal-array indices of the baked terrain materials.
