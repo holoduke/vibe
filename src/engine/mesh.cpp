@@ -71,6 +71,10 @@ std::vector<AsyncOp> g_async;
 std::unordered_set<uint64_t> g_async_as;    // (handles - BLAS, buffers - whose work has not finished)
 std::atomic<size_t> g_async_as_n{0};         // (its size: the TLAS asks per part, so no lock while nothing is pending)
 std::atomic<uint64_t> g_async_as_done{0};    // (BLAS builds finished so far: the TLAS's change signature takes it - rt.cpp)
+// Buffers destroy_mesh was asked to free while an upload still writes them (a mesh made and dropped at once - a
+// load for its CPU copy only): freed by gpu_async_reap once that upload's fence has signalled.
+struct LateFree { VmaAllocator alloc = nullptr; VkBuffer buf = VK_NULL_HANDLE; VmaAllocation mem = nullptr; };
+std::vector<LateFree> g_late_free;
 } // namespace
 
 // The batch of this thread (GpuAsyncBatch): submits for its queue are recorded into one command buffer.
@@ -198,6 +202,7 @@ void gpu_async_adopt(VkDevice device, VkFence fence, VkCommandPool pool, std::fu
 
 void gpu_async_reap(VkDevice device, bool wait_all) {
     std::vector<AsyncOp> done;
+    std::vector<LateFree> late;
     {
         std::lock_guard<std::mutex> lk(g_async_mu);
         for (size_t i = 0; i < g_async.size();) {
@@ -213,12 +218,19 @@ void gpu_async_reap(VkDevice device, bool wait_all) {
             g_async[i] = std::move(g_async.back());
             g_async.pop_back();
         }
+        for (size_t i = 0; i < g_late_free.size();) {
+            if (g_async_as.count(uint64_t(g_late_free[i].buf))) { ++i; continue; }
+            late.push_back(g_late_free[i]);
+            g_late_free[i] = g_late_free.back();
+            g_late_free.pop_back();
+        }
     }
     for (AsyncOp& op : done) {
         vkDestroyFence(device, op.fence, nullptr);
         vkDestroyCommandPool(device, op.pool, nullptr);
         if (op.release) op.release();
     }
+    for (const LateFree& f : late) vmaDestroyBuffer(f.alloc, f.buf, f.mem);
 }
 
 uint64_t gpu_async_as_done() { return g_async_as_done.load(); }
@@ -290,8 +302,18 @@ void (*g_destroy_mesh_hook)(const Mesh& mesh) = nullptr;
 
 void destroy_mesh(VmaAllocator alloc, Mesh& m) {
     if (g_destroy_mesh_hook && m.vertex_buffer) g_destroy_mesh_hook(m);
-    if (m.vertex_buffer) vmaDestroyBuffer(alloc, m.vertex_buffer, m.vertex_alloc);
-    if (m.index_buffer)  vmaDestroyBuffer(alloc, m.index_buffer,  m.index_alloc);
+    // (a buffer its upload still writes - gpu_async_submit's pending set - waits for that upload's fence: freeing
+    //  it now pulled it from under a command buffer in flight, the validation layer's vkDestroyBuffer-00922)
+    auto free_buf = [&](VkBuffer b, VmaAllocation a) {
+        if (!b) return;
+        if (g_async_as_n.load(std::memory_order_relaxed) != 0) {
+            std::lock_guard<std::mutex> lk(g_async_mu);
+            if (g_async_as.count(uint64_t(b))) { g_late_free.push_back({ alloc, b, a }); return; }
+        }
+        vmaDestroyBuffer(alloc, b, a);
+    };
+    free_buf(m.vertex_buffer, m.vertex_alloc);
+    free_buf(m.index_buffer, m.index_alloc);
     m = {};
 }
 

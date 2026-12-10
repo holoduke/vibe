@@ -10,7 +10,7 @@
 //     (indirect, from the live count) -> the depth bins' offsets -> scatter into far-to-near order;
 //   * drawn in the FX pass (render_fx) after the ribbons, indirect: 6 vertices a particle in view,
 //     premultiplied alpha, lit and fogged from the froxel volume (fx_fog.glsl), soft against the scene.
-//   * the compute set copies the scene set's depth (29), home height map (17) and wind field (45)
+//   * the compute set gets the scene depth (as SHADER_READ_ONLY) and the home height map (scene 17) and wind field (scene 45), written
 //     every frame (they are rewritten on a resize / a bake): one set per frame in flight.
 //
 // After the reference game's GPU particles (notes outside the repo, dev/cd-shaders/particles/REPORT.md).
@@ -91,7 +91,7 @@ void VulkanEngine::init_gpu_particles() {
         std::memset(G.readback[s].ptr, 0, kCounters * 4);
     }
     // The set: 0 the scene block, 1 the parameters, 2..9 the pool and its lists, 10 the requests,
-    // 11 the scene's depth, 12 the home tile's heights, 13 the wind field (11..13 copied each frame),
+    // 11 the scene's depth, 12 the home tile's heights, 13 the wind field (11..13 written each frame),
     // 14 the half-resolution particles' picture (written each frame it is drawn), 15 the air grid behind
     // a smoking car and 16 the tyre smoke's flipbook (smoke_volume.cpp, written each frame).
     smoke_volume_init();
@@ -235,6 +235,8 @@ void VulkanEngine::destroy_gpu_particles() {
 
 bool VulkanEngine::gpu_particles_drawing() const { return g_gp.drawing; }
 
+VkDescriptorImageInfo wind_fluid_plants_image();      // (wind_fluid.cpp: what scene binding 45 holds)
+
 // Once a frame, after the lit picture and before render_fx (the depth buffer is this frame's and
 // still in SHADER_READ_ONLY).
 void VulkanEngine::gpu_particles_update(VkCommandBuffer cmd) {
@@ -339,17 +341,24 @@ void VulkanEngine::gpu_particles_update(VkCommandBuffer cmd) {
         w.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER; w.pImageInfo = &ii;
         vkUpdateDescriptorSets(device_, 1, &w, 0, nullptr);
     }
-    // ---- the scene's pictures this frame: depth (29), the home tile's heights (17), the wind field (45)
+    // ---- the scene's pictures this frame: depth, the home tile's heights (17), the wind field (45).
+    //      The depth is written here, not copied from scene binding 29: that one says DEPTH_READ_ONLY (the
+    //      FX pass, depth bound as attachment too), while these dispatches run with the depth in
+    //      SHADER_READ_ONLY (render_fx moves it on afterwards) - the layout must be the one at use.
     {
-        VkCopyDescriptorSet c[3]{};
-        const uint32_t from[3] = { 29, 17, 45 };
-        for (int i = 0; i < 3; ++i) {
-            c[i].sType = VK_STRUCTURE_TYPE_COPY_DESCRIPTOR_SET;
-            c[i].srcSet = scene_desc_set_; c[i].srcBinding = from[i];
-            c[i].dstSet = G.set[slot]; c[i].dstBinding = uint32_t(11 + i);
-            c[i].descriptorCount = 1;
-        }
-        vkUpdateDescriptorSets(device_, 0, nullptr, 3, c);
+        VkDescriptorImageInfo di{ depth_copy_sampler_, depth_view_, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
+        VkWriteDescriptorSet w{};
+        w.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET; w.dstSet = G.set[slot]; w.dstBinding = 11; w.descriptorCount = 1;
+        w.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER; w.pImageInfo = &di;
+        if (depth_view_ && depth_copy_sampler_) vkUpdateDescriptorSets(device_, 1, &w, 0, nullptr);
+        // (written, not copied from the scene set: that set's layout and pool are update-after-bind and this
+        //  one's are not - a copy between them breaks VkCopyDescriptorSet-srcSet-01918 / 01920)
+        VkDescriptorImageInfo hi{ terrain_height_full_sampler_, terrain_height_full_view_, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
+        w.dstBinding = 12; w.pImageInfo = &hi;
+        if (hi.imageView) vkUpdateDescriptorSets(device_, 1, &w, 0, nullptr);
+        VkDescriptorImageInfo wi = wind_fluid_plants_image();
+        w.dstBinding = 13; w.pImageInfo = &wi;
+        if (wi.imageView) vkUpdateDescriptorSets(device_, 1, &w, 0, nullptr);
     }
     // ---- the air behind a smoking car (its passes run here, before the particles'), and the flipbook
     const glm::vec4 sair = smoke_volume_update(cmd, slot, dt);
@@ -427,6 +436,10 @@ void VulkanEngine::gpu_particles_update(VkCommandBuffer cmd) {
     G.half_drawn = false;
     if (want_half && G.half_img) {
         vkinit::transition_image(cmd, G.half_img, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+        // (the fragment shader reads the depth through scene binding 29, which says DEPTH_READ_ONLY - the layout of
+        //  the FX pass, where the full-resolution particles are drawn with the same shader; it is in that layout
+        //  for this pass too, and back to SHADER_READ_ONLY after, where render_fx expects it)
+        vkinit::transition_image_aspect(cmd, depth_image_, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_DEPTH_READ_ONLY_OPTIMAL, VK_IMAGE_ASPECT_DEPTH_BIT);
         VkRenderingAttachmentInfo ca{};
         ca.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
         ca.imageView = G.half_view;
@@ -451,6 +464,7 @@ void VulkanEngine::gpu_particles_update(VkCommandBuffer cmd) {
         vkCmdPushConstants(cmd, G.draw_layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(dpc), &dpc);
         vkCmdDrawIndirect(cmd, G.counters.buf, 80, 1, sizeof(VkDrawIndirectCommand));
         vkCmdEndRendering(cmd);
+        vkinit::transition_image_aspect(cmd, depth_image_, VK_IMAGE_LAYOUT_DEPTH_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_ASPECT_DEPTH_BIT);
         vkinit::transition_image(cmd, G.half_img, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
         G.half_drawn = true;
     }

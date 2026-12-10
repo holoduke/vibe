@@ -109,9 +109,40 @@ int patch_import(HMODULE mod, const char* name, void* hook, void** orig) {
     return patched;
 }
 
+// The calling functions of the code that called this, as one log line "[stack] <tag>: <- a <- b ..."
+// (the validation layer's errors: helpers.cpp debug_callback - the layer calls back on the thread that
+// made the bad Vulkan call, so this names the code path behind the error).
+void log_call_stack_impl(const char* tag) {
+    void* frames[24];
+    const USHORT n = CaptureStackBackTrace(1, 24, frames, nullptr);
+    char line[2000];
+    int at = std::snprintf(line, sizeof(line), "[stack] %.80s:", tag);
+    AcquireSRWLockExclusive(&g_sym_lock);
+    if (!g_sym.exchange(true)) {
+        SymSetOptions(SYMOPT_DEFERRED_LOADS | SYMOPT_UNDNAME);
+        SymInitialize(GetCurrentProcess(), nullptr, TRUE);
+    }
+    alignas(SYMBOL_INFO) char buf[sizeof(SYMBOL_INFO) + 256];
+    int shown = 0;
+    for (USHORT i = 0; i < n && shown < 12 && at < int(sizeof(line)) - 140; ++i) {
+        auto* sym = reinterpret_cast<SYMBOL_INFO*>(buf);
+        std::memset(buf, 0, sizeof(buf));
+        sym->SizeOfStruct = sizeof(SYMBOL_INFO);
+        sym->MaxNameLen = 255;
+        DWORD64 disp = 0;
+        if (!SymFromAddr(GetCurrentProcess(), DWORD64(frames[i]), &disp, sym)) continue;
+        at += std::snprintf(line + at, sizeof(line) - size_t(at), " <- %.110s", sym->Name);
+        ++shown;
+    }
+    ReleaseSRWLockExclusive(&g_sym_lock);
+    log::info(line);
+}
+
 }  // namespace
 
 // Called once at start-up (VulkanEngine::init) after the log is open.
+void log_call_stack(const char* tag) { log_call_stack_impl(tag); }
+
 void install_big_alloc_log() {
         const char* e = std::getenv("VIBE_LOG_BIG_ALLOC");
         if (!e) return;

@@ -9,6 +9,7 @@
 
 #include <cmath>
 #include <mutex>
+#include <string>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -206,6 +207,10 @@ void load_rt_functions(VkDevice device) {
     }
 }
 
+#ifdef _WIN32
+void log_call_stack(const char* tag);     // (big_alloc_log.cpp)
+#endif
+
 VKAPI_ATTR VkBool32 VKAPI_CALL debug_callback(
     VkDebugUtilsMessageSeverityFlagBitsEXT severity,
     VkDebugUtilsMessageTypeFlagsEXT,
@@ -215,6 +220,16 @@ VKAPI_ATTR VkBool32 VKAPI_CALL debug_callback(
     if (severity & VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT) {
         g_validation_error_count.fetch_add(1, std::memory_order_relaxed);
         log::errorf("[vk] %s", msg);
+#ifdef _WIN32
+        // The first three of each kind of error also name the code that made the bad call (the layer
+        // calls back on that thread; an error found at submit time shows the submit instead).
+        static std::mutex m;
+        static std::unordered_map<std::string, int> seen;
+        const char* id = data && data->pMessageIdName ? data->pMessageIdName : "?";
+        bool show = false;
+        { std::lock_guard<std::mutex> lk(m); show = ++seen[id] <= 3; }
+        if (show) log_call_stack(id);
+#endif
     } else if (severity & VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT) {
         g_validation_warning_count.fetch_add(1, std::memory_order_relaxed);
         log::warnf( "[vk] %s", msg);

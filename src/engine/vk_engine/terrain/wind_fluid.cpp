@@ -62,6 +62,10 @@ struct WindFluid {
 } g_wf;
 }  // namespace
 
+// What scene binding 45 holds (the plants' picture), for a set that wants the same without a descriptor copy
+// (gpu_particles_gpu.cpp: its pool is not update-after-bind, the scene set's is - a copy between them is invalid).
+VkDescriptorImageInfo wind_fluid_plants_image() { return { g_wf.sampler, g_wf.view[5], VK_IMAGE_LAYOUT_GENERAL }; }
+
 void VulkanEngine::init_wind_fluid() {
     VkSamplerCreateInfo si{};
     si.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;

@@ -31,7 +31,7 @@ layout(local_size_x = 64) in;
 #include "scene_ubo.glsl"
 #include "gpu_particles.glsl"
 
-layout(set = 0, binding = 11) uniform sampler2D u_depth;     // this frame's scene depth (scene binding 29)
+layout(set = 0, binding = 11) uniform sampler2D u_depth;     // this frame's scene depth (SHADER_READ_ONLY at the dispatch; gpu_particles_gpu.cpp)
 layout(set = 0, binding = 12) uniform sampler2D u_hfull;     // the home tile's heights, 2048 m square (scene binding 17)
 layout(set = 0, binding = 13) uniform sampler3D u_wind;      // the wind field round the camera (scene binding 45; wind_fluid.cpp)
 
