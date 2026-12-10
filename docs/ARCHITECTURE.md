@@ -10321,6 +10321,36 @@ its model in 0.03 s after (106 m away) and given back when the camera left. The 
 with 41 packages within reach of 5 016.
 
 
+### The streamed highways: measured, the bake planned in detail (2026-12-10, agent "planet"; NOT built)
+
+The plan of step E ("The highways themselves as streamed data, per sector") asks to measure first. `highway::build`
+now logs what the network costs (`[highway] the network: ..`): `774 ms to build (732 ms the lines - the searches and the roads from data -, 42 ms their index and bridges), 18 lines,
+27.6 km, 7 908 points; 127 KB in the lines + 341 KB the cell index = 17 KB a km` (RTX 4080 machine, home's level). With
+5 000 places in the level the same network took 2 731 ms (2 723 the lines): the searches ask the ground's height at
+every station, and the ground asks the places - so the search's cost grows with the level, one more reason to bake it
+. What a bake has to hold - every piece of
+`highway.cpp`'s state that `build` makes, so that a file restores it without a search:
+- per line (`Line`): its points (x, y, z) and metres, width class `k`, `ramp`, `square0`, `flip`, the `fly` and `sheet`
+  flags, and its id (`g_named`) - the road's print (`print_of`) is the check that the file IS the road;
+- `g_jns` (the junction records, in their order: the shader's list), `g_jn`, `g_junction`;
+- the spans (`g_spans`, `g_fly_spans`: bridges and flyovers), `g_ramp_box`;
+- the special points the game asks by name: the lane's end, the tower's gate (`g_tower_gate_n`), the mine's stop, the
+  hill track's pull-out, `g_south_pts` / `g_south_hs` (what a package road leaving `south` reads), `g_south_info`,
+  `g_tightest`, the line numbers of every named road (`g_*_road`, `g_track_*`, `g_hill_track`);
+- NOT the cell index (`g_grid`, `index_line`: made from the lines when they are read) and not the GPU field (baked
+  from the lines, as now).
+Then the order of step E holds: (a) `vibe_roadpack` = the game's `build` run once at the author's desk and the state
+above written per road (`assets/world/roads/<id>.road`) with a whole-level skeleton (ids, lengths, junctions as
+(road, chainage), a height every 32 m); the game reads the files and `build` only when they are missing or their
+inputs changed (the land's formula version, the place packages' roads); a test compares every road's print and every
+junction record with a fresh build. (b) ids everywhere: `line_points(int)`'s 40 callers take a road id. (c) per
+sector of level 12: the lines cut at sector borders with one point of overlap, a junction belonging to its node's
+sector; `highway::` holding only the sectors within reach, read by the place index's rule on a worker. (d) the road
+field and the junction records as a window round the camera, as the ground shapes' cells (Step H).
+Why not built in this round: the state is some forty variables with rules of their own (the interchange's ramps are
+made relative to two parents, the package roads read the south highway's stations), and a bake that is not
+bit-for-bit the same road is worse than the search it replaces; the round went to the places' own steps (I, J, K).
+
 ### Step G: the server's level written again (2026-12-09, agent "pkgd")
 
 `assets/world/home.server.level` is the game's dump of today (`VIBE_DUMP_LEVEL`): the eleven sites' `.nav` paths

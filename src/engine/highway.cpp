@@ -19,6 +19,7 @@
 #include <glm/glm.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <atomic>
 #include <cmath>
 #include <cstdlib>
@@ -1413,6 +1414,7 @@ void build(float water_level) {
     struct NoStation { NoStation() { world_ground_without_station(true); } ~NoStation() { world_ground_without_station(false); } } no_station;
     std::lock_guard<std::mutex> lk(g_build_mutex);
     if (g_ready.load()) return;
+    const auto t_build = std::chrono::steady_clock::now();      // (what the network costs at start-up: the log line at the end - 2026-12-10, the streamed highways' "measure first")
     // ---- the course ----
     // One closed road round home: along the coast past the launch pad, round the castle's
     // country on the far side, through the mountains and back - some 12 km. Its line is FOUND,
@@ -1891,6 +1893,7 @@ void build(float water_level) {
         const Line& L = g_lines[size_t(n.line)];
         log::infof("[highway] road %-22s line %2d, %4zu points, %6.0f m from (%.3f, %.3f, %.3f), print %016llx", n.id.c_str(), n.line, L.p.size(), double(L.s.back() - L.s.front()), double(L.p.front().x), double(L.p.front().y), double(L.p.front().z), static_cast<unsigned long long>(print_of(L)));
     }
+    const auto t_lines = std::chrono::steady_clock::now();
     for (uint32_t li = 0; li < g_lines.size(); ++li) index_line(li);
     // Bridges: where the line runs well above the natural ground AND that ground is under
     // water somewhere in the run - a river's mouth, a cove. (A dry dip stays an embankment.)
@@ -1937,6 +1940,22 @@ void build(float water_level) {
         if (L.sheet.empty()) L.sheet.assign(L.p.size(), 0);
         if (L.fly.empty()) L.fly.assign(L.p.size(), 0);
         for (size_t i = 0; i + 1 < L.p.size(); ++i) if (L.s[i + 1] > sp.a && L.s[i] < sp.b) L.sheet[i] = 1;
+    }
+    {   // THE COST OF THE NETWORK (2026-12-10): built at every start - the searches over the land, the lines, their index by
+        // cell, the bridges - on the thread that asks first; what it holds a kilometre (the streamed highways' plan, step E)
+        double km = 0.0; size_t bytes = 0, pts = 0;
+        for (const Line& L : g_lines) {
+            if (!L.s.empty()) km += double(L.s.back() - L.s.front()) * 0.001;
+            pts += L.p.size();
+            bytes += L.p.size() * sizeof(glm::vec3) + L.s.size() * sizeof(float) + L.fly.size() + L.sheet.size() + sizeof(Line);
+        }
+        size_t grid = 0;
+        for (const auto& kv : g_grid) grid += kv.second.size() * sizeof(uint32_t) + 32;
+        const auto t_end = std::chrono::steady_clock::now();
+        log::infof("[highway] the network: %.1f ms to build (%.1f ms the lines - the searches and the roads from data -, %.1f ms their index and bridges), %zu lines, %.1f km, %zu points; %.0f KB in the lines + %.0f KB the cell index = %.1f KB a km",
+                   std::chrono::duration<double, std::milli>(t_end - t_build).count(), std::chrono::duration<double, std::milli>(t_lines - t_build).count(),
+                   std::chrono::duration<double, std::milli>(t_end - t_lines).count(), g_lines.size(), km, pts, double(bytes) / 1024.0, double(grid) / 1024.0,
+                   km > 0.0 ? double(bytes + grid) / 1024.0 / km : 0.0);
     }
     g_ready.store(true, std::memory_order_release);
 }
