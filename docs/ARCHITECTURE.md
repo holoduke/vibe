@@ -4664,6 +4664,25 @@ term for one pixel of each 2 x 2 a frame, in turn, and dispatches its shadow / o
   - `VIBE_LV_LAMPS=0`: the pick back in every pixel of the lighting pass (the pass still runs). Tests `[lightvis]`
     (the record's packing, the choice of sample, the sprite outlier).
 
+### The lamps' shadow filter (2026-12-10): one shadow ray a lamp, smoothed as a share
+- **What it fixes.** The lighting pass gives each lamp of a pixel's choice ONE shadow ray a frame, to a random point of the
+  lamp, and which lamps a pixel takes is itself a random pick (the light list, the visibility pass's pick for each 2 x 2).
+  In a half shade, and wherever the picture had little time to settle (the camera moving, a surface just come into view),
+  that was a stipple of lit and unlit on walls and ceilings that Ray Reconstruction kept (the mall's food court).
+- **How** (`vk_engine/render/lamp_denoise.cpp`, `shaders/lamp_shadow_dn.comp`; `deferred_lighting.frag` "THE LAMPS' SHADOW,
+  FILTERED"). The lighting pass leaves per pixel the shadowed lamps' diffuse light before their rays (U) and what the rays took
+  (E), and the albedo x what haze and fog leave of it (binding 45, rgba32ui, cleared each frame; only where U > 0). A compute
+  pass right after it, on the lit picture in place (binding 48 = the staging colour, now a storage image): E and U summed over
+  the alike pixels of the 3 x 3 (same plane along the normal, same facing; 2 px apart while the history is short), blended
+  with this point's own of last frame (reprojected, held where the view depth agrees; up to 1/10 new a frame; bindings 46/47
+  by turn), f = E / U of the blends held within the 3 x 3's own range +- 0.2 (a shadow that moves comes at once), and the
+  pixel gets albedo x (E - U x f) added: its lamp light becomes U x (1 - f).
+- **Rules.** Only the shadow's SHARE is smoothed - the lamps' light, the albedo and the highlights stay the pixel's own (a ratio
+  of averages: the random pick of lamps leaves no bias). People (their own blur: skin_blur.cpp) and mesh roads (their contrast
+  curve) are left out. A new term added to the lamps' diffuse light must go into U / E the same way.
+- **Cost** (RTX, DLSS RR, 640 x 360 inside, the food court): 0.05 - 0.09 ms (`lamp_dn` in gpu-passes); the lighting pass
+  unchanged (0.77 ms). `VIBE_LAMP_DN=0`: off.
+
 ### The renderer round of 2026-12-04: measured first, then three fixes
 
 Asked: "optimise the renderer further; see how the reference game does various parts." Measured first, with nothing

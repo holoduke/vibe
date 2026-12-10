@@ -536,6 +536,7 @@ add_library(vibe_engine STATIC
     src/engine/vk_engine/render/lights.cpp
     src/engine/vk_engine/places/highway_furniture.cpp
     src/engine/vk_engine/render/light_vis.cpp
+    src/engine/vk_engine/render/lamp_denoise.cpp
     src/engine/vk_engine/places/roadside_break.cpp
     src/engine/vk_engine/places/tyre_walls.cpp
     src/engine/vk_engine/places/lane_edge.cpp

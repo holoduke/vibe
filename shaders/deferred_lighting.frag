@@ -469,6 +469,16 @@ bool lv_sel_take(ivec2 px, vec3 world_pos, vec3 N, bool leafy, out int sh_i[4], 
     return true;
 }
 
+// THE LAMPS' SHADOW, FILTERED (2026-12-10 "lampvis"; render/lamp_denoise.cpp, shaders/lamp_shadow_dn.comp). Each lamp's
+// shadow here is ONE ray a pixel to a random point of the lamp - in a half shade, and where the picture has had no time to
+// settle (motion, a surface just come into view), a stipple of hit and miss that the upscaler kept. This pass leaves, per
+// pixel, the lamps' diffuse light before their shadow rays (U) and the part those rays took away (E); the filter after it
+// averages E / U over the alike pixels round it and over frames (reprojected), and puts the pixel's lamp light back as
+// U x (1 - that share). Only the shadow is filtered: the lamps' light, the albedo and the highlights stay this pixel's own.
+// x: E.rg, y: E.b U.r, z: U.gb (halves), w: the diffuse albedo x what the haze and fog leave of it (unorm8 rgb) + the frame & 255.
+// A dummy 8 x 8 picture is bound while the filter is off (VIBE_LAMP_DN=0): nothing is written then.
+layout(set = 0, binding = 45, rgba32ui) uniform writeonly uimage2D u_ld_aux;
+
 void dl_main() {
     vec2 uv = vUv;
     // seed_base — matches cube.frag exactly (FragCoord int + frame & 7
@@ -2174,6 +2184,9 @@ void dl_main() {
     // probability w / sum) and shaded scaled by sum / w (at most 32: a firefly cap). One shadow
     // ray each: at most K + 1 rays whatever the number of lights. The temporal filter averages
     // the picks. Off (VIBE_OLD_LIGHTS=1): the 24 slots of the scene block, all looped.
+    // (ld_u / ld_e: the shadowed lamps' diffuse light before the shadow rays, and what they took - THE LAMPS' SHADOW, FILTERED)
+    vec3 ld_u = vec3(0.0), ld_e = vec3(0.0);
+    bool ld_on = !pfx && !road_mesh && imageSize(u_ld_aux).x >= int(scene.viewport.x + 0.5);
     {
         vec2 lseed = vec2(float(scene.rt_flags.w & 31)) * vec2(17.13, 9.71);
         bool vl = vl_on();
@@ -2251,6 +2264,7 @@ void dl_main() {
             if (pndl <= 0.0 && !(material_id == 4 && pndl_raw > -0.2)) continue;
             vec3 lpos = Lr.pos_reach.xyz;
             vec3 to = lpos - world_pos;
+            bool lamp_blk = false;      // (the shadow ray was blocked; with the filter on, its light is still worked out - for E)
             if ((lfl & VL_FLAG_SHADOW) != 0) {
                 float tsh;      // (a point on the lamp's disc, the ray ending clear of its fixture: light_list.glsl vl_shadow_ray)
                 vec3 dsh = vl_shadow_ray(world_pos, lpos, lrad, vl_ign(gl_FragCoord.xy, scene.rt_flags.w, 1.0 + float(s) * 3.0),
@@ -2270,7 +2284,8 @@ void dl_main() {
                 if (lamp_hit) {
                     if (s == vl_pk) vl_pk_vis = false;
                     if (material_id == 11) cloth_lost += dot(lc, vec3(0.2126, 0.7152, 0.0722)) * pndl * wmul;      // (CLOTH'S SHADOW, FILTERED)
-                    continue;
+                    if (!ld_on) continue;
+                    lamp_blk = true;
                 }
             }
             // A lamp is not a point (2026-11-27): its highlight is taken from the point of the lamp
@@ -2334,6 +2349,11 @@ void dl_main() {
             // nothing more. The lobe: 14 x the diffuse at 0 degrees between lamp and eye, half by 5.
             if (material_id == 14) sl += diff_albedo * (14.0 * pow(max(dot(ld, Vv), 0.0), 180.0));
             if (road_mesh) { sl = vec3(0.0); Fl = vec3(0.0); }
+            if (ld_on && (lfl & VL_FLAG_SHADOW) != 0) {
+                vec3 ld_i = (1.0 - Fl) * skin_dw * lc * (pndl * lamp_pv * wmul);
+                ld_u += ld_i;
+                if (lamp_blk) { ld_e += ld_i; continue; }
+            }
             point_term += (diff_albedo * (1.0 - Fl) * skin_dw + sl) * lc * (pndl * lamp_pv * wmul);
             if (material_id == 4) skin_spec_lit += sl * lc * (pndl * lamp_pv * wmul);
         }
@@ -2568,6 +2588,7 @@ void dl_main() {
     // building fades into the same air as the hill it stands on. It had none of its own -
     // far forests stood out dark and saturated against hazed slopes.
     lit = ground_haze(lit, cam_dist, normalize(world_pos - cam_pos), normalize(scene.sun_direction.xyz));
+    float ld_fog = 0.0;      // (what the fog below takes of the surface's light: THE LAMPS' SHADOW, FILTERED)
 
     {
         vec4 dfog_col = scene.distance_fog_color;
@@ -2601,6 +2622,7 @@ void dl_main() {
                           clamp(mie, 0.0, 1.0));
         }
         if (fog_t > 1e-4) lit = mix(lit, fog_rgb, fog_t);
+        ld_fog = fog_t;
     }
 
     {   // flashlight beam in the air in front of this surface
@@ -2612,6 +2634,15 @@ void dl_main() {
     if ((scene.lp_flags.x & kGiDbg) != 0) {       // (VIBE_GI_DEBUG: who traces bounce rays, and why - g_gi_dbg)
         const vec3 kYd = vec3(0.2126, 0.7152, 0.0722);
         lit = g_gi_dbg * clamp(2.0 * dot(lit, kYd), 0.5 * dot(scene.ambient.rgb + scene.sky_color.rgb, kYd) + 1e-3, 4.0);
+    }
+    // THE LAMPS' SHADOW, FILTERED (above, before dl_main): this pixel's record for the filter - only where shadowed lamps
+    // reach it (a pixel without a record of this frame is neither filtered nor a neighbour's sample).
+    if (ld_on && dot(ld_u, vec3(0.2126, 0.7152, 0.0722)) > 1e-6) {
+        vec3 ld_d = diff_albedo * ground_haze_ext(cam_dist) * (1.0 - ld_fog);
+        float ld_st = float(scene.rt_flags.w & 255) / 255.0;
+        imageStore(u_ld_aux, ivec2(gl_FragCoord.xy),
+                   uvec4(packHalf2x16(min(ld_e.rg, vec2(60000.0))), packHalf2x16(min(vec2(ld_e.b, ld_u.r), vec2(60000.0))),
+                         packHalf2x16(min(ld_u.gb, vec2(60000.0))), packUnorm4x8(vec4(clamp(ld_d, 0.0, 1.0), ld_st))));
     }
     // THE SKIN'S HIGHLIGHT (2026-12-08 "skinlit"): the light under the skin (skin_blur.frag) spreads the DIFFUSE light,
     // not the oil's highlight on top - blurred with it, the sheen and every pore's glint were smeared, and red more than

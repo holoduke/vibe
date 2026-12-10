@@ -263,7 +263,7 @@ void VulkanEngine::recreate_taa_targets() {
     // pixel comes out as (0, low, low) instead of the forward HDR value.
     make_image(scene_color_format_,
                VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
-               VK_IMAGE_USAGE_SAMPLED_BIT |
+               VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT |     // (storage: the lamps' shadow filter corrects it in place - lamp_denoise.cpp)
                VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
                staging_color_image_, staging_color_alloc_, staging_color_view_);
     for (int s = 0; s < kHistorySlots; ++s) {

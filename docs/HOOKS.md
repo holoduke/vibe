@@ -6,7 +6,7 @@ reads (tests, measurements, opt-outs): `VIBE_X=1 build/vibe.exe`, or `VAR=val` a
 file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of them (search the name there).
 `tests/test_hooks.cpp` fails while this table and the code name different hooks.
 
-1129 hooks.
+1130 hooks.
 
 | Hook | Read in (`src/`) | What the code says | Told in `ARCHITECTURE.md` under |
 |---|---|---|---|
@@ -157,6 +157,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_JET_RECORDED` | `engine/vk_engine/vehicles/spacejets.cpp`, `engine/vk_engine/vehicles/pilot.cpp` |  | World sound and live engines (2026-11-30) |
 | `VIBE_JOIN_SHOTS` | `engine/vk_engine/places/join_shots.cpp` | VIBE_JOIN_SHOTS=<light>[:<prefix>[:<only>[:<views>]]]: the road joins' pictures and numbers (the top of join_shots.cpp; tools/dev/joins.sh) | Road joins, fifth look: measured (2026-12-04) |
 | `VIBE_LAMPS_OLD` | `engine/vk_engine/core/descriptors.cpp`, `engine/vk_engine/fx.cpp` | the nearest few lamps lit it). VIBE_LAMPS_OLD=1: as it was (8 from 220 m), to compare. | Cars: the dial, turbo, a passenger, street lamps (2026-11-23, night 2) |
+| `VIBE_LAMP_DN` | `engine/vk_engine/render/lamp_denoise.cpp` | VIBE_LAMP_DN=0: the lamps' shadow filter off (the lighting as before) | The lamps' shadow filter (2026-12-10): one shadow ray a lamp, smoothed as a share |
 | `VIBE_LANDMARK_AT` | `engine/vk_engine/places/landmarks.cpp` |  | World sound and live engines (2026-11-30) |
 | `VIBE_LANDMARK_TEST` | `engine/vk_engine/places/landmarks.cpp` | part of the level: the test tower is made only when asked for, VIBE_LANDMARK_TEST=1) |  |
 | `VIBE_LASER_BOLT` | `engine/vk_engine/player/combat.cpp` | segment from the muzzle to where it stopped. The rifle keeps its ballistics. VIBE_LASER_BOLT=1: the old bolt. | Small things (2026-11-22) |

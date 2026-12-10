@@ -1,0 +1,127 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+// THE LAMPS' SHADOW, FILTERED (2026-12-10 "lampvis"; vk_engine/render/lamp_denoise.cpp; docs/ARCHITECTURE.md
+// "The lamps' shadow filter"). Runs right after the lighting pass, over its picture (binding 48, in place).
+//
+// The lighting pass gives every lamp in a pixel's choice ONE shadow ray a frame, to a random point of the lamp; which
+// lamps a pixel takes is itself a random pick. In a half shade - and wherever the picture has had little time to settle:
+// the camera moving, a wall just come into view - that is a per-pixel stipple of lit and unlit that the upscaler kept.
+// The lighting pass leaves for each pixel the shadowed lamps' diffuse light before their rays (U) and what the rays took
+// away (E) (deferred_lighting.frag "THE LAMPS' SHADOW, FILTERED"; binding 45). Here:
+//   * space:  E and U (luminance) are summed over the alike pixels of the 3 x 3 round this one - the same plane (distance
+//             along the normal) and the same facing. Every other pixel (2 px apart) while the history is short.
+//   * time:   the sums are blended with this point's own of last frame (reprojected through last frame's matrix,
+//             held only where the view depth there agrees), up to 1/10 new a frame;
+//   * share:  f = E / U of the two blends (a ratio of averages: the random pick of lamps leaves no bias), held within
+//             the 3 x 3's own range of E / U +- 0.2 - a shadow that moves in (or out) is taken at once, a short history then;
+//   * back:   the pixel's light += albedo x (E - U x f): its lamp light is put back as U x (1 - f).
+// The lamps' light itself, the albedo and the highlights stay this pixel's own: only the shadow's share is smoothed,
+// over a pixel or so - a contact shadow stays sharp. The history (binding 46/47 by turn): E, U, frames, view depth.
+#include "depth_conv.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+#include "scene_ubo.glsl"
+layout(set = 0, binding = 3) uniform sampler2D u_gbuffer1;
+layout(set = 0, binding = 4) uniform sampler2D u_depth;
+layout(push_constant) uniform PC {
+    mat4 inv_vp;
+    mat4 prev_vp;
+    vec4 light_pos[4];
+    vec4 light_col[4];
+} pc;
+layout(set = 0, binding = 45, rgba32ui) uniform readonly uimage2D u_ld_aux;
+layout(set = 0, binding = 46, rgba16f) uniform image2D u_ld_h0;
+layout(set = 0, binding = 47, rgba16f) uniform image2D u_ld_h1;
+layout(set = 0, binding = 48, rgba16f) uniform image2D u_lit;
+
+const vec3  kY = vec3(0.2126, 0.7152, 0.0722);
+const float kMaxFrames = 10.0;
+const float kMargin = 0.2;
+
+vec3 octa_decode(vec2 e) {
+    e = e * 2.0 - 1.0;
+    vec3 n = vec3(e.x, e.y, 1.0 - abs(e.x) - abs(e.y));
+    float t = max(-n.z, 0.0);
+    n.x += (n.x > 0.0) ? -t : t;
+    n.y += (n.y > 0.0) ? -t : t;
+    return normalize(n);
+}
+
+// A pixel's record of this frame (the picture is cleared to 0 before the lighting pass: U = 0 is "none").
+bool ld_load(ivec2 p, out vec3 e, out vec3 u, out vec3 d) {
+    uvec4 r = imageLoad(u_ld_aux, p);
+    vec2 a = unpackHalf2x16(r.x), b = unpackHalf2x16(r.y), c = unpackHalf2x16(r.z);
+    e = vec3(a, b.x); u = vec3(b.y, c);
+    d = unpackUnorm4x8(r.w).rgb;
+    return dot(u, kY) > 1e-6;
+}
+
+vec3 ld_world(ivec2 p) {
+    vec2 uv = (vec2(p) + 0.5) * scene.viewport.zw;
+    vec4 w = pc.inv_vp * vec4(uv * 2.0 - 1.0, texelFetch(u_depth, p, 0).r, 1.0);
+    return w.xyz / w.w;
+}
+
+void ld_hist_store(ivec2 px, bool odd, vec4 h) {
+    if (odd) imageStore(u_ld_h1, px, h); else imageStore(u_ld_h0, px, h);
+}
+
+void main() {
+    ivec2 px = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 size = ivec2(scene.viewport.xy + 0.5);
+    if (px.x >= size.x || px.y >= size.y) return;
+    bool odd = (scene.rt_flags.w & 1) != 0;
+    vec3 e0, u0, d0;
+    if (!ld_load(px, e0, u0, d0)) { ld_hist_store(px, odd, vec4(0.0)); return; }
+    vec3  P = ld_world(px);
+    vec3  N = octa_decode(texelFetch(u_gbuffer1, px, 0).xy);
+    float vd = (scene.lp_vp * vec4(P, 1.0)).w;
+
+    // last frame's at this point
+    vec4 h = vec4(0.0);
+    vec4 pclip = pc.prev_vp * vec4(P, 1.0);
+    if (pclip.w > 1e-3) {
+        ivec2 q = ivec2(floor(((pclip.xy / pclip.w) * 0.5 + 0.5) * scene.viewport.xy));
+        if (q.x >= 0 && q.y >= 0 && q.x < size.x && q.y < size.y) {
+            h = odd ? imageLoad(u_ld_h0, q) : imageLoad(u_ld_h1, q);
+            if (h.z < 0.5 || abs(h.w - pclip.w) > 0.03 * pclip.w + 0.02) h = vec4(0.0);
+        }
+    }
+
+    // the alike pixels round it
+    int   stp = h.z < 3.5 ? 2 : 1;
+    float tol = 0.01 + 0.004 * vd * float(stp);
+    float es = 0.0, us = 0.0, ws = 0.0, fmin = 1.0, fmax = 0.0;
+    for (int dy = -1; dy <= 1; ++dy)
+    for (int dx = -1; dx <= 1; ++dx) {
+        ivec2 q = px + ivec2(dx, dy) * stp;
+        if (q.x < 0 || q.y < 0 || q.x >= size.x || q.y >= size.y) continue;
+        vec3 e, u, d;
+        if (!ld_load(q, e, u, d)) continue;
+        float w = (dx == 0 ? 1.0 : 0.5) * (dy == 0 ? 1.0 : 0.5);
+        if (dx != 0 || dy != 0) {
+            if (abs(dot(N, ld_world(q) - P)) > tol) continue;
+            w *= pow(max(dot(N, octa_decode(texelFetch(u_gbuffer1, q, 0).xy)), 0.0), 16.0);
+            if (w < 0.02) continue;
+        }
+        float el = dot(e, kY), ul = dot(u, kY);
+        es += w * el; us += w * ul; ws += w;
+        float f = clamp(el / ul, 0.0, 1.0);
+        fmin = min(fmin, f); fmax = max(fmax, f);
+    }
+    es /= ws; us /= ws;
+
+    // over time
+    float n = min(h.z, kMaxFrames - 1.0);
+    float a = 1.0 / (n + 1.0);
+    float E = mix(h.x, es, a), U = mix(h.y, us, a);
+    float f = U > 1e-6 ? clamp(E / U, 0.0, 1.0) : 0.0;
+    float fc = clamp(f, max(fmin - kMargin, 0.0), min(fmax + kMargin, 1.0));
+    float nn = n + 1.0;
+    if (fc != f) { f = fc; E = f * U; nn = min(nn, 3.0); }      // (the history went past what the pixels round it say)
+    ld_hist_store(px, odd, vec4(E, U, nn, vd));
+
+    // the pixel's lamp light, its shadow's share replaced
+    vec4 c = imageLoad(u_lit, px);
+    c.rgb = max(c.rgb + d0 * (e0 - u0 * f), vec3(0.0));
+    imageStore(u_lit, px, c);
+}
