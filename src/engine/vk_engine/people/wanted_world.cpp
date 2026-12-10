@@ -423,7 +423,7 @@ void VulkanEngine::wanted_tick(float dt) {
         se.heard = A.heard; se.heard_at = A.heard_at; A.heard = false;
         if (tg && A.brain.has_cover && A.brain.in_cover(v.pos) && (A.cov_t -= dt) <= 0.0f) {      // (is his cover still between them?)
             A.cov_t = 0.25f;
-            A.covered = !W.nav.line_clear(tg->eye, v.pos + glm::vec3(0.0f, A.brain.cover_at.low ? 0.9f : 1.4f, 0.0f));
+            A.covered = !W.nav.line_clear(tg->eye, v.pos + glm::vec3(0.0f, A.brain.cover_at.low ? 0.6f : 1.4f, 0.0f));
         }
         se.covered = A.covered;
         npc::combat::Order od = A.brain.tick(se, dt);

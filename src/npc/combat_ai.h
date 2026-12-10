@@ -151,7 +151,7 @@ struct Brain {
         if (s.sees) { known = true; last = s.target; unseen = 0.0f; }
         else {
             unseen += dt;
-            if (s.heard) { known = true; last = s.heard_at; unseen = std::min(unseen, kLostS); }
+            if (s.heard) { known = true; last = s.heard_at; unseen = 0.0f; }      // (fresh news of him: he fights or goes there, not straight to a chase)
         }
         t += dt;
         const auto flat = [](glm::vec3 a, glm::vec3 b) { return glm::length(glm::vec2(a.x - b.x, a.z - b.z)); };
