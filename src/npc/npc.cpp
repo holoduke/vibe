@@ -703,6 +703,7 @@ bool World::can_take_car(int id) const {
 void World::set_walkers(const std::vector<glm::vec3>& feet) { d_->walkers = feet; }
 void World::set_obstacles(const std::vector<Obstacle>& obs) { d_->obstacles = obs; }
 void World::set_nav(NavQuery* nav) { d_->nav = nav; }
+void World::set_floor(std::function<float(glm::vec3)> solid_top) { d_->floor_top = std::move(solid_top); }
 bool World::nav_site(const std::string& nav_file, bool on) {
     for (size_t i = 0; i < source_.sites.size() && i < 64; ++i)
         if (source_.sites[i].first == nav_file) { if (on) d_->nav_zones |= 1ull << i; else d_->nav_zones &= ~(1ull << i); return true; }

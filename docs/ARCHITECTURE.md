@@ -11377,6 +11377,35 @@ avoidance - two who meet head on pass (0.71 m apart at the closest, radii 0.68),
   65 - 100 us each); memory 1 MB for 50 world tiles and the mall's mesh;
 - the mall's people: every walk by the mesh answered in time (38 walks in two minutes, none late, none without a way).
 
+### A walker's height on a navmesh path (2026-12-10, agent "sink": "NPCs sometimes walk inside the ground ... like 30 cm, then suddenly it's correct")
+
+**The cause** (`npc_people.cpp nav_walk` + `walk_toward`). A walker's height went in a straight line from his own to
+the next corner's (the share of the way he went), and the corner's was held to half a metre from his own *anew every
+step*. A path's corners are tens of metres apart where the site's graph had a node every few metres, and they lie on
+the navmesh's polygons (voxels 0.15 m high, TileCache layers: no detail mesh - flat over metres of slope). So on any
+floor that rises or falls more than half a metre between two corners (the beach's 1 in 20 sand, the dunes' foot, the
+way down) the height lagged: 0.5 ln(L / left) instead of the rise - under the sand on the way up, over it on the way
+down. `foot_height` (the feet as drawn) puts somebody on what is under him only within `kFootReach` (0.5 m) of the
+simulation's height, and never DOWN onto bare ground: so he floated up to half a metre going down, walked in the
+ground beyond half a metre going up, and came right at once at the next seat, spot or node (`GoPoint` goes the whole
+way to its height).
+
+**The rule** (`npc/foot_height.h path_height`, `tests/test_foot_height.cpp`). *A path's height only says which level.*
+Every step of a walk by the navmesh the walker's own height is put on what lies under him where he now is - after his
+steering, `keep_apart` and the crowd's avoidance moved him: the higher of the ground people stand on (`set_ground` =
+`people_ground`, with a bus stop's strip) and the top of a solid thing in reach (`World::set_floor`: the same ray as
+the drawn feet's, `npc_world.cpp npc_solid_under`), the ground also when it is lower (a navmesh is built from the
+ground and the solids only). Nothing within `kFootReach`: the path's height stands (a storey without a solid). The
+last bit of a path that ends short of its place (a seat in a booth, the sea) keeps the site's height, as before.
+The drawn feet's rule is unchanged and smooths a step as before (`foot_follow`, 1.6 m/s).
+`VIBE_NO_PATH_FLOOR=1`: as before. `VIBE_LOG_NPC_FLOAT=walk`: every 600 frames how far the feet of everybody who
+walks within 60 m of the eye are from what is under them (mean, lowest, highest; and since the start).
+
+**Looked at and left.** The bake's voxel height and the missing detail mesh no longer reach anybody's feet, so they
+stay (a detail mesh would cost every TileCache rebuild). The fight's movement (`step_person`, `World::fight`) takes
+the ground's height every step already and keeps level on a floor; the drawn feet put him on the floor's top. The
+site graph's walks (no mesh, no answer) go from node to node at the file's heights, a few metres apart, as before.
+
 ## Leftovers: the bartender's brows and smile, long sleeves, out of a high cab, a talker's elbow, the keeper's wrists (2026-12-10, agent "left")
 Five open items of the MetaHuman / animation rounds. Cook-side changes work on a COPY of the cooked people
 (`mh_raw/_cooked/people_mh_left`, tiles `_tiles_left`); `assets/people_mh` of the repo is not changed by this round.

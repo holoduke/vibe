@@ -2,6 +2,7 @@
 // (World::Impl's functions of this subject; the struct, its state and the map of the files: npc/npc_impl.h.)
 #include "npc/npc_impl.h"
 #include "npc/avoid.h"
+#include "npc/foot_height.h"
 
 #include <algorithm>
 #include <chrono>
@@ -1328,7 +1329,8 @@ bool World::Impl::nav_walk(Agent& a, Task& t, float dt) {
         // (a path that ends short of the place - the sea for a swimmer, a seat inside a booth: the last steps straight, as the graph went)
         glm::vec3 to = nodes[size_t(t.a)].p;
         if (a.tasks.size() >= 2 && a.tasks[a.tasks.size() - 2].type == GoPoint) to = a.tasks[a.tasks.size() - 2].p;
-        if (glm::length(glm::vec2(pts.back().x - to.x, pts.back().z - to.z)) > 0.6f) pts.push_back(to);
+        a.nav_tail = glm::length(glm::vec2(pts.back().x - to.x, pts.back().z - to.z)) > 0.6f;
+        if (a.nav_tail) pts.push_back(to);
         a.nav_pts = std::move(pts); a.nav_i = 1; a.nav_stuck = 0.0f; a.nav_best = 1e9f;
         t.step = 2;
     }
@@ -1339,6 +1341,11 @@ bool World::Impl::nav_walk(Agent& a, Task& t, float dt) {
     glm::vec3 c = a.nav_pts[a.nav_i];
     c.y = a.pos.y + glm::clamp(c.y - a.pos.y, -0.5f, 0.5f);             // (the mesh's height is the floor's; the walker's is the site's)
     walk_toward(a, c, dt, arrived, last ? 0.3f : 0.5f);
+    // THE FEET ON THE FLOOR AS IT IS (npc/foot_height.h path_height): the path's height says which level; his own is what
+    // lies under him where he is now - after his steering and the crowd's moved him. Not on the last bit off the mesh.
+    static const bool no_floor = std::getenv("VIBE_NO_PATH_FLOOR") != nullptr;      // (as before 2026-12-10, to compare)
+    if (ground_h && !no_floor && !(last && a.nav_tail))
+        a.pos.y = path_height(a.pos.y, stop_floor(glm::vec2(a.pos.x, a.pos.z), ground_h(a.pos.x, a.pos.z)), floor_top ? floor_top(a.pos) : kNoSolid);
     const float d = glm::length(glm::vec2(c.x - a.pos.x, c.z - a.pos.z));
     if (d < a.nav_best - 0.05f) { a.nav_best = d; a.nav_stuck = 0.0f; } else a.nav_stuck += dt;
     if (arrived) { ++a.nav_i; a.nav_best = 1e9f; a.nav_stuck = 0.0f; }

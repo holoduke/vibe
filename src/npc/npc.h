@@ -352,6 +352,10 @@ public:
     // steering. No answer within a second, or no way (`nav` says none: no mesh there): the site's graph, as before.
     // nav null (the default, the tests' world): nobody does. False: no such site file.
     void set_nav(class NavQuery* nav);
+    // The top of a solid thing under somebody's feet at `feet` (a slab, a deck, a step: within a step up and down of it),
+    // or npc::kNoSolid (npc/foot_height.h): a walker on a navmesh path stands on it or on the ground (set_ground),
+    // whichever is under him on his level - path_height. Unset: the ground only.
+    void set_floor(std::function<float(glm::vec3 feet)> solid_top);
     bool nav_site(const std::string& nav_file, bool on = true);
     // How many walks went by the navmesh, by the graph after the navmesh gave no way, by the graph after no answer (logs).
     // crowd: how many walk in the crowd now (crowd avoidance: the nearest 64 to a player), crowd_us: what their avoidance cost

@@ -894,6 +894,14 @@ void VulkanEngine::npc_dying_pose(float dt) {
     }
 }
 
+// The top of a solid thing under somebody's feet (a slab, a deck, a step: from a step over them to a step under), or
+// npc::kNoSolid. One ray for the feet that are drawn (npc_feet_on_ground_impl) and the walkers of the NPC world (set_floor).
+static float npc_solid_under(const PhysicsWorld* physics, glm::vec3 feet) {
+    if (!physics) return npc::kNoSolid;
+    const PhysicsWorld::RayHit h = physics->raycast(feet + glm::vec3(0.0f, npc::kFootProbeUp, 0.0f), glm::vec3(0.0f, -1.0f, 0.0f), npc::kFootProbeUp + npc::kFootReach);
+    return h.hit && h.distance > 0.03f && !h.dynamic ? h.position.y : npc::kNoSolid;
+}
+
 // The open land as the NPC world's hikers know it (npc.h set_ground): the ground's height, and
 // where somebody on foot can be - above the water, not on a slope of more than about 35 degrees,
 // not within 9 m of a highway's middle, not under a roof (a building).
@@ -914,6 +922,8 @@ void VulkanEngine::npc_set_ground() {
                 if (x > s.lo.x - 2.0f && x < s.hi.x + 2.0f && z > s.lo.y - 2.0f && z < s.hi.y + 2.0f) return false;
             return true;
         });
+    // (what a walker on a navmesh path stands on beside the ground: the same ray as npc_feet_on_ground_impl's)
+    npc_->set_floor([this](glm::vec3 feet) { return npc_solid_under(physics_.get(), feet); });
     // The shuttle bus (npc.cpp "THE BUS"): a stop where the airfield's road meets the coast road and
     // one by the launch pad's car park; who gets out goes to the airfield's gate, or to the car
     // park and the pavilion. Three buses round the 12 km course: one at a stop every five minutes.
@@ -959,11 +969,7 @@ static void npc_feet_on_ground_impl(std::vector<npc::View>& views, float dt, con
                              (v.pose == npc::Pose::Stand || v.pose == npc::Pose::Walk || v.pose == npc::Pose::Work || v.pose == npc::Pose::Run);
         const float ed = glm::distance(v.pos, eye);
         if (!on_foot || ed > 150.0f) { shown[i] = npc::kNoSolid; near_c[i] = Near{}; continue; }
-        float solid = npc::kNoSolid;
-        if (physics) {
-            const PhysicsWorld::RayHit h = physics->raycast(v.pos + glm::vec3(0.0f, npc::kFootProbeUp, 0.0f), glm::vec3(0.0f, -1.0f, 0.0f), npc::kFootProbeUp + npc::kFootReach);
-            if (h.hit && h.distance > 0.03f && !h.dynamic) solid = h.position.y;
-        }
+        const float solid = npc_solid_under(physics, v.pos);
         const float g = ground(v.pos.x, v.pos.z);
         float cl = npc::kNoSolid;
         if (!no_relief && close && ed < 60.0f) {
@@ -1398,7 +1404,19 @@ void VulkanEngine::npc_tick(float dt) {
     // slab, a pavement, a floor: a ray down through the physics world). A line each for those more than 4 cm off,
     // naming the class: `land` (on the terrain) or `floor` (on something built), `home` (inside the home tile) or
     // `away`; then the count and the worst of each class.
-    if (static const bool lf = std::getenv("VIBE_LOG_NPC_FLOAT") != nullptr; lf && frame_number_ % 300 == 0) {
+    // =walk (2026-12-10, "NPCs sometimes walk inside the ground"): instead, EVERY frame, everybody who walks within 60 m of
+    // the eye; every 600 frames one line - how many looks, the mean distance of the feet from what is under them, the
+    // lowest and the highest - and from the start. VIBE_NO_PATH_FLOOR=1 walks the navmesh paths as before, to compare.
+    struct WalkOff { long n = 0; double sum = 0.0; float lo = 0.0f, hi = 0.0f; };
+    static WalkOff wk, wk_all;
+    static const bool walk_only = [] { const char* e = std::getenv("VIBE_LOG_NPC_FLOAT"); return e && std::string(e) == "walk"; }();
+    if (walk_only && frame_number_ % 600 == 599 && wk.n) {
+        wk_all.n += wk.n; wk_all.sum += wk.sum; wk_all.lo = std::min(wk_all.lo, wk.lo); wk_all.hi = std::max(wk_all.hi, wk.hi);
+        log::infof("[npc-float] walkers within 60 m: %ld looks, mean %.3f m off, lowest %+.3f, highest %+.3f; since the start %ld looks, mean %.3f, lowest %+.3f, highest %+.3f",
+                   wk.n, wk.sum / double(wk.n), double(wk.lo), double(wk.hi), wk_all.n, wk_all.sum / double(wk_all.n), double(wk_all.lo), double(wk_all.hi));
+        wk = WalkOff{};
+    }
+    if (static const bool lf = std::getenv("VIBE_LOG_NPC_FLOAT") != nullptr; lf && (walk_only || frame_number_ % 300 == 0)) {
         const auto ground_drawn = [&](float x, float z) { const float h = sample_terrain_height(x, z); return h + std::max(0.0f, raymarch_ground_relief(x, z, h, rt_.water_level)); };
         struct Cls { int n = 0, off = 0; float lo = 0.0f, hi = 0.0f; };
         Cls cls[4];
@@ -1420,6 +1438,7 @@ void VulkanEngine::npc_tick(float dt) {
             const float seen = ground_close(v.pos.x, v.pos.z, drawn, sample_terrain_height(v.pos.x, v.pos.z), rt_.water_level, std::clamp(rt_.terrain_raymarch_octaves, 4, 24), ed);
             const float under = on_floor ? floor_y : (seen > kGroundNotLand * 0.5f && ed < 60.0f ? seen : drawn), d = v.pos.y - under;
             const bool home = std::abs(v.pos.x) < 1022.0f && std::abs(v.pos.z) < 1022.0f;
+            if (walk_only) { if (v.pose == npc::Pose::Walk && ed < 60.0f) { ++wk.n; wk.sum += std::abs(d); wk.lo = std::min(wk.lo, d); wk.hi = std::max(wk.hi, d); } continue; }
             Cls& c = cls[(on_floor ? 2 : 0) + (home ? 0 : 1)];
             ++c.n; c.lo = std::min(c.lo, d); c.hi = std::max(c.hi, d);
             if (std::abs(d) > 0.04f) {

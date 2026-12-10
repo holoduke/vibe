@@ -2,6 +2,11 @@
 // site's file (2026-12-04, "people floating a bit above the ground. like 10 or 20 cm").
 #include "npc/foot_height.h"
 
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <vector>
+
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
@@ -106,4 +111,61 @@ TEST_CASE("feet: a lying body is lifted onto the land as drawn, never pulled dow
     // between two points half a metre apart; the land people stand on (bumps of 1.3 m and more) loses a part
     CHECK(field_miss(0.20f, 0.5f, 0.5f) == Catch::Approx(0.20f));
     CHECK(field_miss(0.20f, 4.0f, 0.5f) == Catch::Approx(0.025f));
+}
+
+// "NPCs sometimes walk inside the ground ... like 30 cm, then suddenly it's correct" (2026-12-10). A walker on a navmesh
+// path as npc_people.cpp nav_walk moves him: toward the next corner, his height drawn toward the corner's by the share of
+// the way he went (walk_toward), the corner's held to half a metre from his own (nav_walk). `rule`: path_height after
+// every step. Returns the most his feet (as drawn: foot_height) are off the real floor on the way.
+namespace {
+template <class Ground, class Solid>
+float walk_path(const std::vector<std::array<float, 2>>& corners, Ground&& ground, Solid&& solid, bool rule, float* mean = nullptr) {
+    using namespace vibe::npc;
+    const auto real = [&](float x) { return std::max(ground(x), solid(x)); };
+    float x = corners[0][0], y = real(x), worst = 0.0f, sum = 0.0f; int n = 0;
+    for (size_t i = 1; i < corners.size(); ++i)
+        for (;;) {
+            const float dist = std::abs(corners[i][0] - x);
+            if (dist <= 0.5f) break;
+            const float st = std::min(1.3f * 0.05f, dist), cy = y + std::clamp(corners[i][1] - y, -0.5f, 0.5f);
+            x += corners[i][0] > x ? st : -st;
+            y += (cy - y) * std::min(1.0f, st / dist);
+            const float s = solid(x) > y + kFootProbeUp || solid(x) < y - kFootReach ? kNoSolid : solid(x);      // (the ray down from a step over him)
+            if (rule) y = path_height(y, ground(x), s);
+            const float off = std::abs(foot_height(y, ground(x), s) - real(x));
+            worst = std::max(worst, off); sum += off; ++n;
+        }
+    if (mean) *mean = n ? sum / float(n) : 0.0f;
+    return worst;
+}
+}  // namespace
+
+TEST_CASE("feet: a walker on a navmesh path keeps his feet on the real floor - a slope, a hump, steps, a deck", "[npc][feet]") {
+    using namespace vibe::npc;
+    const auto none = [](float) { return kNoSolid; };
+    // A beach 1 in 20 with a dune's foot on it; the path's two corners 60 m apart, on the navmesh's idea of the sand
+    // (a voxel off). Up the beach and down it.
+    const auto sand = [](float x) { return 12.0f + 0.05f * x + 0.6f * std::exp(-(x - 30.0f) * (x - 30.0f) / 40.0f); };
+    const std::vector<std::array<float, 2>> up = { { 0.0f, sand(0.0f) + 0.15f }, { 60.0f, sand(60.0f) - 0.15f } }, down = { up[1], up[0] };
+    CHECK(walk_path(up, sand, none, true) < 0.03f);
+    CHECK(walk_path(down, sand, none, true) < 0.03f);
+    // ... as it was: metres from corner to corner in a straight line, the corner never more than half a metre off -
+    // under the sand on the way up (and left there), over it on the way down
+    CHECK(walk_path(up, sand, none, false) > 0.5f);
+    CHECK(walk_path(down, sand, none, false) > 0.3f);
+    // A stair of solid treads (0.17 m each 0.3 m) from the sand to a deck 2.04 m up, then the deck: one flat polygon's
+    // corners at its ends.
+    const auto flat = [](float) { return 10.0f; };
+    const auto stair = [](float x) { return x < 5.0f ? kNoSolid : 10.0f + 0.17f * std::min(std::floor((x - 5.0f) / 0.3f) + 1.0f, 12.0f); };
+    const std::vector<std::array<float, 2>> climb = { { 0.0f, 10.0f }, { 5.0f, 10.15f }, { 8.6f, 12.0f }, { 20.0f, 12.0f } };
+    CHECK(walk_path(climb, flat, stair, true) < 0.03f);
+    CHECK(walk_path({ climb[3], climb[2], climb[1], climb[0] }, flat, stair, true) < 0.03f);
+    // A boardwalk 0.3 m over the sand, the path on the navmesh.s idea of them, a voxel under: on the boards, not on the sand
+    const auto boards = [](float x) { return x > 4.0f && x < 16.0f ? 10.3f : kNoSolid; };
+    CHECK(walk_path({ { 0.0f, 10.0f }, { 4.5f, 10.15f }, { 20.0f, 10.0f } }, flat, boards, true) < 0.03f);
+    // The rule itself: which level the path means, and nothing in reach leaves the path's height
+    CHECK(path_height(10.4f, 10.0f, kNoSolid) == Catch::Approx(10.0f));       // (DOWN onto the ground too - foot_height would not)
+    CHECK(path_height(10.0f, 10.3f, 10.2f) == Catch::Approx(10.3f));
+    CHECK(path_height(13.0f, 10.0f, 13.2f) == Catch::Approx(13.2f));          // (a storey up: its floor, not the ground under it)
+    CHECK(path_height(13.0f, 10.0f, kNoSolid) == Catch::Approx(13.0f));
 }

@@ -213,6 +213,7 @@ struct Agent {
     // A WALK BY THE NAVMESH (World::set_nav; npc_people.cpp nav_walk): the request, the path's corners, the next one, how long
     // it has waited for the answer, and how long it has not come nearer to that corner.
     uint32_t nav_req = 0; std::vector<glm::vec3> nav_pts; uint16_t nav_i = 0; float nav_wait = 0.0f, nav_stuck = 0.0f, nav_best = 1e9f;
+    bool nav_tail = false;               // ... and its last corner is the place itself, off the mesh (a seat in a booth, the sea): the site's height there
     // CROWD AVOIDANCE (World::Impl::crowd_pick; npc/avoid.h): one of the nearest kCrowdAgents walkers to a player - he picks
     // his velocity among the people round him (sampled velocities) instead of only being pushed off them.
     bool crowd = false;
@@ -300,6 +301,7 @@ struct World::Impl {
     Rng zrng;                                // the added sites' own chances (the first site's life does not change with them)
     Rng hrng;                                // the hikers' own (likewise)
     std::function<float(float, float)> ground_h;     // the open land (set_ground)
+    std::function<float(glm::vec3)> floor_top;       // the top of a solid thing under somebody's feet (set_floor)
     std::function<bool(glm::vec3, float)> solid;     // what stands off the road (set_solid): going round a hole over the verge
     RoadGraph graph; int graph_course = -1;          // every road as one network (set_road_lines; THE POLICE OFF THE COURSE), and which of its lines is the course
     std::function<bool(float, float)>  ground_ok;

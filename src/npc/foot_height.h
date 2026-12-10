@@ -38,6 +38,21 @@ inline float foot_height(float sim, float ground, float solid) {
     return sim;
 }
 
+// A WALK BY THE NAVMESH (2026-12-10: "NPCs sometimes walk inside the ground ... like 30 cm, then suddenly it's
+// correct"). A navmesh path's height is not the floor's: its corners lie on polygons that are flat over metres of
+// sloped or stepped floor (voxels 0.15 m high, no detail mesh), and they are tens of metres apart - a walker whose
+// height went from corner to corner in a straight line lay under a rise and over a hollow by more than kFootReach,
+// where foot_height above keeps the simulation's height: in the ground, until the next seat or node put it right.
+// The rule: the path's height only says WHICH LEVEL (within kFootReach); every step the walker's own height is
+// put on what lies under him there - the higher of the ground and a solid top in reach, the ground also when it
+// is LOWER (a navmesh is built from the ground and the solids only: there is no deck without a solid on it).
+// Nothing in reach (a storey with no solid of its own): the path's height stands.
+inline float path_height(float sim, float ground, float solid) {
+    const bool g_ok = std::abs(ground - sim) <= kFootReach, s_ok = solid > kNoSolid * 0.5f && std::abs(solid - sim) <= kFootReach;
+    if (g_ok && s_ok) return std::max(ground, solid);
+    return s_ok ? solid : g_ok ? ground : sim;
+}
+
 // ... followed over time: `shown` is where the feet were drawn a frame ago (kNoSolid: not drawn yet).
 inline float foot_follow(float shown, float want, float dt) {
     if (shown <= kNoSolid * 0.5f || std::abs(want - shown) > kFootReach) return want;      // (new here, or a jump of a level: at once)
