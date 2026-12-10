@@ -1,6 +1,7 @@
 // npc_step.cpp - The NPC engine's step: each agent's level of simulation (the brain), a car's step, the commuters' step, what is shown.
 // (World::Impl's functions of this subject; the struct, its state and the map of the files: npc/npc_impl.h.)
 #include "npc/npc_impl.h"
+#include "npc/tow_rule.h"
 
 namespace vibe::npc {
 
@@ -172,7 +173,8 @@ void World::Impl::step_car(Agent& c, float dt) {
         c.speed = 0.0f; c.pose = Pose::Park;
         if (c.abandoned <= 0.0f) put_out(c);
         c.abandoned += dt;
-        if (c.abandoned > 120.0f && (!watched(c.pos, 250.0f) || c.abandoned > 900.0f)) car_leaves(c, 20.0f);      // (in sight it waits for the recovery truck - npc/works.h; 2026-12-05)
+        // (2026-12-10, npc/tow_rule.h tow_may_clear: with a player within 400 m it waits for the recovery truck - npc/works.h - at most 15 minutes; far from everybody it goes, and is told: it can stand in the tow yard)
+        if (tow_may_clear(c.abandoned, 120.0f, watched(c.pos, kTowNear))) { if (cleared_wrecks.size() < 32) cleared_wrecks.push_back(int(&c - agents.data())); car_leaves(c, 20.0f); }
         return;
     }
     c.visit = (c.cs == OnPath || c.cs == Waiting) ? c.visit + dt : 0.0f;

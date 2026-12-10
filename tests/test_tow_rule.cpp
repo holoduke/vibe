@@ -70,3 +70,25 @@ TEST_CASE("tow: a place of the yard is free only when its outline touches nothin
     there.push_back(npc::vs_box(1u, gate, yaw, 2.3f, 0.95f));
     REQUIRE_FALSE(npc::tow_spot_free(gate, yaw, there));
 }
+
+TEST_CASE("tow: a reported wreck near a player waits for the truck; far from everybody it goes - into a bay of the yard", "[tow]") {
+    // a player within 400 m: not taken off the road by other means, however long ago it was reported ...
+    REQUIRE_FALSE(npc::tow_may_clear(61.0f, 60.0f, true));
+    REQUIRE_FALSE(npc::tow_may_clear(600.0f, 60.0f, true));
+    // ... until no truck came for a quarter of an hour (nothing stands for ever)
+    REQUIRE(npc::tow_may_clear(npc::kTowWaitMax + 1.0f, 60.0f, true));
+    // far from every player: as before, after its minute - not earlier
+    REQUIRE_FALSE(npc::tow_may_clear(59.0f, 60.0f, false));
+    REQUIRE(npc::tow_may_clear(61.0f, 60.0f, false));
+    // ... and then it stands in a bay of the yard: the first free one, two kept for the players; a full yard - scrap
+    std::vector<bool> taken(8, false);
+    taken[0] = true;
+    REQUIRE(npc::tow_yard_bay(taken, false) == 1);
+    REQUIRE(npc::tow_yard_bays(taken) == std::vector<int>{ 1, 2, 3, 4, 5 });      // (five more NPC cars; 6 and 7 stay free)
+    for (int b = 1; b <= 5; ++b) taken[size_t(b)] = true;
+    REQUIRE(npc::tow_yard_bay(taken, false) == -1);
+    REQUIRE(npc::tow_yard_bays(taken).empty());
+    // ... put there only while nobody is near the yard to see it appear
+    REQUIRE_FALSE(npc::tow_yard_unseen(60.0f));
+    REQUIRE(npc::tow_yard_unseen(300.0f));
+}

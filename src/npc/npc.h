@@ -381,6 +381,9 @@ public:
     struct Wreck { int view = -1; glm::vec3 pos{0.0f}; float yaw = 0.0f, hl = 2.35f, hw = 1.0f; uint8_t look = 0; };
     void wrecks(std::vector<Wreck>& out) const;
     bool tow_wreck(int view);
+    // (2026-12-10) the wrecks that were taken off the road UNSEEN since last asked (far from every player:
+    // npc/tow_rule.h tow_may_clear), by their view numbers - the game stands them in the tow yard.
+    void wrecks_cleared(std::vector<int>& out);
     // The commuters' lanes (the tower's side road and car park, the station's ways ...): each one's points in the
     // order it is driven - the recovery trucks add those off the highway's lines to their road graph. Empty: none yet.
     void commute_lanes(std::vector<std::vector<glm::vec3>>& out) const;

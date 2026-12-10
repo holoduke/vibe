@@ -139,7 +139,7 @@ class Works {
     // (WreckTaken: the recovery truck has the wreck `hole` (the game's wreck id) on its winch - the game takes it
     //  out of the system it belonged to, the truck shows it from now on; WreckGone: delivered at the depot)
     struct Event {
-        enum What : uint8_t { FillStep = 0, Repaired = 1, WreckTaken = 2, WreckGone = 3 };
+        enum What : uint8_t { FillStep = 0, Repaired = 1, WreckTaken = 2, WreckGone = 3, WreckSet = 4 };      // (WreckSet: set down in a bay of the tow yard - pos, yaw: where it stands)
         What what = FillStep; uint32_t job = 0, hole = 0; glm::vec3 pos{0.0f}; float radius = 0.0f; float fill = 0.0f; float yaw = 0.0f;
     };
 
@@ -151,8 +151,15 @@ class Works {
     // tilts and slides back to the ground (TowPhase::Tilt), the winch pulls the wreck up onto it (Winch: the wreck
     // turns into line as it is dragged), the bed comes level (Level), the game is told (Event::WreckTaken) the
     // moment the winch takes it; the truck drives home, backs into its bay and the wreck is gone (WreckGone).
+    // THE TOW YARD (2026-12-10, the owner: "towing must be seen to work"; set_tow_yard, set_tow_bays): with the wreck on
+    // its bed the truck drives by road to the yard, past its drive, BACKS down the drive through the gate (Yard), its
+    // bed tilts, the wreck rolls off it and on its wheels into a free bay, the bed comes level (Set; Event::WreckSet
+    // when it stands in the bay), and the truck drives out of the gate and home. No bay free, or no yard: home with
+    // it as before (WreckGone at the depot). A wreck whose id is kPlayersWreck or more is a players' car: the game
+    // parks the car itself in the yard at the winch - the truck takes its stand-in home.
     static constexpr int kTows = 2;
-    enum class TowPhase : uint8_t { Ready = 0, Out, Back, Tilt, Winch, Level, Home, kCount };
+    static constexpr uint32_t kPlayersWreck = 0x40000000u;
+    enum class TowPhase : uint8_t { Ready = 0, Out, Back, Tilt, Winch, Level, Home, Yard, Set, kCount };
     struct Tow {
         TowPhase  phase = TowPhase::Ready;
         uint32_t  job = 0, wreck = 0;        // the job; the game's id of its wreck (0: none)
@@ -197,6 +204,11 @@ class Works {
     // driven away by a player) - a truck on its way turns for home; one that has it on the winch keeps it.
     uint32_t report_wreck(uint32_t wreck, glm::vec3 pos, float yaw, float hl, float hw, uint8_t look);
     void     cancel_wreck(uint32_t wreck);
+    // The tow yard: `top` where its drive meets the road, `gate` the gate's middle, `stand` where the truck's middle
+    // stands inside to unload (its nose to the gate). set_tow_bays (the game, every second): the bays an NPC wreck
+    // may be set down in now (x, y, z, yaw), the one to take first first; none: the wrecks go home to the depot.
+    void     set_tow_yard(glm::vec3 top, glm::vec3 gate, glm::vec3 stand);
+    void     set_tow_bays(const std::vector<glm::vec4>& free_bays);
     void     tows(std::vector<Tow>& out) const;
     // THE PLAYERS MAY DRIVE THEM (2026-12-05, the owner: "make possible that we can drive all cars"): which = 0..
     // kTeams*2-1 a team's tipper (even) or van (odd), kTeams*2 + i recovery truck i, kTeams*2 + kTows + t team t's

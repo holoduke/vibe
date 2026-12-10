@@ -105,6 +105,7 @@ public:
     // (2026-12-05) its wrecks (view: 2 k, counted from its base), and one taken by a recovery truck (npc.h World::wrecks)
     void wrecks(std::vector<World::Wreck>& out) const;
     bool tow(int k);
+    void wrecks_cleared(std::vector<int>& out);        // (appends) the wrecks that went unseen since last asked: World::wrecks_cleared
     void lanes(std::vector<std::vector<glm::vec3>>& out) const;      // (every lane's points, in the order it is driven: the recovery trucks' roads)
     // How far `p` is from the middle of the nearest lane at about its height (within 4 m) - any lane, the course's too.
     // THE JAM LADDER (npc/jam_ladder.h): a car parks off the lane only where this is 3.6 m or more.

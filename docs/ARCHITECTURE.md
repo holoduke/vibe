@@ -11694,8 +11694,8 @@ clothing: there is floating." Then: "With some NPCs the shoulders are too low as
   1 1`), apart from the eight `towbay` places, which all stay free for towed cars; the yard's recovery truck is a
   players' car (`tow_yard.col towtruck`, `tow_yard_truck_spot`, `jeep.cpp init_jeep` - after every other car, the
   first truck of the kind stays the NPC pool's model) with its deck drawn by `works_world.cpp` (slot `kTows`).
-  Why no towed NPC car was ever seen there: a wreck nobody looks at is cleared from the traffic after some 50 s
-  ("went by other means"), before a truck reaches it - a car is delivered only when the winch has it in sight.
+  (Why no towed NPC car was seen there until the agent "tow2" section below: a wreck nobody looked at was cleared
+  from the traffic before a truck reached it.)
 - **Parked cars in a car park** are a package's `bay x y z yaw toward` lines and its `parked` line, with `cars` on the
   near level. The hospital and the power station have them in a sidecar of their own, `parking.col`, written by their
   scripts (the hospital's `bay` lines in hospital.col are the ambulances'). The castle car park is made in code
@@ -11884,3 +11884,33 @@ gain and the larger hand), the soldier with the final ones (`brows_soldier_speak
 degrees, tilt up to 3.4, jaw up to 0.17 rad, a talking hand on four lines and a weight shift on the fifth).
 **Not seen**: the final nods / tilt / hand on the MetaHuman bodies and the woman (player_mh 2: same code, no run left);
 the cast's new brows in the game on anybody but Nadia (texture sheet only); fair-haired brows with the new card colour.
+
+## Towing that is seen; room beside the player at the bar (2026-12-10, agent "tow2")
+
+- **A wreck near a player waits for the truck** (`npc/tow_rule.h tow_may_clear`, tests `[tow]`). A wreck the recovery
+  trucks know of was taken off the road "by other means" a minute or two after it stood, whenever no player was within
+  250 m - before the truck reached it. Now, with a player within 400 m (`kTowNear`), it stays until the winch has it
+  (at most 15 minutes, `kTowWaitMax`: no truck could come); the traffic passes it by the pass-a-wreck logic as before.
+  Far from every player it goes as before, and the NPC world tells which (`World::wrecks_cleared`): the game kept
+  its record when it was reported (`tow_yard_note`) and stands it in a free bay of the yard once nobody is within
+  120 m of the yard to see it appear (`tow_yard_forget`, `Yard::unseen`, one a second in `tow_yard_scan`).
+  Not changed: a car that is only STUCK (not yet a wreck) and unseen is still taken off the road after 40 s.
+- **The truck brings the wreck to the yard** (`npc/works.h TowPhase::Yard, Set`; `Works::set_tow_yard`,
+  `set_tow_bays`; `places/tow_yard.cpp tow_yard_feed`, `tow_yard_set`; tests `[works][tow]`). With the wreck on its
+  bed it drives by road to the yard's drive and 12 m past it, BACKS down the drive through the gate and stands inside,
+  its nose to the gate; the bed tilts, the wreck goes down the bed and rolls on its wheels into the bay it was given
+  (the free bay nearest the gate's line first; held while anything is in its way - the one space's guard; after 90 s
+  shut the yard takes it from the bed into any free bay), `Event::WreckSet` makes it a players' car there, the bed
+  comes level and the truck drives out of the gate and home. The roll into the bay is a straight line from the bed's
+  foot, turning into the bay - no driver, no unloading drive of its own. The yard's bay rules are the old ones (two
+  bays kept for the players; none free for an NPC car: the truck takes it to the depot, scrap). A way to the drive
+  given up short of it is planned again (three times), never backed down the road. A players' car is parked in the
+  yard at the winch as before - the truck takes its stand-in to the depot. Protocol 51 (two phases more on the wire).
+  `VIBE_WORKS_CAM` also puts the eye in the yard when the truck comes; `VIBE_WORKS_SHOTS` takes pictures 8 (unloading
+  begins) and 6 (the car in its bay).
+- **Room for a talk at the bar** (`npc.h World::keep_stools`, `people/talk.cpp talk_tick`; test `[npc][talk]`). The
+  stools within 1.35 m of the player are kept free while a talk runs, and already while he stands still within 3 m
+  of somebody he can talk to: a guest on one gets up at once and finds another seat, one on his way to it thinks
+  again, nobody takes one (`Place::user = kSeatKept`); they are let go when the talk ends or he walks on. The one he
+  talks to stays on his own stool. The host's only (a client's guests are the host's); the step aside of the talk's
+  start stays for whoever stands there.

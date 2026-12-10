@@ -58,6 +58,7 @@
 namespace vibe {
 
 const void* tow_yard_truck();      // (jeep.cpp: the tow yard's own recovery truck, a players' car; nullptr: none)
+bool tow_yard_view(glm::vec3& eye, glm::vec3& at);      // (places/tow_yard.cpp: where to stand to watch its gate and bays)
 
 const std::vector<CraterRec>& crater_list_home();       // (security_world.cpp)
 npc::VehicleSpace* vspace_ptr();                        // (vehicle_space_world.cpp)
@@ -215,10 +216,14 @@ void VulkanEngine::works_tick(float dt, float fast) {
                 if (M.roads().nearest(r.pos, &off) < 0 || off > 12.0f) { if (wk_log()) log::infof("[works] a wreck (view %d) at (%.0f, %.0f) is %.1f m from the roads the recovery trucks know - no tow job", r.view, double(r.pos.x), double(r.pos.z), double(off)); continue; }
                 const uint32_t id = uint32_t(r.view) + 1u;
                 const bool known = std::find(W.wrecks_told.begin(), W.wrecks_told.end(), id) != W.wrecks_told.end();
-                if (const uint32_t job = M.report_wreck(id, r.pos, r.yaw, r.hl, r.hw, r.look)) { now.push_back(id); if (!known) log::infof("[works] a wreck on the road at (%.0f, %.0f) (view %d) is tow job %u", double(r.pos.x), double(r.pos.z), r.view, job); }
+                if (const uint32_t job = M.report_wreck(id, r.pos, r.yaw, r.hl, r.hw, r.look)) { now.push_back(id); if (!known) { tow_yard_note(id, r.view); log::infof("[works] a wreck on the road at (%.0f, %.0f) (view %d) is tow job %u", double(r.pos.x), double(r.pos.z), r.view, job); } }
             }
             tow_yard_scan(1.0f, M, now);      // (2026-12-09: the players' cars left in a lane - places/tow_yard.cpp)
-            for (uint32_t id : W.wrecks_told) if (std::find(now.begin(), now.end(), id) == now.end()) M.cancel_wreck(id);
+            tow_yard_feed(M);                 // (2026-12-10: the trucks bring wrecks to the yard itself - its gate, its free bays)
+            // (2026-12-10: wrecks taken off the road unseen, far from every player - they stand in the yard; any other that
+            //  is no longer told of went by other means - driven away, struck and rolling)
+            { std::vector<int> cl; npc_->wrecks_cleared(cl); for (const int v : cl) tow_yard_forget(uint32_t(v) + 1u, true); }
+            for (uint32_t id : W.wrecks_told) if (std::find(now.begin(), now.end(), id) == now.end()) { M.cancel_wreck(id); tow_yard_forget(id, false); }
             W.wrecks_told = std::move(now);
         }
         // (a hole that went by other means: its job goes)
@@ -243,11 +248,13 @@ void VulkanEngine::works_tick(float dt, float fast) {
     for (const W_::Event& e : M.take_events()) {      // (what they do to the ground is worked out from the states, below: the same on a copy)
         // (2026-12-09, THE TOW YARD: a towed car is parked there - places/tow_yard.cpp; a players' car at once)
         if (e.what == W_::Event::WreckGone && e.hole != 0) { tow_yard_delivered(e.hole); continue; }
+        if (e.what == W_::Event::WreckSet && e.hole != 0) { tow_yard_set(e.hole, e.pos, e.yaw); continue; }
         if (e.what == W_::Event::WreckTaken && e.hole != 0 && tow_yard_winched(e.hole, int(e.hole) - 1)) continue;
         if (e.what != W_::Event::WreckTaken || !npc_ || e.hole == 0) continue;
         const int view = int(e.hole) - 1;
         const bool out = npc_->tow_wreck(view);
         log::infof("[works] wreck (view %d) is on recovery truck's winch at (%.0f, %.0f)%s", view, double(e.pos.x), double(e.pos.z), out ? "" : " - it had gone from the NPC world already");
+        if (!out) tow_yard_drop(e.hole);
         if (view >= 0 && size_t(view) < npc_views_.size()) npc_views_[size_t(view)].hidden = true;
         for (size_t i = 0; i < W.tows.size() && W.tow_view0 > 0; ++i) {
             if (W.tows[i].wreck != e.hole) continue;
@@ -342,9 +349,22 @@ void VulkanEngine::works_tick(float dt, float fast) {
                 log::infof("[works] cam: the eye beside the wreck at (%.0f, %.0f) - recovery truck %zu comes", double(r.pos.x), double(r.pos.z), i);
             }
         }
+        // (2026-12-10: ... and in the tow yard, facing its gate and bays, when a truck is 80 m from it with a wreck)
+        static bool yard_cam = false;
+        if (cam && !yard_cam && T.phase == W_::TowPhase::Yard) {
+            glm::vec3 eye, at;
+            if (tow_yard_view(eye, at) && glm::distance(xz(T.car.pos), xz(at)) < 80.0f) {
+                player_.position = glm::vec3(eye.x, people_ground(eye.x, eye.z) + 1.7f, eye.z);
+                player_.velocity = glm::vec3(0.0f);
+                const glm::vec3 d = at - player_.position;
+                player_.yaw = std::atan2(d.x, -d.z); player_.pitch = std::atan2(d.y, glm::length(glm::vec2(d.x, d.z)));
+                prev_player_position_ = player_.position; globe_moved_player_ = true; yard_cam = true;
+                log::infof("[works] cam: the eye in the tow yard - recovery truck %zu comes with wreck %u", i, T.wreck);
+            }
+        }
         if (shots && int(T.phase) != tow_ph[i]) {
-            tow_ph[i] = int(T.phase);
-            if ((T.phase == W_::TowPhase::Tilt || T.phase == W_::TowPhase::Winch || T.phase == W_::TowPhase::Level) && pending_screenshot_path_.empty()) {
+            const int was_ph = tow_ph[i]; tow_ph[i] = int(T.phase);
+            if ((T.phase == W_::TowPhase::Tilt || T.phase == W_::TowPhase::Winch || T.phase == W_::TowPhase::Level || T.phase == W_::TowPhase::Set || (T.phase == W_::TowPhase::Home && was_ph == int(W_::TowPhase::Set))) && pending_screenshot_path_.empty()) {
                 char b[400];
                 std::snprintf(b, sizeof(b), "%s_tow%zu_%d.png", shots, i, int(T.phase));
                 pending_screenshot_path_ = b;

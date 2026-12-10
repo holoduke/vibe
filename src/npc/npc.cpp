@@ -790,6 +790,12 @@ void World::wrecks(std::vector<Wreck>& out) const {
         for (Wreck& r : cw) { r.view += kMaxAgents; out.push_back(r); }
     }
 }
+void World::wrecks_cleared(std::vector<int>& out) {
+    out.clear();
+    Impl& w = *d_;
+    out.swap(w.cleared_wrecks);
+    if (w.commute) { std::vector<int> cw; w.commute->wrecks_cleared(cw); for (int v : cw) out.push_back(v + kMaxAgents); }
+}
 void World::commute_lanes(std::vector<std::vector<glm::vec3>>& out) const { out.clear(); if (d_->commute) d_->commute->lanes(out); }
 bool World::tow_wreck(int view) {
     Impl& w = *d_;

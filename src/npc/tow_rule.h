@@ -51,6 +51,23 @@ inline int tow_yard_bay(const std::vector<bool>& taken, bool players_car) {
     if (!players_car && free <= kYardKeepFree) return -1;
     return first;
 }
+// Every bay NPC wrecks may take now, one after another (each leaves kYardKeepFree free after it).
+inline std::vector<int> tow_yard_bays(std::vector<bool> taken) {
+    std::vector<int> out;
+    for (int b; (b = tow_yard_bay(taken, false)) >= 0;) { out.push_back(b); taken[size_t(b)] = true; }
+    return out;
+}
+
+// ---- a wreck on the road that the recovery trucks know of: may it go "by other means"?
+// (2026-12-10, the owner: "towing must be seen to work" - a wreck nobody looked at was taken off the road a minute
+//  after it was reported, before the truck reached it: the yard never got a car.) With a player within kTowNear of it
+// it WAITS for the truck - the others pass it (commute.cpp PASSING WHAT STANDS FOR GOOD) - until the winch has it;
+// only after kTowWaitMax (no truck could come: nothing stands for ever) it goes as before. Far from every player it
+// goes after `after` seconds as before - and then stands in a bay of the yard, if one is free (tow_yard_bay), once
+// nobody is within kTowYardUnseen of the yard to see it put there.
+constexpr float kTowNear = 400.0f, kTowWaitMax = 900.0f, kTowYardUnseen = 120.0f;
+inline bool tow_may_clear(float stood, float after, bool player_near) { return stood > after && (!player_near || stood > kTowWaitMax); }
+inline bool tow_yard_unseen(float nearest_player_to_yard) { return nearest_player_to_yard > kTowYardUnseen; }
 
 // ---- is a place of the yard free? (the 2026-12-10 review: NO GHOSTING - a car is never stood into anything)
 // The place's outline - a car's, with room to spare - against the outlines of what is there (every players' car as

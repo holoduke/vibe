@@ -2998,6 +2998,12 @@ private:
     void      tow_yard_scan(float dt, npc::Works& works, std::vector<uint32_t>& reported);
     bool      tow_yard_winched(uint32_t wreck, int view);             // true: the wreck was a players' car
     void      tow_yard_delivered(uint32_t wreck);
+    void      tow_yard_feed(npc::Works& works);                       // (2026-12-10: the trucks bring NPC wrecks to the yard itself - the gate, the free bays)
+    void      tow_yard_note(uint32_t wreck, int view);
+    void      tow_yard_forget(uint32_t wreck, bool unseen);
+    void      tow_yard_set(uint32_t wreck, glm::vec3 pos, float yaw);
+    void      tow_yard_drop(uint32_t wreck);
+    bool      yard_make(net::NpcCarTaken t, glm::vec4 at, const char* what);
     int       npc_service_of(int agent, int& k) const;              // (jeep.cpp) a view that is an ambulance (1) or a quarry lorry (2), its number k; 0 neither
     void      car_work_tick(JeepState& J, float dt, bool driven, bool key = false);   // (jeep.cpp) the vehicle function key (G, Action::Vehicle): an ambulance's siren, a tipper's body; its load
     void      npc_enter_test(InputFrame& in);                       // (jeep.cpp) VIBE_TEST_ENTER=<kind>: to the nearest vehicle of that kind, in, and away

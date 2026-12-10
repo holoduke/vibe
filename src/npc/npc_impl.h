@@ -640,6 +640,7 @@ struct World::Impl {
     int n_rounded = 0;                            // cars that drove a planned way round something that stands for good (round_planned)
     int n_turned = 0;                             // cars that turned round in the road so far (describe_road)
     int n_parked = 0;                             // cars that parked off the lane and were left (THE JAM LADDER)
+    std::vector<int> cleared_wrecks;              // wrecks (views) taken off the road unseen since last asked: World::wrecks_cleared
     mutable const char* turn_no = "";             // (why can_turn said no last: the jam's log)
     static constexpr float kJamLeave = 150.0f;    // ... and before a car nobody sees is taken off the road
     bool watched(glm::vec3 p, float r) const { return brain.watched(p, r); }      // (a player within r: the brain's, one rule for every system)

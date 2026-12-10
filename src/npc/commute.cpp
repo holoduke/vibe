@@ -1616,6 +1616,7 @@ struct Commute::Impl {
     // VIBE_NO_PLAN=1: as before the planner. VIBE_LOG_PLAN=1: every plan asked, found, driven, given up.
     Manoeuvre* man = nullptr; PlanLand land;
     int n_pushed = 0;
+    std::vector<int> cleared;                     // wrecks taken off the road unseen since last asked (their view numbers: 2 k) - Commute::wrecks_cleared
     int n_round = 0, n_turn_own = 0;                 // (ways round driven to their end; cars that turned for themselves at a place not closed)
     static inline const bool kNoPlan = std::getenv("VIBE_NO_PLAN") != nullptr;
     enum : uint8_t { kManRound = 1, kManTurn = 2, kManFree = 3, kManBack = 4, kManPark = 5 };      // (Back, Park: THE JAM LADDER's rungs)
@@ -3057,7 +3058,8 @@ struct Commute::Impl {
                 if (c.stand > 40.0f && !c.dead && !seen(c.pos, 300.0f)) { go_home(c, false); break; }      // (stood 40 s, nobody sees it: off the road - never through what holds it)
                 if (c.dead) {
                     c.gone_t += dt;
-                    if (c.v < 0.1f && c.gone_t > 60.0f && !watched(c.pos, 250.0f)) go_home(c, false);
+                    // (2026-12-10, npc/tow_rule.h tow_may_clear: with a player within 400 m it waits for the recovery truck; far from everybody it goes - and is told, so that it can stand in the tow yard)
+                    if (c.v < 0.1f && tow_may_clear(c.gone_t, 60.0f, watched(c.pos, kTowNear))) { if (cleared.size() < 32) cleared.push_back(2 * k); go_home(c, false); }
                     break;
                 }
                 if (!end) break;
@@ -3326,6 +3328,7 @@ void Commute::wrecks(std::vector<World::Wreck>& out) const {
 }
 void Commute::lanes(std::vector<std::vector<glm::vec3>>& out) const { out.clear(); for (const Lane& L : d_->lanes) out.push_back(L.p); }
 float Commute::lane_dist(glm::vec3 p) const { return d_->lane_dist(p); }
+void Commute::wrecks_cleared(std::vector<int>& out) { out.insert(out.end(), d_->cleared.begin(), d_->cleared.end()); d_->cleared.clear(); }
 bool Commute::tow(int k) {
     if (k < 0 || (k & 1) || size_t(k / 2) >= d_->cars.size()) return false;
     Car& c = d_->cars[size_t(k / 2)];

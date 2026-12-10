@@ -242,3 +242,64 @@ TEST_CASE("a recovery truck reaches a wreck on a one-way side lane (the commuter
     CHECK(gone);
     CHECK(ov == 0);
 }
+
+// 2026-12-10 (the owner: "towing must be seen to work"): with a tow yard the truck brings the wreck THERE - by road
+// past the yard's drive, backing through the gate - and sets it down in the bay it was given; then home, empty.
+TEST_CASE("a recovery truck brings the wreck to the tow yard and sets it down in a free bay", "[works][tow]") {
+    npc::Works w; npc::VehicleSpace space;
+    depot(w, space, 0);
+    // the yard south of the side road (z = 300), its drive at x = 70: the gate 14 m from the road, bays 20 m inside it
+    const glm::vec3 top(70.0f, 0.0f, 302.0f), gate(70.0f, 0.0f, 314.0f), stand(70.0f, 0.0f, 317.5f);
+    const glm::vec4 bay(69.0f, 0.0f, 333.0f, 3.14159265f), bay2(72.2f, 0.0f, 333.0f, 3.14159265f);
+    w.set_tow_yard(top, gate, stand);
+    w.set_tow_bays({ bay, bay2 });
+    const glm::vec3 wreck(98.1f, 0.0f, 800.0f);
+    const float wyaw = 3.14159265f;
+    const uint32_t wkey = npc::vs_key(npc::VSys::Commute, 5);
+    space.put(npc::vs_box(wkey, wreck, wyaw, 2.35f, 1.02f, 0.0f, npc::kVsParked));
+    bool taken = false, set = false, gone = false, home = false, in_yard = false; int ov = 0; glm::vec3 at(0.0f); float at_yaw = 0.0f, rep = 0.0f;
+    std::vector<npc::Works::Tow> tows;
+    float t = 0.0f;
+    for (; t < 4000.0f && !home; t += 0.1f) {
+        if (!taken && (rep -= 0.1f) <= 0.0f) { rep = 1.0f; REQUIRE(w.report_wreck(77u, wreck, wyaw, 2.35f, 1.02f, uint8_t(npc::kSaloon)) != 0); }
+        w.update(0.1f);
+        for (const npc::Works::Event& e : w.take_events()) {
+            if (e.what == npc::Works::Event::WreckTaken) { taken = true; space.drop(wkey); }
+            if (e.what == npc::Works::Event::WreckGone) gone = true;
+            if (e.what == npc::Works::Event::WreckSet) { CHECK(e.hole == 77u); set = true; at = e.pos; at_yaw = e.yaw; }
+        }
+        w.tows(tows);
+        for (const auto& u : tows) {
+            if (u.phase == npc::Works::TowPhase::Set) in_yard = in_yard || glm::distance(glm::vec2(u.car.pos.x, u.car.pos.z), glm::vec2(stand.x, stand.z)) < 2.5f;
+            if (set && u.wreck == 0 && u.car.parked) home = true;
+        }
+        ov = std::max(ov, overlaps(space, t));
+    }
+    INFO(w.take_log());
+    INFO(w.describe());
+    CHECK(taken);
+    CHECK(in_yard);                                               // (it unloaded standing inside the gate)
+    CHECK(set);
+    CHECK_FALSE(gone);                                            // (not taken to the depot)
+    CHECK(glm::distance(at, glm::vec3(bay)) < 0.01f);             // (the bay nearest first, as given)
+    CHECK(std::abs(at_yaw - bay.w) < 0.01f);
+    CHECK(home);                                                  // (and the truck is back in its own bay, empty)
+    CHECK(w.towed() == 1);
+    CHECK(ov == 0);
+}
+
+TEST_CASE("a recovery truck with no bay free in the tow yard takes the wreck home to the depot as before", "[works][tow]") {
+    npc::Works w; npc::VehicleSpace space;
+    depot(w, space, 0);
+    w.set_tow_yard(glm::vec3(70.0f, 0.0f, 302.0f), glm::vec3(70.0f, 0.0f, 314.0f), glm::vec3(70.0f, 0.0f, 317.5f));
+    w.set_tow_bays({});
+    const glm::vec3 wreck(98.1f, 0.0f, 800.0f);
+    bool taken = false, set = false, gone = false; float rep = 0.0f;
+    for (float t = 0.0f; t < 3000.0f && !gone; t += 0.1f) {
+        if (!taken && (rep -= 0.1f) <= 0.0f) { rep = 1.0f; REQUIRE(w.report_wreck(78u, wreck, 3.14159265f, 2.35f, 1.02f, uint8_t(npc::kSaloon)) != 0); }
+        w.update(0.1f);
+        for (const npc::Works::Event& e : w.take_events()) { taken = taken || e.what == npc::Works::Event::WreckTaken; gone = gone || e.what == npc::Works::Event::WreckGone; set = set || e.what == npc::Works::Event::WreckSet; }
+    }
+    CHECK(gone);
+    CHECK_FALSE(set);
+}

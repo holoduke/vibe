@@ -248,6 +248,7 @@ struct TowT {
     float winch = 0.0f;                               // 0 .. 1: dragged to the bed's foot (0 .. kFoot), then up it
     glm::vec2 a{0.0f, -1.0f};                         // the lane's way at the wreck (the truck drives it)
     glm::vec3 back_to{0.0f};                          // where its middle stands to take the wreck
+    glm::vec4 bay{0.0f}; int set = 0; float set_held = 0.0f;      // (the tow yard: the bay its wreck goes to, the unloading's step, how long the roll has been held up)
 };
 constexpr float kFoot = 0.3f;
 
@@ -984,12 +985,52 @@ struct Works::Impl {
         }
         T.wpos = p; T.wyaw = std::remainder(yaw, kTwoPi); T.wpitch = pitch;
     }
+    // ---- THE TOW YARD (npc/works.h): the wreck is brought there and set down in a bay
+    bool yard_ok = false; glm::vec3 yard_top{0.0f}, yard_gate{0.0f}, yard_stand{0.0f};
+    std::vector<glm::vec4> yard_free;
+    // A free bay that no other truck is bringing a wreck to (false: none).
+    bool yard_bay(int i, glm::vec4& out) const {
+        for (const glm::vec4& b : yard_free) {
+            bool other = false;
+            for (size_t k = 0; k < tows.size(); ++k)
+                other = other || (int(k) != i && tows[k].carrying && (tows[k].phase == Works::TowPhase::Yard || tows[k].phase == Works::TowPhase::Set) && glm::distance(xz(glm::vec3(tows[k].bay)), xz(glm::vec3(b))) < 1.0f);
+            if (!other) { out = b; return true; }
+        }
+        return false;
+    }
+    // By road to the yard's drive and 12 m past it, then BACKING down the drive through the gate to where it unloads.
+    bool plan_yard(TowT& T) {
+        Veh& V = T.v;
+        const std::vector<glm::vec3> r = by_road(V.pos, yard_top);
+        if (r.size() < 2 || glm::distance(xz(r.back()), xz(yard_top)) > 14.0f) return false;
+        const glm::vec2 a = norm_or(xz(r.back()) - xz(r[r.size() - 2]), fwd_of(V.yaw));
+        const glm::vec3 at = r.back(), past = on_ground(xz(at) + a * 12.0f, at.y);
+        if (!plan_road(kTowV, V, yard_top, { past })) return false;
+        V.next.push_back(drive(fillet({ past, at, yard_gate, yard_stand }, 6.0f), 1.5f, true));
+        V.homing = false; V.arrived = false; V.goal = yard_stand; V.has_goal = true;
+        T.back_to = past;      // (where the backing begins)
+        return true;
+    }
+    // Out of the yard's gate, up its drive, by road home and into its bay.
+    void plan_from_yard(Veh& V) {
+        std::vector<glm::vec3> fwd, back;
+        way_in(V, fwd, back);
+        const std::vector<glm::vec3> r = by_road(yard_top, site.road);
+        if (r.size() < 2) { plan_home(kTowV, V); return; }
+        std::vector<glm::vec3> w{ V.pos, yard_gate };
+        append_road(w, r);
+        w = fillet(w, 6.0f);
+        w.insert(w.end(), fwd.begin() + 1, fwd.end());
+        V.drv = drive(w, kDim[kTowV].vmax); V.next.clear(); V.next.push_back(drive(back, 1.5f, true));
+        V.parked = false; V.beacon = true; V.siren = false; V.held = 0.0f; V.axle_ok = false; V.pause = 0.0f;
+        V.lat = V.lat_to = V.lat_slope = 0.0f; V.homing = true; V.arrived = false;
+    }
     void tow_publish(int i) {
         if (!space) return;
         TowT& T = tows[size_t(i)];
         if (T.v.gone > 0.0f) space->drop(key_of(i, kTowV)); else space->put(box_of(i, kTowV, T.v));
         // (the wreck on its winch, while it is still on the road behind the truck: the others go round it as before)
-        if (T.carrying && T.phase == Works::TowPhase::Winch && T.winch < 0.75f) { VBox wb = vs_box(wreck_key(i), T.wpos, T.wyaw, T.whl, 1.0f, 0.0f, kVsParked); wb.owner = key_of(i, kTowV); space->put(wb); }
+        if (T.carrying && (T.phase == Works::TowPhase::Winch || T.phase == Works::TowPhase::Set) && T.winch < 0.75f) { VBox wb = vs_box(wreck_key(i), T.wpos, T.wyaw, T.whl, 1.0f, 0.0f, kVsParked); wb.owner = key_of(i, kTowV); space->put(wb); }
         else space->drop(wreck_key(i));
     }
     void tow_set(TowT& T, Works::TowPhase p) { T.phase = p; T.t = 0.0f; }
@@ -1126,10 +1167,75 @@ struct Works::Impl {
                 if (TowJob* J = tjob(T.job)) { J->state = TowJob::Done; J->truck = -1; }
                 if (space) space->road_repaired(xz(T.w0), 25.0f);      // (the lanes closed at it are open again)
                 say("recovery truck %d: wreck %u is on the bed - the road is open; home", i, T.wreck);
+                // (THE TOW YARD: an NPC wreck goes there while a bay is free for it - works.h)
+                if (T.carrying && T.wreck < Works::kPlayersWreck && yard_ok && yard_bay(i, T.bay) && (V.replans = 0, plan_yard(T))) {
+                    say("recovery truck %d takes wreck %u to the tow yard, the bay at (%.0f, %.0f)", i, T.wreck, double(T.bay.x), double(T.bay.z));
+                    tow_set(T, Works::TowPhase::Yard);
+                    break;
+                }
                 plan_home(kTowV, V);
                 tow_set(T, Works::TowPhase::Home);
             }
             break;
+        case Works::TowPhase::Yard:
+            if (T.carrying) wreck_pose(T);
+            // (the way to the drive was given up short of it - somebody stood in its turn for minutes: it does not back
+            //  down the road from there. Planned again from where it stands, three times; then home with it.)
+            if (V.drv.done() && V.next.size() == 1 && V.next.back().reverse && glm::distance(xz(V.pos), xz(T.back_to)) > 6.0f) {
+                if (++V.replans <= 3 && plan_yard(T)) { say("recovery truck %d: short of the tow yard's drive - its way there planned again", i); break; }
+                say("recovery truck %d could not reach the tow yard with wreck %u - home with it", i, T.wreck);
+                plan_home(kTowV, V); tow_set(T, Works::TowPhase::Home);
+                break;
+            }
+            if (!V.idle()) break;
+            if (glm::distance(xz(V.pos), xz(yard_stand)) > 2.5f || !yard_bay(i, T.bay)) {      // (it gave its way up, or the bays were taken meanwhile: home with it, as before)
+                say("recovery truck %d could not unload wreck %u in the tow yard (%.0f m from its place) - home with it", i, T.wreck, double(glm::distance(xz(V.pos), xz(yard_stand))));
+                plan_home(kTowV, V); tow_set(T, Works::TowPhase::Home);
+                break;
+            }
+            say("recovery truck %d stands in the tow yard with wreck %u, %.0f s after leaving the road; the bed goes down", i, T.wreck, double(T.t));
+            T.set = 0; T.set_held = 0.0f;
+            tow_set(T, Works::TowPhase::Set);
+            break;
+        case Works::TowPhase::Set: {
+            // the bed down (0); the wreck down the bed to its foot (1); on its wheels into the bay, turning into it - held
+            // while anything is in its way, NO GHOSTING (2); the bed level (3); out of the gate and home
+            if (T.set == 0) {
+                T.bed = std::min(1.0f, T.bed + kDt * pace_k / 7.0f);
+                wreck_pose(T);
+                if (T.bed >= 1.0f) { T.w0 = glm::vec3(T.bay); T.wyaw0 = T.bay.w; T.winch = 1.0f; T.set = 1; }
+            } else if (T.set == 1) {
+                T.winch = std::max(kFoot, T.winch - kDt * pace_k / 16.0f);
+                wreck_pose(T);
+                if (T.winch <= kFoot) T.set = 2;
+            } else if (T.set == 2) {
+                const TowT was = T;
+                { TowT F = T; F.winch = kFoot; wreck_pose(F); T.winch = std::max(0.0f, T.winch - kDt * kFoot * 1.5f * std::min(pace_k, 2.0f) / std::max(glm::distance(xz(F.wpos), xz(T.w0)), 1.0f)); }
+                wreck_pose(T);
+                VBox wb = vs_box(wreck_key(i), T.wpos, T.wyaw, T.whl, 1.0f, 0.0f, kVsParked); wb.owner = key_of(i, kTowV);
+                const uint32_t mine = key_of(i, kTowV);
+                if (space && !space->may_move(wb, nullptr, [&](const VBox& o) { return o.key == mine; })) {
+                    T = was; T.t += 0.0f;
+                    if ((T.set_held += kDt) > 90.0f) {      // (its way to the bay stays shut: the game stands it in a bay that is free, as a wreck brought to the depot)
+                        Event e; e.what = Event::WreckGone; e.job = T.job; e.hole = T.wreck; e.pos = V.pos;
+                        events.push_back(e); ++n_towed;
+                        say("recovery truck %d: wreck %u's way to its bay stayed shut for 90 s - the yard takes it from the bed", i, T.wreck);
+                        T.carrying = false; T.set = 3;
+                    }
+                    break;
+                }
+                T.set_held = 0.0f;
+                if (T.winch <= 0.0f) {
+                    Event e; e.what = Event::WreckSet; e.job = T.job; e.hole = T.wreck; e.pos = glm::vec3(T.bay); e.yaw = T.bay.w;
+                    events.push_back(e); ++n_towed;
+                    say("recovery truck %d: wreck %u stands in the tow yard's bay at (%.1f, %.1f) (%d taken away)", i, T.wreck, double(T.bay.x), double(T.bay.z), n_towed);
+                    T.carrying = false; T.set = 3;
+                }
+            } else {
+                T.bed = std::max(0.0f, T.bed - kDt * pace_k / 7.0f);
+                if (T.bed <= 0.0f) { T.job = 0; T.wreck = 0; plan_from_yard(V); tow_set(T, Works::TowPhase::Home); }
+            }
+            break; }
         case Works::TowPhase::Home:
             if (T.carrying) wreck_pose(T);
             if (V.homing && V.idle() && !V.parked && !V.drv.p.empty()) park_in_bay(i, kTowV, V);
@@ -1415,6 +1521,12 @@ void Works::cancel_wreck(uint32_t wreck) {
         if (!held) { J.state = TowJob::Dropped; d_->say("wreck %u went by other means: tow job %u dropped", wreck, J.id); }
     }
 }
+void Works::set_tow_yard(glm::vec3 top, glm::vec3 gate, glm::vec3 stand) {
+    Impl& w = *d_;
+    w.yard_top = top; w.yard_gate = gate; w.yard_stand = stand;
+    w.yard_ok = std::isfinite(top.x + gate.x + stand.x) && glm::distance(xz(gate), xz(stand)) > 0.5f;
+}
+void Works::set_tow_bays(const std::vector<glm::vec4>& free_bays) { d_->yard_free = free_bays; }
 void Works::tows(std::vector<Tow>& out) const {
     out.clear();
     const Impl& w = *d_;
