@@ -2092,6 +2092,28 @@ void dl_main() {
                 float toward = pow(clamp(dot(-Vv, L), 0.0, 1.0), 2.0);
                 vec3  through = diff_albedo * mix(vec3(1.0), vec3(1.10, 1.50, 0.22), green);   // deep leaf green: the paler tint washed the crown out
                 sun_term += sunE * through * toward * mix(0.30, 0.55, lit) * 0.38;
+                // UNDER A CROWN, AND INSIDE ONE (2026-12-10; a park tree in Shoreside seen from under its crown in
+                // full sun: its leaf pixels 0, 0, 0). The pass's values written out over that view: no NaN, a
+                // sound normal, the leaf material, the light of the place and the bounce light as anywhere in
+                // shade (open_k 1) - and an albedo several times darker than the same trees' seen from outside, because
+                // from underneath one looks at the crown's INSIDE, where the leaves' colour has been darkened for
+                // their depth in the crown (veg.vert inner_k, cube.frag crown and the photo's gaps: right from
+                // outside, where it stands for the shade the light meets on its way in). In there the shadow ray
+                // ends on the next leaf, so the sun's term is nothing; the light let through went only to who
+                // looks TOWARD the sun; and the ambient light on such an albedo is under one step of 8 bits.
+                // But a crown's inside is lit by what comes THROUGH its leaves: a leaf lit from its far side
+                // glows on this one, whichever way one looks at it. So a leaf seen from its far side - from
+                // inside the crown (its outward normal turned from the eye) or from underneath (it faces down
+                // and the eye looks up at it) - in the shade of something NEAR (canopy: its own crown; a hill's
+                // or a house's shade lets nothing through) gets the light let through: half the sun's, in the
+                // leaf's colour. From outside a crown's visible leaves face the eye: next to nothing changes
+                // there. Not under a roof (a house plant stands in the roof's shade).
+                // Seen: build/trshot/tree_d2_3.png (before) and tree_d2_4.png (after), the same minute.
+                if (!scene_sheltered(world_pos)) {
+                    float inside = smoothstep(0.0, 0.4, -dot(N, Vv));
+                    float under  = smoothstep(0.0, 0.5, -N.y) * smoothstep(0.25, 0.6, -Vv.y);
+                    sun_term += sunE * through * (max(inside, under) * canopy * (1.0 - lit) * (1.0 - toward) * 0.5);
+                }
             }
         }
     }
