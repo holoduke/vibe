@@ -75,7 +75,18 @@ vec2 rm_hw_dh(vec2 wp) {             // x: signed distance to the centre line (t
         // that are all further off than that are two roads, not one.
         vec4 gd = g * 127.5 - 63.75;
         if (min(min(gd.x, gd.y), min(gd.z, gd.w)) < -16.5 && max(max(gd.x, gd.y), max(gd.z, gd.w)) > 16.5
-            && all(greaterThan(abs(gd), vec4(16.5)))) dh.x = 64.0;
+            && all(greaterThan(abs(gd), vec4(16.5)))) {
+            // (2026-12-10, agent "polish": read WITHOUT SIGNS here, no longer "far". Past a ROAD'S END the signed distance
+            //  flips across the line's extension too, and this rule took it for two roads: "no road" - the natural ground -
+            //  in a strip along the axis 6 - 11 m past the castle lane's end, while the CPU's ground (highway.cpp ground_but:
+            //  the exact distance) and the car park's terrace counted the shelf there. The difference stood 1.5 m up through
+            //  the car park's asphalt as a grassy hump with walls (the delta over the baseline cannot cancel a step). Read
+            //  unsigned, every texel here is 16.5 or more off its road: no asphalt and no paint can come of it, only the
+            //  shelf's outer part - as the CPU has it. Kept this small on purpose: the water variant of terrain_raymarch.frag
+            //  is at SPIR-V's ID limit, and a second texture read here overflowed it.)
+            vec2 fe = fract(uv * vec2(textureSize(u_normal[30], 0)) - 0.5);
+            dh.x = mix(mix(abs(gd.w), abs(gd.z), fe.x), mix(abs(gd.x), abs(gd.y), fe.x), fe.y);
+        }
         // And a RAMP'S SHELF (highway.cpp Line::ramp, bake_field): a ramp is written as verge only, 5.7 and up,
         // never nearer - its surface is a mesh. Where its texels meet texels of the other sign (two ramps in a
         // gore, a ramp beside a road's far side) the read went through zero: bands of asphalt and paint, zigzag

@@ -158,7 +158,7 @@ void main() {
         // slope, its edge broken by the detail normal, kept off the raised grain's flanks).
         if ((int(gfx.rock.y + 0.5) & 8) != 0) {
             float hgt  = clamp(0.5 * dot(tex, vec3(0.333)) / max(dot(textureLod(u_albedo[7], vec2(0.5), 12.0).rgb, vec3(0.333)), 0.02), 0.0, 1.0);
-            float snow = 0.8 * smoothstep(70.0, 90.0, wpos.y - clamp(N.z * 30.0, -16.0, 16.0)) * (wpos.y > 60.0 ? stream_snow_clear(wpos.xz) : 1.0);      // (none along the stream: scene_ubo.glsl)
+            float snow = 0.8 * smoothstep(70.0, 90.0, wpos.y - clamp(N.z * 30.0, -16.0, 16.0) - snow_lift_beyond_home(wpos.xz)) * (wpos.y > 60.0 ? stream_snow_clear(wpos.xz) : 1.0);      // (none along the stream: scene_ubo.glsl)
             float rate = max(vRotSeed.x > 12.5 ? 0.17 : 0.0, snow);
             float dn   = (N.x - tex_n.x) + (N.z - tex_n.z);
             stone_acc  = ceil(clamp(rate - 1.0 + N.y - 4.0 * dn * dn * (1.0 - hgt), 0.0, 1.0));

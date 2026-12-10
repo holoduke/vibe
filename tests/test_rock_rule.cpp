@@ -97,3 +97,24 @@ TEST_CASE("formations beside a road: more bare road between two than the formati
     REQUIRE(rockrule::lane_bury(15.0f, 1.0f) <= 5.0f);
     REQUIRE(rockrule::lane_size(1.0f) < 1.0f);
 }
+
+// A rock's WHOLE footprint is asked against what is kept clear (2026-12-10): the castle car park had a grassy boulder
+// standing up through its asphalt - a cluster member / pavement whose centre lay outside the keep-out discs.
+TEST_CASE("a rock whose footprint reaches into a kept-clear place is left out, not only one whose centre is in it", "[rock_rule]") {
+    struct Disc { float x, y, z; };
+    // the car park's discs as veg_zones.cpp lays them (7.5 m, a 6 x 6.5 m grid over the slab and 2 m round it)
+    std::vector<Disc> discs;
+    for (float z = 324.0f - 2.0f; z <= 346.0f + 2.1f; z += 6.5f)
+        for (float x = 100.0f - 2.0f; x <= 126.0f + 2.1f; x += 6.0f) discs.push_back({ x, z, 7.5f });
+    // a 6 m boulder centred 9 m north of the slab's edge: its centre is clear, its footprint is not
+    const float s = 6.0f, x = 113.0f, z = 324.0f - 9.0f;
+    REQUIRE_FALSE(rockrule::reaches_into(discs, x, z, 0.0f));
+    REQUIRE(rockrule::reaches_into(discs, x, z, rockrule::footprint(false, s)));
+    // a pavement reaches further than a boulder of the same scale
+    REQUIRE(rockrule::footprint(true, s) > rockrule::footprint(false, s));
+    // nothing in a kept-clear place's whole slab can take a rock of any size
+    for (float px = 100.0f; px <= 126.0f; px += 0.5f)
+        for (float pz = 324.0f; pz <= 346.0f; pz += 0.5f) REQUIRE(rockrule::reaches_into(discs, px, pz, rockrule::footprint(false, 0.9f)));
+    // and far away nothing is refused
+    REQUIRE_FALSE(rockrule::reaches_into(discs, 200.0f, 200.0f, rockrule::footprint(true, 8.0f)));
+}

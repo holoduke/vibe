@@ -43,6 +43,7 @@ layout(std430, set = 0, binding = 3) readonly buffer Params { vec4 par[]; };    
 layout(set = 0, binding = 4) uniform sampler2DArray u_hiz;                              // max-depth pyramids (hiz_test.glsl)
 #include "hiz_test.glsl"
 #include "sandstone_region.glsl"   // sand_ground: the sandstone country's debris is sandstone
+#include "snow_line.glsl"          // THE SUMMER SNOW LINE BEYOND HOME (snow_lift_beyond_home)
 #include "heath_region.glsl"       // THE HEATH: where the plume grass, the heather and the rusty tussocks grow (heath_cover), their colours
 layout(set = 0, binding = 5) uniform sampler2D u_rules;                            // long grass: density (0 = none), dryness, -, -
 layout(set = 0, binding = 6) uniform sampler2D u_height;                           // the home tile's heights (m), 2048 m square
@@ -677,7 +678,7 @@ void main() {
     float line = 0.0;
     if (h > 26.0 || P_CAP.w < 2.5) {                                           // (26: the lowest the line can come, less the band)
         float nz = tile_noise2(xz, 0.04, vec2(0.0)) * tile_noise2(xz, 0.005, vec2(0.0));
-        line = 80.0 - 20.0 * nz + clamp(Nn.z * 30.0, -16.0, 16.0) + heath_snow_lift(xz);      // (the airfield's heath: heath_region.glsl)
+        line = 80.0 - 20.0 * nz + clamp(Nn.z * 30.0, -16.0, 16.0) + heath_snow_lift(xz) + snow_lift_beyond_home(xz);      // (the airfield's heath: heath_region.glsl; beyond home: snow_line.glsl)
         keep = 1.0 - smoothstep(line - 9.0, line + 0.5, h);
         if (P_CAP.w > 0.5 && P_CAP.w < 2.5 && home && hkind == 0) keep *= 1.0 - smoothstep(55.0, 75.0, h);      // (not the debris: needles lie where no grass grows)
     }
@@ -827,7 +828,7 @@ void main() {
     // border, not near rivers): a clump of grass carries where the snow starts on its own ground (step 4's line: the
     // slow noise and the aspect) in the green's whole part, in metres over 40; scatter.vert works its dryness out from
     // that - the same number the ground under it is coloured by. Not the debris (its colour is plain).
-    float gpack = dkind < 0 && P_CAP.w < 2.5 ? min(col.g, 0.98) * 0.99 + floor(clamp(line - 40.0, 1.0, 60.0) + 0.5) : col.g;
+    float gpack = dkind < 0 && P_CAP.w < 2.5 ? min(col.g, 0.98) * 0.99 + floor(clamp(line - 40.0, 1.0, 150.0) + 0.5) : col.g;
     I.rot_tint  = vec4(yaw + 6.2831853 * lift, min(col.r, 0.98) * 0.99 + (255.0 - fbyte), gpack, col.b);
     packed[cmd[b + 4u] + slot] = I;
 }

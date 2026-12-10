@@ -93,3 +93,18 @@ TEST_CASE("grass colour: the tint is a bit - yellower, about as bright, still gr
         }
     }
 }
+
+TEST_CASE("snow line: beyond home it stands higher - the low country's hills are green in summer", "[grasscolour]") {
+    // Home's own line is untouched (its ring of white mountains), the castle's and the airfield's surroundings too.
+    REQUIRE(gc::snow_lift_beyond_home(0.0f, 0.0f) == 0.0f);
+    REQUIRE(gc::snow_lift_beyond_home(1000.0f, -1000.0f) == 0.0f);      // (the home tile's corner: 1414 m)
+    // All of it from 1900 m: the shopping centre (1350, 1685) and the dirt race track (1168, 2330).
+    REQUIRE(gc::snow_lift_beyond_home(1350.0f, 1685.0f) == gc::kSnowLiftBeyondHome);
+    REQUIRE(gc::snow_lift_beyond_home(1168.0f, 2330.0f) == gc::kSnowLiftBeyondHome);
+    // Their hills (up to ~100 m) lie under the lowest the line can come there: the noise's low end and a north face.
+    const float lowest = gc::snow_line_start(1.0f, -1.0f) + gc::snow_lift_beyond_home(1168.0f, 2330.0f);
+    REQUIRE(lowest > 103.0f);
+    // No step on the way out (the hills between home and the coast change gradually).
+    for (float r = 1400.0f; r < 2000.0f; r += 1.0f)
+        REQUIRE(std::abs(gc::snow_lift_beyond_home(r + 1.0f, 0.0f) - gc::snow_lift_beyond_home(r, 0.0f)) < 0.25f);
+}

@@ -115,6 +115,10 @@ bool part_far_cut(const Part& g, const glm::vec3& eye) {
     if (g.emissive.a > 0.0f) return false;
     const float d = glm::distance(eye, glm::clamp(eye, g.bmin, g.bmax));
     if (g.show_m > 0.0f && d > g.show_m) return true;      // (fine detail: LevelMesh::show_m)
+    // (2026-12-10: a part's FAR SHAPE, show_m < 0 - a package group's `@-<m>`: drawn only BEYOND that distance, the stand-in
+    //  for fine detail that would alias there - the mall's oak slat walls (tools/mall/mall_inside.py SLAT_NEAR). The camera's
+    //  passes only, as fine detail: the ray-traced copy holds both. objects.cpp has the same meaning for its parts.)
+    if (g.show_m < 0.0f && d < -g.show_m) return true;
     if (d <= 1024.0f) return false;
     const glm::vec3 e = 0.5f * (g.bmax - g.bmin);
     return e.x + e.y + e.z < (std::clamp)((d - 1024.0f) / 1024.0f, 0.0f, 1.0f) * 2.0f;

@@ -745,6 +745,7 @@ vec3 meadow_tint(vec3 col, vec2 xz, float y, float ny) {
 // far turf, long tufts, the meadow (scatter.vert works the dryness out per clump from the ground's aspect the
 // placement sends; scatter.frag tints the blade and the ground hue it takes). C++ twin: engine/grass_colour.h
 // (tests `[grasscolour]`) - KEEP IN STEP.
+#include "snow_line.glsl"     // (beyond home the summer line stands higher: snow_lift_beyond_home)
 float snow_line_start(float nz, float nor_z) { return 80.0 - 20.0 * nz + clamp(nor_z * 30.0, -16.0, 16.0); }
 // The metres from p to the stream's line (every point of it), `reach` when it is further than that.
 float stream_dist(vec2 p, float reach) {

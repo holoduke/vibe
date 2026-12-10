@@ -10641,3 +10641,102 @@ The owner: "shooting someone gives 3 stars; police hunt you; armed military pers
 - **Open**: a police car does not leave the road to follow a player into the open - its officer runs the rest; no cover
   rules (they stand and fire); the arrest has no animation (the stars go, the fine is paid); added police cars stay in the
   traffic after the hunt.
+
+## Polish round: summer snow beyond home, the ground's leftovers, the castle car park's hump, the mall's slats and night floor (2026-12-10, agent "polish")
+
+**1. White patches on the hills by the shopping centre and the race track - the SUMMER SNOW LINE, not the rock layer
+or the stones.** The summer snow line (`scene_ubo.glsl snow_line_start`: 60 - 96 m by a slow noise and the aspect; the
+mesh rules `smoothstep(70, 90)`) was set for home's ring of white mountains. Beyond home the world map lowers the land
+(`world_map.glsl wm_height_land`: "the land is low, under the snow line"), but its rises still reach 80 - 110 m - where
+the mall's plateau (68 - 74 m, its hills to ~95) and the race track (77 m) stand. The pictures were taken at 85 and 78 m:
+the hills round them were above the line, white where the grass tint is thin, the scatter's stones snow-capped too. The
+ground close-up layers (rock / scree within 40 m) were not it: the far hills at 300 m+ were white as well.
+- **Rule** (`shaders/snow_line.glsl snow_lift_beyond_home`, C++ twin `engine/grass_colour.h`, tests `[grasscolour]`):
+  beyond home every summer snow line stands **60 m higher**, by the world map's own home weight (`smoothstep(1450, 1900,
+  |xz|)`): nothing changes on the home tile and round the castle, the low country's hills are under the line (its
+  lowest there: 104 m, on a north face at the noise's top), the high ranges keep their snow higher up.
+- Added by EVERY summer snow rule: the ground (`getMaterial`, with the grass-by-altitude yellowing that follows the
+  line), the grass placement (`tuft_place.comp` step 4; the line it sends the blades is packed up to 190 m now, was 100),
+  the heath's ground (`terrain_rm_main_light.glsl`), the stones (`scatter.frag`), the rock formations (`rock_form.glsl`)
+  and the meshes' accumulation (`cube_main_surfaces.glsl`). Winter's snow is not touched.
+
+**2. The ground close up, round 2's leftovers** (`terrain_rm_main_ground.glsl`, `terrain_rm_main_light.glsl`):
+- *Earth streaking down steep slopes*: the soil scan was the one layer still laid from above (in the bake / per pixel
+  and in the grain put back over the bake). It is laid on the slope's own plane now (`rm_det_sample_slope` /
+  `rm_slope_proj`, as rock and scree; the parallax shift only on the ground plane). Level ground: the same taps as before.
+- *The near rocky ground 2 - 9 % darker*: the loose stones' colour (round 2) was tied to the rock palette alone; before,
+  a stone was 1.25 x the ground it lies on (the old rule's mean over its greys, darks, quartz, red and slate). Their
+  brightness is that again (`1.27 x gl / lum(rock tone)`), the hue and grain stay round 2's (scree scan, rock tone).
+  Fewer large stones (round 2) still leave a little more earth showing: not compensated.
+- *The soft glassy patch on a sunlit steep slope at 1 - 2 m*: the steep read of the bake two levels up (no streaks)
+  took the slope's colour and normal smooth whether or not the grain gave the detail back; where the grain's share was
+  small (a lawn's edge, earth beyond 9 m) the slope stayed smooth and shiny. That read is now scaled by the grain's
+  share. And the earth's grain brightens at most 1.3 x (it was 2.2): its pale twigs (the scan is a forest floor) read
+  as glass in the sun.
+
+**3. The castle car park's grassy hump - the ROAD FIELD's "two roads" rule at the lane's END.** The hump was ground: the
+natural knoll, 1 - 1.5 m over the slab in a strip 6 - 11 m west of the lane's end, with walls. Past a line's end the
+field's signed distance flips across the line's extension; `road_field.glsl rm_hw_dh` read four texels of both signs,
+all over 16.5 (the road's measure: 6 m on the lane), as two roads and said "no road" - the natural ground - while the
+CPU's ground (`highway.cpp ground_but`, the exact distance) and so the baseline under the terrace counted the shelf.
+The terrace's delta could not cancel a step it does not have. Now that read is taken WITHOUT SIGNS (the texels' own
+distances, bilinear): no asphalt or paint can come of it (all are 16.5 off), only the shelf's outer part, as on the
+CPU. Every road end and every place two roads' fields meet level is the same now. Kept to two lines: the water
+variant of `terrain_raymarch.frag` is at SPIR-V's ID limit - a version with a height check (texelFetch of the four
+texels) overflowed it ("ID overflow", or glslc crashed with no message in `bld.sh`). **Rule: anything added to
+`rm_hw_dh` (inlined at every height) must be compiled in all nine variants first** (the `DARGS` lines of
+`terrain_raymarch.frag` in `build_<name>/build.ninja`).
+- Also, as asked, the home tile's boulders and pavements (`world_props.cpp add_rock_ex`) now keep their WHOLE footprint
+  off the keep-out discs (the car park's among them) and the places' `props` claims - they asked about their centre only,
+  and a cluster's member stands up to ~12 m from the centre that was asked (`rock_rule.h footprint / reaches_into`,
+  test `[rock_rule]`; after the random draws, so every tree stands where it did). 7 rocks went (none at the car park:
+  the log `[rock] left out at ...`). It was not the hump's cause.
+
+**4. Kestrel Court** (`tools/mall/mall_inside.py`, `place.pkg`; `vk_engine/part_lod.h`):
+- *Moire on the oak slat walls*: 12 cm slats over a dark gap are a square wave finer than two pixels from ~13 m at
+  640 x 360 inside - they beat with the pixel grid. Their `@40` did nothing: a part's distance is to its box and one part
+  spanned the 88 m galleria. Now the slats are parts of 11 m of wall (`ics<k>` / `ias<k>`; both walls in one part) drawn
+  within 14 m (`SLAT_NEAR`), and each has a flat panel in the slats' mean tone (`oak_far`: lit slats + shaded walnut) 3 mm
+  behind their fronts drawn only BEYOND 14 m. That is a new group spelling: **`@-<m>` = a part's far shape, culled within
+  <m>** (`part_far_cut`; the camera's passes - the ray-traced copy holds both, so reflections and shadows see the panel).
+  +18 mesh parts (235 -> 253).
+- *The black granite very dark at night* - **NOT fixed; tried, measured, taken out again.** Its base tone is sRGB
+  0.085 (linear 0.008): it takes almost no diffuse light, so no lamp can pool on it - what shows on it is its mirror.
+  Tried in run 2: the base at 0.125 (linear 0.015) and the galleria's twelve room lamps brought down from 6.6 m on the
+  walk's middle to 4.8 m, zig-zag under the downlights' rows: at 22:00 the floor was still pure black (`polish_r2_19`,
+  `_20`), so both went out again. Why, and what it needs (for the lighting owner and the owner's design call):
+  (1) a pool is diffuse light: lamp irradiance (room lamp 1.0 x kRoom 2.1 at 4.6 m: ~0.1) x albedo 0.008 - 0.015 is far
+  under the night exposure set by the lit shop windows; a visible pool needs a charcoal stone (linear ~0.04 - 0.06,
+  sRGB ~0.22 - 0.27) - a design change from "black". (2) The room lamps (`lightin`) are OMNI points: they light the floor
+  evenly; a pool under each downlight needs a spot (a cone) per downlight - there is no such lamp kind in the package
+  format or the lamp list. (3) By day the floor mirrors the fronts and the vault (`polish_r2_17`); at night it mirrored
+  almost nothing - not the lit shop windows, not the downlights' lenses: the reflection of the lit interiors at night was
+  NOT looked into (the lighting pass's reflection ray and what it sees of `own` / `night room` light and of `lamp_in`
+  glow - deferred_lighting.frag).
+- *Stippled noise from lamp shadows on some walls*: **the engine's lamp shadow sampling, not the centre - for the
+  lighting owner, nothing changed here.** In `deferred_lighting.frag` every lamp of the lamp list with `VL_FLAG_SHADOW`
+  gets ONE binary shadow ray a pixel (`any_hit_m`), to a point on the lamp's disc jittered per pixel and frame
+  (`light_list.glsl vl_shadow_ray`, `vl_ign`), and which lamps a pixel takes is itself a random pick among the cell's
+  candidates (`vl_select`). Lit / unlit per pixel is a 1-bit answer that only the temporal accumulation and the upscaler
+  (render scale 0.5) turn into a penumbra; where a wall is half-shadowed (behind a pier, in the slats' gaps, near a
+  fixture the ray must clear: `tmax = dist - 2.6 x radius`) and the accumulation is short (a moving camera, disocclusion),
+  the 1-bit pattern stays as stipple. Candidates: a few shadow rays a lamp a pixel in penumbra only, a denoise of the
+  lamp visibility (as the sun's), or the visibility kept per lamp over frames.
+
+**Seen in the game** (two runs of one build, RTX 4080, 1280 x 720 window; this worktree's build had no upscaler, so 1280 x
+720 inside, not the owner's 640 x 360; run 1 shared the GPU with the owner's game and was stopped after its car park views;
+pictures `build/trshot/polish_r1_*` / `polish_r2_*`, the view list in the run's log):
+- the castle car park: `polish_r1_9` (this round's build without the road-field fix: the hump) -> `polish_r2_9`, `_10`
+  (gone; the slab is clean from on it and from 20 m above).
+- the summer snow: `polish_r2_11`, `_12` (the race track, as `grip4_after_fp_rifle_hero`), `_13` (the mall's hill, as
+  `grip3_after_fp_mg_hero`): the hills green, no white patches near or far; the far ranges keep their snow.
+- the mall: `polish_r2_17` (galleria, day: the far slat walls are the flat panel, no moire beyond 14 m), `_18` (atrium:
+  **the slats within 14 m, seen at a grazing angle, still show a wavy moire** - the cut is by distance, the moire there
+  is by angle; a mip-mapped picture of the slats on the backing, or the slats as a texture with parallax, would be the
+  cure), `_19` - `_21` (22:00: the floor black - above).
+- **NOT seen: the ground close-up changes (item 2).** Run 2's ground views (`polish_r2_14` - `_16`, the slope of
+  `ground3_*`) came out with the ground scans missing - plain grey and green, the texture streamer had read nothing
+  yet ("[tex-stream] first view: ... 0 MB read in 102.9 s") - and run 1 did not reach them. The roads in the teleported
+  views read as grass (the race track, the castle lane: as in `world1_r2_s5`) - not looked into.
+- Cost: not measured (no view was held long enough beside the shader compile; the changes are a few ALU in the ground
+  pass, one bilinear abs in the road field's rare branch, two more shadow-free flat quads a slat stretch).

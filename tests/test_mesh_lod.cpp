@@ -169,6 +169,20 @@ TEST_CASE("a part marked as fine detail is cut beyond its distance", "[mesh_lod]
     CHECK_FALSE(vibe::part_far_cut(p, glm::vec3(500.0f, 1.0f, 0.0f)));
 }
 
+// A part's FAR SHAPE (2026-12-10; a package group's `@-<m>`: the mall's oak slat walls, a flat panel in their mean tone)
+// is drawn only beyond its distance - exactly where the fine detail of the same name stops: never both, never neither.
+TEST_CASE("a part's far shape is cut within its distance, the fine detail beside it beyond", "[mesh_lod][show]") {
+    ShowPart near_p, far_p;
+    near_p.bmin = far_p.bmin = glm::vec3(-5.5f, 5.4f, -5.0f); near_p.bmax = far_p.bmax = glm::vec3(5.5f, 7.4f, 5.0f);
+    near_p.show_m = 14.0f; far_p.show_m = -14.0f;
+    for (float x = 0.0f; x < 120.0f; x += 0.25f) {
+        const glm::vec3 eye(x, 1.7f, 0.0f);
+        CHECK(vibe::part_far_cut(near_p, eye) != vibe::part_far_cut(far_p, eye));
+    }
+    CHECK(vibe::part_far_cut(far_p, glm::vec3(0.0f, 1.7f, 0.0f)));          // inside: the slats, not the panel
+    CHECK_FALSE(vibe::part_far_cut(far_p, glm::vec3(40.0f, 1.7f, 0.0f)));   // 34 m off: the panel
+}
+
 // BUILDINGS' LEVELS AND FAR CARDS (2026-12-04; docs/ARCHITECTURE.md "Buildings' levels and far cards").
 // A displaced (SSDM) part is whole only where ssdm.cpp may draw it again; beyond, it takes its levels.
 TEST_CASE("a displaced part takes its levels beyond the displacement's reach", "[mesh_lod][part_imp]") {

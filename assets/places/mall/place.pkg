@@ -149,6 +149,8 @@ material conc_pol    27 0.80 0.80 0.78 tile 3.0
 material s.conc_pol  27 0.80 0.80 0.78 tile 3.0 night room 0.55 0.50 0.40
 material oak         26 0.95 0.84 0.68 tile 1.2 own 0.02 0.018 0.014
 material oak_l       26 1.10 1.02 0.88 tile 1.2 own 0.03 0.028 0.022
+# (2026-12-10: the slat walls beyond 14 m - one flat panel in the slats' mean tone, lit slats over a shaded walnut gap: mall_inside.py SLAT_NEAR)
+material oak_far     26 0.66 0.56 0.45 tile 1.2 own 0.02 0.018 0.014
 material oak_floor   26 0.98 0.88 0.72 tile 1.6 own 0.03 0.026 0.02
 material s.oak_floor 26 0.98 0.88 0.72 tile 1.6 own 0.03 0.026 0.02 night room 0.70 0.62 0.46
 material walnut      26 0.46 0.33 0.23 tile 1.2 own 0.008 0.006 0.004

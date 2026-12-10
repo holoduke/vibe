@@ -37,7 +37,24 @@ inline float tilt(float dip, float h) { return std::min(dip * (0.15f + 0.55f * s
 // How much lower a member is squashed (a factor on its height).
 inline float member_squash(float h) { return 0.72f + 0.2f * std::clamp(h, 0.0f, 1.0f); }
 
+// ---- a rock's WHOLE footprint keeps off what is kept clear (2026-12-10, agent "polish") ----
+// The castle car park had a grassy rock standing up through its asphalt: the home tile's boulders (world_props.cpp)
+// asked whether their CENTRE was clear - the keep-out discs round the car park, the places' claims - and a member of a
+// cluster (stood up to ~12 m from the cluster's centre, which alone was asked) or a wide limestone pavement (up to
+// 10 m across its middle) reached in from outside. The footprint a rock covers, from its scale s (slab: a pavement):
+inline float footprint(bool slab, float s) { return (slab ? 1.25f : 0.85f) * s; }
+// Whether a rock of footprint r at (x, z) reaches into any keep-out disc (x, z, radius) of `discs`.
+template <class Discs>
+inline bool reaches_into(const Discs& discs, float x, float z, float r) {
+    for (const auto& k : discs) {
+        const float dx = x - k.x, dz = z - k.y, rr = k.z + r;
+        if (dx * dx + dz * dz < rr * rr) return true;
+    }
+    return false;
+}
+
 // ---- formations beside a road ----
+
 // The clear run of road after a formation `width` m long at a cut, before the next may stand (u: 0..1).
 // Was 0.85 of its width + 3 - 14 m: piece on piece, a wall of teeth along every cutting. Now at least
 // its own width again stays bare, and the gaps differ.

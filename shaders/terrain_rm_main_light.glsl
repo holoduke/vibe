@@ -585,7 +585,7 @@
                 }
                 else if (!home_t) hk *= 1.0 - smoothstep(0.35, 0.75, rm_forest(pos.xz, pos.y, nor.y, scene.water_params.y));      // (the streamed woods' floor stays the woods')
                 float snz  = tile_noise2(pos.xz, 0.04, vec2(0.0)) * tile_noise2(pos.xz, 0.005, vec2(0.0));
-                float line = 80.0 - 20.0 * snz + clamp(nor.z * 30.0, -16.0, 16.0) + heath_snow_lift(pos.xz);          // (tuft_place.comp step 4: the snow line)
+                float line = 80.0 - 20.0 * snz + clamp(nor.z * 30.0, -16.0, 16.0) + heath_snow_lift(pos.xz) + snow_lift_beyond_home(pos.xz);          // (tuft_place.comp step 4: the snow line)
                 hk *= (1.0 - smoothstep(line - 9.0, line + 0.5, pos.y)) * (1.0 - smoothstep(0.1, 0.5, g_snow));
                 float zone = hr_vn(pos.xz * (1.0 / 8.0) + vec2(7.3, 1.1)) * 0.6 + hr_vn(pos.xz * (1.0 / 27.0) + vec2(2.9, 5.6)) * 0.4;
                 vec3  heathc = heath_clump_colour(1, clamp((0.62 * zone + 0.19 - 0.5) * 2.1 + 0.5, 0.0, 1.0), 0.0, 0.5) * 0.70;
@@ -695,7 +695,12 @@
                 vec3  mC = max(textureLod(u_albedo[43], vec2(0.5), 12.0).rgb, vec3(0.02));
                 float lodp = log2(max(t * 2.0 * scene.viewport.w * 1.3 * float(textureSize(u_albedo[43], 0).x), 1.0));
                 vec3  sc = textureLod(u_albedo[43], pos.xz * 1.3 + vec2(id * 37.0, id * 91.0), lodp).rgb / mC;
-                pc0 = clamp(sc, vec3(0.35), vec3(2.2)) * sqrt(scene.rm_rock.rgb * mC) * 1.2 * mix(0.72, 1.30, fract(id * 23.1))
+                // (2026-12-10, agent "polish": their BRIGHTNESS as before - 1.25 x the ground they lie on, the old rule's mean -,
+                //  the hue the rock's: tied to the rock palette alone they came out darker than the soil's stones had been,
+                //  and the near rocky ground 2 - 9 % darker with them)
+                vec3  rc = sqrt(scene.rm_rock.rgb * mC);
+                rc *= 1.27 * gl / max(dot(rc, vec3(0.3, 0.5, 0.2)), 0.01);
+                pc0 = clamp(sc, vec3(0.35), vec3(2.2)) * rc * mix(0.72, 1.30, fract(id * 23.1))
                       * mix(vec3(1.06, 1.0, 0.93), vec3(0.94, 1.0, 1.07), fract(id * 5.3));
                 pc0 = mix(pc0, pc0 * 0.55, step(0.86, fract(id * 3.1)));
                 pc0 = mix(pc0, pc0 * 1.55, step(0.92, fract(id * 9.7)));

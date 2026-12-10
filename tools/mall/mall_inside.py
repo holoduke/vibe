@@ -26,6 +26,7 @@ VY0, VY1 = 31.0, 39.0                       # ... between these; it springs at V
 VZ = 8.3
 LX0, LX1, LY0, LY1 = -5.0, 5.0, 13.0, 28.0  # the atrium's lantern
 HALL_C = 7.6                                # the atrium's ceiling
+SLAT_RUN, SLAT_NEAR = 11.0, 14.0            # the oak slats: parts of this many metres along their wall, drawn within this (galleria())
 SH_C = SHOP_H                               # a shop's ceiling (its front's head)
 FEAT = (0.0, 23.0)                          # the water feature in the atrium
 
@@ -796,14 +797,28 @@ def galleria():
             box('black@90', (x - 0.02, 34.28, CEIL - 0.57), (x + 0.02, 35.72, CEIL - 0.13))
             for sy in (-0.6, 0.6): tube_put('steel_w@60', [(x, 35.0 + sy, CEIL - 0.15), (x, 35.0 + sy, VZ + 0.05)], 0.004)
     # the oak slats over the shop fronts (5.4 .. the ceiling), on a dark backing
+    # SLATS BY DISTANCE (2026-12-10, agent "polish"; the owner: the oak slat walls showed a wavy moire at distance).
+    # 12 cm slats over a dark gap are a square wave finer than two pixels from ~13 m (640 x 360 inside) - they beat
+    # with the pixel grid. And their `@40` did nothing: a part's distance is to its box, and one part spanned the
+    # whole 88 m galleria. Now the slats are cut into stretches of SLAT_RUN m of the concourse (both walls in one
+    # part: its box spans the walk, so the eye's distance is along it) drawn within SLAT_NEAR m, and each stretch
+    # has a flat panel in the slats' mean tone (`oak_far`) just behind their fronts, drawn only beyond that
+    # (`@-<m>`: a part's far shape, part_lod.h part_far_cut). The wall reads the same tone at every distance.
     for (y, f, sg) in ((CY0, 'N', 1), (CY1, 'S', -1)):
         (fN if f == 'N' else fS)('walnut', -CX, CX, 5.4, CEIL, y + sg * 0.1)
-        with part('ic'):
-            x = -CX + 0.06
-            while x < CX - 0.06:
-                if not (abs(x) < HALL + 0.05 and f == 'N'):
-                    box('oak_l@40', (x - 0.022, min(y + sg * 0.1, y + sg * 0.16), 5.42), (x + 0.022, max(y + sg * 0.1, y + sg * 0.16), CEIL - 0.02))
-                x += 0.12
+        x = -CX + 0.06
+        while x < CX - 0.06:
+            if not (abs(x) < HALL + 0.05 and f == 'N'):
+                with part('ics%d' % int((x + CX) // SLAT_RUN)):
+                    box('oak_l@%g' % SLAT_NEAR, (x - 0.022, min(y + sg * 0.1, y + sg * 0.16), 5.42), (x + 0.022, max(y + sg * 0.1, y + sg * 0.16), CEIL - 0.02))
+            x += 0.12
+        k = 0
+        while -CX + k * SLAT_RUN < CX:
+            a, b = -CX + k * SLAT_RUN, min(-CX + (k + 1) * SLAT_RUN, CX)
+            spans = [(a, b)] if f == 'S' else [(p, q) for (p, q) in ((a, min(b, -HALL - 0.05)), (max(a, HALL + 0.05), b)) if q > p]
+            with part('ics%d' % k):
+                for (p, q) in spans: (fN if f == 'N' else fS)('oak_far@-%g' % SLAT_NEAR, p, q, 5.42, CEIL - 0.02, y + sg * 0.157)
+            k += 1
     # the piers between the shops: bronze, a slot of light up the middle
     xs = sorted(set([a for (a, b) in UNITS_S] + [b for (a, b) in UNITS_S] + [a for (a, b) in UNITS_N] + [b for (a, b) in UNITS_N] + [-HALL, HALL, -12.0, 12.0]))
     for (y, f, sg) in ((CY0, 'N', 1), (CY1, 'S', -1)):
@@ -829,11 +844,18 @@ def atrium():
     for (x, f, sg) in ((-HALL, 'E', 1), (HALL, 'W', -1)):
         (fE if f == 'E' else fW)('walnut', BY0, CY0 - 0.3, FL, HALL_C, x)
         collide((x - 0.3 if sg > 0 else x, BY0, 0), (x if sg > 0 else x + 0.3, CY0 - 0.3, HALL_C))
+        # (the slats by distance, as the galleria's: stretches of SLAT_RUN m along the hall, both walls in one part)
+        y = BY0 + 0.6
+        while y < CY0 - 0.6:
+            with part('ias%d' % int((y - BY0) // SLAT_RUN)):
+                box('oak_l@%g' % SLAT_NEAR, (min(x + sg * 0.02, x + sg * 0.08), y - 0.025, FL + 0.25), (max(x + sg * 0.02, x + sg * 0.08), y + 0.025, HALL_C - 0.05))
+            y += 0.11
+        k = 0
+        while BY0 + k * SLAT_RUN < CY0 - 0.6:
+            with part('ias%d' % k):
+                (fE if f == 'E' else fW)('oak_far@-%g' % SLAT_NEAR, max(BY0 + k * SLAT_RUN, BY0 + 0.575), min(BY0 + (k + 1) * SLAT_RUN, CY0 - 0.575), FL + 0.25, HALL_C - 0.05, x + sg * 0.077)
+            k += 1
         with part('ia'):
-            y = BY0 + 0.6
-            while y < CY0 - 0.6:
-                box('oak_l@40', (min(x + sg * 0.02, x + sg * 0.08), y - 0.025, FL + 0.25), (max(x + sg * 0.02, x + sg * 0.08), y + 0.025, HALL_C - 0.05))
-                y += 0.11
             (fE if f == 'E' else fW)('lamp_cove@120', BY0 + 0.6, CY0 - 0.6, FL + 0.08, FL + 0.16, x + sg * 0.03)
     # the ceiling: flat round the lantern's opening, deep coffers under it; the lantern's well
     fD('ceil_w', -HALL, BY0, HALL, LY0, HALL_C); fD('ceil_w', -HALL, LY1, HALL, CY0, HALL_C)

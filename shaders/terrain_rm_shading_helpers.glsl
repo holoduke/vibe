@@ -578,7 +578,7 @@ vec3 getMaterial(vec3 pos, vec3 nor) {
     // yellower toward the snow line as it lies HERE (snow_line_start: the snow mask below begins there), fresh along
     // the stream and by the water. The blades take the same (scatter.vert / scatter.frag). Here for the wider
     // world's green, further down for the grass's own colour.
-    float snow_lift = heath_snow_lift(pos.xz);                 // (the airfield's heath: the snow gives way to it - heath_region.glsl)
+    float snow_lift = heath_snow_lift(pos.xz) + snow_lift_beyond_home(pos.xz);      // (the airfield's heath: the snow gives way to it - heath_region.glsl; beyond home the line stands higher - snow_line.glsl)
     float snow_line = snow_line_start(nz, nor.z) + snow_lift;
     float alt_dry = grass_alt_dry(pos.xz, h, snow_line);
     grass = grass_alt_tint(grass, alt_dry);

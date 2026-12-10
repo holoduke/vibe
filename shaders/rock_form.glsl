@@ -170,7 +170,7 @@ vec3 rf_colour(vec3 wp, vec3 Ng, vec3 Nd, RfMat m, float ao, float curv) {
     c = mix(c, vec3(0.070, 0.105, 0.038) * mix(0.8, 1.25, n2), clamp(moss, 0.0, 1.0) * 0.72);
     // (the ground's own snow line - terrain_rm_shading_helpers.glsl getMaterial: 70 - 90 m, lower
     //  on a north face, higher on a south one, on what is not steep; keep the two in step)
-    float snow = smoothstep(70.0, 90.0, wp.y - clamp(Nd.z * 30.0, -16.0, 16.0)) * smoothstep(0.5, 0.8, Nd.y) * (wp.y > 60.0 ? stream_snow_clear(wp.xz) : 1.0);
+    float snow = smoothstep(70.0, 90.0, wp.y - clamp(Nd.z * 30.0, -16.0, 16.0) - snow_lift_beyond_home(wp.xz)) * smoothstep(0.5, 0.8, Nd.y) * (wp.y > 60.0 ? stream_snow_clear(wp.xz) : 1.0);
     return mix(c, vec3(0.62, 0.65, 0.70), clamp(snow * (0.85 + 0.15 * n2), 0.0, 1.0));
 }
 #endif
@@ -228,7 +228,7 @@ vec3 rf_chalk_colour(vec3 wp, vec3 Ng, vec3 Nd, RfMat m, float ao, float curv, f
     float turf = smoothstep(0.62, 0.86, Nd.y) * smoothstep(3.5, 6.0, hgt) * (1.0 - smoothstep(0.3, 0.7, occ));
     vec3  green = mix(vec3(0.060, 0.105, 0.030), vec3(0.105, 0.135, 0.045), n3) * mix(0.8, 1.2, n1);
     c = mix(c, green, turf * 0.92);
-    float snow = smoothstep(70.0, 90.0, wp.y - clamp(Nd.z * 30.0, -16.0, 16.0)) * smoothstep(0.5, 0.8, Nd.y) * (wp.y > 60.0 ? stream_snow_clear(wp.xz) : 1.0);
+    float snow = smoothstep(70.0, 90.0, wp.y - clamp(Nd.z * 30.0, -16.0, 16.0) - snow_lift_beyond_home(wp.xz)) * smoothstep(0.5, 0.8, Nd.y) * (wp.y > 60.0 ? stream_snow_clear(wp.xz) : 1.0);
     return mix(c, vec3(0.62, 0.65, 0.70), clamp(snow, 0.0, 1.0));
 }
 

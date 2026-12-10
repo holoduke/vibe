@@ -495,6 +495,7 @@ std::vector<VegInstance> place_vegetation(const Heightmap& hm, const Road* road,
         }
         return false;
     };
+    int rocks_kept_off = 0;             // (rocks whose footprint reached into a kept-clear place: left out)
     auto add_rock_ex =[&](float x, float z, float s, float ysq, int variant, float sink) {
         const auto& pool = by_species[3];
         size_t pi = variant >= 0 ? size_t(variant) % pool.size()
@@ -506,6 +507,16 @@ std::vector<VegInstance> place_vegetation(const Heightmap& hm, const Road* road,
         if (!kOldRocks && variant < 0) sink = rockrule::sink_share(rk_hash(x, z, 1.0f), rock_sink_k);
         const float y0 = gy - s * ysq * sink;
         if (drop_steep || drop_thin) return;
+        // (2026-12-10: the WHOLE footprint is asked, not only the centre - a cluster's member or a pavement reached into
+        //  the castle car park from outside its keep-out discs: rock_rule.h reaches_into. After the u() calls above, so
+        //  the random sequence - and every tree after the rocks - stays as it was.)
+        {
+            const float fr = rockrule::footprint(pi % 3 == 1, s);
+            if (rockrule::reaches_into(P.keep_out, x, z, fr) || PL.blocked(props_layer, x, z, fr)) {
+                if (rocks_kept_off++ < 16) log::infof("[rock] left out at (%.1f, %.1f): footprint %.1f m reaches into a kept-clear place", double(x), double(z), double(fr));
+                return;
+            }
+        }
         VegInstance vi{};
         vi.pos_scale = glm::vec4(x, y0, z, s);
         vi.rot_arch_phase = glm::vec4(rot, float(ai), 0.0f, ysq);
@@ -523,7 +534,7 @@ std::vector<VegInstance> place_vegetation(const Heightmap& hm, const Road* road,
             vi.pos_scale.y -= 0.35f * s * std::sin(tilt);
         }
         out.push_back(vi);
-        rock_fp_add(x, z, (pi % 3 == 1 ? 1.25f : 0.85f) * s);
+        rock_fp_add(x, z, rockrule::footprint(pi % 3 == 1, s));
         if (pi % 3 == 1) {
             // Slab formation: one collider per bed, so the steps are steps.
             const float c = std::cos(rot), sn = std::sin(rot);
@@ -635,7 +646,7 @@ std::vector<VegInstance> place_vegetation(const Heightmap& hm, const Road* road,
             if (pavements < 4) log::infof("[rock] pavement at (%.1f, %.1f, %.1f) size %.1f", x, h, z, s);
             ++pavements;
         }
-        log::infof("[rock] %d limestone pavements", pavements);
+        log::infof("[rock] %d limestone pavements; %d rocks left out whose footprint reached into a kept-clear place", pavements, rocks_kept_off);
     }
     // Trees. max_trees counts trees only (out already holds the rocks).
 

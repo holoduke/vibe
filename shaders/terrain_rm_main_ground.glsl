@@ -82,7 +82,18 @@
             // On a steep slope (from about 45 degrees) the picture laid out from above shows as streaks down the
             // slope: there its colour and normal are read two levels up (a patch of colour, no streak left in it)
             // and the scan gives back all that is finer.
-            float steep = (1.0 - smoothstep(0.58, 0.76, gm.y)) * (1.0 - smoothstep(20.0, 30.0, t));
+            float rockw = 1.0 - smoothstep(0.5, 0.8, gm.y);
+            float far_s = 1.0 - smoothstep(20.0, 30.0, t), far_e = 1.0 - smoothstep(5.0, 9.0, t);
+            float sm = smoothstep(0.06, 0.32, rockw) * (1.0 - smoothstep(0.62, 0.95, rockw));
+            if (sm > 0.01) sm *= smoothstep(0.34, 0.60, tile_noise2(pos.xz, 0.19, vec2(57.0)) * 0.7 + tile_noise2(pos.xz, 0.71, vec2(11.0)) * 0.3);
+            // No earth grain under a lawn (the turf layer's own rule): the floor under the grass stays as it was.
+            float lawn = far_e > 0.0 ? smoothstep(0.2, 0.65, grassEligibility(pos.xz, pos.y)) : 0.0;
+            float st   = smoothstep(0.15, 0.6, rockw);
+            float w_sc = sm * far_s, w_rk = st * (1.0 - sm) * far_s, w_so = (1.0 - st) * (1.0 - sm) * far_e * (1.0 - lawn);
+            // (2026-12-10, agent "polish": the two-levels-up read below only as far as the grain gives the detail
+            //  back - where it gave back little (a lawn's edge, earth beyond 9 m) the slope was left soft and smooth:
+            //  the "glassy" patch on a sunlit steep slope seen from 1 - 2 m)
+            float steep = (1.0 - smoothstep(0.58, 0.76, gm.y)) * (1.0 - smoothstep(20.0, 30.0, t)) * min(w_sc + w_rk + w_so, 1.0);
             if (steep > 0.02) {
                 float l2 = min(blf + 2.0, g_bake_top), l0 = floor(l2);
                 vec3  u0 = vec3(pos.xz / (float(kBakeSize) * kBakeTexel0 * exp2(l0)), l0);
@@ -92,20 +103,12 @@
                 nor  = normalize(mix(nor, gm, steep));
                 btex *= 1.0 + 3.0 * steep;
             }
-            float rockw = 1.0 - smoothstep(0.5, 0.8, gm.y);
-            float far_s = 1.0 - smoothstep(20.0, 30.0, t), far_e = 1.0 - smoothstep(5.0, 9.0, t);
-            float sm = smoothstep(0.06, 0.32, rockw) * (1.0 - smoothstep(0.62, 0.95, rockw));
-            if (sm > 0.01) sm *= smoothstep(0.34, 0.60, tile_noise2(pos.xz, 0.19, vec2(57.0)) * 0.7 + tile_noise2(pos.xz, 0.71, vec2(11.0)) * 0.3);
-            // No earth grain under a lawn (the turf layer's own rule): the floor under the grass stays as it was.
-            float lawn = far_e > 0.0 ? smoothstep(0.2, 0.65, grassEligibility(pos.xz, pos.y)) : 0.0;
-            float st   = smoothstep(0.15, 0.6, rockw);
             // (the bias the bake left out of the two levels this pixel reads - each was baked for its own distance)
             float bl0 = floor(blf), blw = (blf - bl0 > 0.02 && bl0 < g_bake_top - 0.5) ? blf - bl0 : 0.0;
             float bt0 = g_bake_t0 * exp2(bl0);
             float fix_s = mix(rm_gl_fix_stone(bt0), rm_gl_fix_stone(2.0 * bt0), blw);
             float fix_e = mix(rm_gl_fix_earth(bt0, lawn), rm_gl_fix_earth(2.0 * bt0, lawn), blw);
             vec3  mS = max(textureLod(u_albedo[9], vec2(0.5), 12.0).rgb, vec3(0.02));
-            float w_sc = sm * far_s, w_rk = st * (1.0 - sm) * far_s, w_so = (1.0 - st) * (1.0 - sm) * far_e * (1.0 - lawn);
             vec3 ga = vec3(0.0); vec2 gn = vec2(0.0); float gh = 0.0, gw = 0.0;
             RM_ONE_COPY for (int li = 0; li < 3; ++li) {
                 float w  = li == 0 ? w_rk : (li == 1 ? w_sc : w_so);
@@ -119,7 +122,7 @@
                 if (lc - lf < 0.4) continue;                                                       // (nothing the baked texel did not hold)
                 vec2  uv = pos.xz * sc + of;
                 vec4  kk = vec4(1.0, 0.0, 0.0, 1.0);
-                if (li < 2) { vec2 u1; float w1; vec4 k1; rm_slope_proj(pos, gm, uv, u1, w1, kk, k1); uv = uv * sc + of; }      // (the plane the layer was laid on - the nearer of two)
+                { vec2 u1; float w1; vec4 k1; rm_slope_proj(pos, gm, uv, u1, w1, kk, k1); uv = uv * sc + of; }      // (the plane the layer was laid on - the nearer of two; the earth too since 2026-12-10: laid from above it streaked down a steep slope)
                 RmAt  A  = rm_at(uv, lf);
                 vec4  nf = rm_slope_turn(rm_at_normal(ix, A, lf), kk), nc = rm_slope_turn(rm_at_normal(ix, A, lc), kk);
                 vec3  af = rm_at_albedo(ix, A, lf), ac = rm_at_albedo(ix, A, lc);
@@ -128,7 +131,7 @@
                 //  fine part is put back by that same rule: at full strength its twigs stood out like glass.)
                 vec3  gr = li < 2 ? af / max(ac, vec3(0.02))
                                   : clamp(mix(vec3(1.0), af / mS, 0.85), vec3(0.45), vec3(1.8)) / clamp(mix(vec3(1.0), ac / mS, 0.85), vec3(0.45), vec3(1.8));
-                ga += clamp(gr, vec3(0.45), vec3(2.2)) * w;
+                ga += clamp(gr, vec3(0.45), vec3(li < 2 ? 2.2 : 1.3)) * w;      // (the earth's grain brightens little: its pale twigs read as glass in the sun - 2026-12-10)
                 gn += (nf.xy - nc.xy) * w; gh += (nf.a - nc.a) * w; gw += w;
             }
             if (gw > 0.03) {
@@ -419,7 +422,7 @@
                 vec3 aS = vec3(1.0), aR = vec3(1.0);
                 vec2 bo = vec2(17.37, 9.13) * (bi + float(b));           // (each size shifted: no common origin)
                 if (rockw < 0.99) {
-                    rm_det_sample(kSoil, pos.xz * (0.45 * sc) + bo + (sc > 0.99 ? par : vec2(0.0)), log2(max(fp * 0.45 * sc * tsS, 1.0)) + (sc > 0.99 ? RM_BAKE_FIX_E(t, bk_lawn) : 0.0), nS, aS);
+                    rm_det_sample_slope(kSoil, pos, slope_n, 0.45 * sc, bo + (sc > 0.99 ? par * smoothstep(0.86, 0.94, slope_n.y) : vec2(0.0)), log2(max(fp * 0.45 * sc * tsS, 1.0)) + (sc > 0.99 ? RM_BAKE_FIX_E(t, bk_lawn) : 0.0), nS, aS);      // (2026-12-10: on the slope's own plane, as the rock and scree layers - laid from above, the earth between the stones streaked down a steep slope)
                     aS /= mS;
                 }
                 if (rockw > 0.01) {

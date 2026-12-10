@@ -35,6 +35,13 @@ constexpr float kMix = 0.50f;           // how far the driest grass goes toward 
 // toward the midday sun): getMaterial's snow mask begins here.
 inline float snow_line_start(float nz, float nor_z) { return 80.0f - 20.0f * nz + std::clamp(nor_z * 30.0f, -16.0f, 16.0f); }
 
+// THE SUMMER SNOW LINE BEYOND HOME (2026-12-10; shaders/snow_line.glsl snow_lift_beyond_home - KEEP IN STEP): every
+// summer snow line stands this much higher at (x, z) - nothing within 1450 m of home's middle, all of kSnowLiftBeyondHome
+// from 1900 m (the world map's own home weight, world_map.glsl wm_height_land): the low country's hills (the shopping
+// centre's, the race track's: 80 - 110 m) are under it, home's ring of white mountains is as it was.
+constexpr float kSnowLiftBeyondHome = 60.0f;
+inline float snow_lift_beyond_home(float x, float z) { return kSnowLiftBeyondHome * smoothstep(1450.0f, 1900.0f, std::sqrt(x * x + z * z)); }
+
 // The dryness 0..1 of grass at height y where the snow starts at `line`; `wob` 0..1 the slow noise there,
 // `stream_d` the metres to the stream's line, `over_water` the height over the water's level.
 inline float alt_dry(float y, float line, float wob, float stream_d, float over_water) {
