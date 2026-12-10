@@ -7,15 +7,16 @@
 def shop_common(zone, x0, y0, x1, y1, open_side, floor, kind_lights='grid', aisle=0.0):
     """Every shop: its room, its ceiling lights, its lamps (light_in), the nav: a node at the door, a path inside
     (`aisle`: how far from the middle the shop's walk runs - the layouts keep it clear). A shop south of the galleria
-    has its car park window at its back: a partition 2.6 m high stands 1.6 m in from the glass - the window's display
-    before it, the shop's back wall behind it. Returns (middle x, door y, middle y, back y, front y)."""
+    has its car park window at its back: a WALL stands 1.6 m in from the glass, floor to ceiling (2026-12-10, agent
+    "mall3": it was a partition 2.6 m high - over it the shop looked out at trees and sky through the window's head) -
+    the window's display before it (inside()), the shop's back wall behind it.
+    Returns (middle x, door y, middle y, back y, front y)."""
     shop_room(x0, y0, x1, y1, floor, open_side, glass_side=('S' if open_side == 'N' else None))
     xm = (x0 + x1) / 2
     if open_side == 'N':
-        with part(zone):
-            pw = Mesh(); rbox(pw, (x0, y0 + 1.5, 0.0), (x1, y0 + 1.62, 2.6), 0.01, 1); put_at('wall_w@120', pw, 0.0, 0.0, FL)
-            cap = Mesh(); rbox(cap, (x0, y0 + 1.48, 2.6), (x1, y0 + 1.64, 2.64), 0.006, 1); put_at('bronze@80', cap, 0.0, 0.0, FL)
-        collide((x0, y0 + 1.5, 0), (x1, y0 + 1.62, FL + 2.64))
+        with part('s'):                                  # (the shell's: it carries the room's light at night, on both faces)
+            fN('wall_w', x0, x1, FL, SH_C, y0 + 1.62)
+        collide((x0, y0 + 1.5, 0), (x1, y0 + 1.62, SH_C))
         y0 = y0 + 1.62
     with part(zone):
         if kind_lights == 'grid': light_grid(x0 + 0.6, y0 + 0.6, x1 - 0.6, y1 - 0.6, SH_C - 0.001, 2.4, 2.6, 0.075)
@@ -25,17 +26,21 @@ def shop_common(zone, x0, y0, x1, y1, open_side, floor, kind_lights='grid', aisl
                 panel_light(xm - 2.4, yy - 0.3, xm + 2.4, yy + 0.3, SH_C - 0.001)
         # track lights along the side walls (accent on the walls' goods)
         for (xw, aim) in ((x0 + 1.0, -1), (x1 - 1.0, 1)):
-            box('steel_b@60', (xw - 0.02, y0 + 0.8, SH_C - 0.04), (xw + 0.02, y1 - 0.8, SH_C), bottom=True)
+            # (`lampcan`: the track and its cans are a self-lit black - place.pkg - so they are not in the ray-tracing
+            #  structure: each can threw a dark smudge on the wall beside it in the room lamp's light)
+            box('lampcan@60', (xw - 0.02, y0 + 0.8, SH_C - 0.04), (xw + 0.02, y1 - 0.8, SH_C), bottom=True)
             can, lit = t_track_spot()
             n = max(2, int((y1 - y0) / 1.6))
             for k in range(n):
                 yy = y0 + 0.8 + (y1 - y0 - 1.6) * (k + 0.5) / n
-                put_at('steel_b@40', can, xw, yy, SH_C - 0.04, -math.pi / 2 if aim < 0 else math.pi / 2)
+                put_at('lampcan@40', can, xw, yy, SH_C - 0.04, -math.pi / 2 if aim < 0 else math.pi / 2)
                 put_at('lamp_spot@60', lit, xw, yy, SH_C - 0.04, -math.pi / 2 if aim < 0 else math.pi / 2)
+    # THE ROOM'S LAMPS hang 1.3 m under the ceiling (2026-12-10, agent "mall3": at 0.5 m each made a burnt disc on the
+    # ceiling over it - the blotches - and a hard white glint on a polished floor under it)
     d = y1 - y0
     if d > 14:
-        for k in range(2): light_in(xm, y0 + d * (0.3 + 0.4 * k), SH_C - 0.5, 0.9)
-    else: light_in(xm, (y0 + y1) / 2, SH_C - 0.5, 0.9)
+        for k in range(2): light_in(xm, y0 + d * (0.3 + 0.4 * k), SH_C - 1.3, 0.9)
+    else: light_in(xm, (y0 + y1) / 2, SH_C - 1.3, 0.9)
     door_y = y1 - 0.7 if open_side == 'N' else y0 + 0.7
     mid_y = (y0 + y1) / 2
     sg = 1 if open_side == 'N' else -1
@@ -254,7 +259,8 @@ def shop_kids(zone, x0, y0, x1, y1, open_side):
         wall_shelves_y(zone, x, min(front - sg * 1.5, back + sg * 1.0), max(front - sg * 1.5, back + sg * 1.0), f, 'toys', 2.0, 5, 0.42, 'paint_y')
     for k in range(int((L - 8.0) / 3.0)):
         yy = front - sg * (5.0 + k * 3.0)
-        for gx in (xm - 2.5, xm + 2.5): gondola_at(gx, yy, 2.4, 'toys', 'toys', 1.5, 4)
+        # (three levels, not four: a toy box is 30 cm high and a shelf with 28 cm clear stayed empty - only the top one was filled)
+        for gx in (xm - 2.5, xm + 2.5): gondola_at(gx, yy, 2.4, 'toys', 'toys', 1.5, 3)
         browse(zone, xm + 2.2, yy - 1.0, xm + 2.5, yy, 0.9); browse(zone, xm - 2.2, yy + 1.0, xm - 2.5, yy, 0.9)
     with part(zone):
         tp, lg = t_table_rect(1.2, 0.8, 0.5)
@@ -303,7 +309,8 @@ def shop_home(zone, x0, y0, x1, y1, open_side):
 
 
 def shop_electronics(zone, x0, y0, x1, y1, open_side):
-    xm, dy, my, back, front = shop_common(zone, x0, y0, x1, y1, open_side, 'conc_pol', 'panels')
+    # (a honed concrete floor, not the polished one: the room lamp's mirror image was a burnt-out white blob on it)
+    xm, dy, my, back, front = shop_common(zone, x0, y0, x1, y1, open_side, 'conc_mat', 'panels')
     sg = 1 if open_side == 'N' else -1
     bf = 'N' if open_side == 'N' else 'S'
     L = abs(front - back)
@@ -648,12 +655,26 @@ def inside():
             else: shop_books(z, rx0, ry0, rx1, ry1, 'N', stationery=True)
         xm = (x0 + x1) / 2
         node(z + '_o', xm, 32.2); link(z + '_o', z + '_d'); link(z + '_o', nearest_c(xm))
-        with part(z):                                   # its window on the car park: a low plinth behind the glass, posters lit on the partition
+        # ITS WINDOW ON THE CAR PARK, DRESSED (2026-12-10, agent "mall3": from the plaza the windows were blank grey - a
+        # white partition with two small posters). A display box 1.5 m deep behind the glass: its back wall in the
+        # shop's own colour (the shell's, lit at night), three lit posters 1.3 m wide, a low oak plinth with the shop's
+        # GOODS on it (shelf lines: the game instances them - shop_goods.cpp) and stepped risers, the sport shop's mannequins.
+        with part('s'): fS('disp_' + pc, rx0, rx1, FL, SH_C, ry0 + 1.497)
+        with part(z):
             pl = Mesh(); rbox(pl, (rx0 + 0.6, ry0 + 0.15, 0.0), (rx1 - 0.6, ry0 + 1.3, 0.3), 0.02, 2); put_at('oak@90', pl, 0, 0, FL)
-            for (k, dx) in enumerate((-2.6, 2.6)):
-                poster_at('atlas_lit@90', xm + dx, ry0 + 1.488, FL + 0.55, 1.0, 'S', [1, 5, 2, 3, 2, 5][i] if k == 0 else [0, 4, 0, 3, 2, 5][i])
-            if t in ('sport',):
+            for (k, dx) in enumerate((-3.6, 0.0, 3.6)):
+                poster_at('atlas_lit@150', xm + dx, ry0 + 1.488, FL + 0.75, 1.3, 'S', ([1, 5, 2, 3, 2, 5][i], [0, 4, 1, 3, 2, 5][i], [0, 5, 0, 3, 2, 5][i])[k])
+            kind = {'shoes': 'shoes', 'books': 'covers', 'sport': 'folds', 'optic': 'glasses', 'kids': 'toys', 'stationery': 'stationery'}[t]
+            for (xa, xb) in ((rx0 + 0.9, xm - 2.2), (xm + 2.2, rx1 - 0.9)):
+                shelf(kind, (xa, ry0 + 0.22, FL + 0.3), (xb, ry0 + 0.22, FL + 0.3), (0, -1), 0.45, 0.5)
+                rs = Mesh(); rbox(rs, (xa, ry0 + 0.72, 0.3), (xb, ry0 + 1.25, 0.62), 0.015, 2); put_at('oak_l@90', rs, 0, 0, FL)
+                shelf(kind, (xa, ry0 + 0.74, FL + 0.62), (xb, ry0 + 0.74, FL + 0.62), (0, -1), 0.45, 0.5)
+            if t in ('sport', 'shoes', 'kids'):
                 for dx in (-0.9, 0.9): mannequin_at(xm + dx, ry0 + 0.75, -math.pi / 2, ['fab_s', 'fab_a'][int(dx > 0)], int(dx > 0), 0.3)
+            else:
+                cube = Mesh(); rbox(cube, (-0.35, -0.35, 0.3), (0.35, 0.35, 0.95), 0.02, 2)
+                for dx in (-0.9, 0.9): put_at('marble@90', cube, xm + dx, ry0 + 0.75, FL)
+                for dx in (-0.9, 0.9): shelf(kind, (xm + dx - 0.3, ry0 + 0.5, FL + 0.95), (xm + dx + 0.3, ry0 + 0.5, FL + 0.95), (0, -1), 0.5, 0.5)
         collide((rx0 + 0.6, ry0 + 0.15, 0), (rx1 - 0.6, ry0 + 1.3, FL + 0.3))
     for i, (x0, x1) in enumerate(UNITS_N):
         n, pc, sg = NAMES_N[i]

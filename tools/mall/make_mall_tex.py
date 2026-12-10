@@ -300,10 +300,13 @@ def slats():
     mean = lin(oak.reshape(-1, 3)).mean(0)
     # the gap: the walnut backing (place.pkg: walnut's tint over oak_l's, which the panel's material carries) in the
     # slats' shade
-    gap = srgb(mean * np.array([0.46 / 1.10, 0.33 / 1.02, 0.23 / 0.88]) * 0.45).astype(np.float32)
+    gap = srgb(mean * np.array([0.46 / 1.10, 0.33 / 1.02, 0.23 / 0.88]) * 0.60).astype(np.float32)      # (0.45 until 2026-12-10)
     r = np.random.RandomState(11)
     X0, Y0 = 2048, 3712
-    P, SW, VP = 64, 28, 128                             # a slat and its gap, the slat, the grain's period up the wall (1.2 m)
+    # (2026-12-10, agent "mall3": the slat 28 -> 40 of 64 pixels. Face-on the gap was 56 % of the picture and the walls read
+    #  darker and browner than the slats they replaced - real slats hide their gaps at any angle but square on. The slat's
+    #  28 pixels of board are stretched to 40; the atrium's near slats are as wide: mall_inside.py atrium.)
+    P, SW, VP = 64, 40, 128                             # a slat and its gap, the slat, the grain's period up the wall (1.2 m)
     C[Y0:A, X0:A] = gap
     HM[Y0:A, X0:A] = 0.34
     strips = []
@@ -315,14 +318,15 @@ def slats():
         i0 = np.floor(xs).astype(int) % 135; i1 = (i0 + 1) % 135; t = (xs - np.floor(xs))[None, :, None]
         band = band[:, i0] * (1 - t) + band[:, i1] * t                              # -> 28 x 128, periodic
         st = np.transpose(band, (1, 0, 2)) * (0.93 + 0.14 * r.rand())               # upright: 128 x 28; a tone per slat
+        st = st[:, (np.arange(SW) * 28 // SW)]                                      # ... x SW
         st[:, 0] *= 0.72; st[:, -1] *= 0.72; st[:, 1] *= 0.9; st[:, -2] *= 0.9      # the eased edges
         strips.append(st.astype(np.float32))
     hp = np.full(SW, 0.66, np.float32); hp[0] = hp[-1] = 0.45; hp[1] = hp[-2] = 0.58
     rows = (np.arange(Y0, A) - M.SLATS[1]) % VP
     for x in range(X0, A, P):
         k = ((x - M.SLATS[0]) // P) % M.SLAT_N
-        C[Y0:A, x + 18:x + 18 + SW] = strips[k][rows]
-        HM[Y0:A, x + 18:x + 18 + SW] = hp[None, :]
+        C[Y0:A, x + 12:x + 12 + SW] = strips[k][rows]
+        HM[Y0:A, x + 12:x + 12 + SW] = hp[None, :]
 
 
 def atlas():

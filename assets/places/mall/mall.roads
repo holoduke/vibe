@@ -21,6 +21,8 @@ road main
 # THE EAST ENTRANCE, toward Shoreside: 7 m of asphalt square off the south highway's west side just south of the
 # interchange (under the flyover of the ramp from the coast road), level and nearly straight to the car park's east
 # edge, in line with the road before the centre's front.
+# (2026-12-10, agent "mall3": one via at 1468 1674.6 took the road 7 m south within 16 m of its square-off - a wiggle
+# right after the mouth. Two vias further on: one even diagonal of 40 m, eased into the gate.)
 road east
   from south
   width 7
@@ -28,7 +30,8 @@ road east
   mouth 6
   leave 1503 1669
   square 7 20
-  via 1468 1674.6
+  via 1462 1671.6
+  via 1444 1674.3
   arrive 1428 70.56 1675.1
   ease 3 9
   end 160

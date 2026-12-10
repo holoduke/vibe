@@ -9820,7 +9820,9 @@ from the origin (1350, 70.5, 1685); yaw as everywhere, forward = (sin, ., -cos))
 `mark signal <x> <y> <z> <yaw> <name>` (a pole's foot; yaw: the way the traffic it faces drives, for `:walk` the way
 across), `mark stopline <x> <y> <z> <yaw> <width> <name>` (its middle, the way the traffic drives),
 `mark crossing <x> <y> <z> <yaw> <metres across the road> <width> <name>` (its middle, the way one walks),
-`mark busstop <x> <y> <z> <yaw> <name>` (the kerb's middle, the way the bus drives). The airfield's two zebras (the
+`mark busstop <x> <y> <z> <yaw> <name>` (the kerb's middle, the way the bus drives). Since the third round (below): a
+`mark crossing` with an island in its middle ends in the word `refuge`, a signal's yaw is the way the traffic it controls
+drives for every pole, and `<junction>:far` is a pole on the public road's far verge. The airfield's two zebras (the
 only other crossings in the world: painted in its model, on its own paving) have `mark crossing` lines in
 `airfield.col` in the same form.
 
@@ -9849,6 +9851,7 @@ cross the road when possible."
   way to the ring), and per half aisle a lane in and a lane out 1.4 m either side of its middle (`mall-aisle-w1-in` ..).
   **The model's aisles are closed at both ends by kerbed islands** (the middle ones carry trees): a half aisle is
   entered and left over its OUTER end island - cars drive over 2 m of kerb and mulch there. Open item for the model.
+  (Done the same day, agent "mall3": every aisle is open at both ends - "Kestrel Court, third round" below.)
 - `Bay::aisle_out`: the lane a car backs out on to when it is not the one it came by (a dead-end aisle). `Bay::via_aisle`:
   a walk of its own, reached along the aisle. The west half's drivers walk the marked walkway (its zebras over every
   aisle), the east half's the middle lane to the crossing before the doors.
@@ -9932,11 +9935,61 @@ car park and the bus stop; pictures `build/trshot/cross1_v_*.png` .. `cross3_v_*
 - NOT seen in the game: a bus's riders on their way to the doors (nobody had ridden to the centre's stop within a
   run; the test `[bus][crossing]` walks them over a zebra and back), a walker at the junctions' zebras (nobody's way
   leads over them yet), the protected turn at the east junction, a LAN client.
+- (Third round, below: the aisles are open, the far verges have a `:far` mark each, the signal marks' yaw is the traffic's.)
 - Open: the car park's aisles need openings at their ends in the model (cars drive over the end islands' kerbs);
   the walkers of the east half cross the middle islands' ends by a tree; a pole of each junction's far way stands on
   the near side's corner, its mast arm away from the road (no mark on the far verge: slip lanes there); the lights'
   `next` phase is not sent to a client, which shows amber where the host keeps a way green into the next phase; the
   commuters' plan lines call every destination "tower".
+
+### Kestrel Court, third round: open aisles, refuges, the signs and windows, the lamps (2026-12-10, agents "mall3", "mall4")
+
+Data only - `tools/mall/*.py`, `place.pkg`, `mall.roads` and what they make (`mall.mesh`, `mall_in*.mesh`,
+`mall_far.mesh`, `mall.col`, `mall.shelf`, the atlas), `mall.navtiles` (`vibe_navbake`) and `assets/world/home.roadnet`
+(`vibe_roadbake`; `[roadbake]` passes). No engine code, no protocol change.
+
+**For the traffic** (marks and bays in `mall.col`, plot frame as above):
+- *The aisles are open at both ends.* The islands between the rows end square with the bays (`island(.., ends=False)`)
+  and every block of bays ends in a CAP (`make_mall.py cap_island`): a kerbed island as long as the rows it ends, 2 m
+  out from the last bay, its two outer corners rounded to 1.5 m. Nothing stands across an aisle's mouth on the ring
+  road's legs or on the middle lane; the caps by the middle lane carry a tree, those by the ring road none.
+- *Bays*: the 278 places as before; each car stands 15 cm back from the bay's middle toward the aisle (the longest
+  car is 5.3 m in a 5 m bay: centred, its nose stood in the island's kerb). The row islands' trees stand ON BAY LINES
+  (bays 2, 9, 16, 23 of a half on the lamp islands, 6 and 17 on the others) - never before a car's nose. The visitors'
+  rule (`mall_park.h`) is untouched and still matches the bays' x (`kBay0` 6.78, pitch 2.56).
+- *Signals*: every `mark signal` yaw is the way the traffic its head controls drives (`<j>:out` was the way in). At
+  both junctions the corner pole UPSTREAM of the mouth on the side road's side is the near way's, the other corner's
+  the far way's, and `<j>:far` is a new pole on the public road's far verge 19 m upstream of the mouth for the far way
+  (`mall_roads.py junction_poles`): `main:far` 5.95 m from the coast road's centre line (the deck of the ramp from the
+  south highway is 45 cm beyond), `east:far` 9.2 m from the south highway's (beyond the slip lane).
+- *Refuges*: `mark crossing .. refuge` (`engine/place_marks.h` reads it) on three zebras, each with a kerbed island
+  1.2 m wide (main gate 1.6 m) either side of the zebra, the zebra at the road's level between them, a yellow tactile
+  strip in the gap and a keep-right post at the outer nose: the bus stop's 16.6 m over the coast road (islands 4.6 m
+  long, the stop lines shortened to end 0.8 m from the middle), `main` by the coast road (11 m: an island from 3 m
+  before the zebra - a turn in from the coast road is over by then - and one 4 m beyond, past the way out's stop line,
+  which ends 0.8 m from the middle), `main:gate` (the splitter island now has a nose beyond the zebra). The lay-bys'
+  kerbs at the bus stop zebra are still the road system's (a wedge of kerb stone ramps up to them). The navmesh was baked again (`vibe_navbake` lays a floor along every crossing).
+- *The pavements' kerbs* stand 35 cm inside the road's nominal edge (`KERB_IN`): the ground's asphalt ends in a strip
+  of edge dust short of its width, and with the kerb outside it a strip of verge showed between.
+- *The east road* (`mall.roads`): the via 7 m south 16 m after the square-off (the wiggle) is two vias making one even
+  diagonal of 40 m into the gate.
+
+**Seen from outside**: KESTREL COURT stands on a dark fascia on the glass porch's front edge (it was on the sign wall
+6 m behind, where the porch's head bar and roof edge cut across the letters); the two shop signs next to the porch end
+3.5 m short of it (the glass box stood before them); the anchor stores' window band has a dark reveal and lit posters
+behind the glass; each shop's car park window is a 1.5 m display box (back wall in the shop's colour, lit at night,
+three posters, a plinth and risers with the shop's goods, mannequins or plinths); the car park asphalt 0.78 -> 0.86
+(it read darker than the roads at both gates).
+
+**Inside**: the shops' back is a full-height wall 1.62 m in from the car park glass (the 2.6 m partition let the trees
+and sky show over it); the toy shop's gondolas have three levels (a toy box did not fit the fourth's 28 cm); track
+lights and their cans are `lampcan`, a self-lit black - not in the ray-tracing structure, so no dark smudge beside
+each can; the room lamps hang 1.3 m under the ceiling (0.5 m burnt a disc on the ceiling over each); the electronics
+shop's floor is honed concrete `conc_mat` (the polished one mirrored its lamp as a white blob); the shop fronts' frames
+and jambs are `bronze_p`, a satin paint (the brushed metal streaked every spot into a white flare at night); the
+atrium's six floor spots are 9.0 at 5 / 10 degrees, each over a round INLAY of lighter granite 2.6 m across in a
+bronze ring (`granite_l`) - the pool lies on the stone that takes it; the slat picture's slat is 40 of 64 pixels (was
+28) and the near slats 6.8 cm of 11.
 
 ## Places as data: the place package format (2026-12-09, agent "pkg")
 

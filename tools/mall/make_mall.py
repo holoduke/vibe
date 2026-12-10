@@ -198,22 +198,66 @@ BAY_W, BAY_L = 2.56, 5.0
 HALF = ((-69.5, -5.5), (5.5, 69.5))
 
 
-def island(x0, y0, x1, y1, trees=0, lamp=None, gap=None):
+def island(x0, y0, x1, y1, trees=0, lamp=None, gap=None, ends=True):
     """A kerbed island with mulch and trees; `lamp`: x positions of lamp masts; `gap`: (xa, xb) left open across it (a
-    walkway goes through: two islands, the trees keep their places but for one that would stand in it)."""
+    walkway goes through: two islands, the trees keep their places but for one that would stand in it). trees: how many,
+    spread evenly - or their x themselves (a row island's trees stand ON A BAY LINE, between two cars, never before a
+    car's nose). ends=False: no kerb across its two ends (a rounded cap goes on there: cap_island)."""
     for (xa, xb) in (((x0, gap[0]), (gap[1], x1)) if gap and x0 < gap[0] and gap[1] < x1 else ((x0, x1),)):
-        with upto(1): fU('green', xa + 0.15, y0 + 0.15, xb - 0.15, y1 - 0.15, 0.17)
-        for (a, b) in (((xa, y0), (xb, y0 + 0.15)), ((xa, y1 - 0.15), (xb, y1)), ((xa, y0), (xa + 0.15, y1)), ((xb - 0.15, y0), (xb, y1))):
-            box('kerb@220', (a[0], a[1], TOP - 0.02), (b[0], b[1], 0.20))
+        ea, eb = ends or xa != x0, ends or xb != x1
+        with upto(1): fU('green', xa + (0.15 if ea else 0.0), y0 + 0.15, xb - (0.15 if eb else 0.0), y1 - 0.15, 0.17)
+        for (a, b, on) in (((xa, y0), (xb, y0 + 0.15), True), ((xa, y1 - 0.15), (xb, y1), True), ((xa, y0), (xa + 0.15, y1), ea), ((xb - 0.15, y0), (xb, y1), eb)):
+            if on: box('kerb@220', (a[0], a[1], TOP - 0.02), (b[0], b[1], 0.20))
         collide((xa, y0, -0.3), (xb, y1, 0.20))
     long_x = (x1 - x0) > (y1 - y0)
-    for k in range(trees):
-        t = (k + 0.5) / trees
+    spots = list(trees) if isinstance(trees, (list, tuple)) else None
+    for k in range(len(spots) if spots is not None else trees):
+        t = (k + 0.5) / (trees if spots is None else 1)
         px, py = (x0 + (x1 - x0) * t, (y0 + y1) / 2) if long_x else ((x0 + x1) / 2, y0 + (y1 - y0) * t)
+        if spots is not None: px, py = spots[k], (y0 + y1) / 2
         if gap and gap[0] - 1.2 < px < gap[1] + 1.2: continue
         plant('tree', px, py, 0.17, 4.6 + 1.6 * RNG.random())
         collide((px - 0.12, py - 0.12, 0), (px + 0.12, py + 0.12, 2.2))
     for lx in (lamp or ()): lamp_mast(lx, (y0 + y1) / 2)
+
+
+def cap_island(xin, xout, y0, y1, r=1.5, tree=False):
+    """THE END OF A BLOCK OF BAYS (2026-12-10, agent "mall3"; the traffic's finding: the aisles were closed at both ends
+    by an island across them, and cars drove over 2 m of kerb and mulch). A kerbed island only as long as the bays it
+    ends - one row, or two nose to nose with their row island between - from the bays' side `xin` out to `xout`, its two
+    outer corners rounded to r metres: the kerb a car turns round from the ring road (or the middle lane) into the
+    aisle, which is OPEN. tree: one in its middle."""
+    sg = 1.0 if xout > xin else -1.0
+    n = 6
+    arc0 = [(xout - sg * r + sg * r * math.sin(0.5 * math.pi * k / n), y0 + r - r * math.cos(0.5 * math.pi * k / n)) for k in range(n + 1)]
+    arc1 = [(xout - sg * r + sg * r * math.cos(0.5 * math.pi * k / n), y1 - r + r * math.sin(0.5 * math.pi * k / n)) for k in range(n + 1)]
+    out = [(xin, y0)] + arc0 + arc1 + [(xin, y1)]
+    cx, cy = (xin + xout) / 2, (y0 + y1) / 2
+    def inner(p):                                    # (15 cm in from the outline: toward the middle, more along the long side)
+        dx, dy = cx - p[0], cy - p[1]
+        return (p[0] + 0.15 * (1 if dx > 0 else -1) * min(1.0, abs(dx) / 0.5), p[1] + 0.15 * (1 if dy > 0 else -1) * min(1.0, abs(dy) / 0.5))
+    inn = [inner(p) for p in out]
+    def up(g, a, b, c, z):
+        if (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]) > 0: tri(g, (a[0], a[1], z), (b[0], b[1], z), (c[0], c[1], z))
+        else: tri(g, (a[0], a[1], z), (c[0], c[1], z), (b[0], b[1], z))
+    with upto(1):
+        for i in range(len(inn) - 1): up('green', (cx, cy), inn[i], inn[i + 1], 0.17)
+        up('green', (cx, cy), inn[-1], inn[0], 0.17)
+    m = len(out)
+    for i in range(m):
+        a, b, ia, ib = out[i], out[(i + 1) % m], inn[i], inn[(i + 1) % m]
+        up('kerb@220', a, b, ib, 0.20); up('kerb@220', a, ib, ia, 0.20)
+        q = [(a[0], a[1], TOP - 0.02), (b[0], b[1], TOP - 0.02), (b[0], b[1], 0.20), (a[0], a[1], 0.20)]
+        nrm = (Vector(q[1]) - Vector(q[0])).cross(Vector(q[2]) - Vector(q[0]))
+        if nrm.x * ((a[0] + b[0]) / 2 - cx) + nrm.y * ((a[1] + b[1]) / 2 - cy) >= 0: quad('kerb@220', *q)
+        else: quad('kerb@220', q[3], q[2], q[1], q[0])
+    lo, hi = min(xin, xout - sg * r), max(xin, xout - sg * r)
+    collide((lo, y0, -0.3), (hi, y1, 0.20))
+    collide((min(xout - sg * r, xout), y0 + r, -0.3), (max(xout - sg * r, xout), y1 - r, 0.20))
+    collide((min(xout - sg * r, xout - sg * 0.45), y0 + 0.45, -0.3), (max(xout - sg * r, xout - sg * 0.45), y1 - 0.45, 0.20))
+    if tree:
+        plant('tree', cx, cy, 0.17, 4.6 + 1.6 * RNG.random())
+        collide((cx - 0.12, cy - 0.12, 0), (cx + 0.12, cy + 0.12, 2.2))
 
 
 def lamp_mast(x, y, h=9.0):
@@ -272,13 +316,16 @@ def car_park():
     fN('kerb@220', BX0 - 2.5, BX0, TOP - 0.02, FL, BY1); fN('kerb@220', BX1, BX1 + 2.5, TOP - 0.02, FL, BY1)
     rec(PAD, BX0 - 2.5, BY0 - 15.0, BX1 + 2.5, BY1, FL)
     # the islands between the rows, with trees and the lamp masts
+    # (their trees on bay lines - between two cars - clear of the masts on lines 5 and 20 and of the walkway)
     for k, (y0, y1) in enumerate(ISL_Y):
         for (x0, x1) in HALF:
             lamps = [x0 + (x1 - x0) * t for t in (0.2, 0.8)] if k in (1, 2) else [x0 + (x1 - x0) * 0.5] if k == 0 else []
-            island(x0 - 2.0 if x0 < 0 else x0 - 2.0, y0, x1 + 2.0, y1, trees=4 if k in (1, 2) else 2, lamp=lamps, gap=WALK)
-    # the islands at the rows' ends
-    for (ya, yb) in ((-72.0, -55.5), (-52.75, -36.25), (-33.5, -17.0)):
-        for (xa, xb) in ((-71.5, -69.5), (-5.5, -3.5), (3.5, 5.5), (69.5, 71.5)): island(xa, ya + 0.6, xb, yb - 0.6, trees=1 if abs(xa) < 10 else 0)
+            island(x0, y0, x1, y1, trees=[x0 + j * BAY_W for j in ((2, 9, 16, 23) if k in (1, 2) else (6, 17))], lamp=lamps, gap=WALK, ends=False)
+    # THE BLOCKS' ENDS: a rounded cap at each end of every block of bays (the single rows by the ring road and by the
+    # front road with their island, the double rows with theirs) - and every aisle open at both ends, onto the ring
+    # road's legs and onto the middle lane (cap_island). The caps by the middle lane carry a tree.
+    for (ya, yb) in ((-74.0, -67.0), (-60.5, -47.75), (-41.25, -28.5), (-22.0, -14.0)):
+        for (xin, xout) in ((-69.5, -71.5), (-5.5, -3.5), (5.5, 3.5), (69.5, 71.5)): cap_island(xin, xout, ya, yb, tree=abs(xin) < 10)
     # the beds along the building's sides
     for (xa, xb) in ((BX0 - 9.5, BX0 - 2.5), (BX1 + 2.5, BX1 + 9.5)): island(xa, BY0 - (10.5 if xa < 0 else 13.0), xb, BY1 - 6.0, trees=4)
     # ... and the plaza runs on east to the ring road, where the east gate's crossing lands (2026-12-10: mall_roads.py park_walks)
@@ -306,7 +353,9 @@ def car_park():
                     if ri == 5 and abs(x0 + (k + 0.5) * BAY_W) < 14:
                         fU('line_b@150', x0 + k * BAY_W + 0.3, y0 + 0.4, x0 + (k + 1) * BAY_W - 0.3, y0 + BAY_L - 0.4, TOP + 0.010)
                     toward = ri / 5.0
-                    if LOD == 0: BAYS.append((x0 + (k + 0.5) * BAY_W, y0 + BAY_L / 2, nose, toward))
+                    # (a car stands 15 cm back from the bay's middle, toward the aisle: the longest of the game's cars is
+                    #  5.3 m in a bay of 5 - centred, its nose stood in the island's kerb and planting; 2026-12-10, "mall4")
+                    if LOD == 0: BAYS.append((x0 + (k + 0.5) * BAY_W, y0 + BAY_L / 2 - nose * 0.15, nose, toward))
                     k += 1
         # arrows in the aisles, a crossing to the doors, stop lines
         for ya in (-66.25, -47.0, -27.75):
@@ -425,7 +474,7 @@ def outside():
         box('clad', (BX0, BY0, 0), (BX1, BY1, P), top=False); fU('roof', BX0, BY0, BX1, BY1, P)
         fS('win_lit', -44, -9, 0.6, 3.8, BY0 - 0.05); fS('win_lit', 9, 44, 0.6, 3.8, BY0 - 0.05)
         box('win_lit', (-9, BY0 - 6, 0), (9, BY0, 9.5)); box('clad_d', (-11, BY0, 8.6), (11, BY0 + 1.2, 14.0))
-        fS('sign_w', -8.5, 8.5, 10.9, 12.9, BY0 - 0.05)
+        box('clad_d', (-9.15, BY0 - 6.2, 9.5), (9.15, BY0 - 5.5, 12.5)); fS('sign_w', -8.0, 8.0, 10.3, 11.8, BY0 - 6.25)
         box('clad_d', (BX0, BY0 - 4.2, 4.0), (-9, BY0, 4.5), bottom=True); box('clad_d', (9, BY0 - 4.2, 4.0), (BX1, BY0, 4.5), bottom=True)
         box('win_lit', (-42, 31, P), (42, 39, P + 1.8)); box('win_lit', (-5, 13, P), (5, 28, P + 2.2))
     # ---- the roof (near and mid)
@@ -520,7 +569,14 @@ def outside():
         collide((x0, BY0, 0), (x1, BY0 + 0.4, P))
         with upto(1): fS('panel_k', x0 + 1.0, x1 - 1.0, 5.0, 7.4, BY0 - 0.06)
         with upto(1): text(g, name, 1.15, ((x0 + x1) / 2, BY0 - 0.08, 5.75), 'S', 0.04, 0.82 if len(name) > 13 else 0.92)
-        glazing(x0 + 2.0, x1 - 2.0, BY0 - 0.04, 0.7, 3.6, 'S', bays=4, col=False, backed=True)
+        # (2026-12-10, agent "mall3": the band of windows was glass over a blank lit quad - grey by day. Behind each pane now
+        #  a dark reveal and a lit poster, as a store's window bills.)
+        glazing(x0 + 2.0, x1 - 2.0, BY0 - 0.04, 0.7, 3.6, 'S', bays=4, col=False, backed=False)
+        fS('panel_k', x0 + 2.0, x1 - 2.0, 0.7, 3.6, BY0 - 0.012)
+        if LOD == 0:
+            for k in range(4):
+                xc = x0 + 2.0 + (x1 - x0 - 4.0) * (k + 0.5) / 4
+                picture_face('atlas_lit@150', xc, BY0 - 0.02, 0.9, 1.7, 2.55, 'S', MA.POSTER[((0, 5, 4, 1) if x0 < 0 else (0, 3, 1, 5))[k]], 0.0)
         box('brick@200', (x0 - 0.0, BY0 - 0.2, 0), (x0 + 0.6, BY0, P)); box('brick@200', (x1 - 0.6, BY0 - 0.2, 0), (x1, BY0, P))
     # the shops' windows on the car park, a sign band over the canopy
     for i, (x0, x1) in enumerate(UNITS_S):
@@ -528,11 +584,17 @@ def outside():
         with upto(1): fS('brick', x0, x1, 0, 0.6, BY0)
         glazing(x0 + 0.3, x1 - 0.3, BY0 + 0.1, 0.6, 3.8, 'S', bays=4)
         box('brick@200', (x0 - 0.3, BY0 - 0.15, 0), (x0 + 0.3, BY0 + 0.2, 4.0)); box('brick@200', (x1 - 0.3, BY0 - 0.15, 0), (x1 + 0.3, BY0 + 0.2, 4.0))
+        # (the two signs next to the porch end 3.5 m short of it: the glass box, 6 m proud of the front, stood before their
+        #  ends from anywhere on the plaza - and its side wall went through the panel itself)
+        pa, pb = x0 + 0.5, x1 - 0.5
+        if x1 == -8: pb = -12.0
+        if x0 == 8: pa = 12.0
         with upto(1):
             fS('clad', x0, x1, 3.8, P, BY0)
-            fS('panel_' + pc, x0 + 0.5, x1 - 0.5, 4.7, 6.3, BY0 - 0.05)
-        text(sg, name, 0.85, ((x0 + x1) / 2, BY0 - 0.07, 5.15), 'S', 0.03, 0.9 if len(name) < 12 else 0.78)
-        with only(1): fS(sg, (x0 + x1) / 2 - 3.2, (x0 + x1) / 2 + 3.2, 5.25, 5.75, BY0 - 0.07)
+            fS('panel_' + pc, pa, pb, 4.7, 6.3, BY0 - 0.05)
+        narrow = (pb - pa) < 9.0
+        text(sg, name, 0.85 if not narrow else 0.72, ((pa + pb) / 2, BY0 - 0.07, 5.15 if not narrow else 5.22), 'S', 0.03, 0.9 if len(name) < 12 else 0.78)
+        with only(1): fS(sg, (pa + pb) / 2 - 2.8, (pa + pb) / 2 + 2.8, 5.25, 5.75, BY0 - 0.07)
         collide((x0, BY0, 0), (x1, BY0 + 0.3, P))
     # the canopy along the front: a slab on steel posts, lights under it
     for (x0, x1) in ((BX0, -9.5), (9.5, BX1)):
@@ -560,8 +622,14 @@ def outside():
         box('panel_k', (-3.2, PY0 - 0.25, 3.0), (3.2, PY0 + 0.1, 3.7), bottom=True)
         # the sign wall
         box('clad_d', (-11, BY0, 8.6), (11, BY0 + 1.2, 14.0)); fS('clad_d', -9, 9, PH + 0.6, 8.7, BY0)
-        text('sign_w', 'KESTREL COURT', 2.0, (0, BY0 - 0.05, 11.1), 'S', 0.06)
-        fS('sign_o', -8.6, 8.6, 10.55, 10.7, BY0 - 0.04); fS('sign_o', -8.6, 8.6, 13.25, 13.4, BY0 - 0.04)
+        # THE NAME STANDS ON THE PORCH'S HEAD (2026-12-10, agent "mall3"). It was on the sign wall 6 m behind the glass
+        # box: from the plaza and the car park the box's head bar and roof edge lay across the letters. A dark fascia on
+        # the box's front edge now, carried by its corner posts, the letters and their two bars on it - nothing stands
+        # before it. The wall behind is its plain backdrop.
+        box('clad_d', (-9.15, PY0 - 0.2, PH + 0.15), (9.15, PY0 + 0.5, PH + 3.0), bottom=True)
+        for sx in (-9, 9): box('frame', (sx - 0.15, PY0 - 0.15, PH + 0.1), (sx + 0.15, PY0 + 0.15, PH + 0.15))
+        text('sign_w', 'KESTREL COURT', 1.8, (0, PY0 - 0.21, PH + 0.95), 'S', 0.06)
+        fS('sign_o', -8.6, 8.6, PH + 0.42, PH + 0.55, PY0 - 0.21); fS('sign_o', -8.6, 8.6, PH + 2.6, PH + 2.73, PY0 - 0.21)
     text('sign_w@150', 'ENTRANCE', 0.42, (0, PY0 - 0.27, 3.16), 'S', 0.02)
 
     # the doors stand open: two glass leaves slid aside

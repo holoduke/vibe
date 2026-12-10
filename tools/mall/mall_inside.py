@@ -575,11 +575,11 @@ def pendant(x, y, z, r=0.22, drop=1.2):
 
 def track(x0, x1, y, z, n, aim=1):
     """A ceiling track along x with n spots aimed toward `aim` (+1: +y, -1: -y)."""
-    box('steel_b@60', (x0, y - 0.02, z - 0.04), (x1, y + 0.02, z), bottom=True)
+    box('lampcan@60', (x0, y - 0.02, z - 0.04), (x1, y + 0.02, z), bottom=True)
     can, lit = t_track_spot()
     for k in range(n):
         x = x0 + (x1 - x0) * (k + 0.5) / n
-        put_at('steel_b@40', can, x, y, z - 0.04, 0.0 if aim < 0 else math.pi)
+        put_at('lampcan@40', can, x, y, z - 0.04, 0.0 if aim < 0 else math.pi)
         put_at('lamp_spot@60', lit, x, y, z - 0.04, 0.0 if aim < 0 else math.pi)
 
 
@@ -902,7 +902,7 @@ def atrium():
             with part('ias%s%d' % (f, k0 // per)):
                 for i in range(k0, k0 + n):
                     y = BY0 + 0.6 + i * 0.11
-                    box('oak_l@%g' % SLAT_NEAR, (min(x + sg * 0.02, x + sg * 0.08), y - 0.024, FL + 0.25), (max(x + sg * 0.02, x + sg * 0.08), y + 0.024, HALL_C - 0.05))
+                    box('oak_l@%g' % SLAT_NEAR, (min(x + sg * 0.02, x + sg * 0.08), y - 0.034, FL + 0.25), (max(x + sg * 0.02, x + sg * 0.08), y + 0.034, HALL_C - 0.05))      # (6.8 of 11 cm: the picture's 40 of 64)
                 slat_panel('oak_slat@-%g' % SLAT_NEAR, f, x + sg * 0.077, BY0 + 0.6 + k0 * 0.11, 0.11, n, FL + 0.25, HALL_C - 0.05)
         with part('ia'):
             (fE if f == 'E' else fW)('lamp_cove@120', BY0 + 0.6, CY0 - 0.6, FL + 0.08, FL + 0.16, x + sg * 0.03)
@@ -957,8 +957,19 @@ def atrium():
     light_in(fx, fy - 2.5, 9.6, 0.9)
     for (sx, sy, k) in ((-6.2, fy - 3.5, 2.0), (6.2, fy - 3.5, 2.0), (0.0, fy + 5.8, 1.6)):
         light_in(sx, sy, HALL_C - 0.05, k, (fx - sx, fy - sy, FL + 2.4 - (HALL_C - 0.05), 8, 14))
-    for (sx, sy, tip) in ((-3.0, 11.0, 0.0), (3.0, 11.0, 0.0), (-7.0, 17.0, 0.16), (7.0, 17.0, -0.16), (-7.0, 23.0, 0.16), (7.0, 23.0, -0.16)):
-        light_in(sx, sy, HALL_C - 0.05, 6.0, (tip, 0.0, -1.0, 6, 12))
+    # THE POOLS OF LIGHT ARE DRAWN IN THE FLOOR (2026-12-10, agent "mall3"; twice found: the granite, linear 0.02, is too
+    # dark for a pool to show at the night exposure). Under each floor spot a round INLAY of a lighter honed granite,
+    # 2.6 m across, in a ring of bronze - the stone that takes the light lies where the light falls, as a designer
+    # would set it - and the spots narrower and stronger (5 / 10 degrees, 9.0): the pool fills its inlay and ends with it.
+    # The two by the doors moved 1.4 m toward them, off the cafe's first table.
+    for (sx, sy, tip) in ((-2.6, 9.6, 0.0), (2.6, 9.6, 0.0), (-7.0, 17.0, 0.16), (7.0, 17.0, -0.16), (-7.0, 23.0, 0.16), (7.0, 23.0, -0.16)):
+        light_in(sx, sy, HALL_C - 0.05, 9.0, (tip, 0.0, -1.0, 5, 10))
+        px, r, n = sx + tip * (HALL_C - 0.05 - FL), 1.3, 40
+        for k in range(n):
+            a0, a1 = TAU * k / n, TAU * (k + 1) / n
+            c0, s0, c1, s1 = math.cos(a0), math.sin(a0), math.cos(a1), math.sin(a1)
+            tri('granite_l', (px, sy, FL + 0.005), (px + r * c0, sy + r * s0, FL + 0.005), (px + r * c1, sy + r * s1, FL + 0.005))
+            quad('bronze_p', (px + r * c0, sy + r * s0, FL + 0.006), (px + (r + 0.05) * c0, sy + (r + 0.05) * s0, FL + 0.006), (px + (r + 0.05) * c1, sy + (r + 0.05) * s1, FL + 0.006), (px + r * c1, sy + r * s1, FL + 0.006))
 
 
 def concourse_furniture():
@@ -1010,17 +1021,19 @@ def shop_front(x0, x1, y, face, name, pc, sg, zone):
         n = max(1, int(round((b - a) / 2.4)))
         for k in range(n + 1):
             xx = a + (b - a) * k / n
-            box('bronze@150', (xx - 0.03, y - 0.05, FL), (xx + 0.03, y + 0.05, SHOP_H))
-        box('bronze@150', (a, y - 0.05, FL), (b, y + 0.05, FL + 0.1)); box('bronze@150', (a, y - 0.05, SHOP_H - 0.08), (b, y + 0.05, SHOP_H), bottom=True)
-    for xx in (xm - 1.6, xm + 1.6): box('bronze@150', (xx - 0.05, y - 0.08, FL), (xx + 0.05, y + 0.08, SHOP_H))
+            box('bronze_p@150', (xx - 0.03, y - 0.05, FL), (xx + 0.03, y + 0.05, SHOP_H))
+        box('bronze_p@150', (a, y - 0.05, FL), (b, y + 0.05, FL + 0.1)); box('bronze_p@150', (a, y - 0.05, SHOP_H - 0.08), (b, y + 0.05, SHOP_H), bottom=True)
+    # (`bronze_p`, a satin bronze PAINT - place.pkg: the door jambs and mullions were the brushed metal finish, whose
+    #  streak of every spot across the walk made them flare white from top to bottom at night; 2026-12-10, agent "mall3")
+    for xx in (xm - 1.6, xm + 1.6): box('bronze_p@150', (xx - 0.05, y - 0.08, FL), (xx + 0.05, y + 0.08, SHOP_H))
     fU('bronze', xm - 1.55, y - 0.08, xm + 1.55, y + 0.08, FL + 0.003)        # the threshold
     # the fascia: a box from the glass' head to 5.4, the shop's colour, the name lit, a lip of light under it
     f('panel_' + pc, x0 + 0.32, x1 - 0.32, SHOP_H, 5.4, y + sgn * 0.16)
-    fD('bronze', x0 + 0.32, min(y, y + sgn * 0.16), x1 - 0.32, max(y, y + sgn * 0.16), SHOP_H)
+    fD('bronze_p', x0 + 0.32, min(y, y + sgn * 0.16), x1 - 0.32, max(y, y + sgn * 0.16), SHOP_H)
     collide((x0, min(y, y + sgn * 0.16), SHOP_H), (x1, max(y, y + sgn * 0.16), CEIL))
     with part(zone):
         text(sg + '_d', name, 0.55, (xm, y + sgn * 0.17, SHOP_H + 0.33), face, 0.03, 0.92 if len(name) < 12 else 0.8)
-        box('bronze@120', (x0 + 0.32, min(y + sgn * 0.16, y + sgn * 0.26), SHOP_H - 0.06), (x1 - 0.32, max(y + sgn * 0.16, y + sgn * 0.26), SHOP_H), bottom=True)
+        box('bronze_p@120', (x0 + 0.32, min(y + sgn * 0.16, y + sgn * 0.26), SHOP_H - 0.06), (x1 - 0.32, max(y + sgn * 0.16, y + sgn * 0.26), SHOP_H), bottom=True)
         fD('lamp_cove@120', x0 + 0.4, min(y + sgn * 0.17, y + sgn * 0.25), x1 - 0.4, max(y + sgn * 0.17, y + sgn * 0.25), SHOP_H - 0.061)
     # where shoppers look in
     spot('window', xm - 3.2, y + sgn * 1.4, xm - 3.2, y - sgn * 3.0); spot('window', xm + 3.3, y + sgn * 1.5, xm + 3.3, y - sgn * 3.0)
@@ -1034,7 +1047,7 @@ def shop_front_y(x, face, name, pc, sg, zone):
     for (a, b) in ((CY0 + 0.3, ym - 2.2), (ym + 2.2, CY1 - 0.3)):
         (quad2)('glass_i', (x, a, FL), (x, b, FL), (x, b, SHOP_H), (x, a, SHOP_H))
         collide((x - 0.06, a, 0), (x + 0.06, b, SHOP_H))
-        for yy in (a, (a + b) / 2, b): box('bronze@150', (x - 0.05, yy - 0.03, FL), (x + 0.05, yy + 0.03, SHOP_H))
+        for yy in (a, (a + b) / 2, b): box('bronze_p@150', (x - 0.05, yy - 0.03, FL), (x + 0.05, yy + 0.03, SHOP_H))
     f('panel_' + pc, CY0, CY1, SHOP_H, 5.6, x + sgn * 0.16)
     collide((x - 0.16, CY0, SHOP_H), (x + 0.16, CY1, CEIL))
     (fW if face == 'E' else fE)('wall_w', CY0, CY1, SHOP_H, 5.0, x - sgn * 0.02)

@@ -44,7 +44,8 @@ roomlights 60 90 from building
 # -2 bare steel, -3 glass, -4 chrome. No texture of its own: every surface is one the game already has.
 # `s.<name>`: the shell's own walls, ceilings and floors gain the rooms' light at night (the dressing's do not).
 # the car park
-material asph        38 0.78 0.78 0.80 tile 3.0
+# (2026-12-10, agent "mall3": 0.78 0.78 0.80 read darker than the roads at both gates - the ground's asphalt carries the sky's sheen)
+material asph        38 0.86 0.87 0.90 tile 3.0
 material paver       41 0.96 0.94 0.90 tile 1.8
 material kerb        24 0.92 0.92 0.90 tile 2.0
 material conc        24 0.88 0.88 0.86 tile 2.5
@@ -170,6 +171,30 @@ material s.vinyl_k   -1 0.52 0.70 0.80 own 0.03 0.04 0.045 night room 0.55 0.50 
 # light: a cove's strip (washing the vault, under the fascias, up the piers), the spots' lenses
 material lamp_cove   -1 1.00 0.90 0.76 glow 3.0 2.55 1.9 day
 material lamp_spot   -1 1.00 0.97 0.90 glow 4.2 4.0 3.5 day
+# (2026-12-10, agent "mall3") `lampcan`: a track and its spot cans - a self-lit black, so NOT in the ray-tracing structure (rt.cpp leaves
+# self-lit parts out): as plain black steel each can threw a dark smudge on the wall beside it. `bronze_p`: the shop fronts' frames and
+# door jambs, a satin bronze paint (as the brushed finish -21 they flared white under the fascia spots at night). `granite_l`: the
+# lighter honed granite of the round inlays under the atrium's floor spots (the pools of light are drawn in the floor). `conc_mat`:
+# the electronics shop's honed concrete (the polished one mirrored the room lamp as a white blob). `disp_<livery>`: the back wall of a
+# shop's window display on the car park, in the shop's colour, lit at night as the shell's walls.
+material lampcan     -1 0.02 0.02 0.022 glow 0.010 0.010 0.012 day
+material bronze_p    -1 0.20 0.135 0.08
+material granite_l   57 3.20 3.10 2.90 tile 2.4
+material s.granite_l 57 3.20 3.10 2.90 tile 2.4 night room 0.30 0.27 0.20
+material conc_mat    24 0.80 0.80 0.78 tile 3.0
+material s.conc_mat  24 0.80 0.80 0.78 tile 3.0 night room 0.55 0.50 0.40
+material disp_a      -1 0.52 0.05 0.06
+material s.disp_a    -1 0.52 0.05 0.06 own 0.03 0.004 0.004 night room 0.70 0.62 0.46
+material disp_b      -1 0.05 0.16 0.40
+material s.disp_b    -1 0.05 0.16 0.40 own 0.004 0.01 0.025 night room 0.70 0.62 0.46
+material disp_c      -1 0.04 0.26 0.22
+material s.disp_c    -1 0.04 0.26 0.22 own 0.003 0.016 0.014 night room 0.70 0.62 0.46
+material disp_d      -1 0.60 0.26 0.03
+material s.disp_d    -1 0.60 0.26 0.03 own 0.035 0.015 0.002 night room 0.70 0.62 0.46
+material disp_e      -1 0.22 0.10 0.30
+material s.disp_e    -1 0.22 0.10 0.30 own 0.013 0.006 0.018 night room 0.70 0.62 0.46
+material disp_f      -1 0.10 0.34 0.52
+material s.disp_f    -1 0.10 0.34 0.52 own 0.006 0.02 0.03 night room 0.70 0.62 0.46
 # cloth, things, food
 material fab_d       29 0.32 0.32 0.34 tile 0.45 own 0.01 0.01 0.01
 material fab_g       29 0.16 0.30 0.22 tile 0.45 own 0.006 0.01 0.008

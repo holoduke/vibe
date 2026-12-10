@@ -20,6 +20,9 @@ GATE_E_Y = -9.9                              # the east gate on the east edge (t
 WALK = (51.58, 54.14)                        # the marked walkway from the main gate's pavement to the plaza: one column of bays (HALF[1], bay 18)
 PAVE_H, PAVE_W = 0.12, 2.4                   # a pavement: that high over the road's edge, that wide
 LIFT = 0.025                                 # paint on the ground's asphalt lies this far over it
+KERB_IN = 0.35                               # a pavement's kerb stands this far INSIDE the road's nominal edge (2026-12-10, agent "mall3": the ground's
+                                             # asphalt ends in a strip of edge dust short of its width - with the kerb 20 cm outside it, a strip of verge lay between)
+REFUGE_HALF = 0.6                            # the bus stop's refuge island: its half width
 
 _NET = {}; _GH = {}; _WANT = []
 NOG = []                                     # rectangles of no grass beyond the plot's own (this frame: x0, y0, x1, y1)
@@ -233,23 +236,32 @@ def mark(kind, wx, wz, yaw, *more):
 def yaw_of(tx, tz): return math.atan2(tx, -tz)
 
 
-def junction_set(road, name, k_half, pave_r, pave_l, drops_at, stop_s, lamps_r=(), lamps_l=(), d0_r=None):
+def junction_set(road, name, k_half, pave_r, pave_l, drops_at, stop_s, lamps_r=(), lamps_l=(), d0_r=None, refuge=False):
     """What every entrance has: pavements, a zebra by the public road, the stop line of the way out with its arrow, an
     arrow on the way in - and the marks. k_half: the asphalt's half width. pave_r / pave_l: (s0, s1) of the pavement on the
-    right / left, or None. drops_at: (sa, sb) of the zebra by the public road."""
+    right / left, or None. drops_at: (sa, sb) of the zebra by the public road. refuge: an island in the road's middle
+    either side of that zebra (2026-12-10, agent "mall4": a road of 11 m is two crossings, not one) - its first nose 3 m
+    before the zebra (a turn in from the public road is over by then), its second 4 m beyond, past the stop line."""
     sa, sb = drops_at
-    if pave_r: pavement(road, pave_r[0], pave_r[1], 1, d0_r or k_half + 0.2, drops=(drops_at,) + pave_r[2:], ramp_end=pave_r[1] > road.len - 1.0, lamps=lamps_r)
-    if pave_l: pavement(road, pave_l[0], pave_l[1], -1, k_half + 0.2, drops=(drops_at,) + pave_l[2:], ramp_end=pave_l[1] > road.len - 1.0, lamps=lamps_l)
-    zebra(road, sa, sb, -k_half + 0.1, k_half - 0.1)
-    with part('p'): paint('line@150', road, stop_s, stop_s + 0.4, -k_half + 0.25, -0.15)      # the way OUT is the left half
+    kerb = k_half - KERB_IN
+    if pave_r: pavement(road, pave_r[0], pave_r[1], 1, d0_r or kerb, drops=(drops_at,) + pave_r[2:], ramp_end=pave_r[1] > road.len - 1.0, lamps=lamps_r)
+    if pave_l: pavement(road, pave_l[0], pave_l[1], -1, kerb, drops=(drops_at,) + pave_l[2:], ramp_end=pave_l[1] > road.len - 1.0, lamps=lamps_l)
+    zebra(road, sa, sb, -kerb + 0.1, kerb - 0.1)
+    with part('p'): paint('line@150', road, stop_s, stop_s + 0.4, -kerb + 0.15, -(REFUGE_HALF + 0.2) if refuge else -0.15)      # the way OUT is the left half
+    if refuge:
+        rg = refuge_island(road, sa - 3.0, sa - 0.1, REFUGE_HALF, taper0=True)
+        keep_right_post(rg[1][4])
+        refuge_island(road, sb + 0.1, sb + 4.0, REFUGE_HALF)
+        with part('p'): paint('line_y@60', road, sa + 0.1, sb - 0.1, -0.2, 0.2)      # the tactile strip in the gap
     arrow(road, stop_s + 9.0, -0.5 * k_half, -1); arrow(road, stop_s + 9.0, 0.5 * k_half, 1)
     # the marks: the stop line of the way out and a pole at its kerb; the zebra; a pole each side of the zebra
+    # (a signal's yaw: THE WAY THE TRAFFIC IT CONTROLS DRIVES - 2026-12-10, agent "mall3": the way out's was the way in)
     (px, pz), (tx, tz) = road.at(stop_s, -0.5 * k_half)
     mark('stopline', px, pz, yaw_of(-tx, -tz), '%.2f' % (k_half - 0.4), name)
     (qx, qz), _ = road.at(stop_s + 0.3, -(k_half + 0.9))
-    mark('signal', qx, qz, yaw_of(tx, tz), name + ':out')
+    mark('signal', qx, qz, yaw_of(-tx, -tz), name + ':out')
     (cx, cz), _ = road.at(0.5 * (sa + sb), 0.0)
-    mark('crossing', cx, cz, yaw_of(-tz, tx), '%.2f' % (2.0 * k_half), '%.2f' % (sb - sa), name)
+    mark('crossing', cx, cz, yaw_of(-tz, tx), '%.2f' % (2.0 * k_half), '%.2f' % (sb - sa), name, *(('refuge',) if refuge else ()))
     for sd in (-1, 1):
         (wx, wz), _ = road.at(sa - 0.5, sd * (k_half + 0.9))
         mark('signal', wx, wz, yaw_of(sd * tz, -sd * tx), name + ':walk')
@@ -261,27 +273,20 @@ def roads_outside():
     L = main.len
     zg = (L - 5.6, L - 2.4)                              # the zebra before the gate, on the level stretch
     # (the west pavement begins at the coast road's own edge and goes round the mouth's corner: 8 m, mall.roads `mouth`)
-    def west(s): return 5.7 + (8.0 - math.sqrt(max(0.0, 64.0 - (6.5 - s) ** 2)) if s < 6.5 else 0.0)
-    junction_set(main, 'main', 5.5, (1.8, L, zg), (7.5, L, zg), (11.0, 14.0), 15.4, lamps_r=(20.0, 48.0), lamps_l=(34.0, L - 7.5), d0_r=west)
+    def west(s): return 5.5 - KERB_IN + (8.0 - math.sqrt(max(0.0, 64.0 - (6.5 - s) ** 2)) if s < 6.5 else 0.0)
+    junction_set(main, 'main', 5.5, (1.8, L, zg), (7.5, L, zg), (11.0, 14.0), 15.4, lamps_r=(20.0, 48.0), lamps_l=(34.0, L - 7.5), d0_r=west, refuge=True)
     coast_walk(main, west)
-    zebra(main, zg[0], zg[1], -5.4, 5.4)
+    zebra(main, zg[0], zg[1], -5.05, 5.05)
     (cx, cz), (tx, tz) = main.at(0.5 * (zg[0] + zg[1]))
-    mark('crossing', cx, cz, yaw_of(-tz, tx), '11.00', '%.2f' % (zg[1] - zg[0]), 'main:gate')
-    # the splitter island before that zebra, with the entrance sign: a kerbed island in the middle of the road
-    i0, i1 = L - 15.0, zg[0] - 0.5
-    n = max(2, int(i1 - i0)); ring = []
-    for i in range(n + 1):
-        s = i0 + (i1 - i0) * i / n
-        w = 0.8 * min(1.0, 0.25 + (s - i0) / 2.0)
-        (ax, az), _ = main.at(s, -w); (bx, bz), _ = main.at(s, w); (mx, mz), _ = main.at(s)
-        z = gh(mx, mz)
-        ring.append((S(ax, az, z + 0.15), S(bx, bz, z + 0.15), S(ax, az, z - 0.3), S(bx, bz, z - 0.3), S(mx, mz, z)))
-    with upto(1):
-        for a, b in zip(ring, ring[1:]):
-            face_to('paver', a[0], b[0], b[1], a[1], (0, 0, 1))
-            face_to('kerb', a[2], b[2], b[0], a[0], Vector(a[0]) - Vector(a[1])); face_to('kerb', a[3], b[3], b[1], a[1], Vector(a[1]) - Vector(a[0]))
-        for e, o in ((ring[0], ring[1]), (ring[-1], ring[-2])): face_to('kerb', e[2], e[3], e[1], e[0], Vector(e[4]) - Vector(o[4]))
-    for a in ring[::1]: cell(a[4][0], a[4][1], a[4][2] - 0.3, a[4][2] + 0.15, 0.6)
+    # (`refuge`: the splitter island runs up to this zebra and a nose of it stands beyond - one walks through the island
+    #  at the road's level, each half of the road a crossing of its own: npc/crossing.h)
+    mark('crossing', cx, cz, yaw_of(-tz, tx), '11.00', '%.2f' % (zg[1] - zg[0]), 'main:gate', 'refuge')
+    # the splitter island before that zebra, with the entrance sign: a kerbed island in the middle of the road - and
+    # (2026-12-10, agent "mall3") its nose beyond the zebra, so that the zebra's middle is a REFUGE between two kerbs
+    ring = refuge_island(main, L - 15.0, zg[0] - 0.1, 0.8, taper0=True)
+    refuge_island(main, zg[1] + 0.1, L - 0.9, 0.8)
+    with part('p'):
+        for o in (-0.55, 0.55): paint('line_y@60', main, zg[0] + 0.1, zg[1] - 0.1, o - 0.2, o + 0.2)      # tactile strips in the gap
     X, Y, Z = ring[len(ring) // 2][4]; Z += 0.15
     with upto(1):                                        # the entrance sign: a dark slab, the name lit on both faces
         box('clad_d', (X - 0.62, Y - 0.16, Z), (X + 0.62, Y + 0.16, Z + 3.4))
@@ -291,16 +296,16 @@ def roads_outside():
             (fS if f == 'S' else fN)('sign_o', X - 0.62, X + 0.62, Z + 2.12, Z + 2.2, yy)
             text('sign_w', 'P', 0.5, (X, yy + (0.045 if f == 'N' else -0.045), Z + 1.2), f, 0.0)
     collide((X - 0.7, Y - 0.2, Z - 0.3), (X + 0.7, Y + 0.2, Z + 3.4))
-    with part('p'):                                      # keep right of it: a post with a blue band at its nose
-        nx, ny, nz = ring[1][4]
-        cyl('sign_w@120', (nx, ny, nz + 0.15), (nx, ny, nz + 1.05), 0.07, 8); cyl('panel_b@120', (nx, ny, nz + 0.7), (nx, ny, nz + 0.95), 0.075, 8, False)
+    keep_right_post(ring[1][4])                          # keep right of it: a post with a blue band at its nose
     # the direction sign for the coast road's eastbound traffic, and trees on the verges
     (sx, sz), _ = main.at(7.0, 13.0)
     direction_sign(sx, sz, 'E', (('KESTREL COURT', 0.36), ('SHOPPING  P 300', 0.30)))
     for (s, o) in ((18.0, -11.5), (30.0, -11.5), (42.0, -11.8), (54.0, -11.5), (24.0, 11.5), (40.0, 11.8), (56.0, 11.5)):
         (x, z), _ = main.at(s, o)
         plant('tree', ORG[0] - x, z - ORG[2], gh(x, z), 5.0 + 1.6 * RNG.random())
-    for (o, nm) in ((8.4, 'main:corner_west'), (-8.4, 'main:corner_east')): mark('signal', *main.at(1.4, o)[0], yaw_of(*main.at(0)[1]), nm)
+    junction_poles(Road('course', (960.0, 1480.0, 1420.0, 1640.0)), main, 'main', ((8.4, 'main:corner_west'), (-8.4, 'main:corner_east')), 1.4, 5.95)
+    # (5.95 m: the coast road's far verge is 45 cm of ground - the deck of the ramp from the south highway, interchange/r4, runs
+    #  8.8 m north of the centre line and 5.6 m over the road; a pole further out would stand in it)
     # ---- THE EAST ENTRANCE (off the south highway; in on the north half, out on the south half)
     L = east.len
     junction_set(east, 'east', 3.5, (7.0, 17.0), (7.0, L), (10.5, 13.5), 14.9, lamps_l=(22.0, 46.0))
@@ -309,7 +314,54 @@ def roads_outside():
     for (s, o) in ((26.0, -8.6), (40.0, -8.6), (54.0, -8.6), (30.0, 6.5), (48.0, 6.5)):
         (x, z), _ = east.at(s, o)
         plant('tree', ORG[0] - x, z - ORG[2], gh(x, z), 5.0 + 1.6 * RNG.random())
-    for (o, nm) in ((5.8, 'east:corner_north'), (-5.8, 'east:corner_south')): mark('signal', *east.at(0.8, o)[0], yaw_of(*east.at(0)[1]), nm)
+    junction_poles(Road('south', (1440.0, 1560.0, 1560.0, 1780.0)), east, 'east', ((5.8, 'east:corner_north'), (-5.8, 'east:corner_south')), 0.8, 9.2)      # (9.2 m: beyond the slip lane interchange/r2, whose sheet reaches 8.1 m)
+
+
+def junction_poles(pub, road, name, corners, s_corner, far_verge):
+    """The poles of a junction's two ways along the public road `pub` (2026-12-10, agent "mall3"; the traffic's wish).
+    A signal's yaw is THE WAY THE TRAFFIC IT CONTROLS DRIVES: the corner pole upstream of the mouth on the side road's
+    side is the NEAR way's (the lane the side road leaves from, the side road on its right), the other corner's the FAR
+    way's (they were the side road's own way, which no light there controls). And `<name>:far`: a pole on the public
+    road's FAR verge, a metre past the far way's stop line (20 m before the mouth's middle: signals.cpp kBack) - on
+    that way's own right, its mast arm over its lane."""
+    (mx, mz), _ = road.at(0.0)
+    sj, _ = pub.project(mx, mz)
+    side = 1 if pub.project(*road.at(min(14.0, road.len))[0])[1] > 0 else -1      # (the side road lies right of the public road's metres: the near way drives with them)
+    _, (ux, uz) = pub.at(sj)
+    nx, nz = side * ux, side * uz                            # the near way's drive
+    # which corner is upstream for the near way: the one it meets first
+    cs = sorted(corners, key=lambda c: (road.at(s_corner, c[0])[0][0] - mx) * nx + (road.at(s_corner, c[0])[0][1] - mz) * nz)
+    for i, (o, nm) in enumerate(cs):
+        mark('signal', *road.at(s_corner, o)[0], yaw_of(nx, nz) if i == 0 else yaw_of(-nx, -nz), nm)
+    (fx, fz), _ = pub.at(sj + side * 19.0, -side * far_verge)
+    mark('signal', fx, fz, yaw_of(-nx, -nz), name + ':far')
+
+
+def refuge_island(road, s0, s1, half, taper0=False, set_='s', levels=1):
+    """A kerbed island in the middle of a road from s0 to s1 (pavers, 15 cm kerbs, `half` wide either side of the
+    centre line; taper0: a pointed nose at s0), with its boxes for who walks. Returns its sections (the middle's point
+    last)."""
+    n = max(2, int(round(s1 - s0))); ring = []
+    for i in range(n + 1):
+        s = s0 + (s1 - s0) * i / n
+        w = half * (min(1.0, 0.25 + (s - s0) / 2.0) if taper0 else 1.0)
+        (ax, az), _ = road.at(s, -w); (bx, bz), _ = road.at(s, w); (mx, mz), _ = road.at(s)
+        z = gh(mx, mz)
+        ring.append((S(ax, az, z + 0.15), S(bx, bz, z + 0.15), S(ax, az, z - 0.3), S(bx, bz, z - 0.3), S(mx, mz, z)))
+    with upto(levels):
+        for a, b in zip(ring, ring[1:]):
+            face_to('paver', a[0], b[0], b[1], a[1], (0, 0, 1))
+            face_to('kerb', a[2], b[2], b[0], a[0], Vector(a[0]) - Vector(a[1])); face_to('kerb', a[3], b[3], b[1], a[1], Vector(a[1]) - Vector(a[0]))
+        for e, o in ((ring[0], ring[1]), (ring[-1], ring[-2])): face_to('kerb', e[2], e[3], e[1], e[0], Vector(e[4]) - Vector(o[4]))
+    for a in ring[::1]: cell(a[4][0], a[4][1], a[4][2] - 0.3, a[4][2] + 0.15, min(0.6, half))
+    return ring
+
+
+def keep_right_post(p):
+    """A white post with a blue band at an island's nose."""
+    with part('p'):
+        nx, ny, nz = p
+        cyl('sign_w@120', (nx, ny, nz + 0.15), (nx, ny, nz + 1.05), 0.07, 8); cyl('panel_b@120', (nx, ny, nz + 0.7), (nx, ny, nz + 0.95), 0.075, 8, False)
 
 
 def coast_walk(main, west):
@@ -341,13 +393,20 @@ def coast_walk(main, west):
         # the zebra between the stops, kerb to kerb (the lay-bys' tapers make the road 16.6 m there), kerb ramps, stop lines
         zebra(C, sj - 1.5, sj + 1.5, -8.2, 8.2)
         with part('p'):
-            paint('line@150', C, sj - 3.6, sj - 3.2, 0.2, 5.3); paint('line@150', C, sj + 3.2, sj + 3.6, -5.3, -0.2)
+            paint('line@150', C, sj - 3.6, sj - 3.2, 0.8, 5.3); paint('line@150', C, sj + 3.2, sj + 3.6, -5.3, -0.8)
+        # A REFUGE in the road's middle (2026-12-10, agent "mall3"; 16.6 m is two crossings, not one): two kerbed islands
+        # 1.2 m wide with the zebra's 3 m between them at the road's level, tactile strips in the gap, a keep-right post
+        # at each outer nose. No wider: the lanes run 1.9 m from the middle (npc_world.cpp) and a bus is 2.5 m wide.
+        for (ia, ib, nose) in ((sj - 6.2, sj - 1.6, 0), (sj + 1.6, sj + 6.2, -1)):
+            rg = refuge_island(C, ia, ib, REFUGE_HALF)
+            keep_right_post(rg[nose][4])
+        with part('p'): paint('line_y@60', C, sj - 1.4, sj + 1.4, -0.2, 0.2)
     with upto(1):
         for sd in (-1, 1):
             P = lambda s, o, dz: S(*C.at(s, sd * o)[0], gh(*C.at(s, sd * o)[0]) + dz)
             face_to('kerb', P(sj - 1.5, 7.7, 0.02), P(sj + 1.5, 7.7, 0.02), P(sj + 1.5, 8.36, 0.17), P(sj - 1.5, 8.36, 0.17), (0, 0, 1))
     (cx, cz), (tx, tz) = C.at(sj)
-    mark('crossing', cx, cz, yaw_of(-tz, tx), '16.60', '3.00', 'coast:busstop')
+    mark('crossing', cx, cz, yaw_of(-tz, tx), '16.60', '3.00', 'coast:busstop', 'refuge')
     for (ss, oo, w) in ((sj - 3.4, 2.75, 1), (sj + 3.4, -2.75, -1)):
         (px, pz), (ux, uz) = C.at(ss, oo)
         mark('stopline', px, pz, yaw_of(w * ux, w * uz), '5.10', 'coast:busstop')
