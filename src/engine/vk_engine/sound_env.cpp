@@ -206,7 +206,10 @@ sound_occl::Result VulkanEngine::sound_occlusion(glm::vec3 ear, glm::vec3 source
         return closed_sides(p, E, physics_.get(), [this](float x, float z) { return sample_terrain_height(x, z); }) >= 5;
     };
     auto in_plan = [](glm::vec3 p, glm::vec2 lo, glm::vec2 hi, float m) { return p.x > lo.x - m && p.x < hi.x + m && p.z > lo.y - m && p.z < hi.y + m; };
-    const bool with_ear = E.room && in_plan(b, E.room_lo, E.room_hi, 0.0f);       // the source is in the listener's own room
+    // the source is in the listener's own room - or under the same roof: a wide room (the station's mart, 18 x 20 m)
+    // does not pass the room test from the middle of its floor (fewer than 5 walls within 15 m) while a source by its
+    // ceiling does; both under one roof is one enclosure, not "a room the listener is not in" (2026-12-10)
+    const bool with_ear = (E.room || E.roof) && in_plan(b, E.room_lo, E.room_hi, 0.0f);
     glm::vec2 src_lo(0.0f), src_hi(0.0f);
     // (a source on the listener's own vehicle - its engine, tyres, a blow to its body: in the cabin with
     // the listener, never muffled by it, and its body is not between - sound_occlusion.h "ENCLOSURES")
@@ -790,7 +793,7 @@ void VulkanEngine::sound_env_tick(float dt, bool cabin) {
     }
     // (a room: walls on most sides - the level's boxes, or a mesh building's walls the physics rays meet)
     const bool room = roof && (sides >= 5 || closed_sides(ear, E, physics_.get(), [this](float x, float z) { return sample_terrain_height(x, z); }) >= 5);
-    E.room = room;
+    E.room = room; E.roof = roof;
 
     // The stone bridge over the ear.
     float bridge = 0.0f;

@@ -2,13 +2,17 @@
 # more like relaxed electronic jazz house" - the song itself is made outside the game and handed in as a file).
 #
 #   python tools/music/bar_day_track.py <song.wav|.ogg|.mp3|.flac> [--name driftwood_hours] [--title "Driftwood Hours"]
-#                                       [--bpm 80 135] [--work DIR]
+#                                       [--bpm 80 135] [--work DIR] [--for day|jukebox|radio]
 #
 # Any Python with numpy and scipy; ffmpeg (with libvorbis) on the PATH. ~1 minute on the CPU.
 # Output: assets/music/<name>.ogg and the `track day` line of assets/music/beach_party.txt (the old day line and
 # its notes are replaced; the evening's lines stay). The game (src/engine/vk_engine/places/beach_music.cpp) plays
 # it by day from the stage's two speakers (its left channel from the east one, its right from the west one),
 # loudness by distance, quieter behind the building; nothing in the engine needs to change for a new file.
+# --for jukebox | radio (2026-12-10, "make high quality music in the fuel station"): the same loop for the service
+# station instead - the diner's (jukebox) or the mart's (radio) music; the file's line in assets/music/playlist.txt
+# becomes `<where> <name>.ogg <lead> <loop> <title>` (that place's old lines and their notes are replaced) and
+# vk_engine/places/station_detail.cpp plays it from the room's ceiling speaker (engine/station_music.h).
 #
 # THE LOOP: the song is decoded to 32 kHz stereo; its beats are found (low-band onsets -> tempo by
 # autocorrelation in the --bpm range -> a dynamic-programming beat tracker). The loop starts on the first beat
@@ -113,7 +117,7 @@ def soft_limit(x, ceil):
     return x * np.minimum(sm, out)[:, None]
 
 # ------------------------------------------------------------------ the loop, the file, the index
-def make(song, name, title, bpm_lo, bpm_hi, work):
+def make(song, name, title, bpm_lo, bpm_hi, work, where='day'):
     raw = decode(song)
     raw = raw - raw.mean(0)
     mono = raw.mean(1)
@@ -167,9 +171,9 @@ def make(song, name, title, bpm_lo, bpm_hi, work):
     ogg = os.path.join(OUT, name + '.ogg')
     subprocess.run(['ffmpeg', '-y', '-loglevel', 'error', '-i', wav, '-c:a', 'libvorbis', '-q:a', '4', ogg], check=True)
     d = decode(ogg)
-    measure(loop, full, d, lead, n, bars, true_bpm, ogg, sim, name, title, os.path.basename(song))
+    measure(loop, full, d, lead, n, bars, true_bpm, ogg, sim, name, title, os.path.basename(song), where)
 
-def measure(loop, full, d, lead, n, bars, true_bpm, ogg, sim, name, title, src):
+def measure(loop, full, d, lead, n, bars, true_bpm, ogg, sim, name, title, src, where='day'):
     m = loop.mean(1)
     rms = math.sqrt(float(np.mean(loop ** 2))); peak = float(np.abs(loop).max())
     P = np.abs(np.fft.rfft(m)) ** 2; f = np.fft.rfftfreq(len(m), 1.0 / SR); tot = P.sum()
@@ -186,11 +190,12 @@ def measure(loop, full, d, lead, n, bars, true_bpm, ogg, sim, name, title, src):
     jump = db(r(dm[a:a + win]) / max(r(dm[a - win:a]), 1e-9))
     k = min(len(d), len(full)); err = db(r(d[:k] - full[:k]) / r(full[:k]))
     size = os.path.getsize(ogg)
+    what = {'day': "the day's lounge track", 'jukebox': "the diner's music", 'radio': "the mart's music"}[where]
     line = 'track day %s.ogg %.4f %d %d %d %d 2 %s' % (name, true_bpm, bars, lead, n, SR, title)
     notes = [
-        '#   %s: the day\'s lounge track (tools/music/bar_day_track.py from %s), %.1f s, %d bars at %.4f bpm, '
+        '#   %s: %s (tools/music/bar_day_track.py from %s), %.1f s, %d bars at %.4f bpm, '
         'peak %.1f dBFS, RMS %.1f dBFS, energy below 200 Hz %.0f %%, above 2 kHz %.0f %%, centre of the spectrum %.0f Hz, left/right correlation %.2f'
-        % (name, src, n / SR, bars, true_bpm, db(peak), db(rms), 100 * low, 100 * high, cen, corr),
+        % (name, what, src, n / SR, bars, true_bpm, db(peak), db(rms), 100 * low, 100 * high, cen, corr),
         '#   %s beat: an onset autocorrelation of the loop finds %.1f bpm; the loop ends where its next two bars sound most like its first two (similarity %.3f) and that bar is laid over its first'
         % (name, bpm_found, sim),
         '#   %s file: %d bytes Ogg Vorbis, %d Hz, 2 channels, %d samples (asked %d), coding error %.1f dB under the signal; the cut: a step of %.1f dB re RMS at the wrap '
@@ -198,6 +203,7 @@ def measure(loop, full, d, lead, n, bars, true_bpm, ogg, sim, name, title, src):
         % (name, size, SR, len(d), len(full), err, db(step / rms), db(float(np.percentile(body, 99.9)) / rms), jump, cc),
     ]
     for l in notes: print('BAR', l[4:])
+    if where != 'day': return station_index(where, name, title, lead, n, notes)
     index = os.path.join(OUT, 'beach_party.txt')
     lines = open(index).read().splitlines()
     old = [ln.split()[2].rsplit('.', 1)[0] for ln in lines if ln.startswith('track day ')]
@@ -216,13 +222,33 @@ def measure(loop, full, d, lead, n, bars, true_bpm, ogg, sim, name, title, src):
     with open(index, 'w', newline='\n') as fp: fp.write('\n'.join(out) + '\n')
     print('BAR index:', line)
 
+def station_index(where, name, title, lead, n, notes):
+    """The service station's index (playlist.txt): `<where>`'s lines become this one loop; the notes go under
+    '# What each is, measured:' (the old ones of what is no longer listed go)."""
+    index = os.path.join(OUT, 'playlist.txt')
+    lines = open(index).read().splitlines()
+    line = '%s %s.ogg %d %d %s' % (where, name, lead, n, title)
+    old = [ln.split()[1].rsplit('.', 1)[0] for ln in lines if ln.split()[:1] == [where]]
+    out, done = [], False
+    for ln in lines:
+        if ln.split()[:1] == [where]:
+            if not done: out.append(line); done = True
+            continue
+        if any(ln.startswith('#   ' + o + ' ') or ln.startswith('#   ' + o + ':') for o in old + [name]): continue
+        out.append(ln)
+        if ln.startswith('# What each is, measured'): out += notes
+    if not done: out.insert(2, line)
+    with open(index, 'w', newline='\n') as fp: fp.write('\n'.join(out) + '\n')
+    print('BAR index:', line)
+
 if __name__ == '__main__':
     ap = argparse.ArgumentParser()
     ap.add_argument('song')
     ap.add_argument('--name', default='driftwood_hours')
     ap.add_argument('--title', default='Driftwood Hours')
     ap.add_argument('--bpm', type=float, nargs=2, default=(80.0, 135.0))
+    ap.add_argument('--for', dest='where', default='day', choices=('day', 'jukebox', 'radio'))
     ap.add_argument('--work', default=os.path.join(tempfile.gettempdir(), 'vibe_bar_day'))
     a = ap.parse_args()
     os.makedirs(a.work, exist_ok=True)
-    make(a.song, a.name, a.title, a.bpm[0], a.bpm[1], a.work)
+    make(a.song, a.name, a.title, a.bpm[0], a.bpm[1], a.work, a.where)

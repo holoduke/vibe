@@ -31,7 +31,8 @@ struct VulkanEngine::SoundEnvState {
     // every box at least 1.8 m high within 60 m (a glass pane, a stretch of wall): the room test's
     std::vector<collision::AABB> room_boxes;
     // WHAT IS BETWEEN (sound_occlusion.h; sound_env.cpp sound_occlusion): the listener's enclosure ...
-    glm::vec2 room_lo{0.0f}, room_hi{0.0f};   // the room's roof in plan (room: true)
+    glm::vec2 room_lo{0.0f}, room_hi{0.0f};   // the room's roof in plan (room or roof: true)
+    bool      roof = false;                   // a roof over the ear (a room, or a hall too wide for the room test, or a canopy)
     float     cabin_open = 0.0f;              // the cabin's openings: 0 shut .. 1 every door and window open (or gone)
     // ... and the listener's own vehicle (the car driven, in any view): its sources are in the cabin with
     // the listener (never enclosure-muffled), its body never between. Its bounds in its own frame (+0.15 m).

@@ -13,7 +13,12 @@
 // record player and the two shapes): loudness by the distance down to nothing, the air's low-pass, the
 // room's echo - and what is between: outside the building the walls take 18 dB of the lows and 34 dB of the
 // highs (sound_occlusion.h, a source in a room the listener is not in), which is what makes it "music
-// behind a wall". `Use` at the jukebox: the next record. The samples (25 MB as 16 bit) are read on a worker
+// behind a wall". `Use` at the jukebox: the next record (when it has more than one).
+// SINCE 2026-12-10 ("make high quality music in the fuel station"): the diner and the mart each loop one generated
+// track (assets/music/station_diner.ogg, station_shop.ogg: tools/music/bar_day_track.py --for jukebox|radio), mixed
+// down, from a ceiling speaker at the middle of its room - the room is the package's `zone diner_*` / `shop_*`
+// boxes together (detail.col); station_music.h room_share keeps each room's music in it (the other room one wall
+// away: -20 dB; out of the door -9 dB fading to nothing 10 m out), on top of what the spatialiser's walls take. The samples (25 MB as 16 bit) are read on a worker
 // within kMusicIn and let go beyond kMusicOut.
 //
 // Hooks: VIBE_NO_STATION_MUSIC=1, VIBE_LOG_STATION=1 (every second each stream's record, place in it, distance,
@@ -61,8 +66,13 @@ struct VulkanEngine::StationDetailState {
     glm::vec3 base{0.0f};
     glm::vec3 plot_lo{0.0f}, plot_hi{0.0f};
     // the music
-    glm::vec3 juke{0.0f}, radio{0.0f};
+    glm::vec3 juke{0.0f}, radio{0.0f};          // where the music comes from (the rooms' ceiling speakers when there are rooms)
+    glm::vec3 juke_box{0.0f};                    // the jukebox itself (`Use`)
     bool has_juke = false, has_radio = false;
+    // the rooms (the zones' boxes) and their ceiling speakers; without the zones: the jukebox and the radio as before
+    glm::vec3 diner_lo{1e9f}, diner_hi{-1e9f}, shop_lo{1e9f}, shop_hi{-1e9f};
+    bool rooms = false;
+    float juke_share = 0.0f, radio_share = 0.0f;
     enum MStage { MOut, MReading, MIn };
     MStage mstage = MOut;
     struct Music { std::vector<sm::Record> juke, radio; };
@@ -131,9 +141,44 @@ void VulkanEngine::stdet_init() {
         a = e + 1;
         glm::vec3 p; char nm[48] = {};
         if (std::sscanf(ln.c_str(), "sound %47s %f %f %f", nm, &p.x, &p.y, &p.z) == 4) {
-            if (std::strcmp(nm, "jukebox") == 0) { D.juke = D.base + p; D.has_juke = true; }
+            if (std::strcmp(nm, "jukebox") == 0) { D.juke = D.juke_box = D.base + p; D.has_juke = true; }
             else if (std::strcmp(nm, "radio") == 0) { D.radio = D.base + p; D.has_radio = true; }
         }
+        glm::vec3 lo, hi; float show = 0.0f;
+        if (std::sscanf(ln.c_str(), "zone %47s %f %f %f %f %f %f %f", nm, &lo.x, &lo.y, &lo.z, &hi.x, &hi.y, &hi.z, &show) == 8) {
+            const bool diner = std::strncmp(nm, "diner_", 6) == 0, shop = std::strncmp(nm, "shop_", 5) == 0;
+            if (diner) { D.diner_lo = glm::min(D.diner_lo, D.base + lo); D.diner_hi = glm::max(D.diner_hi, D.base + hi); }
+            if (shop)  { D.shop_lo  = glm::min(D.shop_lo,  D.base + lo); D.shop_hi  = glm::max(D.shop_hi,  D.base + hi); }
+        }
+    }
+    D.rooms = D.diner_lo.x < D.diner_hi.x && D.shop_lo.x < D.shop_hi.x;
+    if (D.rooms) {      // (the zones hold the furniture, not the walls: out to the building's roof - gasstation.col's `shelter` over both - split between them)
+        const res::Blob st = res::read("pkg:service_station/gasstation.col");
+        const std::string_view tx = st.ok ? st.text() : std::string_view();
+        const glm::vec3 mid = 0.5f * (glm::min(D.diner_lo, D.shop_lo) + glm::max(D.diner_hi, D.shop_hi)) - D.base;
+        for (size_t a = 0; a < tx.size();) {
+            size_t e = tx.find('\n', a);
+            if (e == std::string_view::npos) e = tx.size();
+            const std::string ln(tx.substr(a, e - a));
+            a = e + 1;
+            float x0, z0, x1, z1;
+            if (std::sscanf(ln.c_str(), "shelter %f %f %f %f", &x0, &z0, &x1, &z1) == 4 && mid.x > x0 && mid.x < x1 && mid.z > z0 && mid.z < z1) {
+                const bool north = D.diner_lo.z < D.shop_lo.z;          // (the diner north of the mart, as built)
+                const float split = north ? 0.5f * (D.diner_hi.z + D.shop_lo.z) : 0.5f * (D.shop_hi.z + D.diner_lo.z);
+                D.diner_lo.x = D.shop_lo.x = D.base.x + x0; D.diner_hi.x = D.shop_hi.x = D.base.x + x1;
+                (north ? D.diner_lo.z : D.diner_hi.z) = D.base.z + (north ? z0 : z1);
+                (north ? D.shop_hi.z : D.shop_lo.z) = D.base.z + (north ? z1 : z0);
+                (north ? D.diner_hi.z : D.diner_lo.z) = split; (north ? D.shop_lo.z : D.shop_hi.z) = split;
+                break;
+            }
+        }      // (the speakers: the middle of each room, under its ceiling; the music then plays from there)
+        D.diner_lo.y = D.shop_lo.y = std::min(D.diner_lo.y, D.shop_lo.y);
+        D.juke  = glm::vec3(0.5f * (D.diner_lo.x + D.diner_hi.x), D.diner_hi.y - 0.15f, 0.5f * (D.diner_lo.z + D.diner_hi.z));
+        D.radio = glm::vec3(0.5f * (D.shop_lo.x + D.shop_hi.x), D.shop_hi.y - 0.15f, 0.5f * (D.shop_lo.z + D.shop_hi.z));
+        D.has_juke = D.has_radio = true;
+        log::infof("[station] ceiling speakers: diner at %.1f %.1f %.1f (room %.0f x %.0f m), mart at %.1f %.1f %.1f (room %.0f x %.0f m), from the station's origin",
+                   double(D.juke.x - D.base.x), double(D.juke.y - D.base.y), double(D.juke.z - D.base.z), double(D.diner_hi.x - D.diner_lo.x), double(D.diner_hi.z - D.diner_lo.z),
+                   double(D.radio.x - D.base.x), double(D.radio.y - D.base.y), double(D.radio.z - D.base.z), double(D.shop_hi.x - D.shop_lo.x), double(D.shop_hi.z - D.shop_lo.z));
     }
     log::infof("[station] jukebox %s, radio %s (the music is streamed in within %.0f m; the fine detail is the package service_station)",
                D.has_juke ? "placed" : "none", D.has_radio ? "placed" : "none", double(kMusicIn));
@@ -160,7 +205,13 @@ void VulkanEngine::stdet_poll() {
                     for (int k = 0; k < 2; ++k) {
                         std::vector<sm::Record> list = sm::read_playlist("assets/music/playlist.txt", k == 0 ? "jukebox" : "radio");
                         for (sm::Record& r : list) {
-                            if (!sm::read_wav(("assets/music/" + r.file).c_str(), r)) continue;
+                            const std::string path = "assets/music/" + r.file;
+                            if (!sm::read_wav(path.c_str(), r)) {       // (a stereo OGG loop: decoded, its loop cut out and mixed down)
+                                int rate = 0, ch = 0; std::vector<int16_t> all;
+                                if (!AudioEngine::decode_file(path.c_str(), rate, ch, all)) continue;
+                                r.rate = rate; r.pcm = sm::mono_loop(all, ch, r.lead, r.loop);
+                                if (r.pcm.empty()) continue;
+                            } else if (r.loop > 0) r.pcm = sm::mono_loop(r.pcm, 1, r.lead, r.loop);
                             (k == 0 ? M->juke : M->radio).push_back(std::move(r));
                         }
                     }
@@ -197,20 +248,32 @@ void VulkanEngine::stdet_poll() {
         }
         if (D.mstage == StationDetailState::MIn && D.music) {
             const float dj = glm::distance(eye, D.juke), dr = glm::distance(eye, D.radio);
+            // (the rooms' ceiling speakers, or the jukebox and the radio of before; the share: station_music.h room_share)
+            const float jhear = D.rooms ? sm::kSpeakerHear : sm::kJukeHear, rhear = D.rooms ? sm::kSpeakerHear : sm::kRadioHear;
+            if (D.rooms) {
+                const float e[3] = { eye.x, eye.y, eye.z };
+                const float dl[3] = { D.diner_lo.x, D.diner_lo.y, D.diner_lo.z }, dh[3] = { D.diner_hi.x, D.diner_hi.y, D.diner_hi.z };
+                const float sl[3] = { D.shop_lo.x, D.shop_lo.y, D.shop_lo.z }, sh[3] = { D.shop_hi.x, D.shop_hi.y, D.shop_hi.z };
+                const float k = glm::clamp(dt / 0.4f, 0.0f, 1.0f);       // (through a door: over a few tenths of a second, no step)
+                D.juke_share += (sm::room_share(e, dl, dh, sl, sh) - D.juke_share) * k;
+                D.radio_share += (sm::room_share(e, sl, sh, dl, dh) - D.radio_share) * k;
+            } else D.juke_share = D.radio_share = 1.0f;
             if (D.has_juke && !D.music->juke.empty()) {
-                if (!D.juke_snd && dj < sm::kJukeHear + 10.0f)
-                    D.juke_snd = world_sound_->stream_start("jukebox", juke_read, &D.juke_player, D.music->juke[0].rate, sound_space::Shape{ sm::kJukeRef, sm::kJukeTop, sm::kJukeHear });
+                if (!D.juke_snd && dj < jhear + 10.0f)
+                    D.juke_snd = world_sound_->stream_start(D.rooms ? "diner music" : "jukebox", juke_read, &D.juke_player, D.music->juke[0].rate,
+                                                            D.rooms ? sound_space::Shape{ sm::kSpeakerRef, sm::kSpeakerTop, sm::kSpeakerHear } : sound_space::Shape{ sm::kJukeRef, sm::kJukeTop, sm::kJukeHear });
                 if (D.juke_snd) {
-                    D.juke_heard = world_sound_->stream_update(D.juke_snd, D.juke, glm::vec3(0.0f), sm::kJukeLevel);
-                    if (dj > sm::kJukeHear + 40.0f) { world_sound_->stream_stop(D.juke_snd); D.juke_snd = 0; D.juke_heard = {}; }
+                    D.juke_heard = world_sound_->stream_update(D.juke_snd, D.juke, glm::vec3(0.0f), (D.rooms ? sm::kDinerLevel : sm::kJukeLevel) * D.juke_share);
+                    if (dj > jhear + 40.0f) { world_sound_->stream_stop(D.juke_snd); D.juke_snd = 0; D.juke_heard = {}; }
                 }
             }
             if (D.has_radio && !D.music->radio.empty()) {
-                if (!D.radio_snd && dr < sm::kRadioHear + 10.0f)
-                    D.radio_snd = world_sound_->stream_start("shop radio", juke_read, &D.radio_player, D.music->radio[0].rate, sound_space::Shape{ sm::kRadioRef, sm::kRadioTop, sm::kRadioHear });
+                if (!D.radio_snd && dr < rhear + 10.0f)
+                    D.radio_snd = world_sound_->stream_start(D.rooms ? "mart music" : "shop radio", juke_read, &D.radio_player, D.music->radio[0].rate,
+                                                             D.rooms ? sound_space::Shape{ sm::kSpeakerRef, sm::kSpeakerTop, sm::kSpeakerHear } : sound_space::Shape{ sm::kRadioRef, sm::kRadioTop, sm::kRadioHear });
                 if (D.radio_snd) {
-                    D.radio_heard = world_sound_->stream_update(D.radio_snd, D.radio, glm::vec3(0.0f), sm::kRadioLevel);
-                    if (dr > sm::kRadioHear + 30.0f) { world_sound_->stream_stop(D.radio_snd); D.radio_snd = 0; D.radio_heard = {}; }
+                    D.radio_heard = world_sound_->stream_update(D.radio_snd, D.radio, glm::vec3(0.0f), (D.rooms ? sm::kMartLevel : sm::kRadioLevel) * D.radio_share);
+                    if (dr > rhear + 30.0f) { world_sound_->stream_stop(D.radio_snd); D.radio_snd = 0; D.radio_heard = {}; }
                 }
             }
             static const float kSkip = [] { const char* e = std::getenv("VIBE_TEST_JUKE_SKIP"); return e ? float(std::atof(e)) : 0.0f; }();
@@ -234,15 +297,15 @@ void VulkanEngine::stdet_poll() {
             }
             if (sd_log() && (D.log_t += dt) >= 1.0) {
                 D.log_t = 0.0;
-                auto say = [&](const char* what, uint32_t snd, const AudioEngine::Heard& h, const sm::RecordPlayer& P, const std::vector<sm::Record>& L, float dist) {
+                auto say = [&](const char* what, uint32_t snd, const AudioEngine::Heard& h, const sm::RecordPlayer& P, const std::vector<sm::Record>& L, float dist, float share) {
                     if (!snd) { log::infof("[station] %s: no voice (%.0f m away)", what, double(dist)); return; }
                     const int k = std::clamp(P.now(), 0, int(L.size()) - 1);
-                    log::infof("[station] %s: \"%s\" at %.0f s, %.1f m away: gain %.1f dB, low-pass %.0f Hz, blocked %.0f %% (between: 0x%x), reverb share %.1f dB, in the ear %.1f dBFS",
-                               what, L[size_t(k)].title.c_str(), double(P.seconds()), double(dist), double(to_db(h.gain)), double(h.cutoff_hz), double(h.occlusion * 100.0f),
+                    log::infof("[station] %s: \"%s\" at %.0f s, %.1f m away: room share %.1f dB, gain %.1f dB, low-pass %.0f Hz, blocked %.0f %% (between: 0x%x), reverb share %.1f dB, in the ear %.1f dBFS",
+                               what, L[size_t(k)].title.c_str(), double(P.seconds()), double(dist), double(to_db(share)), double(to_db(h.gain)), double(h.cutoff_hz), double(h.occlusion * 100.0f),
                                unsigned(h.between), double(to_db(h.send)), double(to_db(h.out_rms)));
                 };
-                if (D.has_juke && !D.music->juke.empty()) say("jukebox", D.juke_snd, D.juke_heard, D.juke_player, D.music->juke, dj);
-                if (D.has_radio && !D.music->radio.empty()) say("radio", D.radio_snd, D.radio_heard, D.radio_player, D.music->radio, dr);
+                if (D.has_juke && !D.music->juke.empty()) say(D.rooms ? "diner" : "jukebox", D.juke_snd, D.juke_heard, D.juke_player, D.music->juke, dj, D.juke_share);
+                if (D.has_radio && !D.music->radio.empty()) say(D.rooms ? "mart" : "radio", D.radio_snd, D.radio_heard, D.radio_player, D.music->radio, dr, D.radio_share);
             }
         }
     }
@@ -264,9 +327,9 @@ void VulkanEngine::stdet_destroy() {
 
 // The jukebox within reach and looked at: `Use` puts the next record on.
 bool VulkanEngine::stdet_juke_in_reach() const {
-    if (!stdet_ || !stdet_->has_juke || !stdet_->juke_snd) return false;
+    if (!stdet_ || !stdet_->has_juke || !stdet_->juke_snd || !stdet_->music || stdet_->music->juke.size() < 2) return false;     // (one record: it loops, nothing to choose)
     const glm::vec3 eye = player_.eye_position();
-    const glm::vec3 to = stdet_->juke - eye;
+    const glm::vec3 to = stdet_->juke_box - eye;
     const float d = glm::length(to);
     if (d > 2.4f) return false;
     const glm::vec3 fwd(std::sin(player_.yaw) * std::cos(player_.pitch), std::sin(player_.pitch), -std::cos(player_.yaw) * std::cos(player_.pitch));

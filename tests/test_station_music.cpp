@@ -131,3 +131,37 @@ TEST_CASE("a player set to a moment of the shared clock plays what one that ran 
     REQUIRE(s.pos == 9);
     REQUIRE(sm::spot_at({}, 20, 0, 50).rec == 0);
 }
+
+// 2026-12-10: the diner's and the mart's generated loops - a playlist line may name the loop's samples; a stereo
+// file's loop is cut out and mixed down; each room's music stays in its room.
+TEST_CASE("a playlist line may name a loop; a stereo loop is cut out and mixed down", "[station-music]") {
+    const std::string path_s = vibe::test::tmp_path("station_playlist.txt").string(); const char* path = path_s.c_str();
+    FILE* f = std::fopen(path, "w");
+    REQUIRE(f != nullptr);
+    std::fputs("# a comment\njukebox a.ogg 16000 6144000 Generated Diner Track\njukebox b.wav Drive-In Boogie\nradio c.ogg 5 7 2 Fast\n", f);
+    std::fclose(f);
+    const auto j = sm::read_playlist(path, "jukebox");
+    REQUIRE(j.size() == 2);
+    REQUIRE(j[0].lead == 16000); REQUIRE(j[0].loop == 6144000); REQUIRE(j[0].title == "Generated Diner Track");
+    REQUIRE(j[1].lead == 0); REQUIRE(j[1].loop == 0); REQUIRE(j[1].title == "Drive-In Boogie");
+    const auto r = sm::read_playlist(path, "radio");
+    REQUIRE(r.size() == 1); REQUIRE(r[0].lead == 5); REQUIRE(r[0].loop == 7); REQUIRE(r[0].title == "2 Fast");
+    std::remove(path);
+
+    const std::vector<int16_t> st = { 1, 3,  10, 20,  -100, 100,  300, 100,  7, 7 };     // five stereo frames
+    const auto m = sm::mono_loop(st, 2, 1, 3);
+    REQUIRE(m == std::vector<int16_t>{ 15, 0, 200 });
+    REQUIRE(sm::mono_loop(st, 2, 3, 0).size() == 2);         // (0: to the end)
+    REQUIRE(sm::mono_loop(st, 2, 2, 99).size() == 3);        // (longer than the file: to its end)
+    REQUIRE(sm::mono_loop(st, 2, 5, 1).empty());
+}
+
+TEST_CASE("each room's music stays in its room", "[station-music]") {
+    const float lo[3] = { 0, 0, 0 }, hi[3] = { 10, 3, 10 }, olo[3] = { 0, 0, 10.2f }, ohi[3] = { 10, 3, 20 };
+    auto at = [&](float x, float z) { const float e[3] = { x, 1.7f, z }; return sm::room_share(e, lo, hi, olo, ohi); };
+    REQUIRE(at(5, 5) == 1.0f);
+    REQUIRE(at(5, 15) == Approx(sm::kOtherRoom));
+    REQUIRE(at(-0.5f, 5) == Approx(sm::kAtWall).margin(0.01));                  // (out of the door)
+    REQUIRE(at(-4.0f, 5) < sm::kAtWall); REQUIRE(at(-4.0f, 5) > 0.0f);
+    REQUIRE(at(-sm::kOutsideM - 0.5f, 5) == 0.0f);                              // (the pumps: nothing)
+}

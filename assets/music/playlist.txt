@@ -1,15 +1,13 @@
-# The service station's music (tools/music/make_music.py made every note: nothing recorded, nothing copied).
-# <where> <file> <title>   - the jukebox plays its lines in turn; the radio loops its one
-jukebox drive_in_boogie.wav Drive-In Boogie
-jukebox two_lane_sweetheart.wav Two-Lane Sweetheart
-jukebox blue_plate_moon.wav Blue Plate Moon
-jukebox coast_highway_twist.wav Coast Highway Twist
-radio aisle_five_bossa.wav Aisle Five Bossa
+# The service station's music: the diner's and the mart's are generated tracks made seamless loops by tools/music/bar_day_track.py --for jukebox|radio (2026-12-10); the beach bar's fallback is tools/music/make_music.py's (every note synthesised; re-running it rewrites this file - put the two loop lines back after).
+# <where> <file> [<lead samples> <loop samples>] <title>   - the jukebox plays its lines in turn (one line: it loops); the radio loops its one. With lead and loop: only samples [lead, lead + loop) of the file are played (a stereo OGG is mixed down: one speaker).
+jukebox station_diner.ogg 16000 6144000 Generated Diner Track
+radio station_shop.ogg 16000 5760000 Generated Mart Track
 beachbar low_tide_bossa.wav Low Tide Bossa
 #
 # What each is, measured:
-#   drive_in_boogie: 110.1 s, peak -3.3 dBFS, RMS -16.5 dBFS, energy below 200 Hz 50 %, 200 Hz - 2 kHz 40 %, above 11 %, centre of the spectrum 837 Hz
-#   two_lane_sweetheart: 124.1 s, peak -3.4 dBFS, RMS -16.5 dBFS, energy below 200 Hz 42 %, 200 Hz - 2 kHz 49 %, above 9 %, centre of the spectrum 727 Hz
-#   blue_plate_moon: 114.6 s, peak -3.1 dBFS, RMS -16.5 dBFS, energy below 200 Hz 32 %, 200 Hz - 2 kHz 64 %, above 3 %, centre of the spectrum 584 Hz
-#   coast_highway_twist: 98.6 s, peak -4.1 dBFS, RMS -16.5 dBFS, energy below 200 Hz 44 %, 200 Hz - 2 kHz 48 %, above 8 %, centre of the spectrum 779 Hz
-#   aisle_five_bossa: 70.6 s, peak -5.9 dBFS, RMS -16.5 dBFS, energy below 200 Hz 2 %, 200 Hz - 2 kHz 96 %, above 1 %, centre of the spectrum 636 Hz
+#   station_shop: the mart's music (tools/music/bar_day_track.py from station_shop.mp3), 180.0 s, 84 bars at 112.0000 bpm, peak -1.2 dBFS, RMS -16.5 dBFS, energy below 200 Hz 70 %, above 2 kHz 3 %, centre of the spectrum 350 Hz, left/right correlation 0.90
+#   station_shop beat: an onset autocorrelation of the loop finds 112.2 bpm; the loop ends where its next two bars sound most like its first two (similarity 0.993) and that bar is laid over its first
+#   station_shop file: 2693843 bytes Ogg Vorbis, 32000 Hz, 2 channels, 5808000 samples (asked 5808000), coding error -21.7 dB under the signal; the cut: a step of -37.6 dB re RMS at the wrap (the loop's 99.9th percentile step 2.8 dB), 50 ms either side of it 3.7 dB apart; the half second after the loop against its first: correlation 1.0000
+#   station_diner: the diner's music (tools/music/bar_day_track.py from station_diner.mp3), 192.0 s, 80 bars at 100.0000 bpm, peak -1.7 dBFS, RMS -16.5 dBFS, energy below 200 Hz 70 %, above 2 kHz 3 %, centre of the spectrum 302 Hz, left/right correlation 0.66
+#   station_diner beat: an onset autocorrelation of the loop finds 100.0 bpm; the loop ends where its next two bars sound most like its first two (similarity 0.993) and that bar is laid over its first
+#   station_diner file: 2963460 bytes Ogg Vorbis, 32000 Hz, 2 channels, 6192000 samples (asked 6192000), coding error -22.4 dB under the signal; the cut: a step of -31.1 dB re RMS at the wrap (the loop's 99.9th percentile step -2.2 dB), 50 ms either side of it 12.0 dB apart; the half second after the loop against its first: correlation 1.0000

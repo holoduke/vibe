@@ -10,9 +10,15 @@
 // record fades out in `fade` and the next begins after a short gap. One record: it loops.
 // read() is for the audio thread: no lock, no allocation; the records must not change while it may run.
 // Tests: tests/test_station_music.cpp.
+//
+// HIGH QUALITY (2026-12-10, "make high quality music in the fuel station"): the diner and the mart each loop ONE
+// generated track (a stereo OGG made a seamless loop by tools/music/bar_day_track.py --for jukebox|radio; its
+// playlist line names the loop: `<where> <file> <lead> <loop> <title>`). It is mixed down (mono_loop) and played
+// from a ceiling speaker in the middle of its room; room_share keeps it in its room - see the constants below.
 
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -26,7 +32,25 @@ struct Record {
     std::string file, title;
     int rate = 0;
     std::vector<int16_t> pcm;
+    uint64_t lead = 0, loop = 0;      // (from the playlist line: play samples [lead, lead + loop) of the file; 0: all of it)
 };
+
+// A decoded file's loop, mixed down to one channel: frames [lead, lead + loop) of `all` (interleaved, `ch`
+// channels; loop 0 = to the end). Empty when the file is shorter than its lead.
+inline std::vector<int16_t> mono_loop(const std::vector<int16_t>& all, int ch, uint64_t lead, uint64_t loop) {
+    std::vector<int16_t> out;
+    if (ch < 1) return out;
+    const uint64_t frames = all.size() / size_t(ch);
+    if (lead >= frames) return out;
+    const uint64_t n = loop == 0 || lead + loop > frames ? frames - lead : loop;
+    out.resize(size_t(n));
+    for (uint64_t i = 0; i < n; ++i) {
+        int32_t sum = 0;
+        for (int c = 0; c < ch; ++c) sum += all[size_t(lead + i) * size_t(ch) + size_t(c)];
+        out[size_t(i)] = int16_t(sum / ch);
+    }
+    return out;
+}
 
 // A mono 16-bit PCM WAV file's samples. False when it is not one (or not there).
 inline bool read_wav(const char* path, Record& out) {
@@ -69,7 +93,10 @@ inline std::vector<Record> read_playlist(const char* path, const char* where) {
     while (std::fgets(line, sizeof(line), fp)) {
         char w[32] = {}, f[96] = {}; int at = 0;
         if (line[0] == '#' || std::sscanf(line, "%31s %95s %n", w, f, &at) < 2 || std::strcmp(w, where) != 0) continue;
-        Record r; r.file = f; r.title = line + at;
+        Record r; r.file = f;
+        unsigned long long lead = 0, loop = 0; int at2 = 0;          // (optional: the loop's samples)
+        if (std::sscanf(line + at, "%llu %llu %n", &lead, &loop, &at2) == 2 && at2 > 0) { r.lead = lead; r.loop = loop; at += at2; }
+        r.title = line + at;
         while (!r.title.empty() && (r.title.back() == '\n' || r.title.back() == '\r' || r.title.back() == ' ')) r.title.pop_back();
         out.push_back(std::move(r));
     }
@@ -169,5 +196,30 @@ private:
 constexpr float kJukeRef = 5.0f, kJukeTop = 9000.0f, kJukeHear = 130.0f, kJukeLevel = 1.15f;
 constexpr float kRadioRef = 2.0f, kRadioTop = 3800.0f, kRadioHear = 45.0f, kRadioLevel = 0.45f;
 constexpr float kGapS = 1.6f, kFadeS = 0.35f;      // between two records; a skipped record's fade
+
+// THE CEILING SPEAKERS (2026-12-10): the diner's and the mart's music each from one speaker at the middle of its
+// room, under the ceiling (the room: the package's `zone diner_* / shop_*` boxes together). In the room: about
+// 5 dB from under the speaker to the far corner, never louder than conversation (the voices stay on top);
+// set by numbers - the playlist's tracks are at -16.5 dBFS RMS.
+constexpr float kSpeakerRef = 7.0f, kSpeakerTop = 12000.0f, kSpeakerHear = 60.0f;
+constexpr float kDinerLevel = 0.62f, kMartLevel = 0.50f;
+// room_share: what of a room's music is let through, ON TOP of the spatialiser (which takes the walls' lows and
+// highs where it finds them): 1 in the room; the other room of the building (one wall away: the spatialiser
+// sees both as one room under one roof) kOtherRoom; outside kAtWall at the wall, fading to nothing kOutsideM
+// from it - so a few metres out of the door it is a murmur, at the pumps nothing. Margins: a doorway's step.
+constexpr float kOtherRoom = 0.10f, kAtWall = 0.35f, kOutsideM = 10.0f;
+inline float room_share(const float ear[3], const float lo[3], const float hi[3], const float other_lo[3], const float other_hi[3]) {
+    auto inside = [&](const float* a, const float* b) {
+        for (int k = 0; k < 3; ++k) if (ear[k] < a[k] - 0.2f || ear[k] > b[k] + 0.2f) return false;
+        return true;
+    };
+    if (inside(lo, hi)) return 1.0f;
+    if (inside(other_lo, other_hi)) return kOtherRoom;
+    float d2 = 0.0f;
+    for (int k = 0; k < 3; ++k) { const float e = ear[k] < lo[k] ? lo[k] - ear[k] : ear[k] > hi[k] ? ear[k] - hi[k] : 0.0f; d2 += e * e; }
+    const float t = std::min(std::sqrt(d2) / kOutsideM, 1.0f);
+    const float s = 1.0f - t * t * (3.0f - 2.0f * t);
+    return kAtWall * s;
+}
 
 }  // namespace vibe::station_music
