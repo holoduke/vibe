@@ -1,0 +1,117 @@
+#pragma once
+// ARMED PEOPLE (2026-12-10, the owner: "armed military personnel shoot you"). One behaviour for every NPC that carries
+// a gun - the airbase's soldiers, the guards at the gates, a police officer out of his car - whatever system made
+// him: what he sees, when he fires, how well he aims. No engine types (tests/test_wanted.cpp "[armed]").
+//
+// WHO IS ARMED (armed_now): what every machine already knows of a person - npc.h role_of (the guards at their posts, the
+// soldiers on the run: the peer's ARMED GUARDS, 2026-12-09) and a police officer out of his car (npc.h is_police) with
+// nothing else in his hands. No flag of its own, nothing more on the wire. The game decides WHEN he fires (vk_engine/people/wanted_world.cpp,
+// the host's only): at a player he is hostile to (game/wanted.h: the level each kind fires from) and can see.
+//
+//   SEEING     within Spec::range, inside his field of view (fov_cos) - all round once he is alert (has seen the
+//              target in the last seconds) -, and a clear line (the caller's ray).
+//   FIRING     Gun::tick: a reaction time after he first sees the target, then bursts (burst_min..burst_max shots,
+//              shot_gap apart) with a rest between them; nothing while he cannot see.
+//   AIMING     hit_chance: by distance (hit_near at near_m falling to hit_far at the range), less on a target that
+//              moves fast or sits in a car, less before he has settled on it. A hit's line goes through the target's
+//              body; a miss's passes beside it, near enough to be heard and seen (shot_dir).
+#include <glm/glm.hpp>
+
+#include "npc/npc.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+
+namespace vibe::npc::armed {
+
+struct Spec {
+    float range;          // metres
+    float fov_cos;        // cos of half his field of view when not yet alert
+    float react_s;        // seconds from first seeing to the first shot
+    float shot_gap;       // seconds between the shots of a burst
+    int   burst_min, burst_max;
+    float rest_min, rest_max;      // seconds between bursts
+    float hit_near, hit_far;       // chance a shot hits at near_m / at the range
+    float near_m;
+    float damage;         // health a hit takes (a player has 100)
+    float settle_s;       // seconds aimed at the target before he is as good as he gets
+};
+// A police officer's service rifle, a soldier's - the soldier sees further and fires longer bursts.
+constexpr Spec kOfficer{ 55.0f, 0.34f, 1.0f, 0.30f, 2, 3, 1.2f, 2.2f, 0.42f, 0.10f, 8.0f, 9.0f, 1.6f };
+constexpr Spec kSoldier{ 110.0f, 0.34f, 0.75f, 0.13f, 3, 5, 1.4f, 2.6f, 0.36f, 0.08f, 12.0f, 10.0f, 1.2f };
+constexpr float kAlertS = 6.0f;        // seconds he keeps looking all round after he last saw the target
+// Is that person armed now? A guard or a patrolling soldier (role_of), or a police officer on foot, hands free.
+inline bool armed_now(const View& v) {
+    if (v.kind != Kind::Person || v.hidden) return false;
+    if (role_of(v).armed) return true;
+    return is_police(v.look) && v.car == kNoCar && (v.item & 15) == 0 && v.pose != Pose::Sit;
+}
+
+// A small random number source of his own (the same seed, the same shots: tests).
+struct Rng {
+    uint32_t s = 1u;
+    float next() { s ^= s << 13; s ^= s >> 17; s ^= s << 5; return float(s >> 8) * (1.0f / 16777216.0f); }      // [0, 1)
+    float range(float a, float b) { return a + (b - a) * next(); }
+};
+
+// Within range and his field of view (yaw: 0 looks toward -z, as a View's). Alert: all round.
+inline bool in_view(const Spec& sp, glm::vec3 eye, float yaw, glm::vec3 target, bool alert) {
+    const glm::vec3 d = target - eye;
+    const float l = glm::length(d);
+    if (!(l <= sp.range)) return false;
+    if (alert || l < 2.0f) return true;
+    const glm::vec2 f(std::sin(yaw), -std::cos(yaw));
+    const glm::vec2 h(d.x, d.z);
+    const float hl = glm::length(h);
+    return hl < 1e-3f || glm::dot(f, h / hl) >= sp.fov_cos;
+}
+
+// The chance one shot hits.
+inline float hit_chance(const Spec& sp, float dist, float target_speed, bool in_car, float settled_s) {
+    const float t = std::clamp((dist - sp.near_m) / std::max(sp.range - sp.near_m, 1.0f), 0.0f, 1.0f);
+    float p = sp.hit_near + (sp.hit_far - sp.hit_near) * t;
+    p /= 1.0f + 0.12f * std::max(target_speed, 0.0f);                  // (a runner at 6 m/s: about half)
+    if (in_car) p *= 0.55f;
+    p *= 0.5f + 0.5f * std::clamp(settled_s / std::max(sp.settle_s, 0.05f), 0.0f, 1.0f);
+    return std::clamp(p, 0.02f, 0.9f);
+}
+
+// The way a shot goes from `from` at a target whose chest is at `to`: a hit within 0.2 m of it, a miss 0.7 - 1.6 m
+// beside or over it (never through the body). Unit length.
+inline glm::vec3 shot_dir(glm::vec3 from, glm::vec3 to, bool hit, Rng& r) {
+    glm::vec3 d = to - from;
+    const float l = std::max(glm::length(d), 0.01f);
+    d /= l;
+    glm::vec3 side = glm::cross(d, glm::vec3(0.0f, 1.0f, 0.0f));
+    side = glm::length(side) > 1e-3f ? glm::normalize(side) : glm::vec3(1.0f, 0.0f, 0.0f);
+    const glm::vec3 up = glm::normalize(glm::cross(side, d));
+    const float a = r.range(0.0f, 6.2831853f);
+    const float off = hit ? r.range(0.0f, 0.2f) : r.range(0.7f, 1.6f);
+    const float s = hit ? std::sin(a) : std::abs(std::sin(a));      // (a miss goes beside or over, not into the ground at his feet)
+    const glm::vec3 aim = to + (side * std::cos(a) + up * s) * off;
+    return glm::normalize(aim - from);
+}
+
+// One armed person's trigger.
+struct Gun {
+    float seen = 0.0f;       // seconds he has seen the target without a break
+    float alert = 0.0f;      // seconds he keeps looking all round
+    float cool = 0.0f;       // seconds to the next shot he may fire
+    int   left = 0;          // shots left in this burst
+    // `sees`: he is hostile to the target and sees it now. True: he fires this frame.
+    bool tick(const Spec& sp, float dt, bool sees, Rng& r) {
+        alert = std::max(alert - dt, 0.0f);
+        cool = std::max(cool - dt, 0.0f);
+        if (!sees) { seen = 0.0f; left = 0; return false; }
+        alert = kAlertS;
+        seen += dt;
+        if (seen < sp.react_s || cool > 0.0f) return false;
+        if (left <= 0) left = sp.burst_min + int(r.next() * float(sp.burst_max - sp.burst_min + 1) * 0.9999f);
+        --left;
+        cool = left > 0 ? sp.shot_gap : r.range(sp.rest_min, sp.rest_max);
+        return true;
+    }
+};
+
+}  // namespace vibe::npc::armed
