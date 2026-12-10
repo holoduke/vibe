@@ -7241,6 +7241,14 @@ over the access road into the junction. **Protocol 47.**
   - *For the player's body language* (`src/anim`'s side): `VulkanEngine::talk_player_speaking(float* energy)` - true
     while he says his line; energy 0 .. 1 is his eased stress (the jaw opening of the line's face curve through
     `talkcalm::stress_of`, eased over 0.16 s; 0 on an unvoiced line).
+  - *Seen and small fixes after a visual tour* (the same day): her line is no longer kept (dimmed) over the choices -
+    it read as clutter over the list; the list stands 10 px higher so the keys' hint is clear of the lower bar; at a
+    talk's start the player steps aside (along the counter, if a ray says the way is free) from another person within
+    0.75 m. Close-up clip of both speakers with sound: `build/trshot/talk2_closeup.mp4` (frames of a fixed-step run,
+    the recordings laid in at the frames the log gives). Seen in it: her mouth closes between words and on m / b / p,
+    his lips move with his line and he blinks. NOT good yet, and not the talk light (it is on him: the highlights on
+    brow and nose): the player's face in the bar's shade is dark with a hard edge down the nose, paler patches round
+    the eyebrows and a blotchy beard area - the head's textures / skin shading in shade, the look side's.
   - *Open*: the player's body makes no gesture and no head motion of its own while he speaks (`src/anim` is the other
     session's); his head nod on stress would go there. The soldier's helmeted head has no face shapes. On a LAN the
     other players do not hear or see a talk (it is local, as before).

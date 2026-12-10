@@ -431,6 +431,28 @@ bool VulkanEngine::talk_use() {
     if (vi < 0) return false;
     const npc::View& v = npc_views_[size_t(vi)];
     T.dlg = di; T.who = v.id;
+    // ROOM AT THE COUNTER: somebody else standing or sitting within kElbow of the player (a guest on the next stool)
+    // would stand in him in the film's shots - he steps aside from them by what is missing, if the way is free.
+    {
+        constexpr float kElbow = 0.75f;
+        for (const npc::View& o : npc_views_) {
+            if (o.kind != npc::Kind::Person || o.hidden || o.id == v.id || std::abs(o.pos.y - (player_.position.y - game::Player::kHalfExtents.y)) > 1.2f) continue;
+            glm::vec3 d(player_.position.x - o.pos.x, 0.0f, player_.position.z - o.pos.z);
+            const float l = glm::length(d);
+            if (l >= kElbow) continue;
+            // (aside: along the counter - across the line to her - on the side away from the guest)
+            const glm::vec3 ax = film::axis(v.pos, player_.position);
+            glm::vec3 side = glm::cross(ax, glm::vec3(0.0f, 1.0f, 0.0f));
+            if (glm::dot(side, d) < 0.0f) side = -side;
+            const float need = kElbow - l + 0.05f;
+            const glm::vec3 to = player_.position + side * need;
+            if (talk_free(physics_.get(), tick_aabbs_, tick_static_count_, player_.position, to + side * 0.3f) >= need + 0.29f) {
+                log::infof("[talk] a guest %.2f m from the player: he steps %.2f m aside", double(l), double(need));
+                player_.position = to;
+            } else log::infof("[talk] a guest %.2f m from the player, no room to step aside", double(l));
+            break;
+        }
+    }
     const dlg::Dialog& D = T.dialogs[size_t(di)];
     T.name = D.name; T.role = D.role;
     T.run = dlg::Runner{};
@@ -1225,15 +1247,15 @@ void VulkanEngine::talk_hud() {
         dl->AddRectFilled(ImVec2(W * 0.5f - 13.0f * s, bottom + 6.0f * s), ImVec2(W * 0.5f + 13.0f * s, bottom + 8.5f * s), hud::fade(kAmber, a2));
         break; }
     case dlg::Phase::Choices: {
-        // her line stays, dimmed, over the choices
+        // (her line is not kept over the choices: it has been said and heard - it read as clutter over the list;
+        //  the list stands a little higher so the keys' hint under it is clear of the lower bar)
         const int cn = int(n.choices.size());
         const float ent_h = 46.0f * s, gap = 6.0f * s;
         const float list_h = float(cn) * ent_h + float(cn - 1) * gap;
-        const float list_bottom = bottom;
+        const float list_bottom = bottom - 10.0f * s;
         const float list_top = list_bottom - list_h;
         const float lw = std::min(W * 0.46f, 760.0f * s);
         const float x0 = W * 0.5f - 0.5f * lw;
-        subtitle(upper(T.name), hud::fade(kAmber, 0.7f), n.say, n.say.size(), 1.0f, A * 0.55f, list_top - 26.0f * s);
         const float ct = T.choices_t;
         for (int i = 0; i < cn; ++i) {
             const dlg::Choice& c = n.choices[size_t(i)];
