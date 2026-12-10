@@ -25,16 +25,28 @@ constexpr float kFootReach = 0.5f;       // m: as far as the simulation's height
 constexpr float kFootProbeUp = 0.45f;    // m over the simulation's height: where the ray down starts (a thing higher than this is not stepped on)
 constexpr float kFootSpeed = 1.6f;       // m/s: how fast the feet follow a change (a kerb is stepped on, not jumped)
 constexpr float kNoSolid = -1e9f;
+// 2026-12-10, measured at the beach (VIBE_LOG_NPC_FLOAT=walk; "NPCs sometimes walk inside the ground ... like 30 cm,
+// then suddenly it's correct"), two more causes beside the navmesh path's height (path_height below):
+//  - A SOLID IS STEPPED ON ONLY WHEN IT IS A STEP (kStepUp). Who walked past the end of a sunbed (its box 0.43 m
+//    over the sand) with his middle 8 cm inside it was taken up onto it and let down again a stride later.
+//  - NO SOLID, A LITTLE OVER THE GROUND: DOWN ONTO IT (kLowerMax). A site file's height for a point on the sand lay
+//    3 to 25 cm over the sand that is there; "never lowered" left him floating that much - and, being "not on the
+//    land", without the land's close relief (foot_height_close): to the ankles IN the sand as drawn, until his
+//    height came within 3 cm of the ground and he was put on the relief at once. A drawn deck without a solid
+//    (the pavilion's terrace, 0.45 m) is higher than kLowerMax and stands.
+constexpr float kStepUp = 0.32f;         // m: a solid top higher than this over the simulation's height is not a step (furniture, a low wall)
+constexpr float kLowerMax = 0.40f;       // m: with no solid under him, somebody this little over the ground stands on the ground
+inline bool solid_is_floor(float sim, float solid) { return solid > kNoSolid * 0.5f && solid - sim <= kStepUp && sim - solid <= kFootReach; }
 
 // The feet's height: `sim` the simulation's, `ground` what people stand on there, `solid` the top of a
 // solid thing under them (kNoSolid: none found).
 inline float foot_height(float sim, float ground, float solid) {
-    const bool g_ok = std::abs(ground - sim) <= kFootReach, s_ok = solid > kNoSolid * 0.5f && std::abs(solid - sim) <= kFootReach;
+    const bool g_ok = std::abs(ground - sim) <= kFootReach, s_ok = solid_is_floor(sim, solid);
     if (g_ok && s_ok) return std::max(ground, solid);
     if (s_ok) return solid;
     // (nothing solid found: UP onto the ground, never down to it - a deck that is drawn but has no solid, as part
     //  of the launch pavilion's terrace, 0.45 m over the land, is stood on at the file's height)
-    if (g_ok) return std::max(sim, ground);
+    if (g_ok) return sim - ground <= kLowerMax ? ground : sim;      // (2026-12-10: a little over it, down onto it - kLowerMax)
     return sim;
 }
 
@@ -47,8 +59,10 @@ inline float foot_height(float sim, float ground, float solid) {
 // put on what lies under him there - the higher of the ground and a solid top in reach, the ground also when it
 // is LOWER (a navmesh is built from the ground and the solids only: there is no deck without a solid on it).
 // Nothing in reach (a storey with no solid of its own): the path's height stands.
-inline float path_height(float sim, float ground, float solid) {
-    const bool g_ok = std::abs(ground - sim) <= kFootReach, s_ok = solid > kNoSolid * 0.5f && std::abs(solid - sim) <= kFootReach;
+// `was`: his height before this step's pull toward the corner - a solid is a step as seen from where he stood (a corner's
+// height on a sunbed's top, which the navmesh takes for walkable, does not make the bed a step).
+inline float path_height(float sim, float ground, float solid, float was = 1e9f) {
+    const bool g_ok = std::abs(ground - sim) <= kFootReach, s_ok = solid_is_floor(std::min(sim, was), solid) && solid_is_floor(sim, solid);
     if (g_ok && s_ok) return std::max(ground, solid);
     return s_ok ? solid : g_ok ? ground : sim;
 }

@@ -11409,6 +11409,23 @@ The drawn feet's rule is unchanged and smooths a step as before (`foot_follow`, 
 `VIBE_NO_PATH_FLOOR=1`: as before. `VIBE_LOG_NPC_FLOAT=walk`: every 600 frames how far the feet of everybody who
 walks within 60 m of the eye are from what is under them (mean, lowest, highest; and since the start).
 
+**Second round, the same day: the worst cases traced walker by walker** (`VIBE_LOG_NPC_FLOAT=walk` now writes a line
+for every walker more than 10 cm off: where, what is under him - ground, solid top, close land - and what moves him,
+`npc::World::walk_state`: navmesh, the last bit off the mesh, the site's graph, to a seat or spot, a fight). The
+measure was right about the ground (on the sand `people_ground` = the terrain = the formula, to the millimetre; the
+beach's sand is the terrain, no collider) and wrong about one thing: it took any solid within reach for his floor.
+Three causes, all in the drawn feet's rule (`npc/foot_height.h`):
+- *A sunbed's end as a step* (the "-0.4 m"). The beds' boxes stand 0.43 m over the sand; paths run along the rows'
+  ends, and a walker whose middle was 8 cm inside a box was taken up onto it (the probe reached 0.45 m up) and let
+  down a stride later. **A solid is stepped on only when it is a step: `kStepUp` 0.32 m** (`solid_is_floor`; a tread
+  is 0.17, a kerb 0.16, the boardwalk 0.27).
+- *A site file's height a little over the sand* (+0.12 .. +0.36 m, the graph's walks and the walk to a seat's or a
+  spot's stand point). With no solid under him nobody was ever lowered - he floated by that much.
+- *... and so not "on the land"* (-0.11 .. -0.17 m): 3 cm or more over the ground he did not get the land's close
+  relief (`foot_height_close`, `kOnLand`), which on the sand is 10 - 20 cm: in the drawn sand to the ankles, and put on
+  it at once when his height came within 3 cm. **With no solid, somebody up to `kLowerMax` 0.40 m over the ground
+  stands on the ground** (the pavilion's terrace without a solid, 0.45 m, stands as before).
+
 **Looked at and left.** The bake's voxel height and the missing detail mesh no longer reach anybody's feet, so they
 stay (a detail mesh would cost every TileCache rebuild). The fight's movement (`step_person`, `World::fight`) takes
 the ground's height every step already and keeps level on a floor; the drawn feet put him on the floor's top. The

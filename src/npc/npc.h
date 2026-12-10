@@ -356,6 +356,8 @@ public:
     // or npc::kNoSolid (npc/foot_height.h): a walker on a navmesh path stands on it or on the ground (set_ground),
     // whichever is under him on his level - path_height. Unset: the ground only.
     void set_floor(std::function<float(glm::vec3 feet)> solid_top);
+    // What moves somebody on foot now, in words (logs: VIBE_LOG_NPC_FLOAT=walk): his task, the kind of way, his own height.
+    std::string walk_state(int id) const;
     bool nav_site(const std::string& nav_file, bool on = true);
     // How many walks went by the navmesh, by the graph after the navmesh gave no way, by the graph after no answer (logs).
     // crowd: how many walk in the crowd now (crowd avoidance: the nearest 64 to a player), crowd_us: what their avoidance cost

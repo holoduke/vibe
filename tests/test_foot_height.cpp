@@ -163,6 +163,16 @@ TEST_CASE("feet: a walker on a navmesh path keeps his feet on the real floor - a
     // A boardwalk 0.3 m over the sand, the path on the navmesh.s idea of them, a voxel under: on the boards, not on the sand
     const auto boards = [](float x) { return x > 4.0f && x < 16.0f ? 10.3f : kNoSolid; };
     CHECK(walk_path({ { 0.0f, 10.0f }, { 4.5f, 10.15f }, { 20.0f, 10.0f } }, flat, boards, true) < 0.03f);
+    // A row of sunbeds (0.43 m over the sand) whose ends he brushes: not stepped on, by the path's rule or the drawn feet's
+    const auto beds = [](float x) { return std::fmod(x, 2.0f) < 0.7f ? 10.43f : kNoSolid; };
+    CHECK(path_height(10.0f, 10.0f, 10.43f) == Catch::Approx(10.0f));
+    CHECK(foot_height(10.0f, 10.0f, 10.43f) == Catch::Approx(10.0f));
+    { float y = 10.0f, worst = 0.0f; for (float x = 0.0f; x < 20.0f; x += 0.065f) { y = path_height(y, 10.0f, beds(x)); worst = std::max(worst, std::abs(foot_height(y, 10.0f, beds(x)) - 10.0f)); } CHECK(worst < 0.03f); }
+    // A site graph's walker whose file says 3 to 25 cm over the sand that is there: on the sand - and so on its close
+    // relief (he sank to the ankles in the drawn sand until his height came within 3 cm of the ground)
+    CHECK(foot_height(21.837f, 21.609f, kNoSolid) == Catch::Approx(21.609f));
+    CHECK(foot_height_close(21.356f, 21.321f, kNoSolid, 21.472f) == Catch::Approx(21.472f));
+    CHECK(foot_height(36.45f, 36.00f, kNoSolid) == Catch::Approx(36.45f));     // (the terrace without a solid stands)
     // The rule itself: which level the path means, and nothing in reach leaves the path's height
     CHECK(path_height(10.4f, 10.0f, kNoSolid) == Catch::Approx(10.0f));       // (DOWN onto the ground too - foot_height would not)
     CHECK(path_height(10.0f, 10.3f, 10.2f) == Catch::Approx(10.3f));

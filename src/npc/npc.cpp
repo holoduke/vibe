@@ -709,6 +709,24 @@ bool World::nav_site(const std::string& nav_file, bool on) {
         if (source_.sites[i].first == nav_file) { if (on) d_->nav_zones |= 1ull << i; else d_->nav_zones &= ~(1ull << i); return true; }
     return false;
 }
+std::string World::walk_state(int id) const {
+    const Impl& w = *d_;
+    if (id < 0 || size_t(id) >= w.agents.size()) return "no agent (a commuter or a replica's)";
+    const Agent& a = w.agents[size_t(id)];
+    static const char* tn[] = { "GoNode", "GoPoint", "Sit", "Stand", "EnterCar", "DoAct" };
+    char b[256];
+    const char* way = "other";
+    int step = -1;
+    if (a.fight || a.fight_back) way = "fight";
+    else if (!a.tasks.empty()) {
+        const Task& t = a.tasks.back(); step = int(t.step);
+        if (t.type == GoNode) way = !a.nav_pts.empty() ? (a.nav_i + 1u >= a.nav_pts.size() && a.nav_tail ? "navmesh last bit off the mesh" : "navmesh") : t.step == 1 ? "navmesh waiting" : "site graph";
+        else if (t.type == GoPoint) way = "GoPoint (to a seat or spot)";
+    }
+    std::snprintf(b, sizeof(b), "role %d zone %d task %s step %d way '%s' corner %d of %d crowd %d node %d own height %.3f", int(a.role), int(a.zone),
+                  a.tasks.empty() ? "none" : tn[std::min<int>(int(a.tasks.back().type), 5)], step, way, int(a.nav_i), int(a.nav_pts.size()), int(a.crowd), int(a.at_node), double(a.pos.y));
+    return b;
+}
 World::NavCount World::nav_count() {
     NavCount n = d_->nav_n; n.walking = 0;
     n.crowd = d_->crowd_n; n.crowd_calls = d_->crowd_calls;

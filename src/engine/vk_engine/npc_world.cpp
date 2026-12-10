@@ -1431,14 +1431,22 @@ void VulkanEngine::npc_tick(float dt) {
                 const PhysicsWorld::RayHit h = physics_->raycast(v.pos + glm::vec3(0.0f, 0.45f, 0.0f), glm::vec3(0.0f, -1.0f, 0.0f), 1.2f);
                 if (h.hit && h.distance > 0.03f && !h.dynamic) floor_y = h.position.y;
             }
-            const bool on_floor = floor_y > drawn + 0.03f;
+            const bool on_floor = floor_y > drawn + 0.03f && (!walk_only || floor_y - v.pos.y <= npc::kStepUp);      // (=walk: furniture he brushes - a sunbed's end, 0.43 m - is not his floor)
             // (2026-12-04, second round: on open land, against the land AS DRAWN from close by under the middle of
             //  the body - ground_close.h; the feet rest on the mean under the footprint, so single stones show here)
             const float ed = glm::distance(v.pos, player_.eye_position());
             const float seen = ground_close(v.pos.x, v.pos.z, drawn, sample_terrain_height(v.pos.x, v.pos.z), rt_.water_level, std::clamp(rt_.terrain_raymarch_octaves, 4, 24), ed);
             const float under = on_floor ? floor_y : (seen > kGroundNotLand * 0.5f && ed < 60.0f ? seen : drawn), d = v.pos.y - under;
             const bool home = std::abs(v.pos.x) < 1022.0f && std::abs(v.pos.z) < 1022.0f;
-            if (walk_only) { if (v.pose == npc::Pose::Walk && ed < 60.0f) { ++wk.n; wk.sum += std::abs(d); wk.lo = std::min(wk.lo, d); wk.hi = std::max(wk.hi, d); } continue; }
+            if (walk_only) {
+                if (v.pose == npc::Pose::Walk && ed < 60.0f) {
+                    ++wk.n; wk.sum += std::abs(d); wk.lo = std::min(wk.lo, d); wk.hi = std::max(wk.hi, d);
+                    if (std::abs(d) > 0.10f && frame_number_ % 15 == 0)
+                        log::infof("[npc-float] walker %zu at (%.2f, %.3f, %.2f) %+.3f m: people_ground %.3f, solid top %.3f, close land %.3f, terrain %.3f, formula %.3f; %s", i, v.pos.x, v.pos.y, v.pos.z, double(d),
+                                   double(drawn), double(floor_y), double(seen), double(sample_terrain_height(v.pos.x, v.pos.z)), double(world_ground_height(v.pos.x, v.pos.z, rt_.water_level, 9)), npc_ ? npc_->walk_state(int(i)).c_str() : "");
+                }
+                continue;
+            }
             Cls& c = cls[(on_floor ? 2 : 0) + (home ? 0 : 1)];
             ++c.n; c.lo = std::min(c.lo, d); c.hi = std::max(c.hi, d);
             if (std::abs(d) > 0.04f) {
