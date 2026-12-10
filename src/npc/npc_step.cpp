@@ -243,6 +243,8 @@ void World::Impl::step_car(Agent& c, float dt) {
         float v = traffic(c, dt, lat_want);
         if (c.call) v = police_on_call(c, dt, v, lat_want);      // (THE POLICE ON A CALL)
         if (c.bus) v = bus_speed(c, v, dt, lat_want);
+        // (an island in the middle: the lanes run further out beside it, and nobody passes over the middle there - World::set_islands)
+        if (!islands.empty()) if (const float ip = island_push(c.s); ip > 0.0f) lat_want = std::max(lat_want, kLane + ip);
         // (PEOPLE FIRST. Until 2026-12-04 not for a car with its siren on, "whom everybody hears" - and twice in two
         //  runs a police car at 20 m/s went through the people who walk from the bus to their work across the highway
         //  at (1675, 720): two and three struck at once. A siren clears CARS out of the way; for people it brakes.)

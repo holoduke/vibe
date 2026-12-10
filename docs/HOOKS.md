@@ -6,7 +6,7 @@ reads (tests, measurements, opt-outs): `VIBE_X=1 build/vibe.exe`, or `VAR=val` a
 file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of them (search the name there).
 `tests/test_hooks.cpp` fails while this table and the code name different hooks.
 
-1173 hooks.
+1179 hooks.
 
 | Hook | Read in (`src/`) | What the code says | Told in `ARCHITECTURE.md` under |
 |---|---|---|---|
@@ -91,6 +91,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_COOK_CONTACT_TRACE` | `anim/offline/raw_clip.cpp` | diagnosis: what the rule saw in this foot | Character animation (`src/anim`, `docs/animation/`) |
 | `VIBE_CROWD_CAM` | `engine/vk_engine/npc_world.cpp` | VIBE_CROWD_CAM | The crowd: running from shots, hiding, gathering round a body (2026-12-01) |
 | `VIBE_DEBRIS_OLD` | `engine/vk_engine/nature/plant_gpu.cpp` |  | Walking, glass, debris, the control house's path (2026-11-27) |
+| `VIBE_DEBUG_MBRICKS` | `anim/mbricks_planner.cpp` | VIBE_DEBUG_MBRICKS=1: every call of the player's MotionBricks planner on stderr (wish, the target window picked) |  |
 | `VIBE_DEBUG_REFL_CAUSTICS` | `engine/vk_engine/water/water_sim.cpp` |  | The water after the reference game, second round: one set of wave functions (2026-11-26, evening) |
 | `VIBE_DEBUG_SOLVER` | `engine/vk_engine/water/water_solver.cpp` |  | The local shallow-water solver, its foam particles, spray (2026-11-26, evening) |
 | `VIBE_DEBUG_STREAM_EDGE` | `engine/vk_engine/water/water_wet.cpp` | terrain_raymarch.frag: the ground beside the stream painted by the rule that left it dry | Water round of 2026-11-27: the stream's edge, a longer stream, relief, the sea's waves, a falling river, waterfalls |
@@ -268,6 +269,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_LOG_LP` | `engine/vk_engine/render/light_port.cpp` |  | Lighting ports: techniques of the reference game's lighting (2026-11-26) |
 | `VIBE_LOG_LYING` | `engine/vk_engine/npc_world.cpp` | VIBE_LOG_LYING=1: who lies on a sunbed or a towel near the eye, every 300 frames - the elbows and wrists after each step of the drawn pose, in the bed's fram... | People: the plate at the neck, flickering skin, lying down (2026-12-06, night) |
 | `VIBE_LOG_MAP` | `engine/vk_engine/ui/ui_map.cpp` | VIBE_LOG_MAP=1: the map's bakes (how long, how large) and what it gathered from the world | The map: a minimap and the full map on M (2026-12-07) |
+| `VIBE_LOG_MBRICKS` | `engine/vk_engine/player/mbricks_player.cpp` | VIBE_LOG_MBRICKS=1: once a second what the player's MotionBricks does (state, weight, buffered seconds, call times, frame-thread cost) | `src/engine/vk_engine/` by topic |
 | `VIBE_LOG_MEDIC` | `engine/vk_engine/people/medic_world.cpp` | VIBE_LOG_MEDIC / VIBE_LOG_ROADFIT: every line end and what it joins, and the check that every edge lies on asphalt | The hospital and the ambulances (2026-12-01) |
 | `VIBE_LOG_MEM` | `engine/vk_engine.cpp`, `engine/vk_engine/places/world.cpp` | VIBE_LOG_MEM=<n>, n >= 30: every n frames instead. | First start: shaders compile while you play |
 | `VIBE_LOG_MESH_COOK` | `game/level.cpp` |  | Start-up: the timeline and what was done about it (2026-12-04) |
@@ -389,6 +391,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_LV_TILES` | `engine/vk_engine/render/light_vis.cpp` | 0: the visibility pass off altogether (the lighting traces in its own pixels, as before 2026-12-05); 1: on at the full rate unless the quarter rate is on | The visibility pass (2026-12-05): shadow and occlusion rays before the lighting, by tiles, at the quarter rate |
 | `VIBE_LYING_REST_FROM` | `engine/vk_engine/npc_world.cpp` | VIBE_LYING_REST_FROM=<frame>: somebody lying has the hands resting on the body / the bed only from that frame on (before: as until 2026-12-10; before / after... | People: the plate at the neck, flickering skin, lying down (2026-12-06, night) |
 | `VIBE_MAP_UPLOAD_WAIT` | `engine/vk_engine/ui/ui_map.cpp` | VIBE_MAP_UPLOAD_WAIT=1: the old upload - the GPU drained, waited for (to compare) | Frame time round, 2026-12-08 (agent "fps1"): where a frame goes per scene, the trees, two kinds of hitch |
+| `VIBE_MBRICKS_THREADS` | `anim/mbricks_planner.cpp` | VIBE_MBRICKS_THREADS=<n>: GGML's threads for the player's MotionBricks calls (default min(4, cores / 4), at least 1) | `src/engine/vk_engine/` by topic |
 | `VIBE_MEADOW_MIN_PX` | `engine/veg_lod.h` |  | Levels of detail and shader builds |
 | `VIBE_MEDIC_CAM` | `engine/vk_engine/people/medic_world.cpp` | VIBE_MEDIC_CAM=hold: the service stands still once the eye has been put by the work - a still to look at | The hospital and the ambulances (2026-12-01) |
 | `VIBE_MEDIC_WOUND_ALL` | `engine/vk_engine/people/medic_world.cpp` |  | The hospital and the ambulances (2026-12-01) |
@@ -517,6 +520,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_NO_JOINT_LIMITS` | `engine/vk_engine/player_body.cpp` | VIBE_NO_JOINT_LIMITS=1: the drawn pose is not clamped into the human joint ranges (to compare) | Human joint ranges, pops, the head's look (2026-12-08, agent "anim2") |
 | `VIBE_NO_JOIN_FIT` | `engine/vk_engine/places/join_shots.cpp` | VIBE_NO_JOIN_FIT=1: a model's paving lies on the road as its script laid it (the lip, to compare) | Road joins, fifth look: measured (2026-12-04) |
 | `VIBE_NO_JUNCTION` | `engine/highway.cpp` |  | The castle lane: one lane of asphalt along the river, its bridge, rocks and car park (2026-11-25) |
+| `VIBE_NO_KEEP_CLEAR` | `engine/vk_engine/places/signals.cpp` | VIBE_NO_KEEP_CLEAR=1: the public road's ways enter the box whatever stands beyond it | Kestrel Court's traffic after the third round: far poles, refuges, open aisles, squared bays (2026-12-10, agent "cross2") |
 | `VIBE_NO_LADDER` | `npc/commute.cpp`, `npc/npc_traffic.cpp` | VIBE_NO_LADDER=1: the jam ladder off (turn / back up / park and walk by patience) - for a count without it | The jam ladder: nobody waits for ever at a hole (2026-12-05) |
 | `VIBE_NO_LAMP_GLINT` | `engine/vk_engine/water/water_wet.cpp` |  | Materials at the water, a wider stream, the sea's projected grid (2026-11-26, night) |
 | `VIBE_NO_LAMP_SHADOWMAP` | `engine/vk_engine/core/descriptors.cpp` | A/B test hook |  |
@@ -539,6 +543,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_NO_MALL_BUS` | `engine/vk_engine/npc_world.cpp` | VIBE_NO_MALL_BUS=1: the bus does not stop at the shopping centre (three places, as before) | Kestrel Court's traffic, lights and crossings (2026-12-10, agent "cross") |
 | `VIBE_NO_MALL_SIGNALS` | `engine/vk_engine/npc_world.cpp`, `engine/vk_engine/places/signals.cpp` | VIBE_NO_MALL_SIGNALS=1: no lights at the shopping centre's junctions (its turns out give way). | Kestrel Court's traffic, lights and crossings (2026-12-10, agent "cross") |
 | `VIBE_NO_MALL_TRAFFIC` | `engine/vk_engine/npc_world.cpp`, `engine/vk_engine/places/residential.cpp` | VIBE_NO_MALL_TRAFFIC=1: nobody drives to the shopping centre (its roads and car park as before: empty of traffic). | Kestrel Court's traffic, lights and crossings (2026-12-10, agent "cross") |
+| `VIBE_NO_MBRICKS` | `engine/vk_engine/player/mbricks_player.cpp` | VIBE_NO_MBRICKS=1: the player's body on motion matching alone (no MotionBricks, the model never loaded) | `src/engine/vk_engine/` by topic |
 | `VIBE_NO_MEADOW` | `engine/vk_engine/core/descriptors.cpp`, `engine/vk_engine/nature/plant_gpu.cpp` |  | Levels of detail and shader builds |
 | `VIBE_NO_MEDIC` | `engine/vk_engine/people/medic_world.cpp` |  | The hospital and the ambulances (2026-12-01) |
 | `VIBE_NO_MESH_CACHE` | `game/level.cpp` |  | Start-up: the timeline and what was done about it (2026-12-04) |
@@ -1015,6 +1020,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_TEST_LOOK_CAM` | `engine/vk_engine/npc_world.cpp` | VIBE_TEST_LOOK_CAM=1: everybody near keeps looking at the camera (eye and face captures) | People who look like people; what people carry (2026-11-27) |
 | `VIBE_TEST_LSD` | `engine/vk_engine/terrain/ground_fx.cpp` | .w: VIBE_TEST_LSD=1 shows what the capture covers, magenta, at every distance | The ground and the objects on it: paste, far colour, decals, debris (2026-11-26) |
 | `VIBE_TEST_MAP` | `engine/vk_engine/ui/ui_map.cpp` | VIBE_TEST_MAP=<metres a pixel>[,x,z]: the full map open at frame 5 (at x, z; else where the player is) | The HUD's look (2026-12-07) |
+| `VIBE_TEST_MBRICKS` | `engine/vk_engine/player/mbricks_player.cpp` | VIBE_TEST_MBRICKS=<frame>: the scripted walk / turn / stop / turn on the spot / sit, passes alternating motion matching and MotionBricks (player/mbricks_play... | `src/engine/vk_engine/` by topic |
 | `VIBE_TEST_MEDIC` | `engine/vk_engine/people/medic_world.cpp` |  | The hospital and the ambulances (2026-12-01) |
 | `VIBE_TEST_MENU` | `engine/vk_engine/ui/ui_menu.cpp`, `engine/vk_engine/core/settings.cpp`, `engine/vk_engine/ui/ui_pause.cpp` | Test hook: VIBE_TEST_MENU=controls opens the pause menu on this tab (captures). | Working on it |
 | `VIBE_TEST_MIRAGE` | `engine/vk_engine/render/lens_fx.cpp` |  | Atmosphere, fog and camera weather after the reference game (2026-11-26) |

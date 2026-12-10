@@ -10078,6 +10078,59 @@ blender -b --python tools/mall/make_mall.py ; vibe_navbake assets/places/mall   
   window displays) - a coloured fascia would need the picture's panel in that colour (a cell a colour) or alpha in the
   self-lit path.
 
+### Kestrel Court's traffic after the third round: far poles, refuges, open aisles, squared bays (2026-12-10, agent "cross2")
+
+The traffic's side of the third round's data (above). No protocol change, no road builder change (`kBuilderVersion` as it was).
+
+- **Lights** (`places/signals.cpp` `mall_junction`): the far way's head stands on `<j>:far` (the far verge, 1 m past its
+  stop line, 20 m before the mouth's middle); the corner pole past the mouth carries a SECOND HEAD of the far way
+  (`Rep`: drawn with the approach's light, no bar of its own); the near way's head on the corner upstream. Every head
+  faces along its mark's yaw (a mark more than 45 degrees off the lane's way is warned about and the lane's way used).
+  The setup logs per head how far past its stop line and how far right of the lane's middle it stands. The far way's
+  stop line is laid a metre before its far pole (the pole is ~19 m up the road along the bend; at the east junction a
+  line at 20 m had the head 1.4 m before it): now both far heads 1.0 m past their lines; the near ways' heads stand on
+  the upstream corner 11.6 m (main) / 14.3 m (east) past theirs (the line stays 20 m out: the right turn in begins 14 m
+  before the mouth), the way out's 0.3 m before its painted line.
+- **Seen** (2026-12-11, two runs, `VIBE_NPC_FAST` 4 and 6; `build/trshot/cross2_*.png`): the east junction's far head on
+  the far verge with the second head on the corner; the bus over the coast road's zebra beside the island, clear of it
+  (`cross2_w_2.png`); the main junction's and the gate's refuges; cars in the aisles through the openings. Two walkers
+  over the gate's refuge (log), none caught in a picture; no park rung happened in a car park in either run.
+- **Keep the box clear at the junctions** (`npc/traffic_centre.h` `TcApproach::keep_clear`, set for the public road's
+  two ways at both mall junctions): a way is held at its line - its light green or not - while somebody stands in the
+  lane straight on beyond the middle with his tail within a car's length of the box's edge, and its first car can still
+  stop (`TrafficCentre::keep_clear`; the server lays the light's bar for it). Held so, its queue does not count as a
+  turn held at green (no protected turn is called for it). The way out of the side road has two exits and is not held.
+  `VIBE_NO_KEEP_CLEAR=1`: off. Not written to a server level file (a dedicated server's junctions have it off). Test
+  `[crossing][traffic_centre]` "keep the box clear".
+- **Refuges** (`npc/crossing.h` REFUGES, `crossing.cpp`): a `refuge` crossing is two halves. Half 0 is the one by the
+  walk's back kerb (approach 1 drives there), half 1 approach 0's. Each half has its walkers (people within its
+  carriageway, the leaves given for it), its waiting (`Wait::side`: the half he asks to step into), its fairness
+  (`fair[h]`), its gap acceptance over its own width (`across / 2 - kCxIsle`) and its yield decision for its own
+  approach only. Who stands within `kCxIsle` (0.6 m) of the middle is on the island: out of both lanes, counted as
+  nobody's walker; an NPC there asks for the far half (`may_step`: off the island), the player there is somebody waiting
+  for both. A leave is for one half; a crossing is counted once (from the kerb). `Crossings::walk_half`. Tests
+  `[crossing]` "a refuge: ..." (three).
+- **The bus stop's island** (`npc::World::set_islands`, `npc_impl.h kIslandPush` 0.3, `kIslandEase` 30 m): the course's
+  lanes run 2.2 m from the middle beside the coast road's refuge (the zebra and 5 m either way), eased in over 30 m, and
+  nobody's `lat_want` there is less (no passing over the middle at an island). The road builder is untouched - the
+  lanes of the NPC traffic and the bus are the traffic's own offset from the centre line (`kLane`), so nothing is baked.
+  Only the NPC world's traffic and buses: the lorries and ambulances (`quarry.cpp`, `medic.cpp`) keep their own lines.
+- **The car park** (`engine/mall_park.h`): every half aisle is entered through its outer opening - the lanes' curves
+  were already where the openings now are (they used to cross the end islands there); between a car's middle and the
+  caps' kerbs 1.85 m at the closest. The middle lane's openings are left to the walkers. The visitors' bays keep the
+  rule `bay_slot % 5 == 2 && bay_slot < 20` (slots 2, 7, 12, 17: the first 19 m inside a mouth).
+- **A car across a bay line** (the tour's): two causes in `npc/commute.cpp`. (1) THE JAM LADDER's park rung parked
+  "off the lane" - in a car park that is a row of bays, and the car stood along the aisle over two of them. In a car park
+  (a commuters' bay within 30 m) the rung now asks only for a FREE BAY on its own place and heading (`park_bay`, held
+  until the car is gone; none free: no park, the ladder's other rungs). (2) At the end of the way into a bay the car is
+  squared up on the bay's place - unless something stood there, when it stayed as it came to rest for good: now
+  `square_into` tries again every 1 - 2 s while the car stands parked (`square_t`). And where a visitor's car stands is
+  the bay's own middle across and `kCarFromAisle` (5.6 m) from the aisle's middle along it, not the file's point.
+- **For the model's owner** (not changed here: the mall's data is the other session's): `make_mall.py` writes each bay's
+  point 15 cm toward the ISLAND (`y0 + BAY_L / 2 - nose * 0.15`; e.g. the north row's -69.65 against its middle -69.5,
+  the aisle at -63.75), not toward the aisle as its comment says - with the file's yaw (looking at the aisle) that is 15 cm
+  BACK for a car parked facing the aisle, i.e. its tail toward the island's kerb. The commuters no longer use the point.
+
 ## Places as data: the place package format (2026-12-09, agent "pkg")
 
 The owner: "Are all these locations part of our engine streaming core? We should not have hardcoded stuff in our

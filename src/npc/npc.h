@@ -292,6 +292,10 @@ public:
     // rider who got out walks the line that begins nearest his stop, and back along the one that ends nearest the stop he
     // leaves from. `inside`: at its end he is indoors (not in the world) for his stay. Without it: straight there, as before.
     void set_bus_routes(int place, std::vector<std::vector<glm::vec3>> routes, bool inside);
+    // ISLANDS IN THE COURSE'S MIDDLE (2026-12-10; before populate): a refuge at `at` reaching `reach` metres along the road
+    // either way. Beside one both lanes run kIslandPush further out (eased in over kIslandEase m) and nobody drives over the
+    // middle there: a bus 2.5 m wide passed the shopping centre's 1.2 m refuge with 5 cm to spare.
+    void set_islands(std::vector<glm::vec3> at, std::vector<float> reach);
     // A stop as it was laid out (after populate): the middle of its kerb edge on the verge and
     // the yaw of the road's direction there. False: no such stop.
     bool bus_stop(int i, glm::vec3& kerb, float& yaw) const;

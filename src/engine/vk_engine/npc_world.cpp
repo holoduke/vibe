@@ -597,7 +597,8 @@ npc::CommuteSetup commute_setup(float wl, bool with_station, bool with_shore) {
                 cm_curve(eo, xz2(e_out.front()), glm::normalize(xz2(e_out[1]) - xz2(e_out[0])), yv);
                 add("mall-gate-east-out", eo, 4.5f, false, true);
             }
-            // the half aisles: a lane in and a lane out each, over the outer end
+            // the half aisles: a lane in and a lane out each, through the outer end's opening between two blocks' kerbed caps (the third
+            // round; until then over an island across the aisle). The curves keep 1.85 m between a car's middle and the caps' kerbs.
             int a_in[2][3], a_out[2][3];
             for (int h = 0; h < 2; ++h) for (int k = 0; k < 3; ++k) {
                 const float zk = mp::kAisleZ[k], sx = h == 0 ? -1.0f : 1.0f, lo = mp::kLaneOff;
@@ -641,7 +642,11 @@ npc::CommuteSetup commute_setup(float wl, bool with_station, bool with_shore) {
                         if (k < 0 || !mp::bay_commuter(p.x, p.z)) continue;
                         const int h = p.x < 0.0f ? 0 : 1;
                         npc::CommuteSetup::Bay B;
-                        B.p = G(p.x, p.z); B.yaw = yaw + 3.14159265f;        // (the file's yaw looks at the aisle: nose first is the other way)
+                        // (the file's yaw looks at the aisle: nose first is the other way. Where the car stands: the bay's middle
+                        //  across, and along it mall_park::kCarFromAisle from the aisle's middle - squarely in the bay, its nose clear
+                        //  of the island's kerb, whatever the file's point; 2026-12-10, a visitor stood across a bay line)
+                        const float za = mp::kAisleZ[k] + (p.z > mp::kAisleZ[k] ? 1.0f : -1.0f) * mp::kCarFromAisle;
+                        B.p = G(p.x, za); B.yaw = yaw + 3.14159265f;
                         B.aisle = a_in[h][k]; B.aisle_out = a_out[h][k]; B.walk = w_west + h; B.work = 1; B.via_aisle = true;
                         S.bays.push_back(B); ++nbay;
                     }
@@ -1138,6 +1143,17 @@ void VulkanEngine::npc_set_ground() {
                 log::infof("[npc] the bus stops at %s too: (%.0f, %.0f)%s", b.id.c_str(), double(b.at.x), double(b.at.y), b.bay ? ", a lay-by either side" : "");
             }
         npc_->set_bus(std::move(stops), std::move(dests), 3, std::move(bays));
+        // (2026-12-10: the refuges of the places' crossings that lie on the course - the shopping centre's bus stop zebra: the
+        //  lanes run 0.3 m further out beside its island, npc::World::set_islands. The island: the zebra and 5 m either side.)
+        {
+            const glm::vec3 mo = places::home().origin("mall", glm::vec3(0.0f));
+            std::vector<glm::vec3> at; std::vector<float> reach;
+            if (mo != glm::vec3(0.0f) && !std::getenv("VIBE_NO_PLACE_PACKAGES"))
+                for (const place_marks::Mark& m : place_marks_read("pkg:mall/mall.col", mo))
+                    if (m.kind == "crossing" && m.refuge && world_highway_distance(m.p.x, m.p.z) < 2.0f) { at.push_back(m.p); reach.push_back(0.5f * m.b + 5.0f); }
+            if (!at.empty()) log::infof("[npc] %zu refuge island(s) by the roads: the course's lanes move out 0.3 m beside those on it", at.size());
+            npc_->set_islands(std::move(at), std::move(reach));
+        }
         if (mall_place >= 0) npc_->set_bus_routes(mall_place, mall_bus_routes(), true);
     }       /* (the launch site's: in at the gate, past the south booth) */       // (three each way)
 }

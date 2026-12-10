@@ -1,7 +1,9 @@
 // THE SHOPPING CENTRE'S CAR PARK as the commuters drive it (2026-12-10; the model: tools/mall/make_mall.py car_park,
 // in the place's frame - x east, z south from the plot's middle; vk_engine/npc_world.cpp commute_setup lays the lanes).
-// Three aisles, each cut in two by the middle islands and closed at both ends by a kerbed island: a half is entered
-// from the ring road over its outer end, by a lane in and a lane out. The ring road is driven one way: the north leg
+// Three aisles, each cut in two by the middle lane. Since the place's third round (2026-12-10) every aisle is OPEN at both
+// ends - each block of bays ends in a kerbed cap with 1.5 m corners - and a half is entered from the ring road through
+// its outer opening, by a lane in and a lane out (their curves keep 1.85 m between a car's middle and the caps' kerbs).
+// The openings onto the middle lane are left to the walkers (the east half's drivers walk down it to the doors). The ring road is driven one way: the north leg
 // westward, the west leg south, the road before the front eastward, the east leg north.
 // Of every five bays along a row three are kept free of the package's own parked cars (place_bay_reserved): the middle
 // one is a commuter's, the two beside it stay empty - a car turning in from a lane 1.4 m off the aisle's middle sweeps them.
@@ -14,6 +16,10 @@ constexpr float kAisleZ[3] = { -63.75f, -44.5f, -25.25f };
 constexpr float kRingN = -77.35f, kRingX = 74.75f, kFrontZ = -10.5f;      // the ring's north leg, its west / east legs (-/+), the road before the front
 constexpr float kLaneOff = 1.4f;                                         // a half aisle's lanes, either side of its middle
 constexpr float kBay0 = 6.78f, kBayPitch = 2.56f;                        // the first bay's middle from the plot's axis, a bay's width
+constexpr float kBayMid = 5.75f;                                        // a bay's middle from its aisle's (5 m bays, a 6.5 m aisle)
+// Where a commuter's car stands, nose in: 15 cm nearer the aisle than the bay's middle - its nose clear of the island's
+// kerb (the longest car is 5.3 m in a 5 m bay), its tail on the bay's line, never over it.
+constexpr float kCarFromAisle = kBayMid - 0.15f;
 constexpr float kWalkX = -52.86f;                                        // the marked walkway from the main gate to the plaza
 constexpr float kTop = 0.06f, kPlaza = 0.20f;
 
@@ -26,6 +32,6 @@ inline bool bay_commuter(float x, float z) { return in_park(x, z) && bay_slot(x)
 // (... and the two outermost of a row: a car turning in over the end island swings past them)
 inline bool bay_reserved(float x, float z) { const int s = bay_slot(x) % 5; return in_park(x, z) && ((s >= 1 && s <= 3) || bay_slot(x) >= 23); }
 // The aisle a bay opens to (0..2), -1: none.
-inline int  bay_aisle(float z) { for (int k = 0; k < 3; ++k) if (std::abs(std::abs(z - kAisleZ[k]) - 5.75f) < 0.6f) return k; return -1; }
+inline int  bay_aisle(float z) { for (int k = 0; k < 3; ++k) if (std::abs(std::abs(z - kAisleZ[k]) - kBayMid) < 0.6f) return k; return -1; }
 
 }  // namespace vibe::mall_park

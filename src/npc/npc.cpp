@@ -458,6 +458,19 @@ void World::populate(uint32_t seed, int traffic) {
             }
         }
     }
+    // THE ISLANDS: their places along the road (the course's point nearest each)
+    w.islands.clear();
+    if (w.road.at && w.road.length > 200.0f)
+        for (size_t i = 0; i < w.island_hint.size(); ++i) {
+            float best = 1e18f, bs = 0.0f;
+            for (float s = 0.0f; s < w.road.length; s += 1.0f) {
+                glm::vec3 p; glm::vec2 d;
+                if (!w.road.at(s, p, d)) continue;
+                const float q = (p.x - w.island_hint[i].x) * (p.x - w.island_hint[i].x) + (p.z - w.island_hint[i].z) * (p.z - w.island_hint[i].z);
+                if (q < best) { best = q; bs = s; }
+            }
+            if (best < 4.0f * 4.0f) w.islands.push_back(glm::vec2(bs, i < w.island_reach.size() ? w.island_reach[i] : 6.0f));
+        }
     // THE BUS: its stops laid out on the road - at each place one on either side (the point of the
     // course nearest the hint; the kerb 3.4 m right of the lane's middle as that side's bus
     // drives, on the verge); `bus_n` buses each way, spread round the course; the commuters
@@ -590,6 +603,15 @@ World::CommuteCount World::commute_count() const { return d_->commute ? d_->comm
 bool World::commute_route(const std::string& through, std::vector<glm::vec4>& pts) const { return d_->commute && d_->commute->route(through, pts); }
 
 void World::set_bus(std::vector<glm::vec3> stops, std::vector<glm::vec3> dests, int buses, std::vector<float> bays) { d_->bus_hint = std::move(stops); d_->bus_dest = std::move(dests); d_->bus_n = buses; d_->bus_bay = std::move(bays); }
+void World::set_islands(std::vector<glm::vec3> at, std::vector<float> reach) { d_->island_hint = std::move(at); d_->island_reach = std::move(reach); }
+float World::Impl::island_push(float s) const {
+    float p = 0.0f;
+    for (const glm::vec2& I : islands) {
+        const float d = std::abs(sdiff(s, I.x)) - I.y;
+        p = std::max(p, d <= 0.0f ? kIslandPush : kIslandPush * std::max(0.0f, 1.0f - d / kIslandEase));
+    }
+    return p;
+}
 void World::set_bus_routes(int place, std::vector<std::vector<glm::vec3>> routes, bool inside) {
     if (place < 0) return;
     if (d_->bus_routes.size() <= size_t(place)) { d_->bus_routes.resize(size_t(place) + 1); d_->bus_inside.resize(size_t(place) + 1, 0); }

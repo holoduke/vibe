@@ -311,3 +311,107 @@ TEST_CASE("the marks of a sidecar are read, carried to the place's origin", "[cr
     REQUIRE(place_marks::find(m, "signal", "main:out"));
     REQUIRE_FALSE(place_marks::find(m, "signal", "main:out", 1));
 }
+
+// ---- REFUGES (2026-12-10, `mark crossing .. refuge`): an island in the middle makes two halves. On the test zebra
+// (one walks +x) half 0 is x < 0, where approach 1 drives (toward +z), half 1 is x > 0, approach 0's (toward -z).
+namespace {
+npc::CrossingDef refuge(float across = 12.0f) { npc::CrossingDef d = zebra(across); d.refuge = true; return d; }
+const glm::vec3 kKerbR(-6.2f, 0.0f, 0.0f), kOffR(-5.8f, 0.0f, 0.0f);          // at the kerb of half 0, the first step on to it
+const glm::vec3 kIsle(0.4f, 0.0f, 0.0f), kIsleOff(0.7f, 0.0f, 0.0f);         // on the island, the first step into half 1
+}  // namespace
+
+TEST_CASE("a refuge: who steps off asks for the near half only - a car in the far half does not keep him at the kerb", "[crossing]") {
+    Crossings X; X.add(refuge());
+    VehicleSpace V;
+    V.put(car_down(1, 22.0f, 14.0f, 2.2f));                // the far half's traffic, 16 m off at 14 m/s: it cannot stop
+    X.tick(0.1f, V, nullptr);
+    REQUIRE_FALSE(X.may_step(1, kKerbR, kOffR));           // (first he is seen waiting)
+    X.tick(0.1f, V, nullptr);
+    REQUIRE(X.walk_half(0, 0));
+    REQUIRE_FALSE(X.walk_half(0, 1));
+    REQUIRE(X.may_step(1, kKerbR, kOffR));                 // the near half is clear: he goes
+    REQUIRE(X.may_step(1, glm::vec3(-3.0f, 0.0f, 0.0f), glm::vec3(-0.5f, 0.0f, 0.0f)));      // over it to the island
+    // on the island: the far half's car is too near - he waits there; no bar is laid before a car that cannot stop
+    X.tick(0.1f, V, nullptr);
+    REQUIRE_FALSE(X.may_step(1, kIsle, kIsleOff));
+    for (int k = 0; k < 3; ++k) { X.tick(0.1f, V, nullptr); REQUIRE_FALSE(X.may_step(1, kIsle, kIsleOff)); }
+    REQUIRE_FALSE(X.bars()[0].down);
+    REQUIRE_FALSE(X.bars()[1].down);
+    // it has passed: the far half is his
+    V.put(car_down(1, -30.0f, 14.0f, 2.2f));
+    X.tick(0.1f, V, nullptr);
+    REQUIRE(X.may_step(1, kIsle, kIsleOff));
+    REQUIRE(X.stat(0).walked == 1);                        // (one crossing, counted once - not again at the island)
+}
+
+TEST_CASE("a refuge: each carriageway's cars are held only for their own half", "[crossing]") {
+    Crossings X; X.add(refuge());
+    VehicleSpace V;
+    V.put(car_up(1, -60.0f, 10.0f, 0, -2.2f));             // the near half's traffic (approach 1): it can stop
+    V.put(car_down(2, 60.0f, 10.0f, 2.2f));                // the far half's (approach 0): it can stop too
+    X.tick(0.1f, V, nullptr);
+    X.may_step(1, kKerbR, kOffR);                          // somebody waits for the near half
+    for (int k = 0; k < 3; ++k) { X.tick(0.1f, V, nullptr); X.may_step(1, kKerbR, kOffR); }
+    REQUIRE(X.bars()[1].down);                             // approach 1 is held for him
+    REQUIRE_FALSE(X.bars()[0].down);                       // approach 0 drives on: nobody waits for its half
+    // the far half's bar is laid for somebody who waits on the island, and the near half's is lifted when its half is empty
+    Crossings Y; Y.add(refuge());
+    VehicleSpace W;
+    W.put(car_up(1, -60.0f, 10.0f, 0, -2.2f));
+    W.put(car_down(2, 60.0f, 10.0f, 2.2f));
+    Y.tick(0.1f, W, nullptr);
+    REQUIRE_FALSE(Y.may_step(7, kIsle, kIsleOff));
+    for (int k = 0; k < 3; ++k) { Y.tick(0.1f, W, nullptr); Y.may_step(7, kIsle, kIsleOff); }
+    REQUIRE(Y.bars()[0].down);
+    REQUIRE_FALSE(Y.bars()[1].down);
+}
+
+TEST_CASE("a refuge: a player on the island is somebody waiting for both halves; the halves' fairness runs apart", "[crossing]") {
+    Crossings X; X.add(refuge());
+    VehicleSpace V;
+    V.put(car_up(1, -50.0f, 8.0f, 0, -2.2f));
+    V.put(car_down(2, 50.0f, 8.0f, 2.2f));
+    V.put(npc::vs_box(npc::vs_key(VSys::Walker, 0), glm::vec3(0.1f, 0.0f, 0.2f), 0.0f, 0.35f, 0.35f, 0.0f, npc::kVsPerson));
+    for (int k = 0; k < 3; ++k) X.tick(0.1f, V, nullptr);
+    REQUIRE(X.bars()[0].down);
+    REQUIRE(X.bars()[1].down);
+    // the near half busy with walkers for longer than a platoon's time while its cars wait: it closes - the far half stays open
+    Crossings Y; Y.add(refuge());
+    VehicleSpace W;
+    W.put(car_up(1, -8.0f, 0.0f, 0, -2.2f));               // stands before the near half's line
+    W.put(person(9, -3.0f, 0.0f));                         // somebody on the near half
+    for (float t = 0.0f; t < npc::kCxWalkMax + 1.0f; t += 0.1f) { Y.tick(0.1f, W, nullptr); Y.may_step(1, kKerbR, kOffR); Y.may_step(2, kIsle, kIsleOff); }
+    REQUIRE_FALSE(Y.walk_half(0, 0));
+    REQUIRE(Y.walk_half(0, 1));
+}
+
+TEST_CASE("keep the box clear: a junction's way is held at green while the lane beyond the middle is full", "[crossing][traffic_centre]") {
+    auto make = [] {
+        TrafficCentre C = mall_like();
+        TcJunction J = C.junctions()[0];
+        for (TcApproach& A : J.app) A.keep_clear = A.name != "out";
+        TrafficCentre D; D.add(J);
+        return D;
+    };
+    TrafficCentre C = make();
+    VehicleSpace V;
+    V.put(npc::vs_box(npc::vs_key(VSys::Commute, 1), glm::vec3(-1.9f, 0.0f, 17.0f), 3.14159265f, 2.35f, 1.0f, 0.0f));      // stands just beyond the box in the near way's lane
+    V.put(npc::vs_box(npc::vs_key(VSys::Commute, 2), glm::vec3(-1.9f, 0.0f, -60.0f), 3.14159265f, 2.35f, 1.0f, 10.0f));    // comes up, can stop
+    run(C, V, 1.0f);
+    REQUIRE(C.light(0, 0) == 0);                           // green ...
+    REQUIRE(C.keep_clear(0, 0));                           // ... and held at its line
+    REQUIRE_FALSE(C.keep_clear(0, 1));                     // the far way's lane beyond is empty
+    REQUIRE(C.junctions()[0].app[0].blocked == 0.0f);      // (held for the box: no protected turn called for it)
+    // the queue beyond moves on: let go
+    V.put(npc::vs_box(npc::vs_key(VSys::Commute, 1), glm::vec3(-1.9f, 0.0f, 40.0f), 3.14159265f, 2.35f, 1.0f, 8.0f));
+    run(C, V, 0.3f);
+    REQUIRE_FALSE(C.keep_clear(0, 0));
+    // a car too near to stop when the exit fills is not held: it goes through
+    TrafficCentre E = make();
+    VehicleSpace W;
+    W.put(npc::vs_box(npc::vs_key(VSys::Commute, 2), glm::vec3(-1.9f, 0.0f, -24.0f), 3.14159265f, 2.35f, 1.0f, 14.0f));
+    run(E, W, 0.3f);
+    W.put(npc::vs_box(npc::vs_key(VSys::Commute, 1), glm::vec3(-1.9f, 0.0f, 17.0f), 3.14159265f, 2.35f, 1.0f, 0.0f));
+    run(E, W, 0.2f);
+    REQUIRE_FALSE(E.keep_clear(0, 0));
+}

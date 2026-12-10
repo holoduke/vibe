@@ -62,21 +62,21 @@ bool Crossings::may_step(uint32_t id, glm::vec3 from, glm::vec3 to) {
         const bool in_t = std::abs(lt) < half, in_f = std::abs(lf) < half;
         if (!in_t) continue;
         int side = -1;
-        if (!in_f) side = lf < 0.0f ? 0 : 1;                                                             // off the kerb
-        else if (c.d.refuge && std::abs(lf) <= 1.0f && std::abs(lt) > 1.0f) side = lt < 0.0f ? 0 : 1;    // off the island
+        if (!in_f) side = lf < 0.0f ? 0 : 1;                                                                     // off the kerb
+        else if (c.d.refuge && std::abs(lf) <= kCxIsle && std::abs(lt) > kCxIsle) side = lt < 0.0f ? 0 : 1;      // off the island, into the other half
         if (side < 0) return true;                       // (in the road already: he walks on)
         // (LET ONCE, HE GOES: his step off the kerb takes a few asks - the leave he was given holds for them, and the
-        //  controller counts him as on the road meanwhile)
+        //  controller counts him as on the road meanwhile. On a refuge the leave is for that half only.)
         bool granted = false;
-        for (Wait& g : c.grants) if (g.id == id) { g.age = 0.0f; granted = true; }
-        const bool ok = granted || (c.walk_now && (!c.d.refuge || c.safe[side == 0 ? 1 : 0]));
+        for (Wait& g : c.grants) if (g.id == id && (!c.d.refuge || g.side == side)) { g.age = 0.0f; granted = true; }
+        const bool ok = granted || c.walk_h[c.d.refuge ? side : 0];
         if (ok) {
-            if (!granted) { c.grants.push_back({ id, 0.0f, 0.0f, side }); ++c.st.walked; ++c.rep_walked; }
+            if (!granted) { c.grants.push_back({ id, 0.0f, 0.0f, side }); if (!in_f) { ++c.st.walked; ++c.rep_walked; } }
             for (size_t k = c.waits.size(); k-- > 0;) if (c.waits[k].id == id) c.waits.erase(c.waits.begin() + long(k));
             return true;
         }
         bool known = false;
-        for (Wait& w : c.waits) if (w.id == id) { w.age = 0.0f; known = true; }
+        for (Wait& w : c.waits) if (w.id == id) { w.age = 0.0f; w.side = side; known = true; }
         if (!known) c.waits.push_back({ id, 0.0f, 0.0f, side });
         return false;
     }
@@ -91,7 +91,10 @@ void Crossings::tick(float dt, VehicleSpace& V, TrafficCentre* centre) {
         const glm::vec2 cc(d.c.x, d.c.z);
         // ---- the measures
         struct Ap { bool any = false; float d = 1e9f, v = 0.0f; bool full = false, through = false, stands = false; } ap[2];
-        int on = 0; bool player_waits = false, veh_stands = false, veh_moves = false; uint32_t veh_key = 0;
+        // (per half - a refuge's two carriageways; a crossing without an island counts everything in [0] and [1] alike)
+        const bool R = d.refuge;
+        auto half_of = [&](float la) { return la < 0.0f ? 0 : 1; };
+        int on = 0, on_h[2] = { 0, 0 }; bool player_waits = false, player_w[2] = { false, false }, veh_stands = false, vs_h[2] = { false, false }, vm_h[2] = { false, false }; uint32_t veh_key = 0;
         c.siren = false;
         near.clear();
         V.around(cc, kCxLook + 8.0f, near);
@@ -103,15 +106,20 @@ void Crossings::tick(float dt, VehicleSpace& V, TrafficCentre* centre) {
                 // (somebody IN a vehicle - a bus's riders are in the space, in its outline - walks nowhere)
                 if (b->owner != 0) { const VBox* car = V.get(b->owner); if (car && vs_gap(*b, *car) < 0.0f) continue; }
                 if (std::abs(al) > d.width * 0.5f + 0.6f) continue;
-                if (std::abs(la) < d.across * 0.5f) ++on;
-                else if (vs_sys(b->key) == VSys::Walker && std::abs(la) < d.across * 0.5f + 1.3f) player_waits = true;      // (a player at the kerb: he cannot ask)
+                const bool player = vs_sys(b->key) == VSys::Walker;
+                if (R && std::abs(la) < kCxIsle) { if (player) player_w[0] = player_w[1] = true; }      // (on the island: out of both lanes; a player there may go either way)
+                else if (std::abs(la) < d.across * 0.5f) { ++on; ++on_h[R ? half_of(la) : 0]; }
+                else if (player && std::abs(la) < d.across * 0.5f + 1.3f) player_w[R ? half_of(la) : 0] = true;      // (a player at the kerb: he cannot ask)
                 continue;
             }
             if (!cx_vehicle(*b)) continue;
             if (std::abs(la) > d.across * 0.5f + 1.0f) continue;
             const float v = glm::length(b->vel), h = glm::dot(b->fwd(), c.road);
             const float reach = std::abs(h) > 0.5f ? b->hl : std::max(b->hl, b->hw);
-            if (std::abs(al) < d.width * 0.5f + reach) { if (v < 0.5f) { veh_stands = true; veh_key = b->key; } else veh_moves = true; }
+            if (std::abs(al) < d.width * 0.5f + reach) {
+                const int hh = R ? half_of(la) : 0;
+                if (v < 0.5f) { veh_stands = true; vs_h[hh] = true; veh_key = b->key; } else vm_h[hh] = true;
+            }
             if (std::abs(h) <= 0.5f && !(std::abs(h) > 0.2f && v < 9.0f)) continue;      // (crosses the road it does not drive: a main road's traffic passing a side road's zebra)
             const int a = h > 0.0f ? 0 : 1;
             const float s = a == 0 ? 1.0f : -1.0f, x = s * al;
@@ -138,13 +146,18 @@ void Crossings::tick(float dt, VehicleSpace& V, TrafficCentre* centre) {
         for (size_t k = c.grants.size(); k-- > 0;) { c.grants[k].age += dt; if (c.grants[k].age > 2.0f) c.grants.erase(c.grants.begin() + long(k)); }
         if (on == 0) c.said_walker = false;
         on += int(c.grants.size());
-        float longest = 0.0f;
+        for (const Wait& g : c.grants) ++on_h[R ? std::clamp(g.side, 0, 1) : 0];
+        float longest = 0.0f, longest_h[2] = { 0.0f, 0.0f };
+        bool waits_h[2] = { false, false };
         for (size_t k = c.waits.size(); k-- > 0;) {
             Wait& w = c.waits[k];
             w.age += dt; w.t += dt;
             if (w.age > 0.6f) { c.waits.erase(c.waits.begin() + long(k)); continue; }
             longest = std::max(longest, w.t);
+            const int hh = R ? std::clamp(w.side, 0, 1) : 0;
+            waits_h[hh] = true; longest_h[hh] = std::max(longest_h[hh], w.t);
         }
+        player_waits = player_w[0] || player_w[1];
         c.st.longest_walker = std::max(c.st.longest_walker, longest);
         // ---- the lights, where it has them
         bool allowed = true;
@@ -154,23 +167,30 @@ void Crossings::tick(float dt, VehicleSpace& V, TrafficCentre* centre) {
             centre->ped(d.junction, on, !c.waits.empty() || player_waits);
         }
         c.signal_green = allowed;
-        // ---- the decisions
-        const bool waiting = (!c.waits.empty() || player_waits) && allowed;
-        const float cross_s = cx_cross_time(d.refuge ? d.across * 0.5f : d.across);
-        CxFair::In in;
-        in.waiting = waiting; in.on = on > 0; in.siren = c.siren;
-        in.cars_wait = ap[0].stands || ap[1].stands;
-        CxFair& F = c.fair[0];
-        F.waited = longest;
-        const bool cars_turn = F.cars_turn(in);
-        bool want[2];
-        for (int a = 0; a < 2; ++a) {
-            want[a] = ap[a].any && cx_yield(ap[a].d, ap[a].v, waiting || on > 0 || F.mode == 1, c.siren, cars_turn);
-            c.safe[a] = !ap[a].any || want[a] || cx_gap_ok(ap[a].d, ap[a].v, cross_s);
+        // ---- the decisions: per half on a refuge (approach 1 drives in half 0, approach 0 in half 1), else one for both ways
+        const float cross_s = cx_cross_time(R ? d.across * 0.5f - kCxIsle : d.across);
+        bool want[2] = { false, false };
+        for (int h = 0; h < (R ? 2 : 1); ++h) {
+            const int a0 = R ? 1 - h : 0, a1 = R ? 1 - h : 1;      // (the approaches whose lanes this half crosses)
+            const bool waiting = (waits_h[h] || player_w[h]) && allowed;
+            CxFair::In in;
+            in.waiting = waiting; in.on = on_h[h] > 0; in.siren = c.siren;
+            in.cars_wait = ap[a0].stands || ap[a1].stands;
+            CxFair& F = c.fair[h];
+            F.waited = longest_h[h];
+            const bool cars_turn = F.cars_turn(in);
+            bool safe = true;
+            for (int a = a0; a <= a1; ++a) {
+                want[a] = ap[a].any && cx_yield(ap[a].d, ap[a].v, waiting || on_h[h] > 0 || F.mode == 1, c.siren, cars_turn);
+                c.safe[a] = !ap[a].any || want[a] || cx_gap_ok(ap[a].d, ap[a].v, cross_s);
+                safe = safe && c.safe[a];
+            }
+            in.safe = safe && !vm_h[h] && (!vs_h[h] || c.veh_on_t > kCxStuck);
+            F.step(dt, in);
+            c.walk_h[h] = allowed && in.safe && F.open(in);
         }
-        in.safe = c.safe[0] && c.safe[1] && !veh_moves && (!veh_stands || c.veh_on_t > kCxStuck);
-        F.step(dt, in);
-        c.walk_now = allowed && in.safe && F.open(in);
+        if (!R) c.walk_h[1] = c.walk_h[0];
+        c.walk_now = c.walk_h[0] || c.walk_h[1];
         for (int a = 0; a < 2; ++a) {
             const bool keep_clear = ap[a].any && ap[a].full && cx_can_stop(ap[a].d, ap[a].v);
             c.hold[a] = want[a] || keep_clear;

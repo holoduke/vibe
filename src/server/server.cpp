@@ -73,7 +73,8 @@ void Server::step_lights(float dt) {
         LightHead& s = w_.lights[k];
         const uint32_t key = npc::vs_key(npc::VSys::None, kLightBarKey + uint32_t(k));
         const npc::VBox b = npc::vs_box(key, s.bar, s.yaw, 0.35f, s.half_w, 0.0f, npc::kVsParked);
-        const bool red = w_.light(s) == 2;
+        // (red, or the box's exit is full and its first car can still stop: npc/traffic_centre.h TcApproach::keep_clear)
+        const bool red = w_.light(s) == 2 || w_.centre.keep_clear(s.junction, s.approach);
         if (!red) s.barred = false;
         else if (!s.barred) s.barred = V.free(b, 0.4f);        // (down only when nothing is on the line)
         if (s.barred) V.put(b); else V.drop(key);

@@ -186,6 +186,8 @@ struct Car {
     int home = 0, bay = -1;
     int work = 0;                        // where it goes: 0 the tower, 1 the shopping centre (CommuteSetup::Bay::work)
     int bay2 = -1;                       // the bay it drives to after backing out of this one (reserved: the tower's, or its home's own)
+    int park_bay = -1;                   // THE JAM LADDER's park rung in a car park: the free bay it was given (held until it is gone; ask_park)
+    float square_t = 0.0f;               // (parked askew - something stood where squaring it up would put it: tried again now and then)
     float factor = 1.0f, gap_t = 1.4f;
     Phase phase = Home; float timer = 0.0f;
     bool present = false, dead = false, pdead = false;
@@ -1091,9 +1093,24 @@ struct Commute::Impl {
         c.pos = B.p; c.yaw = B.yaw; c.v = 0.0f; c.steer = 0.0f;
         const glm::vec2 f = fwd_of(c.yaw); c.rear = c.pos - glm::vec3(f.x, 0.0f, f.y) * (kWheelbase * 0.5f);
     }
+    // SQUARED UP IN A BAY (2026-12-10; a visitor stood across a bay line at the shopping centre): onto the bay's own place and
+    // heading when nothing else stands there. False: it stays as it is (and square_t asks again in a while).
+    bool square_into(Car& c, int b) {
+        if (b < 0 || size_t(b) >= setup.bays.size()) return false;
+        const CommuteSetup::Bay& B = setup.bays[size_t(b)];
+        if (glm::distance(xz(c.pos), xz(B.p)) < 0.03f && std::abs(std::remainder(c.yaw - B.yaw, 6.2831853f)) < 0.01f) return true;
+        const glm::vec3 p0 = c.pos, r0 = c.rear; const float y0 = c.yaw;
+        c.pos = B.p; c.yaw = B.yaw; c.v = 0.0f; c.steer = 0.0f;
+        const glm::vec2 f = fwd_of(c.yaw); c.rear = c.pos - glm::vec3(f.x, 0.0f, f.y) * (kWheelbase * 0.5f);
+        if (space && !space->may_move(box_of(c))) { c.pos = p0; c.rear = r0; c.yaw = y0; return false; }
+        publish(c);
+        return true;
+    }
+    void drop_park_bay(Car& c, int k) { if (c.park_bay >= 0 && size_t(c.park_bay) < bay_user.size() && bay_user[size_t(c.park_bay)] == k) bay_user[size_t(c.park_bay)] = -1; c.park_bay = -1; }
     void go_home(Car& c, bool count_trip) {
         if (c.bay >= 0 && bay_user[size_t(c.bay)] == int(&c - cars.data())) bay_user[size_t(c.bay)] = -1;
         if (c.bay2 >= 0 && bay_user[size_t(c.bay2)] == int(&c - cars.data())) bay_user[size_t(c.bay2)] = -1;
+        drop_park_bay(c, int(&c - cars.data())); c.square_t = 0.0f;
         c.bay2 = -1;
         c.bay = -1; c.present = false; c.phase = Home; c.timer = home_stay(); c.path.reset(); c.next.reset();
         c.p_hidden = true; c.p_in_car = false; c.act = Act::None; c.dead = c.pdead = false; c.v = 0.0f; c.ghost = 0.0f; c.stand = 0.0f;
@@ -1527,6 +1544,33 @@ struct Commute::Impl {
     bool ask_park(Car& c, int k) {
         if (!man->may_build()) return false;
         const Path& P = *c.path; const CarGeom g = geom_of(c);
+        // IN A CAR PARK (2026-12-10: a commuter stood across a bay line at the shopping centre - a place "off the lane" there
+        // is a row of bays, and the rung parked along the aisle over two of them): only a free bay, on its own place and
+        // heading. None free near: no park (the ladder's other rungs).
+        {
+            bool in_park = false;
+            for (size_t b = 0; b < setup.bays.size() && !in_park; ++b)
+                in_park = bay_user[b] != -2 && setup.bays[b].aisle >= 0 && std::abs(setup.bays[b].p.y - c.pos.y) < 3.0f && glm::distance(xz(setup.bays[b].p), xz(c.pos)) < 30.0f;
+            if (in_park) {
+                int best = -1; float bd = 40.0f;
+                for (size_t b = 0; b < setup.bays.size(); ++b) {
+                    if (bay_user[b] != -1 || std::abs(setup.bays[b].p.y - c.pos.y) > 3.0f) continue;
+                    const float d = glm::distance(xz(setup.bays[b].p), xz(c.pos));
+                    if (d < bd && d > 3.0f) { bd = d; best = int(b); }
+                }
+                if (best < 0) return false;
+                const CommuteSetup::Bay& B = setup.bays[size_t(best)];
+                const CarPose goal{ xz(B.p), B.yaw };
+                auto G = paint(c, xz(c.pos), goal.p, false);
+                if (!G->inside(goal.p) || !G->free(goal, g, 0.2f) || !space->free(vs_box(key_of(c), B.p, B.yaw, g.hl, g.hw, 0.0f), 0.3f)) return false;
+                PlanRequest rq; rq.car = g; rq.start = CarPose{ xz(c.pos), c.yaw }; rq.goal = goal; rq.max_nodes = 16000;
+                rq.end_any_gear = true; rq.tol_yaw = 0.12f;      // (squarely in the bay: square_into puts it on the bay's own place at the end)
+                c.man_ticket = man->ask(G, rq); c.man_kind = kManPark; c.man_goal_s = c.s; c.man_key = 0;
+                bay_user[size_t(best)] = k; c.park_bay = best;
+                if (man->logging()) { char b[200]; std::snprintf(b, sizeof(b), "[plan] commuter %d at (%.1f, %.1f) asks a way into the free bay %d at (%.1f, %.1f): ticket %d", k, double(c.pos.x), double(c.pos.z), best, double(goal.p.x), double(goal.p.y), c.man_ticket); man->say(b); }
+                return true;
+            }
+        }
         auto G = paint(c, xz(c.pos), xz(path_at(P, std::min(c.s + 14.0f, P.len))), false);
         // (the places it may try, in order; a search that found no way to one moves the start on - jl_park_try - so the
         //  next ask tries the next place: until 2026-12-05 the same unreachable place was asked every few seconds)
@@ -1562,6 +1606,8 @@ struct Commute::Impl {
     void begin_on_foot(Car& c, int k, bool in_lane = false) {
         c.abandoned = true; c.v = 0.0f; c.passing = false; c.turning = false;
         if (in_lane) { c.dead = true; c.gone_t = 0.0f; }
+        if (!in_lane && c.park_bay >= 0) square_into(c, c.park_bay);      // (the park rung in a car park: squarely in the bay it was given)
+        if (in_lane) drop_park_bay(c, k);
         if (c.bay >= 0 && bay_user[size_t(c.bay)] == k) bay_user[size_t(c.bay)] = -1;
         c.bay = -1;
         const glm::vec2 f = fwd_of(c.yaw), left(f.y, -f.x);
@@ -1925,7 +1971,7 @@ struct Commute::Impl {
         } else if (c.man_kind == kManRound) { man->passages().yield(key_of(c)); man->no_way(c.man_key, 100); ++c.pass_fail;      // (round 5: 10 s, not a minute - a search fails for what stands or drives there NOW, and the whole queue waited out the minute: 25 cars round a small crater in 20 minutes)
           c.pass_look = 3.0f + float(k % 3); c.hole_why = 4; }
         else if (c.man_kind == kManBack) { c.jl_no_back = 30.0f; man->turns().drop(key_of(c)); }      // (THE JAM LADDER: no way back there - another rung)
-        else if (c.man_kind == kManPark) { c.jl_no_park = 10.0f; if (c.jl_park_fail < 255) ++c.jl_park_fail; }      // (the next place, soon - ask_park)
+        else if (c.man_kind == kManPark) { c.jl_no_park = 10.0f; if (c.jl_park_fail < 255) ++c.jl_park_fail; drop_park_bay(c, k); }      // (the next place, soon - ask_park)
         else c.stuck_look = 12.0f;
     }
     // A red light's bar or a boom at that place (the one space has them under no system)?
@@ -2224,7 +2270,7 @@ struct Commute::Impl {
                         if (kind == kManTurn) c.turn_path.reset();
                         char b[160]; std::snprintf(b, sizeof(b), "[commute] car %d at (%.0f, %.0f) finds no way on from where its manoeuvre left it: waits", k, double(c.pos.x), double(c.pos.z)); log << b << '\n';
                     }
-                    else if (kind == kManPark) c.man_again = 0;      // (a parking place lost half way: the ladder looks again)
+                    else if (kind == kManPark) { c.man_again = 0; drop_park_bay(c, k); }      // (a parking place lost half way: the ladder looks again)
                     else if (ask_plan(c, k, *to, kind == kManTurn ? 5.0f : kind == kManBack ? c.man_goal_s : std::max(c.man_goal_s, c.s + 6.0f), kind, c.man_key, &no_goal)) {}
                     else if (no_goal) { ++c.man_fail; c.man_look = 3.0f; }
                 }
@@ -3097,12 +3143,10 @@ struct Commute::Impl {
                 }
                 if (!end) break;
                 if (c.phase == ToWork || (c.phase == ToHome && home_bay(c.bay))) {
-                    {   // (squared up in its bay - unless that would put it into a neighbour: then it stays as it came to rest)
-                        const glm::vec3 p0 = c.pos, r0 = c.rear; const float y0 = c.yaw;
-                        park_at_bay(c);
-                        if (space && !space->may_move(box_of(c))) { c.pos = p0; c.rear = r0; c.yaw = y0; }
-                        publish(c);
-                    }
+                    // (squared up in its bay - unless that would put it into something that stands there: then it stays as it
+                    //  came to rest, and is squared up as soon as that has gone: square_t, in the phases it stands parked)
+                    c.square_t = square_into(c, c.bay) ? 0.0f : 1.0f;
+                    publish(c);
                     c.phase = Alight; c.act = Act::CarExit; c.act_t = 0.0f;
                     c.p_hidden = false; c.p_in_car = true; c.p_pos = bay_geo[size_t(c.bay)].door; c.p_yaw = c.yaw;
                 } else if (c.phase == BackOut) {
@@ -3129,6 +3173,7 @@ struct Commute::Impl {
                 break;
             case Alight:
                 if (c.pdead) { c.phase = Inside; c.timer = 1e9f; break; }
+                if (c.square_t > 0.0f && c.bay >= 0 && (c.square_t -= dt) <= 0.0f) c.square_t = square_into(c, c.bay) ? 0.0f : 1.0f;
                 if (c.act_t >= kActTime[int(Act::CarExit)]) { c.act = Act::None; c.phase = WalkIn; begin_walk(c, true); }
                 break;
             case WalkIn:
@@ -3142,6 +3187,7 @@ struct Commute::Impl {
                 break;
             case Inside: {
                 if (!c.present) { go_home(c, false); break; }      // (its car was taken by a player - Commute::take: the day goes on from home)
+                if (c.square_t > 0.0f && c.bay >= 0 && (c.square_t -= dt) <= 0.0f) c.square_t = square_into(c, c.bay) ? 0.0f : 2.0f;
                 if (c.pdead) {                   // (its driver was shot: the car is left; later, unseen, it is gone)
                     c.gone_t += dt;
                     if (c.gone_t > 120.0f && !watched(c.pos, 250.0f)) go_home(c, false);

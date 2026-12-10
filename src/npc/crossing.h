@@ -20,6 +20,10 @@
 //   SIRENS      a siren coming: no bar, nobody steps off.
 //   SIGNALS     a crossing at a junction with lights (junction >= 0) lets walkers step off on their green only
 //               (cx_walk_green: with the main road's phase); cars turning over it give way to who is on it.
+//   REFUGES     a crossing with an island in its middle (`mark crossing .. refuge`, 2026-12-10) is TWO HALVES: each
+//               carriageway has its own walkers, its own gap and yield decision and its own fairness (CxFair per
+//               half). Who steps off the kerb asks for the half before him only, crosses it and may wait on the island
+//               (within kCxIsle of the middle) for the other half; a car is held only by who waits for or is on ITS half.
 //
 // The decisions are the plain functions below (tests/test_crossing.cpp); Crossings::tick measures and applies them.
 #pragma once
@@ -47,6 +51,7 @@ constexpr float kCxWaitMax = 12.0f;    // s: a walker who has waited this long g
 constexpr float kCxStuck = 8.0f;       // s: a vehicle standing on a crossing this long is reported; so is a walker 3 x this
 constexpr float kCxLook = 170.0f;      // m: how far up the road a crossing looks
 constexpr float kCxSiren = 160.0f;
+constexpr float kCxIsle = 0.6f;        // m either side of a refuge crossing's middle: the island (1.2 m wide), out of both lanes
 
 // How far a vehicle at v m/s goes before it stands.
 inline float cx_stop_dist(float v) { v = std::max(v, 0.0f); return v * kCxReact + v * v / (2.0f * kCxBrake) + kCxMargin; }
@@ -132,18 +137,22 @@ class Crossings {
     const std::vector<CrossingBar>& bars() const { return bars_; }
     // What a head shows for crossing i: true = walk.
     bool walk(int i) const { return i >= 0 && i < count() && c_[size_t(i)].walk_now; }
+    // ... for one half of a refuge crossing (half 0: the side the walk's direction leaves from - approach 1 drives
+    // there; half 1: approach 0's). A crossing without an island: both halves as walk().
+    bool walk_half(int i, int h) const { return i >= 0 && i < count() && h >= 0 && h < 2 && c_[size_t(i)].walk_h[h]; }
     // For a log: a line per crossing that was used since the last call.
     std::string report(float seconds);
     struct Stat { int walked = 0, yielded = 0, stuck = 0; float longest_walker = 0.0f, longest_car = 0.0f; };
     Stat stat(int i) const { return c_[size_t(i)].st; }
 
    private:
-    struct Wait { uint32_t id; float age, t; int side; };
+    struct Wait { uint32_t id; float age, t; int side; };      // side: the half he steps into (0: the one by the walk's back kerb)
     struct C {
         CrossingDef d;
         glm::vec2 road{0.0f, 1.0f};
         CxFair fair[2];            // (a refuge: one a half; else [0])
         bool  hold[2] = { false, false }, safe[2] = { true, true };
+        bool  walk_h[2] = { false, false };      // (a refuge: may somebody step into that half now; else both as walk_now)
         bool  walk_now = false, siren = false, veh_on = false, signal_green = true;
         float veh_on_t = 0.0f, on_t = 0.0f, car_wait[2] = { 0.0f, 0.0f };
         int   on = 0;

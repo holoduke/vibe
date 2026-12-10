@@ -43,6 +43,11 @@ struct TcApproach {
     int       turn = -1;       // the phase that is called for it when its queue STANDS at a green light (somebody at its head waits to
                                // turn across the oncoming traffic and holds the lane): -1 none
     float     half = 2.2f;     // its lane's half width at the line (a lane and a slip lane beside it: both)
+    // KEEP THE BOX CLEAR (2026-12-10; the zebras' rule, npc/crossing.h, at a junction): with `keep_clear` its traffic is
+    // held at the line - its green or not - while the lane straight on beyond the middle is full (a vehicle stands
+    // there with less than a car's length behind it before the box's edge) and its first car can still stop.
+    bool      keep_clear = false;
+    bool      kc = false;      // (measured) held for that now: the light's bar goes down at green
     float     blocked = 0.0f;  // (measured) seconds its queue has stood at green
     // measured (tick)
     int   queued = 0;          // stand or crawl before the line
@@ -191,6 +196,11 @@ class TrafficCentre {
     void tick(float dt, const VehicleSpace& V);
     // 0 green, 1 amber, 2 red
     int  light(int j, int approach) const;
+    // Is that approach held at its line though its light is not red (the box's exit is full: TcApproach::keep_clear)?
+    bool keep_clear(int j, int approach) const {
+        if (j < 0 || j >= int(j_.size()) || approach < 0 || approach >= int(j_[size_t(j)].app.size())) return false;
+        return j_[size_t(j)].app[size_t(approach)].kc;
+    }
     const std::vector<TcJunction>& junctions() const { return j_; }
     // A copy of another machine's centre (server/views.h show): that junction's lights as they were told.
     void set(int j, int phase, int stage) { if (j >= 0 && j < int(j_.size()) && stage >= 0 && stage <= 2) { j_[size_t(j)].phase = phase; j_[size_t(j)].stage = stage; } }

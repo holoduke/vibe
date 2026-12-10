@@ -37,6 +37,8 @@ inline namespace world_impl {      // (was the unnamed namespace of npc.cpp: one
 constexpr float kPi = 3.14159265f;
 constexpr float kWalk = 1.35f;              // m/s
 constexpr float kLane = 1.9f;               // a lane's middle, from the centre line
+constexpr float kIslandPush = 0.3f;        // (2026-12-10) ... 0.3 m further out beside an island in the middle (World::set_islands): a bus 2.5 m wide in a lane 1.9 m out passed a 1.2 m refuge with 5 cm to spare
+constexpr float kIslandEase = 30.0f;       // m before (and after) the island over which the lanes move out
 constexpr float kCruise = 21.0f;            // m/s on the open road
 constexpr float kSiteSpeed = 4.2f;          // m/s on the site's ways
 constexpr float kBeachSeen = 45.0f;        // THE BEACH: nobody on foot appears or goes with a player this near (npc_people.cpp, npc_beach.cpp)
@@ -323,6 +325,12 @@ struct World::Impl {
     const std::vector<glm::vec3>* bus_route(int place, int stop) const;      // the way of that place that begins nearest that stop, nullptr: none
     bool walk_route(Agent& a, const std::vector<glm::vec3>& R, bool forward, float dt);
     std::vector<float> bus_bay;                        // per place: the depth of its bus bay (0: the bus stops at the lane's edge)
+    // ISLANDS IN THE ROAD'S MIDDLE (2026-12-10, World::set_islands: the shopping centre's refuge at its bus stop on the coast road):
+    // where each lies along the road (s) and how far it reaches either way; island_push: how much further from the centre
+    // line than kLane a lane runs there (kIslandPush over the island, eased in over kIslandEase before it).
+    std::vector<glm::vec3> island_hint; std::vector<float> island_reach;
+    std::vector<glm::vec2> islands;                    // (s, reach), laid out in populate
+    float island_push(float s) const;
 
     std::vector<Agent> agents;
     Rng rng;

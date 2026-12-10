@@ -35,6 +35,7 @@ void TrafficCentre::measure(TcJunction& J, const VehicleSpace& V, float dt) {
         A.queued = 0; A.present = false; A.siren = false;
         std::vector<uint32_t> now;
         bool head_stands = false;
+        float head_d = 1e9f, head_v = 0.0f;      // (the first car before the line: its nose's distance to it, its speed)
         for (const VBox* b : near) {
             if (!is_vehicle(*b) || (b->flags & kVsParked)) continue;
             const glm::vec2 rel = b->c - A.stop;
@@ -49,11 +50,27 @@ void TrafficCentre::measure(TcJunction& J, const VehicleSpace& V, float dt) {
             if (along > -kClose) A.present = true;
             if (along > -25.0f && v < 1.0f) head_stands = true;
             if (along > -14.0f) now.push_back(b->key);
+            if (along <= 0.0f && -along < head_d) { head_d = -along; head_v = v; }
         }
         // (through: was at the line, is there no more)
         for (uint32_t k : A.near_) if (std::find(now.begin(), now.end(), k) == now.end()) ++A.passed;
         A.near_ = std::move(now);
-        A.blocked = (head_stands && J.stage == 0 && green_in(A, J.phase)) ? A.blocked + dt : 0.0f;
+        // KEEP THE BOX CLEAR: somebody stands in the lane straight on beyond the middle, his tail within a car's length of the box
+        bool exit_full = false;
+        if (A.keep_clear) {
+            const glm::vec2 lane0 = A.stop;      // (the lane's line: through its stop line, along its way)
+            near.clear();
+            V.around(J.centre + A.dir * J.box_r, 14.0f, near);
+            for (const VBox* b : near) {
+                if (!is_vehicle(*b) || (b->flags & kVsParked) || glm::dot(b->fwd(), A.dir) < 0.5f || glm::length(b->vel) > 0.7f) continue;
+                const float a = glm::dot(b->c - J.centre, A.dir), tail = a - b->hl;
+                const float lat = std::abs(glm::dot(b->c - lane0, right));
+                if (tail > J.box_r * 0.4f && tail < J.box_r + 6.0f && lat < A.half + 0.04f * glm::dot(b->c - lane0, A.dir)) exit_full = true;
+            }
+        }
+        const bool can_stop = head_d >= 1e8f || head_v < 0.8f || head_d >= head_v * 0.7f + head_v * head_v / 6.4f + 2.0f;
+        A.kc = exit_full && (A.kc || can_stop);
+        A.blocked = (head_stands && !A.kc && J.stage == 0 && green_in(A, J.phase)) ? A.blocked + dt : 0.0f;
     }
 }
 
