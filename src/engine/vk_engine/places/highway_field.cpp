@@ -30,6 +30,7 @@ struct HwField {
     void*       stage_map[kFrameOverlap]{};
     std::vector<uint8_t> px[2];
     bool        upload_pending = false;
+    bool        fresh = false;                // the images were just made: their first copy goes from UNDEFINED
     bool        valid = false;
     uint32_t    serial = 0;                   // the chart the field was baked in (globe::chart_serial)
     glm::vec2   center{1e9f};
@@ -94,17 +95,30 @@ void VulkanEngine::hw_poll() {
     F.center = c;
     F.valid = true;
     if (!F.made) {
-        // The first time: make the textures and put them in their slots.
+        // The first time: make the two images and put them in their slots. Made here at exactly kFieldN x kFieldN,
+        // one level: the field is data (distances, heights), and record_hw_upload copies whole kFieldN-sized bakes
+        // into it. (Until 2026-12-10 they came from upload_texture_from_pixels, which near the video-memory budget
+        // makes a smaller picture - 512 for 1024 - and every later bake was then copied past the image's end.)
+        // Their first contents go up with this frame's uploads (record_hw_upload, from UNDEFINED).
+        vkDeviceWaitIdle(device_);      // (once: frames in flight read the placeholder in the slot until now)
         for (int k = 0; k < 2; ++k) {
-            Texture2D t = upload_texture_from_pixels(device_, allocator_, graphics_queue_, graphics_queue_family_,
-                                                     F.px[k].data(), highway::kFieldN, highway::kFieldN, VK_FORMAT_R8G8B8A8_UNORM, "road_field", /*compress=*/false);   // (later bakes are copied into it)
-            if (!t.ok) return;
-            texture_upload_batch_sync(device_, allocator_, graphics_queue_);
-            vkDeviceWaitIdle(device_);
+            VkImageCreateInfo ici{ VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO };
+            ici.imageType = VK_IMAGE_TYPE_2D; ici.format = VK_FORMAT_R8G8B8A8_UNORM;
+            ici.extent = { uint32_t(highway::kFieldN), uint32_t(highway::kFieldN), 1 };
+            ici.mipLevels = 1; ici.arrayLayers = 1; ici.samples = VK_SAMPLE_COUNT_1_BIT;
+            ici.tiling = VK_IMAGE_TILING_OPTIMAL;
+            ici.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+            VmaAllocationCreateInfo aci{}; aci.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
+            VkImage img = VK_NULL_HANDLE; VmaAllocation mem = nullptr; VkImageView view = VK_NULL_HANDLE;
+            if (vmaCreateImage(allocator_, &ici, &aci, &img, &mem, nullptr) != VK_SUCCESS) return;
+            VkImageViewCreateInfo vci{ VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO };
+            vci.image = img; vci.viewType = VK_IMAGE_VIEW_TYPE_2D; vci.format = VK_FORMAT_R8G8B8A8_UNORM;
+            vci.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
+            if (vkCreateImageView(device_, &vci, nullptr, &view) != VK_SUCCESS) { vmaDestroyImage(allocator_, img, mem); return; }
             TextureSlot old = normal_textures_[kTexRoadField + k];
-            normal_textures_[kTexRoadField + k] = { t.image, t.alloc, t.view };
-            F.image[k] = t.image;
-            VkDescriptorImageInfo ii{ texture_sampler_, t.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
+            normal_textures_[kTexRoadField + k] = { img, mem, view };      // (freed with the other slots at shutdown)
+            F.image[k] = img;
+            VkDescriptorImageInfo ii{ texture_sampler_, view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
             VkWriteDescriptorSet w{};
             w.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
             w.dstSet = scene_desc_set_; w.dstBinding = 4; w.dstArrayElement = uint32_t(kTexRoadField + k); w.descriptorCount = 1;
@@ -112,9 +126,11 @@ void VulkanEngine::hw_poll() {
             w.pImageInfo = &ii;
             vkUpdateDescriptorSets(device_, 1, &w, 0, nullptr);
             if (old.view) vkDestroyImageView(device_, old.view, nullptr);
-            if (old.image) vmaDestroyImage(allocator_, old.image, old.alloc);
+            if (old.image) { texture_stream_forget(old.image); vmaDestroyImage(allocator_, old.image, old.alloc); }
         }
         F.made = true;
+        F.fresh = true;
+        F.upload_pending = true;                                  // (record_hw_upload, this frame: the first contents)
     } else {
         F.upload_pending = true;                                  // (record_hw_upload, this frame)
     }
@@ -161,7 +177,7 @@ void VulkanEngine::record_hw_upload(VkCommandBuffer cmd, uint32_t slot) {
     }
     vmaFlushAllocation(allocator_, F.stage_alloc[slot], 0, VK_WHOLE_SIZE);
     for (int k = 0; k < 2; ++k) {
-        vkinit::transition_image(cmd, F.image[k], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+        vkinit::transition_image(cmd, F.image[k], F.fresh ? VK_IMAGE_LAYOUT_UNDEFINED : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
         VkBufferImageCopy reg{};
         reg.bufferOffset = kBytes * VkDeviceSize(k);
         reg.imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 };
@@ -169,6 +185,7 @@ void VulkanEngine::record_hw_upload(VkCommandBuffer cmd, uint32_t slot) {
         vkCmdCopyBufferToImage(cmd, F.stage[slot], F.image[k], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &reg);
         vkinit::transition_image(cmd, F.image[k], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
     }
+    F.fresh = false;
 }
 
 void VulkanEngine::hw_shutdown() {

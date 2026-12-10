@@ -345,6 +345,7 @@ const std::vector<const VulkanEngine::CastleMeshGpu*>& VulkanEngine::mesh_parts_
     mesh_parts_now_.clear();
     CPU_SCOPE("+parts-list");      // (the first call of a frame - in the TLAS build - makes the list: places stream in here)
     PlaceStreamState::tick(*this);           // (places come in and are given back here, once a frame, before the list is made)
+    { std::vector<CastleMeshGpu> none; destroy_mesh_parts(none); }      // (frees the given-back parts whose frames are over: destroy_mesh_parts)
     // (VIBE_LOG_TLAS: where each source's parts end in the list, for the line "mesh parts' geometry by source")
     static const bool src_log = std::getenv("VIBE_LOG_TLAS") != nullptr;
     struct SrcEnd { const char* name; size_t end; };
@@ -486,19 +487,37 @@ void VulkanEngine::destroy_castle_meshes() {
     destroy_mesh_parts(castle_meshes_);
 }
 
+// Parts given to destroy_mesh_parts wait here until the frames that may still use them are done (2026-12-10).
+// The countdowns of the callers' own retire lists (12) count calls, not frames - upkeep can run several times in
+// one slow frame (a travel) - and some callers free at once. A part still in a TLAS of a frame in flight had its
+// BLAS freed under it (the validation layer's pInfos-12281 after a travel). Now: freed by frame number, once
+// every frame that could have listed it has passed its fence; the TLAS leaves the part out from the first build
+// after it left the parts list (rt.cpp: the parts are in the build's signature). mesh_parts_grave_flush: all now
+// (the full shutdown, before the allocator goes).
+namespace { bool g_part_grave_flush = false; }
+void mesh_parts_grave_flush() { g_part_grave_flush = true; }
+
 void VulkanEngine::destroy_mesh_parts(std::vector<CastleMeshGpu>& parts) {
-    // (an upload or BLAS build still running may write into what is freed here: finish those
-    //  first - nothing to wait for unless something was submitted in the last frame or so)
-    bool busy = false;
-    for (const auto& g : parts)
-        busy = busy || gpu_async_as_pending((uint64_t)g.blas) || gpu_async_as_pending((uint64_t)g.mesh.vertex_buffer) || gpu_async_as_pending((uint64_t)g.mesh.index_buffer);
-    if (busy) gpu_async_reap(device_, true);      // (only when one of THESE is still being written: other uploads of this frame are not waited for)
-    for (auto& g : parts) {
-        if (g.blas) g_rt.destroy_as(device_, g.blas, nullptr);
-        if (g.blas_buf) vmaDestroyBuffer(allocator_, g.blas_buf, g.blas_alloc);
-        if (g.mesh.vertex_buffer) destroy_mesh(allocator_, g.mesh);
-    }
+    struct PartGrave { uint64_t frame; std::vector<CastleMeshGpu> parts; };
+    static std::vector<PartGrave> g_part_grave;
+    if (!parts.empty()) { g_part_grave.push_back({ frame_number_, std::move(parts) }); }
     parts.clear();
+    for (size_t i = 0; i < g_part_grave.size();) {
+        if (!g_part_grave_flush && frame_number_ < g_part_grave[i].frame + kFrameOverlap + 2) { ++i; continue; }
+        std::vector<CastleMeshGpu> dead = std::move(g_part_grave[i].parts);
+        g_part_grave.erase(g_part_grave.begin() + ptrdiff_t(i));
+        // (an upload or BLAS build still running may write into what is freed here: finish those
+        //  first - nothing to wait for unless something was submitted in the last frame or so)
+        bool busy = false;
+        for (const auto& g : dead)
+            busy = busy || gpu_async_as_pending((uint64_t)g.blas) || gpu_async_as_pending((uint64_t)g.mesh.vertex_buffer) || gpu_async_as_pending((uint64_t)g.mesh.index_buffer);
+        if (busy) gpu_async_reap(device_, true);      // (only when one of THESE is still being written: other uploads of this frame are not waited for)
+        for (auto& g : dead) {
+            if (g.blas) g_rt.destroy_as(device_, g.blas, nullptr);
+            if (g.blas_buf) vmaDestroyBuffer(allocator_, g.blas_buf, g.blas_alloc);
+            if (g.mesh.vertex_buffer) destroy_mesh(allocator_, g.mesh);
+        }
+    }
 }
 
 // A part's constants as the colour pass pushes them (color, emissive, tex_params, grass_params) -

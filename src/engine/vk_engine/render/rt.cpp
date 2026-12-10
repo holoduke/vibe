@@ -911,6 +911,17 @@ void VulkanEngine::rebuild_tlas(VkCommandBuffer cmd) {
     // parts are only freed some frames after the structure was built without them.)
     sig = mix64(sig, uint64_t(site_gen_) * 2u + (site_here() ? 1u : 0u));
     sig = mix64(sig, uint64_t(hw_gen_) + 0x9E37u);
+    // Which mesh parts there are and which structure each has (2026-12-10): a part given back - a place package
+    // out of reach after a travel, a level that went idle - must leave the TLAS before its 12 frames are over
+    // and its BLAS is freed. Not every give-back moved a counter above, and then the structure built before
+    // kept referring to freed BLAS (the validation layer's pInfos-12281 after a travel). (~20 k parts: ~30 us.)
+    {
+        CPU_SCOPE("+tlas-parts-sig");
+        const auto& parts = mesh_parts_now();
+        uint64_t ph = parts.size();
+        for (const CastleMeshGpu* gp : parts) ph = ph * 0x100000001B3ULL ^ uint64_t(gp->blas_addr);
+        sig = mix64(sig, ph);
+    }
     sig = mix64(sig, jeep_signature());
     sig = mix64(sig, airfield_jet_signature());      // (the aircraft near the eye, as mesh parts: they move every frame - airfield.cpp)
     sig = mix64(sig, rt_.textures_enabled ? 1u : 0u);

@@ -103,6 +103,7 @@ void gpu_map_explain(uint64_t addr, uint64_t precision);
 void gpu_map_selftest();
 void vram_report_targets();                                        // (mem_log.cpp)
 void install_big_alloc_log();                                      // (big_alloc_log.cpp: VIBE_LOG_BIG_ALLOC=<MB>)
+void mesh_parts_grave_flush();                                    // (castle_mesh.cpp: free the waiting given-back parts now)
 void largest_private_rw_mb(double& first, double& second);        // (mem_log.cpp)
 // Which step of closing the game is running (the exit watchdog in run() logs it if closing hangs).
 static std::atomic<const char*> g_exit_stage{ "running" };
@@ -1254,6 +1255,7 @@ void VulkanEngine::shutdown() {
     });
     guarded("destroy_swapchain",   [&]{ destroy_swapchain(); });
 
+    guarded("mesh_parts_grave", [&]{ mesh_parts_grave_flush(); std::vector<CastleMeshGpu> none; destroy_mesh_parts(none); });      // (the given-back parts still waiting: castle_mesh.cpp)
     guarded("vmaDestroyAllocator", [&]{
         if (allocator_) vmaDestroyAllocator(allocator_);
         allocator_ = nullptr;
