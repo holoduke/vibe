@@ -10157,7 +10157,7 @@ comparisons for 5 000): a map and a set.
   index's), with the claims' grid and the ground grid made a sector at a time.
 - roads: built at start-up, searched, junction records in a uniform block (the plan above).
 - places are drawn in home's chart only; coordinates are home's (a package far out on the planet needs its place
-  in sector-local coordinates - `engine/sector.h` has the address, nothing uses it for places yet).
+  in sector-local coordinates - `engine/sector.h` has the address, nothing uses it for places yet). (2026-12-10: drawn in any chart, kept from its own base - "Step J" below.)
 - people and traffic are numbered for the network in fixed tables (`npc::kMaxAgents`), a place's `nav` is read at
   start-up; doors of designs on plots are hung at start-up.
 - the level's own places (the service station's model, the launch site, the pavilion, the houses, the tower, the
@@ -10250,6 +10250,51 @@ cooked copies. Colliders were there from the first frame (the sidecars). **Not l
 reads darker through its glass from 125 m in `planet_after_0` than in `planet_before_0` (the package glass in the glass
 pass, or the room lights' distances); the glass not shot at in the game (the unit tests of the pane finder are the
 level path's); the lamps at night not looked at.
+
+
+### Step J: places in any chart (2026-12-10, agent "planet")
+
+Until now a place package was drawn in home's chart only: 12 km from home (19.5 from the airfield) the engine leaves
+home's chart for a near chart round the player (globe.h "Small coordinates"), and every package was then "out of
+reach" - a place 50 or 200 km out was indexed and never drawn. Now **a package is carried into whatever chart the
+engine is in** (`engine/place_frame.h`, tests `[placeframe]`):
+
+- **Its frame**: its base (`at`, home coordinates - an address of the whole planet) is carried over the planet in doubles
+  (`globe::to_planet` / `to_chart`), and its axes are turned from home's at that point into the chart's there
+  (`frame_at`). `PackageStreamState::Pkg::X` (model -> chart) and `Xi`, made again when `globe::chart_serial()` changes.
+  In home's chart X is the translation by the base - exactly what a package was before.
+- **Its model is kept from its base**: the reading worker takes the base off every corner (after the road joins, the
+  128 m tiles and the glass were worked out where the model stands), and each part is placed by its transform
+  (`CastleMeshGpu::xf` = X; the plots' copies X x their plot's matrix; the parked cars X x their bay's). So its numbers
+  are small wherever on the planet it stands - a float holds a corner 200 km out to the millimetre, not to 1.5 cm.
+  A chart change places every part again (a matrix each, `PackageStreamState::frame`): nothing is read or rebuilt.
+- **Everything else of a package stays in its own terms** (home coordinates near its base: its boxes, plots, zones,
+  bays, lamps): the eye is carried INTO them once a package a frame (`Pkg::to_home`), and what goes out - its lamps,
+  its room lights - is carried back (`to_chart`). Its colliders: in home's chart the set itself; in another the set's
+  copy, each box carried by its package's frame (`pkg_colliders`, made when the chart or the set changed; the physics'
+  group with it: `pkg_colliders_gen` counts chart changes too).
+- **The active set is asked in every chart**: the index was by sector already (`place_index.h`); the "home's chart
+  only" gates are gone from the loader, its parts, lamps, room lights and `place_drawn_near`.
+
+**What does not follow a package outside home's chart yet** (the lists they feed are home's, used in home's chart only):
+its roofs (rain and snow), drive pads, no-grass and mown boxes, garden, beds and walks; its breakable glass (drawn as
+plain glass there - the panes are worked out in home coordinates); its static lit windows (`light_static_from_mesh`);
+its ground shapes far out (Step H's windows are home coordinates round the camera). And `place_colliders(id)` (a
+place's own code) answers in home's chart only. Each is a list to carry the same way when a far place needs it.
+
+Test hooks: `VIBE_TEST_VIEWS` takes a view `H<x>,<y>,<z>,<yaw>,<pitch>` in HOME coordinates anywhere on the planet -
+the camera is carried there as a travel jump: home's chart, then a near chart round the spot (`[test] view <n>: home
+(x, z) is (..) in the chart`). `tools/place_pkg/make_bench.pl <out> <n> <km> <ring from km> [<height>]`: the packages on
+a ring round home (50 to 200 km: `make_bench.pl out 400 200 50 900`).
+
+**Measured** (the same run as Step I's "after"; `VIBE_PLACE_PACKAGES` = 400 made-up packages on a ring 50 - 200 km
+from home, `make_bench.pl out 400 200 50 900`): the camera carried 166 km out (home (-155 279, 58 140) became
+(-1 679, 13 340) of a near chart), `bench_00002` 220 m away read and drawn there in 0.01 s - far level, then near
+(`planet_after_4.png`: the box over the land) -, then 50 km out the same for `bench_00030`, each given back when the
+camera left. GPU sum there 4.2 / 3.5 ms (open land); the loader 1 - 2 us a frame (1 - 2 packages within reach of 435).
+Start-up with the 420 extra packages: the level's registry 357 ms (456 places; the index's freshness check is most
+of it). Test-script flaw of that run: its last view was written in chart numbers, not `H`, so it was taken in the far
+chart - its numbers are not a view of home.
 
 
 ### Step G: the server's level written again (2026-12-09, agent "pkgd")

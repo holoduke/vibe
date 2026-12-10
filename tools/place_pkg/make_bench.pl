@@ -9,7 +9,9 @@
 # The spots are the bench's own rule (a hash of the number), not the game's: no package stands within 3 km of home's
 # middle column of places, so that none of home's is touched.
 use strict; use warnings; use File::Path qw(make_path);
-my ($out, $n, $km) = @ARGV; die "make_bench.pl <out folder> [<n> [<km>]]\n" unless $out; $n ||= 5000; $km ||= 60;
+my ($out, $n, $km, $ring0, $yy) = @ARGV; die "make_bench.pl <out folder> [<n> [<km> [<ring from km> [<height>]]]]\n" unless $out; $n ||= 5000; $km ||= 60;
+# (2026-12-10, places in any chart: with <ring from km> the packages stand on a RING round home, from <ring from km> to
+#  <km> out - 50 to 200 km, say: far beyond home's chart - at <height> m (300) over the sea)
 sub h { my $x = shift; $x = ($x ^ 61) ^ ($x >> 16); $x = ($x * 9) & 0xffffffff; $x ^= $x >> 4; $x = ($x * 0x27d4eb2d) & 0xffffffff; $x ^= $x >> 15; return $x / 4294967296; }
 sub box_mesh { my ($name, $x0, $y0, $z0, $x1, $y1, $z1, $cells) = @_; my @t;
   for my $i (0 .. $cells - 1) { for my $j (0 .. $cells - 1) {
@@ -24,9 +26,10 @@ sub box_mesh { my ($name, $x0, $y0, $z0, $x1, $y1, $z1, $cells) = @_; my @t;
 my $made = 0;
 for (my $i = 0; $made < $n; ++$i) {
   my ($x, $z) = ((h(2 * $i + 1) - 0.5) * $km * 1000, (h(2 * $i + 2) - 0.5) * $km * 1000);
+  if (defined $ring0) { my ($r, $a) = (($ring0 + ($km - $ring0) * h(2 * $i + 1)) * 1000, 6.2831853 * h(2 * $i + 2)); ($x, $z) = ($r * cos($a), $r * sin($a)); }
   next if abs($x - 1300) < 3000 && abs($z) < 6000;                       # (home's places)
   my $id = sprintf("bench_%05d", $made); my $d = "$out/$id"; make_path($d);
-  my $y = 300;      # (in the air over whatever ground is there: what is measured is the loader, not the view)
+  my $y = defined $yy ? $yy : 300;      # (in the air over whatever ground is there: what is measured is the loader, not the view)
   open my $f, ">", "$d/place.pkg" or die; print $f "vibe-place 2\nid $id\nversion 1\nplaces $id.places\ncol $id.col\n";
   print $f "stream far far.mesh read 2500 free 3000\nstream main main.mesh read 400 free 520\nlevel near in 300 out 360 draw main:*\nlevel far draw far:*\n";
   printf $f "material m%d %d %.2f %.2f %.2f\n", $_, -1, 0.3 + 0.05 * $_, 0.4, 0.5 for 0 .. 11; close $f;

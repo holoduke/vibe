@@ -3,6 +3,7 @@
 // for captures, and the --scene teleport. run() calls loop_test_input first in a loop turn
 // (game_loop.cpp has the rest: keys, weapons, simulation, upkeep).
 #include "engine/vk_engine/internal.h"
+#include "engine/globe.h"
 #include "engine/terrain.h"
 #include "engine/highway.h"
 #include "engine/water_course.h"
@@ -429,6 +430,10 @@ void VulkanEngine::loop_test_input(InputFrame& in, float frame_dt, bool autodemo
                 static int stay = 0, at = -1;
                 // (a view "S<course>,<along>,<side>,<up>,<look along>,<look side>": by a stream of assets/world/home.streams,
                 //  as VIBE_TEST_AT_STREAM - turned into a camera here, once the courses are laid out)
+                // (a view "H<x>,<y>,<z>,<yaw>,<pitch>": in HOME coordinates, anywhere on the planet - the camera is carried
+                //  there as a jump by the travel menu would: home's chart, then a near chart round the spot when it is beyond
+                //  home's reach. 2026-12-10: places in any chart)
+                static std::vector<char> home_view;
                 static std::vector<std::array<float, 5>> list = [this] {
                     std::vector<std::array<float, 5>> v;
                     const char* c = std::getenv("VIBE_TEST_VIEWS");
@@ -452,7 +457,8 @@ void VulkanEngine::loop_test_input(InputFrame& in, float frame_dt, bool autodemo
                                 q = { p.x, eye - 0.75f, p.y, std::atan2(d.x, -d.z), std::atan2(d.y, glm::length(glm::vec2(d.x, d.z))) };
                                 v.push_back(q);
                             }
-                        } else if (std::sscanf(c + 1, "%f,%f,%f,%f,%f", &q[0], &q[1], &q[2], &q[3], &q[4]) == 5) v.push_back(q);
+                        } else if (std::sscanf(c + 1, "H%f,%f,%f,%f,%f", &q[0], &q[1], &q[2], &q[3], &q[4]) == 5) { home_view.resize(v.size() + 1, 0); home_view[v.size()] = 1; v.push_back(q); }
+                        else if (std::sscanf(c + 1, "%f,%f,%f,%f,%f", &q[0], &q[1], &q[2], &q[3], &q[4]) == 5) v.push_back(q);
                         c = std::strchr(c + 1, '/');
                     }
                     return v;
@@ -471,6 +477,13 @@ void VulkanEngine::loop_test_input(InputFrame& in, float frame_dt, bool autodemo
                     if (at < int(list.size())) {
                         const auto& q = list[size_t(at)];
                         hold_pos = glm::vec3(q[0], q[1], q[2]); player_.yaw = q[3]; player_.pitch = q[4];
+                        if (size_t(at) < home_view.size() && home_view[size_t(at)]) {
+                            if (!globe::current().home) globe_go_home();
+                            player_.position = hold_pos; player_.yaw = q[3]; player_.pitch = q[4];
+                            if (std::hypot(double(q[0]), double(q[2])) > globe::kHomeNear) { GlobeChartRef nw; nw.c = globe::near_chart(globe::current(), double(q[0]), double(q[2])); globe_enter(nw); }
+                            hold_pos = player_.position;
+                            log::infof("[test] view %d: home (%.0f, %.0f) is (%.1f, %.1f) in the chart", at, double(q[0]), double(q[2]), double(hold_pos.x), double(hold_pos.z));
+                        }
                         log::infof("[test] view %d: (%.1f, %.1f, %.1f) yaw %.3f pitch %.3f", at, double(q[0]), double(q[1]), double(q[2]), double(q[3]), double(q[4]));
                     }
                 }

@@ -749,7 +749,7 @@ void VulkanEngine::glass_player_colliders(std::vector<collision::AABB>& out) con
 
 // ------------------------------------------------------------------ drawing
 bool VulkanEngine::glass_draws(const CastleMeshGpu* gp) const {
-    for (const auto& P : glass_->parts) if (P->gpu == gp) return true;
+    for (const auto& P : glass_->parts) if (P->gpu == gp) return !P->pkg || globe::current().home;      // (a package's glass outside home's chart: drawn as its part, plain - its panes are in home coordinates)
     return false;
 }
 

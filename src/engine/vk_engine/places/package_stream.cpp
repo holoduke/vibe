@@ -37,6 +37,7 @@
 #include "engine/place_package.h"
 #include "engine/package_levels.h"
 #include "engine/place_index.h"
+#include "engine/place_frame.h"
 #include "engine/place_plots.h"
 #include "engine/vk_engine/road_join_fit.h"
 #include "engine/log.h"
@@ -311,6 +312,14 @@ std::vector<PItem> p_read(const Package* pk, std::string file, std::string path,
             }
             g.glass = VulkanEngine::glass_prep_package(g.mesh, std::move(near_tris));
         }
+    // KEPT FROM THE PACKAGE'S OWN BASE (2026-12-10, "Places in any chart"): what is drawn is placed by its part's transform
+    // - the package's frame in the chart the engine is in -, so its numbers are small wherever on the planet it stands.
+    // (The road joins, the tiles and the glass above were worked out where it stands in home coordinates.)
+    for (PItem& it : out) {
+        if (it.car >= 0) continue;
+        for (auto& v : it.mesh.verts) v.p -= base;
+        it.mesh.bmin -= base; it.mesh.bmax -= base;
+    }
     p_make_lods(out);
     p_car_boxes(boxes, out);
     return out;
@@ -348,13 +357,13 @@ struct SideData {
 struct VulkanEngine::PackageStreamState {
     enum Stage { Out, Reading, Building, In };
     // mask: bit i = drawn at level i; bit 8 + j = drawn with detail j; bit 16 = the plots' one far model (a level's `merged`)
-    struct Part { CastleMeshGpu g; uint32_t mask; int car; bool paint; int glow; glm::vec3 own, night_v; int design = -1, mirror = 0, role = -1; std::string mat; int zone = -1; };
+    struct Part { CastleMeshGpu g; uint32_t mask; int car; bool paint; int glow; glm::vec3 own, night_v; int design = -1, mirror = 0, role = -1; std::string mat; int zone = -1; glm::vec3 lmin{0.0f}, lmax{0.0f}; };
     // A ZONE of the sidecar: the groups of that set are drawn only within `show` of its box (out 15 % beyond).
     struct Zone { std::string set; glm::vec3 lo{0.0f}, hi{0.0f}; float show = 60.0f; bool on = false; };
     // DESIGNS ON PLOTS. A plot's copy of a part of its design: the design's buffers, its own matrix, colours and
     // night. The records are KEPT while the designs are in (made when they arrive, not each frame: a record made
     // again would start its cross-fade again), and only what is drawn of a plot is handed to the frame.
-    struct Inst { CastleMeshGpu g; int night = 0; glm::vec3 own{0.0f}, night_v{0.0f}; };
+    struct Inst { CastleMeshGpu g; int night = 0; glm::vec3 own{0.0f}, night_v{0.0f}; glm::mat4 lx{1.0f}; glm::vec3 lmin{0.0f}, lmax{0.0f}; };      // (lx, lmin / lmax: in the package's own frame)
     struct PlotSt {
         plots::Placement pl;
         glm::vec3 lo{0.0f}, hi{0.0f}, rlo{0.0f}, rhi{0.0f};      // its box in the world (its level goes by the distance to it), and its building's under its roofs (its rooms)
@@ -407,12 +416,23 @@ struct VulkanEngine::PackageStreamState {
         uint32_t details_on = 0;
         float night = -1.0f;
         std::vector<const CastleMeshGpu*> now;          // what is drawn of it (made again when something changed)
+        // ITS FRAME IN THE CHART THE ENGINE IS IN (2026-12-10): X takes a point of its model - kept from `base` - into the
+        // chart; Xi the chart back into the package's frame. In home's chart X is a translation by `base` (as before);
+        // elsewhere the package's base is carried over the planet (globe::to_planet / to_chart) and its axes turned into
+        // the chart's. Made again when the chart changes (`serial`).
+        glm::mat4 X{1.0f}, Xi{1.0f};
+        uint32_t serial = ~0u;
+        glm::vec3 to_home(glm::vec3 c) const { return base + glm::vec3(Xi * glm::vec4(c, 1.0f)); }      // a chart point, in home coordinates near the package
+        glm::vec3 to_chart(glm::vec3 h) const { return glm::vec3(X * glm::vec4(h - base, 1.0f)); }      // ... and back
     };
     std::vector<Pkg> pkgs;
     // THE PACKAGES' COLLIDERS, of those whose sidecars are in: one list for everything that asks what is solid
     // (pkg_colliders); `cols_gen` counts its changes, `phys_gen` the one the physics' static cells were made from.
     std::vector<collision::AABB> cols;
-    std::vector<uint8_t> cols_glass;                    // (1: a glass sheet's box - not in the physics' group: bolts fly through glass)
+    std::vector<uint8_t> cols_glass;
+    std::vector<uint32_t> cols_owner;                   // (each collider's slot: the chart's copy is carried by its package's frame)
+    std::vector<collision::AABB> cols_chart;            // (the colliders in a chart that is not home's: made when the chart or the set changed)
+    uint64_t chart_gen = 0;                    // (1: a glass sheet's box - not in the physics' group: bolts fly through glass)
     uint64_t cols_gen = 1, phys_gen = 0;
     bool started = false;                               // (start-up is over: a sidecar applied from now on came late)
     bool first_set = false;                             // (the first active set at the player's own place has been read at once)
@@ -421,13 +441,38 @@ struct VulkanEngine::PackageStreamState {
     place_index::Index index;
     std::vector<uint32_t> active, was_active;           // slots of pkgs
     glm::vec3 asked_at{1e9f};
-    bool asked_home = false;
+    uint32_t asked_serial = ~0u;
     Package ghost;                                      // (VIBE_BENCH_PLACES: the made-up packages' one manifest)
     bool cost_log = false;
     double cost_ns = 0.0; int cost_frames = 0; size_t cost_active = 0;
     uint32_t next_car_key = 0x810000u;                  // (Shoreside's are from 0x800000)
     std::vector<std::pair<int, std::vector<CastleMeshGpu>>> retired;
 
+    // A part placed: its transform and its bounds in the chart (lmin / lmax: its box in the package's own frame, carried by `box_xf`).
+    static void place_part(CastleMeshGpu& g, const glm::mat4& xf, const glm::mat4& box_xf, glm::vec3 lmin, glm::vec3 lmax) {
+        g.xf = xf; g.xf_prev = xf;
+        glm::vec3 lo(1e30f), hi(-1e30f);
+        for (int k = 0; k < 8; ++k) {
+            const glm::vec3 p = glm::vec3(box_xf * glm::vec4((k & 1) ? lmax.x : lmin.x, (k & 2) ? lmax.y : lmin.y, (k & 4) ? lmax.z : lmin.z, 1.0f));
+            lo = glm::min(lo, p); hi = glm::max(hi, p);
+        }
+        g.bmin = lo; g.bmax = hi;
+    }
+    static void place_car(CastleMeshGpu& g, const Pkg& P, const Car& c) {
+        place_part(g, P.X * glm::rotate(glm::translate(glm::mat4(1.0f), c.pos - P.base), -c.yaw, glm::vec3(0.0f, 1.0f, 0.0f)), P.X, c.lo - P.base, c.hi - P.base);
+    }
+    // ITS FRAME IN THE CHART (2026-12-10): made when the chart changed, and every part, plot copy and parked car placed
+    // again by it - a matrix each, no file read, no buffer touched.
+    static void frame(Pkg& P) {
+        const globe::Chart& c = globe::current();
+        P.serial = globe::chart_serial();
+        P.X = c.home ? glm::translate(glm::mat4(1.0f), P.base) : glm::mat4(place_frame::to_chart(c, glm::dvec3(P.base)));      // (engine/place_frame.h)
+        P.Xi = glm::inverse(P.X);
+        for (auto& T : P.streams)
+            for (auto* v : { &T.parts, &T.building }) for (auto& p : *v) if (p.design < 0 && p.car < 0) place_part(p.g, P.X, P.X, p.lmin, p.lmax);
+        for (auto* v : { &P.insts, &P.room_insts }) for (auto& I : *v) place_part(I.g, P.X * I.lx, P.X, I.lmin, I.lmax);
+        for (const auto& c2 : P.cars) for (uint32_t i = 0; i < c2.count && c2.first + i < P.car_insts.size(); ++i) place_car(P.car_insts[c2.first + i], P, c2);
+    }
     static float box_distance(const Pkg& P, int box, glm::vec3 eye) {
         const glm::vec4 b = P.boxes[size_t(box)];
         const float d = pkg_levels::rect_distance(eye.x, eye.z, b.x, b.y, b.z, b.w);
@@ -564,6 +609,7 @@ bool VulkanEngine::pkg_slot_add(const void* record) {
     }
     PackageStreamState::Pkg P;
     P.id = r.id; P.base = pl->at; P.slot = int(S.pkgs.size());
+    PackageStreamState::frame(P);
     P.force = place_package::hook_value(std::getenv("VIBE_PLACE_LOD"), r.id, -1);
     const glm::vec3 b = P.base;
     P.plot_box = r.has_box ? glm::vec4(b.x + r.box.x, b.z + r.box.y, b.x + r.box.z, b.z + r.box.w)
@@ -633,6 +679,7 @@ void VulkanEngine::pkg_side_apply(uint32_t slot, void* side) {
     // written again at every replant: a set of its own can take a package's boxes whenever its sidecar comes.
     P.cols = std::move(D.cols);
     S.cols.insert(S.cols.end(), P.cols.begin(), P.cols.end());
+    S.cols_owner.insert(S.cols_owner.end(), P.cols.size(), slot);
     ++S.cols_gen;
     P.side = PackageStreamState::kSideIn;
     if (!P.plots.empty()) log::infof("[packages] %s: %zu plots of %zu designs, each with its design's sidecar", pk.id.c_str(), P.plots.size(), pk.designs.size());
@@ -656,7 +703,7 @@ void VulkanEngine::pkg_stream_init() {
     {
         const glm::vec3 eye = player_.eye_position();
         std::vector<uint32_t> hits;
-        if (globe::current().home) S.index.within(globe::current(), double(eye.x), double(eye.z), hits);
+        S.index.within(globe::current(), double(eye.x), double(eye.z), hits);
         std::vector<uint32_t> first;
         for (const uint32_t k : hits) first.push_back(uint32_t(S.index.at(k).ref));
         for (size_t i = 0; i < S.pkgs.size(); ++i) if (S.pkgs[i].force >= 0 && std::find(first.begin(), first.end(), uint32_t(i)) == first.end()) first.push_back(uint32_t(i));
@@ -716,35 +763,38 @@ void VulkanEngine::pkg_stream_poll() {
         if (arrive && std::sscanf(arrive, "%d:%399[^\n]", &f, folder) == 2 && uint64_t(f) == frame_number_) pkg_stream_arrive(folder);
     }
     // the physics' static cells of the packages' boxes: made again when the set changed (a sidecar came)
-    if (S.phys_gen != S.cols_gen && physics_) {
+    // (and when the chart changed: they are the chart's copy then - pkg_colliders)
+    if (S.phys_gen != pkg_colliders_gen() && physics_) {
+        const std::vector<collision::AABB>& cl = pkg_colliders();
         std::vector<PhysicsWorld::StaticBox> wb;
-        wb.reserve(S.cols.size());
-        for (size_t i = 0; i < S.cols.size(); ++i) {
+        wb.reserve(cl.size());
+        for (size_t i = 0; i < cl.size(); ++i) {
             if (i < S.cols_glass.size() && S.cols_glass[i]) continue;      // (a glass sheet: bolts fly through - render/glass.cpp)
-            const collision::AABB& a = S.cols[i];
+            const collision::AABB& a = cl[i];
             wb.push_back({ (a.min + a.max) * 0.5f, (a.max - a.min) * 0.5f });
         }
         physics_->static_set_group(PhysicsWorld::kStaticPlaces, wb.data(), wb.size());
-        S.phys_gen = S.cols_gen;
+        S.phys_gen = pkg_colliders_gen();
     }
     const auto t_poll = std::chrono::steady_clock::now();
-    const bool in_home = globe::current().home;
+    const uint32_t serial = globe::chart_serial();
     const glm::vec3 eye = player_.eye_position();
     const float night = glm::clamp(env_->night >= 0.0f ? env_->night : 1.0f - glm::smoothstep(4.0f, 16.0f, rt_.sun_pitch_deg), 0.0f, 1.0f);
     auto now_s = [] { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); };
     using Stage = PackageStreamState::Stage;
     // THE ACTIVE SET: asked of the index when the eye has moved (or the chart changed). The slots that left it are
     // polled once more as "out of reach", so that whatever they still hold is given back (a jump by the travel menu).
-    // In another chart than home's nothing is active: the places' coordinates are home's (as the level's own places).
-    if (in_home != S.asked_home || glm::distance(glm::vec2(eye.x, eye.z), glm::vec2(S.asked_at.x, S.asked_at.z)) > place_index::kStride) {
-        S.asked_home = in_home; S.asked_at = eye;
+    // IN ANY CHART (2026-12-10): the index is by sector, and each package is carried into the chart by its own frame
+    // (PackageStreamState::frame) - a place 150 km out is drawn there as at home.
+    if (serial != S.asked_serial || glm::distance(glm::vec2(eye.x, eye.z), glm::vec2(S.asked_at.x, S.asked_at.z)) > place_index::kStride) {
+        S.asked_serial = serial; S.asked_at = eye;
         std::vector<uint32_t> old;
         old.swap(S.active);
         std::vector<uint32_t> hits;
-        if (in_home) S.index.within(globe::current(), double(eye.x), double(eye.z), hits);
+        S.index.within(globe::current(), double(eye.x), double(eye.z), hits);
         for (const uint32_t k : hits) S.active.push_back(uint32_t(S.index.at(k).ref));
         // (forced levels are active wherever the eye is: VIBE_PLACE_LOD)
-        for (size_t i = 0; i < S.pkgs.size() && i < 64; ++i) if (S.pkgs[i].force >= 0 && in_home && std::find(S.active.begin(), S.active.end(), uint32_t(i)) == S.active.end()) S.active.push_back(uint32_t(i));
+        for (size_t i = 0; i < S.pkgs.size() && i < 64; ++i) if (S.pkgs[i].force >= 0 && std::find(S.active.begin(), S.active.end(), uint32_t(i)) == S.active.end()) S.active.push_back(uint32_t(i));
         std::sort(S.active.begin(), S.active.end());
         // (what left, and what was still leaving and has not come back)
         old.insert(old.end(), S.was_active.begin(), S.was_active.end());
@@ -755,7 +805,7 @@ void VulkanEngine::pkg_stream_poll() {
         // THE FIRST SET, AT THE PLAYER'S OWN PLACE (start-up read the sidecars within reach of the level's origin: the
         // saved position is not known that early): what is within reach now and not in yet is read here, at once -
         // solid before the first picture. Every later one comes on a worker.
-        if (!S.first_set && in_home) {
+        if (!S.first_set) {
             S.first_set = true;
             size_t n = 0;
             for (const uint32_t k : S.active)
@@ -771,12 +821,14 @@ void VulkanEngine::pkg_stream_poll() {
         return true; }), S.was_active.end());
     const size_t n_active = S.active.size();
     for (size_t ai = 0; ai < n_active + S.was_active.size(); ++ai) {
-        const bool home = in_home && ai < n_active;      // (a slot that left the set: as far as can be)
+        const bool home = ai < n_active;      // (a slot that left the set: as far as can be)
         const uint32_t slot = ai < n_active ? S.active[ai] : S.was_active[ai - n_active];
         PackageStreamState::Pkg& P = S.pkgs[slot];
+        if (P.serial != serial) PackageStreamState::frame(P);       // (the chart changed: placed again)
+        const glm::vec3 pe = P.to_home(eye);                        // (the eye in the package's own terms: home coordinates near it)
         if (P.side != PackageStreamState::kSideIn) {
             // ITS SIDECAR FIRST: asked for when the package is first within reach, applied when the worker is done
-            if (P.side == PackageStreamState::kSideOut && in_home && ai < n_active) {
+            if (P.side == PackageStreamState::kSideOut && ai < n_active) {
                 P.side_job = std::async(std::launch::async, [id = P.id, base = P.base]() { jobs::Background bg; return p_side_read(id, base); });
                 P.side = PackageStreamState::kSideReading;
             } else if (P.side == PackageStreamState::kSideReading && P.side_job.valid() && P.side_job.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
@@ -786,7 +838,7 @@ void VulkanEngine::pkg_stream_poll() {
             continue;
         }
         const Package& pk = *P.p;
-        const float d = !home ? 1e9f : P.force == 0 ? 0.0f : PackageStreamState::box_distance(P, 0, eye);
+        const float d = !home ? 1e9f : P.force == 0 ? 0.0f : PackageStreamState::box_distance(P, 0, pe);
         // (a file of the nearest level or of a detail on it: its glass breaks, its lit windows and signs light round them)
         auto near_file = [&](size_t si) {
             if (pk.levels.empty()) return false;
@@ -806,12 +858,12 @@ void VulkanEngine::pkg_stream_poll() {
                     if (pk.parked.on && pk.parked.stream == int(si)) {
                         bool want_boxes = false;
                         for (const auto& L : pk.levels) want_boxes = want_boxes || L.carboxes;
-                        for (const auto& c : P.cars) { kinds |= 1u << c.kind; if (want_boxes) boxes.push_back({ c.pos, c.yaw, resi_car_half_length(c.kind), c.paint_i, c.paint }); }
+                        for (const auto& c : P.cars) { kinds |= 1u << c.kind; if (want_boxes) boxes.push_back({ c.pos - P.base, c.yaw, resi_car_half_length(c.kind), c.paint_i, c.paint }); }
                     }
                     if (T.path.empty()) { log::warnf("[packages] %s: %s not there", pk.id.c_str(), M.file.c_str()); T.warned = true; return false; }
                     T.t_asked = now_s();
                     if (M.kind != place_package::Stream::kFile)
-                        T.job = std::async(std::launch::async, [p = &pk, rooms = M.kind == place_package::Stream::kDesignRooms, base = P.base]() { jobs::Background bg; return p_read_designs(p, rooms, base); });
+                        T.job = std::async(std::launch::async, [p = &pk, rooms = M.kind == place_package::Stream::kDesignRooms, base = P.base]() { jobs::Background bg; return p_read_designs(p, rooms, glm::vec3(0.0f)); });      // (the plots' far model: from the package's base, as everything it draws)
                     else
                     T.job = std::async(std::launch::async, [p = &pk, file = M.file, path = T.path, base = P.base, kinds, boxes = std::move(boxes), joins = M.joins, wl = rt_.water_level, oct = std::clamp(rt_.terrain_raymarch_octaves, 4, 24), glass = near_file(si)]() { jobs::Background bg; return p_read(p, file, path, base, kinds, boxes, joins, wl, oct, glass); });
                     T.stage = Stage::Reading;
@@ -839,12 +891,13 @@ void VulkanEngine::pkg_stream_poll() {
                     if (it.mesh.idx.empty()) continue;
                     if (it.mt && it.mt->blast) {              // (a building's shell: what stops a falling bomb - engine/blast_solids.h)
                         std::vector<glm::vec3> c; c.reserve(it.mesh.idx.size());
-                        for (uint32_t i : it.mesh.idx) c.push_back(it.mesh.verts[i].p);
+                        for (uint32_t i : it.mesh.idx) c.push_back(it.mesh.verts[i].p + P.base);      // (home coordinates: the bombs fall in home's chart)
                         blast_solids::add(0x100 + P.slot * 16 + int(si), c.data(), c.size()); T.blast = true;
                     }
                     if (it.has_lods) stash_mesh_lods(reinterpret_cast<const Vertex*>(it.mesh.verts.data()), it.mesh.verts.size(), it.mesh.idx.data(), it.mesh.idx.size(), std::move(it.lods));
                     std::vector<CastleMeshGpu> one;
                     one.push_back(make_mesh_part(it.mesh));
+                    if (it.design < 0 && it.car < 0) PackageStreamState::place_part(one[0], P.X, P.X, it.mesh.bmin, it.mesh.bmax);      // (a design's and a car kind's parts are templates: their copies are placed)
                     build_mesh_part_blas(one);
                     uint32_t mask = 0;
                     if (it.merged) mask = 1u << 16;
@@ -860,10 +913,11 @@ void VulkanEngine::pkg_stream_poll() {
                         if (!it.mt && told < 24) { ++told; log::warnf("[packages] %s: the group %s.%s of %s has no material line - drawn grey", pk.id.c_str(), it.set.c_str(), it.mat.c_str(), M.file.c_str()); }
                     }
                     if (it.glass) T.glass_wait.push_back({ T.building.size(), std::move(it.glass) });
-                    if (it.car < 0 && near_file(si)) light_static_from_mesh(it.mesh, it.mat);      // (a lit window's, a sign's, a glazing's light at night: render/lights.cpp)
+                    if (it.car < 0 && near_file(si)) light_static_from_mesh(it.mesh, it.mat, P.base);      // (a lit window's, a sign's, a glazing's light at night: render/lights.cpp)
                     T.building.push_back({ one[0], mask, it.car, it.mat == "s_paint", it.night >= 0 ? it.night : it.mt ? it.mt->night : 0, glm::vec3(one[0].emissive), it.night >= 0 ? it.night_v : it.mt ? it.mt->night_v : glm::vec3(0.0f) });
                     if (it.design >= 0) { auto& B = T.building.back(); B.design = it.design; B.mirror = it.mirror; B.role = it.role; B.mat = it.mat; }
                     for (size_t z = 0; z < P.zones.size(); ++z) if (P.zones[z].set == it.set) T.building.back().zone = int(z);
+                    T.building.back().lmin = it.mesh.bmin; T.building.back().lmax = it.mesh.bmax;
                     if (it.car < 0) T.tris += it.mesh.idx.size() / 3;
                 }
                 if (T.next < T.items.size()) return false;
@@ -892,7 +946,7 @@ void VulkanEngine::pkg_stream_poll() {
         bool changed = false;
         for (size_t si = 0; si < pk.streams.size(); ++si) {
             const place_package::Stream& M = pk.streams[si];
-            float dist = M.box == 0 ? d : (home ? PackageStreamState::box_distance(P, M.box, eye) : 1e9f);
+            float dist = M.box == 0 ? d : (home ? PackageStreamState::box_distance(P, M.box, pe) : 1e9f);
             if (M.after >= 0 && (P.streams[size_t(M.after)].stage != Stage::In || P.no_detail || P.force > 0)) dist = 1e9f;
             const bool ch = step(si, dist);
             changed |= ch;
@@ -905,16 +959,17 @@ void VulkanEngine::pkg_stream_poll() {
                 for (size_t pi = 0; pi < P.plots.size(); ++pi) {
                     PackageStreamState::PlotSt& Q = P.plots[pi];
                     const place_package::Plot& q = pk.plots[pi];
-                    const glm::mat4 X = plots::matrix(Q.pl, P.base);
+                    const glm::mat4 LX = plots::matrix(Q.pl, glm::vec3(0.0f));
                     if (!rooms) { Q.level = -1; Q.props = false; }
                     for (int role = rooms ? kRooms : kShell; role <= (rooms ? kRooms : kBox); ++role) {
                         Q.first[role] = uint32_t(to.size());
                         if (in) for (const auto& pr : P.streams[si].parts) {
                             if (pr.role != role || pr.design != q.design || pr.mirror != (q.mirror ? 1 : 0)) continue;
                             PackageStreamState::Inst I;
-                            I.g = pr.g; I.g.xf = X; I.g.xf_prev = X;
-                            const glm::vec3 c0 = P.base + q.at + plots::turned(pr.g.bmin, q.turns), c1 = P.base + q.at + plots::turned(pr.g.bmax, q.turns);
-                            I.g.bmin = glm::min(c0, c1); I.g.bmax = glm::max(c0, c1);
+                            I.g = pr.g;
+                            const glm::vec3 c0 = q.at + plots::turned(pr.g.bmin, q.turns), c1 = q.at + plots::turned(pr.g.bmax, q.turns);
+                            I.lx = LX; I.lmin = glm::min(c0, c1); I.lmax = glm::max(c0, c1);
+                            PackageStreamState::place_part(I.g, P.X * I.lx, P.X, I.lmin, I.lmax);
                             if (const place_package::Colour* c = pk.colour(q.colours, pr.mat)) { I.g.tint = c->tint; I.g.tex_albedo = I.g.tex_normal = c->tex; I.g.fallback = c->tex >= 0 ? c->tint * 0.5f : c->tint; }
                             if (pr.glow == Material::kPlotWindow) {
                                 const int group = int(pr.night_v.x);
@@ -934,11 +989,10 @@ void VulkanEngine::pkg_stream_poll() {
                 for (auto& c : P.cars) {
                     c.first = uint32_t(P.car_insts.size()); c.on = false; c.count = 0;
                     if (!in) continue;
-                    const glm::mat4 X = glm::rotate(glm::translate(glm::mat4(1.0f), c.pos), -c.yaw, glm::vec3(0.0f, 1.0f, 0.0f));
                     for (const auto& pr : P.streams[si].parts) {
                         if (pr.car != c.kind) continue;
                         CastleMeshGpu g = pr.g;
-                        g.xf = X; g.xf_prev = X; g.bmin = c.lo; g.bmax = c.hi;
+                        PackageStreamState::place_car(g, P, c);
                         if (pr.paint) g.tint = g.fallback = c.paint;
                         P.car_insts.push_back(g);
                     }
@@ -977,7 +1031,7 @@ void VulkanEngine::pkg_stream_poll() {
             const place_package::Detail& D = pk.details[k];
             bool in = drawn == D.with && !D.draw.empty();
             for (const auto& r : D.draw) in = in && P.streams[size_t(r.stream)].stage == Stage::In;
-            if (in && pkg_levels::shown((P.details_on >> k) & 1u, home ? PackageStreamState::box_distance(P, D.box, eye) : 1e9f, D.in, D.out)) det |= 1u << k;
+            if (in && pkg_levels::shown((P.details_on >> k) & 1u, home ? PackageStreamState::box_distance(P, D.box, pe) : 1e9f, D.in, D.out)) det |= 1u << k;
         }
         if (drawn != P.drawn || det != P.details_on) { P.drawn = drawn; P.details_on = det; changed = true; }
         // DESIGNS ON PLOTS: what is drawn of each plot, by the distance to its own box (slack both ways)
@@ -988,24 +1042,24 @@ void VulkanEngine::pkg_stream_poll() {
             for (auto& Q : P.plots) {
                 int lv = -1; bool pr = false, rm = false;
                 if (plots_on) {
-                    const float pd = home ? plots::box_distance(eye, Q.lo, Q.hi) : 1e9f;
+                    const float pd = home ? plots::box_distance(pe, Q.lo, Q.hi) : 1e9f;
                     lv = P.plot_force >= 0 ? std::min(P.plot_force, 2) : pkg_levels::pick_level(Q.level, pd, pin, pout, 3);
                     pr = P.plot_force >= 0 ? P.plot_force == 0 : R.props_in > 0.0f && pkg_levels::shown(Q.props, pd, R.props_in, R.props_out);
-                    rm = lv == 0 && R.rooms_in > 0.0f && home && pkg_levels::shown(Q.rooms, plots::box_distance(eye, Q.rlo, Q.rhi), R.rooms_in, R.rooms_out);
+                    rm = lv == 0 && R.rooms_in > 0.0f && home && pkg_levels::shown(Q.rooms, plots::box_distance(pe, Q.rlo, Q.rhi), R.rooms_in, R.rooms_out);
                 }
                 if (lv != Q.level || pr != Q.props || rm != Q.rooms) { Q.level = lv; Q.props = pr; Q.rooms = rm; changed = true; }
             }
         }
         // the sidecar's zones: each by the distance to its own box (in at `show`, out 15 % beyond)
         for (auto& Z : P.zones) {
-            const float zd = home ? glm::distance(eye, glm::clamp(eye, Z.lo, Z.hi)) : 1e9f;
+            const float zd = home ? glm::distance(pe, glm::clamp(pe, Z.lo, Z.hi)) : 1e9f;
             const bool on = drawn >= 0 && (P.force == 0 || zd < (Z.on ? Z.show * 1.15f : Z.show));
             if (on != Z.on) { Z.on = on; changed = true; }
         }
         const bool cars_on = drawn >= 0 && pk.levels[size_t(drawn)].cars;
         for (auto& c : P.cars) {
             // (`within`: each car by its own distance)
-            const bool near_enough = pk.parked.out <= 0.0f || (P.force >= 0 ? P.force == 0 : home && pkg_levels::shown(c.on, plots::box_distance(eye, c.lo, c.hi), pk.parked.in, pk.parked.out));
+            const bool near_enough = pk.parked.out <= 0.0f || (P.force >= 0 ? P.force == 0 : home && pkg_levels::shown(c.on, plots::box_distance(pe, c.lo, c.hi), pk.parked.in, pk.parked.out));
             const bool on = cars_on && c.count > 0 && near_enough;       // (every car while its level is drawn: measured at the shopping centre, the 31 beyond 60 m cost 0.07 ms - their index levels and the batcher see to it)
             if (on != c.on) { c.on = on; changed = true; }
         }
@@ -1074,21 +1128,40 @@ void VulkanEngine::pkg_stream_poll() {
 }
 
 void VulkanEngine::pkg_stream_parts(std::vector<const CastleMeshGpu*>& out) const {
-    if (!pkgs_ || !globe::current().home) return;
+    if (!pkgs_) return;
     for (const uint32_t k : pkgs_->active) { const auto& P = pkgs_->pkgs[k]; out.insert(out.end(), P.now.begin(), P.now.end()); }
 }
 
 // A package's colliders by its id (they are in the level's own list too; this is the place's set alone - for the
-// aircraft's crash test over the airfield, say). Empty when there is no such package.
+// aircraft's crash test over the airfield, say). Empty when there is no such package. (Home coordinates: its code's.)
 const std::vector<collision::AABB>& VulkanEngine::place_colliders(const char* id) const {
     static const std::vector<collision::AABB> none;
     if (!pkgs_ || !globe::current().home) return none;
     for (const auto& P : pkgs_->pkgs) if (P.id == id) return P.cols;
     return none;
 }
+// THE PACKAGES' COLLIDERS IN THE CHART THE ENGINE IS IN. In home's chart the set itself; in another (2026-12-10: places
+// in any chart) a copy, each box carried by its package's frame (the box round the turned box: a chart's axes are turned
+// against home's by under a degree a hundred kilometres out), made when the chart or the set changed - the same numbering
+// as the set (glass.cpp names a sheet's box by it).
 const std::vector<collision::AABB>& VulkanEngine::pkg_colliders() const {
     static const std::vector<collision::AABB> none;
-    return pkgs_ && globe::current().home ? pkgs_->cols : none;
+    if (!pkgs_) return none;
+    PackageStreamState& S = *pkgs_;
+    if (globe::current().home) return S.cols;
+    const uint64_t gen = pkg_colliders_gen();
+    if (S.chart_gen != gen) {
+        S.chart_gen = gen;
+        S.cols_chart.resize(S.cols.size());
+        for (size_t i = 0; i < S.cols.size(); ++i) {
+            PackageStreamState::Pkg& P = S.pkgs[i < S.cols_owner.size() ? S.cols_owner[i] : 0];
+            if (P.serial != globe::chart_serial()) PackageStreamState::frame(P);
+            CastleMeshGpu g;
+            PackageStreamState::place_part(g, P.X, P.X, S.cols[i].min - P.base, S.cols[i].max - P.base);
+            S.cols_chart[i] = { g.bmin, g.bmax };
+        }
+    }
+    return S.cols_chart;
 }
 // A glass sheet's box among the packages' colliders (render/glass.cpp): moved (a burst sheet's goes away; a part given
 // back puts it back) and kept out of the physics' group while it is glass that was looked at.
@@ -1100,33 +1173,37 @@ void VulkanEngine::pkg_glass_collider(size_t i, const collision::AABB& box, bool
     S.cols_glass[i] = glass ? 1 : 0;
     ++S.cols_gen;
 }
-uint64_t VulkanEngine::pkg_colliders_gen() const { return pkgs_ ? pkgs_->cols_gen + (globe::current().home ? 0u : 0x80000000u) : 0u; }
+// (what asks the set again when this changes: a sidecar came, glass changed, or the chart did)
+uint64_t VulkanEngine::pkg_colliders_gen() const { return pkgs_ ? pkgs_->cols_gen + (uint64_t(globe::chart_serial()) << 32) : 0u; }
 // Whether the package's nearest level is what is drawn of it now (its own code asks: its lamps, its sounds).
 bool VulkanEngine::place_drawn_near(const char* id) const {
-    if (!pkgs_ || !globe::current().home) return false;
+    if (!pkgs_) return false;
     for (const uint32_t k : pkgs_->active) if (pkgs_->pkgs[k].id == id) return pkgs_->pkgs[k].drawn == 0;
     return false;
 }
 
-void VulkanEngine::pkg_stream_lamps_near(glm::vec3 eye, float reach, std::vector<glm::vec3>& out, std::vector<glm::vec3>* in_rooms) const {
-    if (!pkgs_ || !globe::current().home) return;
+// (eye and what is returned: the chart's; each package's lists are in its own terms, carried by its frame)
+void VulkanEngine::pkg_stream_lamps_near(glm::vec3 eye_c, float reach, std::vector<glm::vec3>& out, std::vector<glm::vec3>* in_rooms) const {
+    if (!pkgs_) return;
     for (const uint32_t k : pkgs_->active) {
         const auto& P = pkgs_->pkgs[k];
-        if (P.side != PackageStreamState::kSideIn || PackageStreamState::box_distance(P, 0, eye) > reach) continue;
-        for (const glm::vec3& p : P.lamps) if (glm::distance(p, eye) < reach) out.push_back(p);
+        if (P.side != PackageStreamState::kSideIn) continue;
+        const glm::vec3 eye = P.to_home(eye_c);
+        if (PackageStreamState::box_distance(P, 0, eye) > reach) continue;
+        for (const glm::vec3& p : P.lamps) if (glm::distance(p, eye) < reach) out.push_back(P.to_chart(p));
         // (`roomlights .. night`: the lamps inside as lanterns, only at night, while the nearest level is drawn - a yard's cabins)
         if (P.p->roomlights && P.p->room_night && P.drawn == 0)
-            for (const glm::vec4& p : P.room_lights) if (glm::distance(glm::vec3(p), eye) < std::min(reach, P.p->room_fade1)) out.push_back(glm::vec3(p));
+            for (const glm::vec4& p : P.room_lights) if (glm::distance(glm::vec3(p), eye) < std::min(reach, P.p->room_fade1)) out.push_back(P.to_chart(glm::vec3(p)));
         // (`roomlights .. day`: by night the room lamps are lamps in rooms - the caller gives them a lantern's light, kept low)
         if (in_rooms && P.p->roomlights && P.p->room_day && P.drawn == 0)
-            for (const glm::vec4& p : P.room_lights) if (glm::distance(glm::vec3(p), eye) < std::min(reach, P.p->room_fade1)) in_rooms->push_back(glm::vec3(p));
+            for (const glm::vec4& p : P.room_lights) if (glm::distance(glm::vec3(p), eye) < std::min(reach, P.p->room_fade1)) in_rooms->push_back(P.to_chart(glm::vec3(p)));
     }
 }
 
 // The lamps inside (`roomlights`), day and night, while the nearest level is drawn: each fades out between the
 // manifest's two distances. Returns whether it added any.
-bool VulkanEngine::pkg_stream_room_lights(glm::vec3 eye, std::vector<glm::vec4>& out) const {
-    if (!pkgs_ || !globe::current().home) return false;
+bool VulkanEngine::pkg_stream_room_lights(glm::vec3 eye_c, std::vector<glm::vec4>& out) const {
+    if (!pkgs_) return false;
     bool any = false;
     for (const uint32_t k : pkgs_->active) {
         const auto& P = pkgs_->pkgs[k];
@@ -1134,6 +1211,7 @@ bool VulkanEngine::pkg_stream_room_lights(glm::vec3 eye, std::vector<glm::vec4>&
         const Package& pk = *P.p;
         if (!pk.roomlights || P.drawn != 0 || P.room_lights.empty() || pk.room_night) continue;      // (`night`: they are lanterns - pkg_stream_lamps_near)
         if (pk.room_day && P.night > 0.01f) continue;      // (`day`: by night they are lamps in rooms - pkg_stream_lamps_near)
+        const glm::vec3 eye = P.to_home(eye_c);
         const glm::vec4 b = P.boxes[size_t(pk.room_box)];
         if (pkg_levels::rect_distance(eye.x, eye.z, b.x, b.y, b.z, b.w) > pk.room_fade1) continue;
         for (size_t li = 0; li < P.room_lights.size(); ++li) {
@@ -1141,7 +1219,7 @@ bool VulkanEngine::pkg_stream_room_lights(glm::vec3 eye, std::vector<glm::vec4>&
             const float dd = glm::distance(eye, glm::vec3(l));
             // (a plot nobody is home in - place_plots.h home - is dark at night, until somebody walks into it)
             if (const int pi = P.room_light_plot[li]; pi >= 0 && P.night > 0.5f && !plots::home(pi) && plots::box_distance(eye, P.plots[size_t(pi)].rlo, P.plots[size_t(pi)].rhi) > 2.0f) continue;
-            if (dd < pk.room_fade1) { out.push_back(glm::vec4(glm::vec3(l), l.w * (1.0f - glm::smoothstep(pk.room_fade0, pk.room_fade1, dd)))); any = true; }
+            if (dd < pk.room_fade1) { out.push_back(glm::vec4(P.to_chart(glm::vec3(l)), l.w * (1.0f - glm::smoothstep(pk.room_fade0, pk.room_fade1, dd)))); any = true; }
         }
     }
     return any;

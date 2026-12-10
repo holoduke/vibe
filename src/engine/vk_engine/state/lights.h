@@ -124,7 +124,7 @@ bool light_tree_on();
 // rule, interior_window.glsl) and its neon signs (g_neon_*: one sprite per few metres of tube).
 // The office's glazing (o_glass): one sprite per few metres of glass, the hall's light at night.
 // Called with each dressed mesh group (world positions); groups of other names are ignored.
-void light_static_from_mesh(const game::LevelMesh& m, const std::string& name);
+void light_static_from_mesh(const game::LevelMesh& m, const std::string& name, glm::vec3 off = glm::vec3(0.0f));      // (off: added to every corner - a place package's model is kept from its own base)
 
 // THE NEIGHBOUR REUSE (the reference's spatial pass, here over last frame's picks): per half-
 // resolution pixel the light picked of "the rest" and its weight, three frames' regions. Device

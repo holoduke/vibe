@@ -214,13 +214,13 @@ float iw_hash(glm::vec2 p) {
 //     each, 1.2 m outside the glass, shining outward (a half-space spot).
 //   g_neon_* (signs): one sprite per 4 m of tube, its colour x its glowing area.
 //   o_glass (the office's glazing): one sprite per 6 m of glass, the hall's warm light.
-void light_static_from_mesh(const game::LevelMesh& m, const std::string& name) {
+void light_static_from_mesh(const game::LevelMesh& m, const std::string& name, glm::vec3 off) {
     const bool win = name == "g_t_window", neon = name.rfind("g_neon_", 0) == 0, glass = name == "o_glass";
     if (!win && !neon && !glass) return;
     if (m.verts.empty() || m.idx.empty()) return;
     {   // (a model placed again - a return home - is not counted twice)
         static std::vector<std::pair<std::string, glm::ivec3>> seen;
-        const std::pair<std::string, glm::ivec3> key{ name, glm::ivec3(glm::floor(m.verts[0].p * 10.0f)) };
+        const std::pair<std::string, glm::ivec3> key{ name, glm::ivec3(glm::floor((m.verts[0].p + off) * 10.0f)) };
         if (std::find(seen.begin(), seen.end(), key) != seen.end()) return;
         seen.push_back(key);
     }
@@ -236,7 +236,7 @@ void light_static_from_mesh(const game::LevelMesh& m, const std::string& name) {
         const glm::vec3 cr = glm::cross(b.p - a.p, c.p - a.p);
         const float area = 0.5f * glm::length(cr);
         if (area < 1e-5f) continue;
-        const glm::vec3 ctr = (a.p + b.p + c.p) / 3.0f;
+        const glm::vec3 ctr = (a.p + b.p + c.p) / 3.0f + off;
         const glm::vec3 nn = glm::normalize(a.n + b.n + c.n);
         if (win) {
             const glm::vec2 uv((a.u + b.u + c.u) / 3.0f, (a.v + b.v + c.v) / 3.0f);
