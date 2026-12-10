@@ -11,10 +11,8 @@
 #include <string>
 #include <catch2/catch_approx.hpp>
 
-namespace vibe {
-// (water_course.cpp lays the stream out to the river with this; not used by these tests)
-float world_river_distance(float, float) { return -10.0f; }
-}
+// (water_course.cpp lays the stream out to the river with world_river_distance - not used by these tests; since
+//  2026-12-10 the tests link terrain.cpp, which has the real one: test_road_bake.cpp)
 
 using namespace vibe;
 

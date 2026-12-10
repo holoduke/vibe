@@ -45,8 +45,8 @@ Net from_highway() {
     net.jn = highway::junctions();
     net.jn_name.assign(net.jn.size(), std::string());
     struct Named { const char* name; int line; };
-    const Named roads[] = { { "tower", highway::tower_road_line() }, { "hospital", highway::hospital_road_line() }, { "shoreside", highway::shoreside_road_line() },
-                            { "depot", highway::depot_road_line() }, { "quarry", highway::quarry_road_line() },
+    const Named roads[] = { { "tower", highway::road_line("tower") }, { "hospital", highway::road_line("hospital") }, { "shoreside", highway::road_line("shoreside/access") },
+                            { "depot", highway::road_line("works_depot/access") }, { "quarry", highway::road_line("quarry/haul") },
                             { "castle", highway::road_line("castle_lane") } };      // (the castle lane: its end at the car park is a kEnd record since 2026-12-10)
     for (const Named& nr : roads) {
         if (nr.line < 0 || nr.line >= highway::line_count()) continue;
@@ -70,7 +70,8 @@ Net from_highway() {
     }
     // the interchange's ramps: each end, 12 m in - beside a road (a seam along the way) or in a road's lane (across it)
     for (int r = 0; r < 4; ++r) {
-        const int li = highway::ramp_line(r);
+        static const char* const kRamp[4] = { "interchange/r1", "interchange/r2", "interchange/r4", "interchange/r3" };      // (ramp_line(r)'s order)
+        const int li = highway::road_line(kRamp[r]);
         if (li < 0) continue;
         const std::vector<glm::vec3>& p = highway::line_points(li);
         if (p.size() < 8) continue;

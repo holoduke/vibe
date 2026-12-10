@@ -848,6 +848,10 @@ elseif(UNIX)
 endif()
 
 add_executable(vibe src/main.cpp src/cpu_check.cpp)
+# The road network found once and written as data (engine/highway_bake.h): vibe_roadbake [--check]. It links the
+# engine for the game's own builder and the land under it - the same objects the game runs, so its search is the game's.
+add_executable(vibe_roadbake tools/roads/roadbake_main.cpp)
+target_link_libraries(vibe_roadbake PRIVATE vibe_engine)
 # cpu_check.cpp runs before anything else and must itself run on any x64 CPU: no AVX2, no whole-program pass.
 if(MSVC)
     set_source_files_properties(src/cpu_check.cpp PROPERTIES COMPILE_OPTIONS "/arch:SSE2;/GL-" SKIP_PRECOMPILE_HEADERS ON)

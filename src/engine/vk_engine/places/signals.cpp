@@ -68,7 +68,7 @@ void VulkanEngine::signals_setup() {
     Signals& G = S();
     if (G.tried) return;
     float len = 0.0f, lo = 0.0f, hi = 0.0f, steep = 0.0f; int bl = -1;
-    if (!highway::south_highway(len, lo, hi, steep, bl) || highway::tower_road_line() < 0) return;
+    if (!highway::south_highway(len, lo, hi, steep, bl) || highway::road_line("tower") < 0) return;
     G.tried = true;
     const std::vector<glm::vec3>& B = highway::line_points(bl);
     const std::vector<glm::vec3> T = highway::tower_road_to_gate();      // (to the gate: the line itself runs on under it)

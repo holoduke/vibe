@@ -142,6 +142,7 @@ add_executable(vibe_tests
     test_npc_obstacles.cpp
     test_npc_brain.cpp
     test_highway_jn_key.cpp
+    test_road_bake.cpp
     test_road_joins.cpp
     test_cut_track.cpp
     test_race_track.cpp
@@ -158,6 +159,10 @@ add_executable(vibe_tests
     ${CMAKE_SOURCE_DIR}/src/engine/garden.cpp
     ${CMAKE_SOURCE_DIR}/src/engine/eztree.cpp
     ${CMAKE_SOURCE_DIR}/src/engine/physics_world.cpp      # (the static cells with a real Jolt world: test_static_remove.cpp)
+    ${CMAKE_SOURCE_DIR}/src/engine/highway.cpp            # (the road builder and the land under it: test_road_bake.cpp)
+    ${CMAKE_SOURCE_DIR}/src/engine/terrain.cpp
+    ${CMAKE_SOURCE_DIR}/src/engine/mesh.cpp
+    ${CMAKE_SOURCE_DIR}/src/engine/vma_impl.cpp
 )
 
 target_link_libraries(vibe_tests PRIVATE

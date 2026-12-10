@@ -1,4 +1,5 @@
 #include "engine/highway.h"
+#include "engine/highway_roadnet.h"
 #include "engine/bridge_deck.h"
 #include "engine/road_profile.h"
 
@@ -23,6 +24,9 @@
 #include <atomic>
 #include <cmath>
 #include <cstdlib>
+#include <cstring>
+#include <string_view>
+#include <type_traits>
 #include <mutex>
 #include <unordered_map>
 
@@ -1394,6 +1398,146 @@ float along_noise(float s) {
     return glm::mix(h(i), h(i + 1.0f), u);
 }
 
+// ---- THE BAKE (2026-12-10; engine/highway_roadnet.h) -------------------------------------------------------------------
+// Every piece of state build() makes, visited in one order by one function for writing and for reading - so the two
+// cannot drift apart. A NEW VARIABLE THAT build() SETS AND A QUERY READS GOES INTO walk(), and kBuilderVersion is
+// bumped. Field by field (no struct is copied whole: padding bytes would make two equal networks differ).
+// kBuilderVersion: bump it whenever the builder (or the land's formula under it) would make a different road from the
+// same inputs - the shipped bake is then not used until `vibe_roadbake` has written it again (the test
+// [roadbake] "the shipped bake" fails while a bake that claims today's inputs is not today's search).
+constexpr uint32_t kBuilderVersion = 1;
+constexpr uint32_t kBakeMagic = 0x42525656u;          // "VVRB"
+constexpr uint32_t kBakeFormat = 1;
+const char* g_source = "";                             // roadnet::source()
+
+struct Writer {
+    static constexpr bool reading = false;
+    std::string b;
+    bool ok = true;
+    template <typename T> void v(T& x) { static_assert(std::is_trivially_copyable_v<T>); b.append(reinterpret_cast<const char*>(&x), sizeof(T)); }
+    void flag(bool& x) { uint8_t u = x ? 1 : 0; v(u); }
+    template <typename T> void vec(std::vector<T>& x) { uint32_t n = uint32_t(x.size()); v(n); if (n) b.append(reinterpret_cast<const char*>(x.data()), sizeof(T) * n); }
+    void str(std::string& s) { uint32_t n = uint32_t(s.size()); v(n); b.append(s); }
+    bool count(uint32_t& n, size_t) { v(n); return true; }
+};
+struct Reader {
+    static constexpr bool reading = true;
+    const char* p = nullptr; const char* e = nullptr;
+    bool ok = true;
+    bool need(size_t n) { if (!ok || size_t(e - p) < n) ok = false; return ok; }
+    template <typename T> void v(T& x) { static_assert(std::is_trivially_copyable_v<T>); if (need(sizeof(T))) { std::memcpy(&x, p, sizeof(T)); p += sizeof(T); } }
+    void flag(bool& x) { uint8_t u = 0; v(u); x = u != 0; }
+    template <typename T> void vec(std::vector<T>& x) { uint32_t n = 0; v(n); if (!need(size_t(n) * sizeof(T))) return; x.resize(n); if (n) std::memcpy(x.data(), p, sizeof(T) * n); p += sizeof(T) * n; }
+    void str(std::string& s) { uint32_t n = 0; v(n); if (!need(n)) return; s.assign(p, n); p += n; }
+    bool count(uint32_t& n, size_t each) { v(n); return need(size_t(n) * each); }      // (a count no file of this size can hold: not read)
+};
+template <typename IO> void walk_jn(IO& io, Junction& J) {
+    io.flag(J.on); io.v(J.kind); io.v(J.tag); io.v(J.stop_side); io.v(J.line); io.v(J.j); io.v(J.w); io.v(J.k); io.v(J.km); io.v(J.s0); io.v(J.flare);
+    for (float& h : J.hs) io.v(h);
+}
+template <typename IO> void walk_spans(IO& io, std::vector<Span>& v) {
+    uint32_t n = uint32_t(v.size());
+    if (!io.count(n, 14)) return;
+    if (IO::reading) v.resize(n);
+    for (Span& s : v) { io.v(s.li); io.v(s.a); io.v(s.b); io.flag(s.land); io.v(s.kind); }
+}
+template <typename IO> void walk(IO& io) {
+    uint32_t n = uint32_t(g_lines.size());
+    if (!io.count(n, 20)) return;
+    if (IO::reading) g_lines.assign(n, Line{});
+    for (Line& L : g_lines) { io.vec(L.p); io.vec(L.s); io.v(L.k); io.vec(L.fly); io.flag(L.ramp); io.flag(L.square0); io.flag(L.flip); io.vec(L.sheet); }
+    walk_spans(io, g_spans);
+    walk_spans(io, g_fly_spans);
+    io.v(g_ramp_box); io.v(g_junction); io.v(g_tightest);
+    n = uint32_t(g_named.size());
+    if (!io.count(n, 8)) return;
+    if (IO::reading) g_named.assign(n, NamedRoad{});
+    for (NamedRoad& r : g_named) { io.str(r.id); io.v(r.line); }
+    io.v(g_lane_end); io.v(g_lane_end_dir); walk_jn(io, g_jn); io.v(g_south_len); io.v(g_south_info);
+    n = uint32_t(g_jns.size());
+    if (!io.count(n, 60)) return;
+    if (IO::reading) g_jns.assign(n, Junction{});
+    for (Junction& J : g_jns) walk_jn(io, J);
+    for (int r = 0; r < 4; ++r) { io.v(g_ix_len[r]); io.v(g_ix_line[r]); }
+    uint64_t gate = g_tower_gate_n; io.v(gate); g_tower_gate_n = size_t(gate);
+    io.v(g_tower_road); io.v(g_hospital_road); io.v(g_shoreside_road); io.v(g_depot_road);
+    io.vec(g_south_pts); io.vec(g_south_hs);
+    io.v(g_quarry_road); io.v(g_mine_stop); io.flag(g_mine_stop_on); io.flag(g_mine_stop_bay); io.v(g_quarry_T); io.v(g_quarry_out); io.v(g_power_road);
+    n = uint32_t(g_pkg_roads.size());
+    if (!io.count(n, 13)) return;
+    if (IO::reading) g_pkg_roads.assign(n, PkgRoad{});
+    for (PkgRoad& r : g_pkg_roads) { io.v(r.line); io.v(r.end_width); io.str(r.id); io.flag(r.own_mouth); }
+    io.v(g_road_count); io.v(g_track_loop); io.v(g_track_access); io.v(g_track_pit); io.v(g_track_T); io.v(g_track_out);
+    io.v(g_hill_track); io.v(g_wl); io.flag(g_pull_on); io.v(g_pull_c); io.v(g_pull_along); io.v(g_pull_out); io.v(g_hill_T); io.v(g_hill_out); io.v(g_hill_km);
+}
+std::string state_bytes() { Writer w; walk(w); return std::move(w.b); }
+bool read_state(std::string_view bytes) {
+    Reader r; r.p = bytes.data(); r.e = bytes.data() + bytes.size();
+    walk(r);
+    return r.ok && r.p == r.e;
+}
+// (the state before any build: what reset() goes back to - made at static initialisation, after every variable above)
+const std::string g_pristine = state_bytes();
+
+uint64_t fnv(uint64_t h, const void* data, size_t n) {
+    const auto* c = static_cast<const unsigned char*>(data);
+    for (size_t i = 0; i < n; ++i) { h ^= c[i]; h *= 1099511628211ull; }
+    return h;
+}
+uint64_t fnv_str(uint64_t h, std::string_view s) { const uint64_t n = s.size(); h = fnv(h, &n, sizeof n); return fnv(h, s.data(), s.size()); }
+
+// The hooks that change what build() makes (the test holds this file's getenv calls to this list).
+const std::vector<const char*> kBakeHooks = {
+    "VIBE_NO_AIRFIELD", "VIBE_NO_BRIDGES", "VIBE_NO_BUS_BAY", "VIBE_NO_DIRT_MOUTH", "VIBE_NO_GATE_ROAD", "VIBE_NO_HILL_PULLOUT",
+    "VIBE_NO_HILL_TRACK", "VIBE_NO_HOSPITAL", "VIBE_NO_INTERCHANGE", "VIBE_NO_JUNCTION", "VIBE_NO_LANE", "VIBE_NO_LAUNCH_MOUTH",
+    "VIBE_NO_MINE_STOP", "VIBE_NO_PIT_LANE", "VIBE_NO_POWER", "VIBE_NO_QUARRY_ROAD", "VIBE_NO_ROAD_END", "VIBE_NO_SHORESIDE",
+    "VIBE_NO_SIDE_MOUTH", "VIBE_NO_SOUTH_HIGHWAY", "VIBE_NO_STATION_GAP", "VIBE_NO_WORKS_DEPOT", "VIBE_NO_TRACK",
+};
+// (not in it: VIBE_OLD_BRIDGE_ENDS - read by the queries, not by build; VIBE_ROAD_BAKE / _VERIFY - this file's own)
+
+uint64_t inputs_signature(float water_level) {
+    uint64_t h = 1469598103934665603ull;
+    h = fnv(h, &kBuilderVersion, sizeof kBuilderVersion);
+    h = fnv(h, &water_level, sizeof water_level);
+    for (const char* k : kBakeHooks) { const char* e = std::getenv(k); h = fnv_str(h, k); h = fnv_str(h, e ? std::string_view(e) : std::string_view("\x01unset")); }
+    // the land: home's level file (its ground shapes) and every place package's blocks and roads, in the order the
+    // builder reads them (by id); the race track's file
+    const res::Blob lvl = res::read("asset:world/home.places");
+    h = fnv_str(h, lvl.ok ? lvl.text() : std::string_view("\x01none"));
+    for (const place_package::Record& r : place_package::records()) { h = fnv_str(h, r.id); h = fnv_str(h, r.places_text); h = fnv_str(h, r.roads_text); }
+    const res::Blob trk = res::read("asset:world/home.track");
+    h = fnv_str(h, trk.ok ? trk.text() : std::string_view("\x01none"));
+    return h;
+}
+
+void log_named_roads() {
+    for (const NamedRoad& n : g_named) {
+        const Line& L = g_lines[size_t(n.line)];
+        log::infof("[highway] road %-22s line %2d, %4zu points, %6.0f m from (%.3f, %.3f, %.3f), print %016llx", n.id.c_str(), n.line, L.p.size(), double(L.s.back() - L.s.front()), double(L.p.front().x), double(L.p.front().y), double(L.p.front().z), static_cast<unsigned long long>(print_of(L)));
+    }
+}
+
+// The file: magic, format, the inputs' signature, the water level, the state's length, its FNV, the state.
+struct BakeHead { uint32_t magic, format; uint64_t sig; float water; uint32_t pad; uint64_t len, sum; };
+static_assert(sizeof(BakeHead) == 40);
+bool load_bake(const std::vector<uint8_t>& file, float water_level, std::string* why) {
+    auto fail = [&](const char* w) { if (why) *why = w; return false; };
+    BakeHead H{};
+    if (file.size() < sizeof H) return fail("not a road bake: too short");
+    std::memcpy(&H, file.data(), sizeof H);
+    if (H.magic != kBakeMagic) return fail("not a road bake");
+    if (H.format != kBakeFormat) return fail("another format of bake");
+    if (H.len != file.size() - sizeof H) return fail("cut short");
+    const std::string_view st(reinterpret_cast<const char*>(file.data()) + sizeof H, size_t(H.len));
+    if (fnv(1469598103934665603ull, st.data(), st.size()) != H.sum) return fail("damaged (its checksum)");
+    if (H.water != water_level) return fail("made for another water level");
+    if (H.sig != inputs_signature(water_level)) return fail("its inputs changed: the builder's version, a hook, home.places, a place package's places or roads, or the race track");
+    if (!read_state(st)) { read_state(g_pristine); return fail("its state could not be read"); }
+    return true;
+}
+
+void index_all() { g_grid.clear(); for (uint32_t li = 0; li < g_lines.size(); ++li) index_line(li); }
+
 }  // namespace
 
 bool ready() { return g_ready.load(std::memory_order_acquire); }
@@ -1408,12 +1552,56 @@ void add_line(const std::vector<glm::vec3>& pts, float s0, float width) {
     index_line(uint32_t(g_lines.size() - 1));
 }
 
+static void search_network(float water_level);
+
+// THE NETWORK AT START-UP (2026-12-10): read from the bake (engine/highway_roadnet.h) when it was made from today's inputs,
+// else searched as before - with a line in the log that says why.
 void build(float water_level) {
+    std::lock_guard<std::mutex> lk(g_build_mutex);
+    if (g_ready.load()) return;
+    const char* use = std::getenv("VIBE_ROAD_BAKE");          // VIBE_ROAD_BAKE=0: the road network is always searched, the baked file (assets/world/home.roadnet) is not read
+    const bool verify = std::getenv("VIBE_ROAD_BAKE_VERIFY") != nullptr;      // VIBE_ROAD_BAKE_VERIFY=1: the roads are searched (timed), then read from the baked file as usual (timed) and the two states compared bit for bit in the log; the game goes on with the file's
+    std::string searched;
+    if (verify) {
+        search_network(water_level);
+        searched = state_bytes();
+        read_state(g_pristine); g_grid.clear(); g_road_defs.clear();
+    }
+    if (!(use && use[0] == '0')) {
+        const auto t0 = std::chrono::steady_clock::now();
+        const res::Blob b = res::read(roadnet::kFile);
+        std::string why = b.ok ? std::string() : "not there";
+        if (b.ok && load_bake(b.bytes, water_level, &why)) {
+            index_all();
+            g_source = "bake";
+            const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+            log_named_roads();
+            double km = 0.0; size_t pts = 0;
+            for (const Line& L : g_lines) { if (!L.s.empty()) km += double(L.s.back() - L.s.front()) * 0.001; pts += L.p.size(); }
+            log::infof("[highway] the network: read from %s in %.1f ms (its inputs' signature checked, the cell index made; no search), %zu lines, %.1f km, %zu points, %zu junction records",
+                       b.path.c_str(), ms, g_lines.size(), km, pts, g_jns.size());
+            if (verify) {
+                const std::string mine = state_bytes();
+                size_t first = 0;
+                while (first < mine.size() && first < searched.size() && mine[first] == searched[first]) ++first;
+                log::infof("[highway] VERIFY: the searched network is %s the baked file's (%zu / %zu bytes of state)%s", mine == searched ? "BIT FOR BIT" : "NOT",
+                           searched.size(), mine.size(), mine == searched ? "" : (" - first difference at byte " + std::to_string(first)).c_str());
+            }
+            g_ready.store(true, std::memory_order_release);
+            return;
+        }
+        log::warnf("[highway] the baked road network %s is not used - %s: the roads are searched (vibe_roadbake writes it again)", res::where(roadnet::kFile).c_str(), why.c_str());
+    }
+    if (verify) read_state(g_pristine);
+    search_network(water_level);
+    g_source = "search";
+    g_ready.store(true, std::memory_order_release);
+}
+
+static void search_network(float water_level) {
     g_wl = water_level;
     // (the route and its heights from the land as it was before the service station: terrain.h)
     struct NoStation { NoStation() { world_ground_without_station(true); } ~NoStation() { world_ground_without_station(false); } } no_station;
-    std::lock_guard<std::mutex> lk(g_build_mutex);
-    if (g_ready.load()) return;
     const auto t_build = std::chrono::steady_clock::now();      // (what the network costs at start-up: the log line at the end - 2026-12-10, the streamed highways' "measure first")
     // ---- the course ----
     // One closed road round home: along the coast past the launch pad, round the castle's
@@ -1889,12 +2077,21 @@ void build(float water_level) {
     }
     log::infof("[highway] %zu of %d junction records in use", g_jns.size(), kJnMax);
     // (the roads by name: what highway::road_line answers - and each road's print, the same number while it is the same road)
-    for (const NamedRoad& n : g_named) {
-        const Line& L = g_lines[size_t(n.line)];
-        log::infof("[highway] road %-22s line %2d, %4zu points, %6.0f m from (%.3f, %.3f, %.3f), print %016llx", n.id.c_str(), n.line, L.p.size(), double(L.s.back() - L.s.front()), double(L.p.front().x), double(L.p.front().y), double(L.p.front().z), static_cast<unsigned long long>(print_of(L)));
+    // (EVERY line has an id since 2026-12-10 - the API by (road id, chainage): highway.h RoadAt. The ramps, the hill track and
+    //  the race track's lines had none; a line nobody named would be `line/<n>`, which no code should ask for.)
+    {
+        const char* rn[4] = { "interchange/r1", "interchange/r2", "interchange/r4", "interchange/r3" };      // (ramp_line's order: highway.h)
+        for (int r = 0; r < 4; ++r) if (g_ix_line[r] >= 0) name_road(rn[r], g_ix_line[r]);
+        if (g_hill_track >= 0) name_road("hill_track", g_hill_track);
+        if (g_track_loop >= 0) name_road("track/loop", g_track_loop);
+        if (g_track_access >= 0) name_road("track/access", g_track_access);
+        if (g_track_pit >= 0) name_road("track/pit", g_track_pit);
+        for (size_t li = 0; li < g_lines.size(); ++li)
+            if (road_id(int(li)).empty()) { log::warnf("[highway] line %zu has no id: line/%zu", li, li); name_road("line/" + std::to_string(li), int(li)); }
     }
+    log_named_roads();
     const auto t_lines = std::chrono::steady_clock::now();
-    for (uint32_t li = 0; li < g_lines.size(); ++li) index_line(li);
+    index_all();
     // Bridges: where the line runs well above the natural ground AND that ground is under
     // water somewhere in the run - a river's mouth, a cove. (A dry dip stays an embankment.)
     g_spans.clear();
@@ -1957,8 +2154,47 @@ void build(float water_level) {
                    std::chrono::duration<double, std::milli>(t_end - t_lines).count(), g_lines.size(), km, pts, double(bytes) / 1024.0, double(grid) / 1024.0,
                    km > 0.0 ? double(bytes + grid) / 1024.0 / km : 0.0);
     }
+}
+
+// ---- the bake's API (engine/highway_roadnet.h) ----
+namespace roadnet {
+uint64_t inputs(float water_level) { return inputs_signature(water_level); }
+std::string state() { return state_bytes(); }
+std::vector<uint8_t> save(float water_level) {
+    if (!ready()) return {};
+    const std::string st = state_bytes();
+    BakeHead H{ kBakeMagic, kBakeFormat, inputs_signature(water_level), water_level, 0u, uint64_t(st.size()), fnv(1469598103934665603ull, st.data(), st.size()) };
+    std::vector<uint8_t> out(sizeof H + st.size());
+    std::memcpy(out.data(), &H, sizeof H);
+    std::memcpy(out.data() + sizeof H, st.data(), st.size());
+    return out;
+}
+bool load(const std::vector<uint8_t>& file, float water_level, std::string* why) {
+    std::lock_guard<std::mutex> lk(g_build_mutex);
+    if (g_ready.load()) { if (why) *why = "a network is built already"; return false; }
+    if (!load_bake(file, water_level, why)) return false;
+    index_all();
+    g_source = "bake";
+    g_ready.store(true, std::memory_order_release);
+    return true;
+}
+void search(float water_level) {
+    std::lock_guard<std::mutex> lk(g_build_mutex);
+    if (g_ready.load()) return;
+    search_network(water_level);
+    g_source = "search";
     g_ready.store(true, std::memory_order_release);
 }
+void reset() {
+    std::lock_guard<std::mutex> lk(g_build_mutex);
+    g_ready.store(false, std::memory_order_release);
+    read_state(g_pristine);
+    g_grid.clear(); g_road_defs.clear();
+    g_source = "";
+}
+const char* source() { return g_source; }
+const std::vector<const char*>& hooks() { return kBakeHooks; }
+}  // namespace roadnet
 
 namespace {
 // `skip`: a line left out of the search (-1: none).
@@ -2455,6 +2691,27 @@ std::string road_id(int line) {
     return {};
 }
 uint64_t road_print(int line) { return (!ready() || line < 0 || size_t(line) >= g_lines.size()) ? 0 : print_of(g_lines[size_t(line)]); }
+std::vector<std::string> road_ids() {
+    std::vector<std::string> v;
+    if (!ready()) return v;
+    for (size_t li = 0; li < g_lines.size(); ++li) v.push_back(road_id(int(li)));
+    return v;
+}
+bool road_nearest(float x, float z, float reach, RoadAt& at) {
+    int li = -1;
+    if (!nearest(x, z, reach, at.d, at.h, at.s, li) || li < 0) return false;
+    at.id = road_id(li);
+    return true;
+}
+bool road_point(std::string_view id, float s, glm::vec3& pos, glm::vec2& dir) { return point_on(road_line(id), s, pos, dir); }
+bool road_range(std::string_view id, float& s0, float& s1) {
+    const int li = road_line(id);
+    if (li < 0 || g_lines[size_t(li)].s.empty()) return false;
+    s0 = g_lines[size_t(li)].s.front(); s1 = g_lines[size_t(li)].s.back();
+    return true;
+}
+float road_width(std::string_view id) { const int li = road_line(id); return li < 0 ? 0.0f : g_lines[size_t(li)].k; }
+const std::vector<glm::vec3>* road_points(std::string_view id) { const int li = road_line(id); return li < 0 ? nullptr : &g_lines[size_t(li)].p; }
 int tower_road_line() { return ready() ? g_tower_road : -1; }
 std::vector<glm::vec3> tower_road_to_gate() {
     if (!ready() || g_tower_road < 0) return {};

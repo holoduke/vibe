@@ -255,8 +255,7 @@ void VulkanEngine::place_bridges() {
 void road_probe_log(const std::function<float(float, float)>& drawn, const std::function<float(float, float)>& car,
                     const std::function<std::string(float, float)>& explain) {
     if (!highway::ready()) return;
-    int loop = -1, access = -1;
-    highway::track_lines(loop, access);
+    const int loop = highway::road_line("track/loop"), access = highway::road_line("track/access");
     const int n_lines = std::max({ highway::line_count(), loop + 1, access + 1 });
     int total_land = 0, total_step = 0;
     for (int li = 0; li < n_lines; ++li) {

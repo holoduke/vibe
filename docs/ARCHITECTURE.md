@@ -1349,6 +1349,7 @@ blender -b --python tools/office/make_office.py      ->  assets/office/office.me
 ## Highways: roads from a line (2026-11-22)
 
 A highway is a **centre line** - points 20 m apart, each with the height of the road's surface. Everything else is made from the line by rule. `src/engine/highway.h` (read its header first) / `highway.cpp`.
+(Since 2026-12-10 the game READS the network the builder made at the author's desk - `assets/world/home.roadnet`, `engine/highway_roadnet.h`, `vibe_roadbake` - and searches only when that file is not a bake of today's inputs: "Highways as data: the bake", under "Places as data".)
 
 - **Where the lines come from.** `highway::build()` (called from `world.cpp` once the water level is known) makes the one there is today, the **coast road**: it traces the contour of the landscape formula's land / sea value just above the waterline of the sea east of home (`world_continent_home`), 13 km each way from the launch pad, smooths it into a highway's curves (coves and headlands shorter than a few hundred metres are cut across) and gives it the height of the land under it: the natural ground with only car-length bumps smoothed off, never lower than 3 m over the water (coves are crossed on fill) and never steeper than 10 % along the road (`kGrade`; where the land is steeper the road climbs at that limit, cutting the top of the rise and filling its foot by equal measure), with crests and dips rounded. It runs at the pad's own level where it passes the pad's seaward edge. (Until 2026-11-22 the height was averaged over half a kilometre and held 8 - 15 m over the water: the road trenched 30 m deep through every headland.) A line from data (a file, a server) goes into the same table with `highway::add_line`. A spur to the pad is made only when the road passes more than 160 m from it (it does not).
 - **The ground** is a shelf along the line: level to 8 m from the centre, met by the natural ground at 30 m - a cutting through a hill, fill over a hollow or a cove. CPU: `highway::ground()`, applied in `world_ground_height` (terrain.cpp), so physics, the near-field bake and everything placed on the land have it; `world_ground_height_natural` is the ground without it. Shader: `rm_highway` in `terrain_rm_noise_road.glsl`, applied in `rm_world_h`. Keep the two in step.
@@ -10386,6 +10387,7 @@ with 41 packages within reach of 5 016.
 
 
 ### The streamed highways: measured, the bake planned in detail (2026-12-10, agent "planet"; NOT built)
+(2026-12-10, agent "roads": (a) and (b) are built - "Highways as data: the bake, and roads by id" below.)
 
 The plan of step E ("The highways themselves as streamed data, per sector") asks to measure first. `highway::build`
 now logs what the network costs (`[highway] the network: ..`): `774 ms to build (732 ms the lines - the searches and the roads from data -, 42 ms their index and bridges), 18 lines,
@@ -10414,6 +10416,93 @@ field and the junction records as a window round the camera, as the ground shape
 Why not built in this round: the state is some forty variables with rules of their own (the interchange's ramps are
 made relative to two parents, the package roads read the south highway's stations), and a bake that is not
 bit-for-bit the same road is worse than the search it replaces; the round went to the places' own steps (I, J, K).
+
+### Highways as data: the bake, and roads by id (2026-12-10, agent "roads"; steps (a) and (b) of the plan above)
+
+**The bake** (`engine/highway_roadnet.h`, the code in `highway.cpp` under "THE BAKE"; tool `tools/roads/roadbake_main.cpp`
+-> `vibe_roadbake`; file `assets/world/home.roadnet`, 137 KB, tracked). `highway::build` first reads the file; it
+searches only when the file is missing or is not a bake of today's inputs, with a warning in the log that says why
+(`[highway] the baked road network .. is not used - <why>: the roads are searched`).
+- **What the file holds**: every variable `build` sets that a query reads - per line its points, metres, width class,
+  `fly` / `sheet` / `ramp` / `square0` / `flip`; the spans and the flyovers' spans; the ramps' box; the junction records
+  in the shaders' order and the castle lane's own; the road ids; the special points (`g_junction`, the tightest bend,
+  the lane's end, the tower's gate, the mine's stop and its bay, the quarry's and the hill track's T and way out, the
+  pull-out, the south highway's stations and its numbers, the interchange's lengths and lines, the package roads,
+  the track's lines and its T) - as their exact bits, field by field (no struct copied whole: padding). NOT the cell
+  index (made from the lines when they are read, 1 ms) and not the GPU field (baked from the lines as before).
+- **One walk for both ways**: `walk(io)` visits every variable in one order for the writer and the reader, so the two
+  cannot drift apart. **Rule: a new variable that `build` sets and a query reads goes into `walk()`, and
+  `kBuilderVersion` is bumped.**
+- **Staleness - the signature** (`roadnet::inputs`): `kBuilderVersion`, the water level (bits), the values of every
+  hook that changes what `build` makes (`kBakeHooks`; a test holds highway.cpp's `getenv` calls to that list),
+  `home.places`, every place package's id, places text and roads text (from the records - no package folder is
+  opened), `home.track`. 0.2 ms for home's 9 packages, 1.0 ms for 5 000. **Rule: bump `kBuilderVersion` when the
+  builder or the land's formula (terrain.cpp, the world model) would make another road from the same inputs**, then
+  run `vibe_roadbake` from the project root. Forgetting it is caught: the test `[roadbake]` fails when the shipped
+  file claims today's inputs and is not today's search.
+- **The tool**: `vibe_roadbake [--water <m>] [--out <file>]` runs the game's own `build` (it links `vibe_engine`: the
+  same objects as the game), writes the file, reads it back into a fresh network and compares the two bit for bit
+  before it keeps it. `--check`: is the file a bake of today's inputs, and is it today's search (exit 0)?
+  The water level is the settings' default, 20.9 m: a player with another water level gets a search (as before).
+- **A release** (`tools/release/stage.sh`) bakes it again inside the staged tree, after the places' packed index: its
+  signature is the release's own.
+- **Hooks**: `VIBE_ROAD_BAKE=0` always search; `VIBE_ROAD_BAKE_VERIFY=1` search (timed), then read the file (timed),
+  compare the two states in the log, go on with the file's.
+- **Bit for bit, not within an epsilon**: the builder is deterministic (no threads, no `/fp:fast`, the same objects),
+  so the comparison is of bytes everywhere: the tool's write-and-read-back, the unit test's search (compiled into
+  `vibe_tests`) against the shipped file, and the game's own search against the file (`VIBE_ROAD_BAKE_VERIFY=1`,
+  "BIT FOR BIT .. 137 028 bytes of state"). The road prints of step E are unchanged (`shoreside/access` 2e9aff4eddb52bf5,
+  `quarry/haul` 5f6d8ec6d8c467e8, `power_station/access` 543dad3fdd1688de ..). Not the case for the ship build
+  (`/GL /LTCG` may inline differently): it never searches unless the file is stale, and then its own search is used.
+- **Tests** (`tests/test_road_bake.cpp`, `[roadbake]`, 0.2 s): a searched network written and read back is the same
+  state and answers `nearest`, `distance`, `ground`, `deck`, `on_line`, `on_dirt`, `in_track_works` alike at ~1 000
+  points; a bake for another water level or a damaged one is refused and changes nothing; the shipped file (above);
+  the signature moves with the water level and a hook; every `getenv` of highway.cpp is in the signature's list.
+  `vibe_tests` now compiles `highway.cpp`, `terrain.cpp`, `mesh.cpp`, `vma_impl.cpp` (the land under the builder;
+  `test_water_course.cpp`'s stand-in for `world_river_distance` went: the real one is linked).
+
+**Measured** (RTX 4080 machine, home's level, one game run `VIBE_ROAD_BAKE_VERIFY=1`, `build/trshot/roads_a.log`; the
+tool for the 5 000 places of `make_bench.pl`):
+
+| | searched (before) | read from the bake (after) |
+|---|---|---|
+| the network at start-up, in the game | 230.5 ms (this run; 774 ms in the planet round's run - the search's cost varies with what else the machine does at start-up) | 2.5 ms (read, checksum, signature, the cell index) |
+| the same in `vibe_roadbake`, home's level | 162 ms | 1.7 ms (signature 0.2 ms) |
+| with 5 000 place packages (their records already read, as the game has them) | 266 ms | 3.2 ms (signature 1.0 ms) |
+
+The start-up no longer depends on the number of places beyond hashing their texts (about 0.2 us a package). The GPU and
+the frame are untouched: the state is the same bytes, so the field, the junction records and the furniture are the
+same (the three views of the run - on the course by the launch pad, over the interchange and the shopping centre, the
+castle lane by the hill track's mouth: terrain_patches 0.39 / 0.31 / 0.40 ms, terrain_hit 0.92 / 1.11 / 0.71 ms,
+w_terrain_ground 1.08 / 1.30 / 2.59 ms; pictures `build/trshot/roads_step1_view0..2.png`). There is no road streamer
+yet, so no per-frame CPU of one to measure.
+
+**Roads by id and chainage** (step (b); `highway.h` "ROADS BY ID AND CHAINAGE"): every line has an id now - the ramps
+`interchange/r1`, `r2`, `r4`, `r3` (in `ramp_line`'s order), `hill_track`, `track/loop`, `track/access`, `track/pit`
+besides step E's; a line nobody named would be `line/<n>` with a warning. New: `RoadAt` (id, chainage, signed distance,
+height), `road_ids()`, `road_nearest()`, `road_point(id, s)`, `road_range(id)`, `road_width(id)`, `road_points(id)`.
+The old functions stay and answer the same (tested: each id against its line, `road_point` against `point_on`,
+`road_nearest` against `nearest`, the named functions against `road_line`). Converted to ids: `highway_furniture.cpp`
+(the mine stop's T), `join_shots.cpp`, `bridges.cpp road_probe_log`, `signals.cpp`. Left on line numbers on purpose:
+the road signs' names (`highway_furniture.cpp`: `home.signs` names roads `tower_road`, `quarry_road`, `ramp0`.. - its
+own scheme), and every caller of the traffic, police, towing, medics, works and map code (another session's).
+**Still on line numbers** (for whoever moves them): `npc_world.cpp`, `jeep.cpp`, `people/medic_world.cpp`,
+`people/security_world.cpp`, `people/works_world.cpp`, `people/vehicle_space_world.cpp`, `people/npc_hits.cpp`,
+`places/gates.cpp`, `places/tow_yard.cpp`, `places/quarry.cpp`, `ui/ui_map.cpp`, `nature/rock_formations.cpp`,
+`places/lane_edge.cpp`, `terrain/terrain_textures.cpp`, `terrain/grass_trail.cpp`, `places/power_lines.cpp`,
+`places/rocket.cpp`, `places/airfield.cpp`, `car_smoke.cpp`, `render/blood_fluid_gpu.cpp`. Most iterate every line
+(`line_count` / `line_points`) - geometry, where a number is an index and harmless; the ones that pick ONE road by a
+named function (`tower_road_line`, `quarry_road_line`, `ramp_line`, `track_lines` ..) are the ones to move first.
+
+**Not done: (c) and (d)** - the per-sector segment files, the skeleton, streaming on workers, the GPU window and the
+junction lists by cell, agents by chainage beyond loaded sectors. Why: (a) and (b) are the ground they stand on, and
+cutting the network by sector touches the traffic's road graph, which is built from whole lines at start-up
+(`npc_world.cpp`, another session's) - that has to speak (id, chainage) first. What (c) needs from the bake: the walk
+per road (one road's lines, spans and records), which `walk()` makes easy to split; junction records belong to the
+sector of their J point.
+**Known limits**: one file for the level (not per road: simple, 137 KB); a player whose settings have another water
+level searches; `cache:places` packages (fetched ones) change the signature, so such a player searches too; the bake
+does not cover `world.cpp`'s log lines about the junctions (they read the loaded state).
 
 ### On-demand download of place packages: a minimal working version (2026-12-10, agent "planet")
 

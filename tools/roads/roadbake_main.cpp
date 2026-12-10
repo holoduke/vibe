@@ -1,0 +1,96 @@
+// vibe_roadbake [--water <m>] [--out <file>]
+// vibe_roadbake --check [--water <m>] [--out <file>]
+//
+// THE ROAD NETWORK, FOUND ONCE (2026-12-10; engine/highway_roadnet.h; docs/ARCHITECTURE.md "Highways as data: the bake").
+// Runs the game's own road builder (highway.cpp: the searches over the land, the roads of the place packages, the
+// junction records, the bridges) and writes everything it makes to assets/world/home.roadnet, with the signature of
+// its inputs. It then reads the file back into a fresh network and compares the two bit for bit. The game reads the
+// file at start-up instead of searching, as long as the inputs are the same (it says so in its log when they are not).
+// Run it from the project root (or a staged release's root: tools/release/stage.sh does) after a change to the
+// builder, the land's formula, home.places, a place package's places or roads, or the race track.
+//
+//   --water <m>   the water level to bake for (default: the settings' default, 20.9)
+//   --out <file>  where to write (default: assets/world/home.roadnet)
+//   --check       write nothing: say whether the file is a bake of today's inputs and, if so, whether it is today's
+//                 search bit for bit (exit 0 when it is)
+#include "engine/highway.h"
+#include "engine/highway_roadnet.h"
+#include "engine/resource.h"
+#include "engine/log.h"
+
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <fstream>
+#include <string>
+#include <vector>
+
+using namespace vibe;
+
+namespace {
+double ms_since(std::chrono::steady_clock::time_point t) { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count(); }
+}
+
+int main(int argc, char** argv) {
+    float water = highway::roadnet::kWaterLevel;
+    std::string out;
+    bool check = false;
+    for (int i = 1; i < argc; ++i) {
+        if (!std::strcmp(argv[i], "--water") && i + 1 < argc) water = std::strtof(argv[++i], nullptr);
+        else if (!std::strcmp(argv[i], "--out") && i + 1 < argc) out = argv[++i];
+        else if (!std::strcmp(argv[i], "--check")) check = true;
+        else { std::fprintf(stderr, "usage: vibe_roadbake [--check] [--water <m>] [--out <file>]\n"); return 2; }
+    }
+    if (out.empty()) out = res::where(highway::roadnet::kFile);
+
+    if (check) {
+        std::ifstream f(out, std::ios::binary);
+        const std::vector<uint8_t> file((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+        std::string why;
+        // (the place packages' records and home's level are read first, as the game has them before it builds the roads:
+        //  what follows is timed as the game's start-up pays it)
+        auto t = std::chrono::steady_clock::now();
+        highway::roadnet::inputs(water);
+        const double t_records = ms_since(t);
+        t = std::chrono::steady_clock::now();
+        highway::roadnet::inputs(water);
+        const double t_sig = ms_since(t);
+        t = std::chrono::steady_clock::now();
+        if (!highway::roadnet::load(file, water, &why)) { std::printf("%s: NOT a bake of today's inputs - %s\n", out.c_str(), why.c_str()); return 1; }
+        const double t_load = ms_since(t);
+        const std::string baked = highway::roadnet::state();
+        highway::roadnet::reset();
+        t = std::chrono::steady_clock::now();
+        highway::roadnet::search(water);
+        const double t_search = ms_since(t);
+        const bool same = highway::roadnet::state() == baked;
+        std::printf("%s: a bake of today's inputs; read in %.1f ms (of which the inputs' signature %.1f ms), searched in %.1f ms: %s (the packages' records first: %.0f ms)\n", out.c_str(),
+                    t_load, t_sig, t_search, same ? "the same network bit for bit" : "NOT the searched network - write it again", t_records);
+        return same ? 0 : 1;
+    }
+
+    auto t = std::chrono::steady_clock::now();
+    highway::roadnet::search(water);
+    const double t_search = ms_since(t);
+    const std::vector<uint8_t> file = highway::roadnet::save(water);
+    if (file.empty()) { std::printf("no road network was built\n"); return 1; }
+    const std::string searched = highway::roadnet::state();
+    // (read back into a fresh network: the file must make the same state)
+    highway::roadnet::reset();
+    std::string why;
+    t = std::chrono::steady_clock::now();
+    if (!highway::roadnet::load(file, water, &why) || highway::roadnet::state() != searched) {
+        std::printf("the bake does not read back as the network it was made from (%s) - not written\n", why.c_str());
+        return 1;
+    }
+    const double t_load = ms_since(t);
+    {
+        std::ofstream o(out, std::ios::binary | std::ios::trunc);
+        o.write(reinterpret_cast<const char*>(file.data()), std::streamsize(file.size()));
+        if (!o) { std::printf("%s could not be written\n", out.c_str()); return 1; }
+    }
+    std::printf("%s: %zu bytes, %d roads (searched in %.1f ms; read back in %.1f ms, bit for bit; water %.2f m, inputs %016llx)\n", out.c_str(), file.size(),
+                highway::line_count(), t_search, t_load, double(water), static_cast<unsigned long long>(highway::roadnet::inputs(water)));
+    return 0;
+}

@@ -108,8 +108,24 @@ int ramp_line(int r);
 // `<place package>/<road>` for a package's (its roads file: `works_depot/access`, `quarry/haul`, `mall/access` ..);
 // -1: no such road. The functions below named after one road are these, kept for their callers.
 int road_line(std::string_view id);
-std::string road_id(int line);          // ("" : a line nobody named - a ramp, a track)
+std::string road_id(int line);          // (every line has one since 2026-12-10: the ramps `interchange/r1` .. `r4`, `hill_track`, `track/loop`, `track/access`, `track/pit`)
 uint64_t road_print(int line);          // its points and metres as one number (tests, the log: the same road or not)
+// ROADS BY ID AND CHAINAGE (2026-12-10, "highways as data" step 2). A place on the network is (road id, metres along
+// it): the metres are the road's own chainage (`s` of nearest / point_on - a road's metres need not start at 0: the
+// castle lane's start at 20 000, a package road's at its file's `chainage`). Line numbers are an accident of the order
+// roads are built in and of which roads exist; new code speaks ids. (Line numbers still work: the functions above.)
+struct RoadAt {
+    std::string id;                     // the road
+    float s = 0.0f;                     // metres along it (its chainage)
+    float d = 0.0f;                     // signed distance from its centre line, in its own measure (nearest)
+    float h = 0.0f;                     // its centre line's height there
+};
+std::vector<std::string> road_ids();                                     // every road and track, in line order
+bool road_nearest(float x, float z, float reach, RoadAt& at);             // nearest(), answered as (id, chainage)
+bool road_point(std::string_view id, float s, glm::vec3& pos, glm::vec2& dir);      // point_on() by id
+bool road_range(std::string_view id, float& s0, float& s1);              // its chainage at its first and last point
+float road_width(std::string_view id);                                   // its width class (line_width); 0: no such road
+const std::vector<glm::vec3>* road_points(std::string_view id);          // its centre line (line_points), nullptr: none
 int tower_road_line();
 // The tower road's points from the highway to the car park's GATE: where the traffic's road ends and the gate
 // stands. (The line itself runs on 10 m under the gate to the car park's slab, so that the ground draws the

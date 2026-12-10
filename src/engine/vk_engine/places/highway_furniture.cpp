@@ -68,7 +68,7 @@ std::vector<glm::vec2> bus_stop_hints(float wl, glm::vec3* mine_work) {
             if (cd < 30.0f && gone >= kAirfieldStopNorth) hints[0] = glm::vec2(C[size_t(i)].x, C[size_t(i)].z);
         }
         // (signs round 2: WHERE it is - and its bay - is the road's own business now: highway.cpp mine_stop, Junction kBay)
-        const int ql = highway::quarry_road_line();
+        const int ql = highway::road_line("quarry/haul");
         glm::vec2 at(0.0f);
         if (ql >= 0 && highway::mine_stop(at)) {
             const std::vector<glm::vec3>& Q = highway::line_points(ql);
@@ -486,7 +486,7 @@ void make_stations(glm::vec3 base, float wl) {
         for (size_t i = (k > 6 ? k - 6 : 0); i <= k + 6 && i < g_st.size(); ++i) g_mouth[i] |= 3;
     }
     // The mine's haul road leaves the coast road (a T that is no Junction record): nothing across its mouth on that side.
-    if (const int ql = highway::quarry_road_line(); ql >= 0 && highway::line_points(ql).size() > 4) {
+    if (const int ql = highway::road_line("quarry/haul"); ql >= 0 && highway::line_points(ql).size() > 4) {
         const std::vector<glm::vec3>& Q = highway::line_points(ql);
         const glm::vec2 q0(Q[0].x, Q[0].z);
         for (size_t i = 0; i < g_st.size(); ++i) {

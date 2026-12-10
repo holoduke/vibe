@@ -15,10 +15,12 @@
 #     (build/vibe_placepack.exe --index; engine/place_package.h "THE PACKED INDEX"): the game reads that one file at
 #     start-up instead of every package's manifest. One lying in the tree is never copied (it may be out of date;
 #     the game would notice and read the folders - place_package::index_fresh - but a release ships a fresh one);
+#   - the road network, assets/world/home.roadnet, baked again from the STAGED tree (build/vibe_roadbake.exe;
+#     engine/highway_roadnet.h): the game reads it instead of searching the roads at start-up;
 #   - the exe and build/shaders/*.spv (from build_ship/ when it exists, else build/), the upscaler / latency DLLs and Vibe.cmd from the
 #     previous staging folder; docs/screenshots, LICENSE, README.md.
 # --zip: one zip beside the folder (Windows tar), Vibe-<version>-windows-x64.zip.
-# Build first (vibe, vibe_texpack, vibe_meshpack, vibe_placepack). Run from anywhere; nothing in the tree changes.
+# Build first (vibe, vibe_texpack, vibe_meshpack, vibe_placepack, vibe_roadbake). Run from anywhere; nothing in the tree changes.
 set -e
 VER=""; PREV=""; ZIP=0
 while [ $# -gt 0 ]; do
@@ -42,7 +44,9 @@ TEXPACK="$REPO/$BLD/vibe_texpack.exe"; MESHPACK="$REPO/$BLD/vibe_meshpack.exe"
 [ -x "$MESHPACK" ] || MESHPACK="$REPO/build/vibe_meshpack.exe"
 PLACEPACK="$REPO/$BLD/vibe_placepack.exe"
 [ -x "$PLACEPACK" ] || PLACEPACK="$REPO/build/vibe_placepack.exe"
-for t in "$TEXPACK" "$MESHPACK" "$PLACEPACK" "$REPO/$BLD/vibe.exe"; do [ -x "$t" ] || { echo "missing $t - build first"; exit 1; }; done
+ROADBAKE="$REPO/$BLD/vibe_roadbake.exe"
+[ -x "$ROADBAKE" ] || ROADBAKE="$REPO/build/vibe_roadbake.exe"
+for t in "$TEXPACK" "$MESHPACK" "$PLACEPACK" "$ROADBAKE" "$REPO/$BLD/vibe.exe"; do [ -x "$t" ] || { echo "missing $t - build first"; exit 1; }; done
 # (an exe built where external/FidelityFX-SDK is empty has no FSR in it and no FSR DLLs beside it: on a non-NVIDIA
 #  card it then enlarges a small picture by plain filtering - the AMD test machine, 2026-12-06)
 [ -f "$REPO/$BLD/amd_fidelityfx_loader_vk.dll" ] || { echo "$BLD has no FSR DLLs: built without external/FidelityFX-SDK (git submodule update --init) - not staged"; exit 1; }
@@ -136,6 +140,11 @@ if [ -d "$DEST/assets/places" ]; then
   "$PLACEPACK" --check "$DEST/assets/places" | sed "s|^.*/assets/|  assets/|"
   [ "${PIPESTATUS[0]}" = 0 ] || { echo "the places' packed index was not written, or is not what the staged packages hold - not staged"; exit 1; }
 fi
+# The road network as data (engine/highway_roadnet.h): written AGAIN from the staged tree (its places, its index, its
+# track), so that its signature is the release's own - a stale file would only make the game search at every start,
+# but a release ships a fresh one. vibe_roadbake runs the game's builder and reads the file back bit for bit.
+( cd "$DEST" && "$ROADBAKE" ) | grep -E "home.roadnet|not " | sed "s|^.*/assets/|  assets/|"
+[ "${PIPESTATUS[0]}" = 0 ] || { echo "the road network was not baked - not staged"; exit 1; }
 
 mkdir -p "$DEST/build/shaders"
 cp -p $BLD/vibe.exe "$DEST/build/"
