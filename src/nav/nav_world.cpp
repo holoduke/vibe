@@ -166,6 +166,19 @@ bool NavWorld::raycast_walkable(glm::vec3 a, glm::vec3 b) {
     return fallback_ ? fallback_->raycast_walkable(a, b) : true;
 }
 
+bool NavWorld::nearest_on_package(const std::string& id, glm::vec3 p, glm::vec3& out, float reach) {
+    std::shared_lock<std::shared_mutex> lk(mesh_m_, std::try_to_lock);
+    if (!lk.owns_lock()) return false;
+    for (const auto& P : pkgs_) {
+        if (P->id != id || !P->ok || !P->gq) continue;
+        glm::vec3 o;
+        if (!P->mesh.nearest(P->local(p), o, reach, P->gq)) return false;
+        out = P->chart(o);
+        return true;
+    }
+    return false;
+}
+
 bool NavWorld::line_clear(glm::vec3 a, glm::vec3 b) {
     if (fallback_) return fallback_->line_clear(a, b);
     return line_clear_fn ? line_clear_fn(a, b) : true;
@@ -458,18 +471,34 @@ int NavWorld::pkg_at(glm::vec3 p, float margin) const {
 NavWorld::Answer NavWorld::solve(glm::vec3 a, glm::vec3 b) {
     Answer A; A.a = a; A.b = b;
     const int pa = pkg_at(a), pb = pkg_at(b);
+    PathStatus last = PathStatus::Ok;
     auto pkg_leg = [&](int k, glm::vec3 from, glm::vec3 to, std::vector<glm::vec3>& out) {
         const Pkg& P = *pkgs_[size_t(k)];
         std::vector<glm::vec3> l;
         const PathStatus s = P.mesh.find_path(P.local(from), P.local(to), l);
-        if (s == PathStatus::Partial) ++path_partial_;
+        last = s;
         for (const glm::vec3& q : l) out.push_back(P.chart(q));
         return s == PathStatus::Ok || s == PathStatus::Partial;
     };
+    // THE WORLD'S MESH WHOLE (2026-12-10, round 2): its tiles hold the packages' colliders too, so where it has tiles at both
+    // ends one path of it crosses a package's edge cleanly - and joins a package's islands (a bar's deck on the sand: the
+    // bake has the deck, not the sand round it). Asked when the two ends are not on one package's mesh, or that mesh has no
+    // whole way between them.
+    auto world_whole = [&]() {
+        if (!world_->has_tile(tile_of(a.x), tile_of(a.z)) || !world_->has_tile(tile_of(b.x), tile_of(b.z))) return false;
+        std::vector<glm::vec3> w;
+        if (world_->find_path(a, b, w) != PathStatus::Ok || w.size() < 2) return false;
+        A.pts = std::move(w);
+        return true;
+    };
     if (pa >= 0 && pa == pb) {
-        if (!pkg_leg(pa, a, b, A.pts)) A.pts.clear();
+        if (pkg_leg(pa, a, b, A.pts) && last == PathStatus::Ok) return A;
+        std::vector<glm::vec3> part; part.swap(A.pts);
+        if (world_whole()) return A;
+        if (last == PathStatus::Partial) { ++path_partial_; A.pts = std::move(part); }
         return A;
     }
+    if (world_whole()) return A;
     glm::vec3 cur = a;
     if (pa >= 0) {
         // out of the package toward b: as far as its mesh goes that way
@@ -477,6 +506,7 @@ NavWorld::Answer NavWorld::solve(glm::vec3 a, glm::vec3 b) {
         glm::vec3 lb = P.local(b);
         lb.x = std::clamp(lb.x, P.rect.x + 0.5f, P.rect.z - 0.5f); lb.z = std::clamp(lb.z, P.rect.y + 0.5f, P.rect.w - 0.5f);
         if (!pkg_leg(pa, a, P.chart(lb), A.pts) || A.pts.empty()) { A.pts.clear(); return A; }
+        if (last == PathStatus::Partial) ++path_partial_;
         cur = A.pts.back();
     }
     glm::vec3 target = b;
@@ -499,7 +529,8 @@ NavWorld::Answer NavWorld::solve(glm::vec3 a, glm::vec3 b) {
     }
     if (pb >= 0) {
         std::vector<glm::vec3> l;
-        if (pkg_leg(pb, target, b, l)) for (const glm::vec3& q : l) if (A.pts.empty() || glm::distance(A.pts.back(), q) > 0.05f) A.pts.push_back(q);
+        if (pkg_leg(pb, target, b, l) && last == PathStatus::Partial) ++path_partial_;
+        if (!l.empty()) for (const glm::vec3& q : l) if (A.pts.empty() || glm::distance(A.pts.back(), q) > 0.05f) A.pts.push_back(q);
     }
     return A;
 }

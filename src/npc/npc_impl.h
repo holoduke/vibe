@@ -213,6 +213,9 @@ struct Agent {
     // A WALK BY THE NAVMESH (World::set_nav; npc_people.cpp nav_walk): the request, the path's corners, the next one, how long
     // it has waited for the answer, and how long it has not come nearer to that corner.
     uint32_t nav_req = 0; std::vector<glm::vec3> nav_pts; uint16_t nav_i = 0; float nav_wait = 0.0f, nav_stuck = 0.0f, nav_best = 1e9f;
+    // CROWD AVOIDANCE (World::Impl::crowd_pick; npc/avoid.h): one of the nearest kCrowdAgents walkers to a player - he picks
+    // his velocity among the people round him (sampled velocities) instead of only being pushed off them.
+    bool crowd = false;
     glm::vec3 threat{0.0f};                            // where that was
     glm::vec3 safe{0.0f}; bool free_run = false;       // fleeing: where to (along `route` first, or straight over the land)
     uint32_t body = 0; int ring = -1; float stay = 0.0f;      // gathering: round which body, at which place of its ring, how long yet
@@ -479,7 +482,12 @@ struct World::Impl {
     // From a car's outline to a point: the way out (unit, world) and how far outside it is
     // (negative: inside by so much).
     float car_gap(const Agent& car, glm::vec2 p, glm::vec2& out) const;
-    glm::vec2 steer_clear(const Agent& a, glm::vec2 want) const;
+    glm::vec2 steer_clear(const Agent& a, glm::vec2 want, bool people = true) const;
+    // CROWD AVOIDANCE (npc_people.cpp; npc/avoid.h): who are the nearest kCrowdAgents people to a player (every few steps),
+    // and the velocity one of them walks at among the people round him. What it costs: crowd_ns over crowd_steps.
+    void crowd_pick();
+    glm::vec2 crowd_avoid(const Agent& a, glm::vec2 v_des, float v_max);
+    int crowd_n = 0; double crowd_ns = 0.0; int crowd_steps = 0, crowd_calls = 0;
     // After a step: outside every car, clear of everybody.
     void keep_apart(Agent& a);
     // (run > 0: it runs, at that many m/s - THE CROWD's flight)

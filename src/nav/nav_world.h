@@ -110,6 +110,9 @@ public:
 
     // ---- the rest (game thread)
     bool has_mesh_at(glm::vec3 p) const;       // a world tile or a package's mesh there (from the last published state)
+    // The nearest point of that package's mesh to a point of the chart (within `reach` across, 2 m up and down), in the chart.
+    // False: no such package (yet), the lock busy, or nothing near. The line-up check of a bake (nav_glue.cpp).
+    bool nearest_on_package(const std::string& id, glm::vec3 p, glm::vec3& out, float reach = 0.6f);
     Stats stats() const;
     std::vector<std::string> take_log();       // the thread's lines (tile build times ...) for the game's log
     void set_debug(bool on, glm::vec3 eye = glm::vec3(0.0f), float radius = 45.0f);

@@ -1997,8 +1997,8 @@ private:
     void nav_tick(float dt);                                               // (npc_tick) feed it, the debug view's snapshot, its log
     void nav_debug_draw();                                                 // (the HUD's pass) VIBE_NAV_DEBUG: the mesh, the paths, cover
     npc::NavQuery* nav_query();                                            // the navmesh's queries (null: none yet) - the fight's, the people's
-    struct PkgNav { std::string id, root, navmesh; glm::mat4 X{1.0f}; glm::vec4 plot{0.0f}; std::vector<glm::vec4> cars; };      // (cars: x, y, z, yaw in the package's frame; w the yaw)
-    void pkg_nav_list(std::vector<PkgNav>& out) const;                    // (package_stream.cpp) the packages whose sidecar is in, with a baked navmesh
+    struct PkgNav { std::string id, root, navmesh; glm::mat4 X{1.0f}; glm::vec4 plot{0.0f}; std::vector<glm::vec4> cars; std::vector<glm::vec3> probes; };      // (probes: the tops of its widest floors, in the chart - the bake's line-up check)      // (cars: x, y, z, yaw in the package's frame; w the yaw)
+    void pkg_nav_list(std::vector<PkgNav>& out, bool probes = false) const;                    // (package_stream.cpp) the packages whose sidecar is in, with a baked navmesh
     bool blast_dirt(glm::vec3 pos, float size, bool on_road);              // (spawn_explosion) false: not done (too small, or off)
     void blast_dirt_tick(float dt);                                        // (tick_fx)
     void record_terrain_blas_refit(VkCommandBuffer cb, VkBuffer* scratch, VmaAllocation* scratch_alloc);

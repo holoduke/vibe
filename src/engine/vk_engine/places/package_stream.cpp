@@ -1351,7 +1351,7 @@ void VulkanEngine::pkg_stream_destroy() {
 // THE PACKAGES AS THE NAVMESH SEES THEM (2026-12-10; people/nav_glue.cpp, src/nav): every package whose sidecar is in and
 // whose manifest names a baked navmesh (`navmesh <file>`) - its folder, its frame in the chart, its plot (its own frame),
 // and its parked cars (the bake has no cars: they are put on its mesh as obstacles), in the package's frame.
-void VulkanEngine::pkg_nav_list(std::vector<PkgNav>& out) const {
+void VulkanEngine::pkg_nav_list(std::vector<PkgNav>& out, bool probes) const {
     out.clear();
     if (!pkgs_) return;
     for (const auto& P : pkgs_->pkgs) {
@@ -1362,6 +1362,14 @@ void VulkanEngine::pkg_nav_list(std::vector<PkgNav>& out) const {
         n.id = P.id; n.root = P.root; n.navmesh = f; n.X = P.X;
         n.plot = glm::vec4(P.plot_box.x - P.base.x, P.plot_box.y - P.base.z, P.plot_box.z - P.base.x, P.plot_box.w - P.base.z);
         for (const auto& c : P.cars) n.cars.push_back(glm::vec4(c.pos - P.base, c.yaw));
+        // (the line-up check: the tops of its widest colliders one can stand on - 1.5 m or more each way - in the chart)
+        std::vector<std::pair<float, glm::vec3>> tops;
+        if (probes) for (const collision::AABB& b : P.cols) {
+            const glm::vec3 s = b.max - b.min;
+            if (s.x >= 1.5f && s.z >= 1.5f) tops.push_back({ -s.x * s.z, P.to_chart(glm::vec3(0.5f * (b.min.x + b.max.x), b.max.y, 0.5f * (b.min.z + b.max.z))) });
+        }
+        std::sort(tops.begin(), tops.end(), [](const auto& x, const auto& y) { return x.first < y.first; });
+        for (size_t i = 0; i < tops.size() && i < 40; ++i) n.probes.push_back(tops[i].second);
         out.push_back(std::move(n));
     }
 }

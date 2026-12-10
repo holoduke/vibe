@@ -704,8 +704,11 @@ bool World::nav_site(const std::string& nav_file, bool on) {
         if (source_.sites[i].first == nav_file) { if (on) d_->nav_zones |= 1ull << i; else d_->nav_zones &= ~(1ull << i); return true; }
     return false;
 }
-World::NavCount World::nav_count() const {
+World::NavCount World::nav_count() {
     NavCount n = d_->nav_n; n.walking = 0;
+    n.crowd = d_->crowd_n; n.crowd_calls = d_->crowd_calls;
+    n.crowd_us = d_->crowd_steps ? float(d_->crowd_ns / 1000.0 / d_->crowd_steps) : 0.0f;
+    d_->crowd_ns = 0.0; d_->crowd_steps = 0; d_->crowd_calls = 0;
     for (const Agent& a : d_->agents) n.walking += a.kind == Kind::Person && !a.nav_pts.empty();
     return n;
 }

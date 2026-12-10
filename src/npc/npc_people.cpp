@@ -1,6 +1,10 @@
 // npc_people.cpp - The NPC engine's people: plans and errands, the added sites' life, walking, the bus riders, the hikers.
 // (World::Impl's functions of this subject; the struct, its state and the map of the files: npc/npc_impl.h.)
 #include "npc/npc_impl.h"
+#include "npc/avoid.h"
+
+#include <algorithm>
+#include <chrono>
 
 #include <cstdlib>
 
@@ -580,7 +584,7 @@ float World::Impl::car_gap(const Agent& car, glm::vec2 p, glm::vec2& out) const 
     out = f * (lz < 0.0f ? -1.0f : 1.0f); return -pz;
 }
 
-glm::vec2 World::Impl::steer_clear(const Agent& a, glm::vec2 want) const {
+glm::vec2 World::Impl::steer_clear(const Agent& a, glm::vec2 want, bool people) const {
     const int me = int(&a - agents.data());
     const glm::vec2 p(a.pos.x, a.pos.z), mine_right(-want.y, want.x);
     glm::vec2 push(0.0f);
@@ -588,7 +592,7 @@ glm::vec2 World::Impl::steer_clear(const Agent& a, glm::vec2 want) const {
         const Agent& o = agents[i];
         if (int(i) == me) continue;
         if (o.kind == Kind::Person) {
-            if (o.hidden) continue;
+            if (o.hidden || !people) continue;      // (one of the crowd's: avoid_velocity has the people)
             const glm::vec2 d(p.x - o.pos.x, p.y - o.pos.z);
             const float dist = glm::length(d), R = 1.25f;
             if (dist >= R || dist < 1e-3f) continue;
@@ -652,12 +656,21 @@ void World::Impl::walk_toward(Agent& a, glm::vec3 target, float dt, bool& arrive
     //  seconds without coming nearer, this is as near as it gets.)
     if (dist < a.stall_d - 0.03f) { a.stall_d = dist; a.stall_t = 0.0f; }
     else if ((a.stall_t += dt) > 4.0f) { arrived = true; a.stall_t = 0.0f; a.stall_d = 1e9f; a.walk_v = 0.0f; a.speed = 0.0f; return; }
-    const glm::vec2 want = steer_clear(a, d / dist);
+    glm::vec2 want = steer_clear(a, d / dist, !a.crowd);
+    float v_cap = 1e9f;
+    if (a.crowd && dist > 0.45f) {                         // (one of the crowd: his velocity among the people round him - npc/avoid.h)
+        const float vp = run > 0.0f ? run : kWalk * kPace[a.look % 8];
+        const glm::vec2 v = crowd_avoid(a, want * vp, vp * 1.15f);
+        const float lv = glm::length(v);
+        if (lv > 0.05f) want = v / lv;
+        v_cap = lv;
+    }
     const float err = wrap_pi(yaw_of(want) - a.yaw);
     a.yaw = wrap_pi(a.yaw + std::clamp(err * 5.0f, -3.0f, 3.0f) * dt);
     // (everybody has a pace of his own: npc.h kPace - the renderer plays the walk that goes with it)
     float v = (run > 0.0f ? run : kWalk * kPace[a.look % 8]) * std::clamp(1.0f - (std::abs(err) - 0.25f) / 1.1f, 0.10f, 1.0f);
     if (stop_there) v = std::min(v, 0.22f + dist * 1.7f);
+    v = std::min(v, v_cap + 0.05f);
     a.walk_v += std::clamp(v - a.walk_v, -3.0f * dt, (run > 0.0f ? 5.0f : 2.2f) * dt);
     // (the last steps: straight to the place - it need not circle it)
     const glm::vec2 dir = dist < 0.45f ? d / dist : glm::vec2(std::sin(a.yaw), -std::cos(a.yaw));
@@ -1312,6 +1325,10 @@ bool World::Impl::nav_walk(Agent& a, Task& t, float dt) {
         a.nav_req = 0;
         if (pts.size() < 2) { ++nav_n.no_way; t.step = 9; return false; }
         ++nav_n.paths;
+        // (a path that ends short of the place - the sea for a swimmer, a seat inside a booth: the last steps straight, as the graph went)
+        glm::vec3 to = nodes[size_t(t.a)].p;
+        if (a.tasks.size() >= 2 && a.tasks[a.tasks.size() - 2].type == GoPoint) to = a.tasks[a.tasks.size() - 2].p;
+        if (glm::length(glm::vec2(pts.back().x - to.x, pts.back().z - to.z)) > 0.6f) pts.push_back(to);
         a.nav_pts = std::move(pts); a.nav_i = 1; a.nav_stuck = 0.0f; a.nav_best = 1e9f;
         t.step = 2;
     }
@@ -1328,5 +1345,52 @@ bool World::Impl::nav_walk(Agent& a, Task& t, float dt) {
     else if (a.nav_stuck > 4.0f) { t.step = 0; a.nav_pts.clear(); }        // (held up four seconds: a new way from here)
     if (a.nav_i >= a.nav_pts.size() && t.step == 2) { a.nav_pts.clear(); a.at_node = -1; a.tasks.pop_back(); }
     return true;
+}
+}  // namespace vibe::npc
+
+namespace vibe::npc {
+// CROWD AVOIDANCE (2026-12-10, navigation round 2; npc/avoid.h). THE BUDGET: the kCrowdAgents people nearest to a player
+// (on foot, not sitting, not in a car) pick their velocity among the people round them; everybody else keeps the simple
+// push of steer_clear. Picked again every kCrowdEvery steps; nobody when no player is given (the tests' worlds).
+namespace { constexpr size_t kCrowdAgents = 64; constexpr int kCrowdEvery = 8; constexpr float kCrowdReach = 120.0f; }
+
+void World::Impl::crowd_pick() {
+    if (steps % kCrowdEvery != 0) return;
+    std::vector<std::pair<float, uint32_t>> near;
+    for (size_t i = 0; i < agents.size(); ++i) {
+        Agent& a = agents[i];
+        a.crowd = false;
+        if (a.kind != Kind::Person || a.hidden || a.gone > 0.0f || walkers.empty()) continue;
+        float d = 1e30f;
+        for (const glm::vec3& w : walkers) d = std::min(d, glm::length(glm::vec2(w.x - a.pos.x, w.z - a.pos.z)));
+        if (d < kCrowdReach) near.push_back({ d, uint32_t(i) });
+    }
+    if (near.size() > kCrowdAgents) { std::nth_element(near.begin(), near.begin() + long(kCrowdAgents), near.end()); near.resize(kCrowdAgents); }
+    for (const auto& n : near) agents[n.second].crowd = true;
+    crowd_n = int(near.size());
+}
+
+glm::vec2 World::Impl::crowd_avoid(const Agent& a, glm::vec2 v_des, float v_max) {
+    const auto t0 = std::chrono::steady_clock::now();
+    AvoidNb nb[kAvoidNb]; float nd[kAvoidNb]; int n = 0;
+    const glm::vec2 p(a.pos.x, a.pos.z);
+    for (const Agent& o : agents) {
+        if (&o == &a || o.kind != Kind::Person || o.hidden || o.gone > 0.0f) continue;
+        const glm::vec2 q(o.pos.x, o.pos.z);
+        const float d = glm::length(q - p);
+        if (d > kAvoidRange || std::abs(o.pos.y - a.pos.y) > 1.5f) continue;
+        AvoidNb b;
+        b.p = q; b.r = o.pose == Pose::Sit ? 0.30f : kBody;
+        if (o.pose == Pose::Walk || o.pose == Pose::Run) b.v = glm::vec2(std::sin(o.yaw), -std::cos(o.yaw)) * o.speed;
+        int k = n < kAvoidNb ? n++ : (nd[kAvoidNb - 1] > d ? kAvoidNb - 1 : -1);     // (the nearest kAvoidNb, kept in order)
+        if (k < 0) continue;
+        while (k > 0 && nd[k - 1] > d) { nb[k] = nb[k - 1]; nd[k] = nd[k - 1]; --k; }
+        nb[k] = b; nd[k] = d;
+    }
+    const glm::vec2 v_cur = glm::vec2(std::sin(a.yaw), -std::cos(a.yaw)) * a.walk_v;
+    const glm::vec2 v = avoid_velocity(p, v_cur, v_des, kBody, v_max, nb, n);
+    crowd_ns += double(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
+    ++crowd_calls;
+    return v;
 }
 }  // namespace vibe::npc

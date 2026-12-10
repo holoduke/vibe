@@ -19,6 +19,8 @@
 #include "engine/vk_engine/internal.h"
 #include "engine/vk_engine/state/multiplayer.h"
 #include "engine/vk_engine/state/jeep.h"
+#include "engine/vk_engine/server_world.h"
+#include "nav/nav_doors.h"
 #include "engine/vk_engine/people/nav_simple.h"
 #include "engine/globe.h"
 #include "engine/log.h"
@@ -34,6 +36,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
+#include <cstring>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -68,6 +71,9 @@ struct NavGlue {
     uint32_t chart = 0xFFFFFFFFu;
     std::unordered_map<std::string, glm::mat4> pkgs;      // the packages given, and the frame they were given with
     float pkg_t = 0.0f, obs_t = 0.0f, stat_t = 0.0f;
+    std::unordered_map<std::string, int> lined;           // (the bakes' line-up check: tries so far; -1 done)
+    std::unordered_map<int64_t, uint8_t> seen;            // (the debug view's depth test: a point's ray from the eye - 1 clear, 2 hidden)
+    glm::vec3 seen_eye{1e9f};
     bool npc_wired = false;
     npc::World* npc_was = nullptr;
     // what it costs the game thread
@@ -207,6 +213,28 @@ void VulkanEngine::nav_tick(float dt) {
             if (o.hole) continue;
             obs.push_back({ (i < own ? 100000u : 200000u) + o.id + uint32_t(i) * 7919u, o.pos + glm::vec3(0.0f, 0.3f, 0.0f), o.yaw, glm::vec3(o.half_w, 1.0f, o.half_l), glm::length(o.vel) > 0.5f });
         }
+        // DOORS (round 2): a building's door that stands shut blocks - unless people open it as they come (automatic, or the
+        // NPC world's: npc/door.h) and it is not locked; an open one does not. A car's front door that stands open blocks
+        // beside the car (its leaf, a metre long). Within 150 m of the player; the thread keeps the nearest.
+        {
+            const server::World& SW = srv_world();
+            for (size_t k = 0; k < SW.doors.size(); ++k) {
+                if (!nav::door_blocks(SW.doors[k].def, SW.doors[k].st) || glm::distance(SW.doors[k].mid, player_.position) > 150.0f) continue;
+                obs.push_back(nav::door_obstacle(SW.doors[k].def, 0x50000000u + uint32_t(k)));
+            }
+            for (size_t i = 0; i < jeep_all_.size(); ++i) {
+                const JeepState& J = *jeep_all_[i];
+                if (!J.loaded || !J.posed) continue;
+                for (int k = 0; k < 2; ++k) {
+                    if (J.door[k] < 0.3f || J.n_door[k] == 0) continue;
+                    const float a = J.door[k] * J.door_open_rad, sx = J.door_hinge[k].x < 0.0f ? -1.0f : 1.0f;
+                    const glm::vec3 leaf(sx * std::sin(a), 0.0f, std::cos(a));                 // (the car's frame: shut, the leaf runs back, +z)
+                    const glm::vec3 mid = glm::vec3(J.st.body * glm::vec4(J.door_hinge[k] + leaf * 0.5f, 1.0f));
+                    const glm::vec3 w = glm::vec3(J.st.body * glm::vec4(leaf, 0.0f));
+                    obs.push_back({ 0x60000000u + uint32_t(i * 2 + size_t(k)), mid, std::atan2(w.x, -w.z), glm::vec3(0.15f, 0.8f, 0.5f), false });
+                }
+            }
+        }
         // the packages' parked cars (their bakes have none)
         uint32_t k = 0;
         std::vector<PkgNav> pn;
@@ -233,16 +261,45 @@ void VulkanEngine::nav_tick(float dt) {
         }
         for (const auto& kv : G.pkgs) if (!now.count(kv.first)) W.remove_package(kv.first);
         G.pkgs.swap(now);
+        // THE BAKES' LINE-UP CHECK (round 2): once a package's mesh is in, the tops of its widest colliders (where the game put
+        // them in the chart) are looked for on its mesh (carried by its frame): a bake that lines up has most of them.
+        bool want = false;
+        for (const auto& kv : G.pkgs) want = want || G.lined[kv.first] >= 0;
+        if (want) {
+            std::vector<PkgNav> pp;
+            pkg_nav_list(pp, true);
+            for (const PkgNav& p : pp) {
+                int& tries = G.lined[p.id];
+                if (tries < 0) continue;
+                int on = 0, asked = 0; double dy = 0.0;
+                for (const glm::vec3& q : p.probes) {
+                    glm::vec3 m;
+                    ++asked;
+                    if (W.nearest_on_package(p.id, q + glm::vec3(0.0f, 0.1f, 0.0f), m, 0.8f) && std::abs(m.y - q.y) < 0.5f) { ++on; dy += double(m.y - q.y); }
+                }
+                if (on == 0 && ++tries < 15) continue;              // (its mesh not in yet: again in a second)
+                tries = -1;
+                log::infof("[nav] the package %s's bake lines up: %d of %d floors on its mesh (%.2f m above them on the mean)%s", p.id.c_str(), on, asked, on ? dy / on : 0.0,
+                           asked && on * 2 < asked ? " - FEW: is its frame right, or its bake old?" : "");
+            }
+        }
     }
 
-    // ---- the NPC world's walkers: the shopping centre's people walk by the navmesh
+    // ---- the NPC world's walkers: the people of every site walk by the navmesh where it is (round 2: not only the mall's)
     if (npc_.get() != G.npc_was) { G.npc_was = npc_.get(); G.npc_wired = false; }
     if (npc_ && !G.npc_wired && !npc_->replica()) {
         G.npc_wired = true;
         npc_->set_nav(&G.strict);
-        const std::string mall = res::resolve("pkg:mall/mall.nav");
-        const bool ok = !mall.empty() && npc_->nav_site(mall);
-        log::infof("[nav] the shopping centre's people walk by the navmesh: %s", ok ? "yes" : "no (its site is not in the NPC world)");
+        // (the site files as npc_world.cpp gave them to add_site / load_site)
+        static const char* kSiteNavs[] = { "assets/gasstation/gasstation.nav", "assets/places/beach/beach.nav", "assets/office/office.nav", "assets/rocket/site.nav",
+            "assets/rocket/gate.nav", "assets/places/airfield/airfield.nav", "assets/places/quarry/quarry.nav", "assets/places/works_depot/depot.nav",
+            "assets/places/shoreside/shoreside.nav", "assets/places/power_station/station.nav", "pkg:spotting/spotting.nav", "pkg:mall/mall.nav" };
+        std::string on;
+        for (const char* s : kSiteNavs) {
+            const std::string f = std::strncmp(s, "pkg:", 4) == 0 ? res::resolve(s) : std::string(s);
+            if (!f.empty() && npc_->nav_site(f)) on += std::string(on.empty() ? "" : ", ") + s;
+        }
+        log::infof("[nav] the people of these sites walk by the navmesh: %s", on.empty() ? "none (no site in the NPC world)" : on.c_str());
     }
 
     // ---- the debug view, the log, the costs
@@ -260,10 +317,10 @@ void VulkanEngine::nav_tick(float dt) {
             npc::World::NavCount nc;
             if (npc_) nc = npc_->nav_count();
             log::infof("[nav] game thread %.3f ms a frame (worst %.3f); nav thread busy %.1f %%; world tiles %d (built %d, %.1f ms mean, %.1f worst), packages %d (%d tiles), "
-                       "obstacles %d, paths %d (%.0f us mean, %d without a mesh, %d partial), %.1f MB; colliders looked at %zu; NPC walks by the mesh %d (no way %d, late %d, walking now %d)",
+                       "obstacles %d, paths %d (%.0f us mean, %d without a mesh, %d partial), %.1f MB; colliders looked at %zu; NPC walks by the mesh %d (no way %d, late %d, walking now %d); crowd %d walkers, %.1f us a step of the NPC world (%d velocities picked)",
                        G.us_sum / 1000.0 / G.frames, G.us_max / 1000.0, double(s.busy) * 100.0, s.world_tiles, s.tiles_built, double(s.tile_ms_mean), double(s.tile_ms_max),
                        s.package_meshes, s.package_tiles, s.obstacles, s.paths, double(s.path_us_mean), s.paths_unmeshed, s.paths_partial, double(s.bytes) / 1048576.0,
-                       G.aabbs_seen, nc.paths, nc.no_way, nc.late, nc.walking);
+                       G.aabbs_seen, nc.paths, nc.no_way, nc.late, nc.walking, nc.crowd, double(nc.crowd_us), nc.crowd_calls);
         }
         G.us_sum = 0.0; G.us_max = 0.0; G.frames = 0;
     }
@@ -284,20 +341,40 @@ void VulkanEngine::nav_debug_draw() {
         out = ImVec2((c.x / c.w * 0.5f + 0.5f) * ds.x, (c.y / c.w * 0.5f + 0.5f) * ds.y);
         return std::abs(c.x / c.w) < 1.5f && std::abs(c.y / c.w) < 1.5f;
     };
+    // DEPTH-TESTED (round 2): a line is drawn when both its ends can be seen from the eye - a ray of the physics' solids from the
+    // eye to each end (cached by the end's place, 25 cm; forgotten when the eye moves half a metre; at most kDbgRays new rays a
+    // frame - an end not asked yet is not drawn). VIBE_NAV_DEBUG=xray: drawn through everything, as before.
+    constexpr int kDbgRays = 2500;
+    static const bool xray = [] { const char* e = std::getenv("VIBE_NAV_DEBUG"); return e && std::strcmp(e, "xray") == 0; }();
+    const glm::vec3 eye = current_frame_view_.eye_pos;
+    if (glm::distance(eye, G.seen_eye) > 0.5f) { G.seen.clear(); G.seen_eye = eye; }
+    int rays = 0;
+    const auto vis = [&](glm::vec3 p) {
+        if (xray || !physics_) return true;
+        const int64_t k = (int64_t(std::lround(p.x * 4.0f)) & 0x1FFFFF) | ((int64_t(std::lround(p.y * 4.0f)) & 0x1FFFFF) << 21) | ((int64_t(std::lround(p.z * 4.0f)) & 0x1FFFFF) << 42);
+        if (const auto it = G.seen.find(k); it != G.seen.end()) return it->second == 1;
+        if (rays >= kDbgRays) return false;
+        ++rays;
+        const glm::vec3 q = p + glm::vec3(0.0f, 0.3f, 0.0f), d = q - eye;
+        const float l = glm::length(d);
+        const bool clear = l < 0.5f || !physics_->raycast_static(eye, d / l, l - 0.35f).hit;
+        G.seen[k] = clear ? 1 : 2;
+        return clear;
+    };
     const glm::vec3 up(0.0f, 0.08f, 0.0f);
     const auto lines = [&](const std::vector<glm::vec3>& L, ImU32 col, float w) {
-        for (size_t i = 0; i + 1 < L.size(); i += 2) { ImVec2 a, b; if (scr(L[i] + up, a) && scr(L[i + 1] + up, b)) dl->AddLine(a, b, col, w); }
+        for (size_t i = 0; i + 1 < L.size(); i += 2) { ImVec2 a, b; if (vis(L[i]) && vis(L[i + 1]) && scr(L[i] + up, a) && scr(L[i + 1] + up, b)) dl->AddLine(a, b, col, w); }
     };
     lines(v.inner, IM_COL32(60, 200, 255, 70), 1.0f);
     lines(v.border, IM_COL32(255, 220, 40, 220), 2.0f);
     for (const npc::CoverPoint& c : v.cover) {
         ImVec2 a, b;
-        if (!scr(c.pos + glm::vec3(0.0f, 0.15f, 0.0f), a) || !scr(c.pos + glm::vec3(0.0f, 0.15f, 0.0f) + c.normal * 0.5f, b)) continue;
+        if (!vis(c.pos) || !scr(c.pos + glm::vec3(0.0f, 0.15f, 0.0f), a) || !scr(c.pos + glm::vec3(0.0f, 0.15f, 0.0f) + c.normal * 0.5f, b)) continue;
         const ImU32 col = c.low ? IM_COL32(60, 255, 90, 230) : IM_COL32(70, 120, 255, 230);
         dl->AddCircleFilled(a, 3.5f, col); dl->AddLine(a, b, col, 1.5f);
     }
     for (const auto& p : v.paths)
-        for (size_t i = 0; i + 1 < p.size(); ++i) { ImVec2 a, b; if (scr(p[i] + glm::vec3(0.0f, 0.25f, 0.0f), a) && scr(p[i + 1] + glm::vec3(0.0f, 0.25f, 0.0f), b)) dl->AddLine(a, b, IM_COL32(255, 60, 230, 230), 2.5f); }
+        for (size_t i = 0; i + 1 < p.size(); ++i) { ImVec2 a, b; if (vis(p[i]) && vis(p[i + 1]) && scr(p[i] + glm::vec3(0.0f, 0.25f, 0.0f), a) && scr(p[i + 1] + glm::vec3(0.0f, 0.25f, 0.0f), b)) dl->AddLine(a, b, IM_COL32(255, 60, 230, 230), 2.5f); }
     for (const nav::Obstacle& o : v.obstacles) {
         const glm::vec3 f(std::sin(o.yaw), 0.0f, -std::cos(o.yaw)), r(std::cos(o.yaw), 0.0f, std::sin(o.yaw));
         const glm::vec3 base(o.pos.x, o.pos.y - o.half.y + 0.1f, o.pos.z);

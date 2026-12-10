@@ -12,9 +12,11 @@
 
 #include "nav/nav_build.h"
 #include "nav/nav_crowd.h"
+#include "nav/nav_doors.h"
 #include "nav/nav_file.h"
 #include "nav/nav_mesh.h"
 #include "nav/nav_world.h"
+#include "npc/avoid.h"
 
 using namespace vibe;
 using namespace vibe::nav;
@@ -214,4 +216,126 @@ TEST_CASE("nav: the thread builds the tiles round a player, answers paths, and c
     for (int i = 0; i < 100 && w.stats().world_tiles > 0; ++i) w.wait_idle(20);
     REQUIRE(w.stats().world_tiles == 0);
     w.stop();
+}
+
+// ------------------------------------------------------------------ round 2 (2026-12-10)
+namespace {
+// A NavWorld whose world tiles are built from a level as the game gathers them (until none is wanted).
+void feed_world(NavWorld& w, const std::vector<Box>& lvl) {
+    for (int frame = 0; frame < 400; ++frame) {
+        int tx = 0, tz = 0, n = 0;
+        while (w.tile_wanted(tx, tz)) {
+            TileInput in; in.tx = tx; in.tz = tz;
+            const glm::vec4 r = tile_input_rect(tx, tz);
+            for (const Box& b : lvl) if (b.hi.x >= r.x && b.lo.x <= r.z && b.hi.z >= r.y && b.lo.z <= r.w) in.boxes.push_back(b);
+            w.give_tile(std::move(in));
+            ++n;
+        }
+        w.wait_idle(100);
+        if (n == 0 && w.stats().world_tiles > 0) break;               // (nothing more wanted: tile_wanted said no this round)
+    }
+    REQUIRE(w.wait_idle());
+}
+}  // namespace
+
+TEST_CASE("nav: a shut door closes its doorway, an open one does not; doors people open never do", "[nav]") {
+    NavMesh m;
+    REQUIRE(m.init(64, 32));
+    REQUIRE(m.add_tile(built(small_level())));
+    // a door 7 m wide in the gap at the wall's end (x 15.2, z 24 .. 31): its leaf runs along +z from the hinge
+    door::Def d; d.hinge = glm::vec3(15.2f, 0.0f, 24.0f); d.yaw = -1.5707963f; d.width = 7.0f; d.height = 2.2f;
+    REQUIRE(glm::distance(door::doorway(d), glm::vec3(15.2f, 0.0f, 27.5f)) < 1e-3f);
+    door::State shut, open; open.open = 1.0f;
+    REQUIRE(door_blocks(d, shut));
+    REQUIRE_FALSE(door_blocks(d, open));
+    const Obstacle o = door_obstacle(d, 1);
+    const uint32_t ref = m.add_box(o.pos, o.half, o.yaw);
+    REQUIRE(ref != 0);
+    while (!m.update(50.0f)) {}
+    const glm::vec3 a(8.0f, 0.0f, 28.0f), b(24.0f, 0.0f, 28.0f);
+    std::vector<glm::vec3> p;
+    REQUIRE(m.find_path(a, b, p) != PathStatus::Ok);              // (shut: no way through)
+    REQUIRE(m.remove_obstacle(ref));
+    while (!m.update(50.0f)) {}
+    REQUIRE(m.find_path(a, b, p) == PathStatus::Ok);              // (open)
+    door::Def autom = d; autom.flags = door::kAuto;
+    REQUIRE_FALSE(door_blocks(autom, shut));
+    autom.flags = door::kNpcOpens | door::kLocked;
+    REQUIRE(door_blocks(autom, open));                             // (locked: always)
+}
+
+TEST_CASE("nav: a walker crosses a package's edge on one path, and a package's islands are joined by the world's mesh", "[nav]") {
+    // the package: two decks 0.3 m high on the floor, 3 m apart (a bar's decks on the sand); its bake has only them
+    const std::vector<Box> decks = { { glm::vec3(20.0f, 0.0f, 25.0f), glm::vec3(23.0f, 0.3f, 29.0f), kAreaPaved },
+                                     { glm::vec3(26.0f, 0.0f, 25.0f), glm::vec3(29.0f, 0.3f, 29.0f), kAreaPaved } };
+    const std::string file = "build_nav_test_decks.navtiles";
+    REQUIRE(write_baked(file, bake_boxes(decks)));
+    NavWorld w;
+    w.start();
+    w.add_package("decks", file, glm::dmat4(1.0));
+    // the world's tiles have the level and the decks (the game gathers the packages' colliders too)
+    std::vector<Box> lvl = small_level();
+    lvl.insert(lvl.end(), decks.begin(), decks.end());
+    w.set_centres({ glm::vec3(16.0f, 0.0f, 16.0f) }, 20.0f, 60.0f);
+    feed_world(w, lvl);
+    const auto ask = [&](glm::vec3 a, glm::vec3 b) {
+        const uint32_t id = w.request_path_strict(a, b, 0.35f);
+        REQUIRE(w.wait_idle());
+        std::vector<glm::vec3> p;
+        REQUIRE(w.path_ready(id, p));
+        return p;
+    };
+    // from the floor west of the wall onto a deck: round the wall, up onto the deck, no gap in it
+    const glm::vec3 deck_a(21.5f, 0.3f, 27.0f), deck_b(27.5f, 0.3f, 27.0f);
+    std::vector<glm::vec3> p = ask(glm::vec3(8.0f, 0.0f, 28.0f), deck_a);
+    REQUIRE(p.size() >= 2);
+    REQUIRE(glm::distance(p.back(), deck_a) < 0.5f);
+    REQUIRE(length(p) < 25.0f);                                    // (14 m straight; round nothing - the gap is open)
+    // deck to deck: the bake has no way (two islands); the world's mesh has
+    p = ask(deck_a, deck_b);
+    REQUIRE(p.size() >= 2);
+    REQUIRE(glm::distance(p.back(), deck_b) < 0.5f);
+    REQUIRE(length(p) < 9.0f);
+    w.stop();
+    std::remove(file.c_str());
+}
+
+TEST_CASE("nav: crowd avoidance - two who meet pass each other, eight who cross a ring all get through", "[nav]") {
+    using npc::AvoidNb;
+    // nobody near: the velocity wanted
+    REQUIRE(glm::distance(npc::avoid_velocity(glm::vec2(0.0f), glm::vec2(0.0f), glm::vec2(1.4f, 0.0f), 0.34f, 1.6f, nullptr, 0), glm::vec2(1.4f, 0.0f)) < 1e-5f);
+    const auto run = [](std::vector<glm::vec2> pos, const std::vector<glm::vec2>& goal, float& closest, int& arrived, double& us) {
+        std::vector<glm::vec2> vel(pos.size(), glm::vec2(0.0f));
+        closest = 1e9f; arrived = 0; us = 0.0; int calls = 0;
+        for (int step = 0; step < 600; ++step) {
+            std::vector<glm::vec2> nv(pos.size());
+            for (size_t i = 0; i < pos.size(); ++i) {
+                const glm::vec2 d = goal[i] - pos[i];
+                const float l = glm::length(d);
+                const glm::vec2 want = l > 0.1f ? d / l * std::min(1.4f, l * 2.0f) : glm::vec2(0.0f);
+                AvoidNb nb[npc::kAvoidNb]; int n = 0;
+                for (size_t j = 0; j < pos.size() && n < npc::kAvoidNb; ++j)
+                    if (j != i && glm::distance(pos[i], pos[j]) < npc::kAvoidRange) nb[n++] = { pos[j], vel[j], 0.34f };
+                const auto t0 = std::chrono::steady_clock::now();
+                nv[i] = npc::avoid_velocity(pos[i], vel[i], want, 0.34f, 1.6f, nb, n);
+                us += std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count(); ++calls;
+            }
+            for (size_t i = 0; i < pos.size(); ++i) { vel[i] += (nv[i] - vel[i]) * 0.5f; pos[i] += vel[i] * 0.05f; }
+            for (size_t i = 0; i < pos.size(); ++i) for (size_t j = i + 1; j < pos.size(); ++j) closest = std::min(closest, glm::distance(pos[i], pos[j]));
+        }
+        for (size_t i = 0; i < pos.size(); ++i) arrived += glm::distance(pos[i], goal[i]) < 0.5f;
+        us /= std::max(calls, 1);
+    };
+    float closest; int arrived; double us;
+    run({ glm::vec2(0.0f, 0.0f), glm::vec2(8.0f, 0.05f) }, { glm::vec2(8.0f, 0.0f), glm::vec2(0.0f, 0.05f) }, closest, arrived, us);
+    INFO("head on: closest " << closest << " m, " << us << " us a velocity");
+    REQUIRE(arrived == 2);
+    REQUIRE(closest > 0.6f);                                       // (two radii: 0.68)
+    std::vector<glm::vec2> pos, goal;
+    for (int k = 0; k < 8; ++k) { const float a = float(k) * 0.785398f; pos.push_back(glm::vec2(std::cos(a), std::sin(a)) * 5.0f); goal.push_back(-pos.back()); }
+    run(pos, goal, closest, arrived, us);
+    INFO("ring of eight: closest " << closest << " m, " << us << " us a velocity");
+    REQUIRE(arrived == 8);
+    REQUIRE(closest > 0.5f);
+    REQUIRE(us < 50.0);
 }

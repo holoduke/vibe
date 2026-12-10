@@ -354,8 +354,10 @@ public:
     void set_nav(class NavQuery* nav);
     bool nav_site(const std::string& nav_file, bool on = true);
     // How many walks went by the navmesh, by the graph after the navmesh gave no way, by the graph after no answer (logs).
-    struct NavCount { int paths = 0, no_way = 0, late = 0, walking = 0; };
-    NavCount nav_count() const;
+    // crowd: how many walk in the crowd now (crowd avoidance: the nearest 64 to a player), crowd_us: what their avoidance cost
+    // a step of the world since the last call (the game thread's microseconds), crowd_calls: velocities picked since then.
+    struct NavCount { int paths = 0, no_way = 0, late = 0, walking = 0, crowd = 0, crowd_calls = 0; float crowd_us = 0.0f; };
+    NavCount nav_count();
     // STRUCK (the authority's): something hit that car - its velocity changes by `dv` (world,
     // m/s) and it turns by `spin` (rad/s). What goes along the car changes its speed, the rest
     // slides it sideways and dies away; after a hard knock its driver stands a few seconds
