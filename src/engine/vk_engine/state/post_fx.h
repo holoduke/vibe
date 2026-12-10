@@ -26,6 +26,7 @@ struct PostFxGpu {
     glm::vec4 fog0, fog1, fog2, fog3;
     glm::mat4 fog_vp;
     glm::vec4 sun_d;
+    glm::vec4 mb_foe;
 };
 static_assert(sizeof(PostFxGpu) % 16 == 0, "std430 vec4 block");
 
@@ -137,6 +138,7 @@ struct VulkanEngine::PostFxState {
     float enclosed = 0.0f;                          // smoothed share of the up-rays that hit within reach
     double last_t = 0.0;
     glm::mat4 prev_rot_vp{ 1.0f };
+    glm::vec3 prev_eye{ 0.0f };                     // (the eye of the frame before: which way it travels - mb_foe)
     bool prev_valid = false;
     int log_every = 0;                              // VIBE_LOG_EXPOSURE
     bool fog_bound = false;                         // the fog volumes are in the scene set (56..59: fx_fog.glsl)

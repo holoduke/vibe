@@ -646,6 +646,21 @@ void VulkanEngine::post_fx_upload(VkCommandBuffer cmd) {
         g.cur_rot_ivp = glm::inverse(rot_vp);
         g.prev_rot_vp = P.prev_valid ? P.prev_rot_vp : rot_vp;
         P.prev_rot_vp = rot_vp;
+        // WHERE THE STILL WORLD STREAMS FROM (2026-12-10, mblur.comp): the image of the eye's own way this frame. A point of
+        // the world that stands still runs along the line through it, and its depth goes as its distance from it - so
+        // the gather can tell whether a streak passes in front of a pixel or behind what is drawn there.
+        {
+            const glm::vec3 eye = current_frame_view_.eye_pos;
+            const glm::vec3 dv = eye - P.prev_eye;
+            const float dl = glm::length(dv);
+            g.mb_foe = glm::vec4(0.5f, 0.5f, 0.0f, 0.0f);
+            if (P.prev_valid && dl > 1e-4f && dl < 50.0f) {      // (a jump - a new chart, a teleport - is no travel)
+                const glm::vec4 e = rot_vp * glm::vec4(dv / dl, 0.0f);
+                if (std::abs(e.w) > 1e-3f * (std::abs(e.x) + std::abs(e.y)) && std::abs(e.w) > 1e-6f)
+                    g.mb_foe = glm::vec4(e.x / e.w * 0.5f + 0.5f, e.y / e.w * 0.5f + 0.5f, 1.0f, 0.0f);
+            }
+            P.prev_eye = eye;
+        }
         P.prev_valid = true;
         g.proj = glm::vec4(vkpipe::std_p32(pj), vkpipe::std_p22(pj), 1.0f / float(render_extent_.width), 1.0f / float(render_extent_.height));
         // Smoke from the fog volume (fx_fog.glsl): what dispatch_fog injects with this frame -

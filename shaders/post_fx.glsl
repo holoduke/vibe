@@ -29,6 +29,7 @@ struct PostFxData {
     vec4 fog3;          // xyz: the camera's forward (this frame)
     mat4 fog_vp;        // that frame's view-projection
     vec4 sun_d;         // xyz: toward the sun (or the moon at night), w: 1 = it is the sun, above the horizon (glare)
+    vec4 mb_foe;        // motion blur: xy the uv the still world streams from (or into) as the eye travels - the image of its way; z: 1 = it travels (mblur.comp)
 };
 
 // AgX look (the reference game): x' = pow(x * mix(g, 1, sat(x^3)), p); then saturation s about
