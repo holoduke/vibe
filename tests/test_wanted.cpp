@@ -6,6 +6,7 @@
 
 #include "game/wanted.h"
 #include "npc/armed.h"
+#include "npc/combat_ai.h"
 
 using namespace vibe;
 namespace wt = vibe::game::wanted;
@@ -196,4 +197,134 @@ TEST_CASE("wanted: a shot at or near the police gives two stars at once, so they
     wt::State k; k.shot(false, true); k.crime(wt::Crime::KillArmed);
     CHECK(k.stars >= 3);
     CHECK(wt::floor_of(wt::Crime::ShotAtArmed) == 2);
+}
+
+// ---- THE FIGHT (npc/combat_ai.h)
+namespace cb = vibe::npc::combat;
+namespace {
+cb::Sense sense(glm::vec3 me, glm::vec3 target, bool sees, bool hostile = true) {
+    cb::Sense s; s.hostile = hostile; s.sees = sees; s.me = me; s.target = target; s.range = ar::kOfficer.range; return s;
+}
+}
+
+TEST_CASE("fight: not hostile, nothing; seen, he asks for cover, runs there and fires from it by turns", "[fight]") {
+    cb::Brain b;
+    const glm::vec3 me(0.0f), foe(0.0f, 0.0f, -30.0f);
+    CHECK_FALSE(b.tick(sense(me, foe, true, false), 0.1f).fight);
+    cb::Order o = b.tick(sense(me, foe, true), 0.1f);
+    CHECK(o.fight);
+    CHECK(o.want_cover);
+    CHECK_FALSE(o.move);
+    npc::CoverPoint c; c.pos = glm::vec3(4.0f, 0.0f, -3.0f); c.normal = glm::vec3(0.0f, 0.0f, -1.0f); c.low = true;
+    b.cover(&c);
+    o = b.tick(sense(me, foe, true), 0.0f);
+    CHECK(o.st == cb::State::TakeCover);
+    CHECK(o.move);
+    CHECK(o.speed == cb::kRunV);
+    CHECK_FALSE(o.may_fire);                                     // (no shots on the run)
+    CHECK(glm::distance(o.go, c.pos) < 1e-3f);
+    // there: down first, then up and firing, by turns
+    o = b.tick(sense(c.pos, foe, true), 0.1f);
+    CHECK(o.st == cb::State::Fire);
+    CHECK_FALSE(o.move);
+    int up = 0, down = 0, crouched = 0;
+    for (int i = 0; i < 80; ++i) {
+        o = b.tick(sense(c.pos, foe, true), 0.1f);
+        REQUIRE(o.st == cb::State::Fire);
+        (o.may_fire ? up : down) += 1;
+        crouched += o.crouch ? 1 : 0;
+        CHECK(!(o.may_fire && o.crouch));
+    }
+    CHECK(up > 10);
+    CHECK(down > 10);
+    CHECK(crouched == down);                                     // (a low cover: down is crouched)
+}
+
+TEST_CASE("fight: no cover - he fights where he stands", "[fight]") {
+    cb::Brain b;
+    const glm::vec3 me(0.0f), foe(0.0f, 0.0f, -30.0f);
+    cb::Order o = b.tick(sense(me, foe, true), 0.1f);
+    REQUIRE(o.want_cover);
+    b.cover(nullptr);
+    o = b.tick(sense(me, foe, true), 0.0f);
+    CHECK(o.st == cb::State::Fire);
+    CHECK(o.may_fire);
+    CHECK_FALSE(o.crouch);
+}
+
+TEST_CASE("fight: lost - he chases to where he saw him, searches, gives up", "[fight]") {
+    cb::Brain b;
+    glm::vec3 me(0.0f);
+    const glm::vec3 foe(0.0f, 0.0f, -30.0f);
+    b.tick(sense(me, foe, true), 0.1f);
+    b.cover(nullptr);
+    b.tick(sense(me, foe, true), 0.0f);
+    cb::Order o;
+    for (int i = 0; i < 40; ++i) o = b.tick(sense(me, glm::vec3(100.0f), false), 0.1f);
+    CHECK(o.st == cb::State::Chase);
+    CHECK(o.move);
+    CHECK(glm::distance(o.go, foe) < 1e-3f);                    // (where he last saw him, not where he is now)
+    me = foe;
+    o = b.tick(sense(me, glm::vec3(100.0f), false), 0.1f);
+    CHECK(o.st == cb::State::Search);
+    CHECK(o.speed == cb::kWalkV);
+    for (int i = 0; i < int(cb::kSearchS / 0.1f) + 5; ++i) o = b.tick(sense(me, glm::vec3(100.0f), false), 0.1f);
+    CHECK(o.st == cb::State::Idle);
+    CHECK_FALSE(o.fight);
+}
+
+TEST_CASE("fight: gunfire heard - he goes to where it came from", "[fight]") {
+    cb::Brain b;
+    cb::Sense s = sense(glm::vec3(0.0f), glm::vec3(0.0f), false);
+    s.heard = true; s.heard_at = glm::vec3(20.0f, 0.0f, 0.0f);
+    const cb::Order o = b.tick(s, 0.1f);
+    CHECK(o.st == cb::State::Chase);
+    CHECK(glm::distance(o.go, s.heard_at) < 1e-3f);
+}
+
+TEST_CASE("fight: under fire he stays down longer and aims worse; flanked he moves", "[fight]") {
+    const glm::vec3 foe(0.0f, 0.0f, -30.0f);
+    npc::CoverPoint c; c.pos = glm::vec3(0.0f); c.normal = glm::vec3(0.0f, 0.0f, -1.0f); c.low = true;
+    auto up_share = [&](bool fire_on_him, float& aim) {
+        cb::Brain b;
+        b.tick(sense(c.pos, foe, true), 0.1f); b.cover(&c); b.tick(sense(c.pos, foe, true), 0.0f);
+        int up = 0; aim = 1.0f;
+        for (int i = 0; i < 300; ++i) {
+            if (fire_on_him && i % 5 == 0) b.shot_near();
+            const cb::Order o = b.tick(sense(c.pos, foe, true), 0.05f);
+            up += o.may_fire ? 1 : 0; aim = std::min(aim, o.aim_k);
+            if (o.st != cb::State::Fire) break;
+        }
+        return up;
+    };
+    float aim_calm = 0.0f, aim_pinned = 0.0f;
+    const int calm = up_share(false, aim_calm), pinned = up_share(true, aim_pinned);
+    CHECK(pinned < calm / 2);
+    CHECK(aim_calm == 1.0f);
+    CHECK(aim_pinned < 0.7f);
+    // flanked: his cover no longer between them - another one, not this
+    cb::Brain b;
+    b.tick(sense(c.pos, foe, true), 0.1f); b.cover(&c); b.tick(sense(c.pos, foe, true), 0.0f);
+    cb::Sense s = sense(c.pos, foe, true); s.covered = false;
+    const cb::Order o = b.tick(s, 0.1f);
+    CHECK(o.st == cb::State::Reposition);
+    CHECK(o.want_cover);
+    REQUIRE(b.avoid() != nullptr);
+    CHECK(cb::cover_score(c, c.pos, foe, 55.0f, false, b.avoid()) == cb::kNoCover);
+}
+
+TEST_CASE("fight: a cover must face the threat; near beats far; a flank goes round", "[fight]") {
+    const glm::vec3 me(0.0f), foe(0.0f, 0.0f, -30.0f);
+    npc::CoverPoint good; good.pos = glm::vec3(2.0f, 0.0f, -1.0f); good.normal = glm::vec3(0.0f, 0.0f, -1.0f);
+    npc::CoverPoint away = good; away.normal = glm::vec3(0.0f, 0.0f, 1.0f);
+    npc::CoverPoint far = good; far.pos = glm::vec3(18.0f, 0.0f, 2.0f);
+    CHECK(cb::cover_score(away, me, foe, 55.0f, false) == cb::kNoCover);
+    CHECK(cb::cover_score(good, me, foe, 55.0f, false) > cb::cover_score(far, me, foe, 55.0f, false));
+    npc::CoverPoint side; side.pos = glm::vec3(12.0f, 0.0f, -18.0f); side.normal = glm::normalize(glm::vec3(-12.0f, 0.0f, -12.0f));
+    const std::vector<npc::CoverPoint> cs = { good, away, side };
+    CHECK(cb::pick_cover(cs, me, foe, 55.0f, false) == 0);
+    CHECK(cb::pick_cover(cs, me, foe, 55.0f, true) == 2);
+    CHECK(cb::pick_cover({ away }, me, foe, 55.0f, false) == -1);
+    npc::CoverPoint at_him = good; at_him.pos = foe + glm::vec3(0.0f, 0.0f, 3.0f);
+    CHECK(cb::cover_score(at_him, me, foe, 55.0f, false) == cb::kNoCover);      // (too near the threat)
 }

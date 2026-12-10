@@ -10639,10 +10639,18 @@ The owner: "shooting someone gives 3 stars; police hunt you; armed military pers
   is an `Event::Hit` to him with from = himself (as a shark's bite): his machine hurts him and, dead, sends Death - the
   host clears his stars from that. A client's crimes reach the host as before (NpcHit, Fire). The headless server
   (`tools/server`) has no wanted system: its NPCs never fire.
+- **THE FIGHT** (2026-12-10, `npc/combat_ai.h`, tests `[fight]`; the owner: "run after you, and take cover with proper AI"):
+  each armed person's `Brain` - IDLE, TAKE COVER, FIRE (down / up by turns from cover; suppressed by the player's shots
+  passing within 3 m: down longer, aim x (1 - 0.6 suppress)), REPOSITION (flanked, or 9-13 s in one cover; 35 % a flank),
+  CHASE (to where he last saw or heard him), SEARCH (20 s round there, then he gives up). Paths and cover through
+  `npc/nav_query.h NavQuery` (request_path / path_ready - async-shaped -, raycast_walkable, line_clear, cover_candidates);
+  today `vk_engine/people/nav_simple.h` (straight lines with one detour, collider rays, standing cars) until a navmesh
+  takes its place behind the same interface. `npc::World::fight` (new) moves him (crouched = `Mood::Hide`); let go he walks
+  back to where it took him from (an officer: his car's call has him). NPC bullets draw a warm tracer (`Projectile::rifle`;
+  the player's MR-7 too - before, every streak was the laser's magenta) and a muzzle flash (`wanted_flashes`, fx.cpp).
 - **Hooks**: `VIBE_LOG_WANTED=1`, `VIBE_TEST_WANTED=<frame>,<stars>`, `VIBE_TEST_WANTED_GO=<frame>,<x>,<z>,<yaw>`,
   `VIBE_WANTED_SHOTS=<frame>,...` (+ `VIBE_WANTED_LOOK=1`), `VIBE_WANTED_GOD=1`, `VIBE_NO_WANTED=1` (docs/HOOKS.md).
-- **Open**: a police car does not leave the road to follow a player into the open - its officer runs the rest; no cover
-  rules (they stand and fire); the arrest has no animation (the stars go, the fine is paid); added police cars stay in the
+- **Open**: a police car does not leave the road to follow a player into the open - its officer runs the rest; no navmesh yet (nav_simple.h: a straight line and one detour); the arrest has no animation (the stars go, the fine is paid); added police cars stay in the
   traffic after the hunt.
 
 ## Polish round: summer snow beyond home, the ground's leftovers, the castle car park's hump, the mall's slats and night floor (2026-12-10, agent "polish")

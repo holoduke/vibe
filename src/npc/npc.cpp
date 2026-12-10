@@ -666,6 +666,26 @@ bool World::hold(int id, bool on, glm::vec3 face) {
     return true;
 }
 
+bool World::fight(int id, bool on, glm::vec3 to, float speed, bool crouch, glm::vec3 face) {
+    Impl& w = *d_;
+    if (w.is_replica || id < 0 || size_t(id) >= w.agents.size()) return false;
+    Agent& a = w.agents[size_t(id)];
+    if (a.kind != Kind::Person || a.hidden || a.gone > 0.0f) return false;
+    if (!on) {
+        if (!a.fight) return true;
+        a.fight = false; a.fight_v = 0.0f;
+        if (a.mood == Mood::Hide) a.mood = Mood::Calm;
+        a.fight_back = a.fight_homed && a.role != Officer;      // (an officer: his car's call has him at once)
+        a.fight_homed = false;
+        return true;
+    }
+    if (!a.fight && !a.fight_back) { a.fight_home = a.pos; a.fight_home_yaw = a.yaw; a.fight_home_style = a.style; a.fight_homed = true; }
+    else if (a.fight_back) a.fight_homed = true;      // (taken again on his way back: home is still where it was)
+    a.fight = true; a.fight_back = false;
+    a.fight_to = to; a.fight_v = std::max(speed, 0.0f); a.fight_crouch = crouch; a.fight_face = face;
+    return true;
+}
+
 bool World::can_take_car(int id) const {
     const Impl& w = *d_;
     // (a commuter's car: its view number from kMaxAgents - npc/commute.h can_take)

@@ -1067,6 +1067,38 @@ void World::Impl::step_hiker(Agent& a, float dt) {
 
 void World::Impl::step_person(Agent& a, float dt) {
     if (a.asleep) return;                  // (of an added site nobody is near: not there)
+    if (a.fight || a.fight_back) {         // (IN A FIGHT - World::fight: where the fight sends him; let go, back to where it took him from)
+        const glm::vec3 to = a.fight ? a.fight_to : a.fight_home;
+        const float v = a.fight ? a.fight_v : 1.3f;
+        const glm::vec2 d(to.x - a.pos.x, to.z - a.pos.z);
+        const float dist = glm::length(d);
+        a.act = 0;
+        if (v > 0.0f && dist > 0.25f) {
+            const glm::vec2 u = d / dist;
+            const float st = std::min(v * dt, dist);
+            glm::vec3 next = a.pos + glm::vec3(u.x, 0.0f, u.y) * st;
+            // (on the open land: its height, no climbing more than a step; on a floor - away from the land's height - level)
+            bool ok = true;
+            if (ground_h) {
+                const float g0 = ground_h(a.pos.x, a.pos.z), g1 = ground_h(next.x, next.z);
+                if (std::abs(g0 - a.pos.y) < 0.5f) { next.y = g1; ok = std::abs(g1 - a.pos.y) <= 1.0f + 0.4f * st; }      // (a step: as an officer's, npc/officer_scene.h kOfficerStep)
+            }
+            if (ok && solid && solid(next, 0.35f)) ok = false;
+            if (ok) { a.pos = next; a.pose = v > 2.2f ? Pose::Run : Pose::Walk; a.speed = a.walk_v = v; a.yaw = yaw_of(u); }
+            else { a.pose = Pose::Stand; a.speed = a.walk_v = 0.0f; if (!a.fight) { a.fight_back = false; a.style = a.fight_home_style; } }      // (on his way back and barred: his day goes on from here)
+        } else {
+            a.pose = Pose::Stand; a.speed = a.walk_v = 0.0f;
+            if (a.fight) {
+                const glm::vec2 f(a.fight_face.x - a.pos.x, a.fight_face.z - a.pos.z);
+                if (glm::dot(f, f) > 0.01f) a.yaw += std::clamp(std::remainder(yaw_of(f) - a.yaw, 6.2831853f), -4.0f * dt, 4.0f * dt);
+            } else { a.yaw = a.fight_home_yaw; a.style = a.fight_home_style; a.fight_back = false; }      // (home: his day goes on)
+        }
+        // (a soldier who stands in the fight holds his rifle at the ready as a guard at his post: the renderer's kStyleGuard)
+        if (a.fight && dress_of(a.look) == Dress::Soldier) a.style = a.pose == Pose::Stand ? kStyleGuard : uint8_t(0);
+        a.mood = a.fight && a.fight_crouch && a.pose == Pose::Stand ? Mood::Hide : Mood::Calm;
+        a.manner = 0;
+        return;
+    }
     if (a.talk_hold) {                     // (TALKING to a player - World::hold: where it is, turned to him at a person's pace; what it was doing waits)
         a.pose = Pose::Stand; a.speed = 0.0f; a.walk_v = 0.0f;
         const glm::vec2 d(a.talk_to.x - a.pos.x, a.talk_to.z - a.pos.z);

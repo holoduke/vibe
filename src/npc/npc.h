@@ -322,6 +322,12 @@ public:
     // turns to `face` (a player's head) and does nothing else until let go (on = false) - then its day goes on from
     // where it stopped. False: not a person of this world.
     bool hold(int id, bool on, glm::vec3 face = glm::vec3(0.0f));
+    // IN A FIGHT (the authority's; 2026-12-10, npc/combat_ai.h, vk_engine/people/wanted_world.cpp): that person is the fight's -
+    // he goes straight to `to` at `speed` m/s (0: stands; over the open land, round nothing solid: what stops him stops him),
+    // crouched (Mood::Hide) or not, turned to `face` while he stands. on = false lets him go: he walks back to where the
+    // fight took him from and his day goes on (a police officer: at once - his car's call has him). False: not a person
+    // on foot of this world.
+    bool fight(int id, bool on, glm::vec3 to = glm::vec3(0.0f), float speed = 0.0f, bool crouch = false, glm::vec3 face = glm::vec3(0.0f));
     // The players on foot (where their feet are; the authority's, given every frame): a car
     // does not drive into them - on the road it brakes in good time and waits while one stands
     // on its lane, on the site it waits as it does for its own people.

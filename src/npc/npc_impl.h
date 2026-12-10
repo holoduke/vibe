@@ -137,6 +137,9 @@ struct Agent {
     float stall_t = 0.0f, stall_d = 1e9f;        // how long it has not come nearer its target, and the nearest it was
     float aside = 0.0f; glm::vec2 aside_dir{0.0f}; float aside_go = 0.0f;   // STEPPING ASIDE for a car that waits for him (step_aside): seconds yet, which way, metres still to go
     bool talk_hold = false; glm::vec3 talk_to{0.0f};   // TALKING to a player (World::hold, 2026-12-07): stands, turned to talk_to; its day waits
+    // IN A FIGHT (World::fight, 2026-12-10): goes to fight_to at fight_v, crouched or not, facing fight_face; let go he walks back
+    // to fight_home (fight_back) and his day goes on
+    bool fight = false, fight_back = false, fight_crouch = false, fight_homed = false; glm::vec3 fight_to{0.0f}, fight_face{0.0f}, fight_home{0.0f}; float fight_v = 0.0f, fight_home_yaw = 0.0f; uint8_t fight_home_style = 0;
     uint8_t act = 0; float act_t = 0.0f; glm::vec3 aim{0.0f};      // an Act in progress (npc.h)
     glm::vec3 from{0.0f}; float settle = 1.0f;   // sitting down: where it stood, and how far down it is (0..1)
     uint8_t b_who = 0; uint16_t b_num = 0; bool b_away = false, b_leave = false;      // THE BEACH: who he is there (beachday::Who) and his number; at home; on his way home
