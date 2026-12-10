@@ -553,7 +553,7 @@ void dl_main() {
     //   7 blotches with hard edges on faces: the sun's ray started 1.5 cm off the DRAWN face and hit
     //     the coarser copy of the body that is traced
     //   8 no light in the eyes out of the sun
-    bool person = material_id == 4 || material_id == 9 || material_id == 10 || material_id == 11;
+    bool person = material_id == 4 || material_id == 9 || material_id == 10 || material_id == 11 || material_id == kPeoplePlain;      // (18: brow and lash cards, teeth - people_gbuf.glsl)
     float people_shade = 1.0;      // (PEOPLE-2: the shade of who stands here, on the floor)
     // (VIBE_PEOPLE_FLAT=1 - scene.people_info.y - people lit as before all of this, to compare and to measure)
     bool pfx = person && scene.people_info.y < 0.5;
@@ -705,7 +705,7 @@ void dl_main() {
     // alpha=1/255 for some interpolated cases), and the lighting block
     // multiplies by zero albedo and emits true black. Treat near-zero
     // albedo as "no real gbuffer write here" and pass scene_color.
-    if (!lv_lit_material(material_id) ||          // (9 hair, 10 an eye, 11 cloth, 17 the mouth's inside: lit here - people.glsl; 12, 13 car paint; 14 a road sign's face)
+    if (!lv_lit_material(material_id) ||          // (9 hair, 10 an eye, 11 cloth, 17 the mouth's inside, 18 brows / lashes / teeth: lit here - people.glsl; 12, 13 car paint; 14 a road sign's face)
         dot(g0.rgb, vec3(1.0)) < 1e-4) {
         // alpha 0 = geometry: carries exact sky COVERAGE through DLSS
         // (sky pixels keep 1, FX multiply it down to transmittance).
@@ -2584,7 +2584,7 @@ void dl_main() {
             float eye_l = max(amb_l, dot(gi_indirect, kYp));
             float c2 = pow(max(dot(reflect(-Vv, N), key), 0.0), 10.0);
             lit += (vec3(c) * (3.0 * eye_l + 0.02) + sky_tint * (c2 * 0.15 * eye_l)) * eye_ao;
-        } else {
+        } else if (material_id != kPeoplePlain) {      // (brow cards and teeth: no edge light, as before they were a person's pixels)
             // PEOPLE-6: THE EDGE. Skin, cloth and hair are lit along their outline by what is behind and
             // above them (the fine hairs and fibres there scatter it forward): the light of the place, and
             // the sun's when it stands behind the figure. It lifts a figure off what is behind it.

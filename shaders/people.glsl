@@ -448,7 +448,7 @@ vec3 people_mh_surface(int region, vec2 uv, int base, inout vec3 N, vec3 pgu, ve
             g_people_T = dot(T, T) > 1e-12 ? normalize(T) : vec3(0.0, -1.0, 0.0);
             return c.r * 2.0 * L1.rgb * inside;
         }
-        g_people_mat = 1;
+        g_people_mat = kPeoplePlain;      // (brow and lash cards: a person's pixel, lit plain - people_gbuf.glsl)
         g_people_rough = 0.65;
         // (2026-12-10, agent "brows": the brows were the hair's colour x 0.6 - but the hair itself is drawn well above its colour
         //  (the strand lobes, people_light.glsl), so mid-brown hair came with near-black brows. A brow is a little darker than
@@ -471,7 +471,7 @@ vec3 people_mh_surface(int region, vec2 uv, int base, inout vec3 N, vec3 pgu, ve
         g_people_T = dot(T, T) > 1e-6 ? normalize(T) : vec3(1.0, 0.0, 0.0);
         return L1.rgb * 0.85;
     }
-    g_people_mat = 1;                          // teeth
+    g_people_mat = kPeoplePlain;               // teeth (a person's pixel, lit plain - people_gbuf.glsl)
     g_people_rough = 0.25;
     // (2026-12-08, agent "nadia": the rig's teeth picture is yellow-green; in a talk's close-up under the bar's warm light
     //  the front teeth read olive - 40 % of its colour taken out)
@@ -604,7 +604,7 @@ vec3 people_surface_base(sampler2D atlas, vec2 vuv, int base, inout vec3 N, vec3
             ca = clamp(t.a * (1.0 + 0.25 * lod), 0.0, 1.0);
         }
         if (ca < mix(0.25, 0.75, k)) discard;
-        g_people_mat = region == 5 ? 9 : 1;
+        g_people_mat = region == 5 ? 9 : kPeoplePlain;
         g_people_rough = region == 5 ? kPeopleHairRough : 0.7;
         // (round two: a card's normal is the head's shell's now - cube_skin.vert PEOPLE2-3. Where the shell faces away from
         //  the eye this is the INSIDE of the hair - the back of a lock over the shoulder, the hair behind the neck: it is
@@ -657,6 +657,7 @@ vec3 people_surface_base(sampler2D atlas, vec2 vuv, int base, inout vec3 N, vec3
         // TEETH, TONGUE, EYELASHES (2026-12-07; the faces' texture, its fourth column - make_people.py FACEX)
         vec4  c = texture(u_albedo[kPeopleFaceSlot], uv);
         vec2  px = vec2(uv.x, 1.0 - uv.y) * kFaceTex;                      // (texels, rows up)
+        g_people_mat = kPeoplePlain;      // (lashes and teeth: a person's pixel, lit plain; the tongue below is skin)
         if (px.x >= 3584.0 && px.y < 1024.0) {
             // the lashes: their coverage dithered as the brows', the hair's colour much deepened
             float k = people_hash(gl_FragCoord.xy + vec2(float(scene.rt_flags.w & 63) * 3.17, 0.0));

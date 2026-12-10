@@ -68,7 +68,7 @@ void main() {
     vec4  world4 = pc.inv_vp * vec4(ndc, dz_buf(z), 1.0);
     vec3  world_pos = world4.xyz / world4.w;
     vec3  N = octa_decode(g1.xy);
-    bool  person = material_id == 4 || material_id == 9 || material_id == 10 || material_id == 11;
+    bool  person = material_id == 4 || material_id == 9 || material_id == 10 || material_id == 11 || material_id == 18;
     bool  pfx = person && scene.people_info.y < 0.5;
     bool  leafy = g1.a > 0.83;
     bool  foliage = leafy || (g1.a > 0.17 && g1.a < 0.5);

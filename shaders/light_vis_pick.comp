@@ -91,7 +91,7 @@ void main() {
             vec3 lc = vl_at(Lr, world_pos, ld, d);
             int lfl = vl_flags(Lr);
             if (dot(lc, lc) > 1e-12 && (lfl & VL_FLAG_SHADOW) != 0) {
-                bool  person = material_id == 4 || material_id == 9 || material_id == 10 || material_id == 11;
+                bool  person = material_id == 4 || material_id == 9 || material_id == 10 || material_id == 11 || material_id == 18;
                 bool  leafy = g1.a > 0.83;
                 bool  foliage = leafy || (g1.a > 0.17 && g1.a < 0.5);
                 DlSurf S = dl_surface(uv, fragc, z, world_pos, N, material_id, foliage, leafy, foliage && !leafy,

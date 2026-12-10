@@ -87,7 +87,7 @@ void main() {
     // another place with every phase of the lattice. People are few pixels; what this costs is in docs/ARCHITECTURE.md.
     {
         int mat = int(g0.a * 255.0 + 0.5);
-        if (mat == 4 || mat == 9 || mat == 10 || mat == 11) {
+        if (mat == 4 || mat == 9 || mat == 10 || mat == 11 || mat == 18) {
             put(set1, px, kNoneA, vec4(0.0), vec4(-1.0, lv_stamp(frame, 15.0), 0.0, 0.0));
             return;
         }

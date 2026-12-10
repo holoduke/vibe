@@ -12104,7 +12104,10 @@ rest: 10 % of the sun on skin of albedo 0.2 comes out near black beside shaded s
   the sky is hidden. By day only (`people_day_k`: at night all of it is off and the numbers are as before). Measured in the
   picture: a face under a parasol x 2.9, the shirt x 2.7. RULE: a new measure of "how enclosed" for people goes through
   `sky_vis` in the bounce loop, not through a second probe. Not done: the same for things (a chair under a parasol keeps the
-  sky-only measure, through the irradiance cache), and the parts of a person drawn as material 1 (brow cards, teeth).
+  sky-only measure, through the irradiance cache). Brow and lash cards and teeth were material 1 and missed all of it; they
+  are material 18 now (`kPeoplePlain`, `people_gbuf.glsl`): a person's pixel for every pass that asks (`deferred_lighting.frag`,
+  `light_vis*.comp`, `rr_guides.comp`), lit as the plain material otherwise - no light under it, no sheen, no edge light.
+  RULE: a new part of a person that is lit plain gets 18, not 1 (1 is not a person's pixel).
 - **Hair** (`people_light.glsl` THE SAME HAIR IN SUN AND SHADE): in shade hair is its colour x the place's light; in the sun
   every term was paler than its colour (white R lobe over half the crown, TT in the colour's square root, scattering in
   colour ^ 0.75). Now TT is the colour per crossing, the scattering the colour itself (`kPeopleHairScatter` 0.6), TRT stays

@@ -9,6 +9,9 @@
 //   material 11 cloth    .b = roughness (the sheen is lit in the deferred pass)
 //   material 17 the mouth's inside .b = its occlusion (the lips' opening lets little in: sun, sky and its
 //                             reflection held back - people.glsl people_in_mouth); its roughness is fixed
+//   material 18 a head's plain parts: brow and lash cards, teeth .b = roughness. Lit as the plain material 1 - no light
+//                             under it, no sheen, no edge light - but counted as a PERSON's pixel (kPeoplePlain; 2026-12-10: as
+//                             material 1 they missed the people's light in shade, PEOPLE-11, and lagged the skin round them)
 // gbuffer1 is A2B10G10R10: the octahedral normal in .xy (10 bits each), .b 10 bits.
 #ifndef VIBE_PEOPLE_GBUF_GLSL
 #define VIBE_PEOPLE_GBUF_GLSL
@@ -16,6 +19,7 @@
 const float kPeopleCorneaRough = 0.035;     // a wet cornea (the eye: material 10)
 const float kPeopleHairRough   = 0.42;      // hair cards and painted hair (material 9)
 const float kPeopleMouthRough  = 0.85;      // the mouth's inside (material 17)
+const int   kPeoplePlain      = 18;        // brow and lash cards, teeth (a person's pixel lit as the plain material)
 
 vec3 people_octa_decode(vec2 e) {           // (deferred_lighting.frag octa_decode, the same steps)
     e = e * 2.0 - 1.0;
