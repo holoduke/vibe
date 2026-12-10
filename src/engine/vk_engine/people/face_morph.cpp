@@ -30,6 +30,7 @@
 #include "engine/vk_engine/state/face_morph.h"
 #include "engine/face_curve.h"
 #include "engine/vk_engine/state/people.h"
+#include "engine/vk_engine/state/tps.h"
 #include "engine/seg_pack.h"
 #include "engine/mesh.h"            // (gpu_async_submit)
 #include "engine/log.h"
@@ -46,6 +47,7 @@
 #endif
 
 void talk_face_add(uint32_t person, float* w);      // (people/talk.cpp)
+bool talk_face_own(float* w);                       // (people/talk.cpp: the local player's own face in a talk)
 
 namespace vibe {
 
@@ -397,10 +399,20 @@ void VulkanEngine::face_morph_dispatch(VkCommandBuffer cmd) {
     FaceMorphState& F = *face_morph_;
     for (auto& s : F.slots) s.gp_w = 0.0f;
     // ---- who: the nearest people drawn with a full-detail head that has shapes
-    struct Cand { float d2; const MpAvatar* a; int head; };
+    struct Cand { float d2; const MpAvatar* a; int head; uint32_t id; };
     Cand cand[48];
     int nc = 0;
     const glm::vec3 eye = current_frame_view_.eye_pos;
+    // THE PLAYER'S OWN HEAD IN A TALK (2026-12-10: he speaks his lines - people/talk.cpp "THE PLAYER SPEAKS"): his body
+    // is drawn whole then (tps.cpp), on a MetaHuman build its head has shapes as any other's - it takes a slot first
+    // (id kOwnFaceId: its avatar has none), whoever else is near.
+    float own_w[kWeights] = {};
+    const bool own = tps_ && tps_->on && tps_->av.drawn && tps_->av.palette >= 0 && ::talk_face_own(own_w);
+    if (own) {
+        const MpAvatar& a = tps_->av;
+        if (const int mh = mh_of_build(int(a.build)); mh >= 0 && people_->mh_ok[mh] && a.mesh_lod >= 0 && a.mesh_lod < FaceMorphState::kMhLevels)
+            if (const int h = FaceMorphState::mh_head_key(mh, a.mesh_lod); F.heads[h].ok) cand[nc++] = { -1.0f, &a, h, kOwnFaceId };
+    }
     for (const MpAvatar& a : npc_bodies_) {
         if (!a.id || !a.drawn || !a.person || a.palette < 0 || nc >= int(std::size(cand))) continue;
         int h = -1;
@@ -414,7 +426,7 @@ void VulkanEngine::face_morph_dispatch(VkCommandBuffer cmd) {
         }
         if (!F.heads[h].ok) continue;
         const glm::vec3 d = a.eye - eye;
-        cand[nc++] = { glm::dot(d, d), &a, h };
+        cand[nc++] = { glm::dot(d, d), &a, h, a.id };
     }
     std::sort(cand, cand + nc, [](const Cand& x, const Cand& y) { return x.d2 < y.d2; });
     nc = std::min(nc, int(FaceMorphState::kSlots));
@@ -424,7 +436,7 @@ void VulkanEngine::face_morph_dispatch(VkCommandBuffer cmd) {
     for (int c = 0; c < nc; ++c) {
         slot_of[c] = -1;
         for (uint32_t s = 0; s < FaceMorphState::kSlots; ++s)
-            if (F.slots[s].id == cand[c].a->id && F.slots[s].head == cand[c].head) { slot_of[c] = int(s); keep[s] = true; }
+            if (F.slots[s].id == cand[c].id && F.slots[s].head == cand[c].head) { slot_of[c] = int(s); keep[s] = true; }
     }
     for (int c = 0; c < nc; ++c) {
         if (slot_of[c] >= 0) continue;
@@ -432,7 +444,8 @@ void VulkanEngine::face_morph_dispatch(VkCommandBuffer cmd) {
             if (!keep[s]) { keep[s] = true; slot_of[c] = int(s); F.slots[s] = FaceMorphState::Slot{}; F.slots[s].id = 0; break; }
     }
     for (uint32_t s = 0; s < FaceMorphState::kSlots; ++s) if (!keep[s]) F.slots[s] = FaceMorphState::Slot{};
-    F.nearest_id = nc > 0 ? cand[0].a->id : 0u;
+    F.nearest_id = 0u;      // (the test hooks' face: the nearest of the NPC world's, not the player's own)
+    for (int c = nc - 1; c >= 0; --c) if (cand[c].id != kOwnFaceId) F.nearest_id = cand[c].id;
 
     // ---- the test hooks' weights for the nearest face
     static const char* kTest = std::getenv("VIBE_FACE_TEST");      // VIBE_FACE_TEST=<face unit|viseme|pose>[:<w>][+...] | cycle[:<frames>] | seq:<frames>:<a>,<b>,...: the nearest shaped face held in that shape (people/face_morph.cpp)
@@ -515,9 +528,11 @@ void VulkanEngine::face_morph_dispatch(VkCommandBuffer cmd) {
         if (s < 0) continue;
         FaceMorphState::Slot& S = F.slots[s];
         const MpAvatar& a = *cand[c].a;
-        const bool fresh = S.id != a.id;
+        const uint32_t fid = cand[c].id;
+        const bool fresh = S.id != fid;
         float w[kWeights] = {};
-        if (test_on && a.id == F.nearest_id) std::memcpy(w, test_w, sizeof(w));
+        if (fid == kOwnFaceId) std::memcpy(w, own_w, sizeof(w));      // (the player's own: his line, blinks - shaped in talk.cpp)
+        else if (test_on && fid == F.nearest_id) std::memcpy(w, test_w, sizeof(w));
         else {
             emotion_weights(a.face, w);
             float t[kWeights] = {};
@@ -530,7 +545,7 @@ void VulkanEngine::face_morph_dispatch(VkCommandBuffer cmd) {
         if (fresh) std::memcpy(S.w_prev, w, sizeof(w));
         else std::memcpy(S.w_prev, S.w, sizeof(w));
         std::memcpy(S.w, w, sizeof(w));
-        S.id = a.id; S.head = cand[c].head;
+        S.id = fid; S.head = cand[c].head;
         const uint32_t region = fslot * FaceMorphState::kSlots + uint32_t(s);
         float* dst = F.w_map + size_t(region) * kWeights * 2;
         std::memcpy(dst, S.w, sizeof(S.w));

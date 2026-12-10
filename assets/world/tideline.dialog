@@ -2,6 +2,8 @@
 # Read by vk_engine/people/talk.cpp (every assets/world/*.dialog); checked by tests/test_dialog.cpp [dialog].
 # The drinks are the menu boards' (tools/beach/make_beach.py THE MENU). Prices come off the player's cash.
 # Her voice: assets/voice/nadia/<node>.ogg, recorded per line; the face's curve beside it (<node>.face) - tools/voice/make_voice.sh.
+# The player speaks too (2026-12-10): under a choice, `line` is what he says and `voice` its recording for the man's
+# body (assets/voice/hero/); the woman's body has the same file names under assets/voice/heroine/.
 
 dialog tideline_bar
 who beach_bartender
@@ -10,14 +12,22 @@ role The Tideline
 start hello
 
 node hello
-  say Hello stranger, how can I help you?
+  say How can I help?
   sound voice/nadia/hello.ogg
   mood happy
   gesture nod
   shot ots
-  choice Nevermind -> bye
-  choice Give me something to drink -> menu
+  choice Drinks -> menu
+    line I could use a drink.
+    voice voice/hero/ask_drinks.ogg
   choice Tell me more about this place -> place
+    line Tell me about this place.
+    voice voice/hero/ask_place.ogg
+  choice Can you give me your number? -> number
+    voice voice/hero/ask_number.ogg
+  choice Nothing, thanks -> bye
+    line That's all. Thanks.
+    voice voice/hero/leave.ogg
 
 node again
   say Anything else I can do for you?
@@ -25,9 +35,17 @@ node again
   mood content
   gesture nod
   shot ots
-  choice Nevermind -> bye
-  choice Give me something to drink -> menu
+  choice Drinks -> menu
+    line I could use a drink.
+    voice voice/hero/ask_drinks.ogg
   choice Tell me more about this place -> place
+    line Tell me about this place.
+    voice voice/hero/ask_place.ogg
+  choice Can you give me your number? -> number
+    voice voice/hero/ask_number.ogg
+  choice Nothing, thanks -> bye
+    line That's all. Thanks.
+    voice voice/hero/leave.ogg
 
 node bye
   say No worries. Enjoy the beach - you know where to find me.
@@ -45,9 +63,17 @@ node menu
   gesture point
   shot close
   choice Salt & Lime | $7 -> salt
+    line Salt and Lime.
+    voice voice/hero/salt.ogg
   choice Shoreside Sling | $8 -> sling
+    line The Sling.
+    voice voice/hero/sling.ogg
   choice Bay Lemonade | $3 -> lemonade
+    line Lemonade.
+    voice voice/hero/lemonade.ogg
   choice Actually, maybe later -> again
+    line Maybe later.
+    voice voice/hero/later.ogg
 
 node salt
   pay 7 else short
@@ -94,7 +120,11 @@ node short
   gesture shrug
   shot close
   choice Bay Lemonade | $3 -> lemonade
+    line Lemonade.
+    voice voice/hero/lemonade.ogg
   choice Never mind -> again
+    line Never mind.
+    voice voice/hero/nevermind.ogg
 
 node broke
   say You're out of cash, friend. They pay well for a win at the dirt track - come back after.
@@ -106,53 +136,63 @@ node broke
 
 # ---- the place
 node place
-  say The Tideline? Best little bar on the coast. We open at half nine and close when the last song ends.
+  say Happy to. What do you want to know?
   sound voice/nadia/place.ogg
+  mood content
+  gesture nod
+  shot ots
+  choice What about the beachfront? -> front
+    voice voice/hero/ask_front.ogg
+  choice What can we do here in the neighbourhood? -> around
+    line What is there to do around here?
+    voice voice/hero/ask_around.ogg
+  choice That's enough for now -> again
+    line Good to know.
+    voice voice/hero/enough.ogg
+
+node front
+  say You're standing on the best part. The bar, the sea right there, lounge music all day - and the boardwalk, if you feel like a stroll.
+  sound voice/nadia/front.ogg
   mood proud
   gesture talk
   shot close
-  next place2
+  choice What can we do here in the neighbourhood? -> around
+    line What is there to do around here?
+    voice voice/hero/ask_around.ogg
+  choice That's enough for now -> again
+    line Good to know.
+    voice voice/hero/enough.ogg
 
-node place2
-  say Up the stairs is Shoreside. One street, two cafes, and everybody knows everybody.
-  sound voice/nadia/place2.ogg
-  mood content
-  gesture point
-  shot ots
-  choice What happens here in the evening? -> party
-  choice Anything to do on the beach? -> beach
-  choice Thanks, that's enough for now -> again
-
-node party
-  say When the sun goes down the lanterns come on, the DJ takes the deck and half the town dances on these boards.
-  sound voice/nadia/party.ogg
+node around
+  say Plenty. There's dirt racing up at the track - and when a rocket goes up from the launch site, the whole beach stops to watch.
+  sound voice/nadia/around.ogg
   mood happy
-  gesture talk
-  shot close
-  next party2
-
-node party2
-  say Come by after eight. The first dance is free - the drinks aren't.
-  sound voice/nadia/party2.ogg
-  mood laughing
-  gesture laugh
-  shot ots
-  choice Anything to do on the beach? -> beach
-  choice I'll keep that in mind -> again
-
-node beach
-  say Volleyball by the dunes, kayaks down by the pier, and the lifeguard is on duty until seven.
-  sound voice/nadia/beach.ogg
-  mood content
   gesture point
   shot close
-  next beach2
+  next around2
 
-node beach2
-  say Swim between the flags, though. The current past the rocks is no joke.
-  sound voice/nadia/beach2.ogg
-  mood worried
+node around2
+  say If you like it quieter, there's the shopping centre - and the old castle by the river.
+  sound voice/nadia/around2.ogg
+  mood content
   gesture talk
   shot ots
-  choice What happens here in the evening? -> party
-  choice I'll keep that in mind -> again
+  choice What about the beachfront? -> front
+    voice voice/hero/ask_front.ogg
+  choice That's enough for now -> again
+    line Good to know.
+    voice voice/hero/enough.ogg
+
+# ---- her number
+node number
+  say My number? You don't waste time, do you. Buy a drink first - then we'll see.
+  sound voice/nadia/number.ogg
+  mood amused
+  gesture laugh
+  shot close
+  choice Then pour me a drink -> menu
+    line Then pour me a drink.
+    voice voice/hero/then_drink.ogg
+  choice Worth a try -> again
+    line Hm. Worth a try.
+    voice voice/hero/worth_try.ogg

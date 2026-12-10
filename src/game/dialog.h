@@ -24,6 +24,12 @@
 //     hold <seconds>             how long the line stays after it is all said (default by its length)
 //     choice <text> [| <note>] -> <node>     an answer the player can give (at most kMaxChoices); the note stands
 //                                at the right of the entry ("$7")
+//       line <text>              (after a choice) what the player SAYS when he takes it - it may be a fuller
+//                                sentence than the menu's entry ("I could use a drink."); none: the entry's text
+//       voice <file>             (after a choice) that line as recorded for the man's body, under assets/
+//                                (voice/hero/ask_drinks.ogg; its face's curve beside it, .face): played from the
+//                                player's mouth with the camera on him. The woman's body has the same name under
+//                                voice/heroine/ (player_voice_file). None: the words only, a short pause
 //     next <node>                where it goes on when there are no choices
 //     pay <n> [else <node>]      the price of what this node gives: taken from the player's cash when the node is
 //                                entered; not enough cash: the dialogue goes to the else node instead (nothing taken)
@@ -57,7 +63,13 @@ inline int mood_index(const std::string& m) {
 enum class Shot : uint8_t { Auto, Close, Ots, Reverse, Two, Wide };
 enum class Gesture : uint8_t { None, Nod, Talk, Shrug, Point, Wave, Laugh };
 
-struct Choice { std::string text, note, next; };
+struct Choice {
+    std::string text, note, next;
+    std::string line;              // what the player says (empty: `text`)
+    std::string voice;             // its recording for the man's body (empty: unvoiced)
+    const std::string& said() const { return line.empty() ? text : line; }
+};
+
 struct Node {
     std::string id, say, mood = "content", sound, next, serve, pay_else;
     Gesture gesture = Gesture::Nod;
@@ -165,6 +177,10 @@ inline bool parse(const std::string& text, std::vector<Dialog>& out, std::string
             if (c.text.empty() || c.next.empty()) return fail("a choice needs a text and a node");
             if (int(n->choices.size()) >= kMaxChoices) return fail("more than " + std::to_string(kMaxChoices) + " choices");
             n->choices.push_back(c);
+        } else if (word(line, "line", r) || word(line, "voice", r)) {
+            if (n->choices.empty()) return fail("'line' / 'voice' come after a choice");
+            if (r.empty()) return fail("an empty 'line' / 'voice'");
+            (line[0] == 'l' ? n->choices.back().line : n->choices.back().voice) = r;
         } else return fail("unknown: '" + line + "'");
     }
     for (size_t i = first; i < out.size(); ++i) {
@@ -350,6 +366,28 @@ inline float line_hold(const Node& n) {
 inline float line_hold(const Node& n, float voice_s) {
     if (voice_s <= 0.0f) return line_hold(n);
     return voice_s + (n.hold >= 0.0f ? n.hold : kVoiceAfter);
+}
+
+// THE PLAYER'S OWN LINE (2026-12-10, the owner: "this time I also want that our player speaks"): a choice taken is
+// SAID (Phase::Answer) - Choice::said(), recorded per body (Choice::voice is the man's; the woman's has the same file
+// name in the folder beside it). It lasts its recording and a short breath; without one (no file, VIBE_NO_VOICE) the
+// words stand for a reading time.
+constexpr float kAnswerAfter = 0.35f;        // seconds after the player's recording before she answers
+inline float answer_hold(const Choice& c, float voice_s) {
+    if (voice_s > 0.0f) return voice_s + kAnswerAfter;
+    return std::max(1.5f, speak_length(c.said()) + 0.6f);
+}
+// The typewriter's clock for any text said over `voice_s` seconds (text_clock for a string).
+inline float text_clock(const std::string& say, float t, float voice_s) {
+    if (voice_s <= 0.0f) return t;
+    return t * speak_length(say) / std::max(kVoiceTypeShare * voice_s, 1e-3f);
+}
+// The recording of a player's line for his body: the man's as written ("voice/hero/x.ogg"), the woman's the same
+// name under the folder "<the man's folder>ine" ("voice/heroine/x.ogg").
+inline std::string player_voice_file(const Choice& c, bool woman) {
+    if (c.voice.empty() || !woman) return c.voice;
+    const size_t s = c.voice.rfind('/');
+    return s == std::string::npos ? c.voice : c.voice.substr(0, s) + "ine" + c.voice.substr(s);
 }
 
 }  // namespace vibe::game::dialog

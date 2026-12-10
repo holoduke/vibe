@@ -66,23 +66,46 @@ struct FaceCurve {
     }
 };
 
-// A RECORDED LINE ON A METAHUMAN'S FACE (2026-12-08, agent "nadia"). The curves are solved on the network's own face
-// ("Claire"); on a MetaHuman's shapes (tools/character/mh_face_shapes.py: each unit at the rig's full range) the mouth
-// read small - a soft line ("Hello stranger", jawOpen 0.33 at most, 0.08 on average) hardly parted the lips. The jaw is
-// lifted on a curve, the soft part most (0.1 -> 0.19, 0.3 -> 0.46, 0.6 -> 0.80), and mouthClose with it in the same
-// ratio (the rig's mouthClose is "lips together over an open jaw": a p / b / m stays sealed); the lips' own opening
-// (lower lip down, upper lip up) and the rounding of o / u a little. `w`: the line's own weights (the curve alone, not
-// the mood's), changed in place.
+// A RECORDED LINE ON A METAHUMAN'S FACE (2026-12-08, agent "nadia"; again 2026-12-10). The curves are solved on the
+// network's own face ("Claire"); a MetaHuman's shapes (tools/character/mh_face_shapes.py) are each unit at the rig's
+// full range. First the jaw was LIFTED for them (0.1 -> 0.19, 0.3 -> 0.46, 0.6 -> 0.80) - the owner, 2026-12-10:
+// "make sure that the lip sync is a bit more with closed lips. It's overly open now." So, for both speakers of a talk
+// (the person talked to and the player: vk_engine/people/face_morph.cpp, talk.cpp):
+//   - THE JAW about a third less than that (0.1 -> 0.12, 0.3 -> 0.30, 0.6 -> 0.52), and nothing at all under a small
+//     opening (kShutUnder: a mouth that hangs a hair open reads as slack - it is shut);
+//   - the lips' own opening (lower lip down, upper lip up) a little less than the curve's, with the same small threshold;
+//   - P / B / M ARE SEALED (`seal`): where the curve closes the lips over the jaw (its mouthClose at or over its
+//     jawOpen) or presses them, the jaw goes nearly shut, mouthClose covers ALL that is left of it, the lips' opening
+//     and the funnel go to nothing and the lips are pressed. A rounded, nearly shut mouth (w, oo: pucker) is not a seal;
+//   - F / V: THE LOWER LIP TO THE TEETH (`fv`): the curve rolls the lower lip in for them - rolled further, the lower
+//     lip not pulled down meanwhile, the jaw a little higher, the upper lip lifted a touch off the teeth;
+//   - width and rounding stay readable: stretch and smile as baked, funnel and pucker a little more.
+// The pauses (the mouth at rest between sentences) are in the curve itself (tools/voice/bake_face.py "SHUT IN THE
+// PAUSES"). `w`: the line's own weights (the curve alone, not the mood's), changed in place.
+constexpr float kShutUnder = 0.06f;        // a jaw / lip opening of the curve under this goes to nothing (soft from a quarter of it)
+inline float talk_seal(const float w[kWeights]) {
+    auto sst = [](float a, float b, float x) { x = std::clamp((x - a) / (b - a), 0.0f, 1.0f); return x * x * (3.0f - 2.0f * x); };
+    const float press = 0.5f * (w[MouthPressLeft] + w[MouthPressRight]);
+    return sst(0.06f, 0.22f, w[MouthClose] - 0.7f * w[JawOpen] + 0.8f * press) * (1.0f - 0.6f * sst(0.25f, 0.5f, w[MouthPucker]));
+}
 inline void talk_gain_mh(float w[kWeights]) {
-    const float j = w[JawOpen];
-    if (j > 1e-4f) {
-        const float jn = std::min(1.0f, 1.2f * std::pow(j, 0.8f));
-        w[JawOpen] = jn;
-        w[MouthClose] = std::min(w[MouthClose] * (jn / j), jn);
-    }
-    for (int k : { MouthLowerDownLeft, MouthLowerDownRight }) w[k] = std::min(1.0f, w[k] * 1.25f);
-    for (int k : { MouthUpperUpLeft, MouthUpperUpRight }) w[k] = std::min(1.0f, w[k] * 1.15f);
-    for (int k : { MouthFunnel, MouthPucker }) w[k] = std::min(1.0f, w[k] * 1.15f);
+    auto sst = [](float a, float b, float x) { x = std::clamp((x - a) / (b - a), 0.0f, 1.0f); return x * x * (3.0f - 2.0f * x); };
+    auto knee = [&](float x) { return sst(0.25f * kShutUnder, kShutUnder, x); };
+    const float j = w[JawOpen], c = w[MouthClose];
+    const float seal = talk_seal(w);
+    const float fv = sst(0.12f, 0.35f, w[MouthRollLower]) * (1.0f - seal);
+    // the jaw
+    const float jn = std::min(1.0f, 0.78f * std::pow(std::max(j, 0.0f), 0.8f)) * knee(j) * (1.0f - 0.75f * seal) * (1.0f - 0.35f * fv);
+    w[JawOpen] = jn;
+    // the lips over the jaw: mouthClose keeps its share of the jaw; sealed, it covers all of it
+    const float cn = j > 1e-4f ? std::min(c * (jn / j), jn) : 0.0f;
+    w[MouthClose] = cn + (jn - cn) * seal;
+    for (int k : { MouthLowerDownLeft, MouthLowerDownRight }) w[k] = w[k] * 0.85f * knee(w[k]) * (1.0f - seal) * (1.0f - 0.7f * fv);
+    for (int k : { MouthUpperUpLeft, MouthUpperUpRight }) w[k] = std::min(1.0f, w[k] * 0.85f * knee(w[k]) * (1.0f - seal) + 0.12f * fv);
+    w[MouthFunnel] = std::min(1.0f, w[MouthFunnel] * 1.1f) * (1.0f - 0.8f * seal);
+    w[MouthPucker] = std::min(1.0f, w[MouthPucker] * 1.1f);
+    for (int k : { MouthPressLeft, MouthPressRight }) w[k] = std::min(1.0f, w[k] + 0.6f * seal);
+    w[MouthRollLower] = std::min(1.0f, w[MouthRollLower] * (1.0f + 0.5f * fv));
 }
 
 // The file's text -> a curve. False and `err` (the line and why) when it cannot be read.

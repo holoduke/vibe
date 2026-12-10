@@ -14,6 +14,7 @@
 //   - a group's talker keeps the turn longer (fewer changes of clip for everybody in it), plays the talking loop
 //     slower, and half of its arms' swing is taken out (the listening loop's arms laid over at kTalkArmsCalm).
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstdlib>
 
@@ -58,5 +59,62 @@ constexpr double kTurnMin = 9.0, kTurnSpread = 5.0;      // (was 5 .. 8 s: every
 constexpr float kTalkRate = 0.75f, kTalkArmsCalm = 0.5f;
 // standing talkers away from the bar (spot style 6, not beach dress): the talking hand every 14 .. 20 s
 constexpr double kHandEvery = 14.0, kHandSpread = 6.0;
+
+// SHE LISTENS (2026-12-10: the player says his line, Phase::Answer): no gesture, her eyes on him, and one nod when he
+// has said it - in the last 0.65 s of his line of `len` seconds (0 .. 1 .. 0).
+inline float listen_nod(float t, float len) {
+    const float a = std::max(len - 0.65f, 0.2f), b = std::max(len - 0.05f, a + 0.3f);
+    if (t <= a || t >= b) return 0.0f;
+    return std::sin(3.14159265f * (t - a) / (b - a));
+}
+
+// A LIVE FACE (2026-12-10, the owner: "really make sure the lip sync is super realistic"): a mouth alone on a still
+// face reads as a mask. Small things laid over a speaker's face (vk_engine/people/talk.cpp), all slow and small:
+//   - STRESS: a syllable said with the jaw well open is a stressed one - the brows rise a little and the cheeks lift,
+//     eased in over kStressEase (never a twitch per syllable), and the head dips a centimetre or two (kStressNod, m
+//     at the look target);
+//   - BLINKS: one every 2.4 .. 5.2 s, 0.13 s shut-and-open, sometimes two in a row;
+//   - EYE DARTS: the eyes rest on the listener and now and then go a few degrees aside for a quarter of a second.
+constexpr float kStressEase = 0.16f;        // seconds
+constexpr float kStressNod = 0.035f;        // metres at the look target for full stress
+inline float stress_of(float jaw_open) { return std::clamp((jaw_open - 0.14f) / 0.22f, 0.0f, 1.0f); }      // (the shaped jaw: face_curve.h talk_gain_mh)
+inline void stress_face(float s, float& brow_inner, float& brow_outer_l, float& brow_outer_r, float& cheek_l, float& cheek_r) {
+    brow_inner += 0.22f * s; brow_outer_l += 0.10f * s; brow_outer_r += 0.10f * s;
+    cheek_l += 0.08f * s; cheek_r += 0.08f * s;
+}
+namespace detail {
+inline uint32_t hash(uint32_t x) { x ^= x >> 16; x *= 0x7feb352du; x ^= x >> 15; x *= 0x846ca68bu; x ^= x >> 16; return x; }
+inline float unit(uint32_t x) { return float(hash(x) & 0xFFFFFFu) / float(0x1000000); }
+}  // namespace detail
+// The lids at `t` seconds (0 open .. 1 shut). Time is cut into 2.8 s windows; each has one blink at its own moment
+// in the window's first 2.4 s, and one window in five a second blink 0.3 s after.
+constexpr float kBlinkS = 0.13f;
+inline float blink(double t, uint32_t seed) {
+    if (t < 0.0) return 0.0f;
+    const double win = 2.8;
+    const uint32_t i = uint32_t(t / win);
+    const float in = float(t - double(i) * win);
+    auto one = [](float x) { return x <= 0.0f || x >= kBlinkS ? 0.0f : std::sin(3.14159265f * x / kBlinkS); };
+    const float at = 0.2f + 2.1f * detail::unit(seed * 977u + i);
+    float b = one(in - at);
+    if (detail::unit(seed * 131u + i * 7u + 3u) < 0.2f) b = std::max(b, one(in - at - 0.3f));
+    return b;
+}
+// The eyes' offset from the listener at `t`: face-unit weights (x > 0: to the speaker's left, y > 0: up), at most
+// kDartMost; most of the time 0. A dart is 0.25 s, eased in and out, one in some of the 1.7 s windows.
+constexpr float kDartMost = 0.22f;
+struct Dart { float x = 0.0f, y = 0.0f; };
+inline Dart eye_dart(double t, uint32_t seed) {
+    if (t < 0.0) return {};
+    const double win = 1.7;
+    const uint32_t i = uint32_t(t / win);
+    if (detail::unit(seed * 53u + i * 11u) > 0.45f) return {};
+    const float in = float(t - double(i) * win), at = 0.2f + 1.0f * detail::unit(seed * 17u + i * 5u);
+    const float x = (in - at) / 0.25f;
+    if (x <= 0.0f || x >= 1.0f) return {};
+    const float e = std::sin(3.14159265f * x);
+    const float ax = (detail::unit(seed * 3u + i) - 0.5f) * 2.0f, ay = (detail::unit(seed * 29u + i) - 0.6f) * 1.2f;
+    return { kDartMost * ax * e, 0.5f * kDartMost * ay * e };
+}
 
 }  // namespace talkcalm

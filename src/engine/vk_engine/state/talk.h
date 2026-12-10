@@ -40,6 +40,7 @@ struct VulkanEngine::TalkState {
     uint16_t   who = 0xFFFF;           // the person's view id
     std::string name, role;
     bool       female = true;
+    bool       player_woman = false;   // the player is on the woman's body: his lines are her recordings (dialog.h player_voice_file)
     double     t = 0.0;                // seconds since the talk began
     float      line_t = 0.0f;          // seconds since the present line / phase began
     int        seen_entered = -1;

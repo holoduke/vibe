@@ -1236,12 +1236,14 @@ VkCommandBuffer cmd, const glm::mat4& vp, const glm::vec3& cam) {
     vkCmdPushConstants(cmd, pipeline_layout_, kPushConstantStages, 0, sizeof(PushConstants), &pc);
     draw_mesh(*body, 0u);
     // (a full-detail head among the nearest faces: its face shapes - .w = 1 + its first vec4 in the shapes' output; face_morph.cpp)
-    const float fm_w = (person && head) ? face_morph_gp_w(mp_->draw->id, head) : 0.0f;      // (an old head's level 0; a MetaHuman's level 0 or 1)
+    // (the player's own head, seen in a talk: it speaks - its slot goes by kOwnFaceId, people/face_morph.cpp)
+    const uint32_t face_id = mp_->draw ? (mp_->draw->own ? kOwnFaceId : (person ? mp_->draw->id : 0u)) : 0u;
+    const float fm_w = (face_id && head) ? face_morph_gp_w(face_id, head) : 0.0f;      // (an old head's level 0; a MetaHuman's level 0 or 1)
     if (fm_w > 0.0f) { pc.grass_params.w = fm_w; vkCmdPushConstants(cmd, pipeline_layout_, kPushConstantStages, 0, sizeof(PushConstants), &pc); }
     if (head) draw_mesh(*head, 1u);
     if (fm_w > 0.0f) { pc.grass_params.w = 0.0f; vkCmdPushConstants(cmd, pipeline_layout_, kPushConstantStages, 0, sizeof(PushConstants), &pc); }
     // (a shaped MetaHuman's facial hair follows its face: the hair draw reads the head's deltas at the skin its cards grow from)
-    const float hair_w = (fm_w > 0.0f && mh >= 0 && extra[0]) ? face_morph_gp_w(mp_->draw->id, extra[0]) : 0.0f;
+    const float hair_w = (fm_w > 0.0f && mh >= 0 && extra[0]) ? face_morph_gp_w(face_id, extra[0]) : 0.0f;
     for (uint32_t xi = 0; xi < 2; ++xi) {
         if (!extra[xi]) continue;
         if (xi == 0 && hair_w > 0.0f) { pc.grass_params.w = hair_w; vkCmdPushConstants(cmd, pipeline_layout_, kPushConstantStages, 0, sizeof(PushConstants), &pc); }

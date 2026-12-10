@@ -206,7 +206,7 @@ its local variables and are not self-contained.
 | A power line (where it runs, a new line, a substation); the towers' rule, spans, clearances; how wires are drawn | data: `assets/world/home.powerlines`; rules: `engine/power_line.h` (`parse`, `place`, `Catenary`, `rule_of`; tests `[power]`); towers, yards: `tools/power/make_pylons.py`; engine: `vk_engine/places/power_lines.cpp` (`power_lines_fx`: the ribbons; `kWirePx`, `kWireReach`), `shaders/fx_ribbon.frag` kind 16 |
 | The airfield (runway, hangar, tower, operations building, gate, fence; its ground, people, based aircraft) | model: `tools/airfield/make_airfield.py`; place and ground: `engine/airfield.h` + `shaders/world_map.glsl wm_airfield` (keep in step); engine: `vk_engine/places/airfield.cpp` - section "The airfield" |
 | The plane spotters' viewpoint at the hill track's end (the food caravan, buying at its counter, the spotters, the parked cars) | a place PACKAGE: `assets/places/spotting/` (made by `tools/spotting/make_spotting.py`: model, sidecar, nav, level block); numbers both sides need: `engine/spotting.h` (tests `[spotting]`); behaviour: `vk_engine/places/spotting.cpp` (E at the counter, the HUD, the one wallet `player_cash()` in `race_game.cpp`); people: `npc_world.cpp` (add_site of the package's nav), roles `Spotter` / `Vendor` and items `Binoculars` / `Camera` (`npc_people.cpp`, `npc_world.cpp` carry::); cars: `jeep.cpp` "THE SPOTTERS' CARS" - section "The airfield round (2026-12-07)" |
-| Talking to people (E at the beach-bar keeper: dialogue, film camera, subtitles, choices, the drink served) | words: `assets/world/*.dialog` (format and runner `game/dialog.h`, shots `game/film_shot.h`, tests `[dialog]`); engine side `vk_engine/people/talk.cpp`, state `state/talk.h`; the person's pose and face `npc_world.cpp` (`talk_person`), held by `npc::World::hold` - section "Talking to people (2026-12-07)" |
+| Talking to people (E at the beach-bar keeper: dialogue, film camera, subtitles, choices, the drink served) | words: `assets/world/*.dialog` (format and runner `game/dialog.h`, shots `game/film_shot.h`, tests `[dialog]`); voices and face curves `assets/voice/<who>/` (hers, the player's man `hero` and woman `heroine`; `tools/voice/make_voice.sh`, mouth shaping `engine/face_curve.h`, live face `engine/talk_calm.h`); engine side `vk_engine/people/talk.cpp`, state `state/talk.h`; the person's pose and face `npc_world.cpp` (`talk_person`), held by `npc::World::hold` - section "Talking to people (2026-12-07)" |
 | The airfield's staff car park (commuters who live there park and walk to the operations building, the tower, the hangar) | layout: `engine/airfield.h` kStaff* + `make_airfield.py staff_car_park` (keep in step); lanes, bays, walks: `npc_world.cpp commute_setup`; a home's own car park: `npc/commute.cpp` "HOME'S OWN CAR PARK" (`CommuteSetup::Bay::home`, tests `[staff]`) |
 | Loading screen | "The loading screen" below: `loader_screen.cpp`, `loader_early.cpp`, `engine/load_progress.h`; art in `assets/loader/` made by `tools/splash/make_splash.py` |
 | Key bindings and the controller | `src/engine/window.cpp` (`Action`, `InputBindings`: reads keys, mouse and gamepad into one `InputFrame`; the controller's layout per mode - on foot, driving, flying - `game/pad_map.h`), `vk_engine.cpp` `run()` (acts on it), `ui_menu.cpp` Controls tab (rebinding; saved as `bind_key_*` / `bind_pad_*`) |
@@ -7167,6 +7167,74 @@ over the access road into the junction. **Protocol 47.**
   None clear: the shot as it was (logged). Hiding props was not needed. Hooks: `VIBE_TALK_NO_UNBLOCK=1` (the old
   placement, for before / after pictures), `VIBE_TALK_SIGHT_SWEEP=1`, `VIBE_LOG_TALK` (each shot's rays). Test
   `[dialog]` "a close-up blocked by a thing on the counter".
+
+- (2026-12-10, agent "talk2") **A new talk, and the player speaks** (the owner: "The dialog with the bar woman must be
+  completely different. First she says 'How can I help?' ... This time I also want that our player speaks. Male voice,
+  tough guy, slow voice"; then "we need voice and also lip sync", "a bit more with closed lips, it's overly open now",
+  "really make sure the lip sync is super realistic").
+  - *The tree* (`assets/world/tideline.dialog`): "How can I help?" -> **Drinks** (the three drinks as before, paid and
+    served) | **Tell me more about this place** -> "What about the beachfront?" (the bar, the sea, the lounge music,
+    the boardwalk) / "What can we do here in the neighbourhood?" (dirt racing at the track, the rocket from the launch
+    site; then the shopping centre and the castle by the river) / back | **Can you give me your number?** (a smiling
+    "buy a drink first - then we'll see", which leads to the drinks or back) | leave. 15 lines of hers, 14 of the
+    player's.
+  - *Format* (`game/dialog.h`): under a `choice`, `line <text>` is what the player SAYS when he takes it (else the
+    entry's text) and `voice <file>` its recording for the man's body; the woman's body plays the same file name from
+    the folder beside it (`player_voice_file`: `voice/hero/x.ogg` -> `voice/heroine/x.ogg`). `answer_hold`: his line
+    lasts its recording + 0.35 s; unvoiced, a reading time.
+  - *Voices* (made as hers were: the text-to-speech service's "v4" speech model through its MCP tools, a preset voice
+    per speaker, a short direction in square brackets before the text, provider defaults otherwise; raw files in
+    `dev/voice_raw/<who>`, outside the repo). Hers: the preset "Helena" as before. The man: preset "Gideon", direction
+    `[low, gravelly, slow, dry and calm]` - picked by measuring every male preset's preview: the lowest median pitch
+    (84 Hz) and the roughest voice (least periodic); his 14 lines measure 78 - 106 Hz. The woman: preset "Onyx",
+    `[calm, low, confident, unhurried]` (144 Hz, the lowest of the women). About 20 credits for the 34 new lines.
+    `bash tools/voice/make_voice.sh hero|heroine|nadia <raw dir> [emotions]` makes the `.ogg` and `.face` files.
+  - *The engine* (`people/talk.cpp` "THE PLAYER SPEAKS"): `Phase::Answer` plays his recording through the talk's ONE
+    stream, moved to his mouth for it; the camera cuts to `Shot::Reverse` (over her shoulder onto his face - the same
+    placing, wall pull and six unblocking rays as her shots, `film_shot.h`); the key and fill light go to his face;
+    the subtitle "YOU" is typed to the recording; she listens and nods once when he has said it
+    (`talk_calm.h listen_nod`). While the choices are shown the camera now stays on HER (over his shoulder; it was the
+    reverse), so the cut to him is his line. A key during his line stops it and goes on.
+  - *His face*: the local player's own head was never shaped (the face pass only took the NPC world's avatars, the draw
+    only asked for `person` heads). In a talk his third-person body is drawn whole (`tps.cpp`); on a MetaHuman build
+    its head now takes a face-shape slot first (`face_morph.cpp`, slot id `kOwnFaceId`: its avatar has no id;
+    `player_body.cpp` draws head and facial hair with it). `talk_face_own` gives its weights: his line's curve and a
+    live face. The hero's `.qfm` files have every unit (measured against the bartender's: jawOpen 35 / 33 mm,
+    mouthClose 17 / 17, press 8.5 / 7.8, pucker 15 / 13, funnel 12 / 12, rollLower 9.5 / 9.9, all 16 tongue units, the
+    four pair correctives) - nothing was needed from the cook. The soldier in kit (player_mh 0) has no shaped head:
+    he is heard, his face is still.
+  - *Lip sync, what changed for both speakers and for her old lines.* (1) **Timing**: the curves come from the
+    recording itself (the audio-to-face network), so they follow the sound's own phones; measured at every word that
+    begins after a pause (the frame the lips have opened to 30 % of that word's opening against the frame the sound
+    begins, 60 fps): hers 42 onsets, the lips 4 frames EARLY at the median (-12 .. +5); the man's 18 onsets, 1.5
+    early (-4 .. +5); the woman's 15, 1 early (-2 .. +2) - the lips part before a word is heard, as they do. In the
+    game the recording starts in the frame the line's clock reaches 0 and the curve is sampled `kFaceLead` (0.02 s)
+    ahead of that clock (a drawn frame is on screen a frame later; the sound leaves the mixer a block later);
+    `VIBE_LOG_TALK` prints the sound's read position against the clock. (2) **Less open** (`face_curve.h talk_gain_mh`, rewritten): the jaw a third under
+    the lift of 2026-12-08 (0.1 -> 0.12, 0.3 -> 0.30, 0.6 -> 0.52; was 0.19 / 0.46 / 0.80), the lips' own opening x
+    0.85 (was x 1.25 / 1.15), and nothing at all under a small opening (`kShutUnder` 0.06). (3) **Closures**: where
+    the curve closes the lips over the jaw or presses them (`talk_seal`: p / b / m) the jaw goes nearly shut,
+    mouthClose covers all that is left, the lips' opening and the funnel go to nothing and the lips are pressed - the
+    network's own m left the lower lip 0.3 down over a shut jaw, which read as an open mouth; f / v: the lower lip
+    rolled in further and not pulled down, the upper lip a touch up. A rounded, nearly shut w / oo is not sealed.
+    (4) **Pauses** (`tools/voice/bake_face.py` "SHUT IN THE PAUSES", offline, with the audio): where the sound is silent
+    for 0.15 s or more, jaw, lips and tongue go to rest - shut over 5 frames after the last sound, opening 6 frames
+    before the next; a plosive's own short silence is left alone. Before, the mouth hung a little open and funnelled
+    through every pause and after the last word. (5) **No jitter**: a zero-phase (1 2 1)/4 filter over neighbouring
+    frames in the bake (no lag; the lip-closing units are not softened so a 2 - 3 frame closure stands); the game
+    interpolates the 60 fps curve every frame. (6) **Tongue**: the curves carry the 16 tongue weights and the
+    MetaHuman heads have those shapes - driven as baked. (7) **A live face** (`engine/talk_calm.h` "A LIVE FACE",
+    tests `[talkcalm]`): on a stressed syllable (the jaw well open) the brows rise a little and the cheeks lift, eased
+    over 0.16 s, and her head dips a few centimetres with it; the player's face blinks (every 2.4 - 5.2 s, 0.13 s)
+    and his eyes dart a few degrees aside now and then. All of her 15 lines were baked again with this
+    (`A2F_REUSE=1` runs only the steps after the network).
+  - *Tests*: `[dialog]` (the new tree's words and ways, `line` / `voice`, `answer_hold`, every line of hers and every
+    line of the player's for both bodies has its recording and curve), `[voice]` (the new mouth: less open, shut
+    under the threshold, monotone; p / b / m sealed, f / v; the player's curves read and end shut), `[talkcalm]`
+    (the listening nod, blinks, eye darts, stress).
+  - *Open*: the player's body makes no gesture and no head motion of its own while he speaks (`src/anim` is the other
+    session's); his head nod on stress would go there. The soldier's helmeted head has no face shapes. On a LAN the
+    other players do not hear or see a talk (it is local, as before).
 
 ## A closed room is dark (2026-12-07, agent "indoor")
 

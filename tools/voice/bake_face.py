@@ -121,22 +121,55 @@ def run(audio, emo, seed):
     return np.concatenate([W, T], 1).clip(0, 1), sk.names + tg.names
 
 
-os.makedirs(out_dir, exist_ok=True)
-for wp in wavs:
-    name = os.path.splitext(os.path.basename(wp))[0]
-    audio, sr = sf.read(wp, dtype="float32")
-    assert sr == 16000
-    emo = emos.get(name, np.zeros(10, np.float32))
-    t0 = time.time()
-    allw, names = run(audio, emo, 7)
-    # the face at rest with the same emotion (2 s of silence): taken away - the game's mood gives the still expression,
-    # the curve only what speaking adds (the network's rest is not all zeros: a little frown, shrug, press)
-    rest, _ = run(np.zeros(32000, np.float32), emo, 7)
-    rest = np.median(rest[30:], axis=0)
-    allw = (allw - rest[None]).clip(0, 1)
+def post(name, audio, emo, allw, names, t0):
+    """the network's weights -> the game's curve file: no jitter, shut in the pauses"""
+    allw = allw.copy()
+    # NO JITTER (2026-12-10): the solve is per frame, so a weight can tremble by a few hundredths from one frame to the
+    # next. A zero-phase binomial filter (1 2 1) / 4 over neighbouring frames takes that out without moving anything in
+    # time (no lag: the same on both sides) and leaves a 2 - 3 frame lip closure standing (its middle keeps >= half).
+    if len(allw) > 2:
+        sm = allw.copy()
+        sm[1:-1] = 0.25 * allw[:-2] + 0.5 * allw[1:-1] + 0.25 * allw[2:]
+        # (what closes the lips is not softened: a p / b / m lasts two or three frames)
+        for nm in ("mouthClose", "mouthPressLeft", "mouthPressRight"):
+            if nm in names: sm[:, names.index(nm)] = allw[:, names.index(nm)]
+        allw = sm
+    # SHUT IN THE PAUSES (2026-12-10, the owner: "more with closed lips ... don't let it hang open"): the network keeps
+    # the mouth a little open and rounded through a pause between sentences and after the last word. Where the sound
+    # is silent for 0.15 s or more, everything of the jaw, the lips and the tongue is taken to rest - going shut over
+    # kOut frames after the last sound, opening kIn frames before the next one (the lips part before a word is heard:
+    # the network's own lead is kept). A plosive's own short silence (under 0.15 s) is not a pause: untouched.
+    hop = 16000 // 60
+    env = np.array([np.sqrt(np.mean(audio[max(0, i * hop - 200): i * hop + 200] ** 2) + 1e-12) for i in range(len(allw))])
+    loud = env > max(0.035 * np.percentile(env, 95), 1e-4)
+    speech = loud.copy()
+    i = 0
+    while i < len(loud):                    # (silences shorter than 9 frames belong to the words round them)
+        if not loud[i]:
+            j = i
+            while j < len(loud) and not loud[j]: j += 1
+            if j - i < 9 and i > 0 and j < len(loud): speech[i:j] = True
+            i = j
+        else: i += 1
+    kIn, kOut = 6, 5
+    gate = np.zeros(len(allw))
+    for i in range(len(allw)):
+        if speech[i]: gate[i] = 1.0; continue
+        before = next((k for k in range(1, kOut + 1) if i - k >= 0 and speech[i - k]), None)      # frames since the last sound
+        after = next((k for k in range(1, kIn + 1) if i + k < len(allw) and speech[i + k]), None)  # frames to the next one
+        g = 0.0
+        if before is not None: g = max(g, 0.5 + 0.5 * np.cos(np.pi * before / (kOut + 1)))
+        if after is not None: g = max(g, 0.5 + 0.5 * np.cos(np.pi * after / (kIn + 1)))
+        gate[i] = g
+    # (the file's ends are the line's ends - the recording is trimmed to the voice, which may still sound in its last
+    #  frame: the mouth is at rest in the first and the last frame whatever the sound does there)
+    for k in range(min(2, len(gate))): gate[k] *= k / 2.0
+    for k in range(min(5, len(gate))): gate[len(gate) - 1 - k] *= k / 5.0
+    mouth = [k for k, nm in enumerate(names) if nm.startswith(("jaw", "mouth", "tongue"))]
+    allw[:, mouth] *= gate[:, None]
     np.save(os.path.join(out_dir, name + ".npy"), allw)
     with open(os.path.join(out_dir, name + ".names"), "w") as fo: fo.write("\n".join(names))
-    print(f"{name}: {len(allw)} frames ({len(audio)/16000:.2f} s) in {time.time()-t0:.1f} s; jawOpen max {allw[:, names.index('jawOpen')].max():.2f}", flush=True)
+    print(f"{name}: {len(allw)} frames, {int((gate < 0.5).sum())} of them at rest ({len(audio)/16000:.2f} s) in {time.time()-t0:.1f} s; jawOpen max {allw[:, names.index('jawOpen')].max():.2f}", flush=True)
     # ---- the game's curve file (src/engine/face_curve.h): the columns that move, 60 fps, 3 decimals
     keep = [i for i in range(allw.shape[1]) if allw[:, i].max() > 0.01]
     with open(os.path.join(out_dir, name + ".face"), "w", newline="\n") as fo:
@@ -145,3 +178,25 @@ for wp in wavs:
         fo.write("face 1\nfps %g\nkeys %s\n" % (FR, " ".join(names[i] for i in keep)))
         for r in allw[:, keep]:
             fo.write(" ".join(("%.3f" % x).rstrip("0").rstrip(".") if x > 0.0005 else "0" for x in r) + "\n")
+
+
+os.makedirs(out_dir, exist_ok=True)
+for wp in wavs:
+    name = os.path.splitext(os.path.basename(wp))[0]
+    audio, sr = sf.read(wp, dtype="float32")
+    assert sr == 16000
+    emo = emos.get(name, np.zeros(10, np.float32))
+    t0 = time.time()
+    raw_path = os.path.join(out_dir, name + ".raw.npz")
+    if os.environ.get("A2F_REUSE") and os.path.exists(raw_path):      # A2F_REUSE=1: the network's output of the last bake again (only the steps after it changed)
+        z = np.load(raw_path); allw, names = z["w"], [str(x) for x in z["names"]]
+        post(name, audio, emo, allw, names, t0)
+        continue
+    allw, names = run(audio, emo, 7)
+    # the face at rest with the same emotion (2 s of silence): taken away - the game's mood gives the still expression,
+    # the curve only what speaking adds (the network's rest is not all zeros: a little frown, shrug, press)
+    rest, _ = run(np.zeros(32000, np.float32), emo, 7)
+    rest = np.median(rest[30:], axis=0)
+    allw = (allw - rest[None]).clip(0, 1)
+    np.savez(raw_path, w=allw, names=np.array(names))
+    post(name, audio, emo, allw, names, t0)

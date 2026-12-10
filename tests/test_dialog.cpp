@@ -120,29 +120,79 @@ TEST_CASE("dialog: every dialogue of assets/world reads and holds together", "[d
     CHECK(n >= 1);
 }
 
-TEST_CASE("dialog: the barkeeper says hello, offers three things, and the drinks come off the menu", "[dialog]") {
+TEST_CASE("dialog: the barkeeper asks how she can help - drinks, the place, her number, or leave", "[dialog]") {
     std::vector<dialog::Dialog> ds; std::string err;
     REQUIRE(dialog::parse(read_all(VIBE_SOURCE_DIR "/assets/world/tideline.dialog"), ds, err));
     const dialog::Dialog& d = ds[0];
     CHECK(d.who == "beach_bartender");
     const dialog::Node& h = d.nodes[size_t(d.find(d.start))];
-    CHECK(h.say == "Hello stranger, how can I help you?");
-    REQUIRE(h.choices.size() == 3);
-    CHECK(h.choices[0].text == "Nevermind");
-    CHECK(h.choices[1].text == "Give me something to drink");
-    CHECK(h.choices[2].text == "Tell me more about this place");
+    CHECK(h.say == "How can I help?");
+    REQUIRE(h.choices.size() == 4);
+    CHECK(h.choices[0].text == "Drinks");
+    CHECK(h.choices[1].text == "Tell me more about this place");
+    CHECK(h.choices[2].text == "Can you give me your number?");
+    CHECK(h.choices[3].next == "bye");
+    // the place: the beachfront and the neighbourhood, and a way back
+    const dialog::Node& p = d.nodes[size_t(d.find(h.choices[1].next))];
+    REQUIRE(p.choices.size() == 3);
+    CHECK(p.choices[0].text == "What about the beachfront?");
+    CHECK(p.choices[1].text == "What can we do here in the neighbourhood?");
+    const std::string front = d.nodes[size_t(d.find(p.choices[0].next))].say;
+    for (const char* w : { "bar", "sea", "lounge music", "boardwalk" }) { INFO(w); CHECK(front.find(w) != std::string::npos); }
+    const dialog::Node& ar = d.nodes[size_t(d.find(p.choices[1].next))];
+    const std::string around = ar.say + " " + d.nodes[size_t(d.find(ar.next))].say;
+    for (const char* w : { "dirt racing", "rocket", "launch site", "shopping centre", "castle" }) { INFO(w); CHECK(around.find(w) != std::string::npos); }
+    CHECK(d.nodes[size_t(d.find(p.choices[2].next))].id == "again");
+    // her number: no, with a smile - and it leads back to the bar
+    const dialog::Node& nb = d.nodes[size_t(d.find(h.choices[2].next))];
+    CHECK(nb.say.find("number") != std::string::npos);
+    REQUIRE(nb.choices.size() == 2);
+    CHECK(nb.choices[0].next == "menu");
+    // every line of hers is short: two sentences or so
+    for (const auto& nd : d.nodes) { INFO(nd.id); CHECK(nd.say.size() < 140); }
     // the drinks are on the bar's boards
     const std::string boards = read_all(VIBE_SOURCE_DIR "/tools/beach/make_beach.py");
     for (const auto& nd : d.nodes) if (!nd.serve.empty()) { INFO(nd.serve); CHECK(boards.find("'" + nd.serve + "'") != std::string::npos); }
-    // Nevermind ends it; a drink with $20 is served and paid
+    // leaving ends it; a drink with $20 is served and paid
     long long cash = 20;
     dialog::Runner r; r.start(d, cash);
-    r.line_done(cash); r.choose(1); r.answer_done(cash);
+    r.line_done(cash); r.choose(0); r.answer_done(cash);
     r.line_done(cash); r.choose(0); r.answer_done(cash);
     CHECK(r.at().serve == "Salt & Lime");
     CHECK(cash == 13);
-    r.start(d, cash); r.line_done(cash); r.choose(0); r.answer_done(cash); r.line_done(cash);
+    r.start(d, cash); r.line_done(cash); r.choose(3); r.answer_done(cash); r.line_done(cash);
     CHECK(r.phase == dialog::Phase::Done);
+}
+
+TEST_CASE("dialog: a choice has the line the player says and its recording", "[dialog]") {
+    std::vector<dialog::Dialog> ds; std::string err;
+    REQUIRE(dialog::parse("dialog x\nwho y\nnode a\n  say Yes?\n  choice Drinks | $5 -> a\n    line I could use a drink.\n    voice voice/hero/ask.ogg\n  choice Bye -> z\nnode z\n  say Bye.\n  end\n", ds, err));
+    const dialog::Node& a = ds[0].nodes[0];
+    REQUIRE(a.choices.size() == 2);
+    CHECK(a.choices[0].text == "Drinks");
+    CHECK(a.choices[0].note == "$5");
+    CHECK(a.choices[0].said() == "I could use a drink.");
+    CHECK(a.choices[0].voice == "voice/hero/ask.ogg");
+    CHECK(a.choices[1].said() == "Bye");                    // (no line: the entry's own words)
+    CHECK(a.choices[1].voice.empty());
+    // the woman's body: the same name in the folder beside it
+    CHECK(dialog::player_voice_file(a.choices[0], false) == "voice/hero/ask.ogg");
+    CHECK(dialog::player_voice_file(a.choices[0], true) == "voice/heroine/ask.ogg");
+    CHECK(dialog::player_voice_file(a.choices[1], true).empty());
+    // a line or a voice before any choice is refused
+    std::vector<dialog::Dialog> bad;
+    CHECK_FALSE(dialog::parse("dialog x\nwho y\nnode a\n  say hi\n  line Hello.\n  end\n", bad, err));
+    CHECK(err.find("line 5") != std::string::npos);
+    // HOW LONG HE SPEAKS: his recording and a short breath; unvoiced, a reading time by the words
+    CHECK_THAT(dialog::answer_hold(a.choices[0], 2.0f), WithinAbs(2.0f + dialog::kAnswerAfter, 1e-5));
+    CHECK(dialog::answer_hold(a.choices[1], 0.0f) == 1.5f);
+    CHECK(dialog::answer_hold(a.choices[0], 0.0f) > 1.5f);
+    CHECK(dialog::answer_hold(a.choices[0], 0.0f) < 3.0f);
+    // his subtitle is typed within the recording
+    const std::string& s = a.choices[0].said();
+    CHECK(dialog::chars_shown(s, dialog::text_clock(s, 0.0f, 2.0f)) == 0);
+    CHECK(dialog::chars_shown(s, dialog::text_clock(s, dialog::kVoiceTypeShare * 2.0f + 0.01f, 2.0f)) == s.size());
+    CHECK(dialog::text_clock(s, 1.0f, 0.0f) == 1.0f);
 }
 
 TEST_CASE("dialog: the mouth follows the text - open on vowels, shut on m b p and in pauses, quiet after", "[dialog]") {
@@ -179,20 +229,31 @@ TEST_CASE("dialog: a recorded line lasts as long as its recording, the subtitle 
     CHECK_THAT(dialog::line_hold(n, v), WithinAbs(v + 0.2f, 1e-5));
 }
 
-TEST_CASE("dialog: every line of the barkeeper has her recording and its face's curve", "[dialog]") {
+TEST_CASE("dialog: every line of the talk is spoken - hers, and the player's for the man's and the woman's body", "[dialog]") {
     std::vector<dialog::Dialog> ds; std::string err;
     REQUIRE(dialog::parse(read_all(VIBE_SOURCE_DIR "/assets/world/tideline.dialog"), ds, err));
-    int n = 0;
+    auto both = [](const std::string& sound) {      // the recording and its face's curve
+        CHECK(std::filesystem::exists(VIBE_SOURCE_DIR "/assets/" + sound));
+        CHECK(std::filesystem::exists(VIBE_SOURCE_DIR "/assets/" + sound.substr(0, sound.rfind('.')) + ".face"));
+    };
+    int n = 0, mine = 0;
     for (const auto& nd : ds[0].nodes) {
         if (nd.say.empty()) continue;
         INFO(nd.id);
         REQUIRE_FALSE(nd.sound.empty());
-        CHECK(std::filesystem::exists(VIBE_SOURCE_DIR "/assets/" + nd.sound));
-        std::string face = nd.sound.substr(0, nd.sound.rfind('.')) + ".face";
-        CHECK(std::filesystem::exists(VIBE_SOURCE_DIR "/assets/" + face));
+        both(nd.sound);
         ++n;
+        for (const auto& c : nd.choices) {
+            INFO(c.text);
+            REQUIRE_FALSE(c.voice.empty());
+            CHECK(c.voice.rfind("voice/hero/", 0) == 0);
+            both(dialog::player_voice_file(c, false));
+            both(dialog::player_voice_file(c, true));
+            ++mine;
+        }
     }
-    CHECK(n == 16);
+    CHECK(n == 15);
+    CHECK(mine >= 20);
 }
 
 TEST_CASE("dialog film: every shot stands on the same side of the line, the two face each other across the screen", "[dialog]") {

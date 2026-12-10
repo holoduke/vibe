@@ -48,6 +48,7 @@ constexpr int kBuildMh = 7;               // the first MetaHuman build (assets/p
 constexpr int kMhIds = mhp::kMaxIds;      // MetaHuman identities: the cast (assets/people_mh/cast.txt), one build each
 constexpr int kPeopleBuilds = kBuildMh + kMhIds;   // 0 the soldier's, 1 slim, 2 heavy, 3..5 women, 6 an average man, 7.. the MetaHumans
 inline int mh_of_build(int build) { return build >= kBuildMh && build < kBuildMh + kMhIds ? build - kBuildMh : -1; }
+constexpr uint32_t kOwnFaceId = 0xFFFFFFF1u;   // the face-shape slot id of the local player's own head (its avatar has no id; people/face_morph.cpp, a talk)
 // A MetaHuman's outfits (engine/mh_people.h Outfits): its first is bodies[build][kOutfitTee], as ever; outfit k (1 ..
 // mhp::kMaxOutfits, the .outfits file's order) the other places of the build's row - a MetaHuman build has none of the
 // MakeHuman outfits.
