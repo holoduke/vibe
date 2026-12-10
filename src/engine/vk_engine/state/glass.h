@@ -66,10 +66,12 @@ struct VulkanEngine::GlassState {
         glm::vec3 bmin{0.0f}, bmax{0.0f};
         glm::vec3 tint{0.05f};
         int   damaged = 0;                      // panes not whole
+        bool  pkg = false;                      // a place package's glass: its sheets' colliders are the packages' (pkg_colliders), not the level's
     };
     std::vector<std::unique_ptr<Part>> parts;
     std::vector<int> part_of_mesh;              // per Level::meshes entry: -1 not looked at, else index into `parts`
     std::vector<int> glass_meshes;              // the level's glass parts (indices into Level::meshes)
+    std::vector<std::pair<int, Mesh>> retired;  // meshes of a package's glass that was given back: destroyed when the count runs out (frames in flight)
     size_t meshes_seen = 0;
 
     // LOOKING AT A PART, AHEAD OF TIME (2026-12-03). Finding a part's sheets and the bars on them

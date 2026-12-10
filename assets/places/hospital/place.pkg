@@ -1,0 +1,43 @@
+# THE HOSPITAL - a place package (engine/place_package.h), made by tools/hospital/make_hospital.py (a working copy:
+# no checksums). Its place is the level file's `hospital`. Its sidecar also holds the medics' ways (`bay`, `out`,
+# `in`, `stop`, `apron`, `door`): behaviour, read by vk_engine/people/medic_world.cpp through rocket.cpp. Doors:
+# assets/hospital/hospital.doors. VIBE_NO_HOSPITAL=1: no road, no ambulances (the model: VIBE_NO_PLACE=hospital).
+vibe-place 2
+id hospital
+version 1
+stream far  hospital_far.mesh read 12000 free 14000
+stream main hospital.mesh read 800 free 1000 joins
+level near in 620 out 700 draw main:*
+level far draw far:*
+col hospital.col
+roomlights 80 110 day
+# materials: the level's own table (vk_engine/places/rocket.cpp kMats), the rows this model uses
+material g_brick         37 1.05 1.00 0.97 tile 1.6
+material g_asphalt       38 0.85 0.85 0.87 tile 3.0
+material g_clad          40 1.05 1.04 1.00 tile 2.0
+material g_paver         41 1.00 1.00 1.00 tile 1.8
+material g_kerb          -1 0.40 0.40 0.385
+material g_conc          -1 0.40 0.40 0.385
+material g_line          -1 0.82 0.82 0.80
+material g_steel         -1 0.050 0.052 0.058
+material g_metal         -2 0.52 0.54 0.56
+material g_roof          -2 0.22 0.23 0.25
+material g_white         -1 0.86 0.86 0.84
+material g_black         -1 0.018 0.018 0.020
+material g_red           -1 0.62 0.035 0.030
+material g_yellow        -1 0.86 0.62 0.03
+material g_wall          48 0.86 0.85 0.81 tile 2.0 own 0.20 0.195 0.18
+material g_seat          50 0.92 0.07 0.06 tile 0.5 own 0.035 0.003 0.003
+material g_wood          26 0.95 0.90 0.82 tile 1.6
+material g_soil          -1 0.050 0.038 0.028
+material g_glass         -3 0.055 0.085 0.095
+material g_t_window      -7 0.10 0.14 0.17
+material g_t_frame       -2 0.26 0.21 0.15
+material g_t_marble      27 1.30 1.26 1.18 tile 3.2 own 0.07 0.068 0.062
+material g_t_stone       27 0.26 0.25 0.24 tile 2.4 own 0.012 0.012 0.012
+material g_p_blue        -1 0.05 0.18 0.58 own 0.0 0.004 0.016
+material g_p_orange      -1 0.86 0.32 0.04 own 0.02 0.008 0.0
+material g_light         -1 1.0 0.97 0.90 glow 2.6 2.5 2.25 day
+material g_neon_r        -1 1.0 0.12 0.08 glow 3.2 0.22 0.12 day
+material g_neon_w        -1 1.0 0.98 0.94 glow 2.4 2.35 2.2 day
+material g_neon_g        -1 0.2 1.0 0.3 glow 0.2 2.6 0.4 day

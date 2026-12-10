@@ -757,7 +757,7 @@ ground()
 if not os.environ.get("HOSP_PLAIN"): detail()
 
 tris = sum(len(v) // 3 for v in G.values())
-with open(os.path.join(OUT, 'hospital.mesh'), 'w') as f:
+with open(os.path.join(os.path.dirname(OUT), 'places', 'hospital', 'hospital.mesh'), 'w') as f:      # (the place package hospital since 2026-12-10)
     for g, v0 in G.items():
       # (in parts of at most 20 000 triangles under the same name: a bigger part broke the game's drawing of
       #  the whole plot - streaks across the sky, 2026-12-01 - when the facade's detail made two groups pass 65 536 points)
@@ -768,15 +768,15 @@ with open(os.path.join(OUT, 'hospital.mesh'), 'w') as f:
         for p, n, uv in v:
             f.write('%.4f %.4f %.4f %.3f %.3f %.3f %.4f %.4f\n' % (p.x, p.z, -p.y, n.x, n.z, -n.y, uv[0], uv[1]))
 write_doors(os.path.join(OUT, 'hospital.doors'), "the hospital's doors (tools/hospital/make_hospital.py)")
-with open(os.path.join(OUT, 'hospital.col'), 'w') as f:
+with open(os.path.join(os.path.dirname(OUT), 'places', 'hospital', 'hospital.col'), 'w') as f:
     f.write('# hospital.mesh: colliders, lights, shelters, no-grass rectangles, paved pads, the medics\' ways - game space (x east, y up, z south), from its origin\n')
     for lo, hi in COL:
         f.write('box %.3f %.3f %.3f %.3f %.3f %.3f\n' % (lo[0], lo[2], -hi[1], hi[0], hi[2], -lo[1]))
     for p in LIGHTS:
         f.write('light %.3f %.3f %.3f\n' % (p[0], p[2], -p[1]))
-    for p in LIGHTS_IN: f.write('lightin %.3f %.3f %.3f\n' % (p[0], p[2], -p[1]))
+    for p in LIGHTS_IN: f.write('lightin %.3f %.3f %.3f 1.6\n' % (p[0], p[2], -p[1]))
     for (x0, y0, x1, y1, top) in SHELTERS:
-        f.write('shelter %.3f %.3f %.3f %.3f %.3f\n' % (x0, -y1, x1, -y0, top))
+        f.write('shelter %.3f %.3f %.3f %.3f %.3f 6\n' % (x0, -y1, x1, -y0, top))
     for (x0, y0, x1, y1) in NOGRASS:
         f.write('nograss %.3f %.3f %.3f %.3f\n' % (x0, -y1, x1, -y0))
     for (x0, y0, x1, y1, h0, h1) in PADS:

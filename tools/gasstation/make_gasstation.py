@@ -27,6 +27,7 @@ from mathutils import Vector
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
 OUT = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), 'assets', 'gasstation')
+PKG = os.path.join(os.path.dirname(OUT), 'places', 'service_station')      # (the model and its sidecar are the place package service_station since 2026-12-10)
 os.makedirs(OUT, exist_ok=True)
 TAU = 2.0 * math.pi
 
@@ -1598,7 +1599,7 @@ site()
 nav()
 
 tris = sum(len(v) // 3 for v in G.values())
-with MeshParts(os.path.join(OUT, 'gasstation.mesh')) as f:
+with MeshParts(os.path.join(PKG, 'gasstation.mesh')) as f:
     for g, v in G.items():
         if not v: continue
         f.group(g, len(v) // 3)
@@ -1607,14 +1608,14 @@ with MeshParts(os.path.join(OUT, 'gasstation.mesh')) as f:
 with open(os.path.join(OUT, 'station.doors'), 'w') as f:
     f.write('# the service station\'s doors (tools/gasstation/make_gasstation.py put_door; the format: src/engine/vk_engine/doors.cpp)\n')
     for t in DOORS: f.write(t + '\n')
-with open(os.path.join(OUT, 'gasstation.col'), 'w') as f:
+with open(os.path.join(PKG, 'gasstation.col'), 'w') as f:
     f.write('# gasstation.mesh: colliders, lights, shelters, no-grass rectangles - game space (x east, y up, z south), from its origin\n')
     for lo, hi in COL:
         f.write('box %.3f %.3f %.3f %.3f %.3f %.3f\n' % (lo[0], lo[2], -hi[1], hi[0], hi[2], -lo[1]))
-    for p in LIGHTS:
-        f.write('light %.3f %.3f %.3f\n' % (p[0], p[2], -p[1]))
-    for (x0, y0, x1, y1, top) in SHELTERS:
-        f.write('shelter %.3f %.3f %.3f %.3f %.3f\n' % (x0, -y1, x1, -y0, top))
+    for p in LIGHTS:      # (the rooms' lamps - west of x -8, under 3.2 m - are lit by day too: `lightin`, the manifest's `roomlights .. day`)
+        f.write(('lightin %.3f %.3f %.3f 1.6\n' if (p[2] < 3.2 and p[0] < -8.0) else 'light %.3f %.3f %.3f\n') % (p[0], p[2], -p[1]))
+    for (x0, y0, x1, y1, top) in SHELTERS:      # (14 m round them kept clear of snow: the forecourt is ploughed)
+        f.write('shelter %.3f %.3f %.3f %.3f %.3f 14\n' % (x0, -y1, x1, -y0, top))
     for (x0, y0, x1, y1) in NOGRASS:
         f.write('nograss %.3f %.3f %.3f %.3f\n' % (x0, -y1, x1, -y0))
     for (x0, y0, x1, y1, h0, h1) in PADS:

@@ -1,0 +1,34 @@
+# THE LAUNCH OPERATIONS PAVILION - a place package (engine/place_package.h), made by tools/office/make_office.py (a
+# working copy: no checksums). Its place, outline and `at` are the level file's `office` (assets/world/home.places).
+# Behaviour, hooked by the id in code: its people (assets/office/office.nav), its doors (assets/office/office.doors),
+# its breakable glass (render/glass.cpp takes every package's glass), its lit glazing at night (render/lights.cpp).
+vibe-place 2
+id office
+version 1
+stream far  office_far.mesh read 6000 free 7000
+stream main office.mesh read 480 free 620 joins
+level near in 340 out 420 draw main:*
+level far draw far:*
+col office.col
+roomlights 80 110 day
+# materials: the level's own table (vk_engine/places/rocket.cpp kMats), the rows this model uses
+material o_concrete      28 1.12 1.10 1.07 tile 3.6
+material o_joint         -1 0.17 0.17 0.165
+material o_floor         27 1.02 1.02 1.03 tile 4.5 own 0.085 0.085 0.088
+material o_soffit        -1 0.80 0.80 0.78 own 0.20 0.195 0.18
+material o_steel         -1 0.045 0.047 0.052
+material o_metal         -2 0.50 0.52 0.54
+material o_roof          -2 0.20 0.21 0.23
+material o_corten        25 0.80 0.66 0.60 tile 2.8
+material o_wall          48 0.766 0.754 0.719 tile 2.0 own 0.19 0.185 0.17
+material o_ceiling       26 1.04 1.00 0.95 tile 2.6 own 0.30 0.245 0.17
+material o_wood          26 1.00 0.97 0.92 tile 2.0 own 0.07 0.055 0.036
+material o_glass         -3 0.055 0.085 0.095
+material o_white         -1 0.84 0.84 0.82
+material o_black         -1 0.016 0.016 0.018
+material o_fabric        29 0.26 0.44 0.52 tile 0.45
+material o_orange        -1 0.80 0.27 0.045
+material o_rug           29 0.95 0.88 0.80 tile 0.9
+material o_soil          -1 0.050 0.038 0.028
+material o_light         -1 1.0 0.95 0.84 glow 2.8 2.55 2.1 day
+material o_screen        36 1.25 1.25 1.25 glow 0.0 0.0 0.0 day

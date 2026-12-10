@@ -65,6 +65,7 @@ place service_station         # the station, mart and diner on the coast highway
 place launch_site             # the pad, its office and houses
   order 20
   shape disc 1500 830 150
+  at 1500 36 830                # (the pad: where the package launch_site stands)
   shape disc 1600 830 150       # (where it stood until 2026-12-02: the coast road was planned on this ground, and the access road crosses it)
   clear rocks 80
   clear trees 0

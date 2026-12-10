@@ -6,7 +6,7 @@ reads (tests, measurements, opt-outs): `VIBE_X=1 build/vibe.exe`, or `VAR=val` a
 file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of them (search the name there).
 `tests/test_hooks.cpp` fails while this table and the code name different hooks.
 
-1126 hooks.
+1125 hooks.
 
 | Hook | Read in (`src/`) | What the code says | Told in `ARCHITECTURE.md` under |
 |---|---|---|---|
@@ -637,7 +637,6 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_NO_TEX_CACHE` | `engine/tex_cache.cpp` |  | Video memory and RAM: the report, BC7 at run time, the budget (2026-12-01) |
 | `VIBE_NO_TEX_STREAM` | `engine/vk_engine/core/tex_stream_gpu.cpp` |  | Texture streaming |
 | `VIBE_NO_TIDE` | `engine/vk_engine/water/water_solver.cpp` |  |  |
-| `VIBE_NO_TOWER` | `engine/vk_engine/places/rocket.cpp` | (material -7). VIBE_NO_TOWER=1: none. |  |
 | `VIBE_NO_TRACK` | `engine/race_track.cpp` | VIBE_NO_TRACK=1: the home level without its dirt race track | The dirt race track (2026-12-04) |
 | `VIBE_NO_TRACK_DRESS` | `engine/vk_engine/places/race_track.cpp` | VIBE_NO_TRACK_DRESS=1: the race track as before 2026-12-06 - the first kit only, no cones, drums, bale walls, hoardings, fences, stands (its ramps stay: they... | The race track dressed: loose things, hoardings, half-width ramps (2026-12-06) |
 | `VIBE_NO_TUFTS` | `engine/vk_engine/nature/plant_gpu.cpp`, `engine/scatter.cpp` |  | Levels of detail and shader builds |
@@ -1081,7 +1080,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_TEST_TREES` | `engine/world_props.cpp` |  | Levels of detail and shader builds |
 | `VIBE_TEST_TYRES` | `engine/vk_engine/places/tyre_walls.cpp` | VIBE_TEST_TYRES=<frame>[,<km/h>[,<cam>]]: the car driven square into the tyre wall nearest the eye (cam 1: the eye put beside it) | The race track's tyre walls: loose tyres (2026-12-05, protocol 38) |
 | `VIBE_TEST_USE` | `engine/vk_engine/jeep.cpp` | VIBE_TEST_USE=<frame>,<frame>: twice - in, and out again | The station's life, round two (2026-11-25, v0.4.0) |
-| `VIBE_TEST_VIEWS` | `engine/vk_engine/game_loop_test.cpp` | VIBE_TEST_VIEWS=<frames>:<x>,<y>,<z>,<yaw>,<pitch>/<x>,<y>,<z>,<yaw>,<pitch>/..: the held camera stands at each view in turn for <frames> frames, and the log... | Step H: ground shapes by cell - no list in the shader (2026-12-09, agent "shapes") |
+| `VIBE_TEST_VIEWS` | `engine/vk_engine/game_loop_test.cpp` | VIBE_TEST_VIEWS=<frames>:<x>,<y>,<z>,<yaw>,<pitch>/<x>,<y>,<z>,<yaw>,<pitch>/..: the held camera stands at each view in turn for <frames> frames, and the log... | Step I: the level's own places are packages - start-up reads no model (2026-12-10, agent "planet") |
 | `VIBE_TEST_VIEWS_SHOT` | `engine/vk_engine/game_loop_test.cpp` | VIBE_TEST_VIEWS_SHOT=<path.png>: a picture of each view, 20 frames before it ends (<path>_<n>.png) | Streams as data: small rivers into the big river (2026-12-10) |
 | `VIBE_TEST_VRS_NEAR` | `engine/vk_engine/render/world_render.cpp` | tests: the distance itself | The ground's shading rate (2026-11-23, night) |
 | `VIBE_TEST_WALK` | `engine/vk_engine/game_loop_test.cpp`, `engine/vk_engine/core/settings.cpp` | VIBE_TEST_WALK=run: sprinting straight on (the stairs' test: docs/ARCHITECTURE.md "Stairs"); =walk: a walk (the stick pushed 45 %: 1.8 m/s) | Remote cars: where they really are, which car it is, whose sky (2026-12-05) |

@@ -81,10 +81,12 @@
 // (short grass) and `bed x y z x y z yaw` (where a player lies down).
 //   lamps code                   the sidecar's `light` lines are not lanterns of the loader: the place's own code (hooked
 //                                by its id) reads them and lights them its way
-//   roomlights <fade0> <fade1> [from <box>] [night]
+//   roomlights <fade0> <fade1> [from <box>] [night | day]
 //                                the sidecar's `lightin x y z [strength]` lamps, day and night, while the nearest
 //                                level is drawn: each fades out between the two distances
 //                                (`night`: only at night, as lanterns within <fade1> - a yard's cabins, where nobody walks in by day)
+//                                (`day`: room lights by day only; at night they are lamps in rooms - a lantern's light, kept low:
+//                                the pavilion, the station, the tower's lobby, the hospital - 2026-12-10)
 // A sidecar's `zone <set> x0 y0 z0 x1 y1 z1 <m>`: the groups of that set are drawn (and traced) only within <m> of that box
 // (out again 15 % beyond) - a room's small things behind its glass, a forecourt's from further.
 // A streamed package's sidecar also takes: `lightin`, `bay`, `nograss x0 z0 x1 z1`, `planter` / `pot` / `plant`
@@ -180,7 +182,7 @@ struct Package {
     int design_at(std::string_view name) const;
     const Colour* colour(int set, std::string_view material) const;      // a plot's own colour of a material (nullptr: the material's)
     bool  lamps_code = false;                 // `lamps code`: the sidecar's `light` lines are lit by the place's own code, not as lanterns
-    bool  roomlights = false, room_night = false; float room_fade0 = 60.0f, room_fade1 = 90.0f; int room_box = 0;
+    bool  roomlights = false, room_night = false, room_day = false; float room_fade0 = 60.0f, room_fade1 = 90.0f; int room_box = 0;
     bool plot_given = false;                                  // `box plot ..`: the manifest's own, not the outline's
     bool implicit = false;                                    // its streams were made from `model` lines (no far stand-in)
     bool streamed() const { return !streams.empty(); }

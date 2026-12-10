@@ -784,7 +784,10 @@ void VulkanEngine::update_scene_ubo() {
         if (night > 0.01f) hw_lamps_near(player_.eye_position(), kLampPick, all_lamps);
         if (night > 0.01f) airfield_lamps_near(player_.eye_position(), kLampPick, all_lamps);       // (the afterburners' light: airfield.cpp - the field's own lamps are its package's)
         if (night > 0.01f) power_lamps_near(player_.eye_position(), kLampPick, all_lamps);          // (the substations' yard lamps: power_station.cpp - the station's own are its package's)
-        if (night > 0.01f) pkg_stream_lamps_near(player_.eye_position(), kLampPick, all_lamps);     // (the streamed place packages' lamps - a car park's masts, wall lamps: package_stream.cpp)
+        std::vector<glm::vec3> room_lamps;      // (the packages' `roomlights .. day` lamps at night: lamps in rooms - the pavilion, the station, the tower's lobby, the hospital)
+        if (night > 0.01f) pkg_stream_lamps_near(player_.eye_position(), kLampPick, all_lamps, &room_lamps);     // (the streamed place packages' lamps - a car park's masts, wall lamps: package_stream.cpp)
+        const size_t room0 = all_lamps.size();
+        all_lamps.insert(all_lamps.end(), room_lamps.begin(), room_lamps.end());
         if (night > 0.01f && !all_lamps.empty()) {
             const glm::vec3 eye = player_.eye_position();
             std::vector<std::pair<float, size_t>> order;
@@ -807,8 +810,6 @@ void VulkanEngine::update_scene_ubo() {
             if (indoor.size() != lamp_lights_.size()) {
                 indoor.assign(lamp_lights_.size(), 0);
                 for (size_t i = 0; i < lamp_lights_.size(); ++i) {
-                    for (const glm::vec3& o : office_lights_)  if (glm::distance(o, lamp_lights_[i]) < 0.05f) indoor[i] = 1;
-                    for (const glm::vec3& o : station_lights_) if (glm::distance(o, lamp_lights_[i]) < 0.05f) indoor[i] = 1;
                     // (a lamp under a roof that stands in the open - the station's canopy: six of them 4 m over the
                     //  forecourt and under a white ceiling, each as strong as a lantern on a road, burned the pumps,
                     //  the columns and the ceiling out to plain white at night - the owner, 2026-12-02)
@@ -823,7 +824,13 @@ void VulkanEngine::update_scene_ubo() {
             static const float kIndoorLamp = std::getenv("VIBE_INDOOR_LAMP") ? float(std::atof(std::getenv("VIBE_INDOOR_LAMP"))) : (kWarmRooms ? 1.6f : 1.15f);
             static const float kCanopyLamp = std::getenv("VIBE_CANOPY_LAMP") ? float(std::atof(std::getenv("VIBE_CANOPY_LAMP"))) : (kWarmRooms ? 1.2f : 0.9f);
             if (static int once = 0; !once++) { int nc = 0, ni = 0; for (char c : indoor) { nc += c == 2; ni += c == 1; } log::infof("[lamps] %zu lamps: %d under a canopy (%.2f), %d in rooms, night %.2f, lamp pick %d", lamp_lights_.size(), nc, double(kCanopyLamp), ni, double(night), light_port_pick_on(rt_.lp_lamp_pick) ? 1 : 0); }
-            auto lamp_power = [&](size_t i) { return i >= lamp_lights_.size() ? 16.0f : indoor[i] == 2 ? kCanopyLamp : indoor[i] ? kIndoorLamp : 5.0f; };
+            // (a lamp not of the level's list - the roads', the place packages' - is a street lamp, unless it hangs under a
+            //  roof: the service station's canopy is its package's since 2026-12-10, and a canopy lamp as strong as a
+            //  street lamp burns the forecourt white)
+            auto under_roof = [&](const glm::vec3& p) {
+                for (const Shelter& s : shelters_) if (p.x > s.lo.x && p.x < s.hi.x && p.z > s.lo.y && p.z < s.hi.y && p.y < s.top + 0.3f && p.y > s.top - 2.5f) return true;
+                return false; };
+            auto lamp_power = [&](size_t i) { return i >= room0 ? kIndoorLamp : i >= lamp_lights_.size() ?(under_roof(all_lamps[i]) ? kCanopyLamp : 16.0f) : indoor[i] == 2 ? kCanopyLamp : indoor[i] ? kIndoorLamp : 5.0f; };
             std::sort(order.begin(), order.end());
             lamp_map_slot_ = -1;
             if (all_lamps.size() <= 8) {
@@ -850,7 +857,7 @@ void VulkanEngine::update_scene_ubo() {
                 std::vector<glm::vec4> extra, extra_w;
                 for (size_t k = kLampSlots; k < order.size(); ++k) {
                     const size_t i = order[k].second;
-                    ((!kWarmRooms && i < indoor.size() && indoor[i]) ? extra_w : extra).push_back(glm::vec4(all_lamps[i], lamp_power(i) * night));
+                    ((!kWarmRooms && ((i < indoor.size() && indoor[i]) || i >= room0)) ? extra_w : extra).push_back(glm::vec4(all_lamps[i], lamp_power(i) * night));
                 }
                 light_port_extra_lamps(extra.data(), extra.size());
                 if (!extra_w.empty()) light_port_add_lamps(extra_w.data(), extra_w.size(), true);
@@ -858,22 +865,8 @@ void VulkanEngine::update_scene_ubo() {
         } else {
             lamp_map_slot_ = -1;
         }
-        // The pavilion's room lights by day (at night they are lanterns like the rest, above): a
-        // deep room is not lit by its windows alone.
-        if (night <= 0.01f && !office_lights_.empty() && glm::distance(player_.eye_position(), office_pos_) < 110.0f)
-            for (size_t k = 0; k < office_lights_.size() && k < 6; ++k)
-                put(k, glm::vec4(office_lights_[k], 3.4f));
-        // ... and the rooms' lamps of every building that names them (`lightin`: the service station's, the tower
-        // lobby's, the hospital's lobby, stretcher hall and stair lobbies - 2026-12-04, before that only round the
-        // station and the tower's lobby): the six nearest the eye, when one of them is within 110 m.
-        if (night <= 0.01f && !station_lights_.empty()) {
-            std::vector<std::pair<float, size_t>> st_near;
-            for (size_t k = 0; k < station_lights_.size(); ++k) st_near.push_back({ glm::distance(player_.eye_position(), station_lights_[k]), k });
-            std::sort(st_near.begin(), st_near.end());
-            if (st_near[0].first < 110.0f)
-                for (size_t k = 0; k < st_near.size() && k < 6; ++k)
-                    put(k, glm::vec4(station_lights_[st_near[k].second], 3.4f));
-        }
+        // (The pavilion's, the station's, the tower lobby's and the hospital's room lamps by day were two lists of their own
+        //  here until 2026-12-10; they are their packages' `lightin` lamps now - `roomlights` in each manifest - below.)
         // ... and the airfield's rooms (the hangar, the tower, the operations building, the guard
         // house): ALL their lamps, day and night (airfield.cpp airfield_room_lights). The six
         // nearest take slots, the rest go into the lamp list; without the list (lp_lamp_pick off)

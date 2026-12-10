@@ -267,7 +267,7 @@ for k in range(4):
     villa(-26.0 + 18.0 * k, -13.0 + 9.0 * k, k)
 
 tris = sum(len(v) for v in G.values()) // 3
-with open(os.path.join(OUT, 'houses.mesh'), 'w') as f:
+with open(os.path.join(os.path.dirname(OUT), 'places', 'houses', 'houses.mesh'), 'w') as f:      # (the place package houses since 2026-12-10)
     for g, v in G.items():
         f.write('mesh %s %d\n' % (g, len(v) // 3))
         for p, n, uv in v:
@@ -275,12 +275,12 @@ with open(os.path.join(OUT, 'houses.mesh'), 'w') as f:
 with open(os.path.join(OUT, 'villas.doors'), 'w') as f:
     f.write("# the officers' villas: their doors (tools/houses/make_houses.py; the format: src/engine/vk_engine/doors.cpp)\n")
     for t in DOORS: f.write(t + "\n")
-with open(os.path.join(OUT, 'houses.col'), 'w') as f:
+with open(os.path.join(os.path.dirname(OUT), 'places', 'houses', 'houses.col'), 'w') as f:
     f.write('# houses.mesh: colliders, lights, roofs, no-grass rectangles, drive pads - game space (x east, y up, z south), from its origin\n')
     for lo, hi in COL: f.write('box %.3f %.3f %.3f %.3f %.3f %.3f\n' % (lo[0], lo[2], -hi[1], hi[0], hi[2], -lo[1]))
     for p in LIGHTS: f.write('light %.3f %.3f %.3f\n' % (p[0], p[2], -p[1]))
     for p in LIGHTS_IN: f.write('lightin %.3f %.3f %.3f 0.55\n' % (p[0], p[2], -p[1]))
-    for (a0, b0, a1, b1, top) in SHELTERS: f.write('shelter %.3f %.3f %.3f %.3f %.3f\n' % (min(a0, a1), -max(b0, b1), max(a0, a1), -min(b0, b1), top))
+    for (a0, b0, a1, b1, top) in SHELTERS: f.write('shelter %.3f %.3f %.3f %.3f %.3f 3\n' % (min(a0, a1), -max(b0, b1), max(a0, a1), -min(b0, b1), top))
     for (a0, b0, a1, b1) in NOGRASS: f.write('nograss %.3f %.3f %.3f %.3f\n' % (min(a0, a1), -max(b0, b1), max(a0, a1), -min(b0, b1)))
     for (a0, b0, a1, b1, h0, h1) in PADS: f.write('pad %.3f %.3f %.3f %.3f %.3f %.3f\n' % (min(a0, a1), -max(b0, b1), max(a0, a1), -min(b0, b1), h0, h1))
     for (a0, b0, a1, b1, z, inside, style) in PLANTERS: f.write('planter %.3f %.3f %.3f %.3f %.3f %s %s\n' % (min(a0, a1), -max(b0, b1), max(a0, a1), -min(b0, b1), z, 'in' if inside else 'out', style))

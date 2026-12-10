@@ -2242,7 +2242,6 @@ private:
     void      place_house(game::Level& lv, glm::vec3 hp);    // (rocket.cpp)
     void      place_house_path(glm::vec3 hp);                // (rocket.cpp) the control house's slab and path
     std::vector<glm::vec4> room_lights_;         // rooms' ceiling lamps of buildings in the home world (position, strength): lit day and night
-    void      place_houses();                    // (rocket.cpp) the senior officers' houses north of it
     void      place_office();                    // (rocket.cpp) the pavilion by the launch pad
     void      place_gasstation();                // (rocket.cpp) the service station on the coast highway (tools/gasstation)
     void      place_beach();                     // (places/beach.cpp) Shoreside's beach and its bar (tools/beach)
@@ -2256,9 +2255,7 @@ private:
     void      shelters_near(glm::vec3 eye, float reach, std::vector<Shelter>& out, size_t max_n) const;
     glm::vec3 office_pos_{0.0f};
     glm::vec3 launch_gate_{0.0f};        // the launch site's gate on its access road (rocket.cpp place_parking): its guards' site
-    std::vector<glm::vec3> office_lights_;       // its room lights (also in lamp_lights_): on by day too
     glm::vec3 station_pos_{0.0f};
-    std::vector<glm::vec3> station_lights_;      // the service station's room lights: on by day too, like the pavilion's
     // Level, paved places a vehicle drives on that are not the terrain: a rectangle with its
     // height at x0 and at x1 (a ramp when they differ). The vehicle's ground is the higher of
     // the terrain and these (jeep.cpp); round each the ground comes up to it over a metre.
@@ -2374,6 +2371,16 @@ private:
     void glass_destroy();
     void glass_tick(float dt);
     int  glass_adopt(int level_mesh);                    // looks at a glass part of the level: its panes, its colliders
+    // A place package's glass (2026-12-10): prepared on the worker that reads its file (glass_prep_package: the file's
+    // glass group and its other triangles near it -> sheets and panes), taken when the part is on the card, forgotten
+    // when the file is given back (render/glass.cpp; places/package_stream.cpp).
+    int  glass_adopt_package(const CastleMeshGpu* gpu, void* prep_out);
+    void glass_forget_package(const CastleMeshGpu* gpu);
+    int  glass_take(void* prep_out, const CastleMeshGpu* gpu, glm::vec3 bmin, glm::vec3 bmax, glm::vec3 tint, bool pkg, double t_begin);
+    void pkg_glass_collider(size_t i, const collision::AABB& box, bool glass);      // (package_stream.cpp: a glass sheet's box in the packages' colliders - moved, and out of the physics' group or back)
+public:
+    static std::shared_ptr<void> glass_prep_package(const game::LevelMesh& glass, std::vector<glm::vec3>&& near_tris);      // (any thread; render/glass.cpp)
+private:
     bool glass_ray(glm::vec3 a, glm::vec3 b, glm::vec3 dir, float energy, bool break_out = false);   // a bolt's way against the glass
     void glass_hit(int part, int pane, glm::vec2 uv, glm::vec3 at, glm::vec3 dir, float energy);
     void glass_burst(int part, int pane, glm::vec3 at, glm::vec3 dir);
@@ -2625,7 +2632,7 @@ private:
     void      pkg_stream_poll();
     void      pkg_stream_parts(std::vector<const CastleMeshGpu*>& out) const;
     void      pkg_stream_destroy();
-    void      pkg_stream_lamps_near(glm::vec3 eye, float reach, std::vector<glm::vec3>& out) const;
+    void      pkg_stream_lamps_near(glm::vec3 eye, float reach, std::vector<glm::vec3>& out, std::vector<glm::vec3>* in_rooms = nullptr) const;      // (in_rooms: the `roomlights .. day` lamps at night - lamps in rooms, a lantern's light kept low)
     bool      pkg_stream_room_lights(glm::vec3 eye, std::vector<glm::vec4>& out) const;      // (appends; true if it added any)
     // The service station's fine detail (a second model layer shown by zone and distance) and its music - the
     // diner's jukebox, the shop's radio (vk_engine/station_detail.cpp; engine/station_music.h).

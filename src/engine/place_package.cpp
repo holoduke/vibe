@@ -259,11 +259,12 @@ bool parse(std::string_view text, Package& out, std::string* error) {
                 if (ls >> t) { if (t != "within" || !(ls >> p.parked.in >> p.parked.out) || !(p.parked.out > p.parked.in)) return fail("parked .. within <in> <out>"); }
                 p.parked.on = true;
             } else {
-                if (!(ls >> p.room_fade0 >> p.room_fade1) || !(p.room_fade1 > p.room_fade0)) return fail("roomlights <fade0> <fade1> [from <box>] [night]");
+                if (!(ls >> p.room_fade0 >> p.room_fade1) || !(p.room_fade1 > p.room_fade0)) return fail("roomlights <fade0> <fade1> [from <box>] [night | day]");
                 std::string v;
                 while (ls >> w) {
                     if (w == "night") p.room_night = true;
-                    else if (w != "from" || !(ls >> v) || (p.room_box = p.box_at(v)) < 0) return fail("roomlights: from <box> | night");
+                    else if (w == "day") p.room_day = true;
+                    else if (w != "from" || !(ls >> v) || (p.room_box = p.box_at(v)) < 0) return fail("roomlights: from <box> | night | day");
                 }
                 p.roomlights = true;
             }

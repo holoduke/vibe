@@ -766,4 +766,17 @@ def write_site_col(path):
         f.write('# the launch site: what a walker bumps into - game space (x east, y up, z south), from the pad\'s centre (tools/rocket/pad_kit.py)\n')
         for lo, hi in COL:
             f.write('box %.3f %.3f %.3f %.3f %.3f %.3f\n' % (min(lo[0], hi[0]), min(lo[2], hi[2]), min(-lo[1], -hi[1]), max(lo[0], hi[0]), max(lo[2], hi[2]), max(-lo[1], -hi[1])))
+        # (the place package launch_site since 2026-12-10: the colliders that were written in rocket.cpp - the apron, the
+        #  mount's six legs, the table's ring of twelve, the tower, the four mast posts; MZ is the table's height)
+        f.write('box -70 -2.5 -70 70 0.35 70\n')
+        for k in range(6):
+            a = 6.2831853 * (k + 0.5) / 6.0; x, z = 7.8 * math.cos(a), -7.8 * math.sin(a)
+            f.write('box %.3f 0 %.3f %.3f %.3f %.3f\n' % (x - 1.6, z - 1.6, x + 1.6, 20.0 - 3.6, z + 1.6))
+        for k in range(12):
+            a = 6.2831853 * k / 12.0; x, z = 7.3 * math.cos(a), 7.3 * math.sin(a)
+            f.write('box %.3f %.3f %.3f %.3f %.3f %.3f\n' % (x - 2.1, 20.0 - 3.6, z - 2.1, x + 2.1, 20.0, z + 2.1))
+        f.write('box -5 0 -19.5 5 108.6 -9.5\n')
+        for sx in (-1, 1):
+            for sz in (-1, 1):
+                f.write('box %d 0 %d %d 34 %d\n' % (sx * 63 - 1, sz * 63 - 1, sx * 63 + 1, sz * 63 + 1))
     print('SITE.COL', len(COL))

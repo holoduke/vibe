@@ -4,7 +4,7 @@
 # before it has passed the limit. The game reads the parts as one model (src/game/mesh_pack.h
 # "cooked models"). The same rule as tools/mesh/mesh_parts.py, for a file that exists already.
 # A file under the limit is left alone. Run from the repository's root:
-#   perl tools/mesh/split_mesh.pl assets/rocket/site.mesh
+#   perl tools/mesh/split_mesh.pl assets/places/launch_site/site.mesh
 use strict; use warnings;
 my ($path, $mb) = @ARGV;
 die "usage: split_mesh.pl <file.mesh> [limit MB]\n" unless $path;

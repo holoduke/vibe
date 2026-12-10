@@ -383,20 +383,20 @@ podium()
 site()
 
 tris = sum(len(v) // 3 for v in G.values())
-with open(os.path.join(OUT, 'tower.mesh'), 'w') as f:
+with open(os.path.join(os.path.dirname(OUT), 'places', 'tower', 'tower.mesh'), 'w') as f:      # (the place package tower since 2026-12-10)
     for g, v in G.items():
         if not v: continue
         f.write('mesh %s %d\n' % (g, len(v) // 3))
         for p, n, uv in v:
             f.write('%.4f %.4f %.4f %.3f %.3f %.3f %.4f %.4f\n' % (p.x, p.z, -p.y, n.x, n.z, -n.y, uv[0], uv[1]))
-with open(os.path.join(OUT, 'tower.col'), 'w') as f:
+with open(os.path.join(os.path.dirname(OUT), 'places', 'tower', 'tower.col'), 'w') as f:
     f.write('# tower.mesh: colliders, lights, shelters, no-grass rectangles, paved pads - game space (x east, y up, z south), from its origin\n')
     for lo, hi in COL:
         f.write('box %.3f %.3f %.3f %.3f %.3f %.3f\n' % (lo[0], lo[2], -hi[1], hi[0], hi[2], -lo[1]))
     for p in LIGHTS:
-        f.write('light %.3f %.3f %.3f\n' % (p[0], p[2], -p[1]))
+        f.write(('lightin %.3f %.3f %.3f 1.6\n' if (p[2] < 11.0 and p[0] < -28.0) else 'light %.3f %.3f %.3f\n') % (p[0], p[2], -p[1]))      # (the lobby's lamps: by day too - the manifest's `roomlights .. day`)
     for (x0, y0, x1, y1, top) in SHELTERS:
-        f.write('shelter %.3f %.3f %.3f %.3f %.3f\n' % (x0, -y1, x1, -y0, top))
+        f.write('shelter %.3f %.3f %.3f %.3f %.3f 6\n' % (x0, -y1, x1, -y0, top))
     for (x0, y0, x1, y1) in NOGRASS:
         f.write('nograss %.3f %.3f %.3f %.3f\n' % (x0, -y1, x1, -y0))
     for (x0, y0, x1, y1, h0, h1) in PADS:

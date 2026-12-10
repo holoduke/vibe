@@ -144,7 +144,7 @@ def disc(g, c, z, r0, r1, seg=32, up=True):
 
 def write_mesh(name):
     global G
-    with MeshParts(os.path.join(OUT, name + '.mesh')) as f:
+    with MeshParts(os.path.join(os.path.dirname(OUT), 'places', 'launch_site', name + '.mesh') if name == 'site' else os.path.join(OUT, name + '.mesh')) as f:      # (the site: the place package launch_site since 2026-12-10)
         for g, v in G.items():
             f.group(g, len(v) // 3)
             for p, n, uv in v:
@@ -589,7 +589,7 @@ def make_concrete():
 exec(compile(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'pad_kit.py')).read(), 'pad_kit.py', 'exec'))
 exec(compile(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'gse_kit.py')).read(), 'gse_kit.py', 'exec'))      # (instruments, valves, flanges, their atlas)
 build_rocket(); write_mesh('rocket')
-build_site(); write_mesh('site'); write_site_col(os.path.join(OUT, 'site.col'))
+build_site(); write_mesh('site'); write_site_col(os.path.join(os.path.dirname(OUT), 'places', 'launch_site', 'site.col'))
 build_house(); write_mesh('house')
 for (lst, nm, title) in ((HOUSE_DOORS, 'house', 'the control house'), (SITE_DOORS, 'site', 'the launch site (origin: the pad)')):
     DOORS[:] = []

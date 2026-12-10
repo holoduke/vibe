@@ -22,6 +22,8 @@
 #include "engine/vk_engine/ui/hud_style.h"
 #include "npc/npc.h"
 #include "engine/world_places.h"
+#include "engine/place_package.h"
+#include "engine/resource.h"
 #include <glm/gtc/matrix_transform.hpp>
 #include <fstream>
 #include <string>
@@ -446,34 +448,9 @@ void VulkanEngine::place_house_path(glm::vec3 hp) {
 
 void VulkanEngine::place_launch_site() {
     const glm::vec3 pad(kLaunchSiteX, kLaunchSiteH, kLaunchSiteZ);
-    auto site = game::load_mesh_groups("assets/rocket/site.mesh");
-    if (site.empty()) { log::warnf("[rocket] assets/rocket/site.mesh missing - no launch site"); return; }
-    for (auto& g : site) { dress(g.mesh, g.name, pad); world_.meshes.push_back(std::move(g.mesh)); }
-    auto col = [&](glm::vec3 base, glm::vec3 lo, glm::vec3 hi) { world_.aabbs.push_back({ base + lo, base + hi }); };
-    // (file space is Blender's x, z, -y: the tower stands at z = -14.5)
-    col(pad, { -70.0f, -2.5f, -70.0f }, { 70.0f, 0.35f, 70.0f });                       // apron
-    for (int k = 0; k < 6; ++k) {                                                       // mount legs
-        const float a = 6.2831853f * (float(k) + 0.5f) / 6.0f;
-        const glm::vec3 c(7.8f * std::cos(a), 0.0f, -7.8f * std::sin(a));
-        col(pad, c + glm::vec3(-1.6f, 0.0f, -1.6f), c + glm::vec3(1.6f, kMountTop - 3.6f, 1.6f));
-    }
-    for (int k = 0; k < 12; ++k) {                                                      // the table (a ring)
-        const float a = 6.2831853f * float(k) / 12.0f;
-        const glm::vec3 c(7.3f * std::cos(a), 0.0f, 7.3f * std::sin(a));
-        col(pad, c + glm::vec3(-2.1f, kMountTop - 3.6f, -2.1f), c + glm::vec3(2.1f, kMountTop, 2.1f));
-    }
-    col(pad, { -5.0f, 0.0f, -19.5f }, { 5.0f, 108.6f, -9.5f });                          // tower
-    // (the tank farm, the pipe rack, the deflector, cabinets, hydrants: written by tools/rocket/pad_kit.py)
-    if (std::ifstream cf("assets/rocket/site.col"); cf) {
-        std::string line; int boxes = 0;
-        while (std::getline(cf, line)) {
-            glm::vec3 a, b;
-            if (std::sscanf(line.c_str(), "box %f %f %f %f %f %f", &a.x, &a.y, &a.z, &b.x, &b.y, &b.z) == 6) { col(pad, a, b); ++boxes; }
-        }
-        log::infof("[rocket] site.col: %d colliders", boxes);
-    } else log::warnf("[rocket] assets/rocket/site.col missing - the ground equipment is not solid (blender -b --python tools/rocket/make_rocket.py)");
-    for (float sx : { -1.0f, 1.0f }) for (float sz : { -1.0f, 1.0f })
-        col(pad, { sx * 63.0f - 1.0f, 0.0f, sz * 63.0f - 1.0f }, { sx * 63.0f + 1.0f, 34.0f, sz * 63.0f + 1.0f });
+    // THE SITE ITSELF - the pad, its tower, the tank farm, the ground equipment, their colliders - is the place package
+    // `launch_site` (assets/places/launch_site, streamed: package_stream.cpp; 2026-12-10). What stays here is behaviour:
+    // the rocket, the control house and its button, the pad's lights.
 
     // The control house: west of the pad, on the pad's own level ground (the terrace is flat to
     // 100 m from the pad's centre; the apron ends at 70), its window to the rocket. (It stood
@@ -495,7 +472,6 @@ void VulkanEngine::place_launch_site() {
     place_house_path(hp);
 
     place_office();
-    place_houses();
     place_gasstation();
     place_beach();                       // (Shoreside's beach and its bar: places/beach.cpp)
     place_packages();                    // (the place packages: their models into the level's meshes, their sidecars - places/place_packages.cpp)
@@ -937,82 +913,16 @@ void VulkanEngine::place_castle_parking() {
 }
 
 void VulkanEngine::place_office() {
-
-    auto groups = game::load_mesh_groups("assets/office/office.mesh");
-    if (groups.empty()) { log::warnf("[office] assets/office/office.mesh missing - no office (blender -b --python tools/office/make_office.py)"); return; }
-    // On the launch terrace (level within 100 m of the pad): 86 m north of the pad's centre,
-    // clear of the apron (70 m) and of the tower.
-    const glm::vec3 base = places::home().origin("office", glm::vec3(kLaunchSiteX, kLaunchSiteH, kLaunchSiteZ - 86.0f));       // (assets/world/home.places)
-    size_t tris = 0;
-    for (auto& g : groups) { tris += g.mesh.idx.size() / 3; dress(g.mesh, g.name, base); fit_at_joins(g.mesh, rt_.water_level, std::clamp(rt_.terrain_raymarch_octaves, 4, 24)); light_static_from_mesh(g.mesh, g.name); world_.meshes.push_back(std::move(g.mesh)); }      // (its glazing's light at night: lights.cpp)
-    int boxes = 0, lights = 0;
-    if (FILE* fp = std::fopen("assets/office/office.col", "r")) {
-        char line[160];
-        while (std::fgets(line, sizeof(line), fp)) {
-            glm::vec3 a, b;
-            if (std::sscanf(line, "box %f %f %f %f %f %f", &a.x, &a.y, &a.z, &b.x, &b.y, &b.z) == 6) {
-                world_.aabbs.push_back({ base + glm::min(a, b), base + glm::max(a, b) });
-                ++boxes;
-            } else if (std::sscanf(line, "light %f %f %f", &a.x, &a.y, &a.z) == 3) {
-                lamp_lights_.push_back(base + a);
-                office_lights_.push_back(base + a);
-                ++lights;
-            } else garden_line(line, base);      // (planters, pots: garden_world.cpp)
-        }
-        std::fclose(fp);
-    }
-    // Roofed: the hall and the concrete core (not the terrace under the slatted canopy).
-    shelters_.push_back({ glm::vec2(base.x - 18.25f, base.z - 7.25f), glm::vec2(base.x + 19.4f, base.z + 7.2f), base.y + 9.3f });
-    // No grass through its floor or its terrace (the near ground's bake: veg_stream.cpp).
-    home_grass_cuts_.push_back(glm::vec4(base.x - 19.7f, base.z - 7.8f, base.x + 20.8f, base.z + 16.3f));      // (to the apron: the forecourt)
-    office_pos_ = base;
-    log::infof("[office] the pavilion at (%.0f, %.1f, %.0f): %zu mesh parts, %zu tris, %d colliders, %d lights",
-               base.x, base.y, base.z, groups.size(), tris, boxes, lights);
+    // The pavilion's model, colliders, lamps, roof and grass cut are the place package `office` (assets/places/office,
+    // streamed: package_stream.cpp; 2026-12-10). What its behaviour needs is where it stands.
+    office_pos_ = places::home().origin("office", glm::vec3(kLaunchSiteX, kLaunchSiteH, kLaunchSiteZ - 86.0f));       // (assets/world/home.places)
 }
 
 // The service station on the coast highway, 300 m north of the launch pad (the model, its
 // colliders, lights, roofs and grass-free rectangles all come from tools/gasstation/
 // make_gasstation.py; its terrace is in the landscape formula: terrain.h kStation*).
-// THE SENIOR OFFICERS' HOUSES (2026-11-29; tools/houses/make_houses.py): four villas in echelon on
-// the launch terrace, north of the pavilion and of the car park, each looking east to the sea,
-// each with its carport and drive; a lane along their south side joins the car park. The model's
-// origin is (kLaunchSiteX, kLaunchSiteH, kLaunchSiteZ - 132) = (1500, 36, 698). Its materials
-// are the pavilion's and the station's (kMats o_* / g_*): no new ones.
-void VulkanEngine::place_houses() {
-    auto groups = game::load_mesh_groups("assets/houses/houses.mesh");
-    if (groups.empty()) { log::warnf("[houses] assets/houses/houses.mesh missing - no officers' houses (blender -b --python tools/houses/make_houses.py)"); return; }
-    const glm::vec3 base = places::home().origin("houses", glm::vec3(kLaunchSiteX, kLaunchSiteH, kLaunchSiteZ - 132.0f));      // (assets/world/home.places)
-    size_t tris = 0;
-    for (auto& g : groups) { tris += g.mesh.idx.size() / 3; dress(g.mesh, g.name, base); world_.meshes.push_back(std::move(g.mesh)); }
-    int boxes = 0, lights = 0, roofs = 0;
-    if (FILE* fp = std::fopen("assets/houses/houses.col", "r")) {
-        char line[160];
-        while (std::fgets(line, sizeof(line), fp)) {
-            glm::vec3 a, b; float top = 0.0f;
-            if (std::sscanf(line, "box %f %f %f %f %f %f", &a.x, &a.y, &a.z, &b.x, &b.y, &b.z) == 6) {
-                world_.aabbs.push_back({ base + glm::min(a, b), base + glm::max(a, b) });
-                ++boxes;
-            } else if (float k = 1.0f; std::sscanf(line, "lightin %f %f %f %f", &a.x, &a.y, &a.z, &k) >= 3) {
-                room_lights_.push_back(glm::vec4(base + a, k));      // (a room's ceiling lamp: lit day and night - descriptors.cpp, with the airfield's)
-                ++lights;
-            } else if (std::sscanf(line, "light %f %f %f", &a.x, &a.y, &a.z) == 3) {
-                lamp_lights_.push_back(base + a);
-                ++lights;
-            } else if (std::sscanf(line, "shelter %f %f %f %f %f", &a.x, &a.z, &b.x, &b.z, &top) == 5) {
-                shelters_.push_back({ glm::vec2(base.x + a.x, base.z + a.z), glm::vec2(base.x + b.x, base.z + b.z), base.y + top, 3.0f });
-                ++roofs;
-            } else if (std::sscanf(line, "nograss %f %f %f %f", &a.x, &a.z, &b.x, &b.z) == 4) {
-                home_grass_cuts_.push_back(glm::vec4(base.x + a.x, base.z + a.z, base.x + b.x, base.z + b.z));
-            } else if (float h0 = 0.0f, h1 = 0.0f; std::sscanf(line, "pad %f %f %f %f %f %f", &a.x, &a.z, &b.x, &b.z, &h0, &h1) == 6) {
-                drive_pads_.push_back({ base.x + a.x, base.z + a.z, base.x + b.x, base.z + b.z, base.y + h0, base.y + h1 });
-                boxes += paved_colliders(world_.aabbs, base, a.x, a.z, b.x, b.z, h0, h1, -0.7f);      // (the drives are solid: paved_colliders)
-            } else garden_line(line, base);      // (planters, pots, hedges: garden_world.cpp)
-        }
-        std::fclose(fp);
-    }
-    log::infof("[houses] the officers' houses at (%.0f, %.1f, %.0f): %zu mesh parts, %zu tris, %d colliders, %d lights, %d roofs",
-               base.x, base.y, base.z, groups.size(), tris, boxes, lights, roofs);
-}
+// THE SENIOR OFFICERS' HOUSES (2026-11-29; tools/houses/make_houses.py): four villas on the launch terrace - the place
+// package `houses` since 2026-12-10 (assets/places/houses; nothing of theirs is code).
 
 // THE SHUTTLE BUS AND ITS STOPS (2026-11-29; tools/bus/make_bus.py; the NPC world drives it and
 // lays out the stops: npc.cpp "THE BUS"). Mesh parts with a transform of their own, as the
@@ -1167,116 +1077,30 @@ void VulkanEngine::bus_lights(std::vector<glm::vec4>& out) const {
 }
 
 void VulkanEngine::place_gasstation() {
-
-
-    auto groups = game::load_mesh_groups("assets/gasstation/gasstation.mesh");
-    if (groups.empty()) { log::warnf("[station] assets/gasstation/gasstation.mesh missing - no service station (blender -b --python tools/gasstation/make_gasstation.py)"); return; }
-    const glm::vec3 base = places::home().origin("service_station", glm::vec3(kStationX, kStationH, kStationZ));      // (assets/world/home.places)
-    size_t tris = 0;
-    for (auto& g : groups) { tris += g.mesh.idx.size() / 3; dress(g.mesh, g.name, base); fit_at_joins(g.mesh, rt_.water_level, std::clamp(rt_.terrain_raymarch_octaves, 4, 24)); light_static_from_mesh(g.mesh, g.name); world_.meshes.push_back(std::move(g.mesh)); }      // (its neon signs light round them at night: lights.cpp)
-    int boxes = 0, lights = 0, roofs = 0;
-    if (FILE* fp = std::fopen("assets/gasstation/gasstation.col", "r")) {
-        char line[160];
-        while (std::fgets(line, sizeof(line), fp)) {
-            glm::vec3 a, b; float top = 0.0f;
-            if (std::sscanf(line, "box %f %f %f %f %f %f", &a.x, &a.y, &a.z, &b.x, &b.y, &b.z) == 6) {
-                world_.aabbs.push_back({ base + glm::min(a, b), base + glm::max(a, b) });
-                ++boxes;
-            } else if (std::sscanf(line, "light %f %f %f", &a.x, &a.y, &a.z) == 3) {
-                lamp_lights_.push_back(base + a);
-                if (a.y < 3.2f && a.x < -8.0f) station_lights_.push_back(base + a);       // (the rooms': also on by day)
-                ++lights;
-            } else if (std::sscanf(line, "shelter %f %f %f %f %f", &a.x, &a.z, &b.x, &b.z, &top) == 5) {
-                shelters_.push_back({ glm::vec2(base.x + a.x, base.z + a.z), glm::vec2(base.x + b.x, base.z + b.z), base.y + top, 14.0f });      // (14 m round it cleared of snow: the forecourt is ploughed)
-                ++roofs;
-            } else if (std::sscanf(line, "nograss %f %f %f %f", &a.x, &a.z, &b.x, &b.z) == 4) {
-                home_grass_cuts_.push_back(glm::vec4(base.x + a.x, base.z + a.z, base.x + b.x, base.z + b.z));
-            } else if (float h0 = 0.0f, h1 = 0.0f; std::sscanf(line, "pad %f %f %f %f %f %f", &a.x, &a.z, &b.x, &b.z, &h0, &h1) == 6) {
-                drive_pads_.push_back({ base.x + a.x, base.z + a.z, base.x + b.x, base.z + b.z, base.y + h0, base.y + h1 });       // (paved ground a car drives on)
-                boxes += paved_colliders(world_.aabbs, base, a.x, a.z, b.x, b.z, h0, h1, -0.7f);      // (and the player stands on: paved_colliders)
-            } else garden_line(line, base);      // (planters, pots: garden_world.cpp)
-        }
-        std::fclose(fp);
-    }
-    // THE TOWER (2026-11-30; tools/tower/make_tower.py -> assets/tower): a 300 m glass high-rise with a lobby
-    // one walks into, a plaza and a car park, on its own level plot (terrain.h kTowerRect) 3.3 km south of
-    // the launch pad. Its parts join the level's meshes as the station's do: the big ones are cut into the
-    // cluster hierarchy (cluster_lod.h), the small ones have their levels made beforehand (mesh_lod.h), so it
-    // is drawn from the lobby's door handle to a sliver on the horizon. Its windows' rooms are the shader's
-    // (material -7). VIBE_NO_TOWER=1: none.
-    if (!std::getenv("VIBE_NO_TOWER")) {
-        auto tg = game::load_mesh_groups("assets/tower/tower.mesh");
-        if (tg.empty()) log::warnf("[tower] assets/tower/tower.mesh missing - no tower (blender -b --python tools/tower/make_tower.py)");
-        else {
-            const glm::vec3 tb = places::home().origin("tower", glm::vec3(kTowerX, kTowerH, kTowerZ));      // (assets/world/home.places)
-            size_t ttris = 0;
-            for (auto& g : tg) { ttris += g.mesh.idx.size() / 3; dress(g.mesh, g.name, tb); fit_at_joins(g.mesh, rt_.water_level, std::clamp(rt_.terrain_raymarch_octaves, 4, 24)); light_static_from_mesh(g.mesh, g.name); world_.meshes.push_back(std::move(g.mesh)); }      // (its lit rooms light the plaza at night: lights.cpp)
-            int tboxes = 0, tlights = 0;
-            if (FILE* fp = std::fopen("assets/tower/tower.col", "r")) {
-                char line[160];
-                while (std::fgets(line, sizeof(line), fp)) {
-                    glm::vec3 a, b; float top = 0.0f;
-                    if (std::sscanf(line, "box %f %f %f %f %f %f", &a.x, &a.y, &a.z, &b.x, &b.y, &b.z) == 6) {
-                        world_.aabbs.push_back({ tb + glm::min(a, b), tb + glm::max(a, b) }); ++tboxes;
-                    } else if (std::sscanf(line, "light %f %f %f", &a.x, &a.y, &a.z) == 3) {
-                        lamp_lights_.push_back(tb + a);
-                        if (a.y < 11.0f && a.x < -28.0f) station_lights_.push_back(tb + a);       // (the lobby's: on by day too)
-                        ++tlights;
-                    } else if (std::sscanf(line, "shelter %f %f %f %f %f", &a.x, &a.z, &b.x, &b.z, &top) == 5) {
-                        shelters_.push_back({ glm::vec2(tb.x + a.x, tb.z + a.z), glm::vec2(tb.x + b.x, tb.z + b.z), tb.y + top, 6.0f });
-                    } else if (std::sscanf(line, "nograss %f %f %f %f", &a.x, &a.z, &b.x, &b.z) == 4) {
-                        home_grass_cuts_.push_back(glm::vec4(tb.x + a.x, tb.z + a.z, tb.x + b.x, tb.z + b.z));
-                    } else if (float h0 = 0.0f, h1 = 0.0f; std::sscanf(line, "pad %f %f %f %f %f %f", &a.x, &a.z, &b.x, &b.z, &h0, &h1) == 6) {
-                        drive_pads_.push_back({ tb.x + a.x, tb.z + a.z, tb.x + b.x, tb.z + b.z, tb.y + h0, tb.y + h1 });
-                        tboxes += paved_colliders(world_.aabbs, tb, a.x, a.z, b.x, b.z, h0, h1, -0.7f);      // (the slab is solid)
-                    } else garden_line(line, tb);      // (planters, pots: garden_world.cpp)
-                }
-                std::fclose(fp);
+    // THE SERVICE STATION, THE TOWER AND THE HOSPITAL are place packages since 2026-12-10 (assets/places/service_station,
+    // tower, hospital: models, colliders, lamps, roofs, pads, grass cuts, planting - streamed by package_stream.cpp, read
+    // when the eye comes near). What stays here is behaviour that needs a place's position or its own lines:
+    station_pos_ = places::home().origin("service_station", glm::vec3(kStationX, kStationH, kStationZ));      // (assets/world/home.places)
+    // THE HOSPITAL'S WAYS (2026-12-01; tools/hospital/make_hospital.py): the medics' bay / out / in / stop / apron / door
+    // lines of its sidecar (medic_world.cpp, npc/medic.h) - a few hundred bytes, read here so that the ambulances have
+    // their ways from the start. VIBE_NO_HOSPITAL=1: no ambulances (and no road to it); VIBE_NO_PLACE=hospital: no model.
+    if (!std::getenv("VIBE_NO_HOSPITAL") && place_package::record("hospital")) {
+        const glm::vec3 hb = places::home().origin("hospital", glm::vec3(kHospitalX, kTowerH, kHospitalZ));      // (assets/world/home.places)
+        const res::Blob blob = res::read("pkg:hospital/hospital.col");
+        int hways = 0;
+        if (blob.ok) {
+            const std::string_view t = blob.text();
+            for (size_t a = 0; a < t.size();) {
+                size_t e = t.find('\n', a);
+                if (e == std::string_view::npos) e = t.size();
+                const std::string ln(t.substr(a, e - a));
+                a = e + 1;
+                if (medic_hospital_line(ln.c_str(), hb)) ++hways;
             }
-            log::infof("[tower] the tower at (%.0f, %.1f, %.0f): %zu mesh parts, %zu tris, %d colliders, %d lights", tb.x, tb.y, tb.z, tg.size(), ttris, tboxes, tlights);
-        }
+        } else log::warnf("[hospital] %s - no medics' ways", blob.error.c_str());
+        log::infof("[hospital] the package hospital at (%.0f, %.1f, %.0f): %d points of the medics' ways", hb.x, hb.y, hb.z, hways);
     }
-    // THE HOSPITAL (2026-12-01; tools/hospital/make_hospital.py -> assets/hospital): a ward block with a
-    // helipad, the emergency wing and its ambulance bay, the ambulance station, a car park - on its plot
-    // north of the tower's (terrain.h kHospitalRect, the same terrace). Placed as the tower is; its file
-    // also holds the medics' ways (bay / out / in / stop / apron / door: medic_world.cpp, npc/medic.h).
-    // VIBE_NO_HOSPITAL=1: none (and no road to it, no ambulances).
-    if (!std::getenv("VIBE_NO_HOSPITAL")) {
-        auto hg = game::load_mesh_groups("assets/hospital/hospital.mesh");
-        if (hg.empty()) log::warnf("[hospital] assets/hospital/hospital.mesh missing - no hospital (blender -b --python tools/hospital/make_hospital.py)");
-        else {
-            const glm::vec3 hb = places::home().origin("hospital", glm::vec3(kHospitalX, kTowerH, kHospitalZ));      // (assets/world/home.places)
-            size_t htris = 0;
-            for (auto& g : hg) { htris += g.mesh.idx.size() / 3; dress(g.mesh, g.name, hb); fit_at_joins(g.mesh, rt_.water_level, std::clamp(rt_.terrain_raymarch_octaves, 4, 24)); light_static_from_mesh(g.mesh, g.name); world_.meshes.push_back(std::move(g.mesh)); }      // (its lit wards and signs: lights.cpp)
-            int hboxes = 0, hlights = 0, hways = 0;
-            if (FILE* fp = std::fopen("assets/hospital/hospital.col", "r")) {
-                char line[160];
-                while (std::fgets(line, sizeof(line), fp)) {
-                    glm::vec3 a, b; float top = 0.0f;
-                    if (std::sscanf(line, "box %f %f %f %f %f %f", &a.x, &a.y, &a.z, &b.x, &b.y, &b.z) == 6) {
-                        world_.aabbs.push_back({ hb + glm::min(a, b), hb + glm::max(a, b) }); ++hboxes;
-                    } else if (std::sscanf(line, "light %f %f %f", &a.x, &a.y, &a.z) == 3) {
-                        lamp_lights_.push_back(hb + a); ++hlights;
-                    } else if (std::sscanf(line, "lightin %f %f %f", &a.x, &a.y, &a.z) == 3) {
-                        station_lights_.push_back(hb + a); ++hlights;       // (the lobby's, the stretcher hall's, the stair lobbies': on by day too)
-                    } else if (std::sscanf(line, "shelter %f %f %f %f %f", &a.x, &a.z, &b.x, &b.z, &top) == 5) {
-                        shelters_.push_back({ glm::vec2(hb.x + a.x, hb.z + a.z), glm::vec2(hb.x + b.x, hb.z + b.z), hb.y + top, 6.0f });
-                    } else if (std::sscanf(line, "nograss %f %f %f %f", &a.x, &a.z, &b.x, &b.z) == 4) {
-                        home_grass_cuts_.push_back(glm::vec4(hb.x + a.x, hb.z + a.z, hb.x + b.x, hb.z + b.z));
-                    } else if (float h0 = 0.0f, h1 = 0.0f; std::sscanf(line, "pad %f %f %f %f %f %f", &a.x, &a.z, &b.x, &b.z, &h0, &h1) == 6) {
-                        drive_pads_.push_back({ hb.x + a.x, hb.z + a.z, hb.x + b.x, hb.z + b.z, hb.y + h0, hb.y + h1 });
-                        hboxes += paved_colliders(world_.aabbs, hb, a.x, a.z, b.x, b.z, h0, h1, -0.7f);      // (the slab is solid)
-                    } else if (medic_hospital_line(line, hb)) ++hways;
-                    else garden_line(line, hb);      // (planters, beds, trees: garden_world.cpp)
-                }
-                std::fclose(fp);
-            }
-            log::infof("[hospital] the hospital at (%.0f, %.1f, %.0f): %zu mesh parts, %zu tris, %d colliders, %d lights, %d points of the medics' ways", hb.x, hb.y, hb.z, hg.size(), htris, hboxes, hlights, hways);
-        }
-    }
-    station_pos_ = base;
-    log::infof("[station] the service station at (%.0f, %.1f, %.0f): %zu mesh parts, %zu tris, %d colliders, %d lights, %d roofs",
-               base.x, base.y, base.z, groups.size(), tris, boxes, lights, roofs);
+    log::infof("[station] the service station at (%.0f, %.1f, %.0f) (its model: the package service_station)", station_pos_.x, station_pos_.y, station_pos_.z);
 }
 
 void VulkanEngine::init_rocket_meshes() {

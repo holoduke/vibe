@@ -1,17 +1,23 @@
-# THE SERVICE STATION'S FINE DETAIL - a place package (engine/place_package.h), made by
-# tools/gasstation/make_station_detail.py (a working copy: no checksums): the small things of the diner, the shop and
-# the forecourt, a second layer on the station's own model (which is the level's: assets/gasstation, rocket.cpp).
-# One level, read within 170 m of the plot. Its groups are `<zone>.<material>`; the sidecar's
-# `zone <name> x0 y0 z0 x1 y1 z1 <m>` lines say within how many metres of its box each zone is drawn (and traced).
-# The station's place and ground are the level file's `service_station`. Behaviour, hooked by the id: the jukebox and
-# the shop's radio (detail.col `sound`; vk_engine/places/station_detail.cpp).
+# THE SERVICE STATION - a place package (engine/place_package.h): the station, the mart and the diner (made by
+# tools/gasstation/make_gasstation.py) and their fine detail, a second layer on the model (tools/gasstation/
+# make_station_detail.py); a working copy: no checksums. The detail is read within 170 m of the plot; its groups are
+# '<zone>.<material>'; the sidecar's 'zone <name> x0 y0 z0 x1 y1 z1 <m>' lines say within how many metres of its box
+# each zone is drawn (and traced). The station's place and ground are the level file's 'service_station'. Behaviour,
+# hooked by the id: the jukebox and the shop's radio (detail.col 'sound'; vk_engine/places/station_detail.cpp), the
+# shop's goods (assets/gasstation/gasstation.shelf), its people (gasstation.nav), its doors (station.doors).
 vibe-place 2
 id service_station
 version 1
 box plot -28 -36 26 36 top 8
-stream detail detail.mesh read 170 free 230
-level near draw detail:*
+stream far  service_station_far.mesh read 8000 free 9333
+stream main gasstation.mesh read 700 free 900 joins
+stream detail detail.mesh read 170 free 230 after main
+level near in 520 out 600 draw main:*
+level far draw far:*
+detail fine in 140 out 160 with near draw detail:*
+col gasstation.col
 col detail.col
+roomlights 80 110 day
 material g_steel        -1 0.050 0.052 0.058
 material g_metal        -2 0.52 0.54 0.56
 material g_chrome       -2 0.82 0.83 0.85
@@ -45,3 +51,26 @@ material g_c_navy       -1 0.025 0.05 0.17
 material g_c_grey       -1 0.28 0.29 0.31
 material g_c_paper      -1 0.90 0.89 0.84 own 0.03 0.03 0.028
 material g_neon_p       -1 1.0 0.25 0.65 glow 3.0 0.30 1.5 day
+# (the station's own model: the level's table, vk_engine/places/rocket.cpp kMats)
+material o_concrete      28 1.12 1.10 1.07 tile 3.6
+material o_floor         27 1.02 1.02 1.03 tile 4.5 own 0.085 0.085 0.088
+material g_poster        36 0.62 0.62 0.62 glow 0.0 0.0 0.0 day
+material g_brick         37 1.05 1.00 0.97 tile 1.6
+material g_asphalt       38 0.85 0.85 0.87 tile 3.0
+material g_checker       39 1.05 1.05 1.05 tile 2.4 own 0.05 0.05 0.05
+material g_clad          40 1.05 1.04 1.00 tile 2.0
+material g_paver         41 1.00 1.00 1.00 tile 1.8
+material g_subway        42 1.05 1.05 1.05 tile 1.2 own 0.10 0.10 0.10
+material g_kerb          -1 0.40 0.40 0.385
+material g_conc          -1 0.40 0.40 0.385
+material g_line          -1 0.82 0.82 0.80
+material g_brushed      -21 0.60 0.61 0.62
+material g_brushed_u    -22 0.60 0.61 0.62
+material g_brushed_c    -23 0.62 0.63 0.64
+material g_roof          -2 0.22 0.23 0.25
+material g_wall          48 0.86 0.85 0.81 tile 2.0 own 0.20 0.195 0.18
+material g_ceiling       48 0.17 0.18 0.20 tile 2.0 own 0.035 0.036 0.04
+material g_table         -1 0.78 0.76 0.70 own 0.04 0.04 0.035
+material g_seat          50 0.92 0.07 0.06 tile 0.5 own 0.035 0.003 0.003
+material g_soil          -1 0.050 0.038 0.028
+material g_fridge        -1 0.92 0.95 1.0 own 0.55 0.60 0.66

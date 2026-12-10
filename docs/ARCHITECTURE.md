@@ -10161,7 +10161,96 @@ comparisons for 5 000): a map and a set.
 - people and traffic are numbered for the network in fixed tables (`npc::kMaxAgents`), a place's `nav` is read at
   start-up; doors of designs on plots are hung at start-up.
 - the level's own places (the service station's model, the launch site, the pavilion, the houses, the tower, the
-  hospital, the chapel, the castle) are still code that reads models at start-up.
+  hospital, the chapel, the castle) are still code that reads models at start-up. (2026-12-10: all but the chapel and
+  the castle are packages - "Step I" below.)
+
+### Step I: the level's own places are packages - start-up reads no model (2026-12-10, agent "planet")
+
+The owner: "Work on planet-scale loading. Ensure that we still have very strong performance." The places that were
+still named in code and read WHOLE at start-up (`rocket.cpp`: the service station's model, 43 MB; the launch site's,
+59 MB; the pavilion, the officers' houses, the tower, the hospital - each model read, dressed by the `kMats` table and
+put into the level's meshes, each sidecar parsed by a loop of its own) are place packages now, streamed by the one
+loader like every other:
+
+| package | files (moved, `git mv`) | far stand-in (`vibe_placepack --far`) | near model read / given back | far read from |
+|---|---|---|---|---|
+| `office` (the pavilion) | `office.mesh`, `office.col` (was `assets/office/`) | 12 541 of 37 296 triangles | 480 / 620 m | 6 km |
+| `houses` | `houses.mesh`, `houses.col` (was `assets/houses/`) | 7 908 of 10 802 | 480 / 620 m | 6 km |
+| `service_station` (the detail's package, now with the model) | `gasstation.mesh` + `.2.mesh`, `gasstation.col` (was `assets/gasstation/`) | 40 019 of 297 772 | 700 / 900 m (the detail within 140 - 160 m) | 8 km |
+| `hospital` | `hospital.mesh`, `hospital.col` (was `assets/hospital/`) | 76 715 of 125 812 | 800 / 1 000 m | 12 km |
+| `tower` | `tower.mesh`, `tower.col` (was `assets/tower/`) | 137 194 of 150 948 (its glass rooms do not simplify) | 1 200 / 1 500 m | 20 km |
+| `launch_site` | `site.mesh` + `.2.mesh`, `site.col` (was `assets/rocket/`) | 16 273 of 341 451 | 900 / 1 100 m | 15 km |
+
+Each manifest's `material` lines are the rows of `rocket.cpp kMats` its model uses (the table stays in code for what is
+still built there: the rocket, the control house, the car park, the signals). The places and their ground stay in
+`assets/world/home.places` (the package finds its place by its id; `launch_site` got an `at`).
+
+**What was code and is data now** (the sidecars, written by the Blender scripts - their output paths and these lines
+changed with them, the scripts were NOT run):
+- the code-written colliders of the launch site (apron, the mount's legs, the table's ring, the tower, the mast posts)
+  -> `box` lines of `site.col` (`pad_kit.py write_site_col` writes them);
+- the pavilion's hand-coded roof and grass cut -> `shelter` / `nograss` in `office.col`;
+- each place's snow margin under its roofs (14 m the station, 6 the tower and hospital, 3 the villas) -> the sixth
+  number of `shelter`;
+- the ROOM LAMPS lit by day too (the pavilion's every lamp, the station's rooms west of x -8 under 3.2 m, the tower's
+  lobby, the hospital's `lightin`) - two lists of their own in the engine (`office_lights_`, `station_lights_`) and
+  a rule by position each - -> `lightin x y z 1.6` and a new manifest word: **`roomlights <f0> <f1> day`** = room
+  lights by day only; at NIGHT they are lamps in rooms with the indoor lamps' low strength (`pkg_stream_lamps_near`'s
+  `in_rooms`, `descriptors.cpp kIndoorLamp`) - what the two lists did. 1.6 x the room light's 2.1 = the 3.4 they had.
+
+**Three general features came with it** (every package has them now):
+- **breakable glass in packages** (`render/glass.cpp`): a glass group (material -3) of a file the nearest level draws
+  is prepared on the worker that reads the file (`glass_prep_package`: its sheets, the bars the file's other triangles
+  lay over them, its panes - what `glass_adopt` does for a level part), taken when the file is in
+  (`glass_adopt_package`) and forgotten when it is given back (`glass_forget_package`: damage goes with it, the
+  sheets' boxes are put back). The sheets' colliders are the packages' own (`pkg_glass_collider`: a looked-at sheet's
+  box is kept out of the physics' group - bolts fly through glass -, a burst one's is moved away);
+- **lit windows, signs and glazing** (`light_static_from_mesh`: the tower's and hospital's rooms, the station's neon,
+  the pavilion's glass) are registered from the files of the nearest level as they come in (once each, as before);
+- **a package lamp under a roof is a canopy lamp** (`descriptors.cpp lamp_power`): lamps not of the level's list were
+  all given a street lamp's strength (16) - the station's canopy lamps as package lamps would have burnt the
+  forecourt white. The shopping centre's lamps under its five roofs get the canopy's strength now too.
+
+**Stayed code** (behaviour by id): `office_pos_` / `station_pos_` from the registry; the hospital's medics' ways
+(`bay`/`out`/`in`/`stop`/`apron`/`door` lines of its sidecar - read at start-up through `pkg:hospital/hospital.col`, a
+few hundred bytes, so that the ambulances have them from the first frame); the launch site's rocket, control house,
+button and pad lights (`assets/rocket/site.lights`); the doors (`doors.cpp kSites` names the `.doors` files, which
+stay in the old folders with the `.nav`, `.shelf` and textures). `VIBE_NO_TOWER` is gone (`VIBE_NO_PLACE=tower`);
+`VIBE_NO_HOSPITAL=1` still means no road and no ambulances, the model is `VIBE_NO_PLACE=hospital`.
+**NOT a package yet: the chapel** (`game::append_church`): its pad is cut into the home tile's SOURCE heights at
+start-up, its stones have relief (the package format has no `relief`), its graves are laid on that height map - it is
+home tile content (2 km round the castle), and the castle with it.
+
+**What changes on screen**: the cluster hierarchy of the level's meshes (`cluster_lod.h`) no longer takes these
+models; they have the package path's index levels and far stand-ins (as every other package). Within the near
+distances nothing should differ; beyond them the far stand-in is drawn (the tower's barely simpler: its glass rooms).
+The glass of a package can be shot only while its near model is in (within 480 - 1 200 m), as the level's within its
+levels.
+
+**Measured** (RTX 4080, a hidden 1 280 x 720 test window, the owner's settings with 14:00 and clear weather pinned,
+`VIBE_NO_NPC=1`, ONE run a build - `VIBE_TEST_VIEWS`, 1 500 frames a view, the `gpu-passes` sum and the `[cpu]` frame at
+each view's end; before = origin/main bfa54c63, after = this round's build, which also had 420 made-up packages far
+away loaded, see Step J; pictures `build/trshot/planet_before_<n>.png` / `planet_after_<n>.png`):
+
+| view | GPU sum before -> after | CPU frame before -> after | packages within reach, the loader a frame |
+|---|---|---|---|
+| the service station from 125 m north (1616, 44, 420) | 8.71 -> 8.86 ms | 10.19 -> 10.53 ms | 9 -> 14, 3 -> 5 us |
+| the launch site from 170 m (1500, 38, 1000) | 8.12 -> 8.12 | 10.87 -> 9.26 | 8 -> 14, 5 -> 5 us |
+| the tower from 380 m, the hospital before it (1768, 120, 3720) | 8.76 -> 8.92 | 10.44 -> 10.36 | 8 -> 14, 6 -> 9 us |
+| 2.3 km north of the tower, 300 m up: far stand-ins (1650, 300, 1800) | 7.57 -> 7.70 | 9.85 -> 9.84 | 9 -> 15, 7 -> 9 us |
+
+The same within the runs' noise (+0.0 to +0.16 ms GPU). START-UP: the `[boot] world` stage 32.3 s -> 25.3 s and the first
+picture at 52.6 -> 43.4 s (one run each, other agents' builds on the machine: the stages swing by seconds between runs;
+what is certain is that the five models - 1.7 s of reading and dressing on the frame thread in the log before, and their
+share of the level's GPU parts made at start - are no longer read at start-up). **The price, seen**: at the FIRST start
+after this change the files are cooked (`mesh_pack`) on the reading worker while everything else streams in - the
+station's near model came 6.3 s after it was asked for, the tower's far stand-in 16 s (the tower was missing from the
+horizon in the first view's picture, `planet_after_0.png`, there in `planet_before_0.png`); a later start reads the
+cooked copies. Colliders were there from the first frame (the sidecars). **Not looked into**: the diner's interior
+reads darker through its glass from 125 m in `planet_after_0` than in `planet_before_0` (the package glass in the glass
+pass, or the room lights' distances); the glass not shot at in the game (the unit tests of the pane finder are the
+level path's); the lamps at night not looked at.
+
 
 ### Step G: the server's level written again (2026-12-09, agent "pkgd")
 

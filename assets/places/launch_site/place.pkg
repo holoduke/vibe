@@ -1,0 +1,50 @@
+# THE LAUNCH SITE - a place package (engine/place_package.h): the pad, its tower, the tank farm and the ground
+# equipment (tools/rocket/make_rocket.py, pad_kit.py; a working copy: no checksums). Its place is the level file's
+# `launch_site`. Behaviour stays code, hooked by the id (vk_engine/places/rocket.cpp): the rocket, the control house and
+# its button, the pad's lights (assets/rocket/site.lights), its people (assets/rocket/site.nav), its doors.
+vibe-place 2
+id launch_site
+version 1
+box plot -72 -72 72 72 top 108
+stream far  launch_site_far.mesh read 15000 free 17500
+stream main site.mesh read 900 free 1100
+level near in 720 out 800 draw main:*
+level far draw far:*
+col site.col
+# materials: the level's own table (vk_engine/places/rocket.cpp kMats), the rows this model uses
+material dark            -1 0.030 0.030 0.034
+material fin             -2 0.46 0.47 0.49
+material text            -1 0.020 0.020 0.022
+material concrete        24 1.00 1.00 1.00 tile 4.0
+material concrete_w      24 0.96 0.95 0.93 tile 2.0
+material steel_plate     -2 0.16 0.15 0.15
+material steel_grey      -1 0.40 0.42 0.45
+material steel_dark      -1 0.060 0.064 0.072
+material pipe            -1 0.42 0.13 0.08
+material white           -1 0.84 0.85 0.86
+material hazard          -1 0.80 0.56 0.04
+material lamp            -1 1.0 0.96 0.86 glow 3.4 3.2 2.7
+material lamp_in         -1 1.0 0.96 0.88 glow 5.0 4.7 4.0
+material lamp_red        -1 1.0 0.10 0.06 glow 3.4 0.22 0.14 point 0.4
+material tank_clad      -24 0.74 0.75 0.76
+material tank_white     -25 0.84 0.85 0.85
+material gse_kit        -26 1.00 1.00 1.00
+material gse_p_grey     -27 0.36 0.39 0.41
+material gse_p_blue     -27 0.05 0.18 0.46
+material gse_p_red      -27 0.52 0.045 0.03
+material gse_p_black    -27 0.035 0.035 0.04
+material gse_zinc       -28 0.62 0.63 0.66
+material gse_cast       -29 0.30 0.32 0.33
+material gse_brass       -4 0.78 0.57 0.22
+material gse_rubber      -1 0.022 0.022 0.024
+material gse_lcd         -1 0.25 1.0 0.45 glow 0.5 2.4 0.9
+material gse_steel       -5 0.40 0.42 0.44
+material gse_cab         -1 0.58 0.60 0.58
+material frost           -1 0.90 0.93 0.96
+material gravel           0 1.05 1.02 0.98 tile 1.6
+material grate           -5 0.16 0.17 0.18
+material copper          -2 0.78 0.42 0.24
+material g_glass         -3 0.055 0.085 0.095
+material g_p_red         -1 0.66 0.05 0.04 own 0.02 0.0 0.0
+material g_p_yellow      -1 0.88 0.70 0.06 own 0.02 0.016 0.0
+material g_p_blue        -1 0.05 0.18 0.58 own 0.0 0.004 0.016
