@@ -11859,7 +11859,7 @@ run; the one-copy lock held), so whole-frame times are not a result; the frame t
 - New scopes in the people's step: `+npc-feet`, `+npc-hits`, `+npc-pose`, `+np-anim` (the animators on the workers),
   `+np-finish` (palettes, limb guard, sway, faces). `VIBE_TEST_ROUTE=<from frame>[,<laps>];<m/s>,<eye m>,x,z,x,z..;..`
   (`game_loop_test.cpp`): the held camera travels leg after leg, `[route]` lines name each leg's first frame.
-- **Not loading, and left**: `tlas` is 1.5 - 2.5 ms on most frames and 20 - 60 ms in a few dozen a lap (`+tlas-parts`,
+- **Not loading, and left** (`tlas`, `+physics` and the traced trees: fixed below): `tlas` is 1.5 - 2.5 ms on most frames and 20 - 60 ms in a few dozen a lap (`+tlas-parts`,
   `+parts-list`); `+physics` 20 - 44 ms some 50 - 100 times a lap (the physics' own job threads - likely the same waiting under
   load, not looked at); `+hw-build` is a worker's and is listed by `VIBE_LOG_CPU_STALL` only because its name has no `-job`.
   Read by code, not measured as a stall on this route: a package sidecar with planting that arrives late asks for a whole
@@ -11870,6 +11870,31 @@ run; the one-copy lock held), so whole-frame times are not a result; the frame t
 - Memory over the two laps (`VIBE_LOG_MEM`): video memory 9.56 - 9.88 GB, RAM in use 3.2 - 5.6 GB, the same at the same places
   on both laps - no growth. Each place's near model was read 4 times a lap (the route passes it four times, beyond its `free`
   between): by design, on workers.
+
+### Frame hitches on a busy machine: `tlas`, `+physics`, the traced trees (2026-12-10, agent "hitch", second part)
+The same traverse, one lap (24 300 frames), the owner's settings, compilers beside it; the same exe twice, the old behaviour by
+its switches (`VIBE_FRAME_NORMAL_PRIORITY=1 VIBE_PHYS_THREADS=-1 VIBE_VEG_RT_OLD_PICK=1`) against the new.
+`VIBE_LOG_OFF_CPU=<ms>` (`engine/thread_prio.h`) says, for a watched stretch that took that long, how much of it its thread ran.
+- **`tlas` was not the work.** In its 20 - 108 ms stretches the frame thread ran 1 - 3 ms (78 stretches over 8 ms a lap: 1 902 ms
+  wall, 126 ms run). The gather, the sort and the hash are 1.5 - 2.5 ms; the rest the thread was off its core - and whatever
+  section is long is the one it is in when it is taken off (`+tlas-parts`, `+tp-write`, `+tlas-vegpick` up to 17 ms). **The frame
+  thread now runs one step above normal priority** (`vk_engine.cpp run`; it waits for the screen and the GPU every frame, so it
+  takes nothing from anybody). New sub-marks `+tp-pick`, `+tp-write`, `+tp-rest` in `+tlas-parts`.
+- **`+physics` was a wait.** Its thread ran 0.1 ms of 9 - 75 ms (51 stretches, 1 362 ms): `PhysicsSystem::Update` waited for a
+  job one of Jolt's 15 workers (one a core, normal priority) had taken and was not running. Now 3 workers (a step is 0.1 - 0.2 ms
+  of work) at above normal priority (`physics_world.cpp Impl::Jobs`); `VIBE_PHYS_THREADS=<n>` / `-1` as before. New sub-marks
+  `+ph-async`, `+ph-static`, `+ph-cage`, `+ph-jolt` - the body adds and removals of streaming packages (`+ph-async`,
+  `+ph-static`) were never the slow part.
+- **The traced trees keep their slots** (`engine/veg_rt_slots.h`, `tests/test_veg_rt_slots.cpp`): a pick (every 12 m, and on any
+  wood cell change) changed the whole list and forced a full TLAS build; now a tree keeps its slot while it is in the set, only
+  trees that come in or leave change a slot (hysteresis at the rim: in below shrink 56, out when the pick drops it), an emptied
+  slot is an instance with mask 0, and only changed slots get a new record. Trees that came or left in a lap 9.6 M -> 193 k; a
+  pick that changes nothing is a refit. `VIBE_VEG_RT_OLD_PICK=1`: as before.
+- Together, the lap: frames over 16.7 ms 615 -> 151, over 25 ms 305 -> 23, over 50 ms 66 -> 0, 1 % worst 28.8 -> 15.7 ms;
+  `tlas` over 8 ms 87 frames (2 079 ms) -> 0, `+physics` 52 frames (1 420 ms) -> 0 (the first frame aside).
+  **Rule: a thread the frame waits for within a frame runs above normal priority and only runs short work.**
+- **Left**: the TLAS is still built from nothing in about half the frames (`VIBE_LOG_TLAS`: 11 932 built, 12 669 refitted a lap)
+  for reasons other than the trees (something else's references change); a GPU cost, not a frame-thread one.
 
 ## People's kit leftovers: a police cap, pilots, women workers, the service pistol, the hero's wrist (2026-12-10, agent "kit")
 Five small leftovers of the cast, police and grip rounds (the index finger of the fifth is not solved). Cooked files: 3 new kinds, no atlas change, no protocol change.

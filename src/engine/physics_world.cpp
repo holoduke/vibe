@@ -1,6 +1,8 @@
 #include "engine/physics_world.h"
 #include "engine/cage_car.h"
 #include "engine/static_cells.h"
+#include "engine/cpu_prof.h"
+#include "engine/thread_prio.h"
 #include <Jolt/Jolt.h>
 #include <Jolt/Core/UnorderedSet.h>
 #include <Jolt/Physics/Body/BodyLockInterface.h>
@@ -253,9 +255,23 @@ struct PhysicsWorld::Impl {
     // the constraint solver fits comfortably; previously 16 MB was tight
     // enough to occasionally fall back to the heap allocator.
     JPH::TempAllocatorImpl temp_alloc{ 32 * 1024 * 1024 };
-    JPH::JobSystemThreadPool job_system{
-        JPH::cMaxPhysicsJobs, JPH::cMaxPhysicsBarriers,
-        std::max(1, static_cast<int>(std::thread::hardware_concurrency()) - 1) };
+    // THE PHYSICS' OWN WORKERS: FEW, AND ONE STEP ABOVE NORMAL (2026-12-10). There was one for every core but one
+    // (15 on a 16-thread machine) at normal priority, beside the engine's own job, streaming and navigation
+    // threads. A step is 0.1 - 0.2 ms of work, cut into a job per thread; the frame thread runs what it can and
+    // then waits for the jobs the workers took - and with the machine busy (a build beside the game) one of 15
+    // workers was off its core for a time slice in 50 - 100 frames a lap: `+physics` 20 - 44 ms. Three workers
+    // are plenty for this world's bodies, fewer threads to wait for, and above normal they keep their core
+    // (engine/thread_prio.h). VIBE_PHYS_THREADS=<n>: that many workers; -1: as before, all cores, normal priority.
+    struct Jobs {
+        JPH::JobSystemThreadPool pool;
+        Jobs() {
+            static const char* e = std::getenv("VIBE_PHYS_THREADS");      // VIBE_PHYS_THREADS=<n>: the physics' worker threads (0: the frame thread alone); -1: one a core, normal priority, as before 2026-12-10 (to compare)
+            const int hc = static_cast<int>(std::thread::hardware_concurrency());
+            const int want = e ? std::atoi(e) : std::clamp(hc / 4, 1, 3);
+            if (want >= 0) pool.SetThreadInitFunction([](int) { vibe::thread_prio::above_normal(); });
+            pool.Init(JPH::cMaxPhysicsJobs, JPH::cMaxPhysicsBarriers, want < 0 ? std::max(1, hc - 1) : std::min(want, std::max(1, hc - 1)));
+        }
+    } job_system;
 
     BPLayerInterfaceImpl bp_layer_iface;
     ObjectVsBPFilterImpl obj_vs_bp;
@@ -504,7 +520,8 @@ void PhysicsWorld::remove_mesh_instance(uint32_t h) {
 }
 
 void PhysicsWorld::step(float dt) {
-    finish_async();
+    vibe::thread_prio::Watch off_cpu("+physics");
+    { CPU_SCOPE("+ph-async"); finish_async(); }      // (the +ph- scopes: what a slow +physics was - 2026-12-10)
     if (dt <= 0.0f) return;
     static const bool log_phys = std::getenv("VIBE_LOG_PHYS") != nullptr;
     const auto t_step = std::chrono::steady_clock::now();
@@ -519,7 +536,7 @@ void PhysicsWorld::step(float dt) {
     } timed{ *impl_, t_step };
     // (the static cells once more, with the frame's places: a body put somewhere new since - a car teleported, a
     //  ragdoll made, a bolt fired - has the cells it needs now under it before the step, not a frame later)
-    static_stream(impl_->places.data(), impl_->places.size());
+    { CPU_SCOPE("+ph-static"); static_stream(impl_->places.data(), impl_->places.size()); }
     vehicle_keep_prev();
     constexpr float kFixed = 1.0f / 60.0f;
     int collision_steps = 1;
@@ -528,10 +545,11 @@ void PhysicsWorld::step(float dt) {
     for (int i = 0; i < subdivisions; ++i) {
         // (the cage-driven car first: its own substeps; then Jolt's body for it is moved to where it is)
         const auto t_cage = std::chrono::steady_clock::now();
-        cage_step(sub_dt);
+        { CPU_SCOPE("+ph-cage"); cage_step(sub_dt); }
         if (log_phys) impl_->cage_ms_sum += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t_cage).count();
+        CPU_SCOPE("+ph-jolt");
         impl_->system.Update(sub_dt, collision_steps,
-                             &impl_->temp_alloc, &impl_->job_system);
+                             &impl_->temp_alloc, &impl_->job_system.pool);
     }
 }
 
