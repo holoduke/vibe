@@ -1554,6 +1554,8 @@ private:
     int  player_build_ = 0;                                          // the local player's body: 0 the soldier, or a MetaHuman's build (settings player_mh; state/people.h kBuildMh)
     bool metahumans_available() const;                               // the MetaHuman files are there (assets/people_mh: player_body.cpp init_people)
     int  player_mh_build(int choice) const;                          // settings player_mh (0 soldier, 1 man, 2 woman) -> the build, 0 when its files are missing
+    void grip_log();                                                 // VIBE_LOG_GRIP: the held hands and the held weapon's bore against the crosshair (tps.cpp)
+    glm::vec3 view_aim_point(glm::vec3 eye, glm::vec3 fwd) const;    // what a view ray from the eye meets first (the physics, then the ground; tps.cpp) - the first-person weapon's bore converges on it
     struct MpAvatar;
     void avatar_wound(MpAvatar& a, glm::vec3 hit, glm::vec3 dir);      // a bullet hole in somebody drawn (player_body.cpp): it stays on the body
     int  body_push_rows(const std::vector<glm::vec4>& rows);

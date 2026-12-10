@@ -95,8 +95,11 @@ struct WeaponDef {
                       { 0.10f, 0.0f, 0.03f, 0.07f }, { 0.85f, 0.30f, 0.45f } };
     // The left hand under the fore-end: the palm carries it, the fingers come up round its far
     // side, a little fanned along it; the thumb lies along the near side.
+    // (2026-12-10: the fingers less fanned - 0.13 / 0.02 / 0.07 / 0.16 read as a spread, open hand on a bare hand - and
+    //  the thumb's first bone then laid along the fore-end toward the muzzle: l_thumb, character_animator.cpp arms)
     HandPose  pose_l{ { { 0.50f, 1.20f, 0.70f }, { 0.58f, 1.28f, 0.78f }, { 0.64f, 1.30f, 0.80f }, { 0.72f, 1.34f, 0.84f } },
-                      { 0.13f, 0.02f, 0.07f, 0.16f }, { 0.22f, 0.10f, 0.22f } };
+                      { 0.05f, 0.0f, 0.03f, 0.07f }, { 0.22f, 0.10f, 0.22f } };
+    glm::vec3 l_thumb{0.08f, 0.10f, -1.0f};                // the support hand's thumb: along the fore-end's near (left) side toward the muzzle, a little in toward it and up (weapon frame)
     glm::vec3 muzzle{0.18f, -0.18f, -0.72f};
     glm::vec3 butt{0.172f, -0.175f, 0.03f};                // the end of the stock (weapon frame)
     glm::vec3 shoulder_offset{-0.035f, 0.020f, -0.07f};    // where the butt sits from the right shoulder joint (aim frame: +x right, -z forward)

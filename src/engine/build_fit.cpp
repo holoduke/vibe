@@ -55,6 +55,21 @@ float reach(std::span<glm::mat3> R, std::span<glm::vec3> P, const Limb& l, glm::
     return glm::length(moved);
 }
 
+float hold(std::span<glm::mat3> R, std::span<glm::vec3> P, const Limb& arm, glm::vec3 wrist, const glm::mat3& turn, float w, std::span<const int> below) {
+    const int n = int(std::min(R.size(), P.size()));
+    if (w <= 0.0f || arm.end < 0 || arm.end >= n) return 0.0f;
+    w = std::min(w, 1.0f);
+    const float moved = reach(R, P, arm, wrist, w, below);
+    // the hand's turn back (the smallest turn from what it is to what it was, `w` of it), the fingers with it
+    const size_t h = size_t(arm.end);
+    const glm::quat back = glm::normalize(glm::quat_cast(turn * glm::transpose(R[h])));
+    const glm::mat3 U = glm::mat3_cast(glm::slerp(glm::quat(1.0f, 0.0f, 0.0f, 0.0f), back.w < 0.0f ? -back : back, w));
+    R[h] = U * R[h];
+    for (int j : below)
+        if (j >= 0 && j < n) { R[size_t(j)] = U * R[size_t(j)]; P[size_t(j)] = P[h] + U * (P[size_t(j)] - P[h]); }
+    return moved;
+}
+
 namespace {
 float sstep(float a, float b, float x) { const float t = std::clamp((x - a) / (b - a), 0.0f, 1.0f); return t * t * (3.0f - 2.0f * t); }
 // (the trunk's middle and half sizes at the height y: pelvis below the Spine joint, belly, chest above Spine2)

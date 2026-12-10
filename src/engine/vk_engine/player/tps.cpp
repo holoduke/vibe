@@ -103,6 +103,32 @@ void VulkanEngine::tps_keys(InputFrame& in) {
     }
     S.prev_key = in.tps_key;
     S.prev_shoulder = in.shoulder_key;
+    // VIBE_TEST_STAGES=<start>,<frames>:<stage>/<stage>/..: several views of the held weapon in ONE run - stage k from frame
+    // start + k * frames (the first from the beginning), each "<weapon><f|t>[<orbit>]": the weapon in the hand (as
+    // VIBE_TEST_WEAPON: 0, 2; 3 empty hands), first person or third, and in third person the picture's camera as
+    // VIBE_TEST_TPS_ORBIT says (e.g. "2t90,1.3,0.35"). With VIBE_SHOT_SEQ=<frames>,<stages-1>: a picture at the end of each.
+    if (static const char* st = std::getenv("VIBE_TEST_STAGES"); st && state_ == State::Playing) {      // VIBE_TEST_STAGES=<start>,<frames>:<weapon><f|t>[<orbit>]/..: several views of the held weapon in one run (weapon, first or third person, the picture camera)
+        static int start = 0, every = 0;
+        static std::vector<std::string> stages;
+        if (every == 0) {
+            const char* c = std::strchr(st, ':');
+            if (std::sscanf(st, "%d,%d", &start, &every) != 2 || !c) every = -1;
+            for (const char* q = c ? c + 1 : nullptr; q && *q;) {
+                const char* e = std::strchr(q, '/');
+                stages.emplace_back(q, e ? size_t(e - q) : std::strlen(q));
+                q = e ? e + 1 : nullptr;
+            }
+        }
+        if (every > 0 && !stages.empty()) {
+            const int k = std::min(std::max(int(frame_number_) - start, 0) / every, int(stages.size()) - 1);
+            const std::string& g = stages[size_t(k)];
+            if (g.size() >= 2) {
+                weapon_ = std::clamp(g[0] - '0', 0, 3); holstered_ = weapon_ == 3; if (holstered_) weapon_ = 0;
+                game_.third_person = g[1] == 't';
+                S.test_orbit = g.size() > 2 ? g.substr(2) : std::string();
+            }
+        }
+    }
     // VIBE_TEST_TPS_AIM=<pitch>,<yaw> (degrees): the view held at that pitch and that yaw from where
     // the game started, aiming (right mouse held); the hips stay on the starting yaw (up to kTurnAt).
     if (static const char* ta = std::getenv("VIBE_TEST_TPS_AIM"); ta) {
@@ -304,7 +330,8 @@ bool VulkanEngine::tps_camera(glm::mat4& view) {
     // VIBE_TEST_TPS_ORBIT=<degrees>: the picture only is taken from the camera turned that far round
     // the head (the aim, the body and the shots are the unturned camera's) - to see a pose from the side.
     glm::vec3 vcam = cam, vfwd = fwd;
-    if (static const char* orb = std::getenv("VIBE_TEST_TPS_ORBIT"); orb) {
+    static const char* orb_env = std::getenv("VIBE_TEST_TPS_ORBIT");
+    if (const char* orb = !S.test_orbit.empty() ? S.test_orbit.c_str() : orb_env; orb) {
         const glm::quat q = glm::angleAxis(glm::radians(-float(std::atof(orb))), glm::vec3(0.0f, 1.0f, 0.0f));
         vcam = pivot + q * (cam - pivot);
         vfwd = q * fwd;
@@ -401,6 +428,10 @@ bool VulkanEngine::tps_body_frame(float& yaw, float& pitch, float& aim_yaw) {
     S.out_yaw = wrap_pi(yaw + aim_yaw);
     S.out_pitch = pitch;
     return true;
+}
+
+glm::vec3 VulkanEngine::view_aim_point(glm::vec3 eye, glm::vec3 fwd) const {
+    return tps_aim_point(this, physics_.get(), eye, fwd, eye, &VulkanEngine::sample_terrain_height);
 }
 
 bool VulkanEngine::tps_aim_target(glm::vec3& p) const {
@@ -510,6 +541,67 @@ void VulkanEngine::tps_after_pose(glm::vec3 eye, float yaw, float pitch) {
                    double(body_animator_->eye_to_sight()), double(body_animator_->eye_off_sight_line()),
                    double(body_animator_->eye_off_side()), double(body_animator_->eye_off_up()),
                    double(body_animator_->butt_to_shoulder()), double(body_animator_->butt_to_shoulder_joint()), weapon_);
+    }
+}
+
+// VIBE_LOG_GRIP=1 (player_body.cpp, every 250 frames): what the hands hold and where the held weapon points.
+//  - the weapon as DRAWN (the view - first person the camera, third person the body's aim frame - times weapon_offset) against
+//    the weapon the animator fitted the hands to (body_model_ x its W): the muzzle's distance and the bores' angle
+//  - the drawn bore against the crosshair's point (first person: the view ray's first hit, third person: tps aim_point):
+//    the angle at the muzzle and how far the bore line passes from the point
+//  - each held hand: the drawn wrist against the animator's (m), and each finger's bend from the hand (degrees: knuckle,
+//    middle, tip) as the animator made it and as drawn
+void VulkanEngine::grip_log() {
+    if (!body_animator_ || body_bones_.empty()) return;
+    const bool third = tps_ && tps_->on && tps_->body_ok;
+    const glm::mat4 Vd = third ? tps_->av.view_inv : current_frame_view_.inv_view;
+    const glm::mat4 Wd = Vd * (third ? tps_->av.weapon_offset : body_weapon_offset_);
+    const glm::vec3 mz_local = held_muzzle(weapon_ == 2);
+    const glm::vec3 md(Wd * glm::vec4(mz_local, 1.0f));
+    const glm::vec3 bd = glm::normalize(glm::mat3(Wd) * glm::vec3(0.0f, 0.0f, -1.0f));
+    const glm::vec3 ma(body_model_ * glm::vec4(body_animator_->muzzle_position(), 1.0f));
+    const glm::vec3 ba = glm::normalize(glm::mat3(body_model_) * body_animator_->muzzle_direction());
+    glm::vec3 P;
+    if (third) P = tps_->aim_point;
+    else {
+        const glm::vec3 eye = glm::vec3(current_frame_view_.inv_view[3]), f = -glm::normalize(glm::vec3(current_frame_view_.inv_view[2]));
+        P = view_aim_point(eye, f);
+    }
+    const glm::vec3 t = P - md;
+    const float tl = std::max(glm::length(t), 1e-3f);
+    const float ang = glm::degrees(std::acos(glm::clamp(glm::dot(bd, t / tl), -1.0f, 1.0f)));
+    const float miss = glm::length(t - bd * glm::dot(t, bd));
+    // (on the screen: where the drawn bore line is at the point's distance, and the point itself, pixels from the middle)
+    auto scr = [&](glm::vec3 w) { const glm::vec4 c = current_frame_view_.vp * glm::vec4(w, 1.0f); return glm::vec2(c.x / c.w, c.y / c.w) * 0.5f * glm::vec2(swapchain_extent_.width, swapchain_extent_.height); };
+    const glm::vec2 sb = scr(md + bd * glm::dot(t, bd)), sp = scr(P);
+    log::infof("[grip] frame %llu %s weapon %d build %d: drawn muzzle vs the animator's %.3f m, bores %.2f deg apart; bore to the crosshair point (%.1f m) %.2f deg, passes it %.3f m off; on screen bore (%.0f, %.0f) point (%.0f, %.0f) px",
+               static_cast<unsigned long long>(frame_number_), third ? "third person" : "first person", weapon_, player_build_,
+               double(glm::distance(md, ma)), double(glm::degrees(std::acos(glm::clamp(glm::dot(bd, ba), -1.0f, 1.0f)))),
+               double(tl), double(ang), double(miss), double(sb.x), double(sb.y), double(sp.x), double(sp.y));
+    const std::span<const glm::mat4> am = body_animator_->model();
+    static const char* const kF[5] = { "Thumb", "Index", "Middle", "Ring", "Pinky" };
+    for (int s = 0; s < 2; ++s) {
+        const std::string side = s == 0 ? "Left" : "Right";
+        const int hj = body_bone((side + "Hand").c_str());
+        if (hj < 0 || size_t(hj) >= am.size() || size_t(hj) >= body_R_.size()) continue;
+        const glm::vec3 wa(body_model_ * glm::vec4(glm::vec3(am[size_t(hj)][3]), 1.0f)), wd(body_model_ * glm::vec4(body_Pb_[size_t(hj)], 1.0f));
+        const glm::vec3 tg(body_model_ * glm::vec4(body_animator_->debug().hand_target[s], 1.0f));
+        char line[512]; int n = 0;
+        n += std::snprintf(line + n, sizeof(line) - size_t(n), "[grip]   %s hand: drawn wrist vs the animator's %.3f m, the animator's vs its target %.3f m; fingers (animator / drawn, deg):",
+                           side.c_str(), double(glm::distance(wa, wd)), double(glm::distance(wa, tg)));
+        for (int f = 0; f < 5; ++f) {
+            n += std::snprintf(line + n, sizeof(line) - size_t(n), " %s", kF[f]);
+            int parent_a = hj;
+            for (int k = 1; k <= 3; ++k) {
+                const int j = body_bone((side + "Hand" + kF[f] + char('0' + k)).c_str());
+                if (j < 0 || size_t(j) >= am.size() || size_t(j) >= body_R_.size()) continue;
+                auto rel = [&](const glm::mat3& a, const glm::mat3& b) { const glm::quat q = glm::normalize(glm::quat_cast(glm::transpose(a) * b)); return glm::degrees(2.0f * std::acos(std::min(std::abs(q.w), 1.0f))); };
+                n += std::snprintf(line + n, sizeof(line) - size_t(n), " %.0f/%.0f", double(rel(glm::mat3(am[size_t(parent_a)]), glm::mat3(am[size_t(j)]))),
+                                   double(rel(body_R_[size_t(parent_a)], body_R_[size_t(j)])));
+                parent_a = j;
+            }
+        }
+        log::infof("%s", line);
     }
 }
 

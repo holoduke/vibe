@@ -4,6 +4,8 @@
 
 #include "engine/build_fit.h"
 
+#include <glm/gtc/quaternion.hpp>
+
 #include <vector>
 
 using namespace vibe;
@@ -80,4 +82,37 @@ TEST_CASE("build fit: seated - the drawn hips on the seat, the drawn ankle on th
     CHECK_THAT(t.y * drawn, WithinAbs(0.25 + 0.10 * 0.9, 1e-5));
     // (seated the leg may move by up to 25 cm; standing by 8)
     CHECK_THAT(build_fit::foot_target(glm::vec3(0.0f, 1.0f, 0.0f), 0.0f, 0.0f, 0.0f, 0.08f, 1.0f, 1.0f).y, WithinAbs(0.75, 1e-6));
+}
+
+// (2026-12-09: a hand on a weapon's grip was turned and moved off it by the joint ranges, the pose's last step)
+TEST_CASE("build fit: a held hand goes back to its grip after a later step moved it - wrist, turn, fingers", "[buildfit]") {
+    // an arm: 0 shoulder, 1 elbow, 2 wrist, 3 a knuckle, 4 a finger tip
+    std::vector<glm::mat3> R(5, glm::mat3(1.0f));
+    std::vector<glm::vec3> P{ { 0.2f, 1.4f, 0.0f }, { 0.25f, 1.15f, -0.05f }, { 0.2f, 1.2f, -0.3f }, { 0.2f, 1.2f, -0.39f }, { 0.2f, 1.2f, -0.46f } };
+    const build_fit::Limb arm{ 0, 1, 2 };
+    const std::vector<int> below{ 3, 4 };
+    const std::vector<glm::mat3> R0 = R;
+    const std::vector<glm::vec3> P0 = P;
+    // a later step: the wrist carried 4 cm off, the hand (and its fingers, rigidly) turned 35 degrees about a slanted line
+    const glm::mat3 T = glm::mat3_cast(glm::angleAxis(glm::radians(35.0f), glm::normalize(glm::vec3(0.3f, 1.0f, -0.2f))));
+    const glm::vec3 off(0.03f, -0.02f, 0.015f);
+    for (int j = 2; j < 5; ++j) { R[size_t(j)] = T * R[size_t(j)]; P[size_t(j)] = P0[2] + off + T * (P0[size_t(j)] - P0[2]); }
+    const float fore = glm::distance(P[2], P[1]);
+    const float moved = build_fit::hold(R, P, arm, P0[2], R0[2], 1.0f, below);
+    CHECK_THAT(moved, WithinAbs(glm::length(off), 1e-3));
+    for (int j = 2; j < 5; ++j) {
+        INFO("joint " << j);
+        CHECK(glm::distance(P[size_t(j)], P0[size_t(j)]) < 1e-4f);                      // (the wrist on its grip, the fingers where they closed)
+        for (int c = 0; c < 3; ++c) CHECK(glm::distance(R[size_t(j)][c], R0[size_t(j)][c]) < 1e-4f);
+    }
+    CHECK_THAT(glm::distance(P[1], P[0]), WithinAbs(glm::distance(P0[1], P0[0]), 1e-4));   // (the bones keep their lengths)
+    CHECK_THAT(glm::distance(P[2], P[1]), WithinAbs(fore, 1e-4));
+    // not held: nothing; half held: half way back
+    std::vector<glm::mat3> R2 = R0; std::vector<glm::vec3> P2 = P0;
+    for (int j = 2; j < 5; ++j) { R2[size_t(j)] = T * R2[size_t(j)]; P2[size_t(j)] = P0[2] + off + T * (P0[size_t(j)] - P0[2]); }
+    const std::vector<glm::vec3> Pm = P2;
+    CHECK(build_fit::hold(R2, P2, arm, P0[2], R0[2], 0.0f, below) == 0.0f);
+    CHECK(P2[4] == Pm[4]);
+    build_fit::hold(R2, P2, arm, P0[2], R0[2], 0.5f, below);
+    CHECK_THAT(glm::distance(P2[2], P0[2]), WithinAbs(0.5 * glm::length(off), 1e-3));
 }

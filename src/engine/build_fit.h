@@ -37,6 +37,14 @@ inline glm::vec3 foot_target(glm::vec3 Pb_end, float g_y, float clip_y, float re
     return glm::vec3(Pb_end.x, Pb_end.y + glm::clamp(e, -most, most), Pb_end.z);
 }
 
+// A HELD HAND IS THE LAST WORD (2026-12-09; the owner: "the hand is not holding the gun properly anymore"). Whatever a
+// later step did to the pose (the human joint ranges: anim/joint_limits.h - a wrist eased into its range, an elbow, a
+// chest), a hand that is held to something goes back to where the hold put it: the wrist to `wrist` (the arm bent to it,
+// as reach), the hand turned back to `turn`, what hangs from it (the fingers) carried rigidly with it. `w` 0..1: how
+// much it is held. The weapon / the wheel / the counter is where it is; the hand follows it, not the other way round.
+// Returns how far the wrist was moved back (m).
+float hold(std::span<glm::mat3> R, std::span<glm::vec3> P, const Limb& arm, glm::vec3 wrist, const glm::mat3& turn, float w, std::span<const int> below);
+
 // SEATED (2026-12-08, the skeleton audit: docs/ARCHITECTURE.md "Seated bodies"). A seat holds the buttocks, not the feet.
 // The pose's hips (clip_hips, model space) are where the seat is; the body is drawn at `drawn` times its size about the
 // model's origin, and a build's hips stand at their own height (build_hips: shorter legs put them lower - right

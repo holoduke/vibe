@@ -1787,9 +1787,15 @@ void CharacterAnimator::arms(const CharacterAnimationInput& in) {
     // the weapon frame's -z) passes through in.aim_point - three fixed-point steps (the muzzle moves
     // as the rifle turns; at 2 m and beyond the third step is below a hundredth of a degree). As
     // much as the rifle is up: not while it hangs at the ready, is carried low, drawn or reloaded.
+    // (2026-12-10, the owner: "the machine gun is also not pointed to where we shoot to") IN THE PLAYER'S OWN VIEW too: the
+    // weapon was drawn parallel to the view, 20 - 25 cm right of and below the eye, so its bore passed the point the shot
+    // goes to (the view ray's first hit) by that much at every distance - the tracer leaving the muzzle at an angle to the
+    // barrel. Now the bore converges on that point (the caller keeps it 4 m out at least: a wall at the nose turns the gun
+    // by 3.5 degrees at most). Not while aiming down the sight: there the sight is on the crosshair, as it was.
     glm::mat4 corr(1.0f);
-    if (in.has_aim_point && !in.first_person && held_ == HeldItem::Rifle) {
-        const float w = (in.aim_point_always ? 1.0f : 1.0f - sunk) * (1.0f - lowered) * (1.0f - reload_w_) * (1.0f - carry);
+    if (in.has_aim_point && held_ == HeldItem::Rifle) {
+        const float w = in.first_person ? (1.0f - lowered) * (1.0f - reload_w_) * (1.0f - ads)
+                                        : (in.aim_point_always ? 1.0f : 1.0f - sunk) * (1.0f - lowered) * (1.0f - reload_w_) * (1.0f - carry);
         const glm::vec3 pivot_m(W * glm::vec4(weapon.butt, 1.0f));
         glm::quat C(1.0f, 0.0f, 0.0f, 0.0f);
         bool ok = w > 1e-3f;
@@ -2109,6 +2115,20 @@ void CharacterAnimator::arms(const CharacterAnimationInput& in) {
             for (int j = 0; j < 3; ++j)
                 if (H.thumb[j] >= 0)
                     pose_[size_t(H.thumb[j])].r = glm::angleAxis(-sx * (j == 0 ? hp->thumb[0] : 0.0f), H.a0) * glm::angleAxis(j == 0 ? hp->thumb[1] : hp->thumb[2], H.b0);
+            // THE SUPPORT HAND'S THUMB ALONG THE FORE-END (2026-12-10; the owner: "the hand is not holding the gun properly").
+            // The turns above are about the hand's own axes from the skeleton's rest thumb, which stands well out of the palm:
+            // it stood straight up beside the fore-end - an open hand, plain to see on a bare hand (the soldier's glove hid
+            // it). The thumb's first bone is turned (the smallest turn, at most 70 degrees) to lie along the weapon toward
+            // the muzzle (weapon.l_thumb, weapon frame), whatever the skeleton's rest thumb is; its outer joints as the pose.
+            if (side == 0 && held_ == HeldItem::Rifle && H.thumb[0] >= 0 && H.thumb[1] >= 0) {
+                const float k = (1.0f - reload_w_) * (1.0f - lowered);
+                const glm::vec3 cur = model_rotation(H.thumb[0]) * pose_[size_t(H.thumb[1])].t;
+                if (k > 1e-3f && glm::dot(cur, cur) > 1e-10f) {
+                    const glm::quat q = quat_from_to(glm::normalize(cur), glm::normalize(Wr * weapon.l_thumb));
+                    const float ang = 2.0f * std::acos(std::clamp(std::abs(q.w), 0.0f, 1.0f));
+                    rotate_in_model(H.thumb[0], glm::slerp(glm::quat(1.0f, 0.0f, 0.0f, 0.0f), q, k * std::min(1.0f, ang > 1e-5f ? 1.22f / ang : 1.0f)));
+                }
+            }
             continue;
         }
         // Fingers close round the grip; the thumb swings in over them.

@@ -512,6 +512,18 @@ void VulkanEngine::update_player_body(float dt) {
     in.aim_pitch = pitch;
     in.aim_yaw = tps_aim_yaw;
     if (glm::vec3 ap; tps && tps_aim_target(ap)) { in.has_aim_point = true; in.aim_point = to_model(ap); }   // (the rifle's line through what the crosshair is on)
+    else if (!tps) {
+        // (first person, 2026-12-10: the bore converges on what the crosshair is on - the view ray's first hit, at least 4 m out:
+        //  CharacterAnimator::arms "ON THE AIM POINT"; VIBE_NO_FP_CONVERGE=1: parallel to the view, as before)
+        static const bool kNoConverge = std::getenv("VIBE_NO_FP_CONVERGE") != nullptr;      // VIBE_NO_FP_CONVERGE=1: the weapon in the player's own view is held parallel to the view (as before 2026-12-10), its bore not through the crosshair's point
+        if (!kNoConverge) {
+            const float cp = std::cos(pitch);
+            const glm::vec3 look(std::sin(yaw) * cp, std::sin(pitch), -std::cos(yaw) * cp);
+            const glm::vec3 p = view_aim_point(eye, look);
+            in.has_aim_point = true;
+            in.aim_point = to_model(eye + look * std::max(glm::dot(p - eye, look), 4.0f));
+        }
+    }
     in.aim_point_always = false;            // (third person at the low ready: the rifle points at the crosshair only when fired from the hip - the animator's `level`)
     in.sight_aim = tps;                     // (aiming: the shouldered pose - butt in the shoulder, the eye behind the sight)
     in.grounded = player_.on_ground && !player_swimming_;
@@ -662,6 +674,7 @@ void VulkanEngine::update_player_body(float dt) {
 
     body_fire_offset_ = net::held_offset_scaled(body_animator_->weapon_fire_offset());
     tps_after_pose(eye, yaw + tps_aim_yaw, pitch);        // (third person: the body is drawn whole, as another player's; its view frame turned with the aim - tps.cpp)
+    if (static const bool kLogGrip = std::getenv("VIBE_LOG_GRIP") != nullptr; kLogGrip && frame_number_ % 250 == 0) grip_log();      // VIBE_LOG_GRIP=1: the held hands' fingers (as the animator made them and as drawn) and the held weapon's bore against the crosshair's point, every 250 frames
 
     // Test hooks: VIBE_BODY_FRONT=<m> stands the body that far in front of the camera (turned
     // by VIBE_BODY_TURN degrees) to look at the pose from outside; VIBE_BODY_REST=1 shows the
@@ -886,9 +899,8 @@ int VulkanEngine::body_push_pose(std::vector<glm::vec4>* keep, int build, bool o
         const glm::vec3 d = build_fit::seat_shift(body_P_[size_t(kHips)], body_Pb_[size_t(kHips)], drawn, seat);
         for (size_t i = 0; i < nb; ++i) body_Pb_[i] += d;
     }
-    if ((g || seated) && t_build_fit) {
-        struct Fit { build_fit::Limbs L; std::vector<int> below[4]; };
-        static const Fit F = [&] {          // (once; the skeleton is the canonical one for every build)
+    struct Fit { build_fit::Limbs L; std::vector<int> below[4]; };
+    static const Fit F = [&] {          // (once; the skeleton is the canonical one for every build)
             Fit f;
             f.L.legs[0] = { body_bone("LeftUpLeg"), body_bone("LeftLeg"), body_bone("LeftFoot") };
             f.L.legs[1] = { body_bone("RightUpLeg"), body_bone("RightLeg"), body_bone("RightFoot") };
@@ -901,6 +913,7 @@ int VulkanEngine::body_push_pose(std::vector<glm::vec4>* keep, int build, bool o
                 }
             return f;
         }();
+    if ((g || seated) && t_build_fit) {
         build_fit::Limbs L = F.L;
         for (int k = 0; k < 4; ++k) L.below[k] = F.below[k];
         // (a free arm round this body's own trunk, not the soldier's: build_fit.h Trunk - VIBE_NO_ARM_CLEAR=1: without, to compare)
@@ -922,6 +935,21 @@ int VulkanEngine::body_push_pose(std::vector<glm::vec4>* keep, int build, bool o
     // the aim, the IKs, build_fit and the limb guard - so no layer leaves a knee bent backward, an elbow sideways or a head
     // turned past the shoulder. Soft (nothing changes inside the ranges), the ankles and wrists kept where they are.
     static const bool kLimits = !std::getenv("VIBE_NO_JOINT_LIMITS");      // VIBE_NO_JOINT_LIMITS=1: the drawn pose is not clamped into the human joint ranges (to compare)
+    // A HELD HAND IS THE LAST WORD (build_fit.h hold; 2026-12-09, the owner: "the hand is not holding the gun properly
+    // anymore"): the limits below are the last step on the pose, and a wrist past its range, an elbow turned into its
+    // plane or a chest brought back took the hand off the grip it was fitted to (measured on the soldier in his own
+    // view: the trigger hand 3 cm off standing level, turned 40 degrees looking down; the support hand 13 - 22 degrees
+    // walking with a look up). What is held does not move for the hand: the wrist and the hand's turn as they were
+    // before the limits are put back after them (the arm bent to it, the forearm keeps the roll the limits gave it).
+    static const bool kHandHold = !std::getenv("VIBE_NO_HAND_HOLD");      // VIBE_NO_HAND_HOLD=1: the joint limits may take a held hand off its grip (as 2026-12-08, to compare)
+    glm::vec3 held_p[2]{}; glm::mat3 held_r[2]{}; float held_w[2] = { 0.0f, 0.0f };
+    static const int kGripFrom = std::getenv("VIBE_TEST_GRIP") ? std::atoi(std::getenv("VIBE_TEST_GRIP")) : 0;      // VIBE_TEST_GRIP=<frame>: held hands are kept on their grips only from that frame on (before / after pictures in one run, with VIBE_SHOT_SEQ)
+    if (kLimits && kHandHold && t_build_fit && int(frame_number_) >= kGripFrom)
+        for (int s = 0; s < 2; ++s) {
+            const int hj = F.L.arms[s].end;
+            if (hj < 0 || size_t(hj) >= nb || t_build_fit->hand[s] <= 0.0f) continue;
+            held_w[s] = std::min(t_build_fit->hand[s], 1.0f); held_p[s] = body_Pb_[size_t(hj)]; held_r[s] = body_R_[size_t(hj)];
+        }
     if (kLimits) {
         static const anim::limits::Joints J = [&] {
             anim::limits::Joints j;
@@ -946,6 +974,8 @@ int VulkanEngine::body_push_pose(std::vector<glm::vec4>* keep, int build, bool o
         for (size_t i = 0; i < nb; ++i) { q[i] = glm::normalize(glm::quat_cast(body_R_[i])); par[i] = body_bones_[i].parent; }
         if (anim::limits::clamp_pose(q, std::span<glm::vec3>(body_Pb_.data(), nb), par, J, T, scratch))
             for (size_t i = 0; i < nb; ++i) body_R_[i] = glm::mat3_cast(q[i]);
+        for (int s = 0; s < 2; ++s)
+            if (held_w[s] > 0.0f) build_fit::hold(std::span<glm::mat3>(body_R_.data(), nb), body_Pb_, F.L.arms[s], held_p[s], held_r[s], held_w[s], F.below[2 + s]);
     }
     body_rows_.resize(nb * 3);
     for (size_t i = 0; i < nb; ++i) {

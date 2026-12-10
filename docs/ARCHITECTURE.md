@@ -7626,6 +7626,41 @@ docs/animation/actions.md "Human joint ranges".
   players, ragdolls): `limits::runtime_table()` - every limit 2 deg past the cook's with a 2 deg soft zone, so a cooked pose is
   never touched again; trunk twist 64 (the aim's hips warp is 60 by design). 0.84 us per person mean (`vibe_animbench <asset>
   limits`: every 2nd frame of every clip on all 9 bodies), 2.5 % of poses changed. Hook `VIBE_NO_JOINT_LIMITS=1` switches it off.
+- **A held hand is the last word** (2026-12-09, agent "grip"; the owner: "the hand is not holding the gun properly anymore.
+  Both guns"). Cause: since the run-time limits (above, 2026-12-08) were made the LAST step, a hand the animator had fitted to
+  a grip (the weapon's two grips, a wheel's rim, a carried thing, a counter: `CharacterAnimator::hand_pin`) was moved and
+  turned again after the fit - a wrist eased into its range, an elbow turned into its plane, a chest brought back. Measured on
+  the animator's pose of the soldier with the rifle: the trigger hand 3 cm off its grip standing level in the player's own
+  view and turned 37 - 40 degrees with a look far down, the support hand turned 13 - 22 degrees walking with a look up; seen
+  from outside up to 3 degrees and 1 cm. The weapon is drawn from the view / the aim (`weapon_offset`), never from a hand
+  bone, so the gun stayed on the aim and the hands came off it. **Rule** (`engine/build_fit.h hold`, used in
+  `body_push_pose` round the limits; test "[buildfit]" "a held hand goes back to its grip"): what is held does not move for
+  the hand - a held hand's wrist and turn as they were before the limits are put back after them (the arm bent to the
+  wrist as `reach`, the fingers carried rigidly, the forearm keeps the roll the limits gave it), by the hold's weight. Any
+  later step added after the fit must do the same. Hooks: `VIBE_NO_HAND_HOLD=1` (as 2026-12-08), `VIBE_TEST_GRIP=<frame>`
+  (the rule only from that frame on: before / after pictures in one run with `VIBE_SHOT_SEQ`).
+- **The held weapon on the MetaHuman player: the support thumb, and the bore on the crosshair's point** (2026-12-10, agent
+  "grip2"; the owner, since the player became the "hero" identity: "The hand is not holding the gun properly anymore. Both
+  guns. The machine gun is also not pointed to where we shoot to"). Measured (`VIBE_LOG_GRIP`, below) on the hero in his own
+  view and in third person, both guns: the fingers ARE curled as the grip poses say, the same as drawn on the MetaHuman's
+  joints as the animator made them on the soldier's (support hand knuckle / middle / tip 30 / 69 / 40 degrees, trigger hand
+  middle finger 58 / 76 / 46), the drawn weapon within 3 cm and 0.02 degrees of the one the hands were fitted to, the wrists
+  on their targets in first person. What read as an open hand: the support hand's THUMB stood straight up beside the
+  fore-end (the grip pose turns it about the hand's own axes from the skeleton's rest thumb, which stands well out of the
+  palm) and the fingers were fanned - the soldier's glove hid both, the hero's bare hand shows them. Rules: (1) the support
+  thumb's first bone is turned to lie along the fore-end toward the muzzle (`WeaponDef::l_thumb`, weapon frame; the
+  smallest turn, at most 70 degrees; `CharacterAnimator::arms`), whatever the skeleton's rest thumb - every body (soldier,
+  hero, woman) goes through it; (2) `pose_l`'s fan is less than half (0.05 / 0 / 0.03 / 0.07). THE BORE: in the player's own
+  view the weapon was drawn parallel to the view, 23 - 25 cm right of and below the eye - on the screen its line ran to the
+  crosshair (the vanishing point) but in the world it passed the point the shot goes to by that much at every distance, the
+  tracer leaving the muzzle at an angle (0.5 degrees at 30 m, 3 at 5 m). Now the "on the aim point" turn that third person
+  had is made in first person too: the bore through what the view ray meets first (`view_aim_point`: the physics, then the
+  ground), kept 4 m out at least (a wall at the nose turns the gun by 3.5 degrees at most), not while aiming down the sight.
+  Third person at the low ready the gun hangs by design (`aim_point_always` false: on the point only when fired from the
+  hip). Hooks: `VIBE_NO_FP_CONVERGE=1` (parallel, as before), `VIBE_LOG_GRIP=1` (every 250 frames: drawn vs fitted weapon,
+  bore vs the crosshair's point, each held hand's wrist and finger bends as made and as drawn),
+  `VIBE_TEST_STAGES=<start>,<frames>:<weapon><f|t>[<orbit>]/..` (several views of the held weapon in ONE run - weapon,
+  first / third person, the third-person picture camera as `VIBE_TEST_TPS_ORBIT`; with `VIBE_SHOT_SEQ` a picture per stage).
 - **The look** (`life_layers.cpp look_layer`): the head's spring has a top speed (3.5 rad/s, 7 busy) and a top acceleration
   (30 rad/s^2) - `spring_to_limited` (types.h); past 0.55 rad the chest (Spine1 + Spine2) takes 35 % of the rest of a turn.
   `AnimTuning::look_speed_max / look_speed_busy / look_accel_max / look_chest_from / look_chest_share`.
