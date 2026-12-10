@@ -305,6 +305,7 @@ ScatterSet build_scatter(VkDevice device, VmaAllocator alloc, VkQueue queue,
         };
         const wc::Course& st = wc::stream(params.water_level);
         for (size_t k = 0; st.ok && k + 1 < st.pts.size(); ++k) {
+            if (!wc::joined(st, int(k))) continue;      // (from one course's mouth to the next one's spring)
             const glm::vec4 A = st.pts[k], B = st.pts[k + 1];
             const glm::vec2 a(A), b(B), d = glm::normalize(b - a), nrm(-d.y, d.x);
             const float L = glm::distance(a, b), hw = std::abs(B.w);

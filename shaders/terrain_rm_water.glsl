@@ -547,15 +547,13 @@ vec2 wt_near_slope(vec2 p) {
 
 // THE CONFLUENCE (2026-11-27, the owner's "where the stream joins the river the look switches hard"):
 // how much of the STREAM's look (its colour, current, white-water rules) a pixel takes, 0..1 - one
-// field for both bodies, 0.5 at the stream's last point (its mouth, scene.stream_pts[n - 1]): up the
+// field for both bodies, 0.5 at the stream's last point (its mouth: the course's last point): up the
 // stream from 6 m to 26 m to 1; in the river a plume carried down the current (3 x as long downstream,
 // widening a little), to 0 between 6 and 26 m of its stretched distance (~80 m downstream). Across
 // the line where the stream's water meets the river's the two sides now differ by at most ~0.1
 // instead of the whole switch. rdir = the river's (or the stream's) flow at p.
-float wt_stream_share(vec2 p, vec2 rdir, bool in_stream) {
-    int n = min(int(scene.stream_info.x + 0.5), 128);
-    if (n < 2) return in_stream ? 1.0 : 0.0;
-    vec2 e = p - scene.stream_pts[n - 1].xy;
+float wt_stream_share(vec2 p, vec2 rdir, bool in_stream, vec2 mouth) {
+    vec2 e = p - mouth;
     if (in_stream) return 0.5 + 0.5 * smoothstep(6.0, 26.0, length(e));
     float a = dot(e, rdir), c = dot(e, vec2(-rdir.y, rdir.x));
     float dp = length(vec2(a > 0.0 ? a / 3.0 : a, c / (1.0 + 0.02 * max(a, 0.0))));

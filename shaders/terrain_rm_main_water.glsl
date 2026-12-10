@@ -71,7 +71,7 @@
             //  the fall included, so its foam, white and fast flow ended in a straight line where the
             //  segment began)
             if (wt_st.drop > 0.01) {
-                int k = clamp(int(wt_st.seg), 0, max(int(scene.stream_info.x + 0.5) - 2, 0));
+                int k = clamp(int(wt_st.seg), wt_st.rng.x, max(wt_st.rng.y - 1, wt_st.rng.x));
                 float L = distance(scene.stream_pts[k].xy, scene.stream_pts[k + 1].xy);
                 float to_end = (1.0 - fract(wt_st.seg)) * L;
                 wt_face = 1.0 - smoothstep(0.4, 3.0, to_end);
@@ -336,9 +336,10 @@
             // little way up the stream's last reach.
             float wo = 0.0, speed_o = 0.0;
             vec2  dir_o = vec2(0.0), frame_o = vec2(0.0);
-            if (rv.z >= 0.0 && scene.stream_info.x > 1.5 &&
-                distance(wpos.xz, scene.stream_pts[min(int(scene.stream_info.x + 0.5), 128) - 1].xy) < 90.0) {
-                wt_sk = wt_stream_share(wpos.xz, rv.xy, wt_in_stream);
+            int wt_mouth = scene.stream_info.x > 1.5 ? (wt_in_stream ? wt_st.rng.y : wc_near_mouth(wpos.xz, 90.0)) : -1;      // (the mouth of the course this is on, or the nearest)
+            if (rv.z >= 0.0 && wt_mouth >= 0 &&
+                distance(wpos.xz, scene.stream_pts[wt_mouth].xy) < 90.0) {
+                wt_sk = wt_stream_share(wpos.xz, rv.xy, wt_in_stream, scene.stream_pts[wt_mouth].xy);
                 wo = wt_in_stream ? 1.0 - wt_sk : wt_sk;
                 if (wo > 0.002) {
                     if (wt_in_stream) {
@@ -664,12 +665,14 @@
                     // churned milky under it (wt_aer).
                     // (the stream's own water near its mouth too: its last metres run above the river's level,
                     //  and a chute's foot - no step - has no foot term of its own)
-                    if (scene.stream_info.x > 1.5) {
-                        int sn = int(scene.stream_info.x + 0.5);
-                        for (int k = max(sn - 16, 1); k < sn; ++k) {
+                    int fnc = scene.stream_info.x > 1.5 ? int(scene.stream_info.w + 0.5) : 0;
+                    for (int fc = 0; fc < fnc; ++fc) {      // (each course's last points: those near the eye's pixel's mouth)
+                        ivec2 FR = ivec2(scene.stream_crange[fc].xy + 0.5);
+                        if (distance(wpos.xz, scene.stream_pts[FR.y].xy) > 150.0) continue;
+                        for (int k = max(FR.y - 15, FR.x + 1); k <= FR.y; ++k) {
                             vec4  Pk = scene.stream_pts[k];
                             if (dot(wpos.xz - Pk.xy, wpos.xz - Pk.xy) > 900.0) continue;
-                            if (Pk.z > scene.stream_pts[sn - 1].z + 1.5) continue;      // (only the falls that land in the river's water)
+                            if (Pk.z > scene.stream_pts[FR.y].z + 1.5) continue;      // (only the falls that land in the river's water)
                             float dr = scene.stream_pts[k - 1].z - Pk.z;
                             float ksl = dr / max(distance(Pk.xy, scene.stream_pts[k - 1].xy), 0.5);      // (a steep chute's foot plunges too, not only a step's)
                             if ((Pk.w >= 0.0 && ksl < 0.3) || dr < 1.0) continue;
@@ -719,7 +722,7 @@
                             // the lip is the same all along one parcel's fall, so the strands start slow at the lip,
                             // speed up as they drop (sqrt(2 g d): 6 m/s two metres down) and are drawn out longer
                             // the lower they are - as real falling water. (It was a uniform 5 m/s scroll.)
-                            const float lip = scene.stream_pts[clamp(int(wt_st.seg), 0, 127)].z;
+                            const float lip = scene.stream_pts[clamp(int(wt_st.seg), 0, 511)].z;
                             const float dfall = max(lip - wpos.y, 0.0);
                             const float c = wave_t - sqrt(2.0 * (dfall + 0.15) / 9.81);
                             // (the strands: wt_flow_streaks, shared with the steep chutes below)
@@ -736,7 +739,7 @@
                             wt_fall_k = max(wt_fall_k, wfall * mix(mix(0.55, 0.92, broken), 1.0, torn));
                             wnor = normalize(wnor + vec3(rv.y, 0.0, -rv.x) * ((s2 - 0.5) * 0.6 * wfall));      // (the strands ripple the sheet across)
                         }
-                        float wland = wt_st.foot * smoothstep(1.0, 1.8, scene.stream_pts[max(int(wt_st.seg), 1) - 1].z - scene.stream_pts[max(int(wt_st.seg), 1)].z);
+                        float wland = wt_st.foot * smoothstep(1.0, 1.8, scene.stream_pts[max(int(wt_st.seg), wt_st.rng.x + 1) - 1].z - scene.stream_pts[max(int(wt_st.seg), wt_st.rng.x + 1)].z);
                         if (wland > 0.0) {
                             float wl_pat = smoothstep(0.3, 0.7, T * 0.5 + strands * 0.5);
                             wt_riv_foam = max(wt_riv_foam, wland * mix(0.7, 1.0, wl_pat));
@@ -753,7 +756,7 @@
                         {
                             int kq = int(wt_st.seg);
                             for (int j = 0; j < 2; ++j) {
-                                int kk = clamp(kq + j, 1, int(scene.stream_info.x + 0.5) - 1);
+                                int kk = clamp(kq + j, wt_st.rng.x + 1, wt_st.rng.y);
                                 vec4 F = scene.stream_pts[kk];
                                 float dr = scene.stream_pts[kk - 1].z - F.z;
                                 if (F.w >= 0.0 || dr < 1.0) continue;

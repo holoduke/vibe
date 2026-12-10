@@ -63,12 +63,12 @@ void VulkanEngine::tick_water_spray(float dt) {
         if (lg && !listed && st.ok) {
             listed = true;
             for (size_t k = 0; k + 1 < st.pts.size(); ++k)
-                if (st.pts[k + 1].w < 0.0f && st.pts[k].z - st.pts[k + 1].z >= 0.25f)
+                if (wc::joined(st, int(k)) && st.pts[k + 1].w < 0.0f && st.pts[k].z - st.pts[k + 1].z >= 0.25f)
                     log::infof("[spray] the stream's step %zu: %.2f m at (%.1f, %.2f, %.1f)", k, double(st.pts[k].z - st.pts[k + 1].z), double(st.pts[k + 1].x), double(st.pts[k + 1].z), double(st.pts[k + 1].y));
         }
         for (size_t k = 0; st.ok && k + 1 < st.pts.size(); ++k) {
             const glm::vec4 A = st.pts[k], B = st.pts[k + 1];
-            if (B.w >= 0.0f) continue;                       // (only a segment that ends in a step)
+            if (B.w >= 0.0f || !wc::joined(st, int(k))) continue;                       // (only a segment that ends in a step)
             const float fall = A.z - B.z;
             const glm::vec2 a(A), b(B);
             if (fall < 0.25f || glm::distance(b, glm::vec2(eye.x, eye.z)) > kReach) continue;
@@ -357,6 +357,7 @@ void VulkanEngine::water_fall_curtains(std::vector<Vertex>& out, glm::vec3 eye) 
         constexpr int NC = 28, NR = 20, NO = 8;      // columns across, rows down the fall, rows of the roll-over
         constexpr float v0 = 2.0f, g = 9.81f;
         for (size_t k = 1; k + 1 < st.pts.size(); ++k) {
+            if (!wc::joined(st, int(k) - 1)) continue;
             const glm::vec4 A = st.pts[k - 1], B = st.pts[k];
             const float drop = A.z - B.z;
             if (B.w >= 0.0f || drop < 1.2f) continue;

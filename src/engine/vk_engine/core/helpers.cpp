@@ -81,7 +81,8 @@ static_assert(sizeof(PushConstants) == 256, "push constant layout");
 //     → +256 (hw_jn[48] -> [64]: kJnMax 16 - the race track's access road, and room; 2026-12-04).
 //     → +1024 (hw_jn[64] -> [128]: kJnMax 32 - the sixteen were full; 2026-12-07).
 //     → +7104 (people_cbound[12], people_caps[432]: people's capsules for the light; 2026-12-07).
-static_assert(sizeof(SceneUBO) == 14256 + 33 * 16 + 64 + 128 + 16 + 64 + 384 + 256 + 1024 + 7104, "scene ubo layout");
+//     → +7296 (stream_course / stream_crange / stream_cdepth[8], stream_box[16] -> [64], stream_pts[128] -> [512]: several streams; 2026-12-10).
+static_assert(sizeof(SceneUBO) == 14256 + 33 * 16 + 64 + 128 + 16 + 64 + 384 + 256 + 1024 + 7104 + 7296, "scene ubo layout");
 static_assert(offsetof(SceneUBO, layout_end) + sizeof(glm::vec4) == sizeof(SceneUBO), "layout_end is the scene block's last member: add new members before it");      // (+ where people stand: people_info, people_blob)
 // was:      // (+ the level's ground shapes, 2026-12-01)
 // (the level's ground shapes, places::GpuStamps, were in the block until 2026-12-09: a storage buffer now - ground_shapes.cpp, binding 78)

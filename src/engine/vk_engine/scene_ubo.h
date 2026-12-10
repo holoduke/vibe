@@ -347,9 +347,12 @@ struct SceneUBO {
     glm::vec4  river_piers_u[16];
     glm::vec4  fall_mist[8];      // the waterfalls' feet near the eye: xyz the pool's surface at the foot, w the fall's half width (water_fx.cpp fall_mist_fill; froxel_fog.comp)
     glm::vec4  fall_mist_s[2];    // ... how strongly each mists (0: none), four a vec4 // ... the current at each (m/s), four a vec4: its standing waves' length and height (water_relief.glsl)
-    glm::vec4  stream_info;      // the stream (engine/water_course.h; scene_ubo.glsl stream_*)
-    glm::vec4  stream_box[16];
-    glm::vec4  stream_pts[128];
+    glm::vec4  stream_info;      // the streams (engine/water_course.h; scene_ubo.glsl stream_*)
+    glm::vec4  stream_course[8]; // per course: the union of its boxes
+    glm::vec4  stream_crange[8]; // per course: first point, last point, first box, boxes
+    glm::vec4  stream_cdepth[8]; // per course: the channel's depth at the spring, at the mouth
+    glm::vec4  stream_box[64];
+    glm::vec4  stream_pts[512];
     glm::vec4  water_body;       // the player's body middle (scatter.vert: lilies part round it; scene_ubo.glsl water_body)
     glm::vec4  water_fft;        // the wind sea's cascades (water_sim.cpp water_sim_fill; scene_ubo.glsl water_fft)
     glm::vec4  water_fft_L;

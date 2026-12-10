@@ -28,6 +28,7 @@
 #include <cstdlib>
 #include <string>
 #include <fstream>
+#include <iterator>
 #include <vector>
 
 namespace vibe {
@@ -287,7 +288,17 @@ void VulkanEngine::init_world() {
         // rule: the shader carves the formula (rm_world_h) and adds (ground - baseline).
         {
             const int DW = hm.dim + 1;
-            wc::build_stream(rt_.water_level, [&](float x, float z) {
+            // (the courses are the level's data: assets/world/home.streams)
+            std::vector<wc::CourseDef> courses;
+            {
+                std::ifstream sf("assets/world/home.streams", std::ios::binary);
+                const std::string text((std::istreambuf_iterator<char>(sf)), std::istreambuf_iterator<char>());
+                std::string err;
+                courses = wc::parse_courses(text, &err);
+                if (!err.empty()) log::infof("[stream] assets/world/home.streams - lines not read:\n%s", err.c_str());
+                if (!sf.is_open()) log::infof("[stream] assets/world/home.streams not found: no streams");
+            }
+            wc::build_streams(courses, rt_.water_level, [&](float x, float z) {
                 return (std::abs(x) < 1020.0f && std::abs(z) < 1020.0f) ? hm.sample_world(x, z) : world_ground_height_natural(x, z, rt_.water_level, 9);
             }, [wl = rt_.water_level](float x, float z) { return wl + water_level_off(x, z); });      // (it ends at the river's level where it meets it: the river falls - water_fx.cpp)
             const wc::Course& st = wc::stream(rt_.water_level);
@@ -352,6 +363,7 @@ void VulkanEngine::init_world() {
             if (std::getenv("VIBE_LOG_STREAM_BANKS") && st.ok) {
                 int bad = 0, n = 0;
                 for (size_t k = 0; k + 1 < st.pts.size(); ++k) {
+                    if (!wc::joined(st, int(k))) continue;
                     const glm::vec2 a(st.pts[k]), b(st.pts[k + 1]);
                     const float L = glm::distance(a, b);
                     for (float s = 0.0f; s < L; s += 2.0f) {
@@ -370,7 +382,7 @@ void VulkanEngine::init_world() {
                                 ++bad;
                                 if (bad <= 40) log::infof("[stream banks] seg %zu at (%.1f, %.1f) side %+.0f: ground %.2f under the surface %.2f by %.2f m (reach %.2f m, dist %.2f; carve of it %.2f; mouth %.2f)",
                                                           k, double(p.x), double(p.y), double(side), double(g), double(A.surf), double(A.surf - g), double(wc::wet_reach(A)),
-                                                          double(A.dist), double(wc::carve(st, g, p)), double(st.pts.back().z));
+                                                          double(A.dist), double(wc::carve(st, g, p)), double(st.pts[size_t(A.last)].z));
                             }
                         }
                     }
@@ -599,6 +611,31 @@ void VulkanEngine::init_world() {
                            A.on ? "near" : "-", double(A.dist), double(world_river_distance(b.x, b.z)));
             }
         } WTM();
+        // The streams keep off the roads (assets/world/home.streams has no crossings: no bridge or culvert is
+        // made for one). A course that comes within its carve of a road's middle is named in the log.
+        {
+            const wc::Course& st = wc::stream(rt_.water_level);
+            for (size_t ri = 0; ri < st.runs.size(); ++ri) {
+                const wc::Run& R = st.runs[ri];
+                int near_n = 0; glm::vec2 first_at(0.0f); float closest = 1e9f;
+                for (int k = R.first; k < R.last; ++k) {
+                    const glm::vec2 a(st.pts[size_t(k)]), b(st.pts[size_t(k) + 1]);
+                    const float L = glm::distance(a, b), reach = std::abs(st.pts[size_t(k)].w) + 6.0f;
+                    for (float s = 0.0f; s < L; s += 2.0f) {
+                        const glm::vec2 p = glm::mix(a, b, s / std::max(L, 1e-3f));
+                        float hd = 1e9f, hh, hs;
+                        if (!highway::nearest(p.x, p.y, 40.0f, hd, hh, hs)) hd = 1e9f;
+                        const float cd = castle_road_.empty() ? 1e9f : castle_road_.distance(p.x, p.y);
+                        const float d = std::min(std::abs(hd) - 4.0f, cd - 3.0f);
+                        closest = std::min(closest, d);
+                        if (d < reach) { if (near_n++ == 0) first_at = p; }
+                    }
+                }
+                if (near_n > 0) log::infof("[stream] course %zu comes within its banks of a road %d times, first at (%.0f, %.0f) - move its line in assets/world/home.streams", ri, near_n, double(first_at.x), double(first_at.y));
+                else if (closest < 30.0f) log::infof("[stream] course %zu: no road nearer than %.0f m to its banks", ri, double(closest));
+                else log::infof("[stream] course %zu: no road within 40 m", ri);
+            }
+        }
         // VIBE_DUMP_MAP=<file.ppm>[,x0,z0,x1,z1[,metres per pixel]]: a plan of the land as it is
         // now - heights shaded, 10 m contours, water, the highways' lines (red), the castle road
         // (yellow) - for laying out what is built on it. Default: from the castle to the river's mouth.

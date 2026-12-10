@@ -128,7 +128,7 @@ struct MapState {
     std::vector<MapRoad> roads;
     std::vector<PoiPt> pois;
     std::vector<Area> areas;
-    std::vector<glm::vec2> stream;
+    std::vector<std::vector<glm::vec2>> stream;      // the streams, a line each (assets/world/home.streams)
     std::vector<float> stream_w;
     // the waypoint
     bool wp_on = false;
@@ -229,7 +229,11 @@ void gather(MapState& M, float sea) {
     }
     // the stream
     const wc::Course& C = wc::stream(sea);
-    if (C.ok) for (const glm::vec4& p : C.pts) { M.stream.push_back(glm::vec2(p.x, p.y)); M.stream_w.push_back(2.0f * p.w); }
+    for (int k = 0; C.ok && k < int(C.pts.size()); ++k) {
+        const glm::vec4& p = C.pts[size_t(k)];
+        if (k == 0 || !wc::joined(C, k - 1)) M.stream.emplace_back();      // (a course's spring: a line of its own)
+        M.stream.back().push_back(glm::vec2(p.x, p.y)); M.stream_w.push_back(2.0f * p.w);
+    }
     // the map's bounds: everything above and 700 m round it (the coast, the sea beyond)
     M.bounds = wm::bounds_of(extent, 700.0f);
     // the world beyond: 12 km of the country and the sea round all of it (the full map's limit)
@@ -749,9 +753,10 @@ void VulkanEngine::draw_minimap() {
     // the roads
     const float reach_box = M.reach * 1.5f;
     const glm::vec4 vb(me.x - reach_box, me.y - reach_box, me.x + reach_box, me.y + reach_box);
-    if (M.stream.size() >= 2) {
-        glm::vec2 lo(1e9f), hi(-1e9f); for (const glm::vec2& p : M.stream) { lo = glm::min(lo, p); hi = glm::max(hi, p); }
-        draw_lines(dl, M.stream, glm::vec4(lo, hi), to, IM_COL32(110, 160, 205, 255), std::max(1.5f, 3.0f * k), 2.0f, o, R, vb);
+    for (const std::vector<glm::vec2>& line : M.stream) {
+        if (line.size() < 2) continue;
+        glm::vec2 lo(1e9f), hi(-1e9f); for (const glm::vec2& p : line) { lo = glm::min(lo, p); hi = glm::max(hi, p); }
+        draw_lines(dl, line, glm::vec4(lo, hi), to, IM_COL32(110, 160, 205, 255), std::max(1.5f, 3.0f * k), 2.0f, o, R, vb);
     }
     for (int pass = 0; pass < 2; ++pass)
         for (const MapRoad& r : M.roads) {
@@ -917,9 +922,10 @@ void VulkanEngine::build_map_ui() {
         for (float z = std::floor(w0.y / step) * step; z < w1.y; z += step) dl->AddLine(ImVec2(0, to(glm::vec2(0, z)).y), ImVec2(W, to(glm::vec2(0, z)).y), gc, 1.0f);
     }
     // the stream and the roads
-    if (M.stream.size() >= 2) {
-        glm::vec2 lo(1e9f), hi(-1e9f); for (const glm::vec2& p : M.stream) { lo = glm::min(lo, p); hi = glm::max(hi, p); }
-        draw_lines(dl, M.stream, glm::vec4(lo, hi), to, col_a(IM_COL32(110, 160, 205, 255), A), std::max(1.5f, 3.0f / V.mpp), 2.0f, ImVec2(0, 0), 0.0f, vb);
+    for (const std::vector<glm::vec2>& line : M.stream) {
+        if (line.size() < 2) continue;
+        glm::vec2 lo(1e9f), hi(-1e9f); for (const glm::vec2& p : line) { lo = glm::min(lo, p); hi = glm::max(hi, p); }
+        draw_lines(dl, line, glm::vec4(lo, hi), to, col_a(IM_COL32(110, 160, 205, 255), A), std::max(1.5f, 3.0f / V.mpp), 2.0f, ImVec2(0, 0), 0.0f, vb);
     }
     for (int pass = 0; pass < 2; ++pass)
         for (const MapRoad& r : M.roads) {

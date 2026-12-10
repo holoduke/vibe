@@ -351,10 +351,11 @@ void VulkanEngine::loop_test_input(InputFrame& in, float frame_dt, bool autodemo
                 // looking at the water's surface at the second point.
                 if (const char* e = std::getenv("VIBE_TEST_AT_STREAM")) {
                     float a = 0.0f, s = 0.0f, u = 2.0f, la = 10.0f, ls = 0.0f;
-                    std::sscanf(e, "%f,%f,%f,%f,%f", &a, &s, &u, &la, &ls);
+                    int ci = 0;      // (a sixth value: which course of assets/world/home.streams, 0 the first)
+                    std::sscanf(e, "%f,%f,%f,%f,%f,%d", &a, &s, &u, &la, &ls, &ci);
                     const wc::Course& st = wc::stream(rt_.water_level);
                     glm::vec2 p, q; float sp = 0.0f, sq = 0.0f;
-                    if (wc::point_along(st, a, s, p, sp) && wc::point_along(st, la, ls, q, sq)) {
+                    if (wc::point_along(st, a, s, p, sp, ci) && wc::point_along(st, la, ls, q, sq, ci)) {
                         const float eye = std::max(sp, sample_terrain_height(p.x, p.y)) + u;
                         hold_pos = glm::vec3(p.x, eye - 0.75f, p.y);
                         const glm::vec3 d = glm::vec3(q.x, sq, q.y) - glm::vec3(p.x, eye, p.y);
@@ -426,18 +427,43 @@ void VulkanEngine::loop_test_input(InputFrame& in, float frame_dt, bool autodemo
             // VIBE_TEST_VIEWS=<frames>:<x>,<y>,<z>,<yaw>,<pitch>/<x>,<y>,<z>,<yaw>,<pitch>/..: the held camera stands at each view in turn for <frames> frames, and the log has a `[test] view <n>` line followed by the GPU passes' times when it leaves one - several views measured in ONE run (yaw, pitch in radians)
             if (static const char* views = std::getenv("VIBE_TEST_VIEWS"); views) {
                 static int stay = 0, at = -1;
-                static std::vector<std::array<float, 5>> list = [] {
+                // (a view "S<course>,<along>,<side>,<up>,<look along>,<look side>": by a stream of assets/world/home.streams,
+                //  as VIBE_TEST_AT_STREAM - turned into a camera here, once the courses are laid out)
+                static std::vector<std::array<float, 5>> list = [this] {
                     std::vector<std::array<float, 5>> v;
                     const char* c = std::getenv("VIBE_TEST_VIEWS");
                     stay = std::max(1, std::atoi(c));
                     c = std::strchr(c, ':');
                     while (c) {
                         std::array<float, 5> q{};
-                        if (std::sscanf(c + 1, "%f,%f,%f,%f,%f", &q[0], &q[1], &q[2], &q[3], &q[4]) == 5) v.push_back(q);
+                        int ci = 0; float a = 0.0f, s = 0.0f, u = 2.0f, la = 10.0f, ls = 0.0f;
+                        if (std::sscanf(c + 1, "S%d,%f,%f,%f,%f,%f", &ci, &a, &s, &u, &la, &ls) == 6) {
+                            const wc::Course& st = wc::stream(rt_.water_level);
+                            glm::vec2 p, t; float sp = 0.0f, sq = 0.0f;
+                            if ((a < 0.0f || la < 0.0f) && ci >= 0 && ci < int(st.runs.size())) {      // (negative: metres up from the mouth)
+                                float L = 0.0f;
+                                for (int k = st.runs[size_t(ci)].first; k < st.runs[size_t(ci)].last; ++k) L += glm::distance(glm::vec2(st.pts[size_t(k)]), glm::vec2(st.pts[size_t(k) + 1]));
+                                if (a < 0.0f) a += L;
+                                if (la < 0.0f) la += L;
+                            }
+                            if (wc::point_along(st, a, s, p, sp, ci) && wc::point_along(st, la, ls, t, sq, ci)) {
+                                const float eye = std::max(sp, sample_terrain_height(p.x, p.y)) + u;
+                                const glm::vec3 d = glm::vec3(t.x, sq, t.y) - glm::vec3(p.x, eye, p.y);
+                                q = { p.x, eye - 0.75f, p.y, std::atan2(d.x, -d.z), std::atan2(d.y, glm::length(glm::vec2(d.x, d.z))) };
+                                v.push_back(q);
+                            }
+                        } else if (std::sscanf(c + 1, "%f,%f,%f,%f,%f", &q[0], &q[1], &q[2], &q[3], &q[4]) == 5) v.push_back(q);
                         c = std::strchr(c + 1, '/');
                     }
                     return v;
                 }();
+                // VIBE_TEST_VIEWS_SHOT=<path.png>: a picture of each view, 20 frames before it ends (<path>_<n>.png)
+                if (static const char* vs = std::getenv("VIBE_TEST_VIEWS_SHOT"); vs && at >= 0 && at < int(list.size()) &&
+                    int(frame_number_ % uint64_t(stay)) == stay - 20 && pending_screenshot_path_.empty()) {
+                    const std::string p = vs;
+                    const size_t dot = p.rfind('.');
+                    pending_screenshot_path_ = p.substr(0, dot) + "_" + std::to_string(at) + (dot == std::string::npos ? std::string(".png") : p.substr(dot));
+                }
                 const int want = int(frame_number_ / uint64_t(stay));
                 if (want != at && !list.empty()) {
                     if (at >= 0 && at < int(list.size())) { log::infof("[test] view %d ends at frame %llu:", at, static_cast<unsigned long long>(frame_number_)); prof_log(); }

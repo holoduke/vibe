@@ -1,6 +1,8 @@
-// water_course.glsl - water above the sea: the stream (CPU twin: src/engine/water_course.cpp -
-// keep the two in step). Its points come from the scene block (scene_ubo.glsl stream_*):
-// x, z, the water surface, the channel's half width (negative: a STEP ends at this point).
+// water_course.glsl - water above the sea: the streams (CPU twin: src/engine/water_course.cpp -
+// keep the two in step). Their points come from the scene block (scene_ubo.glsl stream_*):
+// x, z, the water surface, the channel's half width (negative: a STEP ends at this point); the
+// courses one after the other, each its own range of points and boxes (stream_crange; the lines
+// themselves: assets/world/home.streams).
 // Along a segment the surface runs evenly, or - for a step - lies level (the pool) and drops at
 // the lower end, its lip wandering up and down the stream across the width (wc_n1 of the
 // distance across). Included by terrain_rm_noise_road.glsl (after scene_ubo.glsl) and cube.frag.
@@ -28,7 +30,18 @@ struct WcAt {
     // directions are blended: fx metres down (8 a segment, as before), fy metres across, fdir the way it flows.
     float fx, fy;
     vec2  fdir;
+    ivec2 rng;      // the points of the course this is on: first, last (its mouth: stream_pts[rng.y])
 };
+
+// The course holding point k: its first and last point (water_course.cpp run_of).
+ivec2 wc_range(int k) {
+    int nc = int(scene.stream_info.w + 0.5);
+    for (int c = 0; c < nc; ++c) {
+        ivec2 r = ivec2(scene.stream_crange[c].xy + 0.5);
+        if (k >= r.x && k <= r.y) return r;
+    }
+    return ivec2(0, max(int(scene.stream_info.x + 0.5) - 1, 0));
+}
 
 // 1D value noise from an integer hash (water_course.cpp n1: the same bits).
 float wc_h1(int i) {
@@ -45,28 +58,28 @@ float wc_n1(float x) {
 
 // The channel's depth at point k (water_course.cpp depth_pt): deep in pools and runs, a thin
 // sheet (0.22 m) where the water runs down steep ground.
-float wc_seg_slope(int j, int n) {
-    if (j < 0 || j >= n - 1) return 0.0;
+float wc_seg_slope(int j, ivec2 R) {
+    if (j < R.x || j >= R.y) return 0.0;
     if (scene.stream_pts[j + 1].w < 0.0) return 0.0;
     return (scene.stream_pts[j].z - scene.stream_pts[j + 1].z) / max(distance(scene.stream_pts[j].xy, scene.stream_pts[j + 1].xy), 1e-3);
 }
-float wc_depth_pt(int k, int n) {
-    float sheet = smoothstep(0.06, 0.12, max(wc_seg_slope(k - 1, n), wc_seg_slope(k, n)));
-    return mix(mix(scene.stream_info.y, scene.stream_info.z, float(k) / float(max(n - 1, 1))), 0.38, sheet);
+float wc_depth_pt(int k, ivec2 R, vec2 dl) {
+    float sheet = smoothstep(0.06, 0.12, max(wc_seg_slope(k - 1, R), wc_seg_slope(k, R)));
+    return mix(mix(dl.x, dl.y, float(k - R.x) / float(max(R.y - R.x, 1))), min(0.38, dl.x), sheet);
 }
 
 // The boiling pool at a step's foot along segment k at u (the first metres after a step; it fades out
 // before its segment ends: the next segment has none, and on a short one the churn, foam and cloud
 // stopped in a straight line - the owner's hard border below the fall). water_course.cpp seg_foot.
-float wc_seg_foot(int k, float u) {
-    if (k <= 0 || scene.stream_pts[k].w >= 0.0) return 0.0;
+float wc_seg_foot(int k, float u, ivec2 R) {
+    if (k <= R.x || scene.stream_pts[k].w >= 0.0) return 0.0;
     vec4 P0 = scene.stream_pts[k];
     float L = distance(P0.xy, scene.stream_pts[k + 1].xy);
     return exp(-u * L / 4.0) * smoothstep(0.0, 1.2, u * L) * min((scene.stream_pts[k - 1].z - P0.z) / 1.2, 1.0) * (1.0 - smoothstep(max(L - 2.5, 0.5), L, u * L));
 }
 // The course's slope round segment k at u (the steepest of it and its neighbours, along it).
-float wc_seg_sslope(int k, float u, int n) {
-    return mix(max(wc_seg_slope(k - 1, n), wc_seg_slope(k, n)), max(wc_seg_slope(k, n), wc_seg_slope(k + 1, n)), u);
+float wc_seg_sslope(int k, float u, ivec2 R) {
+    return mix(max(wc_seg_slope(k - 1, R), wc_seg_slope(k, R)), max(wc_seg_slope(k, R), wc_seg_slope(k + 1, R)), u);
 }
 
 // A step's face along segment k (L long, dropping `drop`) for the point `lat` across it (hw: the half
@@ -101,9 +114,8 @@ float wc_fall_shape(float drop, float t, out float dshape) {
 // pool stood up in a row of glassy peaks in front of the sheet. Measured to the bisector, both segments
 // agree on which side of the step a point lies, and the face line turns with the bend.) water_course.cpp
 // fall_x, the same.
-float wc_fall_x(int k, vec2 wp, float u, float L) {
-    int n = int(scene.stream_info.x + 0.5);
-    if (k + 2 > n - 1) return u * L;
+float wc_fall_x(int k, vec2 wp, float u, float L, ivec2 R) {
+    if (k + 2 > R.y) return u * L;
     vec2 P1 = scene.stream_pts[k + 1].xy;
     vec2 da = normalize(P1 - scene.stream_pts[k].xy + vec2(1e-6, 0.0)), db = normalize(scene.stream_pts[k + 2].xy - P1 + vec2(1e-6, 0.0));
     vec2 bis = normalize(da + db + vec2(1e-5, 0.0));
@@ -112,6 +124,7 @@ float wc_fall_x(int k, vec2 wp, float u, float L) {
 // The surface along segment k at u for the point wp (the lip of a step wanders with wp's distance across)
 // - wc_stream_at's own rule, for the second segment it blends with at a seam.
 float wc_seg_surf(int k, float u, vec2 wp) {
+    ivec2 R = wc_range(k);
     vec4 P0 = scene.stream_pts[k], P1 = scene.stream_pts[k + 1];
     float L = distance(P0.xy, P1.xy);
     vec2 dir = (P1.xy - P0.xy) / max(L, 1e-4);
@@ -120,7 +133,7 @@ float wc_seg_surf(int k, float u, vec2 wp) {
     if (P1.w < 0.0 && drop > 0.05) {
         float a, fl, ds;
         wc_fall_lip(k, lat, abs(P1.w), drop, L, a, fl);
-        float t = clamp((wc_fall_x(k, wp, u, L) - a) / fl, 0.0, 1.0);
+        float t = clamp((wc_fall_x(k, wp, u, L, R) - a) / fl, 0.0, 1.0);
         return P0.z - drop * wc_fall_shape(drop, t, ds);
     }
     return P0.z - drop * u;
@@ -130,10 +143,11 @@ WcAt wc_stream_at(vec2 wp) {
     WcAt r;
     r.on = false; r.dist = 1e9; r.surf = 0.0; r.hw = 0.0; r.depth = 0.0; r.slope = 0.0; r.f = 0.0; r.dir = vec2(1.0, 0.0);
     r.lat = 0.0; r.seg = 0.0; r.foot = 0.0; r.drop = 0.0; r.sslope = 0.0; r.seam = 1e9; r.surf1 = 0.0; r.surf2 = 0.0; r.fx = 0.0; r.fy = 0.0; r.fdir = vec2(1.0, 0.0);
+    r.rng = ivec2(0);
     int n = int(scene.stream_info.x + 0.5);
     if (n < 2) return r;
     float best = 1e18, bu = 0.0, bkey = 1e18;
-    int bk = -1;
+    int bk = -1, bc = 0;
     float bkey2 = 1e18, bu2 = 0.0;      // (the runner-up: the surface is blended with it near the seam)
     int bk2 = -1;
     float bkey3 = 1e18, bu3 = 0.0;      // (and the third: where the runner-up is the next segment of the same reach, this may be the other reach across a bend)
@@ -145,12 +159,18 @@ WcAt wc_stream_at(vec2 wp) {
     // and the water was cut along the straight line between the regions (the owner's straight edge
     // by the rapid). VIBE_NO_STREAM_SEAM_FIX=1 (water_wet bit 256): the nearest, as before.
     bool reach_pick = (int(scene.water_wet.x + 0.5) & 256) != 0;
-    float dl0 = scene.stream_info.y, dl1 = scene.stream_info.z, inv_n = 1.0 / float(max(n - 1, 1));
-    for (int b = 0; b < 16; ++b) {
-        vec4 B = scene.stream_box[b];
+    // (course by course, its own box first: away from every course a point costs one test a course)
+    int nc = int(scene.stream_info.w + 0.5);
+    for (int c = 0; c < nc; ++c) {
+      vec4 CB = scene.stream_course[c];
+      if (wp.x < CB.x || wp.y < CB.y || wp.x > CB.z || wp.y > CB.w) continue;
+      ivec4 CR = ivec4(scene.stream_crange[c] + 0.5);
+      float dl0 = scene.stream_cdepth[c].x, dl1 = scene.stream_cdepth[c].y, inv_n = 1.0 / float(max(CR.y - CR.x, 1));
+      for (int j = 0; j < CR.w; ++j) {
+        vec4 B = scene.stream_box[CR.z + j];
         if (wp.x < B.x || wp.y < B.y || wp.x > B.z || wp.y > B.w) continue;
-        int k1 = min((b + 1) * 8, n - 1);
-        for (int k = b * 8; k < k1; ++k) {
+        int k0 = CR.x + j * 8, k1 = min(k0 + 8, CR.y);
+        for (int k = k0; k < k1; ++k) {
             vec2 a = scene.stream_pts[k].xy, ab = scene.stream_pts[k + 1].xy - a;
             float u = clamp(dot(wp - a, ab) / max(dot(ab, ab), 1e-6), 0.0, 1.0);
             vec2 dv = wp - (a + ab * u);
@@ -158,16 +178,20 @@ WcAt wc_stream_at(vec2 wp) {
             float key = d2;
 #ifndef WC_NO_REACH
             if (reach_pick) {
-                float ra = mix(abs(scene.stream_pts[k].w), abs(scene.stream_pts[k + 1].w), u) + 1.18 * mix(dl0, dl1, (float(k) + u) * inv_n) + 0.35;
+                float ra = mix(abs(scene.stream_pts[k].w), abs(scene.stream_pts[k + 1].w), u) + 1.18 * mix(dl0, dl1, (float(k - CR.x) + u) * inv_n) + 0.35;
                 key = sqrt(d2) - ra;
             }
 #endif
-            if (key < bkey) { bkey3 = bkey2; bk3 = bk2; bu3 = bu2; bkey2 = bkey; bk2 = bk; bu2 = bu; bkey = key; best = d2; bk = k; bu = u; }
+            if (key < bkey) { bkey3 = bkey2; bk3 = bk2; bu3 = bu2; bkey2 = bkey; bk2 = bk; bu2 = bu; bkey = key; best = d2; bk = k; bu = u; bc = c; }
             else if (key < bkey2) { bkey3 = bkey2; bk3 = bk2; bu3 = bu2; bkey2 = key; bk2 = k; bu2 = u; }
             else if (key < bkey3) { bkey3 = key; bk3 = k; bu3 = u; }
         }
+      }
     }
     if (bk < 0 || best > 1600.0) return r;
+    ivec2 R = ivec2(scene.stream_crange[bc].xy + 0.5);
+    vec2  DL = scene.stream_cdepth[bc].xy;
+    r.rng = R;
     vec4 P0 = scene.stream_pts[bk], P1 = scene.stream_pts[bk + 1];
     float L = distance(P0.xy, P1.xy);
     r.dir = (P1.xy - P0.xy) / max(L, 1e-4);
@@ -176,7 +200,7 @@ WcAt wc_stream_at(vec2 wp) {
     if (P1.w < 0.0 && drop > 0.05) {
         float a, fl, ds;
         wc_fall_lip(bk, r.lat, abs(P1.w), drop, L, a, fl);      // (a real fall drops nearly sheer: water_course.cpp)
-        float t = clamp((wc_fall_x(bk, wp, bu, L) - a) / fl, 0.0, 1.0);
+        float t = clamp((wc_fall_x(bk, wp, bu, L, R) - a) / fl, 0.0, 1.0);
         r.surf = P0.z - drop * wc_fall_shape(drop, t, ds);
         r.slope = drop * ds / fl;
         r.drop = drop;
@@ -208,8 +232,8 @@ WcAt wc_stream_at(vec2 wp) {
 #endif
     // (the foot fades out before its segment ends: the next segment has none, and on a short one the
     //  churn, foam and cloud stopped in a straight line - the owner's hard border below the fall)
-    r.foot = wc_seg_foot(bk, bu);
-    r.sslope = wc_seg_sslope(bk, bu, n);
+    r.foot = wc_seg_foot(bk, bu, R);
+    r.sslope = wc_seg_sslope(bk, bu, R);
 #ifndef WC_NO_REACH
     // (2026-11-28, the owner: "still a visible seam where the white foam stops". The surface was
     //  blended across the seam, the foam's terms were not: the foot's churn and the slope's white
@@ -217,21 +241,22 @@ WcAt wc_stream_at(vec2 wp) {
     //  the regions. Now blended with the runner-up as the surface is. water_course.cpp at(), the same.)
     if (reach_pick && bk2 >= 0 && bkey2 - bkey < 1.2) {
         float w2 = 0.5 - 0.5 * smoothstep(0.0, 1.2, bkey2 - bkey);
-        r.foot = mix(r.foot, wc_seg_foot(bk2, bu2), w2);
-        r.sslope = mix(r.sslope, wc_seg_sslope(bk2, bu2, n), w2);
+        ivec2 R2 = wc_range(bk2);
+        r.foot = mix(r.foot, wc_seg_foot(bk2, bu2, R2), w2);
+        r.sslope = mix(r.sslope, wc_seg_sslope(bk2, bu2, R2), w2);
     }
 #endif
     r.on = true;
     r.dist = sqrt(best);
     r.hw = mix(abs(P0.w), abs(P1.w), bu);
     r.seg = float(bk) + bu;
-    r.f = r.seg / float(max(n - 1, 1));
-    r.depth = mix(wc_depth_pt(bk, n), wc_depth_pt(bk + 1, n), bu);
+    r.f = (r.seg - float(R.x)) / float(max(R.y - R.x, 1));
+    r.depth = mix(wc_depth_pt(bk, R, DL), wc_depth_pt(bk + 1, R, DL), bu);
     // the patterns' frame (see the struct): the joint nearer the point, the segments a (before it) and b (after)
     {
         r.fx = r.seg * 8.0; r.fy = r.lat; r.fdir = r.dir;
         const int ja = bu < 0.5 ? bk - 1 : bk;
-        if (ja >= 0 && ja + 2 < n) {
+        if (ja >= R.x && ja + 2 <= R.y) {
             const vec2 A0 = scene.stream_pts[ja].xy, J = scene.stream_pts[ja + 1].xy, B1 = scene.stream_pts[ja + 2].xy;
             const float La = max(distance(A0, J), 1e-3), Lb = max(distance(J, B1), 1e-3);
             const vec2 da = (J - A0) / La, db = (B1 - J) / Lb;
@@ -245,6 +270,18 @@ WcAt wc_stream_at(vec2 wp) {
         }
     }
     return r;
+}
+
+// The last point (a course's mouth) nearest p within r m, -1 if none (the confluence's look: terrain_rm_main_water.glsl).
+int wc_near_mouth(vec2 p, float r) {
+    int nc = int(scene.stream_info.w + 0.5), best = -1;
+    float bd = r * r;
+    for (int c = 0; c < nc; ++c) {
+        int m = int(scene.stream_crange[c].y + 0.5);
+        vec2 e = p - scene.stream_pts[m].xy;
+        if (dot(e, e) < bd) { bd = dot(e, e); best = m; }
+    }
+    return best;
 }
 
 // The channel's half width at the bed on this side (water_course.cpp bank_hw), and how far the
@@ -273,8 +310,7 @@ float wc_stream_carve(float h, vec2 wp) {
     // The bank that holds the water (water_course.cpp bank_lift - keep in step): where the land
     // beside the channel lies under the surface, the bank's profile is built up to 0.15 m over the
     // surface at the reach, falling 0.5 m a metre beyond it; not at the mouth.
-    int n = int(scene.stream_info.x + 0.5);
-    float k = smoothstep(0.2, 0.6, A.surf - scene.stream_pts[n - 1].z);
+    float k = smoothstep(0.2, 0.6, A.surf - scene.stream_pts[A.rng.y].z);
     if (k > 0.0) {
         float top = A.surf + 0.15 - 0.5 * max(A.dist - wc_wet_reach(A) - 1.0, 0.0);
         r = max(r, min(cap, top) - (1.0 - k));

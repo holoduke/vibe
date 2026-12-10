@@ -1,0 +1,131 @@
+# HOME'S STREAMS (src/engine/water_course.h parse_courses; docs/ARCHITECTURE.md "Streams as data").
+# Water that stands above the sea and runs down into the big river: each `stream` block is one
+# course, spring first. Home coordinates in metres (x east, z south).
+#
+#   stream <name>
+#     point <x> <z>             the guide line, two or more points; the course is laid along the
+#                               lowest ground within `search` m of it, and runs on from the last
+#                               point into the big river's channel (the confluence)
+#     width <hw0> <hw1>         the channel's half width at the spring and at the mouth
+#     depth <d0> <d1>           its depth under the water's surface, spring .. mouth
+#     wander <m> <m> <wave>     its bends: an S of m metres (more by the second on steep ground),
+#                               the S's length = 2 pi x wave
+#     search <m>                how far either side of the guide line the hollow is sought
+#     points <n>                how many points it is cut into (at least 4 m apart; at most 120)
+#     falls <n>                 real falls (2 - 3 m) at most, only where the ground has a ledge
+#
+# The water surface falls downstream on its own: runs up to 6 %, small steps, a sheet where the
+# ground is steep. Its last two points lie at the river's level there. Whatever is cut into the
+# ground, drawn as water, kept free of trees and grass and given stones follows from these lines.
+# The scene block holds 512 points and 8 courses in all (water_course.h kMaxPts, kMaxCourses).
+# Keep a course off the roads: none of these crosses one (check the plan: VIBE_DUMP_MAP).
+
+stream castle_brook           # from the hillside east of the castle (2026-11-26), south-east down a side valley,
+                              # through a low saddle and down the steep last slope to the river at about (850, 460)
+  width 1.62 4.68
+  depth 0.75 1.8
+  wander 6.5 3.5 10.5
+  search 20
+  points 120
+  falls 2
+  point 676 86
+  point 662 103
+  point 641 117
+  point 616 127
+  point 594 136
+  point 581 153
+  point 577 170
+  point 569 186
+  point 574 200
+  point 588 214
+  point 586 238
+  point 610 247
+  point 632 253
+  point 649 270
+  point 670 281
+  point 700 288
+  point 722 302
+  point 745 318
+  point 765 335
+  point 777 356
+  point 778 378
+  point 793 396
+  point 812 413
+  point 830 432
+  point 844 450
+
+# THE SMALL RIVERS (2026-12-10, the owner: "a few more small rivers flowing into the big river"). Each guide line
+# is the floor of a real valley: the main stem of the ground's own drainage (every 8 m cell flowing to its lowest
+# neighbour after the hollows are filled; a cell's catchment counted), from where it gathers enough ground to the
+# river. None crosses a road: the castle lane runs on the river's north bank west of its bridge (429 - 494, 610 -
+# 659) and on the south bank east of it; these come in where the lane is on the other bank.
+
+stream south_glen             # the largest side valley (35 ha): from the wooded hills south of the river, down a
+                              # broad glen and into the river from the south just west of the lane's bridge
+  width 2.2 4.8
+  depth 0.45 0.9
+  wander 5 2.5 14
+  search 18
+  points 100
+  falls 1
+  point -100 864
+  point -92 832
+  point -76 800
+  point -44 768
+  point -12 736
+  point 20 720
+  point 52 720
+  point 84 720
+  point 116 724
+  point 148 756
+  point 196 752
+  point 228 752
+  point 260 768
+  point 284 796
+  point 316 806
+  point 336 772
+  point 352 740
+  point 368 710
+  point 396 678
+  point 410 652
+
+stream west_brook             # from the hills west of the river (16 ha): steep through a notch, then level along
+                              # the valley floor into the river from the west, 40 m below the stone bridge
+  width 2.0 3.6
+  depth 0.4 0.75
+  wander 4 2 11
+  search 14
+  points 70
+  falls 2
+  point -220 632
+  point -188 632
+  point -156 608
+  point -140 576
+  point -108 544
+  point -100 512
+  point -92 480
+  point -92 448
+  point -90 416
+  point -68 384
+  point -52 356
+  point -20 344
+  point 12 336
+
+stream east_beck              # a mountain beck: down the steep hillside east of the castle (from 117 m), a chain of
+                              # cascades, into the river's first reach from the east below the castle
+  width 2.0 3.0
+  depth 0.35 0.6
+  wander 3 1.5 9
+  search 12
+  points 60
+  falls 2
+  point 404 32
+  point 372 56
+  point 340 64
+  point 308 56
+  point 276 64
+  point 244 80
+  point 212 80
+  point 188 88
+  point 156 96
+  point 124 96

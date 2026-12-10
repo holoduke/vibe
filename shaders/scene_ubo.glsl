@@ -192,12 +192,18 @@ layout(set = 0, binding = 0) uniform SceneUBO {
     vec4   river_piers_u[16];
     vec4   fall_mist[8];        // the waterfalls' feet near the eye: xyz the pool at the foot, w half width (water_fx.cpp fall_mist_fill)
     vec4   fall_mist_s[2];      // ... how strongly each mists (0: none), four a vec4 (froxel_fog.comp: the mist is in the fog volume)   // the current at each stone (m/s), four a vec4 (water_fx.cpp river_piers_fill): its wave train's length and height are the stone's, not the pixel's
-    // The stream (engine/water_course.h; shaders/water_course.glsl): stream_info.x = points in use,
-    // .y = the channel's depth at the spring, .z = at the mouth; stream_box = per 8 segments min x z,
-    // max x z (padded by the carve's reach); stream_pts = x, z, water surface, half width.
+    // The streams (engine/water_course.h; shaders/water_course.glsl; their lines: assets/world/home.streams):
+    // stream_info.x = points in use (all courses), .y / .z = the first course's depth at the spring / the
+    // mouth, .w = courses; per course c: stream_course[c] = the union of its boxes (min x z, max x z),
+    // stream_crange[c] = its first point, last point, first box, boxes, stream_cdepth[c] = its depth at
+    // the spring, at the mouth; stream_box = per 8 segments of one course min x z, max x z (padded by the
+    // carve's reach); stream_pts = x, z, water surface, half width.
     vec4   stream_info;
-    vec4   stream_box[16];
-    vec4   stream_pts[128];
+    vec4   stream_course[8];
+    vec4   stream_crange[8];
+    vec4   stream_cdepth[8];
+    vec4   stream_box[64];
+    vec4   stream_pts[512];
     // The player's body (not the camera: third person, a car): xyz = its middle (feet 0.9 m lower) -
     // what the water lilies part round (scatter.vert). w unused.
     vec4   water_body;
@@ -386,23 +392,34 @@ float scene_snow() { return floor(scene.ripple_info.z) / 255.0; }
 // The stream's upper reach (engine/water_course.cpp: it rises at ~106 m, above the summer snow line
 // of 70 - 90 m) runs in a valley the snow has left (2026-11-27, the owner: it ran through snow in
 // summer). 1 = snow may lie here, 0 = within 18 m of the stream's line, all of it again by 55 m.
-// Only the first 48 points (the upper reach), only within their boxes. Used by every summer snow
+// Every course (assets/world/home.streams), only within their boxes. Used by every summer snow
 // line: the ground (getMaterial), stones (scatter.frag), rock formations (rock_form.glsl), meshes'
 // accumulation (cube_main_surfaces.glsl).
-float stream_snow_clear(vec2 p) {
-    int n = min(int(scene.stream_info.x + 0.5), 48);
-    if (n < 2) return 1.0;
-    float d2 = 1e12;
-    for (int b = 0; b < 6; ++b) {
-        vec4 B = scene.stream_box[b];
-        if (p.x < B.x - 55.0 || p.y < B.y - 55.0 || p.x > B.z + 55.0 || p.y > B.w + 55.0) continue;
-        for (int k = b * 8; k < min(b * 8 + 8, n - 1); ++k) {
-            vec2 a = scene.stream_pts[k].xy, ab = scene.stream_pts[k + 1].xy - a;
-            vec2 dv = p - (a + ab * clamp(dot(p - a, ab) / max(dot(ab, ab), 1e-4), 0.0, 1.0));
-            d2 = min(d2, dot(dv, dv));
+// (the squared metres from p to the nearest course's line, `reach` squared when further: each course's
+//  box, then its boxes of 8 segments)
+float stream_line_d2(vec2 p, float reach) {
+    float d2 = reach * reach;
+    int nc = int(scene.stream_info.w + 0.5);
+    if (scene.stream_info.x < 1.5) return d2;
+    for (int c = 0; c < nc; ++c) {
+        vec4 CB = scene.stream_course[c];
+        if (p.x < CB.x - reach || p.y < CB.y - reach || p.x > CB.z + reach || p.y > CB.w + reach) continue;
+        ivec4 CR = ivec4(scene.stream_crange[c] + 0.5);
+        for (int j = 0; j < CR.w; ++j) {
+            vec4 B = scene.stream_box[CR.z + j];
+            if (p.x < B.x - reach || p.y < B.y - reach || p.x > B.z + reach || p.y > B.w + reach) continue;
+            int k0 = CR.x + j * 8;
+            for (int k = k0; k < min(k0 + 8, CR.y); ++k) {
+                vec2 a = scene.stream_pts[k].xy, ab = scene.stream_pts[k + 1].xy - a;
+                vec2 dv = p - (a + ab * clamp(dot(p - a, ab) / max(dot(ab, ab), 1e-4), 0.0, 1.0));
+                d2 = min(d2, dot(dv, dv));
+            }
         }
     }
-    return smoothstep(18.0, 55.0, sqrt(d2));
+    return d2;
+}
+float stream_snow_clear(vec2 p) {
+    return smoothstep(18.0, 55.0, sqrt(stream_line_d2(p, 55.0)));
 }
 float car_snow_at(vec3 wp, out vec2 local) {
     local = wp.xz;
@@ -731,19 +748,7 @@ vec3 meadow_tint(vec3 col, vec2 xz, float y, float ny) {
 float snow_line_start(float nz, float nor_z) { return 80.0 - 20.0 * nz + clamp(nor_z * 30.0, -16.0, 16.0); }
 // The metres from p to the stream's line (every point of it), `reach` when it is further than that.
 float stream_dist(vec2 p, float reach) {
-    int n = min(int(scene.stream_info.x + 0.5), 128);
-    if (n < 2) return reach;
-    float d2 = reach * reach;
-    for (int b = 0; b * 8 < n - 1; ++b) {
-        vec4 B = scene.stream_box[b];
-        if (p.x < B.x - reach || p.y < B.y - reach || p.x > B.z + reach || p.y > B.w + reach) continue;
-        for (int k = b * 8; k < min(b * 8 + 8, n - 1); ++k) {
-            vec2 a = scene.stream_pts[k].xy, ab = scene.stream_pts[k + 1].xy - a;
-            vec2 dv = p - (a + ab * clamp(dot(p - a, ab) / max(dot(ab, ab), 1e-4), 0.0, 1.0));
-            d2 = min(d2, dot(dv, dv));
-        }
-    }
-    return sqrt(d2);
+    return sqrt(stream_line_d2(p, reach));
 }
 float grass_alt_dry_k(float y, float line, float wob, float stream_d, float over_water) {
     float d = smoothstep(line - 36.0, line - 4.0, y + (wob - 0.5) * 14.0);

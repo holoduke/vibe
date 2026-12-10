@@ -695,6 +695,7 @@ void place_water_rocks(const Env& env) {
     const wc::Course& st = wc::stream(env.water);
     if (st.ok) {
         for (size_t i = 1; i + 1 < st.pts.size(); ++i) {
+            if (!wc::joined(st, int(i) - 1) || !wc::joined(st, int(i))) continue;      // (within one course)
             const glm::vec4 A = st.pts[i - 1], B = st.pts[i], C = st.pts[i + 1];
             const glm::vec2 d = glm::normalize(glm::vec2(C) - glm::vec2(B)), nrm(-d.y, d.x);
             Rng r(hash_u(uint32_t(i), 0x57AE11u, 9u));
@@ -1097,6 +1098,7 @@ void place_stream_boulders(const Env& env) {
     float s_along = 0.0f;
     const size_t n = st.pts.size();
     for (size_t k = 0; k + 2 < n; ++k) {           // (the last segment runs into the river)
+        if (!wc::joined(st, int(k)) || !wc::joined(st, int(k) + 1)) continue;      // (... each course's)
         const glm::vec4 A = st.pts[k], B = st.pts[k + 1];
         const float L = glm::distance(glm::vec2(A), glm::vec2(B));
         if (L < 0.5f) continue;

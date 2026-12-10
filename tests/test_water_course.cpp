@@ -6,6 +6,10 @@
 #include <glm/glm.hpp>
 
 #include <cmath>
+#include <fstream>
+#include <iterator>
+#include <string>
+#include <catch2/catch_approx.hpp>
 
 namespace vibe {
 // (water_course.cpp lays the stream out to the river with this; not used by these tests)
@@ -161,4 +165,81 @@ TEST_CASE("where the course doubles back, a bank stands between its two reaches"
         }
     }
     REQUIRE(banks > 5);
+}
+
+// ---- Several courses as data (assets/world/home.streams; 2026-12-10) --------------------------
+
+TEST_CASE("the level's streams file is read: every course with its guide line", "[water]") {
+    std::ifstream f("assets/world/home.streams", std::ios::binary);
+    REQUIRE(f.is_open());
+    const std::string text((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    std::string err;
+    const std::vector<wc::CourseDef> d = wc::parse_courses(text, &err);
+    CHECK(err.empty());
+    REQUIRE(d.size() >= 4);                                     // (the brook east of the castle and the small rivers)
+    REQUIRE(d.size() <= size_t(wc::kMaxCourses));
+    CHECK(d[0].name == "castle_brook");
+    CHECK(d[0].guide.size() == 25);
+    CHECK(d[0].guide.front() == glm::vec2(676.0f, 86.0f));
+    for (const wc::CourseDef& c : d) {
+        CHECK(c.guide.size() >= 2);
+        CHECK(c.hw0 > 0.0f);
+        CHECK(c.hw1 >= c.hw0);
+        CHECK(c.points <= wc::kMaxCoursePts - 8);
+    }
+    // a line it cannot read is reported, the rest is kept
+    const std::vector<wc::CourseDef> e = wc::parse_courses("stream a\n point 1 2\n point 3\n point 5 6 # end\nwidth 1\n", &err);
+    REQUIRE(e.size() == 1);
+    CHECK(e[0].guide.size() == 2);
+    CHECK(!err.empty());
+}
+
+TEST_CASE("a stream point: two courses laid over a valley, each its own channel down to its mouth", "[water]") {
+    // Land falling 4 % to the west with two hollows running down it (z = 0 and z = 300); the courses'
+    // guide lines lie a few metres off the hollows' floors, which the layout must find.
+    auto ground = [](float x, float z) {
+        const float v0 = 12.0f * (1.0f - std::exp(-z * z / 100.0f)), v1 = 12.0f * (1.0f - std::exp(-(z - 300.0f) * (z - 300.0f) / 100.0f));
+        return 20.0f + 0.04f * x + std::min(v0, v1);
+    };
+    wc::CourseDef a, b;
+    a.name = "a"; a.guide = { { 400.0f, 6.0f }, { 0.0f, 5.0f } }; a.points = 60;
+    b.name = "b"; b.guide = { { 400.0f, 297.0f }, { 0.0f, 297.0f } }; b.points = 50; b.hw0 = 1.0f; b.hw1 = 2.5f; b.depth0 = 0.4f; b.depth1 = 0.8f;
+    b.wander = 1.0f; b.wander_steep = 0.0f;      // (a nearly straight course: the S of its bends is not what is checked here)
+    wc::build_streams({ a, b }, 20.0f, ground);
+    const wc::Course& c = wc::stream(20.0f);
+    REQUIRE(c.ok);
+    REQUIRE(c.runs.size() == 2);
+    const wc::Run& R0 = c.runs[0];
+    const wc::Run& R1 = c.runs[1];
+    CHECK(R0.first == 0);
+    CHECK(R1.first == R0.last + 1);
+    CHECK(R1.box0 == R0.box0 + R0.nbox);
+    CHECK(!wc::joined(c, R0.last));                              // (no segment from one mouth to the next spring)
+    CHECK(wc::joined(c, R0.last - 1));
+    // the water only falls, down to the level at the mouth
+    for (const wc::Run& R : c.runs) {
+        for (int k = R.first + 1; k <= R.last; ++k) CHECK(c.pts[size_t(k)].z <= c.pts[size_t(k) - 1].z + 1e-4f);
+        CHECK(c.pts[size_t(R.last)].z == Catch::Approx(20.0f));
+    }
+    // the hollow was found: the course runs within a metre or two of its floor
+    CHECK(std::abs(c.pts[size_t(R1.first + 20)].y - 300.0f) < 1.5f);      // (the guide is 3 m off it)
+    // a point on the second course's centre line: on it, under its surface by its own depth (shallow),
+    // flowing west; the carved ground under the water
+    glm::vec2 p; float surf = 0.0f;
+    REQUIRE(wc::point_along(c, 150.0f, 0.0f, p, surf, 1));
+    const wc::At A = wc::at(c, p);
+    REQUIRE(A.on);
+    CHECK(A.first == R1.first);
+    CHECK(A.last == R1.last);
+    CHECK(A.dist < 0.05f);
+    CHECK(A.surf == Catch::Approx(surf).margin(0.02f));      // (at() blends the surface across a joint)
+    CHECK(A.depth <= 0.8f + 1e-4f);
+    CHECK(A.dir.x < -0.8f);
+    const float g = wc::carve(c, ground(p.x, p.y), p);
+    CHECK(g < A.surf - 0.2f);
+    CHECK(g > A.surf - 0.8f - 0.05f);
+    CHECK(wc::stream_surface(p, 20.0f) == Catch::Approx(A.surf).margin(1e-3f));
+    // and between the two valleys, on the ridge 150 m from both: nothing
+    CHECK(!wc::at(c, glm::vec2(200.0f, 150.0f)).on);
+    CHECK(wc::carve(c, ground(200.0f, 150.0f), glm::vec2(200.0f, 150.0f)) == ground(200.0f, 150.0f));
 }

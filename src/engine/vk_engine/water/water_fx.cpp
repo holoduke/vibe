@@ -422,6 +422,7 @@ int fall_mist_fill(glm::vec4* pos8, glm::vec4* str2, glm::vec3 eye, float water_
     static std::vector<F> fs;
     fs.clear();
     for (size_t k = 1; k < st.pts.size(); ++k) {
+        if (!wc::joined(st, int(k) - 1)) continue;      // (within one course)
         const glm::vec4 B = st.pts[k];
         const float drop = st.pts[k - 1].z - B.z;
         if (B.w >= 0.0f || drop < 1.0f) continue;
@@ -841,6 +842,7 @@ void VulkanEngine::tick_river_sound(float dt) {
         if (st.ok) {
             float worst = 1e9f; glm::vec2 wp(0.0f); int under = 0, n = 0;
             for (size_t k = 0; k + 1 < st.pts.size(); ++k) {
+                if (!wc::joined(st, int(k))) continue;
                 const glm::vec2 a(st.pts[k]), b(st.pts[k + 1]);
                 const float L = glm::distance(a, b);
                 const glm::vec2 d = (b - a) / std::max(L, 1e-3f), nrm(-d.y, d.x);
@@ -896,6 +898,7 @@ void VulkanEngine::tick_river_sound(float dt) {
                 const glm::vec2 L(ear.x, ear.z);
                 float d2 = 1e18f; glm::vec2 np = L;
                 for (size_t i = 0; i + 1 < st.pts.size(); ++i) {
+                    if (!wc::joined(st, int(i))) continue;
                     const glm::vec2 a(st.pts[i]), ab = glm::vec2(st.pts[i + 1]) - a;
                     const glm::vec2 c = a + ab * std::clamp(glm::dot(L - a, ab) / std::max(glm::dot(ab, ab), 1e-6f), 0.0f, 1.0f);
                     const float e2 = glm::dot(L - c, L - c);

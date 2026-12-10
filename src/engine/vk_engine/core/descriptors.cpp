@@ -1425,12 +1425,20 @@ void VulkanEngine::update_scene_ubo() {
     data.water_swell = glm::vec4(water_surface_y(current_frame_view_.eye_pos.x, current_frame_view_.eye_pos.z) - rt_.water_level, env_->water_drift.x, env_->water_drift.y, 0.0f);
     data.water_swell.w = float(river_piers_fill(data.river_piers, data.river_piers_u, current_frame_view_.eye_pos, rt_.water_level));
     fall_mist_fill(data.fall_mist, data.fall_mist_s, current_frame_view_.eye_pos, rt_.water_level);      // (the falls' mist in the fog volume)
-    {   // the stream (engine/water_course.h): its points and boxes, home's chart only
+    {   // the streams (engine/water_course.h): their points, boxes and courses, home's chart only
         const wc::Course& st = wc::stream(rt_.water_level);
         const bool on = st.ok && globe::current().home && rt_.water_enabled;
-        data.stream_info = glm::vec4(on ? float(st.pts.size()) : 0.0f, st.depth0, st.depth1, 0.0f);
+        const int nc = on ? std::min(int(st.runs.size()), wc::kMaxCourses) : 0;
+        data.stream_info = glm::vec4(on ? float(st.pts.size()) : 0.0f, st.depth0, st.depth1, float(nc));
         for (int i = 0; i < wc::kMaxPts; ++i) data.stream_pts[i] = (on && size_t(i) < st.pts.size()) ? st.pts[size_t(i)] : glm::vec4(0.0f);
-        for (int i = 0; i < 16; ++i) data.stream_box[i] = (on && size_t(i) < st.box.size()) ? st.box[size_t(i)] : glm::vec4(1e9f, 1e9f, -1e9f, -1e9f);
+        for (int i = 0; i < wc::kMaxBoxes; ++i) data.stream_box[i] = (on && size_t(i) < st.box.size()) ? st.box[size_t(i)] : glm::vec4(1e9f, 1e9f, -1e9f, -1e9f);
+        for (int c = 0; c < wc::kMaxCourses; ++c) {
+            const bool cu = c < nc;
+            const wc::Run R = cu ? st.runs[size_t(c)] : wc::Run{};
+            data.stream_course[c] = cu ? R.bb : glm::vec4(1e9f, 1e9f, -1e9f, -1e9f);
+            data.stream_crange[c] = cu ? glm::vec4(float(R.first), float(R.last), float(R.box0), float(R.nbox)) : glm::vec4(0.0f);
+            data.stream_cdepth[c] = glm::vec4(R.depth0, R.depth1, 0.0f, 0.0f);
+        }
     }
     data.water_body = glm::vec4(player_.position, 0.0f);      // (the lilies part round the body, not the camera: scatter.vert)
     water_sim_fill(data);                                    // (water_sim.cpp: the wind sea's cascades, the ripple field, the water's switches)

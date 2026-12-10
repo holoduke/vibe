@@ -48,7 +48,7 @@ float wr_relief(vec2 p, WcAt A, bool with_solver) {
     //  the stones' own currents likewise - water_fx.cpp pier_current.)
     {
         int kf = int(A.seg);
-        if (A.drop > 0.5 && kf >= 0 && kf + 1 < int(scene.stream_info.x + 0.5) && A.surf < scene.stream_pts[kf + 1].z + 0.35 * A.drop) hv_p = min(hv_p, 0.1);
+        if (A.drop > 0.5 && kf >= A.rng.x && kf + 1 <= A.rng.y && A.surf < scene.stream_pts[kf + 1].z + 0.35 * A.drop) hv_p = min(hv_p, 0.1);
         hv_p = mix(hv_p, min(hv_p, 0.1), smoothstep(0.15, 0.5, A.foot));
     }
     for (int i = 0; i < n; ++i) {
