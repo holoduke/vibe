@@ -191,9 +191,8 @@ float clav_reach(std::span<glm::mat3> R, std::span<glm::vec3> P, const Limbs& L,
     const float full = std::acos(std::clamp(glm::dot(d0, d1), -1.0f, 1.0f));
     if (full < 1e-4f) return 0.0f;
     const float ang = std::min({ 1.3f * deficit / lc, full, L.clav_most });
-    const glm::vec3 axis = glm::cross(d0, d1);
-    if (glm::dot(axis, axis) < 1e-12f) return 0.0f;
-    const glm::mat3 A = glm::mat3_cast(glm::angleAxis(ang, glm::normalize(axis)));
+    // (forward and up toward it, never down past the floor: anim/shoulder_girdle.h)
+    const glm::mat3 A = anim::girdle::turn(d0, d1, ang, L.clav_floor[s]);
     R[size_t(c)] = A * R[size_t(c)];
     for (int j : L.below_clav[s])
         if (j >= 0 && j < n) { R[size_t(j)] = A * R[size_t(j)]; P[size_t(j)] = pc + A * (P[size_t(j)] - pc); }

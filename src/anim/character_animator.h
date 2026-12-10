@@ -257,6 +257,7 @@ struct AnimTuning {
     float airborne_pose_strength = 1.0f; // 0 = keep standing pose in the air (comparison)
     float air_sway = 1.0f;               // movement of the limbs through a long fall
     bool  shoulder_weapon = true;        // seen from outside, the rifle's butt is in the shoulder (off: where the player's own view has it)
+    float clav_drop_max = 0.05f;         // radians a collarbone may sink under the pose's own when a reach turns it (anim/shoulder_girdle.h kMaxDrop; < 0: no floor, as before 2026-12-10)
     bool  stride_warp = true, orient_warp = true, foot_ik = true, foot_lock = true, hand_ik = true;
 };
 
@@ -477,6 +478,7 @@ struct AnimDebug {
     float anim_speed = 0.0f, speed = 0.0f, inertial_energy = 0.0f, pelvis_offset = 0.0f;
     bool  contact[2]{}, locked[2]{};
     glm::vec3 foot_target[2]{}, hand_target[2]{};      // model space
+    float clav_e0[2]{};       // each collarbone's elevation (radians, model space) as the pose had it before the arms' reach (anim/shoulder_girdle.h)
     float recoil = 0.0f, reload = 0.0f, equip = 0.0f;
     int   lod = 0;
     float update_ms = 0.0f, search_ms = 0.0f;

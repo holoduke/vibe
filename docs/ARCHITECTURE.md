@@ -11229,3 +11229,49 @@ Five open items of the MetaHuman / animation rounds. Cook-side changes work on a
 - **Lesson**: `tools/dev/run.sh` starts the game again (up to four times) when the run leaves no picture - a run that ends
   itself (`VIBE_TEST_TALK_SHOTS` closes the game after the talk) is started again: give such a run its own picture or run the
   exe directly when runs are counted.
+
+## Shoulders at their height: the collarbones never sink to a held hand (2026-12-10, agent "shoulder")
+The owner, on a guard at the low ready with the MR-7: "The shoulders of that soldier are way too low. You can see it at the
+clothing: there is floating." Then: "With some NPCs the shoulders are too low as well. Not natural. Some of the older women."
+- **WHY (held guns)**: three steps turn a collarbone (the Left/RightShoulder joint) so the shoulder joint comes toward a held
+  hand, and each turned it STRAIGHT toward its target: the animator's girdle (`character_animator.cpp arms`: always 18 % of
+  the way to the wrist, more for a far reach, up to 0.55 rad), its shouldered pose (step d: the shoulder to the butt, up to
+  0.9 rad) and `build_fit::clav_reach` (a build's arm too short: up to 0.5 rad, run twice - in `fit_pose` and again after the
+  joint limits; grip round 3). At the low ready both hands are well BELOW the shoulder, so the shoulder joints were swung
+  down - on the canonical skeleton alone 6 - 8 degrees (test below), on a build whose arm is shorter the two clav_reach
+  turns on top - while the jacket and vest, skinned mostly to the chest, stayed: the garment stood above the shoulder.
+- **THE RULE** (`anim/shoulder_girdle.h`, header only): a real shoulder girdle reaches FORWARD (protraction) and may rise (a
+  shrug to the butt); it hardly drops. `girdle::turn(d0, want, ang, floor)` turns the collarbone's direction (root -> shoulder
+  joint) `ang` toward `want`, keeps the turn's forward and sideways part, and never lets its elevation (model y up) under
+  the floor = the pose's own elevation before any reach less `kMaxDrop` (0.05 rad, about 3 degrees). The animator takes each
+  side's elevation at the top of `arms()` (`AnimDebug::clav_e0`) and uses that floor for the girdle and the shouldered pose;
+  `pose_finish` hands it to `body_push_pose`, which puts it on the build's own collarbone (its elevation now plus what the
+  animator's reach turned the canonical one) as `build_fit::Limbs::clav_floor` for both clav_reach calls - so build_fit adds
+  no drop of its own. What the hand still cannot reach is the arm's, the elbow's and the gun's (the support hand slides back
+  on the fore-end, `hold` bends the arm). `AnimTuning::clav_drop_max` (0.05; < 0 = no floor, as before).
+- **WHY (free hands)**: measured offline - `vibe_animbench <qanim> shoulders [clip]` (new): every identity of the cast on its
+  own joints, the clip (stand_idle) and a standing person as the game poses one (24 people, individuality 1), shoulder
+  joint under the neck at rest and drawn. Every identity alike: rest collarbone -9.4 degrees (the cook puts every build's
+  bones on the soldier's directions), the clip drops it 3.8 degrees (about 1 cm) for everybody, the older women (etta,
+  grace, vivian) no more than anybody. A standing person's lower shoulder: mean 0.3, worst 1.6 - 2.1 cm under rest. The
+  worst came from the person's own posture (`anim/person_style.h`: `shoulders` +-0.07 rad and `shoulder_tilt` +-0.06 rad,
+  so one shoulder down up to 0.13 rad = 7 degrees for some people): now a person's posture raises a shoulder or tilts the
+  pair, never drops one more than `girdle::kStyleDrop` (0.02 rad) - `life_layers.cpp posture_layer`. After: mean 0.0,
+  worst 0.3 - 0.4 cm for every identity.
+- **Checks**: tests `[girdle]` - the turn alone (a low hand: forward, not down; up free; a level turn unchanged), the real
+  skeleton at the ready and shouldered (drop under 3.5 degrees; it was 6.2 / 8.0 at the ready with no floor; shouldered the
+  right collarbone RISES 30 degrees to the butt), `build_fit` with a low grip (straight: over 10 degrees down; with the
+  floor: at most 3, the shoulder joint forward). `VIBE_LOG_GRIP=1` now also logs, every 250 frames for each body with a
+  held hand, `[grip] shoulders ... collarbone drop left / right (animator)` in degrees against the pose before any reach.
+- **Hooks**: `VIBE_TEST_SHOULDER=<frame>,<frame>..` (no floors - as before - until the first frame, floors until the next,
+  ...: before / after in one run; posture and grip alike), `VIBE_NPC_CAM` selector `mh<k>` (somebody on foot drawn as the
+  cast's identity k: etta 19, grace 14, vivian 16).
+- **Seen in the game** (one run, `build/trshot/shoulder_*.png`, before / after by `VIBE_TEST_SHOULDER` in the same run; 3 stars
+  wanted, so the guards and officers aim): the gate guard at the low ready from the side (`shoulder_guard_side_*`, crops
+  `shoulder_crop_guard_*`: before, the vest stands up off the left shoulder; after, it lies on it), the guard aiming from the
+  front, an officer aiming (`shoulder_officer_aim_*`), the hero in third person at the ready from the side and from behind
+  (`shoulder_hero_*`: before, the near shoulder sunk under a hump of sweater and the left one sloping; after, square), two
+  older women standing (`shoulder_etta_*`, `shoulder_grace_*`). The grip log over the run: bodies with a held hand, floors
+  off 240 sides, mean 3.8, worst 31 degrees (the guards: left 20 - 28, right 9 - 10); on 212 sides, mean 0.2, the guards 2.9.
+  Known: the log measures in model space, so a whole trunk bent forward reads as a drop on both sides (seen: 9.8 / 9.8 on
+  two people with both hands held, floors on - not a collarbone turn).

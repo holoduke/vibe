@@ -27,6 +27,7 @@
 #include "anim/limb_guard.h"
 #include "engine/vk_engine/state/limb_guard.h"
 #include "engine/build_fit.h"
+#include "anim/shoulder_girdle.h"
 #include "engine/people_caps.h"
 
 #include <GLFW/glfw3.h>
@@ -48,7 +49,10 @@ namespace {
 
 // A pose of the animator being written (pose_finish -> body_push_pose): how much each hand is held to a point - a build's
 // limbs are then fitted to the clip's contacts (engine/build_fit.h). Per thread: NPCs are posed on the job threads.
-struct BuildFitIn { float hand[2] = { 0.0f, 0.0f }; float seat = 0.0f, drawn = 1.0f; build_fit::Wrap wrap{}; };      // (seat, drawn: build_fit.h seat_shift; wrap: wrap_fingers)
+struct BuildFitIn {
+    float hand[2] = { 0.0f, 0.0f }; float seat = 0.0f, drawn = 1.0f; build_fit::Wrap wrap{};      // (seat, drawn: build_fit.h seat_shift; wrap: wrap_fingers)
+    float clav_e0[2] = { 0.0f, 0.0f }, clav_drop = -1.0f;      // (the collarbones before the animator's reach, and how far they may sink: build_fit.h Limbs::clav_floor; < 0 no floor)
+};
 thread_local const BuildFitIn* t_build_fit = nullptr;
 thread_local bool t_own_view = false;      // (the local player's own body in his own view: the sleeve trim - body_push_pose)
 
@@ -371,6 +375,13 @@ void VulkanEngine::pose_update_all(PoseJob* jobs, int count) {
         }
         in.stand_eye_height = game::Player::kBodyEyeHeight;
         ++anim_lod_count_[glm::clamp(in.lod, 0, 3)];
+        // VIBE_TEST_SHOULDER=<frame>,<frame>..: the collarbones turned straight to a held hand (no floor: as before 2026-12-10)
+        // until the first frame, with their floor (anim/shoulder_girdle.h) until the next, ... (before / after pictures in one run)
+        static const std::vector<int> kShoulderAt = [] { std::vector<int> f; if (const char* e = std::getenv("VIBE_TEST_SHOULDER")) { std::stringstream ss(e); std::string t; while (std::getline(ss, t, ',')) f.push_back(std::atoi(t.c_str())); } return f; }();      // VIBE_TEST_SHOULDER=<frame>,<frame>..: the collarbones without their floor (as before 2026-12-10) until the first frame, with it until the next, and so on (before / after pictures in one run)
+        if (!kShoulderAt.empty()) {
+            size_t n = 0; while (n < kShoulderAt.size() && int(frame_number_) >= kShoulderAt[n]) ++n;
+            jobs[i].animator->tuning.clav_drop_max = (n & 1u) ? anim::girdle::kMaxDrop : -1.0f;
+        }
     }
     const double t0 = now_ms();
     static const bool kSerial = std::getenv("VIBE_ANIM_SERIAL") != nullptr;       // A/B: one after the other
@@ -414,7 +425,10 @@ void VulkanEngine::pose_finish(anim::CharacterAnimator& a, const anim::Character
         }
         static const bool kNoSeat = std::getenv("VIBE_NO_SEAT_RULE") != nullptr;      // VIBE_NO_SEAT_RULE=1: a seated build keeps its own hip height and the drawn scale about the model's origin (as before 2026-12-08, to compare)
         if (kNoSeat) seat = 0.0f;
-        const BuildFitIn fit{ { a.hand_pin(0), a.hand_pin(1) }, seat, world ? world->drawn : 1.0f, build_fit::Wrap{ a.support_wrap(), a.weapon.wrap_share, a.support_wrap_weight() } };
+        BuildFitIn fit{ { a.hand_pin(0), a.hand_pin(1) }, seat, world ? world->drawn : 1.0f, build_fit::Wrap{ a.support_wrap(), a.weapon.wrap_share, a.support_wrap_weight() } };
+        // (the collarbones never under the pose's own less kMaxDrop - anim/shoulder_girdle.h; the animator's floor, so build_fit adds no drop of its own)
+        for (int s = 0; s < 2; ++s) fit.clav_e0[s] = a.debug().clav_e0[s];
+        fit.clav_drop = a.tuning.clav_drop_max;
         t_build_fit = &fit;
         *palette = body_push_pose(keep, build);
         limb_guard_pending_ = nullptr;
@@ -890,6 +904,17 @@ int VulkanEngine::body_push_pose(std::vector<glm::vec4>* keep, int build, bool o
             body_Pb_[i] = body_Pb_[size_t(p)] + Rp * ((*g)[i] - (*g)[size_t(p)]) + beyond;
         }
     } else for (size_t i = 0; i < nb; ++i) body_Pb_[i] = body_P_[i];
+    // THE COLLARBONES' FLOOR ON THIS BODY (anim/shoulder_girdle.h; 2026-12-10, agent "shoulder"): this build's collarbone as the
+    // pose has it before any reach - now, plus what the animator's reach turned the canonical one (clav_e0 - now) - less
+    // clav_drop. build_fit's reaches turn it forward and up, never below that. `clav_ref`: that elevation (the grip log's drop).
+    static const int kClav[2] = { body_bone("LeftShoulder"), body_bone("RightShoulder") }, kUpArm[2] = { body_bone("LeftArm"), body_bone("RightArm") };
+    float clav_floor[2] = { anim::girdle::kNoFloor, anim::girdle::kNoFloor }, clav_ref[2] = { 0.0f, 0.0f };
+    for (int s = 0; s < 2; ++s) {
+        if (!t_build_fit || kClav[s] < 0 || kUpArm[s] < 0 || size_t(std::max(kClav[s], kUpArm[s])) >= nb) continue;
+        const float e_clip = anim::girdle::elevation(body_P_[size_t(kUpArm[s])] - body_P_[size_t(kClav[s])]);
+        clav_ref[s] = anim::girdle::elevation(body_Pb_[size_t(kUpArm[s])] - body_Pb_[size_t(kClav[s])]) + (t_build_fit->clav_e0[s] - e_clip);
+        if (t_build_fit->clav_drop >= 0.0f) clav_floor[s] = clav_ref[s] - t_build_fit->clav_drop;
+    }
     // ITS OWN LIMBS TO WHAT THE CLIP TOUCHES (engine/build_fit.h; 2026-12-08): the feet on the floor as the clip has them, a
     // hand held to a grip, a carried thing or a counter where the clip's is - for a pose of the animator (pose_finish)
     // ON A SEAT (build_fit.h seat_shift; 2026-12-08, the skeleton audit): a seat holds the buttocks, not the feet - the whole
@@ -926,6 +951,7 @@ int VulkanEngine::body_push_pose(std::vector<glm::vec4>* keep, int build, bool o
         build_fit::Limbs L = F.L;
         for (int k = 0; k < 4; ++k) L.below[k] = F.below[k];
         for (int s = 0; s < 2; ++s) L.below_clav[s] = F.below_clav[s];
+        for (int s = 0; s < 2; ++s) L.clav_floor[s] = clav_floor[s];
         // (a free arm round this body's own trunk, not the soldier's: build_fit.h Trunk - VIBE_NO_ARM_CLEAR=1: without, to compare)
         static const bool kArmClear = !std::getenv("VIBE_NO_ARM_CLEAR");
         static const int kSpine = body_bone("Spine"), kChest = body_bone("Spine2");
@@ -986,10 +1012,25 @@ int VulkanEngine::body_push_pose(std::vector<glm::vec4>* keep, int build, bool o
             for (size_t i = 0; i < nb; ++i) body_R_[i] = glm::mat3_cast(q[i]);
         build_fit::Limbs Lh = F.L;              // (a collarbone the limits turned back helps again: build_fit.h Limbs::clav)
         for (int s = 0; s < 2; ++s) Lh.below_clav[s] = F.below_clav[s];
+        for (int s = 0; s < 2; ++s) Lh.clav_floor[s] = clav_floor[s];
         for (int s = 0; s < 2; ++s)
             if (held_w[s] > 0.0f) build_fit::clav_reach(std::span<glm::mat3>(body_R_.data(), nb), body_Pb_, Lh, s, glm::mix(body_Pb_[size_t(F.L.arms[s].end)], held_p[s], held_w[s]));
         for (int s = 0; s < 2; ++s)
             if (held_w[s] > 0.0f) build_fit::hold(std::span<glm::mat3>(body_R_.data(), nb), body_Pb_, F.L.arms[s], held_p[s], held_r[s], held_w[s], F.below[2 + s]);
+    }
+    // THE SHOULDERS' DROP (VIBE_LOG_GRIP, every 250 frames, each body with a held hand): how far each collarbone sank under
+    // the pose's own before any reach - the animator's (canonical skeleton) and as drawn on this body (after build_fit and the
+    // joint limits). Degrees, + lower; the floor allows anim/shoulder_girdle.h kMaxDrop (about 3).
+    if (static const bool kLogGrip = std::getenv("VIBE_LOG_GRIP") != nullptr; kLogGrip && frame_number_ % 250 == 0 && t_build_fit &&
+        (t_build_fit->hand[0] > 0.0f || t_build_fit->hand[1] > 0.0f) && kClav[0] >= 0 && kClav[1] >= 0 && kUpArm[0] >= 0 && kUpArm[1] >= 0) {
+        float da[2], dd[2];
+        for (int s = 0; s < 2; ++s) {
+            da[s] = glm::degrees(t_build_fit->clav_e0[s] - anim::girdle::elevation(body_P_[size_t(kUpArm[s])] - body_P_[size_t(kClav[s])]));
+            dd[s] = glm::degrees(clav_ref[s] - anim::girdle::elevation(body_Pb_[size_t(kUpArm[s])] - body_Pb_[size_t(kClav[s])]));
+        }
+        log::infof("[grip] shoulders frame %llu build %d (hands held %.2f / %.2f, floor %s): collarbone drop left %.1f deg (animator %.1f), right %.1f deg (animator %.1f)",
+                   static_cast<unsigned long long>(frame_number_), build, double(t_build_fit->hand[0]), double(t_build_fit->hand[1]),
+                   t_build_fit->clav_drop >= 0.0f ? "on" : "OFF", double(dd[0]), double(da[0]), double(dd[1]), double(da[1]));
     }
     // THE SUPPORT FINGERS CLOSED ON THE FORE-END WITH THIS BODY'S OWN FINGERS (build_fit.h wrap_fingers; 2026-12-10, agent
     // "grip4": the hero's fingertips ended up to 2 cm inside the gun - the animator closes them on the canonical skeleton's

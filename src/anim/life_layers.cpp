@@ -15,6 +15,7 @@
 // its own state in the animator, and never snaps: every weight is eased. What fits the body to
 // the world comes after it (the callers: feet, the seat's hips, hands on a weapon or a wheel).
 #include "anim/character_animator.h"
+#include "anim/shoulder_girdle.h"
 
 #include <algorithm>
 #include <cmath>
@@ -198,7 +199,11 @@ void CharacterAnimator::posture_layer(const CharacterAnimationInput& in, bool si
     // The shoulders (up, dropped, one higher) and how far the arms are held from the body. Not
     // with something in the hands: those arms are fitted to it.
     if (in.held == HeldItem::None) {
-        const float up_l = (p.shoulders - p.shoulder_tilt) * k, up_r = (p.shoulders + p.shoulder_tilt) * k;
+        float up_l = (p.shoulders - p.shoulder_tilt) * k, up_r = (p.shoulders + p.shoulder_tilt) * k;
+        // (2026-12-10, agent "shoulder"; the owner: "With some NPCs the shoulders are too low as well. Not natural." The trait
+        //  dropped a shoulder up to 0.13 rad - 7 degrees, 2 cm at the joint - on top of the clips' own 4: a person's shoulders
+        //  go UP (a shrug, one higher than the other), never more than kStyleDrop down. anim/shoulder_girdle.h; < 0: as before)
+        if (tuning.clav_drop_max >= 0.0f) { up_l = std::max(up_l, -girdle::kStyleDrop); up_r = std::max(up_r, -girdle::kStyleDrop); }
         rotate_in_model(rig[Role::LeftShoulder], rot_z(-up_l));
         rotate_in_model(rig[Role::RightShoulder], rot_z(up_r));
         // (the arm hangs as it did - the shoulder's turn taken out again - and a little outward)

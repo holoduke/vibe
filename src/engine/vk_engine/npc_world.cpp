@@ -59,6 +59,7 @@ namespace vibe { glm::vec3 places_origin_power(); }      // (power_station.cpp)
 #include "engine/held_muzzle.h"
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
@@ -1467,7 +1468,7 @@ void VulkanEngine::npc_tick(float dt) {
     // VIBE_NPC_CAM=<who>[,<metres>[,<degrees>[,<height>]]]: the eye is put beside somebody and
     // stays with them (tests and captures; use it with VIBE_TEST_HOLD). <who>: bar, table (eat,
     // talk), counter, bartender, look, walk or walk<0..7> (the way of walking), run, driver (a car that
-    // drives), car<k> (a driving car of kind k, npc/car_kinds.h), bus (the shuttle bus), desk, point, group, watch, tech (the pavilion's and the pad's people), id<n>
+    // drives), car<k> (a driving car of kind k, npc/car_kinds.h), mh<k> (somebody on foot drawn as the cast's identity k), bus (the shuttle bus), desk, point, group, watch, tech (the pavilion's and the pad's people), id<n>
     // (w-<who>: a woman who fits - the builds' captures, player_body.cpp people_look.) The
     // nearest to where the game started that fits. <degrees>: 0 looks them
     // in the face, 90 from their right side, 180 from behind; <height> above their feet.
@@ -1509,6 +1510,9 @@ void VulkanEngine::npc_tick(float dt) {
             if (v.kind == npc::Kind::Car) return v.pose == npc::Pose::Drive && std::abs(v.speed) > 3.0f && (w == "driver" || (w.rfind("car", 0) == 0 && w.size() > 3 && npc::car_kind(v.look) == std::atoi(w.c_str() + 3)) || (w == "police" && (v.style & npc::kCarPolice)) || (w == "passing" && (v.style & npc::kCarOvertaking)));
             if (v.hidden) return false;
             if (w.rfind("id", 0) == 0) return int(v.id) == std::atoi(w.c_str() + 2);
+            // (mh<k>: somebody on foot drawn as the cast's identity k - assets/people_mh/cast.txt; 2026-12-10, agent "shoulder")
+            if (w.size() > 2 && w.rfind("mh", 0) == 0 && std::isdigit(static_cast<unsigned char>(w[2])))
+                return v.kind == npc::Kind::Person && v.car == npc::kNoCar && v.pose != npc::Pose::Sit && people_look(((uint32_t(v.id)) << 8 | uint32_t(v.look)) + 1u, uint8_t(npc::dress_of(v.look))).mh == std::atoi(w.c_str() + 2);
             if (w == "bartender") return v.kind == npc::Kind::Person && (v.pose == npc::Pose::Stand || v.pose == npc::Pose::Work) && v.style == 12;    // (the beach bar's: face close-ups, VIBE_FACE_CAM)
             if (v.act != npc::Act::None) return false;
             if (w == "bar") return v.pose == npc::Pose::Sit && v.style == 1;

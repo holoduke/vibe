@@ -14,6 +14,7 @@
 #include <glm/glm.hpp>
 
 #include "anim/finger_wrap.h"
+#include "anim/shoulder_girdle.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -121,6 +122,10 @@ struct Limbs {
     // turns toward the grip, up to clav_most radians, before the arm is bent to it - as the animator does on the soldier.
     int clav[2] = { -1, -1 }; std::span<const int> below_clav[2];
     float clav_most = 0.50f;
+    // ... never DOWN past clav_floor[side] (radians: the collarbone's elevation, root -> shoulder joint, model y up; 2026-12-10,
+    // agent "shoulder": the low ready's grips lie under the shoulder and the turn sank it out from under the clothes -
+    // anim/shoulder_girdle.h). The caller sets it from the animator's pose before its reach (AnimDebug::clav_e0) less kMaxDrop.
+    float clav_floor[2] = { anim::girdle::kNoFloor, anim::girdle::kNoFloor };
     int spine = -1, chest = -1;                                  // the Spine and Spine2 joints, and the two trunks (the clip's body, this one):
     const Trunk *trunk_clip = nullptr, *trunk_own = nullptr;     // a free arm is kept round this body's own trunk (nullptr: not)
 };

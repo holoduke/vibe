@@ -144,6 +144,37 @@ TEST_CASE("build fit: a held hand beyond a shorter arm is reached with the colla
     CHECK(build_fit::clav_reach(R2, P2, L, 0, glm::vec3(0.1f, 1.1f, -0.35f)) == 0.0f);
 }
 
+// THE SHOULDER NOT DOWN TO A LOW GRIP (2026-12-10, agent "shoulder"; the owner: "The shoulders of that soldier are way too
+// low ... there is floating"): at the low ready the grip is under the shoulder - the collarbone goes forward toward it, its
+// elevation kept over Limbs::clav_floor (anim/shoulder_girdle.h); without the floor it swung the shoulder joint down.
+TEST_CASE("build fit: the collarbone reaches a low grip forward, never down past its floor", "[buildfit][girdle]") {
+    // 0 collarbone root, 1 shoulder, 2 elbow, 3 wrist, 4 a finger; the grip low and ahead, 0.62 m from the shoulder (arm 0.54)
+    const std::vector<glm::vec3> P0{ { 0.02f, 1.42f, 0.0f }, { 0.18f, 1.42f, 0.0f }, { 0.20f, 1.14f, 0.0f }, { 0.22f, 0.88f, -0.02f }, { 0.22f, 0.80f, -0.03f } };
+    const glm::vec3 grip(0.02f, 0.95f, -0.40f);
+    build_fit::Limbs L;
+    L.arms[0] = { 1, 2, 3 };
+    const std::vector<int> below{ 4 }, below_clav{ 1, 2, 3, 4 };
+    L.below[2] = below;
+    L.clav[0] = 0; L.below_clav[0] = below_clav;
+    REQUIRE(glm::distance(P0[1], grip) > 0.56f);
+    const float e0 = anim::girdle::elevation(P0[1] - P0[0]);
+    auto drop_deg = [&](const std::vector<glm::vec3>& P) { return glm::degrees(e0 - anim::girdle::elevation(P[1] - P[0])); };
+    // before (no floor): straight toward the grip - down
+    std::vector<glm::mat3> R1(5, glm::mat3(1.0f)); std::vector<glm::vec3> P1 = P0;
+    CHECK(build_fit::clav_reach(R1, P1, L, 0, grip) > 0.02f);
+    const float before = drop_deg(P1);
+    // with the floor: forward, at most kMaxDrop down
+    L.clav_floor[0] = e0 - anim::girdle::kMaxDrop;
+    std::vector<glm::mat3> R2(5, glm::mat3(1.0f)); std::vector<glm::vec3> P2 = P0;
+    CHECK(build_fit::clav_reach(R2, P2, L, 0, grip) > 0.01f);
+    const float after = drop_deg(P2);
+    INFO("collarbone drop: straight " << before << " deg, with the floor " << after << " deg; shoulder joint forward " << (P0[1].z - P2[1].z) << " m");
+    CHECK(before > 10.0f);
+    CHECK(after < glm::degrees(anim::girdle::kMaxDrop) + 0.05f);
+    CHECK(P2[1].z < P0[1].z - 0.01f);
+    CHECK_THAT(glm::distance(P2[1], P2[0]), WithinAbs(0.16f, 2e-3));
+}
+
 // THE SUPPORT FINGERS AS DRAWN (2026-12-10, agent "grip4"): a build's own finger closed on the fore-end by the animator's
 // rule - one curl until the tip or a joint touches; one pushed into the gun opened until it is on it.
 TEST_CASE("build fit: a finger is closed onto a cylinder, and opened out of it", "[buildfit][grip]") {

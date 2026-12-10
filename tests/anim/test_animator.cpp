@@ -7,6 +7,7 @@
 #include "anim/anim_lod.h"
 #include "anim/inertializer.h"
 #include "anim/arm_swivel.h"
+#include "anim/shoulder_girdle.h"
 #include <glm/gtc/matrix_transform.hpp>
 #include "fixtures.h"
 #include "game/player.h"
@@ -2065,4 +2066,61 @@ TEST_CASE("the support elbow goes round to put the forearm in line with the hand
     glm::vec3 p_al = swivel::inline_pole(shoulder, wrist, l1, l2, along, down_out, 1.0f);
     p_al -= along * glm::dot(p_al, along);
     CHECK(glm::distance(glm::normalize(p_al), glm::normalize(down_out - along * glm::dot(down_out, along))) < 1e-3f);
+}
+
+// THE SHOULDERS STAY UP WHEN A GUN IS HELD (2026-12-10, agent "shoulder"; the owner on a guard at the low ready: "The
+// shoulders of that soldier are way too low ... there is floating"). A collarbone turned toward a held hand goes forward and
+// up, never more than girdle::kMaxDrop under the pose's own: the turn alone, then the whole animator on the real skeleton
+// at the ready and shouldered, seen from outside.
+TEST_CASE("a collarbone turned toward a low hand goes forward, not down", "[anim][girdle]") {
+    const glm::vec3 d0(1.0f, 0.02f, 0.0f), low_ahead(0.4f, -0.8f, -0.6f), high(0.3f, 0.9f, -0.2f);
+    const float e0 = girdle::elevation(d0), floor_e = e0 - girdle::kMaxDrop;
+    // (before: straight toward it - the shoulder joint swung down 0.4 rad)
+    const glm::vec3 straight = girdle::turn(d0, low_ahead, 0.4f, girdle::kNoFloor) * glm::normalize(d0);
+    CHECK(girdle::elevation(straight) < e0 - 0.2f);
+    const glm::vec3 d1 = girdle::turn(d0, low_ahead, 0.4f, floor_e) * glm::normalize(d0);
+    INFO("elevation " << glm::degrees(e0) << " -> " << glm::degrees(girdle::elevation(d1)) << " deg (straight: " << glm::degrees(girdle::elevation(straight)) << ")");
+    CHECK(girdle::elevation(d1) >= floor_e - 1e-4f);
+    CHECK(d1.z < -0.1f);                                         // (forward: toward the hand's side of the body)
+    CHECK_THAT(glm::length(d1), WithinAbs(1.0, 1e-4));
+    // up is free (a shrug toward the butt), and a turn that keeps the height is not changed
+    const glm::vec3 up = girdle::turn(d0, high, 0.3f, floor_e) * glm::normalize(d0);
+    CHECK(girdle::elevation(up) > e0 + 0.2f);
+    const glm::vec3 level = girdle::turn(d0, glm::vec3(0.5f, 0.02f, -0.8f), 0.3f, floor_e) * glm::normalize(d0);
+    const glm::vec3 level_free = girdle::turn(d0, glm::vec3(0.5f, 0.02f, -0.8f), 0.3f, girdle::kNoFloor) * glm::normalize(d0);
+    CHECK(glm::distance(level, level_free) < 1e-5f);
+    // the drop measure
+    CHECK_THAT(girdle::drop_deg(glm::vec3(0.0f), glm::vec3(1.0f, -0.0875f, 0.0f), glm::vec3(0.0f), glm::vec3(1.0f, 0.0f, 0.0f)), WithinAbs(5.0, 0.05));
+}
+
+TEST_CASE("real asset: the collarbones stay at their height holding the rifle at the ready and shouldered", "[anim][animator][asset][girdle]") {
+    AnimationSet set;
+    if (!load_real(set)) return;
+    const Rig& rig = set.runtime->rig();
+    const int clav[2] = { rig[Role::LeftShoulder], rig[Role::RightShoulder] }, arm[2] = { rig[Role::LeftArm], rig[Role::RightArm] };
+    REQUIRE(clav[0] >= 0); REQUIRE(clav[1] >= 0);
+    for (int aimed = 0; aimed < 2; ++aimed)
+        for (int old = 0; old < 2; ++old) {
+            CharacterAnimator a(set);
+            if (old) a.tuning.clav_drop_max = -1.0f;
+            CharacterAnimationInput in;
+            in.dt = 1.0f / 60.0f;
+            in.ground_height = flat_ground;
+            in.eye_local = glm::vec3(0.0f, 1.62f, -0.11f);
+            in.held = HeldItem::Rifle;
+            in.aiming = aimed != 0;
+            in.sight_aim = aimed != 0;
+            in.aim_pitch = aimed ? 0.0f : 0.26f;
+            for (int i = 0; i < 150; ++i) a.update(in);
+            REQUIRE(pose_is_valid(a.model()));
+            auto P = [&](int j) { return glm::vec3(a.model()[size_t(j)][3]); };
+            float drop[2];
+            for (int s = 0; s < 2; ++s) drop[s] = glm::degrees(a.debug().clav_e0[s] - girdle::elevation(P(arm[s]) - P(clav[s])));
+            const char* what = aimed ? "shouldered" : "at the ready";
+            WARN(what << (old ? " (no floor, as before)" : "") << ": collarbone drop left " << drop[0] << " deg, right " << drop[1] << " deg");
+            if (!old) {
+                CHECK(drop[0] < 3.5f);
+                CHECK(drop[1] < 3.5f);
+            }
+        }
 }

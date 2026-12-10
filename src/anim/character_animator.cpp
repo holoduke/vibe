@@ -1,5 +1,6 @@
 #include "anim/character_animator.h"
 #include "anim/arm_swivel.h"
+#include "anim/shoulder_girdle.h"
 
 #include "game/player.h"
 
@@ -1703,6 +1704,16 @@ glm::mat4 CharacterAnimator::fp_weapon_motion(const CharacterAnimationInput& in)
 void CharacterAnimator::arms(const CharacterAnimationInput& in) {
     const IAnimationRuntime& rt = *set_.runtime;
     const Rig& rig = rt.rig();
+    // THE COLLARBONES' FLOOR (anim/shoulder_girdle.h): each collarbone's elevation as the pose has it before any reach, less
+    // tuning.clav_drop_max - the shouldered pose and the girdle below turn it forward and up, never further down than that
+    float clav_floor[2] = { girdle::kNoFloor, girdle::kNoFloor };
+    for (int s = 0; s < 2; ++s) {
+        const int c = rig[s == 0 ? Role::LeftShoulder : Role::RightShoulder], u = rig[s == 0 ? Role::LeftArm : Role::RightArm];
+        dbg_.clav_e0[s] = 0.0f;
+        if (c < 0 || u < 0) continue;
+        dbg_.clav_e0[s] = girdle::elevation(glm::vec3(model_[size_t(u)][3]) - glm::vec3(model_[size_t(c)][3]));
+        if (tuning.clav_drop_max >= 0.0f) clav_floor[s] = dbg_.clav_e0[s] - tuning.clav_drop_max;
+    }
     // ---- the weapon's frame: the view frame (gameplay aim), moved by recoil, reload and equip ----
     const float kick = held_ == HeldItem::Rifle ? recoil_curve(recoil_t_, weapon.recoil_duration) : 0.0f;
     const float lowered = std::max(1.0f - smooth01(equip_t_), smooth01(std::clamp(in.dying, 0.0f, 1.0f)));
@@ -1893,7 +1904,8 @@ void CharacterAnimator::arms(const CharacterAnimationInput& in) {
                 if (glm::dot(a, a) > 1e-6f && glm::dot(b, b) > 1e-6f) {
                     const glm::quat q = quat_from_to(glm::normalize(a), glm::normalize(b));
                     const float ang = 2.0f * std::acos(std::clamp(std::abs(q.w), 0.0f, 1.0f));
-                    rotate_in_model(clav, glm::slerp(glm::quat(1.0f, 0.0f, 0.0f, 0.0f), q, std::min(1.0f, ang > 1e-5f ? 0.9f / ang : 1.0f) * sw));
+                    // (up and forward to the butt, never down more than girdle::kMaxDrop: anim/shoulder_girdle.h)
+                    rotate_in_model(clav, glm::normalize(glm::quat_cast(girdle::turn(a, b, std::min(ang, 0.9f) * sw, clav_floor[1]))));
                     rt.local_to_model(*ctx_, pose_, model_, clav);
                 }
                 shoulder_now = glm::vec3(model_[size_t(shj)][3]);
@@ -2091,7 +2103,9 @@ void CharacterAnimator::arms(const CharacterAnimationInput& in) {
                 ang = std::min({ ang, full_len, budget });
                 if (ang < 1e-4f) break;
                 budget -= ang;
-                rotate_in_model(sh, quat_from_scaled_axis(full * (ang / full_len)));
+                // (forward toward the wrist, never DOWN to it: anim/shoulder_girdle.h - at the low ready the hands are well
+                //  under the shoulder, and a straight turn sank the shoulder out from under the jacket and vest)
+                rotate_in_model(sh, glm::normalize(glm::quat_cast(girdle::turn(d0, d1, ang, clav_floor[side]))));
                 rt.local_to_model(*ctx_, pose_, model_, sh);
                 if (deficit <= 0.0f) break;
             }
