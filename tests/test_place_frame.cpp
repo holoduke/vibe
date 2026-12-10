@@ -84,3 +84,33 @@ TEST_CASE("an arrival is parsed apart and swapped in; a stale one is refused", "
     CHECK(places::home().find("planet_test_a") != nullptr);
     CHECK(places::home().find("planet_test_b") != nullptr);
 }
+
+// On-demand download (engine/place_fetch.h): a sealed package fetched from a remote folder (file://, as a server would
+// serve it) into the cache - every file its manifest names, checked against its checksum - and the folder then
+// complete; a remote that does not have it refuses it whole.
+#include "engine/place_fetch.h"
+#include "engine/place_package.h"
+#include "engine/resource.h"
+#include <filesystem>
+TEST_CASE("a sealed package is fetched from a remote folder, checked, whole", "[fetch]") {
+    namespace fs = std::filesystem;
+    place_fetch::set_base(std::string("file:///") + VIBE_SOURCE_DIR "/tests/data/place_pkg");
+    const std::string root = res::where("cache:places") + "/__fetch_test_pavilion";
+    std::error_code ec;
+    fs::remove_all(fs::u8path(root), ec);
+    REQUIRE(place_fetch::remote_package(root));
+    REQUIRE_FALSE(place_fetch::complete(root));
+    std::string err; uint64_t bytes = 0;
+    REQUIRE(place_fetch::ensure_package("pavilion", root, &err, &bytes));
+    INFO(err);
+    CHECK(place_fetch::complete(root));
+    CHECK(bytes > 1000);
+    place_package::Package p;
+    std::string perr;
+    REQUIRE(place_package::load(root, p, &perr));      // (sealed: every file there and matching)
+    CHECK(p.id == "demo_pavilion");
+    CHECK_FALSE(place_fetch::ensure_package("no_such_place", res::where("cache:places") + "/__fetch_test_none", &err));
+    fs::remove_all(fs::u8path(root), ec);
+    fs::remove_all(fs::u8path(res::where("cache:places") + "/__fetch_test_none"), ec);
+    place_fetch::set_base("");
+}

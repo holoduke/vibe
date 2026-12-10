@@ -348,6 +348,7 @@ add_library(vibe_core STATIC
     src/engine/world_places.cpp
     src/engine/resource.cpp
     src/engine/place_package.cpp
+    src/engine/place_fetch.cpp
     src/engine/race_track.cpp
     src/engine/track_dress.cpp
     src/npc/npc.cpp

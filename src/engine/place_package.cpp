@@ -1,5 +1,6 @@
 // A PLACE AS A PACKAGE OF DATA: place_package.h says what and why.
 #include "engine/place_package.h"
+#include "engine/place_fetch.h"
 
 #include "engine/log.h"
 
@@ -519,6 +520,13 @@ void make_records() {
             a = b + 1;
         }
     }
+    // A REMOTE (VIBE_PLACE_REMOTE, engine/place_fetch.h): its packed index fetched into the cache now - its packages'
+    // folders fill in when the player comes near (package_stream.cpp, on a worker)
+    if (place_fetch::on()) {
+        std::string ferr;
+        if (place_fetch::fetch_index(&ferr)) log::infof("[fetch] %s/%s: the remote's index fetched into %s", place_fetch::base().c_str(), kIndexFile, res::where("cache:places").c_str());
+        else log::warnf("[fetch] %s: its index not fetched (%s) - the cached copy, if any", place_fetch::base().c_str(), ferr.c_str());
+    }
     struct Cand { Record r; int rank; std::unique_ptr<Package> p; };
     std::map<std::string, Cand> best;
     size_t indexed = 0;
@@ -528,7 +536,8 @@ void make_records() {
         const std::string file = dir + "/" + kIndexFile;
         std::error_code ec;
         if (index_on() && std::filesystem::is_regular_file(std::filesystem::u8path(file), ec)) {
-            if (read_index(file, dir, from_index, &err) && index_fresh(dir, from_index, &err)) {
+            // (a remote's index is not held to the cache's folders: they are fetched when wanted, a sealed package checked file by file)
+            if (read_index(file, dir, from_index, &err) && ((rank == 1 && place_fetch::on()) || index_fresh(dir, from_index, &err))) {
                 for (Record& r : from_index) {
                     if (hook_names(std::getenv("VIBE_NO_PLACE"), r.id)) continue;
                     const auto it = best.find(r.id);

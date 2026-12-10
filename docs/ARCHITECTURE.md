@@ -10351,6 +10351,32 @@ Why not built in this round: the state is some forty variables with rules of the
 made relative to two parents, the package roads read the south highway's stations), and a bake that is not
 bit-for-bit the same road is worse than the search it replaces; the round went to the places' own steps (I, J, K).
 
+### On-demand download of place packages: a minimal working version (2026-12-10, agent "planet")
+
+`engine/place_fetch.h/.cpp` (tests `[fetch]`). **`VIBE_PLACE_REMOTE=<base URL>`**: a folder of place packages that is
+not on this machine - `file:///C:/folder` (a local folder standing in for a server: what was tested) or
+`http://host[:port]/path` (a plain GET through WinHTTP: written, NOT tested). It holds what a shipped places folder
+holds: `places.index` and a folder a package.
+- **Start-up**: the remote's `places.index` is fetched into `cache:places/places.index` and its records
+  are the run's (`make_records`: a remote's index is not held to the cache's folders - `index_fresh` - since they fill in
+  later; a sealed package is checked file by file instead). Its ground shapes and roads are in the index, so the land
+  is right before a file of it is here.
+- **In the game**: a package of the remote within reach whose folder is not complete in the cache (`.complete`, written
+  last) is FETCHED before its sidecar is read: the loader collects such packages by distance and starts the nearest,
+  two at a time, each on a worker (`place_fetch::ensure_package`: the manifest, then every file it names and every
+  `file` line, each written to `.part` and renamed - whole or not at all -, a sealed file checked against its size and
+  fnv1a64). Then the sidecar and the models come as any package's. The frame thread starts jobs and reads their state;
+  it never waits. Until a package is here it is NOTHING (no stand-in: the index holds no model).
+- **What it is not yet** (the plan's later steps): a far stand-in in the index line (a few hundred triangles, so a place
+  seen from far exists before its folder); a bounded cache (least recently near first); a newer version in the
+  remote's index replacing a cached folder (today a complete folder is kept); retries after a failed fetch (a package
+  that failed stays out for the run); a model in parts (`x.2.mesh`) of an UNSEALED package (a sealed one lists them);
+  HTTPS. Nothing is uploaded anywhere.
+
+**Tested** (the run of Step J: `VIBE_PLACE_REMOTE=file:///<folder>` with 20 made-up packages 40 - 60 km out, none in the
+cache): the index fetched at start-up; the camera carried 42 km out beside `remote_00004` - not in the cache -, which was
+fetched (14.8 KB, 7.8 ms on a worker, 220 m from its plot), read and drawn. The `http://` path was NOT run.
+
 ### Step G: the server's level written again (2026-12-09, agent "pkgd")
 
 `assets/world/home.server.level` is the game's dump of today (`VIBE_DUMP_LEVEL`): the eleven sites' `.nav` paths

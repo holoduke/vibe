@@ -38,6 +38,7 @@
 #include "engine/package_levels.h"
 #include "engine/place_index.h"
 #include "engine/place_frame.h"
+#include "engine/place_fetch.h"
 #include "engine/place_plots.h"
 #include "engine/vk_engine/road_join_fit.h"
 #include "engine/log.h"
@@ -56,6 +57,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <future>
 #include <iterator>
 #include <map>
@@ -422,6 +424,8 @@ struct VulkanEngine::PackageStreamState {
         // elsewhere the package's base is carried over the planet (globe::to_planet / to_chart) and its axes turned into
         // the chart's. Made again when the chart changes (`serial`).
         glm::mat4 X{1.0f}, Xi{1.0f};
+        std::string root;                               // its folder (a remote's: in the cache, filled in on demand)
+        bool remote = false, fetching = false;
         uint32_t serial = ~0u;
         glm::vec3 to_home(glm::vec3 c) const { return base + glm::vec3(Xi * glm::vec4(c, 1.0f)); }      // a chart point, in home coordinates near the package
         glm::vec3 to_chart(glm::vec3 h) const { return glm::vec3(X * glm::vec4(h - base, 1.0f)); }      // ... and back
@@ -443,6 +447,7 @@ struct VulkanEngine::PackageStreamState {
     std::vector<uint32_t> active, was_active;           // slots of pkgs
     glm::vec3 asked_at{1e9f};
     uint32_t asked_serial = ~0u;
+    int fetching = 0;                                   // (remote packages being fetched now: place_fetch.h)
     struct Arrival;                                     // (a package that arrives while the game runs: pkg_arrive_poll)
     std::vector<std::string> arriving;
     std::future<std::unique_ptr<Arrival>> arrival;
@@ -614,6 +619,7 @@ bool VulkanEngine::pkg_slot_add(const void* record) {
     PackageStreamState::Pkg P;
     P.id = r.id; P.base = pl->at; P.slot = int(S.pkgs.size());
     PackageStreamState::frame(P);
+    P.root = r.root; P.remote = place_fetch::remote_package(r.root);
     P.force = place_package::hook_value(std::getenv("VIBE_PLACE_LOD"), r.id, -1);
     const glm::vec3 b = P.base;
     P.plot_box = r.has_box ? glm::vec4(b.x + r.box.x, b.z + r.box.y, b.x + r.box.z, b.z + r.box.w)
@@ -712,7 +718,10 @@ void VulkanEngine::pkg_stream_init() {
         for (const uint32_t k : hits) first.push_back(uint32_t(S.index.at(k).ref));
         for (size_t i = 0; i < S.pkgs.size(); ++i) if (S.pkgs[i].force >= 0 && std::find(first.begin(), first.end(), uint32_t(i)) == first.end()) first.push_back(uint32_t(i));
         std::sort(first.begin(), first.end());
-        for (const uint32_t k : first) { SideData D = p_side_read(S.pkgs[k].id, S.pkgs[k].base); pkg_side_apply(k, &D); }
+        for (const uint32_t k : first) {
+            if (S.pkgs[k].remote && !place_fetch::complete(S.pkgs[k].root)) continue;      // (not here yet: fetched on a worker when wanted)
+            SideData D = p_side_read(S.pkgs[k].id, S.pkgs[k].base); pkg_side_apply(k, &D);
+        }
         log::infof("[packages] %zu slots from their records, the sidecars of the %zu within reach of (%.0f, %.0f) read: %.1f ms", S.pkgs.size(), first.size(), double(eye.x), double(eye.z),
                    std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t_slots).count());
     }
@@ -814,7 +823,7 @@ void VulkanEngine::pkg_stream_poll() {
             S.first_set = true;
             size_t n = 0;
             for (const uint32_t k : S.active)
-                if (S.pkgs[k].side == PackageStreamState::kSideOut) { SideData D = p_side_read(S.pkgs[k].id, S.pkgs[k].base); pkg_side_apply(k, &D); ++n; }
+                if (S.pkgs[k].side == PackageStreamState::kSideOut && !(S.pkgs[k].remote && !place_fetch::complete(S.pkgs[k].root))) { SideData D = p_side_read(S.pkgs[k].id, S.pkgs[k].base); pkg_side_apply(k, &D); ++n; }
             if (n) log::infof("[packages] %zu more sidecars read at the player's place (%.0f, %.0f), before the first picture", n, double(eye.x), double(eye.z));
         }
     }
@@ -825,6 +834,7 @@ void VulkanEngine::pkg_stream_poll() {
         for (const auto& T : P.streams) if (T.stage != Stage::Out) return false;
         return true; }), S.was_active.end());
     const size_t n_active = S.active.size();
+    std::vector<std::pair<float, uint32_t>> want_fetch;      // (remote packages within reach whose folder is not here: by distance)
     for (size_t ai = 0; ai < n_active + S.was_active.size(); ++ai) {
         const bool home = ai < n_active;      // (a slot that left the set: as far as can be)
         const uint32_t slot = ai < n_active ? S.active[ai] : S.was_active[ai - n_active];
@@ -833,10 +843,15 @@ void VulkanEngine::pkg_stream_poll() {
         const glm::vec3 pe = P.to_home(eye);                        // (the eye in the package's own terms: home coordinates near it)
         if (P.side != PackageStreamState::kSideIn) {
             // ITS SIDECAR FIRST: asked for when the package is first within reach, applied when the worker is done
-            if (P.side == PackageStreamState::kSideOut && ai < n_active) {
+            // (a package of a remote whose folder is not complete here: FETCHED first - two at a time, the nearest first, below)
+            if (P.side == PackageStreamState::kSideOut && ai < n_active && P.remote && !place_fetch::complete(P.root)) {
+                const glm::vec4 b = P.plot_box;
+                want_fetch.push_back({ pkg_levels::rect_distance(pe.x, pe.z, b.x, b.y, b.z, b.w), slot });
+            } else if (P.side == PackageStreamState::kSideOut && ai < n_active) {
                 P.side_job = std::async(std::launch::async, [id = P.id, base = P.base]() { jobs::Background bg; return p_side_read(id, base); });
                 P.side = PackageStreamState::kSideReading;
             } else if (P.side == PackageStreamState::kSideReading && P.side_job.valid() && P.side_job.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+                if (P.fetching) { P.fetching = false; --S.fetching; }
                 SideData D = P.side_job.get();
                 pkg_side_apply(slot, &D);
             }
@@ -1119,6 +1134,26 @@ void VulkanEngine::pkg_stream_poll() {
                     if (i.night == Material::kWindow) i.g.emissive = night > 0.01f ? glm::vec4(i.night_v * night, 2.0f) : glm::vec4(0.0f);
                     else if (i.night == Material::kRoom) i.g.emissive = glm::vec4(i.own + i.night_v * night, 0.0f);
                 }
+        }
+    }
+    // ON-DEMAND DOWNLOAD (engine/place_fetch.h, 2026-12-10): the nearest packages of a remote that are within reach and not
+    // here, two at a time, on workers - the manifest and every file it names, checked; then the sidecar as any package's
+    if (!want_fetch.empty() && S.fetching < 2) {
+        std::sort(want_fetch.begin(), want_fetch.end());
+        for (const auto& wf : want_fetch) {
+            if (S.fetching >= 2) break;
+            PackageStreamState::Pkg& P = S.pkgs[wf.second];
+            P.fetching = true; ++S.fetching;
+            P.side = PackageStreamState::kSideReading;
+            P.side_job = std::async(std::launch::async, [id = P.id, base = P.base, root = P.root, dist = wf.first]() {
+                jobs::Background bg;
+                const auto t0 = std::chrono::steady_clock::now();
+                std::string err; uint64_t bytes = 0;
+                if (!place_fetch::ensure_package(std::filesystem::u8path(root).filename().string(), root, &err, &bytes)) { log::warnf("[fetch] %s: not fetched - %s", id.c_str(), err.c_str()); return SideData{}; }
+                log::infof("[fetch] %s: %.1f KB fetched in %.1f ms on a worker (%.0f m from its plot)", id.c_str(), double(bytes) / 1024.0,
+                           std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count(), double(dist));
+                return p_side_read(id, base);
+            });
         }
     }
     if (S.cost_log) {
