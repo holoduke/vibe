@@ -99,6 +99,17 @@ void col_boxes(const std::string& text, std::vector<Box>& out) {
         if (std::sscanf(line.c_str(), "box %f %f %f %f %f %f", &p.x, &p.y, &p.z, &q.x, &q.y, &q.z) == 6) out.push_back({ glm::min(p, q), glm::max(p, q), kAreaPaved, std::strstr(line.c_str(), " see") != nullptr });
         else if (std::sscanf(line.c_str(), "pad %f %f %f %f %f %f", &p.x, &p.z, &q.x, &q.z, &h0, &h1) == 6 && std::abs(h1 - h0) < 1e-3f)
             out.push_back({ glm::vec3(std::min(p.x, q.x), -0.7f, std::min(p.z, q.z)), glm::vec3(std::max(p.x, q.x), h0, std::max(p.z, q.z)), kAreaPaved });
+        // A ZEBRA (engine/place_marks.h `mark crossing <x> <y> <z> <yaw> <across> <width> <name>`; 2026-12-10): the road under it
+        // is not the package's (the land's, or the road system's) - a floor of small boxes along it, a little beyond each
+        // kerb, joins the pavements either side in the package's own mesh.
+        else if (float yaw = 0.0f, across = 0.0f, width = 0.0f; std::sscanf(line.c_str(), "mark crossing %f %f %f %f %f %f", &p.x, &p.y, &p.z, &yaw, &across, &width) == 6 && across > 0.5f && width > 0.8f) {
+            const glm::vec2 w(std::sin(yaw), -std::cos(yaw)), r(w.y, -w.x);
+            for (float s = -(across * 0.5f + 0.8f); s <= across * 0.5f + 0.8f; s += 0.4f)
+                for (float t = -(width * 0.5f - 0.3f); t <= width * 0.5f - 0.3f + 1e-3f; t += 0.4f) {
+                    const glm::vec2 c = glm::vec2(p.x, p.z) + w * s + r * t;
+                    out.push_back({ glm::vec3(c.x - 0.3f, p.y - 0.3f, c.y - 0.3f), glm::vec3(c.x + 0.3f, p.y, c.y + 0.3f), kAreaPaved });
+                }
+        }
     }
 }
 

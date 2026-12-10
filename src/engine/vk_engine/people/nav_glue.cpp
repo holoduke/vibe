@@ -43,6 +43,7 @@
 #include <unordered_set>
 
 namespace vibe {
+bool crossing_at(float x, float z);      // places/crossings.cpp
 
 namespace {
 
@@ -231,7 +232,7 @@ void VulkanEngine::nav_tick(float dt) {
                 const float h = people_ground(x, z);
                 g.h[size_t(G.next)] = h;
                 G.wet[size_t(G.next)] = h < rt_.water_level + 0.3f;
-                G.road[size_t(G.next)] = world_highway_distance(x, z) < 5.0f;
+                G.road[size_t(G.next)] = world_highway_distance(x, z) < 5.0f && !crossing_at(x, z);      // (a zebra is no road to a walker: places/crossings.cpp - paths route over them)
             }
             if (now_ms() - tg > kGatherMs) break;
         }

@@ -26,7 +26,7 @@ constexpr float kAgentSlope = 40.0f;           // degrees
 // Areas (Recast's per-voxel area ids; 0 = not walkable). Their costs: navmesh paths keep to pavements and floors and
 // cross a road where they must.
 enum Area : uint8_t { kAreaNull = 0, kAreaGround = 1, kAreaPaved = 2, kAreaRoad = 3, kAreaDoor = 4 };
-constexpr float kAreaCost[5] = { 1.0f, 1.0f, 1.0f, 3.0f, 1.0f };
+constexpr float kAreaCost[5] = { 1.0f, 1.0f, 1.0f, 5.0f, 1.0f };      // (a road 5 x since 2026-12-10, 3 x before: with the zebras walkable at 1 - vk_engine/places/crossings.cpp crossing_at, nav_file.cpp col_boxes - a path takes a crossing within a sensible detour: 11 m of road cost what 55 m of pavement do)
 enum Flag : uint16_t { kFlagWalk = 1, kFlagRoad = 2, kFlagDoor = 4 };
 
 // Cover (nav_build.cpp "COVER"): a navmesh edge with something solid within reach of it, kCoverLow0 .. kCoverLow1 high
