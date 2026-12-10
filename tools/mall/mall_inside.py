@@ -26,7 +26,7 @@ VY0, VY1 = 31.0, 39.0                       # ... between these; it springs at V
 VZ = 8.3
 LX0, LX1, LY0, LY1 = -5.0, 5.0, 13.0, 28.0  # the atrium's lantern
 HALL_C = 7.6                                # the atrium's ceiling
-SLAT_RUN, SLAT_NEAR = 11.0, 14.0            # the oak slats: parts of this many metres along their wall, drawn within this (galleria())
+SLAT_RUN, SLAT_NEAR = 2.2, 2.0              # the atrium's oak slats as geometry: stretches of this many metres of ONE wall, drawn within this (atrium(); beyond: slat_panel)
 SH_C = SHOP_H                               # a shop's ceiling (its front's head)
 FEAT = (0.0, 23.0)                          # the water feature in the atrium
 
@@ -774,6 +774,34 @@ def skylights_outside():
     rec(SH, -VX, VY0, VX, VY1, VZ + 2.0); rec(SH, LX0, LY0, LX1, LY1, RZ)
 
 
+def slat_panel(g, face, w, c0, pitch, n, z0, z1):
+    """OAK SLATS AS A PICTURE (2026-12-10, agent "mallfix"): a flat panel showing n slats whose middles stand at
+    c0 + i * pitch along the wall (x for a wall facing 'N' / 'S', y for 'E' / 'W'), from z0 to z1, on the plane w.
+    The picture is the atlas' SLATS cell (make_mall_tex.py slats(): 16 slats across, 2.4 m up, both ways periodic and
+    painted on beyond the cell), so a quad of up to 16 slats and 2.4 m takes a piece of it and the next one goes on
+    where it ended - no seam. Mip-mapped as any texture: far off or at a grazing angle the wall goes to the slats'
+    mean tone instead of beating with the pixel grid as 5 cm geometry does."""
+    if skip(): return
+    X, Y, W, Hh = MA.SLATS
+    def uv(u, v): return ((X + u * W) / MA.A, (Y + v * Hh) / MA.A)
+    i = 0
+    while i < n:
+        m = min(MA.SLAT_N, n - i)
+        a, b = c0 + (i - 0.5) * pitch, c0 + (i - 0.5 + m) * pitch
+        z = z0
+        while z < z1 - 1e-4:
+            zt = min(z + MA.SLAT_M, z1)
+            ua, ub, vb, vt = 0.0, m / float(MA.SLAT_N), (zt - z) / MA.SLAT_M, 0.0
+            if face == 'S':   P = [((a, w, z), (ua, vb)), ((b, w, z), (ub, vb)), ((b, w, zt), (ub, vt)), ((a, w, zt), (ua, vt))]
+            elif face == 'N': P = [((b, w, z), (ub, vb)), ((a, w, z), (ua, vb)), ((a, w, zt), (ua, vt)), ((b, w, zt), (ub, vt))]
+            elif face == 'E': P = [((w, a, z), (ua, vb)), ((w, b, z), (ub, vb)), ((w, b, zt), (ub, vt)), ((w, a, zt), (ua, vt))]
+            else:             P = [((w, b, z), (ub, vb)), ((w, a, z), (ua, vb)), ((w, a, zt), (ua, vt)), ((w, b, zt), (ub, vt))]
+            T = [uv(*q[1]) for q in P]
+            tri(g, P[0][0], P[1][0], P[2][0], None, (T[0], T[1], T[2])); tri(g, P[0][0], P[2][0], P[3][0], None, (T[0], T[2], T[3]))
+            z = zt
+        i += m
+
+
 def galleria():
     """The concourse: its ceiling strips with downlights and the cove, the curb walls up to the vault, the piers, the
     oak slats over the shop fronts, the fascias' accent light."""
@@ -802,13 +830,16 @@ def galleria():
             downlight(x, 35.0, VZ + 1.92, 0.06)
             light_in(x, 35.0, VZ + 1.88, 8.0, (0.0, 0.0, -1.0, 6, 12))
         # ACCENT on every shop's fascia and the head of its window: a narrow spot on the vault's curb ACROSS the walk
-        # (hidden in the cove's ledge), aimed at the middle of the name - the fronts are lit as a gallery's walls are
+        # (hidden in the cove's ledge), aimed at the middle of the name - the fronts are lit as a gallery's walls are.
+        # (2026-12-10, agent "mallfix": cone 6 / 12 -> 4 / 8 degrees and aimed 25 cm higher - at 9.4 m the old cone was 4 m
+        #  across and its lower half lay on the brushed bronze of the door jambs and mullions under the fascia: seen from the
+        #  walk they flared white, top to bottom of the cone. Now the light stays on the fascia, over the glass' head.)
         for (a, b) in UNITS_S:
             xm = (a + b) / 2
-            light_in(xm, VY1 + 0.15, CEIL + 0.15, 2.0, (0.0, (CY0 + 0.17) - (VY1 + 0.15), 4.8 - (CEIL + 0.15), 6, 12))
+            light_in(xm, VY1 + 0.15, CEIL + 0.15, 2.0, (0.0, (CY0 + 0.17) - (VY1 + 0.15), 5.05 - (CEIL + 0.15), 4, 8))
         for (a, b) in UNITS_N:
             xm = (a + b) / 2
-            light_in(xm, VY0 - 0.15, CEIL + 0.15, 2.0, (0.0, (CY1 - 0.17) - (VY0 - 0.15), 4.8 - (CEIL + 0.15), 6, 12))
+            light_in(xm, VY0 - 0.15, CEIL + 0.15, 2.0, (0.0, (CY1 - 0.17) - (VY0 - 0.15), 5.05 - (CEIL + 0.15), 4, 8))
         # THE COVE: a ledge along each curb, a strip of light on it washing up the vault
         for (y, sg) in ((VY0, 1), (VY1, -1)):
             box('wall_w@120', (-VX, min(y, y + sg * 0.3), CEIL - 0.12), (VX, max(y, y + sg * 0.3), CEIL), bottom=True)
@@ -820,28 +851,21 @@ def galleria():
             box('black@90', (x - 0.02, 34.28, CEIL - 0.57), (x + 0.02, 35.72, CEIL - 0.13))
             for sy in (-0.6, 0.6): tube_put('steel_w@60', [(x, 35.0 + sy, CEIL - 0.15), (x, 35.0 + sy, VZ + 0.05)], 0.004)
     # the oak slats over the shop fronts (5.4 .. the ceiling), on a dark backing
-    # SLATS BY DISTANCE (2026-12-10, agent "polish"; the owner: the oak slat walls showed a wavy moire at distance).
-    # 12 cm slats over a dark gap are a square wave finer than two pixels from ~13 m (640 x 360 inside) - they beat
-    # with the pixel grid. And their `@40` did nothing: a part's distance is to its box, and one part spanned the
-    # whole 88 m galleria. Now the slats are cut into stretches of SLAT_RUN m of the concourse (both walls in one
-    # part: its box spans the walk, so the eye's distance is along it) drawn within SLAT_NEAR m, and each stretch
-    # has a flat panel in the slats' mean tone (`oak_far`) just behind their fronts, drawn only beyond that
-    # (`@-<m>`: a part's far shape, part_lod.h part_far_cut). The wall reads the same tone at every distance.
+    # SLATS AS A PICTURE (2026-12-10, agent "mallfix"; the owner: the slat walls still shimmered within 14 m at a grazing
+    # angle). 4.4 cm slats every 12 cm are thinner than a pixel there whatever the distance cut ("polish": geometry
+    # within 14 m, a flat panel in their mean tone beyond) - the moire is by ANGLE. These slats start 3.7 m over the
+    # eye, so nobody ever stands near them: they are the mip-mapped picture with its normal map at every distance
+    # (slat_panel, material oak_slat), one mesh part for both walls, no geometry and no far shape.
     for (y, f, sg) in ((CY0, 'N', 1), (CY1, 'S', -1)):
         (fN if f == 'N' else fS)('walnut', -CX, CX, 5.4, CEIL, y + sg * 0.1)
-        x = -CX + 0.06
-        while x < CX - 0.06:
-            if not (abs(x) < HALL + 0.05 and f == 'N'):
-                with part('ics%d' % int((x + CX) // SLAT_RUN)):
-                    box('oak_l@%g' % SLAT_NEAR, (x - 0.022, min(y + sg * 0.1, y + sg * 0.16), 5.42), (x + 0.022, max(y + sg * 0.1, y + sg * 0.16), CEIL - 0.02))
-            x += 0.12
-        k = 0
-        while -CX + k * SLAT_RUN < CX:
-            a, b = -CX + k * SLAT_RUN, min(-CX + (k + 1) * SLAT_RUN, CX)
-            spans = [(a, b)] if f == 'S' else [(p, q) for (p, q) in ((a, min(b, -HALL - 0.05)), (max(a, HALL + 0.05), b)) if q > p]
-            with part('ics%d' % k):
-                for (p, q) in spans: (fN if f == 'N' else fS)('oak_far@-%g' % SLAT_NEAR, p, q, 5.42, CEIL - 0.02, y + sg * 0.157)
-            k += 1
+        n_all = int((2 * CX - 0.12) / 0.12) + 1
+        runs = [(0, n_all)] if f == 'S' else []
+        if f == 'N':                                     # (not across the atrium's mouth)
+            ks = [k for k in range(n_all) if abs(-CX + 0.06 + k * 0.12) >= HALL + 0.05]
+            lo = [k for k in ks if -CX + 0.06 + k * 0.12 < 0]; hi = [k for k in ks if -CX + 0.06 + k * 0.12 > 0]
+            runs = [(lo[0], len(lo)), (hi[0], len(hi))]
+        with part('ic'):
+            for (k0, n) in runs: slat_panel('oak_slat', f, y + sg * 0.157, -CX + 0.06 + k0 * 0.12, 0.12, n, 5.42, CEIL - 0.02)
     # the piers between the shops: bronze, a slot of light up the middle
     xs = sorted(set([a for (a, b) in UNITS_S] + [b for (a, b) in UNITS_S] + [a for (a, b) in UNITS_N] + [b for (a, b) in UNITS_N] + [-HALL, HALL, -12.0, 12.0]))
     for (y, f, sg) in ((CY0, 'N', 1), (CY1, 'S', -1)):
@@ -867,17 +891,19 @@ def atrium():
     for (x, f, sg) in ((-HALL, 'E', 1), (HALL, 'W', -1)):
         (fE if f == 'E' else fW)('walnut', BY0, CY0 - 0.3, FL, HALL_C, x)
         collide((x - 0.3 if sg > 0 else x, BY0, 0), (x if sg > 0 else x + 0.3, CY0 - 0.3, HALL_C))
-        # (the slats by distance, as the galleria's: stretches of SLAT_RUN m along the hall, both walls in one part)
-        y = BY0 + 0.6
-        while y < CY0 - 0.6:
-            with part('ias%d' % int((y - BY0) // SLAT_RUN)):
-                box('oak_l@%g' % SLAT_NEAR, (min(x + sg * 0.02, x + sg * 0.08), y - 0.025, FL + 0.25), (max(x + sg * 0.02, x + sg * 0.08), y + 0.025, HALL_C - 0.05))
-            y += 0.11
-        k = 0
-        while BY0 + k * SLAT_RUN < CY0 - 0.6:
-            with part('ias%d' % k):
-                (fE if f == 'E' else fW)('oak_far@-%g' % SLAT_NEAR, max(BY0 + k * SLAT_RUN, BY0 + 0.575), min(BY0 + (k + 1) * SLAT_RUN, CY0 - 0.575), FL + 0.25, HALL_C - 0.05, x + sg * 0.077)
-            k += 1
+        # THE SLATS (2026-12-10, agent "mallfix"): the picture of them (slat_panel) on a flat panel 3 mm behind their
+        # fronts, and the true slats only very near - stretches of SLAT_RUN m of ONE wall (a part's distance is to its
+        # box: with both walls in a part the eye was always "near"), geometry within SLAT_NEAR m (`@2`), the picture
+        # beyond (`@-2`, part_lod.h part_far_cut). 4.8 cm slats every 11 cm: the picture's 28 of 64 pixels.
+        n_all = int((CY0 - 0.6 - (BY0 + 0.6)) / 0.11) + 1
+        per = max(1, int(round(SLAT_RUN / 0.11)))
+        for k0 in range(0, n_all, per):
+            n = min(per, n_all - k0)
+            with part('ias%s%d' % (f, k0 // per)):
+                for i in range(k0, k0 + n):
+                    y = BY0 + 0.6 + i * 0.11
+                    box('oak_l@%g' % SLAT_NEAR, (min(x + sg * 0.02, x + sg * 0.08), y - 0.024, FL + 0.25), (max(x + sg * 0.02, x + sg * 0.08), y + 0.024, HALL_C - 0.05))
+                slat_panel('oak_slat@-%g' % SLAT_NEAR, f, x + sg * 0.077, BY0 + 0.6 + k0 * 0.11, 0.11, n, FL + 0.25, HALL_C - 0.05)
         with part('ia'):
             (fE if f == 'E' else fW)('lamp_cove@120', BY0 + 0.6, CY0 - 0.6, FL + 0.08, FL + 0.16, x + sg * 0.03)
     # the ceiling: flat round the lantern's opening, deep coffers under it; the lantern's well
@@ -919,15 +945,20 @@ def atrium():
         for r in (2.87,):
             sx, sy = fx + r * math.cos(b), fy + r * math.sin(b)
             rec(NAV, 'seat bench %.3f %.3f %.3f %.4f' % (-sx, FL + 0.45, sy, gyaw(math.cos(b), math.sin(b))))
-    light_in(fx, fy, 5.5, 0.5); light_in(fx, fy - 9.0, 6.0, 0.4)      # (2026-12-10: a fill - the spots below light the floor and 'Updraft')
-    # SPOTS (2026-12-10, agent "mallnight"): four narrow ones from the coffers onto 'Updraft' (aimed at its middle, 2.4 m
-    # up: the steel lit from four sides, its shadow-free sphere a highlight), and a row of floor spots down each slat
-    # wall - every other coffer downlight at x = +-7 - pooling on the granite beside the oak
-    for (sx, sy) in ((-6.0, fy - 4.0), (6.0, fy - 4.0), (-6.0, fy + 4.0), (6.0, fy + 4.0)):
-        light_in(sx, sy, HALL_C - 0.05, 1.6, (fx - sx, fy - sy, FL + 2.4 - (HALL_C - 0.05), 8, 14))
-    for x in (-HALL + 1.0, HALL - 1.0):
-        for y in [BY0 + 1.0 + k * 4.0 for k in range(6)]:
-            light_in(x, y, HALL_C - 0.05, 2.2, (0.0, 0.0, -1.0, 6, 14))
+    # THE ATRIUM'S LAMPS (2026-12-10, agent "mallfix"; the owner: the floor's pools were faint and the hall cost more
+    # than the galleria). It had 18 lamps: two fills (one of them 35 cm over 'Updraft''s sphere, which shadowed the
+    # sculpture and the pool from its own fill), four spots on the sculpture and twelve floor spots 1 m from the slat
+    # walls, 4 m apart with 3.7 m pools - a band of light half on the oak, hardly brighter than the fills' floor.
+    # Now 10: ONE fill up in the lantern (its glint in the polished floor is small and lies in the lantern's mirror image,
+    # not a white disc on the walk before one's feet; clear of the sculpture), THREE spots on 'Updraft' (two from the
+    # front corners, one from behind: lit from every side one walks round it) and SIX floor spots, each 2.7 x a floor
+    # spot of before, cone 6 / 12 degrees (a pool 3.1 m across): two inside the doors, and two a side of the pool at
+    # y = 17 and 23 tipped off the wall so the pool lies on the walk and not on the oak - 6 m apart, dark between.
+    light_in(fx, fy - 2.5, 9.6, 0.9)
+    for (sx, sy, k) in ((-6.2, fy - 3.5, 2.0), (6.2, fy - 3.5, 2.0), (0.0, fy + 5.8, 1.6)):
+        light_in(sx, sy, HALL_C - 0.05, k, (fx - sx, fy - sy, FL + 2.4 - (HALL_C - 0.05), 8, 14))
+    for (sx, sy, tip) in ((-3.0, 11.0, 0.0), (3.0, 11.0, 0.0), (-7.0, 17.0, 0.16), (7.0, 17.0, -0.16), (-7.0, 23.0, 0.16), (7.0, 23.0, -0.16)):
+        light_in(sx, sy, HALL_C - 0.05, 6.0, (tip, 0.0, -1.0, 6, 12))
 
 
 def concourse_furniture():

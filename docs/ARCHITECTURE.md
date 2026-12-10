@@ -9708,6 +9708,28 @@ the floor was pure black - no pools of light, hardly a reflection of the lit sho
   night 7.65 -> 8.31, the atrium from its side 8.83 -> 9.83. The galleria within 0.5 ms; the atrium's views 0.7 - 1.0 over
   (`deferred_lighting_main` +0.5 - 0.8) - not taken apart (the two builds differ by more than this work).
 
+### Kestrel Court leftovers: slats as a picture, fewer atrium lamps (2026-12-10, agent "mallfix")
+
+Data only (`tools/mall/mall_inside.py`, `make_mall_tex.py`, `mall_atlas.py`, `place.pkg`, the atlas, `mall_in.2.mesh`,
+`mall.col`); no code, no collider changed, so the navmesh was not baked again.
+- **Oak slats are a mip-mapped picture** (`mall_inside.py slat_panel`, material `oak_slat` on the atlas, slot 58; the
+  picture is `mall_atlas.SLATS`, painted by `make_mall_tex.py slats()` from the game's own oak into the atlas' free
+  corner, periodic both ways, with its height for the normal map). The galleria's slats (3.7 m over the eye) are the
+  picture at every distance, one part. The atrium's are geometry within 2 m (`SLAT_NEAR`) and the picture beyond
+  (`@-2`), in stretches of 2.2 m of ONE wall (with both walls in a part the eye was always "near"). `oak_far` is unused.
+  Seen in stills (`mallfix_before_*` / `mallfix_after_*`: 7 galleria, 9 along the atrium's wall, 10, 16, 18): no moire.
+  **Not seen in motion. The atrium's walls read darker and browner than the geometry did** (face-on the gap is 56 % of
+  the picture; real slats hide their gaps at an angle) - widen the slat in `slats()` (`SW`) or lighten the gap if wanted.
+- **The atrium's lamps: 18 -> 10** (one fill up in the lantern, three spots on 'Updraft', six floor spots 6.0 at 6 / 12
+  degrees). Cost, `gpu-passes` median, 640 x 360 inside, one run each on the same build: the atrium at night 4.85 -> 4.68
+  ms, from its side 5.01 -> 4.87, its floor 4.85 -> 4.67 (`deferred_lighting_main` -0.07 to -0.15).
+  **The floor's pools did NOT become distinct** (`mallfix_after_16`, `_18`): the granite is still too dark for a pool at
+  the night exposure, as "polish" found; the white glint of the old fill before one's feet is gone. Open.
+- **Fascia accents** 6 / 12 -> 4 / 8 degrees, aimed 25 cm higher: meant for the door jambs that flare white at night
+  (`mallfix_before_20`); **they flare the same after** (`mallfix_after_20`) - the cause is not these spots. Open.
+- The galleria's night views measured 0.4 ms MORE after (4.71 -> 5.11) with lighting lower: other passes appear in the
+  after run's lines (culling, occlusion) - run to run, not this data; not taken apart.
+
 ## Places as data: the place package format (2026-12-09, agent "pkg")
 
 The owner: "Are all these locations part of our engine streaming core? We should not have hardcoded stuff in our

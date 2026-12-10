@@ -289,6 +289,42 @@ def lens():
             ellipse(x + w / 2 - 40 + j * 80, y + h * 0.6, 32, 24, (0.15, 0.1, 0.08), ring=5)
 
 
+def slats():
+    """The oak slat walls' picture (mall_atlas.SLATS): slats of the game's own oak (assets/office/tex/oak.png, slot 26 -
+    what the near slats are made of, so the two agree), a strip of another board each, its grain upright, over a gap in
+    the backing's shaded walnut. The height: the slats' fronts proud of the gap, their edges eased - the normal map
+    world_textures.cpp makes of it gives every slat its two lit / shaded edges."""
+    oak = load_png(os.path.join(ROOT, 'assets', 'office', 'tex', 'oak.png'), 2160, 2160)
+    lin = lambda c: np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
+    srgb = lambda c: np.where(c <= 0.0031308, c * 12.92, 1.055 * np.maximum(c, 1e-6) ** (1 / 2.4) - 0.055)
+    mean = lin(oak.reshape(-1, 3)).mean(0)
+    # the gap: the walnut backing (place.pkg: walnut's tint over oak_l's, which the panel's material carries) in the
+    # slats' shade
+    gap = srgb(mean * np.array([0.46 / 1.10, 0.33 / 1.02, 0.23 / 0.88]) * 0.45).astype(np.float32)
+    r = np.random.RandomState(11)
+    X0, Y0 = 2048, 3712
+    P, SW, VP = 64, 28, 128                             # a slat and its gap, the slat, the grain's period up the wall (1.2 m)
+    C[Y0:A, X0:A] = gap
+    HM[Y0:A, X0:A] = 0.34
+    strips = []
+    for k in range(M.SLAT_N):
+        top = int(250 + 248.4 * (k // 2 - 1)) + (32 if k % 2 == 0 else 132)       # (inside one board of the picture: none of its joints in a slat)
+        band = oak[np.arange(top, top + 84) % 2160]                                # 84 rows = 4.7 cm of board, its grain along x
+        band = band.reshape(28, 3, 2160, 3).mean(1).reshape(28, 135, 16, 3).mean(2)      # -> 28 x 135
+        xs = np.arange(VP, dtype=np.float32) * 135.0 / VP
+        i0 = np.floor(xs).astype(int) % 135; i1 = (i0 + 1) % 135; t = (xs - np.floor(xs))[None, :, None]
+        band = band[:, i0] * (1 - t) + band[:, i1] * t                              # -> 28 x 128, periodic
+        st = np.transpose(band, (1, 0, 2)) * (0.93 + 0.14 * r.rand())               # upright: 128 x 28; a tone per slat
+        st[:, 0] *= 0.72; st[:, -1] *= 0.72; st[:, 1] *= 0.9; st[:, -2] *= 0.9      # the eased edges
+        strips.append(st.astype(np.float32))
+    hp = np.full(SW, 0.66, np.float32); hp[0] = hp[-1] = 0.45; hp[1] = hp[-2] = 0.58
+    rows = (np.arange(Y0, A) - M.SLATS[1]) % VP
+    for x in range(X0, A, P):
+        k = ((x - M.SLATS[0]) // P) % M.SLAT_N
+        C[Y0:A, x + 18:x + 18 + SW] = strips[k][rows]
+        HM[Y0:A, x + 18:x + 18 + SW] = hp[None, :]
+
+
 def atlas():
     C[:] = 0.5
     HM[:] = 0.5
@@ -298,6 +334,7 @@ def atlas():
     screens_and_devices()
     for k in range(16): cloth(k, None)
     spines(); boxes(); packs(); signs(); covers(); lens()
+    slats()
     for k, (x, y, w, h) in M.SWATCH.items(): rect(x, y, x + w, y + h, M.SWATCH_COLS[k])
     save('atlas', np.clip(C, 0, 1), np.clip(HM, 0, 1))
 

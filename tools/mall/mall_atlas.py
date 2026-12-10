@@ -15,6 +15,12 @@ DEVICE = [(i * 256, 3200, 256, 256) for i in range(8)]         # small screens: 
 PACK = [(2048 + i * 256, 3200, 256, 256) for i in range(8)]    # medicine and cosmetics boxes (a front each)
 COVER = [(i * 256, 3456, 256, 256) for i in range(16)]         # book covers face up on the tables
 LENS = [(i * 256, 3712, 256, 256) for i in range(4)]           # the optician's eye chart, frame cards
+# The oak slat walls as a picture (2026-12-10, agent "mallfix"; mall_inside.py slat_panel): SLAT_N slats across (64 px a
+# slat and its gap: the slat the middle 28), SLAT_M metres up. Periodic both ways and painted on over the whole free
+# corner round it (x 2048 .. 4096, y 3712 .. 4096), so a wall is laid with pieces of the cell and its mips never meet a
+# neighbour's picture.
+SLATS = (2560, 3776, 1024, 256)
+SLAT_N, SLAT_M = 16, 2.4
 SIGNS = ['TOILETS', 'EXIT', 'FOOD COURT', 'INFORMATION', 'SALE', 'NEW IN', 'PHARMACY', 'CHECKOUT']
 
 
