@@ -265,6 +265,7 @@ const Mat kMats[] = {
     { "l_stone",     -38, { 1.08f, 1.05f, 1.0f }, 1.0f, {}, false },
     { "l_peb",       -39, { 0.95f, 0.90f, 0.84f }, 1.0f, {}, false },
     { "l_grav",      -39, { 0.85f, 0.80f, 0.74f }, 1.0f, {}, false },
+    { "l_soil",      -39, { 0.78f, 0.60f, 0.44f }, 1.0f, {}, false },      // (the close ground round the stone: the scan as dry earth, story.cpp)
     { "l_grass",     -1, { 0.16f, 0.22f, 0.07f }, 1.0f, {}, false },
     { "l_grass_d",   -1, { 0.42f, 0.36f, 0.21f }, 1.0f, {}, false },
 };

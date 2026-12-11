@@ -2454,6 +2454,10 @@ void dl_main() {
             // nothing more. The lobe: 14 x the diffuse at 0 degrees between lamp and eye, half by 5.
             if (material_id == 14) sl += diff_albedo * (14.0 * pow(max(dot(ld, Vv), 0.0), 180.0));
             if (road_mesh) { sl = vec3(0.0); Fl = vec3(0.0); }
+            // (2026-12-11, liz3: VL_FLAG_MATTE - a set light from BEHIND the subject, toward the lens. At a few degrees over a
+            //  surface its highlight is the whole surface: the stone's top went a white sheet. Such a light is there for its
+            //  shadow and its rim, so it lights without a highlight.)
+            if ((lfl & VL_FLAG_MATTE) != 0) { sl = vec3(0.0); Fl = vec3(0.0); }
             if (ld_on && (lfl & VL_FLAG_SHADOW) != 0) {
                 vec3 ld_i = (1.0 - Fl) * skin_dw * lc * (pndl * lamp_pv * wmul);
                 ld_u += ld_i;

@@ -31,7 +31,7 @@ card 1 5 1 A title card
 shot 0
   key 0 pos 0 1 0  look 0 1 10  mm 50 focus 4 fstop 2
   key 4 pos 0 2 0  look 0 1 10  mm 100
-shot 5 smooth handheld 0.5
+shot 5 smooth handheld 0.5 back 0.8 -80 9
   key 5 pos @car 0 3 -10  look @car 0 1 0  mm 35 focus @car
   key 9 pos @car 0 6 -20  look @car 0 1 0
 actor car bus path 0 0 0  0 0 100 speed 10 start 2
@@ -56,6 +56,10 @@ TEST_CASE("story: a scene file is read; its words and errors", "[story]") {
     REQUIRE(S.shots.size() == 2);
     CHECK(S.shots[1].smooth);
     CHECK_THAT(S.shots[1].handheld, WithinAbs(0.5, 1e-6));
+    CHECK_THAT(S.shots[1].back, WithinAbs(0.8, 1e-6));              // (the shot's own back light: strength, azimuth, elevation)
+    CHECK_THAT(S.shots[1].back_az, WithinAbs(-80.0, 1e-6));
+    CHECK_THAT(S.shots[1].back_el, WithinAbs(9.0, 1e-6));
+    CHECK(S.shots[0].back == 0.0f);
     REQUIRE(S.actors.size() == 2);
     CHECK(S.shots[1].keys[0].pos.actor == 0);           // @car resolved to its index
     CHECK(S.shots[1].keys[0].focus_actor == 0);

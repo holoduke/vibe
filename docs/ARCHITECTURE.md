@@ -13427,6 +13427,32 @@ Pictures: `build/trshot/liz2_s0.png` .. `liz2_s7.png`, `liz2.png` (before: `liza
   the lens (it needs a per-shot key direction; one tried from due north blew out the second shot's stone). The ground
   as drawn under the gravel is still a coarse texture at this range.
 
+### The lizard shot, third look: the close ground, the peek's angle, a shot's own light (2026-12-11, agent "liz3")
+
+Pictures: `build/trshot/liz3_s0.png` (the opening, 2 s), `liz3_s1.png` (the main shot, 6 s), `liz3.png` (the peek, 15.5 s).
+- **The close ground** (`story_props_setup`, `StoryState::ground_*`): the coarse, blotchy ground and the flat purple band
+  at the stone's foot were both the ground as drawn - a texture of centimetres on a heightfield, lit by the ground's own
+  rule, seen at a fifth of a millimetre a pixel. Within 90 cm of the stone a fine mesh of earth lies over it now: 5 mm
+  cells, three scales of relief of a few millimetres, the scan's surface at 0.12 mm a texel with a brown tint (`l_soil`,
+  -39), lit and shadowed as the stone is. It lies 2.2 cm over the ground as worked out on the CPU (`story_ground`): the
+  ground as DRAWN stands over that in places - at 8 mm grey islands of it came through. Pebbles, grit and the lizard
+  take the mesh's height (`story_patch_h`). Four patches of grit and 22 small pebbles at each close camera's foot.
+  The model is built once, at the first scene's stone.
+- **The peek** (`intro.seq` shot 3): the mesh-like chin was the model as it is, seen from the one angle that shows it -
+  the head is raised 17 degrees as it peeks, so a lens level with it and head-on looked at the underside of the jaw:
+  the throat's regular net of small scales as a disc, the tongue over it. The camera stands 23 degrees off its line
+  on the lit side and 9 degrees over it now.
+- **`shot <t> back <k> <az> <elev>`** (`story_seq.h Shot::back*`, `story.cpp g_back`): a shot's own second low light on
+  the stone - a narrow beam from 3.5 m, shadowed, fine, and without a highlight (`kVlMatte` / `VL_FLAG_MATTE`: a list
+  light from behind its subject at a few degrees over a surface made the whole stone top a white sheet). What was
+  learnt: from a lens 3 degrees over the stone's top a shadow that comes AT the lens is as short to the eye as one that
+  falls away, and it lands on the stone's near side, which a light from behind does not reach. Only a shadow thrown
+  sideways shows its length: the light stands to the right and a little behind (-30 degrees, 9 up).
+- Not done: the shadow is a dark band of some 5 cm ahead of the chest, not a drawn-out shape - the stone's dark moss
+  takes much of it. A flat dark, striped rhombus of 5 cm lies in the air 45 cm east of the stone (two surfaces in one
+  plane; not one of the scene's parts) - the opening looks past it. The streaks of the motion blur on the dart and the
+  bus's wheel filling the picture were left as they are.
+
 ## Visual tour fixes, third look: retaining walls at the interchange, the snow's flecks (2026-12-11, agent "terr3")
 
 **1a. The "garbled grid" bank under the flyover** (`tour_a_050`; after: `terr3_ix_bank_low_after`, `terr3_ix_wall_from_highway`,

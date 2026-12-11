@@ -61,6 +61,11 @@ struct VulkanEngine::StoryState {
     // the stone's top as a height grid of its own triangles (its frame: x right, z back; 1 cm cells) - what the lizard stands on
     std::vector<float> stone_h; glm::vec2 stone_g0{0.0f}; int stone_nx = 0, stone_nz = 0;
     static constexpr float kStoneCell = 0.01f;
+    // the close ground round the stone (2026-12-11, liz3; story_props_setup): a fine mesh of earth laid over the ground as
+    // drawn - its model (built once), and its heights (world, 5 mm cells from ground_g0) for what lies or walks on it
+    std::vector<CastleMeshGpu> ground_proto;
+    std::vector<float> ground_h; glm::vec2 ground_g0{0.0f}; int ground_n = 0;
+    static constexpr float kGroundCell = 0.005f, kGroundR = 0.90f;
     // the player's body seated in the scene (kind 4), drawn as a body seen from outside (as tps.cpp draws his own)
     MpAvatar body_av; glm::mat4 body_prev{1.0f}; bool body_have_prev = false;
 };

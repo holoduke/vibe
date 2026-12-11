@@ -75,6 +75,11 @@ StoryFill g_fill;
 // a lit side nor the lizard's shadow showed, from whichever side the lens looked; a film crew sets a reflector there.
 // Same gate as the fill (the camera within 6 m of the stone); set every frame by story_tick.
 StoryFill g_key;
+// THE BACK LIGHT (2026-12-11, liz3, a shot's own: `shot <t> back <k> <azimuth> <elevation>`): a second low light for one
+// shot, from the side of or behind the subject - it lays the lizard's LONG shadow over the stone where that shot's lens
+// sees it, and rims its back. The key comes from the sun's side: from the first camera its shadow falls away behind the
+// animal. A narrow beam from 3.5 m, without a highlight (kVlMatte).
+StoryFill g_back;
 // How much of the sun's disc a story scene keeps through the haze (`look sun_disc <k>`, 0 = as the game draws it):
 // compose.frag gives back that share of the disc's light the froxel haze took (lens_fx.cpp moon_misc.z). Set by story_tick.
 float g_sun_disc = 0.0f;
@@ -96,6 +101,15 @@ void story_lights_add_() {
         K.pos = g_key.pos; K.reach = 6.0f; K.falloff = 2.0f; K.size = 0.05f; K.flags = kVlShadow | kVlFine;
         K.col = glm::vec3(1.0f, 0.70f, 0.40f) * (5.5f * g_key.k);        // (the sun's colour that low)
         K.dir = glm::normalize(g_key.aim - g_key.pos); K.cos_outer = std::cos(glm::radians(50.0f)); K.cos_inner = std::cos(glm::radians(30.0f));
+        light_list_add(K);
+    }
+    if (g_back.on && g_back.k >= 0.01f) {
+        // (a narrow beam from 3.5 m: the stone's top round the lizard and no more - a wider one lit the ground beside the
+        //  stone white. kVlMatte: no highlight - toward the lens at this height it was a white sheet over the stone's top)
+        LightIn K;
+        K.pos = g_back.pos; K.reach = 10.0f; K.falloff = 2.0f; K.size = 0.04f; K.flags = kVlShadow | kVlFine | kVlMatte;
+        K.col = glm::vec3(1.0f, 0.72f, 0.42f) * (6.5f * g_back.k);
+        K.dir = glm::normalize(g_back.aim - g_back.pos); K.cos_outer = std::cos(glm::radians(5.5f)); K.cos_inner = std::cos(glm::radians(3.5f));
         light_list_add(K);
     }
 }
@@ -228,7 +242,7 @@ void VulkanEngine::story_stop(bool skipped) {
     StoryState& S = *story_;
     log::infof("[story] '%s' %s at %.1f s", S.name.c_str(), skipped ? "skipped" : "ends", double(S.t));
     S.active = false;
-    g_fill.on = false; g_key.on = false; g_sun_disc = 0.0f;
+    g_fill.on = false; g_key.on = false; g_back.on = false; g_sun_disc = 0.0f;
     S.body_av.drawn = false; S.body_have_prev = false;
     // the sounds
     if (audio_) { if (S.music) audio_->music_stop(S.music, skipped ? 0.6f : 2.5f); S.music = 0; }
@@ -300,12 +314,23 @@ void VulkanEngine::story_actors(float dt) {
     }
 }
 
+// The close ground round the stone (story_props_setup, liz3): its height at (x, z), or g - the ground as drawn - outside it.
+template <class StoryState> static float story_patch_h(const StoryState& S, float x, float z, float g) {      // (a template: the state is the engine's own type)
+    if (S.ground_h.empty()) return g;
+    const float gx = (x - S.ground_g0.x) / StoryState::kGroundCell, gz = (z - S.ground_g0.y) / StoryState::kGroundCell;
+    const int ix = int(std::floor(gx)), iz = int(std::floor(gz));
+    if (ix < 0 || iz < 0 || ix + 1 >= S.ground_n || iz + 1 >= S.ground_n) return g;
+    const float fx = gx - float(ix), fz = gz - float(iz);
+    auto at = [&](int a, int b) { return S.ground_h[size_t(b) * size_t(S.ground_n) + size_t(a)]; };
+    return std::max(g, (at(ix, iz) * (1.0f - fx) + at(ix + 1, iz) * fx) * (1.0f - fz) + (at(ix, iz + 1) * (1.0f - fx) + at(ix + 1, iz + 1) * fx) * fz);
+}
+
 // What the lizard stands on: the ground as drawn, or the stone's top - its own triangles as a 1 cm height grid
 // (story_props_setup), in the stone's frame. (Until 2026-12-11 an ellipsoid's guess of the top: on the real dome the
 // lizard stood off it in places - "it floats a bit in the air".)
 float VulkanEngine::story_lizard_surface(float x, float z) const {
     const StoryState& S = *story_;
-    const float g = story_ground(x, z);
+    const float g = story_patch_h(S, x, z, story_ground(x, z));
     if (!S.has_stone || S.stone_h.empty()) return g;
     const glm::vec3 d(x - S.stone_c.x, 0.0f, z - S.stone_c.z);
     const glm::vec3 f(std::sin(S.stone_yaw), 0.0f, -std::cos(S.stone_yaw)), r(std::cos(S.stone_yaw), 0.0f, std::sin(S.stone_yaw));
@@ -480,7 +505,7 @@ void VulkanEngine::story_tick(float dt) {
     story_props_place();
     g_sun_disc = std::clamp(S.seq.look_v("sun_disc", 0.0f), 0.0f, 1.0f);
     // the fill on the stone and the lizard while the camera is near them (look fill)
-    g_fill.on = false; g_key.on = false;
+    g_fill.on = false; g_key.on = false; g_back.on = false;
     if (const float fk = S.seq.look_v("fill", 0.0f); fk > 0.0f && S.has_stone && glm::distance(S.eye, S.stone_c) < 6.0f) {
         glm::vec3 to_cam = S.eye - S.stone_c; to_cam.y = 0.0f;
         to_cam = glm::length(to_cam) > 1e-3f ? glm::normalize(to_cam) : glm::vec3(0.0f, 0.0f, 1.0f);
@@ -493,6 +518,13 @@ void VulkanEngine::story_tick(float dt) {
             g_key.on = true; g_key.k = kk;
             g_key.aim = S.stone_c + glm::vec3(0.0f, S.stone_top * 0.9f, 0.0f);
             g_key.pos = g_key.aim + sun * 1.7f + glm::vec3(0.0f, 0.33f, 0.0f);
+        }
+        if (S.cam.shot >= 0 && size_t(S.cam.shot) < S.seq.shots.size() && S.seq.shots[size_t(S.cam.shot)].back > 0.0f) {      // (this shot's back light)
+            const st::Shot& H = S.seq.shots[size_t(S.cam.shot)];
+            const float a = glm::radians(S.seq.heading + H.back_az), e = glm::radians(H.back_el);
+            g_back.on = true; g_back.k = H.back;
+            g_back.aim = S.stone_c + glm::vec3(0.0f, S.stone_top * 0.9f, 0.0f);
+            g_back.pos = g_back.aim + glm::vec3(std::sin(a) * std::cos(e), std::sin(e), -std::cos(a) * std::cos(e)) * 3.5f;
         }
     }
     if (static const bool lg = std::getenv("VIBE_LOG_STORY") != nullptr; lg) {      // VIBE_LOG_STORY=1: a story scene logs its camera and actors once a second
@@ -802,6 +834,70 @@ void VulkanEngine::story_props_setup() {
         S.dressing.clear();
         if (!S.has_stone || S.dress_proto.empty()) return;
         const glm::vec3 c = S.stone_c;
+        // (2026-12-11, liz3) THE CLOSE GROUND. The opening looks at a hand's width of ground at the stone's foot from a metre,
+        // a third of a millimetre a pixel: the ground as drawn is a texture of centimetres there (blotches), lit by the
+        // ground's own rule. So within 90 cm of the stone a fine mesh of earth lies over it: 5 mm cells, a few millimetres
+        // of its own relief (three scales of noise - the low light draws it), the scan's surface at 0.12 mm a texel
+        // (l_soil, -39), lit and shadowed as the stone and the pebbles are. Its rim sinks under the ground as drawn.
+        {
+            const float cs = StoryState::kGroundCell, R = StoryState::kGroundR;
+            const int n = 2 * int(R / cs) + 1;
+            S.ground_n = n; S.ground_g0 = glm::vec2(c.x, c.z) - cs * float(n / 2);
+            const float cc = 0.025f; const int nc = int(2.0f * R / cc) + 3;          // (the ground as drawn, sampled every 2.5 cm)
+            std::vector<float> G(size_t(nc) * size_t(nc));
+            for (int j = 0; j < nc; ++j) for (int i = 0; i < nc; ++i) G[size_t(j) * size_t(nc) + size_t(i)] = story_ground(S.ground_g0.x + float(i) * cc, S.ground_g0.y + float(j) * cc);
+            auto hash = [](int a, int b) { uint32_t h = uint32_t(a) * 0x9E3779B1u ^ uint32_t(b) * 0x85EBCA77u; h ^= h >> 15; h *= 0x2C1B3C6Du; h ^= h >> 12; return float(h & 0xFFFFu) / 65535.0f; };
+            auto noise = [&](float x, float z) {
+                const float fx0 = std::floor(x), fz0 = std::floor(z);
+                const int i = int(fx0), j = int(fz0);
+                float u = x - fx0, v = z - fz0; u = u * u * (3.0f - 2.0f * u); v = v * v * (3.0f - 2.0f * v);
+                return (hash(i, j) * (1.0f - u) + hash(i + 1, j) * u) * (1.0f - v) + (hash(i, j + 1) * (1.0f - u) + hash(i + 1, j + 1) * u) * v - 0.5f;
+            };
+            S.ground_h.assign(size_t(n) * size_t(n), 0.0f);
+            for (int j = 0; j < n; ++j) for (int i = 0; i < n; ++i) {
+                const float lx = float(i - n / 2) * cs, lz = float(j - n / 2) * cs;
+                const float u = float(i) * cs / cc, v = float(j) * cs / cc;
+                const int iu = int(u), iv = int(v); const float fu = u - float(iu), fv = v - float(iv);
+                auto g = [&](int a, int b) { return G[size_t(b) * size_t(nc) + size_t(a)]; };
+                const float base = (g(iu, iv) * (1.0f - fu) + g(iu + 1, iv) * fu) * (1.0f - fv) + (g(iu, iv + 1) * (1.0f - fu) + g(iu + 1, iv + 1) * fu) * fv;
+                const float bump = 0.0050f * noise(lx / 0.060f + 7.3f, lz / 0.060f + 1.9f) + 0.0032f * noise(lx / 0.023f + 3.1f, lz / 0.023f + 8.7f) + 0.0018f * noise(lx / 0.011f, lz / 0.011f);
+                const float rr = std::sqrt(lx * lx + lz * lz);
+                float rim = std::clamp((rr - (R - 0.12f)) / 0.12f, 0.0f, 1.0f); rim = rim * rim * (3.0f - 2.0f * rim);
+                S.ground_h[size_t(j) * size_t(n) + size_t(i)] = base + (0.022f + bump) * (1.0f - rim) - 0.03f * rim;      // (2.2 cm over the ground as worked out here: the ground as DRAWN stands up to a centimetre and more over that in places - at 8 mm grey islands of it came through)
+            }
+            if (S.ground_proto.empty()) {
+                game::LevelMesh m;
+                std::vector<int> id(size_t(n) * size_t(n), -1);
+                auto H = [&](int a, int b) { return S.ground_h[size_t(std::clamp(b, 0, n - 1)) * size_t(n) + size_t(std::clamp(a, 0, n - 1))]; };
+                for (int j = 0; j < n; ++j) for (int i = 0; i < n; ++i) {
+                    const float lx = float(i - n / 2) * cs, lz = float(j - n / 2) * cs;
+                    if (lx * lx + lz * lz > R * R) continue;
+                    game::LevelVertex v;
+                    v.p = glm::vec3(lx, H(i, j) - c.y, lz);
+                    v.n = glm::normalize(glm::vec3(H(i - 1, j) - H(i + 1, j), 2.0f * cs, H(i, j - 1) - H(i, j + 1)));
+                    v.u = lx; v.v = lz;
+                    id[size_t(j) * size_t(n) + size_t(i)] = int(m.verts.size());
+                    m.verts.push_back(v);
+                }
+                for (int j = 0; j + 1 < n; ++j) for (int i = 0; i + 1 < n; ++i) {
+                    const int a = id[size_t(j) * size_t(n) + size_t(i)], b = id[size_t(j) * size_t(n) + size_t(i + 1)];
+                    const int d = id[size_t(j + 1) * size_t(n) + size_t(i)], e = id[size_t(j + 1) * size_t(n) + size_t(i + 1)];
+                    if (a < 0 || b < 0 || d < 0 || e < 0) continue;
+                    // (front faces: cross(b - a, c - a) up - x to the right, z toward the viewer)
+                    m.idx.insert(m.idx.end(), { uint32_t(a), uint32_t(d), uint32_t(b), uint32_t(b), uint32_t(d), uint32_t(e) });
+                }
+                dress_group(m, "gp.l_soil");
+                std::vector<CastleMeshGpu> one{ make_mesh_part(m) };
+                build_mesh_part_blas(one);
+                one[0].lod_levels = 0;
+                S.ground_proto.push_back(one[0]);
+            }
+            for (CastleMeshGpu g : S.ground_proto) {
+                g.xf = g.xf_prev = glm::translate(glm::mat4(1.0f), c);
+                g.bmin = c - glm::vec3(R + 0.05f); g.bmax = c + glm::vec3(R + 0.05f);
+                S.dressing.push_back(g);
+            }
+        }
         // the cameras' lines of sight to the stone
         std::vector<std::pair<glm::vec2, glm::vec2>> sight;
         std::vector<glm::vec2> cams;                 // (the close cameras' places, each once)
@@ -858,7 +954,8 @@ void VulkanEngine::story_props_setup() {
             for (const glm::vec2& w : way) if (glm::length(p - w) < clear + 0.05f) return false;
             // on the ground as drawn, tilted to it
             const float e = 0.04f;
-            const float y0 = story_ground(p.x, p.y);
+            auto gh = [&](float x, float z) { return story_patch_h(S, x, z, story_ground(x, z)); };      // (the close ground's own height where it lies)
+            const float y0 = gh(p.x, p.y);
             const glm::vec3 n = glm::normalize(glm::vec3(story_ground(p.x - e, p.y) - story_ground(p.x + e, p.y), 2.0f * e, story_ground(p.x, p.y - e) - story_ground(p.x, p.y + e)));
             const float yaw = rnd() * 6.2831853f;
             const glm::vec3 f0(std::sin(yaw), 0.0f, -std::cos(yaw));
@@ -907,8 +1004,10 @@ void VulkanEngine::story_props_setup() {
             const glm::vec2 s(-u.y, u.x);
             float foot = 0.10f;
             while (foot < 0.6f && in_stone(c2 + u * foot, 0.0f)) foot += 0.02f;
-            if (!grav.empty()) put(grav[ci % grav.size()], c2 + u * (foot + 0.12f), 0.0f, true, false);
-            for (int i = 0, n = 0; i < 40 && n < 12 && !peb.empty(); ++i) {
+            // (liz3: four patches of grit, overlapping, from the stone's foot outward - the earth between the pebbles is strewn)
+            for (int k = 0; k < 4 && !grav.empty(); ++k)
+                put(grav[(ci + size_t(k)) % grav.size()], c2 + u * (foot + (k == 3 ? 0.02f : 0.14f)) + s * (k == 3 ? 0.05f : 0.17f * float(k - 1)), 0.0f, true, false);
+            for (int i = 0, n = 0; i < 80 && n < 22 && !peb.empty(); ++i) {
                 const glm::vec2 p = c2 + u * (foot + 0.02f + 0.36f * rnd()) + s * ((rnd() - 0.5f) * 0.60f);
                 if (in_stone(p, 0.02f)) continue;
                 const int k = std::min(int(peb.size()) - 1, int(rnd() * 7.0f));

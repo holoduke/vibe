@@ -92,7 +92,8 @@ static_assert(sizeof(VlRegion) % 16 == 0, "std430 array stride");
 // summed exactly wherever it reaches (lit windows, signs). Any light seen from beyond the far
 // band (head4) is treated as one too.
 enum : uint32_t { kVlShadow = 1u, kVlGlow = 2u, kVlDipped = 4u, kVlSkip = 8u, kVlSprite = 16u,
-                  kVlFine = 32u };      // (kVlFine: a set light over small things - its shadow ray starts 8 mm off the surface, deferred_lighting.frag)
+                  kVlFine = 32u,        // (kVlFine: a set light over small things - its shadow ray starts 8 mm off the surface, deferred_lighting.frag)
+                  kVlMatte = 64u };     // (kVlMatte: a set light from behind its subject - no highlight, deferred_lighting.frag)
 
 // A light for this frame's list (lights.cpp turns them into VlLight).
 struct LightIn {
