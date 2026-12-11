@@ -14,7 +14,13 @@ vec3 road_sheen(vec3 n, vec3 v, vec3 l, float gloss, vec3 sun, vec3 sky) {
     vec3 c = sun * ((0.04 + 0.96 * f5) * pow(nh, shin) * (shin + 8.0) * 0.04 * max(dot(n, l), 0.0) * (0.5 + 1.5 * gloss));
     float fre_in = clamp(1.0 - dot(v, n), 0.0, 1.0);
     float g5 = fre_in * fre_in; g5 *= g5 * fre_in;
-    return c + sky * ((0.04 + 0.96 * g5) * (0.25 + gloss));
+    // (2026-12-11, the intro's low shot: dry asphalt seen from 12 cm read blue-grey and WET. The grazing Fresnel rise
+    //  was taken whole - a mirror's - whatever the surface: a rough surface's own relief hides and shadows most of it
+    //  toward the horizon (the masking term of a microfacet surface; the split-sum's grazing value falls with the
+    //  roughness). Its share now goes with the smoothness squared: dry grain (gloss 0.22) mirrors 0.09 of the sky at
+    //  grazing instead of 0.42, the polished tracks and tar more, a wet road's own sheen is the rain's code.)
+    float sm = 0.05 + 0.9 * gloss;
+    return c + sky * (0.04 + 0.96 * g5 * sm * sm);
 }
 // A LOCAL LIGHT THAT GRAZES THE ROAD (terrain_rm_main_gi.glsl "LIGHT THAT GRAZES THE GROUND"): ONE rule for every
 // local light - the lamps of the light list AND the beam in the flashlight slot (the nearest car's dipped beam:
