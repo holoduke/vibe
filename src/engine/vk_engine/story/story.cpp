@@ -16,6 +16,7 @@
 #include "engine/vk_engine/internal.h"
 #include "engine/vk_engine/state/story.h"
 #include "engine/vk_engine/state/environment.h"
+#include "engine/vk_engine/state/lights.h"
 #include "engine/vk_engine/ui/hud_style.h"
 #include "engine/audio.h"
 #include "engine/world_sound.h"
@@ -53,7 +54,22 @@ std::string read_text(const std::string& path) {
     return ss.str();
 }
 int kind_of(const std::string& k) { return k == "bus" ? 1 : k == "lizard" ? 2 : k == "stone" ? 3 : 0; }
+// THE FILL (2026-12-11, `look fill <k>`): a film set's bounce card for the stone and the lizard, which the low sun lights
+// from behind - a soft, wide light sprite from the camera's side and a little above, no shadow ray, a few metres of reach,
+// so it lifts what the lens looks at and nothing of the land; it is never seen itself. Read by lights.cpp
+// light_list_gather (story_lights_add), set every frame by story_tick.
+struct StoryFill { bool on = false; glm::vec3 pos{0.0f}, aim{0.0f}; float k = 0.0f; };
+StoryFill g_fill;
 }  // namespace
+
+void story_lights_add_() {
+    if (!g_fill.on || g_fill.k < 0.01f) return;
+    LightIn L;
+    L.pos = g_fill.pos; L.reach = 3.0f; L.falloff = 2.0f; L.size = 0.45f; L.flags = kVlSprite;
+    L.col = glm::vec3(1.0f, 0.90f, 0.76f) * g_fill.k;          // (warm: the sunlit land and road bounce it)
+    L.dir = glm::normalize(g_fill.aim - g_fill.pos); L.cos_outer = std::cos(glm::radians(50.0f)); L.cos_inner = std::cos(glm::radians(25.0f));
+    light_list_add(L);
+}
 
 bool VulkanEngine::story_active() const { return story_ && story_->active; }
 
@@ -174,6 +190,7 @@ void VulkanEngine::story_stop(bool skipped) {
     StoryState& S = *story_;
     log::infof("[story] '%s' %s at %.1f s", S.name.c_str(), skipped ? "skipped" : "ends", double(S.t));
     S.active = false;
+    g_fill.on = false;
     // the sounds
     if (audio_) { if (S.music) audio_->music_stop(S.music, skipped ? 0.6f : 2.5f); S.music = 0; }
     for (auto& q : S.srcs) {
@@ -347,6 +364,15 @@ void VulkanEngine::story_tick(float dt) {
         }
     }
     story_props_place();
+    // the fill on the stone and the lizard while the camera is near them (look fill)
+    g_fill.on = false;
+    if (const float fk = S.seq.look_v("fill", 0.0f); fk > 0.0f && S.has_stone && glm::distance(S.eye, S.stone_c) < 6.0f) {
+        glm::vec3 to_cam = S.eye - S.stone_c; to_cam.y = 0.0f;
+        to_cam = glm::length(to_cam) > 1e-3f ? glm::normalize(to_cam) : glm::vec3(0.0f, 0.0f, 1.0f);
+        g_fill.on = true; g_fill.k = fk;
+        g_fill.aim = S.stone_c + glm::vec3(0.0f, S.stone_top * 0.7f, 0.0f);
+        g_fill.pos = g_fill.aim + to_cam * 1.1f + glm::vec3(0.0f, 0.55f, 0.0f);
+    }
     if (static const bool lg = std::getenv("VIBE_LOG_STORY") != nullptr; lg) {      // VIBE_LOG_STORY=1: a story scene logs its camera and actors once a second
         static float acc = 0.0f; acc += dt;
         if (acc >= 1.0f) {
@@ -529,3 +555,5 @@ void VulkanEngine::story_parts(std::vector<const CastleMeshGpu*>& out) const {
 }
 
 }  // namespace vibe
+// (lights.cpp declares it at file scope)
+void story_lights_add() { vibe::story_lights_add_(); }

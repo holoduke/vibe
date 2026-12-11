@@ -410,7 +410,12 @@ VkBuffer light_port_lamp_buffer(VmaAllocator a) { return light_list_buffer(a); }
 void VulkanEngine::light_list_gather(const SceneUBO& d, glm::vec3 eye) {
     const float night = env_ && env_->night >= 0.0f ? env_->night
                                                     : 1.0f - glm::smoothstep(4.0f, 16.0f, rt_.sun_pitch_deg);
+    // (2026-12-11: these two had slid inside the reversing lamps' block of the cars below - a talk's key and fill and the
+    //  beach bar's lamps were added only while some car backed. A talk's lights and a story scene's fill are lit by day too)
+    { void talk_lights_add(); talk_lights_add(); }      // (a talk: a soft key and fill on the face talked to - people/talk.cpp)
+    { void story_lights_add(); story_lights_add(); }    // (a story scene: a soft fill on what the lens looks at - story/story.cpp)
     if (night <= 0.01f) return;
+    { void beach_lights_add(glm::vec3 eye, float night); if (globe::current().home) beach_lights_add(eye, night); }      // (the beach bar's own lamps: places/beach.cpp)
     static const bool no_cars = env_on("VIBE_LIGHTS_NO_CARS"), no_pad = env_on("VIBE_LIGHTS_NO_PAD");
     // (with the tree a car's lamps light the road as far as the car is drawn, the launch site's from
     //  across the bay; with the grid, only what the grid holds)
@@ -460,8 +465,6 @@ void VulkanEngine::light_list_gather(const SceneUBO& d, glm::vec3 eye) {
                 L.reach = 9.0f; L.falloff = 2.0f; L.size = 0.10f;
                 L.col = glm::vec3(1.0f, 0.97f, 0.88f) * (1.6f * night);
                 L.dir = -f; L.cos_outer = -0.2f; L.cos_inner = 0.4f;
-    { void beach_lights_add(glm::vec3 eye, float night); if (globe::current().home) beach_lights_add(eye, night); }      // (the beach bar's own lamps: places/beach.cpp)
-    { void talk_lights_add(); talk_lights_add(); }      // (a talk: a soft key and fill on the face talked to - people/talk.cpp)
                 light_list_add(L);
             }
         };
