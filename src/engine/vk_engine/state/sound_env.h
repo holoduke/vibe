@@ -21,6 +21,12 @@ struct VulkanEngine::SoundEnvState {
     bool  probe_set = false;                  // the audio engine has been given sound_occlusion
     int   looks = 0;
     sound_space::Space space;                 // the last look's result
+    // ... and its measures, for a far shot's echoes (engine/gun_sound.h echo_amount): 0 open .. 1 closed in
+    float echo_land = 0.0f;                      // the horizon round the ear within 160 m (a valley, a cutting)
+    float echo_walls = 0.0f;                     // buildings round it within 40 m
+    float echo_hills = 0.0f;                     // the relief out to a kilometre (slopes that send a shot back), once a second
+    float hills_wait = 0.0f;
+    glm::vec2 hills_at{1.0e9f};
     std::vector<collision::AABB> walls;       // the big boxes near the ear: walls, buildings (not trunks, kerbs, parapets)
     glm::vec3 walls_at{1.0e9f};               // where they were gathered
     // beyond them (to kFarReach): the level's big boxes merged per 32 m cell - coarse, one box a

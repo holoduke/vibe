@@ -6,7 +6,7 @@ reads (tests, measurements, opt-outs): `VIBE_X=1 build/vibe.exe`, or `VAR=val` a
 file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of them (search the name there).
 `tests/test_hooks.cpp` fails while this table and the code name different hooks.
 
-1184 hooks.
+1188 hooks.
 
 | Hook | Read in (`src/`) | What the code says | Told in `ARCHITECTURE.md` under |
 |---|---|---|---|
@@ -245,6 +245,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_LOG_GROUND_FX` | `engine/vk_engine/terrain/ground_fx.cpp` |  | The ground and the objects on it: paste, far colour, decals, debris (2026-11-26) |
 | `VIBE_LOG_GROUND_SHAPES` | `engine/vk_engine/terrain/ground_shapes.cpp` | VIBE_LOG_GROUND_SHAPES=1: a line each time the ground shapes' windows round the camera are made again - shapes, bytes, microseconds | Step H: ground shapes by cell - no list in the shader (2026-12-09, agent "shapes") |
 | `VIBE_LOG_GROUND_SUN` | `engine/vk_engine/render/ground_sun.cpp` |  | The sun's shadows: where the rays' time is (2026-11-24) |
+| `VIBE_LOG_GUNSFX` | `engine/vk_engine/player/gun_audio.cpp`, `engine/vk_engine/sound_env.cpp` | VIBE_LOG_GUNSFX=1: each shot heard (distance, echo, the layers' gains, level, delay, what is between), each pass-by, the surroundings each second; =2 also, o... | Weapon sounds: gunshots by distance and surroundings, bullets going past (2026-12-11, agent "gunsfx") |
 | `VIBE_LOG_HEIGHTS` | `engine/vk_engine/player/tps.cpp` | VIBE_LOG_HEIGHTS=1: how tall the player stands against the people drawn near (by numbers). | Character animation (`src/anim`, `docs/animation/`) |
 | `VIBE_LOG_HIGHWAY` | `engine/vk_engine/places/highway_furniture.cpp`, `engine/vk_engine/places/rocket.cpp` |  | Highways: roads from a line (2026-11-22) |
 | `VIBE_LOG_HITS` | `engine/vk_engine/car_hits.cpp` |  | Hit physics: bullets, cars, blasts (2026-12-03) |
@@ -987,6 +988,9 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_TEST_GROUND` | `engine/vk_engine/core/settings.cpp`, `engine/vk_engine/game_loop_test.cpp` |  | Leaving the planet (state: 2026-11-18) |
 | `VIBE_TEST_GROUND_SUN` | `engine/vk_engine/render/ground_sun.cpp` |  | The sun's shadows: where the rays' time is (2026-11-24) |
 | `VIBE_TEST_GROUND_VT` | `engine/vk_engine/terrain/terrain_bake.cpp` | VIBE_TEST_GROUND_VT=1: the far levels are baked tinted magenta, to see where they are read | Levels of detail and shader builds |
+| `VIBE_TEST_GUNSFX` | `engine/vk_engine/player/gun_audio.cpp` | VIBE_TEST_GUNSFX=<frame>: the gunshot demonstration from that frame - bursts at 10, 80 and 400 m from where the player stands, then (VIBE_TEST_GUNSFX_HILLS=<... | Weapon sounds: gunshots by distance and surroundings, bullets going past (2026-12-11, agent "gunsfx") |
+| `VIBE_TEST_GUNSFX_HILLS` | `engine/vk_engine/player/gun_audio.cpp` | VIBE_TEST_GUNSFX_HILLS=<x>,<z>[,<yaw>]: where the demonstration's hills part is heard | Weapon sounds: gunshots by distance and surroundings, bullets going past (2026-12-11, agent "gunsfx") |
+| `VIBE_TEST_GUNSFX_OPEN` | `engine/vk_engine/player/gun_audio.cpp` | VIBE_TEST_GUNSFX_OPEN=<x>,<z>[,<yaw>]: where the demonstration's first part (open land) is heard | Weapon sounds: gunshots by distance and surroundings, bullets going past (2026-12-11, agent "gunsfx") |
 | `VIBE_TEST_HIDE` | `engine/window.cpp` | VIBE_TEST_HIDE=1 keeps it out of sight: never shown; it keeps its size, so the picture is drawn as always. | Defects of the picture tour, second half (2026-12-10, agent "tourB") |
 | `VIBE_TEST_HIGHWAY_RIDE` | `engine/vk_engine/places/highway_furniture.cpp` |  | Levels of detail and shader builds |
 | `VIBE_TEST_HIT_BURST` | `engine/vk_engine/car_hits.cpp` |  | Hit physics: bullets, cars, blasts (2026-12-03) |

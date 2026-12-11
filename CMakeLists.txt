@@ -761,6 +761,7 @@ add_library(vibe_engine STATIC
     src/engine/vk_engine/render/restir.cpp
     src/engine/vk_engine/render/sun_shadow.cpp
     src/engine/vk_engine/player/combat.cpp
+    src/engine/vk_engine/player/gun_audio.cpp
     src/engine/vk_engine/core/screenshot.cpp
     src/engine/vk_engine/core/setup.cpp
     src/engine/vk_engine/render/svgf.cpp

@@ -959,7 +959,8 @@ uint32_t AudioEngine::play_tracked(ClipID id, glm::vec3 pos, float volume,
         return 0;
     }
     if (!sp) {
-        ma_sound_set_attenuation_model(s, ma_attenuation_model_none);
+        ma_sound_set_attenuation_model(s, ma_attenuation_model_inverse);      // (not _none: that path ignores the volume - play_effect)
+        ma_sound_set_min_distance(s, 1.0e7f); ma_sound_set_max_distance(s, 2.0e7f);
         ma_sound_set_doppler_factor(s, 0.0f);
         ma_sound_set_position(s, pos.x, pos.y, pos.z);
         ma_sound_set_volume(s, volume);
@@ -1032,7 +1033,14 @@ void AudioEngine::play_effect(ClipID id, glm::vec3 pos, float volume, float pitc
             ma_node_attach_output_bus(&e.sound, 0, &e.lpf, 0);
         }
     }
-    ma_sound_set_attenuation_model(&e.sound, ma_attenuation_model_none);
+    // NO DISTANCE LAW, BUT PANNED AND AT ITS VOLUME (2026-12-11, found with the gunshots' recording): miniaudio's spatialiser
+    // with ma_attenuation_model_none takes a short path that neither pans nor applies the sound's volume (its master volume
+    // lives in the spatialiser's gainer, which that path skips) - every effect (explosions, shots, the AA burst) played at
+    // full level from the middle, whatever volume its caller gave. The inverse law with a minimum distance no sound is ever
+    // within keeps the gain at exactly 1 and takes the spatialiser's full path: the caller's volume and the direction.
+    ma_sound_set_attenuation_model(&e.sound, ma_attenuation_model_inverse);
+    ma_sound_set_min_distance(&e.sound, 1.0e7f);
+    ma_sound_set_max_distance(&e.sound, 2.0e7f);
     ma_sound_set_doppler_factor(&e.sound, 0.0f);
     ma_sound_set_position(&e.sound, pos.x, pos.y, pos.z);
     ma_sound_set_volume(&e.sound, volume);

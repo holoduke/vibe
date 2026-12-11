@@ -31,6 +31,7 @@
 #include "engine/terrain.h"
 #include "engine/ambient_synth.h"
 #include "engine/glass_synth.h"
+#include "engine/gun_sound.h"
 #include "engine/globe.h"
 #include "engine/highway.h"
 #include "engine/vk_engine/state/environment.h"
@@ -830,6 +831,18 @@ void VulkanEngine::sound_env_tick(float dt, bool cabin) {
         s.amount = (std::min)(s.amount, 0.25f); s.decay_s = (std::min)(s.decay_s, 0.5f);
     }
     E.space = s;
+    E.echo_land = land; E.echo_walls = walls;
+    // THE HILLS (2026-12-11, for a far shot's rolling echoes - engine/gun_sound.h): the land out to a kilometre in
+    // 12 directions - how much of the horizon stands above the ear, and how uneven the land is (a hilltop above a
+    // valley has slopes all round it too). Once a second, or at once after a jump of 50 m (a test hook, a respawn).
+    if ((E.hills_wait -= 0.25f) <= 0.0f || glm::distance(glm::vec2(ear.x, ear.z), E.hills_at) > 50.0f) {
+        E.hills_wait = 1.0f; E.hills_at = glm::vec2(ear.x, ear.z);
+        float horizon = 0.0f, spread = 0.0f;
+        E.echo_hills = gun_sound::hills_measure(ear.x, ear.y, ear.z, rt_.water_level, [this](float x, float z) { return sample_terrain_height(x, z); }, &horizon, &spread);
+        if (static const bool lg = std::getenv("VIBE_LOG_GUNSFX") != nullptr; lg)
+            log::infof("[gunsfx] surroundings at (%.0f, %.0f): hills %.2f (horizon %.2f, relief %.0f m), land %.2f, walls %.2f",
+                       double(ear.x), double(ear.z), double(E.echo_hills), double(horizon), double(spread), double(land), double(walls));
+    }
     audio_->set_space(s);
 
     if (static const bool lg = std::getenv("VIBE_LOG_SOUND_SPACE") != nullptr; lg && E.looks++ % 8 == 0)

@@ -10,3 +10,6 @@ Universal — public domain). Original packs:
 
 Renamed to match the load_clip names in `src/engine/vk_engine.cpp::init`.
 CC0 license text: https://creativecommons.org/publicdomain/zero/1.0/
+
+`weapons/` (gunshot layers and bullet pass-bys, 2026-12-11) are made by the game's own code
+(`src/engine/gunfire_synth.h`): no recordings, no third-party content.

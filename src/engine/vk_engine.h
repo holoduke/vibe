@@ -1489,10 +1489,13 @@ private:
     AimSpreadState* spread_ = nullptr;
     void      spread_tick(float dt);                   // once a frame (combat.cpp)
     glm::vec3 spread_shot_dir(glm::vec3 forward, bool rifle);   // the direction of the local player's next shot; heats the burst
-    // The rifle's report as a machine gun (engine/gun_synth.h; combat.cpp): `local` = the player's own
-    // (at the ear), else somebody else's at `at` (through the spatialiser). The tail always is.
-    void play_rifle_shot(glm::vec3 at, bool local);
+    // A shot's sound (player/gun_audio.cpp; the layers engine/gun_sound.h, engine/gunfire_synth.h): `local` = the
+    // player's own (the close layer at the ear, dry), else somebody else's at `at`, its layers by distance and the
+    // surroundings, delayed by the speed of sound. `pistol`: the service pistol's.
+    void play_rifle_shot(glm::vec3 at, bool local, bool pistol = false);
     void tick_rifle_sounds(float dt);
+    // A bullet's step a -> b (somebody else's, fired at `muzzle`): if it passes the listener near, the pass-by (gun_audio.cpp).
+    void bullet_passby(glm::vec3 a, glm::vec3 b, glm::vec3 muzzle);
     glm::mat4 body_weapon_offset_{1.0f};               // recoil, reload, equip: what is carried is drawn at view * this
     glm::vec4 body_cam_bob_{0.0f};                     // first person on foot: the camera's bob from the foot plants (view x, y, z metres; w roll)
     float     anim_ms_ = 0.0f, skin_ms_ = 0.0f;        // this frame, all characters

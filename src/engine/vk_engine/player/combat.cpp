@@ -15,7 +15,7 @@
 #include "engine/vk_engine/state/tps.h"
 #include "engine/audio.h"
 #include "engine/world_sound.h"
-#include "engine/gun_synth.h"
+#include "engine/gun_sound.h"
 #include "engine/highway.h"     // highway::deck (bolts against the ground beyond the physics)
 #include "engine/gpu_particles.h"
 #include "engine/impact_sparks.h"   // a strike's sparks by what was struck (2026-12-04)
@@ -187,63 +187,6 @@ glm::vec3 VulkanEngine::spread_shot_dir(glm::vec3 forward, bool rifle) {
     return dir;
 }
 
-// ---------------------------------------------------------------- the rifle's sound
-// A machine gun (engine/gun_synth.h): each round is one report - the blast, the crack, the bolt's
-// clack - so a held trigger at kRifleRps is heard as rounds at exactly that rate, never a loop
-// that runs on after the finger lets go. The player's own is at the ear (three variants in turn
-// with a little pitch scatter); somebody else's is a source of the spatialiser at the gun. Every
-// round also has its tail, a source at the gun: the roll and the slaps of the surroundings,
-// carried, delayed and darkened by distance like any sound in the world.
-namespace {
-struct MgVoice { uint32_t h; float left; };
-std::vector<MgVoice> g_mg_voices;
-int  g_mg_state = 0;                 // 0 not tried, 1 ready, -1 no sound
-uint32_t g_mg_next = 0;
-}  // namespace
-
-void VulkanEngine::play_rifle_shot(glm::vec3 at, bool local) {
-    if (!audio_) return;
-    if (g_mg_state == 0) {
-        g_mg_state = 1;
-        struct Clip { ClipID id; const char* path; int what; };
-        const Clip clips[4] = { { ClipID::MgShot1, "assets/sounds/mg_shot_v1_1.wav", 0 }, { ClipID::MgShot2, "assets/sounds/mg_shot_v1_2.wav", 1 },
-                                { ClipID::MgShot3, "assets/sounds/mg_shot_v1_3.wav", 2 }, { ClipID::MgTail, "assets/sounds/mg_tail_v1.wav", 3 } };
-        for (const Clip& c : clips) {
-            std::error_code ec;
-            bool there = std::filesystem::exists(c.path, ec);
-            if (!there) {
-                there = glass_synth::write_wav(c.path, c.what < 3 ? gun_synth::report(c.what) : gun_synth::tail());
-                log::infof("[rifle] sound %s: %s (engine/gun_synth.h)", c.path, there ? "made now" : "could not be written");
-            }
-            if (there) audio_->load_clip(c.id, c.path); else g_mg_state = -1;
-        }
-    }
-    if (g_mg_state < 0) { world_sound_->play_at(ClipID::Shot, at, 0.8f); return; }
-    const ClipID shot = g_mg_next % 3u == 0u ? ClipID::MgShot1 : g_mg_next % 3u == 1u ? ClipID::MgShot2 : ClipID::MgShot3;
-    ++g_mg_next;
-    if (local) audio_->play_local(shot, 0.85f, 0.03f, 0.06f);
-    else if (const uint32_t h = world_sound_->source_start(shot, sound_space::Shape{ 10.0f, 14000.0f, 1600.0f, 0.004f, 700.0f }, false)) {
-        world_sound_->source_update(h, at, glm::vec3(0.0f), 1.6f, 1.0f + 0.03f * (frand(spawn_rng_state_) - 0.5f));
-        g_mg_voices.push_back({ h, 0.5f });
-    }
-    // (the tail: from the gun, the shooter's own too - it is what the surroundings send back)
-    if (g_mg_voices.size() < 24)
-        if (const uint32_t h = world_sound_->source_start(ClipID::MgTail, sound_space::Shape{ 14.0f, 6000.0f, 2200.0f, 0.003f, 900.0f }, false)) {
-            world_sound_->source_update(h, at, glm::vec3(0.0f), local ? 0.55f : 0.9f, 1.0f + 0.04f * (frand(spawn_rng_state_) - 0.5f));
-            g_mg_voices.push_back({ h, 1.7f });
-        }
-}
-
-// The one-shot sources are let go when their clip has played (a source is freed only by source_stop).
-void VulkanEngine::tick_rifle_sounds(float dt) {
-    if (!audio_) { g_mg_voices.clear(); return; }
-    for (MgVoice& v : g_mg_voices) {
-        v.left -= dt;
-        if (v.left <= 0.0f) world_sound_->source_stop(v.h);
-    }
-    g_mg_voices.erase(std::remove_if(g_mg_voices.begin(), g_mg_voices.end(), [](const MgVoice& v) { return v.left <= 0.0f; }), g_mg_voices.end());
-}
-
 // The laser's reach, and the steps its way is tested in (each step: people, cars' glass, aircraft, the voxel
 // tower, water, trees, the road's rails, the ground beyond the physics - nearest first within a step).
 static constexpr float kLaserRange = 600.0f, kHitscanStep = 20.0f;
@@ -307,7 +250,7 @@ void VulkanEngine::fire_projectile(glm::vec3 origin, glm::vec3 direction, bool r
         // Shot is "local" — happens at the camera, mostly bypasses 3D
         // attenuation. Light pitch jitter so rapid fire doesn't sound
         // mechanical.
-        if (rifle) play_rifle_shot(origin, true);            // (a machine gun: engine/gun_synth.h)
+        if (rifle) play_rifle_shot(origin, true);            // (the close layer, dry: player/gun_audio.cpp)
         else       audio_->play_local(ClipID::Laser, 0.7f, 0.05f, 0.06f);
     }
 
@@ -469,6 +412,8 @@ void VulkanEngine::update_projectiles(float dt) {
                 glm::vec3 bp = glm::vec3(m[3]);
                 glm::vec3 b_prev = bp;       // default: no swept test on first frame
                 if (!std::isnan(it->prev_pos.x)) b_prev = it->prev_pos;
+                // somebody else's bullet going past the listener: the crack or the whiz (gun_audio.cpp)
+                if (it->rifle && it->remote && !it->hitscan) bullet_passby(std::isnan(it->prev_pos.x) ? it->spawn_origin : it->prev_pos, bp, it->spawn_origin);
                 // Multiplayer: did this bolt of ours pass through another player?
                 if (net_ && !it->remote) {
                     glm::vec3 mp_hit;

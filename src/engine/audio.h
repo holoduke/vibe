@@ -38,8 +38,6 @@ enum class ClipID : uint8_t {
     GlassCrack1, GlassCrack2,   // a bolt through a pane (assets/sounds/glass_crack_*.wav, synthesised: engine/glass_synth.h)
     GlassShatter,               // a pane coming down (assets/sounds/glass_shatter.wav, synthesised: engine/glass_synth.h)
     River,                      // running water, 8 s that loop (assets/sounds/river_loop.wav, synthesised: engine/river_synth.h)
-    MgShot1, MgShot2, MgShot3,  // the rifle as a machine gun: one round (assets/sounds/mg_shot_v1_*.wav, synthesised: engine/gun_synth.h)
-    MgTail,                     // ... and its tail from the surroundings (mg_tail_v1.wav), played through the spatialiser
     TyreSqueal,                 // tyres sliding on asphalt, 6 s that loop (assets/sounds/tyre_squeal.wav, synthesised: engine/tyre_synth.h)
     CarCrash1, CarCrash2, CarCrash3,   // a car striking something hard (assets/sounds/car_crash_*.wav, synthesised: engine/crash_synth.h)
     CarKnock1, CarKnock2,              // ... a bump (car_knock_*.wav)
@@ -52,6 +50,15 @@ enum class ClipID : uint8_t {
     Scream1, Scream2, Scream3,  // somebody frightened: two screams and a shout (assets/sounds/scream_*.wav, synthesised: engine/scream_synth.h) - the crowd, npc_world.cpp
     Door1, Door2, Door3, Door4, Door5,   // a door: opened, shut, a locked one tried, an automatic one sliding, a garage door rolling (assets/sounds/door_<n>.wav, synthesised: engine/door_synth.h)
     SirenAmbulance,             // an ambulance's two-tone hi-lo, 16 s that loop (assets/sounds/siren_ambulance.wav, synthesised: engine/siren_synth.h)
+    // GUNSHOTS BY DISTANCE (assets/sounds/weapons/, synthesised: engine/gunfire_synth.h; chosen by engine/gun_sound.h) - in
+    // gunfire_synth::files() order, one block: GunRifleClose1 + i is the i-th file
+    GunRifleClose1, GunRifleClose2, GunRifleClose3, GunRifleClose4,   // 0 .. 30 m: the report and the action
+    GunRifleMid1, GunRifleMid2, GunRifleMid3,                         // 30 .. 150 m: body and room
+    GunFarOpen1, GunFarOpen2,                                         // 150 m +, open land: a dull thump
+    GunFarHills1, GunFarHills2, GunFarHills3,                         // 150 m +, hills or buildings: a crack and rolling echoes
+    GunPistolClose1, GunPistolClose2, GunPistolClose3,                // the service pistol, close ...
+    GunPistolMid1, GunPistolMid2,                                     // ... and mid (far: the rifle's far layers, higher)
+    BulletPass1, BulletPass2, BulletPass3, BulletPass4,               // a bullet going past: two cracks, two whizzes
     Count
 };
 

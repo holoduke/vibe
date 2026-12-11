@@ -308,7 +308,7 @@ void VulkanEngine::wanted_event(const net::Event& e) {
         mp_->remote_shot = false;
         W.firing = false;
         { glm::vec3 mp, md; if (!npc_muzzle(uint32_t(view), mp, md)) muzzle_of(body, held_muzzle(true), o, d, mp, md); add_flash(mp, md); }      // (the drawn gun's tip: npc_world.cpp npc_muzzle)
-        if (audio_) play_rifle_shot(o, false);
+        if (audio_) play_rifle_shot(o, false, body && body->pistol);      // (the layers by distance: player/gun_audio.cpp)
         if (body) { body->muzzle_t = kMuzzleFlashDuration; body->recoil_t = kRecoilDuration; }
     }
 }
@@ -587,7 +587,7 @@ void VulkanEngine::wanted_tick(float dt) {
         mp_->remote_shot = false;
         W.firing = false;
         { glm::vec3 mp, md; if (!npc_muzzle(uint32_t(i), mp, md)) muzzle_of(body, held_muzzle(true), o, d, mp, md); add_flash(mp, md); }      // (the drawn gun's tip: npc_world.cpp npc_muzzle)
-        if (audio_) play_rifle_shot(o, false);
+        if (audio_) play_rifle_shot(o, false, body && body->pistol);      // (the layers by distance: player/gun_audio.cpp)
         if (body) { body->muzzle_t = kMuzzleFlashDuration; body->recoil_t = kRecoilDuration; }
         if (net_) {
             net::Event e{}; e.kind = net::Event::NpcFire; e.from = self; e.to = uint32_t(i);
