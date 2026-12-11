@@ -60,7 +60,11 @@ int kind_of(const std::string& k) { return k == "bus" ? 1 : k == "lizard" ? 2 : 
 // light_list_gather (story_lights_add), set every frame by story_tick.
 struct StoryFill { bool on = false; glm::vec3 pos{0.0f}, aim{0.0f}; float k = 0.0f; };
 StoryFill g_fill;
+// How much of the sun's disc a story scene keeps through the haze (`look sun_disc <k>`, 0 = as the game draws it):
+// compose.frag gives back that share of the disc's light the froxel haze took (lens_fx.cpp moon_misc.z). Set by story_tick.
+float g_sun_disc = 0.0f;
 }  // namespace
+float story_sun_disc_k() { return g_sun_disc; }
 
 void story_lights_add_() {
     if (!g_fill.on || g_fill.k < 0.01f) return;
@@ -190,7 +194,7 @@ void VulkanEngine::story_stop(bool skipped) {
     StoryState& S = *story_;
     log::infof("[story] '%s' %s at %.1f s", S.name.c_str(), skipped ? "skipped" : "ends", double(S.t));
     S.active = false;
-    g_fill.on = false;
+    g_fill.on = false; g_sun_disc = 0.0f;
     // the sounds
     if (audio_) { if (S.music) audio_->music_stop(S.music, skipped ? 0.6f : 2.5f); S.music = 0; }
     for (auto& q : S.srcs) {
@@ -364,6 +368,7 @@ void VulkanEngine::story_tick(float dt) {
         }
     }
     story_props_place();
+    g_sun_disc = std::clamp(S.seq.look_v("sun_disc", 0.0f), 0.0f, 1.0f);
     // the fill on the stone and the lizard while the camera is near them (look fill)
     g_fill.on = false;
     if (const float fk = S.seq.look_v("fill", 0.0f); fk > 0.0f && S.has_stone && glm::distance(S.eye, S.stone_c) < 6.0f) {
@@ -379,6 +384,11 @@ void VulkanEngine::story_tick(float dt) {
             acc = 0.0f;
             log::infof("[story] t %.2f shot %d eye (%.2f, %.2f, %.2f) mm %.0f focus %.2f f/%.1f", double(S.t), S.cam.shot, double(S.eye.x), double(S.eye.y), double(S.eye.z),
                        double(S.cam.mm), double(S.cam.focus), double(S.cam.fstop));
+            {      // (where the sun is in the picture: degrees right of and above the lens's axis)
+                const glm::vec3 sd = glm::normalize(env_->sun_dir);
+                const glm::vec3 vs = glm::vec3(S.view * glm::vec4(sd, 0.0f));
+                log::infof("[story]   the sun %.1f deg right, %.1f deg up of the axis (elevation %.1f)", double(glm::degrees(std::atan2(vs.x, -vs.z))), double(glm::degrees(std::atan2(vs.y, -vs.z))), double(rt_.sun_pitch_deg));
+            }
             for (size_t i = 0; i < S.live.size(); ++i) {
                 const StoryState::Live& L = S.live[i];
                 const glm::vec3 p = L.kind == 2 ? L.liz.pos : L.pos;
@@ -557,3 +567,4 @@ void VulkanEngine::story_parts(std::vector<const CastleMeshGpu*>& out) const {
 }  // namespace vibe
 // (lights.cpp declares it at file scope)
 void story_lights_add() { vibe::story_lights_add_(); }
+float story_sun_disc() { return vibe::story_sun_disc_k(); }      // (lens_fx.cpp declares it at file scope)

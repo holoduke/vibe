@@ -1544,6 +1544,20 @@ void main() {
         if (edge_w > 0.0) {
             vec4 fsk = fog_at(uvp, pc.tone.y);
             hdr_sky = hdr_sky * fsk.a + fsk.rgb * edge_w;
+            // (2026-12-11, a story scene's low sun - lens_fx.cpp moon_misc.z, `look sun_disc`: the disc through the haze.
+            //  The froxel haze is one medium out to its far end and took the low sun's disc whole - a glow and no sun. Real
+            //  haze in front of a sun 3 degrees up leaves a reddened disc that can be looked at: that share of the disc
+            //  atmo_sky drew is given back here, after the haze, with its limb darkened.)
+            if (lfx.moon_misc.z > 0.0 && pc.atmo.x > 0.5 && lfx.sun_true.w < 0.5) {
+                vec3  sdir = normalize(pc.sun_dir.xyz);
+                float c = dot(view_ray(uvp), sdir);
+                float disc = smoothstep(0.99996, 0.999985, c);
+                if (disc > 0.0) {
+                    float mu = clamp((c - 0.99996) / (1.0 - 0.99996), 0.0, 1.0);          // (0 at the limb, 1 in the middle)
+                    vec3  ts = textureLod(u_atmo_trans, trans_uv(pc.atmo.z, max(sdir.y, 0.0)), 0.0).rgb;
+                    hdr_sky += ts * (disc * (0.55 + 0.45 * sqrt(mu)) * 60.0 * (1.0 - fsk.a) * lfx.moon_misc.z * edge_w) * atmo_sun_illum();
+                }
+            }
         }
     }
     hdr = hdr_obj + hdr_sky;

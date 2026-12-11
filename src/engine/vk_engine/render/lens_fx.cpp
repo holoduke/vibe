@@ -312,7 +312,8 @@ void VulkanEngine::dispatch_lens_fx(VkCommandBuffer cmd) {
         u.moon_dir = glm::vec4(glm::normalize(moon), moon_k);
         u.sun_true = glm::vec4(glm::normalize(sun_true), light_sun ? 0.0f : 1.0f);
         static const float kMoonSize = std::getenv("VIBE_TEST_MOON_SIZE") ? float(std::atof(std::getenv("VIBE_TEST_MOON_SIZE"))) : 1.0f;   // (tests: a bigger disc to see its phase)
-        u.moon_misc = glm::vec4(0.0047f * kMoonSize, 0.012f, 0.0f, 0.0f);     // (0.27 degrees: the real one)
+        float story_sun_disc();      // (story/story.cpp)
+        u.moon_misc = glm::vec4(0.0047f * kMoonSize, 0.012f, story_sun_disc(), 0.0f);     // (0.27 degrees: the real one; z: a story scene's sun disc through the haze - compose.frag)
     }
 
     // ---- rain on the lens ----
