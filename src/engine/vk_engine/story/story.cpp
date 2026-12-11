@@ -367,6 +367,28 @@ void VulkanEngine::story_tick(float dt) {
             log::infof("[story] %.2f s: sound %s%s", double(S.t), Q.file.c_str(), q.id ? "" : " (could not be played)");
         }
     }
+    // ---- a typed card's keys (st::typed_times): one click a letter, the space bar's own for a space - four keys taken by
+    //      the letter's place so a word never repeats the same one twice running (assets/story/keys/, tools/story/make_keys.pl).
+    //      Unplaced and quiet under the score; each is let go after 0.3 s (music_stop frees it). A scene started part way
+    //      (VIBE_STORY_AT) hears no burst of the letters already typed.
+    if (S.typed_heard.size() != S.seq.cards.size()) {
+        S.typed_heard.resize(S.seq.cards.size());
+        for (size_t c = 0; c < S.seq.cards.size(); ++c) S.typed_heard[c] = st::typed_count(S.seq.cards[c], S.t);
+    }
+    for (size_t c = 0; c < S.seq.cards.size(); ++c) {
+        const st::Card& C = S.seq.cards[c];
+        if (C.cps <= 0.0f) continue;
+        const size_t n = st::typed_count(C, S.t);
+        for (size_t& k = S.typed_heard[c]; k < n; ++k) {
+            if (!audio_) continue;
+            static const char* const kKeys[4] = { "assets/story/keys/key_1.wav", "assets/story/keys/key_2.wav", "assets/story/keys/key_3.wav", "assets/story/keys/key_4.wav" };
+            const bool space = C.text[k] == ' ';
+            const char* file = space ? "assets/story/keys/space.wav" : kKeys[(k * 7u + (k >> 2)) & 3u];
+            StoryState::Src q; q.until = S.t + 0.3f; q.music_like = true;
+            q.id = audio_->music_start(file, space ? 0.30f : 0.26f, 0.0f);
+            if (q.id) S.srcs.push_back(q);
+        }
+    }
     for (size_t i = 0; i < S.srcs.size();) {
         StoryState::Src& q = S.srcs[i];
         if (q.until >= 0.0f && S.t >= q.until) {
@@ -635,9 +657,24 @@ void VulkanEngine::story_hud() {
         const float px = 25.0f * s;
         const ImVec2 sz = f->CalcTextSizeA(px, 1e9f, 0.0f, C.text.c_str());
         const ImVec2 p(W * 0.055f, H - bar - sz.y - H * 0.045f);
+        // (a typed card: the letters typed so far, then the cursor - a bar solid while keys come, blinking once they stop;
+        //  the whole line's place is kept, so it does not move as it grows)
+        const size_t n = st::typed_count(C, S.t);
+        const char* end = C.text.c_str() + n;
         // (a soft shadow, no box)
-        dl->AddText(f, px, ImVec2(p.x + 1.5f * s, p.y + 1.5f * s), IM_COL32(0, 0, 0, int(120.0f * a)), C.text.c_str());
-        dl->AddText(f, px, p, IM_COL32(236, 232, 224, int(235.0f * a)), C.text.c_str());
+        dl->AddText(f, px, ImVec2(p.x + 1.5f * s, p.y + 1.5f * s), IM_COL32(0, 0, 0, int(120.0f * a)), C.text.c_str(), end);
+        dl->AddText(f, px, p, IM_COL32(236, 232, 224, int(235.0f * a)), C.text.c_str(), end);
+        if (C.cps > 0.0f) {
+            const std::vector<float> T = st::typed_times(C);
+            const float last = n > 0 ? C.t0 + T[n - 1] : C.t0;
+            const bool typing = n < T.size() && S.t - last < 0.45f;
+            const bool on = typing || std::fmod(S.t - last, 1.06f) < 0.53f;
+            if (on) {
+                const float x = p.x + f->CalcTextSizeA(px, 1e9f, 0.0f, C.text.c_str(), end).x + 2.0f * s;
+                dl->AddRectFilled(ImVec2(x + 1.5f * s, p.y + 0.12f * sz.y + 1.5f * s), ImVec2(x + 1.5f * s + 2.0f * s, p.y + 0.95f * sz.y + 1.5f * s), IM_COL32(0, 0, 0, int(120.0f * a)));
+                dl->AddRectFilled(ImVec2(x, p.y + 0.12f * sz.y), ImVec2(x + 2.0f * s, p.y + 0.95f * sz.y), IM_COL32(236, 232, 224, int(235.0f * a)));
+            }
+        }
     }
     // fades (black at the start while the place streams in)
     glm::vec3 col(0.0f);

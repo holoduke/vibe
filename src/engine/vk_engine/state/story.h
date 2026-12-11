@@ -45,6 +45,7 @@ struct VulkanEngine::StoryState {
     uint32_t music = 0;
     struct Src { uint32_t id = 0; int follow = -1; glm::vec3 at{0.0f}; float until = -1.0f, vol = 1.0f; bool music_like = false; };
     std::vector<Src> srcs;
+    std::vector<size_t> typed_heard;                 // a typed card's letters whose key has been heard (story_tick)
     // keys
     bool prev_skip = true;
     // the props' models (loaded once)

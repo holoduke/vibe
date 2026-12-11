@@ -24,7 +24,9 @@ fade 0 1.6 black in
 shot 0
   key 0    pos 3.45 0.12 -0.45   look 2.30 0.40 12   mm 90 focus @lizard fstop 2.0
   key 13.2 pos 3.45 0.12 -0.45   look 2.30 0.40 12   mm 90 focus @lizard fstop 2.0
-card 2.2 8.6 1.3 December 2026 - North West Island
+# the title, typed (2026-12-11): ~15 keys a second, an uneven hand, a breath after "2026" and after the dash; all of it
+# there by 5.5 s, read until the fade at 8.1
+card 2.2 9.4 1.3 typed 15 December 2026 - North West Island
 
 # ---- shot 3: closer on the stone; the dust settles, the lizard comes up from behind it and looks over the top ----
 shot 13.2

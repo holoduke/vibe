@@ -99,6 +99,40 @@ TEST_CASE("story: letterbox, fades and cards over time", "[story]") {
     CHECK(card_alpha(S.cards[0], 4.6f) < 0.5f);
 }
 
+TEST_CASE("story: a typed card - its letters' times, the pauses, how many show", "[story]") {
+    const Seq S = parse("scene t\nlength 12\ncard 2 10 1.3 typed 15 December 2026 - North West Island\ncard 1 3 1 typed sideways\n");
+    REQUIRE(S.errors.empty());
+    REQUIRE(S.cards.size() == 2);
+    const Card& C = S.cards[0];
+    CHECK(C.text == "December 2026 - North West Island");
+    CHECK_THAT(C.cps, WithinAbs(15.0, 1e-5));
+    CHECK(S.cards[1].cps == 0.0f);                                   // ("typed" without a number is the text)
+    CHECK(S.cards[1].text == "typed sideways");
+    const std::vector<float> T = typed_times(C);
+    REQUIRE(T.size() == C.text.size());
+    CHECK_THAT(T[0], WithinAbs(kTypedLead, 1e-5));
+    float most = 0.0f;
+    for (size_t i = 1; i < T.size(); ++i) {
+        const float dt = T[i] - T[i - 1];
+        CHECK(dt >= 0.6f / 15.0f - 1e-4f);                           // an uneven hand, never faster than 1.4 x the beat
+        if (C.text[i - 1] != '6' && C.text[i - 1] != '-') most = std::max(most, dt);
+    }
+    CHECK(most < 1.7f / 15.0f);
+    const size_t after_year = C.text.find("2026") + 4, after_dash = C.text.find('-') + 1;
+    CHECK(T[after_year] - T[after_year - 1] > kTypedNumberPause);    // a breath after the year ...
+    CHECK(T[after_dash] - T[after_dash - 1] > kTypedDashPause);      // ... and after the dash
+    // the rate: ~12 - 18 keys a second over the plain letters; all of it there well before the fade begins
+    const float plain = T.back() - T.front() - kTypedNumberPause - kTypedDashPause;
+    const float cps = float(T.size() - 1) / plain;
+    CHECK(cps > 12.0f); CHECK(cps < 18.0f);
+    CHECK(C.t0 + T.back() < C.t1 - C.fade - 1.5f);
+    CHECK(typed_count(C, 2.0f + kTypedLead - 0.01f) == 0);
+    CHECK(typed_count(C, 2.0f + kTypedLead + 0.001f) == 1);
+    CHECK(typed_count(C, 9.0f) == C.text.size());
+    CHECK(typed_count(S.cards[1], 1.5f) == S.cards[1].text.size());      // (an untyped card: all of it)
+    CHECK(card_alpha(C, 2.25f) > 0.5f);                                  // (a typed card is there at once - its cursor)
+}
+
 TEST_CASE("story: the camera between keys; a cut; an actor's frame; the lens", "[story]") {
     const Seq S = parse(kSmall);
     // (the scene's places on flat ground at height 0; the car's frame at its rail position)

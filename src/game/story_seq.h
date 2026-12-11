@@ -20,7 +20,9 @@
 //                                      mist on water and land, 0..3), fog_falloff (1/m)
 //   letterbox <t> <aspect | off> [<fade s>]
 //   fade <t> <seconds> <black|white|r,g,b> <in|out|flash>    in: from the colour; out: to it; flash: up and back
-//   card <t0> <t1> <fade s> <text ...>                   a title card, bottom left above the lower bar
+//   card <t0> <t1> <fade s> [typed <chars/s>] <text ...>  a title card, bottom left above the lower bar; `typed`: it
+//                                      appears as if typed - letter by letter behind a cursor, an uneven hand
+//                                      (typed_times), a key's click each (the engine: assets/story/keys/)
 //   shot <t> [handheld <amount>] [smooth]                a cut; the keys that follow belong to it
 //     key <t> pos <place> look <place> [mm <focal length>] [focus <metres | @actor>] [fstop <N>]
 //   music <t> <file> [vol <v>] [fade <s>]                music_stop <t> [fade <s>]
@@ -44,6 +46,7 @@
 // A place is three numbers or `@actor r u f`. Unknown words are errors with their line (Seq::errors).
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstdlib>
 #include <functional>
 #include <sstream>
@@ -76,7 +79,7 @@ struct Shot {
     std::vector<CamKey> keys;
 };
 
-struct Card { float t0 = 0, t1 = 0, fade = 1; std::string text; };
+struct Card { float t0 = 0, t1 = 0, fade = 1; std::string text; float cps = 0; };      // cps > 0: typed
 struct Fade { float t = 0, dur = 1; glm::vec3 col{0.0f}; int mode = 0; };       // mode 0 in, 1 out, 2 flash
 struct Letterbox { float t = 0; float aspect = 0; float fade = 0; };            // aspect 0: off
 struct Cue {
@@ -193,7 +196,12 @@ inline Seq parse(const std::string& text) {
             S.fades.push_back(F);
         } else if (k == "card" && w.size() >= 5 && num(w[1], a) && num(w[2], b) && num(w[3], c)) {
             Card C; C.t0 = a; C.t1 = b; C.fade = c;
-            for (size_t i = 4; i < w.size(); ++i) C.text += (i > 4 ? " " : "") + w[i];
+            size_t i0 = 4;
+            if (w.size() >= 7 && w[4] == "typed") {
+                if (!num(w[5], C.cps) || C.cps <= 0.0f) { err("card: typed <chars per second>"); continue; }
+                i0 = 6;
+            }
+            for (size_t i = i0; i < w.size(); ++i) C.text += (i > i0 ? " " : "") + w[i];
             S.cards.push_back(C);
         } else if (k == "shot" && w.size() >= 2 && num(w[1], a)) {
             Shot H; H.t = a;
@@ -349,11 +357,44 @@ inline Gaze gaze_at(const Actor& A, float t) {
 
 // ---- levels at a time -----------------------------------------------------------------------------------------
 
-// A card's opacity at t.
+// A TYPED CARD (2026-12-11, the intro's title): the cursor stands alone for kTypedLead s, then the letters come. When
+// each one comes, in seconds from the card's t0: an uneven hand round 1 / cps - each key 0.6 .. 1.4 of the beat (a
+// fixed hash of its place, so every showing is the same), a little longer before a capital, and a breath after a
+// number ends and after a dash (where a typist looks at what comes next).
+constexpr float kTypedLead = 0.5f, kTypedNumberPause = 0.38f, kTypedDashPause = 0.32f;
+inline std::vector<float> typed_times(const Card& c) {
+    std::vector<float> out;
+    const float beat = 1.0f / std::max(c.cps, 0.1f);
+    float t = kTypedLead;
+    auto digit = [](char ch) { return ch >= '0' && ch <= '9'; };
+    for (size_t i = 0; i < c.text.size(); ++i) {
+        if (i > 0) {
+            uint32_t h = uint32_t(i) * 2654435761u; h ^= h >> 13; h *= 0x5bd1e995u; h ^= h >> 15;
+            float dt = beat * (0.6f + 0.8f * float(h & 1023u) / 1023.0f);
+            const char p = c.text[i - 1], ch = c.text[i];
+            if (ch >= 'A' && ch <= 'Z') dt += 0.25f * beat;                       // (the shift key)
+            if (digit(p) && !digit(ch)) dt += kTypedNumberPause;
+            if (p == '-') dt += kTypedDashPause;
+            t += dt;
+        }
+        out.push_back(t);
+    }
+    return out;
+}
+// How many of a card's letters show at t (all of an untyped card's).
+inline size_t typed_count(const Card& c, float t) {
+    if (c.cps <= 0.0f) return c.text.size();
+    const std::vector<float> T = typed_times(c);
+    size_t n = 0;
+    while (n < T.size() && c.t0 + T[n] <= t) ++n;
+    return n;
+}
+// A card's opacity at t (a typed one comes in quickly - its cursor first - and goes by its fade).
 inline float card_alpha(const Card& c, float t) {
     if (t <= c.t0 || t >= c.t1) return 0.0f;
     const float f = std::max(c.fade, 1e-3f);
-    return smooth01((t - c.t0) / f) * smooth01((c.t1 - t) / f);
+    const float fi = c.cps > 0.0f ? 0.2f : f;
+    return smooth01((t - c.t0) / fi) * smooth01((c.t1 - t) / f);
 }
 // How much of the colour covers the picture at t (the strongest fade wins), and which colour.
 inline float fade_level(const Seq& S, float t, glm::vec3& col) {
