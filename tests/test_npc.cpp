@@ -16,6 +16,7 @@
 #include "npc/manoeuvre.h"
 #include "server/server.h"
 #include "npc/car_kinds.h"
+#include "engine/mall_park.h"
 
 using namespace vibe;
 
@@ -2082,4 +2083,106 @@ TEST_CASE("npc: a commuter's car struck into a wreck stays where it slid to - wi
     REQUIRE(worst <= 26.0f * 0.05f + 0.3f);                // (never further in a step than the blow's speed)
     REQUIRE(still_t > 60.0f);                              // (and where it came to rest it stays)
     REQUIRE(w.sane());
+}
+
+// WHICH ENTRANCE (2026-12-11, agent "mallx": the shopping centre has two - its main road off the south highway at the
+// crossroads, its west road off the coast road - and who drives there is sent the quicker way from where he comes:
+// npc_world.cpp commute_setup, the planner of npc/commute.h). The same in small: an L of a public road (south along x = X0,
+// round the corner, east along z = 0), a car park in the corner with a gate off each leg, a home at each leg's far end.
+// Whoever comes down a leg takes that leg's gate - not round the corner to the other - and the turns he may take at the
+// other gate are there (a left turn across, a right turn in), so it is a choice.
+namespace {
+// a lane through key points (x, z) with the way it runs there: Hermite pieces, a point every 2 m
+std::vector<glm::vec3> keyed(std::initializer_list<std::pair<glm::vec2, glm::vec2>> k) {
+    std::vector<std::pair<glm::vec2, glm::vec2>> v(k);
+    std::vector<glm::vec3> out;
+    for (size_t i = 0; i + 1 < v.size(); ++i) {
+        const glm::vec2 p0 = v[i].first, p1 = v[i + 1].first;
+        const float L = glm::distance(p0, p1);
+        const glm::vec2 m0 = glm::normalize(v[i].second) * L, m1 = glm::normalize(v[i + 1].second) * L;
+        const int n = std::max(2, int(L / 2.0f));
+        for (int j = (i == 0 ? 0 : 1); j <= n; ++j) {
+            const float t = float(j) / float(n), t2 = t * t, t3 = t2 * t;
+            const glm::vec2 p = (2 * t3 - 3 * t2 + 1) * p0 + (t3 - 2 * t2 + t) * m0 + (-2 * t3 + 3 * t2) * p1 + (t3 - t2) * m1;
+            out.push_back(glm::vec3(p.x, 0.0f, p.y));
+        }
+    }
+    return out;
+}
+}  // namespace
+
+TEST_CASE("npc: commuters to a car park with two gates take the gate off the road they come by", "[npc][commute][mall]") {
+    npc::World w;
+    REQUIRE(w.load_site_text(kSite, glm::vec3(0.0f)));
+    w.set_road(ring_road());                                  // (the course: far off, nothing here joins it)
+    const float X = -1500.0f;
+    auto P = [&](float x, float z) { return glm::vec2(X + x, z); };
+    const glm::vec2 S(0, 1), N(0, -1), E(1, 0), W(-1, 0);
+    npc::CommuteSetup St;
+    auto add = [&](const char* nm, std::vector<glm::vec3> p, float v, bool minor, bool attach) {
+        npc::CommuteLane L; L.name = nm; L.pts = std::move(p); L.v_max = v; L.minor = minor; L.attach = attach; St.lanes.push_back(L); return int(St.lanes.size()) - 1;
+    };
+    // the public road: one lane each way, the corner at (X, 0)
+    std::vector<glm::vec3> cw, ccw;
+    for (float z = -820.0f; z < 1.9f; z += 2.0f) cw.push_back(glm::vec3(X - 1.9f, 0.0f, z));
+    for (float x = -1.9f; x <= 820.0f; x += 2.0f) cw.push_back(glm::vec3(X + x, 0.0f, 1.9f));
+    for (float x = 820.0f; x > 1.9f; x -= 2.0f) ccw.push_back(glm::vec3(X + x, 0.0f, -1.9f));
+    for (float z = -1.9f; z >= -820.0f; z -= 2.0f) ccw.push_back(glm::vec3(X + 1.9f, 0.0f, z));
+    add("pub-cw", cw, 20.0f, false, false);
+    add("pub-ccw", ccw, 20.0f, false, false);
+    // the homes: A at the north end of the leg along x, B at the east end of the leg along z
+    const int a_out = add("a-out", keyed({ { P(-14, -800), S }, { P(-1.9f, -760), S } }), 12.0f, false, true);
+    const int a_in = add("a-in", keyed({ { P(1.9f, -760), N }, { P(14, -800), N } }), 12.0f, false, true);
+    const int b_out = add("b-out", keyed({ { P(800, -14), W }, { P(760, -1.9f), W } }), 12.0f, false, true);
+    const int b_in = add("b-in", keyed({ { P(760, 1.9f), E }, { P(800, 14), E } }), 12.0f, false, true);
+    St.homes.push_back({ "A", a_out, a_in, 1.0f });
+    St.homes.push_back({ "B", b_out, b_in, 1.0f });
+    // the car park's aisle in the corner, its bay half way along; a gate 200 m up each leg (its road 9 m/s, as the centre's)
+    const int aisle = add("aisle", keyed({ { P(40, -60), E }, { P(120, -60), E } }), 4.0f, true, true);
+    add("gate-a", keyed({ { P(-1.9f, -200), S }, { P(12, -186), E }, { P(26, -170), S }, { P(26, -74), S }, { P(40, -60), E } }), 9.0f, true, true);       // (left in, across)
+    add("gate-a-r", keyed({ { P(1.9f, -130), N }, { P(10, -146), E }, { P(26, -130), S } }), 6.0f, false, true);                                     // (right in, onto it)
+    add("gate-b", keyed({ { P(200, -1.9f), W }, { P(180, -12), W }, { P(50, -12), W }, { P(34, -28), N }, { P(34, -48), N }, { P(46, -60), E } }), 9.0f, false, true);
+    add("gate-b-l", keyed({ { P(150, 1.9f), E }, { P(162, -8), N }, { P(150, -12), W } }), 6.0f, true, true);                                        // (left in, across, onto it)
+    // the ways out: up the leg along x, and onto the leg along z (east)
+    add("exit-a", keyed({ { P(110, -60), E }, { P(124, -74), N }, { P(124, -210), N }, { P(110, -224), W }, { P(14, -224), W }, { P(1.9f, -240), N } }), 8.0f, true, true);
+    add("exit-b", keyed({ { P(120, -60), E }, { P(140, -40), S }, { P(140, -14), S }, { P(154, 1.9f), E } }), 6.0f, true, true);
+    {
+        const glm::vec2 c = P(80, -60), left(E.y, -E.x);
+        const glm::vec2 b = c + left * 5.25f;
+        St.bays.push_back({ glm::vec3(b.x, 0.0f, b.y), std::atan2(left.x, -left.y), aisle });
+        for (int k = 0; k < 4; ++k) { const glm::vec2 q = c + left * (8.0f + 3.0f * float(k)); St.walk.push_back(glm::vec3(q.x, 0.0f, q.y)); }
+    }
+    REQUIRE(w.set_commute(St, 4));
+    const std::string lg = w.commute_log();
+    INFO(lg);
+    // which gate each one's way runs through
+    auto through = [&](const std::vector<glm::vec4>& r, glm::vec2 q) { float d = 1e9f; for (const glm::vec4& p : r) d = std::min(d, glm::distance(glm::vec2(p.x, p.z), q)); return d < 2.5f; };
+    const glm::vec2 gate_a = P(26, -120), gate_b = P(100, -12);
+    std::vector<glm::vec4> ra, rb;
+    REQUIRE(w.commute_route("from:A", ra));
+    REQUIRE(w.commute_route("from:B", rb));
+    CHECK(through(ra, gate_a)); CHECK_FALSE(through(ra, gate_b));      // down the leg along x: in by gate A
+    CHECK(through(rb, gate_b)); CHECK_FALSE(through(rb, gate_a));      // along the leg along z: in by gate B
+    // both gates' other turns are joined (the choice was there)
+    std::vector<glm::vec4> x;
+    CHECK(w.commute_route("gate-a-r", x));
+    CHECK(w.commute_route("gate-b-l", x));
+}
+
+// (2026-12-11, agent "mallx", traced in the game: a car backing out of the bay beside the marked walkway waited for a
+// walker on it who waited for the car, and the aisle's queue stood behind them) No commuter's bay beside the walkway.
+TEST_CASE("npc: the shopping centre gives no visitor a bay beside its marked walkway", "[npc][mall]") {
+    namespace mp = mall_park;
+    int n = 0;
+    for (int s = 0; s < 26; ++s)
+        for (float sx : { -1.0f, 1.0f }) {
+            const float x = sx * (mp::kBay0 + mp::kBayPitch * float(s));
+            for (float z : { mp::kAisleZ[1] - mp::kBayMid, mp::kAisleZ[1] + mp::kBayMid }) {
+                if (!mp::bay_commuter(x, z)) continue;
+                ++n;
+                REQUIRE(std::abs(x - mp::kWalkX) > 1.5f * mp::kBayPitch);
+                REQUIRE(mp::bay_reserved(x, z));          // (and no parked car of the package in it)
+            }
+        }
+    REQUIRE(n >= 10);
 }

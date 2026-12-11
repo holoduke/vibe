@@ -43,6 +43,7 @@ namespace vibe {
 
 void dress_group(game::LevelMesh& m, const std::string& name);       // rocket.cpp: a model part's material
 std::vector<place_marks::Mark> place_marks_read(const char* uri, glm::vec3 base);      // places/crossings.cpp
+std::vector<place_marks::Mark> depot_arm_marks();                                       // places/crossings.cpp
 void crossings_setup();
 void crossings_obstacles(std::vector<npc::Obstacle>& obs);
 void crossings_report(float dt);
@@ -57,7 +58,7 @@ struct Sig {
     float     half_w = 0.5f;   // the bar's half width
 };
 // A walkers' head at a junction's zebra (the mall's): red or green with the junction's phase (npc/crossing.h cx_walk_green).
-struct Ped { glm::vec3 foot{0.0f}; int junction = 0; size_t body = 0, lamp = 0; glm::mat4 xf{1.0f}; };      // (body: its parts in sig_pole_; lamp: red, then green, in sig_lamp_ - after every light's)
+struct Ped { glm::vec3 foot{0.0f}; int junction = 0; size_t body = 0, lamp = 0; glm::mat4 xf{1.0f}; uint32_t walk = npc::kCxWalkSide; };      // (body: its parts in sig_pole_; lamp: red, then green, in sig_lamp_ - after every light's)
 // A second head of an approach on another pole (the mall's far way: its head on the far verge, this one on the corner
 // past the mouth). Shown only - the approach's own head lays the bar.
 struct Rep { glm::vec3 foot{0.0f}; int junction = 0, approach = 0; size_t body = 0, lamp = 0; glm::mat4 xf{1.0f}; };
@@ -396,7 +397,12 @@ void VulkanEngine::signals_setup() {
     //     1  THE PROTECTED TURN: called when the lane of the way whose turn crosses the oncoming one stands at green
     //        (somebody at its head waits to turn) - that way alone, the oncoming one has red.
     //     2  the side road out, called by who waits there (and by who waits behind him).
-    //   Amber 3 s and all red 2 s between them; the all red lasts until the middle is empty and nobody walks on the zebra.
+    //   THE CROSSROADS on the south highway (2026-12-11, agent "mallx": the road works depot's road opposite mall/main) has
+    //   two more (npc/crossing.h kPhTurn2 / kPhSide2): 3 the near way's protected turn (into the depot, across the far way),
+    //   4 the depot's way out - each side road goes out ALONE (their turns would cross). Its zebra over the highway's north
+    //   arm (`main:north`) has the walkers' green with 2 and 4 (the one turn onto that arm gives way to them); the zebras
+    //   over the two side roads with 0. A walker waiting calls his zebra's phase.
+    //   Amber 3 s and all red 2 s between them; the all red lasts until the middle is empty and nobody walks on a zebra.
     // A lane with a SLIP LANE beside it (the interchange's, on the coast road) has one bar across both.
     // VIBE_NO_MALL_SIGNALS=1: no lights at the shopping centre's junctions (its turns out give way).
     if (!std::getenv("VIBE_NO_MALL_SIGNALS") && !std::getenv("VIBE_NO_PLACE_PACKAGES") && !place_package::hook_names(std::getenv("VIBE_NO_PLACE"), "mall")) {
@@ -444,7 +450,9 @@ void VulkanEngine::signals_setup() {
         // (2026-12-10, third round of the place's data: every `mark signal` yaw is the way the traffic its head controls drives;
         //  the far way's head stands on `<mk>:far`, a pole on the public road's far verge a metre past that way's stop line, and
         //  the corner pole past the mouth carries a second head of it. The heads face along the marks' yaws.)
-        auto mall_junction = [&](const char* name, const char* mk, const std::vector<glm::vec3>& H, const std::vector<glm::vec3>* Rp, const char* near_pole, const char* far_corner) {
+        // `arm`, `amk`: a fourth arm opposite the side road (a crossroads) - its marks and their name; null: a T.
+        auto mall_junction = [&](const char* name, const char* mk, const std::vector<glm::vec3>& H, const std::vector<glm::vec3>* Rp, const char* near_pole, const char* far_corner,
+                                 const std::vector<place_marks::Mark>* arm = nullptr, const char* amk = "") {
             const place_marks::Mark* sl = place_marks::find(marks, "stopline", mk);
             if (!Rp || Rp->size() < 6 || H.size() < 8 || !sl) { log::warnf("[signals] %s: no road or no stop line mark - no lights", name); return; }
             // the side road's end on the public road, the public road's point there, and the way of the lane the side road leaves from
@@ -474,25 +482,45 @@ void VulkanEngine::signals_setup() {
                 return best;
             };
             constexpr float kBack = 20.0f;
-            struct Ap { const char* nm; glm::vec2 c, f; int phase; uint32_t also; int turn; const place_marks::Mark* pole; bool side; };
+            struct Ap { const char* nm; glm::vec2 c, f; const place_marks::Mark* pole; bool side; };      // (in npc::cx_plan's order: near, far, out, the other out)
             const place_marks::Mark* far_pole = place_marks::find(marks, "signal", (std::string(mk) + ":far").c_str());
             const place_marks::Mark* corner2 = place_marks::find(marks, "signal", far_corner);
             // (the far way's stop line a metre before its pole on the far verge - the place puts the pole ~19 m up the road, which
             //  the road's bends make 18.6 - 21.4 m along our straight; at the east junction the head stood 1.4 m before a line at 20)
             float back_far = kBack;
             if (far_pole) back_far = std::clamp(glm::dot(glm::vec2(far_pole->p.x, far_pole->p.z) - jc, d) + 1.0f, 16.0f, 26.0f);
-            const Ap aps[3] = {
-                { "near way", jc - d * kBack, d, npc::kPhMain, 0u, -1, place_marks::find(marks, "signal", near_pole), false },
-                { "far way (turns across)", jc + d * back_far, -d, npc::kPhMain, 1u << npc::kPhTurn, npc::kPhTurn, far_pole ? far_pole : corner2, false },
-                { "way out", glm::vec2(sl->p.x, sl->p.z), sl->fwd(), npc::kPhSide, 0u, -1, place_marks::find(marks, "signal", (std::string(mk) + ":out").c_str()), true },
+            // (the public road's own stop lines where the place marks them - `<mk>:sb` / `<mk>:nb` at the crossroads, the lane's
+            //  middle: its line is laid there, where the place's model has its zebra behind it)
+            auto line_mark = [&](glm::vec2 f) -> const place_marks::Mark* {
+                const std::string pre = std::string(mk) + ":";
+                for (const place_marks::Mark& m : marks)
+                    if (m.kind == "stopline" && m.name.rfind(pre, 0) == 0 && glm::dot(m.fwd(), f) > 0.9f && glm::distance(glm::vec2(m.p.x, m.p.z), jc) < 30.0f) return &m;
+                return nullptr;
             };
-            npc::TcJunction J; J.name = name; J.centre = jc; J.box_r = 14.0f; J.n_phase = 3;
+            const place_marks::Mark* l_near = line_mark(d);
+            // (the near way's head: on `<mk>:near` - a pole on its own verge a metre past its stop line, as `<mk>:far` for the far way -
+            //  when the place has one, its corner pole then a second head; else on the corner pole only)
+            const place_marks::Mark* near_own = place_marks::find(marks, "signal", (std::string(mk) + ":near").c_str());
+            const place_marks::Mark* corner1 = place_marks::find(marks, "signal", near_pole);
+            const place_marks::Mark* l_far = line_mark(-d);
+            // THE CROSSROADS' FOURTH ARM (the depot's road opposite: its marks `<amk>*` in its own sidecar): its way out is
+            // phase 4 (alone), and the near way's turn into it crosses the far way - the near way gets a protected turn too (3)
+            const place_marks::Mark* asl = arm ? place_marks::find(*arm, "stopline", amk) : nullptr;
+            if (asl && glm::distance(glm::vec2(asl->p.x, asl->p.z), jc) > 30.0f) { log::warnf("[signals] %s: the %s arm's stop line is %.0f m from the middle - run as a T", name, amk, double(glm::distance(glm::vec2(asl->p.x, asl->p.z), jc))); asl = nullptr; }
+            std::vector<Ap> aps = {
+                { asl ? "near way (turns across)" : "near way", l_near ? glm::vec2(l_near->p.x, l_near->p.z) - right_of(d) * 1.9f : jc - d * kBack, d, near_own ? near_own : corner1, false },
+                { "far way (turns across)", l_far ? glm::vec2(l_far->p.x, l_far->p.z) + right_of(d) * 1.9f : jc + d * back_far, -d, far_pole ? far_pole : corner2, false },
+                { "way out", glm::vec2(sl->p.x, sl->p.z), sl->fwd(), place_marks::find(marks, "signal", (std::string(mk) + ":out").c_str()), true },
+            };
+            if (asl) aps.push_back({ "the other side road's way out", glm::vec2(asl->p.x, asl->p.z), asl->fwd(), place_marks::find(*arm, "signal", (std::string(amk) + ":out").c_str()), true });
+            const int na = int(aps.size());
+            npc::TcJunction J; J.name = name; J.centre = jc; J.box_r = 14.0f;
             struct Geo { glm::vec2 lane_c, bar; float half_w; };
-            Geo geo[3];
-            for (int a = 0; a < 3; ++a) {
-                const Ap& p = aps[a];
+            Geo geo[4];
+            for (int a = 0; a < na; ++a) {
+                const Ap& p = aps[size_t(a)];
                 const glm::vec2 r = right_of(p.f);
-                npc::TcApproach A; A.name = p.nm; A.dir = p.f; A.phase = p.phase; A.also = p.also; A.turn = p.turn;
+                npc::TcApproach A; A.name = p.nm; A.dir = p.f;
                 A.keep_clear = !p.side && !std::getenv("VIBE_NO_KEEP_CLEAR");      // VIBE_NO_KEEP_CLEAR=1: the public road's ways enter the box whatever stands beyond it
                 if (p.side) { geo[a] = { p.c, p.c + r * 0.5f + p.f * 2.0f, server::kLightBarW }; A.stop = p.c; }
                 else {
@@ -505,9 +533,10 @@ void VulkanEngine::signals_setup() {
                 }
                 J.app.push_back(A);
             }
+            J.n_phase = npc::cx_plan(J.app);      // (the phases: npc/crossing.h)
             const int ji = G.centre.add(J);
-            for (int a = 0; a < 3; ++a) {
-                const Ap& p = aps[a];
+            for (int a = 0; a < na; ++a) {
+                const Ap& p = aps[size_t(a)];
                 const glm::vec2 r = right_of(p.f);
                 Sig s;
                 s.junction = ji; s.approach = a; s.half_w = geo[a].half_w;
@@ -548,6 +577,17 @@ void VulkanEngine::signals_setup() {
                 srv_world().lights.push_back(lh);
                 G.sigs.push_back(std::move(s));
             }
+            // the near way's second head, on its corner pole (when its own stands on its verge: `<mk>:near`)
+            if (near_own && corner1) {
+                Rep rp; rp.junction = ji; rp.approach = 0;
+                rp.foot = glm::vec3(corner1->p.x, people_ground(corner1->p.x, corner1->p.z), corner1->p.z);
+                glm::vec2 hf = corner1->fwd();
+                if (glm::dot(hf, aps[0].f) < 0.7f) hf = aps[0].f;
+                const glm::vec3 hfw(hf.x, 0.0f, hf.y), hrt(-hf.y, 0.0f, hf.x);
+                rp.xf = glm::mat4(glm::vec4(hrt, 0.0f), glm::vec4(0.0f, 1.0f, 0.0f, 0.0f), glm::vec4(-hfw, 0.0f), glm::vec4(rp.foot, 1.0f));
+                world_.aabbs.push_back({ rp.foot - glm::vec3(0.16f, 0.0f, 0.16f), rp.foot + glm::vec3(0.16f, 6.2f, 0.16f) });
+                G.reps.push_back(rp);
+            }
             // the far way's second head, on the corner pole past the mouth (when its own stands on the far verge)
             if (far_pole && corner2) {
                 Rep rp; rp.junction = ji; rp.approach = 1;
@@ -561,12 +601,34 @@ void VulkanEngine::signals_setup() {
                 log::infof("[signals] %s: a second head of the far way on the corner at (%.0f, %.1f, %.0f), %.1f m past its stop line", name, rp.foot.x, rp.foot.y, rp.foot.z, double(glm::dot(rel, aps[1].f)));
                 G.reps.push_back(rp);
             }
-            // the walkers' heads at the zebra over the side road: each looks across it
-            const place_marks::Mark* zebra = place_marks::find(marks, "crossing", mk);
+            // the fourth arm's corner poles: a second head of the public road's way each faces (`<amk>:corner_near` the near way
+            // OF THAT ARM - the far way here -, `<amk>:corner_far` the other)
+            for (const char* cn : { ":corner_near", ":corner_far" }) {
+                const place_marks::Mark* c = asl ? place_marks::find(*arm, "signal", (std::string(amk) + cn).c_str()) : nullptr;
+                if (!c) continue;
+                const glm::vec2 hf = c->fwd();
+                const int a = glm::dot(hf, aps[0].f) >= glm::dot(hf, aps[1].f) ? 0 : 1;
+                if (glm::dot(hf, aps[size_t(a)].f) < 0.7f) { log::warnf("[signals] %s: %s%s faces no way of the public road - no head there", name, amk, cn); continue; }
+                Rep rp; rp.junction = ji; rp.approach = a;
+                rp.foot = glm::vec3(c->p.x, people_ground(c->p.x, c->p.z), c->p.z);
+                const glm::vec3 hfw(hf.x, 0.0f, hf.y), hrt(-hf.y, 0.0f, hf.x);
+                rp.xf = glm::mat4(glm::vec4(hrt, 0.0f), glm::vec4(0.0f, 1.0f, 0.0f, 0.0f), glm::vec4(-hfw, 0.0f), glm::vec4(rp.foot, 1.0f));
+                world_.aabbs.push_back({ rp.foot - glm::vec3(0.16f, 0.0f, 0.16f), rp.foot + glm::vec3(0.16f, 6.2f, 0.16f) });
+                log::infof("[signals] %s: a head of the %s on the %s arm's corner at (%.0f, %.1f, %.0f)", name, aps[size_t(a)].nm, amk, rp.foot.x, rp.foot.y, rp.foot.z);
+                G.reps.push_back(rp);
+            }
+            // the walkers' heads at the zebras: over the side road (`<mk>`, green with the public road), over the public road's
+            // arm beside the mouth at a crossroads (`<mk>:north`, green with the side roads' way out), over the fourth arm
+            // (`<amk>`): each head looks across its zebra
+            struct Zb { const std::vector<place_marks::Mark>* from; std::string nm; uint32_t walk; };
+            std::vector<Zb> zbs = { { &marks, mk, npc::kCxWalkSide }, { &marks, std::string(mk) + ":north", npc::kCxWalkMain } };
+            if (asl) zbs.push_back({ arm, amk, npc::kCxWalkSide });
+            for (const Zb& z : zbs) {
+            const place_marks::Mark* zebra = place_marks::find(*z.from, "crossing", z.nm.c_str());
             for (int k = 0; k < 2 && zebra; ++k) {
-                const place_marks::Mark* w = place_marks::find(marks, "signal", (std::string(mk) + ":walk").c_str(), k);
+                const place_marks::Mark* w = place_marks::find(*z.from, "signal", (z.nm + ":walk").c_str(), k);
                 if (!w) break;
-                Ped pd; pd.junction = ji;
+                Ped pd; pd.junction = ji; pd.walk = z.walk;
                 pd.foot = glm::vec3(w->p.x, people_ground(w->p.x, w->p.z), w->p.z);
                 glm::vec2 face = glm::vec2(zebra->p.x, zebra->p.z) - glm::vec2(w->p.x, w->p.z);
                 const glm::vec2 wk = zebra->fwd();
@@ -577,11 +639,13 @@ void VulkanEngine::signals_setup() {
                 world_.aabbs.push_back({ pd.foot - glm::vec3(0.07f, 0.0f, 0.07f), pd.foot + glm::vec3(0.07f, 2.9f, 0.07f) });
                 G.peds.push_back(std::move(pd));
             }
+            }
         };
         // (2026-12-11, agent "mall4": the centre moved and turned - mall/main leaves the SOUTH HIGHWAY at the road works depot's
-        //  crossroads, mall/west the coast road; the corner poles are named by role, `<j>:corner_near` / `<j>:corner_far`. The
-        //  crossroads is still run here as a T: the depot's arm has its marks in depot.col, `access*` - not used yet.)
-        mall_junction("mall-main", "main", B, highway::road_points("mall/main"), "main:corner_near", "main:corner_far");
+        //  crossroads, mall/west the coast road; the corner poles are named by role, `<j>:corner_near` / `<j>:corner_far`.
+        //  Agent "mallx": the crossroads runs as one - the depot's arm, `access*` in depot.col, is its fourth approach.)
+        const std::vector<place_marks::Mark> depot_arm = depot_arm_marks();
+        mall_junction("mall-main", "main", B, highway::road_points("mall/main"), "main:corner_near", "main:corner_far", depot_arm.empty() ? nullptr : &depot_arm, "access");
         mall_junction("mall-west", "west", highway::line_points(0), highway::road_points("mall/west"), "west:corner_near", "west:corner_far");
         // (the second heads: a light's pole, mast arm and three lamps - after every light's parts, as the walkers' heads)
         for (Rep& rp : G.reps) {
@@ -680,7 +744,7 @@ void VulkanEngine::signals_parts(std::vector<const CastleMeshGpu*>& out) const {
         if (glm::distance(p.foot, eye) > 300.0f) continue;
         for (const CastleMeshGpu& g : sig_pole_[p.body]) out.push_back(&g);
         const auto& JS = G.centre.junctions();
-        const bool walk = p.junction < int(JS.size()) && npc::cx_walk_green(JS[size_t(p.junction)].phase, JS[size_t(p.junction)].stage);
+        const bool walk = p.junction < int(JS.size()) && npc::cx_walk_green(JS[size_t(p.junction)].phase, JS[size_t(p.junction)].stage, p.walk);
         for (const CastleMeshGpu& g : sig_lamp_[p.lamp + (walk ? 1 : 0)]) out.push_back(&g);
     }
 }

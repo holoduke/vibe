@@ -10269,6 +10269,57 @@ ids, each mouth on its own public road, the layout through `to_plot`, lane names
 - `VIBE_LOG_TRAFFIC`/`JAM` at the crossroads: the main road's first 30 m bend and 7 % climb with the depot's lorries
   crossing.
 
+### The crossroads runs as one: four arms, five phases (2026-12-11, agent "mallx"; protocol 54)
+
+The re-check list above, done. **The plan** is one function, `npc/crossing.h cx_plan` (signals.cpp gives it the approaches
+in its order: the near way - the side road on its right -, the far way, the side road's way out, the other side road's way
+out; a T has three, a crossroads four):
+
+| phase | green | walkers' green |
+|---|---|---|
+| 0 `kPhMain` | the highway both ways (the turns in give way: the left turn to the oncoming lane, every turn to the zebra) | over the centre's road (`main`) and the depot's (`access`) |
+| 1 `kPhTurn` | the far way (northbound) alone: its left turn into the centre | - |
+| 2 `kPhSide` | the centre's way out alone | over the highway's north arm (`main:north`; the left turn out onto it gives way) |
+| 3 `kPhTurn2` | the near way (southbound) alone: its left turn into the depot | - |
+| 4 `kPhSide2` | the depot's way out alone | over the north arm (the right turn out onto it gives way) |
+
+The two side roads never go together (their turns out would cross), nor do the two protected turns. A protected turn is
+called as before (its lane stands at green), and for somebody standing IN the middle it is now his own way's turn - the
+approach with a turn whose way he faces most (`TcJunction::box_dir`; a T has one such approach, a crossroads two, and the
+wrong one gave the oncoming stream he waited for its green alone). The next phase is the one with the longest queue PLUS a
+vehicle for every `kAge` (10) s it has waited (`TcJunction::waited`): with five phases a walker's call kept one side road a
+car ahead of the other, which never won (found by the ten-minute test). Keep-clear (`VIBE_NO_KEEP_CLEAR`) on the highway's
+two ways as before.
+
+**The zebras**: `CrossingDef::walk_phases` / `kCxWalkSide` (phase 0) / `kCxWalkMain` (phases 2 and 4); a walker waiting
+for a green he does not have calls his zebra's first phase (`cx_walk_call`). All of a junction's zebras tell the centre
+ONCE a step, together (`Crossings::tick` -> `TrafficCentre::ped(j, on, waiting, call)`; before, each zebra overwrote the
+others' count - harmless with one zebra a junction). The all-red waits for anybody on any of them. `crossings.cpp` reads
+the depot's sidecar too (`depot_arm_marks`: only while `works_depot/access` is a road - VIBE_NO_WORKS_DEPOT: a T again).
+
+**The heads**: the depot's way out on `access:out`; the corner poles `access:corner_near` / `access:corner_far` carry a
+second head of whichever highway way they face; walkers' heads on `main:walk`, `main:north:walk` and `access:walk`, each
+green with its zebra's phases. A `<mk>:near` mark (a pole on the near way's own verge a metre past its stop line, as
+`<mk>:far` for the far way) carries the near way's head when a place has one, its corner pole then a second head; without
+it the corner pole carries it (at the crossroads 11.7 m past the line). The highway's stop lines are laid at the marks `main:sb` / `main:nb` (any `stopline
+<mk>:*` within 30 m of the middle facing that way; 20 m by code where there is none - the coast road's junction).
+
+**Which entrance**: the planner's, by time, as before - each commuter is sent the quicker way from where he comes. Seen
+in the game (two runs, `VIBE_LOG_COMMUTE`): Shoreside's people come in by the main road (the left turn from the
+northbound way, its protected turn when it holds the lane) and leave by it; the airfield's come in by the main road TOO -
+down the ramp R3 and the south highway - and leave by the west road. The reason is the car park, not the roads: the ring
+is one way, and the west gate joins its east leg (layout) a few metres past aisle e3's way in, so from the west gate every
+bay but e1 / e2's is most of a lap at 5 m/s away; the ramp and the highway are quicker. A west gate that fed the ring
+before e3 needs the place's road to arrive elsewhere (or the ring the other way round) - the owner's call.
+**Bays beside the marked walkway** (slot 18 of the layout's west half: slot 17's) are no visitor's any more
+(`mall_park::beside_walk`): a car backing out of one waited for a walker on the walkway who waited for it, with the
+aisle's queue behind them (run 2: 8 "stuck" lines on aisle w2). The
+test `[npc][commute][mall]` holds it on an L of a road with a gate off each leg (each home takes its own leg's gate, though
+the other gate's turns are there). Tests: `[crossroads]` (the plan against a conflict model of the arms' order - no two
+greens that cross unless the highway's two ways in phase 0 with a left turn giving way, no walkers' green with traffic
+driving straight over them; ten minutes with a queue everywhere; both protected turns, also from the middle; the zebras'
+calls; keep-clear).
+
 **Files**: `assets/places/mall/` (mall.places, mall.roads, place.pkg, mall.col, mall.mesh, mall_in.mesh,
 mall_in.2.mesh, mall_far.mesh, mall.nav, mall.shelf, mall.navtiles), `assets/places/works_depot/depot.col` (marks
 added), `assets/world/home.roadnet`. The far model is the script's own `l2` (no `vibe_placepack --far`). Plans (top-down,

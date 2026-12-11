@@ -12,6 +12,8 @@
 #include "engine/resource.h"
 #include "engine/world_places.h"
 #include "engine/airfield.h"
+#include "engine/highway.h"
+#include "engine/works_depot.h"
 #include "engine/log.h"
 #include "npc/crossing.h"
 #include "npc/npc.h"
@@ -37,6 +39,16 @@ std::vector<place_marks::Mark> place_marks_read(const char* uri, glm::vec3 base)
     return place_marks::parse(text, base);
 }
 
+// THE FOURTH ARM of the shopping centre's crossroads on the south highway (2026-12-11, agent "mallx"): the road works
+// depot's road leaves the highway's east side where mall/main leaves its west side. Its marks (`access*`: the way out's
+// stop line and pole, the zebra and its heads, two corner poles) are in the DEPOT's sidecar, in its frame. None when the
+// depot's road is not there (VIBE_NO_WORKS_DEPOT) - the crossroads then runs as a T.
+std::vector<place_marks::Mark> depot_arm_marks() {
+    if (highway::road_line("works_depot/access") < 0) return {};
+    const glm::vec3 base = places::home().origin("works_depot", glm::vec3(works_depot::kOriginX, works_depot::kOriginY, works_depot::kOriginZ));
+    return place_marks_read("pkg:works_depot/depot.col", base);
+}
+
 namespace {
 struct CrossWorld { bool tried = false; float t_report = 0.0f; std::vector<glm::vec4> rects; };      // (rects: x, z, reach, index - a quick reject for crossing_at)
 CrossWorld& CW() { static CrossWorld c; return c; }
@@ -50,8 +62,14 @@ void crossings_setup() {
     if (std::getenv("VIBE_NO_CROSSINGS")) return;      // VIBE_NO_CROSSINGS=1: no crossing is controlled - nobody waits at a kerb, no car is held for a walker
     npc::Crossings& X = srv_world().crossings;
     const npc::TrafficCentre& centre = srv_world().centre;
-    auto junction_of = [&](const std::string& name) {
-        const std::string want = name == "main" ? "mall-main" : name == "west" ? "mall-west" : "";
+    // (the zebras at the shopping centre's lights: over its roads - the walkers go with the public road's green - and, at the
+    //  crossroads, over the highway's north arm - they go with the side roads' greens - and over the depot's arm)
+    auto junction_of = [&](const std::string& src, const std::string& name, uint32_t& walk) {
+        walk = npc::kCxWalkSide;
+        std::string want;
+        if (src == "mall") want = name == "main" ? "mall-main" : name == "west" ? "mall-west" : name == "main:north" ? "mall-main" : "";
+        else if (src == "works_depot" && name == "access") want = "mall-main";
+        if (name == "main:north") walk = npc::kCxWalkMain;
         if (want.empty()) return -1;
         for (size_t j = 0; j < centre.junctions().size(); ++j) if (centre.junctions()[j].name == want) return int(j);
         return -1;
@@ -60,17 +78,21 @@ void crossings_setup() {
     const Src srcs[] = {
         { "mall", "pkg:mall/mall.col", glm::vec3(0.0f) },
         { "airfield", "pkg:airfield/airfield.col", glm::vec3(airfield::kOriginX, airfield::kLevel, airfield::kOriginZ) },
+        { "works_depot", nullptr, glm::vec3(0.0f) },      // (depot_arm_marks: its arm of the crossroads)
     };
     for (const Src& s : srcs) {
         if (std::getenv("VIBE_NO_PLACE_PACKAGES") || place_package::hook_names(std::getenv("VIBE_NO_PLACE"), s.id)) continue;
-        const glm::vec3 base = places::home().origin(s.id, s.fallback);
-        if (base == glm::vec3(0.0f)) continue;
-        const std::vector<place_marks::Mark> marks = place_marks_read(s.uri, base);
+        std::vector<place_marks::Mark> marks;
+        if (s.uri) {
+            const glm::vec3 base = places::home().origin(s.id, s.fallback);
+            if (base == glm::vec3(0.0f)) continue;
+            marks = place_marks_read(s.uri, base);
+        } else marks = depot_arm_marks();
         for (const place_marks::Mark& m : marks) {
             if (m.kind != "crossing") continue;
             npc::CrossingDef d;
             d.name = m.name; d.c = m.p; d.walk = m.fwd(); d.across = m.a; d.width = m.b; d.refuge = m.refuge;
-            d.junction = junction_of(m.name);
+            d.junction = junction_of(s.id, m.name, d.walk_phases);
             // (its painted stop lines, where the place marks them under the crossing's name: the bus stop's)
             const glm::vec2 road(d.walk.y, -d.walk.x);
             for (const place_marks::Mark& l : marks) {
@@ -82,7 +104,7 @@ void crossings_setup() {
             const int i = X.add(d);
             W.rects.push_back(glm::vec4(d.c.x, d.c.z, 0.5f * (d.across + d.width) + 1.0f, float(i)));
             log::infof("[crossing] %s:%s at (%.1f, %.1f, %.1f): %.1f m over the road, %.1f m wide%s%s", s.id, d.name.c_str(), double(d.c.x), double(d.c.y), double(d.c.z), double(d.across), double(d.width),
-                       d.junction >= 0 ? ", with the junction's lights" : ", a zebra", d.refuge ? ", an island in its middle" : "");
+                       d.junction >= 0 ? (d.walk_phases == npc::kCxWalkMain ? ", with the junction's lights (walk with the side roads' green)" : ", with the junction's lights") : ", a zebra", d.refuge ? ", an island in its middle" : "");
         }
     }
     log::infof("[crossing] %d crossings", X.count());

@@ -85,6 +85,8 @@ bool Crossings::may_step(uint32_t id, glm::vec3 from, glm::vec3 to) {
 
 void Crossings::tick(float dt, VehicleSpace& V, TrafficCentre* centre) {
     std::vector<const VBox*> near;
+    struct Ped { bool seen = false; int on = 0; uint32_t call = 0; };
+    std::vector<Ped> peds;      // (per junction: its zebras together)
     for (size_t i = 0; i < c_.size(); ++i) {
         C& c = c_[i];
         const CrossingDef& d = c.d;
@@ -163,8 +165,12 @@ void Crossings::tick(float dt, VehicleSpace& V, TrafficCentre* centre) {
         bool allowed = true;
         if (d.junction >= 0 && centre && d.junction < int(centre->junctions().size())) {
             const TcJunction& J = centre->junctions()[size_t(d.junction)];
-            allowed = cx_walk_green(J.phase, J.stage);
-            centre->ped(d.junction, on, !c.waits.empty() || player_waits);
+            allowed = cx_walk_green(J.phase, J.stage, d.walk_phases);
+            // (told to the centre once for all of the junction's zebras, below: a crossroads has three)
+            if (peds.size() <= size_t(d.junction)) peds.resize(size_t(d.junction) + 1);
+            Ped& P = peds[size_t(d.junction)];
+            P.seen = true; P.on += on;
+            if ((!c.waits.empty() || player_waits) && !cx_walk_green(J.phase, 0, d.walk_phases)) P.call |= 1u << cx_walk_call(d.walk_phases);
         }
         c.signal_green = allowed;
         // ---- the decisions: per half on a refuge (approach 1 drives in half 0, approach 0 in half 1), else one for both ways
@@ -210,6 +216,9 @@ void Crossings::tick(float dt, VehicleSpace& V, TrafficCentre* centre) {
             if (B.down) V.put(box); else V.drop(key);
         }
     }
+    if (centre)
+        for (size_t j = 0; j < peds.size(); ++j)
+            if (peds[j].seen) centre->ped(int(j), peds[j].on, peds[j].call != 0, peds[j].call);
 }
 
 std::string Crossings::report(float seconds) {

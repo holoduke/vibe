@@ -2,6 +2,10 @@
 // and the controller on a small road. Also the marks of a place's sidecar (engine/place_marks.h).
 #include <catch2/catch_test_macros.hpp>
 
+#include <cmath>
+#include <string>
+#include <vector>
+
 #include "engine/place_marks.h"
 #include "npc/crossing.h"
 #include "npc/traffic_centre.h"
@@ -414,4 +418,199 @@ TEST_CASE("keep the box clear: a junction's way is held at green while the lane 
     W.put(npc::vs_box(npc::vs_key(VSys::Commute, 1), glm::vec3(-1.9f, 0.0f, 17.0f), 3.14159265f, 2.35f, 1.0f, 0.0f));
     run(E, W, 0.2f);
     REQUIRE_FALSE(E.keep_clear(0, 0));
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// THE CROSSROADS (2026-12-11, agent "mallx": the shopping centre's main road and the road works depot's road leave the
+// south highway at one point; npc/crossing.h cx_plan, places/signals.cpp). The main road along z through (0, 0): the near
+// way drives +z (from the north; the first side road, west, on its right), the far way -z; the first side road's way out
+// drives +x, the second's (east) -x.
+namespace {
+TrafficCentre crossroads() {
+    TrafficCentre C;
+    TcJunction J; J.name = "cross"; J.centre = glm::vec2(0.0f); J.box_r = 14.0f;
+    TcApproach n; n.name = "near"; n.stop = glm::vec2(-1.9f, -20.0f); n.dir = glm::vec2(0.0f, 1.0f); n.keep_clear = true;
+    TcApproach f; f.name = "far"; f.stop = glm::vec2(1.9f, 20.0f); f.dir = glm::vec2(0.0f, -1.0f); f.keep_clear = true;
+    TcApproach w; w.name = "out west"; w.stop = glm::vec2(-20.0f, 2.0f); w.dir = glm::vec2(1.0f, 0.0f); w.half = 1.6f;
+    TcApproach e; e.name = "out east"; e.stop = glm::vec2(20.0f, -1.5f); e.dir = glm::vec2(-1.0f, 0.0f); e.half = 1.4f;
+    J.app = { n, f, w, e };
+    J.n_phase = npc::cx_plan(J.app);
+    C.add(J);
+    return C;
+}
+// THE CONFLICTS, from the arms' order round the middle (no geometry beyond it): arm k (0 north, 1 south, 2 west, 3 east)
+// at the angle of its way out of the middle (x east, z south); traffic drives on the right, so a lane INTO the middle
+// lies on the arm's side at angle - d and the lane out of it at angle + d. A movement is a chord from where it comes
+// in to where it goes out; two cross when their ends interleave round the circle, and meet when they go out by one arm.
+// A zebra over arm k is the chord over both its lanes (wider than d): what comes in or goes out by that arm crosses it.
+constexpr float kArm[4] = { -90.0f, 90.0f, 180.0f, 0.0f };
+float wrap360(float a) { a = std::fmod(a, 360.0f); return a < 0.0f ? a + 360.0f : a; }
+bool between(float a, float b, float x) { a = wrap360(a); b = wrap360(b); x = wrap360(x); return a < b ? (x > a && x < b) : (x > a || x < b); }
+bool chords_cross(float a, float b, float c, float d) { return between(a, b, c) != between(a, b, d); }
+struct Move { int from, to; };
+float m_in(const Move& m) { return kArm[m.from] - 8.0f; }
+float m_out(const Move& m) { return kArm[m.to] + 8.0f; }
+bool moves_conflict(const Move& p, const Move& q) {
+    if (p.from == q.from) return false;                              // (one lane: they follow each other)
+    if (p.to == q.to) return true;                                   // (they go out by one lane: they merge)
+    return chords_cross(m_in(p), m_out(p), m_in(q), m_out(q));
+}
+bool zebra_crossed(int arm, const Move& m) { return chords_cross(kArm[arm] - 20.0f, kArm[arm] + 20.0f, m_in(m), m_out(m)); }
+// The turn: -90 right, +90 left, 180 straight on
+float turn_of(const Move& m) { float t = wrap360(kArm[m.to] - kArm[m.from]); return t > 180.0f ? t - 360.0f : t; }
+// What may be green together: everything that does not conflict, and where two meet, the main road's ways in its own
+// phase with one of them turning left (it gives way: the commuters' lanes `minor`, npc_world.cpp mouth). A zebra's walkers
+// with the movements that cross it only if those turn (a car turning in gives way to who is on the zebra).
+std::string plan_fault(const TrafficCentre& C, int phase) {
+    std::vector<Move> green;
+    for (int a = 0; a < 4; ++a)
+        if (TrafficCentre::green_in(C.junctions()[0].app[size_t(a)], phase))
+            for (int to = 0; to < 4; ++to) if (to != a) green.push_back({ a, to });
+    for (size_t i = 0; i < green.size(); ++i)
+        for (size_t j = i + 1; j < green.size(); ++j) {
+            const Move& p = green[i]; const Move& q = green[j];
+            if (!moves_conflict(p, q)) continue;
+            const bool main_pair = p.from <= 1 && q.from <= 1;
+            const bool a_left_yields = std::abs(turn_of(p) - 90.0f) < 1.0f || std::abs(turn_of(q) - 90.0f) < 1.0f;
+            if (main_pair && phase == npc::kPhMain && a_left_yields) continue;
+            return "phase " + std::to_string(phase) + ": " + std::to_string(p.from) + "->" + std::to_string(p.to) + " meets " + std::to_string(q.from) + "->" + std::to_string(q.to);
+        }
+    // the zebras: over the west and the east road (the side roads' walk: with phase 0), over the main road's north arm
+    // (the main road's walk: with the side roads' phases)
+    struct Z { int arm; uint32_t walk; };
+    for (const Z& z : { Z{ 2, npc::kCxWalkSide }, Z{ 3, npc::kCxWalkSide }, Z{ 0, npc::kCxWalkMain } }) {
+        if (!npc::cx_walk_green(phase, 0, z.walk)) continue;
+        for (const Move& m : green)
+            if (zebra_crossed(z.arm, m) && std::abs(std::abs(turn_of(m)) - 90.0f) > 1.0f)
+                return "phase " + std::to_string(phase) + ": the walkers over arm " + std::to_string(z.arm) + " have green with " + std::to_string(m.from) + "->" + std::to_string(m.to) + " driving straight over them";
+    }
+    return "";
+}
+npc::VBox at_stop(uint32_t i, const TcApproach& A, float back, float v) {
+    const glm::vec2 p = A.stop - A.dir * back;
+    return npc::vs_box(npc::vs_key(VSys::Commute, i), glm::vec3(p.x, 0.0f, p.y), std::atan2(A.dir.x, -A.dir.y), 2.35f, 1.0f, v);
+}
+}  // namespace
+
+TEST_CASE("the crossroads' plan: no two greens that cross, the walkers' green only with traffic that turns and gives way", "[crossing][traffic_centre][crossroads]") {
+    // (the model first: it knows a conflict when it sees one)
+    REQUIRE(moves_conflict({ 0, 1 }, { 2, 3 }));                     // north-south straight on, west-east straight on
+    REQUIRE(moves_conflict({ 0, 1 }, { 1, 2 }));                     // the far way's left turn across the near way
+    REQUIRE_FALSE(moves_conflict({ 0, 3 }, { 1, 2 }));               // the two left turns pass each other
+    REQUIRE_FALSE(moves_conflict({ 0, 2 }, { 1, 3 }));               // the two right turns
+    REQUIRE(moves_conflict({ 2, 0 }, { 3, 2 }));                     // a side road's left turn out, the other side road straight on
+    REQUIRE_FALSE(moves_conflict({ 2, 0 }, { 3, 1 }));               // (their two left turns out pass each other)
+    REQUIRE(turn_of({ 0, 2 }) == -90.0f); REQUIRE(turn_of({ 0, 3 }) == 90.0f); REQUIRE(turn_of({ 2, 1 }) == -90.0f);
+    REQUIRE(zebra_crossed(0, { 2, 0 })); REQUIRE(zebra_crossed(0, { 1, 0 })); REQUIRE_FALSE(zebra_crossed(0, { 1, 2 }));
+    // the plan
+    TrafficCentre C = crossroads();
+    REQUIRE(C.junctions()[0].n_phase == 5);
+    for (int p = 0; p < 5; ++p) { INFO(plan_fault(C, p)); REQUIRE(plan_fault(C, p).empty()); }
+    // every way has a green, each side road and each protected turn its own
+    for (int a = 0; a < 4; ++a) { bool any = false; for (int p = 0; p < 5; ++p) any = any || TrafficCentre::green_in(C.junctions()[0].app[size_t(a)], p); REQUIRE(any); }
+    REQUIRE(C.junctions()[0].app[0].turn == npc::kPhTurn2);
+    REQUIRE(C.junctions()[0].app[1].turn == npc::kPhTurn);
+    // ... and a T keeps its three
+    std::vector<TcApproach> t(3);
+    REQUIRE(npc::cx_plan(t) == 3);
+    REQUIRE(t[0].turn == -1); REQUIRE(t[1].turn == npc::kPhTurn); REQUIRE(t[2].phase == npc::kPhSide);
+}
+
+TEST_CASE("the crossroads runs: every way and every zebra gets its green, and what moves at once never crosses", "[crossing][traffic_centre][crossroads]") {
+    TrafficCentre C = crossroads();
+    const std::vector<TcApproach> A = C.junctions()[0].app;
+    VehicleSpace V;
+    // a queue on every approach, standing; the walkers: one waits at the north zebra (the main road's walk) all along
+    for (int a = 0; a < 4; ++a) for (int k = 0; k < 3; ++k) V.put(at_stop(uint32_t(10 * a + k), A[size_t(a)], 3.0f + 7.0f * float(k), 0.0f));
+    int green_s[4] = { 0, 0, 0, 0 }; bool north_walk = false;
+    std::string fault;
+    for (float t = 0.0f; t < 600.0f; t += 0.1f) {
+        const npc::TcJunction& J = C.junctions()[0];
+        C.ped(0, 0, !npc::cx_walk_green(J.phase, J.stage, npc::kCxWalkMain), 1u << npc::cx_walk_call(npc::kCxWalkMain));
+        C.tick(0.1f, V);
+        // what may move now (green or amber) must be a phase's green
+        std::vector<Move> moving;
+        for (int a = 0; a < 4; ++a) if (C.light(0, a) != 2) { for (int to = 0; to < 4; ++to) if (to != a) moving.push_back({ a, to }); if (C.light(0, a) == 0) ++green_s[a]; }
+        for (size_t i = 0; i < moving.size() && fault.empty(); ++i)
+            for (size_t j = i + 1; j < moving.size(); ++j)
+                if (moves_conflict(moving[i], moving[j]) && !(moving[i].from <= 1 && moving[j].from <= 1 && J.phase == npc::kPhMain)) { fault = "at " + std::to_string(t) + " s: " + std::to_string(moving[i].from) + " and " + std::to_string(moving[j].from) + " both move"; break; }
+        north_walk = north_walk || npc::cx_walk_green(J.phase, J.stage, npc::kCxWalkMain);
+    }
+    INFO(fault);
+    REQUIRE(fault.empty());
+    for (int a = 0; a < 4; ++a) { INFO("approach " << a); REQUIRE(green_s[a] > 10 * 10); }      // (more than 10 s of green in 10 minutes, each)
+    REQUIRE(north_walk);
+}
+
+TEST_CASE("the crossroads' protected turns: whose lane stands at green gets its own phase - the right one", "[crossing][traffic_centre][crossroads]") {
+    for (int who : { 0, 1 }) {
+        TrafficCentre C = crossroads();
+        const std::vector<TcApproach> A = C.junctions()[0].app;
+        VehicleSpace V;
+        V.put(at_stop(1, A[size_t(who)], 4.0f, 0.0f));                     // stands at its line at green (waits to turn across)
+        V.put(at_stop(2, A[size_t(1 - who)], 40.0f, 12.0f));               // the oncoming stream
+        run(C, V, 6.0f + 3.0f + 2.0f + 1.5f);
+        INFO("the " << (who == 0 ? "near" : "far") << " way stands");
+        REQUIRE(C.junctions()[0].phase == (who == 0 ? npc::kPhTurn2 : npc::kPhTurn));
+        REQUIRE(C.light(0, who) == 0);
+        REQUIRE(C.light(0, 1 - who) == 2);
+    }
+    // somebody standing IN the middle, turning: his own way's turn is called (not the oncoming one's)
+    for (int who : { 0, 1 }) {
+        TrafficCentre C = crossroads();
+        const std::vector<TcApproach> A = C.junctions()[0].app;
+        VehicleSpace V;
+        const glm::vec2 d = A[size_t(who)].dir, left(d.y, -d.x);
+        const glm::vec2 f = glm::normalize(d + left);                     // (half way round his left turn)
+        V.put(npc::vs_box(npc::vs_key(VSys::Commute, 1), glm::vec3(2.0f * f.x, 0.0f, 2.0f * f.y), std::atan2(f.x, -f.y), 2.35f, 1.0f, 0.0f));
+        V.put(at_stop(2, A[size_t(1 - who)], 40.0f, 12.0f));
+        run(C, V, 6.0f + 3.0f + 2.0f + 1.5f);
+        INFO("a turner of the " << (who == 0 ? "near" : "far") << " way in the middle");
+        REQUIRE(C.junctions()[0].phase == (who == 0 ? npc::kPhTurn2 : npc::kPhTurn));
+    }
+}
+
+TEST_CASE("the crossroads' zebras: over the main road walk with the side roads, a walker there calls a side road's phase; all its zebras tell the centre together", "[crossing][traffic_centre][crossroads]") {
+    REQUIRE(npc::cx_walk_green(npc::kPhSide, 0, npc::kCxWalkMain));
+    REQUIRE(npc::cx_walk_green(npc::kPhSide2, 0, npc::kCxWalkMain));
+    REQUIRE_FALSE(npc::cx_walk_green(npc::kPhMain, 0, npc::kCxWalkMain));
+    REQUIRE_FALSE(npc::cx_walk_green(npc::kPhTurn2, 0, npc::kCxWalkMain));
+    REQUIRE_FALSE(npc::cx_walk_green(npc::kPhSide, 1, npc::kCxWalkMain));      // (its amber)
+    REQUIRE(npc::cx_walk_call(npc::kCxWalkMain) == npc::kPhSide);
+    REQUIRE(npc::cx_walk_call(npc::kCxWalkSide) == npc::kPhMain);
+    // two zebras of one junction: one with somebody on it, the other with somebody waiting - the centre hears both
+    TrafficCentre C = crossroads();
+    npc::CrossingDef side = zebra(11.0f); side.junction = 0;                                    // over a side road (at x 0)
+    npc::CrossingDef main = zebra(10.0f); main.junction = 0; main.walk_phases = npc::kCxWalkMain; main.c = glm::vec3(0.0f, 0.0f, 60.0f);
+    Crossings X; X.add(side); X.add(main);
+    VehicleSpace V;
+    V.put(person(7, 0.0f, 0.0f));                                                               // on the side road's zebra
+    const glm::vec3 kerb(-5.4f, 0.0f, 60.0f), off(-4.5f, 0.0f, 60.0f);
+    X.tick(0.1f, V, &C); REQUIRE_FALSE(X.may_step(1, kerb, off)); X.tick(0.1f, V, &C);     // (phase 0: the main road's walk is red)
+    REQUIRE(C.junctions()[0].walkers == 1);
+    REQUIRE(C.junctions()[0].ped_wait);
+    REQUIRE(C.junctions()[0].ped_call == (1u << npc::kPhSide));
+    // the call brings a side road's phase (nobody else waits), and he goes
+    V.drop(npc::vs_key(VSys::People, 7));
+    bool went = false;
+    for (float t = 0.0f; t < 40.0f && !went; t += 0.1f) { C.tick(0.1f, V); X.tick(0.1f, V, &C); went = X.may_step(1, kerb, off); }
+    REQUIRE(went);
+    REQUIRE(npc::cx_walk_green(C.junctions()[0].phase, C.junctions()[0].stage, npc::kCxWalkMain));
+}
+
+TEST_CASE("the crossroads keeps its box clear: a main-road way is held at green while its exit is full, the other is not", "[crossing][traffic_centre][crossroads]") {
+    TrafficCentre C = crossroads();
+    const std::vector<TcApproach> A = C.junctions()[0].app;
+    VehicleSpace V;
+    V.put(npc::vs_box(npc::vs_key(VSys::Commute, 1), glm::vec3(-1.9f, 0.0f, 17.0f), 3.14159265f, 2.35f, 1.0f, 0.0f));      // stands just past the box, south: the near way's exit
+    V.put(at_stop(2, A[0], 40.0f, 10.0f));                                                                                    // the near way comes up, can stop
+    V.put(at_stop(3, A[1], 40.0f, 10.0f));                                                                                    // the far way too
+    run(C, V, 1.0f);
+    REQUIRE(C.light(0, 0) == 0); REQUIRE(C.light(0, 1) == 0);
+    REQUIRE(C.keep_clear(0, 0));
+    REQUIRE_FALSE(C.keep_clear(0, 1));
+    REQUIRE_FALSE(C.keep_clear(0, 2)); REQUIRE_FALSE(C.keep_clear(0, 3));      // (the side roads' ways out: their own phases, never held for it)
+    V.put(npc::vs_box(npc::vs_key(VSys::Commute, 1), glm::vec3(-1.9f, 0.0f, 45.0f), 3.14159265f, 2.35f, 1.0f, 9.0f));      // it drove on
+    run(C, V, 0.3f);
+    REQUIRE_FALSE(C.keep_clear(0, 0));
 }

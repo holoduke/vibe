@@ -3524,6 +3524,12 @@ bool Commute::route(const std::string& through, std::vector<glm::vec4>& pts) con
     Car probe; probe.home = 0; probe.factor = 1.0f;
     if (through == "tower" && b0 >= 0) P = w.path_to_bay(probe, b0);
     else if (through == "home" && b0 >= 0) P = w.path_home(probe, b0);
+    else if (through.rfind("from:", 0) == 0 && b0 >= 0) {      // ("from:<home>": that home's commuter to the first bay - which way he is sent)
+        probe.home = -1;
+        for (size_t h = 0; h < w.setup.homes.size(); ++h) if (w.setup.homes[h].name == through.substr(5)) probe.home = int(h);
+        if (probe.home < 0) return false;
+        P = w.path_to_bay(probe, b0);
+    }
     else {
         int li = -1;
         for (size_t l = 0; l < w.lanes.size(); ++l) if (w.lanes[l].name == through) li = int(l);

@@ -70,7 +70,10 @@ struct TcJunction {
     int   box = 0;             // vehicles in the middle
     float box_stand = 0.0f;    // seconds somebody has stood in the middle at green
     int   walkers = 0;         // people on the junction's zebras (npc/crossing.h tells it: TrafficCentre::ped) - the all-red waits for them
-    bool  ped_wait = false;    // ... and somebody waits at one for the walkers' green (it comes with phase 0)
+    bool  ped_wait = false;    // ... and somebody waits at one for the walkers' green
+    uint32_t ped_call = 0;     // ... the phases they call (a bit a phase: a zebra over a side road calls phase 0, one over the main road a side road's)
+    glm::vec2 box_dir{0.0f};   // (measured) the way the vehicle that stands in the middle faces (its turn's phase is called: tick)
+    std::vector<float> waited; // (measured) seconds each phase has had somebody waiting for it without green (TrafficCentre::kAge)
     int   n_green = 0, n_siren = 0, n_box = 0, n_long = 0;      // since the last report: greens given, measures taken
     const char* why = "start";
 };
@@ -188,10 +191,11 @@ class TcPassages {
 
 class TrafficCentre {
    public:
-    static constexpr float kMinGreen = 6.0f, kMaxGreen = 50.0f, kAmber = 3.0f, kAllRed = 2.0f, kBoxWait = 15.0f, kGap = 2.5f, kTurnCall = 4.0f, kTurnGreen = 12.0f;
+    static constexpr float kMinGreen = 6.0f, kMaxGreen = 50.0f, kAmber = 3.0f, kAllRed = 2.0f, kBoxWait = 15.0f, kGap = 2.5f, kTurnCall = 4.0f, kTurnGreen = 12.0f, kAge = 10.0f;
     static bool green_in(const TcApproach& A, int phase) { return A.phase == phase || (phase >= 0 && phase < 32 && (A.also >> phase & 1u)); }
-    // The crossings' word (npc/crossing.h): how many walk on junction j's zebras now, and whether somebody waits at one.
-    void ped(int j, int on, bool waiting) { if (j >= 0 && j < int(j_.size())) { j_[size_t(j)].walkers = on; j_[size_t(j)].ped_wait = waiting; } }
+    // The crossings' word (npc/crossing.h): how many walk on junction j's zebras now, whether somebody waits at one for
+    // a green he does not have, and which phases those who wait call (a bit a phase; 1: the main road's, phase 0).
+    void ped(int j, int on, bool waiting, uint32_t call = 1u) { if (j >= 0 && j < int(j_.size())) { j_[size_t(j)].walkers = on; j_[size_t(j)].ped_wait = waiting; j_[size_t(j)].ped_call = waiting ? call : 0u; } }
     int  add(TcJunction j) { j_.push_back(std::move(j)); return int(j_.size()) - 1; }
     void tick(float dt, const VehicleSpace& V);
     // 0 green, 1 amber, 2 red

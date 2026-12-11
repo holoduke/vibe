@@ -19,7 +19,9 @@
 //               rule: nobody walks through a vehicle), the bars behind it stay down.
 //   SIRENS      a siren coming: no bar, nobody steps off.
 //   SIGNALS     a crossing at a junction with lights (junction >= 0) lets walkers step off on their green only
-//               (cx_walk_green: with the main road's phase); cars turning over it give way to who is on it.
+//               (cx_walk_green: over a side road with the main road's phase, over the main road with the side
+//               roads'); cars turning over it give way to who is on it. All the zebras of one junction tell the
+//               centre together (TrafficCentre::ped, once a step): how many walk, which phase the waiting call.
 //   REFUGES     a crossing with an island in its middle (`mark crossing .. refuge`, 2026-12-10) is TWO HALVES: each
 //               carriageway has its own walkers, its own gap and yield decision and its own fairness (CxFair per
 //               half). Who steps off the kerb asks for the half before him only, crosses it and may wait on the island
@@ -28,6 +30,8 @@
 // The decisions are the plain functions below (tests/test_crossing.cpp); Crossings::tick measures and applies them.
 #pragma once
 #include <glm/glm.hpp>
+
+#include "npc/traffic_centre.h"
 
 #include <algorithm>
 #include <cmath>
@@ -38,7 +42,6 @@
 namespace vibe::npc {
 
 class VehicleSpace;
-class TrafficCentre;
 
 constexpr float kCxBrake = 3.2f;       // m/s2: what a driver brakes with for somebody at a zebra (comfortably hard)
 constexpr float kCxReact = 0.7f;       // s before he brakes
@@ -99,10 +102,37 @@ struct CxFair {
 // THE SIGNAL PHASES of a junction with a side road, as the centre runs them (traffic_centre.h): phase 0 the main
 // road both ways (the walkers over the side road go with it), 1 the protected turn into the side road (the
 // approach whose turn crosses the oncoming lane goes alone), 2 the side road out. stage: 0 green, 1 amber, 2 all red.
-constexpr int kPhMain = 0, kPhTurn = 1, kPhSide = 2;
-// The walkers' light over the side road: green (true) with the main road's green only - not in its amber (the
-// clearance: who is on the zebra walks on, the centre's all-red waits for him), not in the turn's or the side's.
-inline bool cx_walk_green(int phase, int stage) { return phase == kPhMain && stage == 0; }
+// A CROSSROADS (2026-12-11, agent "mallx": the shopping centre's main road and the road works depot's road leave the
+// south highway at one point) has two more: 3 the protected turn of the other main-road way (across the first), 4 the
+// second side road out. Each side road goes ALONE (their turns would cross); each protected turn goes alone.
+//   phase  green for                                  the walkers' green
+//   0      the main road both ways (turns in yield)   over both side roads (a car turning in gives way to them)
+//   1      the far way alone (its turn across)         -
+//   2      side road 1 out                            over the main road's arm on the side the side roads turn onto
+//   3      the near way alone (its turn across)        -
+//   4      side road 2 out                            as 2
+constexpr int kPhMain = 0, kPhTurn = 1, kPhSide = 2, kPhTurn2 = 3, kPhSide2 = 4;
+// Which phases a zebra's walkers have green in: over a side road with the main road's (phase 0); over the main road's
+// arm with the side roads' way out (2 and 4: of the side roads' turns only the one onto that arm crosses it, and gives way).
+constexpr uint32_t kCxWalkSide = 1u << kPhMain, kCxWalkMain = (1u << kPhSide) | (1u << kPhSide2);
+// The walkers' light: green (true) in one of its phases' green only - not in the amber (the clearance: who is on the
+// zebra walks on, the centre's all-red waits for him), not in a phase whose traffic drives over the zebra.
+inline bool cx_walk_green(int phase, int stage, uint32_t walk = kCxWalkSide) { return stage == 0 && phase >= 0 && phase < 32 && (walk >> phase & 1u); }
+// The phase a walker waiting at that zebra calls when the junction is in none of its phases: its first.
+inline int cx_walk_call(uint32_t walk) { for (int p = 0; p < 32; ++p) if (walk >> p & 1u) return p; return kPhMain; }
+// THE PLAN, given to a junction's approaches in this order: 0 the main road's NEAR way (the side road on its right), 1 its
+// FAR way (its turn into the side road crosses the near way), 2 the side road's way out, 3 (a crossroads) the other side
+// road's way out (the near way's turn into it crosses the far way). Sets each approach's phase, the phases it also has
+// green in and its protected turn; returns the number of phases. (signals.cpp; the plan's test: tests/test_crossing.cpp)
+inline int cx_plan(std::vector<TcApproach>& app) {
+    if (app.size() < 3) return 1;
+    const bool cross = app.size() >= 4;
+    app[0].phase = kPhMain; app[0].also = cross ? 1u << kPhTurn2 : 0u; app[0].turn = cross ? kPhTurn2 : -1;
+    app[1].phase = kPhMain; app[1].also = 1u << kPhTurn;               app[1].turn = kPhTurn;
+    app[2].phase = kPhSide; app[2].also = 0u;                          app[2].turn = -1;
+    if (cross) { app[3].phase = kPhSide2; app[3].also = 0u; app[3].turn = -1; }
+    return cross ? 5 : 3;
+}
 
 // ---------------------------------------------------------------------------------------------------------
 struct CrossingDef {
@@ -113,6 +143,7 @@ struct CrossingDef {
     float width = 3.0f;            // of the zebra, along the road
     float line[2] = { -1.0f, -1.0f };      // the stop line of each approach, metres from the middle along the road (< 0: width / 2 + 1.2)
     int   junction = -1;           // the centre's junction whose lights it obeys, -1: a plain zebra
+    uint32_t walk_phases = kCxWalkSide;    // ... and the phases its walkers have green in (kCxWalkSide / kCxWalkMain)
     bool  refuge = false;          // an island in its middle: each half is a crossing of its own
 };
 

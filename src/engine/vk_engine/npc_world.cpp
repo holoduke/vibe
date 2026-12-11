@@ -557,7 +557,7 @@ npc::CommuteSetup commute_setup(float wl, bool with_station, bool with_shore) {
                 // SHORESIDE, A THIRD HOME (the owner: "also from the other side (direction residential town)"): some of the
                 // commuters live in the quarter 900 m down the south highway. They leave by its road (a lane each way, the turns
                 // at its mouth give way - no lights there) for the tower, or north for the shopping centre, which they enter by
-                // the east road. Home is the road's end at the quarter's gate. VIBE_NO_SHORE_COMMUTE=1: nobody lives there.
+                // its main road at the crossroads (a left turn across the southbound lane - its protected turn: signals.cpp). Home is the road's end at the quarter's gate. VIBE_NO_SHORE_COMMUTE=1: nobody lives there.
                 if (with_shore && !std::getenv("VIBE_NO_SHORE_COMMUTE") && !std::getenv("VIBE_NO_SHORESIDE") && highway::shoreside_road_line() >= 0) {
                     const std::vector<glm::vec3>& SR = highway::line_points(highway::shoreside_road_line());      // (from the highway to the gate)
                     if (SR.size() >= 12) {

@@ -26,7 +26,7 @@ void TrafficCentre::measure(TcJunction& J, const VehicleSpace& V, float dt) {
     near.clear();
     V.around(J.centre, J.box_r + 8.0f, near);
     for (const VBox* b : near)
-        if (is_vehicle(*b) && !(b->flags & kVsParked) && glm::distance(b->c, J.centre) < J.box_r) { ++J.box; if (glm::length(b->vel) < 1.0f) box_stands = true; }
+        if (is_vehicle(*b) && !(b->flags & kVsParked) && glm::distance(b->c, J.centre) < J.box_r) { ++J.box; if (glm::length(b->vel) < 1.0f) { box_stands = true; J.box_dir = b->fwd(); } }
     J.box_stand = (box_stands && J.stage == 0) ? J.box_stand + dt : 0.0f;
     for (TcApproach& A : J.app) {
         const glm::vec2 right(-A.dir.y, A.dir.x);
@@ -82,7 +82,13 @@ void TrafficCentre::tick(float dt, const VehicleSpace& V) {
         int siren = -1;
         bool cur_present = false;
         int turn_call = -1;
-        for (const TcApproach& A : J.app) {
+        // (who stands in the middle waits to turn across the way he meets: his own way's turn is called - the approach with a
+        //  turn whose way he faces most. A T junction has one such approach; a crossroads two, and the wrong one would give
+        //  the oncoming stream he waits for its green alone - 2026-12-11)
+        int box_turner = -1;
+        { float best = -2.0f; for (size_t a = 0; a < J.app.size(); ++a) { const TcApproach& A = J.app[a]; if (A.turn < 0) continue; const float d = glm::dot(J.box_dir, A.dir); if (d > best) { best = d; box_turner = int(a); } } }
+        for (size_t a = 0; a < J.app.size(); ++a) {
+            const TcApproach& A = J.app[a];
             if (A.phase < 0 || A.phase >= J.n_phase) continue;
             const bool g = green_in(A, J.phase);
             if (!g) queue[size_t(A.phase)] += A.queued + ((A.present && A.queued == 0) ? 1 : 0);
@@ -90,12 +96,18 @@ void TrafficCentre::tick(float dt, const VehicleSpace& V) {
             if (g && A.present) cur_present = true;
             // (THE PROTECTED TURN: its lane stands at green - somebody at its head waits to turn across the oncoming traffic -
             //  or he stands in the middle: its own phase is called, in which the oncoming way has red)
-            if (g && J.stage == 0 && A.turn >= 0 && A.turn < J.n_phase && A.turn != J.phase && (A.blocked > kTurnCall || J.box_stand > kTurnCall)) { queue[size_t(A.turn)] += std::max(A.queued, 1); turn_call = A.turn; }
+            if (g && J.stage == 0 && A.turn >= 0 && A.turn < J.n_phase && A.turn != J.phase && (A.blocked > kTurnCall || (J.box_stand > kTurnCall && int(a) == box_turner))) { queue[size_t(A.turn)] += std::max(A.queued, 1); turn_call = A.turn; }
         }
-        if (J.ped_wait && J.phase != 0) queue[0] += 1;      // (the walkers' green comes with phase 0)
-        int other = -1;      // the stream that waits with the longest queue
+        // (the walkers' green: a zebra over a side road comes with phase 0, one over the main road with a side road's)
+        for (int p = 0; p < J.n_phase && p < 32; ++p) if ((J.ped_call >> p & 1u) && p != J.phase) queue[size_t(p)] += 1;
+        // the stream that waits with the longest queue - and a vehicle more for every kAge seconds it has waited (2026-12-11: at
+        // the crossroads a walker's call kept one side road's queue a car longer than the other's, and the other never won)
+        J.waited.resize(size_t(std::max(J.n_phase, 1)), 0.0f);
+        for (int p = 0; p < J.n_phase; ++p) J.waited[size_t(p)] = (p != J.phase && queue[size_t(p)] > 0) ? J.waited[size_t(p)] + dt : 0.0f;
+        auto score = [&](int p) { return float(queue[size_t(p)]) + J.waited[size_t(p)] / kAge; };
+        int other = -1;
         for (int p = 0; p < J.n_phase; ++p)
-            if (p != J.phase && queue[size_t(p)] > 0 && (other < 0 || queue[size_t(p)] > queue[size_t(other)])) other = p;
+            if (p != J.phase && queue[size_t(p)] > 0 && (other < 0 || score(p) > score(other))) other = p;
         if (J.stage == 0) {
             J.gap = cur_present ? 0.0f : J.gap + dt;
             int to = -1; const char* why = "";
