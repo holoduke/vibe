@@ -5,6 +5,8 @@
 
 #include "engine/bridge_deck.h"
 #include "engine/soil_tracks.h"
+#include "engine/ramp_gore.h"
+#include "engine/road_walk.h"
 
 #include <glm/glm.hpp>
 
@@ -322,4 +324,53 @@ TEST_CASE("tyre tracks in the world: a wheel on a hard road claims no tile", "[r
     int kept = 0;
     for (const auto& t : lap) kept += Q.find(t.first, t.second) >= 0 ? 1 : 0;
     REQUIRE(kept < int(lap.size()));
+}
+
+// THE GORES (engine/ramp_gore.h): a ramp that parts from a straight road - its edge on the road's at first, then away
+// at 1 in 12 - is paved between the two while they are within kGoreW, and gets a nose where they part further.
+TEST_CASE("a ramp's gore is paved while it is narrow, and ends in a nose", "[roads][gore]") {
+    std::vector<glm::vec2> road, ramp;
+    for (float x = -100.0f; x <= 200.0f; x += 4.0f) road.push_back(glm::vec2(x, 0.0f));
+    // the ramp: beside the road's edge (centre 7.8 m out: its 2.3 m half width on the road's 5.5), then turning away
+    for (float x = 0.0f; x <= 120.0f; x += 2.0f) ramp.push_back(glm::vec2(x, 7.8f + (x > 20.0f ? (x - 20.0f) / 12.0f : 0.0f)));
+    const std::vector<ramp_gore::Other> others{ { &road, 5.5f, 7 } };
+    const std::vector<ramp_gore::Gore> g = ramp_gore::find(ramp, 2.3f, others);
+    REQUIRE(g.size() == 1);
+    CHECK(g[0].nose_at == 1);
+    // from where the gap opens (x 21) to where it is 3 m wide (x 56)
+    CHECK(g[0].st.front().a.x < 23.0f);
+    CHECK(g[0].st.back().a.x == Catch::Approx(56.0f).margin(1.5f));
+    for (const ramp_gore::Station& s : g[0].st) {
+        CHECK(s.other == 7);
+        CHECK(s.gap <= ramp_gore::kGoreW);
+        CHECK(std::abs(s.b.y - 5.5f) < 0.01f);              // (on the road's edge)
+        CHECK(std::abs(s.a.y - s.b.y - s.gap) < 0.05f);     // (the ramp's edge across from it)
+    }
+}
+
+// THE PAVEMENTS (engine/road_walk.h): both kerbs of a straight side road off a straight main road - round the mouth's
+// corners onto the main road's edge, along the side road kKerbIn inside its asphalt, dropped at the crossing only.
+TEST_CASE("a side road's pavements go round its mouth's corners and drop at the crossing", "[roads][walk]") {
+    road_walk::Mouth M;
+    M.on = true; M.j = glm::vec2(0.0f); M.w = glm::vec2(0.0f, 1.0f); M.half = 3.0f; M.main_half = 5.5f; M.r = 4.0f;
+    std::vector<glm::vec2> road;
+    for (float z = 7.0f; z <= 70.0f; z += 4.0f) road.push_back(glm::vec2(0.0f, z));
+    const std::vector<road_walk::Kerb> K = road_walk::kerbs(road, 3.0f, M);
+    REQUIRE(K.size() == 2);
+    for (const road_walk::Kerb& k : K) {
+        // it begins on the main road's edge, 6 m out from the corner
+        CHECK(k.p.front().y == Catch::Approx(5.5f - road_walk::kKerbIn));
+        CHECK(std::abs(k.p.front().x) == Catch::Approx(3.0f + 4.0f + road_walk::kRunOn));
+        // it ends a metre short of the road's end, 20 cm inside its asphalt
+        CHECK(k.p.back().y == Catch::Approx(66.0f).margin(1.01f));
+        CHECK(std::abs(k.p.back().x) == Catch::Approx(3.0f - road_walk::kKerbIn));
+        // nothing of it on the side road's asphalt or the main road's, and the kerb whole except at the crossing
+        float dropped_from = 1e9f, dropped_to = -1e9f;
+        for (size_t i = 0; i < k.p.size(); ++i) {
+            CHECK((std::abs(k.p[i].x) >= 3.0f - road_walk::kKerbIn - 0.01f || k.p[i].y <= 5.5f));
+            if (k.drop[i] > 0.99f) { dropped_from = std::min(dropped_from, k.p[i].y); dropped_to = std::max(dropped_to, k.p[i].y); }
+        }
+        CHECK(dropped_from >= 9.5f + road_walk::kCrossU - 0.5f * road_walk::kDropLen - 0.01f);
+        CHECK(dropped_to <= 9.5f + road_walk::kCrossU + 0.5f * road_walk::kDropLen + 0.01f);
+    }
 }

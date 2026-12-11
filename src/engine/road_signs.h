@@ -80,7 +80,7 @@ struct Sign {
 };
 
 // ---------------------------------------------------------------- the level's rules (a file)
-struct RoadRule  { std::string name; int speed = 0; int mouth = 2; float bends = 0.0f; };      // mouth: 0 nothing, 1 stop, 2 give way; bends: > 0 a radius, < 0 `auto` (by the limit: find_bends), 0 none
+struct RoadRule  { std::string name; int speed = 0; int mouth = 2; float bends = 0.0f; float walk = 0.0f; };      // walk: a pavement each side that wide (m; 0 none - engine/road_walk.h, places/road_walks.cpp)      // mouth: 0 nothing, 1 stop, 2 give way; bends: > 0 a radius, < 0 `auto` (by the limit: find_bends), 0 none
 struct DestRule  { std::string id, label, place; bool has_at = false; glm::vec2 at{0.0f}; bool has_turn = false; glm::vec2 turn{0.0f}; float advance = 0.0f; bool name = false; };
 struct AheadRule { Kind kind = Kind::Warning; int src = 0; std::string name; glm::vec2 at{0.0f}; float metres = 150.0f; std::string plate; };     // src: 0 a place, 1 a point, 2 a set of points
 struct EdgeRule  { Kind kind = Kind::Warning; std::string road; float metres = 40.0f; std::string plate; bool free_end = false; };
@@ -117,7 +117,7 @@ inline std::vector<std::string> tokens(std::string_view line) {
 }
 
 // The file. A line a statement; # starts a comment; text with spaces in "quotes".
-//   road <name|default> [speed <km/h>] [mouth stop|giveway|none] [bends <radius m> | auto]
+//   road <name|default> [speed <km/h>] [mouth stop|giveway|none] [bends <radius m> | auto] [walk <m>]
 //   dest <id> place <name> | at <x> <z>  "<what a sign calls it>" [turn <x> <z>] [advance <m>] [name]
 //   ahead <kind> place <name> | at <x> <z> | points <set>  <metres> ["plate"]
 //   enter <kind> <road> <metres> ["plate"]       from each end of the road that joins another, for who drives in
@@ -144,6 +144,7 @@ inline bool parse(std::string_view text, Rules& R, std::string* error = nullptr)
             while (i < t.size()) {
                 if (t[i] == "speed" && have(2)) { r.speed = int(num(t[i + 1])); i += 2; }
                 else if (t[i] == "bends" && have(2)) { r.bends = t[i + 1] == "auto" ? -1.0f : num(t[i + 1]); i += 2; }
+                else if (t[i] == "walk" && have(2)) { r.walk = num(t[i + 1]); i += 2; }
                 else if (t[i] == "mouth" && have(2)) {
                     if (t[i + 1] == "stop") r.mouth = 1; else if (t[i + 1] == "giveway") r.mouth = 2; else if (t[i + 1] == "none") r.mouth = 0; else return fail("mouth: stop, giveway or none");
                     i += 2;

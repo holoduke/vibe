@@ -809,6 +809,7 @@ add_library(vibe_engine STATIC
     src/engine/road.cpp
     src/engine/highway.cpp
     src/engine/road_paint.cpp
+    src/engine/junction_check.cpp
     src/engine/road_joins.cpp
     src/engine/eztree.cpp
     src/engine/garden.cpp
@@ -907,6 +908,7 @@ add_executable(vibe src/main.cpp src/cpu_check.cpp)
 # engine for the game's own builder and the land under it - the same objects the game runs, so its search is the game's.
 add_executable(vibe_roadbake tools/roads/roadbake_main.cpp)
 target_link_libraries(vibe_roadbake PRIVATE vibe_engine)
+target_include_directories(vibe_roadbake PRIVATE ${tinygltf_SOURCE_DIR})      # (stb_image_write: --picture)
 # cpu_check.cpp runs before anything else and must itself run on any x64 CPU: no AVX2, no whole-program pass.
 if(MSVC)
     set_source_files_properties(src/cpu_check.cpp PROPERTIES COMPILE_OPTIONS "/arch:SSE2;/GL-" SKIP_PRECOMPILE_HEADERS ON)

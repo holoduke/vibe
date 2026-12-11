@@ -11,6 +11,9 @@ road access
   width 7
   chainage 150000
   leave 1000 -1900
+  square 7 70
+# (2026-12-11, agent "junctions": square to 70 m - with the default 45 the searched way began in an 11 m bend 32 m from
+#  the course, inside the mouth's approach)
   search grade 0.05
   water 2.0 6000
   water 5.0 300

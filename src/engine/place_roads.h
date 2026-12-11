@@ -18,6 +18,8 @@
 //     from <road id>             the road it leaves: `course` (the default) or `south` (the south highway)
 //     reach <m>                  how far that road may pass from `leave` (120)
 //     square <m> <m> [<m>]       its first points, that far out square off the parent's centre line (7 22; a searched road 7 45)
+//                                (since 2026-12-11 the stretch is STRAIGHT: with two points between them, with three to the
+//                                second - highway.cpp curve_through; without the statement a drawn road is the old curve)
 //     ease <m0> <m1>             the even climb begins <m0> along and is done <m1> minus <m0> before the end (3 12)
 //     chainage <m>               where its metres start. Everything set along a road (lamps, signs, its paint's dashes)
 //                                is placed by its metres: with a number of its own a road keeps what stands along it

@@ -295,7 +295,7 @@ struct Junction {
     bool      on = false;
     int       kind = kLane;
     int       tag = 0;             // whose mouth (kMouth): kTagAirfield, kTagLaunch - each model builds its own last stretch
-    float     stop_side = 0.0f;    // the stop line across the whole road (0), or only where v has this sign
+    float     stop_side = 0.0f;    // the stop line across the whole road (0), or only where v has this sign (kSideMouth: 2 - a T with traffic lights, no give-way dashes)
     int       line = 1;            // the side road
     glm::vec2 j{0.0f}, w{0.0f};    // J (x, z) and the way the lane leaves, home coordinates
     float     k = 1.0f;            // the lane's width class

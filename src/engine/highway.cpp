@@ -184,6 +184,33 @@ void smooth(std::vector<T>& v, int r, int passes) {
     }
 }
 
+// A DRAWN ROAD'S PLAN (2026-12-11, the junctions round): a smooth curve through its points, about `step` metres a
+// point. A Catmull-Rom curve - except that the first `n_square` points are the road's SQUARE stretch off the road it
+// leaves: there the curve's way is `out` (the square's own way), so the stretch between them is a straight line and
+// the bend after the last of them begins ON that line, tangent to it. (As a plain Catmull-Rom the way at the last
+// square point was the chord to the first `via`: the "square" stretch was a bend already, a kink at the mouth and an
+// S where the via lay to the side - the mall's and Shoreside's mouths.) Every point keeps its tangent's length, so
+// the curve is as round as before beyond the square stretch.
+std::vector<glm::vec2> curve_through(const std::vector<glm::vec2>& c, size_t n_square, glm::vec2 out, float step) {
+    std::vector<glm::vec2> pl;
+    if (c.size() < 2) return c;
+    auto C = [&](long i) { return c[size_t(std::clamp(i, 0L, long(c.size()) - 1))]; };
+    auto tan_at = [&](long i) {
+        const glm::vec2 m = 0.5f * (C(i + 1) - C(i - 1));
+        return size_t(i) < n_square ? out * glm::length(m) : m;
+    };
+    for (long i = 0; i + 1 < long(c.size()); ++i) {
+        const glm::vec2 p1 = C(i), p2 = C(i + 1), m1 = tan_at(i), m2 = tan_at(i + 1);
+        const int n = std::max(1, int(std::ceil(glm::distance(p1, p2) / step)));
+        for (int k = 0; k < n; ++k) {
+            const float t = float(k) / float(n), t2 = t * t, t3 = t2 * t;
+            pl.push_back((2.0f * t3 - 3.0f * t2 + 1.0f) * p1 + (t3 - 2.0f * t2 + t) * m1 + (-2.0f * t3 + 3.0f * t2) * p2 + (t3 - t2) * m2);
+        }
+    }
+    pl.push_back(c.back());
+    return pl;
+}
+
 // Points `step` apart along a polyline.
 std::vector<glm::vec2> resample(const std::vector<glm::vec2>& in, float step) {
     std::vector<glm::vec2> out;
@@ -680,59 +707,72 @@ void build_south_highway(float wl) {
     }
     g_lines.push_back(std::move(L));
     build_interchange(ji, w, wl);
-    // the side road: from the highway's edge abreast of the gate, west to the car park's gate, level
-    {
-        const glm::vec2 q = pts[gi];
-        const glm::vec2 g2(kTowerRect[2], kTowerZ);
-        const float len = glm::distance(q, g2);
-        if (len > 20.0f) {
-            const glm::vec2 dir = (g2 - q) / len;
-            Line S;
-            S.k = 3.0f / kPaved;                         // 6 m of asphalt: two narrow lanes
-            for (float d = 7.0f; d < len + 0.01f; d += 4.0f) {
-                const float y = glm::mix(hs[gi] - cross_fall(std::min(d, kVerge)), kTowerH + 0.06f, sstep(7.0f, std::max(len - 14.0f, 12.0f), d));
-                S.p.push_back(glm::vec3(q.x + dir.x * d, y, q.y + dir.y * d));
-            }
-            S.p.push_back(glm::vec3(g2.x, kTowerH + 0.06f, g2.y));
-            // (2026-12-04, third round: THE DRAWN ROAD RUNS ON UNDER THE GATE to the car park's slab - its edge 6 m
-            //  inside the plot, make_tower.py - and ends under it. It stopped at the plot's edge with a rounded tip,
-            //  and a sheet of asphalt as a mesh lay from 6 m before that tip to the slab: a line across both lanes
-            //  where two renderers met. The road for the traffic still ends at the gate: tower_road_to_gate.
-            //  VIBE_NO_GATE_ROAD=1: as before.)
+    // THE TOWER'S AND THE HOSPITAL'S SIDE ROADS (2026-12-11, the junctions round - the owner: "no weird bendings and
+    // morphing roads. Saw it near the skyscraper"). Each leaves the highway at the FOOT of its gate on the highway's
+    // line, so it runs square off the highway and straight to the gate (from the nearest 8 m station it was 5 deg off
+    // square; squared there it had to jog onto the gate - an S at the mouth: both tried, junctions_tower_*.png). Its mouth is a kSideMouth record (below, in
+    // search_network), as Shoreside's: the paving, the corners and the paint at the T are the record's, not the
+    // field's raw union of two lines, whose bilinear mix of two roads' distances made the paving's edge wander.
+    // The climb: level for the first 14 m (a level T: the owner, "make it flatter at the intersection"), an even
+    // grade eased in and out over up to 12 m, level the last 12 m before the gate (the barrier and the queue). Before 2026-12-11: a straight line from the station to the gate,
+    // a smoothstep climb (the tower) and no junction record.
+    auto side_road = [&](glm::vec2 g, float y1, float s0, bool to_slab) -> int {
+        // (the foot of the gate on the highway: the road from there to the gate is square to the highway AND straight - from
+        //  the nearest 8 m station it had to jog sideways onto the gate's axis, an S-bend at the mouth)
+        float bd = 1e30f; glm::vec2 q(0.0f), tg(1.0f, 0.0f); float h0 = 0.0f;
+        for (size_t i = 0; i + 1 < m; ++i) {
+            const glm::vec2 ab = pts[i + 1] - pts[i];
+            const float l2 = glm::dot(ab, ab);
+            if (l2 < 1e-8f) continue;
+            const float t = std::clamp(glm::dot(g - pts[i], ab) / l2, 0.0f, 1.0f);
+            const float d = glm::distance(g, pts[i] + ab * t);
+            if (d < bd) { bd = d; q = pts[i] + ab * t; tg = ab / std::sqrt(l2); h0 = glm::mix(hs[i], hs[i + 1], t); }
+        }
+        if (bd < 20.0f || bd > 250.0f) return -1;
+        glm::vec2 out(-tg.y, tg.x);
+        if (glm::dot(out, g - q) < 0.0f) out = -out;
+        std::vector<glm::vec2> c{ q + out * 7.0f, q + out * 22.0f };
+        if (glm::dot(g - c.back(), out) < 4.0f) return -1;
+        c.push_back(g);
+        const std::vector<glm::vec2> pl = curve_through(c, 2, out, 2.0f)      /* (points 2 m apart: its climb is a curve, not 4 m chords - a kink of the grade at every point) */;
+        std::vector<float> run(pl.size(), 0.0f);
+        for (size_t i = 1; i < pl.size(); ++i) run[i] = run[i - 1] + glm::distance(pl[i], pl[i - 1]);
+        const float total = run.back(), y0 = h0 - cross_fall(7.0f);
+        // (level for its first 14 m - the T is a level plateau: the side road's cars wait there - and its last 12 m; the climb
+        //  between at an even grade eased over 6 m. When that is too short for the climb at 6 %, the level stretches give way.)
+        const float dh = std::abs(y1 - y0), hold = std::clamp(total - 12.0f - dh / 0.06f - 12.0f, 0.0f, 14.0f);
+        const float L = std::max(total - 12.0f - hold, 8.0f), e = std::min(12.0f, 0.3f * L);      // (eased over up to 12 m: over 6 m, between 4 m points, the hospital road's 12 % climb began and ended in a kink of 7 cm - [junctions] edge step)
+        Line S;
+        S.k = 3.0f / kPaved;                             // 6 m of asphalt: two narrow lanes
+        for (size_t i = 0; i < pl.size(); ++i) S.p.push_back(glm::vec3(pl[i].x, glm::mix(y0, y1, road_profile::eased_even(run[i] - hold, L, e)), pl[i].y));
+        // (2026-12-04, third round: THE TOWER ROAD RUNS ON UNDER THE GATE to the car park's slab - its edge 6 m inside the
+        //  plot, make_tower.py - and ends under it; the road for the traffic still ends at the gate: tower_road_to_gate.
+        //  VIBE_NO_GATE_ROAD=1: as before.)
+        if (to_slab) {
             g_tower_gate_n = S.p.size();
-            if (!std::getenv("VIBE_NO_GATE_ROAD")) for (float d : { 4.0f, 8.0f, 10.0f }) S.p.push_back(glm::vec3(g2.x + dir.x * d, kTowerH + 0.06f, g2.y + dir.y * d));
-            finish_line(S, kSouthS0 + 20000.0f);
-            g_tower_road = int(g_lines.size());
-            name_road("tower", g_tower_road);
-            g_lines.push_back(std::move(S));
+            if (!std::getenv("VIBE_NO_GATE_ROAD")) for (float d : { 4.0f, 8.0f, 10.0f }) S.p.push_back(glm::vec3(g.x + out.x * d, y1, g.y + out.y * d));
+        }
+        finish_line(S, s0);
+        const int line = int(g_lines.size());
+        g_lines.push_back(std::move(S));
+        return line;
+    };
+    {
+        const glm::vec2 g2(kTowerRect[2], kTowerZ);
+        if (glm::distance(pts[gi], g2) > 20.0f) {
+            g_tower_road = side_road(g2, kTowerH + 0.06f, kSouthS0 + 20000.0f, true);
+            if (g_tower_road >= 0) name_road("tower", g_tower_road);
         }
     }
-    // the hospital's road (2026-12-01; terrain.h kHospitalRect, npc/medic.h): the same, from the highway's
-    // nearest point west to the gate in the middle of the hospital plot's east edge. VIBE_NO_HOSPITAL=1: none.
+    // the hospital's road (2026-12-01; terrain.h kHospitalRect, npc/medic.h): the same, from the highway's station
+    // nearest the gate in the middle of the hospital plot's east edge. VIBE_NO_HOSPITAL=1: none.
     if (!std::getenv("VIBE_NO_HOSPITAL")) {
         const glm::vec2 g3(kHospitalRect[2], kHospitalZ);
         size_t hi = 0; float hd = 1e18f;
         for (size_t i = 0; i < m; ++i) { const float d = glm::distance(pts[i], g3); if (d < hd) { hd = d; hi = i; } }
-        const glm::vec2 q = pts[hi];
-        const float len = glm::distance(q, g3);
-        if (len > 20.0f && len < 250.0f) {
-            const glm::vec2 dir = (g3 - q) / len;
-            Line S;
-            S.k = 3.0f / kPaved;                         // 6 m of asphalt: two narrow lanes
-            // ([roads 2026-12-05] the climb spread over the whole way at an even grade, eased in and out over 6 m: the
-            //  smoothstep over its first 70 % put half as much again into the middle - the plot lies 4 - 8 m over the
-            //  highway here, and the road pitched up to 34 % half way, [probe])
-            const float e = std::min(6.0f, 0.25f * (len - 7.0f));
-            auto even = [&](float d) { return road_profile::eased_even(d - 7.0f, len - 7.0f, e); };
-            for (float d = 7.0f; d < len + 0.01f; d += 4.0f) {
-                const float y = glm::mix(hs[hi] - cross_fall(std::min(d, kVerge)), kTowerH + 0.06f, even(d));
-                S.p.push_back(glm::vec3(q.x + dir.x * d, y, q.y + dir.y * d));
-            }
-            S.p.push_back(glm::vec3(g3.x, kTowerH + 0.06f, g3.y));
-            finish_line(S, kSouthS0 + 25000.0f);
-            g_hospital_road = int(g_lines.size());
-            name_road("hospital", g_hospital_road);
-            g_lines.push_back(std::move(S));
+        if (hd > 20.0f && hd < 250.0f) {
+            g_hospital_road = side_road(g3, kTowerH + 0.06f, kSouthS0 + 25000.0f, false);
+            if (g_hospital_road >= 0) name_road("hospital", g_hospital_road);
         }
     }
     // THE ROADS THAT LEAVE IT are data since 2026-12-09 (step E): Shoreside's and the works depot's are their packages'
@@ -841,17 +881,13 @@ void build_data_roads(const std::string& parent, float wl) {
             for (const float d : sq) c.push_back(q + out * d);
             for (const glm::vec2& v : R.via) c.push_back(v);
             c.push_back(gate);
-            std::vector<glm::vec2> pl;
-            auto C = [&](long i) { return c[size_t(std::clamp(i, 0L, long(c.size()) - 1))]; };
-            for (long i = 0; i + 1 < long(c.size()); ++i) {
-                const glm::vec2 p0 = C(i - 1), p1 = C(i), p2 = C(i + 1), p3 = C(i + 2);
-                const int n = std::max(1, int(std::ceil(glm::distance(p1, p2) / 4.0f)));
-                for (int k = 0; k < n; ++k) {
-                    const float tt = float(k) / float(n), t2 = tt * tt, t3 = t2 * tt;
-                    pl.push_back(0.5f * ((2.0f * p1) + (-p0 + p2) * tt + (2.0f * p0 - 5.0f * p1 + 4.0f * p2 - p3) * t2 + (-p0 + 3.0f * p1 - 3.0f * p2 + p3) * t3));
-                }
-            }
-            pl.push_back(gate);
+            // (2026-12-11: a `square` stretch is STRAIGHT - with two points the old curve bent between them already (Shoreside's
+            //  bent from 22 m in a 17 m radius); with three the stretch to the last but one already was, and the bend begins at
+            //  the last as before, so the models laid along those roads - the mall's pavements - keep their place. A road with
+            //  no `square` statement (the default 7 22) is drawn as before: the mall's west road, whose model follows its curve -
+            //  junction_check.h known())
+            const size_t n_sq = R.square.empty() ? 0 : sq.size() >= 3 ? sq.size() - 1 : sq.size();
+            const std::vector<glm::vec2> pl = curve_through(c, n_sq, out, 4.0f);
             std::vector<float> run(pl.size(), 0.0f);
             for (size_t i = 1; i < pl.size(); ++i) run[i] = run[i - 1] + glm::distance(pl[i], pl[i - 1]);
             total = run.back();
@@ -904,11 +940,11 @@ void build_data_roads(const std::string& parent, float wl) {
             way.push_back(gate);
             std::vector<glm::vec2> pts = resample(way, 8.0f);
             if (pts.size() < 12) { log::warnf("[highway] road %s: too short to be a searched road - no road", id.c_str()); continue; }
-            {   // (bends: a running mean, the first 30 m and the last metres kept straight)
+            {   // (bends: a running mean, eased in over 15 m either side of the square stretch's end - 30 .. 60 m for the default 45: a dirt mouth's record holds a straight first 30 m, highway.h kDirtMouth - and the last metres kept straight)
                 std::vector<glm::vec2> sm = pts;
                 smooth(sm, R.bend_r, R.bend_n);
                 for (size_t i = 0; i < pts.size(); ++i)
-                    pts[i] = glm::mix(pts[i], sm[i], sstep(30.0f, 60.0f, glm::distance(pts[i], a0)) * sstep(R.straight0, R.straight1, glm::distance(pts[i], gate)));
+                    pts[i] = glm::mix(pts[i], sm[i], sstep(sq[1] - 15.0f, sq[1] + 15.0f, glm::distance(pts[i], a0)) * sstep(R.straight0, R.straight1, glm::distance(pts[i], gate)));
             }
             const size_t m = pts.size();
             std::vector<float> hs(m), sa(m, 0.0f);
@@ -1020,31 +1056,44 @@ void build_tracks() {
     std::vector<float> wa(way.size(), 0.0f);
     for (size_t i = 1; i < way.size(); ++i) wa[i] = wa[i - 1] + glm::distance(way[i], way[i - 1]);
     if (way.size() > 2) wh[1] = glm::mix(wh[0], wh[2], (wa[1] - wa[0]) / std::max(wa[2] - wa[0], 1.0f));      // (the straight out of the mouth already climbs: no step behind it)
-    std::vector<glm::vec2> pts = resample(way, 4.0f);
+    // (2026-12-11, the junctions round: a curve through the points, leaving the square stretch on its own line - as a
+    //  polyline the stretch met the first file point in a corner 26 m from the T, smoothed only from 30 m on: a kink with
+    //  steps of 40 cm in the shelf at the corner, [junctions])
+    std::vector<glm::vec2> pts = resample(curve_through(way, 2, out, 1.0f), 2.0f);      // (2 m points: at the inside of its bends the shelf on 4 m chords had 7 cm steps at every point)
     if (glm::distance(pts.back(), way.back()) > 0.5f) pts.push_back(way.back());
     {   // (bends: a running mean, the first 30 m kept straight and the end where the file has it)
         std::vector<glm::vec2> sm = pts;
-        smooth(sm, 3, 3);
+        smooth(sm, 6, 3);
         for (size_t i = 0; i < pts.size(); ++i) pts[i] = glm::mix(pts[i], sm[i], sstep(30.0f, 45.0f, glm::distance(pts[i], a0)) * sstep(4.0f, 16.0f, glm::distance(pts[i], way.back())));
     }
     Line S;
     S.k = kTrackK;
-    for (const glm::vec2& p : pts) {
-        // (height: along the way's own metres, between the points that have one)
-        float best = 1e30f, at = 0.0f;
-        for (size_t i = 0; i + 1 < way.size(); ++i) {
-            const glm::vec2 ab = way[i + 1] - way[i];
-            const float t = std::clamp(glm::dot(p - way[i], ab) / std::max(glm::dot(ab, ab), 1e-6f), 0.0f, 1.0f);
-            const float d = glm::distance(p, way[i] + ab * t);
-            if (d < best) { best = d; at = glm::mix(wh[i], wh[i + 1], t); }
+    {
+        // (height: along the curve's own metres, between the points that have one - each way point is where the curve
+        //  passes nearest it, in order. By the nearest straight piece of the way, as until 2026-12-11, the height jumped
+        //  where the curve cut a corner of the way: 7 cm steps in the shelf, [junctions])
+        std::vector<float> run(pts.size(), 0.0f);
+        for (size_t i = 1; i < pts.size(); ++i) run[i] = run[i - 1] + glm::distance(pts[i], pts[i - 1]);
+        std::vector<size_t> at(way.size(), 0);
+        for (size_t j = 0, from = 0; j < way.size(); ++j) {
+            float bd = 1e30f;
+            for (size_t i = from; i < pts.size(); ++i) { const float d = glm::distance(pts[i], way[j]); if (d < bd) { bd = d; at[j] = i; } }
+            from = at[j];
         }
-        S.p.push_back(glm::vec3(p.x, at, p.y));
+        at.back() = pts.size() - 1;
+        for (size_t i = 0; i < pts.size(); ++i) {
+            size_t j = 0;
+            while (j + 2 < way.size() && i > at[j + 1]) ++j;
+            const float span = run[at[j + 1]] - run[at[j]];
+            const float t = span > 1e-3f ? std::clamp((run[i] - run[at[j]]) / span, 0.0f, 1.0f) : 0.0f;
+            S.p.push_back(glm::vec3(pts[i].x, glm::mix(wh[j], wh[j + 1], t), pts[i].y));
+        }
     }
     {   // (the heights eased: a running mean, the two ends kept)
         std::vector<float> hs(S.p.size());
         for (size_t i = 0; i < hs.size(); ++i) hs[i] = S.p[i].y;
-        smooth(hs, 3, 2);
-        for (size_t i = 0; i < hs.size(); ++i) if (i > 3 && i + 2 < hs.size()) S.p[i].y = hs[i];
+        smooth(hs, 6, 2);
+        for (size_t i = 0; i < hs.size(); ++i) if (i > 7 && i + 4 < hs.size()) S.p[i].y = hs[i];
     }
     finish_line(S, kTrackAccessS0);
     float steep = 0.0f;
@@ -1411,7 +1460,7 @@ float along_noise(float s) {
 // kBuilderVersion: bump it whenever the builder (or the land's formula under it) would make a different road from the
 // same inputs - the shipped bake is then not used until `vibe_roadbake` has written it again (the test
 // [roadbake] "the shipped bake" fails while a bake that claims today's inputs is not today's search).
-constexpr uint32_t kBuilderVersion = 3;          // (2: a package road's `mouth` and the packages' bus stops - place_roads.h - are part of the state; 3: the bake also writes the ramps' paint, assets/world/home.paint - engine/road_paint.h)
+constexpr uint32_t kBuilderVersion = 4;          // (2: a package road's `mouth` and the packages' bus stops - place_roads.h - are part of the state; 3: the bake also writes the ramps' paint, assets/world/home.paint - engine/road_paint.h; 4: the junctions round - drawn roads square and straight off their road (curve_through), the tower's and the hospital's side roads square with kSideMouth records)
 constexpr uint32_t kBakeMagic = 0x42525656u;          // "VVRB"
 constexpr uint32_t kBakeFormat = 1;
 const char* g_source = "";                             // roadnet::source()
@@ -1531,7 +1580,7 @@ void log_named_roads() {
 // The file: magic, format, the inputs' signature, the water level, the state's length, its FNV, the state.
 struct BakeHead { uint32_t magic, format; uint64_t sig; float water; uint32_t pad; uint64_t len, sum; };
 static_assert(sizeof(BakeHead) == 40);
-bool load_bake(const std::vector<uint8_t>& file, float water_level, std::string* why) {
+bool load_bake(const std::vector<uint8_t>& file, float water_level, std::string* why, bool any_inputs = false) {
     auto fail = [&](const char* w) { if (why) *why = w; return false; };
     BakeHead H{};
     if (file.size() < sizeof H) return fail("not a road bake: too short");
@@ -1542,7 +1591,7 @@ bool load_bake(const std::vector<uint8_t>& file, float water_level, std::string*
     const std::string_view st(reinterpret_cast<const char*>(file.data()) + sizeof H, size_t(H.len));
     if (fnv(1469598103934665603ull, st.data(), st.size()) != H.sum) return fail("damaged (its checksum)");
     if (H.water != water_level) return fail("made for another water level");
-    if (H.sig != inputs_signature(water_level)) return fail("its inputs changed: the builder's version, a hook, home.places, a place package's places or roads, or the race track");
+    if (!any_inputs && H.sig != inputs_signature(water_level)) return fail("its inputs changed: the builder's version, a hook, home.places, a place package's places or roads, or the race track");
     if (!read_state(st)) { read_state(g_pristine); return fail("its state could not be read"); }
     return true;
 }
@@ -1919,13 +1968,16 @@ static void search_network(float water_level) {
             log::infof("[highway] Shoreside's road meets the south highway at (%.0f, %.1f, %.0f), leaving it toward (%.2f, %.2f)", double(J.j.x), double(S.p[0].y), double(J.j.y), double(J.w.x), double(J.w.y));
         }
     }
-    // ... and the works depot's road on the south highway (the same kind; VIBE_NO_SIDE_MOUTH=1: none).
-    if (g_depot_road >= 0 && !std::getenv("VIBE_NO_JUNCTION") && !std::getenv("VIBE_NO_SIDE_MOUTH") && int(g_jns.size()) < kJnMax) {
-        const Line& S = g_lines[size_t(g_depot_road)];
+    // ... and the works depot's road, the tower's and the hospital's on the south highway (the same kind; VIBE_NO_SIDE_MOUTH=1:
+    // none. The tower's and the hospital's since 2026-12-11: their mouths were the field's raw union of two lines).
+    for (int li : { g_depot_road, g_tower_road, g_hospital_road }) {
+        if (li < 0 || std::getenv("VIBE_NO_JUNCTION") || std::getenv("VIBE_NO_SIDE_MOUTH") || int(g_jns.size()) >= kJnMax) continue;
+        const Line& S = g_lines[size_t(li)];
         if (S.p.size() > 3) {
             const glm::vec2 p0(S.p[0].x, S.p[0].z), p1(S.p[1].x, S.p[1].z);
             Junction J;
-            J.on = true; J.kind = Junction::kSideMouth; J.line = g_depot_road;
+            J.on = true; J.kind = Junction::kSideMouth; J.line = li;
+            if (li == g_tower_road) J.stop_side = 2.0f;                  // (the tower's T has traffic lights - signals.cpp paints their stop line: no give-way dashes)
             J.w = glm::normalize(p1 - p0); J.j = p0 - J.w * 7.0f;
             J.k = S.k; J.s0 = S.s[0] - 7.0f;
             for (float& h : J.hs) h = S.p[0].y;
@@ -2213,10 +2265,10 @@ std::vector<uint8_t> save(float water_level) {
     std::memcpy(out.data() + sizeof H, st.data(), st.size());
     return out;
 }
-bool load(const std::vector<uint8_t>& file, float water_level, std::string* why) {
+bool load(const std::vector<uint8_t>& file, float water_level, std::string* why, bool any_inputs) {
     std::lock_guard<std::mutex> lk(g_build_mutex);
     if (g_ready.load()) { if (why) *why = "a network is built already"; return false; }
-    if (!load_bake(file, water_level, why)) return false;
+    if (!load_bake(file, water_level, why, any_inputs)) return false;
     index_all();
     g_source = "bake";
     g_ready.store(true, std::memory_order_release);
@@ -2572,7 +2624,7 @@ bool bake(glm::vec2 center, std::vector<uint8_t>& A, std::vector<uint8_t>& B, gl
             if (nearest_but(J.j.x, J.j.y, kFieldMaxD, d, h, sj, li, J.line) && nearest_but(J.j.x + side.x * 4.0f, J.j.y + side.y * 4.0f, kFieldMaxD, d, h, sv, li, J.line)) dir = sv < sj ? -1.0f : 1.0f;
             o[1].w = sg;
             o[2] = glm::vec4(sj - s_ref, dir, J.s0 - s_ref, 0.0f);
-            o[3] = glm::vec4(J.km, J.flare, 0.0f, 0.0f);      // ([3].x: the width class of the road it leaves - road_field.glsl rm_jn_km; [3].y: its corners' radius when it is not the usual 4 m - rm_jn_rr)
+            o[3] = glm::vec4(J.km, J.flare, J.kind == Junction::kSideMouth && J.stop_side > 1.5f ? 1.0f : 0.0f, 0.0f);      // ([3].x: the width class of the road it leaves - road_field.glsl rm_jn_km; [3].y: its corners' radius when it is not the usual 4 m - rm_jn_rr; [3].z: 1 - a mouth with traffic lights: no give-way dashes, the lights' stop line is paint of signals.cpp)
         }
     }
     for (int j = 0; j < N; ++j)

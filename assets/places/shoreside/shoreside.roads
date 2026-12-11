@@ -9,11 +9,15 @@ road access
   width 6
   chainage 70000
   leave 1731 2575
-  square 7 22 40
+  square 7 22
+# (2026-12-11, agent "junctions": square 7 22 - the stretch straight to 22 m, then a long bend to the first via; with 7 22 40
+#  the curve bent in a 17 m radius between 22 and 40 m. And the gate is met on a 12 m arc (three via on it) and 16 m of straight: the last two `via` were 1843 2666 and
+#  1853 2681 - a 9 m bend 9 m before the gate)
   via 1812 2566
   via 1836 2605
   via 1838 2640
-  via 1843 2666
-  via 1853 2681
+  via 1834 2668
+  via 1837.5 2678.5
+  via 1846 2682
   arrive 1862 48.56 2682
   ease 3 9

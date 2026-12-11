@@ -12,6 +12,9 @@
 #include "engine/bridge_deck.h"
 #include "engine/cut_track.h"
 #include "engine/ramp_wall.h"
+#include "engine/ramp_gore.h"
+#include "engine/road_walk.h"
+#include "engine/road_signs.h"
 #include "engine/vk_engine/road_tone.h"
 #include "engine/terrain.h"
 #include "engine/resource.h"
@@ -20,6 +23,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <fstream>
+#include <sstream>
 #include <functional>
 #include <string>
 
@@ -43,6 +48,162 @@ size_t g_hw_bridge_col_begin = 0, g_hw_bridge_col_end = 0;
 std::vector<glm::vec3> g_hw_deck_tris;
 
 namespace {
+// THE GORES (2026-12-11, agent "junctions"; engine/ramp_gore.h - the rule): asphalt in the wedge where a ramp parts from
+// or joins a road (or another ramp), at the two surfaces' heights, with the ramps' sheets' tone; a round nose where the
+// wedge grows wider than ramp_gore::kGoreW. VIBE_NO_GORE_PAVING=1: none (the wedge is the ground's verge, as before).
+void place_ramp_gores(game::LevelMesh& m, float wl) {
+    if (std::getenv("VIBE_NO_GORE_PAVING")) return;
+    const glm::vec3 up(0.0f, 1.0f, 0.0f);
+    auto xz = [](glm::vec3 p) { return glm::vec2(p.x, p.z); };
+    // the roads a ramp may part from: every line within 60 m of the interchange's ramps (their points on the plan)
+    std::vector<std::vector<glm::vec2>> plans;
+    std::vector<int> plan_line;
+    glm::vec2 lo(1e30f), hi(-1e30f);
+    for (int r = 0; r < 4; ++r) { const int li = highway::ramp_line(r); if (li < 0) continue; for (const glm::vec3& p : highway::line_points(li)) { lo = glm::min(lo, xz(p)); hi = glm::max(hi, xz(p)); } }
+    if (lo.x > hi.x) return;
+    lo -= glm::vec2(60.0f); hi += glm::vec2(60.0f);
+    for (int li = 0; li < highway::line_count(); ++li) {
+        std::vector<glm::vec2> P;
+        const std::vector<glm::vec3>& L = highway::line_points(li);
+        for (size_t i = 0; i < L.size(); ++i) {
+            const glm::vec2 q = xz(L[i]);
+            if (q.x > lo.x && q.y > lo.y && q.x < hi.x && q.y < hi.y) {
+                if (P.empty() && i > 0) P.push_back(xz(L[i - 1]));
+                P.push_back(q);
+            } else if (!P.empty() && (P.back() == xz(L[i - 1]))) { P.push_back(q); break; }      // (one stretch: the ramps lie in one box)
+        }
+        if (P.size() >= 2) { plans.push_back(std::move(P)); plan_line.push_back(li); }
+    }
+    // the surface on a line at (x, z): its own crown and fall; a ramp's sheet lies 5 cm over it (bridges' slab)
+    auto surf = [&](int li, glm::vec2 q, float& h) {
+        if (!highway::line_surface(li, q.x, q.y, h)) return false;
+        if (highway::line_is_ramp(li)) h += 0.05f;
+        else h = highway::ground(world_ground_height_natural(q.x, q.y, wl, 9), q.x, q.y) + 0.01f;      // (the road in the ground: as drawn)
+        return true;
+    };
+    int n_gores = 0; float area = 0.0f;
+    for (int r = 0; r < 4; ++r) {
+        const int li = highway::ramp_line(r);
+        if (li < 0) continue;
+        std::vector<glm::vec2> ramp;
+        for (const glm::vec3& p : highway::line_points(li)) ramp.push_back(xz(p));
+        std::vector<ramp_gore::Other> others;
+        for (size_t k = 0; k < plans.size(); ++k) if (plan_line[k] != li) others.push_back({ &plans[k], highway::kPaved * highway::line_width(plan_line[k]), plan_line[k] });
+        const float half = highway::kPaved * highway::line_width(li);
+        for (const ramp_gore::Gore& G : ramp_gore::find(ramp, half, others)) {
+            // (each station at both surfaces' heights; 15 cm under each paving's edge, so no seam shows; not where the two
+            //  lie at different levels - a flyover over the road it crosses)
+            struct P3 { glm::vec3 a, b; };
+            std::vector<P3> st;
+            for (const ramp_gore::Station& S : G.st) {
+                const glm::vec2 dir = glm::normalize(S.b - S.a);
+                const glm::vec2 a = S.a - dir * 0.15f, b = S.b + dir * 0.15f;
+                float ya = 0.0f, yb = 0.0f;
+                if (!surf(li, a, ya) || !surf(S.other, b, yb) || std::abs(ya - yb) > 0.5f) { st.clear(); continue; }
+                st.push_back({ glm::vec3(a.x, ya, a.y), glm::vec3(b.x, yb, b.y) });
+            }
+            if (st.size() < 2) continue;
+            ++n_gores;
+            auto tri = [&](glm::vec3 p0, glm::vec3 p1, glm::vec3 p2) {
+                glm::vec3 n = glm::cross(p1 - p0, p2 - p0);
+                if (glm::dot(n, n) < 1e-10f) return;
+                if (n.y < 0.0f) { std::swap(p1, p2); n = -n; }
+                n = glm::normalize(n);
+                const uint32_t i0 = uint32_t(m.verts.size());
+                for (const glm::vec3& p : { p0, p1, p2 }) m.verts.push_back({ p, n, p.x / 3.0f, p.z / 3.0f });      // (world-anchored: no seam to the sheet)
+                m.idx.insert(m.idx.end(), { i0, i0 + 1, i0 + 2 });
+                area += 0.5f * glm::length(glm::cross(p1 - p0, p2 - p0));
+            };
+            for (size_t i = 0; i + 1 < st.size(); ++i) { tri(st[i].a, st[i].b, st[i + 1].b); tri(st[i].a, st[i + 1].b, st[i + 1].a); }
+            // the nose: half a circle across the wedge's end, bulging the way the wedge widens
+            for (int end = 0; end < 2; ++end) {
+                if (!(G.nose_at & (end ? 2 : 1))) continue;
+                const P3& E = end ? st.front() : st.back();
+                const P3& F = end ? st[1] : st[st.size() - 2];
+                const glm::vec3 c = 0.5f * (E.a + E.b);
+                const glm::vec3 across = 0.5f * (E.b - E.a);
+                glm::vec3 fwd = c - 0.5f * (F.a + F.b); fwd.y = 0.0f;
+                if (glm::dot(fwd, fwd) < 1e-6f) continue;
+                fwd = glm::normalize(fwd) * glm::length(glm::vec2(across.x, across.z));
+                constexpr int kN = 10;
+                for (int k = 0; k < kN; ++k) {
+                    const float t0 = 3.14159265f * float(k) / float(kN), t1 = 3.14159265f * float(k + 1) / float(kN);
+                    const glm::vec3 q0 = c + across * std::cos(t0) + fwd * std::sin(t0), q1 = c + across * std::cos(t1) + fwd * std::sin(t1);
+                    tri(c, q0, q1);
+                }
+            }
+        }
+    }
+    log::infof("[gores] %d paved gores along the interchange's ramps, %.0f m2", n_gores, double(area));
+}
+
+// THE PAVEMENTS (2026-12-11, agent "junctions"; engine/road_walk.h - the plan): each road whose rule in home.signs has
+// `walk <m>` gets a kerb and a footway either side, round its mouth's corners, dropped where the crossing is. At the
+// ground's heights: the kerb's foot on the road as drawn (highway::ground), the footway kKerbH over it, a skirt down
+// to the land behind. VIBE_NO_ROAD_WALKS=1: none.
+void place_road_walks(game::LevelMesh& kerb_m, game::LevelMesh& walk_m, float wl) {
+    if (std::getenv("VIBE_NO_ROAD_WALKS")) return;
+    std::ifstream f("assets/world/home.signs", std::ios::binary);
+    if (!f) return;
+    std::stringstream ss; ss << f.rdbuf();
+    road_signs::Rules R; std::string err;
+    if (!road_signs::parse(ss.str(), R, &err)) return;
+    const glm::vec3 up(0.0f, 1.0f, 0.0f);
+    auto ground = [&](glm::vec2 q) { return highway::ground(world_ground_height_natural(q.x, q.y, wl, 9), q.x, q.y); };
+    auto quad = [](game::LevelMesh& m, glm::vec3 a, glm::vec3 b, glm::vec3 c, glm::vec3 d, glm::vec3 out, float tile) {
+        glm::vec3 n = glm::cross(b - a, d - a);
+        if (glm::dot(n, n) < 1e-10f) return;
+        n = glm::normalize(n);
+        if (glm::dot(n, out) < 0.0f) { std::swap(b, d); n = -n; }
+        auto uv = [&](glm::vec3 p) { return std::abs(n.y) > 0.6f ? glm::vec2(p.x, p.z) / tile : (std::abs(n.x) > std::abs(n.z) ? glm::vec2(p.z, p.y) : glm::vec2(p.x, p.y)) / tile; };
+        const uint32_t i0 = uint32_t(m.verts.size());
+        for (const glm::vec3& p : { a, b, c, d }) { const glm::vec2 t = uv(p); m.verts.push_back({ p, n, t.x, t.y }); }
+        m.idx.insert(m.idx.end(), { i0, i0 + 1, i0 + 2, i0, i0 + 2, i0 + 3 });
+    };
+    int n_roads = 0; float len = 0.0f;
+    for (const road_signs::RoadRule& rr : R.roads) {
+        if (rr.walk <= 0.0f) continue;
+        // (the file's road names: highway_furniture.cpp signs_make - and any road id)
+        const int li = rr.name == "tower_road" ? highway::tower_road_line() : rr.name == "hospital_road" ? highway::hospital_road_line()
+                     : rr.name == "quarry_road" ? highway::quarry_road_line() : highway::road_line(rr.name);
+        if (li < 0) continue;
+        std::vector<glm::vec2> road;
+        const std::vector<glm::vec3> pts = li == highway::tower_road_line() ? highway::tower_road_to_gate() : highway::line_points(li);      // (the tower's: to its gate)
+        for (const glm::vec3& p : pts) road.push_back(glm::vec2(p.x, p.z));
+        road_walk::Mouth M;
+        for (const highway::Junction& J : highway::junctions())
+            if (J.on && J.kind == highway::Junction::kSideMouth && J.line == li) {
+                M.on = true; M.j = J.j; M.w = J.w; M.half = highway::kPaved * J.k; M.main_half = highway::kPaved * J.km; M.r = J.flare > 0.0f ? J.flare : highway::kJnFlare;
+            }
+        M.half = highway::kPaved * highway::line_width(li);
+        ++n_roads;
+        for (const road_walk::Kerb& K : road_walk::kerbs(road, M.half, M)) {
+            // per point: the kerb's foot, the footway's outer edge (away from the asphalt), their heights
+            struct Q { glm::vec3 foot, top_in, top_out, base_out; };
+            std::vector<Q> q;
+            for (size_t i = 0; i < K.p.size(); ++i) {
+                const glm::vec2 t = glm::normalize(K.p[std::min(i + 1, K.p.size() - 1)] - K.p[i > 0 ? i - 1 : 0]);
+                glm::vec2 o(-t.y, t.x);
+                if (highway::distance(K.p[i].x + o.x * 0.6f, K.p[i].y + o.y * 0.6f) < highway::distance(K.p[i].x - o.x * 0.6f, K.p[i].y - o.y * 0.6f)) o = -o;      // (outward: away from the paving)
+                const glm::vec2 out = K.p[i] + o * rr.walk;
+                const float yf = ground(K.p[i]) + 0.005f;
+                const float yt = yf + road_walk::kKerbH + (road_walk::kDropH - road_walk::kKerbH) * K.drop[i];
+                const float yo = ground(out);
+                q.push_back({ glm::vec3(K.p[i].x, yf - 0.05f, K.p[i].y), glm::vec3(K.p[i].x, yt, K.p[i].y), glm::vec3(out.x, std::max(yt, yo + 0.02f), out.y), glm::vec3(out.x, std::min(yo, yt) - 0.1f, out.y) });
+            }
+            for (size_t i = 0; i + 1 < q.size(); ++i) {
+                const Q& A = q[i]; const Q& B = q[i + 1];
+                const glm::vec3 inward = glm::normalize(A.top_in - A.top_out);
+                quad(kerb_m, A.foot, B.foot, B.top_in, A.top_in, inward, 1.0f);                       // the kerb's face, to the road
+                quad(walk_m, A.top_in, B.top_in, B.top_out, A.top_out, up, 1.8f);                     // the footway
+                quad(kerb_m, A.top_out, B.top_out, B.base_out, A.base_out, -inward, 1.0f);            // its back, down to the land
+                len += glm::distance(A.top_in, B.top_in);
+            }
+        }
+    }
+    if (n_roads) log::infof("[walks] pavements along %d road(s), %.0f m of kerb", n_roads, double(len));
+}
+
 // THE INTERCHANGE'S RETAINING WALLS (2026-12-11, terr3; engine/ramp_wall.h - the rule, docs/ARCHITECTURE.md). Along every
 // ramp where it lies on the ground (not on a flyover's deck), each side every 2 m: the ground as drawn across it; where
 // it falls steeply from the ramp's level to a lower road's shelf, a concrete block from the asphalt's edge out to the
@@ -345,7 +506,10 @@ void VulkanEngine::place_bridges() {
                    double(st.front().p.x), double(st.front().p.y), double(st.front().p.z), double(st.back().p.x), double(st.back().p.y), double(st.back().p.z), n_piers);
     }
     place_ramp_walls(concrete, world_.aabbs, rt_.water_level);
-    for (game::LevelMesh* m : { &asphalt, &sheet_asphalt, &concrete, &paint, &steel, &lamp }) {
+    place_ramp_gores(sheet_asphalt, rt_.water_level);
+    game::LevelMesh paver = start(41, glm::vec3(1.0f));      // (the tower's paving: its package's g_paver)
+    place_road_walks(concrete, paver, rt_.water_level);
+    for (game::LevelMesh* m : { &asphalt, &sheet_asphalt, &concrete, &paint, &steel, &lamp, &paver }) {
         if (m->idx.empty()) continue;
         m->bmin = glm::vec3(1e9f); m->bmax = glm::vec3(-1e9f);
         for (const auto& v : m->verts) { m->bmin = glm::min(m->bmin, v.p); m->bmax = glm::max(m->bmax, v.p); }

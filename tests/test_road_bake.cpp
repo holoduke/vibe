@@ -8,6 +8,7 @@
 #include "engine/highway_roadnet.h"
 #include "engine/road_paint.h"
 #include "engine/paint.h"
+#include "engine/junction_check.h"
 #include "engine/resource.h"
 #include "engine/water_course.h"
 
@@ -68,6 +69,16 @@ TEST_CASE("roadbake: a searched network written and read back is the same, bit f
     //  junction of the level lies where the field holds the road it leaves. A lane off a narrow road, or one under a
     //  bridge, turns this off - the picture stays right, the march from the air is 1.3 ms slower: look at the lane.)
     REQUIRE(highway::far_is_plain());
+    // EVERY JUNCTION KEEPS THE RULES (engine/junction_check.h; `vibe_roadbake --junctions` prints the numbers): no arm that
+    // meets its road at an odd angle, bends or S-bends in its mouth, narrows or widens, twists or steps.
+    {
+        const std::vector<highway::junction_check::Arm> arms = highway::junction_check::measure(kWl);
+        CHECK(arms.size() > 20);
+        for (const highway::junction_check::Arm& a : arms) {
+            INFO(highway::junction_check::describe(a));
+            CHECK(a.breaches.empty());
+        }
+    }
     const std::string searched = highway::roadnet::state();
     const std::string q_searched = answers();
     const std::vector<uint8_t> file = highway::roadnet::save(kWl);

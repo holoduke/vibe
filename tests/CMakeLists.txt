@@ -176,6 +176,7 @@ add_executable(vibe_tests
     ${CMAKE_SOURCE_DIR}/src/engine/physics_world.cpp      # (the static cells with a real Jolt world: test_static_remove.cpp)
     ${CMAKE_SOURCE_DIR}/src/engine/highway.cpp            # (the road builder and the land under it: test_road_bake.cpp)
     ${CMAKE_SOURCE_DIR}/src/engine/road_paint.cpp         # (the interchange's paint the bake writes: test_road_bake.cpp)
+    ${CMAKE_SOURCE_DIR}/src/engine/junction_check.cpp
     ${CMAKE_SOURCE_DIR}/src/engine/terrain.cpp
     ${CMAKE_SOURCE_DIR}/src/engine/mesh.cpp
     ${CMAKE_SOURCE_DIR}/src/engine/vma_impl.cpp

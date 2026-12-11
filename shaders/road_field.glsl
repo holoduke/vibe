@@ -313,7 +313,7 @@ void rm_hw_jn_surface(vec2 wp, float t, inout float d, inout float s, inout floa
         //  edge on, and GIVE-WAY dashes - 50 cm of every metre, 40 cm deep - across the half that drives up to the highway)
         if (u > 5.5 && av < k * u) {
             float gw = clamp((0.2 - abs(u - 6.1)) / pw + 0.5, 0.0, 1.0) * clamp((0.25 - abs(fract(uv.y) - 0.5)) * 2.0 / pw + 0.5, 0.0, 1.0)
-                     * step(uv.y, -0.12) * step(-5.5 * k + 0.25, uv.y) * min(1.0, 0.4 / pw);
+                     * step(uv.y, -0.12) * step(-5.5 * k + 0.25, uv.y) * min(1.0, 0.4 / pw) * (1.0 - step(0.5, scene.hw_jn[4 * r + 3].z));
             d = uv.y / k; s = scene.hw_jn[4 * r + 2].z + u; wk = k; mk = vec2(1.0, gw); return;
         }
     }

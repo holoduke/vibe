@@ -41,7 +41,8 @@ uint64_t inputs(float water_level);
 std::vector<uint8_t> save(float water_level);
 // Makes the network from a file's bytes: false (and why) when the bytes are not a bake of these inputs - nothing is
 // changed then. The network must not be built yet (reset() first).
-bool load(const std::vector<uint8_t>& file, float water_level, std::string* why = nullptr);
+bool load(const std::vector<uint8_t>& file, float water_level, std::string* why = nullptr, bool any_inputs = false);
+// (any_inputs: also a bake of other inputs - an older builder's, to look at what it made: vibe_roadbake --baked. Never in the game.)
 // The state alone as bytes (what save() writes after its head): the tests compare two networks with it.
 std::string state();
 // Builds by searching, whatever lies on disk (the tool, the tests).

@@ -33,7 +33,7 @@ constexpr float kBox[4] = { 1862.0f, 2655.0f, 1970.0f, 2775.0f };       // min x
 // nearest kRoadFrom, then down the slope through these points to the gate - the west end of the
 // quarter's north street - which it enters heading east.
 constexpr float kRoadFrom[2] = { 1731.0f, 2575.0f };
-constexpr float kRoadVia[5][2] = { { 1812.0f, 2566.0f }, { 1836.0f, 2605.0f }, { 1838.0f, 2640.0f }, { 1843.0f, 2666.0f }, { 1853.0f, 2681.0f } };
+constexpr float kRoadVia[6][2] = { { 1812.0f, 2566.0f }, { 1836.0f, 2605.0f }, { 1838.0f, 2640.0f }, { 1834.0f, 2668.0f }, { 1837.5f, 2678.5f }, { 1846.0f, 2682.0f } };      // (2026-12-11: the last three a 12 m arc and 16 m straight into the gate - it bent in 9 m 9 m before it)
 constexpr float kGateX = 1862.0f, kGateZ = 2682.0f;
 constexpr float kStreetTop = 0.06f;             // the asphalt's top over the terrace (make_shoreside.py ZA)
 // THE CAR PARK (make_shoreside.py STREETS: the aisle north off the north street's east end, a dead end; its bays are

@@ -534,8 +534,8 @@ TEST_CASE("roads: the packages' roads files are the roads the code built - ids, 
     // Shoreside's and the depot's leave the south highway, drawn; the gate is the quarter's / the yard's
     REQUIRE(sh.name == "access"); REQUIRE(sh.from == "south"); REQUIRE_FALSE(sh.search); REQUIRE(sh.chainage == 70000.0f);
     REQUIRE(sh.arrive.x == resi::kGateX); REQUIRE(sh.arrive.z == resi::kGateZ); REQUIRE(std::abs(sh.arrive.y - (resi::kOriginY + resi::kStreetTop)) < 1e-3f);
-    REQUIRE(sh.leave == glm::vec2(resi::kRoadFrom[0], resi::kRoadFrom[1])); REQUIRE(sh.via.size() == 5);
-    for (size_t i = 0; i < 5; ++i) REQUIRE(sh.via[i] == glm::vec2(resi::kRoadVia[i][0], resi::kRoadVia[i][1]));
+    REQUIRE(sh.leave == glm::vec2(resi::kRoadFrom[0], resi::kRoadFrom[1])); REQUIRE(sh.via.size() == std::size(resi::kRoadVia));
+    for (size_t i = 0; i < std::size(resi::kRoadVia); ++i) REQUIRE(sh.via[i] == glm::vec2(resi::kRoadVia[i][0], resi::kRoadVia[i][1]));
     REQUIRE(dp.name == "access"); REQUIRE(dp.from == "south"); REQUIRE(dp.chainage == 75000.0f);
     REQUIRE(dp.arrive.x == works_depot::kGateX); REQUIRE(dp.arrive.z == works_depot::kGateZ); REQUIRE(std::abs(dp.arrive.y - (works_depot::kOriginY + works_depot::kSlabTop)) < 1e-3f);
     // the quarry's is dirt and searched, to the yard's gate at the yard's level; the power station's searched, to the plot's edge

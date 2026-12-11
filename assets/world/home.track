@@ -86,8 +86,9 @@ pit -2 33 12.7 45 28
 # The access road: from the south highway (its first point is joined square to the nearest road) west over the
 # paddock to the start straight.
 access 1556 2262 0
-access 1500 2262 71.0
-access 1450 2260 75.5
+access 1500 2281 71.0    # (2026-12-11, agent "junctions": was 1500 2262 and 1450 2260 - the square stretch off the highway runs
+                         #  north-west, and the way back to z 2262 was a 6 m bend 26 m from the T; now it swings west on 70 m curves)
+access 1450 2268 75.5
 access 1400 2258 76.0
 access 1352 2258 76.0    # (2026-12-07: it ends on the pit lane, where the lane goes back onto the track)
 

@@ -13567,3 +13567,74 @@ window.
   going home, `VIBE_LOG_HEIGHTS=70`): every person drawn at scale 0.87 - 0.95; the lowest eyes (1.17 - 1.3 m) were people
   with their hips at 0.55 - 0.70 m (posture: dancing, bending), not small bodies. `VIBE_LOG_HEIGHTS=<metres>` now sets the
   range of that check, and its warning names the person's animation and mesh levels. Pictures `build/trshot/cast3fix_*.png`.
+
+## Junctions, measured: every mouth by rule, the tower's T, gores, pavements (2026-12-11, agent "junctions")
+
+The owner: "make sure that all intersections everywhere are nice and correct, no weird bendings and morphing roads. Saw it
+near the skyscraper"; then "do some rework between the parking lot and the road at the skyscraper. Make it flatter at the
+intersection and add pavements at both sides of the road". Pictures `build/trshot/junctions_*_before.png` /
+`_after.png` (from straight above, made by the road builder itself - `vibe_roadbake --picture`), `junctions_game_*.png`
+(the game).
+
+**The ruler: `engine/junction_check.h/.cpp`, `vibe_roadbake --junctions [--strict]`.** Every place where a road's end lies
+within 4 m of another road's asphalt edge is an ARM (no list to keep: found from the lines - a road that is not a ramp is
+preferred as what it meets), and so is a road's end at a plot (a `kEnd` record) and a model's mouth (`kMouth`, `kGap`: its
+way only). Each arm is measured as the game has it: its centre line (heading, bends - a circle through points 4 m either
+side), the paving across it every metre (`highway::distance`, the shaders' rule), the surface at both edges and the axis
+every 0.5 m (`highway::ground`, a deck where there is one). Kinds: side (a paved road), dirt, lane (one lane: the castle
+lane), merge (a ramp, or anything that meets under 30 deg: measured for its bends only - its surface is a sheet), end (at a
+plot), mouth. The limits are in `junction_check.cpp` "THE LIMITS" with their reasons; in short, for a side road: meets at
+60 deg or more, no bend under 25 m radius within 40 m, 12 m straight (within 4 deg) from the asphalt's edge, width changes
+0.12 m/m at most and 0.6 m off its own, cross fall changes 1.5 %/m at most and does not swing side to side by 1.5 %, no
+step (a second difference over 0.5 m) over 4.5 cm, the road met no tighter than 150 m within 16 m, and a JUNCTION RECORD
+(`kSideMouth` / `kDirtMouth` / `kLane`) - without one the mouth is the field's raw union of two roads. **KNOWN** breaches
+(`junction_check::known()`): arms whose fix moves a place's model laid along the road - reported, not failed. The
+`[roadbake]` test runs the ruler on the searched network: no arm may break a limit. `--baked` looks at the bake in
+`--out` as it is (an old builder's bake too: `roadnet::load(.., any_inputs)`), for a before / after; `--picture <x> <z>
+<half> <px> <file.png> ..` draws the roads from above: paving, verge, the surface lit with a contour every 10 cm, centre
+lines, junction records (red), arms that break a limit (magenta).
+
+**Before -> after (32 arms; with today's limits 6 broke one, plus the 2 missing records; after: 0, 3 KNOWN):**
+
+| arm | before | after / what changed |
+|---|---|---|
+| tower T (south highway) | no junction record: the paving the field's union (the side road's round tip lay on the highway, no corners, the edge line ran on across), 5 deg off square, smoothstep climb | from the gate's FOOT on the highway, square and straight to the gate (`side_road` in `build_south_highway`; from the nearest 8 m station it would need an S), `kSideMouth` record with traffic-light flag (`stop_side = 2`: no give-way dashes, signals.cpp paints the stop line - `road_field.glsl`, `hw_jn[4r+3].z`), level first 14 m and last 12 m, even grade between eased over up to 12 m, points 2 m apart; pavements (below) |
+| hospital T | no record, edge step 5.9 cm (a 12 % climb eased over 6 m between 4 m points) | the same rule as the tower: square, record, 2 m points, 12 m ease - step gone |
+| Shoreside mouth | bends 17.8 m between 22 and 40 m | `square 7 22` (straight to 22 m, then a long bend) |
+| Shoreside gate | 8.6 m bend 9 m before the gate | the last vias on a 12 m arc and 16 m straight (shoreside.roads; `residential.h kRoadVia`) |
+| power station mouth | 11.4 m bend 32 m from the course | `square 7 70` in station.roads; the searched way smoothed from 15 m before to 15 m after the square stretch's end (was 30..60 m for all: the same for the default 45). The route beyond moves up to 58 m (the towers of the power lines are placed at start-up and keep off roads) |
+| race track access T | a corner (4.2 m) 26 m from the T, steps of 43 cm, width jumping 2 m/m | a curve through its points (`curve_through`), 2 m points, heights by the curve's own metres; home.track's second and third access points moved north (2281, 2268) so it swings west on 70 m curves |
+| mall/main (depot crossroads, west arm) | 6.3 m bend 25 m from the T, runs 15 m beside the south highway | KNOWN - unchanged: its pavements, island and crossings are the mall's model (mall_roads.py). Fix: move its first `via` west (a 25 m bend after 14 m straight), then build the model again |
+| mall/west at the coast road | straight 5.5 m | KNOWN - unchanged (no `square`: the old curve); `square 7 22` would move its first 45 m by up to 0.8 m under the mall's model |
+| mall/west at its gate | 5.4 m bend 10 m before the gate | KNOWN - the gate's approach is the mall's model |
+| castle lane (both ends), quarry, hill track, depot (both ends), mall/main's end, the 8 ramp ends, south highway's start, track/pit, airfield / launch / station mouths | ok | ok, unchanged |
+
+**Rules that came out of it** (`highway.cpp`):
+- `curve_through(points, n_square, out, step)`: a drawn road's plan - Catmull-Rom, but its first `n_square` points have the
+  square's own way, so the square stretch is a straight line and the bend after it starts ON it. Package roads: an explicit
+  `square` is straight (two points: between them; three: to the second, the bend from the third as before - so the mall's
+  and the depot's roads did not move); no `square` statement: the old curve.
+- The tower's and the hospital's roads leave at the gate's foot on the highway (straight AND square), have `kSideMouth`
+  records, and climb level-even-level. `kBuilderVersion` 4.
+- The race track's access road: a curve, 2 m points, heights along the curve.
+
+**Gores (`engine/ramp_gore.h`, laid by `bridges.cpp place_ramp_gores`)**: the wedge between a ramp's inner edge and the
+road (or ramp) it parts from or joins is paved with the ramps' sheet asphalt while it is under `kGoreW` = 3 m wide (where
+the hatched gore paint of `home.paint` ends too - `road_paint.cpp kGoreOpen`, keep in step), with a half-round nose where
+it widens past that; at both surfaces' heights, 15 cm under each paving's edge; not where the two lie 0.5 m apart in height
+(a flyover). The wedge between R1 and R4 where they become the south highway's two lanes is the same rule. Test `[gore]`.
+`VIBE_NO_GORE_PAVING=1`: none.
+
+**Pavements (`engine/road_walk.h`, laid by `bridges.cpp place_road_walks`)**: `road <name> .. walk <m>` in
+`assets/world/home.signs` (road_signs.h `RoadRule::walk`) gives that road a 12 cm kerb 20 cm inside its asphalt's edge and a
+footway `walk` m wide each side (paving texture 41, the tower's), round its mouth's corners (the `kSideMouth` record's
+radius) and 6 m along the main road's edge; across the side road 2.5 m past the corners a crossing with the kerb dropped to
+2 cm over 3 m (1 m ramps); ending 1 m short of the gate. A skirt runs from the footway's back down to the land. The tower
+road has `walk 2.0`. Test `[walk]`. `VIBE_NO_ROAD_WALKS=1`: none. Not done: the footway is not in the colliders (12 cm:
+people and cars stand on the road's ground under it); grass beyond the verge (4.4 m from the axis of a 6 m road) may show
+at the footway's outer 0.2 m; no crossing paint (the signals' code paints the tower's stop line; a zebra would be
+signals.cpp's).
+
+**Open**: the cut slopes of two roads' shelves meet in a crease at every T (the field's one road a texel: the shelf is
+the nearer road's) - a seam in the grass, not in the paving; the mall's three arms (KNOWN above) need the mall's model built
+again with the road; the mouths' shelf seam measures up to 4 cm (side limit 4.5 cm).
