@@ -232,10 +232,11 @@ inline void ahead(const Plan& P, float s, float v_now, glm::vec2 stop_dir, WalkA
     const glm::vec2 off = from ? *from - xz(at(P, s)) : glm::vec2(0.0f);
     glm::vec2 prev = from ? *from : xz(at(P, s));
     float v = std::max(v_now, 0.0f), t = 0.0f;
-    const float h = 0.05f;
+    float h = 0.05f;
     int k = 0;
     float stop_in = -1.0f;
     while (t < 6.0f - 1e-4f) {
+        h = t < kWalkAheadT[5] ? 0.05f : 0.25f;          // (past the last sample only the stop is looked for: coarser)
         float vp = 0.0f; at(P, s, nullptr, &vp);
         if (P.stop_end && s >= P.len - 1e-3f) { vp = 0.0f; v = 0.0f; }
         else if (P.stop_end) vp = std::min(std::max(vp, 0.25f), 0.22f + 1.7f * (P.len - s));      // (the last steps as walk_toward takes them)

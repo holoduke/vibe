@@ -566,6 +566,8 @@ void World::Impl::step() {
     { cost::Scope cs_(cost::Crowd); crowd_threats(); crowd_tick(kStep); crowd_gather(); }      // (THE CROWD)
     cost::Scope cs_(cost::People);
     crowd_pick(); ++crowd_steps;                              // (CROWD AVOIDANCE: who is in the crowd - npc_people.cpp)
+    cars_now.clear();                                         // (the cars a walker on his planned way keeps an eye on: follow_plan)
+    for (size_t i = 0; i < agents.size(); ++i) if (agents[i].kind == Kind::Car && !agents[i].hidden && agents[i].gone <= 0.0f) cars_now.push_back(uint32_t(i));
     for (size_t i = 0; i < agents.size(); ++i) { Agent& a = agents[i]; if (a.kind == Kind::Person && brain.due(aslot[i])) step_person_at(a, brain.dt(aslot[i])); }
     // (and once more when everybody has moved: somebody who got up from a seat, or out of a
     //  car, stands where a walker was passing - the walker steps clear)

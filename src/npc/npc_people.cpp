@@ -1518,9 +1518,9 @@ bool World::Impl::pass_mark(Agent& a, uint8_t kind) {
 }
 
 bool World::Impl::car_on(const Agent& a, glm::vec2 p) const {      // (within 2.5 m of a car's outline)
-    for (size_t i = 0; i < agents.size(); ++i) {
+    for (const uint32_t i : cars_now) {
         const Agent& o = agents[i];
-        if (o.kind != Kind::Car || int(i) == a.car || o.hidden || o.gone > 0.0f) continue;
+        if (int(i) == a.car) continue;
         if (std::abs(o.pos.x - p.x) > 5.5f || std::abs(o.pos.z - p.y) > 5.5f) continue;
         glm::vec2 n;
         if (car_gap(o, p, n) < 2.5f) return true;
