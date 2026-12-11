@@ -14,24 +14,41 @@ anchor 1385 -2996 0
 # pixels' N.L 0.04 - the stone's top and the lizard's shadow on it went dark; the land kept its long shadows.)
 env hour 6.2 sun 2.4 30 clouds 0.04 haze 2.3 dry
 # the camera profile: a film camera's motion blur, gentle flares, grain; the bus's dust; a bounce card on the stone (fill);
-# the sun's disc through the haze (sun_disc)
-look motion_blur 1.7 blur_reach 2.2 flare 0.55 sun_glare 0.6 glare 1.1 grain 0.24 vignette 0.42 exposure -0.35 shafts 1.3 bloom 0.30 dust 1.0 fill 1.0 sun_disc 0.45 mist 2.6
+# the sun's disc through the haze (sun_disc); a reflector that throws the low sun onto the stone and the lizard (key)
+look motion_blur 1.7 blur_reach 2.2 flare 0.55 sun_glare 0.6 glare 1.1 grain 0.24 vignette 0.42 exposure -0.35 shafts 1.3 bloom 0.30 dust 1.0 fill 1.6 key 1.0 sun_disc 0.45 mist 2.6
 
 letterbox 0 2.39
 fade 0 1.6 black in
 
-# ---- shot 1 + 2: low beside the road, a long lens, the lizard on its stone at the road's edge; the bus passes ----
+# ---- shot 1 + 2: low on the verge, a long lens SIDEWAYS ON THE ROAD, the lizard on its stone at the road's edge; the
+#      bus passes behind it. (2026-12-11, liz2) THE LIGHT DECIDES THE GEOMETRY: the camera looks west across the road, so
+#      the morning light comes from behind its right shoulder - the sun 30 degrees east of north, and the key (`look
+#      key`, the reflector) from the same side. The lizard's flank toward the lens and the stone's near face are the lit
+#      ones (before, the lens looked north, almost into the sun: every face it saw was the shaded one).
+#      Places are in the STONE'S OWN FRAME (`@stone right up forward`; the stone is turned yaw -90, so its right is north
+#      along the road, its forward west across it, and up is over the ground at its foot): the stone's top is a shelf
+#      9 - 10 cm up that falls a little to the right (north) and toward the lens - the lit quarter, where the lizard lies.
+#      It opens ON THE GROUND at the stone's foot - gravel and pebbles, sharp - and tilts up to the lizard, the focus
+#      going with it; then still. 100 mm at 1.05 m: the lizard is half the picture's width; f/8, as close work is shot
+#      (at f/2 the stone before and behind the animal was a smear). The bus's wheel fills the picture as it passes.
 shot 0
-  key 0    pos 3.45 0.12 -0.45   look 2.30 0.40 12   mm 90 focus @lizard fstop 2.0
-  key 13.2 pos 3.45 0.12 -0.45   look 2.30 0.40 12   mm 90 focus @lizard fstop 2.0
+  key 0    pos @stone 0.03 0.17 -1.10   look @stone 0.03 -0.022 -0.05   mm 100 focus 0.79 fstop 11
+  key 2.4  pos @stone 0.03 0.17 -1.10   look @stone 0.03 -0.022 -0.05   mm 100 focus 0.79 fstop 11
+  key 3.2  pos @stone 0.03 0.17 -1.10   look @stone 0.03 -0.007 -0.05   mm 100 focus 0.82 fstop 11
+  key 4.0  pos @stone 0.03 0.17 -1.10   look @stone 0.03 0.052 -0.05    mm 100 focus 0.90 fstop 10
+  key 4.8  pos @stone 0.03 0.17 -1.10   look @stone 0.03 0.110 -0.05    mm 100 focus 1.00 fstop 9
+  key 5.6  pos @stone 0.03 0.17 -1.10   look @stone 0.03 0.125 -0.05    mm 100 focus @lizard fstop 8
+  key 13.2 pos @stone 0.03 0.17 -1.10   look @stone 0.03 0.125 -0.05    mm 100 focus @lizard fstop 8
 # the title, typed (2026-12-11): ~15 keys a second, an uneven hand, a breath after "2026" and after the dash; all of it
 # there by 5.5 s, read until the fade at 8.1
 card 2.2 9.4 1.3 typed 15 December 2026 - North West Island
 
-# ---- shot 3: closer on the stone; the dust settles, the lizard comes up from behind it and looks over the top ----
+# ---- shot 3: from the stone's south end, looking north up the road after the bus; the dust settles, the lizard comes
+#      up over the far end and along the top toward the lens. Level with its head, 135 mm at 0.9 m, f/11: the stone's
+#      near rim is a soft foreground, the face sharp, the bus still a bus in the haze ----
 shot 13.2
-  key 13.2 pos 3.44 0.10 0.02    look 3.32 0.12 1.10  mm 100 focus @lizard fstop 2.8
-  key 15.8 pos 3.44 0.10 0.04    look 3.32 0.12 1.10  mm 100 focus @lizard fstop 2.8
+  key 13.2 pos @stone -0.87 0.115 -0.105   look @stone 0.02 0.122 -0.03   mm 135 focus @lizard fstop 11
+  key 15.8 pos @stone -0.86 0.115 -0.105   look @stone 0.02 0.122 -0.03   mm 135 focus @lizard fstop 11
 
 # ---- shot 4: INSIDE THE BUS along the bay - from the aisle a row ahead, looking back across at Ritler by the window on
 #      the right, the water passing below in the windows behind him, the low sun coming in from ahead on the right;
@@ -61,7 +78,7 @@ fade 32.2 1.2 black out
 
 # ---- actors ----
 actor bus bus road power_station/access 1.4 151000 152140 speed 24 start -7.8
-actor stone stone at 3.30 0 1.0 yaw 20
+actor stone stone at 3.30 0 1.0 yaw -90
 # the people in the bus: seats are tools/bus/make_bus.py's (npc_people.cpp bus_seat): right +-0.40 / +-0.85, rows forward
 # 2.2 - 0.8 k, the cushion 1.06 over the road; `look` = how a passenger is dressed (npc::View::look: civilians 0x20..0x2F)
 # Ritler in his field uniform (the name tape over the right chest pocket: wardrobe.json "uniform"), looking out of the
@@ -74,23 +91,27 @@ actor p2 passenger at @bus -0.40 1.06 -1.8 look 37
 actor p3 passenger at @bus 0.40 1.06 -1.0 look 43
 actor p4 passenger at @bus -0.85 1.06 -1.0 look 40
 actor p5 passenger at @bus 0.85 1.06 -1.8 look 45
-actor lizard lizard at 3.30 0 1.0 yaw 245
-  act 1.6  head 12 0.14
-  act 2.4  head 28 0.16
-  act 3.3  head 20 0.10
-  act 3.9  tongue
-  act 4.5  bob 2 0.9
-  act 5.6  walk 0.05 1.0
-  act 7.0  head -18 0.14
-  act 7.5  head -10 0.10
-  act 8.0  tongue
-  act 9.3  head 30 0.12
-  act 9.9  head 24 0.08
+# the lizard (2026-12-11, liz2): on the top's lit quarter, its head to the lens's left and 30 degrees toward it (yaw
+# 150: south-south-east), so the flank the lens sees is the lit one and its tail lies toward the stone's north end; it
+# looks about, flicks its tongue, does its push-ups, steps on - and darts off north along the stone as the bus comes.
+# Then from behind the north end up and along the top toward the second camera (on its way before the cut).
+actor lizard lizard at @stone 0.05 0 -0.05 yaw 150
+  act 2.8  head 12 0.14
+  act 3.7  head 28 0.16
+  act 4.6  head 20 0.10
+  act 5.9  tongue
+  act 6.4  bob 2 0.9
+  act 7.5  walk 0.05 1.0
+  act 8.6  head -18 0.14
+  act 9.0  head -10 0.10
+  act 9.4  tongue
+  act 9.9  head 30 0.12
+  act 10.25 head 24 0.08
   act 10.55 dart -160 0.9
-  act 12.6 at 3.30 0 1.24 yaw 160
-  act 12.6 head 0 0.1
-  act 13.4 peek 0.25 2.0
-  act 14.4 head 16 0.12
+  act 12.0 at @stone 0.297 0 0.022 yaw 172
+  act 12.0 head 0 0.1
+  act 12.2 peek 0.30 2.4
+  act 14.7 head 16 0.12
   act 15.2 tongue
 
 # ---- sound: the bus's engine is its own (the shuttle's, with its Doppler); its tyres on the road; birds far off ----

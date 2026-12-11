@@ -2378,7 +2378,11 @@ void dl_main() {
                 // start was looked through and anything further cast: the bar's lamps (lit by day) over a bowed head gave the
                 // neck and shoulders a stippled shade that came and went ray by ray at about 15 cm. The start: 2.5 cm off the
                 // skin, near the sun's (6 cm put it past a chin over the neck).
-                vec3 o_sh = skin_band ? wp_safe + N * 0.02 + dsh * 0.25 : wp_safe + N * (pfx ? 0.025 : 0.06);
+                // (2026-12-11, liz2: VL_FLAG_FINE - a light set over small things starts its ray 8 mm off the surface. From
+                //  6 cm a ray on the stone's top began ABOVE the 3 cm lizard lying there: the story's lights laid no shadow
+                //  of it at all - "the lizard doesn't cast shadows". Only for lights that ask: 6 cm is what keeps a lamp's
+                //  ray clear of the coarse traced copies of the world's own things.)
+                vec3 o_sh = skin_band ? wp_safe + N * 0.02 + dsh * 0.25 : wp_safe + N * (pfx ? 0.025 : (lfl & VL_FLAG_FINE) != 0 ? 0.008 : 0.06);
                 g_rq_body_faces = pfx;
                 bool lamp_hit = any_hit_m(o_sh, dsh, max(tsh - (skin_band ? 0.25 : 0.0), 0.05), 0x01u);
                 g_rq_body_faces = false;

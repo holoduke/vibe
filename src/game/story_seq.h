@@ -16,7 +16,7 @@
 //   scene <name>                       length <seconds>                anchor <x> <z> <heading deg>
 //   env hour <h> sun <elev deg> <azimuth deg from the anchor's forward, + to the right> clouds <0..1> haze <k> dry
 //   look <key> <value> ...             the camera profile: motion_blur, flare, glare, grain, vignette, shafts, bloom,
-//                                      exposure (EV), dust (the bus's dust x), fill, sun_disc, fog (x), mist (the low
+//                                      exposure (EV), dust (the bus's dust x), fill, key, sun_disc, fog (x), mist (the low
 //                                      mist on water and land, 0..3), fog_falloff (1/m)
 //   letterbox <t> <aspect | off> [<fade s>]
 //   fade <t> <seconds> <black|white|r,g,b> <in|out|flash>    in: from the colour; out: to it; flash: up and back

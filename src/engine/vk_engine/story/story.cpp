@@ -69,6 +69,12 @@ constexpr float kSeatOverFloor = 0.44f;  // (tools/bus/make_bus.py seat(): the c
 // light_list_gather (story_lights_add), set every frame by story_tick.
 struct StoryFill { bool on = false; glm::vec3 pos{0.0f}, aim{0.0f}; float k = 0.0f; };
 StoryFill g_fill;
+// THE KEY (2026-12-11, liz2, `look key <k>`): a reflector that throws the low sun onto the stone - from the sun's own
+// side, 11 degrees up, warm, small (a shadow with an edge), shadowed. The sun itself at 2 - 4 degrees through the
+// morning's haze puts next to nothing on the stone's level top (its share goes with the sine of its height), so neither
+// a lit side nor the lizard's shadow showed, from whichever side the lens looked; a film crew sets a reflector there.
+// Same gate as the fill (the camera within 6 m of the stone); set every frame by story_tick.
+StoryFill g_key;
 // How much of the sun's disc a story scene keeps through the haze (`look sun_disc <k>`, 0 = as the game draws it):
 // compose.frag gives back that share of the disc's light the froxel haze took (lens_fx.cpp moon_misc.z). Set by story_tick.
 float g_sun_disc = 0.0f;
@@ -76,15 +82,22 @@ float g_sun_disc = 0.0f;
 float story_sun_disc_k() { return g_sun_disc; }
 
 void story_lights_add_() {
-    if (!g_fill.on || g_fill.k < 0.01f) return;
+    if (!g_fill.on || g_fill.k < 0.01f) return;      // (the key is set with the fill: no fill, no key)
     LightIn L;
     // (2026-12-11, intro3: SHADOWED - "the lizard casts no shadow": a card's light is cast too. The sun at 2 - 3 degrees
     //  lights the stone's top at a grazing angle and its near side not at all, so the lizard's own sun shadow falls where
     //  the lens cannot see it; this soft one, from the camera's side, lays it on the stone behind and under the lizard)
-    L.pos = g_fill.pos; L.reach = 3.0f; L.falloff = 2.0f; L.size = 0.45f; L.flags = kVlShadow;
+    L.pos = g_fill.pos; L.reach = 3.0f; L.falloff = 2.0f; L.size = 0.45f; L.flags = kVlShadow | kVlFine;
     L.col = glm::vec3(1.0f, 0.90f, 0.76f) * g_fill.k;          // (warm: the sunlit land and road bounce it)
     L.dir = glm::normalize(g_fill.aim - g_fill.pos); L.cos_outer = std::cos(glm::radians(50.0f)); L.cos_inner = std::cos(glm::radians(25.0f));
     light_list_add(L);
+    if (g_key.on && g_key.k >= 0.01f) {
+        LightIn K;
+        K.pos = g_key.pos; K.reach = 6.0f; K.falloff = 2.0f; K.size = 0.05f; K.flags = kVlShadow | kVlFine;
+        K.col = glm::vec3(1.0f, 0.70f, 0.40f) * (5.5f * g_key.k);        // (the sun's colour that low)
+        K.dir = glm::normalize(g_key.aim - g_key.pos); K.cos_outer = std::cos(glm::radians(50.0f)); K.cos_inner = std::cos(glm::radians(30.0f));
+        light_list_add(K);
+    }
 }
 
 bool VulkanEngine::story_active() const { return story_ && story_->active; }
@@ -215,7 +228,7 @@ void VulkanEngine::story_stop(bool skipped) {
     StoryState& S = *story_;
     log::infof("[story] '%s' %s at %.1f s", S.name.c_str(), skipped ? "skipped" : "ends", double(S.t));
     S.active = false;
-    g_fill.on = false; g_sun_disc = 0.0f;
+    g_fill.on = false; g_key.on = false; g_sun_disc = 0.0f;
     S.body_av.drawn = false; S.body_have_prev = false;
     // the sounds
     if (audio_) { if (S.music) audio_->music_stop(S.music, skipped ? 0.6f : 2.5f); S.music = 0; }
@@ -413,7 +426,8 @@ void VulkanEngine::story_tick(float dt) {
     S.cam = st::camera_at(S.seq, S.t, resolve, [&](int a) {
         if (a < 0 || size_t(a) >= S.live.size()) return 10.0f;
         const StoryState::Live& L = S.live[size_t(a)];
-        const glm::vec3 p = L.kind == 2 ? L.liz.pos + glm::vec3(0.0f, 0.015f, 0.0f)
+        // (the lizard: its EYE - 6 cm ahead of its origin; head-on at close range the trunk's distance left the face soft)
+        const glm::vec3 p = L.kind == 2 ? L.liz.pos + glm::vec3(std::sin(L.liz.yaw), 0.0f, -std::cos(L.liz.yaw)) * (0.075f * st::liz::kS) + glm::vec3(0.0f, 0.018f, 0.0f)
                            : (L.kind == 4 || L.kind == 5) ? L.pos + glm::vec3(0.0f, 0.74f, 0.0f)      // (seated: the eyes over the seat)
                            : L.pos + glm::vec3(0.0f, 1.2f, 0.0f);
         return glm::length(p - S.cam.eye);
@@ -466,13 +480,20 @@ void VulkanEngine::story_tick(float dt) {
     story_props_place();
     g_sun_disc = std::clamp(S.seq.look_v("sun_disc", 0.0f), 0.0f, 1.0f);
     // the fill on the stone and the lizard while the camera is near them (look fill)
-    g_fill.on = false;
+    g_fill.on = false; g_key.on = false;
     if (const float fk = S.seq.look_v("fill", 0.0f); fk > 0.0f && S.has_stone && glm::distance(S.eye, S.stone_c) < 6.0f) {
         glm::vec3 to_cam = S.eye - S.stone_c; to_cam.y = 0.0f;
         to_cam = glm::length(to_cam) > 1e-3f ? glm::normalize(to_cam) : glm::vec3(0.0f, 0.0f, 1.0f);
         g_fill.on = true; g_fill.k = fk;
         g_fill.aim = S.stone_c + glm::vec3(0.0f, S.stone_top * 0.7f, 0.0f);
         g_fill.pos = g_fill.aim + to_cam * 1.1f + glm::vec3(0.0f, 0.55f, 0.0f);
+        if (const float kk = S.seq.look_v("key", 0.0f); kk > 0.0f) {      // (the key: from the sun's side, 11 degrees over the stone's top)
+            glm::vec3 sun = env_->sun_dir; sun.y = 0.0f;
+            sun = glm::length(sun) > 1e-3f ? glm::normalize(sun) : glm::vec3(1.0f, 0.0f, 0.0f);
+            g_key.on = true; g_key.k = kk;
+            g_key.aim = S.stone_c + glm::vec3(0.0f, S.stone_top * 0.9f, 0.0f);
+            g_key.pos = g_key.aim + sun * 1.7f + glm::vec3(0.0f, 0.33f, 0.0f);
+        }
     }
     if (static const bool lg = std::getenv("VIBE_LOG_STORY") != nullptr; lg) {      // VIBE_LOG_STORY=1: a story scene logs its camera and actors once a second
         static float acc = 0.0f; acc += dt;
@@ -699,6 +720,12 @@ void VulkanEngine::story_props_setup() {
             if (out.empty()) log::warnf("[story] %s missing (blender -b --python tools/story/make_lizard.py)", file.c_str());
         };
         for (int k = 0; k < st::liz::kParts; ++k) load(std::string("assets/story/lizard/") + st::liz::part_file(k) + ".mesh", S.liz_proto[k]);
+        // (2026-12-11, liz2: THE LIZARD IS DRAWN WHOLE, never a coarser level. Its skin's texture has a seam down the belly's
+        //  middle - the atlas's round runs 0 .. 0.5 there, two vertices at one place - and the levels' simplifier joins what
+        //  lies at one place (mesh_lod.cpp: permissive, and its welded fallback): the triangles across the seam then run
+        //  the whole round of the atlas, the back's dark pattern in a ragged line down the chin and belly - the "crack" of
+        //  the peek shot, where the long lens had picked a level. 165 k triangles of a prop seen in close-up only.)
+        for (int k = 0; k < st::liz::kParts; ++k) for (CastleMeshGpu& g : S.liz_proto[k]) g.lod_levels = 0;
         load("assets/story/lizard/stone.mesh", S.stone_proto);
         // the ground round the stone: one model per zone of pebbles.mesh (`p3`, `g1`, `t0` - a tuft is two groups)
         for (auto& g : game::load_mesh_groups("assets/story/lizard/pebbles.mesh")) {
@@ -777,12 +804,27 @@ void VulkanEngine::story_props_setup() {
         const glm::vec3 c = S.stone_c;
         // the cameras' lines of sight to the stone
         std::vector<std::pair<glm::vec2, glm::vec2>> sight;
+        std::vector<glm::vec2> cams;                 // (the close cameras' places, each once)
         for (const auto& sh : S.seq.shots)
             for (const auto& k : sh.keys) {
-                if (k.pos.actor >= 0) continue;
-                const glm::vec3 e = st::scene_point(S.seq, k.pos.p, [this](float x, float z) { return story_ground(x, z); });
-                if (glm::length(glm::vec2(e.x - c.x, e.z - c.z)) < 6.0f) sight.push_back({ glm::vec2(e.x, e.z), glm::vec2(c.x, c.z) });
+                // (a camera in the scene's frame or in the stone's own - `pos @stone r u f`; one that rides something is not here)
+                if (k.pos.actor >= 0 && (size_t(k.pos.actor) >= S.live.size() || S.live[size_t(k.pos.actor)].kind != 3)) continue;
+                const glm::vec3 e = story_place(k.pos);
+                const glm::vec2 e2(e.x, e.z);
+                if (glm::length(e2 - glm::vec2(c.x, c.z)) >= 6.0f) continue;
+                bool had = false;
+                for (const glm::vec2& q : cams) had = had || glm::length(q - e2) < 0.05f;
+                if (had) continue;
+                cams.push_back(e2);
+                sight.push_back({ e2, glm::vec2(c.x, c.z) });
             }
+        // (2026-12-11, liz2) THE SUN'S WAY TO THE STONE is kept clear as the cameras' lines are: a tuft of 15 cm at a sun of
+        // 4 degrees lays two metres of shadow - over the stone and the lizard the shot is lit for. Three lines, the stone's width.
+        if (S.seq.env.sun_elev > -90.0f && S.seq.env.sun_elev < 20.0f) {
+            const float sy = glm::radians(S.seq.heading + S.seq.env.sun_az);
+            const glm::vec2 sd(std::sin(sy), -std::cos(sy)), sx(-sd.y, sd.x);
+            for (int k = -1; k <= 1; ++k) sight.push_back({ glm::vec2(c.x, c.z) + sd * 2.2f + sx * (0.2f * float(k)), glm::vec2(c.x, c.z) + sx * (0.2f * float(k)) });
+        }
         // the lizard's way (its acts, run through)
         std::vector<glm::vec2> way;
         for (const auto& L : S.live) {
@@ -851,6 +893,27 @@ void VulkanEngine::story_props_setup() {
             const glm::vec2 p(c.x + std::cos(a) * rr, c.z + std::sin(a) * rr);
             if (in_stone(p, 0.03f)) continue;
             if (put(tuft[size_t(n) % tuft.size()], p, 0.10f, false, true)) ++n;
+        }
+        // (2026-12-11, liz2) THE CLOSE CAMERAS' FOREGROUND: the scatter above is thin (four pebbles a square metre) and a long
+        // lens sees a hand's width of ground - by chance, bare ground as drawn. So at the stone's foot on each close camera's
+        // side: a patch of gravel and a dozen small pebbles, within the 60 cm the lens sees there (small ones only: nothing
+        // stands in the line to the stone).
+        for (size_t ci = 0; ci < cams.size(); ++ci) {
+            const glm::vec2 c2(c.x, c.z);
+            glm::vec2 u = cams[ci] - c2;
+            const float far_m = glm::length(u);
+            if (far_m < 0.5f) continue;
+            u /= far_m;
+            const glm::vec2 s(-u.y, u.x);
+            float foot = 0.10f;
+            while (foot < 0.6f && in_stone(c2 + u * foot, 0.0f)) foot += 0.02f;
+            if (!grav.empty()) put(grav[ci % grav.size()], c2 + u * (foot + 0.12f), 0.0f, true, false);
+            for (int i = 0, n = 0; i < 40 && n < 12 && !peb.empty(); ++i) {
+                const glm::vec2 p = c2 + u * (foot + 0.02f + 0.36f * rnd()) + s * ((rnd() - 0.5f) * 0.60f);
+                if (in_stone(p, 0.02f)) continue;
+                const int k = std::min(int(peb.size()) - 1, int(rnd() * 7.0f));
+                if (put(peb[size_t(k)], p, 0.0f, false, false)) ++n;
+            }
         }
         log::infof("[story] the ground round the stone: %zu parts", S.dressing.size());
     }();

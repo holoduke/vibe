@@ -13397,6 +13397,36 @@ high detail." Pictures: `build/trshot/lizard_before_shot1/3.png`, `lizard_after_
   G-buffer has no such term for meshes); the eye is still the procedural -35 finish; the feet still do not plant during a
   walk burst.
 
+### The lizard shot's camera and light (2026-12-11, agent "liz2")
+
+Pictures: `build/trshot/liz2_s0.png` .. `liz2_s7.png`, `liz2.png` (before: `lizard_now*.png`).
+- **The camera** (`intro.seq`, shots 1 - 3): it looks WEST across the road now (it looked north along it, almost into
+  the sun), 100 mm at 1.05 m and f/8 - the lizard is half the picture's width and sharp from snout to tail. It opens
+  on the gravel at the stone's foot and tilts up to the lizard with the focus (0 - 5.6 s), then stands still; the bus's
+  wheel fills the picture as it passes. The second camera (13.2 s) stands at the stone's south end and looks north
+  after the bus, 135 mm at f/11: the lizard comes over the far end toward it. Places are written in the stone's own
+  frame (`@stone right up forward`: the stone is turned yaw -90, its top is a shelf 9 - 10 cm up).
+- **Focus on the eye**: `focus @lizard` is the distance to its eye (6 cm ahead of its origin), not to its trunk.
+- **`look key <k>`** (`story.cpp g_key`, with the fill): a reflector that throws the low sun onto the stone - a warm,
+  small, shadowed light from the sun's side, 11 degrees up, on while the camera is within 6 m of the stone. The sun
+  itself at 2 - 4 degrees puts next to nothing on a level top (tried at 4 degrees: no difference to see).
+- **`kVlFine` / `VL_FLAG_FINE`** (`state/lights.h`, `light_list.glsl`, `deferred_lighting.frag`): a list light with this
+  flag starts its shadow ray 8 mm off the surface, not 6 cm. From 6 cm a ray on the stone began above the 3 cm lizard:
+  the story's lights laid no shadow of it at all. Only the story's key and fill ask for it.
+- **The dark line down the chin and belly** (the peek shot): the mesh levels. The skin's texture has a seam down the
+  belly's middle (two vertices at one place, the atlas's round 0 and 0.5), and `mesh_lod.cpp`'s simplifier joins what
+  lies at one place (`meshopt_SimplifyPermissive`, and the welded fallback): a triangle across the seam then shows the
+  whole round of the atlas - the back's dark pattern - as a ragged line. The lizard's parts are drawn whole now
+  (`lod_levels = 0` in `story_props_setup`); the asset is untouched. Any textured mesh with a seam can show the same
+  at a distance: a level that keeps seam vertices apart would be the general cure.
+- **The ground at the cameras' feet** (`story_props_setup`): a patch of gravel and a dozen small pebbles at the stone's
+  foot on each close camera's side (the scatter alone left bare ground there); the sun's way to the stone is kept
+  clear of tufts as the cameras' lines are; a camera on `@stone` counts as a close camera.
+- Not done: the lizard's shadow on the stone's top is there but short to the eye - from a lens 4 degrees over the
+  top it falls away behind the animal. A key from three-quarters behind for the first shot only would lay it toward
+  the lens (it needs a per-shot key direction; one tried from due north blew out the second shot's stone). The ground
+  as drawn under the gravel is still a coarse texture at this range.
+
 ## Visual tour fixes, third look: retaining walls at the interchange, the snow's flecks (2026-12-11, agent "terr3")
 
 **1a. The "garbled grid" bank under the flyover** (`tour_a_050`; after: `terr3_ix_bank_low_after`, `terr3_ix_wall_from_highway`,
