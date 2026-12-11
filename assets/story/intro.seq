@@ -37,16 +37,22 @@ fade 24.8 1.2 black out
 actor bus bus road power_station/access 1.4 151000 152140 speed 24 start -7.8
 actor stone stone at 3.30 0 1.0 yaw 20
 actor lizard lizard at 3.30 0 1.0 yaw 245
-  act 2.4  head 28 0.7
+  act 1.6  head 12 0.14
+  act 2.4  head 28 0.16
+  act 3.3  head 20 0.10
   act 3.9  tongue
-  act 5.1  walk 0.05 1.6
-  act 7.0  head -18 0.8
+  act 4.5  bob 2 0.9
+  act 5.6  walk 0.05 1.0
+  act 7.0  head -18 0.14
+  act 7.5  head -10 0.10
   act 8.0  tongue
-  act 9.3  head 30 0.35
+  act 9.3  head 30 0.12
+  act 9.9  head 24 0.08
   act 10.55 dart -160 0.9
   act 12.6 at 3.30 0 1.24 yaw 160
   act 12.6 head 0 0.1
   act 13.4 peek 0.25 2.0
+  act 14.4 head 16 0.12
   act 15.2 tongue
 
 # ---- sound: the bus's engine is its own (the shuttle's, with its Doppler); its tyres on the road; birds far off ----

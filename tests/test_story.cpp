@@ -162,3 +162,21 @@ TEST_CASE("story: the lizard walks the distance asked, darts, flicks its tongue"
     CHECK(L.pos.x > 0.6f);                                               // darted off to its right, 0.8 m
     CHECK_THAT(L.yaw, WithinAbs(glm::radians(90.0f), 1e-3));
 }
+
+TEST_CASE("story: the lizard's push-up lifts its chest; its tail swings after a turn and comes round", "[story]") {
+    std::vector<LizardAct> acts;
+    auto act = [&](float t, const char* w, float a, float b) { LizardAct x; x.t = t; x.what = w; x.a = a; x.b = b; acts.push_back(x); };
+    act(0.5f, "bob", 1.0f, 0.6f);
+    act(2.0f, "dart", 120.0f, 0.3f);
+    Lizard L; L.yaw = 0.0f;
+    auto flat = [](float, float) { return 0.0f; };
+    float t = 0.0f;
+    for (; t < 0.4f; t += 1.0f / 120.0f) lizard_step(L, acts, 1.0f / 120.0f, flat);
+    const float head_rest = glm::vec3(lizard_pose(L).part[liz::kHead][3]).y;
+    for (; t < 0.8f; t += 1.0f / 120.0f) lizard_step(L, acts, 1.0f / 120.0f, flat);      // (the middle of the push-up)
+    CHECK(glm::vec3(lizard_pose(L).part[liz::kHead][3]).y > head_rest + 0.004f);
+    for (; t < 2.12f; t += 1.0f / 120.0f) lizard_step(L, acts, 1.0f / 120.0f, flat);     // (just after the dart's turn)
+    CHECK(std::abs(L.tail_yaw[liz::kTails - 1] - L.yaw) > glm::radians(20.0f));          // the tip still points the old way
+    for (; t < 3.5f; t += 1.0f / 120.0f) lizard_step(L, acts, 1.0f / 120.0f, flat);
+    CHECK(std::abs(L.tail_yaw[liz::kTails - 1] - L.yaw) < glm::radians(2.0f));           // and has come round
+}

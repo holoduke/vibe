@@ -254,16 +254,14 @@ const Mat kMats[] = {
     { "g_sig_r",     -1, { 1.0f, 0.10f, 0.06f }, 1.0f, { 5.0f, 0.22f, 0.10f }, true },
     { "g_sig_y",     -1, { 1.0f, 0.70f, 0.10f }, 1.0f, { 4.6f, 2.9f, 0.20f }, true },
     { "g_sig_g",     -1, { 0.10f, 1.0f, 0.55f }, 1.0f, { 0.25f, 4.6f, 2.2f }, true },
-    // the story's lizard and its stone (tools/story/make_lizard.py; story/story.cpp): a sand lizard's browns and greys
-    { "l_back",      -1, { 0.30f, 0.235f, 0.155f }, 1.0f, {}, false },
-    { "l_back2",     -1, { 0.13f, 0.10f, 0.07f }, 1.0f, {}, false },
-    { "l_side",      -1, { 0.40f, 0.36f, 0.29f }, 1.0f, {}, false },
-    { "l_belly",     -1, { 0.58f, 0.54f, 0.44f }, 1.0f, {}, false },
-    { "l_eye",       -1, { 0.012f, 0.010f, 0.008f }, 1.0f, {}, false },
-    { "l_mouth",     -1, { 0.07f, 0.055f, 0.045f }, 1.0f, {}, false },
-    { "l_tongue",    -1, { 0.42f, 0.12f, 0.14f }, 1.0f, {}, false },
-    { "l_stone",     24, { 0.95f, 0.90f, 0.82f }, 0.35f, {}, false },
-    { "l_stone2",    24, { 0.78f, 0.74f, 0.68f }, 0.35f, {}, false },
+    // the story's lizard and its stone (tools/story/make_lizard.py; story/story.cpp). No texture slots: the skin's
+    // scales and pattern, the eye and the stone's face are worked out in the shader (shaders/skin_finish.glsl, -34..-36)
+    { "l_skin",      -34, { 1.0f, 1.0f, 1.0f }, 1.0f, {}, false },
+    { "l_eye",       -35, { 1.0f, 1.0f, 1.0f }, 1.0f, {}, false },
+    { "l_claw",      -1, { 0.055f, 0.045f, 0.035f }, 1.0f, {}, false },
+    { "l_mouth",     -1, { 0.05f, 0.04f, 0.033f }, 1.0f, {}, false },
+    { "l_tongue",    -1, { 0.40f, 0.11f, 0.13f }, 1.0f, {}, false },
+    { "l_stone",     -36, { 1.0f, 1.0f, 1.0f }, 1.0f, {}, false },
 };
 const Mat* find_mat(const std::string& n) {
     for (const auto& m : kMats) if (n == m.name) return &m;

@@ -1,17 +1,23 @@
-# The intro's lizard and its stone (2026-12-10, story mode): run in Blender -
+# The intro's lizard and its stone (story mode; second version 2026-12-11): run in Blender -
 #   blender -b --python tools/story/make_lizard.py
 # Writes assets/story/lizard/<part>.mesh (one file per moving part, each about its own joint) and stone.mesh,
-# plus lizard.blend to look at. The parts are posed in code every frame (vk_engine/story/story_props.cpp):
-#   body      origin on the ground under the middle of the trunk; the trunk, the neck
-#   head      origin at the neck joint; the head, the eyes, the jaw line
-#   tongue    origin at the snout's tip; 2.6 cm long, forked (the code scales it along its length to flick it)
-#   tail1..3  origin at each segment's root (tail1 at the hips)
-#   leg_fl, leg_fr, leg_bl, leg_br   origin at the shoulder / hip; upper limb out, lower limb down, a five-toed foot
-# A sand lizard of 29 cm: snout to vent 11 cm, the tail 15 cm. It looks along +Y (game -z: yaw 0 = forward).
-# Game coordinates: x = X, y = Z, z = -Y (as every model here). Materials (rocket.cpp kMats): l_back, l_back2
-# (darker bands over the back), l_side, l_belly, l_eye, l_mouth, l_tongue, l_stone, l_stone2.
-import bpy, bmesh, math, os
-from mathutils import Vector, Matrix
+# plus lizard.blend to look at. The parts are posed in code every frame (game/story_lizard.h, joints kept in step):
+#   body          origin on the ground under the middle of the trunk; the trunk and the neck
+#   head          origin at the neck joint; the head, the eyes, the brows, the lip line, nostrils, ears
+#   tongue        origin at the snout's tip; forked, 2.4 cm out (the code scales it along its length to flick it)
+#   tail1..tail5  origin at each segment's root (tail1 at the vent): five, so the tail can follow in a curve
+#   leg_fl, leg_fr, leg_bl, leg_br   origin at the shoulder / hip: upper limb out to the side, the elbow / knee
+#                 bent, the lower limb down to a hand / foot flat on the ground, five splayed toes with claws
+# A sand lizard of about 28 cm: snout to vent 11.5 cm, the tail 17 cm; the trunk 3.6 cm across, 2.5 cm high, the
+# belly half a centimetre off the ground. It looks along +Y (game -z: yaw 0 = forward).
+# Game coordinates: x = X, y = Z, z = -Y (as every model here). Materials (rocket.cpp kMats):
+#   l_skin   the scaled skin: NO texture - the scales, their relief and the mottled colour are worked out in the
+#            shader from the uv (shaders/skin_finish.glsl, index -34): u = the way round the body (0 / 1 the belly's
+#            middle, 0.5 the spine), v = metres along it (one v for trunk and tail: the pattern runs on across joints)
+#   l_eye    the eye (-35): glossy; its uv.y is the cosine from the eye's axis (pupil, golden iris, dark rim)
+#   l_claw, l_mouth, l_tongue, l_stone (-36: the stone's surface, worked out from its place in the world)
+import bpy, math, os, random
+from mathutils import Vector
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 OUT = os.path.join(ROOT, 'assets', 'story', 'lizard')
@@ -19,133 +25,143 @@ os.makedirs(OUT, exist_ok=True)
 TAU = 2.0 * math.pi
 G = {}
 
-# The joints (Blender coordinates, metres). Keep in step with story_props.cpp kLizJoint.
-NECK = Vector((0.0, 0.060, 0.016))
-SNOUT = Vector((0.0, 0.094, 0.0125))
-HIP_Y, SHO_Y = -0.036, 0.040
-TAIL = [Vector((0.0, -0.048, 0.013)), Vector((0.0, -0.095, 0.0125)), Vector((0.0, -0.142, 0.012))]
-TAIL_END = Vector((0.0, -0.195, 0.0115))
-LEG = {'fl': Vector((-0.012, SHO_Y, 0.014)), 'fr': Vector((0.012, SHO_Y, 0.014)),
-       'bl': Vector((-0.013, HIP_Y, 0.013)), 'br': Vector((0.013, HIP_Y, 0.013))}
+# ---- the joints (Blender coordinates, metres). Keep in step with game/story_lizard.h liz::
+NECK = Vector((0.0, 0.060, 0.0190))
+SNOUT = Vector((0.0, 0.0905, 0.0172))
+TAIL = [Vector((0.0, -0.026, 0.0118)), Vector((0.0, -0.058, 0.0082)), Vector((0.0, -0.092, 0.0060)),
+        Vector((0.0, -0.126, 0.0047)), Vector((0.0, -0.160, 0.0038))]
+TAIL_END = Vector((0.0, -0.198, 0.0030))
+TAIL_R = [0.0108, 0.0076, 0.0054, 0.0036, 0.0021, 0.0004]
+LEG = {'fl': Vector((-0.0115, 0.040, 0.0140)), 'fr': Vector((0.0115, 0.040, 0.0140)),
+       'bl': Vector((-0.0125, -0.016, 0.0120)), 'br': Vector((0.0125, -0.016, 0.0120))}
 
 
-def planar_uv(p, n):
-    if abs(n.z) > 0.95: t, b = Vector((1, 0, 0)), Vector((0, 1, 0))
-    else:
-        t = Vector((0, 0, 1)).cross(n).normalized()
-        b = n.cross(t).normalized()
-    return (p.dot(t) * 8.0, -p.dot(b) * 8.0)
+# ---- geometry helpers --------------------------------------------------------------------------------------------
+def catmull(p0, p1, p2, p3, t):
+    t2, t3 = t * t, t * t * t
+    return 0.5 * ((2 * p1) + (-p0 + p2) * t + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t2 + (-p0 + 3 * p1 - 3 * p2 + p3) * t3)
 
 
-def tri(g, a, b, c, n=None):
-    a, b, c = Vector(a), Vector(b), Vector(c)
-    fn = (b - a).cross(c - a)
-    if fn.length < 1e-14: return
-    fn.normalize()
-    N = [fn, fn, fn] if n is None else [Vector(x).normalized() for x in n]
-    G.setdefault(g, []).extend([(a, N[0], planar_uv(a, fn)), (b, N[1], planar_uv(b, fn)), (c, N[2], planar_uv(c, fn))])
-
-
-def resample(S, step=0.0032):
-    """Sections every `step` metres (linear between the given ones): the back's bands then follow whole rings."""
+def smooth_sections(S, step=0.0016):
+    """Sections (centre Vector, hw, hh, flat) resampled every `step` metres along a Catmull-Rom through them:
+    a smooth body, not a string of cones."""
     out = []
-    for k in range(len(S) - 1):
+    n = len(S)
+    for k in range(n - 1):
         a, b = S[k], S[k + 1]
-        n = max(1, int(math.ceil((b[0] - a[0]).length / step)))
-        for i in range(n):
-            t = i / n
-            out.append((a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t, a[3] + (b[3] - a[3]) * t))
+        p0, p3 = S[max(k - 1, 0)], S[min(k + 2, n - 1)]
+        m = max(1, int(math.ceil((b[0] - a[0]).length / step)))
+        for i in range(m):
+            t = i / m
+            c = catmull(p0[0], a[0], b[0], p3[0], t)
+            vals = [max(0.0, catmull(p0[j], a[j], b[j], p3[j], t)) for j in (1, 2, 3)]
+            out.append((c, vals[0], vals[1], vals[2]))
     out.append(S[-1])
     return out
 
 
-def loft(sections, ring=16, mat=None, close0=True, close1=True, origin=Vector((0, 0, 0))):
-    """A smooth tube through cross-sections. sections: (centre Vector, half-width, half-height, flat-bottom 0..1).
-    The ring's points: an ellipse, its lower half pressed flat by `flat` (a belly). mat(p, n, k, i) -> group.
-    The tube runs along the line of the centres; the ring is level (x across, z up) - fine for a lizard."""
-    sections = resample(sections)
-    rings = []
-    for k, (c, hw, hh, flat) in enumerate(sections):
-        nxt = sections[min(k + 1, len(sections) - 1)][0]; prv = sections[max(k - 1, 0)][0]
-        ax = (nxt - prv); ax = ax.normalized() if ax.length > 1e-9 else Vector((0, 1, 0))
-        side = ax.cross(Vector((0, 0, 1))).normalized()
+def loft(g, sections, ring=28, ref=None, v0=None, origin=Vector((0, 0, 0)), cap0=True, cap1=True, smooth=True):
+    """A tube through cross-sections (centre, half-width, half-height, flat belly 0..1). The ring is an ellipse whose
+    lower half is pressed flat by `flat`. Vertex normals from the surface itself; uv: u = the way round (0 / 1 at
+    the bottom's middle, 0.5 on top), v = metres along (from v0, or -Y: the trunk and tail share one v)."""
+    S = smooth_sections(sections) if smooth else sections
+    n = len(S)
+    rings, frames = [], []
+    for k, (c, hw, hh, flat) in enumerate(S):
+        nxt = S[min(k + 1, n - 1)][0]; prv = S[max(k - 1, 0)][0]
+        ax = nxt - prv
+        ax = ax.normalized() if ax.length > 1e-9 else Vector((0, 1, 0))
+        r = ref if ref is not None else Vector((0, 0, 1))
+        if abs(ax.dot(r)) > 0.92: r = Vector((0, 1, 0)) if abs(ax.y) < 0.9 else Vector((1, 0, 0))
+        side = ax.cross(r).normalized()
         up = side.cross(ax).normalized()
         pts = []
+        for i in range(ring + 1):
+            a = -0.5 * math.pi + TAU * i / ring
+            ca, sa = math.cos(a), math.sin(a)
+            z = sa * hh
+            if sa < 0: z *= (1.0 - 0.55 * flat)
+            pts.append(c + side * (ca * hw) + up * z)
+        rings.append(pts); frames.append((c, ax))
+    # v along
+    vs = []
+    acc = 0.0
+    for k in range(n):
+        if k: acc += (S[k][0] - S[k - 1][0]).length
+        vs.append((-S[k][0].y) if v0 is None else v0 + acc)
+    # normals: across x along, outward
+    N = []
+    for k in range(n):
+        row = []
+        for i in range(ring + 1):
+            ii = i % ring
+            pa = rings[k][(ii + 1) % ring]; pb = rings[k][(ii - 1) % ring]
+            qa = rings[min(k + 1, n - 1)][ii]; qb = rings[max(k - 1, 0)][ii]
+            nn = (pa - pb).cross(qa - qb)
+            c, ax = frames[k]
+            if nn.length < 1e-12 or (S[k][1] < 2e-5):
+                nn = ax * (1.0 if k == n - 1 else -1.0)
+            nn.normalize()
+            if nn.dot(rings[k][ii] - c) < 0 and S[k][1] >= 2e-5: nn = -nn
+            row.append(nn)
+        N.append(row)
+    for k in range(n - 1):
         for i in range(ring):
-            a = TAU * i / ring
-            s, cz = math.cos(a), math.sin(a)
-            z = cz * hh
-            if cz < 0: z *= (1.0 - 0.55 * flat)
-            pts.append(c + side * (s * hw) + up * z)
-        rings.append(pts)
-    bm = bmesh.new()
-    V = [[bm.verts.new(p - origin) for p in r] for r in rings]
-    for k in range(len(V) - 1):
+            q = [(k, i), (k, i + 1), (k + 1, i + 1), (k + 1, i)]
+            P = [rings[a][b] - origin for a, b in q]
+            NN = [N[a][b] for a, b in q]
+            UV = [(b / ring, vs[a]) for a, b in q]
+            put(g, (P[0], P[1], P[2]), (NN[0], NN[1], NN[2]), (UV[0], UV[1], UV[2]))
+            put(g, (P[0], P[2], P[3]), (NN[0], NN[2], NN[3]), (UV[0], UV[2], UV[3]))
+    for end, k in ((cap0, 0), (cap1, n - 1)):
+        if not end or S[k][1] < 2e-5: continue
+        c, ax = frames[k]
+        d = ax * (-1.0 if k == 0 else 1.0)
+        tip = c + d * 0.6 * min(S[k][1], S[k][2]) - origin
         for i in range(ring):
-            j = (i + 1) % ring
-            bm.faces.new((V[k][i], V[k][j], V[k + 1][j], V[k + 1][i]))
-    if close0 and sections[0][1] > 1e-5:
-        c = bm.verts.new(sections[0][0] - origin + (sections[0][0] - sections[1][0]).normalized() * 0.15 * sections[0][1])
-        for i in range(ring): bm.faces.new((V[0][(i + 1) % ring], V[0][i], c))
-    if close1 and sections[-1][1] > 1e-5:
-        c = bm.verts.new(sections[-1][0] - origin + (sections[-1][0] - sections[-2][0]).normalized() * 0.15 * sections[-1][1])
-        for i in range(ring): bm.faces.new((V[-1][i], V[-1][(i + 1) % ring], c))
-    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
-    emit(bm, mat)
+            P = [rings[k][i] - origin, rings[k][i + 1] - origin, tip]
+            NN = [N[k][i], N[k][i + 1], d]
+            UV = [(i / ring, vs[k]), ((i + 1) / ring, vs[k]), (0.5, vs[k])]
+            if k == 0: P.reverse(); NN.reverse(); UV.reverse()
+            put(g, P, NN, UV)
 
 
-def emit(bm, mat, subdiv=0):
-    me = bpy.data.meshes.new('t'); bm.to_mesh(me); bm.free()
-    for p in me.polygons: p.use_smooth = True
-    ob = bpy.data.objects.new('t', me); bpy.context.scene.collection.objects.link(ob)
-    if subdiv:
-        md = ob.modifiers.new('sub', 'SUBSURF'); md.levels = subdiv; md.render_levels = subdiv
-    ev = ob.evaluated_get(bpy.context.evaluated_depsgraph_get()); em = ev.to_mesh(); em.calc_loop_triangles()
-    Vv = em.vertices
-    for t in em.loop_triangles:
-        i0, i1, i2 = t.vertices
-        p = [Vv[i].co.copy() for i in (i0, i1, i2)]
-        n = [Vv[i].normal.copy() for i in (i0, i1, i2)]
-        cen = (p[0] + p[1] + p[2]) / 3.0
-        fn = (p[1] - p[0]).cross(p[2] - p[0])
-        fn = fn.normalized() if fn.length > 1e-14 else Vector((0, 0, 1))
-        tri(mat(cen, fn) if callable(mat) else mat, p[0], p[1], p[2], n)
-    ev.to_mesh_clear(); bpy.data.objects.remove(ob); bpy.data.meshes.remove(me)
+def put(g, P, N, UV):
+    a, b, c = P
+    fn = (b - a).cross(c - a)
+    if fn.length < 1e-14: return
+    # (wind the triangle so its face looks the way its normals do)
+    if fn.dot(N[0] + N[1] + N[2]) < 0:
+        P = (P[0], P[2], P[1]); N = (N[0], N[2], N[1]); UV = (UV[0], UV[2], UV[1])
+    G.setdefault(g, []).extend([(Vector(P[j]), Vector(N[j]).normalized(), UV[j]) for j in range(3)])
 
 
-def sphere(g, c, r, seg=10):
-    bm = bmesh.new()
-    bmesh.ops.create_uvsphere(bm, u_segments=seg, v_segments=seg // 2 + 1, radius=r)
-    for v in bm.verts: v.co += c
-    emit(bm, g)
+def ellipsoid(g, c, r, seg=16, axis_uv=None, origin=Vector((0, 0, 0)), squash=None):
+    """An ellipsoid (radii r = (x, y, z)). uv: u round, v = the cosine from axis_uv (an eye), or metres up."""
+    rows = seg // 2
+    P, Nn, UV = [], [], []
+    for j in range(rows + 1):
+        th = math.pi * j / rows
+        row, nrow, uvr = [], [], []
+        for i in range(seg + 1):
+            ph = TAU * i / seg
+            d = Vector((math.sin(th) * math.cos(ph), math.sin(th) * math.sin(ph), math.cos(th)))
+            p = Vector((d.x * r[0], d.y * r[1], d.z * r[2]))
+            if squash: p = squash(p)
+            nrm = Vector((d.x / r[0], d.y / r[1], d.z / r[2])).normalized()
+            row.append(c + p - origin); nrow.append(nrm)
+            uvr.append((i / seg, d.dot(axis_uv) if axis_uv is not None else 0.5 + 0.5 * d.z))
+        P.append(row); Nn.append(nrow); UV.append(uvr)
+    for j in range(rows):
+        for i in range(seg):
+            q = [(j, i), (j, i + 1), (j + 1, i + 1), (j + 1, i)]
+            for t3 in ((q[0], q[1], q[2]), (q[0], q[2], q[3])):
+                put(g, [P[a][b] for a, b in t3], [Nn[a][b] for a, b in t3], [UV[a][b] for a, b in t3])
 
 
-def capsule(g, p0, p1, r0, r1, seg=8):
-    """A limb: a tapered tube with round ends."""
-    p0, p1 = Vector(p0), Vector(p1)
-    d = (p1 - p0)
-    secs = []
-    for k in range(6):
-        t = k / 5.0
-        secs.append((p0 + d * t, r0 + (r1 - r0) * t, r0 + (r1 - r0) * t, 0.0))
-    loft(secs, seg, g)
-    sphere(g, p0, r0, seg); sphere(g, p1, r1, seg)
-
-
-def skin(spine_y_dark):
-    """The skin's colour by where a face is: the back (banded), the flanks, the belly."""
-    def f(cen, n):
-        if n.z < -0.45: return 'l_belly'
-        if n.z > 0.35:
-            # bands across the back: dark saddles every 1.6 cm, a pale stripe either side of the spine
-            band = math.fmod(cen.y * 62.0 + 100.0, 1.0)
-            if abs(cen.x) < 0.0035 + 0.0 * band: return 'l_back'
-            return 'l_back2' if band < 0.38 else 'l_back'
-        if n.z > -0.05:
-            band = math.fmod(cen.y * 62.0 + 100.3, 1.0)
-            return 'l_back2' if band < 0.22 else 'l_side'
-        return 'l_side'
-    return f
+def limb(g, pts, radii, ring=14, ref=None, v0=1.0, origin=Vector((0, 0, 0)), flat=0.0):
+    secs = [(Vector(p), r, r, flat) for p, r in zip(pts, radii)]
+    loft(g, secs, ring, ref=ref, v0=v0, origin=origin)
 
 
 def write(name):
@@ -173,112 +189,172 @@ def part(name, build, off):
 
 # ---- the parts ---------------------------------------------------------------------------------------------------
 def body():
-    # trunk: neck joint (+Y) to the hips; wide and flat in the middle, a little hump over the shoulders
+    # the neck's root (inside the head) to the vent (inside tail1): thick neck, broad belly, the hips narrowing
     S = []
-    for y, hw, hh, z in ((0.066, 0.0072, 0.0068, 0.0200), (0.056, 0.0085, 0.0078, 0.0200), (0.046, 0.0105, 0.0088, 0.0198),
-                         (0.034, 0.0128, 0.0094, 0.0194), (0.018, 0.0145, 0.0096, 0.0188), (0.002, 0.0152, 0.0094, 0.0184),
-                         (-0.014, 0.0148, 0.0090, 0.0180), (-0.028, 0.0128, 0.0084, 0.0174), (-0.040, 0.0104, 0.0078, 0.0168),
-                         (-0.050, 0.0086, 0.0072, 0.0162)):
-        S.append((Vector((0.0, y, z - 0.004)), hw, hh, 0.7))
-    loft(S, 20, skin(True))
+    for y, z, hw, hh, fl in ((0.068, 0.0200, 0.0080, 0.0076, 0.3), (0.060, 0.0192, 0.0104, 0.0094, 0.4),
+                             (0.051, 0.0180, 0.0122, 0.0102, 0.5), (0.040, 0.0164, 0.0148, 0.0110, 0.6),
+                             (0.024, 0.0150, 0.0172, 0.0118, 0.7), (0.007, 0.0145, 0.0182, 0.0120, 0.75),
+                             (-0.008, 0.0141, 0.0174, 0.0116, 0.75), (-0.018, 0.0134, 0.0150, 0.0106, 0.65),
+                             (-0.026, 0.0122, 0.0118, 0.0095, 0.5), (-0.032, 0.0114, 0.0102, 0.0088, 0.4)):
+        S.append((Vector((0.0, y, z)), hw, hh, fl))
+    loft('l_skin', S, 36)
 
 
 def head():
     o = NECK
     S = []
-    for y, hw, hh, z in ((0.058, 0.0074, 0.0070, 0.0200), (0.066, 0.0080, 0.0068, 0.0198), (0.074, 0.0078, 0.0060, 0.0190),
-                         (0.082, 0.0062, 0.0048, 0.0180), (0.088, 0.0044, 0.0036, 0.0172), (0.092, 0.0026, 0.0024, 0.0166),
-                         (0.0945, 0.0010, 0.0010, 0.0164)):
-        S.append((Vector((0.0, y, z - 0.004)), hw, hh, 0.35))
-    def f(cen, n):
-        # the jaw line: a thin dark seam along the sides at mouth height
-        if abs(cen.z - 0.0123) < 0.0007 and abs(n.z) < 0.6 and cen.y > 0.07: return 'l_mouth'
-        if n.z < -0.45: return 'l_belly'
-        if n.z > 0.35: return 'l_back'
-        return 'l_side'
-    loft(S, 18, f, origin=o)
-    for sx in (-1, 1):          # the eyes: dark beads with a pale lid ring, set high on the sides
-        c = Vector((sx * 0.0058, 0.0745, 0.0182)) - o
-        sphere('l_side', c - Vector((sx * 0.0009, 0, 0.0002)), 0.0021, 12)
-        sphere('l_eye', c + Vector((sx * 0.0001, 0.0002, 0.0001)), 0.0015, 12)
-        sphere('l_back2', Vector((sx * 0.0072, 0.0665, 0.0156)) - o, 0.0012, 8)      # the ear opening, a dark dot
+    for y, z, hw, hh, fl in ((0.050, 0.0186, 0.0098, 0.0090, 0.3), (0.058, 0.0192, 0.0108, 0.0092, 0.35),
+                             (0.065, 0.0196, 0.0106, 0.0088, 0.35), (0.071, 0.0197, 0.0094, 0.0078, 0.3),
+                             (0.077, 0.0193, 0.0080, 0.0066, 0.25), (0.083, 0.0185, 0.0064, 0.0052, 0.2),
+                             (0.087, 0.0179, 0.0049, 0.0040, 0.1), (0.0897, 0.0174, 0.0030, 0.0026, 0.0),
+                             (0.0909, 0.0172, 0.0003, 0.0003, 0.0)):
+        S.append((Vector((0.0, y, z)), hw, hh, fl))
+    loft('l_skin', S, 32, origin=o)
+    for sx in (-1, 1):
+        # the eye: a glossy bead standing out of the head's side, in a scaly lid; a brow ridge over it
+        ec = Vector((sx * 0.0069, 0.0728, 0.0222))
+        axis = Vector((sx * 0.92, 0.18, 0.34)).normalized()
+        ellipsoid('l_skin', ec - axis * 0.0006, (0.0029, 0.0031, 0.0026), 16, origin=o)
+        ellipsoid('l_eye', ec + axis * 0.0007, (0.0022, 0.0022, 0.0022), 18, axis_uv=axis, origin=o)
+        limb('l_skin', [Vector((sx * 0.0054, 0.0690, 0.0240)), Vector((sx * 0.0062, 0.0730, 0.0247)), Vector((sx * 0.0052, 0.0775, 0.0238))],
+             [0.0007, 0.0009, 0.0006], 10, v0=0.3, origin=o)
+        # the lip line: a thin dark seam from the corner of the mouth to the snout
+        lip = []
+        for k in range(9):
+            y = 0.064 + (0.0898 - 0.064) * k / 8.0
+            # (on the head's side at a third of its height below the middle - read off the sections above)
+            hw = 0.0106 - (0.0106 - 0.0021) * ((y - 0.064) / 0.0258) ** 1.6
+            lip.append(Vector((sx * hw * 0.97, y, 0.0168 - 0.0006 * k / 8.0)))
+        limb('l_mouth', lip, [0.00032] * 8 + [0.00016], 6, v0=0.5, origin=o)
+        ellipsoid('l_mouth', Vector((sx * 0.0019, 0.0880, 0.0196)), (0.0005, 0.0006, 0.0004), 8, origin=o)       # nostril
+        ellipsoid('l_mouth', Vector((sx * 0.0100, 0.0605, 0.0200)), (0.0010, 0.0013, 0.0015), 8, origin=o)       # the ear opening
 
 
 def tongue():
     o = SNOUT
-    S = [(Vector((0, 0.090, 0.0125)), 0.0011, 0.0005, 0.0), (Vector((0, 0.104, 0.0125)), 0.0009, 0.0004, 0.0),
-         (Vector((0, 0.112, 0.0125)), 0.0008, 0.0004, 0.0)]
-    loft(S, 8, 'l_tongue', origin=o)
+    S = [(Vector((0, 0.0875, 0.0168)), 0.0010, 0.0005, 0.0), (Vector((0, 0.100, 0.0168)), 0.0009, 0.0004, 0.0),
+         (Vector((0, 0.108, 0.0168)), 0.0007, 0.0004, 0.0)]
+    loft('l_tongue', S, 8, origin=o, v0=0.0, smooth=False)
     for sx in (-1, 1):
-        loft([(Vector((0, 0.112, 0.0125)), 0.0005, 0.0003, 0.0), (Vector((sx * 0.0018, 0.1185, 0.0126)), 0.0003, 0.0002, 0.0)],
-             6, 'l_tongue', origin=o)
+        loft('l_tongue', [(Vector((0, 0.108, 0.0168)), 0.0005, 0.0003, 0.0), (Vector((sx * 0.0016, 0.1135, 0.0169)), 0.0002, 0.0002, 0.0)],
+             6, origin=o, v0=0.0, smooth=False)
 
 
 def tail_seg(k):
     a = TAIL[k]; b = TAIL[k + 1] if k + 1 < len(TAIL) else TAIL_END
-    r = [0.0086, 0.0056, 0.0034, 0.0008]
     S = []
-    n = 6
-    for i in range(n + 1):
-        t = i / n
+    for i in range(7):
+        t = i / 6
         c = a + (b - a) * t
-        rr = r[k] + (r[k + 1] - r[k]) * t
-        S.append((c, rr, rr * 0.84, 0.4))
+        rr = TAIL_R[k] + (TAIL_R[k + 1] - TAIL_R[k]) * t
+        S.append((c, rr, rr * 0.86, 0.3))
     if k + 1 < len(TAIL):         # (overlap the next segment's root a little: no gap when it bends)
-        S.append((b + (b - a).normalized() * 0.003, r[k + 1] * 0.96, r[k + 1] * 0.8, 0.4))
-    loft(S, 14, skin(True), close0=True, close1=(k + 1 == len(TAIL)), origin=a)
+        S.append((b + (b - a).normalized() * 0.0035, TAIL_R[k + 1] * 0.97, TAIL_R[k + 1] * 0.83, 0.3))
+    loft('l_skin', S, 24 if k < 2 else 18, origin=a, cap1=(k + 1 == len(TAIL)), smooth=False)
 
+
+def leg(key):
+    o = LEG[key]
+    sx = -1.0 if key[1] == 'l' else 1.0
+    front = key[0] == 'f'
+    out = Vector((sx, 0, 0))
+    if front:
+        elbow = o + Vector((sx * 0.0135, -0.0040, -0.0010))
+        wrist = elbow + Vector((sx * 0.0030, 0.0060, -0.0098))
+        r_up, r_el, r_wr = 0.0044, 0.0031, 0.0022
+        toes = ((-25, 0.0028), (0, 0.0042), (25, 0.0052), (50, 0.0048), (82, 0.0032))
+        toe_r = 0.00095
+    else:
+        elbow = o + Vector((sx * 0.0160, 0.0055, 0.0006))           # (the knee)
+        wrist = elbow + Vector((sx * 0.0045, -0.0105, -0.0100))     # (the ankle)
+        r_up, r_el, r_wr = 0.0060, 0.0039, 0.0025
+        toes = ((-12, 0.0034), (12, 0.0055), (36, 0.0075), (58, 0.0098), (118, 0.0046))
+        toe_r = 0.00105
+    # the shoulder / hip: a round root sunk into the trunk; the upper limb out, the lower limb down
+    ellipsoid('l_skin', o + out * 0.001, (r_up * 1.15, r_up * 1.25, r_up * 1.05), 14, origin=o)
+    mid = (o + elbow) * 0.5 + Vector((0, 0, 0.0012))
+    limb('l_skin', [o, mid, elbow], [r_up, (r_up + r_el) * 0.5 * 1.05, r_el], 16, ref=Vector((0, 0, 1)), v0=1.0, origin=o)
+    ellipsoid('l_skin', elbow, (r_el, r_el, r_el), 12, origin=o)
+    mid2 = (elbow + wrist) * 0.5 + out * 0.0006
+    limb('l_skin', [elbow, mid2, wrist], [r_el * 0.96, (r_el + r_wr) * 0.5, r_wr], 14, ref=out, v0=1.1, origin=o)
+    # the hand / foot: a flat pad on the ground
+    pad = wrist + Vector((sx * 0.0012, 0.0018 if front else -0.0005, -0.0012))
+    pad.z = max(pad.z, 0.0017)
+    ellipsoid('l_skin', pad, (r_wr * 1.25, r_wr * 1.35, r_wr * 0.62), 12, origin=o)
+    for ang, ln in toes:
+        a = math.radians(ang)
+        d = Vector((sx * math.sin(a), math.cos(a), 0.0)).normalized()
+        base = pad + d * r_wr * 0.8
+        knuckle = base + d * ln * 0.55 + Vector((0, 0, 0.0007))
+        tip = base + d * ln
+        tip.z = 0.0007
+        limb('l_skin', [base, knuckle, tip], [toe_r, toe_r * 0.80, toe_r * 0.52], 8, v0=1.3, origin=o)
+        claw = tip + d * 0.0011 + Vector((0, 0, -0.0002))
+        limb('l_claw', [tip - d * 0.0002, claw], [toe_r * 0.45, 0.00008], 6, v0=1.4, origin=o)
 
 
 def stone():
-    """A flat, weathered field stone, 38 x 30 x 11 cm; its top a little dished where the lizard sits (origin on the
-    ground under its middle; the lizard stands at its top, y = TOP)."""
-    bm = bmesh.new()
-    bmesh.ops.create_icosphere(bm, subdivisions=3, radius=1.0)
-    import random
-    rnd = random.Random(7)
-    for v in bm.verts:
-        p = v.co
-        # flattened, slab-like, faceted a little
-        bump = 1.0 + 0.10 * math.sin(p.x * 5.1 + 1.0) * math.cos(p.y * 4.3) + 0.05 * math.sin(p.x * 13.0 + p.y * 9.0 + p.z * 7.0)
-        bump += rnd.uniform(-0.025, 0.025)
-        x, y, z = p.x * 0.19 * bump, p.y * 0.15 * bump, p.z * 0.075 * bump
-        if z > 0: z *= 0.70 + 0.30 * (abs(p.x) + abs(p.y))      # (a flatter top)
-        v.co = Vector((x, y, z + 0.035))                         # (sunk a few cm into the ground)
-    def f(cen, n):
-        k = math.sin(cen.x * 61.0 + cen.y * 47.0) * math.sin(cen.y * 53.0 - cen.z * 31.0)
-        return 'l_stone2' if k > 0.35 else 'l_stone'
-    emit(bm, f, subdiv=1)
+    """A field stone worn round: about 48 x 38 cm, its top 10.5 cm over the ground and a little flatter where the
+    lizard lies; lumps and facets of its own, its foot sunk a few cm into the ground. Origin on the ground under its
+    middle. Surface: material l_stone (-36), worked out in the shader from the place in the world."""
+    rnd = random.Random(11)
+    seg, rows = 96, 48
+    lumps = [(Vector((rnd.uniform(-1, 1), rnd.uniform(-1, 1), rnd.uniform(-0.3, 1))).normalized(), rnd.uniform(0.04, 0.09), rnd.uniform(2.0, 3.6)) for _ in range(9)]
+    facets = [(Vector((rnd.uniform(-1, 1), rnd.uniform(-1, 1), rnd.uniform(-0.2, 1))).normalized(), rnd.uniform(0.80, 0.93)) for _ in range(7)]
+
+    def shape(d):
+        # a superellipsoid a little boxy, lumped, the planes of old breaks taking off its rounder bulges
+        r = 1.0
+        for ld, amp, sharp in lumps: r += amp * max(0.0, d.dot(ld)) ** sharp
+        r += 0.018 * math.sin(d.x * 9.0 + 1.3) * math.sin(d.y * 7.0 + 0.4) * math.cos(d.z * 6.0)
+        p = Vector((d.x * 0.235, d.y * 0.185, d.z * 0.135)) * r
+        for fd, k in facets:
+            # (a soft plane: the stone's own breaks, worn round at their edges)
+            s = p.dot(fd) - k * 0.20
+            if s > 0: p -= fd * s * 0.75
+        if p.z > 0: p.z *= 0.78 + 0.22 * min(1.0, (p.x * p.x / 0.035 + p.y * p.y / 0.025))      # (a flatter top)
+        return p + Vector((0, 0, -0.025))                                                        # (sunk into the ground)
+
+    P = []
+    for j in range(rows + 1):
+        th = math.pi * j / rows
+        row = []
+        for i in range(seg + 1):
+            ph = TAU * i / seg
+            d = Vector((math.sin(th) * math.cos(ph), math.sin(th) * math.sin(ph), math.cos(th)))
+            row.append(shape(d))
+        P.append(row)
+    for j in range(rows):
+        for i in range(seg):
+            for tri_ in (((j, i), (j + 1, i), (j + 1, i + 1)), ((j, i), (j + 1, i + 1), (j, i + 1))):
+                pts = [P[a][b] for a, b in tri_]
+                if max(p.z for p in pts) < -0.02: continue          # (under the ground: never seen)
+                nn = []
+                for a, b in tri_:
+                    aa, bb = min(max(a, 1), rows - 1), b % seg
+                    du = P[aa][(bb + 1) % seg] - P[aa][(bb - 1) % seg]
+                    dv = P[min(a + 1, rows)][bb] - P[max(a - 1, 0)][bb]
+                    n = du.cross(dv)
+                    if a == 0: n = Vector((0, 0, 1))
+                    if n.length < 1e-12: n = P[a][b].normalized()
+                    n.normalize()
+                    if n.dot(P[a][b] - Vector((0, 0, -0.025))) < 0: n = -n
+                    nn.append(n)
+                put('l_stone', pts, nn, [(p.x, p.y) for p in pts])
 
 
 # ---- write -------------------------------------------------------------------------------------------------------
 for ob in list(bpy.data.objects): bpy.data.objects.remove(ob)
+for f in os.listdir(OUT):          # (the first version's three tail parts: gone)
+    if f.endswith('.mesh'): os.remove(os.path.join(OUT, f))
 
 part('body', body, Vector((0, 0, 0)))
 part('head', head, NECK)
 part('tongue', tongue, SNOUT)
-for k in range(3):
+for k in range(len(TAIL)):
     part('tail%d' % (k + 1), lambda k=k: tail_seg(k), TAIL[k])
-
-
 for key in ('fl', 'fr', 'bl', 'br'):
-    G.clear()
-    o = LEG[key]
-    # limb pieces in world space
-    sx = -1.0 if key[1] == 'l' else 1.0
-    front = key[0] == 'f'
-    knee = o + Vector((sx * (0.019 if front else 0.022), (-0.003 if front else 0.006), -0.001))
-    foot = knee + Vector((sx * 0.006, (0.004 if front else -0.003), -0.0075))
-    capsule('l_back', o - o, knee - o, 0.0038 if front else 0.0048, 0.0029, 10)
-    capsule('l_side', knee - o, foot + Vector((0, 0, 0.0015)) - o, 0.0027, 0.0019, 10)
-    base = foot + Vector((0, 0, 0.0012)) - o
-    for ang, ln in ((-75, 0.0040), (-38, 0.0060), (-5, 0.0075), (28, 0.0090 if not front else 0.0070), (70, 0.0055)):
-        a = math.radians(ang) * sx
-        d = Vector((math.sin(a), math.cos(a) * (1.0 if front else 0.6) - (0.0 if front else 0.5), 0.0)).normalized()
-        tip = base + d * (ln * (1.3 if not front else 1.0)) + Vector((0, 0, -0.0010))
-        loft([(base, 0.0009, 0.0007, 0.0), (base + (tip - base) * 0.5, 0.0007, 0.0006, 0.0), (tip, 0.00035, 0.0003, 0.0)], 6, 'l_side')
-    sphere('l_side', base, 0.0017, 8)
-    write('leg_%s.mesh' % key); to_blend('leg_' + key, o)
-
+    part('leg_' + key, lambda key=key: leg(key), LEG[key])
 part('stone', stone, Vector((0.3, 0, 0)))
-bpy.ops.wm.save_as_mainfile(filepath=os.path.join(OUT, 'lizard.blend'))
+if os.environ.get('LIZ_BLEND'):
+    bpy.ops.wm.save_as_mainfile(filepath=os.path.join(OUT, 'lizard.blend'))

@@ -28,7 +28,7 @@
 //         [road <id> <lane m> <from m> <to m>]   (on rails along a road of the network: its centre line from chainage
 //                                               `from` to `to`, `lane` metres right of it in the way it goes)
 //     act <t> <what> [<numbers>]       the lizard: head <deg> <s> | tongue | walk <m> <s> | dart <turn deg> <m> |
-//                                      at <place> [yaw <deg>] | peek <m> <s>
+//                                      at <place> [yaw <deg>] | peek <m> <s> | bob <n> <s> (push-ups)
 //   end <t>                            the scene hands over at t (default: length)
 // A place is three numbers or `@actor r u f`. Unknown words are errors with their line (Seq::errors).
 #include <algorithm>
