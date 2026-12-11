@@ -11,6 +11,7 @@
 #include "engine/highway.h"
 #include "engine/bridge_deck.h"
 #include "engine/cut_track.h"
+#include "engine/ramp_wall.h"
 #include "engine/vk_engine/road_tone.h"
 #include "engine/terrain.h"
 #include "game/level.h"
@@ -39,6 +40,109 @@ size_t g_hw_bridge_col_begin = 0, g_hw_bridge_col_end = 0;
 // box. They go to the static world with the stone bridge's deck (world.cpp static_set_triangles). Sheets (a ramp's
 // slab on the ground) keep none: the car's patch has them (jeep.cpp deck_of).
 std::vector<glm::vec3> g_hw_deck_tris;
+
+namespace {
+// THE INTERCHANGE'S RETAINING WALLS (2026-12-11, terr3; engine/ramp_wall.h - the rule, docs/ARCHITECTURE.md). Along every
+// ramp where it lies on the ground (not on a flyover's deck), each side every 2 m: the ground as drawn across it; where
+// it falls steeply from the ramp's level to a lower road's shelf, a concrete block from the asphalt's edge out to the
+// wall's face, level with the ramp, a parapet on its outer edge, its face down into the lower ground. Built once with
+// the bridges (a few hundred metres of wall, in home's chart). Solid: boxes for walkers and bolts, triangles (top and
+// face) for the cars (g_hw_deck_tris).
+// VIBE_NO_RAMP_WALLS=1: none (the bank as the ground draws it, to compare).
+template <class Boxes>
+void place_ramp_walls(game::LevelMesh& m, Boxes& boxes, float wl) {
+    if (std::getenv("VIBE_NO_RAMP_WALLS")) return;      // VIBE_NO_RAMP_WALLS=1: no retaining walls along the interchange's ramps (the bank the ground draws, to compare)
+    const glm::vec3 up(0.0f, 1.0f, 0.0f);
+    auto quad = [&](glm::vec3 a, glm::vec3 b, glm::vec3 c, glm::vec3 d, glm::vec3 out, float tile, bool solid) {
+        glm::vec3 n = glm::cross(b - a, d - a);
+        if (glm::dot(n, n) < 1e-10f) return;
+        n = glm::normalize(n);
+        if (glm::dot(n, out) < 0.0f) { std::swap(b, d); n = -n; }
+        // (texture by the metre across the quad's two larger extents: world-anchored, no seams between segments)
+        auto uv = [&](glm::vec3 p) { return std::abs(n.y) > 0.6f ? glm::vec2(p.x, p.z) / tile : (std::abs(n.x) > std::abs(n.z) ? glm::vec2(p.z, p.y) : glm::vec2(p.x, p.y)) / tile; };
+        const uint32_t i0 = uint32_t(m.verts.size());
+        for (const glm::vec3& p : { a, b, c, d }) { const glm::vec2 t = uv(p); m.verts.push_back({ p, n, t.x, t.y }); }
+        m.idx.insert(m.idx.end(), { i0, i0 + 1, i0 + 2, i0, i0 + 2, i0 + 3 });
+        if (solid) for (const glm::vec3& p : { a, b, c, a, c, d }) g_hw_deck_tris.push_back(p);
+    };
+    const float cf_edge = highway::cross_fall(highway::kPaved);
+    int n_walls = 0; float len = 0.0f;
+    for (int r = 0; r < 4; ++r) {
+        const int li = highway::ramp_line(r);
+        if (li < 0) continue;
+        const float k = highway::line_width(li), edge = highway::kPaved * k;
+        float s_lo = 0.0f, s_hi = 0.0f;
+        if (!highway::road_range(highway::road_id(li), s_lo, s_hi)) continue;
+        auto on_deck = [&](float s) {
+            for (int b = 0; b < highway::span_count(); ++b) {
+                int l; float a0, a1; highway::span(b, l, a0, a1);
+                if (l == li && highway::span_kind(b) == 1 && s >= a0 - 2.0f && s <= a1 + 2.0f) return true;
+            }
+            return false;
+        };
+        struct St { glm::vec3 p; glm::vec3 rr, t; ramp_wall::Wall w; };
+        for (float sd : { -1.0f, 1.0f }) {
+            std::vector<St> run;
+            auto flush = [&]() {
+                if (run.size() >= 2) {
+                    ++n_walls;
+                    for (size_t i = 0; i < run.size(); ++i) {
+                        const St& A = run[i];
+                        const glm::vec3 in_a = A.p + A.rr * (edge - 0.05f), out_a = A.p + A.rr * A.w.face, par_a = A.p + A.rr * (A.w.face - ramp_wall::kParapetW);
+                        if (i == 0 || i + 1 == run.size()) {       // an end: closed across
+                            const glm::vec3 o = i == 0 ? -A.t : A.t;
+                            quad(glm::vec3(in_a.x, A.w.foot, in_a.z), glm::vec3(out_a.x, A.w.foot, out_a.z), glm::vec3(out_a.x, A.w.top + ramp_wall::kParapet, out_a.z), glm::vec3(in_a.x, A.w.top, in_a.z), o, 4.0f, false);
+                        }
+                        if (i + 1 == run.size()) break;
+                        const St& B = run[i + 1];
+                        const glm::vec3 in_b = B.p + B.rr * (edge - 0.05f), out_b = B.p + B.rr * B.w.face, par_b = B.p + B.rr * (B.w.face - ramp_wall::kParapetW);
+                        auto at = [](glm::vec3 q, float y) { return glm::vec3(q.x, y, q.z); };
+                        quad(at(in_a, A.w.top), at(in_b, B.w.top), at(par_b, B.w.top), at(par_a, A.w.top), up, 4.0f, true);                                  // the top
+                        quad(at(par_a, A.w.top), at(par_b, B.w.top), at(par_b, B.w.top + ramp_wall::kParapet), at(par_a, A.w.top + ramp_wall::kParapet), -A.rr, 4.0f, true);      // the parapet's inner face
+                        quad(at(par_a, A.w.top + ramp_wall::kParapet), at(par_b, B.w.top + ramp_wall::kParapet), at(out_b, B.w.top + ramp_wall::kParapet), at(out_a, A.w.top + ramp_wall::kParapet), up, 4.0f, false);   // its top
+                        quad(at(out_a, A.w.foot), at(out_b, B.w.foot), at(out_b, B.w.top + ramp_wall::kParapet), at(out_a, A.w.top + ramp_wall::kParapet), A.rr, 4.0f, true);    // the face
+                        quad(at(in_a, A.w.foot), at(in_b, B.w.foot), at(in_b, B.w.top), at(in_a, A.w.top), -A.rr, 4.0f, false);                          // the inner side, under the sheet's skirt
+                        glm::vec3 lo = glm::min(glm::min(in_a, in_b), glm::min(out_a, out_b)), hi = glm::max(glm::max(in_a, in_b), glm::max(out_a, out_b));
+                        boxes.push_back({ glm::vec3(lo.x, std::min(A.w.foot, B.w.foot), lo.z), glm::vec3(hi.x, std::min(A.w.top, B.w.top) - 0.03f, hi.z) });
+                        // (the parapet: its own thin box, so a walker on the ramp is held by it and not by the whole block's box)
+                        const glm::vec3 pl = glm::min(glm::min(par_a, par_b), glm::min(out_a, out_b)), ph = glm::max(glm::max(par_a, par_b), glm::max(out_a, out_b));
+                        boxes.push_back({ glm::vec3(pl.x, std::min(A.w.top, B.w.top) - 0.03f, pl.z), glm::vec3(ph.x, std::max(A.w.top, B.w.top) + ramp_wall::kParapet, ph.z) });
+                        len += glm::distance(A.p, B.p);
+                    }
+                }
+                run.clear();
+            };
+            for (float s = s_lo + 1.0f; s <= s_hi - 1.0f; s += 2.0f) {
+                glm::vec3 p; glm::vec2 d;
+                if (!highway::point_on(li, s, p, d)) { flush(); continue; }
+                const bool deck = on_deck(s);
+                if (deck && run.empty()) continue;      // (under a deck only as the continuation of a wall begun on the ground)
+                const glm::vec3 rr = glm::vec3(-d.y, 0.0f, d.x) * sd, t(d.x, 0.0f, d.y);
+                const float o0 = edge + 0.1f;
+                // (the face keeps off another road's verge: the first offset where a road that is not a ramp is nearer than kRoadClear)
+                float face_at = -1.0f;
+                std::vector<float> g;
+                for (float o = o0; o <= o0 + 16.0f; o += ramp_wall::kStep) {
+                    const glm::vec3 q = p + rr * o;
+                    g.push_back(world_drawn_ground_height(q.x, q.z, wl, 9));
+                    float dd, hh, ss; int l = -1;
+                    if (face_at < 0.0f && highway::nearest(q.x, q.z, 12.0f, dd, hh, ss, l) && l != li && !highway::line_is_ramp(l) &&
+                        std::abs(dd) * highway::line_width(l) < ramp_wall::kRoadClear) face_at = o;
+                }
+                // (under a flyover's first metres the field still holds the ramp's shelf - bridge_deck.h kShelfIn - and the step to
+                //  the other road goes on under the deck: the wall follows it there, its top at that ground's level, not the deck's)
+                float y = p.y + 0.05f - cf_edge;
+                if (deck) y = std::min(y, std::max({ g[0], g[1], g[2] }));
+                const ramp_wall::Wall w = ramp_wall::find(g, o0, y, face_at);
+                if (!w.on) { flush(); continue; }
+                run.push_back({ p, rr, t, w });
+            }
+            flush();
+        }
+    }
+    log::infof("[ramp walls] %d retaining walls along the interchange's ramps, %.0f m", n_walls, double(len));
+}
+}  // namespace
 
 void VulkanEngine::place_bridges() {
     g_hw_deck_tris.clear();
@@ -234,6 +338,7 @@ void VulkanEngine::place_bridges() {
         log::infof("[bridge] %d: %.0f m long, from (%.0f, %.1f, %.0f) to (%.0f, %.1f, %.0f), %d piers", b, double(len),
                    double(st.front().p.x), double(st.front().p.y), double(st.front().p.z), double(st.back().p.x), double(st.back().p.y), double(st.back().p.z), n_piers);
     }
+    place_ramp_walls(concrete, world_.aabbs, rt_.water_level);
     for (game::LevelMesh* m : { &asphalt, &sheet_asphalt, &concrete, &paint, &steel, &lamp }) {
         if (m->idx.empty()) continue;
         m->bmin = glm::vec3(1e9f); m->bmax = glm::vec3(-1e9f);

@@ -316,7 +316,20 @@
     g_mat_h = (gnd_det_h > 0.0 && t < 45.0) ? gnd_det_h : -1.0;
     g_sw_mat_h = clamp(gnd_det_h, 0.0, 1.0);       // (the puddles' hollows where the displacement has no height: terrain_rm_main_gi.glsl)
     g_mat_hk = 1.0 - smoothstep(20.0, 45.0, t);
+#if defined(VIBE_BAKE)
+    // (the summer snow's slope and aspect: the landscape at ~6 m - three taps of the coarse formula, only near the
+    //  snow line; snow_line.glsl, getMaterial. In the BAKED GROUND only (VIBE_BAKE, once per texel as the camera moves):
+    //  that is what is seen of the ground near and far; a pixel worked out per frame - a steep face, the ground beyond
+    //  the bake's reach, footprints - keeps its own normal. In the per-pixel builds the extra copy of the height was
+    //  220 000 SPIR-V ids, the water build's are at the limit.)
+    if (pos.y > kSnowLowest - 1.0) {
+        vec3 h3 = rm_m3_corner(pos.xz, 6.0, 3000.0);
+        g_mat_nm = normalize(vec3(h3.x - h3.y, 6.0, h3.x - h3.z));
+        g_mat_nm_ok = true;
+    }
+#endif
     mate = getMaterial(pos, nor);
+    g_mat_nm_ok = false;
     // (under the summer snow the scan's tint gives way: laid from above and along the wall it streaked the snow down
     //  a slope and spotted it with the rock's dark - the snow lies over what the scan shows)
     mate *= mix(rm_det_tint, vec3(mix(1.0, dot(rm_det_tint, vec3(0.333)), 0.3)), g_mat_snow);

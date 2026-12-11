@@ -551,6 +551,8 @@ float g_bake_cam_d = 0.0;       // the level's distance, where the material asks
 // the bands fading through each other (rm_height_blend). -1: plain cross-fades.
 float g_mat_h = -1.0, g_mat_hk = 0.0;
 float g_mat_snow = 0.0;      // (getMaterial's summer snow there: the scan's tint gives way under it - terrain_rm_main_light.glsl)
+vec3  g_mat_nm = vec3(0.0, 1.0, 0.0);   // the landscape's normal at ~6 m for the summer snow (set by the caller near the snow line)
+bool  g_mat_nm_ok = false;
 // The ground layers close by (terrain_rm_main_ground.glsl "GROUND LAYERS"): the rock layer's colour and how far it
 // stands in for the palette's rock, the scree's colour and share, the turf scan round its mean and its share.
 float g_gl_lw = 0.0, g_gl_scree_w = 0.0, g_gl_turf_w = 0.0;
@@ -579,7 +581,13 @@ vec3 getMaterial(vec3 pos, vec3 nor) {
     // yellower toward the snow line as it lies HERE (snow_line_start: the snow mask below begins there), fresh along
     // the stream and by the water. The blades take the same (scatter.vert / scatter.frag). Here for the wider
     // world's green, further down for the grass's own colour.
-    float snow_line = snow_line_start(nz, nor.z);      // (THE SUMMER SNOW LINE: snow_line.glsl)
+    // (the snow asks the LANDSCAPE's slope and aspect - g_mat_nm, the caller's coarse normal - not the pixel's: see below)
+#ifdef VIBE_WATER
+    vec3  nor_snow = nor;                       // (the water build is at SPIR-V's id limit: the pixel's normal there, as before)
+#else
+    vec3  nor_snow = g_mat_nm_ok ? g_mat_nm : nor;
+#endif
+    float snow_line = snow_line_start(nz, nor_snow.z);      // (THE SUMMER SNOW LINE: snow_line.glsl)
     float alt_dry = grass_alt_dry(pos.xz, h, snow_line);
     grass = grass_alt_tint(grass, alt_dry);
     vec3 snow  = vec3(0.62, 0.65, 0.70);
@@ -591,8 +599,13 @@ vec3 getMaterial(vec3 pos, vec3 nor) {
     // THE SUMMER SNOW (snow_line.glsl: one rule for every consumer): soft by height over kSnowBand from where it
     // starts HERE - lower on a face turned north, higher on one turned south, moved by the slow noise - and none on
     // a steep face.
+    // (2026-12-11, terr3 - "white flecks over green inside the band": the line's aspect term (+-16 m by nor.z) and the
+    //  slope gate read the PIXEL's normal, landscape octaves down to centimetres and the close relief. On every clod
+    //  the face turned north had the line up to 30 m lower than the face turned south, inside a 20 m band: snow on
+    //  one side of each bump, green on the other - flecks from any distance. Now both ask the landscape's own normal
+    //  at about 6 m (g_mat_nm: terrain_rm_main_light.glsl, before this call); the pixel's normal still shades it.)
     float snowMask = smoothstep(snow_line, snow_line + kSnowBand, h)
-                   * smoothstep(0.3, 0.7, slope);
+                   * smoothstep(0.3, 0.7, nor_snow.y);
     if (snowMask > 0.001) snowMask *= stream_snow_clear(pos.xz) * sand_snow_keep(pos.xz);     // (none in the dry white sandstone country, thinning out in patches round it: sandstone_region.glsl)
     g_mat_snow = snowMask;
     col = mix(col, snow, snowMask);

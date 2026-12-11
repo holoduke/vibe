@@ -12909,3 +12909,65 @@ rushing past, a drone shot after it. Start it with `VIBE_STORY=intro` or the mai
   `fade t 0.4 white flash` and a `sound`; a scene at night is `env hour 23 ...`.
 - **Hooks**: `VIBE_STORY=<scene>[:<frame>]`, `VIBE_STORY_AT=<s>`, `VIBE_LOG_STORY=1`; `VIBE_AUDIO_RECORD=<file.wav>` writes the game's whole mix to a file as it plays (a video's soundtrack: the log's "[story] the clock starts: ... audio frame N" says where in it the scene begins - frames from a `--screenshot-burst` run are not in real time, so the sound is taken from a second, real-time run).
 - **Menu**: STORY MODE on the pause menu's Main page (under RESUME) starts the story (`story_start("intro")`); the game's own start is free play as before. At a scene's end the player plays on where he was.
+
+## Visual tour fixes, third look: retaining walls at the interchange, the snow's flecks (2026-12-11, agent "terr3")
+
+**1a. The "garbled grid" bank under the flyover** (`tour_a_050`; after: `terr3_ix_bank_low_after`, `terr3_ix_wall_from_highway`,
+`terr3_ix_wall_from_above`). Cause (terr2's finding, confirmed with the CPU's ground): where R3 climbs beside the south
+highway the field holds one road per texel, and between R3's shelf (76 - 77 m) and the highway's (71.6 m) the ground
+falls 5.3 m within one 2 m sample (z 1688 - 1764, x 1484 - 1488) - a face the ground draws as rock with the breaker
+pattern. Fix: a RETAINING WALL, a mesh - `engine/ramp_wall.h` (the rule, pure, tests `[rampwall]`) and
+`vk_engine/places/bridges.cpp place_ramp_walls` (made once with the bridges). Along every ramp, each side every 2 m, the
+ground as drawn across it (`world_drawn_ground_height`, 0.5 m samples to 16 m out): a wall only BETWEEN TWO ROADS - where
+another road that is not a ramp comes within `kRoadClear` (6.2 m) of its centre line, i.e. on its verge, 0.7 m off its
+asphalt - and only where the ground falls from the ramp's level (a fill, not a hillside) by more than `kFall` (1.2 m over
+2 m) and the wall would stand over `kMinHigh` (1 m). The wall is a concrete block from the ramp's asphalt edge out to that
+face, level with the ramp (never under the ground inside it), a parapet 0.85 m x 0.35 m on its outer edge, its face down
+0.5 m into the other road's shelf: the whole bank - the shader's texel of blend either side of the seam - lies inside it.
+A ramp's own fill over open land keeps its grass slope (no wall). Under a flyover's first metres (the field keeps the
+ramp's shelf under the deck, `bridge_deck.h kShelfIn`) a wall begun on the ground goes on with its top at that ground's
+level. Solid: a box per 2 m for walkers and bolts (block and parapet apart), its top and faces as triangles for the cars
+(`g_hw_deck_tris`). Today one wall: R3's east side, z 1692 - 1767, 75 m, ~400 triangles. `VIBE_NO_RAMP_WALLS=1`: none.
+NOT done: the step at the end of R3's shelf under its deck (z 1688 - 1692: the shelf ends ACROSS the ramp there - an
+abutment's job, the deck's abutment box stands 6 m further in); the cut on R3's west side (the hillside rising 4 m from
+its shelf, x 1470 - 1472) keeps its rock face.
+
+**1b - 1d. Not done** (found, for whoever takes them). The "square end" near (1470, 1600) (`terr2_r2_10`): the probe of
+the lines found every ramp's sheet continuous to its end (R1 and R4 reach 14 m onto the south highway's start at
+(1462.6, 1591.7) as designed). The square end seen from the air is R4's FLYOVER DECK ending on its own sheet at
+(1447, 1560) (`terr3_ix_r4_deck_end`): the deck runs to s 76395.8 + its 6 m overrun, the sheet from 76399.3, and the
+deck's kerbs, walkways and fascia stop square on the sheet - a lip of a box across the ramp. Wanted: a deck whose
+walkway and kerb end in a taper on the overrun (bridges.cpp: the profile of the last stations), or no walkway on a
+ramp's deck at all. Gore markings: a ramp's paint is its sheet's mesh paint (bridges.cpp) and the field draws no paint
+for ramps - gores need the other session's paint decals (ask the coordinator). Shoulders: the field's ramp shelf is
+gravel; the sheets end in a plain 0.5 m skirt.
+
+**2. White flecks inside the snow band** (`terr2_r2_05`, `_06`; after: `terr3_snow_peak_east_after`,
+`terr3_snow_ridge_far_north_after`). Cause: the summer snow line's ASPECT term (+-16 m by `nor.z`) and the slope gate
+(`smoothstep(0.3, 0.7, nor.y)`) read the PIXEL's normal - the landscape's octaves down to centimetres plus the close
+relief. On every clod the face turned north had the line up to 30 m lower than the face turned south, inside a band of
+20 m: snow on one side of each bump, green on the other - flecks from any distance (it was not the grass, the turf or
+the flowers: all of them end at 52 - 75 m). Fix (`terrain_rm_shading_helpers.glsl getMaterial`, `terrain_rm_main_light.glsl`):
+both ask the LANDSCAPE's normal at about 6 m - three taps of the coarse formula (`rm_m3_corner(pos.xz, 6, 3000)`), only
+above `kSnowLowest - 1`, handed to getMaterial in `g_mat_nm`. ONLY IN THE BAKED GROUND (VIBE_BAKE: once per texel as the
+camera moves - near and far, what is seen of the ground); a pixel worked out per frame (a steep face, beyond the bake's
+reach, footprints) keeps its own normal. Why not everywhere: the extra copy of the height is 220 000 SPIR-V ids in the
+per-pixel builds, and the water build (`water.frag`, VIBE_WATER) is at the limit - getMaterial's change there alone
+overflowed it (glslc crashed, no message): in that build `nor_snow = nor`, as before (4 182 577 ids, +17). Ids now:
+main 3 564 743 (+15 k), bake 3 036 683 (+190 k). Result: the band is soft by height and aspect as the rule says - a white
+cap on the north-facing ridge with a clean edge, green on the south-facing slopes at 160 - 170 m (the line there is
+16 m higher: so less snow shows from the south than before, by design of the rule). The stones' and meshes' accumulation
+were not changed. GPU cost: in the bake only (3 coarse taps a texel over 121 m when a strip is baked); per frame nothing.
+
+**3 - 6. Not done.** (4) The ring of noisy texture on the airfield's apron and the dark stipple on the launch apron by
+the office: NOT the ground coming up through the slabs - tried and dropped: the airfield's paving sink 0.40 -> 0.60 m
+and a new 0.40 m sink under the launch apron, car park and pavilion (`terr3_airfield_apron_unchanged`,
+`terr3_office_unchanged`: no change). The office's stipple covers the first-person gun in the same region of the
+screen (also in `tour_b_048`), so it is a screen-space or temporal pass (shadow denoise / the upscaler's history / the
+SSDM resolve), not the slab's material; the airfield's ring is a world-space ellipse of ~8 m round the eye on mesh
+paving (`a_conc`, slot 24, no `ssdm`). Next: the same view with `VIBE_SSDM_DEBUG=1`, then with RR / DLSS off.
+(3) Quarry (`terr3_quarry_floor`): the vertical "seam" on the benches is, by its shape, a cast shadow edge (the pit's
+south benches shading the west wall's south part at noon) - the shaded sandstone reads blue-grey for want of the warm
+bounce a sunlit pit gives; not changed. (5) Beach: the string bulbs are `ball(.., 0.021, 6, 4)` with material `bulb`
+(full glow, not `day`): a flat unlit beige 6-sided disc by day; the black ones are the party mesh's twinkle bulbs
+(off by day). (6) The airfield's far stand-in: not made (waits for the terminal model).

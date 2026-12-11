@@ -148,6 +148,7 @@ add_executable(vibe_tests
     test_npc_brain.cpp
     test_highway_jn_key.cpp
     test_road_bake.cpp
+    test_ramp_wall.cpp
     test_road_joins.cpp
     test_cut_track.cpp
     test_race_track.cpp
