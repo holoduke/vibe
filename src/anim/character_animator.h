@@ -203,6 +203,8 @@ struct AnimTuning {
     float lean_strength = 1.0f;          // 0 = none
     float accel_lean = 0.012f;           // radians per m/s^2 (turning at speed is an acceleration too)
     float speed_lean = 0.010f;           // radians per m/s, into the direction of travel
+    float turn_lean_ahead = 0.020f;      // radians per m/s^2 of the sideways acceleration the input's future (has_future) has over its first third of a second: the lean into a turn begins before it
+    float turn_lean_mix = 0.6f;          // ... that share of the lean's sideways part is the coming turn's, the rest the acceleration now
     float max_lean = 0.22f;
     float flinch = 0.22f;                // radians the torso gives under an ordinary hit (0 = none)
     // The face (seen from outside, full detail only). The three *_hold values are for looking at
@@ -308,6 +310,14 @@ struct CharacterAnimationInput {
     glm::vec3 velocity{0.0f};            // world
     glm::vec3 desired_velocity{0.0f};    // world, horizontal: wish direction x wish speed
     glm::vec3 ground_velocity{0.0f};     // world: what the character stands on moves like this
+    // THE WAY AHEAD FROM THE CALLER (2026-12-11, agent "npcturn"; anim/future_path.h - the NPC people: their planned way, or
+    // their drawn motion carried on). has_future: the motion matcher is asked with `future` (the character frame, as
+    // predict_trajectory gives it) instead of the path predicted from the controller's movement model, and the trunk leans
+    // into the turn that is coming (AnimTuning::turn_lean_ahead). turn_start >= 0: radians of twist after which the hips
+    // follow the facing in a turn in place (AnimTuning::turn_start otherwise) - an NPC's start or arrival turns on its feet.
+    bool       has_future = false;
+    Trajectory future{};
+    float      turn_start = -1.0f;
     float     facing_yaw = 0.0f;         // the body's and the aim's yaw (0 looks down -Z, + turns right)
     float     aim_pitch = 0.0f;          // + up
     // AIM OFFSET (2026-12-01, third person): the aim's yaw from facing_yaw (radians, + right). The

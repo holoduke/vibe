@@ -29,6 +29,7 @@
 #include <filesystem>
 #include <system_error>
 #include "engine/vk_engine/internal.h"
+#include "engine/vk_engine/story/story_atlas.h"
 #include "npc/npc.h"
 #include "anim/character_animator.h"
 #include "engine/vk_engine/state/npc_dying.h"
@@ -348,6 +349,7 @@ void VulkanEngine::init() {
     init_terrain_patches(); tm("init_terrain_patches");      // before the low-resolution targets: their size depends on it
     init_terrain_bake(); tm("init_terrain_bake");
     init_kit_atlas(); tm("init_kit_atlas");          // (scene set binding 68: valid before any mesh is drawn)
+    story_atlas::init(device_, allocator_, graphics_queue_, graphics_queue_family_, scene_desc_set_); tm("story_atlas::init");      // (scene set binding 79: a placeholder until a story scene loads it - story/story_atlas.h)
     init_ground_sun(); tm("init_ground_sun");        // (scene set binding 67: valid before any terrain shader runs)
     init_ground_shapes();                             // (scene set binding 78: valid before any terrain shader runs)
     init_regions(); tm("init_regions");              // (scene set bindings 49, 50: valid before any terrain shader runs)
@@ -1230,6 +1232,7 @@ void VulkanEngine::shutdown() {
     guarded("destroy_terrain_bake", [&]{ destroy_terrain_bake(); });
     guarded("destroy_ground_sun", [&]{ destroy_ground_sun(); });
     guarded("destroy_kit_atlas", [&]{ destroy_kit_atlas(); });
+    guarded("story_atlas::destroy", [&]{ story_atlas::destroy(device_, allocator_); });
     guarded("destroy_regions", [&]{ destroy_regions(); });
     guarded("destroy_ground_shapes", [&]{ destroy_ground_shapes(); });
     guarded("destroy_terrain_water_pipeline", [&]{ destroy_terrain_water_pipeline(); });

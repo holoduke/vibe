@@ -254,14 +254,19 @@ const Mat kMats[] = {
     { "g_sig_r",     -1, { 1.0f, 0.10f, 0.06f }, 1.0f, { 5.0f, 0.22f, 0.10f }, true },
     { "g_sig_y",     -1, { 1.0f, 0.70f, 0.10f }, 1.0f, { 4.6f, 2.9f, 0.20f }, true },
     { "g_sig_g",     -1, { 0.10f, 1.0f, 0.55f }, 1.0f, { 0.25f, 4.6f, 2.2f }, true },
-    // the story's lizard and its stone (tools/story/make_lizard.py; story/story.cpp). No texture slots: the skin's
-    // scales and pattern, the eye and the stone's face are worked out in the shader (shaders/skin_finish.glsl, -34..-36)
-    { "l_skin",      -34, { 1.0f, 1.0f, 1.0f }, 1.0f, {}, false },
+    // the story's lizard, its stone and the ground round it (tools/story/make_lizard.py; story/story.cpp). No texture
+    // slots: the skin, the stone and the pebbles read the story's own atlas (scene binding 79, story/story_atlas.cpp;
+    // shaders/skin_finish.glsl -37 .. -39); the eye is worked out in the shader (-35)
+    { "l_skin",      -37, { 1.0f, 1.0f, 1.0f }, 1.0f, {}, false },
     { "l_eye",       -35, { 1.0f, 1.0f, 1.0f }, 1.0f, {}, false },
-    { "l_claw",      -1, { 0.055f, 0.045f, 0.035f }, 1.0f, {}, false },
+    { "l_claw",      -1, { 0.040f, 0.032f, 0.026f }, 1.0f, {}, false },
     { "l_mouth",     -1, { 0.05f, 0.04f, 0.033f }, 1.0f, {}, false },
     { "l_tongue",    -1, { 0.40f, 0.11f, 0.13f }, 1.0f, {}, false },
-    { "l_stone",     -36, { 1.0f, 1.0f, 1.0f }, 1.0f, {}, false },
+    { "l_stone",     -38, { 1.08f, 1.05f, 1.0f }, 1.0f, {}, false },
+    { "l_peb",       -39, { 0.95f, 0.90f, 0.84f }, 1.0f, {}, false },
+    { "l_grav",      -39, { 0.85f, 0.80f, 0.74f }, 1.0f, {}, false },
+    { "l_grass",     -1, { 0.16f, 0.22f, 0.07f }, 1.0f, {}, false },
+    { "l_grass_d",   -1, { 0.42f, 0.36f, 0.21f }, 1.0f, {}, false },
 };
 const Mat* find_mat(const std::string& n) {
     for (const auto& m : kMats) if (n == m.name) return &m;

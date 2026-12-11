@@ -1,7 +1,12 @@
 // SKIN, AN EYE AND A FIELD STONE ON MESHES (2026-12-11; cube.frag, after thatch_finish.glsl): the story's lizard and
-// its stone (tools/story/make_lizard.py). No texture and no texture slot: everything is worked out here, so it is sharp
-// at the lizard's 30 cm filling the picture and costs no memory. A mesh part asks for one by its texture index
-// (rocket.cpp kMats, the l_* rows):
+// its stone (tools/story/make_lizard.py). A mesh part asks for one by its texture index (rocket.cpp kMats, the l_* rows).
+// Since the third lizard (2026-12-11, agent "lizard") the lizard, its stone and the ground round it read the STORY'S
+// ATLAS (scene binding 79, story/story_atlas.cpp - not a texture slot; loaded when a story scene first wants it):
+//   -37  the skin: its own painted atlas (2048 px: scales by region, the pattern by whole scales, a normal map with
+//        every scale, roughness, occlusion) at the part's uv
+//   -38  the field stone: a scanned rock (ambientCG Rock047, CC0), tri-planar in the stone's own space, 0.62 m a repeat
+//   -39  pebbles and gravel: the same scan at 0.25 m, each part from its own place in it
+// The older procedural finishes below (-34 skin, -36 stone) stay for any model that asks for them; -35 is the eye:
 //   -34  REPTILE SKIN. The uv is the lizard's own: u the way round the body (0 / 1 the belly's middle, 0.5 the spine),
 //        v metres along it (head < -0.05 < trunk < 0.026 < tail; limbs and toes from 1.0 on). Scales by region:
 //        small granular scales on the back (a cell noise), broad rectangular plates in rows on the belly, rings of
@@ -18,7 +23,46 @@
 #ifndef VIBE_SKIN_FINISH_GLSL
 #define VIBE_SKIN_FINISH_GLSL
 
-bool sk_any(int i) { return i <= -34 && i >= -36; }
+layout(set = 0, binding = 79) uniform sampler2DArray u_story;      // (story/story_atlas.cpp: layers 0, 1 the skin, 2, 3 the stone)
+
+bool sk_any(int i) { return i <= -34 && i >= -39; }
+
+// A tangent-space normal nt (x along +u, y along +v of the uv) laid on the surface. The frame comes from the OBJECT-space
+// position's derivatives (a few centimetres from the part's origin: exact - the world position at kilometres has a
+// quarter-millimetre step, and the lizard's scales are a tenth of that across a pixel) and goes into the world by
+// the part's own rotation (pc.model).
+vec3 sk_nmap(vec3 Nw, vec2 uv, vec3 nt) {
+    vec3 on = normalize(vObjectNormal);
+    vec3 dpx = dFdx(vObjectPos), dpy = dFdy(vObjectPos);
+    vec2 dux = dFdx(uv), duy = dFdy(uv);
+    vec3 tu = dpx * duy.y - dpy * dux.y;
+    vec3 tv = dpy * dux.x - dpx * duy.x;
+    tu -= on * dot(tu, on); tv -= on * dot(tv, on);
+    float lu = length(tu), lv = length(tv);
+    if (lu < 1e-24 || lv < 1e-24) return Nw;
+    float sg = (dux.x * duy.y - dux.y * duy.x) < 0.0 ? -1.0 : 1.0;
+    vec3 no = tu / lu * (sg * nt.x) + tv / lv * (sg * nt.y) + on * nt.z;
+    vec3 nw = normalize(mat3(pc.model) * no);
+    return dot(nw, Nw) < 0.0 ? -nw : nw;
+}
+
+// The scan on the stone and the pebbles: tri-planar in the object's own space (its planes: x -> (z, y), y -> (x, z),
+// z -> (x, y); tools/story/make_lizard.py tri_height lays the scan's relief into the stone's mesh the same way).
+void sk_rock(vec3 Nw, float tile, vec3 off, out vec3 col, out vec3 N, out float rough, out float ao) {
+    vec3 on = normalize(vObjectNormal);
+    vec3 p = vObjectPos / tile + off;
+    vec3 w = pow(abs(on), vec3(4.0)); w /= (w.x + w.y + w.z);
+    vec4 cx = texture(u_story, vec3(p.zy, 2.0)), cy = texture(u_story, vec3(p.xz, 2.0)), cz = texture(u_story, vec3(p.xy, 2.0));
+    vec4 nx = texture(u_story, vec3(p.zy, 3.0)), ny = texture(u_story, vec3(p.xz, 3.0)), nz = texture(u_story, vec3(p.xy, 3.0));
+    vec4 c = cx * w.x + cy * w.y + cz * w.z;
+    vec2 tx = nx.xy * 2.0 - 1.0, ty = ny.xy * 2.0 - 1.0, tz = nz.xy * 2.0 - 1.0;
+    vec3 no = normalize(on + w.x * vec3(0.0, -tx.y, tx.x) * sign(on.x) + w.y * vec3(ty.x, 0.0, -ty.y) * sign(on.y) + w.z * vec3(tz.x, -tz.y, 0.0) * sign(on.z));
+    vec3 nw = normalize(mat3(pc.model) * no);
+    N = dot(nw, Nw) < 0.0 ? -nw : nw;
+    col = pow(c.rgb, vec3(2.2));
+    rough = c.a;
+    ao = nx.b * w.x + ny.b * w.y + nz.b * w.z;
+}
 
 float sk_hash3(vec3 p) { return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
 float sk_noise3(vec3 p) {
@@ -63,6 +107,27 @@ vec3 sk_bump(vec3 N, vec3 wp, float h) {
 }
 
 void sk_surface(int idx, vec3 wp, vec2 uv, inout vec3 N, inout vec3 albedo) {
+    if (idx == -37) {
+        // the skin's atlas (make_lizard.py paint_atlas): colour + roughness, normal + occlusion
+        vec4 c = texture(u_story, vec3(uv, 0.0));
+        vec4 n = texture(u_story, vec3(uv, 1.0));
+        vec2 d = n.xy * 2.0 - 1.0;
+        N = sk_nmap(N, uv, vec3(d, sqrt(max(1.0 - dot(d, d), 0.0))));
+        albedo *= pow(c.rgb, vec3(2.2)) * mix(0.45, 1.0, n.b);
+        g_kit_rm = vec2(clamp(c.a, 0.05, 1.0), 0.0);
+        return;
+    }
+    if (idx == -38 || idx == -39) {
+        // the stone (-38, a repeat of 0.62 m: make_lizard.py stone) and the pebbles and gravel (-39, 0.25 m, each
+        // part from its own place in the scan)
+        vec3 off = idx == -39 ? fract(pc.model[3].xyz * vec3(0.731, 0.0, 0.517)) * 3.0 : vec3(0.0);
+        vec3 col, Nr; float r, ao;
+        sk_rock(N, idx == -38 ? 0.62 : 0.25, off, col, Nr, r, ao);
+        N = Nr;
+        albedo *= col * mix(0.5, 1.0, ao);
+        g_kit_rm = vec2(clamp(r, 0.3, 1.0), 0.0);
+        return;
+    }
     if (idx == -35) {
         float c = uv.y;
         float streak = mf_noise(vec2(uv.x * 60.0, c * 6.0));

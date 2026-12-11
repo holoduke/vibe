@@ -11,6 +11,7 @@
 #include "engine/texture.h"
 #include "engine/tex_format.h"
 #include "engine/vk_engine/nheight.h"
+#include "engine/mh_people.h"
 
 #include <GLFW/glfw3.h>
 
@@ -31,6 +32,7 @@
 extern "C" {
     unsigned char* stbi_load(const char*, int*, int*, int*, int);
     void           stbi_image_free(void*);
+    const char*    stbi_failure_reason(void);
 }
 
 namespace vibe {
@@ -1232,7 +1234,22 @@ void VulkanEngine::load_foliage_textures() {
         for (int n = 0; n < 2; ++n) {
             const std::string file = std::string("../people_mh/mh_") + what + (n ? "_n.png" : "_c.png");
             const std::string p = resolve(file.c_str());
-            if (p.empty()) continue;
+            if (p.empty()) {
+                if (std::ifstream("assets/people_mh/cast.txt").good())      // (no folder at all - the licence's: nobody is a MetaHuman, as meant)
+                    log::warnf("[people] assets/people_mh/mh_%s%s MISSING - every MetaHuman is drawn with the grey placeholder (no eye whites, grey skin)", what, n ? "_n.png" : "_c.png");
+                continue;
+            }
+            // (2026-12-11, agent cast3fix: a git-lfs POINTER in place of the picture - the tree was copied without `git lfs pull` -
+            //  failed to decode without a word; mh_people.h is_lfs_pointer)
+            {
+                char head[32] = {};
+                std::ifstream f(p, std::ios::binary);
+                f.read(head, sizeof(head));
+                if (mhp::is_lfs_pointer(std::string_view(head, size_t(f.gcount())))) {
+                    log::errorf("[people] %s is a GIT-LFS POINTER, not the picture: run `git lfs pull` in this tree. Every MetaHuman is drawn with the grey placeholder (no eye whites, grey skin)", p.c_str());
+                    continue;
+                }
+            }
             int w = 0, h = 0, c = 0;
             if (unsigned char* px = stbi_load(p.c_str(), &w, &h, &c, 4)) {
                 const std::string label = std::string("people_mh/") + what + (n ? "_normal" : "_colour");
@@ -1240,6 +1257,8 @@ void VulkanEngine::load_foliage_textures() {
                     n ? VK_FORMAT_R8G8B8A8_UNORM : VK_FORMAT_R8G8B8A8_SRGB, label.c_str());
                 stbi_image_free(px);
                 ++loaded;
+            } else {
+                log::errorf("[people] %s did not decode (%s) - every MetaHuman is drawn with the grey placeholder (no eye whites, grey skin)", p.c_str(), stbi_failure_reason() ? stbi_failure_reason() : "?");
             }
         }
     }

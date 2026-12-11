@@ -20,6 +20,7 @@
 #include "engine/vk_engine.h"
 #include "engine/vk_engine/internal.h"
 #include "engine/vk_engine/state/story.h"
+#include "engine/vk_engine/story/story_atlas.h"
 #include "engine/vk_engine/state/environment.h"
 #include "engine/vk_engine/state/lights.h"
 #include "engine/vk_engine/state/player_seat.h"
@@ -319,6 +320,24 @@ void VulkanEngine::story_tick(float dt) {
         if (S.preroll <= 0.0f) log::infof("[story] the clock starts: frame %llu, audio frame %llu", static_cast<unsigned long long>(frame_number_), static_cast<unsigned long long>(AudioEngine::played_frames()));
     }
     else { sdt = dt; S.t += dt; }
+    // VIBE_STORY_SHOTS="<s>,<s>,...": pictures <screenshot>_s0.png .. at those seconds of the scene's clock; the last is
+    // the --screenshot one and ends the run (before / after stills of a sequence's shots in one run)
+    if (static const char* ss = std::getenv("VIBE_STORY_SHOTS"); ss && !opts_.screenshot_path.empty() && S.preroll <= 0.0f) {      // VIBE_STORY_SHOTS="<s>,<s>,...": story pictures <shot>_s0.png .. at those scene seconds; the last ends the run
+        static std::vector<float> at; static size_t next = 0;
+        if (at.empty()) for (const char* q = ss; q && *q; q = std::strchr(q, ','), q = q ? q + 1 : q) at.push_back(float(std::atof(q)));
+        if (next < at.size() && S.t >= at[next]) {
+            if (next + 1 == at.size()) {
+                opts_.screenshot_after_frames = int(frame_number_) + 1;
+                if (opts_.max_frames >= 0) opts_.max_frames = opts_.screenshot_after_frames + 20;
+            } else {
+                std::string p = opts_.screenshot_path;
+                const size_t dot = p.rfind('.');
+                pending_screenshot_path_ = p.substr(0, dot) + "_s" + std::to_string(next) + (dot == std::string::npos ? std::string(".png") : p.substr(dot));
+                pending_shot_ui_ = true;          // (with the letterbox and the cards, as the last one)
+            }
+            ++next;
+        }
+    }
     S.body_av.drawn = false;           // (player_body.cpp poses the seated player after this: story_body_after_pose)
     story_actors(sdt);
     // ---- cues
@@ -644,6 +663,19 @@ void VulkanEngine::story_props_setup() {
         };
         for (int k = 0; k < st::liz::kParts; ++k) load(std::string("assets/story/lizard/") + st::liz::part_file(k) + ".mesh", S.liz_proto[k]);
         load("assets/story/lizard/stone.mesh", S.stone_proto);
+        // the ground round the stone: one model per zone of pebbles.mesh (`p3`, `g1`, `t0` - a tuft is two groups)
+        for (auto& g : game::load_mesh_groups("assets/story/lizard/pebbles.mesh")) {
+            const std::string zone = g.name.substr(0, g.name.find('.'));
+            dress_group(g.mesh, g.name);
+            std::vector<CastleMeshGpu> one{ make_mesh_part(g.mesh) };
+            build_mesh_part_blas(one);
+            size_t z = 0;
+            while (z < S.dress_names.size() && S.dress_names[z] != zone) ++z;
+            if (z == S.dress_names.size()) { S.dress_names.push_back(zone); S.dress_proto.emplace_back(); }
+            S.dress_proto[z].push_back(one[0]);
+        }
+        // the skin's and the stone's pictures (scene binding 79: story/story_atlas.h)
+        story_atlas::load(device_, allocator_, graphics_queue_, graphics_queue_family_, scene_desc_set_);
         // (its top as a height grid of its own triangles: what the lizard stands on - story_lizard_surface)
         {
             std::vector<glm::vec3> tri;
@@ -695,6 +727,96 @@ void VulkanEngine::story_props_setup() {
         }
         S.props.push_back(std::move(P));
     }
+    // THE GROUND ROUND THE STONE (2026-12-11, agent "lizard"; the owner: "in that shot the ground must be super high detail").
+    // The long lens sees the ground at the stone's distance as sharp as the lizard, and the ground as drawn is a texture
+    // on a heightfield there. So the stone brings a little set of its own: pebbles (1 - 6 cm), patches of gravel along the
+    // road's verge, tufts of green and dry grass - make_lizard.py pebbles.mesh, the scan's surface (-39) - laid round it
+    // on the ground as drawn, each tilted to the ground under it. Kept off the asphalt (highway::nearest: d < 5.5), out of
+    // the cameras' lines to the stone (every shot whose camera stands within 6 m of it) and out of the lizard's way (its
+    // acts run through once here: no pebble where it walks or runs). Same seed: the same set every time.
+    [&] {
+        S.dressing.clear();
+        if (!S.has_stone || S.dress_proto.empty()) return;
+        const glm::vec3 c = S.stone_c;
+        // the cameras' lines of sight to the stone
+        std::vector<std::pair<glm::vec2, glm::vec2>> sight;
+        for (const auto& sh : S.seq.shots)
+            for (const auto& k : sh.keys) {
+                if (k.pos.actor >= 0) continue;
+                const glm::vec3 e = st::scene_point(S.seq, k.pos.p, [this](float x, float z) { return story_ground(x, z); });
+                if (glm::length(glm::vec2(e.x - c.x, e.z - c.z)) < 6.0f) sight.push_back({ glm::vec2(e.x, e.z), glm::vec2(c.x, c.z) });
+            }
+        // the lizard's way (its acts, run through)
+        std::vector<glm::vec2> way;
+        for (const auto& L : S.live) {
+            if (L.kind != 2) continue;
+            st::Lizard z = L.liz;
+            auto surface = [&](float x, float zz) { return story_lizard_surface(x, zz); };
+            for (float t = 0.0f; t < S.seq.length; t += 1.0f / 30.0f) { st::lizard_step(z, L.acts, 1.0f / 30.0f, surface); way.push_back(glm::vec2(z.pos.x, z.pos.z)); }
+        }
+        auto seg_d = [](glm::vec2 p, glm::vec2 a, glm::vec2 b) {
+            const glm::vec2 ab = b - a; const float t = std::clamp(glm::dot(p - a, ab) / std::max(glm::dot(ab, ab), 1e-6f), 0.0f, 1.0f);
+            return glm::length(p - (a + ab * t));
+        };
+        std::vector<int> peb, grav, tuft;
+        for (int i = 0; i < int(S.dress_names.size()); ++i) {
+            const char k = S.dress_names[size_t(i)][0];
+            (k == 'p' ? peb : k == 'g' ? grav : tuft).push_back(i);
+        }
+        uint32_t rng = 0x5EEDu;
+        auto rnd = [&rng] { rng = rng * 1664525u + 1013904223u; return float(rng >> 8) / 16777216.0f; };
+        const float sy = std::sin(S.stone_yaw), cy = std::cos(S.stone_yaw);
+        auto in_stone = [&](glm::vec2 p, float m) {            // (inside the stone's footprint, m its margin)
+            const glm::vec2 d(p.x - c.x, p.y - c.z);
+            const glm::vec2 l(d.x * cy + d.y * sy, -d.x * sy + d.y * cy);
+            const glm::vec2 r = S.stone_r / 0.92f + m;
+            return (l.x * l.x) / (r.x * r.x) + (l.y * l.y) / (r.y * r.y) < 1.0f;
+        };
+        auto put = [&](int proto, glm::vec2 p, float clear, bool on_asphalt_ok, bool tall) {
+            float d = 1e9f, h = 0.0f, s = 0.0f;
+            if (highway::nearest(p.x, p.y, 20.0f, d, h, s) && d < (on_asphalt_ok ? 5.2f : 5.55f)) return false;
+            if (tall) for (const auto& L : sight) if (seg_d(p, L.first, L.second) < clear + 0.10f && glm::length(p - L.second) > 0.20f) return false;      // (gravel and small pebbles stay under the line)
+            for (const glm::vec2& w : way) if (glm::length(p - w) < clear + 0.05f) return false;
+            // on the ground as drawn, tilted to it
+            const float e = 0.04f;
+            const float y0 = story_ground(p.x, p.y);
+            const glm::vec3 n = glm::normalize(glm::vec3(story_ground(p.x - e, p.y) - story_ground(p.x + e, p.y), 2.0f * e, story_ground(p.x, p.y - e) - story_ground(p.x, p.y + e)));
+            const float yaw = rnd() * 6.2831853f;
+            const glm::vec3 f0(std::sin(yaw), 0.0f, -std::cos(yaw));
+            const glm::vec3 r = glm::normalize(glm::cross(f0, n)), f = glm::cross(n, r);
+            const glm::mat4 M(glm::vec4(r, 0.0f), glm::vec4(n, 0.0f), glm::vec4(-f, 0.0f), glm::vec4(p.x, y0 - 0.003f, p.y, 1.0f));
+            for (CastleMeshGpu g : S.dress_proto[size_t(proto)]) {
+                g.xf = g.xf_prev = M;
+                g.bmin = glm::vec3(p.x, y0, p.y) - glm::vec3(0.4f); g.bmax = glm::vec3(p.x, y0, p.y) + glm::vec3(0.4f);
+                S.dressing.push_back(g);
+            }
+            return true;
+        };
+        // gravel along the verge first (it lies under the rest), then pebbles, then the tufts
+        for (int i = 0, n = 0; i < 60 && n < 10 && !grav.empty(); ++i) {
+            const float a = rnd() * 6.2831853f, rr = 0.35f + 1.5f * rnd();
+            const glm::vec2 p(c.x + std::cos(a) * rr, c.z + std::sin(a) * rr);
+            float d = 1e9f, h, s;
+            if (!highway::nearest(p.x, p.y, 20.0f, d, h, s) || d > 7.5f) continue;
+            if (in_stone(p, 0.05f)) continue;
+            if (put(grav[size_t(n) % grav.size()], p, 0.0f, true, false)) ++n;
+        }
+        for (int i = 0, n = 0; i < 400 && n < 46 && !peb.empty(); ++i) {
+            const float a = rnd() * 6.2831853f, rr = 0.26f + 1.6f * std::sqrt(rnd());
+            const glm::vec2 p(c.x + std::cos(a) * rr, c.z + std::sin(a) * rr);
+            if (in_stone(p, 0.02f)) continue;
+            // (more small ones than big: the kit's order is by size)
+            const int k = std::min(int(peb.size()) - 1, int(rnd() * rnd() * float(peb.size())));
+            if (put(peb[size_t(k)], p, 0.03f + 0.004f * float(k), false, k >= 8)) ++n;
+        }
+        for (int i = 0, n = 0; i < 300 && n < 34 && !tuft.empty(); ++i) {
+            const float a = rnd() * 6.2831853f, rr = 0.30f + 1.7f * std::sqrt(rnd());
+            const glm::vec2 p(c.x + std::cos(a) * rr, c.z + std::sin(a) * rr);
+            if (in_stone(p, 0.03f)) continue;
+            if (put(tuft[size_t(n) % tuft.size()], p, 0.10f, false, true)) ++n;
+        }
+        log::infof("[story] the ground round the stone: %zu parts", S.dressing.size());
+    }();
 }
 
 void VulkanEngine::story_props_place() {
@@ -729,6 +851,10 @@ void VulkanEngine::story_parts(std::vector<const CastleMeshGpu*>& out) const {
         }
         for (const CastleMeshGpu& g : P.stone) out.push_back(&g);
     }
+    // (the ground round the stone: with the stone)
+    bool stone_drawn = false;
+    for (const auto& P : story_->props) stone_drawn = stone_drawn || (P.drawn && !P.stone.empty());
+    if (stone_drawn) for (const CastleMeshGpu& g : story_->dressing) out.push_back(&g);
 }
 
 }  // namespace vibe

@@ -213,6 +213,7 @@ add_executable(vibe_anim_tests
     anim/test_speak_body.cpp
     anim/test_mbricks.cpp
     anim/test_seat_body.cpp
+    anim/test_future.cpp
     ${CMAKE_SOURCE_DIR}/src/engine/vk_engine/player/seat_body.cpp
 )
 target_link_libraries(vibe_anim_tests PRIVATE

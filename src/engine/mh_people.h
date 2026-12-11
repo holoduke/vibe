@@ -26,6 +26,13 @@
 
 namespace vibe::mhp {
 
+// AN ATLAS FILE THAT IS NOT A PICTURE (2026-12-11, agent cast3fix): assets/people_mh's four atlases are git-lfs files. A copy of
+// the tree that has only their POINTERS (a ~130 byte text "version https://git-lfs.github.com/spec/v1 ...": a clone or a sync
+// without `git lfs pull`) used to fail to decode without a word - every MetaHuman drawn with the grey placeholder: no white in
+// the eyes, flat grey-brown skin (the owner's report). world_textures.cpp load_foliage_textures says it loudly now.
+// `head`: the file's first bytes (any number). Pure: tests/test_mh_people.cpp [mhpeople][lfs].
+inline bool is_lfs_pointer(std::string_view head) { return head.rfind("version https://git-lfs", 0) == 0; }
+
 constexpr int kMaxIds = 64;   // identities the engine holds (builds kBuildMh .. kBuildMh + 63; state/people.h). 32 until the soldiers (2026-12-08): six of them in two outfits each; 40 until the beach's new women (2026-12-09, agent cast2); 48 until thirteen new faces (2026-12-10, agent cast3: 54 identities). NOT on the wire: an NPC's identity is picked on each machine from its look byte and the cast (people_look); the player's choice goes as PlayerState::body
 
 // THE CAST (2026-12-08, stage 3): where an identity belongs - a bit each. Its outfit is made for that place (the

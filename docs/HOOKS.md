@@ -6,7 +6,7 @@ reads (tests, measurements, opt-outs): `VIBE_X=1 build/vibe.exe`, or `VAR=val` a
 file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of them (search the name there).
 `tests/test_hooks.cpp` fails while this table and the code name different hooks.
 
-1199 hooks.
+1202 hooks.
 
 | Hook | Read in (`src/`) | What the code says | Told in `ARCHITECTURE.md` under |
 |---|---|---|---|
@@ -292,6 +292,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_LOG_NPC_GROUND` | `engine/vk_engine/jeep.cpp` |  | Cars, 2026-11-27: burnout, speed in the view, the seat view, the chase view in a roll, handling, NPC cars on the ground, snow, head lights by day |
 | `VIBE_LOG_NPC_ODD` | `engine/vk_engine/npc_world.cpp` |  | The station's life, round two (2026-11-25, v0.4.0) |
 | `VIBE_LOG_NPC_SMOOTH` | `engine/vk_engine/npc_world.cpp` |  | The hospital and the ambulances (2026-12-01) |
+| `VIBE_LOG_NPC_TURN` | `engine/vk_engine/npc_world.cpp` | VIBE_LOG_NPC_TURN=1: what the NPC bodies' way ahead costs, and a walker's whole animation update (every 600 frames) | Turning corners: a walker's way as a curve, and WalkAhead (2026-12-11, agent "turns") |
 | `VIBE_LOG_OBJECTS` | `engine/vk_engine/places/objects.cpp` |  | World sound and live engines (2026-11-30) |
 | `VIBE_LOG_OFF_CPU` | `engine/thread_prio.cpp` | VIBE_LOG_OFF_CPU=<ms>: a watched stretch (tlas, +physics, the frame) that took that long logs how much of it its thread was running - the rest it waited or w... | Frame hitches on a busy machine: `tlas`, `+physics`, the traced trees (2026-12-10, agent "hitch", second part) |
 | `VIBE_LOG_OVERLAP` | `engine/vk_engine/jeep.cpp`, `engine/vk_engine/people/vehicle_space_world.cpp` |  | One space for every vehicle: no vehicle passes through another (2026-12-01) |
@@ -641,7 +642,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_NO_SHELTER_MAP` | `engine/vk_engine/places/weather_shelter.cpp` |  | Atmosphere, fog and camera weather after the reference game (2026-11-26) |
 | `VIBE_NO_SHOP_GOODS` | `engine/vk_engine/places/shop_goods.cpp` |  | The mart's goods (2026-11-27) |
 | `VIBE_NO_SHORESIDE` | `engine/vk_engine/npc_world.cpp`, `engine/highway.cpp` | talking, walking the pavements - there only while a player is near, as every added site's. VIBE_NO_SHORESIDE=1: none. | World sound and live engines (2026-11-30) |
-| `VIBE_NO_SHORE_COMMUTE` | `engine/vk_engine/npc_world.cpp` | the east road. Home is the road's end at the quarter's gate. VIBE_NO_SHORE_COMMUTE=1: nobody lives there. | Kestrel Court's traffic, lights and crossings (2026-12-10, agent "cross") |
+| `VIBE_NO_SHORE_COMMUTE` | `engine/vk_engine/npc_world.cpp` | its main road at the crossroads (a left turn across the southbound lane - its protected turn: signals.cpp). Home is the road's end at the quarter's gate. VIB... | Kestrel Court's traffic, lights and crossings (2026-12-10, agent "cross") |
 | `VIBE_NO_SHORE_DETAIL` | `engine/vk_engine/nature/plant_gpu.cpp`, `engine/vk_engine/water/water_wet.cpp` | shore_tidal.glsl: the tidal zone on rock at the sea, rock pools; the strand line is tuft_place.comp's)    // (terrain_rm_main_water.glsl TUMBLING WATER: rapi... | The sea's shore and life: seaweed, the tidal zone, the strand line, gulls, fish (2026-12-01) |
 | `VIBE_NO_SHORE_KIT` | `engine/vk_engine/nature/rock_bake.cpp`, `engine/vk_engine/nature/rock_formations.cpp`, `engine/vk_engine/nature/rock_formations_gpu.cpp` |  | Shores: bank strip, shore kit, calm margins; shaded grass; the stream's seam (2026-11-26, night 2) |
 | `VIBE_NO_SHORE_SDF` | `engine/vk_engine/water/water_fx.cpp`, `engine/vk_engine/water/water_sim.cpp` |  | The water after the reference game, second round: one set of wave functions (2026-11-26, evening) |
@@ -753,6 +754,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_OLD_SLOPE` | `engine/cage_car.cpp`, `engine/vk_engine/jeep.cpp` |  | Cars, the round of 2026-12-04: who sits in a car, calipers, brake lamps, lorries that steer |
 | `VIBE_OLD_TC` | `engine/vk_engine/jeep.cpp` | VIBE_OLD_TC=1: as before.) | The brush tyre and the stability helper (2026-12-04; the default since round 4) |
 | `VIBE_OLD_TURNS` | `npc/npc_people.cpp` | VIBE_OLD_TURNS=1: as before 2026-12-11 (to compare) | Turning corners: a walker's way as a curve, and WalkAhead (2026-12-11, agent "turns") |
+| `VIBE_OLD_TURN_ANIM` | `engine/vk_engine/npc_world.cpp` | VIBE_OLD_TURN_ANIM=1: the NPC bodies' motion matching without their way ahead (as before 2026-12-11, to compare) | Turning corners: a walker's way as a curve, and WalkAhead (2026-12-11, agent "turns") |
 | `VIBE_OLD_TYRE_FEEL` | `engine/cage_car.cpp` | no warning. VIBE_OLD_TYRE_FEEL=1: as before (60 / 1.32, the slide's fall as below without the * 0.3 and + 0.05). | The brush tyre and the stability helper (2026-12-04; the default since round 4) |
 | `VIBE_OLD_WATER_PASS` | `engine/vk_engine/water/water_wet.cpp` | VIBE_OLD_WATER_PASS=1: the water pass's work as before 2026-12-05 (terrain_rm_main_water.glsl WOPT: the same picture, slower) | The terrain in passes: hit, ground, water (2026-11-27) |
 | `VIBE_PARTS_UNCACHED` | `engine/vk_engine/places/castle_mesh.cpp` | VIBE_PARTS_UNCACHED=1: made again at every call, as before (to compare). | World sound and live engines (2026-11-30) |
@@ -856,7 +858,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_SHOT_NO_BODY` | `engine/vk_engine/player_body.cpp`, `engine/vk_engine/render/world_render.cpp` | clean pictures on foot: no arms, no weapon - player_body.cpp | The loading screen (2026-12-03) |
 | `VIBE_SHOT_NO_HUD` | `engine/vk_engine/places/race_game.cpp`, `engine/vk_engine/render/frame.cpp` | clean captures from the command line | The loading screen (2026-12-03) |
 | `VIBE_SHOT_SEQ` | `engine/vk_engine/car_smoke.cpp` | VIBE_SHOT_SEQ=<every>,<count>: pictures before the --screenshot one, `every` frames apart | The station's life, round two (2026-11-25, v0.4.0) |
-| `VIBE_SHOT_WAIT_FULL` | `engine/vk_engine.cpp`, `engine/vk_engine/render/environment.cpp`, `engine/vk_engine/water/water_solver.cpp` |  | The local shallow-water solver, its foam particles, spray (2026-11-26, evening) |
+| `VIBE_SHOT_WAIT_FULL` | `engine/vk_engine.cpp`, `engine/vk_engine/render/environment.cpp`, `engine/vk_engine/water/water_solver.cpp` |  | Levels of detail and shader builds |
 | `VIBE_SHOW_PLAN` | `engine/vk_engine/people/security_world.cpp` |  | Roads, second look: turning round, police on every road, people hit, aircraft are solid (2026-12-03) |
 | `VIBE_SIREN_CAM` | `engine/vk_engine/people/vehicle_space_world.cpp` |  | One space for every vehicle: no vehicle passes through another (2026-12-01) |
 | `VIBE_SIREN_GAIN` | `engine/vk_engine/jeep.cpp` |  | Sound in space (2026-11-25; car sound, fifth pass) |
@@ -884,6 +886,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_START_AGAIN` | `engine/crash_handler.cpp`, `engine/log.cpp`, `engine/vk_engine/core/setup.cpp` | VIBE_START_AGAIN=<n>: set by the game itself for the copy it starts - how many times in a row it has started again | The second machine (AMD): revalidation and the checklist (2026-12-04) |
 | `VIBE_STORY` | `engine/vk_engine/story/story.cpp` | VIBE_STORY=<scene>[:<frame>]: plays assets/story/<scene>.seq at that frame (default 60) | Story and cutscenes (2026-12-10, agent "intro") |
 | `VIBE_STORY_AT` | `engine/vk_engine/story/story.cpp` | VIBE_STORY_AT=<seconds>: a story scene starts that far in (its actors stepped there) | Story and cutscenes (2026-12-10, agent "intro") |
+| `VIBE_STORY_SHOTS` | `engine/vk_engine/story/story.cpp` | VIBE_STORY_SHOTS="<s>,<s>,...": story pictures <shot>_s0.png .. at those scene seconds; the last ends the run | The third lizard, its textures, the ground round the stone (2026-12-11, agent "lizard") |
 | `VIBE_STREAM_ALL` | `engine/vk_engine/render/cluster_draw.cpp` | keep everything loaded | Cluster LOD (Nanite-style) - rocks |
 | `VIBE_SWAY_WIND` | `engine/vk_engine/people/sway_people.cpp` | VIBE_SWAY_WIND=<x>: how much of the game's wind cloth and hair take (0.5) | Sway: loose cloth and long hair on spring bones (2026-12-09, agent "sway") |
 | `VIBE_SW_STEPS` | `engine/vk_engine/water/water_solver.cpp` |  | The local shallow-water solver, its foam particles, spray (2026-11-26, evening) |
@@ -945,7 +948,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_TEST_COMPILE_NOTICE` | `engine/vk_engine/loader_screen.cpp` |  | First start: shaders compile while you play |
 | `VIBE_TEST_CPU_CHECK` | `cpu_check.cpp` |  | Build setup: a daily build and a ship build; Vulkan 1.4 (2026-12-03) |
 | `VIBE_TEST_CPU_CHECK_QUIET` | `cpu_check.cpp` |  | Build setup: a daily build and a ship build; Vulkan 1.4 (2026-12-03) |
-| `VIBE_TEST_CRASH` | `engine/vk_engine/jeep.cpp` | the staged crashes say what happened | World sound and live engines (2026-11-30) |
+| `VIBE_TEST_CRASH` | `engine/vk_engine/jeep.cpp` | the staged crashes say what happened | Cars against cars: shoves, pushes, the race's cars; what is behind a piece (2026-12-09) |
 | `VIBE_TEST_CRASHFX` | `engine/vk_engine/car_crashfx.cpp` | VIBE_TEST_CRASHFX="<s>:<what>;...": crashes staged on the simulated car by the seconds at the wheel - wheel<w>, roof, roll, crack<w>, smash<w>, engine, fire,... | Crash spectacle: wheels off, glass, sparks, engine fires (2026-12-05) |
 | `VIBE_TEST_CRATER` | `engine/vk_engine/terrain/regions.cpp` | VIBE_TEST_CRATER=<frame>,<x>,<z>[,<size>]: a bomb's hole at that place of the chart at that frame (tests). | World sound and live engines (2026-11-30) |
 | `VIBE_TEST_CRAWL` | `engine/vk_engine/core/settings.cpp`, `game/player.cpp` | capture hook | Working on it |

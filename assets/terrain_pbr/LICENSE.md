@@ -22,6 +22,7 @@ required: https://docs.ambientcg.com/license/). The folder name is the asset id 
 | Ground083 (1K) | wet river sand / silt | the bed under slow and deep water (slot 44) |
 | Rock046S (1K) | grey rock with moss | the bed where it is steep (slot 45) |
 | Moss001 (1K) | ground moss | growth on submerged up-facing ground (slot 46) |
+| Rock047 (2K) | weathered grey rock with lichen | the story intro's field stone, pebbles and gravel (`assets/story/lizard/tex/stone_*`, packed by `tools/story/make_lizard.py`; scene binding 79, not a slot) |
 
 The four bed sets were downloaded 2026-11-26 as the site's `<id>_1K-JPG.zip` archives; only the
 colour, GL normal, displacement, roughness and ambient-occlusion maps are kept.

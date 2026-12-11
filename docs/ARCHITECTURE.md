@@ -12360,6 +12360,43 @@ slower before a right angle, back to pace, stop at the end; heading rate and its
 samples monotonic and on the way, stop pose; the slot under a racing writer) and `test_npc.cpp` "walkers on their
 planned way turn at a bounded rate" (a whole site for 6 minutes).
 
+**The body's half: motion matching on the way ahead** (2026-12-11, agent "npcturn"; `anim/future_path.h/.cpp`,
+`engine/npc_future.h`, `npc_world.cpp` "THE WAY AHEAD FOR THE BODY"). **Why it was robotic too**: the NPC bodies' motion
+matcher was asked with the path the PLAYER's movement model predicts from the velocity now (`predict_trajectory`, wish =
+velocity): a corner entered the request only once the body had begun to turn, a stop only once it slowed - so the search
+picked a straight step into every bend and the facing turned over it; and five of the eight ways of walking
+(`walk_brisk`, `walk_relaxed`, `walk_pockets`, `walk_phone`) are clips played ON THE SPOT while the body is carried and
+turned - through a corner their feet swung round under a turning statue. **Now**, for the people near (animation level
+0 - 1) on foot:
+- *The request* (`CharacterAnimationInput::has_future` / `future`, used by `lower_body` instead of `predict_trajectory`):
+  the walker's WalkAhead samples at the database's horizons (1/3, 2/3, 1 s) of the DRAWN moment - the samples' t = 0 is
+  `lag - age` after it (`lag` from `walk_ahead`, `age` = the steps since the slot was written: `step_count() - 1 -
+  WalkStop::step`), interpolated from the drawn body to the first sample, held at the stop past it; a slot older than
+  0.8 s is not used. No plan (and on a CLIENT, where `walk_ahead` returns false): `future_from_motion` - the drawn speed
+  carried on with its smoothed acceleration (to a stop), the way and the facing turned by the smoothed yaw rate dying out
+  over 0.5 s - so a client's walker is asked the same kind of question.
+- *The lean* (`pelvis_and_warp`): 60 % of the sideways lean is the coming turn's (speed x the facing's turn over the first
+  horizon, `AnimTuning::turn_lean_ahead` 0.02 rad per m/s2, `turn_lean_mix`): leaning into the corner as it is entered.
+- *Starts and arrivals*: the wish is the planned velocity 0.2 s on (zero in the last steps of a stop; zero while a start's
+  way leaves more than 0.5 rad off the facing and the body is under 0.3 m/s). With no wish and under 0.6 m/s the animator's
+  turn in place has the body: the hips follow the facing after `CharacterAnimationInput::turn_start` 0.3 rad (the player's
+  0.7), each foot steps round - a stop-and-turn on the feet, not a body rotating above planted legs, and a start that first
+  steps round toward its way.
+- *Own ways of walking*: handed to the matcher (the plain walk, which plants the feet and picks a turning step) while the
+  way ahead bends more than 0.6 rad or a stop is under 1.5 s off; back after 0.5 s of straight way (the clip's own dwell,
+  0.6 s, still holds).
+- **What the motion database lacks**: no captured WALKING turn-starts, stop-and-turns or plant-and-turn steps (the
+  generated `hy_run_turn_*`, `hy_run_pivot_*`, `hy_run_start_*`, `hy_run_stop_*` are at a run's pace; `walk_start` and
+  `walk_stop2` were dropped). The procedural turn in place stands in. Clips that would make starts and arrivals look
+  captured: `walk_start_turn_{l,r}_{90,180}`, `walk_stop_turn_{l,r}_{90,180}`, `walk_turn_{l,r}_90` (a plant-and-turn in
+  stride), `stand_turn_{l,r}_{90,180}` (stepping round on the spot) - cooked with `--loco` like the run takes.
+- `VIBE_OLD_TURN_ANIM=1`: as before (the path's own switch is `VIBE_OLD_TURNS`). `VIBE_LOG_NPC_TURN=1`: every 600 frames
+  the way ahead's cost a body and a near walker's whole animation update.
+- **Cost**: (`VIBE_LOG_NPC_TURN=1`, the station plaza at 14:20, RTX 4080 PC, two runs) the way ahead 0.6 - 1.1 us a body a frame (the seqlock read and the build; 25 - 59 % of the near bodies on a plan, the rest from their motion), only at animation levels 0 - 1 (within ~13 m full detail, then by size on screen) and on foot: about 10 - 25 us a frame for the near people together. A near walker's whole animation update 45 - 63 us with it against 51 - 70 us without (the two runs followed different walkers: no measurable change); matcher searches a walker-frame 0.00 - 0.10 against 0.06 - 0.15.
+- **Tests**: `tests/anim/test_future.cpp` `[future]` (sample timing against the drawn moment for lag 0 - 0.1 s and slot ages,
+  a corner in the body's frame at any yaw, a stop's place / time / facing / no wish, the motion fallback straight, turning
+  and slowing to a stop, stale samples skipped, old slots refused).
+
 ## Leftovers: the bartender's brows and smile, long sleeves, out of a high cab, a talker's elbow, the keeper's wrists (2026-12-10, agent "left")
 Five open items of the MetaHuman / animation rounds. Cook-side changes work on a COPY of the cooked people
 (`mh_raw/_cooked/people_mh_left`, tiles `_tiles_left`); `assets/people_mh` of the repo is not changed by this round.
@@ -13259,6 +13296,57 @@ rushing past, a drone shot after it. Start it with `VIBE_STORY=intro` or the mai
     the inside at 24 m/s shows the upscaler's grain on cloth and smear on the nearest seat backs; the bus's ceiling light
     strips are lit (emissive, no switch); an NPC shuttle bus on the same road shows far off in the lizard's close shot.
 
+### The third lizard, its textures, the ground round the stone (2026-12-11, agent "lizard")
+
+The owner: "The lizard really needs to be high quality, also the texture. Also in that shot the ground must be super
+high detail." Pictures: `build/trshot/lizard_before_shot1/3.png`, `lizard_after_shot1/3.png`, `lizard_blender.png`.
+- **One skin, cut at the joints** (`tools/story/make_lizard.py`): head, trunk and tail are one smooth surface - a profile
+  of 25 sections through a monotone cubic (`PROF`, `prof`: superellipse rings, a flat belly, the snout rounded, the tail
+  drawn to a point) plus 3D bulges and dents (`skin_at`: brows over the eyes, ear openings, nostrils, the lip groove
+  and the lower jaw inside the upper lip, shoulders and hips, two neck folds). Each part is that surface over its own
+  stretch plus a SLEEVE past its joint, 0.75 x the radius long, shrunk 3 % into the next part: straight, the parts are
+  one skin (same points, same normals, the texture painted from the same coordinates in both); bent, the sleeves keep
+  the joint closed to about 48 degrees. The joints are the second lizard's, the whole animal scaled by
+  `K` = `liz::kS` = 0.84 (24.3 cm; every length of the animal's own in `story_lizard.h` goes with it), so the planting
+  (`liz_on_surface`, the tail onto the stone's grid) works unchanged. Eyes: a ball (r 2.2 mm, 1.5 mm out of the head)
+  in a lid ring (a closed tube on the ball's edge). Legs: one tube from inside the trunk through shoulder, elbow and
+  wrist into a flat palm; five toes with a bump at each joint (the hind foot's fourth the longest), curved claws.
+  Triangles: head 40 k, body 47 k, tail 36 k, legs 4 x 10 k, tongue 1.6 k - 165 k, with the engine's own levels of detail.
+- **The skin's atlas** (`paint_atlas`, numpy in Blender; 2048 x 2048: colour + roughness, normal + occlusion): painted
+  in the mesh's own coordinates (metres along x arc from the spine), so scales are the right size everywhere: keeled
+  granules on the back, rounder ones on the flanks, six rows of belly plates in straight rows, the collar, the tail's
+  whorls of keeled plates (alternate whorls half a scale round, smaller toward the tip), the head's shields (rostral,
+  internasal, prefrontals, frontal, supraoculars, parietals ... as weighted cells), supra- and sublabials, chin shields,
+  throat granules; limbs, toes (rings of plates), soles. The pattern is laid by WHOLE SCALES (each scale takes the
+  colour at its own middle): a sand lizard's brown back, a broken pale dorsolateral line, three rows of dark spots with
+  white centres each side, fading down the tail, cream lips with dark bars, a cream belly. Normal map from the height
+  of every scale in metres; occlusion in the crevices; scales 0.36 rough, crevices 0.66.
+- **Where the pictures are bound** (`vk_engine/story/story_atlas.h/.cpp`): the 60 texture slots would grow every
+  sampler array (the ray-marched ground's among them, at its SPIR-V limit), so the story has ONE 2D array of its own
+  at scene binding 79 (four layers: the skin's two, the stone's two), a 4 x 4 placeholder from start-up, the pictures
+  read when a story scene first loads its props (85 MB of video memory with mips, kept until the game ends; read in
+  well under a second inside the scene's black pre-roll). UPDATE_AFTER_BIND + UNUSED_WHILE_PENDING: nothing in flight
+  has drawn a part that reads it when it is swapped.
+- **Shaders** (`skin_finish.glsl`): -37 the skin (the atlas at the part's uv), -38 the stone and -39 the pebbles and
+  gravel (the scan, tri-planar in the part's OWN space: 0.62 m and 0.25 m a repeat, a pebble's place in the scan from its
+  position). The normal maps' frame comes from the OBJECT position's derivatives and goes into the world by the part's
+  rotation (`pc.model`): the world position at 3 km has a quarter-millimetre step, coarser than a scale across a pixel.
+- **The stone**: same shape as before (its seed), 320 x 160 and the scan's own height laid on it (4.5 mm, the same
+  tri-planar mapping as the shader: `tri_height`), so its outline and the lizard's footing (the 1 cm grid) are the
+  scan's. Surface: ambientCG **Rock047** (CC0, 2K: colour, normal, roughness, occlusion, height), packed by the script
+  (`LIZ_ROCK_SRC=<folder of the 2K jpgs>`) into `tex/stone_c.jpg`, `stone_n.jpg` (normal y turned to the rows' way, b
+  occlusion), `stone_r.png` (r roughness, g height). Licence: `assets/terrain_pbr/LICENSE.md`.
+- **The ground round the stone** (`story_props_setup`, after the props): `pebbles.mesh` - twelve pebbles 1 - 6 cm, four
+  patches of gravel (260 chips, 50 cm, thinning out), six tufts of green and dry grass (35 - 70 folded blades) - laid on
+  the ground as drawn (`story_ground`), each tilted to it: gravel along the verge (road measure 5.2 - 7.5), 46 pebbles
+  (more small than big) and 34 tufts within 1.8 m. Kept off the asphalt, the tall ones (tufts, pebbles over 3 cm) out of every close camera's line to the stone,
+  and out of the lizard's way (its acts are run through once: no pebble where it walks or darts). Drawn with the props.
+- **Hook**: `VIBE_STORY_SHOTS="5,14.5"` - pictures `<shot>_s0.png` .. at those seconds of the scene's clock, the last
+  is the run's `--screenshot` and ends it.
+- Not done: no skinning (rigid parts with sleeves; a bend past ~48 degrees opens a joint); no subsurface light (the
+  G-buffer has no such term for meshes); the eye is still the procedural -35 finish; the feet still do not plant during a
+  walk burst.
+
 ## Visual tour fixes, third look: retaining walls at the interchange, the snow's flecks (2026-12-11, agent "terr3")
 
 **1a. The "garbled grid" bank under the flyover** (`tour_a_050`; after: `terr3_ix_bank_low_after`, `terr3_ix_wall_from_highway`,
@@ -13460,3 +13548,21 @@ window.
   first-person body of its own (the long sleeve's cuff at the eye was not looked at); one seam under the left armpit closed 1 cm
   short in the drape (`SEAM NOT CLOSED`, welded); the jacket has no sway file (the cook made none); a person's eyes on the
   MetaHumans are their face shapes' as well - whether the eye joints' share shows was not checked.
+## Two reports after the thirteen new faces: grey eyes and skin, "a very little man in the bar" (2026-12-11, agent "cast3fix")
+- **No eye whites, grey skin** - NOT the cast3 change (the atlas height code is right: `people.glsl` takes the atlas' size from the
+  texture, `cast.txt`'s tiles 35 - 47 lie inside the 48 tiles of the 8192 x 12288 skin atlas). The owner's tree held the git-lfs
+  POINTERS of the four `assets/people_mh/*.png` atlases (a sync without `git lfs pull`); `stbi_load` failed on them without a word
+  and every MetaHuman was drawn with the 512 x 512 grey placeholder. Now `world_textures.cpp load_foliage_textures` says so in an
+  ERROR line (`[people] ... is a GIT-LFS POINTER, not the picture: run git lfs pull`), and also when an atlas does not decode or is
+  missing while the folder is there (`engine/mh_people.h is_lfs_pointer`; test `[mhpeople][lfs]`).
+- **Every per-identity table covers kMaxIds** (audited for 48 -> 64): `state/people.h` PeopleState (bodies, heads, hair, hat hair,
+  rigs, names), `player_body.cpp` g_mh_eye / g_mh_cast / g_mh_live / g_mh_tile / g_mh_names, `people_caps.h kMhGirths`
+  (static_assert), `mh_people.cpp` pick tables, `sway_people.cpp`, `limb_guard.h` (kPeopleBuilds), the ray-traced kinds
+  (`mh_outfit_rt_kind`); builds 7 .. 70 are held in a byte. No shader table is per identity. The new files are at the cast's size
+  (every head's crown 1.88 - 1.91 model units, bodies 1.57 - 1.95, all rigs 27 extra joints, sway rows <= 150 of 152). Test
+  "the repo's cast fits the engine's tables and the skin atlas" (ids < kMaxIds, tiles inside the atlas by its PNG header, every
+  rig's eye drawn within the adult range).
+- **The little man: NOT reproduced.** Two runs at the beach bar (21:30, and 18:54 with `VIBE_NPC_FAST=3` through the day guests
+  going home, `VIBE_LOG_HEIGHTS=70`): every person drawn at scale 0.87 - 0.95; the lowest eyes (1.17 - 1.3 m) were people
+  with their hips at 0.55 - 0.70 m (posture: dancing, bending), not small bodies. `VIBE_LOG_HEIGHTS=<metres>` now sets the
+  range of that check, and its warning names the person's animation and mesh levels. Pictures `build/trshot/cast3fix_*.png`.

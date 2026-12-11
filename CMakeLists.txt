@@ -476,6 +476,7 @@ add_library(vibe_anim STATIC
     src/anim/ozz_runtime.cpp
     src/anim/motion_db.cpp
     src/anim/trajectory.cpp
+    src/anim/future_path.cpp
     src/anim/motion_matcher.cpp
     src/anim/inertializer.cpp
     src/anim/airborne.cpp
@@ -746,6 +747,7 @@ add_library(vibe_engine STATIC
     src/engine/vk_engine/places/tow_yard.cpp
     src/engine/vk_engine/people/talk.cpp
     src/engine/vk_engine/story/story.cpp
+    src/engine/vk_engine/story/story_atlas.cpp
     src/engine/vk_engine/people/works_world.cpp
     src/engine/vk_engine/places/station_detail.cpp
     src/engine/vk_engine/places/residential.cpp

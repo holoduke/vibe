@@ -39,7 +39,10 @@ inline const char* part_file(int i) {
     static const char* n[kParts] = { "body", "head", "tongue", "tail1", "tail2", "tail3", "tail4", "tail5", "leg_fl", "leg_fr", "leg_bl", "leg_br" };
     return n[i];
 }
-inline glm::vec3 g(float X, float Y, float Z) { return glm::vec3(X, Z, -Y); }
+// (2026-12-11, third lizard: the model is made at the second one's size and scaled by kS - 24.3 cm snout to tail tip,
+//  the owner's 20 - 25 cm; make_lizard.py K. Every length below that is the animal's own goes with it.)
+constexpr float kS = 0.84f;
+inline glm::vec3 g(float X, float Y, float Z) { return glm::vec3(X, Z, -Y) * kS; }
 inline glm::vec3 neck()  { return g(0.0f, 0.060f, 0.0190f); }
 inline glm::vec3 snout() { return g(0.0f, 0.0905f, 0.0172f); }
 inline glm::vec3 tail(int k) {
@@ -164,20 +167,20 @@ inline glm::mat4 liz_on_surface(glm::vec3 pos, glm::vec3 fwd, glm::vec3 right, f
     float h[4];
     for (int k = 0; k < 4; ++k) {
         const glm::vec3 j = liz::leg(k);
-        const float out = (k % 2 == 0) ? -0.010f : 0.010f;                       // (the toes spread out past the shoulder)
+        const float out = ((k % 2 == 0) ? -0.010f : 0.010f) * liz::kS;                       // (the toes spread out past the shoulder)
         const glm::vec3 p = pos + right * (j.x + out) - fwd * j.z;
         h[k] = surface(p.x, p.z);
     }
     const float fz = -liz::leg(0).z, bz = -liz::leg(2).z;                        // (the shoulders 4 cm ahead, the hips 1.6 cm behind)
-    const float wid = 2.0f * (liz::leg(1).x + 0.010f);
+    const float wid = 2.0f * (liz::leg(1).x + 0.010f * liz::kS);
     const float front = 0.5f * (h[0] + h[1]), back = 0.5f * (h[2] + h[3]), left = 0.5f * (h[0] + h[2]), rgt = 0.5f * (h[1] + h[3]);
     const float pitch = std::clamp(std::atan2(front - back, fz - bz), -0.45f, 0.45f);
     const float roll = std::clamp(std::atan2(rgt - left, wid), -0.45f, 0.45f);
     float y = back + (front - back) * (-bz) / (fz - bz);                           // (the plane at the origin)
     // (the belly - 4.6 mm over the foot plane - never in the surface: under the middle and under the chest)
-    y = std::max(y, surface(pos.x, pos.z) - 0.0035f);
-    const glm::vec3 c = pos + fwd * 0.02f;
-    y = std::max(y, surface(c.x, c.z) - 0.0035f - std::sin(pitch) * 0.02f);
+    y = std::max(y, surface(pos.x, pos.z) - 0.0035f * liz::kS);
+    const glm::vec3 c = pos + fwd * (0.02f * liz::kS);
+    y = std::max(y, surface(c.x, c.z) - 0.0035f * liz::kS - std::sin(pitch) * 0.02f * liz::kS);
     glm::mat4 B(glm::vec4(right, 0.0f), glm::vec4(0.0f, 1.0f, 0.0f, 0.0f), glm::vec4(-fwd, 0.0f), glm::vec4(pos.x, y + lift, pos.z, 1.0f));
     return B * glm::rotate(glm::mat4(1.0f), pitch, glm::vec3(1, 0, 0)) * glm::rotate(glm::mat4(1.0f), roll, glm::vec3(0, 0, 1));
 }
@@ -201,10 +204,10 @@ inline LizardPose lizard_pose(const Lizard& L, const std::function<float(float, 
         bob = std::pow(std::max(0.0f, std::sin(std::fmod(u, 1.0f) * 3.14159265f)), 0.7f);
     }
     // (raised a little while it runs: the legs straighten; a breath lifts the trunk by a fraction of a millimetre)
-    const float lift = (L.fast ? 0.0035f : 0.0010f) * sk + 0.00035f * std::sin(t * 2.4f) * (1.0f - sk);
+    const float lift = ((L.fast ? 0.0035f : 0.0010f) * sk + 0.00035f * std::sin(t * 2.4f) * (1.0f - sk)) * liz::kS;
     const float chest = glm::radians(13.0f) * bob;                 // the trunk pitched up about the hips
-    mat4 B(glm::vec4(right, 0.0f), glm::vec4(0.0f, 1.0f, 0.0f, 0.0f), glm::vec4(-fwd, 0.0f), glm::vec4(L.pos + vec3(0.0f, lift - 0.0004f, 0.0f), 1.0f));
-    if (surface) B = liz_on_surface(L.pos, fwd, right, lift - 0.0004f, surface);
+    mat4 B(glm::vec4(right, 0.0f), glm::vec4(0.0f, 1.0f, 0.0f, 0.0f), glm::vec4(-fwd, 0.0f), glm::vec4(L.pos + vec3(0.0f, lift - 0.0004f * liz::kS, 0.0f), 1.0f));
+    if (surface) B = liz_on_surface(L.pos, fwd, right, lift - 0.0004f * liz::kS, surface);
     B = B * translate(mat4(1.0f), liz::leg(2) * vec3(0, 1, 1)) * rotate(mat4(1.0f), chest, vec3(1, 0, 0)) * translate(mat4(1.0f), -liz::leg(2) * vec3(0, 1, 1));
     P.part[liz::kBody] = B;
     // the head: up off the ground at rest (it looks about), its turn held against the trunk's sway, raised when peeking
@@ -223,7 +226,7 @@ inline LizardPose lizard_pose(const Lizard& L, const std::function<float(float, 
     }
     P.tongue = tg;
     P.part[liz::kTongue] = H * translate(mat4(1.0f), liz::snout() - liz::neck()) * glm::scale(mat4(1.0f), vec3(1.0f, 1.0f, std::max(tg, 0.02f)))
-                           * translate(mat4(1.0f), vec3(0.0f, 0.0f, 0.003f));      // (its root a little inside the mouth)
+                           * translate(mat4(1.0f), vec3(0.0f, 0.0f, 0.003f * liz::kS));      // (its root a little inside the mouth)
     // the tail: a rest curve (an S lying on the ground), the heading lag of every segment, a wave down it with the gait
     const float rest[liz::kTails] = { glm::radians(5.0f), glm::radians(8.0f), glm::radians(6.0f), glm::radians(-4.0f), glm::radians(-9.0f) };
     mat4 T = B;
@@ -236,10 +239,10 @@ inline LizardPose lizard_pose(const Lizard& L, const std::function<float(float, 
         const float a = rest[k] * (1.0f - 0.7f * sk) + wave + drift - follow + (k == 0 ? -sway * 0.8f : 0.0f);
         T = T * translate(mat4(1.0f), liz::tail(k) - prev) * rotate(mat4(1.0f), a, vec3(0, 1, 0));
         if (surface) {      // (down - or up - onto the surface under the segment's end, its own thickness over it)
-            const vec3 end = k + 1 < liz::kTails ? liz::tail(k + 1) - liz::tail(k) : vec3(0.0f, -0.0016f, 0.034f);
+            const vec3 end = k + 1 < liz::kTails ? liz::tail(k + 1) - liz::tail(k) : vec3(0.0f, -0.0016f, 0.034f) * liz::kS;
             const float len = glm::length(end);
             const vec3 e = vec3(T * glm::vec4(end, 1.0f));
-            const float want = surface(e.x, e.z) + (k + 1 < liz::kTails ? liz::tail(k + 1).y : 0.0022f) * 0.85f;
+            const float want = surface(e.x, e.z) + (k + 1 < liz::kTails ? liz::tail(k + 1).y : 0.0022f * liz::kS) * 0.85f;
             const float d = std::asin(std::clamp((e.y - want) / std::max(len, 1e-4f), -0.6f, 0.6f));
             T = T * rotate(mat4(1.0f), d, vec3(1, 0, 0));
         }

@@ -7,6 +7,7 @@
 
 #include "engine/terrain.h"
 #include "engine/vk_engine/internal.h"
+#include "engine/vk_engine/story/story_atlas.h"
 #include "engine/highway.h"
 #include "engine/vk_engine/state/join_shots.h"
 #include "npc/npc.h"
@@ -137,7 +138,7 @@ void VulkanEngine::init_descriptors() {
         // +1 (now 11) for the terrain aux bake (curvature + sky-vis)
         // at binding 26 — AAA terrain Phases 4/5.
         { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
-            kTextureCount * 3 + 34 + 4 + 3 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + kSpomMaterialCount },      // (+1: the half-size rock kits' bakes, 76 - rock_bake.cpp)      // (+1: the stop depth, 75 - state/plants_first.h)      // (+1: the soil's tracks in the world, 72 - post_fx.cpp)      // (+1: the equipment kit's atlas, 68 - kit_atlas.cpp)      // (+1: the ground's cached sun visibility, 67 - ground_sun.cpp)      // (+1: the weather's shelter map, 66)      // (+1: the sea's projected grid, 62)     // (+1: the shallow-water solver, 54)      // (+1: the ground effects' capture, 61)      // + the water's cascades and ripple field (51..53, water_sim.cpp), the tracks (55), the fog volumes for the FX (56..58), the terrain's low-resolution march (34), its second low-resolution picture (36, 37)
+            kTextureCount * 3 + 34 + 4 + 3 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + kSpomMaterialCount },      // (+1: the story's atlas, 79 - story/story_atlas.cpp)      // (+1: the half-size rock kits' bakes, 76 - rock_bake.cpp)      // (+1: the stop depth, 75 - state/plants_first.h)      // (+1: the soil's tracks in the world, 72 - post_fx.cpp)      // (+1: the equipment kit's atlas, 68 - kit_atlas.cpp)      // (+1: the ground's cached sun visibility, 67 - ground_sun.cpp)      // (+1: the weather's shelter map, 66)      // (+1: the sea's projected grid, 62)     // (+1: the shallow-water solver, 54)      // (+1: the ground effects' capture, 61)      // + the water's cascades and ripple field (51..53, water_sim.cpp), the tracks (55), the fog volumes for the FX (56..58), the terrain's low-resolution march (34), its second low-resolution picture (36, 37)
     };
     VkDescriptorPoolCreateInfo pci{
         .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
@@ -600,6 +601,17 @@ void VulkanEngine::init_descriptors() {
         x.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
         all_bindings.push_back(x);
     }
+    // Binding 79 (story/story_atlas.h; shaders/skin_finish.glsl): the story's atlas - the intro lizard's skin and its stone's
+    // scan, a 2D array of its own. A placeholder at start-up, the pictures when a story scene first loads its props:
+    // rewritten while frames run, so UPDATE_AFTER_BIND (below).
+    {
+        VkDescriptorSetLayoutBinding x{};
+        x.binding = story_atlas::kBinding;
+        x.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+        x.descriptorCount = 1;
+        x.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+        all_bindings.push_back(x);
+    }
     // Binding 68 (kit_atlas.cpp; shaders/gse_kit.glsl): the launch site's equipment atlas, a 2D array of
     // its own (the scene's texture slots are all taken). Written in init_kit_atlas.
     {
@@ -651,7 +663,7 @@ void VulkanEngine::init_descriptors() {
     std::vector<VkDescriptorBindingFlags> all_flags(all_bindings.size(), 0);
     for (size_t i = 0; i < all_bindings.size(); ++i)
         if (all_bindings[i].binding == 3 || all_bindings[i].binding == 4 || all_bindings[i].binding == 12 ||
-            all_bindings[i].binding == nheight::kBinding)      // (74 was left out until 2026-12-06: the streamer rewrote it in a set frames in flight had bound - the validation layer's report)
+            all_bindings[i].binding == nheight::kBinding || all_bindings[i].binding == story_atlas::kBinding)      // (74 was left out until 2026-12-06: the streamer rewrote it in a set frames in flight had bound - the validation layer's report)
             all_flags[i] = VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT | VK_DESCRIPTOR_BINDING_UPDATE_UNUSED_WHILE_PENDING_BIT;
     VkDescriptorSetLayoutBindingFlagsCreateInfo lfi{};
     lfi.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_BINDING_FLAGS_CREATE_INFO;

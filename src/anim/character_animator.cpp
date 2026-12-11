@@ -878,7 +878,7 @@ const CharacterAnimationInput& in, glm::vec2 v_local, float speed, float yaw_rat
         ti.grounded = !airborne;
         const float hz[MotionSchema::kHorizons] = { db.horizon(0), db.horizon(1), db.horizon(2) };
         MatcherInput mi;
-        mi.traj = predict_trajectory(ti, tuning.move, hz);
+        mi.traj = in.has_future ? in.future : predict_trajectory(ti, tuning.move, hz);      // (the caller's way ahead: anim/future_path.h)
         mi.velocity = v_local;
         // Diagonals: the capture has forward, sideways and backward takes and nothing in between.
         // A request in between is turned onto the nearest of those for the search; the orientation
@@ -1041,6 +1041,15 @@ void CharacterAnimator::pelvis_and_warp(const CharacterAnimationInput& in, glm::
     if (tuning.lean_strength > 0.0f && !in.swimming) {
         const float g = airborne ? 0.4f : 1.0f;
         roll_t = -(a_local.x * tuning.accel_lean + v_local.x * tuning.speed_lean) * g;
+        if (in.has_future && !airborne && speed > 0.3f) {
+            // THE TURN THAT IS COMING (2026-12-11): the sideways acceleration of the way ahead over its first horizon - speed x
+            // the rate the facing turns there - leans the trunk in before the body turns (a person leans into a corner as
+            // he enters it; leaning only on what the velocity does now came a step late and was 2 degrees at a walk)
+            const float h0 = std::max(set_.db.ok() ? set_.db.horizon(0) : 1.0f / 3.0f, 0.05f);
+            const float turn = std::atan2(in.future.dir[0].x, -in.future.dir[0].y);       // (+ right; the frame's forward is -z)
+            const float a_ahead = std::clamp(speed * turn / h0, -6.0f, 6.0f);
+            roll_t = glm::mix(roll_t, -a_ahead * tuning.turn_lean_ahead, std::clamp(tuning.turn_lean_mix, 0.0f, 1.0f));
+        }
         pitch_t = (a_local.y * tuning.accel_lean + (tp ? 0.0f : v_local.y * tuning.speed_lean)) * g;
         roll_t = std::clamp(roll_t * tuning.lean_strength, -tuning.max_lean, tuning.max_lean);
         pitch_t = std::clamp(pitch_t * tuning.lean_strength, -tuning.max_lean, tuning.max_lean);
@@ -1123,7 +1132,7 @@ void CharacterAnimator::turn_in_place(const CharacterAnimationInput& in, float s
     } else {
         legs_yaw_ = wrap_angle(legs_yaw_ - dyaw_);
         const float a = std::abs(legs_yaw_);
-        if (a > tuning.turn_start || (a > 0.15f && still_t_ > 0.5f)) legs_turning_ = true;
+        if (a > (in.turn_start >= 0.0f ? in.turn_start : tuning.turn_start) || (a > 0.15f && still_t_ > 0.5f)) legs_turning_ = true;
         if (legs_turning_) {
             const float s = std::min(a, tuning.turn_rate * dt * std::clamp(a / 0.25f, 0.35f, 1.0f));
             legs_yaw_ -= std::copysign(s, legs_yaw_);

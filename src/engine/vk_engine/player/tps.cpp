@@ -179,6 +179,8 @@ void VulkanEngine::tps_keys(InputFrame& in) {
 
     // VIBE_LOG_HEIGHTS=1: how tall the player stands against the people drawn near (by numbers).
     static const bool log_h = std::getenv("VIBE_LOG_HEIGHTS") != nullptr;
+    // (VIBE_LOG_HEIGHTS=<metres> above 1: the range in which people are measured - 25 m when it is just set; 2026-12-11, agent cast3fix)
+    static const float kHeightsRange = log_h && std::atof(std::getenv("VIBE_LOG_HEIGHTS")) > 1.0 ? float(std::atof(std::getenv("VIBE_LOG_HEIGHTS"))) : 25.0f;
     if (log_h && frame_number_ % 240 == 0) {
         const float eye_feet = game::Player::kHalfExtents.y + player_.eye_offset_y();
         const float ground = sample_terrain_height(player_.position.x, player_.position.z);
@@ -217,7 +219,7 @@ void VulkanEngine::tps_keys(InputFrame& in) {
             float sum[2] = { 0.0f, 0.0f }; int n[2] = { 0, 0 };
             for (const MpAvatar& a : npc_bodies_) {
                 if (!a.drawn || a.seated || a.corpse || !a.person || a.pose_rows.size() < size_t(head + 1) * 3) continue;
-                if (glm::distance(glm::vec3(a.model[3]), player_.position) > 25.0f) continue;
+                if (glm::distance(glm::vec3(a.model[3]), player_.position) > kHeightsRange) continue;
                 const PersonLook L = people_look(a.person, a.dress);
                 const glm::mat4 bm = a.model * glm::scale(glm::mat4(1.0f), glm::vec3(L.width, L.height, L.width));
                 const glm::vec4* r = &a.pose_rows[size_t(head) * 3];
@@ -236,8 +238,8 @@ void VulkanEngine::tps_keys(InputFrame& in) {
                         const glm::vec3 hr = built ? people_->build_joints[a.build][size_t(hips)] : body_bones_[size_t(hips)].head;
                         hy = glm::vec3(bm * glm::vec4(glm::dot(glm::vec3(rh[0]), hr) + rh[0].w, glm::dot(glm::vec3(rh[1]), hr) + rh[1].w, glm::dot(glm::vec3(rh[2]), hr) + rh[2].w, 1.0f)).y - a.model[3].y;
                     }
-                    log::warnf("[heights] person %u (%s, build %d, MetaHuman %d, dress %d, outfit %d, height x%.3f, seated %d) at %.1f m: eye %.3f m over the feet, hips %.3f; at rest its head joint %.3f",
-                               a.person, L.female ? "a woman" : "a man", int(a.build), int(L.mh), int(a.dress), int(L.outfit), double(L.height), int(a.seated),
+                    log::warnf("[heights] person %u (%s, build %d, MetaHuman %d, dress %d, outfit %d, height x%.3f, seated %d, anim level %d, mesh level %d) at %.1f m: eye %.3f m over the feet, hips %.3f; at rest its head joint %.3f",
+                               a.person, L.female ? "a woman" : "a man", int(a.build), int(L.mh), int(a.dress), int(L.outfit), double(L.height), int(a.seated), int(a.lod), int(a.mesh_lod),
                                double(glm::distance(glm::vec3(a.model[3]), player_.position)), double(eye), double(hy), double(rest.y * L.height));
                 }
             }

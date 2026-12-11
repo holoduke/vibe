@@ -53,6 +53,9 @@ struct VulkanEngine::StoryState {
     std::vector<CastleMeshGpu> stone_proto;
     struct PropInst { int actor = -1; std::vector<CastleMeshGpu> parts[game::story::liz::kParts]; std::vector<CastleMeshGpu> stone; bool drawn = false, tongue = false; };
     std::vector<PropInst> props;
+    // the ground round the stone (make_lizard.py pebbles.mesh; story_props_setup lays it): a model per zone, the parts as laid
+    std::vector<std::vector<CastleMeshGpu>> dress_proto; std::vector<std::string> dress_names;
+    std::vector<CastleMeshGpu> dressing;
     glm::vec3 stone_c{0.0f}; float stone_top = 0.0f; glm::vec2 stone_r{0.18f, 0.14f}; float stone_yaw = 0.0f; bool has_stone = false;
     // the stone's top as a height grid of its own triangles (its frame: x right, z back; 1 cm cells) - what the lizard stands on
     std::vector<float> stone_h; glm::vec2 stone_g0{0.0f}; int stone_nx = 0, stone_nz = 0;

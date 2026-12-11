@@ -61,6 +61,7 @@ namespace vibe { extern thread_local const glm::mat4* t_lying_log; }      // (VI
 #include "engine/talk_calm.h"
 #include "anim/limb_guard.h"
 #include "engine/held_muzzle.h"
+#include "engine/npc_future.h"                         // (the NPC bodies' way ahead: THE WAY AHEAD FOR THE BODY)
 
 #include <algorithm>
 #include <cctype>
@@ -928,6 +929,10 @@ constexpr Piece kWand[] = { { 1, { 0.0f, 0.0f, 0.0f }, { 0.017f, 0.07f, 0.017f }
 
 }  // namespace carry
 static carry::Shown g_carry_shown[kNpcBodies];      // (per shown body: npc_pose fills it, draw_npc_bodies draws it)
+// (THE WAY AHEAD FOR THE BODY - npc_pose: what it costs, VIBE_LOG_NPC_TURN)
+struct TurnCost { uint64_t log_frame = 0; double ns = 0.0; uint64_t n = 0, planned = 0; double upd_ms = 0.0; uint64_t upd_n = 0, searches = 0; };
+static TurnCost g_turn_cost;
+static uint32_t g_turn_searches[kNpcBodies] = {};
 
 // HOW SOMEBODY WHO IS SHOT GOES DOWN. Not a doll thrown by the shot: the body first REACTS - a
 // clip made for where the shot struck and what the person was doing (text to motion,
@@ -2119,6 +2124,68 @@ void VulkanEngine::npc_pose(float dt) {
         a.palette_prev = a.fresh_pose ? -1 : a.palette;
         a.palette = -1;
         if (!a.animator) { a.animator = std::make_unique<anim::CharacterAnimator>(anim_set_); apply_anim_tuning(a.animator->tuning); a.fresh_pose = true; }
+        // THE WAY AHEAD FOR THE BODY (2026-12-11, agent "npcturn"; the owner: "when they make a turn it looks very robotic" -
+        // the animation's half of docs/ARCHITECTURE.md "Turning corners"). The motion matcher was asked with the path the
+        // PLAYER's movement model predicts from the velocity now: a corner was in the request only once the body turned, a
+        // stop once it slowed. Now, for the people near (levels 0 - 1) on foot: the walker's planned way 1/3, 2/3 and 1 s on
+        // (npc/walk_ahead.h through engine/npc_future.h, the drawn view's lag and the slot's age counted), or - no plan, and on
+        // a client, where the plans are the host's - the drawn motion carried on (anim/future_path.h future_from_motion: its
+        // yaw rate and acceleration, smoothed here). What it changes: the request (in.future), the lean into a turn before it,
+        // the wish (the planned speed 0.2 s on: zero at a stop - the feet take over - and zero while a start's first turn
+        // is still to be made), a person's own walking clip handed to the matcher through a bend or into a stop (below,
+        // HOLD WHAT IS SHOWN), and the hips following a turn on the spot sooner (turn_start).
+        // VIBE_OLD_TURN_ANIM=1: as before (the path side's own switch is VIBE_OLD_TURNS). VIBE_LOG_NPC_TURN=1: the cost.
+        static const bool kOldTurnAnim = std::getenv("VIBE_OLD_TURN_ANIM") != nullptr;      // VIBE_OLD_TURN_ANIM=1: the NPC bodies' motion matching without their way ahead (as before 2026-12-11, to compare)
+        anim::Future fut;
+        bool has_fut = false;
+        {
+            static float tr_yaw[kNpcBodies], tr_speed[kNpcBodies], tr_rate[kNpcBodies], tr_acc[kNpcBodies];
+            static uint32_t tr_of[kNpcBodies] = {};
+            const size_t tb = size_t(body_of[k]);
+            if (a.fresh_pose || tr_of[tb] != a.id) { tr_of[tb] = a.id; tr_yaw[tb] = v.yaw; tr_speed[tb] = v.speed; tr_rate[tb] = 0.0f; tr_acc[tb] = 0.0f; }
+            if (dt > 1e-4f) {
+                const float e = 1.0f - std::exp(-dt / 0.15f);
+                tr_rate[tb] += (std::clamp(std::remainder(v.yaw - tr_yaw[tb], 6.2831853f) / dt, -8.0f, 8.0f) - tr_rate[tb]) * e;
+                tr_acc[tb] += (std::clamp((std::abs(v.speed) - std::abs(tr_speed[tb])) / dt, -6.0f, 6.0f) - tr_acc[tb]) * e;
+            }
+            tr_yaw[tb] = v.yaw; tr_speed[tb] = v.speed;
+            const bool on_foot = near_[k].car < 0 && v.kind == npc::Kind::Person && v.act == npc::Act::None &&
+                                 (v.pose == npc::Pose::Walk || v.pose == npc::Pose::Run || v.pose == npc::Pose::Stand);
+            if (!kOldTurnAnim && on_foot && a.lod <= 1 && anim_set_.db.ok()) {
+                const auto t0 = std::chrono::steady_clock::now();
+                const float hz[anim::MotionSchema::kHorizons] = { anim_set_.db.horizon(0), anim_set_.db.horizon(1), anim_set_.db.horizon(2) };
+                anim::MotionNow mn;
+                mn.pos = glm::vec2(v.pos.x, v.pos.z);
+                mn.yaw = v.yaw;
+                mn.vel = glm::vec2(std::sin(v.yaw), -std::cos(v.yaw)) * v.speed;
+                mn.yaw_rate = tr_rate[tb];
+                mn.accel = tr_acc[tb];
+                npc::WalkAhead wa{}; npc::WalkStop ws; float lag = 0.0f;
+                if (npc_->walk_ahead(v.id, wa, &ws, &lag)) {
+                    const float age = float(std::max(npc_->step_count() - 1 - int(ws.step), 0)) * npc::kStep;
+                    has_fut = npcfuture::from_walk(wa, ws, lag, age, mn, hz, fut);
+                }
+                if (!has_fut && v.pose != npc::Pose::Stand) { fut = anim::future_from_motion(mn, hz); has_fut = true; }
+                g_turn_cost.ns += double(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
+                ++g_turn_cost.n; if (has_fut && fut.planned) ++g_turn_cost.planned;
+            }
+            // (and what the animator's whole update of a walker near by cost last frame - the same with VIBE_OLD_TURN_ANIM, to compare)
+            if (v.pose == npc::Pose::Walk && near_[k].car < 0 && a.lod <= 1 && !a.fresh_pose) {
+                const anim::AnimDebug& ad = a.animator->debug();
+                g_turn_cost.upd_ms += double(ad.update_ms); ++g_turn_cost.upd_n;
+                g_turn_cost.searches += ad.searches - std::min(ad.searches, g_turn_searches[tb]);
+            }
+            g_turn_searches[tb] = a.animator->debug().searches;
+            if (static const bool lg = std::getenv("VIBE_LOG_NPC_TURN") != nullptr; lg && frame_number_ >= g_turn_cost.log_frame + 600) {      // VIBE_LOG_NPC_TURN=1: what the NPC bodies' way ahead costs, and a walker's whole animation update (every 600 frames)
+                g_turn_cost.log_frame = frame_number_;
+                log::infof("[npcturn] %s: way ahead %.2f us a body (read + build; %llu body-frames, %.0f %% from a plan); a near walker's animation update %.1f us, %.2f searches a walker-frame (%llu walker-frames)",
+                           kOldTurnAnim ? "OLD" : "new", g_turn_cost.n ? g_turn_cost.ns / 1000.0 / double(g_turn_cost.n) : 0.0, (unsigned long long)g_turn_cost.n,
+                           g_turn_cost.n ? 100.0 * double(g_turn_cost.planned) / double(g_turn_cost.n) : 0.0,
+                           g_turn_cost.upd_n ? 1000.0 * g_turn_cost.upd_ms / double(g_turn_cost.upd_n) : 0.0,
+                           g_turn_cost.upd_n ? double(g_turn_cost.searches) / double(g_turn_cost.upd_n) : 0.0, (unsigned long long)g_turn_cost.upd_n);
+                g_turn_cost = TurnCost{ .log_frame = frame_number_ };
+            }
+        }
         // WHAT IT PLAYS. Most of what the station's people do is a clip made for it, round and
         // round (docs/animation/actions.md): at the bar, eating or talking at a table, a
         // cashier, somebody standing about some way of his own, and four ways of walking
@@ -2150,21 +2217,30 @@ void VulkanEngine::npc_pose(float dt) {
         // two lines (on over half the pace; off once it has been under 0.38 of it for 0.8 s - somebody held up in
         // a crowd walks in starts and stops) and stays what it is for 0.6 s at least, and
         // a standing clip begins after 0.8 s of standing.
+        // (2026-12-11, agent "npcturn") A way of walking of one's own is a clip played on the spot while the body is carried
+        // and turned: through a corner its feet swung round under a turning statue. With the way ahead known (THE WAY AHEAD
+        // FOR THE BODY, above) the plain walk - the motion matcher, which plants the feet and picks a turning step - has the
+        // bend (more than kBendOwn radians within the way known) and the last 1.5 s before a stop; the own clip comes back
+        // once the way has been straight for kStraightOwn s.
+        static float walk_straight[kNpcBodies];
+        constexpr float kBendOwn = 0.6f, kStraightOwn = 0.5f;
         static float stand_for[kNpcBodies], walk_dwell[kNpcBodies], walk_low[kNpcBodies];
         static uint8_t walk_own[kNpcBodies];
         static uint32_t hold_of[kNpcBodies] = {};
         bool walk_clip_on = false, stood_a_while = true;
         {
             const size_t hb = size_t(body_of[k]);
-            if (a.fresh_pose || hold_of[hb] != a.id) { hold_of[hb] = a.id; stand_for[hb] = 10.0f; walk_dwell[hb] = 10.0f; walk_low[hb] = 0.0f; walk_own[hb] = 0; }
+            if (a.fresh_pose || hold_of[hb] != a.id) { hold_of[hb] = a.id; stand_for[hb] = 10.0f; walk_dwell[hb] = 10.0f; walk_low[hb] = 0.0f; walk_own[hb] = 0; walk_straight[hb] = 10.0f; }
             stand_for[hb] = (v.pose == npc::Pose::Stand && v.act == npc::Act::None) ? stand_for[hb] + dt : 0.0f;
             stood_a_while = stand_for[hb] > 0.8f;
             const float pace = 1.35f * npc::kPace[v.look % 8], sp = std::abs(v.speed);
+            const bool bend = has_fut && (fut.bend > kBendOwn || (fut.stop_in >= 0.0f && fut.stop_in < 1.5f));
+            walk_straight[hb] = bend ? 0.0f : walk_straight[hb] + dt;
             walk_dwell[hb] += dt;
             if (v.pose != npc::Pose::Walk || v.act != npc::Act::None) { walk_own[hb] = 0; }
             else {
                 walk_low[hb] = sp < 0.38f * pace ? walk_low[hb] + dt : 0.0f;
-                const bool want = walk_own[hb] ? walk_low[hb] < 0.8f : sp > 0.5f * pace;
+                const bool want = (walk_own[hb] ? walk_low[hb] < 0.8f : sp > 0.5f * pace) && (walk_own[hb] ? !bend : walk_straight[hb] >= kStraightOwn);
                 if (want != (walk_own[hb] != 0) && walk_dwell[hb] > 0.6f) { walk_own[hb] = want ? 1 : 0; walk_dwell[hb] = 0.0f; }
             }
             walk_clip_on = walk_own[hb] != 0;
@@ -2519,6 +2595,18 @@ void VulkanEngine::npc_pose(float dt) {
             in.shot_seq = shots[b];
         }
         in.desired_velocity = in.velocity;              // (a stroll, not a soldier's pace)
+        if (has_fut) {
+            // (THE WAY AHEAD FOR THE BODY, above: the request, and the wish - the planned speed a moment on. A start whose way
+            //  leaves more than 0.5 rad off the facing keeps no wish until the body has turned that way, and an arrival has
+            //  none in its last steps: standing, the animator's turn in place takes the facing's turn on the feet - the hips
+            //  follow after turn_start, each foot steps round - instead of a body turning on the spot above still legs)
+            in.has_future = true;
+            in.future = fut.traj;
+            in.turn_start = 0.30f;
+            glm::vec2 w = fut.wish;
+            if (std::abs(v.speed) < 0.3f && glm::length(w) > 0.05f && std::abs(std::remainder(std::atan2(w.x, -w.y) - v.yaw, 6.2831853f)) > 0.5f) w = glm::vec2(0.0f);
+            in.desired_velocity = glm::vec3(w.x, 0.0f, w.y);
+        }
         // Upright. The soldier's walk is a patrol walk: hunched, the head down over a rifle. Somebody
         // strolling to a shop door carries the head up - the spine, neck and head are raised by what
         // the aim's pitch raises them (upper_body), more the faster they walk.

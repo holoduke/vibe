@@ -438,3 +438,48 @@ TEST_CASE("mh people: a chosen outfit by its name; the belt flag (the player's f
     CHECK_FALSE(o.more[0].belt);
     CHECK(o.more[0].places == mhp::kPolice);
 }
+
+// (2026-12-11, agent cast3fix) The four atlases of assets/people_mh are git-lfs files; a tree with their POINTERS in place of the
+// pictures drew every MetaHuman with the grey placeholder and said nothing. The loader now tells a pointer from a picture.
+TEST_CASE("a git-lfs pointer is told from a picture", "[mhpeople][lfs]") {
+    CHECK(mhp::is_lfs_pointer("version https://git-lfs.github.com/spec/v1\noid sha256:0123\nsize 165350005\n"));
+    CHECK_FALSE(mhp::is_lfs_pointer(std::string_view("\x89PNG\r\n\x1a\n\0\0\0\rIHDR", 16)));
+    CHECK_FALSE(mhp::is_lfs_pointer(""));
+    CHECK_FALSE(mhp::is_lfs_pointer("version"));
+}
+
+// (2026-12-11, agent cast3fix) The repo's cast against what the engine holds: an id at or past kMaxIds is dropped by the loader
+// without a word (player_body.cpp init_people), a skin tile past the atlas is somebody else's skin or none, and each identity is
+// drawn as an adult. The atlas' size from its PNG header (skipped where the file is a git-lfs pointer: `git lfs pull`).
+TEST_CASE("mh people: the repo's cast fits the engine's tables and the skin atlas", "[mhpeople][lfs]") {
+    auto slurp = [](const std::string& p) { std::ifstream f(p, std::ios::binary); std::stringstream s; s << f.rdbuf(); return s.str(); };
+    std::string dir = "assets/people_mh/";
+    if (slurp(dir + "cast.txt").empty()) dir = "../assets/people_mh/";
+    const std::string cast_txt = slurp(dir + "cast.txt");
+    if (cast_txt.empty()) { WARN("assets/people_mh not found from the tests' folder - skipped"); return; }
+    int tiles = -1;
+    if (const std::string png = slurp(dir + "mh_skin_c.png"); mhp::is_lfs_pointer(png)) WARN("mh_skin_c.png is a git-lfs pointer - run `git lfs pull`; tiles not checked");
+    else if (png.size() >= 24 && png.compare(1, 3, "PNG") == 0) {
+        auto be32 = [&](size_t at) { return (uint32_t(uint8_t(png[at])) << 24) | (uint32_t(uint8_t(png[at + 1])) << 16) | (uint32_t(uint8_t(png[at + 2])) << 8) | uint32_t(uint8_t(png[at + 3])); };
+        tiles = int(be32(16) / 2048u) * int(be32(20) / 1024u);      // (a tile of 2048 x 1024 each, four to a row)
+    }
+    std::istringstream in(cast_txt);
+    int n = 0;
+    for (std::string line; std::getline(in, line);) {
+        std::istringstream l(line);
+        std::string w, name; int id = -1;
+        if (!(l >> w >> id >> name) || w != "mh") continue;
+        INFO(line);
+        ++n;
+        CHECK(id >= 0); CHECK(id < mhp::kMaxIds);
+        int tile = id; l >> tile;
+        if (tiles > 0) CHECK(tile < tiles);
+        mhp::Rig rig;
+        REQUIRE(mhp::parse_rig(slurp(dir + "mh_" + name + ".rig"), rig));
+        CHECK(rig.eye_m > 1.3f); CHECK(rig.eye_m < 2.0f);
+        const float eye = mhp::drawn_scale(rig.eye_m, mhp::kPlayerEyeMade, 1.012f, 1.66f) * 1.66f;
+        CHECK(eye >= mhp::kAdultEyeLo - 1e-4f); CHECK(eye <= mhp::kAdultEyeHi + 1e-4f);
+    }
+    CHECK(n > 0);
+    CHECK(n <= mhp::kMaxIds);
+}
