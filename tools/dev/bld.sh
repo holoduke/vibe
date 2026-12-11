@@ -80,7 +80,9 @@ for i in 1 2 3 4 5 6; do
   fi
   touch -c "$L"      # (-c: never make a FILE called .buildlock when the folder is gone - mkdir could then never take it)
   powershell -NoProfile -Command "try { .\build.ps1 -Config Release $psname $tgt *> \"$(cygpath -w "$log")\" } catch { }"
-  out=$(tr -d '\0' < "$log" | grep -E "error|FAILED|Permission denied" | head -20)
+  # (a source FILE named error.cpp - a dependency has one - is not an error: its name is taken out before the check;
+  #  a real error inside it still matches, "error.cpp(12): error C2065" keeps its "error C2065")
+  out=$(tr -d '\0' < "$log" | sed -E 's#[^ ]*error\.(c|cc|cpp|cxx)(\.obj|\.o)?##g' | grep -E "error|FAILED|Permission denied" | head -20)
   if echo "$out" | grep -q "LNK1104\|Permission denied\|C1041\|C1083.*pdb"; then ping -n 10 127.0.0.1 > /dev/null; continue; fi
   [ -n "$out" ] && echo "$out"
   if [ -n "$out" ]; then echo "BUILD FAILED (try $i) - errors above"; rm -f "$mark"; exit 1; fi
