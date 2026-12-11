@@ -23,9 +23,10 @@
 //   card <t0> <t1> <fade s> [typed <chars/s>] <text ...>  a title card, bottom left above the lower bar; `typed`: it
 //                                      appears as if typed - letter by letter behind a cursor, an uneven hand
 //                                      (typed_times), a key's click each (the engine: assets/story/keys/)
-//   shot <t> [handheld <amount>] [smooth] [back <k> <az> <elev>]     a cut; the keys that follow belong to it. back: this
+//   shot <t> [handheld <amount>] [smooth] [back <k> <az> <elev>] [key <k>]     a cut; the keys that follow belong to it. back: this
 //                                      shot's own second low light on the stone (strength, where it stands: degrees from the
 //                                      anchor's forward + to the right, degrees over the horizon): the subject's long shadow
+//                                      key: the key's strength in this shot (instead of `look key`)
 //     key <t> pos <place> look <place> [mm <focal length>] [focus <metres | @actor>] [fstop <N>]
 //   music <t> <file> [vol <v>] [fade <s>]                music_stop <t> [fade <s>]
 //   sound <t> <file> [at <place> | follow @actor] [vol <v>] [loop] [until <t>]   (follow: a moving source, Doppler)
@@ -79,6 +80,7 @@ struct Shot {
     float handheld = 0.0f;
     bool smooth = false;              // the move eases in at its first key and out at its last
     float back = 0.0f, back_az = 0.0f, back_el = 10.0f;      // this shot's back light on the stone: strength, where it stands (degrees from the anchor's forward, + to the right; over the horizon)
+    float key = -1.0f;                // >= 0: the key's strength (`look key`) in this shot
     std::vector<CamKey> keys;
 };
 
@@ -212,6 +214,7 @@ inline Seq parse(const std::string& text) {
                 if (w[i] == "handheld" && i + 1 < w.size() && num(w[i + 1], b)) { H.handheld = b; ++i; }
                 else if (w[i] == "smooth") H.smooth = true;
                 else if (w[i] == "back" && i + 3 < w.size() && num(w[i + 1], b) && num(w[i + 2], H.back_az) && num(w[i + 3], H.back_el)) { H.back = b; i += 3; }
+                else if (w[i] == "key" && i + 1 < w.size() && num(w[i + 1], b) && b >= 0.0f) { H.key = b; ++i; }
                 else err("shot: unknown '" + w[i] + "'");
             }
             S.shots.push_back(H);

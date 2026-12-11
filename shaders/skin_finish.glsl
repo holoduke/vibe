@@ -124,6 +124,14 @@ void sk_surface(int idx, vec3 wp, vec2 uv, inout vec3 N, inout vec3 albedo) {
         vec3 col, Nr; float r, ao;
         sk_rock(N, idx == -38 ? 0.62 : 0.25, off, col, Nr, r, ao);
         N = Nr;
+        if (idx == -38) {
+            // (2026-12-11, liz5: THE STONE'S TOP IS PALER THAN ITS SIDES - the scan's dark moss lay in blotches over the top,
+            //  and the lizard's shadow on it could not be told from them. On faces that look up the colour goes two fifths of the way
+            //  to the scan's pale stone, its own light and dark kept at a quarter; the sides keep their moss.)
+            float up = smoothstep(0.55, 0.90, normalize(vObjectNormal).y);
+            float lum = dot(col, vec3(0.3, 0.6, 0.1));
+            col = mix(col, vec3(0.50, 0.45, 0.36) * clamp(lum / 0.25, 0.75, 1.25), 0.4 * up);
+        }
         albedo *= col * mix(0.5, 1.0, ao);
         g_kit_rm = vec2(clamp(r, 0.3, 1.0), 0.0);
         return;

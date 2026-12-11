@@ -13453,6 +13453,35 @@ Pictures: `build/trshot/liz3_s0.png` (the opening, 2 s), `liz3_s1.png` (the main
   plane; not one of the scene's parts) - the opening looks past it. The streaks of the motion blur on the dart and the
   bus's wheel filling the picture were left as they are.
 
+### The lizard shot, fourth look: the shadow, the peek with the bus, the grey patches (2026-12-11, agent "liz5")
+
+Pictures: `build/trshot/liz5_s0.png` (2 s), `liz5_s1.png` (6 s), `liz5_s2.png` (9.8 s), `liz5.png` (15.5 s).
+- **The lizard's shadow** (`intro.seq` shot 1; `story.cpp g_back`, `Shot::key`). What a run with the lights switched one
+  by one showed: (1) the key and the shot's own light, each alone, lay a clear shadow of the lizard - together they
+  fill each other's, and what was left was a smudge; (2) a light lower than about 20 degrees over this stone lights
+  only the facets of its relief that face it, so its shadows are ragged patches; (3) from a lens 3 degrees over the
+  top any shadow on the top is a line. So: the lens stands 28 degrees over the top until 7.6 s (then sinks to 8, so
+  the road is behind the lizard when the bus comes); the lizard lies broadside to it at the top's far side; the
+  shot's light is built as the key is (1.7 m off, a 10 degree beam) and stands behind the lizard at 21 degrees; and
+  the shot turns the key down - **`shot <t> key <k>`**, the key's strength for one shot. The beam is off while a bus
+  is within 9 m of the stone (it stands where the bus drives).
+- **The stone's top is paler** (`skin_finish.glsl`, -38): on faces that look up the scan's colour goes two fifths of
+  the way to its pale stone - the moss lay in dark blotches a shadow could not be told from. The sides keep it.
+- **The peek** (shot 3): with the new head a lens level and head-on still looks at the underside of the raised jaw (a
+  pale plate). The LIZARD is turned instead of the lens: it comes 28 degrees across the lens's line (yaw 200), the
+  lens looks north up the road from 4 degrees over it - the face from three-quarters, the bus in its dust top right.
+- **The flat grey / striped patches of a few centimetres** in and over the close ground: not the scene's parts and not
+  its lights (they stayed with each switched off, and went with the close ground laid higher) - the ground's own
+  cover standing over the ground as worked out on the CPU. The close ground lies 4 cm over that near the stone and
+  6 cm further out now, and the stone declares a footprint (`cover::home()` "story_stone", engine/ground_cover.h)
+  while the scene plays, so no turf is placed round it.
+- **The streaks in the earth** were the scan's blotches seen at 13 degrees (five times shorter in depth than across);
+  the opening looks 45 degrees down now.
+- Not done: the shadow is a soft band of about the body's own width with the legs in it, not a crisp long shape -
+  the fill (1.6, from the lens's side) still lights it; the next step is a strength of the fill for this shot as for
+  the key (with the fill and the key off the shadow was sharp and dark). The bus still shows no more than its wheels
+  in this lens; the dart's blur is striped.
+
 ### The lizard's head from the front and from below: throat, jaw, tongue, neck (2026-12-11, agent "liz4")
 
 The three flaws the peek's three-quarter camera was set to hide, cured in the model (`tools/story/make_lizard.py`) and
