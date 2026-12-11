@@ -65,7 +65,7 @@
             if (nr < 0.97)
                 occ = mix(clutterOcc(nndc * 0.5 + 0.5, 1, lc.z - 0.00025), occ, smoothstep(0.80, 0.97, nr));
             float edge = min(min(luv.x, luv.y), min(1.0 - luv.x, 1.0 - luv.y));
-            occ *= smoothstep(0.0, 0.08, edge) * 0.85;
+            occ *= smoothstep(0.0, 0.08, edge) * 0.85 * smoothstep(0.045, 0.075, sunDir.y);      // (the low sun: deferred_lighting.frag, the small casters' map)
             self_shadow = 1.0 - (1.0 - self_shadow) * (1.0 - occ);
         }
     }

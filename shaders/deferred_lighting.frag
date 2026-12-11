@@ -897,6 +897,12 @@ void dl_main() {
                 // Fade out toward the map edge.
                 float edge = min(min(luv.x, luv.y), min(1.0 - luv.x, 1.0 - luv.y));
                 occ *= smoothstep(0.0, 0.08, edge) * clamp(scene.rt_params.w, 0.0, 1.0);
+                // (2026-12-11, THE LOW SUN: under ~4 degrees the small casters' map is faded out, gone at 2.6 - the rule the ground's
+                //  own blade shadows keep (grass_blade_shadow: none under L.y 0.05). A turf blade's shadow then runs 20 times its
+                //  height along the ground, far past what a 16 m map of centimetre blades resolves: the intro's road at a 2.6
+                //  degree sun lay wholly in the turf's shadow - dark and green-brown, "the road vanished" - and came back with
+                //  VIBE_NO_GRASS_SHADOW=1. Keep in step: terrain_rm_main_light.glsl, the two blocks here.)
+                occ *= smoothstep(0.045, 0.075, L.y);
                 shadow = max(shadow, occ * 0.9);
             }
         }
@@ -926,7 +932,7 @@ void dl_main() {
                         occ += (textureLod(u_clutter_shadow, vec3(suv + vec2(x, y) * ts, layer), 0.0).r < lc.z - bias) ? 1.0 : 0.0;
                 occ /= 9.0;
                 float edge = min(min(luv.x, luv.y), min(1.0 - luv.x, 1.0 - luv.y));
-                occ *= smoothstep(0.0, 0.08, edge) * clamp(scene.rt_params.w, 0.0, 1.0);
+                occ *= smoothstep(0.0, 0.08, edge) * clamp(scene.rt_params.w, 0.0, 1.0) * smoothstep(0.045, 0.075, L.y);      // (the low sun: above)
                 shadow = max(shadow, occ * 0.85);
             }
         }
