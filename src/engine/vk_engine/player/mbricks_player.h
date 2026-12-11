@@ -35,6 +35,8 @@ const anim::BaseOverride* tick(const anim::AnimationSet& set, const anim::Charac
 bool test_keys(InputFrame& in, float& yaw, float& pitch, uint64_t frame);
 // VIBE_TEST_MBRICKS2=<f>,mall: the frame the script puts the player at the beach stairway (pos: his centre, yaw)
 bool test_teleport(uint64_t frame, glm::vec3& pos, float& yaw);
+// VIBE_TEST_MBRICKS2=<f>,check: the view the script wants (third person; first person for its last part); false = none
+bool test_view(uint64_t frame, bool& third);
 // the scripted seat, and whether this pass is "before" (motion matching alone)
 bool test_seat(anim::mbricks::Seat& seat, glm::vec3 feet, float yaw, uint64_t frame);
 bool test_before(uint64_t frame);

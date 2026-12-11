@@ -56,6 +56,15 @@ TEST_CASE("vault: a waist-high wall is vaulted at a sprint, the feet over its to
     REQUIRE(r.end_speed > 2.5f);
 }
 
+TEST_CASE("vault: a low planter (0.55 m, just over a step) is vaulted at a sprint", "[vault]") {
+    // (the shopping centre plaza's planters: 0.75 m boxes on 0.20 m paving - under the old 0.60 m minimum they stopped the body)
+    const auto w = course(0.0f, 0.55f, 1.2f);
+    const Run r = run(w, 0.0f, 1.2f, true, 0.0f);
+    REQUIRE(r.vaulted);
+    REQUIRE(r.through);
+    REQUIRE(r.min_clear >= 0.0f);
+}
+
 TEST_CASE("vault: the run key and jump in reach vault; without either the wall stops the body", "[vault]") {
     const auto w = course(0.0f, 0.9f, 0.6f);
     const Run j = run(w, 0.0f, 0.6f, false, 3.0f);

@@ -5,7 +5,7 @@
 // the feet lifted over the box's top while the body is over it, down on the far side, and the run goes on. The path is
 // the CONTROLLER's (the camera follows it, collision is off while it lasts - the way was checked clear when it began);
 // the body's motion over it is the animation's (MotionBricks gets the vault's target poses: anim/mbricks_planner.h).
-//   What counts: an axis-aligned level box ahead in the way the body runs, its top 0.60 - 1.20 m over the feet, its depth
+//   What counts: an axis-aligned level box ahead in the way the body runs, its top 0.50 - 1.20 m over the feet, its depth
 //   along the way under 1.5 m, standing on the ground (no gap under it to pass), nothing above it in the body's way,
 //   nothing on the far side where the body comes down, and its near face 1.6 - 6.0 m ahead: the motion needs about
 //   0.85 s before the crossing to get there (a call of the model writes 0.6 s at least), so a box right in front is
@@ -39,7 +39,7 @@ struct VaultPlan {
 };
 
 struct VaultRules {
-    float min_top = 0.60f, max_top = 1.20f;     // the top over the feet
+    float min_top = 0.50f, max_top = 1.20f;     // the top over the feet (from just over a step - collision.cpp kStepHeight 0.45: the plaza's planters stand 0.55 m over its paving, at 0.60 they stopped the body dead)
     float max_depth = 1.5f;
     float min_near = 1.6f, max_near = 6.0f;     // the near face ahead of the body's centre
     float min_speed = 2.5f, max_speed = 6.8f;   // the path's pace (slower than min: no vault)
@@ -83,11 +83,12 @@ inline void corridor(glm::vec3 c, glm::vec2 d, float s0, float s1, float y0, flo
 // A vault for a body whose AABB centre is `center` (half height `half_h`), running horizontally at `vel`; false: none.
 // Boxes with `round` set (boulders, trunks) are not vaulted.
 inline bool find_vault(glm::vec3 center, float half_h, glm::vec3 vel, std::span<const collision::AABB> boxes,
-                       VaultPlan& out, const VaultRules& r = {}) {
+                       VaultPlan& out, const VaultRules& r = {}, const char** why = nullptr) {
     using namespace vault_detail;
+    auto no = [&](const char* w) { if (why) *why = w; return false; };      // (why: the reason a vault was refused - VIBE_LOG_VAULT)
     const glm::vec2 v(vel.x, vel.z);
     const float sp = glm::length(v);
-    if (sp < 1.0f) return false;
+    if (sp < 1.0f) return no("slow");
     const glm::vec2 d = v / sp;
     const float feet = center.y - half_h;
     const float h = VaultPlan::kHalf;
@@ -110,7 +111,8 @@ inline bool find_vault(glm::vec3 center, float half_h, glm::vec3 vel, std::span<
         if (miss || t1 < t0 || t1 < 0.0f) continue;
         if (t0 < bn) { bn = t0; bf = t1; best = &a; }
     }
-    if (!best || best->round) return false;
+    if (!best) return no("no box");
+    if (best->round) return no("round");
     // (bn, bf: where the body's FRONT / BACK... in centre terms - widened by h - the faces are bn + h, bf - h)
     VaultPlan p;
     p.from = center;
@@ -118,26 +120,27 @@ inline bool find_vault(glm::vec3 center, float half_h, glm::vec3 vel, std::span<
     p.near_d = bn + h;
     p.far_d = bf - h;
     p.top = best->max.y - feet;
-    if (p.top < r.min_top || p.top > r.max_top) return false;
-    if (p.far_d - p.near_d > r.max_depth || p.far_d <= p.near_d) return false;
-    if (p.near_d < r.min_near || p.near_d > r.max_near) return false;
-    if (best->min.y > feet + 0.30f) return false;                       // (a gap under it: a table, a barrier on legs - not a wall)
-    if (sp < r.min_speed) return false;                                 // (still getting going: looked for again next tick)
+    if (p.top < r.min_top || p.top > r.max_top) return no("height");
+    if (p.far_d - p.near_d > r.max_depth || p.far_d <= p.near_d) return no("depth");
+    if (p.near_d < r.min_near || p.near_d > r.max_near) return no("distance");
+    if (best->min.y > feet + 0.30f) return no("gap under");                      // (a gap under it: a table, a barrier on legs - not a wall)
+    if (sp < r.min_speed) return no("speed");                                 // (still getting going: looked for again next tick)
     p.speed = std::min(sp, r.max_speed);
     if (p.cross_time() < r.min_cross_s) p.speed = 0.5f * (p.near_d + p.far_d) / r.min_cross_s;
-    if (p.speed < r.min_speed) return false;
+    if (p.speed < r.min_speed) return no("speed");
     // the way clear: before the box at the body's height (above a step), over it at the lifted body's, beyond it
     glm::vec3 lo, hi;
     corridor(center, d, 0.0f, p.near_d - h - 0.02f, feet + 0.46f, feet + 2.0f * half_h, lo, hi);
-    for (const collision::AABB& a : boxes) if (&a != best && overlaps(a, lo, hi)) return false;
+    for (const collision::AABB& a : boxes) if (&a != best && overlaps(a, lo, hi)) return no("blocked before");
     corridor(center, d, p.near_d - VaultPlan::kHalf - p.ramp(), p.far_d + VaultPlan::kHalf + p.ramp(), p.top + feet + VaultPlan::kClear + 0.01f,
              p.top + feet + VaultPlan::kClear + 2.0f * half_h, lo, hi);
-    for (const collision::AABB& a : boxes) if (&a != best && overlaps(a, lo, hi)) return false;
+    for (const collision::AABB& a : boxes) if (&a != best && overlaps(a, lo, hi)) return no("blocked over");
     corridor(center, d, p.far_d + h + 0.02f, p.far_d + h + p.ramp() + 0.3f + h, feet + 0.46f, feet + 2.0f * half_h, lo, hi);
-    for (const collision::AABB& a : boxes) if (&a != best && overlaps(a, lo, hi)) return false;
+    for (const collision::AABB& a : boxes) if (&a != best && overlaps(a, lo, hi)) return no("blocked beyond");
     p.active = true;
     p.t = 0.0f;
     out = p;
+    if (why) *why = "ok";
     return true;
 }
 

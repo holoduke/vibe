@@ -398,6 +398,19 @@ float Planner::ground_at(const PlannerInput& in, glm::vec3 at) const {
     return g;
 }
 
+// THE MODEL'S FLOOR IS AT HEIGHT 0: it reads the root's height as height over its floor (its training data stands on y = 0).
+// The planner's world was fixed at the body's height where it was made, so a long flight or slope took the context and
+// the targets metres under (or over) that floor - in the game, running down the beach stairway, the body flipped head
+// over heels and crawled (2026-12-11, agent "mbcheck"; offline: 60 treads down at a run, the trunk's tilt from upright
+// mean 49 / max 165 degrees). Every call now moves the planner's world up or down so that its context stands at 0
+// (called only with no call in flight: what is in the buffer moves with it).
+void Planner::floor_at(float g) {
+    if (std::abs(g) < 1e-4f) return;
+    for (Frame& fr : buf_) fr.l[0].t.y -= g;
+    origin_.y += g;
+    last_ground_ -= g;
+}
+
 namespace {
 // the token count (and its bit) for a call whose target window begins `seconds` after its context: a call writes 4 x tokens - 6
 // frames and its last 4 are the target (measured offline: the vault's crossing pose came 0.1 - 0.2 s early when the target
@@ -414,6 +427,9 @@ void Planner::request(const PlannerInput& in, std::span<const glm::mat4> shown_m
     j.seq = ++seq_;
     // the context: the buffer from a little ahead of now (the call takes tens of ms), else the pose now (a cold start)
     const bool warm = context(j, in, shown_model, now_ + lead(), false);
+    const float floor_g = warm ? last_ground_ : in.feet.y - origin_.y;      // (the context's ground becomes the model's floor)
+    floor_at(floor_g);
+    for (size_t k = 0; k < j.ctx.size(); k += kJoints) j.ctx[k].t.y -= floor_g;
     // the target
     const glm::vec2 vw = glm::length(glm::vec2(in.desired_velocity.x, in.desired_velocity.z)) > 0.1f
                        ? glm::vec2(in.desired_velocity.x, in.desired_velocity.z) : glm::vec2(in.velocity.x, in.velocity.z);
@@ -472,6 +488,7 @@ void Planner::request(const PlannerInput& in, std::span<const glm::mat4> shown_m
 void Planner::request_landing(const PlannerInput& in, std::span<const glm::mat4> shown_model) {
     Job j;
     j.seq = ++seq_;
+    floor_at(in.air.land_at.y - origin_.y);              // (the ground it lands on: the model's floor)
     const glm::vec3 lv = in.air.land_velocity;
     std::array<Transform, kJoints> now_pose;
     glm::mat4 wm = in.world_from_model;
@@ -524,6 +541,7 @@ void Planner::request_vault_key(const PlannerInput& in, std::span<const glm::mat
     const float yaw = yaw_of(v.dir);
     Job j;
     j.seq = ++seq_;
+    floor_at(v.feet0.y - origin_.y);                     // (the ground the vault began on: the model's floor - the buffer moves with it)
     if (vault_stage_ == 1) {
         // (a short lead: the crossing is only 0.85 s off - a call later than this joins its motion a little late, which is
         //  better than no crossing pose at all)

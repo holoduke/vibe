@@ -225,7 +225,9 @@ poses cut from clips, placed where the body must be); what it cannot do is said 
   Its motion begins at the touchdown, so the model has the body from the first frames on the ground (before: the matcher
   for 50 - 250 ms after every landing while a cold call ran). The animator's landing dip by the impact comes on top.
 - **Vaulting**: the game had no vault. `game/vault.h` (pure, tests `[vault]`): running at a level box whose top is
-  0.60 - 1.20 m over the feet and that is under 1.5 m deep, standing on the ground, with the sprint key held or jump
+  0.50 - 1.20 m over the feet (0.60 until the check of 2026-12-11: the plaza's "0.75 m" planters stand on 0.20 m paving,
+  0.55 m over the feet - under the minimum, so the body stopped dead at them; `VIBE_LOG_VAULT=1` says why a vault did
+  not begin) and that is under 1.5 m deep, standing on the ground, with the sprint key held or jump
   pressed, the way over and beyond it clear, its near face 1.6 - 6.0 m ahead: the body goes over on a fixed path (on at
   its pace, 2.5 - 6.8 m/s - slowed so that it reaches the box's middle no sooner than 0.85 s on; the feet rise over a
   quarter of a second at least to the top + 8 cm while the body is over the box, come down as smoothly, the run goes on
@@ -260,6 +262,17 @@ poses cut from clips, placed where the body must be); what it cannot do is said 
   (on the model's contacts) puts each foot on its tread. The HIPS are held within 0.12 m under / 0.10 m over the
   matcher's height while walking (`BaseOverride::hips_below/above`, the hook; free in a vault, a landing, crouched, on a
   seat): on stairs the model's hips sank 0.3 - 0.4 m under the matcher's and its feet went 10 - 29 cm into the treads.
+- **The model's floor is y = 0** (2026-12-11, agent "mbcheck", `Planner::floor_at`): the model reads the root's height as
+  height over ITS floor. The planner's world was fixed at the body's height where it was made, and the target's ground
+  may move only kGroundStep a call, so on a long flight or slope the model's world fell metres behind the body: running
+  down the beach stairway in the game (run 1 of the check, `mbcheck_r1_stairs_before_fix.mp4`) the context and the
+  targets were up to 7 m over the model's floor and the body went head over heels down the flight, crawled up the slope
+  beside it, and kept tumbling on the flat sand and even standing still (its own tumbling was the next context). Every
+  call now moves the planner's world (origin, buffer, last ground) so that the context's ground is 0 - a landing: the
+  ground it lands on; a vault: the ground it began on. Offline (`mb_stairs`, scratch: the game's controller, animator
+  and planner, the real model on its worker stepped in real time, 60 treads of 0.20 / 0.35 m at a run): trunk tilt from
+  upright down the flight mean 49 / max 165 degrees before, 14.6 / 48 after (284 -> 9 frames of 660 past 45 degrees);
+  up the flight 13.2 / 39 after.
 - **Step 1's flaws**: (a) THE ARM LIFTING was the targets and the in-between: the generated runs and sprints (`hy_*`) pump
   the upper arm 100 - 115 degrees from hanging; a window cut there put an arm at shoulder height into the target, and on a
   strafe at the run (4 m/s sideways, faster than any side-step target, 2.2 m/s) the model's in-between swung both arms to

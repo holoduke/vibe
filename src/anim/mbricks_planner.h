@@ -138,6 +138,7 @@ private:
     bool context(Job& j, const PlannerInput& in, std::span<const glm::mat4> shown_model, double want, bool from_end) const;   // (true: from the buffer)
     void submit(Job&& j);
     float ground_at(const PlannerInput& in, glm::vec3 at) const;     // (planner world)
+    void floor_at(float g);                         // the planner world's height g becomes 0 (the model's floor): origin, buffer, last ground moved
     bool prepare_targets(std::string* why);
     void request_landing(const PlannerInput& in, std::span<const glm::mat4> shown_model);
     void request_vault_key(const PlannerInput& in, std::span<const glm::mat4> shown_model);

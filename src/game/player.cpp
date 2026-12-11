@@ -1,5 +1,6 @@
 #include "game/player.h"
 #include "game/step_ease.h"
+#include <cstdio>
 #include <cstdlib>
 
 #include <glm/geometric.hpp>
@@ -137,11 +138,19 @@ void update_player(Player& p, const PlayerInput& in,
         const glm::vec2 vh(p.velocity.x, p.velocity.z), wh(wish.x, wish.z);
         const bool pushing = glm::length(wh) > 0.1f && glm::length(vh) > 1.0f && glm::dot(glm::normalize(wh), glm::normalize(vh)) > 0.7f;
         VaultPlan plan;
+        const char* why = "";
         if (!kNoVault && p.on_ground && !in.crawl && pushing && (in.sprint || jp) &&
-            find_vault(p.position, Player::kHalfExtents.y, p.velocity, world_aabbs, plan)) {
+            find_vault(p.position, Player::kHalfExtents.y, p.velocity, world_aabbs, plan, {}, &why)) {
             plan.seq = p.vault.seq + 1;
             p.vault = plan;
         }
+        // VIBE_LOG_VAULT=1: with the sprint key held (or jump), every 10th tick why no vault began, and the one that did
+        static const bool kLogVault = std::getenv("VIBE_LOG_VAULT") != nullptr;      // VIBE_LOG_VAULT=1: on stderr, while sprinting, why the player's vault did or did not begin (game/vault.h find_vault's reason)
+        static int vlog = 0;
+        if (kLogVault && (in.sprint || jp) && (p.vault.active || ++vlog % 10 == 0 || *why == 'o'))
+            std::fprintf(stderr, "[vault] at %.2f %.2f %.2f v %.2f ground %d pushing %d: %s%s\n", double(p.position.x), double(p.position.y), double(p.position.z),
+                         double(glm::length(glm::vec2(p.velocity.x, p.velocity.z))), int(p.on_ground), int(pushing), *why ? why : "-",
+                         *why == 'o' ? " - VAULT BEGINS" : "");
     }
 
     // A VAULT under way (game/vault.h): the body on its path; at its end on the ground, running on at its pace.

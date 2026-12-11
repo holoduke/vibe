@@ -6,6 +6,7 @@
 #include "engine/vk_engine/state/player_seat.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -58,7 +59,7 @@ struct Script2 { int from = -1; char scene = 0; };
 const Script2& script2() {
     static const Script2 s = [] {
         Script2 r;
-        if (const char* e = std::getenv("VIBE_TEST_MBRICKS2")) {      // VIBE_TEST_MBRICKS2=<frame>,<mall|beach>: step 2's scripted keys - mall: run / strafe / backpedal / stop / jumps / a sprint into a vault over the planter, then on to the beach stairway; beach: down and up the beach stairway (player/mbricks_player.cpp)
+        if (const char* e = std::getenv("VIBE_TEST_MBRICKS2")) {      // VIBE_TEST_MBRICKS2=<frame>,<mall|beach>: step 2's scripted keys - mall: run / strafe / backpedal / stop / jumps / a sprint into a vault over the planter, then on to the beach stairway; beach: down and up the beach stairway; check: the vault from 10 m, the stairway at a run, a stop and strafes on the sand, a first-person walk - VIBE_TEST_REALTIME=1 puts it on the wall clock (player/mbricks_player.cpp)
             r.from = std::atoi(e);
             const char* c = std::strchr(e, ',');
             r.scene = c ? c[1] : 'm';
@@ -69,8 +70,45 @@ const Script2& script2() {
 }
 }  // namespace
 
+namespace {
+// The script's clock, seconds from its first frame: frames / 60 (the fixed step of a --frames run) - or, with
+// VIBE_TEST_REALTIME=1 (the game on the wall clock), the wall clock's seconds, so the keys come at the times written
+// whatever the frame rate (scene `check`: videos recorded from the screen at the game's own rate).
+float script_s(uint64_t frame) {
+    const Script2& sc = script2();
+    static const bool kReal = std::getenv("VIBE_TEST_REALTIME") != nullptr;
+    if (!kReal) return float(int(frame) - sc.from) / 60.0f;
+    using clk = std::chrono::steady_clock;
+    static clk::time_point t0;
+    static bool started = false;
+    static uint64_t last_frame = ~0ull;
+    static float last_s = 0.0f;
+    if (frame == last_frame) return last_s;
+    if (!started) { started = true; t0 = clk::now(); }
+    last_frame = frame;
+    last_s = std::chrono::duration<float>(clk::now() - t0).count();
+    return last_s;
+}
+constexpr float kCheckBeach = 8.5f;      // (scene check: the beach part's clock begins this long after the jump there)
+}  // namespace
+
+bool test_view(uint64_t frame, bool& third) {
+    const Script2& sc = script2();
+    if (sc.from < 0 || sc.scene != 'c' || int(frame) < sc.from) return false;
+    third = script_s(frame) < kBeachAt + kCheckBeach + 35.5f;      // (the last part, walking and turning, in first person)
+    return true;
+}
+
 bool test_teleport(uint64_t frame, glm::vec3& pos, float& yaw) {
     const Script2& sc = script2();
+    if (sc.scene == 'c') {
+        static bool done = false;
+        if (done || sc.from < 0 || int(frame) < sc.from || script_s(frame) < kBeachAt) return false;
+        done = true;
+        pos = glm::vec3(1966.0f, 49.6f, 2667.0f);
+        yaw = 1.5707963f;
+        return true;
+    }
     if (sc.from < 0 || sc.scene != 'm' || int(frame) != sc.from + int(kBeachAt * 60.0f)) return false;
     pos = glm::vec3(1966.0f, 49.6f, 2667.0f);      // (the head of the beach stairway, facing down it: +x)
     yaw = 1.5707963f;
@@ -80,13 +118,35 @@ bool test_teleport(uint64_t frame, glm::vec3& pos, float& yaw) {
 bool test_keys(InputFrame& in, float& yaw, float& pitch, uint64_t frame) {
     if (const Script2& sc = script2(); sc.from >= 0) {
         if (int(frame) < sc.from) return false;
-        const float s = float(int(frame) - sc.from) / 60.0f;
+        const float s = script_s(frame);
         static float yaw0 = 1e9f;
         if (yaw0 > 1e8f) yaw0 = yaw;
         in.fwd = in.back = in.left = in.right = in.sprint = in.crawl = in.jump = false;
         in.move_x = in.move_y = 0.0f;
         pitch = -0.15f;
         auto at = [&](float a, float b) { return s >= a && s < b; };
+        if (sc.scene == 'c') {
+            // check (2026-12-11, agent "mbcheck"): on the plaza (start x 1328.4 z 1692 facing -z, the 0.75 m planter's near
+            // face ~10 m ahead) stand 8 s, sprint at it 4.5 s (a vault) and stop; at 14 s to the head of the beach stairway;
+            // from 8.5 s later: run down the flight and on, stop, a run and a sharp strafe right then left, stop, turned round,
+            // run up, stop, then first person: a walk with a 90 degree turn.
+            if (s < kBeachAt) {
+                in.fwd = in.sprint = at(8.0f, 12.5f);
+                yaw = yaw0;
+                return true;
+            }
+            const float b = s - kBeachAt - kCheckBeach;
+            static float yaw_c = 1e9f;
+            if (yaw_c > 1e8f && s >= kBeachAt + 0.1f) yaw_c = yaw;
+            const auto bt = [&](float a, float e) { return b >= a && b < e; };
+            in.fwd = bt(1.0f, 14.0f) || bt(15.5f, 16.5f) || bt(21.0f, 34.5f);
+            in.right = bt(16.5f, 17.8f);
+            in.left = bt(17.8f, 19.1f);
+            in.move_y = bt(36.5f, 41.5f) ? 0.45f : 0.0f;
+            if (b >= 35.5f) pitch = -0.35f;
+            if (yaw_c < 1e8f) yaw = yaw_c + 3.14159265f * std::clamp(b - 20.0f, 0.0f, 1.0f) + 1.5707963f * std::clamp((b - 38.0f) / 2.0f, 0.0f, 1.0f);
+            return true;
+        }
         if (sc.scene == 'm' && s < kBeachAt) {
             in.fwd = at(1.0f, 1.8f) || at(10.3f, 13.0f);
             in.right = at(1.8f, 2.8f) || at(7.8f, 8.8f);
