@@ -40,3 +40,16 @@ mh 37 sofia 31
 mh 38 elin 32
 mh 39 nina 33
 mh 40 kaia 34
+mh 41 henrik 35
+mh 42 lukas 36
+mh 43 finn 37
+mh 44 magnus 38
+mh 45 ruben 39
+mh 46 theo 40
+mh 47 dario 41
+mh 48 freya 42
+mh 49 ilse 43
+mh 50 marta 44
+mh 51 rosa 45
+mh 52 ava 46
+mh 53 yara 47

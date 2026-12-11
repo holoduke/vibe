@@ -509,7 +509,7 @@ def write_cavity(q, path, c):
 
 
 # ------------------------------------------------------------------ one person
-def cook(raw, who, out=None, work=None, game=None):
+def cook(raw, who, out=None, work=None, game=None, tiles=None):
     out = out or os.path.join(REPO, "assets", "people_mh")
     if game is None:                                   # (the person's game file beside the export: its "face" tuning)
         gp_ = os.path.join(raw, "game.json")
@@ -540,7 +540,7 @@ def cook(raw, who, out=None, work=None, game=None):
         # the facial-hair cards follow the skin they grow from (stage 5: mh_beard.py -> mh_<who>_hair_lod<n>.qfb)
         part = np.floor(q["v"]["uv"][:, 0] * 0.25).astype(int) - 16
         mh_beard.cook_level(os.path.join(out, f"mh_{who}_hair_lod{lvl}.qchar"), q, (part == 0) & found & (c < 0.05),
-                            os.path.join(os.path.dirname(raw.rstrip("/\\")), "_tiles", "wardrobe.json"),
+                            os.path.join(tiles or os.path.join(os.path.dirname(raw.rstrip("/\\")), "_tiles"), "wardrobe.json"),      # (cast3: the cook's own --tiles - a trial cook's facial hair has its tile there only)
                             os.path.join(out, f"mh_{who}_hair_lod{lvl}.qfb"), nearest, read_qchar, log)
         jaw = D[KEYS.index("jawOpen")]
         log(f"{who} level {lvl} (DNA LOD {lod}): {q['nv']} vertices, {n} deltas, {size / 1024:.0f} kB; fit scale {s:.5f}, "

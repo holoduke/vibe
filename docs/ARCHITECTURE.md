@@ -7968,7 +7968,7 @@ docs/animation/actions.md "Human joint ranges".
   come from there), a camera that turns in place, the cliff walls close up.
 
 ## MetaHuman people, stage 3: the cast, their clothes, the hair (2026-12-08, agent "mh3")
-- **The cast**: up to 48 identities (`engine/mh_people.h kMaxIds`; builds `kBuildMh` 7 .. 54, `state/people.h`; `people_caps.h kMhGirths` is held to it by a static_assert), listed in
+- **The cast**: up to 64 identities (`engine/mh_people.h kMaxIds`, 48 until agent cast3; builds `kBuildMh` 7 .. 70, `state/people.h`; `people_caps.h kMhGirths` is held to it by a static_assert), listed in
   **`assets/people_mh/cast.txt`** ("mh <identity> <who>": the order is each one's tile of the skin atlas; identities 0 and 1
   are stage 1's man and woman - the player's `player_mh` bodies). Each `mh_<who>.rig` now also says who it is: `sex m|f`,
   `places beach,beachstaff,civil,office,tech` (`mhp::place_bits`), `hair r g b` (linear, from the groom's melanin), `girth`
@@ -12971,3 +12971,56 @@ south benches shading the west wall's south part at noon) - the shaded sandstone
 bounce a sunlit pit gives; not changed. (5) Beach: the string bulbs are `ball(.., 0.021, 6, 4)` with material `bulb`
 (full glow, not `day`): a flat unlit beige 6-sided disc by day; the black ones are the party mesh's twinkle bulbs
 (off by day). (6) The airfield's far stand-in: not made (waits for the terminal model).
+
+## Thirteen new faces, other hair, more people in the medic's uniform (2026-12-10, agent "cast3")
+The owner: "make more variations of people. Different hairs. Different faces." The cast was 41 identities; the beach, the bar,
+the service station, the shopping centre and Shoreside showed the same faces over and over, and the hospital's six paramedics
+were all one man (jurgen: the only man with a medic outfit - `pick_uniform` picks among those who have one).
+- **THE NEW PEOPLE** (UE: `mh_project/cast.json` - each a mix of two presets' faces, skin of its own; `scripts/army_batch.sh
+  <who>`; raw `mh_raw/c_<who>`; table in `mh_project/cast.md`). Identities 41 - 53, 11 of 13 caucasian presets:
+  henrik 41 (m, about 56; Walter + Bruce; a balding cut painted round the sides, a full beard, grey), lukas 42 (m, about 30;
+  Lorenzo + Dominic; slicked back, near black, stubble), finn 43 (m, about 21; Orlando + Lorenzo; short curly with a fade,
+  light brown), magnus 44 (m, about 36; Bruce + Victor; a man bun, dark blond, full beard, 1.88 m), ruben 45 (m, about 47;
+  Jorge + Orlando; short and clean, dark with grey, a pointed goatee), theo 46 (m, about 64; Walter + Victor; receding and
+  messy, grey, a full moustache), dario 47 (m, about 31; Mateo + Omari; an afro fade, black, chin strap), freya 48 (f, about
+  24; Jelena + Lani; a braided updo, blonde), ilse 49 (f, about 42; Grace + Vivian; a bob with a fringe, near black), marta 50
+  (f, about 45; Etta + Jelena; short side-swept fringe, light brown), rosa 51 (f, about 33; Lani + Vivian; long wavy, auburn),
+  ava 52 (f, about 26; Celeste + Aera; shoulder length layered, chestnut), yara 53 (f, about 36; Sunita + Ada; long straight,
+  black). Heights 160 - 188 cm, builds slim to heavy (Fat -0.5 .. 1.3). The women a light make-up (thin liner, natural lips).
+  Their UE outfits are the kit's in new combinations (tee + jeans + loafers, a sleeveless shirt over shorts and flip-flops,
+  a sweater over trousers, a blouse with flats ...); the made garments add 21 outfits (`tools/character/garments/wardrobe.json`):
+  `medic` for henrik, lukas, ruben, ilse, yara; `shirt` (plain, check, stripe) for lukas, finn, magnus, ruben, dario, ilse, marta;
+  `shirt_rolled` for henrik, theo; `bikini` + `sundress` for freya and rosa; `sundress` for ava. Long hair and the sundress sway
+  (the cook's spring chains: rosa 5 chains, marta 4, magnus' bun 2).
+- **WHERE THEY ARE** (`assets/people_mh/wear.txt`, 45 rows more): the beach by day (freya, rosa in bikinis; finn, magnus, dario),
+  the bar at night (freya, rosa, ava in sundresses; finn, magnus, dario, lukas in shirts; henrik, ruben, ilse, ava), the street -
+  the service station, the shopping centre, Shoreside - (henrik, lukas, finn, ruben, theo, dario, ilse, marta, ava, yara), the
+  offices (ilse, yara, ruben, lukas), the shops' tills (ilse, marta, lukas, ruben in the teal staff shirt). Paramedics: 4 men
+  (jurgen, henrik, lukas, ruben) and 4 women (vivian, etta, ilse, yara) - the hospital's groups and the ambulances' crews vary.
+- **kMaxIds 48 -> 64** (`engine/mh_people.h`; `people_caps.h kMhGirths` with it; builds 7 .. 70). What scales with it is per
+  identity on the CPU (state/people.h's mesh tables, the face-shape heads `FaceMorphState::kHeads`, sway defs) - no GPU table of a
+  fixed size. NOT replicated: an NPC's identity is a pick on each machine from its look byte and the cast; no protocol change.
+  The facial hair's bindings (`kBindUints`, 1 MB) are 48 % used with the new beards.
+- **The skin atlas grows downward** as the wardrobe did: 4 tiles a row of 2048 x 1024, 35 -> 48 tiles, 8192 x 9216 -> 8192 x 12288
+  (`people.glsl` takes its size from the texture: nothing to change). The wardrobe atlas 8192 x 9216 -> 8192 x 11264 (85.2 of
+  100.7 M texels; new hair, brow and beard tiles, garments). GPU (BC7 with mips): about +67 MB skin (colour + normal) and +28 MB
+  wardrobe; meshes +64 MB of files (body / head / hair levels and 21 outfits), face shapes +16 MB.
+- **Cook fixes** (`tools/character/make_mh_people.py`): (1) A BALDING CUT - `Hair_S_BaldingStubble` has no cards (strands only)
+  and was drawn as nothing; now painted as stubble round the sides and the back (`balding_fn`: the scalp zone under the crown,
+  the forehead's corners receded), a zone of THE PAINT RULE. (2) FACIAL HAIR WITHOUT SCALP CARDS - a beard under a painted cut
+  was left out with the hair file; the hair file is now the facial hair alone (its far level the beard's coarsest cards). (3)
+  `mh_face_shapes.cook(..., tiles=)`: the beard's bindings (.qfb) looked for its tile in the master `_tiles` even in a cook with
+  `--tiles=` - a trial cook's new beard got no .qfb. (4) A made garment on a slim body: the DNA's body level 2 lay 1.4 cm off the
+  FBX's at the 98th percentile (finn) - the near level keeps 1 cm, levels 2 and 3 allow 2 cm.
+- **Not used**: a high pony tail (no such groom in the creator; the cook's `tail` key lengthens a low one); `shirt_long` on ruben
+  (THE CLIP RULE stopped it: 81 + 55 skin vertices through it in a yawn - he has the short-sleeved shirt); the first marta
+  (`M_BobMessy`: its cards leave the crown bare - made again with `S_SideSweptFringe`; her face mix came out younger than meant,
+  so her hair is light brown, not grey).
+- **Seen in the game** (two runs, 11:00 and 21:00, `build/trshot/cast3_r1_*.png`, `cast3_r2_*.png`; sheets `cast3_sheet_game_faces.png`,
+  `cast3_sheet_places.png`, the exports `cast3_sheet_raw_faces.png`): henrik (the painted horseshoe and the grey beard), lukas, ruben,
+  theo, dario (the striped shirt in the diner), ilse (the teal staff shirt), ava, yara at the station and the shopping centre,
+  marta at the station's bus stop, magnus and finn among the bar's guests going home; the hospital's two groups of paramedics in
+  three or more faces and builds. The self-check: 0 faults, 48 skin tiles. NOT seen close: freya and rosa's faces by day (beach
+  guests lie or sit - `VIBE_NPC_CAM mh<k>` takes nobody seated), finn by day, the bar's new faces lit (the run's night shots are
+  dark). Seen and not this work's: a beach day guest in her bikini top on the boardwalk after 21:00 (day guests going home keep
+  the day's outfit). Marta reads younger than meant and boyish from the front (the Etta + Jelena mix and the short cut).

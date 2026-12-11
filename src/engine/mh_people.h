@@ -26,7 +26,7 @@
 
 namespace vibe::mhp {
 
-constexpr int kMaxIds = 48;   // identities the engine holds (builds kBuildMh .. kBuildMh + 47; state/people.h). 32 until the soldiers (2026-12-08): six of them in two outfits each; 40 until the beach's new women (2026-12-09, agent cast2)
+constexpr int kMaxIds = 64;   // identities the engine holds (builds kBuildMh .. kBuildMh + 63; state/people.h). 32 until the soldiers (2026-12-08): six of them in two outfits each; 40 until the beach's new women (2026-12-09, agent cast2); 48 until thirteen new faces (2026-12-10, agent cast3: 54 identities). NOT on the wire: an NPC's identity is picked on each machine from its look byte and the cast (people_look); the player's choice goes as PlayerState::body
 
 // THE CAST (2026-12-08, stage 3): where an identity belongs - a bit each. Its outfit is made for that place (the
 // beach's swimwear, the bar's and the street's casual clothes, the offices', the airfield's work clothes).

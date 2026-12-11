@@ -44,7 +44,7 @@ struct Capsule { glm::vec3 a{0.0f}, b{0.0f}; float r = 0.0f; };
 // How much stouter than the soldier's a build's trunk and limbs are (state/people.h kPeopleBuilds: 0 the soldier,
 // 1 slim, 2 heavy, 3 a woman, 4 slender, 5 curvy, 6 an average man; from 7 the MetaHumans: each its own, measured by the
 // cook - engine/mh_people.h Rig::girth, set in g_mh_girth when the cast loads; 0 = not loaded).
-constexpr int kMhGirths = 48;      // (mhp::kMaxIds: state/people.h holds the two together with a static_assert. It was 32 while the cast grew to 41: init_people wrote past the table)
+constexpr int kMhGirths = 64;      // (mhp::kMaxIds: player_body.cpp holds the two together with a static_assert; 48 until 2026-12-10, agent cast3. It was 32 while the cast grew to 41: init_people wrote past the table)
 inline float g_mh_girth[kMhGirths] = {};
 inline float girth(int build) {
     static constexpr float k[7] = { 1.0f, 0.90f, 1.22f, 0.93f, 0.87f, 1.0f, 0.97f };

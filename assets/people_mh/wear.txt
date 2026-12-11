@@ -29,6 +29,14 @@ wear beach mateo own 2.5
 wear beach isaiah own 2
 wear beach trey own 1.5
 wear beach kelvin own 0.7
+# (2026-12-10, agent cast3: thirteen new faces - freya, rosa, finn, magnus, dario here)
+wear beach freya bikini 2
+wear beach rosa bikini 2
+wear beach freya own 0.4
+wear beach rosa own 0.5
+wear beach finn own 2
+wear beach magnus own 2
+wear beach dario own 1.5
 
 # ---- the beach bar's evening guests: the summer dresses, shirts, jeans - nobody bare-chested or in a bikini
 wear bar mila sundress 2
@@ -47,6 +55,18 @@ wear bar oscar own 1
 wear bar dominic own 1
 wear bar walter shirt_rolled 1
 wear bar victor own 0.7
+# (cast3: freya, rosa, ava, ilse, finn, magnus, dario, lukas, henrik, ruben)
+wear bar freya sundress 2
+wear bar rosa sundress 2
+wear bar ava sundress 2
+wear bar ava own 1
+wear bar ilse own 0.6
+wear bar finn shirt 1.5
+wear bar magnus shirt 1.5
+wear bar dario shirt 1.5
+wear bar lukas shirt 2
+wear bar henrik shirt_rolled 1
+wear bar ruben own 0.7
 
 # ---- the street, the shopping centre, the service station, Shoreside: everyday clothes - no vests over shorts and flip-flops
 wear street woman own 2
@@ -64,6 +84,20 @@ wear street walter own 1
 wear street walter shirt_rolled 1
 wear street jurgen own 1
 wear street orlando own 1
+# (cast3: henrik, lukas, finn, ruben, theo, dario, ilse, marta, ava, yara)
+wear street henrik own 1.5
+wear street henrik shirt_rolled 1
+wear street lukas own 2
+wear street finn own 1
+wear street ruben own 1.5
+wear street ruben shirt 1
+wear street theo own 2
+wear street theo shirt_rolled 1
+wear street dario shirt 1.5
+wear street ilse own 1.5
+wear street marta own 2
+wear street ava own 2
+wear street yara own 1.5
 
 # ---- the offices
 wear office vivian own 2
@@ -74,6 +108,11 @@ wear office dominic own 2
 wear office walter shirt_rolled 2
 wear office walter own 1
 wear office man own 0.7
+# (cast3)
+wear office ilse own 2
+wear office yara own 1
+wear office ruben shirt 1
+wear office lukas shirt 1
 
 # ---- technicians (the launch pad's crew, the airfield's ground crews): work clothes - the worker's outfit in overall blue or
 # grey with the reflective bands and a white or yellow hard hat (the women: worker_f); cargo trousers, a hoodie and boots.
@@ -92,3 +131,9 @@ wear shop walter shirt_rolled 1 top 0.020 0.200 0.220 bottom 0.030 0.030 0.040
 wear shop cole_off shirt 1 top 0.020 0.200 0.220 bottom 0.030 0.030 0.040
 wear shop harper_off shirt 1 top 0.020 0.200 0.220 bottom 0.030 0.030 0.040
 wear shop zuri shirt 1 top 0.020 0.200 0.220 bottom 0.030 0.030 0.040
+
+# (cast3)
+wear shop ilse shirt 1 top 0.020 0.200 0.220 bottom 0.030 0.030 0.040
+wear shop marta shirt 1 top 0.020 0.200 0.220 bottom 0.030 0.030 0.040
+wear shop lukas shirt 1 top 0.020 0.200 0.220 bottom 0.030 0.030 0.040
+wear shop ruben shirt 1 top 0.020 0.200 0.220 bottom 0.030 0.030 0.040

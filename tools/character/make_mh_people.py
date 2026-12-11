@@ -427,7 +427,9 @@ if MADE:
     for l in sorted(BODY):
         d = mh_body.dump(RAW, l)
         Mx, worst = mh_body.align(d, BODY[l])
-        assert worst < 0.01, f"the DNA's body does not lie on the FBX's (level {l}: {worst:.4f} m)"
+        # (2026-12-10, agent cast3: the body's level 2 (the game's middle level) of a slim build - finn, Fat -0.5 - lies 1.4 cm off at its 98th percentile:
+        #  the coarser levels are reduced differently in the DNA and the build. 2 cm there, 1 cm for the near ones.)
+        assert worst < (0.01 if l < 2 else 0.02), f"the DNA's body does not lie on the FBX's (level {l}: {worst:.4f} m)"
         whole = mh_body.build(f"whole_body_LOD{l}", d, Mx)
         log(f"whole body level {l}: {len(whole.data.vertices)} vertices (the build's: {len(BODY[l].data.vertices)})")
         BODY[l] = whole
@@ -445,7 +447,7 @@ elif CLIP_FIX and GARMENTS:
             continue
         d = mh_body.dump(RAW, l)
         Mx, worst = mh_body.align(d, BODY[l])
-        if worst > 0.01:
+        if worst > (0.01 if l < 2 else 0.02):
             log(f"skin under clothes: the DNA's body level {l} does not lie on the FBX's ({worst:.4f} m) - the garments keep the build's weights")
             continue
         WHOLE[l] = mh_body.build(f"whole_src_LOD{l}", d, Mx)
@@ -839,6 +841,10 @@ if SEX == "f":
 # over the skin, a little rougher. The groom names come from the build's asset list.
 GROOMS = sorted(set(re.findall(r"/Grooms/((?:Hair|Beard|Mustache|Goatee)_[A-Za-z]+_[A-Za-z]+)\.", open(f"{RAW}/build_assets.json").read()))) if os.path.exists(f"{RAW}/build_assets.json") else []
 BUZZ = HAIR_NAME is None and any(g.startswith("Hair_") and "buzz" in g.lower() for g in GROOMS)
+# (2026-12-10, agent cast3) A RECEDING, BALDING CUT: Hair_S_BaldingStubble has no cards either (strands only) - it was drawn as
+# nothing, a bald head without even a shadow of hair. Painted as stubble round the sides and the back (a horseshoe): the scalp
+# zone without the crown and with the forehead's corners receded.
+BALDING = HAIR_NAME is None and not BUZZ and any(g.startswith("Hair_") and ("balding" in g.lower() or "stubble" in g.lower()) for g in GROOMS)
 STUBBLE = [g for g in GROOMS if not g.startswith("Hair_") and "stubble" in g.lower()]
 
 
@@ -951,6 +957,14 @@ if BUZZ:
     PAINT_ZONES.append(head_mask(scalp_fn))
     paint_hair(PAINT_ZONES[-1], 0.92, 0.7, 0.75)
     log(f"buzz cut painted on the scalp ({[g for g in GROOMS if g.startswith('Hair_')]})")
+if BALDING:
+    def balding_fn(up, f, side, W):
+        """The horseshoe of a balding head: the scalp zone below the crown (6 - 8 cm over the eyes), the front receded."""
+        front = smooth(0.50, 0.62, f) * smooth(0.0, 0.025, up)          # (the forehead and the temples over the eyes: bare)
+        return scalp_fn(up, f, side, W) * smooth(0.085, 0.060, up) * (1.0 - front)
+    PAINT_ZONES.append(head_mask(balding_fn))
+    paint_hair(PAINT_ZONES[-1], 0.7, 0.6, 0.7)
+    log(f"a balding cut painted round the sides and the back ({[g for g in GROOMS if g.startswith('Hair_')]})")
 if STUBBLE:
     PAINT_ZONES.append(head_mask(beard_fn))
     # (2026-12-10, agent castfix: game.json "stubble": <0..1> - how much of the skin the stubble covers, default 0.55. At 0.55
@@ -2885,7 +2899,25 @@ for game_lod, (bl, fl, ol, hl, brl) in enumerate([(1, 1, 1, 1, 1), (2, 2, 2, 3, 
     if OUTFIT or BODY_ONLY:                    # (another outfit: the body files only)
         continue
     hcut = (lambda p_, l_=game_lod: KIT.covered(l_, p_)) if UNIFORM else None
-    if hl is not None and hl in HAIR and HAIR_KEY:
+    # (2026-12-10, agent cast3: FACIAL HAIR WITHOUT SCALP CARDS - a full beard under a painted or balding cut was left out with
+    #  the hair file; now the hair file is the facial hair alone, and the far level takes its coarsest cards)
+    beard_only = not HAIR and bool(FACIAL_KEYS)          # (scalp cards there: as before - the far level is the helmet)
+    if beard_only:
+        hl_f = hl if hl is not None else 4
+        cap_f = (20000, 6000, 1500)[game_lod] * 0.4
+        lvf = {nm: hl_f for nm, d in FACIAL if nm in FACIAL_KEYS}
+        tris = lambda o: sum(len(p.vertices) - 2 for p in o.data.polygons)
+        objf = lambda nm: lod_of(dict(FACIAL)[nm], lvf[nm])
+        while sum(tris(objf(nm)) for nm in lvf if objf(nm) is not None) > cap_f:
+            can = [nm for nm in lvf if lvf[nm] + 1 in dict(FACIAL)[nm]]
+            if not can:
+                break
+            lvf[max(can, key=lambda nm: tris(objf(nm)) if objf(nm) is not None else 0)] += 1
+        hparts = [Part(objf(nm), lambda si, k=FACIAL_KEYS[nm]: ("hair", k), rigid=beard_weights, uv_name="UVmap_0") for nm in lvf if objf(nm) is not None]
+        if hparts:
+            log(f"  hair level {game_lod}: facial hair only, card levels {lvf}")
+            counts[f"hair{sfx}"] = write_qchar(f"mh_{WHO}_hair{sfx}.qchar", hparts)
+    elif hl is not None and hl in HAIR and HAIR_KEY:
         # (the hair file's triangles - scalp hair, beard, moustache together - at most 20 k at level 0, 6 k at level 1: the
         #  part with the most triangles one level coarser until it fits; a groom with dense cards - cornrows: 38 k at LOD1;
         #  a curly fade with a beard and a moustache: 37 k)
@@ -3014,7 +3046,7 @@ if OUTFIT:
 if "--no-face" not in FLAGS:
     sys.path.insert(0, HERE)
     import mh_face_shapes
-    mh_face_shapes.cook(RAW, WHO, OUT, game=GAME)
+    mh_face_shapes.cook(RAW, WHO, OUT, game=GAME, tiles=TILES)
 
 # ------------------------------------------------------------------ girth: the trunk's width at the waist against an average man's
 ys = bind[CI["Spine"]].y

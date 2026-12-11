@@ -690,6 +690,170 @@
    "set": {
     "bottom": "yogapants"
    }
+  },
+  {
+   "who": "henrik",
+   "raw": "c_henrik",
+   "outfit": "medic"
+  },
+  {
+   "who": "henrik",
+   "raw": "c_henrik",
+   "outfit": "shirt_rolled",
+   "set": {
+    "bottom": "jeansmcf",
+    "print": "plain",
+    "palette": "shirt",
+    "tint": "0.55,0.58,0.62"
+   }
+  },
+  {
+   "who": "lukas",
+   "raw": "c_lukas",
+   "outfit": "medic"
+  },
+  {
+   "who": "lukas",
+   "raw": "c_lukas",
+   "outfit": "shirt",
+   "set": {
+    "bottom": "jeans_slm",
+    "print": "plain",
+    "palette": "shirt",
+    "tint": "0.80,0.80,0.78"
+   }
+  },
+  {
+   "who": "finn",
+   "raw": "c_finn",
+   "outfit": "shirt",
+   "set": {
+    "bottom": "btm_shorts",
+    "print": "stripe",
+    "palette": "shirt",
+    "tint": "0.20,0.35,0.55"
+   }
+  },
+  {
+   "who": "magnus",
+   "raw": "c_magnus",
+   "outfit": "shirt",
+   "set": {
+    "bottom": "arcj_shorts",
+    "print": "check",
+    "palette": "shirt",
+    "tint": "0.15,0.30,0.18"
+   }
+  },
+  {
+   "who": "ruben",
+   "raw": "c_ruben",
+   "outfit": "medic"
+  },
+  {
+   "who": "ruben",
+   "raw": "c_ruben",
+   "outfit": "shirt",
+   "set": {
+    "bottom": "jeans_slm",
+    "print": "plain",
+    "palette": "shirt",
+    "tint": "0.30,0.36,0.50"
+   }
+  },
+  {
+   "who": "theo",
+   "raw": "c_theo",
+   "outfit": "shirt_rolled",
+   "set": {
+    "bottom": "khaosmdf503",
+    "print": "check",
+    "palette": "shirt",
+    "tint": "0.45,0.38,0.30"
+   }
+  },
+  {
+   "who": "dario",
+   "raw": "c_dario",
+   "outfit": "shirt",
+   "set": {
+    "bottom": "arcj_shorts",
+    "print": "stripe",
+    "palette": "shirt",
+    "tint": "0.55,0.20,0.12"
+   }
+  },
+  {
+   "who": "freya",
+   "raw": "c_freya",
+   "outfit": "bikini",
+   "set": {
+    "bottom": "arcj_shorts"
+   }
+  },
+  {
+   "who": "freya",
+   "raw": "c_freya",
+   "outfit": "sundress",
+   "set": {
+    "bottom": "arcj_shorts"
+   }
+  },
+  {
+   "who": "ilse",
+   "raw": "c_ilse",
+   "outfit": "medic"
+  },
+  {
+   "who": "ilse",
+   "raw": "c_ilse",
+   "outfit": "shirt",
+   "set": {
+    "bottom": "khaosmdf503",
+    "print": "plain",
+    "palette": "shirt",
+    "tint": "0.70,0.72,0.75"
+   }
+  },
+  {
+   "who": "marta",
+   "raw": "c_marta",
+   "outfit": "shirt",
+   "set": {
+    "bottom": "jeansmth",
+    "print": "plain",
+    "palette": "shirt",
+    "tint": "0.60,0.55,0.62"
+   }
+  },
+  {
+   "who": "rosa",
+   "raw": "c_rosa",
+   "outfit": "bikini",
+   "set": {
+    "bottom": "btm_shorts"
+   }
+  },
+  {
+   "who": "rosa",
+   "raw": "c_rosa",
+   "outfit": "sundress",
+   "set": {
+    "bottom": "btm_shorts"
+   }
+  },
+  {
+   "who": "ava",
+   "raw": "c_ava",
+   "outfit": "sundress",
+   "set": {
+    "bottom": "jeans_slm"
+   }
+  },
+  {
+   "who": "yara",
+   "raw": "c_yara",
+   "outfit": "medic"
   }
  ]
 }
