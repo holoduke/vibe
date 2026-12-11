@@ -12283,7 +12283,10 @@ thread, no lock, never torn (test). Written once per step of each walker (near o
 **Host only**: the NPC world steps on the authority; a client's replica returns false, nothing goes over the wire
 (no protocol change).
 
-**Cost** (`[nav]` log line with `VIBE_LOG_NAV=1`: "ways as curves N planned, X us a step"): see the measured line below.
+**Cost** (`[nav]` log line with `VIBE_LOG_NAV=1`: "ways as curves N planned, X us a step"; measured 2026-12-11, RTX 4080 PC,
+the pavilion / launch pad at 14:00, 10 - 13 walkers on plans): 18 - 77 us a step of the NPC world for planning, following
+and WalkAhead together (the world steps ten times a second: under 0.01 ms a frame); 2 - 10 ways planned per 5 s. The
+NPC world's whole `people` column was 16 - 35 us a frame. Pictures `build/trshot/turns_station*_s*.png`.
 **Tests**: `tests/test_walk_path.cpp` `[walkpath]` (arc on the walkable area incl. a corridor too narrow for the wide arc;
 slower before a right angle, back to pace, stop at the end; heading rate and its change bounded, follower on the curve;
 samples monotonic and on the way, stop pose; the slot under a racing writer) and `test_npc.cpp` "walkers on their
