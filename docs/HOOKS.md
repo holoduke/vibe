@@ -6,7 +6,7 @@ reads (tests, measurements, opt-outs): `VIBE_X=1 build/vibe.exe`, or `VAR=val` a
 file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of them (search the name there).
 `tests/test_hooks.cpp` fails while this table and the code name different hooks.
 
-1198 hooks.
+1199 hooks.
 
 | Hook | Read in (`src/`) | What the code says | Told in `ARCHITECTURE.md` under |
 |---|---|---|---|
@@ -829,6 +829,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_ROAD_BAKE` | `engine/highway.cpp` | VIBE_ROAD_BAKE=0: the road network is always searched, the baked file (assets/world/home.roadnet) is not read | Highways as data: the bake, and roads by id (2026-12-10, agent "roads"; steps (a) and (b) of the plan above) |
 | `VIBE_ROAD_BAKE_VERIFY` | `engine/highway.cpp` | VIBE_ROAD_BAKE_VERIFY=1: the roads are searched (timed), then read from the baked file as usual (timed) and the two states compared bit for bit in the log; t... | Highways as data: the bake, and roads by id (2026-12-10, agent "roads"; steps (a) and (b) of the plan above) |
 | `VIBE_ROCKET_SIMTEST` | `engine/vk_engine/places/rocket.cpp` | VIBE_ROCKET_SIMTEST=1: fly the whole mission now, in numbers (the log). | Leaving the planet (state: 2026-11-18) |
+| `VIBE_ROCKS_ON_ROADS` | `engine/road_clear.h` | rocks on a road counted and logged, but left standing (road_clear.h) | Rock formations: a kit made in Blender, stood by rule, pasted into the ground (2026-11-26) |
 | `VIBE_ROCK_BAKE_HALF` | `engine/vk_engine/nature/rock_bake.cpp` |  | Video memory and RAM: the report, BC7 at run time, the budget (2026-12-01) |
 | `VIBE_ROCK_BAKE_ONE_ARRAY` | `engine/vk_engine/nature/rock_bake.cpp` | one array for every kit, the 512 bakes doubled (A/B of the memory round) | File sizes and memory, third round (2026-12-06) |
 | `VIBE_ROCK_FAR` | `engine/vk_engine/nature/rock_formations_gpu.cpp` | trees': object_far_, 3.8 km). VIBE_ROCK_FAR=<m> caps it (900 = as before). | Rock formations: a kit made in Blender, stood by rule, pasted into the ground (2026-11-26) |

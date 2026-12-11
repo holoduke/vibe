@@ -15,6 +15,7 @@
 #include "engine/rock_rule.h"       // (the rule for rocks in groups: few, apart, low)
 #include "engine/vk_engine/rock_formations.h"     // (rockf::structure_at: the region's bedding, for the boulders' beds)
 #include "engine/vk_engine/rock_sandstone.h"      // (rockf::sand_ground: no trees in the sandstone country)
+#include "engine/road_clear.h"        // (THE rule that keeps rocks off every road)
 
 #include <glm/geometric.hpp>
 #include <glm/common.hpp>
@@ -515,6 +516,13 @@ std::vector<VegInstance> place_vegetation(const Heightmap& hm, const Road* road,
             if (rockrule::reaches_into(P.keep_out, x, z, fr) || PL.blocked(props_layer, x, z, fr)) {
                 if (rocks_kept_off++ < 16) log::infof("[rock] left out at (%.1f, %.1f): footprint %.1f m reaches into a kept-clear place", double(x), double(z), double(fr));
                 return;
+            }
+            // (2026-12-11: and off EVERY road - the clusters' middles asked the castle lane and the highways only inside
+            //  its box, and a member stood up to 12 m from its middle; the whole footprint now, every road: road_clear.h)
+            if (road_clear::on_road(x, z, fr, y0, y0 + s * ysq)) {
+                road_clear::count(road_clear::kHomeRocks);
+                if (road_clear::removed(road_clear::kHomeRocks) <= 24) log::infof("[rocks] on a road: a home boulder at (%.1f, %.1f, %.1f), footprint %.1f m%s", double(x), double(gy), double(z), double(fr), road_clear::keep() ? " (kept: VIBE_ROCKS_ON_ROADS)" : "");
+                if (!road_clear::keep()) return;
             }
         }
         VegInstance vi{};

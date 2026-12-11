@@ -25,6 +25,7 @@
 #include "engine/quarry.h"
 #include "engine/terrain.h"
 #include "engine/road.h"
+#include "engine/road_clear.h"
 #include "engine/globe.h"
 #include "engine/water_course.h"
 #include "engine/static_cells.h"
@@ -262,6 +263,17 @@ void VulkanEngine::rockf_poll() {
         };
         { CPU_SCOPE("+rockf-cliff"); if (rockf::cliff_stream(env_for, player_.eye_position())) R.all_dirty = true; }
         { CPU_SCOPE("+rockf-sand"); if (rockf::sand_stream(env_for, player_.eye_position())) R.all_dirty = true; }      // (the white sandstone: rock_sandstone.cpp)
+        // (once, at frame 1800: what the rule of engine/road_clear.h took off the roads - the home tile's boulders and
+        //  the formations are all placed by then, the streamed cliff walls, sandstone and scree round the eye so far)
+        if (static bool told = false; !told && frame_number_ >= 1800) {
+            told = true;
+            log::infof("[rocks] rocks removed from roads: %d (%s %d, %s %d, %s %d, %s %d - the streamed ones so far)%s", road_clear::removed_total(),
+                       road_clear::system_name(road_clear::kHomeRocks), road_clear::removed(road_clear::kHomeRocks),
+                       road_clear::system_name(road_clear::kFormations), road_clear::removed(road_clear::kFormations),
+                       road_clear::system_name(road_clear::kColumn), road_clear::removed(road_clear::kColumn),
+                       road_clear::system_name(road_clear::kScree), road_clear::removed(road_clear::kScree),
+                       road_clear::keep() ? " - VIBE_ROCKS_ON_ROADS: counted, but left standing" : "");
+        }
     }
     if (R.all_dirty) {
         R.all_dirty = false;

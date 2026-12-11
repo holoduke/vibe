@@ -30,6 +30,7 @@
 #include "engine/highway.h"
 #include "engine/rock_rule.h"       // (the rule for rocks in groups: few, apart, low)
 #include "engine/airfield.h"
+#include "engine/road_clear.h"     // (THE rule that keeps rocks off every road)
 #include "engine/water_course.h"
 #include "engine/log.h"
 #include "engine/seg_pack.h"
@@ -628,27 +629,44 @@ bool clear_of_roads(const Inst& in, float margin, glm::vec3* where) {
     const glm::mat4 M = transform(in);
     const glm::vec3 ext = (P.bmax - P.bmin) * in.scale;
     const int nx = std::clamp(int(std::ceil(ext.x / 3.0f)), 2, 10), nz = std::clamp(int(std::ceil(ext.z / 3.0f)), 2, 10), ny = ext.y > 6.0f ? 3 : 2;
-    for (int k = 0; k < ny; ++k)
-        for (int j = 0; j <= nz; ++j)
-            for (int i = 0; i <= nx; ++i) {
+    // (2026-12-11: a COLUMN of the box at a time - the levels' points across it, and the height the column spans. It
+    //  was point by point, each point's own height against the road's window (h - 0.4 .. h + 5): a piece let into the
+    //  ground by more than 0.4 m whose next level stood 5 m or more over the road had no point in the window - a rock
+    //  across the asphalt was "not in the way". engine/road_clear.h: the rule.)
+    bool hit = false, hit_point = false;          // (hit_point: what the old point-by-point test said)
+    glm::vec3 at(0.0f);
+    for (int j = 0; j <= nz && !hit_point; ++j)
+        for (int i = 0; i <= nx && !hit_point; ++i) {
+            glm::vec3 w[3];
+            float y_lo = 1e9f, y_hi = -1e9f;
+            for (int k = 0; k < ny; ++k) {
                 const glm::vec3 l(glm::mix(P.bmin.x, P.bmax.x, float(i) / float(nx)), glm::mix(P.bmin.y, P.bmax.y, float(k) / float(ny - 1)), glm::mix(P.bmin.z, P.bmax.z, float(j) / float(nz)));
-                const glm::vec3 w = glm::vec3(M * glm::vec4(l, 1.0f));
-                bool hit = false;
-                float d, h, s; int ln = 0;
-                // (every line of the road system, by its own width: the coast highway, its side roads
-                //  and junction mouths, the castle lane - asphalt and verge, plus the margin; only what
-                //  stands from just under the surface to 5 m over it: a root under the road or a rock
-                //  on the cut's top is not in the way)
-                if (highway::nearest(w.x, w.z, 64.0f, d, h, s, ln)) {
-                    const float k2 = highway::line_width(ln);
-                    if (std::abs(d) * k2 < highway::kVerge * k2 + margin && w.y > h - 0.4f && w.y < h + 5.0f) hit = true;
-                }
-                float dk;
-                if (!hit && (highway::deck(w.x, w.z, dk) || highway::ramp_at(w.x, w.z, 14.0f, dk)) && w.y > dk - 2.5f && w.y < dk + 6.0f) hit = true;     // (a bridge's deck; under it the river's own rocks)
-                if (!hit && airfield::paved_sd(w.x, w.z) < margin && airfield::terrace_dist(w.x, w.z) < 1e8f) hit = true;   // (the airfield's paving)
-                if (hit) { if (where) *where = w; return false; }
+                w[k] = glm::vec3(M * glm::vec4(l, 1.0f));
+                y_lo = std::min(y_lo, w[k].y); y_hi = std::max(y_hi, w[k].y);
             }
-    return true;
+            for (int k = 0; k < ny && !hit_point; ++k) {
+                // (every line of the road system, by its own width: the coast highway, its side roads and junction
+                //  mouths, the castle lane, the package roads - carriageway and verge, plus the margin; only what spans
+                //  from just under the surface to 5 m over it: a root under the road or a rock on the cut's top is not
+                //  in the way)
+                if (!road_clear::on_road(w[k].x, w[k].z, 0.0f, y_lo, y_hi, margin)) continue;
+                if (!hit) { hit = true; at = w[k]; }
+                if (road_clear::on_road(w[k].x, w[k].z, 0.0f, w[k].y, w[k].y, margin)) { hit_point = true; at = w[k]; }
+            }
+        }
+    if (!hit) return true;
+    if (where) *where = at;
+    if (!hit_point) {
+        // (one the old test let stand: counted, and its place logged - the first few)
+        if (!where) {
+            road_clear::count(road_clear::kColumn);
+            if (road_clear::removed(road_clear::kColumn) <= 24)
+                log::infof("[rocks] on a road (seen by the column test): %s (why %d) at (%.1f, %.1f, %.1f), its point (%.1f, %.1f, %.1f)%s", P.name.c_str(), in.why,
+                           double(in.pos.x), double(in.pos.y), double(in.pos.z), double(at.x), double(at.y), double(at.z), road_clear::keep() ? " (kept: VIBE_ROCKS_ON_ROADS)" : "");
+        }
+        if (road_clear::keep()) return true;
+    }
+    return false;
 }
 
 // ROCKS IN THE WATER: boulders and small piles standing in the stream's rapids and below its
@@ -1564,6 +1582,25 @@ void place(const Env& env) {
     if (!std::getenv("VIBE_NO_WORN_ROCKS")) place_river_worn(env);
     place_shore(env);
     if (!std::getenv("VIBE_NO_SEA_ROCKS")) place_sea_rocks(env);
+    // THE LAST WORD (2026-12-11): every formation as it finally stands is asked again - a placer moves or swaps a piece
+    // after its own test (place_river_worn: a pile by the water becomes a whaleback up to 2.5 times as wide, in the same
+    // place; the stream's boulders are lowered or turned after try_add) - and what reaches a road is taken out.
+    {
+        size_t keep = 0;
+        for (size_t k = 0; k < g_inst.size(); ++k) {
+            const Inst& in = g_inst[k];
+            glm::vec3 w(0.0f);
+            if (in.why != 5 && !clear_of_roads(in, road_clear::kMargin, &w)) {
+                road_clear::count(road_clear::kFormations);
+                if (road_clear::removed(road_clear::kFormations) <= 24)
+                    log::infof("[rocks] on a road: formation %s (why %d) at (%.1f, %.1f, %.1f), its point (%.1f, %.1f, %.1f)%s", g_kit[size_t(in.piece)].name.c_str(), in.why,
+                               double(in.pos.x), double(in.pos.y), double(in.pos.z), double(w.x), double(w.y), double(w.z), road_clear::keep() ? " (kept: VIBE_ROCKS_ON_ROADS)" : "");
+                if (!road_clear::keep()) { if (in.why >= 0 && in.why < 11) --g_why[in.why]; continue; }
+            }
+            g_inst[keep++] = in;
+        }
+        g_inst.resize(keep);
+    }
     log::infof("[rocks] %zu formations: %d at cuts beside a road, %d at the foot of a bank, %d beside a road, %d gates, %d on cliffs, %d in crag bands, %d of the sea cliff, %d in the test row",
                g_inst.size(), g_why[0], g_why[1], g_why[2], g_why[3], g_why[4], g_why[7], g_why[6], g_why[5]);
     log::infof("[rocks] %d in the water (the stream's steps and rapids, the river's banks)", g_why[8]);

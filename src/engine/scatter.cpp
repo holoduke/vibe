@@ -2,6 +2,7 @@
 #include "engine/veg_paint.h"
 #include "engine/jobs.h"
 #include "engine/road.h"
+#include "engine/road_clear.h"
 #include "engine/river_plants.h"
 #include "engine/terrain.h"
 #include "engine/log.h"
@@ -114,6 +115,8 @@ int scree_place(const ScatterParams& params, const std::function<float(float, fl
                 const int kind = (std::min)(int(r4 * float(kScreeMeshes)), kScreeMeshes - 1);
                 const ScreeExtent ext = scree_mesh_extent(kind);
                 const float R = 0.8f * ext.radius * sc * 1.25f;
+                // (off every road by its whole outline, not only the castle lane's box: road_clear.h)
+                if (road_clear::on_road(wx, wz, R, h - sc, h + sc)) { road_clear::count(road_clear::kScree); if (!road_clear::keep()) continue; }
                 float gmin = h;
                 for (int a = 0; a < 8; ++a) {
                     const float t = float(a) * 0.78539816f;
