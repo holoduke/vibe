@@ -150,6 +150,10 @@ void parse_wear(std::string_view text, std::span<const std::string> names, std::
 // asked - of the other when the context has none of it (a woman technician: the cast has no woman in work clothes). -1: the
 // context has no rows.
 int pick_wear(const Wardrobe& w, std::span<const Rig> rigs, uint32_t ctx, bool female, uint32_t h);
+// A BEACH GUEST ON HIS WAY HOME (engine/beach_dress.h): who was identity `id` on the sand, in the street's clothes - one of
+// `id`'s own street rows (by the weights and h); none: one of its bar rows (no swimwear there either); none: any street row
+// of the sex (pick_wear - another face; the change is made only out of sight). -1: no street rows at all.
+int pick_home_wear(const Wardrobe& w, std::span<const Rig> rigs, int id, bool female, uint32_t h);
 // Does the table let identity `id` be seen in context `ctx` in outfit `outfit`? (true for a context without rows)
 bool wear_allows(const Wardrobe& w, uint32_t ctx, int id, int outfit);
 

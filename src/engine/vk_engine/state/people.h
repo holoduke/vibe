@@ -39,6 +39,9 @@ PersonLook people_soldier_look();
 PersonLook people_mh_player_look(int mh);
 // Who somebody is, from a number that is the same on every machine (the NPC agent and its look
 // byte) and how they are dressed (npc::Dress).
+// kDressStreet (2026-12-11, agent "dress"; engine/beach_dress.h) or'd into `dress`: a beach day guest off the sand or after dusk,
+// in the street's clothes (wear.txt's street rows) - each machine's own decision (npc_world.cpp npc_pose), not the wire's.
+constexpr uint8_t kDressStreet = 0x40;
 PersonLook people_look(uint32_t person, uint8_t dress);
 
 // outfits: the soldier's kit, fatigues, tee, civil, work, jacket; the women's blouse (and skirt), jeans, shorts

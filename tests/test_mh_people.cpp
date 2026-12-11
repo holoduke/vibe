@@ -333,6 +333,34 @@ TEST_CASE("mh people: the dress rules - who is seen where in what", "[mhpeople]"
     CHECK(std::string(mhp::ctx_name(mhp::kCtxBar)) == "bar");
 }
 
+TEST_CASE("mh people: a beach guest on the way home - her own street row, else her bar row, else somebody of the street", "[mhpeople][dress]") {
+    // (2026-12-11, agent "dress": engine/beach_dress.h - a day guest off the sand or after dusk is never in swimwear)
+    std::vector<mhp::Rig> cast(5);
+    for (mhp::Rig& r : cast) r.ok = true;
+    cast[1].female = true; cast[3].female = true; cast[4].female = true;
+    const std::string names[5] = { "mateo", "mila", "trey", "tessa", "grace" };
+    bool ok[5] = { true, true, true, true, true };
+    REQUIRE(mhp::parse_outfits("mhoutfits 1\nown 1\noutfit shirt 1\n", cast[0].outfits));
+    REQUIRE(mhp::parse_outfits("mhoutfits 1\nown 1\noutfit bikini 2 at day\noutfit sundress 1 at bar\n", cast[1].outfits));
+    REQUIRE(mhp::parse_outfits("mhoutfits 1\nown 1\noutfit bikini 2 at day\n", cast[3].outfits));
+    mhp::Wardrobe w;
+    mhp::parse_wear("wear beach mila bikini\nwear beach mateo own\nwear beach trey own\nwear beach tessa bikini\n"
+                    "wear bar mila sundress\nwear bar mateo shirt\n"
+                    "wear street mateo shirt 2\nwear street grace own\n", names, cast, ok, w);
+    REQUIRE(w.faults.empty());
+    for (uint32_t h = 0; h < 4096; h += 7) {
+        const int m = mhp::pick_home_wear(w, cast, 0, false, h);            // mateo: his street row (the shirt), not the bar's
+        REQUIRE(m >= 0); CHECK(w.rows[size_t(m)].ctx == mhp::kCtxStreet); CHECK(w.rows[size_t(m)].id == 0); CHECK(w.rows[size_t(m)].outfit == 1);
+        const int f = mhp::pick_home_wear(w, cast, 1, true, h);             // mila: no street row - her summer dress
+        REQUIRE(f >= 0); CHECK(w.rows[size_t(f)].ctx == mhp::kCtxBar); CHECK(w.rows[size_t(f)].id == 1);
+        const int t = mhp::pick_home_wear(w, cast, 3, true, h);             // tessa: neither - a woman of the street (grace)
+        REQUIRE(t >= 0); CHECK(w.rows[size_t(t)].ctx == mhp::kCtxStreet); CHECK(w.rows[size_t(t)].id == 4);
+        const int b = mhp::pick_home_wear(w, cast, 2, false, h);            // trey (bare-chested in swim shorts, nothing else): a man of the street
+        REQUIRE(b >= 0); CHECK(w.rows[size_t(b)].ctx == mhp::kCtxStreet); CHECK(w.rows[size_t(b)].id == 0);
+        CHECK(mhp::pick_home_wear(w, cast, 1, true, h) == f);               // (the same for the same hash)
+    }
+}
+
 TEST_CASE("mh people: the repo's dress rules name only the cast and its outfits", "[mhpeople]") {
     // (assets/people_mh/wear.txt against cast.txt and each mh_<who>.outfits: a row that names nobody or an outfit nobody has
     //  is a typing fault found here, not in a picture)
@@ -374,5 +402,18 @@ TEST_CASE("mh people: the repo's dress rules name only the cast and its outfits"
         if (o.at == mhp::kAtDay) CHECK(r.ctx == mhp::kCtxBeach);          // (a bikini only on the beach by day)
         if (o.at == mhp::kAtBar) CHECK(r.ctx == mhp::kCtxBar);            // (a summer dress only at the bar)
         if (o.places) CHECK(r.ctx == mhp::kCtxTech);                      // (a job's uniform: only the worker's, as a technician's work clothes)
+    }
+    // (engine/beach_dress.h) every beach guest on his way home: out of the beach's rows, never in an outfit made for the day's sand
+    for (const mhp::Wear& r : w.rows) {
+        if (r.ctx != mhp::kCtxBeach) continue;
+        for (uint32_t h = 0; h < 2048; h += 13) {
+            const int k = mhp::pick_home_wear(w, cast, r.id, cast[size_t(r.id)].female, h);
+            INFO(names[size_t(r.id)]);
+            REQUIRE(k >= 0);
+            const mhp::Wear& o = w.rows[size_t(k)];
+            CHECK(o.ctx != mhp::kCtxBeach);
+            CHECK(cast[size_t(o.id)].female == cast[size_t(r.id)].female);
+            if (o.outfit > 0) CHECK(cast[size_t(o.id)].outfits.more[size_t(o.outfit) - 1].at != mhp::kAtDay);
+        }
     }
 }

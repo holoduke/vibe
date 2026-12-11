@@ -1617,7 +1617,9 @@ PersonLook people_look(uint32_t person, uint8_t dress) {
     // (WOMEN, 2026-11-29: chosen by a hash of their own - the draws below are what they were, so
     //  every man is who he was. 2026-11-30: more of them where people work at desks and in the
     //  station and the diner - half and more - and fewer under arms.)
-    const npc::Dress d = npc::Dress(dress);
+    const npc::Dress d = npc::Dress(dress & 7u);
+    // (a beach DAY guest - not the staff (bit 7), not the bar's (bit 3) - on his way home: the street's clothes; engine/beach_dress.h)
+    const bool homeward = (dress & kDressStreet) && d == npc::Dress::Beach && (((person - 1u) & 0x88u) == 0u);
     const uint32_t women_pc = d == npc::Dress::Office ? 58u : d == npc::Dress::Civilian ? 48u : d == npc::Dress::Soldier ? 18u : d == npc::Dress::Beach ? 50u : 28u;
     L.female = ((person * 2246822519u) >> 13) % 100u < women_pc;
     // (the beach bar's bartender is a woman: she has lines - assets/world/tideline.dialog, people/talk.cpp. Bits 7 + 3 of the look byte)
@@ -1671,6 +1673,7 @@ PersonLook people_look(uint32_t person, uint8_t dress) {
                                               { 0.70f, 0.66f, 0.30f }, { 0.20f, 0.42f, 0.24f }, { 0.78f, 0.44f, 0.50f }, { 0.30f, 0.40f, 0.70f } };
         static const glm::vec3 kTrunks[8] = { { 0.04f, 0.10f, 0.32f }, { 0.60f, 0.05f, 0.04f }, { 0.03f, 0.30f, 0.34f }, { 0.75f, 0.36f, 0.03f },
                                               { 0.03f, 0.03f, 0.035f }, { 0.10f, 0.34f, 0.12f }, { 0.55f, 0.50f, 0.36f }, { 0.36f, 0.08f, 0.30f } };
+        if (homeward) { L.outfit = r.chance(0.6f) ? 3 : 5; break; }      // (on the way home: as a civilian)
         L.outfit = r.chance(0.62f) ? kOutfitSwim : kOutfitSwimTee; top = kSummer[r.pick(8)]; bottom = kTrunks[r.pick(8)];
         break; }
     default: L.outfit = r.chance(0.6f) ? 3 : 5; break;
@@ -1726,7 +1729,9 @@ PersonLook people_look(uint32_t person, uint8_t dress) {
         case npc::Dress::Office: L.outfit = w.chance(0.68f) ? kOutfitBlouse : kOutfitJeans; break;
         case npc::Dress::Medic: L.outfit = kOutfitJeans; break;
         case npc::Dress::Worker: L.outfit = kOutfitJeans; break;
-        case npc::Dress::Beach: { const float o = w.uni(); L.outfit = o < 0.46f ? kOutfitBikini : o < 0.76f ? kOutfitSwimsuit : o < 0.90f ? kOutfitShorts : kOutfitBlouse; break; }      // (the beach: a bikini, a swimsuit, shorts and a T-shirt, a summer dress)
+        case npc::Dress::Beach: { const float o = w.uni();
+            if (homeward) { L.outfit = o < 0.45f ? kOutfitJeans : o < 0.72f ? kOutfitBlouse : kOutfitShorts; break; }      // (on the way home: as a civilian)
+            L.outfit = o < 0.46f ? kOutfitBikini : o < 0.76f ? kOutfitSwimsuit : o < 0.90f ? kOutfitShorts : kOutfitBlouse; break; }      // (the beach: a bikini, a swimsuit, shorts and a T-shirt, a summer dress)
         default:{ const float o = w.uni(); L.outfit = o < 0.45f ? kOutfitJeans : o < 0.72f ? kOutfitBlouse : kOutfitShorts; break; }
         }
         if (L.outfit == kOutfitBlouse) { L.row[3] = glm::vec4(kBlouse[w.pick(8)] * w.range(0.9f, 1.1f), 0.0f); L.row[4] = glm::vec4(kSkirt[w.pick(5)] * w.range(0.9f, 1.1f), 0.0f); }
@@ -1819,8 +1824,15 @@ PersonLook people_look(uint32_t person, uint8_t dress) {
             uint32_t hw = person * 0x27d4eb2fu; hw ^= hw >> 15; hw *= 0x85EBCA6Bu; hw ^= hw >> 13; hw *= 0xC2B2AE35u; hw ^= hw >> 16;
             wear = mhp::pick_wear(g_mh_wear, g_mh_cast, ctx, L.female, hw);
             if (wear >= 0) { k = g_mh_wear.rows[size_t(wear)].id; L.female = g_mh_cast[k].female; }
+            // (DRESSED FOR THE WAY HOME, engine/beach_dress.h: who she was on the sand, in her street row - or her bar row, or, with
+            //  neither, somebody of the street; the change is made only out of sight)
+            if (homeward && k >= 0) {
+                if (const int hm = mhp::pick_home_wear(g_mh_wear, g_mh_cast, k, L.female, hw); hm >= 0) {
+                    wear = hm; k = g_mh_wear.rows[size_t(hm)].id; L.female = g_mh_cast[k].female;
+                }
+            }
         }
-        L.ctx = uint8_t(ctx);
+        L.ctx = uint8_t(wear >= 0 ? g_mh_wear.rows[size_t(wear)].ctx : ctx);
         // THE SOLDIERS (2026-12-08; docs/ARCHITECTURE.md "MetaHuman soldiers"): a soldier is one of the identities made for the
         // place "army" (fatigues, vest and helmet in the body file), the garrison - and with it most of the service station's
         // guests, npc_impl.h dressed() - the same people off duty ("offduty"). Always, whatever the mode above 0. Without
@@ -1872,7 +1884,7 @@ PersonLook people_look(uint32_t person, uint8_t dress) {
             const mhp::Outfits& fits = g_mh_cast[k].outfits;
             // (SCENES, 2026-12-09: the beach's guests by day - swimwear - and the bar's at night - a summer dress -: bit 3 of a guest's
             //  look byte, npc.cpp THE BEACH)
-            const uint32_t scene = d == npc::Dress::Beach && !staff ? ((lk & 0x08u) ? mhp::kAtBar : mhp::kAtDay) : 0u;
+            const uint32_t scene = d == npc::Dress::Beach && !staff && !homeward ? ((lk & 0x08u) ? mhp::kAtBar : mhp::kAtDay) : 0u;
             int oi = mhp::pick_outfit(fits, ((person * 0x85EBCA6Bu) ^ (uint32_t(k) * 0xC2B2AE35u)) >> 9, scene);
             if (wear >= 0) oi = g_mh_wear.rows[size_t(wear)].outfit;      // (THE DRESS RULES: the row's)
             if (job_outfit > 0) oi = job_outfit;
@@ -1882,7 +1894,7 @@ PersonLook people_look(uint32_t person, uint8_t dress) {
             L.mh_fit = int8_t(oi);
             // (for the self-check, people_check: a context the table rules, drawn as a pair the table has not got - a forced identity or
             //  outfit, a job's uniform is no fault of the table's)
-            L.off_rule = ctx && !job && !mhp::wear_allows(g_mh_wear, ctx, k, oi);
+            L.off_rule = L.ctx && !job && !mhp::wear_allows(g_mh_wear, L.ctx, k, oi);
             L.gear = 0;
             L.hair = true;
             // (on the player's ruler, an adult: engine/mh_people.h drawn_scale - was eye / 1.73, 7.5 % bigger than the player)

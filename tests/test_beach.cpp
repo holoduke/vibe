@@ -10,6 +10,7 @@
 #include <string>
 
 #include "engine/beach.h"
+#include "engine/beach_dress.h"
 #include "engine/beach_party.h"
 #include "engine/residential.h"
 #include "npc/beach_cars.h"
@@ -550,4 +551,46 @@ TEST_CASE("the beach bar's crowd: it builds after sunset, peaks at half past nin
     dancing = 0; dj = 0;
     for (const npc::View& v : w.state()) if (!v.hidden && v.kind == npc::Kind::Person && v.pose == npc::Pose::Stand) { dancing += v.style == 13; dj += v.style == 14; }
     CHECK(dancing == 0); CHECK(dj == 0);
+}
+
+TEST_CASE("a beach guest on the way home: street clothes off the sand or after dusk, changed only out of sight, never back and forth", "[beach][dress]") {
+    // (2026-12-11, agent "dress": engine/beach_dress.h - she walked home on the boardwalk after nine at night in her bikini)
+    namespace bw = beachdress;
+    const float sx = (beach::kSandBox[0] + beach::kSandBox[2]) * 0.5f, sz = (beach::kSandBox[1] + beach::kSandBox[3]) * 0.5f;     // (the sand's middle)
+    const float ox = beach::kSandBox[0] - 30.0f;                                                                                    // (the bluff's top, the way home)
+    auto hold = [](bw::State& s, float x, float z, float h, bool unseen, float secs) { bool r = s.street; for (float t = 0.0f; t < secs; t += 0.1f) r = bw::step(s, x, z, h, unseen, 0.1f); return r; };
+    // first seen: dressed for where and when he is
+    bw::State s;
+    bw::start(s, sx, sz, 14.0f); CHECK_FALSE(s.street);
+    bw::start(s, ox, sz, 14.0f); CHECK(s.street);
+    bw::start(s, sx, sz, 21.5f); CHECK(s.street);              // (on the sand at night)
+    // by day on the sand: beachwear, whatever the eye
+    bw::start(s, sx, sz, 14.0f);
+    CHECK_FALSE(hold(s, sx, sz, 14.0f, true, 60.0f));
+    // she walks off the sand onto the boardwalk in plain sight, near: no change while seen ...
+    CHECK_FALSE(hold(s, ox, sz, 14.0f, false, 120.0f));
+    // ... the moment she is out of sight (or beyond kFar - the caller's) she changes
+    CHECK(hold(s, ox, sz, 14.0f, true, 2.0f));
+    // the line along the edge: a step back onto the rim of the sand changes nothing (two lines) ...
+    CHECK(hold(s, beach::kSandBox[0] + 1.0f, sz, 14.0f, true, 60.0f));
+    // ... and walking well back onto the sand by day: beachwear again, but not before the hold since the last change
+    bw::State t; bw::start(t, ox, sz, 14.0f);
+    CHECK(hold(t, sx, sz, 14.0f, true, bw::kHold * 0.5f));     // (changed a moment ago: holds)
+    CHECK_FALSE(hold(t, sx, sz, 14.0f, true, bw::kHold));      // (then back in beachwear on the sand)
+    // after dusk on the sand: street clothes once unseen, and they stay on through the night wherever she walks
+    bw::State n; bw::start(n, sx, sz, 19.0f);
+    CHECK_FALSE(hold(n, sx, sz, 19.9f, true, 60.0f));
+    CHECK(hold(n, sx, sz, 20.5f, true, 2.0f));
+    CHECK(hold(n, sx, sz, 21.0f, true, 600.0f));
+    CHECK(hold(n, ox, sz, 21.0f, true, 600.0f));
+    // NO BACK AND FORTH: a wish that flips faster than kSettle, or while seen, never changes her
+    bw::State f; bw::start(f, sx, sz, 14.0f);
+    int changes = 0; bool was = f.street;
+    for (int i = 0; i < 2000; ++i) {
+        const float x = (i / 7) % 2 ? ox : sx;                  // (on and off the sand every 0.7 s)
+        bw::step(f, x, sz, 14.0f, (i % 3) != 0, 0.1f);
+        changes += f.street != was; was = f.street;
+    }
+    CHECK(changes <= 2000 * 0.1f / bw::kHold + 1);
+    CHECK(bw::dark(23.0f)); CHECK(bw::dark(3.0f)); CHECK_FALSE(bw::dark(12.0f));
 }

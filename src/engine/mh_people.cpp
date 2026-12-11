@@ -355,6 +355,23 @@ int pick_wear(const Wardrobe& w, std::span<const Rig> rigs, uint32_t ctx, bool f
     return -1;
 }
 
+int pick_home_wear(const Wardrobe& w, std::span<const Rig> rigs, int id, bool female, uint32_t h) {
+    for (const uint32_t ctx : { uint32_t(kCtxStreet), uint32_t(kCtxBar) }) {       // (his own rows: the street's, then the bar's)
+        uint32_t total = 0;
+        for (const Wear& r : w.rows) if (r.ctx == ctx && r.id == id) total += uint32_t(r.weight * 64.0f + 0.5f);
+        if (!total) continue;
+        uint32_t x = h % total;
+        for (size_t i = 0; i < w.rows.size(); ++i) {
+            const Wear& r = w.rows[i];
+            if (r.ctx != ctx || r.id != id) continue;
+            const uint32_t s = uint32_t(r.weight * 64.0f + 0.5f);
+            if (x < s) return int(i);
+            x -= s;
+        }
+    }
+    return pick_wear(w, rigs, kCtxStreet, female, h);
+}
+
 bool wear_allows(const Wardrobe& w, uint32_t ctx, int id, int outfit) {
     if (!(w.ruled & ctx)) return true;
     for (const Wear& r : w.rows) if (r.ctx == ctx && r.id == id && r.outfit == outfit) return true;

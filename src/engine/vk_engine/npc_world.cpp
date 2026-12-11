@@ -73,8 +73,15 @@ namespace vibe { extern thread_local const glm::mat4* t_lying_log; }      // (VI
 #include "engine/vk_engine/state/beach_party.h"      // (the beach bar's evening: the beat its dancers follow)
 #include "engine/bar_crowd.h"                         // (the bar's crowd: dance clips on the beat, groups that talk)
 #include "engine/vk_engine/state/talk.h"              // (the person talked to: people/talk.cpp)
+#include "engine/beach_dress.h"                       // (a beach guest's clothes on the way home)
 
 namespace vibe {
+
+static float g_npc_hours = 12.0f;                     // (the hour the NPC world was told last: npc_tick)
+// (DRESSED FOR THE WAY HOME, npc_pose: each beach day guest's state by view number, and the look byte it is for - -1 none)
+static beachdress::State g_bd_state[npc::kMaxViews];
+static int16_t g_bd_look[npc::kMaxViews];
+[[maybe_unused]] static const bool g_bd_init = [] { std::fill(std::begin(g_bd_look), std::end(g_bd_look), int16_t(-1)); return true; }();
 
 bool wanted_npc_aim(int view, glm::vec3& at);      // (people/wanted_world.cpp: an armed person who fires aims there)
 bool beach_sound_place(glm::vec3& p);                                                                    // (places/beach.cpp)
@@ -1452,6 +1459,7 @@ void VulkanEngine::npc_tick(float dt) {
     }
     npc_->set_fair_weather(npc_fair);            // (few come to the beach in the rain)
     npc_->set_time_of_day(npc_hours);            // (the commuters' day: npc/commute.h; the beach's: npc/beach_day.h)
+    g_npc_hours = npc_hours;                     // (and what the beach's guests wear on the way home: npc_pose, engine/beach_dress.h)
     { glm::vec3 sp(0.0f); const bool there = beach_sound_place(sp) && globe::current().home; const double ses = net_ && net_->role() != net::Role::Off && net_->clock_known() ? net_->session_ms() * 0.001 : -1.0;
       beach_music_tick(world_sound_.get(), there, sp, player_.eye_position(), npc_hours, npc_fair, ses, dt); beach_party_tick(dt); }      // (the bar's music: places/beach_music.cpp)
     if (static const bool lg_beach = std::getenv("VIBE_LOG_BEACH") != nullptr; lg_beach && frame_number_ % 120 == 0) {
@@ -1793,6 +1801,7 @@ void VulkanEngine::npc_tick(float dt) {
             if (w == "tech") return v.pose == npc::Pose::Work && v.style == 0 && v.car == npc::kNoCar && glm::distance(v.pos, launch_pad_) < 120.0f;
             if (w == "wait") return v.pose == npc::Pose::Stand && v.style == 0;          // (at a bus stop)
             if (w == "run") return v.pose == npc::Pose::Run;
+            if (w == "homeward") return v.kind == npc::Kind::Person && !v.hidden && v.pose == npc::Pose::Walk && v.id < npc::kMaxViews && g_bd_look[v.id] >= 0 && g_bd_state[v.id].street;      // (a beach day guest on the way home in street clothes: engine/beach_dress.h)
             if (w == "guard") return v.style == npc::kStyleGuard && npc::dress_of(v.look) == npc::Dress::Soldier && v.car == npc::kNoCar;      // (a guard at his post: ARMED GUARDS)
             if (w == "officer") return npc::is_police(v.look) && v.car == npc::kNoCar && v.pose != npc::Pose::Sit;      // (a police officer on foot)
             if (w == "armed") return npc::armed::armed_now(v);
@@ -2063,6 +2072,30 @@ void VulkanEngine::npc_pose(float dt) {
             if (id < npc::kMaxViews && life_now < bc_wave_until[id]) bc_wave[k] = bc_wave_seq[id];
         }
     }
+    // DRESSED FOR THE WAY HOME (2026-12-11, agent "dress"; engine/beach_dress.h): a beach DAY guest (look byte bits 7 and 3 clear)
+    // off the sand or after dusk wears the street's clothes - changed only while off screen or beyond 40 m, with two lines and a
+    // hold against back and forth. This machine's own decision from the person's place and the clock: nothing on the wire.
+    beachdress::State* const bd_state = g_bd_state; int16_t* const bd_look = g_bd_look;
+    static const bool kNoHomeDress = std::getenv("VIBE_NO_HOME_DRESS") != nullptr;      // VIBE_NO_HOME_DRESS=1: beach guests keep their beachwear everywhere (as before 2026-12-11)
+    static const bool kLogDress = std::getenv("VIBE_LOG_DRESS") != nullptr;            // VIBE_LOG_DRESS=1: a line when a beach guest changes, where and why
+    const bool bd_home = globe::current().home && !kNoHomeDress;
+    for (const npc::View& v : npc_views_) {
+        if (v.kind != npc::Kind::Person || v.id >= npc::kMaxViews) continue;
+        const bool day_guest = npc::dress_of(v.look) == npc::Dress::Beach && (v.look & 0x88u) == 0u;
+        if (!day_guest || !bd_home) { bd_look[v.id] = -1; continue; }
+        beachdress::State& s = bd_state[v.id];
+        if (bd_look[v.id] != int16_t(v.look)) { beachdress::start(s, v.pos.x, v.pos.z, g_npc_hours); bd_look[v.id] = int16_t(v.look); continue; }
+        const glm::vec3 c = v.pos + glm::vec3(0.0f, 0.9f, 0.0f);
+        const glm::vec4 cl = current_frame_view_.vp * glm::vec4(c, 1.0f);
+        const float m = 1.0f * std::abs(current_frame_view_.proj[0][0]);      // (a margin of about a metre round the person)
+        const bool on_screen = cl.w > 0.0f && std::abs(cl.x) <= cl.w + m && std::abs(cl.y) <= cl.w + m;
+        const bool unseen = v.hidden || !on_screen || glm::distance(v.pos, cam) > beachdress::kFar;
+        const bool was = s.street;
+        beachdress::step(s, v.pos.x, v.pos.z, g_npc_hours, unseen, dt);
+        if (kLogDress && s.street != was)
+            log::infof("[dress] guest %d -> %s at (%.0f, %.0f), %.2f h, %.0f m from the eye, %s", int(v.id), s.street ? "street clothes" : "beachwear",
+                       double(v.pos.x), double(v.pos.z), double(g_npc_hours), double(glm::distance(v.pos, cam)), on_screen ? "on screen" : "off screen");
+    }
     for (size_t k = 0; k < near_.size(); ++k) {
         if (body_of[k] < 0) continue;
         MpAvatar& a = npc_bodies_[size_t(body_of[k])];
@@ -2075,7 +2108,10 @@ void VulkanEngine::npc_pose(float dt) {
         // soldier of the base off duty, in civilian clothes, until 2026-12-10).
         a.person = ((uint32_t(v.id) + (v.kind == npc::Kind::Car ? 1000u : 0u)) << 8 | uint32_t(v.kind == npc::Kind::Car ? npc::driver_look(v.look, v.style) : v.look)) + 1u;
         a.dress = v.kind == npc::Kind::Person ? uint8_t(npc::dress_of(v.look)) : uint8_t((v.style & npc::kCarPolice) ? npc::Dress::Garrison : npc::Dress::Civilian);
+        if (v.kind == npc::Kind::Person && v.id < npc::kMaxViews && bd_look[v.id] >= 0 && bd_state[v.id].street) a.dress |= kDressStreet;      // (DRESSED FOR THE WAY HOME, above)
+        const uint8_t build_was = a.build;
         a.build = uint8_t(people_body_build(a.person, a.dress));       // (the body its pose is put on - and drawn with)
+        if (build_was != a.build && a.pose_rows.size()) a.fresh_pose = true;      // (another body - the way home's clothes can be another face: no blur from the last one)
         a.palette_prev = a.fresh_pose ? -1 : a.palette;
         a.palette = -1;
         if (!a.animator) { a.animator = std::make_unique<anim::CharacterAnimator>(anim_set_); apply_anim_tuning(a.animator->tuning); a.fresh_pose = true; }

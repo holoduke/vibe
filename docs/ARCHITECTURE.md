@@ -12551,6 +12551,23 @@ clothes, nobody at the hospital, a pad technician in a T-shirt - and people near
 - **Tests**: `[mhpeople]` the table's parse, pick and faults; the repo's `wear.txt` against `cast.txt` and every `.outfits`
   (no row names nobody, a bikini only on the beach, a dress only at the bar, both sexes in every context);
   `[npc][police]` a clerk is shop staff and nobody else is.
+- **DRESSED FOR THE WAY HOME** (2026-12-11, agent "dress"; `engine/beach_dress.h`, `mh_people.h pick_home_wear`,
+  `npc_world.cpp npc_pose` "DRESSED FOR THE WAY HOME", `state/people.h kDressStreet`). The owner: a beach day guest walked home
+  on the boardwalk after nine at night still in her bikini. CAUSE: a day guest's context was `beach` (look byte bits 7 and 3
+  clear) for as long as the agent lived - on the sand, on the stairway, on Shoreside's street, in her car, at night - so she
+  was one of the `beach` rows everywhere. NOW: a day guest off the sand (outside `beach::kSandBox` by 2 m; back on 3 m inside)
+  or anywhere after dusk (20:00 - 06:00, the NPC world's clock) is drawn from the `street` rows: her OWN street row(s) by the
+  weights; none: her own `bar` row (a summer dress, a shirt); none (tessa, celeste, asha, isaiah, trey, kelvin - one outfit,
+  beachwear): somebody of the street of her sex - another face. The MakeHuman fallback: the civilians' outfits. THE CHANGE IS
+  NEVER SEEN: made only while the person is off screen (her middle outside the view with a metre's margin), hidden in a car,
+  or beyond 40 m; the wish must hold 1.5 s and a change waits 30 s after the last (and after she is first seen) - no back
+  and forth. A person newly under a view's number is dressed for where he is at once. Each machine decides for itself from
+  the view's place and the clock: `a.dress | kDressStreet` (0x40) into `people_look` - NO protocol change; two machines may
+  change her at different moments (each out of its own sight). Not done: a change at a moment of cover in plain sight (the
+  stairway's top) - a guest watched within 40 m all the way home keeps her beachwear until she is out of sight; the bar's
+  evening guests are unchanged (already dressed). Hooks: `VIBE_NO_HOME_DRESS=1` (as before), `VIBE_LOG_DRESS=1` (a line per
+  change), `VIBE_NPC_CAM=homeward,...` (the eye with a day guest walking home in street clothes). Tests: `[beach][dress]` (the rule, the two lines, the hold, no flicker), `[mhpeople][dress]` (the pick; every beach
+  row of the repo's `wear.txt` goes home out of the beach's rows, same sex, never in an `at day` outfit).
 - **Not this work's** (the people's lighting, `people_light.glsl` / `deferred_lighting.frag`): hair two-toned by the sun - the
   strand lobes and the scattering term (`people_hair_multi`: colour^0.75 x 0.35, `people_hair_sun`) are added only on the sun's
   side of the head, the shaded side has the plain colour in the place's light: mid-brown hair (0.075 / 0.032 / 0.007) reads
