@@ -129,6 +129,39 @@ void update_player(Player& p, const PlayerInput& in,
     const glm::vec2 axis = in.move_axis();
     glm::vec3 wish = fwd_h * axis.y + right_h * axis.x;
 
+    // A VAULT begins (game/vault.h): on the ground, running at a waist-high box with the sprint key held or jump pressed,
+    // pushing that way (not crouched). VIBE_NO_VAULT=1: never (a box is jumped as before).
+    {
+        static const bool kNoVault = std::getenv("VIBE_NO_VAULT") != nullptr;      // VIBE_NO_VAULT=1: the player never vaults over a low box (game/vault.h; jumping it as before)
+        const bool jp = in.jump && !p.jump_edge;
+        const glm::vec2 vh(p.velocity.x, p.velocity.z), wh(wish.x, wish.z);
+        const bool pushing = glm::length(wh) > 0.1f && glm::length(vh) > 1.0f && glm::dot(glm::normalize(wh), glm::normalize(vh)) > 0.7f;
+        VaultPlan plan;
+        if (!kNoVault && p.on_ground && !in.crawl && pushing && (in.sprint || jp) &&
+            find_vault(p.position, Player::kHalfExtents.y, p.velocity, world_aabbs, plan)) {
+            plan.seq = p.vault.seq + 1;
+            p.vault = plan;
+        }
+    }
+
+    // A VAULT under way (game/vault.h): the body on its path; at its end on the ground, running on at its pace.
+    if (p.vault.active) {
+        p.vault.t += dt;
+        const glm::vec3 c = vault_center(p.vault, p.vault.t);
+        p.velocity = (c - p.position) / std::max(dt, 1e-4f);
+        p.position = c;
+        p.on_ground = false;
+        if (p.vault.t >= p.vault.duration()) {
+            p.vault.active = false;
+            p.velocity = glm::vec3(p.vault.dir.x, 0.0f, p.vault.dir.y) * p.vault.speed;
+            p.on_ground = true;
+        }
+        p.jump_edge = in.jump;
+        p.air_jumps_left = Player::kAirJumps;
+        return;
+    }
+
+
     float wish_len_sq = glm::dot(wish, wish);
     glm::vec3 wishdir(0.0f);
     float wishspeed = 0.0f;

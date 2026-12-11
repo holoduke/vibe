@@ -3,6 +3,7 @@
 #include "game/collision.h"
 #include "game/level.h"
 #include "game/physics.h"
+#include "game/vault.h"
 
 #include <glm/vec2.hpp>
 #include <glm/vec3.hpp>
@@ -74,6 +75,8 @@ struct Player {
     int  air_jumps_left = 0;
     bool jump_edge      = false;
     static constexpr int kAirJumps = 1;        // 1 = double-jump total
+    // A vault over a low box (game/vault.h): while active the body follows its path (collision off, checked clear).
+    VaultPlan vault;
 
     // 0.6 m wide, 1.8 m tall — narrower than the previous 0.8 m so the player
     // can fit between closer obstacles (settled boxes, lantern posts, etc.).

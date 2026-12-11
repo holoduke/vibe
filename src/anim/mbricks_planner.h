@@ -31,7 +31,7 @@
 #include <thread>
 #include <vector>
 
-namespace vibe::anim { struct AnimationSet; }
+namespace vibe::anim { struct AnimationSet; class IAnimationRuntime; }
 
 namespace vibe::anim::mbricks {
 
@@ -40,6 +40,27 @@ struct Seat {                    // the player's seat as a target (the engine's 
     int kind = 0;
     glm::vec3 pos{0.0f};         // world: the seat's point
     float yaw = 0.0f;            // the way the sitter faces (game yaw)
+};
+
+// The body off the ground (a jump, a fall - not a vault): where and how it will land, so the landing's motion is asked for
+// before the feet touch down (docs/animation/motionbricks.md section 6c).
+struct Air {
+    bool active = false;
+    float time_to_contact = 1e9f;        // s, by the controller's gravity
+    glm::vec3 land_at{0.0f};             // world: the feet where they touch down
+    glm::vec3 land_velocity{0.0f};       // world, m/s at touchdown (y < 0)
+};
+
+// A vault under way (game/vault.h VaultPlan, in the body's feet instead of its centre).
+struct VaultIn {
+    bool active = false;
+    int seq = 0;
+    glm::vec3 feet0{0.0f};               // world: the feet when it began
+    glm::vec2 dir{0.0f, -1.0f};          // the way (x, z), unit
+    float near_d = 0.0f, far_d = 0.0f;   // the box's faces along the way from feet0 (m)
+    float top = 0.0f;                    // its top over feet0.y
+    float speed = 4.0f;                  // m/s along the way
+    float t = 0.0f;                      // seconds since it began
 };
 
 struct PlannerInput {
@@ -52,6 +73,12 @@ struct PlannerInput {
     bool allowed = false;                // on foot, on the ground, the model's body (else: the matcher)
     bool teleported = false;
     Seat seat;
+    Air air;
+    VaultIn vault;                       // (allowed is true during a vault: the model has the body over the box)
+    // The ground under a target (stairs, slopes): world height at (x, z), at most `reach_up` over the body's feet (a wall
+    // higher than that is not a floor). nullptr: the targets stand on the body's own ground.
+    float (*ground)(void* user, float x, float z, float reach_up) = nullptr;
+    void* ground_user = nullptr;
 };
 
 struct PlannerStats {
@@ -62,20 +89,25 @@ struct PlannerStats {
     float margin = 0.0f;                 // seconds of motion buffered past "now" (< 0: dry)
     int   calls = 0, late = 0;           // generations done; times the buffer ran dry while wanted
     int   handovers = 0;                 // sharp changes of the wish handed to the matcher for a moment
+    int   vaults = 0, landings = 0;      // vaults and landings asked of the model
+    bool  targets_extra = false;         // the vault / landing target clips loaded (assets/character/mbricks_targets.qanim)
     float last_ms = 0.0f, mean_ms = 0.0f, max_ms = 0.0f;   // worker: time of a call
     float load_ms = 0.0f, warm_ms = 0.0f;
     float tick_us = 0.0f;                // frame thread: this tick
     size_t windows = 0, windows_crouch = 0;   // target windows cut from the clips (of them crouched)
+    int   windows_arms_out = 0;          // windows left out for an arm lifted over kMaxArmLift
+    int   arm_guarded = 0;               // frames x arms the arm guard turned down (tick)
 };
 
 class Planner {
 public:
     using GenerateFn = std::function<bool(std::span<const Transform> ctx, std::span<const Transform> tgt, uint32_t token_mask,
                                           std::vector<Transform>& out, std::vector<glm::vec4>& contacts)>;
-    // The game: the model from `model_dir` on the worker, `threads` for GGML.
-    Planner(const AnimationSet& set, std::string model_dir, unsigned threads);
+    // The game: the model from `model_dir` on the worker, `threads` for GGML. `targets`: the cooked clips the vault and
+    // landing targets are cut from (empty or missing: no vault or landing of the model's - the matcher's air pose).
+    Planner(const AnimationSet& set, std::string model_dir, unsigned threads, std::string targets = {});
     // Tests: a stand-in generator; synchronous = no worker (the call is made inside tick()).
-    Planner(const AnimationSet& set, GenerateFn gen, bool synchronous);
+    Planner(const AnimationSet& set, GenerateFn gen, bool synchronous, std::string targets = {});
     ~Planner();
     Planner(const Planner&) = delete;
     Planner& operator=(const Planner&) = delete;
@@ -89,7 +121,7 @@ public:
 
 private:
     struct Frame { std::array<Transform, kJoints> l; glm::vec4 c{0.0f}; };
-    struct Window { std::array<std::array<Transform, kJoints>, 4> f; glm::vec2 v{0.0f}; float yaw = 0.0f; bool crouch = false, idle = false; int seat = -1; };
+    struct Window { std::array<std::array<Transform, kJoints>, 4> f; glm::vec2 v{0.0f}; float yaw = 0.0f; bool crouch = false, idle = false; int seat = -1; int clip = -1; float at = 0.0f; };
     struct Job { std::vector<Transform> ctx, tgt; double t_start = 0.0; int seq = 0; uint32_t tokens = 0x7FFu; };   // (tokens: the lengths allowed, bit k = 6 + k tokens of 4 frames)
     struct Result { std::vector<Transform> out; std::vector<glm::vec4> con; double t_start = 0.0; bool ok = false; float ms = 0.0f; int seq = 0; };
 
@@ -102,9 +134,30 @@ private:
     const Window* pick(glm::vec2 v_local, bool crouch, int seat) const;
     void place(const Window& w, glm::vec3 at, float yaw, float ground, std::vector<Transform>& tgt) const;
     void request(const PlannerInput& in, std::span<const glm::mat4> shown_model);
+    // the context: the buffer's last 4 frames (from_end), the buffer about `want`, else the pose on screen (cold)
+    bool context(Job& j, const PlannerInput& in, std::span<const glm::mat4> shown_model, double want, bool from_end) const;   // (true: from the buffer)
+    void submit(Job&& j);
+    float ground_at(const PlannerInput& in, glm::vec3 at) const;     // (planner world)
+    bool prepare_targets(std::string* why);
+    void request_landing(const PlannerInput& in, std::span<const glm::mat4> shown_model);
+    void request_vault_key(const PlannerInput& in, std::span<const glm::mat4> shown_model);
 
     const AnimationSet& set_;
-    std::string dir_;
+    std::string dir_, targets_path_;
+    // the vault's and the landing's targets (cut from the targets clips; empty: none)
+    std::unique_ptr<IAnimationRuntime> trt_;
+    bool have_vault_ = false, have_land_ = false;
+    Window vault_cross_, vault_land_, land_hard_;
+    float vault_clear_ = 1.0f;                      // the clip's obstacle: its lowest foot over the floor at the crossing (m, joint height)
+    // a vault: 0 none, 1 the crossing key to ask for, 2 the landing key, (done: 0)
+    int vault_stage_ = 0, vault_seen_ = 0;
+    VaultIn vault_;
+    double vault_t0_ = 0.0;
+    bool land_req_ = false;                         // the landing asked for this flight
+    double land_until_ = -1e9;                      // the landing's motion lasts until about here (the hips left free)
+    float last_ground_ = 0.0f;                      // the ground the last target stood on (planner world): the next one at most kGroundStep from it
+    struct ArmGuard { int arm = -1, fore = -1; glm::vec3 bone{0.0f, -1.0f, 0.0f}; };     // (the upper arm joint, its child, the bone in the arm's frame)
+    ArmGuard arm_[2];
     unsigned threads_ = 1;
     GenerateFn gen_;
     bool sync_ = false;

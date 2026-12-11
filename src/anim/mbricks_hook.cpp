@@ -15,7 +15,11 @@ void CharacterAnimator::apply_base_override(const BaseOverride& o) {
         glm::quat q = o.local[j].r;
         if (glm::dot(q, pose_[j].r) < 0.0f) q = -q;
         pose_[j].r = glm::normalize(glm::slerp(pose_[j].r, q, w));
-        if (int(j) == hips) pose_[j].t = glm::mix(pose_[j].t, o.local[j].t, w);
+        if (int(j) == hips) {
+            glm::vec3 t = o.local[j].t;
+            t.y = std::clamp(t.y, pose_[j].t.y - o.hips_below, pose_[j].t.y + o.hips_above);
+            pose_[j].t = glm::mix(pose_[j].t, t, w);
+        }
     }
     // (legs only - the player's own view, mbricks_player.cpp: the hips, the trunk, the head and the arms stay the matcher's, which
     //  keep the chest under the camera; turning in place and the crouch's depth then stay the matcher's too)

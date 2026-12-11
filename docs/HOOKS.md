@@ -6,7 +6,7 @@ reads (tests, measurements, opt-outs): `VIBE_X=1 build/vibe.exe`, or `VAR=val` a
 file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of them (search the name there).
 `tests/test_hooks.cpp` fails while this table and the code name different hooks.
 
-1188 hooks.
+1191 hooks.
 
 | Hook | Read in (`src/`) | What the code says | Told in `ARCHITECTURE.md` under |
 |---|---|---|---|
@@ -272,6 +272,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_LOG_LYING` | `engine/vk_engine/npc_world.cpp` | VIBE_LOG_LYING=1: who lies on a sunbed or a towel near the eye, every 300 frames - the elbows and wrists after each step of the drawn pose, in the bed's fram... | People: the plate at the neck, flickering skin, lying down (2026-12-06, night) |
 | `VIBE_LOG_MAP` | `engine/vk_engine/ui/ui_map.cpp` | VIBE_LOG_MAP=1: the map's bakes (how long, how large) and what it gathered from the world | The map: a minimap and the full map on M (2026-12-07) |
 | `VIBE_LOG_MBRICKS` | `engine/vk_engine/player/mbricks_player.cpp` | VIBE_LOG_MBRICKS=1: once a second what the player's MotionBricks does (state, weight, buffered seconds, call times, frame-thread cost) | `src/engine/vk_engine/` by topic |
+| `VIBE_LOG_MBRICKS_HIPS` | `engine/vk_engine/player/mbricks_player.cpp` | VIBE_LOG_MBRICKS_HIPS=<file>: every frame the time, the wish, the drawn body's hips (world) and MotionBricks' weight and hand-overs, for the response times | `src/engine/vk_engine/` by topic |
 | `VIBE_LOG_MEDIC` | `engine/vk_engine/people/medic_world.cpp` | VIBE_LOG_MEDIC / VIBE_LOG_ROADFIT: every line end and what it joins, and the check that every edge lies on asphalt | The hospital and the ambulances (2026-12-01) |
 | `VIBE_LOG_MEM` | `engine/vk_engine.cpp`, `engine/vk_engine/places/world.cpp` | VIBE_LOG_MEM=<n>, n >= 30: every n frames instead. | First start: shaders compile while you play |
 | `VIBE_LOG_MESH_COOK` | `game/level.cpp` |  | Start-up: the timeline and what was done about it (2026-12-04) |
@@ -678,6 +679,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_NO_TUFTS_GPU` | `engine/vk_engine/nature/plant_gpu.cpp` |  | Levels of detail and shader builds |
 | `VIBE_NO_TUMBLE` | `engine/vk_engine/water/water_spray.cpp`, `engine/vk_engine/water/water_wet.cpp` |  | The local shallow-water solver, its foam particles, spray (2026-11-26, evening) |
 | `VIBE_NO_TYRE_SQUEAL` | `engine/vk_engine/jeep.cpp` |  | Cars, 2026-11-27: burnout, speed in the view, the seat view, the chase view in a roll, handling, NPC cars on the ground, snow, head lights by day |
+| `VIBE_NO_VAULT` | `game/player.cpp` | VIBE_NO_VAULT=1: the player never vaults over a low box (game/vault.h; jumping it as before) | `src/engine/vk_engine/` by topic |
 | `VIBE_NO_VOICE` | `engine/vk_engine/people/talk.cpp` | VIBE_NO_VOICE=1: a talk's recorded lines are not played (the mouth follows the text, as before the voices) | Talking to people (2026-12-07) |
 | `VIBE_NO_VSPACE` | `engine/vk_engine/people/vehicle_space_world.cpp` |  | One space for every vehicle: no vehicle passes through another (2026-12-01) |
 | `VIBE_NO_VTEX` | `engine/tex_pack.cpp` |  | A release ships packed assets (2026-12-01) |
@@ -1030,6 +1032,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_TEST_LSD` | `engine/vk_engine/terrain/ground_fx.cpp` | .w: VIBE_TEST_LSD=1 shows what the capture covers, magenta, at every distance | The ground and the objects on it: paste, far colour, decals, debris (2026-11-26) |
 | `VIBE_TEST_MAP` | `engine/vk_engine/ui/ui_map.cpp` | VIBE_TEST_MAP=<metres a pixel>[,x,z]: the full map open at frame 5 (at x, z; else where the player is) | The HUD's look (2026-12-07) |
 | `VIBE_TEST_MBRICKS` | `engine/vk_engine/player/mbricks_player.cpp` | VIBE_TEST_MBRICKS=<frame>: the scripted walk / turn / stop / turn on the spot / sit, passes alternating motion matching and MotionBricks (player/mbricks_play... | `src/engine/vk_engine/` by topic |
+| `VIBE_TEST_MBRICKS2` | `engine/vk_engine/game_loop_test.cpp`, `engine/vk_engine/player/mbricks_player.cpp` | VIBE_TEST_RACE=run/quick/results/wreck/armed: a race at the dirt track run by hooks (places/race_game.cpp); the camera's hold is off with it (and off with VI... | `src/engine/vk_engine/` by topic |
 | `VIBE_TEST_MEDIC` | `engine/vk_engine/people/medic_world.cpp` |  | The hospital and the ambulances (2026-12-01) |
 | `VIBE_TEST_MENU` | `engine/vk_engine/ui/ui_menu.cpp`, `engine/vk_engine/core/settings.cpp`, `engine/vk_engine/ui/ui_pause.cpp` | Test hook: VIBE_TEST_MENU=controls opens the pause menu on this tab (captures). | Working on it |
 | `VIBE_TEST_MIRAGE` | `engine/vk_engine/render/lens_fx.cpp` |  | Atmosphere, fog and camera weather after the reference game (2026-11-26) |

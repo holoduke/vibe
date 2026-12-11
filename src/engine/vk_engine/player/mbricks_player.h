@@ -21,6 +21,11 @@ struct Want {
     bool body_ok = false;        // a body the model is for (player_mh 1 or 2)
     bool on_foot = false;        // on foot and on the ground, nothing else holding the body
     anim::mbricks::Seat seat;    // the player's seat (PlayerSeat), if any
+    bool vaulting = false;       // a vault under way (game/vault.h): the model has the body over the box (`vault`)
+    anim::mbricks::VaultIn vault;
+    anim::mbricks::Air air;      // in the air (a jump, a fall): where it lands, for the landing's motion
+    float (*ground)(void*, float, float, float) = nullptr;    // the ground under a target (stairs, slopes): PlannerInput::ground
+    void* ground_user = nullptr;
 };
 
 const anim::BaseOverride* tick(const anim::AnimationSet& set, const anim::CharacterAnimationInput& in,
@@ -28,6 +33,8 @@ const anim::BaseOverride* tick(const anim::AnimationSet& set, const anim::Charac
 
 // VIBE_TEST_MBRICKS: the scripted keys, view and seat (tps.cpp calls it with the frame's input); false = no script
 bool test_keys(InputFrame& in, float& yaw, float& pitch, uint64_t frame);
+// VIBE_TEST_MBRICKS2=<f>,mall: the frame the script puts the player at the beach stairway (pos: his centre, yaw)
+bool test_teleport(uint64_t frame, glm::vec3& pos, float& yaw);
 // the scripted seat, and whether this pass is "before" (motion matching alone)
 bool test_seat(anim::mbricks::Seat& seat, glm::vec3 feet, float yaw, uint64_t frame);
 bool test_before(uint64_t frame);
@@ -35,5 +42,8 @@ bool test_before(uint64_t frame);
 // Whether MotionBricks has the local player's approach and sitting down on this seat (a chair or a stool, before he is down):
 // then player/seat_body.cpp plays no "sit_down" clip. Only once the model is loaded and warm.
 bool drives_seat(const PlayerSeat& s, bool body_ok);
+
+// After the pose (VIBE_LOG_MBRICKS_HIPS): the drawn hips against the wish, every frame.
+void after_pose(const anim::AnimationSet& set, const anim::CharacterAnimator& shown, const glm::mat4& body_model, glm::vec3 wish, uint64_t frame);
 
 }  // namespace vibe::mbricks_player

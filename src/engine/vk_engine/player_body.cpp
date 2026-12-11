@@ -32,6 +32,7 @@
 #include "anim/speak_body.h"
 #include "engine/talk_calm.h"
 #include "engine/people_caps.h"
+#include "anim/airborne.h"
 #include "engine/vk_engine/player/mbricks_player.h"
 #include "engine/vk_engine/player/seat_body.h"
 #include "engine/vk_engine/state/player_seat.h"
@@ -738,6 +739,37 @@ void VulkanEngine::update_player_body(float dt) {
             mw.on_foot = in.grounded && !in.swimming && !in.seated && in.action_clip < 0 && !entering && !lying && in.dying <= 0.0f && !fly_mode_ && !hooked;
             if (pseat.active) { mw.seat.active = true; mw.seat.kind = pseat.kind; mw.seat.pos = pseat.seat_pos; mw.seat.yaw = pseat.seat_yaw; mw.seat.leaving = pseat.leaving; }
             else if (!mbricks_player::test_seat(mw.seat, feet, yaw, frame_number_)) mw.seat = {};      // (the VIBE_TEST_MBRICKS script's own seat)
+            // a vault (game/vault.h; its path is the body's centre - the drawn feet stand where the path put them less its lift)
+            const game::VaultPlan& vp = player_.vault;
+            mw.vaulting = vp.active && !in.swimming && !in.seated && !entering && !lying && in.dying <= 0.0f && !fly_mode_ && !hooked;
+            if (mw.vaulting) {
+                const glm::vec3 moved = game::vault_center(vp, vp.t) - vp.from;
+                mw.vault = anim::mbricks::VaultIn{ true, vp.seq, feet - moved, vp.dir, vp.near_d, vp.far_d, vp.top, vp.speed, vp.t };
+            }
+            // in the air (a jump, a fall): where and how fast it will land (the ground there, by the controller's gravity)
+            if (!in.grounded && !in.swimming && !vp.active && !in.seated && !entering && !fly_mode_ && !hooked) {
+                const float g = std::max(1.0f, game_.gravity), vy = player_.velocity.y;
+                float tc = anim::time_to_contact(feet.y - anim_ground_height(feet.x, feet.z, feet.y), vy, g);
+                if (tc < 5.0f) {
+                    glm::vec3 at = feet + glm::vec3(player_.velocity.x, 0.0f, player_.velocity.z) * tc;
+                    const float ga = anim_ground_height(at.x, at.z, feet.y);
+                    tc = anim::time_to_contact(feet.y - ga, vy, g);          // (once more, with the ground where it lands)
+                    if (tc < 5.0f) {
+                        at = feet + glm::vec3(player_.velocity.x, 0.0f, player_.velocity.z) * tc;
+                        at.y = ga;
+                        mw.air = anim::mbricks::Air{ true, tc, at, glm::vec3(player_.velocity.x, vy - g * tc, player_.velocity.z) };
+                    }
+                }
+            }
+            // the ground under a target (stairs, slopes): what a foot there stands on, up to reach_up over the feet
+            struct GroundAt { const VulkanEngine* e; float feet_y; };
+            static GroundAt ga_user;
+            ga_user = GroundAt{ this, feet.y };
+            mw.ground = [](void* u, float x, float z, float reach_up) {
+                const GroundAt* p = static_cast<const GroundAt*>(u);
+                return p->e->anim_ground_height(x, z, p->feet_y + reach_up - 0.6f);      // (it takes a box up to 0.6 m over feet_y as a floor)
+            };
+            mw.ground_user = &ga_user;
             in.base_override = mbricks_player::tick(anim_set_, in, *body_animator_, body_model_, mw, frame_number_);
         }
         PoseJob job{ body_animator_.get(), &in, S };
@@ -748,6 +780,7 @@ void VulkanEngine::update_player_body(float dt) {
         t_own_view = in.first_person && !in.seated;
         t_player_body = true;
         pose_finish(*body_animator_, in, &body_palette_, nullptr, player_build_, &lw);
+        mbricks_player::after_pose(anim_set_, *body_animator_, body_model_, in.desired_velocity, frame_number_);      // (VIBE_LOG_MBRICKS_HIPS)
         t_player_body = false;
         t_own_view = false;
         sway_pending_ = nullptr;

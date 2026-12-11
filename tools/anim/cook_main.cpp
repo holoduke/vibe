@@ -11,6 +11,7 @@
 #include "anim/offline/bvh.h"
 #include "anim/offline/cook.h"
 #include "anim/offline/motion_build.h"
+#include "anim/runtime.h"
 #include "game/player.h"
 
 #include <cstdio>
@@ -72,7 +73,13 @@ int main(int argc, char** argv) {
     anim::AnimAsset asset;
     anim::offline::CookedClips cooked;
     const auto log = [](const std::string& s) { std::printf("%s\n", s.c_str()); };
-    if (!anim::offline::cook_style100(dir, skel, anim::offline::default_style100_sources(), rp, cp, asset, cooked, log, &why)) {
+    // ("-" as the 100STYLE dir: no capture set - a small asset of the other sets alone, e.g. MotionBricks' own target
+    //  clips, assets/character/mbricks_targets.qanim: docs/animation/motionbricks.md section 6c)
+    if (dir == "-") {
+        asset.skeleton = skel;
+        asset.runtime_format = anim::runtime_format_name();
+        if (!anim::offline::build_runtime_skeleton(skel, asset.skeleton_blob, &why)) { std::fprintf(stderr, "skeleton: %s\n", why.c_str()); return 1; }
+    } else if (!anim::offline::cook_style100(dir, skel, anim::offline::default_style100_sources(), rp, cp, asset, cooked, log, &why)) {
         std::fprintf(stderr, "cook failed: %s\n", why.c_str());
         return 1;
     }

@@ -160,6 +160,9 @@ void VulkanEngine::tps_keys(InputFrame& in) {
     // VIBE_TEST_TPS_WALK=<keys>[,<frame>]: from that frame on (default 120) the movement keys held -
     // any of f b l r (forward, back, left, right) - the view not turned (run without VIBE_TEST_HOLD).
     if (state_ == State::Playing) mbricks_player::test_keys(in, player_.yaw, player_.pitch, frame_number_);      // (VIBE_TEST_MBRICKS: player/mbricks_player.h)
+    if (glm::vec3 tp; state_ == State::Playing && mbricks_player::test_teleport(frame_number_, tp, player_.yaw)) {      // (VIBE_TEST_MBRICKS2=<f>,mall: on to the beach stairway)
+        player_.position = tp; player_.velocity = glm::vec3(0.0f); player_.on_ground = false; player_.vault = {};
+    }
     if (static const char* tw = std::getenv("VIBE_TEST_TPS_WALK"); tw && state_ == State::Playing) {
         static const int from = std::strchr(tw, ',') ? std::atoi(std::strchr(tw, ',') + 1) : 120;
         if (int(frame_number_) >= from)

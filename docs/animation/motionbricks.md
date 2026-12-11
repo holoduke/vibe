@@ -163,9 +163,7 @@ over in a blend whenever the model has nothing (`VIBE_NO_MBRICKS=1`: never the m
   change of pace) stay the model's (it re-plans within 0.2 s). The honest split: the model for steady locomotion in
   every direction, curves, starts and stops once settled, turning, crouching and the seats; the matcher for the first
   0.1 - 0.3 s of every sharp change, the air, water and everything else it had before.
-- **Not done (step 2)**: jumping - the model is not asked in the air (the matcher's flight and landing); vaulting (the game
-  has no vault action); stairs and slopes have no own targets (the targets stand on the body's ground; the feet's ground
-  fit does the rest).
+- **Step 2** (jumping, vaulting, stairs and slopes, the response in the game): section 6c.
 - **On a seat** (state/player_seat.h, the "sit" work's `PlayerSeat`; `src/engine/vk_engine/player/seat_body.{h,cpp}`, tests
   `[seatbody]`): the body side for the local player (player_body.cpp) and every remote player (net/multiplayer.cpp,
   `seat_from_net`), WITH OR WITHOUT the model - the NPC world's own seated paths. A chair or a bar stool: walking up is
@@ -178,7 +176,7 @@ over in a blend whenever the model has nothing (`VIBE_NO_MBRICKS=1`: never the m
   approach and the sitting down on a chair or a stool are the model's - its target is the seated pose ON the seat - and
   the seated loop and getting up the clips' (the switch is the animator's inertialised one). Lying is not the model's
   (no lying targets). Remote players: always the clips and the lying pose (they are on motion matching).
-- Vault: the game has no vault action - not done.
+- Vault: since step 2 (section 6c) the game has one, and the model has the body over the box.
 - Network: unchanged. Remote players see the player as before (motion matching from the replicated state); nothing
   replicated changed, no protocol bump.
 - Build: CMakeLists.txt "MotionBricks" (FetchContent, pins and the fix: `third_party/motionbricks_cpp/README.md`);
@@ -207,6 +205,102 @@ over in a blend whenever the model has nothing (`VIBE_NO_MBRICKS=1`: never the m
   obstacles or slopes (targets are placed on the body's ground; the feet's ground fit does the rest).
 - Tests `[mbricks]` (vibe_anim_tests): the table's shape, canonical -> model -> canonical gives the pose back in any
   body frame, the planner's blend in / fall back / back in / out with a stand-in model.
+
+## 6c. Step 2: jumping, vaulting, stairs and slopes, the response in the game (2026-12-11, agent "mbricks2")
+
+The owner: "the new motion system should also be for our walking animations: strafe, jump etc." Step 1 gave the model
+the player's walking; step 2 the rest of moving on foot. The model is used as released and as the repo uses it (target
+poses cut from clips, placed where the body must be); what it cannot do is said so.
+
+- **Jumping** (the game's jump: `game/player.cpp`, 8.5 m/s up, gravity 25: 1.45 m, 0.68 s in the air; a double jump).
+  The model has no air control and no physics: a call takes 45 - 250 ms in the game and writes 0.6 s at least, and the
+  take-off happens on the frame the key is pressed - so the TAKE-OFF and the FLIGHT stay the matcher's (its air pose is
+  scrubbed by the controller's vertical speed: anim/airborne.h - the physics-driven air pose). The LANDING is the
+  model's: `Planner::request_landing` asks for it 0.5 s before the predicted touchdown (player_body.cpp works out the
+  time to contact, the place and the speed there from the controller's velocity and gravity and the ground at that
+  place), with the pose on screen moved to the touchdown point and falling at the touchdown speed as the context, and a
+  target that READS THE FALL: under 10.5 m/s down (the game's own jump lands at 8.5; a drop under about 2.2 m) the run
+  or the stand as wished; from 10.5 m/s the deepest pose of a landing clip of our own (`land_hard`: knees bent, hands
+  low); from 14 m/s (about 4 m) a crouch. Faster than 3 m/s over the ground the landing runs on (the matcher's own rule).
+  Its motion begins at the touchdown, so the model has the body from the first frames on the ground (before: the matcher
+  for 50 - 250 ms after every landing while a cold call ran). The animator's landing dip by the impact comes on top.
+- **Vaulting**: the game had no vault. `game/vault.h` (pure, tests `[vault]`): running at a level box whose top is
+  0.60 - 1.20 m over the feet and that is under 1.5 m deep, standing on the ground, with the sprint key held or jump
+  pressed, the way over and beyond it clear, its near face 1.6 - 6.0 m ahead: the body goes over on a fixed path (on at
+  its pace, 2.5 - 6.8 m/s - slowed so that it reaches the box's middle no sooner than 0.85 s on; the feet rise over a
+  quarter of a second at least to the top + 8 cm while the body is over the box, come down as smoothly, the run goes on
+  at the same pace). The camera follows the path; collision is off while it lasts (checked clear when it began). A box
+  closer than 1.6 m is jumped as before. `VIBE_NO_VAULT=1`: never.
+  The MODEL gets the vault's targets, the repo's way for its vault (poses of a vault clip placed over the obstacle):
+  `Planner::request_vault_key` - (1) the clip's CROSSING pose (found in the clip: the frame its lower foot is highest - a
+  hand on the top, the legs swung over) over the box's middle at the moment the path is there, its hips raised or
+  lowered so that the clip's lower ankle is 0.35 m over the box's top (0.15 m let the in-between pass 1 - 16 cm into
+  the top, offline); (2) the clip's run-on pose 0.7 s later on the far side. Two chained calls (a call writes 0.6 - 1.9 s
+  - why the crossing is at least 0.85 s off). The call's length is chosen so its LAST 4 frames are the target (taken as
+  its end, the crossing pose came 0.1 - 0.2 s early and the feet went through the box). The clip: a text-to-motion take
+  of our own (HY-Motion, `speed_vault` seed 37 of `C:/Users/gillis/dev/hy-motion/vibe_prompts/vault2.txt`: "a person runs
+  forward, plants the right hand on a waist-high railing, swings both legs over it to the left side ... lands on the other
+  side and keeps running"; NVIDIA's sample vault clip may not be shipped; 12 takes of 6 wordings were made, most leapt or
+  climbed a wall of their own imagining - feet at 1.8 - 2.5 m). A generated take touches nothing: the right hand is near
+  the top while the legs pass but moves with the body - there is no hand plant to lock.
+- **The target clips' asset**: `assets/character/mbricks_targets.qanim` (60 KB: `vault` and `land_hard`, cooked onto the
+  canonical skeleton like every clip; tracked in git, so a release ships it). Cooked alone:
+  `vibe_animcook - assets/character/soldier_fp.qchar assets/character/mbricks_targets.qanim --actions C:/Users/gillis/dev/mocap/mbricks_targets`
+  ("-" for the 100STYLE dir: no capture set - new in cook_main.cpp; both are "played once" in clip_audit.cpp, no loop
+  seam), so the game's 39 MB set is not cooked again for two clips. The planner loads it on its worker with the model;
+  missing, there is no vault motion and no hard landing (one log line).
+- **Stairs and slopes**: a target stands on the ground under IT (`Planner::ground_at`: followed from the feet in steps of
+  0.3 m, each at most a riser of 0.45 m over or under the one before - terrain, a box, a tread - so a flight is climbed,
+  a wall is not a floor and a ledge is not walked off: offline the model dived head first off a 2.6 m ledge toward a
+  target on the ground below before that rule), BUT at most 0.35 m over or under the ground of the call's context
+  (`kGroundStep`; the second game run, on the beach stairway at a run: the target 1 s ahead was 2.3 m lower or higher and
+  the model DIVED down the flight and crawled up it, the body flat over the treads - it does not know stairs; fixed after
+  that run, checked offline only: a run up 40 treads leans the trunk 21 degrees on average (the matcher 8), 49 at the
+  95th percentile, no longer flat). On a long flight the model's own world then lags the body's height; the feet's ground fit
+  (on the model's contacts) puts each foot on its tread. The HIPS are held within 0.12 m under / 0.10 m over the
+  matcher's height while walking (`BaseOverride::hips_below/above`, the hook; free in a vault, a landing, crouched, on a
+  seat): on stairs the model's hips sank 0.3 - 0.4 m under the matcher's and its feet went 10 - 29 cm into the treads.
+- **Step 1's flaws**: (a) THE ARM LIFTING was the targets and the in-between: the generated runs and sprints (`hy_*`) pump
+  the upper arm 100 - 115 degrees from hanging; a window cut there put an arm at shoulder height into the target, and on a
+  strafe at the run (4 m/s sideways, faster than any side-step target, 2.2 m/s) the model's in-between swung both arms to
+  110 - 150 degrees, over the head. Now windows with an upper arm over 65 degrees are left out (100 of 3183) and the
+  model's output holds an upper arm at most 75 degrees from hanging outside a vault or a seat (the arm guard in `tick`,
+  turned down in its own swing plane). Offline: the strafe's highest hand over the shoulder 50 -> 22 cm, arm 150 -> 90
+  degrees in the final pose. (b) FOOT SLIDE: not changed by its own fix (see the table; the vault and the jump slide less
+  than the matcher, the stairs and the fall a little more). (c) SEATS in a real game run: below.
+- Offline numbers (`mb_sim2`, scratch: the game's controller, animator and planner with the real model, synchronous
+  calls; joint heights are ankles; videos `build/trshot/mbricks2_<vault|vault2|jump|fall|stairs>.mp4`, left motion
+  matching, right MotionBricks):
+
+  | scene | foot slide planted cm/s (matcher / model) | lowest ankle over the box cm | other |
+  |---|---|---|---|
+  | sprint at a 1.0 m wall, 0.4 m deep (vault) | 18.1 / 10.5 | +7.7 / +16.0 | |
+  | run + jump at a 0.7 m box, 0.8 m deep (vault) | 14.1 / 19.6 | +7.2 / +7.4 | |
+  | a standing and a running jump | 16.4 / 15.2 | | landings asked 0.49 s before touchdown, impact 8.6 m/s: the wish |
+  | walking off a 2.6 m ledge | 17.5 / 21.3 | | impact 11.4 m/s: the landing clip's deep pose; sink 1.2 / 0.5 cm |
+  | 12 treads up and down at a walk | 27.9 / 37.3 | into a tread at worst -21.5 / -23.5 | sink mean 1.6 / 1.8 cm; trunk lean mean 5.1 / 5.2 degrees |
+  | a run up 40 treads | 16.1 / 29.1 | -21.5 / -35.5 | trunk lean mean 8.3 / 20.7, p95 20.7 / 48.8 degrees |
+  | run, strafe right, backpedal | 22.3 / 19.3 | | hand over the shoulder at most -6 / +22 cm |
+
+- **In the game** (two runs, RTX 4080 + 16-thread Ryzen, other agents building at the same time; `VIBE_TEST_MBRICKS2=<f>,mall`
+  with `VIBE_LOG_MBRICKS_HIPS`; the test steps the game 1/60 s a frame while the PC drew 8 - 10 frames a second with a
+  picture every 3rd - 4th frame, so the matcher's answer is in frames as in play, but the model's calls look faster than
+  they are). Videos `build/trshot/mbricks2_game_<seat|moves_jumps|stairs_before_fix|no_vault>.mp4`.
+  - RESPONSE (wish to the drawn hips moving within 45 degrees of the new way, the hand-over to the matcher included):
+    start 0 - 33 ms, sudden strafe 100 ms (forward -> right) and 167 ms (right -> back, 90 degrees), backpedal (180
+    degrees) 183 ms, stop 67 - 133 ms (offline step 1: 0 / 100 / 100 / 133). Every sharp change was a hand-over (13 in
+    run 2); the model's weight came back within 0.2 - 0.3 s of game time.
+  - CALLS: 40 - 70 ms typical, mean 66 ms, the first few 130 - 460 ms; the frame thread 2 - 8 us, 30 - 55 us on a hand-over
+    frame; no buffer ran dry in run 1, 7 times in run 2 (all in the first seconds after the load, before the lead grew).
+  - A SEAT (`VIBE_TEST_SIT=<f>,chair`): a real bench on the shopping centre's plaza - walked up, turned and sat by the
+    model, the seated loop and getting up the clips'; reads right from behind (third person).
+  - JUMPS: a standing and a running jump on the plaza - the matcher's flight, the model's landing (2 landings asked for
+    0.49 s before touchdown, weight back to 1 within 0.2 s).
+  - STAIRS: run 2 showed the dive (above) - fixed after it, not run again (the two-runs rule).
+  - VAULT: NOT SEEN IN THE GAME. Run 2's sprint at the plaza's 0.75 m planter began 1.9 m from it (the script's earlier
+    moves were stopped by a bench), and the vault then also needed 2.5 m/s within 0.3 m: no vault, the body stopped at the
+    planter. Since then a vault begins only once the body runs at 2.5 m/s (not by raising a slow pace to it). The vault is
+    verified offline (unit tests `[vault]`, the videos) only.
 
 ## 7. AMD (the test PC's RX 9070 XT)
 

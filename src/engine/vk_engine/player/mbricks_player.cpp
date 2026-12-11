@@ -5,7 +5,10 @@
 #include "anim/skeleton_def.h"
 #include "engine/vk_engine/state/player_seat.h"
 
+#include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <cstring>
 #include <cstdlib>
 #include <memory>
 #include <string>
@@ -44,7 +47,64 @@ bool test_before(uint64_t frame) {
     return pass >= 0 && (pass % 2) == 0;
 }
 
+// VIBE_TEST_MBRICKS2=<frame>,<mall|beach> (step 2: docs/animation/motionbricks.md section 6c): from that frame the keys by the
+// clock. mall (stand on the shopping centre's plaza, x 1328.4 z 1686, facing -z): run, a sudden strafe right, a backpedal, a
+// stop, a start to the left (the response times: VIBE_LOG_MBRICKS_HIPS), a standing jump, a running jump, a sprint at the
+// 0.75 m planter 4.3 m ahead (a vault); at 14 s put at the beach stairway, and from 22.5 s as `beach`. beach (the top of the beach stairway, x 1966 z 2667, facing +x): down the flight
+// at a walk then a run, turned round, up at a run then a walk.
+namespace {
+constexpr float kBeachAt = 14.0f;      // (mall: at this second the jump to the beach stairway)
+struct Script2 { int from = -1; char scene = 0; };
+const Script2& script2() {
+    static const Script2 s = [] {
+        Script2 r;
+        if (const char* e = std::getenv("VIBE_TEST_MBRICKS2")) {      // VIBE_TEST_MBRICKS2=<frame>,<mall|beach>: step 2's scripted keys - mall: run / strafe / backpedal / stop / jumps / a sprint into a vault over the planter, then on to the beach stairway; beach: down and up the beach stairway (player/mbricks_player.cpp)
+            r.from = std::atoi(e);
+            const char* c = std::strchr(e, ',');
+            r.scene = c ? c[1] : 'm';
+        }
+        return r;
+    }();
+    return s;
+}
+}  // namespace
+
+bool test_teleport(uint64_t frame, glm::vec3& pos, float& yaw) {
+    const Script2& sc = script2();
+    if (sc.from < 0 || sc.scene != 'm' || int(frame) != sc.from + int(kBeachAt * 60.0f)) return false;
+    pos = glm::vec3(1966.0f, 49.6f, 2667.0f);      // (the head of the beach stairway, facing down it: +x)
+    yaw = 1.5707963f;
+    return true;
+}
+
 bool test_keys(InputFrame& in, float& yaw, float& pitch, uint64_t frame) {
+    if (const Script2& sc = script2(); sc.from >= 0) {
+        if (int(frame) < sc.from) return false;
+        const float s = float(int(frame) - sc.from) / 60.0f;
+        static float yaw0 = 1e9f;
+        if (yaw0 > 1e8f) yaw0 = yaw;
+        in.fwd = in.back = in.left = in.right = in.sprint = in.crawl = in.jump = false;
+        in.move_x = in.move_y = 0.0f;
+        pitch = -0.15f;
+        auto at = [&](float a, float b) { return s >= a && s < b; };
+        if (sc.scene == 'm' && s < kBeachAt) {
+            in.fwd = at(1.0f, 1.8f) || at(10.3f, 13.0f);
+            in.right = at(1.8f, 2.8f) || at(7.8f, 8.8f);
+            in.back = at(2.8f, 3.6f);
+            in.left = at(4.6f, 5.6f) || at(8.8f, 9.8f);
+            in.jump = at(6.6f, 6.7f) || at(8.2f, 8.3f);
+            in.sprint = at(10.3f, 13.0f);
+            yaw = yaw0;
+        } else {
+            const float b = sc.scene == 'm' ? s - kBeachAt - 8.5f : s;      // (after the jump to the beach: 8.5 s for it to stream in)
+            static float yaw_b = 1e9f;
+            if (yaw_b > 1e8f && (sc.scene != 'm' || s >= kBeachAt + 0.1f)) yaw_b = yaw;
+            in.move_y = (b >= 0.0f && (b < 8.0f || (b >= 24.0f && b < 30.0f))) ? 0.45f : 0.0f;      // (a walk, 1.8 m/s)
+            in.fwd = (b >= 8.0f && b < 16.0f) || (b >= 18.0f && b < 24.0f);                      // (the run, 4 m/s)
+            if (yaw_b < 1e8f) yaw = yaw_b + 3.14159265f * std::clamp(b - 16.5f, 0.0f, 1.0f);       // (turned round at the bottom)
+        }
+        return true;
+    }
     int pass = -1;
     const float s = pass_time(frame, pass);
     if (pass < 0) return false;
@@ -86,11 +146,11 @@ const anim::BaseOverride* tick(const anim::AnimationSet& set, const anim::Charac
     const bool kOff = mbricks_off();
     static const bool kLog = std::getenv("VIBE_LOG_MBRICKS") != nullptr;     // VIBE_LOG_MBRICKS=1: once a second what the player's MotionBricks does (state, weight, buffered seconds, call times, frame-thread cost)
     if (kOff || !set.ok()) return nullptr;
-    const bool allowed = want.body_ok && want.on_foot && !test_before(frame);
+    const bool allowed = want.body_ok && (want.on_foot || want.vaulting) && !test_before(frame);
     if (!planner && !allowed) return nullptr;                 // (made on first need, not at start-up)
     if (!planner) {
         const unsigned threads = anim::mbricks::Planner::default_threads();
-        planner = std::make_unique<anim::mbricks::Planner>(set, std::string("assets/mbricks"), threads);
+        planner = std::make_unique<anim::mbricks::Planner>(set, std::string("assets/mbricks"), threads, std::string("assets/character/mbricks_targets.qanim"));
         log::infof("[mbricks] the player's MotionBricks: loading assets/mbricks on its own worker, %u GGML threads", threads);
     }
     anim::mbricks::PlannerInput pi;
@@ -104,6 +164,10 @@ const anim::BaseOverride* tick(const anim::AnimationSet& set, const anim::Charac
     pi.allowed = allowed;
     pi.teleported = in.teleported;
     pi.seat = want.seat;
+    if (want.vaulting) pi.vault = want.vault;
+    if (want.body_ok && !test_before(frame)) pi.air = want.air;
+    pi.ground = want.ground;
+    pi.ground_user = want.ground_user;
     const anim::BaseOverride* o = planner->tick(pi, shown.model());
     // THE PLAYER'S OWN VIEW: the model's legs only. Its whole body put the trunk where the model has it - leaning, turning
     // with its steps, 0.3 m from the body's origin - and in first person the camera is at the eye: the first run showed
@@ -128,15 +192,35 @@ const anim::BaseOverride* tick(const anim::AnimationSet& set, const anim::Charac
     if (st.state != logged) {
         logged = st.state;
         if (st.state == anim::mbricks::PlannerStats::Ready)
-            log::infof("[mbricks] ready: model + %zu target windows in %.0f ms, warm-up call %.0f ms", st.windows, double(st.load_ms), double(st.warm_ms));
+            log::infof("[mbricks] ready: model + %zu target windows in %.0f ms, warm-up call %.0f ms; vault / landing targets %s", st.windows, double(st.load_ms), double(st.warm_ms), st.targets_extra ? "loaded" : "missing (the matcher's air pose, no vault motion)");
         else if (st.state == anim::mbricks::PlannerStats::Failed)
             log::infof("[mbricks] not available (%s): the player stays on motion matching", st.why.c_str());
     }
     if (kLog && frame % 60 == 0)
-        log::infof("[mbricks] w %.2f margin %.2f s, calls %d (late %d), call %.1f ms mean %.1f max %.1f, frame thread %.1f us, allowed %d",
+        log::infof("[mbricks] w %.2f margin %.2f s, calls %d (late %d), call %.1f ms mean %.1f max %.1f, frame thread %.1f us, allowed %d, handovers %d, vaults %d, landings %d",
                    double(st.weight), double(st.margin), st.calls, st.late, double(st.last_ms), double(st.mean_ms), double(st.max_ms),
-                   double(st.tick_us), int(allowed));
+                   double(st.tick_us), int(allowed), st.handovers, st.vaults, st.landings);
     return o;
+}
+
+}  // namespace vibe::mbricks_player
+
+namespace vibe::mbricks_player {
+
+// VIBE_LOG_MBRICKS_HIPS=<file>: every frame the time, the wish (x, z), the drawn body's hips (world x, z) and the model's
+// weight - the response to the keys in the game, worked out by scratch tools (docs/animation/motionbricks.md section 6c).
+void after_pose(const anim::AnimationSet& set, const anim::CharacterAnimator& shown, const glm::mat4& body_model, glm::vec3 wish, uint64_t frame) {
+    static const char* kPath = std::getenv("VIBE_LOG_MBRICKS_HIPS");      // VIBE_LOG_MBRICKS_HIPS=<file>: every frame the time, the wish, the drawn body's hips (world) and MotionBricks' weight and hand-overs, for the response times
+    if (!kPath || !set.ok()) return;
+    static FILE* f = std::fopen(kPath, "w");
+    if (!f) return;
+    static const int hips = set.runtime->skeleton().find("Hips");
+    if (hips < 0 || size_t(hips) >= shown.model().size()) return;
+    const glm::vec3 h = glm::vec3(body_model * shown.model()[size_t(hips)][3]);
+    const anim::mbricks::PlannerStats* st = planner ? &planner->stats() : nullptr;
+    std::fprintf(f, "%llu %.4f %.3f %.3f %.4f %.4f %.4f %.3f %d %d %d\n", (unsigned long long)frame, double(frame) / 60.0, double(wish.x), double(wish.z),
+                 double(h.x), double(h.y), double(h.z), st ? double(st->weight) : 0.0, st ? st->handovers : 0, st ? st->vaults : 0, st ? st->landings : 0);
+    if (frame % 120 == 0) std::fflush(f);
 }
 
 }  // namespace vibe::mbricks_player
