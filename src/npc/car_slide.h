@@ -52,4 +52,29 @@ inline float push_accel(float throttle, float m_pusher, float m_pushed, float a_
     return std::clamp(throttle, 0.0f, 1.0f) * a_drive * m_pusher / (m_pusher + m_pushed);
 }
 
+// AFTER THE SLIDE (2026-12-11, the owner: "when i am hitting other cars the cars are ghosting or suddenly somewhere else").
+// Two things put a struck car back where the blow had found it:
+//  * how far along its way it is (`s`) stayed what it was at the blow - the commuters' cars only ever look AHEAD for the
+//    nearest point - so one thrown back along its way was measured against the old point, found "lost", and put there;
+//    `nearest_s`: the nearest point of the way within `reach` either side of `s`, every `step` metres;
+//  * the model of a car that STANDS (parked, a wreck) is laid on its wheels once and then left alone (jeep.cpp
+//    npc_cars_place) - struck, the car slid on but its model and body stayed, until the model was lent again and it
+//    jumped. `still_moved`: the car's place or heading is no longer where its model was laid - lay it again.
+template <class At>
+inline float nearest_s(float s, float reach, float step, float len, At at, glm::vec3 p) {
+    float best = 1e30f, bs = s;
+    const float lo = std::max(0.0f, s - reach), hi = std::min(len, s + reach);
+    for (float q = lo; q <= hi + 1e-4f; q += step) {
+        const glm::vec3 a = at(std::min(q, hi));
+        const float d2 = (a.x - p.x) * (a.x - p.x) + (a.z - p.z) * (a.z - p.z);
+        if (d2 < best) { best = d2; bs = std::min(q, hi); }
+    }
+    return bs;
+}
+constexpr float kStillMove = 0.02f, kStillTurn = 0.002f;      // m, rad: less is the same place
+inline bool still_moved(glm::vec3 laid, float laid_yaw, glm::vec3 now, float now_yaw) {
+    const float dx = now.x - laid.x, dz = now.z - laid.z;
+    return dx * dx + dz * dz > kStillMove * kStillMove || std::abs(std::remainder(now_yaw - laid_yaw, 6.2831853f)) > kStillTurn;
+}
+
 }  // namespace vibe::npc::car_slide

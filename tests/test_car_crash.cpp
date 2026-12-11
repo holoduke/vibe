@@ -237,3 +237,38 @@ TEST_CASE("crash: leaning on a car - the pair speeds up by the pusher's drive ov
     CHECK(cs::push_accel(0.0f, 1500.0f, 1500.0f) == 0.0f);
     CHECK(cs::push_accel(0.5f, 1500.0f, 0.0f) == 0.0f);
 }
+
+// ---- after the slide (npc/car_slide.h, 2026-12-11: "the cars are ghosting or suddenly somewhere else")
+TEST_CASE("crash: a car thrown back along its way is measured where it slid to, not where it was struck", "[crash]") {
+    namespace cs = vibe::npc::car_slide;
+    // (a way that runs north, then bends east at s = 100)
+    auto at = [](float s) { return s <= 100.0f ? glm::vec3(0.0f, 0.0f, -s) : glm::vec3(s - 100.0f, 0.0f, -100.0f); };
+    // struck at s = 90, thrown 35 m back and 1.5 m aside: it is at s = 55, not at 90 (nor anywhere ahead)
+    REQUIRE(cs::nearest_s(90.0f, 40.0f, 0.5f, 200.0f, at, glm::vec3(1.5f, 0.0f, -55.0f)) == Catch::Approx(55.0f).margin(0.5f));
+    // thrown on, round the bend
+    REQUIRE(cs::nearest_s(90.0f, 40.0f, 0.5f, 200.0f, at, glm::vec3(20.0f, 0.0f, -99.0f)) == Catch::Approx(120.0f).margin(0.5f));
+    // never off the way's ends
+    REQUIRE(cs::nearest_s(10.0f, 40.0f, 0.5f, 200.0f, at, glm::vec3(0.0f, 0.0f, 30.0f)) == Catch::Approx(0.0f));
+    REQUIRE(cs::nearest_s(190.0f, 40.0f, 0.5f, 200.0f, at, glm::vec3(300.0f, 0.0f, -100.0f)) == Catch::Approx(200.0f));
+}
+
+TEST_CASE("crash: the model of a standing car follows the car when it is struck and slides", "[crash]") {
+    namespace cs = vibe::npc::car_slide;
+    const glm::vec3 laid(100.0f, 5.0f, 200.0f);
+    REQUIRE_FALSE(cs::still_moved(laid, 1.0f, laid, 1.0f));                               // (it stands: left alone)
+    REQUIRE_FALSE(cs::still_moved(laid, 1.0f, laid + glm::vec3(0.005f, 0.3f, 0.0f), 1.0f + 6.2831853f));      // (a height or a whole turn: the same place)
+    REQUIRE(cs::still_moved(laid, 1.0f, laid + glm::vec3(0.0f, 0.0f, 0.05f), 1.0f));      // (a step of a slide: laid again)
+    REQUIRE(cs::still_moved(laid, 1.0f, laid, 1.01f));                                    // (spun by the blow)
+    // a parked car struck at 8 m/s slides; laid again every frame it is never further from the car than one frame's slide
+    glm::vec2 v(8.0f, 0.0f); float w = 0.5f, loose = cs::kLooseTime;
+    glm::vec3 car = laid, model = laid; float yaw = 1.0f, model_yaw = 1.0f;
+    const float dt = 1.0f / 60.0f;
+    for (int f = 0; f < 600; ++f) {
+        car += glm::vec3(v.x, 0.0f, v.y) * dt; yaw += w * dt;
+        cs::step(v, w, glm::vec2(std::sin(yaw), -std::cos(yaw)), loose, dt);
+        REQUIRE(glm::distance(car, model) <= 8.0f * dt + 1e-3f);
+        if (cs::still_moved(model, model_yaw, car, yaw)) { model = car; model_yaw = yaw; }
+    }
+    REQUIRE(glm::distance(car, laid) > 5.0f);                                            // (it did slide)
+    REQUIRE(glm::distance(car, model) < cs::kStillMove + 1e-4f);                          // (and its model is where it is)
+}

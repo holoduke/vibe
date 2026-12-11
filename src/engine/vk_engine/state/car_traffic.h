@@ -19,6 +19,7 @@ struct VulkanEngine::CarTrafficState {
     std::unordered_map<const void*, Shove> shove;        // by the car (a JeepState*)
     float npc_cool[npc::kMaxAgents] = {};                            // an NPC car: not pushed again by the same blow (one per agent: it was 100 after the world grew to 200, so agents N and N + 100 shared one)
     int   strikes = 0;                                   // (tests: how many blows this machine has dealt)
+    int   test_agent = -1; uint64_t test_until = 0;      // (VIBE_TEST_CRASH: the struck NPC car, tracked in the log until that frame)
 
     // The police cars' light bars: three drawn parts each (the base, the left lamp, the right
     // lamp), from `first` in jeep_draw_. `agent`: the NPC car it sits on this frame, -1 none.

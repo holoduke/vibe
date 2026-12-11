@@ -47,6 +47,7 @@ constexpr float kBlend = 35.0f;        // ... and a lane change there is blended
 constexpr float kConflict = 2.2f;      // two lanes closer than this (and within 2.5 m in height) meet there
 constexpr float kGapT = 3.0f;          // seconds a gap in the traffic must have to be taken
 constexpr float kWatch = 160.0f;       // nothing appears at a garage or goes into it while a player is this near
+constexpr float kPutAway = 400.0f;     // a car is never PUT back on its way (off it after a blow) while a player is this near
 constexpr float kWheelbase = 2.7f, kMaxSteer = 0.60f, kSteerRate = 1.5f;
 constexpr float kAccel = 1.8f, kBrake = 3.2f, kSide = 2.4f, kPlanBrake = 2.0f;
 constexpr float kParkV = 2.0f;         // into a bay, out of it
@@ -2206,6 +2207,10 @@ struct Commute::Impl {
             c.rear = c.pos - glm::vec3(f.x, 0.0f, f.y) * (kWheelbase * 0.5f);
             car_slide::step(c.knock, c.knock_w, f, c.knock_loose, dt);      // (rolls along its axis while its brakes are let go, scrubs across)
             c.v = std::max(0.0f, c.v - 7.0f * dt);
+            // (2026-12-11, "the cars are ... suddenly somewhere else": how far along its way it is follows where the blow
+            //  slid it - back along its way too. It kept the s of the blow, and the step after the slide measured the car
+            //  against that point: thrown back 40 m by a head-on blow it was "lost" and PUT back there.)
+            if (c.path) c.s = car_slide::nearest_s(c.s, 40.0f, 0.5f, c.path->len, [&](float s) { return path_at(*c.path, s); }, c.pos);
             publish(c);
             return false;
         }
@@ -2221,6 +2226,9 @@ struct Commute::Impl {
             char b[160]; std::snprintf(b, sizeof(b), "[commute] car %d was struck: it stands at (%.0f, %.0f)%s", k, double(c.pos.x), double(c.pos.z), c.dead ? " - a wreck" : ", and finds its way back onto its route");
             log << b << '\n';
         }
+        // A WRECK THAT STANDS stays where it came to rest (2026-12-11): it is not driven, not measured against its way and
+        // never put back onto it - the recovery truck takes it from there (the caller clears it far from everybody).
+        if (c.dead && c.v < 0.05f) { c.v = 0.0f; publish(c); return false; }
         if (c.turning) { step_turn(c, k, dt); return false; }      // (TURNING ROUND WHEN NO SIDE EVER CLEARS)
         // A PLANNED MANOEUVRE (npc/manoeuvre.h): the plan it asked for has come; the plan it drives; the plan it gave up
         // half way and asks again
@@ -2843,7 +2851,13 @@ struct Commute::Impl {
         // move (THE GUARD after it: npc/vehicle_space.h - a move into anything is undone, the car stands)
         const glm::vec3 g_pos = c.pos, g_rear = c.rear; const float g_yaw = c.yaw, g_s = c.s, g_steer = c.steer, g_yl = c.yl;
         { const float yr = (c.passing && c.pass_hole ? 2.2f : c.passing || c.yl < 0.0f ? 1.3f : 0.6f) * dt; if (c.v > 0.2f || yl_to < c.yl) c.yl += std::clamp(yl_to - c.yl, -yr, yr); }
-        const bool near_now = car_like(c);
+        bool near_now = car_like(c);
+        // (2026-12-11: the coarse step below PUTS the car on its way. One off its way - slid there by a blow - with a
+        //  player near drives back onto it instead: nothing near a player is put anywhere)
+        if (!near_now && watched(c.pos, kPutAway)) {
+            glm::vec2 d; const glm::vec3 on = path_at(P, c.s, &d);
+            near_now = glm::distance(xz(on) + glm::vec2(-d.y, d.x) * c.yl, xz(c.pos)) > 1.0f;
+        }
         if (near_now && !c.near_) { const glm::vec2 f = fwd_of(c.yaw); c.rear = c.pos - glm::vec3(f.x, 0.0f, f.y) * (kWheelbase * 0.5f); c.steer = 0.0f; }
         c.near_ = near_now;
         if (c.near_) {
@@ -2887,11 +2901,13 @@ struct Commute::Impl {
                                            P.pts[path_idx(P, c.s)].lane >= 0 ? lanes[size_t(P.pts[path_idx(P, c.s)].lane)].name.c_str() : "a bay", double(c.v));
                 log << b << '\n';
             }
-            // (2026-12-03: in sight nothing is PUT anywhere - a car that has lost its path plans its way back onto it)
-            if (off > 6.0f && plans() && seen(c.pos, 300.0f)) {
-                if (!c.man_ticket && !c.man_again) { c.man_again = kManFree; c.man_goal_s = c.s + 8.0f; c.man_look = 0.0f; c.man_key = 0; }
+            // (2026-12-03: in sight nothing is PUT anywhere - a car that has lost its path plans its way back onto it.
+            //  2026-12-11: "in sight" is anywhere a player is near, not only where he looks - a car struck and left behind
+            //  his back was put back where it had been struck while he stood beside it: watched, not seen)
+            if (off > 6.0f && watched(c.pos, kPutAway)) {
+                if (plans() && !c.man_ticket && !c.man_again) { c.man_again = kManFree; c.man_goal_s = c.s + 8.0f; c.man_look = 0.0f; c.man_key = 0; }
             } else
-            if (off > 6.0f) {          // (lost it altogether: back on its path, where it is)
+            if (off > 6.0f) {          // (lost it altogether, nobody near: back on its path, where it is)
                 c.pos = on; c.yaw = yaw_of(P.rev ? -d : d); const glm::vec2 f = fwd_of(c.yaw);
                 c.rear = c.pos - glm::vec3(f.x, 0.0f, f.y) * (kWheelbase * 0.5f); c.steer = 0.0f;
             }

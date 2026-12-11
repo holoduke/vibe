@@ -2041,3 +2041,45 @@ TEST_CASE("npc: walkers on their planned way turn at a bounded rate, and what li
     CHECK(worst <= 2.0f + 0.05f);                          // (kTurnWalk)
     REQUIRE(w.sane());
 }
+
+// STRUCK AND LEFT WHERE IT SLID (2026-12-11, the owner: "when i am hitting other cars the cars are ghosting or suddenly somewhere
+// else"). A commuter's car struck head-on hard enough to be a wreck is thrown back along its way. With a player standing beside
+// where it was struck, looking away, it was put back onto its way where the blow had found it (its `s` was the blow's, and
+// "lost, unseen" put it there) - 40 m in one step in the owner's game. Now: it never moves further in a step than it slides,
+// and where it comes to rest it stays.
+TEST_CASE("npc: a commuter's car struck into a wreck stays where it slid to - with a player beside it, looking away", "[npc][commute][crash]") {
+    npc::World w;
+    commute_world(w, 12, 0);
+    int car = -1;
+    for (float t = 0.0f; t < 900.0f && car < 0; t += 0.05f) {
+        w.update(0.05f);
+        const std::vector<npc::View>& v = w.state();
+        for (size_t i = size_t(npc::kMaxAgents); i < v.size(); ++i)
+            if (v[i].kind == npc::Kind::Car && !v[i].hidden && v[i].speed > 7.0f) { car = int(i); break; }
+    }
+    REQUIRE(car >= 0);
+    const npc::View at_blow = w.state()[size_t(car)];
+    const glm::vec3 f(std::sin(at_blow.yaw), 0.0f, -std::cos(at_blow.yaw)), right(-f.z, 0.0f, f.x);
+    // the player: 20 m to the car's right, looking further away from it
+    const glm::vec3 eye = at_blow.pos + right * 20.0f;
+    w.set_eyes({ eye }); w.set_eye_dirs({ glm::vec2(right.x, right.z) });
+    REQUIRE(w.push_car(car, -f * 26.0f, 0.0f));          // (head-on: thrown back - a wreck)
+    glm::vec3 last = at_blow.pos, rest(0.0f);
+    float worst = 0.0f, still_t = 0.0f, rest_off = 0.0f;
+    for (float t = 0.0f; t < 90.0f; t += 0.05f) {
+        w.set_eyes({ eye }); w.set_eye_dirs({ glm::vec2(right.x, right.z) });
+        w.update(0.05f);
+        const npc::View& v = w.state()[size_t(car)];
+        REQUIRE_FALSE(v.hidden);
+        const float step = glm::distance(glm::vec2(v.pos.x, v.pos.z), glm::vec2(last.x, last.z));
+        worst = std::max(worst, step);
+        if (step < 1e-3f) { if (still_t == 0.0f) rest = v.pos; still_t += 0.05f; rest_off = std::max(rest_off, glm::distance(v.pos, rest)); }
+        else { still_t = 0.0f; rest_off = 0.0f; }
+        last = v.pos;
+    }
+    INFO("thrown " << glm::distance(last, at_blow.pos) << " m; the longest step " << worst << " m");
+    REQUIRE(glm::distance(last, at_blow.pos) > 8.0f);      // (it was thrown back)
+    REQUIRE(worst <= 26.0f * 0.05f + 0.3f);                // (never further in a step than the blow's speed)
+    REQUIRE(still_t > 60.0f);                              // (and where it came to rest it stays)
+    REQUIRE(w.sane());
+}
