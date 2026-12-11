@@ -616,7 +616,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_NO_ROAD_END` | `engine/highway.cpp` | and the slab dives under it there (road_joins fit_mesh). VIBE_NO_ROAD_END=1: none. | The castle lane: one lane of asphalt along the river, its bridge, rocks and car park (2026-11-25) |
 | `VIBE_NO_ROAD_MESH` | `engine/vk_engine/water/water_wet.cpp` | cube.frag ASPHALT ON A MESH, road_mesh.glsl: material 16 - 2026-12-04 | Doors, asphalt on a mesh, feet on the drawn land (2026-12-04) |
 | `VIBE_NO_ROAD_SOUND` | `engine/vk_engine/jeep.cpp` |  | World sound and live engines (2026-11-30) |
-| `VIBE_NO_ROAD_WALKS` | `engine/vk_engine/places/bridges.cpp` |  | Junctions, measured: every mouth by rule, the tower's T, gores, pavements (2026-12-11, agent "junctions") |
+| `VIBE_NO_ROAD_WALKS` | `engine/vk_engine/places/bridges.cpp`, `engine/vk_engine/places/signals.cpp` | no pavements laid: no dropped kerbs, no crossing | Junctions, measured: every mouth by rule, the tower's T, gores, pavements (2026-12-11, agent "junctions") |
 | `VIBE_NO_ROCK_ACCUM` | `engine/vk_engine/nature/rock_bake.cpp` |  | Rock formations: a kit made in Blender, stood by rule, pasted into the ground (2026-11-26) |
 | `VIBE_NO_ROCK_BAKE` | `engine/vk_engine/nature/rock_bake.cpp` |  | Rock formations: a kit made in Blender, stood by rule, pasted into the ground (2026-11-26) |
 | `VIBE_NO_ROCK_BAKE_FILE` | `engine/vk_engine/nature/rock_bake.cpp` |  |  |

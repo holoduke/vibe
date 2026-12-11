@@ -1,6 +1,8 @@
 # MotionBricks (in-between motion model): test round, and in the game for the player (2026-12-10, agent "mbricks")
 
-Status: IN THE GAME for the player's own MetaHuman body (player_mh 1 the man, 2 the woman) on foot - section 6. The
+Status: IN THE GAME for the player's own MetaHuman body (player_mh 1 the man, 2 the woman) on foot - section 6. Since 2026-12-11
+(section 6d, the owner: "walks like a drunk") ONLY FOR THE VAULT, THE LANDING, STAIRS AND SLOPES AND SITTING DOWN by default (settings
+`player_mbricks` 1; 2 = every move on foot as before): plain walking, running, strafing and turning are motion matching's again. The
 owner chose (2026-12-10) NVIDIA's MotionBricks (github.com/NVlabs/motionbricks, model `nvidia/MotionBricks` on Hugging
 Face), run by motion-bricks.cpp (option A of section 8), with motion matching (src/anim) as the fallback and for all
 NPCs and the soldier in kit. Sections 1 - 5 and 7 are the test round's facts; the test round's own files live OUTSIDE
@@ -314,6 +316,76 @@ poses cut from clips, placed where the body must be); what it cannot do is said 
     moves were stopped by a bench), and the vault then also needed 2.5 m/s within 0.3 m: no vault, the body stopped at the
     planter. Since then a vault begins only once the body runs at 2.5 m/s (not by raising a slow pace to it). The vault is
     verified offline (unit tests `[vault]`, the videos) only.
+
+## 6d. "Walks like a drunk": plain locomotion back to motion matching, a policy table (2026-12-11, agent "mbfix")
+
+The owner: "my character walks like a drunk now. Legs are flying and erratic movements. Strafing and just walking is weird."
+
+- **Measured** offline (`mb_walk`, scratch: the game's controller and TWO `CharacterAnimator`s fed the same input, one on motion
+  matching alone, one with the planner and the real model on its worker; the body faces the camera's yaw with a small mouse
+  wander all the time; the calls' results held back 60 - 120 ms of simulated time, 5 % at 250 ms - the game's measured call
+  times; flat ground, 60 Hz; 13 segments of 7 s). Columns: foot slide while planted (cm/s; toe within 7 cm of the ground and
+  under 1 m/s), hips high-frequency (the hips minus their centred 0.2 s mean: RMS / max, cm), trunk tilt (Hips -> Head from
+  vertical: mean +- sd, degrees; the "drunk" sway), ankle acceleration p99 (m/s^2), leg joint change per frame p99 (degrees).
+  MM = motion matching, MB = MotionBricks as it was (the planner of 6c):
+
+  | motion | slide MM / MB | hips HF RMS / max MM | MB | trunk tilt MM | MB | ankle acc p99 MM / MB | leg deg/frame p99 MM / MB |
+  |---|---|---|---|---|---|---|---|
+  | walk 1.8 m/s | 18.6 / 18.8 | 0.64 / 1.7 | 0.83 / 2.0 | 10.4 +- 3.1 | 9.6 +- 3.6 | 181 / 112 | 10.0 / 8.7 |
+  | jog 2.8 m/s | 24.5 / 32.2 | 1.44 / 5.4 | 1.40 / 9.5 | 10.6 +- 5.8 | 7.7 +- 5.1 | 214 / 144 | 9.9 / 13.4 |
+  | run 4 m/s | 27.8 / 25.7 | 1.68 / 4.2 | 2.30 / 13.6 | 8.4 +- 7.1 | 12.7 +- 7.2 | 268 / 141 | 19.5 / 14.9 |
+  | strafe right, walk | 15.0 / 30.4 | 0.64 / 2.7 | 1.30 / 13.3 | 6.2 +- 1.5 | 6.9 +- 6.9 | 148 / 135 | 15.3 / 13.5 |
+  | strafe left, run | 32.1 / 32.6 | 1.67 / 4.4 | 1.38 / 5.6 | 5.9 +- 5.6 | 15.6 +- 6.6 | 232 / 172 | 17.4 / 13.3 |
+  | diagonal fwd-right, run | 29.3 / 37.4 | 1.72 / 4.6 | 1.75 / 16.2 | 7.7 +- 6.2 | 17.5 +- 7.8 | 275 / 230 | 17.8 / 15.1 |
+  | diagonal back-left, walk | 17.0 / 32.5 | 0.70 / 3.2 | 1.66 / 10.0 | 6.3 +- 1.3 | 10.5 +- 6.4 | 177 / 129 | 14.3 / 10.9 |
+  | backpedal, walk | 31.0 / 24.8 | 1.34 / 2.5 | 1.10 / 6.4 | 7.7 +- 3.0 | 7.9 +- 2.5 | 168 / 95 | 11.2 / 9.4 |
+  | backpedal, run | 31.1 / 32.5 | 1.81 / 5.8 | 1.67 / 5.6 | 6.6 +- 1.9 | 8.3 +- 3.7 | 263 / 199 | 14.3 / 17.1 |
+  | walk, mouse turning 40 deg/s | 27.6 / 32.3 | 1.31 / 3.6 | 1.75 / 6.0 | 11.1 +- 2.8 | 15.8 +- 8.5 | 177 / 153 | 18.5 / 12.2 |
+  | run, mouse sweeping +-25 deg | 27.6 / 32.6 | 1.53 / 4.7 | 2.40 / 8.7 | 10.9 +- 5.6 | 23.0 +- 10.0 | 266 / 226 | 18.1 / 15.1 |
+  | stop - go, walk | 15.7 / 22.1 | 1.09 / 3.3 | 2.16 / 9.0 | 10.3 +- 6.7 | 14.3 +- 13.8 | 285 / 240 | 23.0 / 20.4 |
+  | strafe right, camera sweeping | 14.7 / 32.7 | 0.60 / 2.2 | 0.99 / 4.4 | 6.5 +- 1.7 | 12.8 +- 7.0 | 176 / 126 | 13.2 / 10.6 |
+
+  Calls 1.4 - 2.3 a second; hand-overs to the matcher 8.6 - 17 a minute (a start and a stop a segment; stop-go 77 a minute) - so
+  the ">60 degree hand-over firing constantly" suspicion was wrong for these moves. The model's LEGS swing smoother than the
+  matcher's (ankle acceleration lower everywhere) - but the BODY does not: the trunk leans and sways 1.5 - 3x as much on every
+  sideways, diagonal, turning or stop-go move (the drunk look), the hips jump 2 - 4x as much (max), and the feet slide up to
+  twice as much sideways. The offline video `mbfix_strafe_run.mp4` shows it: knees kicked high and a leg flung back on a strafe
+  where the matcher steps compactly. With NO latency at all (synchronous calls) the tilt and the sideways slide stay the same: they
+  are the model's in-between toward our targets (the side-step windows go up to 2.2 m/s; the run strafes at 4), not the seams.
+- **Causes found and fixed** (they hold for every move the model still has):
+  1. A LATE CALL WAS SPLICED AS A JUMP. A call continues the buffer from `lead()` ahead of now (1.5 x the calls lately, at least
+     0.12 s); a call slower than that (in the game 45 - 250 ms, spikes to 460 ms; on this busy PC 0.4 - 1.5 s) landed with its start
+     behind the clock, and the shown pose jumped from the old motion's frame to the new one's - in the real-time run on the busy
+     PC the ankles reached 40 m/s and 2700 m/s^2 in a frame (the matcher: 13 m/s, 600) and the hips jumped 18 cm. Now the old buffer
+     is kept and the late call's motion is crossfaded in over 0.2 s (`Planner::splice` / `sample`, `kXfade`; `PlannerStats::late_splices`;
+     test "a call that lands late is crossfaded in, never a jump": 70 degrees in a frame before, under 20 after).
+  2. A HAND-OVER FROZE THE LEGS. On a sharp change (start, stop, a new way over 60 degrees) the buffer was thrown away and the
+     weight went out in 0.12 s from the LAST pose made - a frozen pose blended over the moving matcher: the legs stopped mid-stride
+     and snapped. Now the buffer is still sampled while the weight goes out (also into the air), the next call starts from the pose
+     on screen by a flag (`cold_next_`), and the way out takes 0.2 s.
+  3. NOT A CAUSE (checked): the model's output frame 0 IS the context's last pose (motion-bricks.cpp writes `4 x tokens - 6` frames
+     from its feature frame 3, start- and end-corrected), so the splice's timing was right; re-plans on mouse noise (1.4 - 2.3 calls a
+     second, the 20 degree facing rule) are not frequent enough to matter; the hand-over is not firing on strafes and camera turns.
+- **The policy** (`src/anim/mbricks_policy.h`: ONE table `kPolicy`, a state classifier and a 0.6 s gate; settings key
+  `player_mbricks`: 0 never, 1 selective (the default), 2 every move on foot; `VIBE_NO_MBRICKS=1` = 0): plain walking, running,
+  strafing, backpedalling, turning, standing and crouching are motion matching's; the model has the VAULT (the matcher has none),
+  the LANDING (asked 0.5 s before touchdown, kept 0.9 s after it; only when the landing was asked for this flight) and WALKING UP
+  TO A SEAT AND SITTING DOWN, and STAIRS AND STEEP SLOPES (the ground 0.6 m ahead on the wish more than 0.12 m over or under the
+  ground under the feet) - the owner's choice (motion matching on LaFAN1 is the base for walking, jogging, strafing, turns, starts,
+  stops and jumps; the model only on top for these four), though step 2's own numbers have the model's feet sliding more on a
+  flight (37 vs 28 cm/s) and the trunk leaning 2.5x on a run up one; the hips band and the feet's ground fit hold it. The gate
+  keeps the model 0.6 s after the last frame that wanted it (a landing between two flights). With LaFAN1 cooked the planner's
+  target windows also come from the `lafan_*` clips, LaFAN1's aimed takes (`kTagArmed`) left out. The model is still loaded on the first frame on
+  foot (`PlannerInput::preload`), so it is warm for the first vault, landing or seat. A change between the two is the planner's
+  blend (in 0.25 s, out 0.2 s). Tests `[mbricks]`: the table, the classifier, the gate.
+- **Videos** (`build/trshot/`): offline side by side, motion matching (now the default for these) left, the model as it was right:
+  `mbfix_<walk|strafe_run|diag_run|turn_walk|sweep_run|stopgo>.mp4` (+ `_strip.png`); in the game (real time, screen recorded):
+  `mbfix_game_side.mp4` (VIBE_TEST_MBRICKS2=600,walk, VIBE_TEST_REALTIME=1; left the selective pass, right the pass with every move on the
+  model; the place, the plaza at x 1328 z 1692, is inside the shopping centre since its move that day: both passes bump into
+  its shelves and a wall, the selective one mostly stands at a wall - a weak comparison; the offline videos are the measured one).
+  In that run (RTX 4080, other agents compiling: calls 60 - 1025 ms, mean 240) the selective passes asked the model only for the
+  two landings (state Landing, weight 1, then back to the matcher), no call while walking; the hips' high-frequency part 2.2 cm
+  RMS selective vs 3.2 with every move on the model.
 
 ## 7. AMD (the test PC's RX 9070 XT)
 

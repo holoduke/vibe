@@ -26,7 +26,12 @@ struct Want {
     anim::mbricks::Air air;      // in the air (a jump, a fall): where it lands, for the landing's motion
     float (*ground)(void*, float, float, float) = nullptr;    // the ground under a target (stairs, slopes): PlannerInput::ground
     void* ground_user = nullptr;
+    int mode = 1;                // settings player_mbricks: 0 never the model, 1 selective (anim/mbricks_policy.h kPolicy), 2 every state on foot
 };
+
+// The policy's state this frame (anim/mbricks_policy.h) and whether the model was let in - for logs and the test hooks.
+struct PolicyNow { int state = 0; bool model = false; };
+PolicyNow policy_now();
 
 const anim::BaseOverride* tick(const anim::AnimationSet& set, const anim::CharacterAnimationInput& in,
                                const anim::CharacterAnimator& shown, const glm::mat4& body_model, Want want, uint64_t frame);

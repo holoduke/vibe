@@ -71,6 +71,7 @@ struct PlannerInput {
     glm::vec3 velocity{0.0f}, desired_velocity{0.0f};
     float crouch = 0.0f;
     bool allowed = false;                // on foot, on the ground, the model's body (else: the matcher)
+    bool preload = false;                // load the model now (on its worker) even if it is not allowed this frame: warm for the first vault, landing or seat
     bool teleported = false;
     Seat seat;
     Air air;
@@ -97,6 +98,7 @@ struct PlannerStats {
     size_t windows = 0, windows_crouch = 0;   // target windows cut from the clips (of them crouched)
     int   windows_arms_out = 0;          // windows left out for an arm lifted over kMaxArmLift
     int   arm_guarded = 0;               // frames x arms the arm guard turned down (tick)
+    int   late_splices = 0;              // calls that landed after their start time (crossfaded in: kXfade)
 };
 
 class Planner {
@@ -183,6 +185,12 @@ private:
     int seq_ = 0;
     double now_ = 0.0, t0_ = 0.0;                   // the clock; time of buffer frame 0
     std::vector<Frame> buf_;
+    // THE SEAM (2026-12-11, agent "mbfix"): a call that lands after its own start time (a slow call: 45 - 400 ms in the game) was
+    // spliced in as a jump from the old motion's pose now to the new one's - the ankles moved at up to 40 m/s for a frame (the
+    // "flying legs"). The old buffer is kept and the new motion crossfaded in over kXfade from the splice.
+    std::vector<Frame> old_;
+    double old_t0_ = 0.0, xf_from_ = -1e9, xf_len_ = 0.0;
+    bool cold_next_ = false;                        // the next call from the pose on screen (after a hand-over; the buffer is still sampled while the weight goes out)
     glm::vec3 origin_{0.0f};                        // planner world = world - origin_
     bool have_origin_ = false;
     double last_req_ = -1e9;

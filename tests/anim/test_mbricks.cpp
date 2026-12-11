@@ -3,6 +3,7 @@
 #include "anim/character_animator.h"
 #include "anim/mbricks_hook.h"
 #include "anim/mbricks_planner.h"
+#include "anim/mbricks_policy.h"
 #include "anim/mbricks_table.h"
 #include "anim/runtime.h"
 
@@ -10,7 +11,10 @@
 
 #include <glm/gtc/matrix_transform.hpp>
 
+#include <atomic>
+#include <chrono>
 #include <cmath>
+#include <thread>
 #include <string>
 #include <vector>
 
@@ -211,4 +215,86 @@ TEST_CASE("mbricks planner: a sharp change of the wish goes to motion matching a
     bool came_back = false;
     for (int k = 0; k < 60; ++k) { in.velocity = in.desired_velocity; o = p.tick(in, shown); if (o && o->weight == 1.0f) came_back = true; }
     CHECK(came_back);
+}
+
+// (2026-12-11, agent "mbfix": the owner's "walks like a drunk, legs flying" - docs/animation/motionbricks.md section 6d)
+TEST_CASE("mbricks policy: one table - selective gives the model the vault, the landing, stairs and the seat only", "[anim][mbricks]") {
+    using mbricks::Loco;
+    for (int s = 0; s < int(Loco::Count); ++s) {
+        CHECK_FALSE(mbricks::uses_model(Loco(s), mbricks::kOff));
+        CHECK(mbricks::uses_model(Loco(s), mbricks::kAll));
+        CHECK(mbricks::kPolicy[s].state == Loco(s));        // (rows in the enum's order)
+    }
+    for (Loco s : { Loco::Vault, Loco::Landing, Loco::Stairs, Loco::Seat }) CHECK(mbricks::uses_model(s, mbricks::kSelective));
+    for (Loco s : { Loco::Idle, Loco::Walk, Loco::Run, Loco::Strafe, Loco::Backpedal, Loco::Crouch }) CHECK_FALSE(mbricks::uses_model(s, mbricks::kSelective));
+    // the classifier: the wish in the facing's frame
+    mbricks::LocoIn in;
+    CHECK(mbricks::classify(in) == Loco::Idle);
+    in.wish_fwd = 1.8f;                          CHECK(mbricks::classify(in) == Loco::Walk);
+    in.wish_fwd = 4.0f;                          CHECK(mbricks::classify(in) == Loco::Run);
+    in.wish_fwd = 2.8f; in.wish_right = 2.8f;    CHECK(mbricks::classify(in) == Loco::Strafe);      // (diagonal)
+    in.wish_fwd = 0.0f; in.wish_right = -1.8f;   CHECK(mbricks::classify(in) == Loco::Strafe);
+    in.wish_fwd = -1.8f; in.wish_right = 0.3f;   CHECK(mbricks::classify(in) == Loco::Backpedal);
+    in.crouch = true;                            CHECK(mbricks::classify(in) == Loco::Crouch);
+    in.stairs = true;                            CHECK(mbricks::classify(in) == Loco::Stairs);
+    in.landing = true;                           CHECK(mbricks::classify(in) == Loco::Landing);
+    in.vaulting = true;                          CHECK(mbricks::classify(in) == Loco::Vault);
+    in.seat = true;                              CHECK(mbricks::classify(in) == Loco::Seat);
+    // the gate: in at once, out only kHold after the last frame that wanted it
+    mbricks::PolicyGate g;
+    CHECK_FALSE(g.update(false, 0.1f));
+    CHECK(g.update(true, 0.1f));
+    CHECK(g.update(false, 0.25f));
+    CHECK(g.update(false, 0.25f));
+    CHECK_FALSE(g.update(false, 0.15f));
+}
+
+TEST_CASE("mbricks planner: a call that lands late is crossfaded in, never a jump", "[anim][mbricks][asset]") {
+    AnimationSet set;
+    if (!load_set(set)) return;
+    std::atomic<int> calls{0}, entered{0};
+    std::atomic<bool> release{false};
+    // a stand-in model on the planner's own worker: the warm-up and the first call answer at once; the second waits for `release`
+    // and its motion turns every joint 70 degrees away from the context after its first frame (a jump if spliced as it is)
+    auto gen = [&](std::span<const Transform> c, std::span<const Transform>, uint32_t, std::vector<Transform>& out, std::vector<glm::vec4>& con) {
+        const int n = calls++;
+        if (n == 2) { entered = 1; while (!release) std::this_thread::sleep_for(std::chrono::milliseconds(1)); }
+        const glm::quat turn = glm::angleAxis(glm::radians(n == 2 ? 70.0f : 0.0f), glm::vec3(1.0f, 0.0f, 0.0f));
+        out.clear();
+        for (int f = 0; f < 30; ++f)
+            for (int j = 0; j < mbricks::kJoints; ++j) {
+                Transform t = c[size_t(3 * mbricks::kJoints + j)];
+                if (f > 0 && j > 0) t.r = glm::normalize(turn * t.r);
+                out.push_back(t);
+            }
+        con.assign(30, glm::vec4(1.0f));
+        return true;
+    };
+    mbricks::Planner p(set, gen, false);
+    const IAnimationRuntime& rt = *set.runtime;
+    std::vector<Transform> local(static_cast<size_t>(rt.skeleton().size()));
+    std::vector<glm::mat4> shown(local.size());
+    auto ctx = rt.create_context(1);
+    rt.rest_pose(local);
+    local[0] = Transform{};
+    rt.local_to_model(*ctx, local, shown);
+    mbricks::PlannerInput in;
+    in.dt = 1.0f / 60.0f;
+    in.allowed = true;
+    std::vector<Transform> last;
+    float worst = 0.0f;
+    bool late = false;
+    for (int k = 0; k < 400; ++k) {
+        if (entered && !release && p.stats().margin < 0.25f) release = true;      // (held until well past its start)
+        const BaseOverride* o = p.tick(in, shown);
+        if (o && o->weight > 0.0f && !last.empty() && o->local.size() == last.size())
+            for (size_t j = 0; j < last.size(); ++j) if (o->mapped[j]) worst = std::max(worst, angle(o->local[j].r, last[j].r));
+        if (o) last.assign(o->local.begin(), o->local.end()); else last.clear();
+        if (p.stats().late_splices > 0) late = true;
+        std::this_thread::sleep_for(std::chrono::milliseconds(release ? 2 : 1));
+        if (late && k > 300) break;
+    }
+    release = true;
+    REQUIRE(late);
+    CHECK(glm::degrees(worst) < 20.0f);                 // (spliced as it is: 70 degrees in one frame)
 }

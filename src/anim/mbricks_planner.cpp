@@ -16,7 +16,8 @@ namespace vibe::anim::mbricks {
 namespace {
 constexpr double kHz = 30.0;                 // the model's rate
 constexpr float  kAhead = 1.0f;              // the target horizon (the repo's demo: 0.8 s): where the wish puts the body this far on
-constexpr float  kRampIn = 0.25f, kRampOut = 0.12f;      // seconds of the blend in / out
+constexpr float  kRampIn = 0.25f, kRampOut = 0.20f;      // seconds of the blend in / out (out: 0.12 until 2026-12-11 - a leg swapped to the matcher's phase in 7 frames)
+constexpr double kXfade = 0.20;              // seconds: a late call's motion crossfaded in from the one shown (splice)
 constexpr float  kLow = 0.30f;               // ask again when less than this much is buffered past the lead
 constexpr float  kHipsSlack = 0.30f;         // the model's hips kept within this of the body's origin (m)
 constexpr float  kMaxArmLift = 65.0f;       // degrees: a walking target with an upper arm lifted more than this from hanging is left out (prepare)
@@ -124,13 +125,14 @@ bool Planner::prepare(std::string* why) {
     // (the plain styles only: the database also holds 100STYLE's character styles - arms up, hands on the hips - and a
     //  target pose from one of those puts that arm into a plain walk)
     auto plain = [&](const std::string& n) {
-        for (const char* p : { "Neutral_", "Crouched_", "cmu_", "hy_" }) if (n.rfind(p, 0) == 0) return true;
+        for (const char* p : { "Neutral_", "Crouched_", "cmu_", "hy_", "lafan_" })      // (lafan_: LaFAN1, the base locomotion since 2026-12-11 when it is cooked)
+            if (n.rfind(p, 0) == 0) return true;
         return false;
     };
     bool any_plain = false;
     for (const MotionRange& r : set_.db.ranges()) any_plain = any_plain || plain(rt.clip(r.clip).name);
     for (const MotionRange& r : set_.db.ranges()) {
-        if ((r.tags & (kTagLocomotion | kTagCrouch | kTagIdle)) == 0 || (r.tags & (kTagJump | kTagAction)) != 0) continue;
+        if ((r.tags & (kTagLocomotion | kTagCrouch | kTagIdle)) == 0 || (r.tags & (kTagJump | kTagAction | kTagArmed)) != 0) continue;      // (armed: LaFAN1's aimed takes - the rifle up in both hands, not a target for a plain walk)
         if (any_plain && !plain(rt.clip(r.clip).name)) continue;
         const float dur = rt.clip(r.clip).duration;
         for (float t = 0.3f; t + 0.4f < dur && windows_.size() < 4000; t += 0.4f) cut(r.clip, t, -1, r.tags);
@@ -277,6 +279,13 @@ void Planner::start() {
 void Planner::splice(const Result& r) {
     if (!r.ok || (hold_ && r.seq < hold_seq_)) return;      // (a call made before a sharp change: its motion is the old wish)
     const size_t frames = r.out.size() / kJoints;
+    // a result that starts before now (the call took longer than the lead): what is shown now is the OLD motion - the new one
+    // comes in by a crossfade from now (sample), never as a jump
+    if (r.t_start < now_ + 0.5 / kHz && buf_.size() >= 2 && now_ >= t0_ && now_ <= t0_ + double(buf_.size() - 1) / kHz) {
+        old_ = buf_; old_t0_ = t0_; xf_from_ = now_;
+        xf_len_ = std::min(kXfade, t0_ + double(buf_.size() - 1) / kHz - now_);      // (no longer than the old motion lasts: past its end the rest of the fade was a jump)
+        ++stats_.late_splices;
+    }
     // the buffer is kept up to the result's first frame (the context's last pose), the result goes on from there
     if (buf_.empty() || r.t_start < t0_ - 0.5 / kHz) { buf_.clear(); t0_ = r.t_start; }
     const long keep = std::max(0L, std::lround((r.t_start - t0_) * kHz));
@@ -305,6 +314,18 @@ bool Planner::sample(double t, std::array<Transform, kJoints>& out, glm::vec4& c
     const float k = float(f - double(i));
     for (int j = 0; j < kJoints; ++j) out[size_t(j)] = lerp(buf_[i].l[size_t(j)], buf_[i + 1].l[size_t(j)], k);
     con = glm::mix(buf_[i].c, buf_[i + 1].c, k);
+    // (the crossfade from the motion that was shown when a late call landed: splice)
+    if (t < xf_from_ + xf_len_ && xf_len_ > 0.5 / kHz && old_.size() >= 2) {
+        const double g = (t - old_t0_) * kHz;
+        if (g >= 0.0 && g <= double(old_.size() - 1)) {
+            const size_t a = std::min(size_t(g), old_.size() - 2);
+            const float ka = float(g - double(a));
+            const float u = std::clamp(float((t - xf_from_) / xf_len_), 0.0f, 1.0f);
+            const float s = u * u * (3.0f - 2.0f * u);                   // (smoothstep: no kink at either end)
+            for (int j = 0; j < kJoints; ++j) out[size_t(j)] = lerp(lerp(old_[a].l[size_t(j)], old_[a + 1].l[size_t(j)], ka), out[size_t(j)], s);
+            con = glm::mix(glm::mix(old_[a].c, old_[a + 1].c, ka), con, s);
+        }
+    }
     return true;
 }
 
@@ -344,7 +365,7 @@ void Planner::place(const Window& w, glm::vec3 at, float yaw, float ground, std:
 bool Planner::context(Job& j, const PlannerInput& in, std::span<const glm::mat4> shown_model, double want, bool from_end) const {
     j.ctx.clear();
     const long e = from_end ? long(buf_.size()) - 1 : std::lround((want - t0_) * kHz);
-    if (buf_.size() >= 4 && e >= 3 && size_t(e) < buf_.size()) {
+    if (!cold_next_ && buf_.size() >= 4 && e >= 3 && size_t(e) < buf_.size()) {
         for (long k = e - 3; k <= e; ++k) j.ctx.insert(j.ctx.end(), buf_[size_t(k)].l.begin(), buf_[size_t(k)].l.end());
         j.t_start = t0_ + double(e) / kHz;
         return true;
@@ -407,6 +428,7 @@ float Planner::ground_at(const PlannerInput& in, glm::vec3 at) const {
 void Planner::floor_at(float g) {
     if (std::abs(g) < 1e-4f) return;
     for (Frame& fr : buf_) fr.l[0].t.y -= g;
+    for (Frame& fr : old_) fr.l[0].t.y -= g;
     origin_.y += g;
     last_ground_ -= g;
 }
@@ -427,6 +449,7 @@ void Planner::request(const PlannerInput& in, std::span<const glm::mat4> shown_m
     j.seq = ++seq_;
     // the context: the buffer from a little ahead of now (the call takes tens of ms), else the pose now (a cold start)
     const bool warm = context(j, in, shown_model, now_ + lead(), false);
+    cold_next_ = false;
     const float floor_g = warm ? last_ground_ : in.feet.y - origin_.y;      // (the context's ground becomes the model's floor)
     floor_at(floor_g);
     for (size_t k = 0; k < j.ctx.size(); k += kJoints) j.ctx[k].t.y -= floor_g;
@@ -581,7 +604,7 @@ const BaseOverride* Planner::tick(const PlannerInput& in, std::span<const glm::m
     const double t_in = ms_now();
     const float dt = std::clamp(in.dt, 0.0f, 0.1f);
     now_ += dt;
-    if (in.allowed && !started_) start();
+    if ((in.allowed || in.preload) && !started_) start();
     stats_.state = PlannerStats::State(state_.load());
     if (stats_.state == PlannerStats::Failed && stats_.why.empty()) { std::lock_guard<std::mutex> lk(mu_); stats_.why = why_; }
     stats_.load_ms = load_ms_; stats_.warm_ms = warm_ms_;
@@ -599,7 +622,7 @@ const BaseOverride* Planner::tick(const PlannerInput& in, std::span<const glm::m
     if (!have_origin_ || in.teleported || glm::length(in.feet - origin_) > 400.0f) {
         const glm::vec3 o = in.feet;
         if (have_origin_ && !in.teleported)
-            { for (Frame& fr : buf_) fr.l[0].t -= o - origin_; last_ground_ -= o.y - origin_.y; }
+            { for (Frame& fr : buf_) fr.l[0].t -= o - origin_; for (Frame& fr : old_) fr.l[0].t -= o - origin_; last_ground_ -= o.y - origin_.y; }
         else { buf_.clear(); w_ = 0.0f; }
         origin_ = o;
         have_origin_ = true;
@@ -637,7 +660,9 @@ const BaseOverride* Planner::tick(const PlannerInput& in, std::span<const glm::m
             hold_ = true;
             hold_seq_ = seq_ + 1;                            // (the next call: made after the change - one in flight was made before it)
             ++stats_.handovers;
-            buf_.clear();                                    // (the next call starts from the pose on screen - the matcher's, already turning)
+            cold_next_ = true;                               // (the next call starts from the pose on screen - the matcher's, already turning;
+                                                             //  the buffer is still SAMPLED while the weight goes out: until 2026-12-11 it was
+                                                             //  cleared here and the fading pose stood frozen - the legs stopped mid-stride)
             if (!in_flight_) last_req_ = -1e9;               // (ask now)
         }
     }
@@ -656,14 +681,16 @@ const BaseOverride* Planner::tick(const PlannerInput& in, std::span<const glm::m
     // this frame's pose
     std::array<Transform, kJoints> pose;
     glm::vec4 con(0.0f);
-    const bool have = ready && in.allowed && !hold_ && now_ >= hold_from_ && sample(now_, pose, con);
+    // (sampled also while the weight goes out - a hand-over, the air: a frozen pose fading out read as a leg flicked)
+    const bool sampled = ready && (in.allowed || w_ > 0.0f) && sample(now_, pose, con);
+    const bool have = sampled && in.allowed && !hold_ && now_ >= hold_from_;
     if (in.allowed && ready && !have && !hold_ && now_ >= hold_from_ && w_ > 0.0f) ++stats_.late;
     w_ = have ? std::min(1.0f, w_ + dt / kRampIn) : std::max(0.0f, w_ - dt / kRampOut);
     stats_.weight = w_;
-    if (w_ <= 0.0f || !have) {
+    if (w_ <= 0.0f || !sampled) {
         stats_.tick_us = float((ms_now() - t_in) * 1000.0);
         if (w_ <= 0.0f) return nullptr;
-        out_.weight = w_;              // (going out: the last pose made, fading)
+        out_.weight = w_;              // (going out with nothing buffered for now: the last pose made, fading)
         return &out_;
     }
     const size_t J = size_t(set_.runtime->skeleton().size());

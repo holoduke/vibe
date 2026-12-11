@@ -755,6 +755,7 @@ void VulkanEngine::update_player_body(float dt) {
         {
             mbricks_player::Want mw;
             mw.body_ok = player_build_ >= kBuildMh;
+            mw.mode = game_.player_mbricks;      // (settings player_mbricks: anim/mbricks_policy.h)
             mw.on_foot = in.grounded && !in.swimming && !in.seated && in.action_clip < 0 && !entering && !lying && in.dying <= 0.0f && !fly_mode_ && !hooked;
             if (pseat.active) { mw.seat.active = true; mw.seat.kind = pseat.kind; mw.seat.pos = pseat.seat_pos; mw.seat.yaw = pseat.seat_yaw; mw.seat.leaving = pseat.leaving; }
             else if (!mbricks_player::test_seat(mw.seat, feet, yaw, frame_number_)) mw.seat = {};      // (the VIBE_TEST_MBRICKS script's own seat)

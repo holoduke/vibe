@@ -3,6 +3,7 @@
 #include "engine/log.h"
 #include "engine/window.h"
 #include "anim/skeleton_def.h"
+#include "anim/mbricks_policy.h"
 #include "engine/vk_engine/state/player_seat.h"
 
 #include <algorithm>
@@ -19,11 +20,16 @@ namespace vibe::mbricks_player {
 
 namespace {
 std::unique_ptr<anim::mbricks::Planner> planner;     // the local player's (made on first need)
+PolicyNow policy;                                    // (this frame's: policy_now)
+int mode_now = 1;                                     // (settings player_mbricks, as the last tick had it: drives_seat)
+constexpr float kLandHold = 0.9f;                    // s after the touchdown the landing stays the model's (its motion: Planner::request_landing, 0.9 s)
 bool mbricks_off() { static const bool off = std::getenv("VIBE_NO_MBRICKS") != nullptr; return off; }      // VIBE_NO_MBRICKS=1: the player's body on motion matching alone (no MotionBricks, the model never loaded)
 }  // namespace
 
+PolicyNow policy_now() { return policy; }
+
 bool drives_seat(const PlayerSeat& s, bool body_ok) {
-    if (mbricks_off() || !body_ok || !planner || planner->stats().state != anim::mbricks::PlannerStats::Ready) return false;
+    if (mbricks_off() || !anim::mbricks::uses_model(anim::mbricks::Loco::Seat, mode_now) || !body_ok || !planner || planner->stats().state != anim::mbricks::PlannerStats::Ready) return false;
     return s.active && s.kind <= 1 && !s.leaving && s.phase < 1.0f;
 }
 
@@ -59,7 +65,7 @@ struct Script2 { int from = -1; char scene = 0; };
 const Script2& script2() {
     static const Script2 s = [] {
         Script2 r;
-        if (const char* e = std::getenv("VIBE_TEST_MBRICKS2")) {      // VIBE_TEST_MBRICKS2=<frame>,<mall|beach>: step 2's scripted keys - mall: run / strafe / backpedal / stop / jumps / a sprint into a vault over the planter, then on to the beach stairway; beach: down and up the beach stairway; check: the vault from 10 m, the stairway at a run, a stop and strafes on the sand, a first-person walk - VIBE_TEST_REALTIME=1 puts it on the wall clock (player/mbricks_player.cpp)
+        if (const char* e = std::getenv("VIBE_TEST_MBRICKS2")) {      // VIBE_TEST_MBRICKS2=<frame>,<mall|beach>: step 2's scripted keys - mall: run / strafe / backpedal / stop / jumps / a sprint into a vault over the planter, then on to the beach stairway; beach: down and up the beach stairway; check: the vault from 10 m, the stairway at a run, a stop and strafes on the sand, a first-person walk; walk: plain walking, running, strafing, a circle and stop-go, a pass with every move on the model then a pass selective (player_mbricks 2 then 1) - VIBE_TEST_REALTIME=1 puts it on the wall clock (player/mbricks_player.cpp)
             r.from = std::atoi(e);
             const char* c = std::strchr(e, ',');
             r.scene = c ? c[1] : 'm';
@@ -90,6 +96,14 @@ float script_s(uint64_t frame) {
     return last_s;
 }
 constexpr float kCheckBeach = 8.5f;      // (scene check: the beach part's clock begins this long after the jump there)
+constexpr float kWalkSettle = 8.0f, kWalkPass = 31.0f;      // (scene walk: seconds to stream in, seconds a pass)
+// scene walk: the mode its pass wants (pass 0: 2 every move the model's; pass 1: 1 selective), -1: no such script
+int test_mode(uint64_t frame) {
+    const Script2& sc = script2();
+    if (sc.from < 0 || sc.scene != 'w' || int(frame) < sc.from) return -1;
+    const float u = script_s(frame) - kWalkSettle;
+    return u < kWalkPass ? 2 : 1;
+}
 }  // namespace
 
 bool test_view(uint64_t frame, bool& third) {
@@ -125,6 +139,27 @@ bool test_keys(InputFrame& in, float& yaw, float& pitch, uint64_t frame) {
         in.move_x = in.move_y = 0.0f;
         pitch = -0.15f;
         auto at = [&](float a, float b) { return s >= a && s < b; };
+        if (sc.scene == 'w') {
+            // walk (2026-12-11, agent "mbfix"; the owner's "walks like a drunk"): plain walking, running, strafing, turning and
+            // stop-go, twice - pass 0 with every move on the model (player_mbricks 2), pass 1 selective (1, the default:
+            // these moves are motion matching's) - each ending in a standing jump (the landing: the model's in both). The
+            // moves come back to where they began (forward then back, right then left).
+            const float u = s - kWalkSettle;
+            if (u < 0.0f) { yaw = yaw0; return true; }
+            const float v = std::fmod(u, kWalkPass);
+            auto bt = [&](float a, float b) { return v >= a && v < b; };
+            if (bt(1.0f, 4.0f)) in.move_y = 0.45f;                     // walk forward (1.8 m/s)
+            if (bt(4.0f, 7.0f)) in.move_y = -0.45f;                    // ... and back
+            in.right = bt(7.0f, 9.0f) || bt(11.0f, 13.0f) || bt(13.0f, 15.0f);      // strafe right at a walk then a run, diagonal
+            if (bt(7.0f, 9.0f)) { in.right = false; in.move_x = 0.45f; }
+            in.left = bt(9.0f, 11.0f) || bt(15.0f, 17.0f);
+            in.fwd = bt(13.0f, 15.0f) || (bt(17.0f, 23.0f)) || (bt(23.0f, 27.0f) && std::fmod(v - 23.0f, 1.3f) < 0.7f);
+            in.back = bt(15.0f, 17.0f);
+            if (bt(17.0f, 23.0f)) { in.fwd = false; in.move_y = 0.45f; }      // (a walk in a circle: the mouse turns 60 degrees a second)
+            in.jump = bt(28.0f, 28.1f);
+            yaw = yaw0 + glm::radians(60.0f) * std::clamp(v - 17.0f, 0.0f, 6.0f);
+            return true;
+        }
         if (sc.scene == 'c') {
             // check (2026-12-11, agent "mbcheck"): on the plaza (start x 1328.4 z 1692 facing -z, the 0.75 m planter's near
             // face ~10 m ahead) stand 8 s, sprint at it 4.5 s (a vault) and stop; at 14 s to the head of the beach stairway;
@@ -204,10 +239,47 @@ bool test_seat(anim::mbricks::Seat& seat, glm::vec3 feet, float yaw, uint64_t fr
 const anim::BaseOverride* tick(const anim::AnimationSet& set, const anim::CharacterAnimationInput& in,
                                const anim::CharacterAnimator& shown, const glm::mat4& body_model, Want want, uint64_t frame) {
     const bool kOff = mbricks_off();
+    if (const int tm = test_mode(frame); tm >= 0) want.mode = tm;      // (VIBE_TEST_MBRICKS2 scene walk: its passes)
     static const bool kLog = std::getenv("VIBE_LOG_MBRICKS") != nullptr;     // VIBE_LOG_MBRICKS=1: once a second what the player's MotionBricks does (state, weight, buffered seconds, call times, frame-thread cost)
-    if (kOff || !set.ok()) return nullptr;
-    const bool allowed = want.body_ok && (want.on_foot || want.vaulting) && !test_before(frame);
-    if (!planner && !allowed) return nullptr;                 // (made on first need, not at start-up)
+    mode_now = want.mode;
+    if (kOff || !set.ok() || want.mode <= anim::mbricks::kOff) { policy = {}; return nullptr; }
+    const bool body = want.body_ok && (want.on_foot || want.vaulting) && !test_before(frame);
+    // THE POLICY (anim/mbricks_policy.h): which of the moves on foot are the model's (selective: the vault, the landing, stairs and slopes, the seat)
+    anim::mbricks::LocoIn li;
+    li.seat = want.seat.active;
+    li.vaulting = want.vaulting;
+    li.crouch = in.crouch > 0.5f;
+    {
+        static bool in_air = false;
+        static int landings0 = 0;
+        static float land_left = 0.0f;
+        const int asked = planner ? planner->stats().landings : 0;
+        if (want.air.active && !in_air) landings0 = asked;      // (took off)
+        if (!want.air.active && in_air && asked > landings0) land_left = kLandHold;      // (down, with the landing's motion asked for)
+        in_air = want.air.active;
+        land_left = std::max(0.0f, land_left - std::max(in.dt, 0.0f));
+        li.landing = (want.air.active && asked > landings0) || land_left > 0.0f;
+    }
+    {
+        const glm::vec3 v = glm::length(glm::vec2(in.desired_velocity.x, in.desired_velocity.z)) > 0.1f ? in.desired_velocity : in.velocity;
+        const glm::vec3 f(std::sin(in.facing_yaw), 0.0f, -std::cos(in.facing_yaw)), r(std::cos(in.facing_yaw), 0.0f, std::sin(in.facing_yaw));
+        li.wish_fwd = v.x * f.x + v.z * f.z;
+        li.wish_right = v.x * r.x + v.z * r.z;
+        // (stairs: only looked for when the table gives them to the model - one ground probe 0.6 m ahead on the wish)
+        if (want.ground && glm::length(glm::vec2(v.x, v.z)) > 0.3f && anim::mbricks::uses_model(anim::mbricks::Loco::Stairs, want.mode)) {
+            const glm::vec2 d = glm::normalize(glm::vec2(v.x, v.z)) * 0.6f;
+            const float g = want.ground(want.ground_user, in.position.x + d.x, in.position.z + d.y, 0.45f);
+            const float g0 = want.ground(want.ground_user, in.position.x, in.position.z, 0.45f);      // (against the ground under the feet, not the drawn feet: the controller smooths its steps)
+            li.stairs = std::abs(g - g0) > 0.12f;
+        }
+    }
+    const anim::mbricks::Loco state = anim::mbricks::classify(li);
+    static anim::mbricks::PolicyGate gate;
+    const bool allowed = body && gate.update(anim::mbricks::uses_model(state, want.mode), in.dt);
+    policy = PolicyNow{ int(state), allowed };
+    // (made on first need - the first frame on foot, not at start-up - and loaded then even when this state is the matcher's, so
+    //  the model is warm for the first vault, landing or seat)
+    if (!planner && !body) return nullptr;
     if (!planner) {
         const unsigned threads = anim::mbricks::Planner::default_threads();
         planner = std::make_unique<anim::mbricks::Planner>(set, std::string("assets/mbricks"), threads, std::string("assets/character/mbricks_targets.qanim"));
@@ -222,6 +294,7 @@ const anim::BaseOverride* tick(const anim::AnimationSet& set, const anim::Charac
     pi.desired_velocity = in.desired_velocity;
     pi.crouch = in.crouch;
     pi.allowed = allowed;
+    pi.preload = body;
     pi.teleported = in.teleported;
     pi.seat = want.seat;
     if (want.vaulting) pi.vault = want.vault;
@@ -257,9 +330,9 @@ const anim::BaseOverride* tick(const anim::AnimationSet& set, const anim::Charac
             log::infof("[mbricks] not available (%s): the player stays on motion matching", st.why.c_str());
     }
     if (kLog && frame % 60 == 0)
-        log::infof("[mbricks] w %.2f margin %.2f s, calls %d (late %d), call %.1f ms mean %.1f max %.1f, frame thread %.1f us, allowed %d, handovers %d, vaults %d, landings %d",
+        log::infof("[mbricks] w %.2f margin %.2f s, calls %d (late %d), call %.1f ms mean %.1f max %.1f, frame thread %.1f us, allowed %d, handovers %d, vaults %d, landings %d, state %d (model %d)",
                    double(st.weight), double(st.margin), st.calls, st.late, double(st.last_ms), double(st.mean_ms), double(st.max_ms),
-                   double(st.tick_us), int(allowed), st.handovers, st.vaults, st.landings);
+                   double(st.tick_us), int(allowed), st.handovers, st.vaults, st.landings, policy.state, int(policy.model));
     return o;
 }
 
