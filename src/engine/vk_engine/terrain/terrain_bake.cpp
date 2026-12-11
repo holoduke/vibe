@@ -28,6 +28,7 @@
 #include "engine/vk_engine/scene_ubo.h"
 #include "engine/vk_engine/state/terrain_bake.h"
 
+#include "engine/bake_levels.h"
 #include "engine/bake_octaves.h"
 #include "engine/globe.h"
 #include "engine/highway_jn_key.h"
@@ -501,11 +502,28 @@ void VulkanEngine::update_terrain_bake(VkCommandBuffer cmd) {
         const float v = glm::length(glm::vec2(eye.x - S.prev_eye.x, eye.z - S.prev_eye.z)) / dt;
         S.prev_eye = eye;
         S.speed += (std::min(v, 400.0f) - S.speed) * 0.1f;
-        if (S.speed > 28.0f) S.want_min = 2;
-        else if (S.speed > 12.0f) S.want_min = std::max(S.want_min == 2 && S.speed > 20.0f ? 2 : 1, 1);
-        else if (S.speed < 8.0f) S.want_min = 0;
+        if (S.speed > 28.0f) S.speed_min = 2;
+        else if (S.speed > 12.0f) S.speed_min = std::max(S.speed_min == 2 && S.speed > 20.0f ? 2 : 1, 1);
+        else if (S.speed < 8.0f) S.speed_min = 0;
     }
-    int fill_budget = TerrainBakeState::kFillTexels;
+    // FLYING (engine/bake_levels.h, 2026-12-11): the levels made for ground nearer than the eye is high are never read,
+    // and at an aircraft's speed the finer ones cost more texels a second than the GPU has (measured: the pass was
+    // 15 - 23 ms of every frame of a fast flight, at every height). VIBE_BAKE_FLY_RATE=<texels a second>: the
+    // strips' allowance in the air (0: the rule off, as before).
+    bool flying = false;
+    {
+        static const float kRate = [] { const char* e = std::getenv("VIBE_BAKE_FLY_RATE"); return e ? float(std::atof(e)) : 8.0e6f; }();      // VIBE_BAKE_FLY_RATE=<texels a second>: what the baked ground's strips may cost in the air (0: every level kept, as before 2026-12-11)
+        bake_levels::In in;
+        in.h = eye.y - std::max(sample_terrain_height(eye.x, eye.z), rt_.water_level);
+        in.speed = S.speed; in.t0 = S.t0; in.texel0 = TerrainBakeState::kTexel0; in.size = N; in.levels = S.levels; in.rate = kRate;
+        flying = kRate > 0.0f && bake_levels::flying(in.h);
+        S.fly_min = kRate > 0.0f ? bake_levels::next_first_level(S.fly_min, in) : 0;
+        S.want_min = std::max(S.speed_min, S.fly_min);
+    }
+    // A level is filled in 64 tiles: 16 a frame on the ground (a quarter of it, as it always was: 4 - 7 ms), 4 in the
+    // air, where the strips already take their share of the frame.
+    const int T = N / 8;
+    int fill_tiles = flying ? 4 : 16;
     bool all = true;
     for (int l = S.levels - 1; l >= 0; --l) {      // (the coarse levels first: they are needed whatever the speed)
         TerrainBakeState::Level& lv = S.level[l];
@@ -527,29 +545,32 @@ void VulkanEngine::update_terrain_bake(VkCommandBuffer cmd) {
         }
         if (!lv.valid) {
             if (lv.tiles == 0) { lv.c = c; S.okey_baked[l] = S.okey_now[l]; S.okey_redo[l] = -1; }      // (made with the octaves of now)
-            while (lv.tiles < 4 && fill_budget > 0) {
-                // (a quarter of the picture as it lies: which part of the world it holds follows from the window)
-                rects.push_back({ l, lv.c - H, VkRect2D{ { (lv.tiles & 1) * H, (lv.tiles >> 1) * H }, { uint32_t(H), uint32_t(H) } } });
-                S.texels_frame += uint32_t(H) * uint32_t(H);
-                fill_budget -= H * H;
+            while (lv.tiles < 64 && fill_tiles > 0) {
+                // (a tile of the picture as it lies: which part of the world it holds follows from the window)
+                rects.push_back({ l, lv.c - H, VkRect2D{ { (lv.tiles & 7) * T, (lv.tiles >> 3) * T }, { uint32_t(T), uint32_t(T) } } });
+                S.texels_frame += uint32_t(T) * uint32_t(T);
+                --fill_tiles;
                 ++lv.tiles;
             }
-            if (lv.tiles == 4) lv.valid = true;      // (drawn below, this frame)
+            if (lv.tiles == 64) lv.valid = true;      // (drawn below, this frame)
         }
         all = all && lv.valid;
     }
     // A LEVEL WHOSE OCTAVES CHANGED WITH THE CAMERA'S HEIGHT (engine/bake_octaves.h; 2026-12-07): drawn again in place, a
     // sixteenth a frame (a quarter of the fill's texels: ~1 ms instead of 4), and read all the while (VIBE_BAKE_K_STEPS=1: the old way, the hash).
     if (!std::getenv("VIBE_BAKE_K_STEPS"))
-        for (int l = S.levels - 1; l >= 0 && fill_budget > 0; --l) {
+        for (int l = S.levels - 1; l >= 0 && fill_tiles > 0; --l) {
             if (!S.level[l].valid) continue;
             if (S.okey_redo[l] < 0 && S.okey_baked[l] != S.okey_now[l]) { S.okey_redo[l] = 0; S.okey_baked[l] = S.okey_now[l]; ++S.okey_redraws; }
             if (S.okey_redo[l] < 0) continue;
-            const int qd = S.okey_redo[l], Q = N / 4;
-            rects.push_back({ l, S.level[l].c - H, VkRect2D{ { (qd & 3) * Q, (qd >> 2) * Q }, { uint32_t(Q), uint32_t(Q) } } });
-            S.texels_frame += uint32_t(Q) * uint32_t(Q);
-            fill_budget = 0;      // (one sixteenth a frame, whatever is left)
-            if (++S.okey_redo[l] == 16) S.okey_redo[l] = -1;
+            // (one level's share a frame, whatever is left: a sixteenth on the ground as it was, a 64th in the air)
+            for (int k = flying ? 1 : 4; k > 0 && S.okey_redo[l] >= 0; --k) {
+                const int qd = S.okey_redo[l];
+                rects.push_back({ l, S.level[l].c - H, VkRect2D{ { (qd & 7) * T, (qd >> 3) * T }, { uint32_t(T), uint32_t(T) } } });
+                S.texels_frame += uint32_t(T) * uint32_t(T);
+                if (++S.okey_redo[l] == 64) S.okey_redo[l] = -1;
+            }
+            fill_tiles = 0;
         }
     const bool was_ready = S.ready;
     // (read from the finest level below which all are whole - so after a fill, or when the camera
@@ -557,7 +578,7 @@ void VulkanEngine::update_terrain_bake(VkCommandBuffer cmd) {
     int le = S.levels;
     while (le > 0 && S.level[le - 1].valid) --le;
     (void)all;
-    S.ready = le <= 2;
+    S.ready = le <= std::max(2, S.want_min);
     S.lmin = le;
     if (rects.empty()) return;
 
@@ -667,6 +688,18 @@ void VulkanEngine::update_terrain_bake(VkCommandBuffer cmd) {
     else ibar(S.image, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT, kCs, kFs | kCs);
 
     static const bool kLog = std::getenv("VIBE_LOG_TERRAIN_BAKE") != nullptr;
+    // (VIBE_LOG_TERRAIN_BAKE: the texels drawn by level, summed over each 60 frames - with the gpu-passes line, what a level's texel costs)
+    if (kLog) {
+        static uint64_t acc[TerrainBakeState::kLevels] = {}; static int acc_n = 0;
+        for (const auto& r : rects) acc[r.level] += uint64_t(r.sc.extent.width) * r.sc.extent.height;
+        if (++acc_n >= 60) {
+            log::infof("[terrain-bake] 60 drawing frames to frame %llu: k texels by level %llu %llu %llu %llu %llu %llu %llu %llu %llu %llu; first level wanted %d (speed %d, flying %d), %.0f m/s",
+                       static_cast<unsigned long long>(frame_number_), acc[0] / 1000, acc[1] / 1000, acc[2] / 1000, acc[3] / 1000, acc[4] / 1000, acc[5] / 1000, acc[6] / 1000, acc[7] / 1000, acc[8] / 1000, acc[9] / 1000,
+                       S.want_min, S.speed_min, S.fly_min, double(S.speed));
+            for (uint64_t& a : acc) a = 0;
+            acc_n = 0;
+        }
+    }
     if (kLog && crater_texels > 0) log::infof("[terrain-bake] crater: %u texels drawn again round it", crater_texels);
     if (kLog && S.texels_frame > 150000u) {          // (a heavy frame for the GPU: what was drawn)
         uint32_t per[TerrainBakeState::kLevels] = {};

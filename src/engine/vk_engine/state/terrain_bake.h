@@ -23,8 +23,6 @@ struct VulkanEngine::TerrainBakeState {
     static constexpr int   kSize   = 2048;
     static constexpr float kTexel0 = 0.0075f;
     static constexpr int   kSnap   = 16;        // a level's window moves in steps of this many texels
-    // Texels drawn in one frame while a level is being filled (a quarter of a level).
-    static constexpr int   kFillTexels = (kSize / 2) * (kSize / 2);
 
     // Three pictures (terrain_rm_bake.glsl), each an array of kLevels layers.
     VkImage        image[3]{};
@@ -56,8 +54,9 @@ struct VulkanEngine::TerrainBakeState {
     struct Level {
         glm::ivec2 c{0};        // the window's centre, a world texel index (the window is c - kSize/2 .. c + kSize/2)
         bool       valid = false;
-        int        tiles = 0;   // while filling: quarters done
+        int        tiles = 0;   // while filling: tiles done, of 64 (an 8 x 8 grid)
     };
+    int      speed_min = 0, fly_min = 0;    // want_min's two parts: the ground speed's rule, and the flying rule (engine/bake_levels.h)
     Level    level[kLevels];
     int      levels = kLevels;  // in use (allocated): kLevels, or kNearLevels with VIBE_NO_GROUND_VT=1
     // What the material depends on, hashed (terrain_bake_signature): the pictures are made
@@ -83,7 +82,7 @@ struct VulkanEngine::TerrainBakeState {
     // now, and as its pictures were made. A level whose count changed is drawn again IN PLACE, a sixteenth a frame, and
     // stays in use meanwhile (it was: every level thrown away - the ground worked out per pixel - and all ten made again).
     std::array<int16_t, 3> okey_now[kLevels]{}, okey_baked[kLevels]{};
-    int      okey_redo[kLevels] = { -1, -1, -1, -1, -1, -1, -1, -1, -1, -1 };      // sixteenths redrawn (-1: none under way)
+    int      okey_redo[kLevels] = { -1, -1, -1, -1, -1, -1, -1, -1, -1, -1 };      // tiles redrawn, of 64 (-1: none under way)
     uint32_t okey_redraws = 0;  // levels redrawn so (for the log)
 };
 

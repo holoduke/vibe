@@ -45,10 +45,16 @@ void bomb_step(glm::vec3& p, glm::vec3& v, float dt) {
 
 Impact bomb_impact(glm::vec3 p, glm::vec3 v, const std::function<float(float, float)>& ground, float dt, float max_t) {
     Impact r;
+    // (the ground is asked only when the bomb could have reached it: after a look that found it c metres clear, not
+    //  again before it has travelled c / 2 - it can then only have met ground that rises steeper than 45 degrees.
+    //  2026-12-11: the HUD's mark from 2 km up asked 400 times a frame, 1.5 ms)
+    int skip = 0;
     for (float t = 0.0f; t < max_t; t += dt) {
         const glm::vec3 p0 = p;
         bomb_step(p, v, dt);
+        if (skip > 0) { --skip; continue; }
         const float g = ground ? ground(p.x, p.z) : 0.0f;
+        if (p.y > g) skip = std::min(int(0.5f * (p.y - g) / (std::max(glm::length(v), 30.0f) * dt)), 20);
         if (p.y <= g) {
             const float g0 = ground ? ground(p0.x, p0.z) : 0.0f;
             const float a = p0.y - g0, b = p.y - g;            // (where between the two the ground was crossed)

@@ -135,6 +135,7 @@ add_executable(vibe_tests
     test_ragdoll_joints.cpp
     test_garden.cpp
     test_ground_cover.cpp
+    test_bake_levels.cpp
     test_bake_octaves.cpp
     test_place_package.cpp
     test_paint.cpp

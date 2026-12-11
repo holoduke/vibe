@@ -189,3 +189,18 @@ TEST_CASE("the cockpit's tones: the lock beeps with gaps, the launch warning nev
     REQUIRE(onsets > int(kGunRps * 0.6f));
     REQUIRE(onsets < int(kGunRps * 1.4f));
 }
+
+TEST_CASE("a bomb's mark from high up asks the ground few times and lands where every step's look would put it", "[air]") {
+    // rolling ground (slopes well under 45 degrees), 2 km up at 200 m/s: the HUD does this every frame
+    int asked = 0;
+    auto hills = [&](float x, float z) { ++asked; return 40.0f + 25.0f * std::sin(x * 0.01f) + 15.0f * std::cos(z * 0.013f + x * 0.004f); };
+    const glm::vec3 p(100.0f, 2040.0f, -50.0f), v(190.0f, -10.0f, 60.0f);
+    const Impact im = bomb_impact(p, v, hills, 0.05f, 40.0f);
+    REQUIRE(im.hit);
+    CHECK(asked < 80);                       // (it was one a step: ~430)
+    // every step's look, by hand
+    glm::vec3 q = p, w = v; float t = 0.0f;
+    for (; t < 40.0f; t += 0.05f) { bomb_step(q, w, 0.05f); if (q.y <= hills(q.x, q.z)) break; }
+    CHECK(std::abs(im.t - t) < 0.06f);
+    CHECK(glm::distance(im.at, q) < 15.0f);  // (within the last step's travel)
+}
