@@ -417,3 +417,24 @@ TEST_CASE("mh people: the repo's dress rules name only the cast and its outfits"
         }
     }
 }
+
+TEST_CASE("mh people: a chosen outfit by its name; the belt flag (the player's field uniform)", "[mhpeople]") {
+    mhp::Outfits o;
+    REQUIRE(mhp::parse_outfits("mhoutfits 1\nown 1\noutfit uniform 1.000 belt 1\noutfit shirt 1\noutfit gone 0\n", o));
+    REQUIRE(o.more.size() == 3);
+    CHECK(o.more[0].belt);
+    CHECK_FALSE(o.more[1].belt);
+    CHECK(mhp::find_outfit(o, "uniform") == 1);
+    CHECK(mhp::find_outfit(o, "shirt") == 2);
+    CHECK(mhp::find_outfit(o, "") == 0);
+    CHECK(mhp::find_outfit(o, "own") == 0);
+    CHECK(mhp::find_outfit(o, "first") == 0);
+    CHECK(mhp::find_outfit(o, "gone") == -1);                  // (weight 0: its files are missing - not worn)
+    CHECK(mhp::find_outfit(o, "tuxedo") == -1);
+    CHECK(mhp::find_outfit(mhp::Outfits{}, "uniform") == -1);
+    // ("belt 0" and an outfit line with other keys before it)
+    REQUIRE(mhp::parse_outfits("mhoutfits 1\nown 1\noutfit police 1 for police hat 1 belt 0\n", o));
+    CHECK(o.more[0].hat);
+    CHECK_FALSE(o.more[0].belt);
+    CHECK(o.more[0].places == mhp::kPolice);
+}

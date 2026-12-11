@@ -16,6 +16,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <unordered_map>
 #include <vector>
@@ -1593,6 +1594,12 @@ private:
     int  player_build_ = 0;                                          // the local player's body: 0 the soldier, or a MetaHuman's build (settings player_mh; state/people.h kBuildMh)
     bool metahumans_available() const;                               // the MetaHuman files are there (assets/people_mh: player_body.cpp init_people)
     int  player_mh_build(int choice) const;                          // settings player_mh (0 soldier, 1 man, 2 woman) -> the build, 0 when its files are missing
+    // THE PLAYER'S OUTFIT (2026-12-11, agent uniform; player_body.cpp): chosen by name ("uniform" - Ritler's field uniform; "" or
+    // "own" his first), resolved against his body now; a story scene's player actor with `outfit` wins while it plays. Sent as
+    // net PlayerState::outfit. player_outfit_set: false when the body he has now has no outfit of that name (the name is kept).
+    std::string player_outfit_name_;
+    bool player_outfit_set(std::string_view name);
+    int  player_outfit_now() const;                                  // which of his identity's outfits he wears now (0 the first)
     void grip_log();                                                 // VIBE_LOG_GRIP: the held hands and the held weapon's bore against the crosshair (tps.cpp)
     glm::vec3 view_aim_point(glm::vec3 eye, glm::vec3 fwd) const;    // what a view ray from the eye meets first (the physics, then the ground; tps.cpp) - the first-person weapon's bore converges on it
     struct MpAvatar;
@@ -1643,6 +1650,7 @@ private:
         uint32_t      person = 0;                      // who this is (0: a player's soldier) and how dressed (npc::Dress): the face, outfit, colours - player_body.cpp people_look
         uint8_t       dress = 0;
         uint8_t       build = 0;                       // ... and on which body (people_body_build): the pose is put on its joints
+        uint8_t       outfit = 0;                      // a player's chosen outfit of his identity (0 its first; PlayerState::outfit, player_outfit_now)
         struct Wound { int bone = -1; glm::vec3 c{0.0f}, n{0.0f}; double born = 0.0; float size = 1.0f; };
         std::array<Wound, 3> wounds{};                 // where bullets went in: the bone, the place and the way in, in its rest space (avatar_wound)
         uint8_t       wound_next = 0;
@@ -2917,6 +2925,8 @@ private:
     void      story_people_views(std::vector<npc::View>& views) const;   // (npc_world.cpp) the seated passengers, after the NPC world's views
     bool      story_player_seat(PlayerSeat& out) const;       // (player_body.cpp) the player's own body seated in the scene (Ritler)
     void      story_body_after_pose(float yaw);              // (player_body.cpp) ... posed: drawn as a body seen from outside
+    bool      story_player_outfit(std::string_view& name) const;   // the player actor's `outfit <name>` while a scene plays (false: none)
+    bool      story_player_look(float& yaw, float& pitch, float& w) const;   // the player actor's `gaze` now: degrees from his seat's way, its weight 0..1
     bool      story_draw_body(VkCommandBuffer cmd, const glm::mat4& vp);   // (world_render.cpp) ... and drawn
     float     story_lizard_surface(float x, float z) const;  // the ground as drawn, or the stone's own top (its mesh)
     uint64_t  wdoor_signature() const;

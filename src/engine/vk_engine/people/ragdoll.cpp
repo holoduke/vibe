@@ -540,7 +540,8 @@ void VulkanEngine::corpse_spawn(const glm::mat4& model, const glm::mat4& view_in
     c->av.wounds = {}; c->av.wound_next = 0;
     if (from) { c->av.wounds = from->wounds; c->av.wound_next = from->wound_next; }      // (the bullet holes go with the body)
     c->av.dress = dress;
-    c->av.build = from ? from->build : uint8_t(player_build_);      // (no avatar: the local player's own body - a MetaHuman when player_mh says so)
+    c->av.build = from ? from->build : uint8_t(player_build_);
+    c->av.outfit = from ? from->outfit : uint8_t(player_outfit_now());      // (what he wore: a player's chosen outfit)      // (no avatar: the local player's own body - a MetaHuman when player_mh says so)
     c->av.unarmed = true;
     // (no pop on the frame of the hand-over: the same mesh level, and last frame's pose and place
     //  of the body that was drawn, so its motion vectors go on - corpses_update shifts them on)

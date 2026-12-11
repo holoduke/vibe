@@ -217,3 +217,56 @@ TEST_CASE("story: seated people - a passenger's look, the player's seat", "[stor
     CHECK(S.actors[1].look == -1);
     CHECK_FALSE(parse("scene t\nlength 5\nactor p passenger at 0 0 0 look 300\nshot 0\n key 0 pos 0 1 0 look 0 1 1\n").errors.empty());
 }
+
+TEST_CASE("story: the player's outfit and his held look (gaze) - the keys, the acts, the look over time", "[story]") {
+    const Seq S = parse("scene t\nlength 30\nactor bus bus path 0 0 0  0 0 100 speed 10\n"
+                        "actor r player at @bus 0.85 1.06 0.6 yaw 12 outfit uniform gaze 60 -10\n"
+                        "  act 10 gaze 70 -14 2\n  act 20 gaze off\n  act 25 gaze -30 5 0\n"
+                        "shot 0\n  key 0 pos @bus 0 1.7 0 look @bus 0.8 1.5 1.5 focus @r\n");
+    for (const auto& e : S.errors) WARN(e);
+    CHECK(S.errors.empty());
+    REQUIRE(S.actors.size() == 2);
+    const Actor& A = S.actors[1];
+    CHECK(A.outfit == "uniform");
+    CHECK(A.has_gaze);
+    CHECK_THAT(A.gaze_yaw, WithinAbs(60.0, 1e-6));
+    CHECK_THAT(A.gaze_pitch, WithinAbs(-10.0, 1e-6));
+    REQUIRE(A.acts.size() == 3);
+    CHECK(A.acts[1].off);
+    CHECK_THAT(A.acts[2].c, WithinAbs(0.0, 1e-6));
+    // held from the start
+    Gaze g = gaze_at(A, 0.0f);
+    CHECK_THAT(g.w, WithinAbs(1.0, 1e-6));
+    CHECK_THAT(g.yaw, WithinAbs(60.0, 1e-6));
+    // a turn on cue: eased over its 2 s, half way at the middle, there at the end, held after
+    CHECK_THAT(gaze_at(A, 9.99f).yaw, WithinAbs(60.0, 1e-6));
+    CHECK_THAT(gaze_at(A, 11.0f).yaw, WithinAbs(65.0, 1e-4));
+    CHECK_THAT(gaze_at(A, 11.0f).pitch, WithinAbs(-12.0, 1e-4));
+    CHECK(gaze_at(A, 10.5f).yaw < 65.0f);
+    CHECK_THAT(gaze_at(A, 15.0f).yaw, WithinAbs(70.0, 1e-6));
+    // let go over kGazeBlend: the weight goes, the way stays where it was
+    g = gaze_at(A, 20.0f + kGazeBlend * 0.5f);
+    CHECK_THAT(g.w, WithinAbs(0.5, 1e-4));
+    CHECK_THAT(g.yaw, WithinAbs(70.0, 1e-6));
+    CHECK_THAT(gaze_at(A, 24.0f).w, WithinAbs(0.0, 1e-6));
+    // from nothing, at once (0 s): only the weight comes in, the way is the new one
+    g = gaze_at(A, 25.0f);
+    CHECK_THAT(g.w, WithinAbs(1.0, 1e-6));
+    CHECK_THAT(g.yaw, WithinAbs(-30.0, 1e-6));
+    CHECK_THAT(g.pitch, WithinAbs(5.0, 1e-6));
+    // an actor without any: no look
+    CHECK_THAT(gaze_at(S.actors[0], 5.0f).w, WithinAbs(0.0, 1e-6));
+    // mistakes are errors with their line
+    CHECK_FALSE(parse("scene t\nlength 5\nactor r player at 0 0 0 gaze 60\nshot 0\n key 0 pos 0 1 0 look 0 1 1\n").errors.empty());
+    CHECK_FALSE(parse("scene t\nlength 5\nactor r player at 0 0 0\n act 1 gaze 60\nshot 0\n key 0 pos 0 1 0 look 0 1 1\n").errors.empty());
+    CHECK_FALSE(parse("scene t\nlength 5\nactor r player at 0 0 0\n act 1 gaze off -1\nshot 0\n key 0 pos 0 1 0 look 0 1 1\n").errors.empty());
+    // the intro: Ritler in his uniform, looking out of the window
+    const Seq I = parse(read("assets/story/intro.seq"));
+    REQUIRE(I.actor("ritler") >= 0);
+    const Actor& R = I.actors[size_t(I.actor("ritler"))];
+    CHECK(R.outfit == "uniform");
+    const Gaze rg = gaze_at(R, 18.0f);
+    CHECK(rg.w > 0.99f);
+    CHECK((rg.yaw >= 50.0f && rg.yaw <= 70.0f));
+    CHECK(rg.pitch < 0.0f);
+}

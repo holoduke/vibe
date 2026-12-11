@@ -1,0 +1,1245 @@
+{
+ "name": "field_jacket",
+ "about": "A FIELD UNIFORM'S JACKET (2026-12-11, agent uniform): the fitted shirt's draft (fitted_shirt.json) cut as a field blouse - long sleeves to the wrist with a 6 cm cuff (the shirt's variant \"long\", draped with the elbow straightened), 2 cm more ease, two chest pockets with pointed flaps and a NAME TAPE over the right one. Print \"field\": woodland camouflage (the soldiers' colours) with the tape in olive and the wearer's name embroidered in black capitals (prints.py overlay \"text\"; the name is the print's - one tile a name). Worn by the player's identity as outfit \"uniform\" (wardrobe.json).",
+ "kind": "top",
+ "palette": "shirt",
+ "fabric": {
+  "res": 1.3,
+  "mass": 0.15,
+  "tension": 60,
+  "shear": 15,
+  "bending": 1.0,
+  "frames": 90,
+  "sew_frames": 70,
+  "self": false,
+  "gap_mm": 5,
+  "thick_mm": 2.5,
+  "sew_force": 2.0,
+  "air": 3.0,
+  "friction": 2.0,
+  "sew_force_end": 150
+ },
+ "weight_smooth": 8,
+ "collide_over": false,
+ "hang_fix": 10,
+ "neck_smooth": 17,
+ "ring_off_mm": [
+  7,
+  17,
+  12
+ ],
+ "armpits": [
+  "sleeve_l.under_f",
+  "sleeve_r.under_f"
+ ],
+ "lods": [
+  5600,
+  1500,
+  400
+ ],
+ "vars": [
+  [
+   "ease",
+   "14"
+  ],
+  [
+   "fb",
+   "0.8 * female"
+  ],
+  [
+   "cwf",
+   "(chest + ease) / 4 + fb"
+  ],
+  [
+   "cwb",
+   "(chest + ease) / 4 - fb"
+  ],
+  [
+   "ww",
+   "(max(waist, belly - 7) + 9 + 4 * female) / 4"
+  ],
+  [
+   "hw",
+   "(max(hip, belly) + 11) / 4"
+  ],
+  [
+   "y_hem",
+   "z_crotch + 5"
+  ],
+  [
+   "y_arm",
+   "z_armpit - 3.0"
+  ],
+  [
+   "shx",
+   "shoulder / 2 + 0.5"
+  ],
+  [
+   "y_sht",
+   "z_sh + 0.5"
+  ],
+  [
+   "nw",
+   "nk_w"
+  ],
+  [
+   "y_hps",
+   "z_nk"
+  ],
+  [
+   "y_w",
+   "z_waist"
+  ],
+  [
+   "y_d",
+   "max(min(z_chest - 4, y_arm - 5), y_w + 4)"
+  ],
+  [
+   "dw",
+   "female * min(max((chest - underbust - 6) * 0.3, 1.0), 2.8)"
+  ],
+  [
+   "kd",
+   "(y_d - y_w) / (y_arm - y_w)"
+  ],
+  [
+   "x_d",
+   "ww + (cwf - ww) * kd"
+  ],
+  [
+   "x_db",
+   "ww + (cwb - ww) * kd"
+  ],
+  [
+   "xa",
+   "cwf * 0.42 + 3"
+  ],
+  [
+   "y_fn",
+   "y_hps - 6.5"
+  ],
+  [
+   "y_hf",
+   "y_hem - front_extra * (1 - 0.45 * female)"
+  ],
+  [
+   "y_hb",
+   "y_hem - 0.6 * back_extra"
+  ],
+  [
+   "ch",
+   "8"
+  ],
+  [
+   "sl",
+   "uparm + forearm - 11"
+  ],
+  [
+   "cb",
+   "6.0"
+  ],
+  [
+   "au",
+   "9.5"
+  ],
+  [
+   "ac",
+   "13"
+  ]
+ ],
+ "button_geo": {
+  "overlay": "buttons",
+  "uv_of": "placket",
+  "on": [
+   "front_l",
+   "front_r"
+  ],
+  "lift": 0.45,
+  "sides": 8,
+  "rim": 0.12
+ },
+ "panels": [
+  {
+   "name": "front_l",
+   "mirror": "front_r",
+   "place": {
+    "plane": "front",
+    "margin": 3
+   },
+   "outline": [
+    {
+     "p": [
+      0,
+      "y_hf"
+     ],
+     "edge": "hem",
+     "hem": 1.5,
+     "c": [
+      "hw * 0.6",
+      "y_hf"
+     ]
+    },
+    {
+     "p": [
+      "hw",
+      "y_hem - dw"
+     ],
+     "edge": "side_lo"
+    },
+    {
+     "p": [
+      "ww",
+      "y_w - dw"
+     ],
+     "edge": "side_mid"
+    },
+    {
+     "p": [
+      "x_d",
+      "y_d - dw"
+     ],
+     "edge": "dart_a",
+     "if": "female"
+    },
+    {
+     "p": [
+      "xa",
+      "y_d - dw / 2"
+     ],
+     "edge": "dart_b",
+     "if": "female"
+    },
+    {
+     "p": [
+      "x_d",
+      "y_d"
+     ],
+     "edge": "side_hi"
+    },
+    {
+     "p": [
+      "cwf",
+      "y_arm"
+     ],
+     "edge": "arm",
+     "c": [
+      "shx - 3 - 1.8 * female",
+      "y_arm + 2.5"
+     ]
+    },
+    {
+     "p": [
+      "shx",
+      "y_sht"
+     ],
+     "edge": "shoulder"
+    },
+    {
+     "p": [
+      "nw",
+      "y_hps"
+     ],
+     "edge": "neck",
+     "anchor": "top",
+     "ring": "front",
+     "c": [
+      "nw",
+      "y_fn"
+     ]
+    },
+    {
+     "p": [
+      0,
+      "y_fn"
+     ],
+     "edge": "cf"
+    }
+   ]
+  },
+  {
+   "name": "back",
+   "place": {
+    "plane": "back",
+    "margin": 3
+   },
+   "outline": [
+    {
+     "p": [
+      "-hw",
+      "y_hem"
+     ],
+     "edge": "hem_a",
+     "hem": 1.5,
+     "c": [
+      "-hw * 0.4",
+      "y_hb"
+     ]
+    },
+    {
+     "p": [
+      0,
+      "y_hb"
+     ],
+     "edge": "hem_b",
+     "hem": 1.5,
+     "c": [
+      "hw * 0.4",
+      "y_hb"
+     ]
+    },
+    {
+     "p": [
+      "hw",
+      "y_hem"
+     ],
+     "edge": "side_lo_p"
+    },
+    {
+     "p": [
+      "ww",
+      "y_w"
+     ],
+     "edge": "side_mid_p"
+    },
+    {
+     "p": [
+      "x_db",
+      "y_d"
+     ],
+     "edge": "side_hi_p"
+    },
+    {
+     "p": [
+      "cwb",
+      "y_arm"
+     ],
+     "edge": "arm_p",
+     "c": [
+      "shx - 2.5",
+      "y_arm + 2"
+     ]
+    },
+    {
+     "p": [
+      "shx",
+      "y_sht"
+     ],
+     "edge": "sh_p"
+    },
+    {
+     "p": [
+      "nw",
+      "y_hps"
+     ],
+     "edge": "neck",
+     "c": [
+      0,
+      "y_hps + 2.4"
+     ],
+     "anchor": "top",
+     "ring": "back"
+    },
+    {
+     "p": [
+      "-nw",
+      "y_hps"
+     ],
+     "edge": "sh_m",
+     "anchor": "top"
+    },
+    {
+     "p": [
+      "-shx",
+      "y_sht"
+     ],
+     "edge": "arm_m",
+     "c": [
+      "-(shx - 2.5)",
+      "y_arm + 2"
+     ]
+    },
+    {
+     "p": [
+      "-cwb",
+      "y_arm"
+     ],
+     "edge": "side_hi_m"
+    },
+    {
+     "p": [
+      "-x_db",
+      "y_d"
+     ],
+     "edge": "side_mid_m"
+    },
+    {
+     "p": [
+      "-ww",
+      "y_w"
+     ],
+     "edge": "side_lo_m"
+    }
+   ]
+  },
+  {
+   "name": "sleeve_l",
+   "mirror": "sleeve_r",
+   "vars": [
+    [
+     "bf",
+     "sqrt(max((L('front_l.arm') / 1.03) ** 2 - ch ** 2, 25))"
+    ],
+    [
+     "bb",
+     "sqrt(max((L('back.arm_m') / 1.03) ** 2 - ch ** 2, 25))"
+    ],
+    [
+     "kk",
+     "min(1.0, max((bicep + 7 - max(sl - 12, 0) * 0.45) / (bf + bb), 0.5))"
+    ],
+    [
+     "hf",
+     "bf * kk"
+    ],
+    [
+     "hb",
+     "bb * kk"
+    ]
+   ],
+   "place": {
+    "wrap": "arm_l",
+    "centre": 0,
+    "circ": "bf + bb",
+    "margin": 2.0,
+    "y0": "ch",
+    "z0": -9,
+    "taper": true
+   },
+   "outline": [
+    {
+     "p": [
+      "-hf",
+      "-sl"
+     ],
+     "edge": "hem_f",
+     "hem": 1.5
+    },
+    {
+     "p": [
+      0,
+      "-sl"
+     ],
+     "edge": "hem_b",
+     "hem": 1.5,
+     "anchor": "limb",
+     "anchor_up": "au",
+     "anchor_cm": "ac"
+    },
+    {
+     "p": [
+      "hb",
+      "-sl"
+     ],
+     "edge": "under_b"
+    },
+    {
+     "p": [
+      "bb",
+      0
+     ],
+     "edge": "cap_b",
+     "c": [
+      "bb * 0.5",
+      "ch"
+     ]
+    },
+    {
+     "p": [
+      0,
+      "ch"
+     ],
+     "edge": "cap_f",
+     "c": [
+      "-bf * 0.5",
+      "ch"
+     ]
+    },
+    {
+     "p": [
+      "-bf",
+      0
+     ],
+     "edge": "under_f"
+    }
+   ]
+  },
+  {
+   "name": "collar",
+   "lay": "stand",
+   "stand": 2.8,
+   "stand_front": 0.45,
+   "fall_off_mm": 7,
+   "about": "A shirt collar: y 0 the neckline, up to `stand` the stand, beyond it the fall (folded over); x along the neckline from the right front to the left front.",
+   "vars": [
+    [
+     "Lf",
+     "L('front_l.neck')"
+    ],
+    [
+     "Lb",
+     "L('back.neck')"
+    ],
+    [
+     "Lh",
+     "Lf + Lb / 2"
+    ],
+    [
+     "cs",
+     "2.8"
+    ],
+    [
+     "ff",
+     "5.6"
+    ],
+    [
+     "fk",
+     "4.4"
+    ]
+   ],
+   "place": {
+    "flat": [
+     0,
+     "nk_y",
+     "z_hps + 6"
+    ]
+   },
+   "outline": [
+    {
+     "p": [
+      "-Lh",
+      0
+     ],
+     "edge": "nk_r"
+    },
+    {
+     "p": [
+      "-Lb / 2",
+      0
+     ],
+     "edge": "nk_b"
+    },
+    {
+     "p": [
+      "Lb / 2",
+      0
+     ],
+     "edge": "nk_l"
+    },
+    {
+     "p": [
+      "Lh",
+      0
+     ],
+     "edge": "end_l"
+    },
+    {
+     "p": [
+      "Lh",
+      "cs"
+     ],
+     "edge": "pt_l"
+    },
+    {
+     "p": [
+      "Lh - 3.2",
+      "cs + ff"
+     ],
+     "edge": "fall_l",
+     "hem": 0.3,
+     "c": [
+      "Lh * 0.45",
+      "cs + fk"
+     ]
+    },
+    {
+     "p": [
+      0,
+      "cs + fk"
+     ],
+     "edge": "fall_r",
+     "hem": 0.3,
+     "c": [
+      "-Lh * 0.45",
+      "cs + fk"
+     ]
+    },
+    {
+     "p": [
+      "-(Lh - 3.2)",
+      "cs + ff"
+     ],
+     "edge": "pt_r"
+    },
+    {
+     "p": [
+      "-Lh",
+      "cs"
+     ],
+     "edge": "end_r"
+    }
+   ]
+  },
+  {
+   "name": "placket",
+   "on": [
+    "front_l",
+    "front_r"
+   ],
+   "lift": 0.25,
+   "about": "The button placket: a strip over the centre front seam.",
+   "outline": [
+    {
+     "p": [
+      -1.6,
+      "y_hf + 0.2"
+     ],
+     "edge": "bot"
+    },
+    {
+     "p": [
+      1.6,
+      "y_hf + 0.2"
+     ],
+     "edge": "side_l",
+     "hem": 0.4
+    },
+    {
+     "p": [
+      1.6,
+      "y_fn - 0.2"
+     ],
+     "edge": "top"
+    },
+    {
+     "p": [
+      -1.6,
+      "y_fn - 0.2"
+     ],
+     "edge": "side_r",
+     "hem": 0.4
+    }
+   ]
+  },
+  {
+   "name": "pocket",
+   "on": [
+    "front_l"
+   ],
+   "lift": 0.25,
+   "if": "1 - female",
+   "vars": [
+    [
+     "px",
+     "cwf * 0.36"
+    ]
+   ],
+   "outline": [
+    {
+     "p": [
+      "px",
+      "y_arm - 15"
+     ],
+     "edge": "bot",
+     "hem": 0.4
+    },
+    {
+     "p": [
+      "px + 10",
+      "y_arm - 15"
+     ],
+     "edge": "s1",
+     "hem": 0.4
+    },
+    {
+     "p": [
+      "px + 10",
+      "y_arm - 4.5"
+     ],
+     "edge": "top",
+     "hem": 0.4
+    },
+    {
+     "p": [
+      "px",
+      "y_arm - 4.5"
+     ],
+     "edge": "s0",
+     "hem": 0.4
+    }
+   ],
+   "about": "The left chest pocket (as the shirt's)."
+  },
+  {
+   "name": "pocket_r",
+   "on": [
+    "front_r"
+   ],
+   "lift": 0.25,
+   "if": "1 - female",
+   "about": "The right chest pocket, in front_r's own coordinates (the mirror of front_l's: x runs the other way).",
+   "outline": [
+    {
+     "p": [
+      "-(px + 10)",
+      "y_arm - 15"
+     ],
+     "edge": "bot",
+     "hem": 0.4
+    },
+    {
+     "p": [
+      "-px",
+      "y_arm - 15"
+     ],
+     "edge": "s1",
+     "hem": 0.4
+    },
+    {
+     "p": [
+      "-px",
+      "y_arm - 4.5"
+     ],
+     "edge": "top",
+     "hem": 0.4
+    },
+    {
+     "p": [
+      "-(px + 10)",
+      "y_arm - 4.5"
+     ],
+     "edge": "s0",
+     "hem": 0.4
+    }
+   ]
+  },
+  {
+   "name": "flap_l",
+   "on": [
+    "front_l"
+   ],
+   "lift": 0.5,
+   "if": "1 - female",
+   "about": "A pocket's flap: over its mouth, pointed at the middle.",
+   "outline": [
+    {
+     "p": [
+      "px - 0.3",
+      "y_arm - 7.0"
+     ],
+     "edge": "b0",
+     "hem": 0.4
+    },
+    {
+     "p": [
+      "px + 5",
+      "y_arm - 8.0"
+     ],
+     "edge": "b1",
+     "hem": 0.4
+    },
+    {
+     "p": [
+      "px + 10.3",
+      "y_arm - 7.0"
+     ],
+     "edge": "s1",
+     "hem": 0.4
+    },
+    {
+     "p": [
+      "px + 10.3",
+      "y_arm - 4.0"
+     ],
+     "edge": "top",
+     "hem": 0.4
+    },
+    {
+     "p": [
+      "px - 0.3",
+      "y_arm - 4.0"
+     ],
+     "edge": "s0",
+     "hem": 0.4
+    }
+   ]
+  },
+  {
+   "name": "flap_r",
+   "on": [
+    "front_r"
+   ],
+   "lift": 0.5,
+   "if": "1 - female",
+   "outline": [
+    {
+     "p": [
+      "-(px + 10.3)",
+      "y_arm - 7.0"
+     ],
+     "edge": "b0",
+     "hem": 0.4
+    },
+    {
+     "p": [
+      "-(px + 5)",
+      "y_arm - 8.0"
+     ],
+     "edge": "b1",
+     "hem": 0.4
+    },
+    {
+     "p": [
+      "-(px - 0.3)",
+      "y_arm - 7.0"
+     ],
+     "edge": "s1",
+     "hem": 0.4
+    },
+    {
+     "p": [
+      "-(px - 0.3)",
+      "y_arm - 4.0"
+     ],
+     "edge": "top",
+     "hem": 0.4
+    },
+    {
+     "p": [
+      "-(px + 10.3)",
+      "y_arm - 4.0"
+     ],
+     "edge": "s0",
+     "hem": 0.4
+    }
+   ]
+  },
+  {
+   "name": "nametape",
+   "on": [
+    "front_r"
+   ],
+   "lift": 0.4,
+   "about": "The name tape: 11 x 2.6 cm over the right pocket's flap (the wearer's right, a viewer's left); five times the texels a cm of the rest (uv_scale), so its letters are sharp in a close shot.",
+   "outline": [
+    {
+     "p": [
+      "-(px + 10.5)",
+      "y_arm - 3.3"
+     ],
+     "edge": "bot",
+     "hem": 0.3
+    },
+    {
+     "p": [
+      "-(px - 0.5)",
+      "y_arm - 3.3"
+     ],
+     "edge": "s1",
+     "hem": 0.3
+    },
+    {
+     "p": [
+      "-(px - 0.5)",
+      "y_arm - 0.7"
+     ],
+     "edge": "top",
+     "hem": 0.3
+    },
+    {
+     "p": [
+      "-(px + 10.5)",
+      "y_arm - 0.7"
+     ],
+     "edge": "s0",
+     "hem": 0.3
+    }
+   ],
+   "uv_scale": 5.0
+  },
+  {
+   "name": "cuff_l",
+   "mirror": "cuff_r",
+   "on": [
+    "sleeve_l"
+   ],
+   "lift": 0.25,
+   "about": "The sleeve's band: a strip laid over its hem.",
+   "outline": [
+    {
+     "p": [
+      "-hf",
+      "-sl - 0.2"
+     ],
+     "edge": "bot"
+    },
+    {
+     "p": [
+      "hb",
+      "-sl - 0.2"
+     ],
+     "edge": "e1"
+    },
+    {
+     "p": [
+      "hb + (bb - hb) * cb / sl",
+      "-sl + cb"
+     ],
+     "edge": "top",
+     "hem": 0.4
+    },
+    {
+     "p": [
+      "-(hf + (bf - hf) * cb / sl)",
+      "-sl + cb"
+     ],
+     "edge": "e0"
+    }
+   ]
+  }
+ ],
+ "seams": [
+  [
+   "front_l.side_lo",
+   "back.side_lo_m"
+  ],
+  [
+   "front_l.side_mid",
+   "back.side_mid_m"
+  ],
+  [
+   "front_l.side_hi",
+   "back.side_hi_m"
+  ],
+  [
+   "front_r.side_lo",
+   "back.side_lo_p"
+  ],
+  [
+   "front_r.side_mid",
+   "back.side_mid_p"
+  ],
+  [
+   "front_r.side_hi",
+   "back.side_hi_p"
+  ],
+  [
+   "front_l.dart_a",
+   "front_l.dart_b",
+   "r",
+   "female"
+  ],
+  [
+   "front_r.dart_a",
+   "front_r.dart_b",
+   "r",
+   "female"
+  ],
+  [
+   "front_l.shoulder",
+   "back.sh_m"
+  ],
+  [
+   "front_r.shoulder",
+   "back.sh_p"
+  ],
+  [
+   "front_l.cf",
+   "front_r.cf"
+  ],
+  [
+   "sleeve_l.cap_f",
+   "front_l.arm"
+  ],
+  [
+   "sleeve_l.cap_b",
+   "back.arm_m"
+  ],
+  [
+   "sleeve_r.cap_f",
+   "front_r.arm"
+  ],
+  [
+   "sleeve_r.cap_b",
+   "back.arm_p"
+  ],
+  [
+   "sleeve_l.under_f",
+   "sleeve_l.under_b"
+  ],
+  [
+   "sleeve_r.under_f",
+   "sleeve_r.under_b"
+  ],
+  [
+   "collar.nk_r",
+   "front_r.neck",
+   "r"
+  ],
+  [
+   "collar.nk_b",
+   "back.neck",
+   "s"
+  ],
+  [
+   "collar.nk_l",
+   "front_l.neck",
+   "s"
+  ]
+ ],
+ "prints": {
+  "field": {
+   "kind": "camo",
+   "as": "own",
+   "seed": 31,
+   "slub": 0.35,
+   "rough": 0.8,
+   "bump": 0.09,
+   "camo_cm": 6.0,
+   "overlays": "@field"
+  }
+ },
+ "overlays": {
+  "buttons": [
+   {
+    "panel": "placket",
+    "type": "button",
+    "at": [
+     0,
+     "y_fn - 2.0"
+    ],
+    "r": 0.55
+   },
+   {
+    "panel": "placket",
+    "type": "button",
+    "at": [
+     0,
+     "y_fn - 10.5"
+    ],
+    "r": 0.55
+   },
+   {
+    "panel": "placket",
+    "type": "button",
+    "at": [
+     0,
+     "y_fn - 19"
+    ],
+    "r": 0.55
+   },
+   {
+    "panel": "placket",
+    "type": "button",
+    "at": [
+     0,
+     "y_fn - 27.5"
+    ],
+    "r": 0.55
+   },
+   {
+    "panel": "placket",
+    "type": "button",
+    "at": [
+     0,
+     "y_fn - 36"
+    ],
+    "r": 0.55
+   },
+   {
+    "panel": "placket",
+    "type": "button",
+    "at": [
+     0,
+     "y_fn - 44.5"
+    ],
+    "r": 0.55
+   },
+   {
+    "panel": "placket",
+    "type": "button",
+    "at": [
+     0,
+     "y_fn - 53"
+    ],
+    "r": 0.55
+   }
+  ],
+  "field": [
+   {
+    "panel": "placket",
+    "type": "button",
+    "at": [
+     0,
+     "y_fn - 2.0"
+    ],
+    "r": 0.55
+   },
+   {
+    "panel": "placket",
+    "type": "button",
+    "at": [
+     0,
+     "y_fn - 10.5"
+    ],
+    "r": 0.55
+   },
+   {
+    "panel": "placket",
+    "type": "button",
+    "at": [
+     0,
+     "y_fn - 19"
+    ],
+    "r": 0.55
+   },
+   {
+    "panel": "placket",
+    "type": "button",
+    "at": [
+     0,
+     "y_fn - 27.5"
+    ],
+    "r": 0.55
+   },
+   {
+    "panel": "placket",
+    "type": "button",
+    "at": [
+     0,
+     "y_fn - 36"
+    ],
+    "r": 0.55
+   },
+   {
+    "panel": "placket",
+    "type": "button",
+    "at": [
+     0,
+     "y_fn - 44.5"
+    ],
+    "r": 0.55
+   },
+   {
+    "panel": "placket",
+    "type": "button",
+    "at": [
+     0,
+     "y_fn - 53"
+    ],
+    "r": 0.55
+   },
+   {
+    "panel": "pocket",
+    "type": "box",
+    "from": [
+     "px",
+     "y_arm - 15"
+    ],
+    "to": [
+     "px + 10",
+     "y_arm - 4.5"
+    ]
+   },
+   {
+    "panel": "pocket_r",
+    "type": "box",
+    "from": [
+     "-(px + 10)",
+     "y_arm - 15"
+    ],
+    "to": [
+     "-px",
+     "y_arm - 4.5"
+    ]
+   },
+   {
+    "panel": "flap_l",
+    "type": "box",
+    "from": [
+     "px - 0.3",
+     "y_arm - 7.0"
+    ],
+    "to": [
+     "px + 10.3",
+     "y_arm - 4.0"
+    ],
+    "open_top": false
+   },
+   {
+    "panel": "flap_r",
+    "type": "box",
+    "from": [
+     "-(px + 10.3)",
+     "y_arm - 7.0"
+    ],
+    "to": [
+     "-(px - 0.3)",
+     "y_arm - 4.0"
+    ],
+    "open_top": false
+   },
+   {
+    "panel": "flap_l",
+    "type": "button",
+    "at": [
+     "px + 5",
+     "y_arm - 6.9"
+    ],
+    "r": 0.5
+   },
+   {
+    "panel": "flap_r",
+    "type": "button",
+    "at": [
+     "-(px + 5)",
+     "y_arm - 6.9"
+    ],
+    "r": 0.5
+   },
+   {
+    "panel": "nametape",
+    "type": "band",
+    "from": [
+     "-(px + 10.5)",
+     "y_arm - 3.3"
+    ],
+    "to": [
+     "-(px - 0.5)",
+     "y_arm - 0.7"
+    ],
+    "fill": [
+     0.085,
+     0.095,
+     0.05
+    ],
+    "shade": 1.0
+   },
+   {
+    "panel": "nametape",
+    "type": "text",
+    "text": "RITLER",
+    "at": [
+     "-(px + 5)",
+     "y_arm - 2.0"
+    ],
+    "h": 1.5,
+    "colour": [
+     0.012,
+     0.012,
+     0.01
+    ]
+   }
+  ]
+ },
+ "straighten": 4
+}

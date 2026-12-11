@@ -109,7 +109,7 @@ bool VulkanEngine::sway_ctx(uint32_t key, int build, uint32_t person, uint8_t dr
         if (L.mh == mh) out.outfit = mh_outfit_of_slot(L.outfit);
         out.model = model * glm::scale(glm::mat4(1.0f), glm::vec3(L.width, L.height, L.width));
         out.wide = L.width;
-    } else out.outfit = mh_outfit_of_slot(people_mh_player_look(mh).outfit);      // (a player: its first outfit - or the test hook's, VIBE_PLAYER_MH_OUTFIT)
+    } else out.outfit = mh_outfit_of_slot(people_mh_player_look(mh, key == 0xFFFFFFF0u ? player_outfit_now() : 0).outfit);      // (a player: the local one's chosen outfit (player_body.cpp's key), else its first - or the test hook's, VIBE_PLAYER_MH_OUTFIT)
     return true;
 }
 

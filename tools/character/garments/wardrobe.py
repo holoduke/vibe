@@ -64,7 +64,7 @@ for w in W["wear"]:
         run([os.path.join(HERE, "pose_sheet.py"), "--", raw, made, f"{made}/sheet_{w['raw']}.png"] + specs + ["--close", "collar,armpit,ties" if len(specs) > 1 else "collar,armpit"], ("[pose]",))
     if step in ("cook", "all"):
         game = json.load(open(f"{raw}/game.json")) if os.path.exists(f"{raw}/game.json") else {}
-        game.update({k: o[k] for k in ("keep", "under", "under_out", "weight", "own_weight", "for", "at", "paint", "palette", "hardhat", "cap", "epaulettes") if k in o})
+        game.update({k: o[k] for k in ("keep", "under", "under_out", "weight", "own_weight", "for", "at", "paint", "palette", "hardhat", "cap", "epaulettes", "belt") if k in o})
         game["made"] = [dict({"blend": blend(g), "tile": f"{made}/{gname(g)}" + ("." + g["print"] if g.get("print") else ""), "kind": g.get("kind", "own")},
                              **{k: g[k] for k in ("palette", "size") if k in g}) for g in o["garments"]]
         gp = f"{made}/{w['who']}.json"

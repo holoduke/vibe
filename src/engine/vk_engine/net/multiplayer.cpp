@@ -107,6 +107,7 @@ void VulkanEngine::mp_update(float dt) {
     ls.shot_seq = uint16_t(body_shot_seq_);
     ls.lean = uint8_t(std::lround(glm::clamp(jeep_ride_ >= 0 ? ride_lean_ : 0.0f, 0.0f, 1.0f) * 255.0f));      // (a passenger leaning out: car_entry.cpp)
     ls.body = uint8_t(player_build_ >= kBuildMh && people_ ? (people_->mh_rig[player_build_ - kBuildMh].female ? 2 : 1) : 0);      // (protocol 48: who this player is drawn as - settings player_mh)
+    ls.outfit = uint8_t(std::min(player_outfit_now(), 7));      // (protocol 54: which of his identity's outfits he wears - player_outfit_set, a story's `outfit`)
     seat_net(ls);                           // (protocol 53: on a seat - player/seat.cpp)
     // VIBE_LOG_CAR_TRUTH=1: where this player on foot IS, every frame, on the PC's steady clock (the receiver: SH lines)
     if (static const bool tr = std::getenv("VIBE_LOG_CAR_TRUTH") != nullptr; tr && jeep_ride_ < 0 && !(jeep_ && jeep_->driving)) {      // where this player on foot is, every frame (tools/dev/car_truth.pl, as "car" 900)
@@ -496,6 +497,7 @@ void VulkanEngine::mp_pose_avatars(float dt) {
             if (in.held != anim::HeldItem::None || in.seated) lw.skip_arms = 3;
             lw.free_feet = in.seated;
             a.build = uint8_t(player_mh_build(s.body));      // (protocol 48: the soldier, or the MetaHuman this player chose - when this machine has its files)
+            a.outfit = s.outfit;                             // (protocol 54: ... in the outfit he chose; one this cast has not got is drawn as his first - people_mh_player_look)
             pose_finish(*a.animator, in, a.lod >= 3 ? nullptr : &a.palette, &a.pose_rows, a.build, &lw);
             a.weapon_offset = net::held_offset_scaled(a.animator->weapon_offset());
             a.fire_offset = net::held_offset_scaled(a.animator->weapon_fire_offset());

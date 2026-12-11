@@ -403,6 +403,14 @@ vec3 people_mh_surface(int region, vec2 uv, int base, inout vec3 N, vec3 pgu, ve
         g_people_mat = part == 11 ? 1 : 11;
         g_people_rough = clamp(nm.b, 0.3, 0.95);
         N = people_tangent_normal(nm.rg, N, pgu, pgv, 1.0);
+        // (2026-12-11, agent "uniform": A FIELD UNIFORM'S WEB BELT - L3.a -4, an outfit's "belt 1" (player_body.cpp
+        //  people_mh_player_look): olive webbing round the waist at the police belt's height, on whatever is worn there (the
+        //  made jacket is an own-coloured garment, part 10), a dull metal buckle at the front - the model faces -Z)
+        if ((part == 2 || part == 3 || part == 10) && L3.a < -3.5 && abs(p.y - 1.005) < 0.024) {
+            if (p.z < 0.0 && abs(p.x) < 0.030 && abs(p.y - 1.005) < 0.020) { g_people_rough = 0.40; g_people_mat = 1; return vec3(0.20, 0.20, 0.18); }
+            g_people_rough = 0.85; g_people_mat = 11;
+            return vec3(0.070, 0.078, 0.042) * (0.85 + 0.15 * step(0.5, fract(p.y * 420.0)));      // (the webbing's ribs)
+        }
         if (part >= 10 && part <= 11) return c.rgb;
         // (2026-12-08, mh4c: a tinted garment's a = how much of the person's colour; where it is 0 - a print, a trim,
         //  stitching, a zipper, buttons - the rgb is the garment's own colour; the cook, make_mh_people.py "THE PERSON'S COLOURS")

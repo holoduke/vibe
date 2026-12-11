@@ -427,6 +427,45 @@
     "mi_body": 0.03,
     "$bottom": 0.03
    }
+  },
+  "uniform": {
+   "about": "(2026-12-11, agent uniform) THE PLAYER'S FIELD UNIFORM (Ritler in the story): the made field jacket (field_jacket.json - long sleeves, two chest pockets with flaps, the name tape over the right one: print \"field\", woodland camouflage, \"RITLER\") over the wearer's own trousers painted in the same woodland camouflage, his own boots, and a web belt the game draws round the waist (\"belt\"). Not worn by the weights of the NPC world (the player's identity has no place of it): the player's outfit is chosen - VulkanEngine::player_outfit_set(\"uniform\"), a story scene's `outfit uniform`.",
+   "weight": 1,
+   "own_weight": 1,
+   "belt": true,
+   "keep": [
+    "_shs_",
+    "shoes",
+    "$bottom"
+   ],
+   "paint": {
+    "$bottom": "camo"
+   },
+   "garments": [
+    {
+     "pattern": "field_jacket",
+     "print": "field",
+     "kind": "own",
+     "over": [
+      "kit:$bottom"
+     ]
+    }
+   ],
+   "under": {
+    "mi_body": [
+     "made_",
+     "_shs_",
+     "shoes",
+     "$bottom"
+    ],
+    "$bottom": [
+     "field_jacket"
+    ]
+   },
+   "under_out": {
+    "mi_body": 0.03,
+    "$bottom": 0.03
+   }
   }
  },
  "wear": [
@@ -854,6 +893,14 @@
    "who": "yara",
    "raw": "c_yara",
    "outfit": "medic"
+  },
+  {
+   "who": "hero",
+   "raw": "c_hero",
+   "outfit": "uniform",
+   "set": {
+    "bottom": "jeans_slm"
+   }
   }
  ]
 }

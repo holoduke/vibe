@@ -524,6 +524,56 @@ void CharacterAnimator::look_layer(const CharacterAnimationInput& in, float dt, 
         rotate_in_model(rig[Role::Neck], glm::angleAxis(-0.3f * nod, side) * glm::angleAxis(-0.3f * tilt, fl));
         rotate_in_model(head, glm::angleAxis(-0.7f * nod, side) * glm::angleAxis(-0.7f * tilt, fl));
     }
+    hold_look(in, dt);
+}
+
+// THE HELD LOOK (2026-12-11, agent "uniform"; CharacterAnimationInput::head_look_*): a story scene turns a seated person's
+// head to a set way and holds it there - Ritler looking out of the bus's window, 50 - 70 degrees to his side and a little
+// down. Not the idle look above (that one is off on a seat's clip, and wanders): the way is the CALLER's, measured from the
+// BODY's forward, and what the layers below left of the head's own turn is taken into account (so a clip that turns the
+// head a little does not add to it). How it is shared out, as a person turns to look over a shoulder:
+//   - the eyes take kHoldEyeShare of the way and lead while the head is on its way (face_layer: hlook_eye_*);
+//   - the chest a little, more past 35 degrees (0.12 of the turn + 0.30 of what is past kHoldChestFrom), over two joints;
+//   - the rest the neck 0.40 and the head 0.60 (a head turns more on the upper neck); down / up likewise, a tenth in the chest.
+// Limits: kHoldYawMax (75 degrees: a seated person's chest, neck and head together, the eyes beyond), kHoldPitchUp / Down.
+// Easing: the weight comes and goes over about half a second (a spring), the way follows at a head's pace (look_speed_max,
+// look_accel_max) - a new way set in one frame still turns as a head turns, and does not whip.
+void CharacterAnimator::hold_look(const CharacterAnimationInput& in, float dt) {
+    constexpr float kHoldYawMax = 1.31f, kHoldPitchUp = 0.45f, kHoldPitchDown = 0.60f;
+    constexpr float kHoldEyeShare = 0.12f, kHoldChestFrom = 0.60f;
+    const float want_w = std::clamp(in.head_look_w, 0.0f, 1.0f);
+    const float ty = std::clamp(in.head_look_yaw, -kHoldYawMax, kHoldYawMax);
+    const float tp = std::clamp(in.head_look_pitch, -kHoldPitchDown, kHoldPitchUp);
+    if ((hlook_w_ < 1e-3f && want_w > 0.0f) || !hlook_set_ || in.teleported) {      // (from nothing: only the weight comes in, the way is the new one)
+        hlook_yaw_ = ty; hlook_pitch_ = tp; hlook_yaw_v_ = hlook_pitch_v_ = 0.0f; hlook_set_ = true;
+        if (in.teleported) { hlook_w_ = want_w; hlook_wv_ = 0.0f; }
+    }
+    spring_to(hlook_w_, hlook_wv_, want_w, 0.20f, dt);
+    spring_to_limited(hlook_yaw_, hlook_yaw_v_, ty, 0.30f, 0.6f * tuning.look_speed_max, tuning.look_accel_max, dt);
+    spring_to_limited(hlook_pitch_, hlook_pitch_v_, tp, 0.35f, 0.4f * tuning.look_speed_max, tuning.look_accel_max, dt);
+    hlook_eye_yaw_ = hlook_eye_pitch_ = 0.0f;
+    const float w = std::clamp(hlook_w_, 0.0f, 1.0f);
+    if (w < 1e-3f) return;
+    const Rig& rig = set_.runtime->rig();
+    const int head = rig[Role::Head];
+    // the head as the layers below left it, from the body's forward (model -Z)
+    const glm::vec3 hf = model_rotation(head) * glm::vec3(0.0f, 0.0f, -1.0f);
+    const float cur_yaw = std::atan2(hf.x, -hf.z), cur_pitch = std::asin(std::clamp(hf.y, -1.0f, 1.0f));
+    const float head_yaw = hlook_yaw_ * (1.0f - kHoldEyeShare), head_pitch = hlook_pitch_ * (1.0f - kHoldEyeShare);
+    const float add_yaw = wrap_angle(head_yaw - cur_yaw) * w, add_pitch = (head_pitch - cur_pitch) * w;
+    const float past = std::max(0.0f, std::abs(add_yaw) - kHoldChestFrom) * (add_yaw < 0.0f ? -1.0f : 1.0f);
+    const float chest = 0.12f * add_yaw + 0.30f * past, rest = add_yaw - chest;
+    const float chest_p = 0.10f * add_pitch, rest_p = add_pitch - chest_p;
+    // (+yaw to the right: about -Y; up and down about the head's own side-to-side axis as the layers below left it)
+    const glm::quat side_ax = glm::angleAxis(-cur_yaw, kY);
+    auto turn = [&](float yaw, float pitch) { return glm::angleAxis(-yaw, kY) * side_ax * rot_x(pitch) * glm::inverse(side_ax); };
+    rotate_in_model(rig[Role::Spine1], glm::angleAxis(-0.35f * chest, kY));
+    rotate_in_model(rig[Role::Spine2], turn(0.65f * chest, chest_p));
+    rotate_in_model(rig[Role::Neck], turn(0.40f * rest, 0.35f * rest_p));
+    rotate_in_model(head, turn(0.60f * rest, 0.65f * rest_p));
+    // the eyes: the rest of the way, and ahead of the head while it turns (face_layer adds these to its own)
+    hlook_eye_yaw_ = w * (ty - hlook_yaw_ * (1.0f - kHoldEyeShare));
+    hlook_eye_pitch_ = w * (tp - hlook_pitch_ * (1.0f - kHoldEyeShare));
 }
 
 }  // namespace vibe::anim

@@ -35,8 +35,10 @@ struct PersonLook {
 
 // The default look: the player's soldier as the atlas has him (shaders/people.glsl rows).
 PersonLook people_soldier_look();
-// A player on a MetaHuman body (settings player_mh): its colours (T-shirt, shorts) - the same on every machine.
-PersonLook people_mh_player_look(int mh);
+// A player on a MetaHuman body (settings player_mh): its colours (T-shirt, shorts) - the same on every machine. `outfit`: which
+// of the identity's outfits he wears (0 its first, k = more[k - 1]: a CHOSEN outfit - VulkanEngine::player_outfit_set, the
+// wire's PlayerState::outfit; one the cast here has not got falls back to the first). 0 with VIBE_PLAYER_MH_OUTFIT: that one.
+PersonLook people_mh_player_look(int mh, int outfit = 0);
 // Who somebody is, from a number that is the same on every machine (the NPC agent and its look
 // byte) and how they are dressed (npc::Dress).
 // kDressStreet (2026-12-11, agent "dress"; engine/beach_dress.h) or'd into `dress`: a beach day guest off the sand or after dusk,

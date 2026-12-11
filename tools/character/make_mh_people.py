@@ -45,6 +45,8 @@
      "hardhat": true / "cap": true (optional: a worker's hard hat / a police officer's peaked cap on the head - mh_kit.py; with
                --outfit the hair under it is left out of mh_<who>_hair_<outfit>_lod*.qchar and the .outfits line says "hat 1"),
      "epaulettes": true (optional: a pilot's shoulder boards with three bars on the top garment - mh_kit.py),
+     "belt": true (optional, with --outfit: the .outfits line says "belt 1" - the game draws a web belt round the waist on
+               whatever is worn there: people.glsl, look row 3 a -4; 2026-12-11, agent uniform),
      "stubble": <0..1> (optional: how much of the jaw's skin a painted stubble covers, default 0.55; under 0.4 a light, even one),
      "scalp": <0..1> / "brow_paint": <0..1> (optional: how much of the skin under the hair cards / the brow cards is painted
                in the hair's colour, default 0.85 / 0.5; 0: not - THE SCALP UNDER THE HAIR),
@@ -285,6 +287,7 @@ DOGTAGS = bool(GAME.get("dogtags"))            # (a soldier off duty: a chain an
 HARDHAT = bool(GAME.get("hardhat"))            # (2026-12-09, agent cast2: a worker's hard hat - the kit's helmet in the THIRD colour, a plain patch of the kit's tile)
 CAP = bool(GAME.get("cap"))                    # (2026-12-10, agent kit: a police officer's peaked cap - mh_kit.py cap; navy in the THIRD colour, checks and badge the tile's steel)
 EPAULETTES = bool(GAME.get("epaulettes"))      # (2026-12-10, agent kit: a pilot's shoulder boards - mh_kit.py epaulettes; the board in the BOTTOM colour, the bars in the THIRD)
+BELT = bool(GAME.get("belt"))                  # (2026-12-11, agent uniform: a field uniform's web belt - drawn by the game, ".outfits" "belt 1")
 HAT = HARDHAT or CAP                           # (an outfit with a hat: the hair under it is left out of a hair file of the outfit's own - mh_kit.py hat_hair)
 
 
@@ -3002,7 +3005,7 @@ if BODY_ONLY:
 # The list the engine reads is mh_<who>.outfits (engine/mh_people.h parse_outfits):
 #     mhoutfits 1
 #     own <weight>                          how often the identity's first outfit is worn (0: never - a uniform replaced)
-#     outfit <name> <weight> [for <job>] [at <scene>] [hat 1]   then that outfit's own "tint top|bottom|third r g b ..." lines
+#     outfit <name> <weight> [for <job>] [at <scene>] [hat 1] [belt 1]   then that outfit's own "tint top|bottom|third r g b ..." lines
 #                                           ("hat 1": the outfit has a hat - its hair is mh_<who>_hair_<outfit>_lod*, none where no such file)
 # Each cook with --outfit=<name> puts its entry in (the others stay).
 if HARDHAT and "third" not in TINTS:          # (the hard hat is drawn in the third colour: white or yellow)
@@ -3027,7 +3030,7 @@ if OUTFIT:
     own_w = float(GAME.get("own_weight", own_w))
     # (2026-12-09, agent cast2: game.json "for": a uniform - "medic", "worker", "police" -, worn only by who has that job; "at": a
     #  scene - "day", "bar" -, worn only there: engine/mh_people.h Outfit places / at)
-    ents[OUTFIT] = [f"outfit {OUTFIT} {float(GAME.get('weight', 1.0)):.3f}" + (f" for {GAME['for']}" if GAME.get("for") else "") + (f" at {GAME['at']}" if GAME.get("at") else "") + (" hat 1" if HAT else "")]
+    ents[OUTFIT] = [f"outfit {OUTFIT} {float(GAME.get('weight', 1.0)):.3f}" + (f" for {GAME['for']}" if GAME.get("for") else "") + (f" at {GAME['at']}" if GAME.get("at") else "") + (" hat 1" if HAT else "") + (" belt 1" if BELT else "")]
     for slot in ("top", "bottom", "third"):
         if slot in TINTS:
             ents[OUTFIT].append(f"tint {slot} " + " ".join(f"{x:.3f}" for c in PALETTES[TINTS[slot]] for x in c) + f"   # {TINTS[slot]}")

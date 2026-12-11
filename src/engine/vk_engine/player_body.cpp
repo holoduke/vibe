@@ -581,6 +581,10 @@ void VulkanEngine::update_player_body(float dt) {
     in.eye_local = glm::vec3(0.0f, eye_h, -back) / S;
     in.first_person = std::getenv("VIBE_BODY_FRONT") == nullptr && !tps && !story_sit;      // (looked at from outside by the test hook or in third person: as others see it)
     if (story_sit) { in.velocity = glm::vec3(0.0f); in.grounded = true; in.swimming = false; in.has_aim_point = false; }
+    // (a story scene's `gaze`: his head held turned - out of the bus's window - by the animator's held look, 2026-12-11 "uniform")
+    if (float gy = 0.0f, gp = 0.0f, gw = 0.0f; story_sit && story_player_look(gy, gp, gw)) {
+        in.head_look_w = gw; in.head_look_yaw = glm::radians(gy); in.head_look_pitch = glm::radians(gp);
+    }
     {
         glm::vec3 wish(0.0f);
         if (last_pin_.fwd) wish += view_fwd;
@@ -1408,7 +1412,7 @@ VkCommandBuffer cmd, const glm::mat4& vp, const glm::vec3& cam) {
     const int pbuild = mp_->draw ? int(mp_->draw->build) : player_build_;
     const int mh = people_ ? mh_of_build(pbuild) : -1;
     if (mh >= 0 && people_->mh_ok[mh]) {
-        if (!person) look = people_mh_player_look(mh);      // (a player: drawn at the soldier's size - the eyes at the camera)
+        if (!person) look = people_mh_player_look(mh, mp_->draw ? int(mp_->draw->outfit) : player_outfit_now());      // (a player: drawn at the soldier's size - the eyes at the camera; in the outfit he chose)
         if (const SkinMesh* b = level(people_->bodies[pbuild][kOutfitTee])) body = b;
         if (look.mh == mh && look.outfit != kOutfitTee)      // (another of its outfits: people_look, mh_outfit_slot)
             if (const SkinMesh* b = level(people_->bodies[pbuild][look.outfit])) body = b;
@@ -1602,15 +1606,19 @@ PersonLook people_soldier_look() {
     return L;
 }
 
-PersonLook people_mh_player_look(int mh) {
+PersonLook people_mh_player_look(int mh, int outfit) {
     PersonLook L = people_soldier_look();
     L.mh = mh;
     L.build = kBuildMh + mh;
     L.outfit = kOutfitTee;
     // VIBE_PLAYER_MH_OUTFIT=<k>: the player's MetaHuman body wears outfit k of its identity (pictures of an outfit on a body one can steer; its colours stay the player's)
-    if (static const int kFit = std::getenv("VIBE_PLAYER_MH_OUTFIT") ? std::atoi(std::getenv("VIBE_PLAYER_MH_OUTFIT")) : 0;
-        kFit > 0 && mh >= 0 && mh < kMhIds && g_mh_live[mh] && size_t(kFit) <= g_mh_cast[mh].outfits.more.size() && g_mh_cast[mh].outfits.more[size_t(kFit) - 1].weight > 0.0f)
-        L.outfit = mh_outfit_slot(kFit);
+    static const int kFit = std::getenv("VIBE_PLAYER_MH_OUTFIT") ? std::atoi(std::getenv("VIBE_PLAYER_MH_OUTFIT")) : 0;
+    const int fit = outfit > 0 ? outfit : kFit;      // (a chosen outfit - player_outfit_set, a story's `outfit`, the wire's - before the test hook's)
+    bool belt = false;
+    if (fit > 0 && mh >= 0 && mh < kMhIds && g_mh_live[mh] && size_t(fit) <= g_mh_cast[mh].outfits.more.size() && g_mh_cast[mh].outfits.more[size_t(fit) - 1].weight > 0.0f) {
+        L.outfit = mh_outfit_slot(fit);
+        belt = g_mh_cast[mh].outfits.more[size_t(fit) - 1].belt;
+    }
     L.hair = true;
     L.female = mh >= 0 && mh < kMhIds && g_mh_live[mh] ? g_mh_cast[mh].female : mh == 1;
     L.row[0] = glm::vec4(0.0f, 0.0f, 0.0f, float(mh >= 0 && mh < kMhIds ? g_mh_tile[mh] : mh));          // (the identity: people.glsl people_mh_surface)
@@ -1618,6 +1626,7 @@ PersonLook people_mh_player_look(int mh) {
     L.row[2] = glm::vec4(0.20f, 0.20f, 0.21f, 0.0f);
     L.row[3] = mh == 1 ? glm::vec4(0.78f, 0.78f, 0.75f, 0.0f) : glm::vec4(0.12f, 0.13f, 0.07f, 0.0f);      // (her T-shirt white, his olive)
     L.row[4] = mh == 1 ? glm::vec4(0.04f, 0.06f, 0.16f, 0.0f) : glm::vec4(0.30f, 0.26f, 0.17f, 0.0f);      // (her shorts navy, his khaki)
+    if (belt) L.row[3].w = -4.0f;      // (the outfit's "belt 1": a web belt round the waist - people.glsl people_mh_surface, 2026-12-11 "uniform")
     return L;
 }
 
@@ -1997,6 +2006,23 @@ int VulkanEngine::player_mh_build(int choice) const {
             if (people_->mh_ok[i] && (people_->mh_rig[i].places & mhp::kPlayer)) return kBuildMh + i;
     const int k = choice - 1;
     return k >= 0 && k < kMhIds && people_ && people_->mh_ok[k] ? kBuildMh + k : 0;
+}
+
+// THE PLAYER'S OUTFIT (2026-12-11, agent "uniform"; docs/ARCHITECTURE.md "The player's uniform"). A player's look is CHOSEN, not
+// a hash: by the outfit's NAME (the .outfits file's: "uniform" - Ritler's field uniform - on the player's identity), resolved
+// against the body he has now, so a change of body (player_mh) keeps the choice where that body has the outfit too. A story
+// scene's player actor with `outfit <name>` wins while it plays (story_player_outfit). Sent as PlayerState::outfit (protocol 54).
+bool VulkanEngine::player_outfit_set(std::string_view name) {
+    player_outfit_name_ = std::string(name);
+    const int mh = people_ ? mh_of_build(player_build_) : -1;
+    return mh >= 0 && people_->mh_ok[mh] && mhp::find_outfit(people_->mh_rig[mh].outfits, name) >= 0;
+}
+int VulkanEngine::player_outfit_now() const {
+    const int mh = people_ ? mh_of_build(player_build_) : -1;
+    if (mh < 0 || !people_->mh_ok[mh]) return 0;
+    std::string_view name = player_outfit_name_;
+    if (std::string_view s; story_player_outfit(s)) name = s;
+    return std::max(mhp::find_outfit(people_->mh_rig[mh].outfits, name), 0);
 }
 
 // The build somebody is posed and drawn on: theirs, when its body in their outfit is there

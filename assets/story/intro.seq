@@ -62,7 +62,11 @@ actor bus bus road power_station/access 1.4 151000 152140 speed 24 start -7.8
 actor stone stone at 3.30 0 1.0 yaw 20
 # the people in the bus: seats are tools/bus/make_bus.py's (npc_people.cpp bus_seat): right +-0.40 / +-0.85, rows forward
 # 2.2 - 0.8 k, the cushion 1.06 over the road; `look` = how a passenger is dressed (npc::View::look: civilians 0x20..0x2F)
-actor ritler player at @bus 0.85 1.06 0.6 yaw 12
+# Ritler in his field uniform (the name tape over the right chest pocket: wardrobe.json "uniform"), looking out of the
+# window beside him - 60 degrees to his right and a little down (`gaze`: the animator's held look); in the close shot his
+# eyes follow something on the water a little further round
+actor ritler player at @bus 0.85 1.06 0.6 yaw 12 outfit uniform gaze 60 -10
+  act 21.4 gaze 67 -13 2.2
 actor p1 passenger at @bus -0.85 1.06 -0.2 look 34
 actor p2 passenger at @bus -0.40 1.06 -1.8 look 37
 actor p3 passenger at @bus 0.40 1.06 -1.0 look 43

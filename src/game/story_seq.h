@@ -26,14 +26,20 @@
 //   music <t> <file> [vol <v>] [fade <s>]                music_stop <t> [fade <s>]
 //   sound <t> <file> [at <place> | follow @actor] [vol <v>] [loop] [until <t>]   (follow: a moving source, Doppler)
 //   actor <name> <kind> [at <place>] [yaw <deg>] [path <place> <place> ... ] [speed <m/s>] [start <t>] [look <n>]
-//         [road <id> <lane m> <from m> <to m>]   (on rails along a road of the network: its centre line from chainage
+//         [road <id> <lane m> <from m> <to m>] [outfit <name>] [gaze <yaw deg> <pitch deg>]   (on rails along a road of the network: its centre line from chainage
 //                                               `from` to `to`, `lane` metres right of it in the way it goes)
 //     kinds: bus (on rails: path or road), lizard, stone, and two SEATED PEOPLE (2026-12-11, the bus interior): `player`
 //     (the player's own body, his model and outfit - Ritler) and `passenger` (a person of the NPC world's, `look` its
 //     appearance byte: npc::View::look). A seated one's `at` is its SEAT POINT (where the pelvis rests; ` r u f` rides
 //     with the bus, its tilt included) and `yaw` is relative to that frame (the bus's heading, or the scene's).
+//     `outfit <name>` (2026-12-11, agent uniform; the `player`): the outfit of his identity he wears in the scene - by the
+//     .outfits file's name ("uniform": Ritler's field uniform with his name tape); "own" his first. `gaze <yaw> <pitch>`: his
+//     head held turned from the start - degrees from his seat's way (+ yaw to his right, + pitch up), shared by the chest,
+//     neck, head and eyes (CharacterAnimator's held look); see `act .. gaze` for a turn on cue.
 //     act <t> <what> [<numbers>]       the lizard: head <deg> <s> | tongue | walk <m> <s> | dart <turn deg> <m> |
 //                                      at <place> [yaw <deg>] | peek <m> <s> | bob <n> <s> (push-ups)
+//                                      the player: gaze <yaw deg> <pitch deg> [<s>] - the head turns there over s seconds
+//                                      (default kGazeBlend), eased in and out, and holds | gaze off [<s>] - back to the clip's own
 //   end <t>                            the scene hands over at t (default: length)
 // A place is three numbers or `@actor r u f`. Unknown words are errors with their line (Seq::errors).
 #include <algorithm>
@@ -78,13 +84,16 @@ struct Cue {
     std::string file; float vol = 1, fade = 0, until = -1; bool loop = false;
     bool positional = false; Place at; int follow = -1; std::string follow_name;
 };
-struct Act { float t = 0; std::string what; float a = 0, b = 0; Place at; bool has_at = false; float yaw = 0; bool has_yaw = false; };
+struct Act { float t = 0; std::string what; float a = 0, b = 0; Place at; bool has_at = false; float yaw = 0; bool has_yaw = false;
+             float c = -1.0f; bool off = false; };      // (gaze: a yaw, b pitch, c the blend's seconds (< 0: kGazeBlend); off: the look let go)
 struct Actor {
     std::string name, kind;
     Place at; float yaw = 0;          // degrees in the scene's frame
     std::vector<Place> path; float speed = 0, start = 0;
     std::string road; float road_lane = 0, road_s0 = 0, road_s1 = 0;     // on rails along a road (instead of path)
     int look = -1;                                                      // a passenger: its appearance (npc::View::look); -1 the scene's choice
+    std::string outfit;                                                 // the player: the outfit he wears in the scene ("" his own as he is)
+    bool has_gaze = false; float gaze_yaw = 0, gaze_pitch = 0;          // the player: his head held turned from the start (degrees)
     std::vector<Act> acts;
 };
 struct Env { float hour = -1, sun_elev = -100, sun_az = 0, clouds = -1, haze = -1; bool dry = false; };
@@ -245,16 +254,19 @@ inline Seq parse(const std::string& text) {
                 else if (x == "speed" && i < w.size()) ok = num(w[i++], A.speed);
                 else if (x == "start" && i < w.size()) ok = num(w[i++], A.start);
                 else if (x == "look" && i < w.size()) { float v = 0; ok = num(w[i++], v) && v >= 0.0f && v < 256.0f; A.look = int(v); }
+                else if (x == "outfit" && i < w.size()) A.outfit = w[i++];
+                else if (x == "gaze" && i + 2 <= w.size()) { ok = num(w[i], A.gaze_yaw) && num(w[i + 1], A.gaze_pitch); A.has_gaze = ok; i += 2; }
                 else if (x == "road" && i + 4 <= w.size()) { A.road = w[i]; ok = num(w[i + 1], A.road_lane) && num(w[i + 2], A.road_s0) && num(w[i + 3], A.road_s1); i += 4; }
                 else if (x == "path") {
                     Place p;
-                    while (i < w.size() && w[i] != "speed" && w[i] != "start" && w[i] != "yaw" && w[i] != "at" && w[i] != "road" && w[i] != "look") {
+                    while (i < w.size() && w[i] != "speed" && w[i] != "start" && w[i] != "yaw" && w[i] != "at" && w[i] != "road" && w[i] != "look"
+                           && w[i] != "outfit" && w[i] != "gaze") {
                         if (!place(w, i, p)) { ok = false; break; }
                         A.path.push_back(p);
                     }
                 } else ok = false;
             }
-            if (!ok) { err("actor: <name> <kind> [at <place>] [yaw deg] [path <place>...] [road id lane from to] [speed m/s] [start t] [look n]"); continue; }
+            if (!ok) { err("actor: <name> <kind> [at <place>] [yaw deg] [path <place>...] [road id lane from to] [speed m/s] [start t] [look n] [outfit name] [gaze yaw pitch]"); continue; }
             S.actors.push_back(A);
         } else if (k == "act" && w.size() >= 3 && num(w[1], a)) {
             if (S.actors.empty()) { err("act before any actor"); continue; }
@@ -264,6 +276,12 @@ inline Seq parse(const std::string& text) {
                 if (!place(w, i, X.at)) { err("act at: needs a place"); continue; }
                 X.has_at = true;
                 if (i + 1 < w.size() && w[i] == "yaw" && num(w[i + 1], X.yaw)) X.has_yaw = true;
+            } else if (X.what == "gaze") {           // (gaze <yaw> <pitch> [<s>] | gaze off [<s>])
+                bool ok = true;
+                if (i < w.size() && w[i] == "off") { X.off = true; ++i; }
+                else { ok = i + 2 <= w.size() && num(w[i], X.a) && num(w[i + 1], X.b); i += 2; }
+                if (ok && i < w.size()) ok = num(w[i++], X.c) && X.c >= 0.0f;
+                if (!ok || i < w.size()) { err("act gaze: <yaw deg> <pitch deg> [<s>] or off [<s>]"); continue; }
             } else {
                 if (i < w.size()) num(w[i++], X.a);
                 if (i < w.size()) num(w[i++], X.b);
@@ -296,8 +314,40 @@ inline Seq parse(const std::string& text) {
     return S;
 }
 
-// ---- levels at a time -----------------------------------------------------------------------------------------
+// ---- a seated person's held look (2026-12-11, agent uniform) -----------------------------------------------------------
+// Where the player actor's head is held at t: its weight (0 the clip's own head, 1 held) and the turn (degrees from his seat's
+// way; + yaw right, + pitch up). From the actor's `gaze` (held from the start) and its `act t gaze ..` lines in time order: each
+// eases from where the look is at its time to its own over its seconds (smoothstep); from nothing (weight 0) only the weight
+// eases in - the turn is the new one's. The animator adds the head's own weight and speed on top (CharacterAnimator).
+constexpr float kGazeBlend = 1.2f;            // seconds a look takes to come in, change or go, unless the act says
+struct Gaze { float w = 0.0f, yaw = 0.0f, pitch = 0.0f; };
 inline float smooth01(float x) { x = std::clamp(x, 0.0f, 1.0f); return x * x * (3.0f - 2.0f * x); }
+inline Gaze gaze_at(const Actor& A, float t) {
+    Gaze from, to;
+    if (A.has_gaze) { to.w = 1.0f; to.yaw = A.gaze_yaw; to.pitch = A.gaze_pitch; }
+    from = to;
+    float t0 = -1e9f, dur = 1.0f;
+    std::vector<const Act*> acts;
+    for (const Act& X : A.acts) if (X.what == "gaze") acts.push_back(&X);
+    std::stable_sort(acts.begin(), acts.end(), [](const Act* x, const Act* y) { return x->t < y->t; });
+    auto at = [&](float tt) {
+        const float u = dur > 1e-4f ? smooth01((tt - t0) / dur) : (tt >= t0 ? 1.0f : 0.0f);
+        Gaze g; g.w = from.w + (to.w - from.w) * u; g.yaw = from.yaw + (to.yaw - from.yaw) * u; g.pitch = from.pitch + (to.pitch - from.pitch) * u;
+        return g;
+    };
+    for (const Act* X : acts) {
+        if (X->t > t) break;
+        Gaze now = at(X->t), next;
+        next.w = X->off ? 0.0f : 1.0f;
+        next.yaw = X->off ? now.yaw : X->a;
+        next.pitch = X->off ? now.pitch : X->b;
+        if (now.w < 1e-3f) { now.yaw = next.yaw; now.pitch = next.pitch; }      // (from nothing: only the weight comes in)
+        from = now; to = next; t0 = X->t; dur = X->c >= 0.0f ? X->c : kGazeBlend;
+    }
+    return at(t);
+}
+
+// ---- levels at a time -----------------------------------------------------------------------------------------
 
 // A card's opacity at t.
 inline float card_alpha(const Card& c, float t) {

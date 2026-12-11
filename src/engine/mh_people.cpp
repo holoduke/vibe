@@ -130,6 +130,7 @@ bool parse_outfits(std::string_view text, Outfits& out) {
                 if (f == "for") o.places = place_bits(ws);       // (a uniform: "for medic")
                 else if (f == "at") o.at = scene_bits(ws);       // (only there: "at day", "at bar")
                 else if (f == "hat") o.hat = ws != "0";          // (a hat: the outfit's own hair files)
+                else if (f == "belt") o.belt = ws != "0";        // (a web belt the game draws: the player's field uniform)
             }
             out.more.push_back(std::move(o));
             cur = &out.more.back();
@@ -158,6 +159,13 @@ uint32_t scene_bits(std::string_view words) {
         i = j + 1;
     }
     return b;
+}
+
+int find_outfit(const Outfits& o, std::string_view name) {
+    if (name.empty() || name == "own" || name == "first") return 0;
+    for (size_t k = 0; k < o.more.size(); ++k)
+        if (o.more[k].name == name && o.more[k].weight > 0.0f) return int(k) + 1;
+    return -1;
 }
 
 int pick_outfit(const Outfits& o, uint32_t h, uint32_t scene) {

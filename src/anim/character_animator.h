@@ -459,6 +459,12 @@ struct CharacterAnimationInput {
     bool      life_on_clip = false;
     float     look_weight = 1.0f;
     uint32_t  look_id = 0;
+    // THE HELD LOOK (2026-12-11, agent uniform; a story scene's `gaze` - Ritler looking out of the bus's window): the head
+    // turned to a set way and held there, whatever the clip or the seat does - head_look_yaw / _pitch radians from the
+    // body's forward (model -Z; + yaw to the right, + pitch up), head_look_w 0 .. 1 how much (eased by the animator, so a
+    // switch in one frame still turns as a head does). Shared by the chest, the neck, the head and the eyes, within a
+    // neck's reach (look_layer: kHoldYawMax, kHoldPitchUp / Down). Runs when the idle look does not (seated, a clip).
+    float     head_look_w = 0.0f, head_look_yaw = 0.0f, head_look_pitch = 0.0f;
     float     fidgets = 0.0f;
     uint8_t   fidget_arms = 3;
     Gesture   gesture = Gesture::None;
@@ -621,6 +627,7 @@ private:
     void clip_layer(const CharacterAnimationInput& in, float dt);
     void gesture_layer(const CharacterAnimationInput& in, float dt, bool alive, bool sitting, bool moving);
     void look_layer(const CharacterAnimationInput& in, float dt, bool busy, bool moving, bool sitting);
+    void hold_look(const CharacterAnimationInput& in, float dt);      // the held look (head_look_*): life_layers.cpp
     void hold_layer(const CharacterAnimationInput& in, float dt);       // hands on what is carried (hold_layer.cpp)
     void rest_layer(const CharacterAnimationInput& in);                 // forearms on a counter (hold_layer.cpp)
     void impact_layer(const CharacterAnimationInput& in, float dt);     // a bullet's push on the bones it reaches (character_animator.cpp)
@@ -795,6 +802,11 @@ private:
     float     gest_t_ = 0.0f, gest_dur_ = 0.0f, gest_w_ = 0.0f, fidget_left_ = 6.0f;
     uint32_t  gesture_seq_ = 0, look_id_ = 0;
     float     gest_look_yaw_ = 0.0f, gest_look_pitch_ = 0.0f;     // where a gesture takes the head
+    // the held look (CharacterAnimationInput::head_look_*): its weight and way as the head has them now, their speeds, and the
+    // part the eyes take this frame (face layer: hlook_eye_*)
+    float     hlook_w_ = 0.0f, hlook_wv_ = 0.0f, hlook_yaw_ = 0.0f, hlook_yaw_v_ = 0.0f, hlook_pitch_ = 0.0f, hlook_pitch_v_ = 0.0f;
+    bool      hlook_set_ = false;
+    float     hlook_eye_yaw_ = 0.0f, hlook_eye_pitch_ = 0.0f;
     // (a blend of two poses of a joint keeps the way round it chose when it began: see blend_kept)
     std::vector<glm::quat> layer_pa_, layer_pb_;
     glm::quat gest_pa_[3]{}, gest_pb_[3]{};

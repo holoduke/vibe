@@ -175,6 +175,7 @@ void CharacterAnimator::reset() {
     layer_clip_ = kNoClip; layer_mask_ = LayerMask::UpperBody; layer_t_ = layer_w_ = layer_wv_ = layer_eff_ = 0.0f;
     gest_ = Gesture::None; gest_side_ = 1; gest_t_ = gest_dur_ = gest_w_ = 0.0f; fidget_left_ = 6.0f;
     gesture_seq_ = look_id_ = 0; gest_look_yaw_ = gest_look_pitch_ = hips_shift_ = 0.0f; sit_w_ = -1.0f;
+    hlook_w_ = hlook_wv_ = hlook_yaw_ = hlook_yaw_v_ = hlook_pitch_ = hlook_pitch_v_ = hlook_eye_yaw_ = hlook_eye_pitch_ = 0.0f; hlook_set_ = false;
     layer_prev_eff_ = gest_prev_w_ = 0.0f;
     layer_pa_.assign(pose_.size(), glm::quat(1.0f, 0.0f, 0.0f, 0.0f)); layer_pb_ = layer_pa_;
     weapon_fire_offset_ = glm::mat4(1.0f);
@@ -737,7 +738,7 @@ void CharacterAnimator::action(const CharacterAnimationInput& in) {
     }
     // The life layers (life_layers.cpp): posture always; the rest for somebody who stays.
     life_layers(in, 2);
-    if (in.life_on_clip) face_layer(in);
+    if (in.life_on_clip || hlook_w_ > 1e-3f) face_layer(in);      // (a held look moves the eyes too: hold_look)
     rt.local_to_model(*ctx_, pose_, model_);
     glm::vec3 delta(0.0f);
     const bool warp = in.action_warp && hips >= 0;
@@ -1401,8 +1402,8 @@ void CharacterAnimator::face_layer(const CharacterAnimationInput& in) {
         dart_yaw_ = (rnd() - 0.5f) * 0.16f;
         dart_pitch_ = (rnd() - 0.5f) * 0.07f;
     }
-    float ey = (gaze_want_yaw_ - gaze_yaw_) + dart_yaw_ * gaze_w_;
-    float ep = (gaze_want_pitch_ - gaze_pitch_) + dart_pitch_ * gaze_w_;
+    float ey = (gaze_want_yaw_ - gaze_yaw_) + dart_yaw_ * gaze_w_ + hlook_eye_yaw_;      // (+ the held look's share: hold_look)
+    float ep = (gaze_want_pitch_ - gaze_pitch_) + dart_pitch_ * gaze_w_ + hlook_eye_pitch_;
     ey = std::clamp(ey + tuning.eyes_hold, -0.55f, 0.55f);
     ep = std::clamp(ep, -0.35f, 0.30f);
     // (an eye moves in a few hundredths of a second: no easing to speak of)

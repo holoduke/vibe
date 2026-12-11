@@ -65,13 +65,19 @@ struct Outfit {
     uint32_t at = 0;                              // SCENES ("at day" / "at bar", Scene bits): worn only there - the beach by day, the beach bar at night
     std::vector<glm::vec3> tint[3];               // its tinted garments' colours (top, bottom, third), as the rig's
     bool hat = false;                             // "hat 1" (2026-12-10, agent kit): a hat is part of it - its hair is mh_<who>_hair_<name>_lod*, the identity's hair less what the hat covers (no such file: no hair shows)
+    bool belt = false;                            // "belt 1" (2026-12-11, agent uniform): a web belt round the waist, drawn by the game (people.glsl, look row 3 a -4) - the player's field uniform
 };
 struct Outfits {
     float own = 1.0f;                             // the first outfit's weight ("own 0": never worn - a made uniform took its place)
     std::vector<Outfit> more;                     // at most kMaxOutfits
 };
-// The cook's .outfits text: "mhoutfits 1", "own <weight>", "outfit <name> <weight>" followed by that outfit's "tint" lines.
+// The cook's .outfits text: "mhoutfits 1", "own <weight>", "outfit <name> <weight> [for <job>] [at <scene>] [hat 1] [belt 1]"
+// followed by that outfit's "tint" lines.
 bool parse_outfits(std::string_view text, Outfits& out);
+// AN OUTFIT BY ITS NAME (2026-12-11, agent uniform: a player's outfit is CHOSEN - a story scene's `outfit uniform`,
+// VulkanEngine::player_outfit_set): 0 for "", "own" or "first" (the identity's first outfit), k (1 ..) for more[k - 1] of that
+// name whose files are there (weight > 0), -1 for none of that name.
+int find_outfit(const Outfits& o, std::string_view name);
 // Which outfit a person wears: 0 the identity's first, k (1 ..) = more[k - 1] - by the weights and the hash h.
 // SCENES (2026-12-09, agent cast2): where somebody is seen, for outfits made for one place of an identity's - the beach by day
 // (swimwear), the beach bar at night (a summer dress). 0: anywhere else - no outfit with an "at" is worn there.

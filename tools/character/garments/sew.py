@@ -455,7 +455,8 @@ def layout(panels, pad=1.2):
     boxes = []
     for p in panels:
         q = np.concatenate([p.edges[e] for e in p.order])
-        boxes.append((p.name, q[:, 0].max() - q[:, 0].min() + 2 * pad, q[:, 1].max() - q[:, 1].min() + 2 * pad))
+        k = float(p.j.get("uv_scale", 1.0))      # ("uv_scale": a panel given k times the texels a cm - a name tape's letters; 2026-12-11)
+        boxes.append((p.name, (q[:, 0].max() - q[:, 0].min()) * k + 2 * pad, (q[:, 1].max() - q[:, 1].min()) * k + 2 * pad))
     boxes.sort(key=lambda b: -b[2])
     def pack(size):
         cells, x, y, row = {}, 0.0, 0.0, 0.0

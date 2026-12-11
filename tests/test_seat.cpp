@@ -238,3 +238,23 @@ TEST_CASE("seat: on the wire (protocol 53) - the seat, the kind, how far he sat 
     a.seat = b.seat = uint8_t(kSeatOn); a.seat_t = 0.2f; b.seat_t = 0.6f;
     CHECK(std::abs(net::mix_state(a, b, 0.5f).seat_t - 0.4f) < 1e-4f);
 }
+
+TEST_CASE("net: a player's chosen outfit on the wire (protocol 54) beside his body's choice", "[seat][net]") {
+    CHECK(net::kProtocolVersion >= 54);
+    net::PlayerState s;
+    s.px = 3.0f; s.body = 1; s.outfit = 1;
+    net::PlayerState u = net::unpack_state(net::pack_state(s));
+    CHECK(u.body == 1);
+    CHECK(u.outfit == 1);
+    s.body = 2; s.outfit = 7;
+    u = net::unpack_state(net::pack_state(s));
+    CHECK(u.body == 2);
+    CHECK(u.outfit == 7);
+    s.body = 0; s.outfit = 200;                                 // (more than the wire holds: the last it can say)
+    u = net::unpack_state(net::pack_state(s));
+    CHECK(u.body == 0);
+    CHECK(u.outfit == 7);
+    net::PackedState p = net::pack_state(s);
+    p.body = 0x0Fu;                                             // (a body that is no choice: the soldier)
+    CHECK(net::unpack_state(p).body == 0);
+}

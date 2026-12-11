@@ -5,8 +5,10 @@ A tile (1024 x 1024, rows from the top; the layout is sew.py's: every panel of t
           the cloth's grey shade, mean 0.5 linear; where 0 the garment's own colour - a print, buttons, stitching)
   normal  rg the normal (+y up), b roughness, a specular
 
-pattern.json "print": {"kind": "tropical" | "linen" | "ditsy" | "canvas", "seed": n, colours ...,
-                       "overlays": [{"panel": p, "type": "button" | "band" | "box", ...}]}   (cm of the reference draft)
+pattern.json "print": {"kind": "tropical" | "linen" | "ditsy" | "canvas" | "camo", "seed": n, colours ...,
+                       "overlays": [{"panel": p, "type": "button" | "band" | "box" | "text", ...}]}   (cm of the reference draft)
+  camo  the soldiers' woodland camouflage, blobs "camo_cm" across (2026-12-11)
+  text  {"text": "RITLER", "at": [x, y], "h": cm, "colour": [r, g, b]}: embroidered capitals (the stroke font GLYPHS)
 """
 import math
 import numpy as np
@@ -121,6 +123,96 @@ def ditsy(rng, ppc, P):
     return own, tw, np.ones((N, N), np.float32)
 
 
+def smooth_noise(cells, seed):
+    """Value noise on a cells x cells lattice that wraps, smoothstep between its points, N x N."""
+    rng = np.random.default_rng(seed)
+    g = rng.random((cells, cells)).astype(np.float32)
+    idx = np.arange(N, dtype=np.float32) * cells / N
+    i0 = np.floor(idx).astype(int) % cells
+    i1 = (i0 + 1) % cells
+    t = idx - np.floor(idx)
+    t = t * t * (3.0 - 2.0 * t)
+    rows = g[i0][:, i0] * (1 - t)[None, :] + g[i0][:, i1] * t[None, :]
+    rows1 = g[i1][:, i0] * (1 - t)[None, :] + g[i1][:, i1] * t[None, :]
+    return rows * (1 - t)[:, None] + rows1 * t[:, None]
+
+
+def woodland(seed, tile_cm, blob_cm):
+    """The soldiers' woodland camouflage (make_mh_people.py woodland_camo: the same four colours and thresholds), its blobs
+    `blob_cm` across on the cloth whatever the tile's scale. Linear rgb."""
+    c = max(4, int(round(tile_cm / blob_cm)))
+    a = smooth_noise(c, seed) * 0.6 + smooth_noise(int(c * 2.35), seed + 1) * 0.3 + smooth_noise(int(c * 5.4), seed + 2) * 0.1
+    b = smooth_noise(int(c * 1.2), seed + 5) * 0.6 + smooth_noise(int(c * 2.8), seed + 6) * 0.3 + smooth_noise(int(c * 5.8), seed + 7) * 0.1
+    out = np.empty((N, N, 3), np.float32)
+    out[:] = (0.105, 0.125, 0.060)
+    out[a > 0.56] = (0.185, 0.150, 0.085)
+    out[b > 0.60] = (0.060, 0.045, 0.030)
+    out[(a < 0.36) & (b < 0.50)] = (0.022, 0.026, 0.020)
+    return out
+
+
+# THE NAME TAPE'S LETTERS (2026-12-11, agent uniform): a stroke font of our own - block capitals as a name tape's embroidery
+# reads, each letter polylines on a grid 4 wide and 6 high (y up), drawn as strokes `STROKE` thick with round ends.
+STROKE = 1.35
+GLYPHS = {
+    "A": [[(0, 0), (2, 6), (4, 0)], [(0.8, 2.3), (3.2, 2.3)]],
+    "B": [[(0, 0), (0, 6), (2.8, 6), (3.6, 5.2), (3.6, 3.8), (2.8, 3), (0, 3)], [(2.8, 3), (3.9, 2.1), (3.9, 0.9), (3, 0), (0, 0)]],
+    "C": [[(4, 5), (3, 6), (1, 6), (0, 5), (0, 1), (1, 0), (3, 0), (4, 1)]],
+    "D": [[(0, 0), (0, 6), (2.5, 6), (4, 4.5), (4, 1.5), (2.5, 0), (0, 0)]],
+    "E": [[(4, 6), (0, 6), (0, 0), (4, 0)], [(0, 3), (3, 3)]],
+    "F": [[(4, 6), (0, 6), (0, 0)], [(0, 3), (3, 3)]],
+    "G": [[(4, 5), (3, 6), (1, 6), (0, 5), (0, 1), (1, 0), (3, 0), (4, 1), (4, 2.8), (2.2, 2.8)]],
+    "H": [[(0, 0), (0, 6)], [(4, 0), (4, 6)], [(0, 3), (4, 3)]],
+    "I": [[(2, 0), (2, 6)], [(0.8, 6), (3.2, 6)], [(0.8, 0), (3.2, 0)]],
+    "J": [[(4, 6), (4, 1), (3, 0), (1, 0), (0, 1)]],
+    "K": [[(0, 0), (0, 6)], [(4, 6), (0, 2.2)], [(1.3, 3.4), (4, 0)]],
+    "L": [[(0, 6), (0, 0), (4, 0)]],
+    "M": [[(0, 0), (0, 6), (2, 2.5), (4, 6), (4, 0)]],
+    "N": [[(0, 0), (0, 6), (4, 0), (4, 6)]],
+    "O": [[(1, 0), (0, 1), (0, 5), (1, 6), (3, 6), (4, 5), (4, 1), (3, 0), (1, 0)]],
+    "P": [[(0, 0), (0, 6), (3, 6), (4, 5), (4, 4), (3, 3), (0, 3)]],
+    "Q": [[(1, 0), (0, 1), (0, 5), (1, 6), (3, 6), (4, 5), (4, 1), (3, 0), (1, 0)], [(2.6, 1.4), (4.1, -0.3)]],
+    "R": [[(0, 0), (0, 6), (3, 6), (4, 5), (4, 4), (3, 3), (0, 3)], [(2, 3), (4, 0)]],
+    "S": [[(4, 5), (3, 6), (1, 6), (0, 5), (0, 4), (1, 3), (3, 3), (4, 2), (4, 1), (3, 0), (1, 0), (0, 1)]],
+    "T": [[(0, 6), (4, 6)], [(2, 6), (2, 0)]],
+    "U": [[(0, 6), (0, 1), (1, 0), (3, 0), (4, 1), (4, 6)]],
+    "V": [[(0, 6), (2, 0), (4, 6)]],
+    "W": [[(0, 6), (1, 0), (2, 4), (3, 0), (4, 6)]],
+    "X": [[(0, 0), (4, 6)], [(0, 6), (4, 0)]],
+    "Y": [[(0, 6), (2, 3), (4, 6)], [(2, 3), (2, 0)]],
+    "Z": [[(0, 6), (4, 6), (0, 0), (4, 0)]],
+    "0": [[(1, 0), (0, 1), (0, 5), (1, 6), (3, 6), (4, 5), (4, 1), (3, 0), (1, 0)], [(0.6, 0.8), (3.4, 5.2)]],
+    "1": [[(1, 5), (2, 6), (2, 0)], [(1, 0), (3, 0)]],
+    "2": [[(0, 5), (1, 6), (3, 6), (4, 5), (4, 4), (0, 0), (4, 0)]],
+    "3": [[(0, 5), (1, 6), (3, 6), (4, 5), (4, 4), (3, 3), (1.5, 3)], [(3, 3), (4, 2), (4, 1), (3, 0), (1, 0), (0, 1)]],
+    "4": [[(3, 0), (3, 6), (0, 2), (4, 2)]],
+    "5": [[(4, 6), (0, 6), (0, 3.4), (3, 3.4), (4, 2.4), (4, 1), (3, 0), (1, 0), (0, 1)]],
+    "6": [[(4, 5), (3, 6), (1, 6), (0, 5), (0, 1), (1, 0), (3, 0), (4, 1), (4, 2.4), (3, 3.4), (0, 3.4)]],
+    "7": [[(0, 6), (4, 6), (1.5, 0)]],
+    "8": [[(1, 3), (0, 4), (0, 5), (1, 6), (3, 6), (4, 5), (4, 4), (3, 3), (1, 3), (0, 2), (0, 1), (1, 0), (3, 0), (4, 1), (4, 2), (3, 3)]],
+    "9": [[(0, 1), (1, 0), (3, 0), (4, 1), (4, 5), (3, 6), (1, 6), (0, 5), (0, 3.6), (1, 2.6), (4, 2.6)]],
+    "-": [[(0.8, 3), (3.2, 3)]],
+    ".": [[(1.9, 0.2), (2.1, 0.2)]],
+}
+GAP = 1.5                                         # (between letters, grid units)
+
+
+def text_strokes(text, cx, cy, h):
+    """The segments ((x0, y0), (x1, y1)) of `text` (pattern cm) centred on (cx, cy), capitals h cm high; and the strokes'
+    half width (cm). Unknown characters are spaces."""
+    s = h / 6.0
+    adv = [4.0 if c.upper() in GLYPHS else 3.0 for c in text]
+    width = sum(adv) + GAP * max(len(text) - 1, 0)
+    x = cx - 0.5 * width * s
+    segs = []
+    for c, a in zip(text, adv):
+        for line in GLYPHS.get(c.upper(), []):
+            for (x0, y0), (x1, y1) in zip(line[:-1], line[1:]):
+                segs.append(((x + x0 * s, cy + (y0 - 3.0) * s), (x + x1 * s, cy + (y1 - 3.0) * s)))
+        x += (a + GAP) * s
+    return segs, 0.5 * STROKE * s
+
+
 def make_tile(pat, panels, ns, cells, tile_cm):
     P = pat.get("print", {})
     rng = np.random.default_rng(int(P.get("seed", 7)))
@@ -133,6 +225,10 @@ def make_tile(pat, panels, ns, cells, tile_cm):
     elif kind == "ditsy":
         own, tw, _ = ditsy(rng, ppc, P)
         lum, h = weave(rng, ppc, 0.4)
+    elif kind == "camo":                          # (2026-12-11, agent uniform: the soldiers' woodland pattern, a twill under it)
+        lum, h = weave(rng, ppc, float(P.get("slub", 0.35)), twill=True)
+        own = woodland(int(P.get("seed", 7)), tile_cm, float(P.get("camo_cm", 9.0))) * np.clip(lum, 0.7, 1.3)[..., None]
+        tw = np.zeros((N, N), np.float32)
     else:
         lum, h = weave(rng, ppc, float(P.get("slub", 1.0)), twill=(kind == "canvas"))
         own, tw = np.zeros((N, N, 3), np.float32), np.ones((N, N), np.float32)
@@ -207,6 +303,26 @@ def make_tile(pat, panels, ns, cells, tile_cm):
             if "fill" in o:                       # (a strip in its own colour: a drawstring, a trim)
                 f = np.array(o["fill"], np.float32)
                 own[y0:y1, x0:x1] = f * lum[y0:y1, x0:x1, None]; tw[y0:y1, x0:x1] = 0.0
+        elif o["type"] == "text":                 # (letters embroidered: a name tape - text_strokes, the stroke font above)
+            segs, hw_cm = text_strokes(o["text"], ev(o["at"][0]), ev(o["at"][1]), ev(o.get("h", 1.3)))
+            px_segs = [(to_px(*a), to_px(*b)) for a, b in segs]
+            ax_, ay_ = to_px(ev(o["at"][0]), ev(o["at"][1])); bx_, by_ = to_px(ev(o["at"][0]) + 1.0, ev(o["at"][1]))
+            hw = hw_cm * math.hypot(bx_ - ax_, by_ - ay_)       # (the panel's own texels a cm: a tape may have more - sew.py "uv_scale")
+            allp = np.array([p for s_ in px_segs for p in s_])
+            x0, x1 = max(int(allp[:, 0].min() - hw) - 3, 0), min(int(allp[:, 0].max() + hw) + 4, N)
+            y0, y1 = max(int(allp[:, 1].min() - hw) - 3, 0), min(int(allp[:, 1].max() + hw) + 4, N)
+            gx, gy = xx[y0:y1, x0:x1], yy[y0:y1, x0:x1]
+            d = np.full(gx.shape, 1e9, np.float32)
+            for (ax, ay), (bx, by) in px_segs:
+                abx, aby = bx - ax, by - ay
+                t = np.clip(((gx - ax) * abx + (gy - ay) * aby) / max(abx * abx + aby * aby, 1e-9), 0.0, 1.0)
+                d = np.minimum(d, np.hypot(gx - (ax + t * abx), gy - (ay + t * aby)))
+            cov = np.clip(hw - d + 0.5, 0.0, 1.0)
+            # (the thread: a little light along each stroke's middle, darker at its edge - satin stitches catch the light)
+            c = col[None, None, :] * (0.8 + 0.4 * np.clip(1.0 - d / max(hw, 1e-3), 0.0, 1.0))[..., None]
+            own[y0:y1, x0:x1] = own[y0:y1, x0:x1] * (1.0 - cov[..., None]) + c * cov[..., None]
+            tw[y0:y1, x0:x1] *= 1.0 - cov
+            h[y0:y1, x0:x1] += 2.0 * cov
     # the tile: the person's colour over the cloth's shade (mean 0.5), the garment's own colours elsewhere
     shade = lum * 0.5 / max(float((lum * tw).sum() / max(float(tw.sum()), 1e-6)), 1e-6) if tw.sum() > 0 else lum * 0.5
     own = own * np.clip(lum, 0.6, 1.3)[..., None] if kind in ("tropical",) else own

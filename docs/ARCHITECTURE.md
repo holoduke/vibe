@@ -208,6 +208,7 @@ its local variables and are not self-contained.
 | The airfield (runway, hangar, tower, operations building, gate, fence; its ground, people, based aircraft) | model: `tools/airfield/make_airfield.py`; place and ground: `engine/airfield.h` + `shaders/world_map.glsl wm_airfield` (keep in step); engine: `vk_engine/places/airfield.cpp` - section "The airfield" |
 | The plane spotters' viewpoint at the hill track's end (the food caravan, buying at its counter, the spotters, the parked cars) | a place PACKAGE: `assets/places/spotting/` (made by `tools/spotting/make_spotting.py`: model, sidecar, nav, level block); numbers both sides need: `engine/spotting.h` (tests `[spotting]`); behaviour: `vk_engine/places/spotting.cpp` (E at the counter, the HUD, the one wallet `player_cash()` in `race_game.cpp`); people: `npc_world.cpp` (add_site of the package's nav), roles `Spotter` / `Vendor` and items `Binoculars` / `Camera` (`npc_people.cpp`, `npc_world.cpp` carry::); cars: `jeep.cpp` "THE SPOTTERS' CARS" - section "The airfield round (2026-12-07)" |
 | Story scenes / cutscenes (the intro: the road, the lizard, the bus, the drone; letterbox, cards, fades, the scene's light and lens) | scenes: `assets/story/*.seq` (grammar and rules `game/story_seq.h`, the lizard `game/story_lizard.h`, tests `[story]`); engine side `vk_engine/story/story.cpp`, state `state/story.h`; props `tools/story/make_lizard.py` -> `assets/story/lizard/`; music `AudioEngine::music_*` - section "Story and cutscenes (2026-12-10)" |
+| The player's outfit (Ritler's field uniform with his name tape) and a story actor's held head turn (`outfit`, `gaze`) | `VulkanEngine::player_outfit_set` / `player_outfit_now` (player_body.cpp), `mhp::find_outfit`, outfit "uniform" in `tools/character/garments/wardrobe.json` + `patterns/field_jacket.json`, `prints.py` (camo, text), the held look `CharacterAnimator::hold_look` (life_layers.cpp), `game/story_seq.h gaze_at` - section "The player's uniform; a held look (2026-12-11)" |
 | Talking to people (E at the beach-bar keeper: dialogue, film camera, subtitles, choices, the drink served) | words: `assets/world/*.dialog` (format and runner `game/dialog.h`, shots `game/film_shot.h`, tests `[dialog]`); voices and face curves `assets/voice/<who>/` (hers, the player's man `hero` and woman `heroine`; `tools/voice/make_voice.sh`, mouth shaping `engine/face_curve.h`, live face `engine/talk_calm.h`); engine side `vk_engine/people/talk.cpp`, state `state/talk.h`; the person's pose and face `npc_world.cpp` (`talk_person`), held by `npc::World::hold` - section "Talking to people (2026-12-07)" |
 | The airfield's staff car park (commuters who live there park and walk to the operations building, the tower, the hangar) | layout: `engine/airfield.h` kStaff* + `make_airfield.py staff_car_park` (keep in step); lanes, bays, walks: `npc_world.cpp commute_setup`; a home's own car park: `npc/commute.cpp` "HOME'S OWN CAR PARK" (`CommuteSetup::Bay::home`, tests `[staff]`) |
 | Loading screen | "The loading screen" below: `loader_screen.cpp`, `loader_early.cpp`, `engine/load_progress.h`; art in `assets/loader/` made by `tools/splash/make_splash.py` |
@@ -13398,3 +13399,64 @@ The owner: "gun shots in different scenarios - long distance in mountains, long 
 - **Replaced**: `engine/gun_synth.h` and `assets/sounds/mg_shot_v1_*.wav`, `mg_tail_v1.wav` (the 2026-11-27 machine-gun report and its spatialiser tail) are gone; `ClipID::MgShot1..3`, `MgTail` with them.
 - **Hooks**: `VIBE_LOG_GUNSFX=1` (each shot heard: distance, echo, the layers' gains, level, delay; each pass-by; the surroundings each second; `=2` also, once, the hills measure on a 400 m grid 2.4 km round the player - to find open land and hills), `VIBE_TEST_GUNSFX=<frame>` (the demonstration: bursts at 10, 80, 400 m from where the player stands, (the first part at `VIBE_TEST_GUNSFX_OPEN=<x>,<z>[,<yaw>]` if given), then three bursts of real bullets aimed 1.5 / 2.5 / 3.5 m beside the ear from 120 m, then 400 m and 80 m among the hills at `VIBE_TEST_GUNSFX_HILLS=<x>,<z>[,<yaw>]`; about 40 s, then the run ends), `VIBE_AUDIO_RECORD=<file.wav>` (`audio.cpp`, from the story agent: the whole mix to a WAV) - together: a recording an ear can judge. The owner's demo: `build/trshot/gunsfx_demo.wav` (`VIBE_TEST_GUNSFX=600 VIBE_TEST_GUNSFX_OPEN=700,1990,0 VIBE_TEST_GUNSFX_HILLS=1069,-163,0`: open land north-west of the race track with a wood between, echo 0.12; the saddle of the hill track, echo 0.65). Measured in it (dBFS peak): a burst at 10 m -4, 80 m -14, 400 m open -16, 400 m among the hills -15.5 with the roll 2 - 4 dB over the wind for 4 s; the land's own sound -20 .. -26.
 - **Found on the way: `play_effect` played everything at full level** (`audio.cpp`, 2026-12-11). miniaudio's spatialiser with `ma_attenuation_model_none` takes a short path that neither pans nor applies the sound's volume (the volume lives in the spatialiser's gainer, which that path skips). So every fire-and-forget effect - explosions near and far, the AA burst, the shots - was heard at its file's full level from the middle, whatever level its caller computed (the demo's 400 m burst measured as loud as the 10 m one). Now the inverse law with a minimum distance of 10 000 km: gain exactly 1, the spatialiser's full path - the caller's volume and the direction. RULE: never `ma_attenuation_model_none` on a sound whose volume matters. Far explosions are quieter now, as `fx.cpp play_explosion_audio` always meant them.
+
+## The player's uniform; a held look (2026-12-11, agent "uniform"; protocol 54)
+The story's Ritler (the player's own MetaHuman, identity `hero`) in an army field uniform with a name tape reading
+RITLER, as an ADDITIONAL outfit (his long sleeves and jeans stay his first), and his head turned to look out of the bus's
+window.
+- **The outfit** (`tools/character/garments/wardrobe.json` outfit `uniform`, worn by `hero` / `c_hero`): the made FIELD
+  JACKET (`patterns/field_jacket.json` - the fitted shirt's draft with the `long` sleeve's cut, 2 cm more ease, a second
+  chest pocket, pointed flaps with a button on both, and a NAME TAPE 11 x 2.6 cm over the right pocket, the wearer's right),
+  print `field`: woodland camouflage of the soldiers' four colours (`prints.py` kind `camo`, blobs `camo_cm` across), the
+  tape olive with the name embroidered in black capitals (`prints.py` overlay `text` - a stroke font of our own, `GLYPHS`;
+  the name is the print's: another name is another print). The tape's panel has `"uv_scale": 5` (new in `sew.py layout`: a
+  panel given k times the texels a cm) - its letters are 30 texels high in the tile, readable in a close shot. Under it his
+  OWN jeans painted in the same camouflage (`"paint": {"jeans_slm": "camo"}`), his own boots, and a WEB BELT the game draws:
+  `"belt": true` -> the cook writes `belt 1` on the `.outfits` line (`make_mh_people.py BELT`, `mhp::Outfit::belt`) ->
+  `people_mh_player_look` sets look row 3 a = -4 -> `people.glsl people_mh_surface` lays olive webbing at 0.98 - 1.03 m on
+  whatever is worn there (the jacket is an own-coloured garment, part 10) with a dull buckle at the front.
+  Cook (copies, as always): `RAW=.. MADE=$RAW/_made_uniform OUT=<copy of people_mh> TILES=<copy of _tiles> blender -b
+  --python tools/character/garments/wardrobe.py -- sew|sheet|cook hero@uniform`. Drape 166 s, cook 48 s. The clip rule:
+  27 skin vertices through at level 0 (limit 104), 1 / 4 at levels 1 / 2. New files: `mh_hero.outfits`,
+  `mh_hero_body_uniform_lod{0,1,2}.qchar` (0.83 / 0.28 / 0.09 MB; 21.7 k / 6.4 k / 1.6 k triangles - his first outfit
+  23.0 k / 6.8 k / 1.8 k); the wardrobe atlas gains two 1024 tiles (jacket, painted jeans: 87.3 of 100.7 M texels, size
+  unchanged 8192 x 11264).
+- **Choosing it - the API.** A player's outfit is a CHOICE, by the outfit's name: `VulkanEngine::player_outfit_set("uniform")`
+  (`""` / `"own"` his first; false when the body he has now has no outfit of that name - the name is kept, so a change of
+  body keeps the choice where the other body has one too), `player_outfit_now()` the index worn now (0 the first). It is
+  resolved against his identity's `.outfits` (`mhp::find_outfit`: weight 0 = files missing = not there). Everything that
+  draws a player's MetaHuman takes it: his own body in first and third person and on a seat (`people_mh_player_look(mh,
+  outfit)`), the story's body (`MpAvatar::outfit`), the corpse (`ragdoll.cpp`), the sway's outfit (`sway_ctx`, the local
+  player's key), the ray-traced copy (`body_rt.cpp`: the outfit's own copy). `VIBE_PLAYER_MH_OUTFIT=<k>` still forces one
+  when nothing is chosen. NOT yet: a menu entry or a settings key (no string settings exist) - the game's own code calls
+  `player_outfit_set`.
+- **On the wire** (protocol 54): `PlayerState::outfit` (0..7) in `PackedState::body`'s bits 4..6 (the body's choice keeps
+  bits 0..3; the packet stays 45 bytes); the others draw that outfit of his identity when their cast has it, else his first.
+- **A story scene** (`game/story_seq.h`): `actor <name> player ... outfit uniform` - he wears it while the scene plays
+  (`story_player_outfit`; `player_outfit_now` prefers it), and afterwards what he had chosen before.
+- **THE HELD LOOK** (`CharacterAnimationInput::head_look_w / _yaw / _pitch`, `CharacterAnimator::hold_look`, life_layers.cpp,
+  after the idle look; runs on a seat's clip too, where the idle look is off): the head turned to a way set by the caller,
+  radians from the BODY's forward, the head's own turn from the layers below taken into account. Shared out as a person
+  looks over a shoulder: the eyes 12 % (and ahead while the head turns: `face_layer` adds `hlook_eye_*`; the face layer
+  now also runs on an action clip while a held look is on), the chest 0.12 of the turn + 0.30 of what is past 34 degrees
+  (over Spine1 / Spine2), the rest neck 0.40 / head 0.60; up / down a tenth in the chest, then neck 0.35 / head 0.65.
+  Limits 75 degrees to a side, 26 up, 34 down. The weight eases over ~0.5 s (a spring), the way at a head's pace
+  (`look_speed_max`, `look_accel_max`), so a new way given in one frame still turns as a head does.
+  In a scene: `actor .. gaze <yaw deg> <pitch deg>` (held from the start; + yaw his right, + pitch up) and
+  `act <t> gaze <yaw> <pitch> [<s>]` / `act <t> gaze off [<s>]` (eased over s seconds, default `kGazeBlend` 1.2 s;
+  `st::gaze_at` is the rule, tests `[story]`), handed to the animator by `story_player_look` (player_body.cpp). The player
+  actor only (passengers are the NPC world's people).
+- **intro.seq**: `actor ritler player ... outfit uniform gaze 60 -10`, and at 21.4 s a slow turn on to 67 / -13 (his eyes follow
+  something on the water). Both inside shots look at him from the aisle on his LEFT: with his head turned to the window on his
+  right they show him in a three-quarter view from behind - his profile against the water (`build/trshot/uniform_uniform_run2*.png`,
+  the AMD PC); his face front-on would want a camera on the window side.
+- **Seen** (AMD test PC, two runs; `build/trshot/uniform_*`): the uniform in the bus, the seated look to the window in the
+  intro's two inside shots (`uniform_uniform_run2_s0` wide, `uniform_uniform_run2` close). The name tape close up only
+  offline (Blender, the drape's pose sheet: `uniform_blender_nametape_close.png`, `uniform_blender_sheet.png`, the tile
+  `uniform_jacket_tile.png`) - the in-game front close shot was not captured (a picture-count slip in the run script).
+- **Tests**: `[story]` (the keys, the acts, the look over time, intro.seq), `[mhpeople]` (find_outfit, belt), `[seat][net]`
+  (the outfit on the wire).
+- **Not done / not seen**: the NPC world's people never get `belt` (only the player's look reads it); the uniform has no
+  first-person body of its own (the long sleeve's cuff at the eye was not looked at); one seam under the left armpit closed 1 cm
+  short in the drape (`SEAM NOT CLOSED`, welded); the jacket has no sway file (the cook made none); a person's eyes on the
+  MetaHumans are their face shapes' as well - whether the eye joints' share shows was not checked.

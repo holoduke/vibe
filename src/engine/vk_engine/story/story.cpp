@@ -192,6 +192,8 @@ bool VulkanEngine::story_start(const std::string& name) {
     }
     log::infof("[story] '%s' starts: %.1f s, %zu shots, %zu actors, %zu cues (Esc / pad B skips)", name.c_str(), double(S.seq.length),
                S.seq.shots.size(), S.seq.actors.size(), S.seq.cues.size());
+    if (std::string_view o; story_player_outfit(o))
+        log::infof("[story] the player wears '%.*s'%s", int(o.size()), o.data(), player_outfit_now() > 0 || o == "own" ? "" : " - not an outfit of his body here: his own");
     return true;
 }
 
@@ -536,6 +538,24 @@ bool VulkanEngine::story_player_seat(PlayerSeat& out) const {
     }
     return false;
 }
+// ... in the outfit the scene gives him (`outfit uniform`: player_outfit_now picks it up while the scene plays)
+bool VulkanEngine::story_player_outfit(std::string_view& name) const {
+    if (!story_active()) return false;
+    for (size_t i = 0; i < story_->live.size(); ++i)
+        if (story_->live[i].kind == 4 && !story_->seq.actors[i].outfit.empty()) { name = story_->seq.actors[i].outfit; return true; }
+    return false;
+}
+// ... and his head held turned (`gaze`, `act t gaze ..`: st::gaze_at) - player_body.cpp hands it to the animator's held look
+bool VulkanEngine::story_player_look(float& yaw, float& pitch, float& w) const {
+    if (!story_active()) return false;
+    for (size_t i = 0; i < story_->live.size(); ++i) {
+        if (story_->live[i].kind != 4) continue;
+        const st::Gaze g = st::gaze_at(story_->seq.actors[i], story_->t);
+        yaw = g.yaw; pitch = g.pitch; w = g.w;
+        return g.w > 0.0f;
+    }
+    return false;
+}
 // ... posed (player_body.cpp): his body as a body seen from outside, with its head (tps.cpp tps_after_pose's way)
 void VulkanEngine::story_body_after_pose(float yaw) {
     if (!story_active()) return;
@@ -550,7 +570,7 @@ void VulkanEngine::story_body_after_pose(float yaw) {
     a.eye = glm::vec3(body_model_[3]) + glm::vec3(0.0f, 1.25f, 0.0f);
     a.view_inv = glm::mat4(glm::vec4(r, 0.0f), glm::vec4(0.0f, 1.0f, 0.0f, 0.0f), glm::vec4(-f, 0.0f), glm::vec4(a.eye, 1.0f));
     a.weapon_offset = body_weapon_offset_; a.fire_offset = body_fire_offset_;
-    a.mesh_lod = 0; a.person = 0; a.build = uint8_t(player_build_);
+    a.mesh_lod = 0; a.person = 0; a.build = uint8_t(player_build_); a.outfit = uint8_t(player_outfit_now());
     a.corpse = false; a.seated = true; a.unarmed = true; a.face_pack = 0.0f;
     a.drawn = body_palette_ >= 0; a.present = true;
 }

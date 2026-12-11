@@ -224,7 +224,7 @@ void VulkanEngine::destroy_body_rt() {
 void VulkanEngine::record_body_rt(VkCommandBuffer cmd) {
     body_rt_list_.clear();
     if (!body_rt_pipeline_ || !game_.player_body) return;
-    struct Cand { float d2; glm::mat4 model, prev; int palette; uint32_t person; uint8_t dress, build; };
+    struct Cand { float d2; glm::mat4 model, prev; int palette; uint32_t person; uint8_t dress, build, outfit; };
     Cand cand[1 + net::kMaxPlayers + 8 + 32];
     int nc = 0;
     const glm::vec3 eye = current_frame_view_.eye_pos;
@@ -233,21 +233,21 @@ void VulkanEngine::record_body_rt(VkCommandBuffer cmd) {
     //  model alone: the bartender's head 8 cm too high, the smallest women's 19 cm, standing out of the drawn face and
     //  shoulders, so a ray from the skin met the copy's own chin or cheek from the front. A body that fell has the
     //  scale in its pose.)
-    auto add = [&](const glm::mat4& model, const glm::mat4& prev, int palette, uint32_t person = 0, uint8_t dress = 0, uint8_t build = 0, bool built_in = false) {
+    auto add = [&](const glm::mat4& model, const glm::mat4& prev, int palette, uint32_t person = 0, uint8_t dress = 0, uint8_t build = 0, bool built_in = false, uint8_t outfit = 0) {
         if (palette < 0 || nc >= int(std::size(cand))) return;
         const glm::vec3 d = glm::vec3(model[3]) + glm::vec3(0.0f, 0.9f, 0.0f) - eye;
         const float d2 = glm::dot(d, d);
         if (d2 > kRange * kRange) return;
         glm::mat4 S(1.0f);
         if (person && !built_in && people_ && people_->ok) { const PersonLook L = people_look(person, dress); S = glm::scale(glm::mat4(1.0f), glm::vec3(L.width, L.height, L.width)); }
-        cand[nc++] = { d2, model * S, prev * S, palette, person, dress, build };
+        cand[nc++] = { d2, model * S, prev * S, palette, person, dress, build, outfit };
     };
-    if (body_drawn_) add(body_model_, body_model_, body_palette_, 0u, 0u, uint8_t(player_build_));      // (at the wheel the player is not where the camera is: no body, no shadow of one)
+    if (body_drawn_) add(body_model_, body_model_, body_palette_, 0u, 0u, uint8_t(player_build_), false, uint8_t(player_outfit_now()));      // (at the wheel the player is not where the camera is: no body, no shadow of one)
     if (net_)
         for (const MpAvatar& a : mp_->avatars)
-            if (a.id && a.drawn) add(a.model, a.prev_model, a.palette, a.person, a.dress, a.build, a.corpse);
+            if (a.id && a.drawn) add(a.model, a.prev_model, a.palette, a.person, a.dress, a.build, a.corpse, a.outfit);
     for (const Corpse& c : corpses_)
-        if (c.rag && c.av.drawn) add(c.av.model, c.av.model, c.av.palette, c.av.person, c.av.dress, c.av.build, true);
+        if (c.rag && c.av.drawn) add(c.av.model, c.av.model, c.av.palette, c.av.person, c.av.dress, c.av.build, true, c.av.outfit);
     // The people of the NPC engine (npc_world.cpp): the same rule - within kRange, the nearest
     // kRtBodies of everybody are in the ray-traced scene (they cast the sun's sharp shadow and
     // show in reflections); further off, the small-object shadow map has them (clutter_shadow.cpp).
@@ -284,6 +284,9 @@ void VulkanEngine::record_body_rt(VkCommandBuffer cmd) {
                 const PersonLook lk = people_look(c.person, c.dress);
                 const size_t ko = lk.mh == mh && lk.outfit != kOutfitTee ? size_t(mh_outfit_rt_kind(mh, mh_outfit_of_slot(lk.outfit))) : 0u;
                 if (ko && ko < kinds.size() && kinds[ko].vcount != 0 && kinds[ko].icount != 0) ki = ko;
+            } else if (mh >= 0 && c.outfit && size_t(c.outfit) <= people_->mh_rig[mh].outfits.more.size()) {      // (a player in a chosen outfit: its copy - player_outfit_now)
+                const size_t ko = size_t(mh_outfit_rt_kind(mh, c.outfit));
+                if (ko < kinds.size() && kinds[ko].vcount != 0 && kinds[ko].icount != 0) ki = ko;
             }
         }
         else if (c.person && people_ && people_->ok)
