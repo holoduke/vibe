@@ -14,6 +14,7 @@
 #include "engine/ramp_wall.h"
 #include "engine/vk_engine/road_tone.h"
 #include "engine/terrain.h"
+#include "engine/resource.h"
 #include "game/level.h"
 
 #include <algorithm>
@@ -190,6 +191,11 @@ void VulkanEngine::place_bridges() {
     };
     struct St { glm::vec3 p; glm::vec3 t, r; float s; };
     const float cf_road = highway::cross_fall(highway::kPaved);       // the asphalt's edge lies this far under the crown
+    // THE RAMPS' MARKINGS ARE PAINT (2026-12-11; engine/road_paint.h): their edge lines are in assets/world/home.paint, which
+    // vibe_roadbake writes with the gores where they leave and join the course and the south highway; here only the
+    // other decks' and sheets' lines are made. With VIBE_NO_PAINT=1, or without the file, the ramps keep their mesh lines.
+    const char* no_paint = std::getenv("VIBE_NO_PAINT");
+    const bool ramps_painted = !(no_paint && std::atoi(no_paint) != 0) && res::exists("asset:world/home.paint");
     for (int b = 0; b < nb; ++b) {
         float s0 = 0.0f, s1 = 0.0f;
         int line = 0;
@@ -259,7 +265,7 @@ void VulkanEngine::place_bridges() {
             }
             // markings: the edge lines, and the centre line's dashes (4 m in every 12)
             for (float sd : { -1.0f, 1.0f }) {
-                if (cut) break;
+                if (cut || (ramps_painted && highway::line_is_ramp(line))) break;
                 if (const float inner = inner_at(A); inner != 0.0f && sd == inner && (i % 3) != 0) continue;
                 const float o0 = sd * (lane ? kPave - 0.31f : 5.02f), o1 = sd * (lane ? kPave - 0.21f : 5.17f), y = -highway::cross_fall(5.1f) + 0.012f;
                 quad(paint, A.p + A.r * o0 + up * y, B.p + B.r * o0 + up * y, B.p + B.r * o1 + up * y, A.p + A.r * o1 + up * y, up, glm::vec2(0.0f), glm::vec2(1.0f));

@@ -11,3 +11,5 @@ col castle_car_park.col
 # A parked car in four bays in nine, each drawn within 150 m.
 parked take 0.45 0.45 with main within 150 180
 material stop 24 0.86 0.86 0.84 tile 2.0
+# Its painted bay lines (engine/paint.h; written by make_castle_parking.pl - place_castle_parking lays no mesh lines since 2026-12-11).
+paint castle_car_park.paint

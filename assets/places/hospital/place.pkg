@@ -51,3 +51,6 @@ material g_neon_w        -1 1.0 0.98 0.94 glow 2.4 2.35 2.2 day
 material g_neon_g        -1 0.2 1.0 0.3 glow 0.2 2.6 0.4 day
 # The navmesh people walk on (vibe_navbake, src/nav/nav_file.h): baked from the colliders above, in the place's frame.
 navmesh hospital.navtiles
+# Its painted markings (engine/paint.h; written by make_hospital.py): the car park's bays, the entry road's and the ambulance
+# lane's lines and words, the station's bay lines and numbers.
+paint hospital.paint

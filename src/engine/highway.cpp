@@ -1411,7 +1411,7 @@ float along_noise(float s) {
 // kBuilderVersion: bump it whenever the builder (or the land's formula under it) would make a different road from the
 // same inputs - the shipped bake is then not used until `vibe_roadbake` has written it again (the test
 // [roadbake] "the shipped bake" fails while a bake that claims today's inputs is not today's search).
-constexpr uint32_t kBuilderVersion = 2;          // (2: a package road's `mouth` and the packages' bus stops - place_roads.h - are part of the state)
+constexpr uint32_t kBuilderVersion = 3;          // (2: a package road's `mouth` and the packages' bus stops - place_roads.h - are part of the state; 3: the bake also writes the ramps' paint, assets/world/home.paint - engine/road_paint.h)
 constexpr uint32_t kBakeMagic = 0x42525656u;          // "VVRB"
 constexpr uint32_t kBakeFormat = 1;
 const char* g_source = "";                             // roadnet::source()

@@ -564,7 +564,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_NO_NET` | `engine/vk_engine/net/multiplayer.cpp` |  | Multiplayer (LAN) |
 | `VIBE_NO_NPC` | `engine/vk_engine/jeep.cpp`, `engine/vk_engine/npc_world.cpp` |  | People and cars that live their own life: the NPC engine (2026-11-24) |
 | `VIBE_NO_OBJECTS` | `engine/vk_engine/places/objects.cpp` |  | World sound and live engines (2026-11-30) |
-| `VIBE_NO_PAINT` | `engine/vk_engine/places/signals.cpp`, `engine/vk_engine/render/paint.cpp` | projected onto the road by render/paint.cpp; the old 1 m model stretched over the road only with VIBE_NO_PAINT=1. | Painted markings (2026-12-11) |
+| `VIBE_NO_PAINT` | `engine/vk_engine/places/signals.cpp`, `engine/vk_engine/render/paint.cpp`, `engine/vk_engine/places/bridges.cpp` +1 | other decks' and sheets' lines are made. With VIBE_NO_PAINT=1, or without the file, the ramps keep their mesh lines. | Painted markings (2026-12-11) |
 | `VIBE_NO_PARTICLE_COLLIDE` | `engine/vk_engine/gpu_particles_gpu.cpp` |  | GPU particles (2026-12-01) |
 | `VIBE_NO_PARTICLE_HALF` | `engine/vk_engine/gpu_particles_gpu.cpp` |  | GPU particles (2026-12-01) |
 | `VIBE_NO_PART_BATCH` | `engine/vk_engine/places/castle_mesh.cpp`, `engine/vk_engine/render/mesh_part_cull.cpp` |  | Cluster LOD (Nanite-style) - rocks |

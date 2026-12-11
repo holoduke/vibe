@@ -24,6 +24,12 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 OUT = os.path.join(ROOT, 'assets', 'places', 'power_station')
 os.makedirs(OUT, exist_ok=True)
 exec(open(os.path.join(ROOT, 'tools', 'power', 'power_lib.py')).read())
+# PAINT (2026-12-11; engine/paint.h): the markings on the roads and the forecourt - edge lines, centre dashes, the car
+# park's bays, the stop line and STOP before the lock, the stripes before the anti-vehicle blocks - are station.paint,
+# projected onto the asphalt by the engine, no longer triangles of the model. (The yellow edge of the wedge barriers'
+# steel plates and the signs' p_paint_* stay in the model: paint on steel, or not on the ground.)
+exec(open(os.path.join(ROOT, 'tools', 'paint', 'paint_lib.py')).read())
+LINE_COLOUR = {'p_line_w': 'white', 'p_line_y': 'yellow'}
 RNG = random.Random(41)
 PREVIEWS = os.environ.get('POWER_NO_PREVIEW') is None
 
@@ -43,10 +49,14 @@ GATE_HALF = 6.5           # half the gateway's width
 
 # ================================================================== the ground: paving, roads, markings
 def rect(g, x0, y0, x1, y1, z, show=0):
+    if g in LINE_COLOUR:      # (paint on the asphalt, whose top is TOP + 0.03)
+        p_rect(x0, -y1, x1, -y0, TOP + 0.03, LINE_COLOUR[g]); return
     quad(g, (x0, y0, z), (x1, y0, z), (x1, y1, z), (x0, y1, z), None, show)
 
 
 def dashes(x0, y0, x1, y1, z, w=0.14, dash=3.0, gap=6.0, g='p_line_w'):
+    if g in LINE_COLOUR:      # (paint: one dashed line, its first dash at (x0, y0))
+        p_line((x0, TOP + 0.03, -y0), (x1, TOP + 0.03, -y1), w, LINE_COLOUR[g], dash=(dash, gap)); return
     L = math.hypot(x1 - x0, y1 - y0); ux, uy = (x1 - x0) / L, (y1 - y0) / L; nx, ny = -uy * w * 0.5, ux * w * 0.5
     s = 0.0
     while s < L:
@@ -120,7 +130,7 @@ def ground():
         if abs(x - 86.0) > 2.0: PARK.append((x, -259.5, yaw_of(0.0, 1.0), 1.0))           # the double row by the visitor centre
         if x < 94.0: PARK.append((x, -254.5, yaw_of(0.0, -1.0), 1.0))
     rect('p_line_y', 54.0, -246.0, 66.0, -245.6, TOP + 0.05, 200)        # the stop line before the lock
-    text('p_line_w', 'STOP', (GATE_X + 1.75, -249.0, TOP + 0.05), (1, 0, 0), (0, 1, 0), 1.6, show=120, weight=0.2, out=(0, 0, 1))
+    p_text((GATE_X + 1.75, TOP + 0.03, -(-249.0 + 0.8)), 0.0, 1.6, 'white', 'STOP')      # (read from the south; the stroke font's letters h high from the origin)
 
 
 # ================================================================== fences
@@ -1154,6 +1164,7 @@ sea_works()
 people()
 
 tris = write_mesh(os.path.join(OUT, 'station.mesh'))
+paint_write(os.path.join(OUT, 'station.paint'), 5101, "the power station's markings, in the place's frame (as station.col). Written by tools/power/make_station.py.")
 HALF_X, HALF_Z, SLAB_TOP = 140.0, 300.0, 0.06      # (the plot and its paving's top: engine/power_station.h)
 with open(os.path.join(OUT, 'station.col'), 'w') as f:
     f.write('# station.mesh: colliders, lights, roofs; the gate, the cooling towers, the line gantry - game space (x east, y up, z south), from the plot\'s centre on the ground\n')

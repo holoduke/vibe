@@ -38,7 +38,14 @@ os.makedirs(OUT, exist_ok=True)
 TAU = 2.0 * math.pi
 
 exec(open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'doors', 'door_lib.py')).read())       # (put_door, door_room: the doors of the world, 2026-12-04)
-G = {}          # material -> [(p, n, uv)] three per triangle
+# PAINT (2026-12-11; engine/paint.h): the markings on the paving - runway, taxiways, apron, the road in, the staff lane and
+# car park - are no longer triangles of the model but airfield.paint (section `field`; make_taxi.py writes section
+# `taxi`), projected onto the paving by the engine. mark() / mark_quad() / text() lying on the ground in a paint colour
+# write paint; the slab joints and rubber (dark, a_joint / a_rubber) stay in the model, as do the hangar's floor lines
+# (its floor is a glossy material the paint does not take) and paint on raised things (kerbs, wheel stops, bumps).
+exec(open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'paint', 'paint_lib.py')).read())
+PAINT_COLOUR = {'a_paint_w': 'white', 'a_paint_y': 'yellow', 'a_paint_r': 'red', 'a_white': 'white'}
+G = {}         # material -> [(p, n, uv)] three per triangle
 COL = []        # (lo, hi) boxes the player collides with
 LIGHTS = []     # points that light the ground at night (floodlights, lamps)
 LIGHTS_IN = []  # room lights: also on by day
@@ -154,6 +161,12 @@ def text(g, body, size, pos, face, depth=0.03, align='CENTER', squeeze=1.0):
     """Raised letters (Blender's own font). face: 'E', 'W', 'N', 'S' (upright, the way the letters
     look), or lying on the ground: 'U' (read from the south), 'UE' (read by somebody heading east:
     their top toward +X), 'UW' (heading west)."""
+    if g in PAINT_COLOUR and face in ('U', 'UE', 'UW'):
+        # (paint: Blender's font has capitals 0.69 x size tall from the baseline, centred along the line)
+        up = {'U': (0.0, 1.0), 'UE': (1.0, 0.0), 'UW': (-1.0, 0.0)}[face]
+        X, Y = pos[0] + up[0] * 0.345 * size, pos[1] + up[1] * 0.345 * size
+        p_text((X, lv(X) + PAVE, -Y), {'U': 0.0, 'UE': 0.5 * math.pi, 'UW': -0.5 * math.pi}[face], 0.69 * size, PAINT_COLOUR[g], body)
+        return
     try:
         cu = bpy.data.curves.new('t', 'FONT')
         cu.body = body; cu.size = size; cu.extrude = depth; cu.align_x = align
@@ -227,7 +240,10 @@ def paving(g, x0, y0, x1, y1, step=20.0, uvscale=None):
 
 
 def mark(g, x0, y0, x1, y1, lift=0.012):
-    """Paint: a rectangle on the paving."""
+    """Paint: a rectangle on the paving (in a paint colour: a stripe of airfield.paint; else triangles)."""
+    if g in PAINT_COLOUR:
+        p_rect(x0, -y1, x1, -y0, 0.0, PAINT_COLOUR[g], yfun=lambda x, z: lv(x) + PAVE, knees=(-200.0,))
+        return
     nx = max(1, int(math.ceil((x1 - x0) / 40.0)))
     for i in range(nx):
         a, b = x0 + (x1 - x0) * i / nx, x0 + (x1 - x0) * (i + 1) / nx
@@ -236,6 +252,9 @@ def mark(g, x0, y0, x1, y1, lift=0.012):
 
 def mark_quad(g, a, b, c, d, lift=0.012):
     """Paint: any four-cornered shape on the paving (corners (X, Y) in order round it)."""
+    if g in PAINT_COLOUR:
+        p_fill([(p[0], lv(p[0]) + PAVE, -p[1]) for p in (a, b, c, d)], PAINT_COLOUR[g])
+        return
     P = [(p[0], p[1], lv(p[0]) + PAVE + lift) for p in (a, b, c, d)]
     n = Vector(P[1]) - Vector(P[0]); m = Vector(P[3]) - Vector(P[0])
     if n.cross(m).z < 0: P = [P[0], P[3], P[2], P[1]]
@@ -360,10 +379,7 @@ def taxiways():
         for k in range(25):
             u = k / 24.0
             pts.append((xc + (-1.0 if xc > 0 else 1.0) * (1.0 - math.cos(u * math.pi / 2)) * 22.0, -97.0 - math.sin(u * math.pi / 2) * 22.0))
-        for (p, q) in zip(pts[:-1], pts[1:]):
-            dx, dy = q[0] - p[0], q[1] - p[1]; L = math.hypot(dx, dy)
-            nx, ny = -dy / L * 0.075, dx / L * 0.075
-            mark_quad(PAINT_Y, (p[0] - nx, p[1] - ny), (q[0] - nx, q[1] - ny), (q[0] + nx, q[1] + ny), (p[0] + nx, p[1] + ny), lift=0.013)
+        p_polyline([(p[0], lv(p[0]) + PAVE, -p[1]) for p in pts], 0.15, 'yellow')
         hold_sign(xc + 12.5, yh + 0.5)
         taxi_sign(xc - 12.5, yh - 8.0, 'A' if xc > 0 else 'B')
     mark(PAINT_Y, -140.0, -0.075, 100.0, 0.075)
@@ -574,14 +590,12 @@ def staff_lane():
     import math as _m
     L = _m.hypot(STAFF_TAPER1 - STAFF_TAPER0, PY - ROAD_Y1); ux, uy = (STAFF_TAPER1 - STAFF_TAPER0) / L, (ROAD_Y1 - PY) / L
     p0 = (STAFF_TAPER0, yN); p1 = (STAFF_TAPER1 - 1.5, ROAD_Y1 - 0.3)
-    mark_quad(WHITE, (p0[0], p0[1] - 0.15), (p1[0], p1[1] - 0.15), (p1[0], p1[1]), (p0[0], p0[1]))
+    p_line((p0[0], PAVE, -(p0[1] - 0.075)), (p1[0], PAVE, -(p1[1] - 0.075)), 0.15, 'white')
     mark(WHITE, STAFF_BOOM_X + 0.5, yS + 0.1, STAFF_BOOM_X + 0.9, yN - 0.15)
     text(WHITE, 'STAFF', 2.0, (276.0, STAFF_Y, PAVE + 0.012), 'UW', depth=0.0)
     text(WHITE, 'BADGE', 1.4, (258.0, STAFF_Y, PAVE + 0.012), 'UW', depth=0.0)
     for x0 in (280.0, 250.0):
-        L2, hw, hl = 4.0, 0.9, 1.3
-        mark(WHITE, x0 - L2 * 0.5 + hl, STAFF_Y - 0.15, x0 + L2 * 0.5, STAFF_Y + 0.15)
-        mark_quad(WHITE, (x0 - L2 * 0.5 + hl, STAFF_Y - hw), (x0 - L2 * 0.5, STAFF_Y), (x0 - L2 * 0.5, STAFF_Y), (x0 - L2 * 0.5 + hl, STAFF_Y + hw))
+        p_arrow((x0, PAVE, -STAFF_Y), -0.5 * math.pi, 'ahead', 4.0, 'white')      # (pointing west, the way in)
     # the island: a concrete kerb with a yellow top, a nose of black and yellow chevrons toward the traffic
     box(CONC, (ISLAND_X0, ISLAND_Y0, 0.0), (ISLAND_X1, ISLAND_Y1, 0.18), col=True)
     box(YEL, (ISLAND_X0, ISLAND_Y0 - 0.02, 0.18), (ISLAND_X1, ISLAND_Y1 + 0.02, 0.2))
@@ -590,8 +604,8 @@ def staff_lane():
         box(BLACK, (x - 0.2, ISLAND_Y0 - 0.025, 0.18), (x, ISLAND_Y1 + 0.025, 0.205))
     # (the hatched gore before the nose: two lines closing on it from the lanes' edges)
     nx0 = ISLAND_X1 + 0.5
-    mark_quad(WHITE, (nx0, ISLAND_Y0 + 0.1), (nx0 + 7.5, ISLAND_Y0 - 0.15), (nx0 + 7.5, ISLAND_Y0), (nx0, ISLAND_Y0 + 0.25))
-    mark_quad(WHITE, (nx0, ISLAND_Y1 - 0.25), (nx0 + 7.5, (ISLAND_Y0 + ISLAND_Y1) * 0.5 + 0.05), (nx0 + 7.5, (ISLAND_Y0 + ISLAND_Y1) * 0.5 - 0.1), (nx0, ISLAND_Y1 - 0.1))
+    p_line((nx0, PAVE, -(ISLAND_Y0 + 0.175)), (nx0 + 7.5, PAVE, -(ISLAND_Y0 - 0.075)), 0.15, 'white')
+    p_line((nx0, PAVE, -(ISLAND_Y1 - 0.175)), (nx0 + 7.5, PAVE, -((ISLAND_Y0 + ISLAND_Y1) * 0.5 - 0.025)), 0.15, 'white')
     # bollards with reflectors at the nose
     for (x, y) in ((ISLAND_X1 - 0.4, ISLAND_Y0 + 0.4), (ISLAND_X1 - 0.4, ISLAND_Y1 - 0.4)):
         cyl(YEL, (x, y, 0.18), (x, y, 1.0), 0.08, 10); cyl(BLACK, (x, y, 0.7), (x, y, 0.82), 0.084, 10)
@@ -1957,12 +1971,8 @@ def staff_car_park():
             box(PAINT_Y, (x - 0.86, min(ys, ys + 0.18 * sgn) - 0.005, PAVE + 0.11), (x - 0.55, max(ys, ys + 0.18 * sgn) + 0.005, PAVE + 0.115))
             box(PAINT_Y, (x + 0.55, min(ys, ys + 0.18 * sgn) - 0.005, PAVE + 0.11), (x + 0.86, max(ys, ys + 0.18 * sgn) + 0.005, PAVE + 0.115))
     # one-way arrows: along the aisle east, up the way in, down the way out
-    def arrow(x, y, dx, dy, L=4.0, w=0.3, hw=0.9, hl=1.3):
-        px, py = -dy, dx
-        a = (x - dx * L * 0.5, y - dy * L * 0.5); b = (x + dx * (L * 0.5 - hl), y + dy * (L * 0.5 - hl))
-        mark_quad(WHITE, (a[0] + px * w, a[1] + py * w), (b[0] + px * w, b[1] + py * w), (b[0] - px * w, b[1] - py * w), (a[0] - px * w, a[1] - py * w))
-        tip = (x + dx * L * 0.5, y + dy * L * 0.5)
-        mark_quad(WHITE, (b[0] + px * hw, b[1] + py * hw), tip, tip, (b[0] - px * hw, b[1] - py * hw))
+    def arrow(x, y, dx, dy, L=4.0):
+        p_arrow((x, PAVE, -y), math.atan2(dx, dy), 'ahead', L, 'white')      # (Blender (dx, dy), Y north: yaw = atan2(east, north))
     for x in (140.0, 165.0, 196.0): arrow(x, AY, -1.0, 0.0)
     arrow(XIN, -3.0, 0.0, 1.0); arrow(XOUT, 2.0, 0.0, -1.0)
     # the aisle's and the ways' edges, dashed
@@ -1980,8 +1990,10 @@ def staff_car_park():
     for yy in (FY - 0.7, FY + 0.7):
         mark(WHITE, 132.0, yy - 0.05, 200.0, yy + 0.05)
     # the walk to the operations building: across the aisle (a zebra) and between the bays to the door
-    for k in range(5):
-        mark(WHITE, 186.6 + k * 1.1, AY - 2.6, 187.2 + k * 1.1, AY + 2.6)
+    # (five bars of 0.6 m, 0.5 m apart, each as long as the walk over the aisle - as the model had them. The paint's zebra
+    #  repeats its bars along its yaw, so it is given turned a quarter: yaw east, `length` the 5.0 m the bars span along the
+    #  aisle, `width` the 5.2 m walk. The sidecar's `mark crossing` keeps the walk's own way.)
+    p_zebra((189.1, PAVE, -AY), 0.5 * math.pi, 5.0, 5.2, 0.6, 0.5, 'white')
     for xx in (186.3, 192.0):
         mark(WHITE, xx - 0.07, AY + 3.2, xx + 0.07, OY0 - 1.0)
     # the sign at the way in: a post and a blue board, facing the road
@@ -2027,8 +2039,8 @@ def apron_things():
     for x in (160.0, 200.0):
         street_lamp(x, 32.0, 0.0, -1.0)
     staff_car_park()
-    for k in range(6):          # a zebra crossing on the road to the ops building
-        mark(WHITE, 186.5 + k * 1.2, ROAD_Y0 + 0.6, 187.1 + k * 1.2, ROAD_Y1 - 0.6)
+    # a zebra crossing on the road to the ops building (six bars of 0.6 m, 0.6 m apart)
+    p_zebra((189.8, PAVE, -0.5 * (ROAD_Y0 + ROAD_Y1)), 0.5 * math.pi, 6.6, (ROAD_Y1 - 0.6) - (ROAD_Y0 + 0.6), 0.6, 0.6, 'white')      # (turned a quarter, as the aisle's)
     windsock(RWY_X0 + 120.0, RWY_Y + 40.0); windsock(RWY_X1 - 120.0, RWY_Y + 40.0)
 
 
@@ -2085,6 +2097,9 @@ nav()
 
 # ------------------------------------------------------------------ write it out
 tris = sum(len(v) // 3 for v in G.values())
+# the painted markings (engine/paint.h): this script's section of airfield.paint (make_taxi.py writes the taxi lanes')
+paint_write(os.path.join(OUT, 'airfield.paint'), 7101,
+            "the airfield's markings, in the place's frame (as airfield.col). Sections: `field` by tools/airfield/make_airfield.py,\n`taxi` by tools/airfield/make_taxi.py - each script writes its own.", section='field')
 def gx(X): return X
 with open(os.path.join(OUT, 'airfield.mesh'), 'w') as f:
     for g, v in G.items():

@@ -5,9 +5,10 @@
 #   taxi.net          nodes and one-way edges, game space from the airfield's origin (x east, z south),
 #                     as airfield.col: "node <name> <x> <z> <kind> <corner radius>", "edge <a> <b> <m/s>",
 #                     "runway <x0> <x1> <z> <half width>"
-#   taxi_marks.mesh   yellow centre lines of the apron's lanes, the arcs of every turn, taxi-holding bars
-#                     at every way out onto a taxiway, direction arrows, the fuel point's box and letters,
-#                     the hangar stop, the stand numbers at their turn-offs (airfield.cpp reads it with the model)
+#   airfield.paint    (its section `taxi`; engine/paint.h - painted markings, since 2026-12-11; before, the
+#                     triangles of taxi_marks.mesh) yellow centre lines of the apron's lanes, the arcs of every turn,
+#                     taxi-holding bars at every way out onto a taxiway, direction arrows, the fuel point's box and
+#                     letters, the hangar stop, the stand numbers at their turn-offs
 # It stands beside make_airfield.py and uses that script's measures (Blender X east, Y north; game
 # x = X + 1200, z = -Y - 450): run both again when the apron is moved.
 #
@@ -28,7 +29,8 @@ from mathutils import Vector
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
 OUT = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), 'assets', 'airfield')
-PKG = os.path.join(os.path.dirname(OUT), 'places', 'airfield')      # (taxi_marks.mesh is the place package's; so are the colliders read below)
+PKG = os.path.join(os.path.dirname(OUT), 'places', 'airfield')      # (airfield.paint is the place package's; so are the colliders read below)
+exec(open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'paint', 'paint_lib.py')).read())
 PAVE = 0.04
 LIFT = 0.016            # (over the model's own paint at 0.012 / 0.013)
 YEL = 'a_paint_y'
@@ -70,6 +72,8 @@ def quad(g, a, b, c, d):
 
 def stroke(g, p, q, w=0.15):
     """Paint: a line w wide from p to q (X, Y)."""
+    p_line((p[0], PAVE, -p[1]), (q[0], PAVE, -q[1]), w, 'yellow')
+    return
     dx, dy = q[0] - p[0], q[1] - p[1]; L = math.hypot(dx, dy)
     if L < 1e-6: return
     nx, ny = -dy / L * w * 0.5, dx / L * w * 0.5
@@ -84,6 +88,10 @@ def rect(g, x0, y0, x1, y1):
 
 def text(g, body, size, pos, face):
     """Letters lying on the paving. face: the way somebody reads them is heading - 'N', 'S', 'E', 'W'."""
+    # (paint: Blender's font has capitals 0.69 x size tall from the baseline, centred along the line)
+    up = {'N': (0.0, 1.0), 'S': (0.0, -1.0), 'E': (1.0, 0.0), 'W': (-1.0, 0.0)}[face]
+    p_text((pos[0] + up[0] * 0.345 * size, PAVE, -(pos[1] + up[1] * 0.345 * size)), math.atan2(up[0], up[1]), 0.69 * size, 'yellow', body)
+    return
     cu = bpy.data.curves.new('t', 'FONT')
     cu.body = body; cu.size = size; cu.extrude = 0.0; cu.align_x = 'CENTER'
     ob = bpy.data.objects.new('t', cu)
@@ -132,7 +140,7 @@ for n in NODES:
         for b in outs[n]:
             if (a, n) not in painted and (n, b) not in painted: continue
             p0, p1, pts = corner(a, n, b)
-            for (p, q) in zip(pts[:-1], pts[1:]): stroke(YEL, p, q)
+            if len(pts) >= 2: p_polyline([(p[0], PAVE, -p[1]) for p in pts], 0.15, 'yellow')      # (a straight way on: no arc)
 
 # ---- taxi-holding bars (a dashed and a solid line across, the dashes on the side one waits at) 14 m short
 #      of every node an aircraft may have to wait before: the ways out onto the taxiway, the lanes' merges
@@ -150,6 +158,8 @@ for (a, n) in (('S3', 'P3'), ('S4', 'P4'), ('S6', 'P6'), ('F1', 'PW'), ('PL', 'E
 
 # ---- direction arrows on the one-way lanes
 def arrow(x, y, dx, dy, L=3.0, w=1.2):
+    p_arrow((x, PAVE, -y), math.atan2(dx, dy), 'ahead', L, 'yellow')      # (Blender (dx, dy), Y north: yaw = atan2(east, north))
+    return
     d = Vector((dx, dy)).normalized(); s = Vector((-d.y, d.x)); c = Vector((x, y)); z = PAVE + LIFT
     quad(YEL, tuple(c - d * L * 0.5 - s * 0.12) + (z,), tuple(c + d * 0.2 - s * 0.12) + (z,), tuple(c + d * 0.2 + s * 0.12) + (z,), tuple(c - d * L * 0.5 + s * 0.12) + (z,))
     tri(YEL, tuple(c + d * 0.2 - s * w * 0.5) + (z,), tuple(c + d * L * 0.5) + (z,), tuple(c + d * 0.2 + s * w * 0.5) + (z,))
@@ -182,11 +192,9 @@ with open(os.path.join(OUT, 'taxi.net'), 'w') as f:
     for n, (x, y, kind, r) in NODES.items(): f.write('node %s %.3f %.3f %s %.2f\n' % (n, x, gz(y), kind, r))
     for (a, b, v, _) in EDGES: f.write('edge %s %s %.1f\n' % (a, b, v))
     f.write('runway %.3f %.3f %.3f %.3f\n' % (RWY[0], RWY[1], gz(RWY[2]), RWY[3]))
-tris = 0
-with open(os.path.join(PKG, 'taxi_marks.mesh'), 'w') as f:
-    for g, v in G.items():
-        f.write('mesh %s %d\n' % (g, len(v) // 3)); tris += len(v) // 3
-        for p, n, uv in v: f.write('%.4f %.4f %.4f %.3f %.3f %.3f %.4f %.4f\n' % (p.x, p.z, -p.y, n.x, n.z, -n.y, uv[0], uv[1]))
+tris = 0      # (no triangles of paint any more: the markings are airfield.paint's section `taxi`)
+paint_write(os.path.join(PKG, 'airfield.paint'), 7101,
+            "the airfield's markings, in the place's frame (as airfield.col). Sections: `field` by tools/airfield/make_airfield.py,\n`taxi` by tools/airfield/make_taxi.py - each script writes its own.", section='taxi')
 
 # ---- WINGS CLEAR OF WHAT STANDS THERE: the aircraft's outline along every way (legs and arcs) against the
 #      model's colliders (airfield.col, vehicles.col) that reach into its height

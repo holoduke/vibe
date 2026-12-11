@@ -25,6 +25,7 @@
 #include "engine/prop_break.h"
 #include "engine/vk_engine/state/regions.h"
 #include "engine/race_track.h"
+#include "engine/paint.h"
 #include "engine/track_dress.h"
 #include "engine/region_tile.h"
 #include "engine/sector.h"
@@ -268,6 +269,37 @@ void VulkanEngine::place_race_track() {
     { glm::vec2 f; const glm::vec2 p = along_at(s_start, 0.0f, f); put(along, "gantry", p, f, false);
       const glm::vec2 r(-f.y, f.x);
       for (float side : { -9.0f, 9.0f }) { const glm::vec2 q = p + r * side; const float y = ground(q.x, q.y); world_.aabbs.push_back({ glm::vec3(q.x - 0.7f, y - 0.3f, q.y - 0.7f), glm::vec3(q.x + 0.7f, y + 7.0f, q.y + 0.7f) }); } }
+    // THE START / FINISH LINE AND THE GRID, PAINTED (2026-12-11; engine/paint.h, render/paint.cpp - projected onto the dirt
+    // as it is drawn): a white band 0.6 m deep across the track under the gantry, and at every grid slot (grid_slots:
+    // pole first) a bar across the slot ahead of the car's nose with its number before it, read by its driver.
+    // The track had no markings on the ground before; VIBE_NO_PAINT=1 leaves them out with all paint.
+    {
+        std::vector<paint::Item> marks;
+        auto item = [&](paint::Kind k) { paint::Item it; it.kind = k; paint::colour_named("white", it.colour); it.wear = 0.35f; return it; };
+        glm::vec2 f; const glm::vec2 p = along_at(s_start, 0.0f, f);
+        const glm::vec2 r(-f.y, f.x);
+        const float half = hw + 0.3f;
+        paint::Item line = item(paint::Kind::kPolyline);
+        for (int k = -6; k <= 6; ++k) { const glm::vec2 q = p + r * (half * float(k) / 6.0f); line.pts.push_back(glm::vec3(q.x, ground(q.x, q.y), q.y)); }
+        line.width = 0.6f;
+        marks.push_back(line);
+        int n = 0;
+        for (const race_track::Slot& sl : race_track::grid_slots(*T)) {
+            const glm::vec2 fw(std::sin(sl.yaw), -std::cos(sl.yaw)), rt(-fw.y, fw.x);
+            const glm::vec2 c = glm::vec2(sl.p.x, sl.p.z) + fw * 2.9f;           // (a hand ahead of the nose of a car on it)
+            paint::Item bar = item(paint::Kind::kLine);
+            for (float sd : { -1.2f, 1.2f }) { const glm::vec2 q = c + rt * sd; bar.pts.push_back(glm::vec3(q.x, ground(q.x, q.y), q.y)); }
+            bar.width = 0.25f;
+            marks.push_back(bar);
+            paint::Item num = item(paint::Kind::kText);
+            const glm::vec2 m = c + fw * 1.3f;
+            num.pts = { glm::vec3(m.x, ground(m.x, m.y), m.y) };
+            num.yaw = sl.yaw; num.height = 1.4f; num.text = std::to_string(++n);
+            marks.push_back(num);
+        }
+        paint_code_set("race_grid", marks);
+        if (t_log()) log::infof("[track] the start line and %d grid slots painted", n);
+    }
     int posts = 0;
     for (float s = 0.0f; s < T->length; s += 25.0f) {
         if (in_walled(s) || std::abs(s - s_start) < 8.0f) continue;

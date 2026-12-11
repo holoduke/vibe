@@ -6,6 +6,8 @@
 
 #include "engine/highway.h"
 #include "engine/highway_roadnet.h"
+#include "engine/road_paint.h"
+#include "engine/paint.h"
 #include "engine/resource.h"
 #include "engine/water_course.h"
 
@@ -119,6 +121,29 @@ TEST_CASE("roadbake: a searched network written and read back is the same, bit f
             CHECK(at.id == ids[size_t(l)]);
             CHECK(at.s == s); CHECK(at.d == d); CHECK(at.h == h);
         }
+    }
+
+    // THE INTERCHANGE'S PAINT (engine/road_paint.h): what vibe_roadbake writes as assets/world/home.paint parses with the
+    // engine's own parser (engine/paint.h), has both edge lines of every ramp and a gore at least where each ramp leaves
+    // or joins a road, its polygons within one atlas layer; the shipped file, when there is one, is today's.
+    {
+        highway::roadnet::PaintStats ps;
+        const std::string text = highway::roadnet::paint_text(&ps);
+        paint::File pf;
+        std::string err;
+        if (!paint::parse(text, pf, &err)) FAIL("home.paint does not parse: " << err);
+        CHECK(ps.ramps == 4);
+        CHECK(ps.edge_lines >= 8);
+        CHECK(ps.gores >= 4);
+        int polys = 0;
+        for (const paint::Item& it : pf.items) polys += (it.kind == paint::Kind::kFill || it.kind == paint::Kind::kHatch) ? 1 : 0;
+        CHECK(polys == ps.gores);
+        CHECK(polys <= 64);
+        std::vector<paint::Decal> boxes; std::vector<paint::Tile> tiles;
+        paint::bake(pf, boxes, tiles);
+        CHECK(!boxes.empty());
+        const res::Blob shipped_paint = res::read(highway::roadnet::kPaintFile);
+        if (shipped_paint.ok) { INFO("assets/world/home.paint is not today's: run vibe_roadbake from the project root"); CHECK(shipped_paint.text() == text); }
     }
 
     // a bake for another water level, or a damaged one, is refused and changes nothing

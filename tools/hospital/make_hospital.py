@@ -41,6 +41,16 @@ os.makedirs(OUT, exist_ok=True)
 TAU = 2.0 * math.pi
 
 exec(open(os.path.join(ROOT, 'tools', 'doors', 'door_lib.py')).read())       # (put_door, door_room: the doors of the world, 2026-12-04)
+# PAINT (2026-12-11; engine/paint.h): the markings on the ground - the car park's bays, the disabled bays, the entry road's
+# line, stop line and SLOW, the ambulance lane's edges, stop bar and AMBULANCES ONLY, the station's bay lines and numbers
+# - are hospital.paint, projected onto the paving by the engine, no longer triangles of the model. (The helipad's
+# markings on the roof stay in the model.)
+exec(open(os.path.join(ROOT, 'tools', 'paint', 'paint_lib.py')).read())
+def hp_rect(x0, y0, x1, y1, z, colour, **o):
+    p_rect(x0, -y1, x1, -y0, z, colour, **o)          # (Blender's plan (X, Y) -> the package frame (x, -z))
+def hp_text(body, size, pos, colour):
+    # (letters lying on the ground read from the south, as text(.., 'U'): Blender's capitals are 0.69 x size tall)
+    p_text((pos[0], pos[2], -(pos[1] + 0.345 * size)), 0.0, 0.69 * size, colour, body)
 G = {}          # material -> [(p, n, uv)] three per triangle
 COL = []        # (lo, hi) boxes the player collides with
 LIGHTS = []     # points
@@ -463,11 +473,11 @@ def wing():
     box('g_neon_r', (CAN_X1 + 0.33, 0.5 * (CAN_Y0 + CAN_Y1) - 8.6, CAN_Z + 0.35), (CAN_X1 + 0.42, 0.5 * (CAN_Y0 + CAN_Y1) - 7.6, CAN_Z + 1.35))
     box('g_neon_r', (CAN_X1 + 0.33, 0.5 * (CAN_Y0 + CAN_Y1) - 9.1, CAN_Z + 0.65), (CAN_X1 + 0.42, 0.5 * (CAN_Y0 + CAN_Y1) - 7.1, CAN_Z + 1.05))
     text('g_neon_r', 'EMERGENCY DEPARTMENT', 0.55, (EX1 + 0.1, EY0 + 5.0 * BAY, 3.75), 'E', depth=0.05)
-    text('g_line', 'AMBULANCES ONLY', 1.1, (LANE, CAN_Y0 - 6.0, ASPH + 0.003), 'U', depth=0.004)
-    # the lane's markings: hatched edges, a stop bar abreast of the doors
-    box('g_yellow', (LANE - 3.4, CAN_Y0 - 8.0, ASPH), (LANE - 3.25, CAN_Y1 + 2.0, ASPH + 0.004))
-    box('g_yellow', (LANE + 3.25, CAN_Y0 - 8.0, ASPH), (LANE + 3.4, CAN_Y1 + 2.0, ASPH + 0.004))
-    box('g_line', (LANE - 3.2, 0.5 * (CAN_Y0 + CAN_Y1) + 3.0, ASPH), (LANE + 3.2, 0.5 * (CAN_Y0 + CAN_Y1) + 3.4, ASPH + 0.004))
+    hp_text('AMBULANCES ONLY', 1.1, (LANE, CAN_Y0 - 6.0, ASPH), 'white')
+    # the lane's markings: its yellow edges, a stop bar abreast of the doors (paint)
+    hp_rect(LANE - 3.4, CAN_Y0 - 8.0, LANE - 3.25, CAN_Y1 + 2.0, ASPH, 'yellow')
+    hp_rect(LANE + 3.25, CAN_Y0 - 8.0, LANE + 3.4, CAN_Y1 + 2.0, ASPH, 'yellow')
+    hp_rect(LANE - 3.2, 0.5 * (CAN_Y0 + CAN_Y1) + 3.0, LANE + 3.2, 0.5 * (CAN_Y0 + CAN_Y1) + 3.4, ASPH, 'white')
     # a raised walk between the lane and the doors, with a ramp; bollards
     box('g_paver', (EX1, CAN_Y0, DEEP), (EX1 + 4.2, CAN_Y1, WALK))
     PADS.append((EX1, CAN_Y0, EX1 + 4.2, CAN_Y1, WALK, WALK))
@@ -512,10 +522,10 @@ def station():
         x = SHX0 + w * i
         if 0 < i < NBAYS:
             box('g_steel', (x - 0.12, SHY0 - 1.3, 0.0), (x + 0.12, SHY0 - 1.06, SH_Z), col=True)      # the posts
-            box('g_yellow', (x - 0.06, SHY0 + 0.5, ASPH + 0.02), (x + 0.06, SHY1 - 1.0, ASPH + 0.024))
+            hp_rect(x - 0.06, SHY0 + 0.5, x + 0.06, SHY1 - 1.0, ASPH + 0.02, 'yellow')
         if i < NBAYS:
             xc = x + 0.5 * w
-            text('g_line', str(i + 1), 0.9, (xc, SHY0 + 1.0, ASPH + 0.025), 'U', depth=0.004)
+            hp_text(str(i + 1), 0.9, (xc, SHY0 + 1.0, ASPH + 0.02), 'white')
             box('g_light', (xc - 0.7, SHY0 + 3.0, SH_Z - 0.06), (xc + 0.7, SHY0 + 9.0, SH_Z))
             LIGHTS.append((xc, SHY0 + 6.0, SH_Z - 0.5))
             # a charging post at the back wall, its cable, a cabinet of kit
@@ -598,17 +608,18 @@ def ground():
     # the car park: four double rows of bays (5 x 2.5 m), aisles of 7 m, masts, trees at the row ends
     bays = 0
     for yr in (-17.0, -32.5, -48.0):
-        box('g_line', (-70.0, yr - 0.06, ASPH), (70.0, yr + 0.06, ASPH + 0.004))
+        hp_rect(-70.0, yr - 0.06, 70.0, yr + 0.06, ASPH, 'white')
         x = -70.0
         while x <= 70.0 + 1e-3:
-            box('g_line', (x - 0.06, yr - 5.0, ASPH), (x + 0.06, yr + 5.0, ASPH + 0.004))
+            hp_rect(x - 0.06, yr - 5.0, x + 0.06, yr + 5.0, ASPH, 'white')
             x += 2.5
         bays += 2 * 56
         for xm in (-52.0, -17.0, 17.0, 52.0):
             mast(xm, yr)
     for k in range(6):                                  # disabled bays near the entrance
         x = -45.0 + 2.5 * k + 1.25
-        box('g_p_blue', (x - 1.1, -16.9, ASPH), (x + 1.1, -12.1, ASPH + 0.003))
+        hp_rect(x - 1.1, -16.9, x + 1.1, -12.1, ASPH, 'rgb 0.10 0.25 0.62', order=-1)
+        p_symbol((x, ASPH, 14.5), 3.14159, 1.5, 'wheelchair', 'white')      # (its top toward the bay's head: read by who drives in, heading south)
     # THE VISITORS' CARS (2026-12-10; the owner: "the car park at the hospital is empty"): every bay a parked car may
     # stand in, for the packages' loader (parking.col `bay x y z yaw toward`; place.pkg `parked`: which share of them
     # has one) - not the two bays beside a mast (it stands at their head), not the disabled bays. toward 1: the row
@@ -623,9 +634,9 @@ def ground():
     # the entry road's markings: the middle line, the arrows, the stop line at the gate
     x = EX1 + 12.0
     while x < PX1 - 4.0:
-        box('g_line', (x, -0.06, ASPH), (x + 3.0, 0.06, ASPH + 0.004)); x += 6.0
-    box('g_line', (PX1 - 3.2, -3.0, ASPH), (PX1 - 2.8, -0.2, ASPH + 0.004))
-    text('g_line', 'SLOW', 1.4, (PX1 - 9.0, 1.6, ASPH + 0.004), 'U', depth=0.004)
+        hp_rect(x, -0.06, x + 3.0, 0.06, ASPH, 'white'); x += 6.0
+    hp_rect(PX1 - 3.2, -3.0, PX1 - 2.8, -0.2, ASPH, 'white')
+    hp_text('SLOW', 1.4, (PX1 - 9.0, 1.6, ASPH), 'white')
     # the island between the way in and the way out: kerb, soil, shrubs, the sign pylon
     ix0, ix1, iy0, iy1 = 42.0, 66.0, 7.0, 27.0
     box('g_kerb', (ix0, iy0, ASPH), (ix1, iy1, ASPH + 0.16), col=True)
@@ -781,6 +792,8 @@ with open(os.path.join(os.path.dirname(OUT), 'places', 'hospital', 'hospital.mes
         f.write('mesh %s %d\n' % (g, len(v) // 3))
         for p, n, uv in v:
             f.write('%.4f %.4f %.4f %.3f %.3f %.3f %.4f %.4f\n' % (p.x, p.z, -p.y, n.x, n.z, -n.y, uv[0], uv[1]))
+paint_write(os.path.join(os.path.dirname(OUT), 'places', 'hospital', 'hospital.paint'), 4101,
+            "the hospital's markings, in the place's frame (as hospital.col). Written by tools/hospital/make_hospital.py.")
 write_doors(os.path.join(OUT, 'hospital.doors'), "the hospital's doors (tools/hospital/make_hospital.py)")
 with open(os.path.join(os.path.dirname(OUT), 'places', 'hospital', 'hospital.col'), 'w') as f:
     f.write('# hospital.mesh: colliders, lights, shelters, no-grass rectangles, paved pads, the medics\' ways - game space (x east, y up, z south), from its origin\n')

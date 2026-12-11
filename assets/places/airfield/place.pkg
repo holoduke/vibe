@@ -1,6 +1,6 @@
 # THE AIRFIELD - a place package (engine/place_package.h), made by tools/airfield/make_airfield.py, make_vehicles.py
-# and make_taxi.py (a working copy: no checksums). Streamed in two levels: the model, the vehicles and the taxi ways'
-# paint within 2.6 km of the field, beyond that its far stand-in airfield_far.mesh, made by
+# and make_taxi.py (a working copy: no checksums). Streamed in two levels: the model and the vehicles within 2.6 km of
+# the field, beyond that its far stand-in airfield_far.mesh, made by
 # `vibe_placepack assets/places/airfield --far 3300` (run it again when a script has written a new model).
 # A material's `near <m>`: its groups are fine detail drawn only that near, cut into 128 m tiles by the loader.
 # `blast`: its triangles stop a falling bomb (the buildings' shells). Its outline and ground are rules in code
@@ -16,8 +16,7 @@ box plot -1100 -175 315 200
 stream far   airfield_far.mesh read 9000 free 10000
 stream main  airfield.mesh     read 2600 free 3300
 stream veh   vehicles.mesh     read 2600 free 3300
-stream marks taxi_marks.mesh   read 2600 free 3300
-level near in 2500 out 2900 draw main:* veh:* marks:*
+level near in 2500 out 2900 draw main:* veh:*
 level far                   draw far:*
 col airfield.col
 col vehicles.col
@@ -151,3 +150,7 @@ material a_lamp_y       -1 1.0 0.80 0.2 glow 3.0 2.2 0.20 night lamp 4 4
 material a_poster       36 0.62 0.62 0.62 glow 0 0 0 day near 260
 # The navmesh people walk on (vibe_navbake, src/nav/nav_file.h): baked from the colliders above, in the place's frame.
 navmesh airfield.navtiles
+# Its painted markings (engine/paint.h; since 2026-12-11 no longer triangles of the model): the runway's, the taxiways' and
+# the apron's, the road in, the staff lane and car park (section `field`, make_airfield.py) and the taxi lanes' (section
+# `taxi`, make_taxi.py - before, the stream taxi_marks.mesh). The engine draws paint within 320 m of the eye.
+paint airfield.paint

@@ -806,6 +806,7 @@ add_library(vibe_engine STATIC
     src/engine/scatter.cpp
     src/engine/road.cpp
     src/engine/highway.cpp
+    src/engine/road_paint.cpp
     src/engine/road_joins.cpp
     src/engine/eztree.cpp
     src/engine/garden.cpp

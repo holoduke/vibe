@@ -851,9 +851,11 @@ void VulkanEngine::place_castle_parking() {
     world_.aabbs.push_back({ glm::vec3(X0, T - 3.0f, Z0), glm::vec3(X1, T - 0.06f, Z1) });       // (its top under the ground's: nothing to walk into at its edge)
     home_grass_cuts_.push_back(glm::vec4(X0 - 0.8f, Z0 - 0.8f, X1 + 3.5f, Z1 + 0.8f));
     drive_pads_.push_back({ X0, Z0, X1, Z1, T, T });
-    // -- bays: a row along each long side (north and south), nose to the kerb; the aisle between --
+    // -- bays: a row along each long side (north and south), nose to the kerb; the aisle between. Their lines are PAINT
+    //    since 2026-12-11 (the package castle_car_park's castle_car_park.paint, tools/castle/make_castle_parking.pl -
+    //    keep the two in step); the old boxes of paint only with VIBE_NO_PAINT=1 --
     const float bay_w = 2.7f, bay_d = 5.2f, ln = 0.12f, py = T + 0.03f;
-    {
+    if (const char* np = std::getenv("VIBE_NO_PAINT"); np && std::atoi(np) != 0) {
         const int n = int((X1 - X0 - 1.0f) / bay_w);
         const float bx0 = 0.5f * (X0 + X1) - 0.5f * float(n) * bay_w;
         for (int row = 0; row < 2; ++row) {

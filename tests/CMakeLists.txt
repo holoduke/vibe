@@ -138,6 +138,7 @@ add_executable(vibe_tests
     test_bake_octaves.cpp
     test_place_package.cpp
     test_paint.cpp
+    test_paint_places.cpp
     test_place_index.cpp
     test_place_index_stale.cpp
     test_place_frame.cpp
@@ -172,6 +173,7 @@ add_executable(vibe_tests
     ${CMAKE_SOURCE_DIR}/src/engine/eztree.cpp
     ${CMAKE_SOURCE_DIR}/src/engine/physics_world.cpp      # (the static cells with a real Jolt world: test_static_remove.cpp)
     ${CMAKE_SOURCE_DIR}/src/engine/highway.cpp            # (the road builder and the land under it: test_road_bake.cpp)
+    ${CMAKE_SOURCE_DIR}/src/engine/road_paint.cpp         # (the interchange's paint the bake writes: test_road_bake.cpp)
     ${CMAKE_SOURCE_DIR}/src/engine/terrain.cpp
     ${CMAKE_SOURCE_DIR}/src/engine/mesh.cpp
     ${CMAKE_SOURCE_DIR}/src/engine/vma_impl.cpp

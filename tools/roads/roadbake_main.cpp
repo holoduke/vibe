@@ -19,8 +19,12 @@
 //                 height with the places' shapes and the roads>` for each
 //   --check       write nothing: say whether the file is a bake of today's inputs and, if so, whether it is today's
 //                 search bit for bit (exit 0 when it is)
+// THE INTERCHANGE'S PAINT (2026-12-11; engine/road_paint.h): with the network it writes assets/world/home.paint (next to
+// the bake: <out>'s folder) - the ramps' edge lines and the hatched gores where they leave and join the course and the
+// south highway, in home coordinates. --check also says whether that file is today's.
 #include "engine/highway.h"
 #include "engine/highway_roadnet.h"
+#include "engine/road_paint.h"
 #include "engine/resource.h"
 #include "engine/log.h"
 #include "engine/terrain.h"
@@ -36,6 +40,11 @@
 using namespace vibe;
 
 namespace {
+// home.paint beside the bake
+std::string paint_out(const std::string& bake) {
+    const size_t sl = bake.find_last_of("/\\");
+    return (sl == std::string::npos ? std::string() : bake.substr(0, sl + 1)) + "home.paint";
+}
 double ms_since(std::chrono::steady_clock::time_point t) { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count(); }
 }
 
@@ -104,7 +113,11 @@ int main(int argc, char** argv) {
         const bool same = highway::roadnet::state() == baked;
         std::printf("%s: a bake of today's inputs; read in %.1f ms (of which the inputs' signature %.1f ms), searched in %.1f ms: %s (the packages' records first: %.0f ms)\n", out.c_str(),
                     t_load, t_sig, t_search, same ? "the same network bit for bit" : "NOT the searched network - write it again", t_records);
-        return same ? 0 : 1;
+        std::ifstream pf(paint_out(out), std::ios::binary);
+        const std::string paint_file((std::istreambuf_iterator<char>(pf)), std::istreambuf_iterator<char>());
+        const bool paint_same = paint_file == highway::roadnet::paint_text();
+        std::printf("%s: %s\n", paint_out(out).c_str(), paint_same ? "today's paint" : "NOT today's paint - write the bake again");
+        return same && paint_same ? 0 : 1;
     }
 
     auto t = std::chrono::steady_clock::now();
@@ -129,5 +142,14 @@ int main(int argc, char** argv) {
     }
     std::printf("%s: %zu bytes, %d roads (searched in %.1f ms; read back in %.1f ms, bit for bit; water %.2f m, inputs %016llx)\n", out.c_str(), file.size(),
                 highway::line_count(), t_search, t_load, double(water), static_cast<unsigned long long>(highway::roadnet::inputs(water)));
+    // the interchange's paint, from the network read back (the game's)
+    highway::roadnet::PaintStats ps;
+    const std::string paint = highway::roadnet::paint_text(&ps);
+    {
+        std::ofstream o(paint_out(out), std::ios::binary | std::ios::trunc);
+        o << paint;
+        if (!o) { std::printf("%s could not be written\n", paint_out(out).c_str()); return 1; }
+    }
+    std::printf("%s: %zu bytes - %d ramps, %d edge lines, %d hatched gores\n", paint_out(out).c_str(), paint.size(), ps.ramps, ps.edge_lines, ps.gores);
     return 0;
 }

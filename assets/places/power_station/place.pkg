@@ -71,3 +71,6 @@ material p_lamp_r       -1 1.0 0.10 0.06 glow 3.4 0.30 0.20 day point 0.6
 material p_lamp_a       -1 1.0 0.55 0.05 glow 3.0 1.6 0.15 day
 # The navmesh people walk on (vibe_navbake, src/nav/nav_file.h): baked from the colliders above, in the place's frame.
 navmesh power_station.navtiles
+# Its painted markings (engine/paint.h; written by make_station.py): the roads' edge lines and dashes, the car park's bays,
+# the stop line and STOP before the lock.
+paint station.paint
