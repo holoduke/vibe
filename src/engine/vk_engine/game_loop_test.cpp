@@ -648,6 +648,15 @@ void VulkanEngine::loop_test_input(InputFrame& in, float frame_dt, bool autodemo
                     player_.position = 0.5f * ((2.0f * p1) + (p2 - p0) * u + (2.0f * p0 - 5.0f * p1 + 4.0f * p2 - p3) * u * u + (3.0f * p1 - p0 - 3.0f * p2 + p3) * u * u * u);
                     look_at(glm::vec3(v[2], v[3], v[4]));
                 }
+                //   stops,<from>,<frames each>,x,y,z,lx,ly,lz,...   (2026-12-11, agent "jx")
+                //         stands at each place in turn, looking at its l - several places in one run; with
+                //         VIBE_SHOT_SEQ=<frames each>,<stops - 1> and --screenshot-after <from + stops x frames - 10> a still of each
+                else if (!std::strcmp(kind, "stops") && v.size() >= 8) {
+                    const int n = int(v.size() - 2) / 6;
+                    const size_t i = size_t(std::clamp(int(std::max(float(frame_number_) - from, 0.0f) / std::max(v[1], 1.0f)), 0, n - 1)) * 6;
+                    player_.position = glm::vec3(v[2 + i], v[3 + i], v[4 + i]);
+                    look_at(glm::vec3(v[5 + i], v[6 + i], v[7 + i]));
+                }
                 hold_pos = player_.position;
                 if (frame_number_ % 120 == 0) log::infof("[shotcam] %s frame %llu t %.2f pos (%.1f %.1f %.1f) yaw %.3f pitch %.3f", kind, (unsigned long long)frame_number_, double(t), double(player_.position.x), double(player_.position.y), double(player_.position.z), double(player_.yaw), double(player_.pitch));
             }

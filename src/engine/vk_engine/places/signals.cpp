@@ -33,9 +33,14 @@
 #include "engine/paint.h"
 #include "engine/world_places.h"
 #include "npc/vehicle_space.h"
+#include "engine/road_signs.h"
+#include "engine/signal_plan.h"
 
+#include <array>
 #include <cmath>
 #include <cstdlib>
+#include <fstream>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -67,6 +72,9 @@ struct Signals {
     std::vector<Rep> reps;
     bool tried = false;
     std::vector<Sig> sigs;
+    signal_plan::T tower;      // (the tower's T as planned from its junction record; zebra.on: the crossing over its mouth)
+    int tower_junction = -1;
+    float tower_zebra_y = 0.0f;
     npc::TrafficCentre& centre = srv_world().centre;      // (the server module's world: its Server steps it on the host, a client is told its phases - src/server)
     float dt = 0.0f, t_report = 0.0f;
     std::vector<int> last;      // (per junction: its phase and stage as last logged)
@@ -100,7 +108,7 @@ void VulkanEngine::signals_setup() {
     size_t bi = 0; float bd = 1e30f;
     for (size_t i = 0; i < B.size(); ++i) { const float d = glm::distance(xz(B[i]), xz(t_end)); if (d < bd) { bd = d; bi = i; } }
     bi = std::clamp<size_t>(bi, 1, B.size() - 2);
-    const glm::vec2 jc = xz(B[bi]);
+    glm::vec2 jc = xz(B[bi]);
     glm::vec2 d_sb = glm::normalize(xz(B[bi + 1]) - xz(B[bi - 1]));
     if (d_sb.y < 0.0f) d_sb = -d_sb;                                   // (southbound: toward +z)
     auto right_of = [](glm::vec2 f) { return glm::vec2(-f.y, f.x); };
@@ -109,6 +117,30 @@ void VulkanEngine::signals_setup() {
     for (size_t k = 0; k < T.size(); ++k) {
         const glm::vec3& p = t_front ? T[k] : T[T.size() - 1 - k];
         if (glm::distance(xz(p), jc) >= 11.0f) { t_at = xz(p); t_dir = glm::normalize(jc - xz(p)); break; }
+    }
+    // (2026-12-11, agent "jx": THE JUNCTION RECORD says where the T is - engine/signal_plan.h. The highway's nearest 8 m
+    //  point, above, lay up to 4 m along the highway from where the side road really meets it: the two stop lines stood
+    //  unevenly about the mouth, the corner posts beside it. The search above is only for a build without the record,
+    //  VIBE_NO_SIDE_MOUTH. With the road's pavements - home.signs `walk` - the plan has the crossing over the mouth too.)
+    G.tower = signal_plan::T{};
+    bool planned = false;
+    {
+        highway::Junction M;
+        float walk = 0.0f;
+        if (!std::getenv("VIBE_NO_ROAD_WALKS")) {      // (no pavements laid: no dropped kerbs, no crossing)
+            std::ifstream f("assets/world/home.signs", std::ios::binary);
+            std::stringstream ss; ss << f.rdbuf();
+            road_signs::Rules R;
+            if (f && road_signs::parse(ss.str(), R, nullptr)) for (const road_signs::RoadRule& rr : R.roads) if (rr.name == "tower_road") walk = rr.walk;
+        }
+        if (signal_plan::mouth_of(highway::tower_road_line(), M)) {
+            G.tower = signal_plan::plan(M, 1.5f, walk);
+            planned = true;
+            log::infof("[signals] the tower's T by its junction record: J (%.1f, %.1f), %.1f m along the highway from its nearest point; the side road's stop line %.1f m from J%s",
+                       double(G.tower.jc.x), double(G.tower.jc.y), double(glm::dot(G.tower.jc - jc, G.tower.d_sb)), double(glm::dot(G.tower.app[2].stop - G.tower.jc, G.tower.out)),
+                       G.tower.zebra.on ? ", behind the crossing over its mouth" : "");
+            jc = G.tower.jc; d_sb = G.tower.d_sb; t_dir = -G.tower.out; t_at = jc + G.tower.out * signal_plan::kSideBack;
+        }
     }
     auto load = [&](const char* file, std::vector<CastleMeshGpu>& out) {
         for (auto& g : game::load_mesh_groups(file)) {
@@ -264,7 +296,8 @@ void VulkanEngine::signals_setup() {
         glm::vec2 n = right_of(d_sb); if (glm::dot(n, -u) < 0.0f) n = -n;      // the highway's side the road comes from
         const float un = glm::dot(u, n);
         if (std::abs(un) > 0.3f) {
-            for (float s : { -1.0f, 1.0f }) {
+            // (with pavements round the corners - road_walk.h - the kerb marks them: no posts, which stood on the footway)
+            if (!G.tower.zebra.on) for (float s : { -1.0f, 1.0f }) {
                 // the corner of the two verges (2.4 m off each road's asphalt: the asphalt flares in the corners), and five posts round it
                 const glm::vec2 q = t_at + pu * ((3.0f + 2.4f) * s);
                 const glm::vec2 C = q + u * ((highway::kPaved + 2.4f - glm::dot(q - jc, n)) / un);
@@ -280,7 +313,6 @@ void VulkanEngine::signals_setup() {
         }
     }
     if (sig_off()) return;
-    struct In { glm::vec2 stop, f; float lane, verge; int group; };
     std::vector<CastleMeshGpu> proto, lamp[3], line;
     load("assets/signal/stopline.mesh", line);
     // THE STOP LINES ARE PAINT (2026-12-11, engine/paint.h): a stripe 0.45 m deep across the lane, laid with the lights and
@@ -305,28 +337,40 @@ void VulkanEngine::signals_setup() {
     // from the middle, t_dir: toward it; side_lane: its lanes' distance from its middle); `group`: the phase of each
     // approach - southbound, northbound, out of the side road.
     static const char* an[3] = { "southbound", "northbound", "side road" };
-    auto junction = [&](const char* name, glm::vec2 jc, glm::vec2 d_sb, glm::vec2 t_at, glm::vec2 t_dir, float side_lane, const int (&group)[3]) {
-    const In ins[3] = {
+    using Ins = std::array<signal_plan::Approach, 3>;
+    auto ins_of = [&](glm::vec2 jc, glm::vec2 d_sb, glm::vec2 t_at, glm::vec2 t_dir, float side_lane) {
         // (18 m back: the turns in and out sweep through both lanes within ~14 m of the middle - a bar nearer
         //  than that stood in the way of the cars that had green)
-        { jc - d_sb * 18.0f, d_sb, 1.9f, 3.1f, group[0] },             // southbound, north of the junction
-        { jc + d_sb * 18.0f, -d_sb, 1.9f, 3.1f, group[1] },            // northbound, south of it
-        { t_at, t_dir, side_lane, side_lane + 1.2f, group[2] },        // out of the side road
+        const struct { glm::vec2 at, f; float lane, verge; } in[3] = {
+            { jc - d_sb * signal_plan::kMainBack, d_sb, signal_plan::kMainLane, signal_plan::kMainVerge },      // southbound, north of the junction
+            { jc + d_sb * signal_plan::kMainBack, -d_sb, signal_plan::kMainLane, signal_plan::kMainVerge },     // northbound, south of it
+            { t_at, t_dir, side_lane, side_lane + 1.2f },                                                       // out of the side road
+        };
+        Ins out;
+        for (int a = 0; a < 3; ++a) {
+            const glm::vec2 r = right_of(in[a].f);
+            out[size_t(a)].f = in[a].f; out[size_t(a)].lane = in[a].lane;
+            out[size_t(a)].stop = in[a].at + r * in[a].lane;
+            out[size_t(a)].foot = out[size_t(a)].stop + r * in[a].verge + in[a].f * 1.0f;
+        }
+        return out;
     };
+    // `ins`: each approach's stop line (the lane's middle there), its way, its pole - southbound, northbound, out of the side road.
+    auto junction = [&](const char* name, glm::vec2 jc, const Ins& ins, const int (&group)[3]) {
     npc::TcJunction J; J.name = name; J.centre = jc; J.box_r = 10.0f; J.n_phase = 1 + std::max({ group[0], group[1], group[2] });
     for (int a = 0; a < 3; ++a) {
-        npc::TcApproach A; A.name = an[a]; A.dir = ins[a].f; A.phase = ins[a].group;
-        A.stop = ins[a].stop + right_of(ins[a].f) * ins[a].lane;
+        npc::TcApproach A; A.name = an[a]; A.dir = ins[size_t(a)].f; A.phase = group[a];
+        A.stop = ins[size_t(a)].stop;
         J.app.push_back(A);
     }
     const int ji = G.centre.add(J);
     int ai = 0;
-    for (const In& in : ins) {
+    for (const signal_plan::Approach& in : ins) {
         Sig s;
         s.junction = ji; s.approach = ai++;
         const glm::vec2 r = right_of(in.f);
-        const glm::vec2 lane_c = in.stop + r * in.lane;
-        const glm::vec2 foot = lane_c + r * in.verge + in.f * 1.0f, bar = lane_c + r * 0.5f + in.f * 2.0f;      // (the bar: 1 m wide, in the lane's outer half - see kBarW)
+        const glm::vec2 lane_c = in.stop;
+        const glm::vec2 foot = in.foot, bar = lane_c + r * 0.5f + in.f * 2.0f;      // (the bar: 1 m wide, in the lane's outer half - see kBarW)
         s.foot = glm::vec3(foot.x, people_ground(foot.x, foot.y), foot.y);
         s.bar = glm::vec3(bar.x, people_ground(bar.x, bar.y), bar.y);
         s.yaw = std::atan2(in.f.x, -in.f.y);
@@ -354,60 +398,8 @@ void VulkanEngine::signals_setup() {
         srv_world().lights.push_back({ s.foot, s.bar, s.yaw, s.junction, s.approach, false });      // (the same list, for the server module: light k is light k)
         G.sigs.push_back(std::move(s));
     }
+    return ji;
     };
-    junction("tower", jc, d_sb, t_at, t_dir, 1.5f, { 0, 0, 1 });
-    // THE AIRFIELD'S MOUTH on the coast road (2026-12-07, the owner: "the entrance to the airfield is causing major
-    // traffic jams. add traffic lights. same intersection as at the skyscraper"). The cause (VIBE_LOG_JAM with
-    // VIBE_JAM_AT at the mouth): those who live at the airfield come home from the south and turn LEFT into it across
-    // the southbound lane; each gave way there, in the one northbound lane, and the northbound traffic stood behind
-    // it, and the side road's way out waited for gaps in both ways. The tower's two phases (the highway, then the side
-    // road) measured best: the longest stand at the mouth 66 s -> 31 s (docs/ARCHITECTURE.md "The airfield round"). Split
-    // phases (northbound with the way out, then southbound: the left turn never opposed) were tried and measured worse -
-    // a southbound car caught in the middle at the change held the way out. VIBE_NO_AIRFIELD_SIGNALS=1: no lights there.
-    if (!std::getenv("VIBE_NO_AIRFIELD_SIGNALS") && !std::getenv("VIBE_NO_AIRFIELD"))
-        for (const highway::Junction& M : highway::junctions()) {
-            if (!M.on || M.kind != highway::Junction::kMouth || M.tag != highway::Junction::kTagAirfield) continue;
-            const std::vector<glm::vec3>& C = highway::line_points(0);
-            size_t ci = 0; float cd = 1e30f;
-            for (size_t i = 0; i < C.size(); ++i) { const float d = glm::distance(xz(C[i]), M.j); if (d < cd) { cd = d; ci = i; } }
-            if (C.size() < 8 || cd > 30.0f) break;
-            ci = std::clamp<size_t>(ci, 1, C.size() - 2);
-            glm::vec2 sb = glm::normalize(xz(C[ci + 1]) - xz(C[ci - 1]));
-            if (sb.y < 0.0f) sb = -sb;
-            const glm::vec2 into = -glm::normalize(M.w);                 // (M.w: the way the side road leaves the highway)
-            // SPLIT PHASES (2026-12-07, the third round, agent "gate"): the northbound approach with the way out, then the
-            // southbound. The left turn in is never opposed - in the tower's phases it waited for gaps INSIDE the box (its
-            // nose toward the southbound lane, one car lane, nowhere else to wait); a southbound car (the bus off its stop 70 m
-            // north) came on, met it turning and stopped on its way, each waited for the other until one gave up and turned
-            // round; the way out, merging past, waited behind them both (VIBE_TRACE_CAR, docs/ARCHITECTURE.md "the third
-            // round"). Measured worse in the first round, when the gate was the limit; with the staff lane, mean standing at the
-            // mouth 14 -> 0.7 (17:30), 19.6 -> 0.4 (08:00).
-            static const int kSplit[3] = { 1, 0, 0 }, kTower[3] = { 0, 0, 1 };
-            const bool tower_like = std::getenv("VIBE_AIRFIELD_LIGHTS_TOWER") != nullptr;      // VIBE_AIRFIELD_LIGHTS_TOWER=1: the airfield's lights in the tower's two phases (the highway, then the side road; the left turn in gives way) as in the first two rounds - split phases since the third (below)
-            junction("airfield", M.j, sb, M.j - into * 11.0f, into, 2.5f, tower_like ? kTower : kSplit);
-            break;
-        }
-    // THE SHOPPING CENTRE'S TWO JUNCTIONS (2026-12-10, the owner: "the entrance to the shopping mall must be much more
-    // serious, also from the other side ... including stoplights"): mall/main on the coast road, mall/east on the south
-    // highway. The poles stand at the marks of the place's sidecar (engine/place_marks.h; the way out's stop line is
-    // painted by its model), the stop lines on the public road are laid here, 20 m before the mouth's middle.
-    //   PHASES (npc/crossing.h kPhMain / kPhTurn / kPhSide; the centre: npc/traffic_centre.h)
-    //     0  the public road, both ways - the rest. The left turn into the side road gives way to the oncoming lane.
-    //        The walkers over the side road have green with it; a car turning in gives way to who is on the zebra.
-    //     1  THE PROTECTED TURN: called when the lane of the way whose turn crosses the oncoming one stands at green
-    //        (somebody at its head waits to turn) - that way alone, the oncoming one has red.
-    //     2  the side road out, called by who waits there (and by who waits behind him).
-    //   THE CROSSROADS on the south highway (2026-12-11, agent "mallx": the road works depot's road opposite mall/main) has
-    //   two more (npc/crossing.h kPhTurn2 / kPhSide2): 3 the near way's protected turn (into the depot, across the far way),
-    //   4 the depot's way out - each side road goes out ALONE (their turns would cross). Its zebra over the highway's north
-    //   arm (`main:north`) has the walkers' green with 2 and 4 (the one turn onto that arm gives way to them); the zebras
-    //   over the two side roads with 0. A walker waiting calls his zebra's phase.
-    //   Amber 3 s and all red 2 s between them; the all red lasts until the middle is empty and nobody walks on a zebra.
-    // A lane with a SLIP LANE beside it (the interchange's, on the coast road) has one bar across both.
-    // VIBE_NO_MALL_SIGNALS=1: no lights at the shopping centre's junctions (its turns out give way).
-    if (!std::getenv("VIBE_NO_MALL_SIGNALS") && !std::getenv("VIBE_NO_PLACE_PACKAGES") && !place_package::hook_names(std::getenv("VIBE_NO_PLACE"), "mall")) {
-        const glm::vec3 O = places::home().origin("mall", glm::vec3(0.0f));
-        const std::vector<place_marks::Mark> marks = place_marks_read("pkg:mall/mall.col", O);
         // the walkers' head (no model in assets/signal: made here - a post, a head, a red and a green field)
         std::vector<CastleMeshGpu> ped_body, ped_lamp[2];
         {
@@ -447,6 +439,90 @@ void VulkanEngine::signals_setup() {
             gpu(post, "g_metal", ped_body); gpu(head, "g_black", ped_body); gpu(off, "g_sig_off", ped_body);
             gpu(r, "g_sig_r", ped_lamp[0]); gpu(g, "g_sig_g", ped_lamp[1]);
         }
+    {
+        static const int kTowerPh[3] = { 0, 0, 1 };
+        Ins ti = ins_of(jc, d_sb, t_at, t_dir, 1.5f);
+        if (planned) for (int a = 0; a < 3; ++a) ti[size_t(a)] = G.tower.app[a];
+        G.tower_junction = junction("tower", jc, ti, kTowerPh);
+        // THE CROSSING OVER THE TOWER ROAD'S MOUTH (2026-12-11: the pavements' dropped kerbs - engine/road_walk.h; the plan:
+        // engine/signal_plan.h): its zebra is paint, a walkers' head stands behind each kerb, and it is a crossing of this
+        // junction (crossings.cpp, signals_tower_crossing): the walkers go with the highway's green, a car turning in gives way.
+        if (planned && G.tower.zebra.on) {
+            const signal_plan::Zebra& Z = G.tower.zebra;
+            G.tower_zebra_y = people_ground(Z.c.x, Z.c.y);
+            if (paint_lines) {
+                paint::Item it;
+                it.kind = paint::Kind::kZebra;
+                paint::colour_named("white", it.colour);
+                it.pts = { glm::vec3(Z.c.x, people_ground(Z.c.x, Z.c.y), Z.c.y) };
+                it.yaw = std::atan2(Z.walk.x, -Z.walk.y);      // (along the walk: the bars repeat over the road, each lying along it - as the shopping centre's zebras, mall.paint)
+                it.length = Z.across; it.width = Z.width; it.stripe = 0.5f; it.gap = 0.5f;
+                stop_paint.push_back(it);
+            }
+            for (int k = 0; k < 2; ++k) {
+                Ped pd; pd.junction = G.tower_junction; pd.walk = npc::kCxWalkSide;
+                pd.foot = glm::vec3(Z.head[k].x, people_ground(Z.head[k].x, Z.head[k].y), Z.head[k].y);
+                const glm::vec2 face = Z.walk * (k ? 1.0f : -1.0f);      // (it looks across the zebra, at who waits on the other side)
+                const glm::vec3 fz(face.x, 0.0f, face.y), fx(fz.z, 0.0f, -fz.x);
+                pd.xf = glm::mat4(glm::vec4(fx, 0.0f), glm::vec4(0.0f, 1.0f, 0.0f, 0.0f), glm::vec4(fz, 0.0f), glm::vec4(pd.foot, 1.0f));
+                world_.aabbs.push_back({ pd.foot - glm::vec3(0.07f, 0.0f, 0.07f), pd.foot + glm::vec3(0.07f, 2.9f, 0.07f) });
+                G.peds.push_back(std::move(pd));
+            }
+            log::infof("[signals] the tower road's crossing at (%.1f, %.1f): %.1f m over the road, a zebra %.1f m wide, the stop lines %.1f m from its middle", double(Z.c.x), double(Z.c.y), double(Z.across), double(Z.width), double(Z.line));
+        }
+    }
+    // THE AIRFIELD'S MOUTH on the coast road (2026-12-07, the owner: "the entrance to the airfield is causing major
+    // traffic jams. add traffic lights. same intersection as at the skyscraper"). The cause (VIBE_LOG_JAM with
+    // VIBE_JAM_AT at the mouth): those who live at the airfield come home from the south and turn LEFT into it across
+    // the southbound lane; each gave way there, in the one northbound lane, and the northbound traffic stood behind
+    // it, and the side road's way out waited for gaps in both ways. The tower's two phases (the highway, then the side
+    // road) measured best: the longest stand at the mouth 66 s -> 31 s (docs/ARCHITECTURE.md "The airfield round"). Split
+    // phases (northbound with the way out, then southbound: the left turn never opposed) were tried and measured worse -
+    // a southbound car caught in the middle at the change held the way out. VIBE_NO_AIRFIELD_SIGNALS=1: no lights there.
+    if (!std::getenv("VIBE_NO_AIRFIELD_SIGNALS") && !std::getenv("VIBE_NO_AIRFIELD"))
+        for (const highway::Junction& M : highway::junctions()) {
+            if (!M.on || M.kind != highway::Junction::kMouth || M.tag != highway::Junction::kTagAirfield) continue;
+            const std::vector<glm::vec3>& C = highway::line_points(0);
+            size_t ci = 0; float cd = 1e30f;
+            for (size_t i = 0; i < C.size(); ++i) { const float d = glm::distance(xz(C[i]), M.j); if (d < cd) { cd = d; ci = i; } }
+            if (C.size() < 8 || cd > 30.0f) break;
+            ci = std::clamp<size_t>(ci, 1, C.size() - 2);
+            glm::vec2 sb = glm::normalize(xz(C[ci + 1]) - xz(C[ci - 1]));
+            if (sb.y < 0.0f) sb = -sb;
+            const glm::vec2 into = -glm::normalize(M.w);                 // (M.w: the way the side road leaves the highway)
+            // SPLIT PHASES (2026-12-07, the third round, agent "gate"): the northbound approach with the way out, then the
+            // southbound. The left turn in is never opposed - in the tower's phases it waited for gaps INSIDE the box (its
+            // nose toward the southbound lane, one car lane, nowhere else to wait); a southbound car (the bus off its stop 70 m
+            // north) came on, met it turning and stopped on its way, each waited for the other until one gave up and turned
+            // round; the way out, merging past, waited behind them both (VIBE_TRACE_CAR, docs/ARCHITECTURE.md "the third
+            // round"). Measured worse in the first round, when the gate was the limit; with the staff lane, mean standing at the
+            // mouth 14 -> 0.7 (17:30), 19.6 -> 0.4 (08:00).
+            static const int kSplit[3] = { 1, 0, 0 }, kTower[3] = { 0, 0, 1 };
+            const bool tower_like = std::getenv("VIBE_AIRFIELD_LIGHTS_TOWER") != nullptr;      // VIBE_AIRFIELD_LIGHTS_TOWER=1: the airfield's lights in the tower's two phases (the highway, then the side road; the left turn in gives way) as in the first two rounds - split phases since the third (below)
+            junction("airfield", M.j, ins_of(M.j, sb, M.j - into * 11.0f, into, 2.5f), tower_like ? kTower : kSplit);
+            break;
+        }
+    // THE SHOPPING CENTRE'S TWO JUNCTIONS (2026-12-10, the owner: "the entrance to the shopping mall must be much more
+    // serious, also from the other side ... including stoplights"): mall/main on the coast road, mall/east on the south
+    // highway. The poles stand at the marks of the place's sidecar (engine/place_marks.h; the way out's stop line is
+    // painted by its model), the stop lines on the public road are laid here, 20 m before the mouth's middle.
+    //   PHASES (npc/crossing.h kPhMain / kPhTurn / kPhSide; the centre: npc/traffic_centre.h)
+    //     0  the public road, both ways - the rest. The left turn into the side road gives way to the oncoming lane.
+    //        The walkers over the side road have green with it; a car turning in gives way to who is on the zebra.
+    //     1  THE PROTECTED TURN: called when the lane of the way whose turn crosses the oncoming one stands at green
+    //        (somebody at its head waits to turn) - that way alone, the oncoming one has red.
+    //     2  the side road out, called by who waits there (and by who waits behind him).
+    //   THE CROSSROADS on the south highway (2026-12-11, agent "mallx": the road works depot's road opposite mall/main) has
+    //   two more (npc/crossing.h kPhTurn2 / kPhSide2): 3 the near way's protected turn (into the depot, across the far way),
+    //   4 the depot's way out - each side road goes out ALONE (their turns would cross). Its zebra over the highway's north
+    //   arm (`main:north`) has the walkers' green with 2 and 4 (the one turn onto that arm gives way to them); the zebras
+    //   over the two side roads with 0. A walker waiting calls his zebra's phase.
+    //   Amber 3 s and all red 2 s between them; the all red lasts until the middle is empty and nobody walks on a zebra.
+    // A lane with a SLIP LANE beside it (the interchange's, on the coast road) has one bar across both.
+    // VIBE_NO_MALL_SIGNALS=1: no lights at the shopping centre's junctions (its turns out give way).
+    if (!std::getenv("VIBE_NO_MALL_SIGNALS") && !std::getenv("VIBE_NO_PLACE_PACKAGES") && !place_package::hook_names(std::getenv("VIBE_NO_PLACE"), "mall")) {
+        const glm::vec3 O = places::home().origin("mall", glm::vec3(0.0f));
+        const std::vector<place_marks::Mark> marks = place_marks_read("pkg:mall/mall.col", O);
         // (2026-12-10, third round of the place's data: every `mark signal` yaw is the way the traffic its head controls drives;
         //  the far way's head stands on `<mk>:far`, a pole on the public road's far verge a metre past that way's stop line, and
         //  the corner pole past the mouth carries a second head of it. The heads face along the marks' yaws.)
@@ -647,6 +723,8 @@ void VulkanEngine::signals_setup() {
         const std::vector<place_marks::Mark> depot_arm = depot_arm_marks();
         mall_junction("mall-main", "main", B, highway::road_points("mall/main"), "main:corner_near", "main:corner_far", depot_arm.empty() ? nullptr : &depot_arm, "access");
         mall_junction("mall-west", "west", highway::line_points(0), highway::road_points("mall/west"), "west:corner_near", "west:corner_far");
+    }
+    {
         // (the second heads: a light's pole, mast arm and three lamps - after every light's parts, as the walkers' heads)
         for (Rep& rp : G.reps) {
             auto place = [&](std::vector<CastleMeshGpu> parts) {
@@ -756,6 +834,17 @@ std::string signals_audit() {
     std::string o = std::to_string(G.sigs.size()) + ":";
     for (const Sig& s : G.sigs) o += " " + std::to_string(G.light(s));
     return o;
+}
+
+// (crossings.cpp crossings_setup) the crossing over the tower road's mouth, when the road has pavements: false - none.
+bool signals_tower_crossing(npc::CrossingDef& d) {
+    const Signals& G = S();
+    const signal_plan::Zebra& Z = G.tower.zebra;
+    if (!Z.on || G.tower_junction < 0) return false;
+    d.name = "mouth"; d.c = glm::vec3(Z.c.x, G.tower_zebra_y, Z.c.y); d.walk = Z.walk; d.across = Z.across; d.width = Z.width;
+    d.line[0] = d.line[1] = Z.line;
+    d.junction = G.tower_junction; d.walk_phases = npc::kCxWalkSide;
+    return true;
 }
 
 }  // namespace vibe

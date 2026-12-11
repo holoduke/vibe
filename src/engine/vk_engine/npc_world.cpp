@@ -187,6 +187,9 @@ static_assert(kEmotionN == game::dialog::kMoodN, "game/dialog.h kMoods follows k
 
 
 std::vector<place_marks::Mark> place_marks_read(const char* uri, glm::vec3 base);      // (places/crossings.cpp)
+}
+#include "engine/commute_lanes.h"      // (cm_lane, cm_join, cm_corner, the turns at a T and a mouth)
+namespace vibe {
 std::vector<std::vector<glm::vec3>> mall_bus_routes();                                  // (places/crossings.cpp)
 
 namespace {
@@ -198,98 +201,6 @@ constexpr float kNpcCarBodyReach = 90.0f; // ... for those who sit in a car
 // four ramps, the side road to the tower and its T junction, the tower's car park (its circulation, aisles,
 // bays and the walk to the lobby - tools/tower/make_tower.py site()), the airfield's road to the coast road
 // and its mouth, the service station's ways (the site's own paths). The course is the NPC world's road.
-glm::vec2 cm_h(glm::vec2 a, glm::vec2 ta, glm::vec2 b, glm::vec2 tb, float x) {
-    const float len = glm::distance(a, b), x2 = x * x, x3 = x2 * x;
-    return (2.0f * x3 - 3.0f * x2 + 1.0f) * a + (x3 - 2.0f * x2 + x) * glm::normalize(ta) * len + (-2.0f * x3 + 3.0f * x2) * b + (x3 - x2) * glm::normalize(tb) * len;
-}
-void cm_curve(std::vector<glm::vec3>& out, glm::vec2 b, glm::vec2 tb, float y) {
-    const glm::vec2 a(out.back().x, out.back().z);
-    const glm::vec2 ta = glm::normalize(a - glm::vec2(out[out.size() - 2].x, out[out.size() - 2].z));
-    const int n = std::max(4, int(glm::distance(a, b) / 1.5f));
-    for (int i = 1; i <= n; ++i) { const glm::vec2 q = cm_h(a, ta, b, tb, float(i) / float(n)); out.push_back(glm::vec3(q.x, y, q.y)); }
-}
-// A lane beside a centre line: `off` metres right of the way it is driven (rev: against the points' order).
-std::vector<glm::vec3> cm_lane(const std::vector<glm::vec3>& C, float off, bool rev, float drop) {
-    std::vector<glm::vec3> out;
-    const size_t n = C.size();
-    for (size_t k = 0; k < n; ++k) {
-        const size_t i = rev ? n - 1 - k : k;
-        const size_t a = rev ? std::min(i + 1, n - 1) : (i ? i - 1 : 0), b = rev ? (i ? i - 1 : 0) : std::min(i + 1, n - 1);
-        glm::vec2 t(C[b].x - C[a].x, C[b].z - C[a].z);
-        if (glm::dot(t, t) < 1e-8f) continue;
-        t = glm::normalize(t);
-        out.push_back(C[i] + glm::vec3(-t.y, 0.0f, t.x) * off - glm::vec3(0.0f, drop, 0.0f));
-    }
-    return out;
-}
-// A point of a lane `u` metres from its start (and the way it runs there).
-glm::vec3 cm_at(const std::vector<glm::vec3>& L, float u, glm::vec2& t) {
-    for (size_t i = 1; i < L.size(); ++i) {
-        const float l = glm::distance(glm::vec2(L[i].x, L[i].z), glm::vec2(L[i - 1].x, L[i - 1].z));
-        if (u <= l || i + 1 == L.size()) { t = glm::normalize(glm::vec2(L[i].x - L[i - 1].x, L[i].z - L[i - 1].z)); return glm::mix(L[i - 1], L[i], std::clamp(u / std::max(l, 1e-4f), 0.0f, 1.0f)); }
-        u -= l;
-    }
-    t = glm::vec2(0.0f, -1.0f); return L.empty() ? glm::vec3(0.0f) : L.back();
-}
-float cm_u_near(const std::vector<glm::vec3>& L, glm::vec2 q) {
-    float u = 0.0f, bu = 0.0f, bd = 1e30f;
-    for (size_t i = 0; i < L.size(); ++i) {
-        if (i) u += glm::distance(glm::vec2(L[i].x, L[i].z), glm::vec2(L[i - 1].x, L[i - 1].z));
-        const float d = glm::distance(glm::vec2(L[i].x, L[i].z), q);
-        if (d < bd) { bd = d; bu = u; }
-    }
-    return bu;
-}
-// A connector: from lane A at ua to lane B at ub (a turn, a mouth).
-std::vector<glm::vec3> cm_join(const std::vector<glm::vec3>& A, float ua, const std::vector<glm::vec3>& B, float ub) {
-    glm::vec2 ta, tb; const glm::vec3 a = cm_at(A, ua, ta), b = cm_at(B, ub, tb);
-    std::vector<glm::vec3> out;
-    const int n = std::max(6, int(glm::distance(glm::vec2(a.x, a.z), glm::vec2(b.x, b.z)) / 1.5f));
-    for (int i = 0; i <= n; ++i) {
-        const float x = float(i) / float(n);
-        const glm::vec2 q = cm_h(glm::vec2(a.x, a.z), ta, glm::vec2(b.x, b.z), tb, x);
-        out.push_back(glm::vec3(q.x, glm::mix(a.y, b.y, x), q.y));
-    }
-    return out;
-}
-// A TURN at a T (2026-12-01, "cars go through the terrain at the intersection": the Hermite connector above, from
-// 16 m before the T to 9 m into the side road, cut the inner corner by ~3 m over the verge). The two lanes' lines meet
-// at C; the turn is a quadratic Bezier cornered at C from `l_in` metres before it on lane A to `l_out` after it on lane
-// B - it stays inside the triangle of the two lanes and the chord, so short legs keep it on the paving (a right turn,
-// whose inner corner is near, ~7 m; a left turn ~12 m). C: where lane B's first piece (`b_first`) or else lane A's
-// last piece, carried on as a line, crosses the other lane.
-std::vector<glm::vec3> cm_corner(const std::vector<glm::vec3>& A, const std::vector<glm::vec3>& B, bool b_first, float l_in, float l_out) {
-    auto xz2 = [](glm::vec3 p) { return glm::vec2(p.x, p.z); };
-    const std::vector<glm::vec3>& L = b_first ? A : B;                       // (the lane crossed)
-    const glm::vec2 p = b_first ? xz2(B[0]) : xz2(A.back());
-    const glm::vec2 d = glm::normalize(b_first ? xz2(B[1]) - xz2(B[0]) : xz2(A.back()) - xz2(A[A.size() - 2]));
-    float u = 0.0f, uc = -1.0f, best = 1e30f;
-    for (size_t i = 1; i < L.size(); ++i) {
-        const glm::vec2 a = xz2(L[i - 1]), e = xz2(L[i]) - a;
-        const float l = glm::length(e), den = e.x * d.y - e.y * d.x;
-        if (std::abs(den) > 1e-6f) {
-            const float t = ((p.x - a.x) * d.y - (p.y - a.y) * d.x) / den;      // (a + e t on the line p + d s)
-            if (t >= 0.0f && t <= 1.0f) {
-                const float s = glm::dot(a + e * t - p, d);
-                if (std::abs(s) < best) { best = std::abs(s); uc = u + t * l; }
-            }
-        }
-        u += l;
-    }
-    if (uc < 0.0f) return {};
-    glm::vec2 tc; const glm::vec3 C = cm_at(L, uc, tc);
-    glm::vec3 a, b; glm::vec2 t;
-    float la = 0.0f; for (size_t i = 1; i < A.size(); ++i) la += glm::distance(xz2(A[i]), xz2(A[i - 1]));
-    if (b_first) { a = cm_at(A, std::max(uc - l_in, 0.0f), t); b = cm_at(B, std::max(l_out - glm::distance(xz2(C), xz2(B[0])), 0.0f), t); }
-    else { a = cm_at(A, std::max(la - (l_in - glm::distance(xz2(C), xz2(A.back()))), 0.0f), t); b = cm_at(B, uc + l_out, t); }
-    std::vector<glm::vec3> out;
-    const int n = std::max(6, int((glm::distance(a, C) + glm::distance(C, b)) / 1.5f));
-    for (int i = 0; i <= n; ++i) {
-        const float x = float(i) / float(n);
-        out.push_back((1.0f - x) * (1.0f - x) * a + 2.0f * x * (1.0f - x) * C + x * x * b);
-    }
-    return out;
-}
 npc::CommuteSetup commute_setup(float wl, bool with_station, bool with_shore) {
     npc::CommuteSetup S;
     auto add = [&](const char* name, std::vector<glm::vec3> pts, float v, bool minor, bool attach) {
@@ -318,12 +229,8 @@ npc::CommuteSetup commute_setup(float wl, bool with_station, bool with_shore) {
     const int l_tin = add("tower-in", tin, 11.0f, false, false), l_tout = add("tower-out", tout, 11.0f, false, false);
     (void)l_tin; (void)l_tout;
     {
-        const glm::vec2 j(T.front().x, T.front().z);
-        const float us = cm_u_near(sb, j), un = cm_u_near(nb, j);
-        float tl = 0.0f; for (size_t i = 1; i < tout.size(); ++i) tl += glm::distance(tout[i], tout[i - 1]);
-        std::vector<glm::vec3> t_in = cm_corner(sb, tin, true, 7.0f, 7.0f), t_out = cm_corner(tout, nb, false, 12.0f, 12.0f);
-        if (t_in.empty()) t_in = cm_join(sb, std::max(us - 16.0f, 0.0f), tin, 9.0f);
-        if (t_out.empty()) t_out = cm_join(tout, std::max(tl - 5.0f, 0.0f), nb, un + 16.0f);
+        CmTurns tt = cm_t_turns(sb, nb, tin, tout, glm::vec2(T.front().x, T.front().z));      // (engine/commute_lanes.h)
+        std::vector<glm::vec3>& t_in = tt.in; std::vector<glm::vec3>& t_out = tt.out;
         add("turn-in", std::move(t_in), 7.0f, false, true);
         // (2026-12-02: traffic lights stand here - signals.cpp - and decide who goes: the way out gives way to
         //  nobody. Without the lights, VIBE_NO_SIGNALS, it gives way as before.)
@@ -521,15 +428,13 @@ npc::CommuteSetup commute_setup(float wl, bool with_station, bool with_shore) {
             };
             const bool lights = !std::getenv("VIBE_NO_SIGNALS") && !std::getenv("VIBE_NO_MALL_SIGNALS");
             // the turns at a mouth: `near` is the public road's lane on the side the road leaves it, `far` the other
-            auto mouth = [&](const char* nm, const std::vector<glm::vec3>& near_l, const std::vector<glm::vec3>& far_l, const std::vector<glm::vec3>& in, const std::vector<glm::vec3>& out, glm::vec2 j, bool lights) {
-                const float un = cm_u_near(near_l, j), uf = cm_u_near(far_l, j), ol = plen(out);
+            auto mouth = [&](const char* nm, const std::vector<glm::vec3>& near_l, const std::vector<glm::vec3>& far_l, const std::vector<glm::vec3>& in, const std::vector<glm::vec3>& out, glm::vec2 j, bool lights, bool corner = false) {
                 const std::string n(nm);
-                // (the two turns in end 6 m apart on the lane in, the two out begin 6 m apart on the lane out: a lane's end joins the
-                //  NEAREST lane - npc/commute.cpp find_join - and two turns ending at one point joined each other's end: nothing)
-                add((n + "-right-in").c_str(), cm_join(near_l, std::max(un - 14.0f, 0.0f), in, 9.0f), 6.5f, false, true);
-                add((n + "-left-in").c_str(), cm_join(far_l, std::max(uf - 15.0f, 0.0f), in, 15.0f), 6.0f, true, true);       // (across the oncoming lane: it gives way)
-                add((n + "-right-out").c_str(), cm_join(out, std::max(ol - 9.0f, 0.0f), near_l, un + 14.0f), 6.5f, !lights, true);
-                add((n + "-left-out").c_str(), cm_join(out, std::max(ol - 15.0f, 0.0f), far_l, uf + 15.0f), 6.0f, !lights, true);
+                CmMouth mt = cm_mouth_turns(near_l, far_l, in, out, j, corner);      // (engine/commute_lanes.h)
+                add((n + "-right-in").c_str(), std::move(mt.right_in), 6.5f, false, true);
+                add((n + "-left-in").c_str(), std::move(mt.left_in), 6.0f, true, true);       // (across the oncoming lane: it gives way)
+                add((n + "-right-out").c_str(), std::move(mt.right_out), 6.5f, !lights, true);
+                add((n + "-left-out").c_str(), std::move(mt.left_out), 6.0f, !lights, true);
             };
             // THE MAIN ROAD off the south highway (the layout's main gate), the WEST ROAD off the coast road (the layout's east gate)
             const std::vector<glm::vec3> M = road_in(*Mp, 2.0f), E = road_in(*Ep, 2.0f);
@@ -567,7 +472,7 @@ npc::CommuteSetup commute_setup(float wl, bool with_station, bool with_shore) {
                         const glm::vec2 sq = xz2(SR[3]);
                         auto sdmin = [&](const std::vector<glm::vec3>& L) { float d = 1e9f; for (const glm::vec3& p : L) d = std::min(d, glm::distance(xz2(p), sq)); return d; };
                         const bool s_near = sdmin(sb) < sdmin(nb);
-                        mouth("shore", s_near ? sb : nb, s_near ? nb : sb, s_in, s_out, xz2(SR.front()), false);
+                        mouth("shore", s_near ? sb : nb, s_near ? nb : sb, s_in, s_out, xz2(SR.front()), false, true);      // (cornered turns: they stay on the mouth's paving)
                         S.homes.push_back({ "shoreside", l_out, l_in, 0.3f });
                     }
                 }
@@ -631,7 +536,7 @@ npc::CommuteSetup commute_setup(float wl, bool with_station, bool with_shore) {
                 const float zi = zk + (h == 0 ? -lo : lo), zo = zk + (h == 0 ? lo : -lo), zs = h == 0 ? -8.0f : 8.0f;
                 std::vector<glm::vec3> in{ G(sx * RX, zk + zs - (h == 0 ? 2.0f : -2.0f)), G(sx * RX, zk + zs) };
                 // (the turn is over before the first bay, x 69.5: a curve that ran on to 67.5 swept the outermost bay - a parked car there held every car that came)
-                cm_curve(in, G2(sx * 70.3f, zi), glm::vec2(-sx, 0.0f), yv);
+                cm_curve(in, G2(sx * 70.3f, zi), glm::vec2(mp::to_plot(-sx), 0.0f), yv);      // (2026-12-11, agent "jx": the way IN along the layout's x, carried to the plot as the points are - it was the world's (-sx, 0), which since the layout lies turned half round pointed back out of the aisle: the curve ended in a hook)
                 for (float x = 67.5f; x > 6.0f; x -= 3.0f) in.push_back(G(sx * x, zi));
                 in.push_back(G(sx * 5.8f, zi));
                 std::vector<glm::vec3> out;
@@ -689,6 +594,21 @@ npc::CommuteSetup commute_setup(float wl, bool with_station, bool with_shore) {
         const int l_out = add("site:outpark", {}, 4.2f, true, true);
         add("site-turn:inpark", {}, 6.0f, true, true);         // (in from the far lane: a left turn across the near one)
         S.homes.push_back({ "station", l_out, l_in, 0.2f });
+    }
+    // THE LANES ARE LOOKED OVER (2026-12-11, agent "jx"; engine/commute_lanes.h cm_worst_turn): a lane that turns more than
+    // 50 degrees from one piece to the next has a kink or a hook in it - a curve given its end\x27s way in the wrong frame,
+    // two points in the wrong order. Said once at the start; the lanes on the public roads are also held to the paving
+    // by tests/test_signal_plan.cpp.
+    {
+        static bool said = false;
+        int bad = 0;
+        for (const npc::CommuteLane& L : S.lanes) {
+            glm::vec3 at(0.0f);
+            const float t = cm_worst_turn(L.pts, &at);
+            if (t > 50.0f) { ++bad; if (!said) log::warnf("[commute] lane %s turns %.0f degrees in one step at (%.1f, %.1f) - a kink or a hook", L.name.c_str(), double(t), double(at.x), double(at.z)); }
+        }
+        if (!said) log::infof("[commute] %zu lanes looked over: %d with a kink", S.lanes.size(), bad);
+        said = true;
     }
     return S;
 }

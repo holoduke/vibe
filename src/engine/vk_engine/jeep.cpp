@@ -381,6 +381,24 @@ static bool line_route(const std::string& spec, std::vector<glm::vec4>& route) {
     }
     return route.size() >= 4;
 }
+// [jx 2026-12-11] A road by its NAME as a test drive's route (VIBE_TEST_DRIVE=road:<id>[:<m/s>[:<metres>]] - highway::road_ids:
+// tower, hospital, shoreside/access, power_station/access, track/access ...): its centre line from its first point, the
+// whole of it or its first <metres>, at <m/s> (default 10). Needs no line number or chainage: it follows a rebake.
+static bool road_route(const std::string& spec, std::vector<glm::vec4>& route) {
+    if (spec.rfind("road:", 0) != 0) return false;
+    const size_t c = spec.find(':', 5);
+    const std::string id = spec.substr(5, c == std::string::npos ? std::string::npos : c - 5);
+    float v = 10.0f, metres = 1e9f;
+    if (c != std::string::npos) std::sscanf(spec.c_str() + c + 1, "%f:%f", &v, &metres);
+    float s0 = 0.0f, s1 = 0.0f;
+    if (!highway::road_range(id, s0, s1)) return false;
+    route.clear();
+    for (float s = s0; s <= std::min(s1, s0 + metres); s += 3.0f) {
+        glm::vec3 p; glm::vec2 d;
+        if (highway::road_point(id, s, p, d)) route.push_back(glm::vec4(p, v));
+    }
+    return route.size() >= 4;
+}
 // [marks 2026-12-05] A dirt road by its name as a test drive's route (VIBE_TEST_DRIVE=track[:<laps>[:<m/s>]] - the race
 // track's loop, laps after one another; access[:<m/s>] - its access road; quarry[:<m/s>] - the quarry's haul road), at
 // a driver's speed (default 12 m/s): the tyre tracks in the soil are looked at from the driving view on the next lap.
@@ -1985,7 +2003,7 @@ void VulkanEngine::jeep_tick(InputFrame& in, float dt) {
                 }
             }
             if (drv_all && (npc_ || lines_only) && route.empty() && !done) {
-                if (!(std::string(drv) == "hill" && hill_route(route)) && !line_route(drv_name, route) && !dirt_route(drv_name, route) && (!npc_ || !npc_->commute_route(drv, route) || route.size() < 4)) { log::warnf("[drive] no route through %s", drv); done = true; route.clear(); }
+                if (!(std::string(drv) == "hill" && hill_route(route)) && !line_route(drv_name, route) && !road_route(drv_name, route) && !dirt_route(drv_name, route) && (!npc_ || !npc_->commute_route(drv, route) || route.size() < 4)) { log::warnf("[drive] no route through %s", drv); done = true; route.clear(); }
             }
             if (drv && !route.empty() && !placed) {
                 const glm::vec2 t = glm::normalize(glm::vec2(route[3].x - route[0].x, route[3].z - route[0].z));
@@ -1999,6 +2017,15 @@ void VulkanEngine::jeep_tick(InputFrame& in, float dt) {
                     if (glm::distance(glm::vec2(route[k].x, route[k].z), glm::vec2(p.x, p.z)) < glm::distance(glm::vec2(route[ri].x, route[ri].z), glm::vec2(p.x, p.z))) ri = k;
                 const float off = glm::distance(glm::vec2(route[ri].x, route[ri].z), glm::vec2(p.x, p.z));
                 const float dy = p.y - route[ri].y;
+                // ([jx 2026-12-11] put far from where the player stood, the car fell through ground that was not loaded
+                //  yet - and fell for the rest of the run. Under its route by 25 m: put back on it, as often as it takes.)
+                if (dy < -25.0f) {
+                    const size_t a = std::min(ri, route.size() - 4);
+                    const glm::vec2 t = glm::normalize(glm::vec2(route[a + 3].x - route[a].x, route[a + 3].z - route[a].z));
+                    physics_->vehicle_teleport(glm::vec3(route[a]) + glm::vec3(0.0f, 0.6f, 0.0f), std::atan2(-t.x, -t.y));
+                    log::warnf("[drive] %s: the car fell %.0f m under its route at point %zu (the ground was not there yet) - put back on it", drv, double(-dy), a);
+                    return;
+                }
                 if (ri > 2 && ri + 4 < route.size() && std::abs(J.st.velocity.y - vy_prev) > jolt) { jolt = std::abs(J.st.velocity.y - vy_prev); jolt_at = p; }
                 vy_prev = J.st.velocity.y;
                 // ([roads 2026-12-05] what stands in the way: rays forward from the bumper's height and the wheel's, 3 m;

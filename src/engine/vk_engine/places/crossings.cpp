@@ -49,6 +49,8 @@ std::vector<place_marks::Mark> depot_arm_marks() {
     return place_marks_read("pkg:works_depot/depot.col", base);
 }
 
+bool signals_tower_crossing(npc::CrossingDef& d);      // (places/signals.cpp)
+
 namespace {
 struct CrossWorld { bool tried = false; float t_report = 0.0f; std::vector<glm::vec4> rects; };      // (rects: x, z, reach, index - a quick reject for crossing_at)
 CrossWorld& CW() { static CrossWorld c; return c; }
@@ -105,6 +107,15 @@ void crossings_setup() {
             W.rects.push_back(glm::vec4(d.c.x, d.c.z, 0.5f * (d.across + d.width) + 1.0f, float(i)));
             log::infof("[crossing] %s:%s at (%.1f, %.1f, %.1f): %.1f m over the road, %.1f m wide%s%s", s.id, d.name.c_str(), double(d.c.x), double(d.c.y), double(d.c.z), double(d.across), double(d.width),
                        d.junction >= 0 ? (d.walk_phases == npc::kCxWalkMain ? ", with the junction's lights (walk with the side roads' green)" : ", with the junction's lights") : ", a zebra", d.refuge ? ", an island in its middle" : "");
+        }
+    }
+    // (the crossing over the tower road's mouth: laid by code with the tower's lights - places/signals.cpp, engine/signal_plan.h)
+    {
+        npc::CrossingDef d;
+        if (signals_tower_crossing(d)) {
+            const int i = X.add(d);
+            W.rects.push_back(glm::vec4(d.c.x, d.c.z, 0.5f * (d.across + d.width) + 1.0f, float(i)));
+            log::infof("[crossing] tower:%s at (%.1f, %.1f, %.1f): %.1f m over the road, %.1f m wide, with the junction's lights", d.name.c_str(), double(d.c.x), double(d.c.y), double(d.c.z), double(d.across), double(d.width));
         }
     }
     log::infof("[crossing] %d crossings", X.count());

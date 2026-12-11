@@ -13687,3 +13687,58 @@ signals.cpp's).
 **Open**: the cut slopes of two roads' shelves meet in a crease at every T (the field's one road a texel: the shelf is
 the nearer road's) - a seam in the grass, not in the paving; the mall's three arms (KNOWN above) need the mall's model built
 again with the road; the mouths' shelf seam measures up to 4 cm (side limit 4.5 cm).
+
+## Traffic after the junctions round: lights, lanes and crossings held to the baked roads (2026-12-11, agent "jx")
+
+The junctions round moved the tower's, the hospital's, Shoreside's, the power station's and the race track's roads, and
+the shopping centre's roads and west gate moved the same day. What stands and drives on them was looked over; what was
+off, and the check that finds it the next time a road moves. Pictures `build/trshot/jx_*.png`.
+
+**The check: `tests/test_signal_plan.cpp` (`[roadfit]`, `[signals]`; in the quick test run).** Four cases on the BAKED
+network (`home.roadnet`; the search when the bake is not today's):
+- the tower's lights (`engine/signal_plan.h`): J on the highway's line, the side road square to it; each stop line in its
+  lane, right of its way, square across it; the highway's two the same distance either side of the mouth; poles off the
+  lanes and (the side road's) behind the footway; the zebra on the side road's line with asphalt under its four corners
+  and none 1.2 m past the kerbs, exactly where `road_walk::kerbs` drops the kerbs; the side road's stop line before it;
+- the commuters' lanes and turns at the tower's T and Shoreside's mouth (`engine/commute_lanes.h`, the same functions
+  `commute_setup` calls): every point at least 2 of 5.5 inside the paving (`highway::distance`), no step turning 20 deg,
+  each turn beginning and ending on its lanes, the two turns in ending 5 m apart; Shoreside's last 12 m straight;
+- the road graph of the ambulances, lorries and guards (`npc/road_graph.h`, built as medic_world.cpp builds it): no edge
+  off the asphalt, and a way from the south highway to both ends of the tower's, hospital's, Shoreside's and power
+  station's roads that stays on it (the race track's access road is no line of that graph);
+- the shopping centre's marks (`mall.col`) against `mall/main`, `mall/west` and the two public roads: stop lines in
+  their half of the road, zebras on the road and square to it, poles on a verge, `main:near` / `main:far` a little past
+  their own stop lines and facing their traffic.
+At start-up `commute_setup` also looks every lane over for a step that turns more than 50 deg ("[commute] N lanes looked
+over: K with a kink").
+
+**What was off, and what changed:**
+- *The tower's T was found by the highway's nearest 8 m point* - 1.7 m along the highway from where the road now meets
+  it: the two stop lines stood 19.7 and 16.3 m from the mouth. `signals.cpp` now takes the mouth from the road's
+  `kSideMouth` record (`signal_plan::plan`): J, the way out, both widths, the corners' radius. No coordinate is left.
+- *The side road's stop line lay on the new crossing* (11 m from J; the dropped kerbs are at 10.5 .. 13.5 m). With
+  `walk` in home.signs it is 1.2 m before the zebra (14.7 m), its pole behind the footway (it stood in the footway's
+  middle), and the corner posts are left out (the kerb marks the corners; they stood on the footway's back edge).
+- *The crossing over the tower road's mouth* is a crossing of the tower's junction (`signals_tower_crossing`,
+  `crossings.cpp`): walkers go with the highway's green, a car turning in gives way to who is on it; its zebra is paint
+  laid with the stop lines (`paint_code_set("signals")`), a walkers' head each side. The navigation takes it as no road
+  (`crossing_at`), and the footway strip is already ground to it (the road area ends at 5.0 of 5.5).
+- *Shoreside's mouth: the right turns ran 0.7 m outside the asphalt* (6.8 and 6.5 of 5.5: the connector from 14 m before
+  the mouth to 9 m in cut the corner). `cm_mouth_turns(.., corner = true)`: turns cornered where the lanes' lines meet,
+  as the tower's. Now inside the check's 3.5 of 5.5. The shopping centre's mouths keep their curves.
+- *The shopping centre's aisles: the way in ended in a hook* - its curve's end direction was the world's `(-sx, 0)`,
+  which since the layout lies turned half round pointed back out of the aisle; now `mp::to_plot(-sx)`.
+- Nothing else held a position: the power station's, hospital's and race track's roads are followed from their lines.
+
+**Test hooks made for it:** `VIBE_TEST_DRIVE=road:<id>[:<m/s>[:<metres>]]` drives a road by its name; a test drive
+whose car falls 25 m under its route (ground not loaded where it was put) is put back on it;
+`VIBE_SHOT_CAM=stops,<from>,<frames each>,x,y,z,lx,ly,lz,...` stands the held camera at several places in one run.
+Start a picture run NEAR the place (the settings' player position): after a 2.8 km jump of the held camera the tower's
+and Shoreside's roads were drawn without asphalt for the whole run (`jx_far_jump_no_asphalt.png`).
+
+**Open:** the footway has no collision (people stand 12 cm lower: the pavements' round) and no NPC route uses it yet;
+in the tower's car park a car that "finds no way on from where its manoeuvre left it" (1808, 4038) held aisle-2 and
+`park-in` back to the gate's side; at the shopping centre three cars in turn stood on `mall-aisle-e3-in` at (1305, 1756)
+turning into bay 501 (slot 17), held by commuter 139's box - not traced; at Shoreside's mouth `shore-left-in` and
+`shore-left-out` each give way to the other (one car stood there); `west:near` has no mark (the near way's head at the
+west junction stands 14 m past its stop line); heath.h keeps the heath off the access road's OLD line.
