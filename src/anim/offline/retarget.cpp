@@ -5,8 +5,6 @@
 
 namespace vibe::anim::offline {
 
-namespace {
-
 glm::dmat3 rot_from_to(glm::dvec3 a, glm::dvec3 b) {
     a = glm::normalize(a);
     b = glm::normalize(b);
@@ -21,6 +19,8 @@ glm::dmat3 rot_from_to(glm::dvec3 a, glm::dvec3 b) {
     const glm::dmat3 K(0.0, v.z, -v.y, -v.z, 0.0, v.x, v.y, -v.x, 0.0);     // columns; K * x = v cross x
     return glm::dmat3(1.0) + K + K * K * (1.0 / (1.0 + c));
 }
+
+namespace {
 
 // `extend`: beyond the ends the signal is continued on its own line (x[-i] = 2 x[0] - x[i]) instead
 // of held, so a steady walk keeps its speed up to the first and the last frame.
@@ -147,7 +147,7 @@ bool retarget_bvh(const Bvh& bvh, int first, int end,
     const glm::dmat3 Ct = glm::transpose(C);
 
     // Per mapped bone: the capture joint and the fixed reference rotation.
-    struct Mapped { int target, source; glm::dmat3 ref_t; };
+    struct Mapped { int target, source; glm::dmat3 ref_t, cal_t; };
     std::vector<Mapped> mapped;
     std::vector<int> map_of(static_cast<size_t>(nj), -1);
     for (const BoneMap& m : params.map) {
@@ -155,6 +155,9 @@ bool retarget_bvh(const Bvh& bvh, int first, int end,
         if (tb < 0) return fail("rig has no joint " + m.target);
         if (sj < 0) return fail("capture has no joint " + m.source);
         glm::dmat3 ref(1.0);
+        // (2026-12-11, LaFAN1: the capture's zero pose is no pose at all - every bone along its parent's x - so its
+        //  "rest" is a calibration pose given per capture joint; params.calib empty = the file's zero pose, as before)
+        const glm::dmat3 Q = params.calib.empty() ? glm::dmat3(1.0) : params.calib[size_t(sj)];
         if (!m.target_child.empty()) {
             glm::dvec3 tdir, sdir;
             if (m.target_child == "TAIL") tdir = glm::dvec3(skel.rest_tail[size_t(tb)] - skel.rest_pos[size_t(tb)]);
@@ -165,17 +168,17 @@ bool retarget_bvh(const Bvh& bvh, int first, int end,
             }
             if (m.source_child == "END") {
                 if (!bvh.joints[size_t(sj)].has_end) return fail("capture joint has no end site: " + m.source);
-                sdir = C * bvh.joints[size_t(sj)].end;
+                sdir = C * Q * bvh.joints[size_t(sj)].end;
             } else {
                 const int sc = bvh.find(m.source_child);
                 if (sc < 0) return fail("capture has no joint " + m.source_child);
-                sdir = C * bvh.joints[size_t(sc)].offset;
+                sdir = C * Q * bvh.joints[size_t(sc)].offset;
             }
             if (glm::length(tdir) < 1e-6 || glm::length(sdir) < 1e-6) return fail("bone without a direction: " + m.target);
             ref = rot_from_to(sdir, tdir);
         }
         map_of[size_t(tb)] = int(mapped.size());
-        mapped.push_back({ tb, sj, glm::transpose(ref) });
+        mapped.push_back({ tb, sj, glm::transpose(ref), glm::transpose(Q) });
     }
     const int hips = skel.find("Hips"), la = skel.find("LeftFoot"), ra = skel.find("RightFoot");
     const int src_hips = bvh.find("Hips"), ju = bvh.find(params.leg_upper), jl = bvh.find(params.leg_lower);
@@ -198,7 +201,7 @@ bool retarget_bvh(const Bvh& bvh, int first, int end,
         std::vector<glm::dvec3> P;
         for (int f = 0; f < n; ++f) {
             bvh_fk(bvh, first + f * step, G, P);
-            for (size_t k = 0; k < mapped.size(); ++k) D[size_t(f)][k] = C * G[size_t(mapped[k].source)] * Ct * mapped[k].ref_t;
+            for (size_t k = 0; k < mapped.size(); ++k) D[size_t(f)][k] = C * G[size_t(mapped[k].source)] * mapped[k].cal_t * Ct * mapped[k].ref_t;
             hips_w[size_t(f)] = C * P[size_t(src_hips)] * scale;
         }
     }

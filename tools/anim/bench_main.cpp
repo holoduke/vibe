@@ -7,6 +7,8 @@
 //   vibe_animbench <soldier.qanim> sheet <clip> <out.png> [frames] [seconds]   (a contact sheet of stick figures)
 //   vibe_animbench <soldier.qanim> poses <out.txt>                   (the clothes' test poses: tools/character/clip_check.py)
 //   vibe_animbench <soldier.qanim> lying                             (somebody lying on a sunbed / a towel, every build, the hands step by step)
+//   vibe_animbench <a.qanim> video <b.qanim> <out dir or -> [parts]     (a and b side by side through one script of keys: stick figures + foot slide)
+//   vibe_animbench <soldier.qanim> aimfit                            (the aimed rifle: shoulders against rest, collarbones, butt to the shoulder pocket; aim_data 1 / 0)
 //
 // Every character is a CharacterAnimator on the real asset, driven by the real character
 // controller with its own scripted input (running, strafing, turning, jumping, firing). Measured:
@@ -29,6 +31,7 @@
 #include <algorithm>
 #include <map>
 #include <array>
+#include <cctype>
 #include <span>
 #include <atomic>
 #include <chrono>
@@ -1837,9 +1840,297 @@ int holds_table(const anim::AnimationSet& set, const char* only) {
     return 0;
 }
 
+// SIDE BY SIDE (vibe_animbench <a.qanim> video <b.qanim> <out dir> [segments]; 2026-12-11, agent "lafan"): the real controller
+// and animator on both assets through one script of key input - standing, an aimed walk, the run (forward, diagonal,
+// sideways, backward), sharp turns, stop and go, jumps, the sprint - drawn as stick figures, a on the left, b on the right,
+// seen from behind and above at 3/4 with a floor grid that moves under them (a foot that slides is seen sliding against it),
+// planted feet ringed. Writes <out dir>/f_00000.png ... (30 a second; ffmpeg makes the video) and prints, per part of the
+// script and asset, the planted-foot slide (m/s while the capture has the foot down and it is not lifted) and the fastest
+// joint. `segments`: a comma list of part names to run (default all).
+struct VidPart { const char* name; float secs; bool f, b, l, r, sprint, aim, jump; float yaw_rate; float yaw_snap; };
+int video_table(const anim::AnimationSet& A, const anim::AnimationSet& B, const char* out_dir, const char* only) {
+    const VidPart parts[] = {
+        { "stand",        1.5f, false, false, false, false, false, false, false, 0.0f, 0.0f },
+        { "walk_aimed",   3.0f, true,  false, false, false, false, true,  false, 0.0f, 0.0f },
+        { "jog",          3.0f, true,  false, false, false, false, false, false, 0.0f, 0.0f },
+        { "strafe_diag",  3.0f, true,  false, false, true,  false, false, false, 0.0f, 0.0f },
+        { "strafe_side",  3.0f, false, false, false, true,  false, false, false, 0.0f, 0.0f },
+        { "strafe_aimed", 3.0f, false, false, true,  false, false, true,  false, 0.0f, 0.0f },
+        { "backpedal",    3.0f, false, true,  false, false, false, false, false, 0.0f, 0.0f },
+        { "turn_90",      1.2f, true,  false, false, false, false, false, false, 0.0f, 1.5708f },
+        { "turn_90b",     1.2f, true,  false, false, false, false, false, false, 0.0f, -1.5708f },
+        { "turn_180",     1.6f, true,  false, false, false, false, false, false, 0.0f, 3.1416f },
+        { "arc",          3.0f, true,  false, false, false, false, false, false, 1.6f, 0.0f },
+        { "stop",         1.2f, false, false, false, false, false, false, false, 0.0f, 0.0f },
+        { "go",           1.2f, true,  false, false, false, false, false, false, 0.0f, 0.0f },
+        { "stop2",        1.2f, false, false, false, false, false, false, false, 0.0f, 0.0f },
+        { "go2",          1.2f, true,  false, false, false, false, false, false, 0.0f, 0.0f },
+        { "jump_run",     2.0f, true,  false, false, false, false, false, true,  0.0f, 0.0f },
+        { "stop3",        1.0f, false, false, false, false, false, false, false, 0.0f, 0.0f },
+        { "jump_stand",   2.0f, false, false, false, false, false, false, true,  0.0f, 0.0f },
+        { "sprint",       3.0f, true,  false, false, false, true,  false, false, 0.0f, 0.0f },
+        { "stop4",        1.5f, false, false, false, false, false, false, false, 0.0f, 0.0f },
+    };
+    const anim::AnimationSet* sets[2] = { &A, &B };
+    Actor act[2];
+    for (int s = 0; s < 2; ++s) {
+        act[s].p.position = glm::vec3(0.0f, 0.9f, 0.0f);
+        act[s].p.on_ground = true;
+        act[s].anim = std::make_unique<anim::CharacterAnimator>(*sets[s]);
+    }
+    std::vector<collision::AABB> world{ { glm::vec3(-1e5f, -1.0f, -1e5f), glm::vec3(1e5f, 0.0f, 1e5f) } };
+    const float dt = 1.0f / 60.0f;
+    const int PW = 640, PH = 540, W = PW * 2, H = PH;
+    std::vector<uint8_t> img(size_t(W) * size_t(H) * 3);
+    auto put = [&](int x, int y, const uint8_t* c) {
+        if (x < 0 || y < 0 || x >= W || y >= H) return;
+        uint8_t* p = &img[(size_t(y) * size_t(W) + size_t(x)) * 3];
+        p[0] = c[0]; p[1] = c[1]; p[2] = c[2];
+    };
+    auto line = [&](float x0, float y0, float x1, float y1, const uint8_t* c, int th, int xmin, int xmax) {
+        const int n = int(std::max(std::fabs(x1 - x0), std::fabs(y1 - y0))) + 1;
+        for (int i = 0; i <= n; ++i) {
+            const float t = float(i) / float(n);
+            const int x = int(x0 + (x1 - x0) * t), y = int(y0 + (y1 - y0) * t);
+            for (int a = -th; a <= th; ++a) for (int b = -th; b <= th; ++b) if (x + a >= xmin && x + a < xmax) put(x + a, y + b, c);
+        }
+    };
+    // 5x7 digits / capitals for the labels
+    auto text = [&](int x, int y, const char* s, const uint8_t* c) {
+        static const char* kGlyph = " 0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ_.:/%-";
+        static const uint8_t kBits[][7] = {
+            {0,0,0,0,0,0,0},{14,17,19,21,25,17,14},{4,12,4,4,4,4,14},{14,17,1,2,4,8,31},{31,2,4,2,1,17,14},{2,6,10,18,31,2,2},{31,16,30,1,1,17,14},{6,8,16,30,17,17,14},{31,1,2,4,8,8,8},{14,17,17,14,17,17,14},{14,17,17,15,1,2,12},
+            {14,17,17,31,17,17,17},{30,17,17,30,17,17,30},{14,17,16,16,16,17,14},{28,18,17,17,17,18,28},{31,16,16,30,16,16,31},{31,16,16,30,16,16,16},{14,17,16,23,17,17,15},{17,17,17,31,17,17,17},{14,4,4,4,4,4,14},{7,2,2,2,2,18,12},{17,18,20,24,20,18,17},{16,16,16,16,16,16,31},{17,27,21,21,17,17,17},{17,17,25,21,19,17,17},{14,17,17,17,17,17,14},{30,17,17,30,16,16,16},{14,17,17,17,21,18,13},{30,17,17,30,20,18,17},{15,16,16,14,1,1,30},{31,4,4,4,4,4,4},{17,17,17,17,17,17,14},{17,17,17,17,17,10,4},{17,17,17,21,21,21,10},{17,17,10,4,10,17,17},{17,17,10,4,4,4,4},{31,1,2,4,8,16,31},
+            {0,0,0,0,0,0,31},{0,0,0,0,0,12,12},{0,12,12,0,12,12,0},{1,1,2,4,8,16,16},{24,25,2,4,8,19,3},{0,0,0,31,0,0,0} };
+        for (int i = 0; s[i]; ++i) {
+            const char ch = char(std::toupper(static_cast<unsigned char>(s[i])));
+            const char* at = std::strchr(kGlyph, ch);
+            const int g = at ? int(at - kGlyph) : 0;
+            for (int r = 0; r < 7; ++r) for (int b = 0; b < 5; ++b)
+                if (kBits[g][r] & (16 >> b)) for (int a = 0; a < 2; ++a) for (int d = 0; d < 2; ++d) put(x + i * 12 + b * 2 + a, y + r * 2 + d, c);
+        }
+    };
+    const uint8_t kBg[3] = { 246, 244, 238 }, kGrid[3] = { 205, 200, 190 }, kL[3] = { 40, 90, 200 }, kR[3] = { 200, 50, 40 }, kC[3] = { 40, 40, 40 },
+                  kLock[3] = { 30, 160, 60 }, kSep[3] = { 120, 120, 120 }, kTxt[3] = { 30, 30, 30 };
+    struct Acc { double slid = 0.0; int standing = 0; float peak = 0.0f; std::string peak_j; };
+    std::map<std::string, Acc> acc[2];
+    std::vector<anim::Transform> prev[2];
+    glm::vec3 last_foot[2][2];
+    bool have_last[2][2] = {};
+    float ground_y[2][2] = { { 1e9f, 1e9f }, { 1e9f, 1e9f } };
+    int frame = 0, step = 0;
+    char path[512];
+    for (const VidPart& pt : parts) {
+        if (only && std::string(only).find(pt.name) == std::string::npos) continue;
+        for (int s = 0; s < 2; ++s) {
+            act[s].pin = game::PlayerInput{};
+            act[s].pin.fwd = pt.f; act[s].pin.back = pt.b; act[s].pin.left = pt.l; act[s].pin.right = pt.r;
+            act[s].pin.sprint = pt.sprint; act[s].pin.aiming = pt.aim;
+            act[s].p.yaw += pt.yaw_snap;           // a sharp turn: the view swung at once, as a flick of the mouse
+        }
+        for (float t = 0.0f; t < pt.secs; t += dt, ++step) {
+            for (int s = 0; s < 2; ++s) {
+                Actor& a = act[s];
+                a.pin.jump = pt.jump && t < 0.1f;
+                a.p.yaw += pt.yaw_rate * dt;
+                game::update_player(a.p, a.pin, world, dt * 0.5f);
+                game::update_player(a.p, a.pin, world, dt * 0.5f);
+                anim::CharacterAnimationInput in;
+                in.dt = dt;
+                in.position = a.p.position - glm::vec3(0.0f, 0.9f, 0.0f);
+                in.velocity = a.p.velocity;
+                const glm::vec3 f(std::sin(a.p.yaw), 0.0f, -std::cos(a.p.yaw)), r(std::cos(a.p.yaw), 0.0f, std::sin(a.p.yaw));
+                glm::vec3 wish(0.0f);
+                if (a.pin.fwd) wish += f;
+                if (a.pin.back) wish -= f;
+                if (a.pin.right) wish += r;
+                if (a.pin.left) wish -= r;
+                if (glm::dot(wish, wish) > 0.0f) in.desired_velocity = glm::normalize(wish) * game::kPlayerMove.max_walk_speed * game::pace_mult(a.pin.sprint, a.pin.crawl, a.pin.aiming);
+                in.facing_yaw = a.p.yaw;
+                in.grounded = a.p.on_ground;
+                in.wants_jump = a.pin.jump;
+                in.crouch = a.p.crouch_factor;
+                in.eye_local = glm::vec3(0.0f, 0.9f + a.p.eye_offset_y(), -0.11f) / game::Player::kBodyScale;
+                in.stand_eye_height = game::Player::kBodyEyeHeight;
+                in.aiming = pt.aim;
+                in.held = anim::HeldItem::Rifle;
+                in.ground_height = flat;
+                a.anim->update(in);
+                // numbers
+                const anim::Rig& rig = sets[s]->runtime->rig();
+                const int foot[2] = { rig[anim::Role::LeftFoot], rig[anim::Role::RightFoot] };
+                const anim::AnimDebug& g = a.anim->debug();
+                const glm::quat yq = anim::quat_yaw(-a.p.yaw);
+                Acc& ac = acc[s][pt.name];
+                for (int k = 0; k < 2; ++k) {
+                    const glm::vec3 w = in.position + yq * glm::vec3(a.anim->model()[size_t(foot[k])][3]);
+                    ground_y[s][k] = std::min(ground_y[s][k], w.y);
+                    if (g.contact[k] && have_last[s][k] && w.y < ground_y[s][k] + 0.03f && a.p.on_ground) {
+                        const glm::vec3 dv = w - last_foot[s][k];
+                        ac.slid += double(std::sqrt(dv.x * dv.x + dv.z * dv.z)) / double(dt);
+                        ++ac.standing;
+                    }
+                    last_foot[s][k] = w;
+                    have_last[s][k] = true;
+                }
+                const auto loc = a.anim->local();
+                if (!prev[s].empty())
+                    for (size_t j = 1; j < loc.size(); ++j) {
+                        const std::string& jn = sets[s]->runtime->skeleton().names[j];
+                        if (jn.find("Hand") != std::string::npos || jn.find("Eye") != std::string::npos || jn.find("Lid") != std::string::npos || jn.find("Jaw") != std::string::npos || jn.find("Brow") != std::string::npos) continue;
+                        const glm::quat dq = glm::inverse(prev[s][j].r) * loc[j].r;
+                        const float ang = 2.0f * std::asin(std::min(glm::length(glm::vec3(dq.x, dq.y, dq.z)), 1.0f)) / dt;
+                        if (ang > ac.peak) { ac.peak = ang; ac.peak_j = jn; }
+                    }
+                prev[s].assign(loc.begin(), loc.end());
+            }
+            if (!out_dir || (step & 1)) continue;            // (pictures at 30 a second)
+            for (size_t i = 0; i < img.size(); i += 3) { img[i] = kBg[0]; img[i + 1] = kBg[1]; img[i + 2] = kBg[2]; }
+            for (int s = 0; s < 2; ++s) {
+                const Actor& a = act[s];
+                const int x0 = s * PW, x1 = x0 + PW;
+                // camera: behind the facing, turned 35 degrees, looking down 25 degrees; follows the body
+                const float cy = a.p.yaw + 0.61f, ce = 0.42f, scale = 150.0f;
+                const glm::vec3 c0 = a.p.position - glm::vec3(0.0f, 0.9f, 0.0f);
+                auto proj = [&](glm::vec3 w, float& sx, float& sy) {
+                    const glm::vec3 d = w - c0;
+                    const float rx = d.x * std::cos(cy) + d.z * std::sin(cy);
+                    const float rz = -d.x * std::sin(cy) + d.z * std::cos(cy);      // + toward the camera
+                    sx = float(x0 + PW / 2) + rx * scale;
+                    sy = float(PH * 0.72f) - (d.y * std::cos(ce) - rz * std::sin(ce)) * scale;
+                };
+                // floor grid, 0.5 m, world-fixed
+                const float gx = std::floor(c0.x / 0.5f) * 0.5f, gz = std::floor(c0.z / 0.5f) * 0.5f;
+                for (int i = -8; i <= 8; ++i) {
+                    float ax, ay, bx, by;
+                    proj(glm::vec3(gx + 0.5f * float(i), 0.0f, gz - 4.0f), ax, ay); proj(glm::vec3(gx + 0.5f * float(i), 0.0f, gz + 4.0f), bx, by);
+                    line(ax, ay, bx, by, kGrid, 0, x0, x1);
+                    proj(glm::vec3(gx - 4.0f, 0.0f, gz + 0.5f * float(i)), ax, ay); proj(glm::vec3(gx + 4.0f, 0.0f, gz + 0.5f * float(i)), bx, by);
+                    line(ax, ay, bx, by, kGrid, 0, x0, x1);
+                }
+                const auto& sk = sets[s]->runtime->skeleton();
+                const auto model = a.anim->model();
+                const glm::quat yq = anim::quat_yaw(-a.p.yaw);
+                auto W3 = [&](int j) { return c0 + yq * glm::vec3(model[size_t(j)][3]); };
+                for (int j = 1; j < sk.size(); ++j) {
+                    const int par = sk.parents[size_t(j)];
+                    const std::string& n = sk.names[size_t(j)];
+                    if (par <= 0) continue;
+                    bool skip = false;
+                    for (const char* q : { "Index", "Middle", "Ring", "Pinky", "Thumb", "Lid", "Eye", "Brow", "Jaw" }) if (n.find(q) != std::string::npos) skip = true;
+                    if (skip) continue;
+                    float ax, ay, bx, by;
+                    proj(W3(par), ax, ay); proj(W3(j), bx, by);
+                    line(ax, ay, bx, by, n.rfind("Left", 0) == 0 ? kL : n.rfind("Right", 0) == 0 ? kR : kC, 1, x0, x1);
+                }
+                const anim::Rig& rig = sets[s]->runtime->rig();
+                const anim::AnimDebug& g = a.anim->debug();
+                for (int k = 0; k < 2; ++k)
+                    if (g.locked[k] > 0.5f) {
+                        float x, y;
+                        proj(W3(rig[k == 0 ? anim::Role::LeftFoot : anim::Role::RightFoot]), x, y);
+                        for (int q = 0; q < 20; ++q) { const float w0 = 6.2832f * float(q) / 20.0f, w1 = 6.2832f * float(q + 1) / 20.0f; line(x + 9.0f * std::cos(w0), y + 5.0f * std::sin(w0), x + 9.0f * std::cos(w1), y + 5.0f * std::sin(w1), kLock, 0, x0, x1); }
+                    }
+                char lab[160];
+                std::snprintf(lab, sizeof(lab), "%s", s == 0 ? "BEFORE: SHIPPED DATABASE" : "AFTER: LAFAN1 BASE");
+                text(x0 + 14, 12, lab, kTxt);
+                std::snprintf(lab, sizeof(lab), "%s  %.1f M/S", pt.name, double(glm::length(glm::vec2(a.p.velocity.x, a.p.velocity.z))));
+                text(x0 + 14, 34, lab, kTxt);
+                if (g.clip >= 0) { std::snprintf(lab, sizeof(lab), "%s", sets[s]->runtime->clip(g.clip).name.c_str()); text(x0 + 14, PH - 26, lab, kSep); }
+            }
+            line(float(PW), 0.0f, float(PW), float(PH - 1), kSep, 0, 0, W);
+            std::snprintf(path, sizeof(path), "%s/f_%05d.png", out_dir, frame++);
+            stbi_write_png(path, W, H, 3, img.data(), W * 3);
+        }
+    }
+    std::printf("| part | before: slide m/s | before: fastest joint | after: slide m/s | after: fastest joint |\n|---|---:|---|---:|---|\n");
+    for (const VidPart& pt : parts) {
+        if (!acc[0].count(pt.name)) continue;
+        const Acc& a = acc[0][pt.name];
+        const Acc& b = acc[1][pt.name];
+        std::printf("| %s | %.2f | %.0f %s | %.2f | %.0f %s |\n", pt.name, a.standing ? a.slid / a.standing : 0.0, double(a.peak), a.peak_j.c_str(),
+                    b.standing ? b.slid / b.standing : 0.0, double(b.peak), b.peak_j.c_str());
+    }
+    if (out_dir) std::printf("%d pictures in %s\n", frame, out_dir);
+    return 0;
+}
+
+// THE AIM'S SHOULDER (vibe_animbench <asset> aimfit; 2026-12-11, agent "lafan"): the rifle aimed, standing, seen from outside
+// and in the own view, with the captured aim's upper body (aim_data 1) and without it (0): where each shoulder joint is against
+// its rest (up, forward - in the root's frame, cm), the collarbone's elevation (degrees), the butt against the shoulder pocket
+// and against the shoulder joint (cm), the trunk's turn against the facing (degrees).
+int aimfit_table(const anim::AnimationSet& set) {
+    const anim::IAnimationRuntime& rt = *set.runtime;
+    const anim::Rig& rig = rt.rig();
+    const auto& sk = rt.skeleton();
+    const bool has = rt.find_clip("lafan_aim_stand") >= 0;
+    std::printf("lafan_aim_stand: %s\n\n", has ? "in the set" : "NOT in the set (aim_data does nothing)");
+    std::printf("| view | aim_data | R shoulder up / fwd cm | L shoulder up / fwd cm | R collarbone elev deg | L collarbone elev deg | butt to pocket cm | butt to shoulder joint cm | chest turn deg |\n|---|---:|---|---|---:|---:|---:|---:|---:|\n");
+    for (int view = 0; view < 2; ++view)
+        for (int ad = 1; ad >= 0; --ad) {
+            anim::CharacterAnimator a(set);
+            a.tuning.aim_data = float(ad);
+            if (const char* e = std::getenv("AIMFIT_BLADE")) a.tuning.aim_blade = float(std::atof(e));
+            anim::CharacterAnimationInput in;
+            in.dt = 1.0f / 60.0f;
+            in.grounded = true;
+            in.held = anim::HeldItem::Rifle;
+            in.aiming = true;
+            in.first_person = view == 0;
+            in.sight_aim = view == 1;
+            in.eye_local = glm::vec3(0.0f, game::Player::kBodyEyeHeight, -(view == 0 ? 0.04f : 0.11f) / game::Player::kBodyScale);
+            in.stand_eye_height = game::Player::kBodyEyeHeight;
+            in.ground_height = flat;
+            if (view == 1) { in.has_aim_point = true; in.aim_point = in.eye_local + glm::vec3(0.0f, 0.0f, -30.0f); }
+            double up[2] = {}, fw[2] = {}, el[2] = {}, bp = 0.0, bj = 0.0, turn = 0.0;
+            int n = 0;
+            for (int i = 0; i < 180; ++i) {
+                a.update(in);
+                if (i < 90) continue;
+                const auto m = a.model();
+                for (int s = 0; s < 2; ++s) {
+                    const int sh = rig[s == 0 ? anim::Role::RightArm : anim::Role::LeftArm], cl = rig[s == 0 ? anim::Role::RightShoulder : anim::Role::LeftShoulder];
+                    const glm::vec3 p(m[size_t(sh)][3]), r = sk.rest_pos[size_t(sh)], c(m[size_t(cl)][3]);
+                    up[s] += (p.y - r.y) * 100.0; fw[s] += -(p.z - r.z) * 100.0;
+                    const glm::vec3 d = p - c;
+                    el[s] += glm::degrees(std::atan2(d.y, glm::length(glm::vec2(d.x, d.z))));
+                }
+                bp += a.butt_to_shoulder() * 100.0; bj += a.butt_to_shoulder_joint() * 100.0;
+                const int ch = rig[anim::Role::Spine2];
+                const glm::vec3 f = glm::mat3(m[size_t(ch)]) * glm::vec3(0, 0, -1);
+                turn += glm::degrees(std::atan2(f.x, -f.z));
+                ++n;
+            }
+            std::printf("| %s | %d | %+.1f / %+.1f | %+.1f / %+.1f | %.1f | %.1f | %.1f | %.1f | %+.1f |\n", view == 0 ? "own view" : "outside", ad,
+                        up[0] / n, fw[0] / n, up[1] / n, fw[1] / n, el[0] / n, el[1] / n, bp / n, bj / n, turn / n);
+        }
+    {
+        // the rest pose's collarbones, for reference
+        for (int s = 0; s < 2; ++s) {
+            const int sh = rig[s == 0 ? anim::Role::RightArm : anim::Role::LeftArm], cl = rig[s == 0 ? anim::Role::RightShoulder : anim::Role::LeftShoulder];
+            const glm::vec3 d = sk.rest_pos[size_t(sh)] - sk.rest_pos[size_t(cl)];
+            std::printf("rest: %s collarbone elevation %.1f deg\n", s == 0 ? "right" : "left", double(glm::degrees(std::atan2(d.y, glm::length(glm::vec2(d.x, d.z))))));
+        }
+    }
+    return 0;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
+    if (argc > 2 && std::string(argv[2]) == "aimfit") {      // (2026-12-11, agent "lafan": the aim's shoulder - aimfit_table)
+        anim::AnimationSet sset;
+        std::string swhy;
+        if (!sset.load(argv[1], &swhy)) { std::fprintf(stderr, "%s: %s\n", argv[1], swhy.c_str()); return 1; }
+        return aimfit_table(sset);
+    }
+    if (argc > 4 && std::string(argv[2]) == "video") {      // (2026-12-11, agent "lafan": two assets side by side - video_table)
+        anim::AnimationSet sa, sb;
+        std::string swhy;
+        if (!sa.load(argv[1], &swhy)) { std::fprintf(stderr, "%s: %s\n", argv[1], swhy.c_str()); return 1; }
+        if (!sb.load(argv[3], &swhy)) { std::fprintf(stderr, "%s: %s\n", argv[3], swhy.c_str()); return 1; }
+        return video_table(sa, sb, std::string(argv[4]) == "-" ? nullptr : argv[4], argc > 5 ? argv[5] : nullptr);
+    }
     if (argc > 2 && std::string(argv[2]) == "holds") {      // (2026-12-10: a held gun as drawn on each body - engine/hold_probe.h)
         anim::AnimationSet sset;
         std::string swhy;

@@ -39,6 +39,8 @@ enum ClipTag : uint32_t {
                                 // found by the locomotion search (CharacterAnimationInput::action_clip)
     kTagTransition = 1u << 6,   // a start, a stop, a pivot or a turn: a request that has held steady for a while is not
                                 // matched to one (MatcherParams::steady_time) - a steady walk is played by a walk
+    kTagArmed      = 1u << 7,   // (2026-12-11) a rifle held up in both hands (LaFAN1's aimed takes): only a character that holds a long
+                                // gun is matched to it (character_animator.cpp) - an unarmed walker would carry an invisible one
 };
 
 struct ClipInfo {

@@ -525,6 +525,25 @@ hooks, tests, known gaps), `architecture.md` the design and status, `performance
   recoil, reload and equip move the frame (`weapon_offset`, which `draw_viewmodel` uses too).
 - **Data**: `assets/character/soldier.qanim`, cooked by `build/vibe_animcook.exe <100STYLE dir>
   assets/character/soldier_fp.qchar assets/character/soldier.qanim` (raw BVH not in the repo).
+- **LaFAN1 is the base of the locomotion and the aim (2026-12-11, agent "lafan"; `docs/animation/lafan.md`)**. The LaFAN1
+  dataset (Ubisoft La Forge, CC BY-NC-ND 4.0) is cooked ON THE PLAYER'S MACHINE, never in the repo or a release: the game
+  (`engine/vk_engine/player/lafan_prep.{h,cpp}`: a thread from the loading screen's start) finds `assets/lafan/lafan1.zip`
+  (shipped unmodified, or downloaded from the dataset's GitHub at a pinned commit and SHA-256-checked;
+  `tools/anim/lafan_fetch.sh` does the same by hand), cooks it onto `soldier.qanim` (`anim/offline/lafan.{h,cpp}`
+  `build_lafan_asset`: retarget with a calibration pose - LaFAN's zero pose has every bone along x, so `RetargetParams::calib`
+  is new - takes cut into standing / moving pieces, the shipped standing locomotion and jumps replaced in the motion
+  database, crouch, actions, seats and the generated sprints kept, every shipped clip at its index) into
+  `cache/anim/soldier_lafan_v<n>_<key>.qanim` (key: fingerprints of the zip and of soldier.qanim), and `init_player_body`
+  loads that instead. "Preparing animations" with progress on the loading screen; a download is waited for 60 s at most
+  (then it and the cook finish behind the game for the next start); offline: one `[lafan]` line, the shipped database.
+  `VIBE_NO_LAFAN=1` / `VIBE_NO_LAFAN_FETCH=1`; by hand `vibe_animcook --lafan <zip> <base.qanim> <out.qanim>`. The vibe_anim_offline
+  library is linked into the game for this one job (miniz reads the zip). New clip tag `kTagArmed` (the aimed takes: only a
+  character aiming a long gun is matched to them). The aim: `CharacterAnimator::aim_data_layer` puts the spine (in third person)
+  and the collarbones in the captured aim `lafan_aim_stand` before arms() fits the hands to the grips (`AnimTuning::aim_data`,
+  `aim_blade` 0.3 - the share of the performer's bladed chest kept; `VIBE_ANIM_TUNE=aim_data=0`). Without the zip / the clip:
+  everything exactly as before. `vibe_animbench <a> video <b> <dir>` (two assets side by side through one script of keys:
+  stick-figure frames + foot slide per part), `vibe_animbench <asset> aimfit` (shoulders, collarbones, butt to the pocket).
+  Credits: `docs/credits.md`, THIRD_PARTY.md, a release's CREDITS.txt.
 - Hooks: `VIBE_ANIM_DEBUG=1` (overlay), `VIBE_BODY_FRONT` / `_TURN` / `_WALK` / `_STRAFE` / `_AIR` /
   `_FIRE` / `_RELOAD`, `VIBE_ANIM_TUNE="name=value,..."`. R reloads (cosmetic; firing ends it).
 - (2026-12-07) Comparing text-to-motion generators on our body: `VIBE_ANIM_ASSET=<qanim>` loads a test cook beside the game's set;

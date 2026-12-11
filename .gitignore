@@ -110,3 +110,5 @@ assets/people_mh/*.log
 
 # NVIDIA MotionBricks weights (tools/anim/mbricks_weights.sh makes them; a release ships them: tools/release/stage.sh)
 assets/mbricks/
+# (2026-12-11) LaFAN1, CC BY-NC-ND 4.0: the unmodified zip (tools/anim/lafan_fetch.sh or the game itself); nothing cooked from it is ever committed
+assets/lafan/

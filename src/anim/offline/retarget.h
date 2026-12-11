@@ -33,6 +33,10 @@ struct RetargetParams {
     float      ground_percentile = 0.5f;
     ContactParams contact;       // when a foot counts as on the ground
     std::string leg_upper = "LeftKnee", leg_lower = "LeftAnkle";      // capture joints whose offsets are the leg's two bones
+    // (2026-12-11) The pose the capture is measured from, per capture joint: its world rotation (file axes) in a pose that
+    // looks like the character's rest. Empty: the file's zero pose (a T pose in 100STYLE and CMU). LaFAN1's zero pose has
+    // every bone along its parent's x - no pose at all - so lafan.cpp makes one (lafan_calibrate).
+    std::vector<glm::dmat3> calib;
 };
 
 // The mapping for the 100STYLE capture skeleton (+Z forward, +X left, centimetres).
@@ -46,6 +50,9 @@ RetargetParams cmu_params();
 // Hips, L_Hip, L_Knee ... as C:/Users/.../hy-motion/vibe_generate.py writes them: metres, +Z
 // forward, +X the body's left, 30 Hz). See docs/animation/actions.md.
 RetargetParams smplh_params();
+
+// The rotation taking direction a to direction b the shortest way (any lengths).
+glm::dmat3 rot_from_to(glm::dvec3 a, glm::dvec3 b);
 
 // Frames [first, end) of the capture, resampled to params.out_rate. `skel` in metres.
 bool retarget_bvh(const Bvh& bvh, int first, int end, const SkeletonDef& skel, const RetargetParams& params, RawClip& out,

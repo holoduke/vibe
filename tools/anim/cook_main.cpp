@@ -10,6 +10,7 @@
 #include "anim/offline/beat_loop.h"
 #include "anim/offline/bvh.h"
 #include "anim/offline/cook.h"
+#include "anim/offline/lafan.h"
 #include "anim/offline/motion_build.h"
 #include "anim/runtime.h"
 #include "game/player.h"
@@ -38,7 +39,30 @@ static anim::offline::TakeSource action_source(const std::filesystem::path& p) {
     return t;
 }
 
+// LaFAN1 on top of a cooked asset (2026-12-11; anim/offline/lafan.h, docs/animation/lafan.md):
+//   vibe_animcook --lafan <lafan1.zip> <base.qanim> <out.qanim> [--keep-base]
+// What the game does by itself at its first start (into cache/anim). The result is for THIS machine only: LaFAN1 is
+// CC BY-NC-ND 4.0, and a cooked database made from it may not be shared - never commit or ship <out.qanim>.
+static int lafan_main(int argc, char** argv) {
+    if (argc < 5) { std::fprintf(stderr, "usage: vibe_animcook --lafan <lafan1.zip> <base.qanim> <out.qanim> [--keep-base]\n"); return 2; }
+    bool keep = false;
+    for (int i = 5; i < argc; ++i) {
+        if (!std::strcmp(argv[i], "--keep-base")) keep = true;
+    }
+    std::string why;
+    anim::AnimAsset base, out;
+    if (!base.load(argv[3], &why)) { std::fprintf(stderr, "%s: %s\n", argv[3], why.c_str()); return 1; }
+    anim::offline::LafanStats st;
+    const auto log = [](const std::string& s) { std::printf("%s\n", s.c_str()); };
+    const auto prog = [](float share, const char* w) { std::printf("  %3.0f%% %s\n", double(share) * 100.0, w); std::fflush(stdout); };
+    if (!anim::offline::build_lafan_asset(base, argv[2], out, st, prog, log, &why, keep)) { std::fprintf(stderr, "lafan cook failed: %s\n", why.c_str()); return 1; }
+    if (!out.save(argv[4], &why)) { std::fprintf(stderr, "%s: %s\n", argv[4], why.c_str()); return 1; }
+    std::printf("wrote %s (%.2f MB)\n", argv[4], double(out.serialize().size()) / 1048576.0);
+    return 0;
+}
+
 int main(int argc, char** argv) {
+    if (argc > 1 && !std::strcmp(argv[1], "--lafan")) return lafan_main(argc, argv);
     if (argc < 4) {
         std::fprintf(stderr, "usage: vibe_animcook <100STYLE dir> <soldier_fp.qchar> <out.qanim> [--cmu <dir of CMU .bvh>] [--actions <dir of action .bvh>] [--cmu-actions <dir>] [--loco <dir of locomotion .bvh>] [--dance <dir>] [--loops <dir>] [--no-reversed] [--rate HZ] [--no-optimize]\n");
         return 2;

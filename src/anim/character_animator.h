@@ -225,6 +225,8 @@ struct AnimTuning {
     float layer_halflife = 0.16f;        // seconds: a clip over part of the body comes and goes this fast
     float lod_halflife = 0.12f;          // seconds: a change of the level of detail (feet, fingers, life layers on or off) is carried over this fast
     float head_to_sights = 1.0f;         // seen from outside: the head leans to the stock (0 = stays upright)
+    float aim_data = 1.0f;               // (2026-12-11) how much of the captured aim's upper body is taken when aiming a long gun (0 = the built pose only; needs lafan_aim_stand)
+    float aim_blade = 0.3f;              // (2026-12-11) share of the captured aim's blade (the chest turned against the gun) that is kept
     float chest_keep = 0.35f;            // share of the torso's lean away from its rest place that is kept (1 = all of it)
     // POSTURE SEEN FROM OUTSIDE (2026-12-02, posture.h; everybody but the player's own first-person body):
     //   the trunk's lean follows the pace (trunk_lean), not the take - the clip's slow lean is moved onto it,
@@ -627,6 +629,14 @@ private:
     void lower_body(const CharacterAnimationInput& in, glm::vec2 v_local, float speed, float yaw_rate, float ground_dist);
     void pelvis_and_warp(const CharacterAnimationInput& in, glm::vec2 v_local, float speed, float yaw_rate, glm::vec2 accel_local);
     void upper_body(const CharacterAnimationInput& in);
+    // (2026-12-11) The upper body of a real aim (LaFAN1's lafan_aim_stand, cooked on this machine) under the aim, before the
+    // grips are reached for: spine and collarbones. Nothing when the set has no such clip (the shipped database).
+    void aim_data_layer(const CharacterAnimationInput& in);
+    ClipId aim_clip_ = -2;                     // (-2: not looked up yet)
+    float  aim_clip_t_ = 0.0f;
+    std::vector<Transform> aim_src_;
+    std::vector<glm::mat4> aim_model_;         // (scratch: the aim clip in model space)
+    float  aim_delta_ = 0.0f;                  // (the clip's gun line against its root's facing, radians: taken off)
     void feet(const CharacterAnimationInput& in, glm::vec2 v_local, float speed, float accel);
     void arms(const CharacterAnimationInput& in);
     void seated(const CharacterAnimationInput& in);

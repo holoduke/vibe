@@ -103,7 +103,11 @@ LIST=$(mktemp)
   if [ -d assets/people_mh ]; then find assets/people_mh -type f ! -name "*.log"; fi
   # (assets/mbricks: NVIDIA's MotionBricks weights, 0.72 GB, git-ignored - fetched and converted by tools/anim/mbricks_weights.sh;
   #  the NVIDIA Open Model Agreement allows shipping them with its text and the notice line, both in that folder)
-  if [ -d assets/mbricks ]; then find assets/mbricks -type f; else echo "(no assets/mbricks: this release has no MotionBricks - tools/anim/mbricks_weights.sh)" >&2; fi ; } | sort -u > "$LIST"
+  if [ -d assets/mbricks ]; then find assets/mbricks -type f; else echo "(no assets/mbricks: this release has no MotionBricks - tools/anim/mbricks_weights.sh)" >&2; fi
+  # (assets/lafan: the LaFAN1 dataset, git-ignored, CC BY-NC-ND 4.0 - shipped ONLY as Ubisoft publishes it: lafan1.zip unmodified,
+  #  its licence text and the notice line (tools/anim/lafan_fetch.sh). Never anything cooked from it: the game cooks it on the
+  #  player's machine into cache/anim at its first start, and downloads the zip itself when a release has none.)
+  if [ -f assets/lafan/lafan1.zip ]; then ls assets/lafan/lafan1.zip assets/lafan/license.txt assets/lafan/NOTICE.txt 2>/dev/null; else echo "(no assets/lafan: the game downloads LaFAN1 at its first start - tools/anim/lafan_fetch.sh)" >&2; fi ; } | sort -u > "$LIST"
 mkdir -p "$DEST"
 n_copy=0; n_drop=0; n_mesh=0
 while IFS= read -r f; do
@@ -161,6 +165,15 @@ cp -p "$PREV/Vibe.cmd" "$DEST/"
 VCREDIST=${VIBE_VCREDIST:-$(ls -d "/c/Program Files"*/"Microsoft Visual Studio"/*/*/VC/Redist/MSVC/[0-9]*/x64/Microsoft.VC14*.CRT 2>/dev/null | sort -V | tail -1)}
 [ -f "$VCREDIST/vcruntime140_1.dll" ] || { echo "no Visual C++ redistributable folder found (VIBE_VCREDIST) - not staged"; exit 1; }
 cp -p "$VCREDIST"/msvcp140*.dll "$VCREDIST"/vcruntime140*.dll "$DEST/build/"
+# The credits for data that is not ours (docs/credits.md has the full list).
+cat > "$DEST/CREDITS.txt" <<'CREDITS'
+Vibe uses, among others (the full list: docs/credits.md and THIRD_PARTY.md in the source repository):
+- LaFAN1 dataset (Ubisoft La Forge), CC BY-NC-ND 4.0, used unmodified; adapted locally at run time.
+  https://github.com/ubisoft/ubisoft-laforge-animation-dataset - assets/lafan holds the zip as published, its licence
+  text and notice. The game fits it to its own skeleton on your machine (cache/anim) and never distributes the result.
+- 100STYLE motion capture (Ian Mason, Sebastian Starke, Taku Komura), CC BY 4.0.
+- CMU Graphics Lab Motion Capture Database, mocap.cs.cmu.edu (created with funding from NSF EIA-0196217).
+CREDITS
 if [ -d "$DEST/assets/people_mh" ]; then
   cat > "$DEST/METAHUMAN_NOTICE.txt" <<'NOTICE'
 Some of the people in Vibe are MetaHumans, made with MetaHuman Creator (Epic Games, Inc.) and used under the

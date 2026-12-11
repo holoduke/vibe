@@ -11,6 +11,11 @@ particular:
   CMU Graphics Lab Motion Capture Database, http://mocap.cs.cmu.edu. "The data used in this
   project was obtained from mocap.cs.cmu.edu. The database was created with funding from NSF
   EIA-0196217." Free to use and to include in products; not to be resold as data.
+- LaFAN1 dataset (Ubisoft La Forge), CC BY-NC-ND 4.0, used unmodified; adapted locally at run time.
+  https://github.com/ubisoft/ubisoft-laforge-animation-dataset. NOT in the repository and not in soldier.qanim: a release
+  ships assets/lafan/lafan1.zip exactly as published (with license.txt and NOTICE.txt), or the game downloads it; the
+  game retargets it on the player's machine into its cache folder and never distributes the result (docs/animation/lafan.md,
+  docs/credits.md). Never commit a cooked soldier_lafan_*.qanim.
 - ozz-animation (skeleton and clip runtime, fetched at build time): Guillaume Blanc, MIT.
 - NVIDIA MotionBricks weights (assets/mbricks, made by tools/anim/mbricks_weights.sh from huggingface.co/nvidia/MotionBricks;
   the player's own body's motion): NVIDIA Corporation, the NVIDIA Open Model Agreement - "Licensed by NVIDIA Corporation

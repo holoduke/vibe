@@ -530,7 +530,8 @@ target_sources(vibe_anim PRIVATE src/anim/mbricks_table.cpp src/anim/mbricks_hoo
 add_library(vibe_mbricks STATIC src/anim/mbricks_planner.cpp src/anim/mbricks_model.cpp)
 target_link_libraries(vibe_mbricks PUBLIC vibe_anim PRIVATE motionbricks_static)
 
-# Offline half: importers, retargeting, cooking (never linked into the game).
+# Offline half: importers, retargeting, cooking. (2026-12-11) Linked into the game for ONE job: the LaFAN1 cook on the
+# player's machine at the first start (src/anim/offline/lafan.h - its licence forbids shipping the cooked result).
 add_library(vibe_anim_offline STATIC
     src/anim/offline/bvh.cpp
     src/anim/offline/raw_clip.cpp
@@ -538,8 +539,9 @@ add_library(vibe_anim_offline STATIC
     src/anim/offline/cook.cpp
     src/anim/offline/motion_build.cpp
     src/anim/offline/beat_loop.cpp
+    src/anim/offline/lafan.cpp
 )
-target_link_libraries(vibe_anim_offline PUBLIC vibe_anim PRIVATE ozz_animation_offline ozz_animation ozz_base)
+target_link_libraries(vibe_anim_offline PUBLIC vibe_anim PRIVATE ozz_animation_offline ozz_animation ozz_base miniz)
 
 add_executable(vibe_animcook tools/anim/cook_main.cpp)
 target_link_libraries(vibe_animcook PRIVATE vibe_anim_offline)
@@ -662,6 +664,7 @@ add_library(vibe_engine STATIC
     src/engine/vk_engine/render/skin_blur.cpp
     src/engine/vk_engine/player/tps.cpp
     src/engine/vk_engine/player/mbricks_player.cpp
+    src/engine/vk_engine/player/lafan_prep.cpp
     src/engine/vk_engine/player/seat_body.cpp
     src/engine/vk_engine/nature/vegetation.cpp
     src/engine/vk_engine/nature/veg_impostor.cpp
@@ -830,6 +833,7 @@ target_link_libraries(vibe_engine PUBLIC
     vibe_live_engine
     vibe_anim
     vibe_mbricks
+    vibe_anim_offline
     Vulkan::Vulkan
     glfw
     vk-bootstrap::vk-bootstrap

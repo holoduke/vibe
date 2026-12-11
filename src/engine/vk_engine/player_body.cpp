@@ -34,6 +34,7 @@
 #include "engine/people_caps.h"
 #include "anim/airborne.h"
 #include "engine/vk_engine/player/mbricks_player.h"
+#include "engine/vk_engine/player/lafan_prep.h"
 #include "engine/vk_engine/player/seat_body.h"
 #include "engine/vk_engine/state/player_seat.h"
 
@@ -238,11 +239,15 @@ void VulkanEngine::init_player_body() {
     bool loaded = false;
     // VIBE_ANIM_ASSET=<path.qanim>: this cooked set instead of soldier.qanim (a test cook with extra clips beside the game's own)
     static const char* kAsset = std::getenv("VIBE_ANIM_ASSET");
-    for (const char* p : { kAsset ? kAsset : "assets/character/soldier.qanim", "assets/character/soldier.qanim", "../assets/character/soldier.qanim" }) {
+    // (2026-12-11) LaFAN1 cooked on this machine (player/lafan_prep.h: the first start fetches and cooks it, the loading
+    // screen says "Preparing animations"); "" = the shipped database. A cooked file that does not load: the shipped one.
+    const std::string lafan = kAsset ? std::string() : lafan_prep::asset_for_start();
+    for (const char* p : { kAsset ? kAsset : lafan.empty() ? "assets/character/soldier.qanim" : lafan.c_str(), "assets/character/soldier.qanim", "../assets/character/soldier.qanim" }) {
         std::ifstream t(p, std::ios::binary);
         if (!t.good()) continue;
         loaded = anim_set_.load(p, &why);
-        break;
+        if (loaded) { if (p == lafan.c_str()) log::infof("[body] animation: LaFAN1 cooked on this machine (%s)", p); break; }
+        log::warnf("[body] %s: %s", p, why.c_str());
     }
     if (loaded) {
         const anim::SkeletonDef& s = anim_set_.runtime->skeleton();
@@ -314,6 +319,8 @@ void VulkanEngine::apply_anim_tuning(anim::AnimTuning& t) const {
         else if (k == "twist_damp") t.carry_twist_damp = v;
         else if (k == "rifle_follow") t.rifle_follow = v;
         else if (k == "strafe_run") t.strafe_run_speed = v;             // (m/s sideways from which the legs run turned to the side)
+        else if (k == "aim_data") t.aim_data = v;                         // (2026-12-11: the captured aim's upper body, 0 = the built pose only)
+        else if (k == "aim_blade") t.aim_blade = v;                       // (2026-12-11: the share of the captured aim's blade kept)
         else log::warnf("[body] VIBE_ANIM_TUNE: unknown name '%s'", k.c_str());
     }
 }

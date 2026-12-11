@@ -79,8 +79,9 @@ or asset version constants change.
 - Another capture skeleton: write a `RetargetParams` like `style100_params()` (joint map, axis
   conversion) and call `retarget_bvh`. Other formats: produce a `RawClip` and hand it to the
   same validation and cook steps.
-- Every clip must carry `provenance` and `licence`. Do not add LaFAN1 (CC BY-NC-ND) or anything
-  without a stated licence.
+- Every clip must carry `provenance` and `licence`. Nothing without a stated licence.
+- LaFAN1 (CC BY-NC-ND 4.0, since 2026-12-11 the base of the locomotion) is NEVER cooked into `soldier.qanim` or
+  anything committed or shipped: the game cooks it on the player's machine (`docs/animation/lafan.md`).
 
 ## Tuning
 

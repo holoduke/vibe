@@ -105,7 +105,8 @@ version is checked at load).
 | Locomotion, crouch, two-foot jumps | 100STYLE (Mason, Starke, Komura), BVH 60 fps | CC BY 4.0 (dataset). The research code released with the paper is a separate work and is not used | cooked data only; raw BVH stays outside the repo |
 | Aim, recoil, reload, air and landing layers | Procedural, written for this project | MIT (project) | code |
 
-Not used: LaFAN1 (CC BY-NC-ND), any clip without a stated licence. 100STYLE has no aiming, firing,
+LaFAN1 (CC BY-NC-ND 4.0; 2026-12-11): the base of the locomotion and the aim, but only as the player's machine cooks it -
+the unmodified zip is shipped, nothing made from it (`lafan.md`). Not used: any clip without a stated licence. 100STYLE has no aiming, firing,
 reload, fall or hard landing; those are layers and procedural phases here. Every cooked clip
 carries its source file, frame range and licence string in the asset (`ClipInfo::provenance`, `ClipInfo::licence`).
 

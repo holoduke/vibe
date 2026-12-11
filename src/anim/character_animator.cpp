@@ -368,6 +368,7 @@ void CharacterAnimator::update(const CharacterAnimationInput& in) {
     pelvis_and_warp(in, v_local, speed, yaw_rate_, a_local);
     if (base_w_ < 0.5f) turn_in_place(in, speed);
     else { legs_yaw_ = 0.0f; legs_turning_ = false; }                 // (the model turns the body itself)
+    aim_data_layer(in);                  // (2026-12-11: a captured aim's upper body under the aim - LaFAN1)
     upper_body(in);
     rt.local_to_model(*ctx_, pose_, model_);
     if (tuning.foot_ik && in.lod <= 1) feet(in, v_local, speed, glm::length(a_local));
@@ -909,6 +910,8 @@ const CharacterAnimationInput& in, glm::vec2 v_local, float speed, float yaw_rat
         mi.require_tags = in.crouch > 0.5f ? uint32_t(kTagCrouch) : uint32_t(kTagLocomotion);
         // Standing still with no input is the idle, nothing else: a walk frozen in mid-step is not standing.
         if (speed < 0.25f && glm::length(wish) < 0.1f && !in.swimming) mi.require_tags |= kTagIdle;
+        // (2026-12-11) LaFAN1's aimed takes (a rifle up in both hands) only for a character aiming a long gun.
+        if (!(in.aiming && in.held == HeldItem::Rifle)) mi.exclude_tags |= kTagArmed;
         mi.rate = rate_;
         mi.force_search = ao.finished;
         if (in.lod == 1) { mp.search_interval *= 3.0f; mp.change_interval *= 3.0f; }
@@ -1221,6 +1224,71 @@ void CharacterAnimator::posture_steady(const CharacterAnimationInput& in) {
     const float w = tp ? std::clamp(tuning.head_steady, 0.0f, 1.0f) * moving : 0.0f;
     if (w > 1e-3f) rotate_in_model(head, turn_share(glm::inverse(hs), w));
     posture_init_ = true;
+}
+
+// THE CAPTURED AIM (2026-12-11, agent "lafan"; the owner: "use LaFAN1's aim posture as the base for holding / aiming the
+// gun - the current aim pose still has a wrong shoulder position"). Aiming a long gun, the upper body is first put in the
+// pose of a real aim - lafan_aim_stand, a performer standing with a rifle shouldered (anim/offline/lafan.cpp aim_stand_span,
+// cooked on this machine) - and then arms() fits the hands to the grips as before: the collarbones and so the shoulders' place
+// come from the capture, the hands (and with them the arms) from the gun. The spine is taken in the root's frame with the capture's gun line turned
+// onto the facing (the performer's chest is bladed against the gun as a shooter's is; the aim's pitch and yaw are added
+// after, in upper_body); collarbones against the chest as captured. Not the spine in first person (the camera
+// is the controller's eye: a bladed chest would bring the collar into the picture). Weight: the aim's own ease.
+void CharacterAnimator::aim_data_layer(const CharacterAnimationInput& in) {
+    const IAnimationRuntime& rt = *set_.runtime;
+    const Rig& rig = rt.rig();
+    if (aim_clip_ == -2) {
+        aim_clip_ = rt.find_clip("lafan_aim_stand");
+        if (aim_clip_ >= 0) {
+            // the gun line: from the trigger hand to the support hand, across the clip (its mean, so it does not wobble)
+            aim_src_.resize(pose_.size());
+            aim_model_.resize(pose_.size());
+            glm::vec2 sum(0.0f);
+            const float dur = rt.clip(aim_clip_).duration;
+            for (int i = 0; i < 8; ++i) {
+                rt.sample(*ctx_, 2, aim_clip_, dur * float(i) / 8.0f, aim_src_);
+                aim_src_[0] = Transform{};
+                rt.local_to_model(*ctx_, aim_src_, aim_model_);
+                const glm::vec3 d = glm::vec3(aim_model_[size_t(rig[Role::LeftHand])][3]) - glm::vec3(aim_model_[size_t(rig[Role::RightHand])][3]);
+                const float l = std::sqrt(d.x * d.x + d.z * d.z);
+                if (l > 1e-4f) sum += glm::vec2(d.x, d.z) / l;
+            }
+            aim_delta_ = glm::length(sum) > 1e-3f ? std::atan2(sum.x, -sum.y) : 0.0f;
+        }
+    }
+    if (aim_clip_ < 0 || held_ != HeldItem::Rifle) return;
+    const float w = std::clamp(tuning.aim_data, 0.0f, 1.0f) * smooth01(aim_w_) * smooth01(equip_t_) * (1.0f - reload_w_) * std::clamp(weapon.stock, 0.0f, 1.0f);
+    if (w < 1e-3f) return;
+    const float dur = std::max(rt.clip(aim_clip_).duration, 0.1f);
+    aim_clip_t_ = std::fmod(aim_clip_t_ + std::clamp(in.dt, 0.0f, 0.1f), dur);
+    rt.sample(*ctx_, 2, aim_clip_, aim_clip_t_, aim_src_);
+    aim_src_[0] = Transform{};
+    auto mix = [&](int j, const glm::quat& to, float k) {
+        if (j < 0 || k <= 0.0f) return;
+        glm::quat t = to;
+        if (glm::dot(t, pose_[size_t(j)].r) < 0.0f) t = -t;
+        pose_[size_t(j)].r = glm::normalize(glm::slerp(pose_[size_t(j)].r, t, k));
+    };
+    if (!in.first_person) {
+        // the spine in the root's frame, the capture's gun line turned onto the facing
+        rt.local_to_model(*ctx_, aim_src_, aim_model_);
+        const glm::quat C = quat_yaw(aim_delta_);
+        for (Role r : { Role::Spine, Role::Spine1, Role::Spine2 }) {
+            const int j = rig[r];
+            if (j < 0) continue;
+            glm::quat want = C * glm::normalize(glm::quat_cast(glm::mat3(aim_model_[size_t(j)])));
+            // the blade (the joint's turn about the vertical against the gun line) at tuning.aim_blade of the capture's: the
+            // performer's 30 degrees bent the wrists 26 - 32 degrees on the grips (the [hold] test's bound is 25)
+            const glm::vec3 fj = want * glm::vec3(0.0f, 0.0f, -1.0f);
+            if (fj.x * fj.x + fj.z * fj.z > 1e-6f) want = quat_yaw((1.0f - std::clamp(tuning.aim_blade, 0.0f, 1.0f)) * std::atan2(fj.x, -fj.z)) * want;
+            const int p = rt.skeleton().parents[size_t(j)];
+            mix(j, glm::inverse(model_rotation(p)) * want, w);
+        }
+    }
+    // the collarbones against the chest as captured (the arms below them are fitted to the grips by arms(): taken from the capture
+    // too, their twist bent the wrists 26 - 32 degrees on the grips - the hands come from the gun)
+    for (Role r : { Role::LeftShoulder, Role::RightShoulder })
+        mix(rig[r], aim_src_[size_t(rig[r])].r, w);
 }
 
 void CharacterAnimator::upper_body(const CharacterAnimationInput& in) {

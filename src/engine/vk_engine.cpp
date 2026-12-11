@@ -24,6 +24,7 @@
 //   engine/mesh.cpp        — cube/cylinder/glTF mesh data → vertex/index VkBuffer
 //
 #include "engine/vk_engine.h"
+#include "engine/vk_engine/player/lafan_prep.h"
 #include "engine/boot_log.h"
 #include <ctime>
 #include <filesystem>
@@ -165,6 +166,7 @@ void VulkanEngine::init() {
     // the window (GDI) until the swapchain exists: the device takes seconds to come up (loader_early.cpp).
     loader::early_begin(window_->native_handle());
     loader_begin_();                      // (the bar runs from here: its first stage is the graphics device coming up)
+    lafan_prep::begin("assets/character/soldier.qanim");      // (2026-12-11: LaFAN1 fetched / cooked on a thread of its own - player/lafan_prep.h)
     // Audio engine starts before Vulkan so a missing audio device just
     // means silence; the renderer keeps working. Clip files are loaded
     // by name from assets/sounds/; missing files are ignored.
@@ -1111,6 +1113,7 @@ void nav_shutdown();      // (people/nav_glue.cpp)
 
 void VulkanEngine::shutdown() {
     if (!initialized_) return;
+    lafan_prep::shutdown();           // (a LaFAN1 download or cook still running behind the game: stopped)
     vkpipe::cancel_queued_builds();   // (large shader builds still waiting their turn: not started)
     hot::quiesce();                   // (shader hot reload: its watcher stops, a rebuild under way is finished)
     g_exit_stage.store("destroy_terrain: waiting for the running shader builds");      // (the exit watchdog lets a stage named destroy_terrain take its time)
