@@ -2,7 +2,9 @@
 # Blender -
 #   blender -b --python tools/story/make_lizard.py
 #   (LIZ_ROCK_SRC=<folder with ambientCG's Rock047_2K-JPG_*.jpg>: the stone's scan is packed again; LIZ_BLEND=1: also
-#    lizard.blend to look at; LIZ_RENDER=<file.png>: a close render of the lizard on its stone, textured, Cycles)
+#    lizard.blend to look at; LIZ_RENDER=<file.png>: a close render of the lizard on its stone, textured, Cycles;
+#    LIZ_VIEWS=<prefix>: the head from the front, from below, raised with the tongue out, three-quarter, from above;
+#    LIZ_QUICK=1: the stone and the ground are left as they are)
 # Writes assets/story/lizard/:
 #   <part>.mesh   one file per moving part, each about its own joint (posed in code every frame: game/story_lizard.h,
 #                 joints kept in step - liz::kS is this file's K):
@@ -109,7 +111,9 @@ def prof(Y):
     return zc, np.maximum(hw * kk, 2e-5), np.maximum(hh * kk, 2e-5), fl, ex
 
 
-# The lip line: where the ring's normalised height zs (before the belly is flattened) is LIP; the mouth's corner at y 0.0645.
+# The lip line (2026-12-11, liz4): a HEIGHT along the head (lip_z, design metres), not a place round the ring - so it
+# runs on round the front of the snout under its tip, where the tongue leaves, instead of ending 1.5 mm short of it
+# either side. The mouth's corner at y 0.0645.
 LIP = -0.30
 
 
@@ -117,24 +121,35 @@ def lip_zs(Y):
     return LIP - 0.10 * smoothstep(0.0700, 0.0645, Y)
 
 
+def lip_z(Y):
+    Y = np.asarray(Y, dtype=np.float64)
+    zc, hh, fl = (pchip(PROF[:, 0], PROF[:, j], Y) for j in (1, 3, 4))
+    return zc + hh * lip_zs(Y) * (1.0 - 0.55 * fl)
+
+
+def jaw_k(Y):
+    """0 on the neck, 1 on the head: where the ring's lower half is the lower jaw."""
+    return smoothstep(0.0600, 0.0690, Y)
+
+
 def ring_xz(Y, U):
     """The skin's ring at y (n,) for u (m,) - 0 the belly's middle, 0.25 the right side (+X), 0.5 the spine:
-    x, z (n, m) before the 3D displacements, and the normalised height zs."""
+    x, z (n, m) before the 3D displacements, and the normalised height zs.
+    The head's lower half is the LOWER JAW (liz4): the upper head keeps its flat-topped box (exponent 2.5), the jaw under
+    it is round (exponent 2 - never under 2: a superellipse under 2 has a keel down its middle), narrower toward its
+    underside and a little deeper. Before, it was the same box as the skull: a wide flat plate seen from the front."""
     zc, hw, hh, fl, ex = prof(Y)
+    jaw = jaw_k(Y)[:, None]
     a = TAU * np.asarray(U)[None, :]
     s, c = np.sin(a), -np.cos(a)
-    e = (2.0 / ex)[:, None]
+    exl = ex[:, None] + (2.0 - ex[:, None]) * jaw
+    e = np.where(c < 0, 2.0 / exl, (2.0 / ex)[:, None])
     xs = np.sign(s) * np.abs(s) ** e
     zs = np.sign(c) * np.abs(c) ** e
     x = hw[:, None] * xs
     z = hh[:, None] * zs
-    z = np.where(z < 0, z * (1.0 - 0.55 * fl[:, None]), z)
-    # the head: the lower jaw a little inside the upper lip, a groove along the lip line
-    Yc = np.asarray(Y)[:, None]
-    mouth = smoothstep(0.0638, 0.0662, Yc) * (1.0 - smoothstep(0.0895, 0.0911, Yc))
-    lz = lip_zs(Yc)
-    x = x * (1.0 - 0.04 * mouth * smoothstep(lz, lz - 0.18, zs))
-    x = x - np.sign(x) * 0.00020 * mouth * np.exp(-((zs - lz) / 0.07) ** 2) * np.abs(xs)
+    z = np.where(z < 0, z * (1.0 - 0.55 * fl[:, None] * (1.0 - 0.45 * jaw)), z)
+    x = x * (1.0 - 0.20 * jaw * smoothstep(-0.15, -1.0, zs))
     return x, zc[:, None] + z, zs
 
 
@@ -165,7 +180,7 @@ EYE_R = 0.0022
 
 def skin_at(Y, U, ins=None):
     """The skin's points (n, m, 3): the ring, then the bulges and dents of the head and the shoulders.
-    ins (n,): how far each ring is shrunk (a sleeve's tuck)."""
+    ins (n,) or (n, m): how far each ring (each point) is shrunk (a sleeve's tuck)."""
     x, z, zs = ring_xz(Y, U)
     P = np.stack([x, np.broadcast_to(np.asarray(Y)[:, None], x.shape), z], axis=-1).astype(np.float64)
     zc = prof(Y)[0][:, None]
@@ -187,8 +202,19 @@ def skin_at(Y, U, ins=None):
     # the neck: the folds where the head turns
     for yf, amp in ((0.0575, 0.00018), (0.0545, 0.00015)):
         disp -= amp * np.exp(-((P[..., 1] - yf) / 0.0006) ** 2) * smoothstep(0.1, 0.5, np.abs(on[..., 0]))
+    # the mouth (liz4): the upper lip stands out over the line, a groove along it, the lower jaw set in under it - all by
+    # the height over the lip line, so they go round the snout's front; faded where the ring is small (the tip)
+    Yn = np.asarray(Y, dtype=np.float64)
+    mouth = (smoothstep(0.0638, 0.0662, Yn) * np.clip(prof(Yn)[2] / 0.0016, 0.0, 1.0))[:, None]
+    gl = P[..., 2] - lip_z(Yn)[:, None]
+    disp += mouth * (0.00022 * np.exp(-((gl - 0.00075) / 0.00060) ** 2) - 0.00034 * np.exp(-(gl / 0.00032) ** 2)
+                     - 0.00028 * smoothstep(-0.0002, -0.0012, gl))
+    # the mouth's corner: a small hollow where the lips end
+    for sx in (1.0, -1.0):
+        q = (P - np.array((sx * 0.0100, 0.0648, lip_z(0.0648)))) / np.array((0.0030, 0.0011, 0.0009))
+        disp -= 0.00030 * np.exp(-np.sum(q * q, axis=-1))
     if ins is not None:
-        disp -= ins[:, None]
+        disp -= ins if np.ndim(ins) == 2 else ins[:, None]
     return P + on * disp[..., None]
 
 
@@ -381,7 +407,15 @@ def skin_part(y0, y1, joints, R, strip, cap0=False, cap1=False):
         past = (Y - yj) * side
         ins = np.maximum(ins, 0.03 * hw * smoothstep(0.0, o, past))
     U = np.arange(R) / R
-    P = skin_at(Y, U, ins)
+    # (liz4) the neck's sleeves are drawn UP underneath, 19 degrees from the joint on: the head is carried 9 - 17 degrees
+    # up, and a sleeve as deep as the skin stood out under the other part as a step (the trunk's under the raised jaw,
+    # the head's under the throat). Level, each still lies inside the other part's skin.
+    under = np.zeros((len(Y), R))
+    for yj, side in joints:
+        if abs(yj - NECK[1]) < 1e-9:
+            under = np.maximum(under, math.tan(math.radians(19.0)) * np.clip((Y - yj) * side, 0.0, None)[:, None]
+                               * (np.clip(np.cos(TAU * U), 0.0, 1.0) ** 0.7)[None, :])
+    P = skin_at(Y, U, ins[:, None] + under)
     uvf = uv_A if strip == 'A' else uv_B
     S, _ = uvf(Y, 0.0)
     Tc = uvf(0.0, np.arange(R + 1) / R)[1]
@@ -402,7 +436,7 @@ def body():
 
 def head():
     yn = NECK[1]
-    skin_part(TIP_Y, yn - overlap(yn), [(yn, -1)], 112, 'A', cap1=True)
+    skin_part(TIP_Y, yn - overlap(yn), [(yn, -1)], 160, 'A', cap1=True)
     for side in ('r', 'l'):
         e, n, _ = FEAT['eye_' + side]
         c = e - n * 0.0007                                   # the eyeball's middle, sunk: 1.2 mm stands out
@@ -712,7 +746,8 @@ SHIELDS = [(90.6, 0, 0.9, 2.4), (88.7, 0, 1.0, 1.4), (88.6, 2.3, 0.7, 0.8), (86.
 
 
 def ring_tables(Y, n=512):
-    """Per y: the ring's round (metres) and the arc from the spine as a table over u (n + 1 entries)."""
+    """Per y: the ring's round (metres), the arc from the spine as a table over u (n + 1 entries), and the arc from the
+    spine at which the ring crosses the lip line's height (past the belly's middle where it does not: the snout's tip)."""
     U = np.arange(n + 1) / n
     P = skin_at(Y, U[:-1])
     P = np.concatenate([P, P[:, :1]], axis=1)
@@ -720,13 +755,20 @@ def ring_tables(Y, n=512):
     cum = np.concatenate([np.zeros((len(Y), 1)), np.cumsum(seg, axis=1)], axis=1)
     circ = cum[:, -1]
     arc = cum - cum[:, n // 2:n // 2 + 1]                 # (0 on the spine: u 0.5)
-    return circ, arc
+    h = n // 2
+    z = P[:, :h + 1, 2]; lz = lip_z(Y)[:, None]
+    i = np.argmax(z >= lz, axis=1)                        # (the first point from the belly's middle that is over the line)
+    r = np.arange(len(Y)); i0 = np.maximum(i - 1, 0)
+    f = np.clip((lz[:, 0] - z[r, i0]) / np.maximum(z[r, i] - z[r, i0], 1e-9), 0.0, 1.0)
+    lip = np.abs(arc[r, i0] * (1 - f) + arc[r, i] * f)
+    lip = np.where(i == 0, circ, lip)
+    return circ, arc, lip
 
 
 def paint_tube(Y, U):
     """The skin's colour, height (m), roughness and occlusion over a grid of (y rows (W,), u (H,)): arrays (H, W)."""
     W, H = len(Y), len(U)
-    circ, arc_t = ring_tables(Y)
+    circ, arc_t, lip_arc = ring_tables(Y)
     fi = U * 512.0
     i0 = np.clip(np.floor(fi).astype(int), 0, 511); fr = fi - i0
     A = arc_t[:, i0] * (1 - fr) + arc_t[:, i0 + 1] * fr          # (W, H)
@@ -789,10 +831,14 @@ def paint_tube(Y, U):
     # -- the head: shields on top, lips, temporal granules, chin shields and throat granules underneath
     hd = is_head
     ymm, amm = Yg * 1000.0, A * 1000.0
+    # (liz4: the shields' sutures bent a little - the straight line between the paired shields read as a seam down the
+    #  middle of the head - and their crevices milder, below)
+    ymm_w = ymm + 0.22 * (fbm(along * 380.0, A * 380.0, 95, 2) - 0.5) * 2.0
+    amm_w = amm + 0.16 * np.sin(ymm * 2.3 + 0.7) + 0.20 * (fbm(along * 380.0 + 5.1, A * 380.0 + 2.2, 97, 2) - 0.5) * 2.0
     best1 = np.full((H, W), 9.0); best2 = np.full((H, W), 9.0); bid = np.zeros((H, W)); bcx = np.zeros((H, W)); bcy = np.zeros((H, W))
     for k, (sy, sa, ly, la) in enumerate(SHIELDS):
         for sgn in ((1,) if sa == 0 else (1, -1)):
-            dd = np.hypot((ymm - sy) / ly, (amm - sgn * sa) / la)
+            dd = np.hypot((ymm_w - sy) / ly, (amm_w - sgn * sa) / la)
             closer = dd < best1
             best2 = np.where(closer, best1, np.minimum(best2, dd)); best1 = np.where(closer, dd, best1)
             bid = np.where(closer, (k * 2 + (sgn > 0)) / 40.0, bid); bcx = np.where(closer, sy, bcx); bcy = np.where(closer, sgn * sa, bcy)
@@ -803,29 +849,37 @@ def paint_tube(Y, U):
     g1, g2, gx_, gy_, gid = voronoi(along / hs, A / hs, 0.8, 51)
     g_e = np.clip((g2 - g1) * 1.8, 0, 1)
     # lips: the supralabials above the line, the sublabials under it; their length 1.5 mm
-    zl = lip_zs(Yg)
-    # (the lip line's arc from the spine, per column: where the ring's zs is the lip's)
-    zc_, hw_, hh_, fl_, ex_ = prof(Y)
-    c_l = np.power(np.abs(lip_zs(Y)), ex_ / 2.0)
-    u_lip = np.arccos(np.clip(c_l, -1, 1)) / TAU                   # (right side; -c = cos(a): zs < 0 -> a < 90 deg)
-    lip_arc = np.array([np.interp(u_lip[i], np.arange(513) / 512, np.abs(arc_t[i])) for i in range(W)])
+    # (the lip line's arc from the spine, per column: where the ring crosses the lip's height - ring_tables)
     la_ = np.broadcast_to(lip_arc[None, :], (H, W))
     dl = np.abs(A) - la_                                             # (+ under the lip line)
     lq = (Yg - 0.0640) / 0.0015
     lab = np.clip(np.minimum((lq - np.floor(lq)) * 6, (1 - (lq - np.floor(lq))) * 6), 0, 1)
-    supra = (dl < 0) & (dl > -0.0013)
-    sub = (dl >= 0) & (dl < 0.0011)
+    supra = (dl < 0) & (dl > -0.0013) & (Yg > 0.0640)
+    sub = (dl >= 0) & (dl < 0.0011) & (Yg > 0.0640)
     lab_e = np.clip(np.minimum(lab, np.minimum(np.abs(dl) / 0.00025, 1.0)), 0, 1) * np.clip((np.where(supra, 0.0013 + dl, 0.0011 - dl)) / 0.0002, 0, 1)
-    mouth = np.exp(-(dl / 0.00012) ** 2) * smoothstep(0.0640, 0.0660, Yg) * (1.0 - smoothstep(0.0890, 0.0906, Yg))
-    # underneath: chin shields (pairs along the jaw) and throat granules
-    chin = d > 0.80
-    cq2 = along / 0.0019
-    chin_e = np.clip(np.minimum((cq2 - np.floor(cq2)) * 5, (1 - (cq2 - np.floor(cq2))) * 5), 0, 1) * np.clip(np.minimum(np.abs(b_arc) / 0.0003, (0.0030 - np.abs(b_arc)) / 0.0003), 0, 1)
+    mouth = np.exp(-(dl / 0.00012) ** 2) * smoothstep(0.0640, 0.0660, Yg)
     head_sid = np.where(top, bid, np.where(supra | sub, hash2(np.floor(lq), np.sign(dl), 61), gid))
-    head_e = np.where(top, sh_e, np.where(supra | sub, lab_e, np.where(chin & (Yg > 0.064) & (np.abs(b_arc) < 0.0030), chin_e, g_e)))
+    head_e = np.where(top, sh_e, np.where(supra | sub, lab_e, g_e))
     head_h = np.where(top, 0.00007 * np.sqrt(sh_e), np.where(supra | sub, 0.00008 * np.sqrt(lab_e), 0.00007 * np.sqrt(g_e))) - 0.00012 * mouth
     sid = np.where(hd, head_sid, sid); edge = np.where(hd, head_e, edge); hgt = np.where(hd, head_h, hgt)
     PCX = np.where(hd, np.where(top, (TIP_Y * 1000 - bcx) / 1000.0, gx_ * hs), PCX); PCY = np.where(hd, np.where(top, bcy / 1000.0, gy_ * hs), PCY)
+    # -- the throat (liz4): gular scales from the chin back to the collar, under the sublabials. Small at the chin
+    #    (0.34 mm) and growing to 0.85 mm at the collar, IRREGULAR (cells in a bent, stretched frame), nearly flat, their
+    #    crevices only a little darker than the scales. Laid in the arc from the BELLY'S middle, which runs on across it:
+    #    the arc from the spine jumps there, and the cells of the two sides met in a straight line down the chin.
+    #    (Before: square chin shields in a 1.9 mm grid and 0.55 mm granules, their crevices at a quarter of the cream
+    #    scales' brightness - wire mesh from below.)
+    g0, gg = 0.00034, (0.00085 - 0.00034) / 0.038
+    gs = g0 + gg * np.clip(along, 0.0, 0.05)
+    wx = fbm(along * 420.0, b_arc * 420.0, 71, 3) - 0.5; wy = fbm(along * 420.0 + 9.3, b_arc * 420.0 + 4.1, 73, 3) - 0.5
+    q1, q2, qx, qy, qid = voronoi(np.log1p(gg * np.clip(along, 0.0, 0.05) / g0) / gg / 1.15 + 2.4 * wx, b_arc / gs + 2.4 * wy, 0.95, 75)
+    gu_e = np.clip((q2 - q1) * 2.4, 0, 1)
+    gul = (dl >= 0.0011) & (Yg > 0.0530) & ~(supra | sub)          # (under the lip line and its run on to the collar)
+    w_gul = gul * np.where(Yg > 0.0640, 1.0, smoothstep(0.0011, 0.0040, dl))        # (its cream: soft-edged behind the mouth)
+    sid = np.where(gul, qid, sid); edge = np.where(gul, gu_e, edge)
+    hgt = np.where(gul, 0.000035 * np.sqrt(gu_e) - 0.00012 * mouth, hgt)
+    PCX = np.where(gul, along, PCX); PCY = np.where(gul, A, PCY)
+    soft = np.where(gul, 1.0, np.where(sub & hd, 0.5, np.where(top & hd, 0.45, 0.0)))            # (how much milder a scale's crevice and tone are)
     # ---- colour: a sand lizard's (a female's: brown, the rows of dark spots with white centres)
     pd = np.clip(np.abs(PCY) / (Cc * 0.5), 0, 1)                    # (the pattern by the scale's own middle)
     big = fbm(along * 90.0, A * 90.0, 3)
@@ -863,15 +917,19 @@ def paint_tube(Y, U):
     base = base * (1 - 0.7 * tk * (1 - w_belly))[..., None] + tailc * (0.7 * tk * (1 - w_belly))[..., None]
     # the head: brown on top with dark freckles on the shields, paler sides, cream lips with dark bars, cream underneath
     hk = is_head.astype(np.float64)
-    freck = (vnoise(along * 2600.0, A * 2600.0, 91) > 0.66) * (d < 0.45)
+    # (freckles: soft blots - a hard threshold on a value noise drew square blocks on the shields)
+    freck = smoothstep(0.57, 0.64, fbm(along * 1300.0, A * 1300.0, 91, 3)) * (d < 0.45)
     hcol = np.where((d < 0.45)[..., None], np.array((0.45, 0.35, 0.23)), np.array((0.58, 0.50, 0.37)))
-    hcol = hcol * (1 - 0.55 * freck)[..., None]
+    hcol = hcol * (1 - 0.50 * freck)[..., None]
     hcol = np.where(supra[..., None], np.array((0.62, 0.55, 0.41)), np.where(sub[..., None], np.array((0.72, 0.67, 0.54)), hcol))
     bar = (np.abs(lq - np.floor(lq)) < 0.10) & (supra | sub) & (hash2(np.floor(lq), np.zeros_like(lq), 63) > 0.45)
     hcol = np.where(bar[..., None], hcol * 0.55, hcol)
-    hcol = np.where((d > 0.66)[..., None], np.array((0.82, 0.80, 0.68)), hcol)
+    cream = np.array((0.82, 0.80, 0.68)) * (1.0 - 0.10 * smoothstep(0.45, 0.65, fbm(along * 500.0, b_arc * 500.0, 93, 3)))[..., None]
+    hcol = np.where((d > 0.80)[..., None], cream, hcol * (1 - w_gul)[..., None] + cream * w_gul[..., None])
     hcol = hcol * (0.9 + 0.2 * big)[..., None]
     base = base * (1 - hk)[..., None] + hcol * hk[..., None]
+    wt = w_gul * (1 - hk)                                          # (the throat behind the head's end, to the collar)
+    base = base * (1 - wt)[..., None] + cream * wt[..., None]
     # the ears' openings and the nostrils: dark
     for side_k in ('r', 'l'):
         p, u = FEAT['ear_' + side_k]
@@ -882,12 +940,14 @@ def paint_tube(Y, U):
         base = base * (1 - 0.9 * np.exp(-dd ** 2))[..., None] + np.array((0.03, 0.025, 0.02)) * (0.9 * np.exp(-dd ** 2))[..., None]
     base = base * (1 - 0.8 * mouth)[..., None] + np.array((0.10, 0.07, 0.05)) * (0.8 * mouth)[..., None]
     # every scale its own tone; the crevices dark
-    tone = 0.86 + 0.28 * sid
+    tone = 1.0 + (0.28 - 0.18 * soft) * (sid - 0.5)
     se = np.sqrt(np.clip(edge, 0, 1))
-    base = base * tone[..., None] * (0.50 + 0.50 * smoothstep(0.0, 0.45, edge))[..., None]
+    cd = 0.50 - 0.36 * soft
+    base = base * tone[..., None] * (1.0 - cd + cd * smoothstep(0.0, 0.45, edge))[..., None]
     col = base
     rough = 0.48 + 0.30 * (1.0 - se) - 0.04 * w_belly
-    ao = 0.58 + 0.42 * smoothstep(0.0, 0.5, edge)
+    ao = 1.0 - (0.42 - 0.30 * soft) * (1.0 - smoothstep(0.0, 0.5, edge))
+    rough = rough - 0.12 * soft * (1.0 - se)                       # (shallow crevices: not as matt)
     return np.clip(np.nan_to_num(col, nan=0.4), 0, 1), np.nan_to_num(hgt), np.clip(np.nan_to_num(rough, nan=0.5), 0.05, 1), np.nan_to_num(ao, nan=1.0), Cc
 
 
@@ -1077,9 +1137,9 @@ def build_blend():
     for k in range(5): rest['tail%d' % (k + 1)] = tuple(TAIL[k])
     for key, L in LEG.items(): rest['leg_' + key] = tuple(L)
     rest['stone'] = (0, 0, 0)
-    stone_top = max(np.concatenate([c[0] for c in BLEND[[n for n, _ in BLEND].index('stone')][1]['l_stone']]).reshape(-1, 3)[:, 2])
+    stone_top = max(np.concatenate([c[0] for c in BLEND[[n for n, _ in BLEND].index('stone')][1]['l_stone']]).reshape(-1, 3)[:, 2]) if 'stone' in [n for n, _ in BLEND] else 0.0
     for name, groups in BLEND:
-        if name not in rest or name == "tongue": continue
+        if name not in rest: continue
         for g, chunks in groups.items():
             P = np.concatenate([c[0] for c in chunks]).reshape(-1, 3)
             UV = np.concatenate([c[1] for c in chunks]).reshape(-1, 2)
@@ -1106,10 +1166,31 @@ def build_blend():
                 ob.scale = (K, K, K)
 
 
-def render(path):
+def tongue_rel(head_pitch):
+    """The tongue's pitch against the head (radians, + up): game/story_lizard.h liz_tongue_pitch."""
+    return min(max(-0.12 - head_pitch, math.radians(-40.0)), 0.0)
+
+
+def pose(pitch_deg=0.0, tongue=0.0, yaw_deg=0.0):
+    """The head raised by pitch_deg and turned by yaw_deg (+ to its right) about the neck, the tongue out 0 .. 1
+    (as lizard_pose lays them)."""
+    from mathutils import Matrix
+    a = math.radians(pitch_deg)
+    S = Matrix.Scale(K, 4)
+    Hm = Matrix.Translation(Vector(NECK) * K) @ Matrix.Rotation(-math.radians(yaw_deg), 4, 'Z') @ Matrix.Rotation(a, 4, 'X') @ Matrix.Translation(-Vector(NECK) * K)
+    for ob in bpy.data.objects:
+        if ob.name.startswith('head_'): ob.matrix_world = Hm @ S
+        elif ob.name.startswith('tongue_'):
+            ob.hide_render = tongue <= 0.0
+            ob.matrix_world = (Hm @ Matrix.Translation(Vector(SNOUT) * K) @ Matrix.Rotation(tongue_rel(a), 4, 'X')
+                               @ Matrix.Diagonal((1.0, max(tongue, 0.02), 1.0, 1.0)) @ Matrix.Translation((0.0, -0.003 * K, 0.0))
+                               @ S @ Matrix.Translation(-Vector(SNOUT)))
+
+
+def render_scene():
     s = bpy.context.scene
     s.render.engine = 'CYCLES'
-    s.cycles.samples = 160; s.cycles.use_denoising = True
+    s.cycles.samples = 128; s.cycles.use_denoising = True
     try:
         prefs = bpy.context.preferences.addons['cycles'].preferences
         prefs.compute_device_type = 'OPTIX'; prefs.get_devices()
@@ -1117,27 +1198,56 @@ def render(path):
         s.cycles.device = 'GPU'
     except Exception:
         pass
-    s.render.resolution_x, s.render.resolution_y = 1600, 1000
     w = bpy.data.worlds.new('w'); s.world = w; w.use_nodes = True
     bg = w.node_tree.nodes['Background']; bg.inputs['Color'].default_value = (0.55, 0.62, 0.72, 1); bg.inputs['Strength'].default_value = 0.6
     sun = bpy.data.lights.new('sun', 'SUN'); sun.energy = 4.0; sun.angle = math.radians(1.5); sun.color = (1.0, 0.88, 0.72)
     so = bpy.data.objects.new('sun', sun); s.collection.objects.link(so)
-    so.rotation_euler = (math.radians(62), 0, math.radians(-35))
-    cam = bpy.data.cameras.new('cam'); cam.lens = 100; cam.dof.use_dof = True; cam.dof.aperture_fstop = 8.0
+    cam = bpy.data.cameras.new('cam'); cam.clip_start = 0.01
     co = bpy.data.objects.new('cam', cam); s.collection.objects.link(co); s.camera = co
-    tgt = Vector((0.0, 0.055, 0.016))
-    co.location = Vector((0.25, 0.34, 0.11))
-    co.rotation_euler = (tgt - co.location).to_track_quat('-Z', 'Y').to_euler()
-    cam.dof.focus_distance = (tgt - co.location).length
+    return so, co
+
+
+def shot(so, co, path, pos, tgt, lens=100.0, fstop=8.0, sun=(62.0, -35.0), size=(1600, 1000), stone=True, **how):
+    """One picture: the camera at pos looking at tgt (metres, the lizard's own frame: +y its snout's way, z up)."""
+    s = bpy.context.scene
+    pose(**how)
+    for ob in bpy.data.objects:
+        if ob.name.startswith('stone_'): ob.hide_render = not stone
+    so.rotation_euler = (math.radians(sun[0]), 0, math.radians(sun[1]))
+    pos, tgt = Vector(pos), Vector(tgt)
+    co.location = pos
+    co.rotation_euler = (tgt - pos).to_track_quat('-Z', 'Y').to_euler()
+    co.data.lens = lens; co.data.dof.use_dof = fstop > 0; co.data.dof.aperture_fstop = max(fstop, 0.1)
+    co.data.dof.focus_distance = (tgt - pos).length
+    s.render.resolution_x, s.render.resolution_y = size
     s.render.filepath = path
     bpy.ops.render.render(write_still=True)
+
+
+def render(path):
+    so, co = render_scene()
+    shot(so, co, path, (0.25, 0.34, 0.11), (0.0, 0.055, 0.016))
+
+
+def render_views(prefix):
+    """The head from where its flaws show (LIZ_VIEWS=<prefix>): head-on, from below, the head raised with the tongue
+    out (level with it, and from the front a little under it), three-quarter."""
+    so, co = render_scene()
+    hd = (0.0, 0.064, 0.016)
+    shot(so, co, prefix + 'front.png', (0.0, 0.40, 0.026), (0.0, 0.085, 0.018), lens=200, fstop=45, sun=(55.0, 150.0), size=(1280, 800), pitch_deg=9.0)
+    shot(so, co, prefix + 'below.png', (0.03, 0.14, -0.26), (0.0, 0.050, 0.012), lens=150, fstop=16, sun=(160.0, 20.0), size=(1280, 800), stone=False, pitch_deg=9.0)
+    shot(so, co, prefix + 'pitch_front.png', (0.0, 0.40, 0.020), (0.0, 0.085, 0.020), lens=200, fstop=45, sun=(55.0, 150.0), size=(1280, 800), pitch_deg=17.0, tongue=1.0)
+    shot(so, co, prefix + 'pitch_side.png', (0.36, 0.075, 0.022), (0.0, 0.075, 0.018), lens=180, fstop=16, sun=(55.0, 70.0), size=(1280, 800), pitch_deg=17.0, tongue=1.0)
+    shot(so, co, prefix + 'q34.png', (0.20, 0.28, 0.075), hd, lens=150, fstop=11, sun=(60.0, 110.0), size=(1280, 800), pitch_deg=9.0, tongue=1.0)
+    shot(so, co, prefix + 'top.png', (0.0, 0.085, 0.30), (0.0, 0.070, 0.016), lens=150, fstop=16, sun=(40.0, -30.0), size=(1280, 800), pitch_deg=0.0)
 
 
 # ---- write ---------------------------------------------------------------------------------------------------------
 if os.environ.get('LIZ_ROCK_SRC'):
     pack_rock(os.environ['LIZ_ROCK_SRC'])
+QUICK = bool(os.environ.get('LIZ_QUICK'))        # (the stone and the ground are kept as they are: a look at the lizard)
 for f in os.listdir(OUT):
-    if f.endswith('.mesh'): os.remove(os.path.join(OUT, f))
+    if f.endswith('.mesh') and not (QUICK and f in ('stone.mesh', 'pebbles.mesh')): os.remove(os.path.join(OUT, f))
 
 part('body', body, np.zeros(3))
 part('head', head, NECK)
@@ -1148,16 +1258,19 @@ for key in ('fl', 'fr', 'bl', 'br'):
     part('leg_' + key, lambda key=key: leg(key), LEG[key])
 # (the stone and the ground round it are not the lizard's size: written unscaled - K is undone here)
 K_LIZ = K
-K = 1.0
-part('stone', stone, np.zeros(3))
-K = K_LIZ
-part('pebbles', pebbles, np.zeros(3))
+if not QUICK:
+    K = 1.0
+    part('stone', stone, np.zeros(3))
+    K = K_LIZ
+    part('pebbles', pebbles, np.zeros(3))
 print('lizard total %d triangles' % sum(v for k, v in TRIS.items() if k not in ('stone.mesh', 'pebbles.mesh')))
 if not os.environ.get('LIZ_NO_TEX'):
     paint_atlas()
-if os.environ.get('LIZ_BLEND') or os.environ.get('LIZ_RENDER'):
+if os.environ.get('LIZ_BLEND') or os.environ.get('LIZ_RENDER') or os.environ.get('LIZ_VIEWS'):
     build_blend()
     if os.environ.get('LIZ_BLEND'):
         bpy.ops.wm.save_as_mainfile(filepath=os.path.join(OUT, 'lizard.blend'))
     if os.environ.get('LIZ_RENDER'):
         render(os.environ['LIZ_RENDER'])
+    if os.environ.get('LIZ_VIEWS'):
+        render_views(os.environ['LIZ_VIEWS'])

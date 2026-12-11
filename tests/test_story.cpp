@@ -173,6 +173,26 @@ TEST_CASE("story: the camera between keys; a cut; an actor's frame; the lens", "
     CHECK(coc_inf_share(90.0f, 0.0f, 1.5f) == 0.0f);
 }
 
+TEST_CASE("story: the lizard's tongue leaves the mouth downward at every head pitch", "[story]") {
+    for (float deg = -30.0f; deg <= 45.0f; deg += 5.0f) {
+        const glm::mat4 H = glm::rotate(glm::mat4(1.0f), 0.7f, glm::vec3(0, 1, 0)) * glm::rotate(glm::mat4(1.0f), glm::radians(deg), glm::vec3(1, 0, 0));
+        const float rel = liz_tongue_pitch(H);
+        CHECK(rel <= 0.0f);                                              // never over the head's own axis
+        CHECK(rel >= glm::radians(-40.0f) - 1e-4f);
+        // the tongue's own forward in the world: under the level while the head is raised less than 33 degrees
+        const glm::vec3 f = glm::vec3(H * glm::rotate(glm::mat4(1.0f), rel, glm::vec3(1, 0, 0)) * glm::vec4(0, 0, -1, 0));
+        if (deg <= 32.0f) CHECK(f.y < -0.10f);
+        else CHECK(f.y < std::sin(glm::radians(deg - 39.0f)));       // (past that: 40 degrees under the head)
+    }
+    // in a pose: the tip (2.2 cm out) is never higher than the snout while the lizard peeks with its head raised
+    Lizard L; L.peek = true; L.tongue_t = 0.10f;
+    const LizardPose P = lizard_pose(L);
+    const glm::vec3 root = glm::vec3(P.part[liz::kTongue] * glm::vec4(0, 0, 0, 1));
+    const glm::vec3 tip = glm::vec3(P.part[liz::kTongue] * glm::vec4(0, 0, -0.0223f * liz::kS, 1));
+    CHECK(P.tongue > 0.9f);
+    CHECK(tip.y < root.y);
+}
+
 TEST_CASE("story: the lizard walks the distance asked, darts, flicks its tongue", "[story]") {
     std::vector<LizardAct> acts;
     auto act = [&](float t, const char* w, float a, float b) { LizardAct x; x.t = t; x.what = w; x.a = a; x.b = b; acts.push_back(x); };

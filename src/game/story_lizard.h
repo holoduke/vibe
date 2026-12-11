@@ -185,6 +185,16 @@ inline glm::mat4 liz_on_surface(glm::vec3 pos, glm::vec3 fwd, glm::vec3 right, f
     return B * glm::rotate(glm::mat4(1.0f), pitch, glm::vec3(1, 0, 0)) * glm::rotate(glm::mat4(1.0f), roll, glm::vec3(0, 0, 1));
 }
 
+// The tongue's pitch against the head (radians, + up) for a head with the world matrix H: it points kTongueDown under
+// the level in the world, never more than 40 degrees under the head's own axis and never over it.
+// (make_lizard.py tongue_rel is the same rule, for its pictures.)
+constexpr float kLizTongueDown = 0.12f;         // 7 degrees
+inline float liz_tongue_pitch(const glm::mat4& H) {
+    const glm::vec3 f = glm::normalize(glm::vec3(H * glm::vec4(0.0f, 0.0f, -1.0f, 0.0f)));
+    const float head = std::asin(std::clamp(f.y, -1.0f, 1.0f));
+    return std::clamp(-kLizTongueDown - head, glm::radians(-40.0f), 0.0f);
+}
+
 // The parts' matrices (world) for the lizard as it is, and how far the tongue is out (0 .. 1).
 struct LizardPose { glm::mat4 part[liz::kParts]; float tongue = 0.0f; };
 inline LizardPose lizard_pose(const Lizard& L, const std::function<float(float, float)>& surface = {}) {
@@ -225,7 +235,10 @@ inline LizardPose lizard_pose(const Lizard& L, const std::function<float(float, 
         if (u > 0.25f) tg = std::max(0.0f, std::sin(std::min(u - 0.25f, 0.20f) / 0.20f * 3.14159f)) * 0.85f;
     }
     P.tongue = tg;
-    P.part[liz::kTongue] = H * translate(mat4(1.0f), liz::snout() - liz::neck()) * glm::scale(mat4(1.0f), vec3(1.0f, 1.0f, std::max(tg, 0.02f)))
+    // (2026-12-11, liz4) It leaves the mouth LEVEL-TO-DOWN in the world, whatever the head's pitch: straight along the head's
+    // axis, a head raised 9 - 17 degrees (on a trunk the stone tilts further) sent the tip 6 - 8 mm up - higher than the
+    // top of the head, and seen head-on it stood over the head. The turn is about the point where it leaves the lips.
+    P.part[liz::kTongue] = H * translate(mat4(1.0f), liz::snout() - liz::neck()) * rotate(mat4(1.0f), liz_tongue_pitch(H), vec3(1, 0, 0)) * glm::scale(mat4(1.0f), vec3(1.0f, 1.0f, std::max(tg, 0.02f)))
                            * translate(mat4(1.0f), vec3(0.0f, 0.0f, 0.003f * liz::kS));      // (its root a little inside the mouth)
     // the tail: a rest curve (an S lying on the ground), the heading lag of every segment, a wave down it with the gait
     const float rest[liz::kTails] = { glm::radians(5.0f), glm::radians(8.0f), glm::radians(6.0f), glm::radians(-4.0f), glm::radians(-9.0f) };

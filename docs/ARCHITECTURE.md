@@ -13453,6 +13453,46 @@ Pictures: `build/trshot/liz3_s0.png` (the opening, 2 s), `liz3_s1.png` (the main
   plane; not one of the scene's parts) - the opening looks past it. The streaks of the motion blur on the dart and the
   bus's wheel filling the picture were left as they are.
 
+### The lizard's head from the front and from below: throat, jaw, tongue, neck (2026-12-11, agent "liz4")
+
+The three flaws the peek's three-quarter camera was set to hide, cured in the model (`tools/story/make_lizard.py`) and
+the pose (`game/story_lizard.h`); the camera and the lights are as liz3 left them. Pictures (Blender, before / after):
+`build/trshot/liz4_before_front|below|pitch_front|pitch_side|q34|top.png`, `liz4_front|below|pitch_front|pitch_side|q34|top.png`,
+`liz4_stone34.png`; in the game `liz4_s0.png`, `liz4.png`.
+- **The throat** (`paint_tube`, "the throat"): it was square chin shields in a 1.9 mm grid plus 0.55 mm granules, every
+  crevice at a quarter of the cream scales' brightness (colour x 0.5, occlusion x 0.58) - wire mesh from below. Now
+  gular scales from the chin to the collar: 0.34 mm at the chin growing to 0.85 mm at the collar, cells in a bent frame
+  (irregular), nearly flat (35 um), crevices 14 % darker and 12 % occluded, each scale's tone within 5 %. They are laid
+  in the arc from the BELLY's middle (it runs on across the middle; the arc from the spine jumps there, so the two
+  sides' cells met in a straight line down the chin). The throat's edge is the lip line and its run on behind the
+  mouth's corner, soft-edged there; the sublabials' crevices are milder too. `soft` (0 .. 1) is the per-pixel measure.
+- **The jaw and the lips** (`ring_xz`, `lip_z`, `skin_at`): the head's lower half was the same flat-topped box as the
+  skull (superellipse 2.5 - 2.6): a wide flat plate from the front. It is the LOWER JAW now: exponent 2 (round; never
+  under 2 - that gives a keel down the middle), 20 % narrower toward its underside, a little deeper. The lip line is a
+  HEIGHT along the head (`lip_z`), not a place round the ring: the upper lip stands out 0.2 mm over it, a groove of
+  0.3 mm along it, the jaw set in 0.3 mm under it, and all of it runs round the front of the snout under its tip (it
+  ended 1.5 mm short of the tip either side); a small hollow at the mouth's corner. The atlas finds the line where
+  each ring crosses that height (`ring_tables`). The head has 160 points round (was 112): 54 k triangles, the animal 179 k.
+- **The tongue** (`liz_tongue_pitch`, test `[story]`): its rest place and its parent were right (the head, leaving at
+  the lip line under the snout's tip); the POSE sent it straight along the head's axis. With the head raised 9 - 17
+  degrees its tip, 2.2 cm out, stood 6 - 8 mm higher than its root - over the top of the head for a lens in front. It
+  now turns about the point where it leaves the lips to point 7 degrees under the level in the world at any head pitch
+  (never over the head's axis, at most 40 degrees under it).
+- **The neck's step** (`skin_part`): with the head raised, the trunk's sleeve stood out under the lifted jaw as a box
+  and the head's sleeve under the throat. Both sleeves of the neck are drawn up underneath, 19 degrees from the joint
+  on; level, each still lies inside the other part's skin.
+- **The line down the middle of the head**: on top it was the straight suture between the paired shields with a
+  crevice at half brightness; the sutures are bent a little now and the shields' crevices milder. (Underneath it was
+  the cells' meeting line, above; the ragged dark line of the mesh levels was liz2's.) The freckles on the shields
+  were square blocks (a hard threshold on a value noise): soft blots now.
+- **The script's own pictures**: `LIZ_VIEWS=<prefix>` renders the head from the front, from below, raised with the
+  tongue out (front and side), three-quarter and from above (`pose` lays head and tongue as `lizard_pose` does);
+  `LIZ_QUICK=1` leaves the stone and the ground's parts as they are (a run of 40 s).
+- Unchanged: the size (`K` 0.84), the joints, the part files' names and format, the atlas's layout; `stone.mesh`,
+  `pebbles.mesh`, `tongue.mesh`, the tail and the legs come out byte for byte as before.
+- Not done: the freckles on the head are still coarse blots; the tongue is a straight rod (no curl); the eye is the
+  procedural finish.
+
 ## Visual tour fixes, third look: retaining walls at the interchange, the snow's flecks (2026-12-11, agent "terr3")
 
 **1a. The "garbled grid" bank under the flyover** (`tour_a_050`; after: `terr3_ix_bank_low_after`, `terr3_ix_wall_from_highway`,
