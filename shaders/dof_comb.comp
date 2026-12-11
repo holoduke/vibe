@@ -2,20 +2,50 @@
 // Depth of field, step 3 (post_fx.cpp): back to full resolution. The far field replaces the
 // sharp colour as this pixel's own circle grows past a pixel; the near field lies over it by
 // its coverage.
+// (2026-12-11) The sky coverage (the colour's alpha) and the depth go with the colour: compose lays its fog, its haze
+// and its sky on the picture AFTER this pass by them, and with the sharp ones every grass blade and stone that the
+// lens had blurred came back as a crisp silhouette of fog (the intro's "grass that stays sharp", its streaks). Written:
+// the alpha blurred (when push .w says compose splits sky by it), and post_dz - the raw depth blurred with the
+// colour - which compose then reads in place of the scene's (post_fx.cpp compose_sets_dof).
 layout(local_size_x = 8, local_size_y = 8) in;
 layout(set = 0, binding = 0) uniform sampler2D u_src;      // HDR colour (full)
-layout(set = 0, binding = 1) uniform sampler2D u_far;      // half: rgb, a: signed radius
+layout(set = 0, binding = 1) uniform sampler2D u_far;      // half: rgb, a: the sky coverage blurred
 layout(set = 0, binding = 2) uniform sampler2D u_near;     // half: rgb, a: coverage
 layout(set = 0, binding = 3, rgba16f) uniform writeonly image2D o_dst;
-layout(push_constant) uniform PC { vec4 p; } pc;   // xy: output size
+layout(set = 0, binding = 4) uniform sampler2D u_half;     // half: a: the signed circle (half px)
+layout(set = 0, binding = 5) uniform sampler2D u_dz;       // half: the far field's raw depth, the near field's
+layout(set = 0, binding = 6, r32f) uniform writeonly image2D o_dz;
+layout(set = 0, binding = 7) uniform sampler2D u_depth;    // render resolution, point: the scene's raw depth
+layout(push_constant) uniform PC { vec4 p; } pc;   // xy: output size, z: 1 = the debug view, w: 1 = blur the alpha
 void main() {
     ivec2 ip = ivec2(gl_GlobalInvocationID.xy);
     if (ip.x >= int(pc.p.x) || ip.y >= int(pc.p.y)) return;
     vec2 uv = (vec2(ip) + 0.5) / pc.p.xy;
     vec4 c = textureLod(u_src, uv, 0.0);
     vec4 f = textureLod(u_far, uv, 0.0);
-    vec4 n = textureLod(u_near, uv, 0.0);
-    vec3 o = mix(c.rgb, f.rgb, clamp(f.a * 2.0 - 0.5, 0.0, 1.0));   // (radius in half pixels)
+    float coc = textureLod(u_half, uv, 0.0).a;
+    // (a tent over the half picture where the blur is wide: what is left of the gather's noise is smoothed away -
+    //  four bilinear taps a full pixel off each way; never at a sharp edge, where the circle is small)
+    vec2 e = 1.0 / pc.p.xy;
+    vec4 ft = (textureLod(u_far, uv + vec2(-e.x, -e.y), 0.0) + textureLod(u_far, uv + vec2(e.x, -e.y), 0.0) +
+               textureLod(u_far, uv + vec2(-e.x, e.y), 0.0) + textureLod(u_far, uv + vec2(e.x, e.y), 0.0)) * 0.25;
+    f = mix(f, ft, smoothstep(1.5, 4.0, coc));
+    vec4 n = vec4(0.0);
+    for (int k = 0; k < 4; ++k) {
+        vec4 q = textureLod(u_near, uv + vec2((k & 1) == 0 ? -e.x : e.x, (k & 2) == 0 ? -e.y : e.y), 0.0);
+        n += vec4(q.rgb * q.a, q.a);           // (premultiplied: a tap with no near field adds nothing)
+    }
+    n.rgb /= max(n.a, 1e-4); n.a *= 0.25;
+    float kf = clamp(coc * 2.0 - 0.5, 0.0, 1.0);    // (radius in half pixels)
+    vec3 o = mix(c.rgb, f.rgb, kf);
     o = mix(o, n.rgb, n.a);
-    imageStore(o_dst, ip, vec4(o, c.a));
+    // the depth and the sky coverage, as the colour
+    vec2 dz = textureLod(u_dz, uv, 0.0).rg;
+    float z = mix(texelFetch(u_depth, ivec2(uv * vec2(textureSize(u_depth, 0))), 0).r, dz.x, kf);
+    z = mix(z, dz.y, n.a);
+    imageStore(o_dz, ip, vec4(z, 0.0, 0.0, 0.0));
+    float a = c.a;
+    if (pc.p.w > 0.5) a = mix(mix(c.a, f.a, kf), 0.0, n.a);      // (the near field is something in front: no sky)
+    if (pc.p.z > 0.5) o = vec3(max(coc, 0.0), max(-coc, 0.0), n.a * 8.0) / 8.0;      // (VIBE_DOF_DEBUG=1: r the far circle, g the near one, b the near field's cover)
+    imageStore(o_dst, ip, vec4(o, a));
 }

@@ -93,6 +93,12 @@ struct VulkanEngine::PostFxState {
 
     // Depth of field (half size).
     PfxImage dof_half, dof_blur, dof_near;
+    // (2026-12-11) what compose reads after the blur: the sky coverage and the depth blurred as the colour was -
+    // dof_haux (half: the coverage, the raw depth), dof_dz (half: the far and near fields' raw depths), post_dz (full:
+    // the depth compose takes for its fog and haze while the lens blurs; compose_sets_dof)
+    PfxImage dof_haux, dof_dz, post_dz;
+    VkDescriptorSet compose_sets_dof[2]{};
+    bool dof_ran = false;                           // this frame the depth of field ran (compose reads post_dz)
     PfxPass p_dof_pre, p_dof_gather, p_dof_comb;
     VkDescriptorSet s_dof_pre[2]{}, s_dof_gather = VK_NULL_HANDLE;
     VkDescriptorSet s_dof_comb[2][2]{};             // [history slot][destination post image]

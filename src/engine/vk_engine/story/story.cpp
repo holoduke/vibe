@@ -389,7 +389,7 @@ float VulkanEngine::story_dof(float& focus, float& aperture, float& radius, floa
     // (the circle of a point at infinity, in half-size pixels as a radius; the gather's reach is capped - beyond it
     //  everything far is equally soft, which is how a long lens wide open looks anyway)
     const float inf_r = st::coc_inf_share(S.cam.mm, S.cam.fstop, focus) * out_height * 0.25f;
-    const float cap = 12.0f * out_height / 1080.0f;
+    const float cap = 16.0f * out_height / 1080.0f;      // (64 spiral taps: dof_gather.comp)
     radius = std::max(1.0f, std::min(inf_r, cap));
     aperture = std::max(1.0f, inf_r / radius);
     return 1.0f;
