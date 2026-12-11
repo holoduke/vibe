@@ -15,28 +15,28 @@ fade 0 1.6 black in
 
 # ---- shot 1 + 2: low beside the road, a long lens, the lizard on its stone at the road's edge; the bus passes ----
 shot 0
-  key 0    pos 2.75 0.12 -0.45   look 1.60 0.40 12   mm 90 focus @lizard fstop 2.0
-  key 13.2 pos 2.75 0.12 -0.45   look 1.60 0.40 12   mm 90 focus @lizard fstop 2.0
+  key 0    pos 3.45 0.12 -0.45   look 2.30 0.40 12   mm 90 focus @lizard fstop 2.0
+  key 13.2 pos 3.45 0.12 -0.45   look 2.30 0.40 12   mm 90 focus @lizard fstop 2.0
 card 2.2 8.6 1.3 December 2026 - North West Island
 
 # ---- shot 3: closer on the stone; the dust settles, the lizard comes up from behind it and looks over the top ----
 shot 13.2
-  key 13.2 pos 2.74 0.10 0.02    look 2.62 0.12 1.10  mm 100 focus @lizard fstop 2.8
-  key 15.8 pos 2.74 0.10 0.04    look 2.62 0.12 1.10  mm 100 focus @lizard fstop 2.8
+  key 13.2 pos 3.44 0.10 0.02    look 3.32 0.12 1.10  mm 100 focus @lizard fstop 2.8
+  key 15.8 pos 3.44 0.10 0.04    look 3.32 0.12 1.10  mm 100 focus @lizard fstop 2.8
 
 # ---- shot 4: the drone - up from the road, round, and high behind the bus as it drives away ----
 shot 15.8 smooth
-  key 15.8 pos 2.75 0.30 0.10    look 2.00 0.25 4     mm 40
-  key 18.4 pos 1.50 7.00 36      look @bus 0 1.5 0    mm 35
+  key 15.8 pos 3.45 0.30 0.10    look 2.70 0.25 4     mm 40
+  key 18.4 pos 2.20 7.00 36      look @bus 0 1.5 0    mm 35
   key 22.0 pos @bus -3 16 -50    look @bus 0 1 20     mm 32
   key 26.0 pos @bus -2 30 -85    look @bus 0 0 60     mm 30
 
 fade 24.8 1.2 black out
 
 # ---- actors ----
-actor bus bus road power_station/access 0.9 151000 152140 speed 24 start -7.8
-actor stone stone at 2.60 0 1.0 yaw 20
-actor lizard lizard at 2.60 0 1.0 yaw 245
+actor bus bus road power_station/access 1.4 151000 152140 speed 24 start -7.8
+actor stone stone at 3.30 0 1.0 yaw 20
+actor lizard lizard at 3.30 0 1.0 yaw 245
   act 2.4  head 28 0.7
   act 3.9  tongue
   act 5.1  walk 0.05 1.6
@@ -44,7 +44,7 @@ actor lizard lizard at 2.60 0 1.0 yaw 245
   act 8.0  tongue
   act 9.3  head 30 0.35
   act 10.55 dart -160 0.9
-  act 12.6 at 2.60 0 1.24 yaw 160
+  act 12.6 at 3.30 0 1.24 yaw 160
   act 12.6 head 0 0.1
   act 13.4 peek 0.25 2.0
   act 15.2 tongue
