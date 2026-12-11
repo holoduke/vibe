@@ -584,7 +584,9 @@ void VulkanEngine::cull_plants(VkCommandBuffer cmd) {
                 if (!near_field) continue;
             }
             const float cs = std::max(K.range / 3.0f, 4.0f);                     // half the side of a cell: the range is three of them
-            grass_pts[k] = uint32_t(std::clamp(K.candidates * 4.0f * cs * cs / 5.0f, 64.0f, 40000.0f));
+            // (the far ring to 560 m: 75 000 points a cell keep its candidates as dense as they were at 300 m - tuft_place.comp
+            //  ends a far candidate the size cut is sure to drop before it looks at the ground)
+            grass_pts[k] = uint32_t(std::clamp(K.candidates * 4.0f * cs * cs / 5.0f, 64.0f, k == kFarTurf ? 80000.0f : 40000.0f));
             glm::vec4* P = &spec[ScatterSet::kPlantSpecies + k * kGrassParams];
             P[0] = glm::vec4(cs, std::floor(fv.eye_pos.x / (2.0f * cs) + 0.5f), std::floor(fv.eye_pos.z / (2.0f * cs) + 0.5f), float(grass_pts[k]));
             P[1] = glm::vec4(K.fade0 * K.range, K.fade1 * K.range, K.share, float(k) * 977.0f);

@@ -411,10 +411,11 @@ TEST_CASE("veglod: the far turf carries the turf on past 75 m by the quality's g
     for (float g : { 60.0f, 100.0f, 150.0f, 220.0f, 350.0f }) CHECK(veglod::near_turf_range(g) == std::clamp(g, 24.0f, 75.0f));
     CHECK(veglod::far_turf_range(60.0f) == 0.0f);                   // low: no far ring (cheap stays cheap)
     CHECK(veglod::far_turf_range(80.0f) == 0.0f);                   // (not worth a dispatch for 5 m)
-    CHECK(veglod::far_turf_range(100.0f) == 100.0f);
-    CHECK(veglod::far_turf_range(150.0f) == 150.0f);
-    CHECK(veglod::far_turf_range(220.0f) == 220.0f);
-    CHECK(veglod::far_turf_range(350.0f) == veglod::kFarTurfMax);   // insane: 300 m (the placement's own limit)
+    CHECK(veglod::far_turf_range(100.0f) == Approx(160.0f));      // (2026-12-11: 1.6 x the grass distance - twice as far as it was seen)
+    CHECK(veglod::far_turf_range(150.0f) == Approx(240.0f));
+    CHECK(veglod::far_turf_range(220.0f) == Approx(352.0f));
+    CHECK(veglod::far_turf_range(350.0f) == Approx(560.0f));      // insane: 560 m (was 300)
+    CHECK(veglod::far_turf_range(500.0f) == veglod::kFarTurfMax); // (the placement's own limit)
     CHECK(veglod::far_turf_range(350.0f, 0.0f) == 0.0f);            // VIBE_GRASS_FAR=0: as before
     CHECK(veglod::far_turf_range(60.0f, 200.0f) == 200.0f);         // VIBE_GRASS_FAR=<m> overrides the setting
     // It dissolves in exactly where the near turf dissolves out: the two add up to one at every distance of the band.
@@ -440,14 +441,17 @@ TEST_CASE("veglod: the far turf carries the turf on past 75 m by the quality's g
         const double today = veglod::kept_turf_clumps(37.5f, 75.0f, ppm, 9.0f);
         CHECK(veglod::kept_turf_clumps(75.0f, 300.0f, ppm, 9.0f) < (lines < 1000.0f ? 2.1 : 4.0) * today);
         CHECK(veglod::kept_turf_clumps(75.0f, 150.0f, ppm, 9.0f) < (lines < 1000.0f ? 1.05 : 2.0) * today);
-        // The far ring's limit rising to 1.7 x by 190 m: about half the instances (the cover is the same).
-        const double ring300 = veglod::kept_turf_clumps(75.0f, 300.0f, ppm, 9.0f, true);
-        CHECK(ring300 < (lines < 1000.0f ? 1.2 : 2.2) * today);       // (720: 1.12 x, 1440: 2.1 x - against 2.0 x and 3.8 x with a flat limit)
+        // The far ring's limit rising to 1.7 x by 190 m (as it was to 2026-12-11): about half the instances (the cover is the same).
+        const double ring300_old = veglod::kept_turf_clumps(75.0f, 300.0f, ppm, 9.0f, true, 1.7f);
+        CHECK(ring300_old < (lines < 1000.0f ? 1.2 : 2.2) * today);       // (720: 1.12 x, 1440: 2.1 x - against 2.0 x and 3.8 x with a flat limit)
+        // TWICE AS FAR (2026-12-11): the ring to 560 m with its limit rising to 2.2 x draws no more than the ring to 300 m did
+        // with 1.7 x (the model: 0.95 x at 720, 1112 and 1440 lines) - the same instances, spread twice as far.
+        CHECK(veglod::kept_turf_clumps(75.0f, 560.0f, ppm, 9.0f, true) <= 1.0 * ring300_old);
     }
     // The limit starts at the near kind's (no step at the band) and rises without a step.
     CHECK(veglod::far_turf_limit(75.0f, 75.0f, 9.0f) == Approx(9.0f));
     CHECK(veglod::far_turf_limit(300.0f, 75.0f, 9.0f) == Approx(9.0f * veglod::kFarTurfLimit));
-    for (float d = 75.0f; d < 300.0f; d += 0.5f) CHECK(veglod::far_turf_limit(d + 0.5f, 75.0f, 9.0f) - veglod::far_turf_limit(d, 75.0f, 9.0f) < 0.05f);
+    for (float d = 75.0f; d < 300.0f; d += 0.5f) CHECK(veglod::far_turf_limit(d + 0.5f, 75.0f, 9.0f) - veglod::far_turf_limit(d, 75.0f, 9.0f) < 0.08f);      // (at most 0.072 px a half metre with the 2.2 x top)
 }
 
 TEST_CASE("veglod: grass clumps fade at the size cut instead of popping", "[veglod][grassfar]") {

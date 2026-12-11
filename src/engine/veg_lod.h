@@ -390,13 +390,21 @@ inline double turf_clumps(bool new_scheme, float d0, float d1, float ppm, float 
 // grown as the near kind's kept ones are, dissolving in over the band where the near kind dissolves out, to the
 // quality's grass distance (at most kFarTurfMax). Past ~56 m the size cut keeps the clumps a far ring draws growing
 // only with the logarithm of its range.
-constexpr float kFarTurfMax = 300.0f;      // (tuft_place.comp drops everything past 300 m)
+// TWICE AS FAR (2026-12-11, the owner: "grass must be rendered further away ... less dense ... let it fade in"): the far
+// ring reaches kFarTurfReach times the grass distance (insane 350 -> 560 m, very high 220 -> 352, high 150 -> 240, medium
+// 100 -> 160), at most kFarTurfMax; beyond the home tile the near ground's window is 1024 m for it (veg_stream.cpp
+// kNfSide). Paid for by fewer clumps further out (kFarTurfLimit) and placement work that ends early for a candidate the
+// size cut is sure to drop (tuft_place.comp); its clumps grow by the cut at most kFarTurfCutGrow (no giant clumps far off:
+// thinner there, the ground under it has the grass's colour).
+constexpr float kFarTurfMax = 600.0f;      // (tuft_place.comp drops everything past 600 m)
+constexpr float kFarTurfReach = 1.6f;
+constexpr float kFarTurfCutGrow = 2.0f;   // the size cut grows a far-ring clump at most this much (share floor 1 / 4)
 constexpr float kFarTurfBand = 0.25f;      // its own dissolve at its far end (share of its range)
 // Its size-cut limit: the near kind's at its fade-in, rising to kFarTurfLimit times that by 2.5 times the distance -
 // fewer, larger clumps further out (there each instance is what costs; the cover is the same: the kept ones grow).
-constexpr float kFarTurfLimit = 1.7f;
-inline float far_turf_limit(float d, float fade_in1, float base_px) {
-    return base_px * (1.0f + (kFarTurfLimit - 1.0f) * smoothstep(fade_in1, 2.5f * fade_in1, d));
+constexpr float kFarTurfLimit = 2.2f;      // (1.7 before 2026-12-11, with the range at most 300 m)
+inline float far_turf_limit(float d, float fade_in1, float base_px, float top = kFarTurfLimit) {
+    return base_px * (1.0f + (top - 1.0f) * smoothstep(fade_in1, 2.5f * fade_in1, d));
 }
 // VIBE_GRASS_FAR=<m>: the far ring's range instead of the quality's (0: none - the turf ends with its near range, as before).
 inline float hook_far_turf() { static const float v = [] { const char* e = std::getenv("VIBE_GRASS_FAR"); return e ? std::max(0.0f, float(std::atof(e))) : -1.0f; }(); return v; }      // VIBE_GRASS_FAR=<m>: the far turf to that range instead of the grass distance setting (0: none, as before 2026-12-05)
@@ -407,9 +415,9 @@ inline float near_turf_range(float grass_m) { return std::clamp(grass_m, 24.0f, 
 // The far ring's range: the grass distance, at most kFarTurfMax; 0 = no far ring (it must reach a little past the near
 // kind's to be worth a dispatch). `hook` < 0: no override.
 inline float far_turf_range(float grass_m, float hook = -1.0f) {
-    const float r = hook >= 0.0f ? hook : grass_m;
     const float n = near_turf_range(grass_m);
-    return r >= n + 10.0f ? std::min(r, kFarTurfMax) : 0.0f;
+    if (hook >= 0.0f) return hook >= n + 10.0f ? std::min(hook, kFarTurfMax) : 0.0f;
+    return grass_m >= n + 10.0f ? std::min(grass_m * kFarTurfReach, kFarTurfMax) : 0.0f;      // (none at low quality, as before)
 }
 // Where the far ring dissolves in: the near kind's own dissolve band (its last `band` share).
 inline float far_turf_fade_in0(float grass_m) { return near_turf_range(grass_m) * (1.0f - kTurfThin.band); }
@@ -432,11 +440,11 @@ inline float thin_fade(float ramp) { return smoothstep(0.2f, 0.4f, ramp); }
 // Clumps of the kept share (the near kind past its thinning, the far ring) on a flat ring of ground [d0, d1] per
 // candidate a square metre of the near kind, after the size cut - the model of what the far ring costs.
 // `ring`: the far ring's rising limit past 75 m (far_turf_limit), else `lim` everywhere.
-inline double kept_turf_clumps(float d0, float d1, float ppm, float lim, bool ring = false) {
+inline double kept_turf_clumps(float d0, float d1, float ppm, float lim, bool ring = false, float top = kFarTurfLimit) {
     double n = 0.0;
     const float h = kTurfThin.height * 0.85f, s = far_turf_growth();
     for (float d = d0 + 0.125f; d < d1; d += 0.25f)
-        n += double(kTurfThin.share * size_cut_kept(h, s, d, ppm, ring ? far_turf_limit(d, kTurfThin.range, lim) : lim)) * 6.2831853 * double(d) * 0.25;
+        n += double(kTurfThin.share * size_cut_kept(h, s, d, ppm, ring ? far_turf_limit(d, kTurfThin.range, lim, top) : lim)) * 6.2831853 * double(d) * 0.25;
     return n;
 }
 

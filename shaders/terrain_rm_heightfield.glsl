@@ -164,9 +164,10 @@ float rm_ground_detail_raw(vec2 wp, float t, float h) {
 }
 
 // Beyond the home tile: the ground round the camera as the engine bakes it while it moves
-// (veg_stream.cpp wv_nf_poll; the grass stands on it): 512 x 512 m at 1 m, 9 octaves of the
+// (veg_stream.cpp wv_nf_poll; the grass stands on it): kNfSide x kNfSide m at 1 m, 9 octaves of the
 // world formula, heights packed in RGB. The march uses it as it uses the home tile's bake: to
 // stride through the air above the ground with one texture fetch a step instead of the FBM.
+const float kNfSide = 1024.0;           // the window's side (m): veg_stream.cpp kNfSide - keep in step
 vec2 g_nf_org = vec2(0.0);
 bool g_nf_ok  = false;
 void nf_setup() {
@@ -183,8 +184,8 @@ void nf_setup() {
 // what its packing holds).
 float nf_height(vec2 wp) {
     vec2 l = wp - g_nf_org;
-    if (!g_nf_ok || any(lessThan(l, vec2(3.0))) || any(greaterThan(l, vec2(508.0)))) return -1e9;
-    vec3 c = textureLod(u_normal[22], (l + 0.5) / 512.0, 0.0).rgb;
+    if (!g_nf_ok || any(lessThan(l, vec2(3.0))) || any(greaterThan(l, vec2(kNfSide - 4.0)))) return -1e9;
+    vec3 c = textureLod(u_normal[22], (l + 0.5) / kNfSide, 0.0).rgb;
     float h = c.r * 255.0 + c.g * (255.0 / 256.0) + c.b * (255.0 / 65536.0) - 64.0;
     return h > 188.0 ? -1e9 : h;
 }
@@ -193,7 +194,7 @@ float nf_height(vec2 wp) {
 // harmless for a shadow ray's margin, not for the bed under a few centimetres of water. Four fetches.
 float nf_height_lin(vec2 wp) {
     vec2 l = wp - g_nf_org;
-    if (!g_nf_ok || any(lessThan(l, vec2(3.0))) || any(greaterThan(l, vec2(508.0)))) return -1e9;
+    if (!g_nf_ok || any(lessThan(l, vec2(3.0))) || any(greaterThan(l, vec2(kNfSide - 4.0)))) return -1e9;
     ivec2 i0 = ivec2(floor(l));
     vec2  f  = l - vec2(i0);
     vec4  h;

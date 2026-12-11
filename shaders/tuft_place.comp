@@ -93,9 +93,10 @@ float cl_hash01(ivec2 cell, uint n, uint kind) {
 float h_sin(float f)  { return fract(sin(f + 0.546) * 143758.5); }
 float h_sqrt(float f) { return fract(sqrt(abs(f)) * 3734.422); }
 
-// Beyond the home tile: the ground round the camera, baked by the engine as it moves (512 x 512 m
+// Beyond the home tile: the ground round the camera, baked by the engine as it moves (kNfSide x kNfSide m
 // at 1 m; grass_raymarch.frag nf_*: keep in step). Heights in RGB (24-bit fixed point), where
 // grass may grow in A; row 0 holds the window's origin and a mark that the bake is there.
+const float kNfSide = 1024.0;           // the window's side (m, 1 m texels): veg_stream.cpp kNfSide - keep in step
 vec2 g_nf_org = vec2(0.0);
 bool g_nf_ok  = false;
 void nf_setup() {
@@ -108,10 +109,10 @@ void nf_setup() {
 }
 bool nf_inside(vec2 wp) {
     vec2 l = wp - g_nf_org;
-    return g_nf_ok && all(greaterThan(l, vec2(3.0))) && all(lessThan(l, vec2(508.0)));
+    return g_nf_ok && all(greaterThan(l, vec2(3.0))) && all(lessThan(l, vec2(kNfSide - 4.0)));
 }
 float nf_height(vec2 wp) {
-    vec3 c = textureLod(u_near, (wp - g_nf_org + 0.5) / 512.0, 0.0).rgb;
+    vec3 c = textureLod(u_near, (wp - g_nf_org + 0.5) / kNfSide, 0.0).rgb;
     return c.r * 255.0 + c.g * (255.0 / 256.0) + c.b * (255.0 / 65536.0) - 64.0;
 }
 bool on_tile(vec2 xz) { return max(abs(xz.x), abs(xz.y)) < kSide * 0.5 - 2.0; }
@@ -400,11 +401,25 @@ void main() {
     float tri = hsh;
     float fade = tri < P_FADE.z ? 1.0
                : 1.0 - clamp(max(d2 - P_FADE2.x * range, 0.0) / max((P_FADE2.y - P_FADE2.x) * range, 0.01), 0.0, 1.0);
-    if (d2 >= 300.0 || d2 >= range || fade <= 0.2) return;
+    if (d2 >= 600.0 || d2 >= range || fade <= 0.2) return;      // (600: veg_lod.h kFarTurfMax)
     // (a far ring - plant_gpu.cpp "THE FAR TURF": nothing inside where it starts to dissolve in, the near kind stands
     //  there. The test is on d3, as the near kind's dissolve is, once the ground's height is known - step 3)
     const bool far_ring = P_FAR.z > P_FAR.y;
     if (P_CAP.w > 3.5) { sea_place(PB, f, seed, xz, range, fade); return; }       // (the sea's kinds: THE SEA above; their motion reaches beyond the column test below)
+    // THE FAR RING ENDS EARLY what the size cut will drop (2026-12-11, veg_lod.h "TWICE AS FAR"): the cut (step 5)
+    // keeps a clump while its own number u is under the ramp round its share (cut_fade: u < 1.4 share at the most), the
+    // share being (height on the screen / limit)^2. Here the largest that height can be - the largest size (the far
+    // ring's growth, every other factor at most 1), the distance over the ground (d3 >= d2) - against the smallest limit
+    // (the one at d2): a candidate over even that is dropped before it reads the ground. The same clumps stand as
+    // without it; most of the far ring's candidates end here.
+    if (far_ring && P_PICK.w > 0.5 && P_PIX.y > 0.0) {
+        float lim0 = P_PIX.y * mix(1.0, P_FAR.w, smoothstep(P_FAR.z, 2.5 * P_FAR.z, d2));
+        float hmax = P_SHAPE.x * P_OBJ2.y * P_FAR.x / max(d2, 0.1) * P_PIX.x;
+        if (hmax < lim0) {
+            float smax = (hmax / lim0) * (hmax / lim0);
+            if (cl_hash01(cell_id, 0x60000000u + idx % (N * 5u), kind_k) >= 1.4 * smax + 1e-4) return;
+        }
+    }
     // A BOMB'S CRATER (2026-12-03, "bomb craters should [not] have grass remaining. show only dirt"; plant_gpu.cpp sends
     // the craters near the eye: P_PIX.zw). Nothing grows or lies in the bowl, on its rim or on the earth thrown round it:
     // out to 1.5 bowl radii, the edge frayed by a metre. Every kind of this pass - tufts, turf, the fields' flowers,
@@ -444,6 +459,7 @@ void main() {
     if (!home && !nf_inside(xz)) return;                                           // no ground known there
     float grows = 0.0, dryness = 0.0;
     float mown = 0.0;                  // 1 = a mown lawn (a garden, a green: the near-field bake's alpha 222 - veg_stream.cpp home_grass_mown_)
+    float nf_edge = 1.0;               // beyond the home tile: the near ground window's edge (dissolved, step 7)
     int   dkind = -1;                  // the debris' kind (P_CAP.w 3): 0 twig .. 7 stones (scatter_debris_meshes.inl)
     float surf_y = -1e9;               // litter on a raised slab: the slab's top (P_FIELD(2))
     bool  flat_under = false;          // debris on cleared ground (road, paving, forecourt): the drawn ground has no close relief there
@@ -491,13 +507,13 @@ void main() {
                 open3 = max(open3, texelFetch(u_rules, clamp(ivec2(ru + 2.0 * o), ivec2(0), rn - 1), 0).r > 0.02 ? 1.0 : 0.0);
             }
         } else if (!home) {
-            clear = smoothstep(0.25, 0.75, textureLod(u_near, (xz - g_nf_org + 0.5) / 512.0, 0.0).a);
+            clear = smoothstep(0.25, 0.75, textureLod(u_near, (xz - g_nf_org + 0.5) / kNfSide, 0.0).a);
             near_clear = clear;
             // (the edge of what the near-field bake cuts out - a road, a forecourt -: within 1.5 m)
             for (int k = 0; k < 4; ++k) {
                 vec2 o = vec2(k == 0 ? 1.5 : (k == 1 ? -1.5 : 0.0), k == 2 ? 1.5 : (k == 3 ? -1.5 : 0.0));
-                near_clear = min(near_clear, smoothstep(0.25, 0.75, textureLod(u_near, (xz + o - g_nf_org + 0.5) / 512.0, 0.0).a));
-                open3 = max(open3, smoothstep(0.25, 0.75, textureLod(u_near, (xz + 2.0 * o - g_nf_org + 0.5) / 512.0, 0.0).a));
+                near_clear = min(near_clear, smoothstep(0.25, 0.75, textureLod(u_near, (xz + o - g_nf_org + 0.5) / kNfSide, 0.0).a));
+                open3 = max(open3, smoothstep(0.25, 0.75, textureLod(u_near, (xz + 2.0 * o - g_nf_org + 0.5) / kNfSide, 0.0).a));
             }
         }
         vec2  shade = home ? textureLod(u_shade, xz / kSide + 0.5, 0.0).rg : vec2(0.0);      // (r: all crowns, blurred; g: the conifers' own)
@@ -583,12 +599,14 @@ void main() {
         // round the pad stood here as well - a bare ring in the yellow field beyond the square
         // apron's edges, the owner's "circle". The footprints alone now.)
         float h0 = nf_height(xz);
-        vec2  lc = abs(xz - g_nf_org - 256.0);
-        float nfa = textureLod(u_near, (xz - g_nf_org + 0.5) / 512.0, 0.0).a;
+        vec2  lc = abs(xz - g_nf_org - 0.5 * kNfSide);
+        float nfa = textureLod(u_near, (xz - g_nf_org + 0.5) / kNfSide, 0.0).a;
         mown = smoothstep(0.80, 0.85, nfa) * (1.0 - smoothstep(0.89, 0.94, nfa));
         // (the heath climbs past the turf's line, to the snow: heath_cover and the snow rule below end it)
+        // (the window's edge: a dissolve (step 7), not fewer clumps - those stood up whole as the window moved)
+        nf_edge = 1.0 - smoothstep(0.5 * kNfSide - 56.0, 0.5 * kNfSide - 11.0, max(lc.x, lc.y));
+        if (nf_edge <= 0.004) return;
         grows = smoothstep(pc.misc.z + 1.2, pc.misc.z + 2.6, h0) * (hkind > 0 ? 1.0 : 1.0 - smoothstep(52.0, 70.0, h0)) *
-                (1.0 - smoothstep(200.0, 245.0, max(lc.x, lc.y))) *
                 smoothstep(0.25, 0.75, nfa) * fieldw;
     } else {
         if (!home) return;
@@ -647,7 +665,7 @@ void main() {
                 vec2 o = k < 4 ? vec2(k == 0 ? 2.0 : (k == 1 ? -2.0 : 0.0), k == 2 ? 2.0 : (k == 3 ? -2.0 : 0.0))
                        : k < 8 ? vec2((k & 1) == 0 ? 2.8 : -2.8, k < 6 ? 2.8 : -2.8) : vec2(0.0);
                 e += home ? textureLod(u_lawn, (xz + o) / kSide + 0.5, 0.0).r
-                          : smoothstep(0.25, 0.75, textureLod(u_near, (xz + o - g_nf_org + 0.5) / 512.0, 0.0).a);
+                          : smoothstep(0.25, 0.75, textureLod(u_near, (xz + o - g_nf_org + 0.5) / kNfSide, 0.0).a);
             }
             heath_k = heath_thin(heath_k, e / 9.0);
         }
@@ -659,7 +677,7 @@ void main() {
     vec3  pos = vec3(xz.x, h - 0.02, xz.y);
     if (dkind == 5 && surf_y > -1e8) pos.y = surf_y + 0.005;      // (litter on the car park's slab, not under it)
     float d3 = distance(pos, pc.cam.xyz);
-    if (d3 >= range || d3 >= 300.0) return;
+    if (d3 >= range || d3 >= 600.0) return;
     if (far_ring && d3 <= P_FAR.y) return;
 
     // ---- 4. Rejections ----
@@ -741,7 +759,9 @@ void main() {
                 if (cf <= 0.0) return;
                 pop_fade *= cf;
             } else if (h_sqrt(seed + f + 11.0) > share) return;
-            size *= inversesqrt(max(share, 0.05));
+            // (the far ring's clumps grow by the cut at most 2 x - veg_lod.h kFarTurfCutGrow: thinner far off, not giant clumps
+            //  standing up out of the ground; the ground under them has the grass's colour)
+            size *= inversesqrt(max(share, far_ring ? 0.25 : 0.05));
         }
     }
     float yaw = clamp(P_OBJ2.w, 0.0, 1.0) * 6.283185 * h_sin(f + 1.0);
@@ -764,6 +784,7 @@ void main() {
     float fout  = band > 0.0 ? 1.0 - clamp((d3 - (range - band)) / band, 0.0, 1.0) : 1.0;
     // (a far ring dissolves IN over the band where the near kind dissolves out: the two add up to the same cover)
     if (far_ring) fout *= clamp((d3 - P_FAR.y) / (P_FAR.z - P_FAR.y), 0.0, 1.0);
+    fout *= nf_edge;
     float fbyte = floor(255.0 * fout * pop_fade + 0.5);
     if (fbyte < 1.0) return;
     // ---- 7. The record ----

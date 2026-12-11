@@ -49,7 +49,13 @@ namespace vibe {
 namespace {
 
 constexpr float kCell      = 128.0f;
-constexpr float kHomeHalf  = 1000.0f;     // the home tile's own planting reaches this far
+// THE NEAR GROUND's window (wv_nf_poll): kNfSide x kNfSide m at 1 m round the camera beyond the home tile. 1024 since
+// 2026-12-11 (512 before: the grass out there ended 200 - 245 m from the window's middle - the owner, "grass must be
+// rendered further away"). Every reader has the same number: tuft_place.comp, grass_raymarch.frag,
+// terrain_rm_heightfield.glsl, water_solver.comp (kNfSide there) - KEEP IN STEP.
+constexpr int   kNfSide    = 1024;
+constexpr float kNfHalf    = 0.5f * float(kNfSide);
+constexpr float kHomeHalf  = 1000.0f;    // the home tile's own planting reaches this far
 constexpr int   kTreeGrid  = 19;          // candidates per cell side: one per 6.7 m (~45 m2 a tree in closed forest)
 constexpr int   kBushGrid  = 30;          // one per 4.3 m
 constexpr int   kLevels    = 7;
@@ -187,11 +193,11 @@ void VulkanEngine::wv_rechart(const globe::Chart& from, const globe::Chart& to, 
     // of the grass standing on nothing until a new bake is done.
     {
         auto tiled = [](const globe::Chart& c) { return c.home || (!c.high && c.site <= 0); };
-        constexpr size_t N = 512;
+        constexpr size_t N = size_t(kNfSide);
         if (tiled(from) && tiled(to) && S.nf_valid && S.nf_image && S.nf_chart == from_ptr && S.nf_pending.size() == N * N * 4) {
             const glm::dvec2 sh = glm::dvec2(to.tile - from.tile) * globe::kTile;        // old = new + sh
             S.nf_center -= glm::vec2(sh);
-            const float ox = S.nf_center.x - 256.0f, oz = S.nf_center.y - 256.0f;
+            const float ox = S.nf_center.x - kNfHalf, oz = S.nf_center.y - kNfHalf;
             const uint32_t ix = uint32_t(int(std::lround(ox / 64.0f)) + 8388608), iz = uint32_t(int(std::lround(oz / 64.0f)) + 8388608);
             std::vector<unsigned char>& px = S.nf_pending;
             px[0] = (unsigned char)(ix >> 16); px[1] = (unsigned char)(ix >> 8); px[2] = (unsigned char)ix;
@@ -492,7 +498,7 @@ std::shared_ptr<CellData> generate_cell_woods(CellKey key, const VulkanEngine::W
 
 }  // namespace
 
-// The ground around the camera for the world's grass (grass_raymarch.frag nf_*): 512 x 512 m at
+// The ground around the camera for the world's grass (grass_raymarch.frag nf_*): kNfSide x kNfSide m at
 // 1 m, re-baked on background threads when the camera has moved 72 m from the last centre, and
 // swapped into normal-texture slot kTexVegShade (unused otherwise). Only near the ground and
 // outside (or near the edge of) the home tile, where the grass shader has its own baked heights.
@@ -501,7 +507,7 @@ void VulkanEngine::record_nf_upload(VkCommandBuffer cmd, uint32_t slot) {
     if (!wv_ || !wv_->nf_upload_pending || !wv_->nf_image) return;
     WvState& S = *wv_;
     S.nf_upload_pending = false;
-    constexpr uint32_t N = 512;
+    constexpr uint32_t N = uint32_t(kNfSide);
     if (S.nf_pending.size() != size_t(N) * N * 4) return;
     slot %= kFrameOverlap;
     if (!S.nf_stage[slot]) {
@@ -570,7 +576,7 @@ void VulkanEngine::wv_nf_poll() {
     WvState& S = *wv_;
     const glm::vec3 eye = S.scan_eye;
     if (eye.x > 1e8f) return;
-    constexpr int N = 512;
+    constexpr int N = kNfSide;
     // (2026-12-05 "forest": the texture is made at the first call - during loading - and every bake is copied into it with
     //  the frame's uploads, record_nf_upload. It used to be made when the first bake landed, with a wait for the
     //  whole GPU, the first time the camera came within 260 m of the home tile's edge: a 22 ms frame in fast flight.
@@ -613,7 +619,7 @@ void VulkanEngine::wv_nf_poll() {
         S.nf_chart = S.nf_job_chart;
         S.nf_valid = true;
     }
-    const bool want = std::max(std::abs(eye.x), std::abs(eye.z)) > 1024.0f - 260.0f && eye.y - rt_.water_level < 450.0f;
+    const bool want = std::max(std::abs(eye.x), std::abs(eye.z)) > 1024.0f - (kNfHalf + 4.0f) && eye.y - rt_.water_level < 450.0f;
     if (S.nf_active || !want) return;
     const glm::vec2 e2(eye.x, eye.z);
     if (S.nf_chart != &globe::current()) S.nf_valid = false;
@@ -641,19 +647,19 @@ void VulkanEngine::wv_nf_poll() {
     // What was built beyond the home tile (the pavilion by the launch pad), and every place package's cuts: the
     // CHART's list (package_stream.cpp pkg_lists_sync - home's own at home, the packages' carried into any chart).
         for (const glm::vec4& b : home_grass_cuts_)
-            if (b.z > c.x - 300.0f && b.x < c.x + 300.0f && b.w > c.y - 300.0f && b.y < c.y + 300.0f) cut_boxes.push_back(b);
+            if (b.z > c.x - (kNfHalf + 44.0f) && b.x < c.x + (kNfHalf + 44.0f) && b.w > c.y - (kNfHalf + 44.0f) && b.y < c.y + (kNfHalf + 44.0f)) cut_boxes.push_back(b);
     // ... and where the grass is MOWN (home_grass_mown_: Shoreside's gardens and green). The alpha is 222 there
     // instead of 255: still "may grow" to everything that reads it (the threshold is at 64 - 191), and the turf
     // (tuft_place.comp `mown`) stands a third as high in it.
     std::vector<glm::vec4> mown_boxes;
         for (const glm::vec4& b : home_grass_mown_)
-            if (b.z > c.x - 300.0f && b.x < c.x + 300.0f && b.w > c.y - 300.0f && b.y < c.y + 300.0f) mown_boxes.push_back(b);
+            if (b.z > c.x - (kNfHalf + 44.0f) && b.x < c.x + (kNfHalf + 44.0f) && b.w > c.y - (kNfHalf + 44.0f) && b.y < c.y + (kNfHalf + 44.0f)) mown_boxes.push_back(b);
     // ... and what is built on the ground to be walked on - a boardwalk, timber stairs, a deck: the footprints the
     // places near this window declared (engine/ground_cover.h: the rule, and why it costs the same with a thousand places).
     std::vector<cover::Strip> decks;
     {
         static const bool off = std::getenv("VIBE_NO_DECK_CUT") != nullptr;      // VIBE_NO_DECK_CUT=1: grass grows through boardwalks and decks again (the footprints are not cut out of the near ground's bake: a before / after picture)
-        const glm::vec2 lo = c - 258.0f, hi = c + 258.0f;
+        const glm::vec2 lo = c - (kNfHalf + 2.0f), hi = c + (kNfHalf + 2.0f);
         if (globe::current().home && !off) cover::home().gather(lo, hi, decks);
         if (!globe::current().home && !off) cover::carried().gather(lo, hi, decks);      // (the place packages' walks, carried into this chart)
         if (site_here() && !off) cover::site().gather(lo, hi, decks);
@@ -664,7 +670,7 @@ void VulkanEngine::wv_nf_poll() {
     const bool af_cut = globe::current().home;          // (the airfield: no grass on its paving nor under its floors - engine/airfield.h grass_free)
     S.nf_job = std::async(std::launch::async, [c, wl, cut_boxes, mown_boxes, cut_road, hw_cut, hw_rg, af_cut, decks]() { jobs::Background bg;
         std::vector<unsigned char> px(size_t(N) * N * 4, 255);
-        const float ox = c.x - 256.0f, oz = c.y - 256.0f;
+        const float ox = c.x - kNfHalf, oz = c.y - kNfHalf;
         const unsigned nt = std::clamp(std::thread::hardware_concurrency() / 3u, 1u, 6u);
         std::vector<std::thread> th;
         for (unsigned t = 0; t < nt; ++t)

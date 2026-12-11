@@ -187,10 +187,11 @@ float terrainH(vec2 wp) {
 // MESH terrain is built from, including sculpts, the road and craters.
 layout(set = 0, binding = 17) uniform sampler2D u_heightmap_full;
 // Beyond the home tile: the ground around the camera, baked by the engine as it moves
-// (vk_engine/veg_stream.cpp, wv_nf_poll): 512 x 512 m at 1 m, the world formula's heights
+// (vk_engine/veg_stream.cpp, wv_nf_poll): kNfSide x kNfSide m at 1 m, the world formula's heights
 // packed into RGB (24-bit fixed point, exact under bilinear filtering). Row 0 holds the
 // window's origin (texels 0 and 1, in 64 m steps) and a mark that the bake is there (texel 2).
 layout(set = 0, binding = 4) uniform sampler2D u_normal[23];
+const float kNfSide = 1024.0;           // the window's side (m): veg_stream.cpp kNfSide - keep in step
 vec2 g_nf_org = vec2(0.0);
 bool g_nf_ok  = false;
 void nf_setup() {
@@ -203,10 +204,10 @@ void nf_setup() {
 }
 bool nf_inside(vec2 wp) {
     vec2 l = wp - g_nf_org;
-    return g_nf_ok && all(greaterThan(l, vec2(3.0))) && all(lessThan(l, vec2(508.0)));
+    return g_nf_ok && all(greaterThan(l, vec2(3.0))) && all(lessThan(l, vec2(kNfSide - 4.0)));
 }
 float nf_height(vec2 wp) {
-    vec3 c = textureLod(u_normal[22], (wp - g_nf_org + 0.5) / 512.0, 0.0).rgb;
+    vec3 c = textureLod(u_normal[22], (wp - g_nf_org + 0.5) / kNfSide, 0.0).rgb;
     return c.r * 255.0 + c.g * (255.0 / 256.0) + c.b * (255.0 / 65536.0) - 64.0;
 }
 float terrainH_mesh(vec2 wp) {
@@ -514,14 +515,14 @@ float map(vec3 p, float ray_t, MapCtx ctx, out bool out_blade_hit) {
                 float h0 = nf_height(cw);
                 vec2  sg = vec2(nf_height(cw + vec2(2.0, 0.0)) - h0, nf_height(cw + vec2(0.0, 2.0)) - h0) * 0.5;
                 float wl = scene.water_params.y;
-                vec2  lc = abs(cw - g_nf_org - 256.0);
+                vec2  lc = abs(cw - g_nf_org - 0.5 * kNfSide);
                 elig = smoothstep(wl + 1.2, wl + 2.6, h0) * (1.0 - smoothstep(52.0, 70.0, h0)) *
                        (1.0 - smoothstep(ctx.slope_max * 0.7, ctx.slope_max * 1.2, length(sg))) *
-                       (1.0 - smoothstep(200.0, 245.0, max(lc.x, lc.y)));
+                       (1.0 - smoothstep(0.5 * kNfSide - 56.0, 0.5 * kNfSide - 11.0, max(lc.x, lc.y)));
                 // (a site's street and buildings, the launch site's apron, car park, buildings and
                 //  paths, the roads: cut out in the bake's alpha from their footprints - veg_stream.cpp;
                 //  no round cut round the pad any more - tuft_place.comp)
-                elig *= smoothstep(0.25, 0.75, textureLod(u_normal[22], (cw - g_nf_org + 0.5) / 512.0, 0.0).a);
+                elig *= smoothstep(0.25, 0.75, textureLod(u_normal[22], (cw - g_nf_org + 0.5) / kNfSide, 0.0).a);
             }
         } else if (!g_nf_ok) {
             // (thinning out over the last 170 m, where terrain_raymarch.frag brings in its turf;
