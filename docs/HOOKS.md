@@ -6,7 +6,7 @@ reads (tests, measurements, opt-outs): `VIBE_X=1 build/vibe.exe`, or `VAR=val` a
 file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of them (search the name there).
 `tests/test_hooks.cpp` fails while this table and the code name different hooks.
 
-1208 hooks.
+1210 hooks.
 
 | Hook | Read in (`src/`) | What the code says | Told in `ARCHITECTURE.md` under |
 |---|---|---|---|
@@ -835,6 +835,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_RM_SKIP` | `engine/vk_engine/core/descriptors.cpp` | VIBE_RM_SKIP=<bits>: leave sections of the terrain shader out, to measure them (terrain_raymarch.frag RMDBG) | Levels of detail and shader builds |
 | `VIBE_ROAD_BAKE` | `engine/highway.cpp` | VIBE_ROAD_BAKE=0: the road network is always searched, the baked file (assets/world/home.roadnet) is not read | Highways as data: the bake, and roads by id (2026-12-10, agent "roads"; steps (a) and (b) of the plan above) |
 | `VIBE_ROAD_BAKE_VERIFY` | `engine/highway.cpp` | VIBE_ROAD_BAKE_VERIFY=1: the roads are searched (timed), then read from the baked file as usual (timed) and the two states compared bit for bit in the log; t... | Highways as data: the bake, and roads by id (2026-12-10, agent "roads"; steps (a) and (b) of the plan above) |
+| `VIBE_ROAD_FIELD_NO_REDO` | `engine/vk_engine/places/highway_field.cpp` | VIBE_ROAD_FIELD_NO_REDO=1: a new road field does not have the baked ground drawn again where it brings road (before 2026-12-11: roads drawn as grass after a ... | Roads after the traffic re-check: asphalt after a fast travel, pavements one stands on (2026-12-11, agent "roadfix") |
 | `VIBE_ROCKET_SIMTEST` | `engine/vk_engine/places/rocket.cpp` | VIBE_ROCKET_SIMTEST=1: fly the whole mission now, in numbers (the log). | Leaving the planet (state: 2026-11-18) |
 | `VIBE_ROCKS_ON_ROADS` | `engine/road_clear.h` | rocks on a road counted and logged, but left standing (road_clear.h) | Rock formations: a kit made in Blender, stood by rule, pasted into the ground (2026-11-26) |
 | `VIBE_ROCK_BAKE_HALF` | `engine/vk_engine/nature/rock_bake.cpp` |  | Video memory and RAM: the report, BC7 at run time, the budget (2026-12-01) |
@@ -854,6 +855,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_SHADOW_CACHE` | `engine/vk_engine/render/sun_shadow.cpp` |  | The sun's shadows: where the rays' time is (2026-11-24) |
 | `VIBE_SHADOW_CACHE_DEG` | `engine/vk_engine/render/sun_shadow.cpp` |  | The sun's shadows: where the rays' time is (2026-11-24) |
 | `VIBE_SHAFTS_LATE` | `engine/vk_engine/render/frame.cpp` |  |  |
+| `VIBE_SHEET_LIP` | `engine/vk_engine/places/bridges.cpp` | VIBE_SHEET_LIP=1: a ramp's asphalt sheet ends 5 cm over the road it joins, as before 2026-12-11 (a before / after picture) | Roads after the traffic re-check: asphalt after a fast travel, pavements one stands on (2026-12-11, agent "roadfix") |
 | `VIBE_SHOP_SYNC` | `engine/vk_engine/places/shop_goods.cpp` | VIBE_SHOP_SYNC=1: a shop bin's level is merged and its levels of detail made on the frame thread, as before 2026-12-10 (to compare) | Loading and hiccups while moving, 2026-12-10 (agent "hitch") |
 | `VIBE_SHOT_AT` | `engine/vk_engine/car_smoke.cpp` | VIBE_SHOT_AT="<s>,<s>,...": pictures P_t0.png .. by seconds at the wheel; the last is the --screenshot one and ends the run | The station's life, round two (2026-11-25, v0.4.0) |
 | `VIBE_SHOT_AT_MS` | `engine/vk_engine/net/net_audit.cpp` |  | Round 2 (2026-12-03, protocols 27 to 29): seen with two instances, more in the server module, the level in a file |

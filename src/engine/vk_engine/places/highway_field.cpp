@@ -11,6 +11,7 @@
 #include "engine/jobs.h"
 #include "engine/vk_initializers.h"
 #include "engine/highway.h"
+#include "engine/road_field_window.h"
 #include "engine/globe.h"
 
 #include <chrono>
@@ -46,6 +47,18 @@ HwField g_hw;
 constexpr VkDeviceSize kBytes = VkDeviceSize(highway::kFieldN) * highway::kFieldN * 4;
 glm::vec4 g_hw_jn[4 * highway::kJnMax]{};     // the junctions' records for the scene block (highway.h Junction), in the field's coordinates
 
+// A NEW WINDOW IS IN USE (engine/road_field_window.h - the rule and why): the ground it holds road in and the window
+// before it did not hold is drawn again in the baked ground texture, whose pictures keep what they read from the field.
+// `redraw(x0, z0, x1, z1)`: terrain_bake_redraw.
+template <class Redraw>
+void hw_window_changed(bool was_valid, glm::vec2 was, bool any, glm::vec4 bbox, Redraw&& redraw) {
+    static const bool off = std::getenv("VIBE_ROAD_FIELD_NO_REDO") != nullptr;      // VIBE_ROAD_FIELD_NO_REDO=1: a new road field does not have the baked ground drawn again where it brings road (before 2026-12-11: roads drawn as grass after a fast travel - a before / after picture)
+    if (off || !any) return;
+    glm::vec4 box[4];
+    const int n = road_field_window::redo_boxes(was_valid, was, highway::kFieldSide, bbox, box);
+    for (int i = 0; i < n; ++i) redraw(box[i].x, box[i].y, box[i].z, box[i].w);
+}
+
 }  // namespace
 
 static_assert(sizeof(SceneUBO::hw_jn) == sizeof(glm::vec4) * 4 * highway::kJnMax, "scene.hw_jn holds kJnMax junctions");
@@ -75,15 +88,21 @@ void VulkanEngine::hw_poll() {
             const glm::vec2 c = F.jcenter - F.moved;
             glm::vec4 bb = F.jbbox - glm::vec4(F.moved, F.moved);
             for (int r = 0; r < highway::kJnMax; ++r) { g_hw_jn[4 * r] = F.jjn[4 * r] - glm::vec4(F.moved, 0.0f, 0.0f); for (int q = 1; q < 4; ++q) g_hw_jn[4 * r + q] = F.jjn[4 * r + q]; }
+            hw_window_changed(F.valid, F.center, any, bb, [this](float x0, float z0, float x1, float z1) { terrain_bake_redraw(x0, z0, x1, z1); });
             F.center = c; F.valid = true; F.upload_pending = true;
             hw_info_ = any ? glm::vec4(c.x, c.y, 1.0f, highway::kFieldSide) : glm::vec4(0.0f);
             hw_bbox_ = bb;
         }
         return;
     }
-    if (F.valid && glm::distance(e2, F.center) < 600.0f) return;
+    // (engine/road_field_window.h step: keep it, make a new one on a worker, or - after a jump - make it now)
+    static const bool no_jump_rule = std::getenv("VIBE_ROAD_FIELD_NO_REDO") != nullptr;
+    road_field_window::Step how = road_field_window::step(F.valid, glm::distance(e2, F.center));
+    if (how == road_field_window::Step::Keep) return;
+    if (no_jump_rule && F.valid) how = road_field_window::Step::Worker;
     const glm::vec2 c = glm::round(e2 / 256.0f) * 256.0f;
-    if (F.made && F.valid) {
+    const bool had = F.valid; const glm::vec2 had_c = F.center;
+    if (F.made && how == road_field_window::Step::Worker) {
         // (a few million distance tests: on a worker - it was tens of ms on the main thread every 600 m;
         //  the old field stays in use meanwhile, 600 m from the edge of its 4 km window)
         F.jcenter = c; F.moved = glm::vec2(0.0f); F.jserial = globe::chart_serial();
@@ -92,6 +111,9 @@ void VulkanEngine::hw_poll() {
     }
     glm::vec4 bbox(0.0f);
     const bool any = highway::bake(c, F.px[0], F.px[1], bbox, rg, g_hw_jn);
+    // (no window before this one, or one of another chart, or the eye was too high for one: all of its road; after a
+    //  jump: what the window before it did not hold)
+    hw_window_changed(had, had_c, any, bbox, [this](float x0, float z0, float x1, float z1) { terrain_bake_redraw(x0, z0, x1, z1); });
     F.center = c;
     F.valid = true;
     if (!F.made) {

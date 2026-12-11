@@ -22,6 +22,7 @@
 // Drawn through the static-mesh path (CastleMeshGpu with a transform), so it is lit, shadowed
 // and ray traced like everything else. Home's chart only (the course lies within it).
 #include "engine/vk_engine/internal.h"
+#include "engine/road_walk.h"
 #include "engine/vk_engine/ui/hud_style.h"
 #include "anim/character_animator.h"
 #include "engine/loader.h"
@@ -1506,6 +1507,8 @@ float VulkanEngine::people_ground(float x, float z) const {
         gh = std::max(gh, glm::mix(p.h0, p.h1, t));
     }
     if (float dh = 0.0f; highway::deck(x, z, dh) && dh < land + 1.2f) gh = std::max(gh, dh);
+    // (a road's pavement - engine/road_walk.h Floor, laid by bridges.cpp place_road_walks: the kerb and the footway as drawn)
+    if (float wh = 0.0f; road_walk_floor().at(x, z, wh)) gh = std::max(gh, wh);
     // A BUS STOP'S PAVED STRIP (2026-12-01, the owner: "when I shoot people they sometimes fall half
     // into the ground, for example at the bus stop"). The strip is drawn (tools/bus/make_bus.py stop():
     // 9 m along the kerb, 3.4 m back from it, its top 0.14 m over the kerb point, the kerb stone 0.16)

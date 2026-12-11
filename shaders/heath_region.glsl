@@ -60,11 +60,16 @@ const vec2 kHeathRace[33] = vec2[33](
     vec2(1040.0, 2340.0), vec2(1052.0, 2375.0), vec2(1044.0, 2412.0), vec2(1022.0, 2445.0), vec2(1028.0, 2486.0), vec2(1062.0, 2516.0),
     vec2(1108.0, 2520.0), vec2(1150.0, 2498.0), vec2(1180.0, 2465.0), vec2(1215.0, 2440.0), vec2(1252.0, 2420.0), vec2(1284.0, 2406.0),
     vec2(1316.0, 2398.0), vec2(1338.0, 2392.0), vec2(1350.0, 2370.0));
+// the access road's line: home.track's `access` points (engine/heath.h kAccess - the test holds them against the file)
+const int  kHeathAccessN = 5;
+const vec2 kHeathAccess[5] = vec2[5](vec2(1556.0, 2262.0), vec2(1500.0, 2281.0), vec2(1450.0, 2268.0), vec2(1400.0, 2258.0), vec2(1352.0, 2258.0));
 float heath_race_clear(vec2 p) {
     float d = 1e9;
     for (int i = 0; i < kHeathRaceN; ++i) d = min(d, hr_seg(p, kHeathRace[i], kHeathRace[(i + 1) % kHeathRaceN]));
     float k = smoothstep(21.0, 32.0, d);
-    k *= smoothstep(14.0, 24.0, hr_seg(p, vec2(1346.0, 2258.0), vec2(1556.0, 2262.0)));                  // the access road
+    float da = 1e9;
+    for (int i = 0; i + 1 < kHeathAccessN; ++i) da = min(da, hr_seg(p, kHeathAccess[i], kHeathAccess[i + 1]));
+    k *= smoothstep(14.0, 24.0, da);                                                                     // the access road
     k *= smoothstep(13.0, 24.0, distance(p, vec2(1013.0, 2286.0)));                                      // the wreck and the drums in the hairpin's infield
     vec2 q = max(max(vec2(1356.0, 2215.0) - p, p - vec2(1440.0, 2300.0)), vec2(0.0));                    // the paddock
     return k * smoothstep(12.0, 24.0, length(q));

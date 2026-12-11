@@ -84,4 +84,47 @@ inline std::vector<Kerb> kerbs(const std::vector<glm::vec2>& road, float half, c
     return out;
 }
 
+// WHAT IS STOOD ON (2026-12-11, agent "roadfix": "people stand 12 cm under the paving"). The footway and the kerb's
+// top as they are drawn, in triangles: whoever asks for the ground a person stands on asks this too
+// (VulkanEngine::people_ground - the NPCs, the navigation's ground, things stood on the ground; the player's floor in
+// game_loop.cpp and his feet in player_body.cpp), and the same triangles go to the physics' static world (a wheel, a
+// bolt, an NPC's foot ray). One list for every road with `walk`; a question away from all of them costs a box test.
+struct Floor {
+    std::vector<glm::vec3> tri;                    // three corners each
+    std::vector<glm::vec4> box;                    // per triangle: min x, min z, max x, max z
+    glm::vec4 all{1e9f, 1e9f, -1e9f, -1e9f};
+    void clear() { tri.clear(); box.clear(); all = glm::vec4(1e9f, 1e9f, -1e9f, -1e9f); }
+    void add(glm::vec3 a, glm::vec3 b, glm::vec3 c) {
+        const glm::vec4 bx((std::min)({ a.x, b.x, c.x }), (std::min)({ a.z, b.z, c.z }), (std::max)({ a.x, b.x, c.x }), (std::max)({ a.z, b.z, c.z }));
+        tri.push_back(a); tri.push_back(b); tri.push_back(c); box.push_back(bx);
+        all = glm::vec4((std::min)(all.x, bx.x), (std::min)(all.y, bx.y), (std::max)(all.z, bx.z), (std::max)(all.w, bx.w));
+    }
+    void add_quad(glm::vec3 a, glm::vec3 b, glm::vec3 c, glm::vec3 d) { add(a, b, c); add(a, c, d); }
+    // The highest of the floor's surfaces over (x, z); false: none there.
+    bool at(float x, float z, float& h) const {
+        if (x < all.x || x > all.z || z < all.y || z > all.w) return false;
+        bool hit = false;
+        for (size_t i = 0; i < box.size(); ++i) {
+            const glm::vec4& bx = box[i];
+            if (x < bx.x || x > bx.z || z < bx.y || z > bx.w) continue;
+            const glm::vec3& a = tri[3 * i]; const glm::vec3& b = tri[3 * i + 1]; const glm::vec3& c = tri[3 * i + 2];
+            const float den = (b.z - c.z) * (a.x - c.x) + (c.x - b.x) * (a.z - c.z);
+            if (std::abs(den) < 1e-9f) continue;
+            const float u = ((b.z - c.z) * (x - c.x) + (c.x - b.x) * (z - c.z)) / den;
+            const float v = ((c.z - a.z) * (x - c.x) + (a.x - c.x) * (z - c.z)) / den;
+            const float w = 1.0f - u - v;
+            if (u < -1e-4f || v < -1e-4f || w < -1e-4f) continue;
+            const float y = u * a.y + v * b.y + w * c.y;
+            if (!hit || y > h) h = y;
+            hit = true;
+        }
+        return hit;
+    }
+};
+
 }  // namespace vibe::road_walk
+
+namespace vibe {
+// The game's one floor of pavements (vk_engine/places/bridges.cpp: place_road_walks fills it once, with the bridges).
+const road_walk::Floor& road_walk_floor();
+}

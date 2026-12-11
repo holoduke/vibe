@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <system_error>
 #include "engine/vk_engine/internal.h"
+#include "engine/road_walk.h"
 #include "engine/platform_carry.h"
 #include "engine/vk_engine/state/jeep.h"
 #include "anim/character_animator.h"
@@ -597,6 +598,8 @@ void VulkanEngine::loop_simulate(InputFrame& in, float frame_dt) {
                     // (a sloping paved pad - a ramp to a road, a drive's end: a level one is a collider box -
                     //  is a floor the same way: internal.h sloped_pad_top, 2026-12-01)
                     if (const float sp = sloped_pad_top(drive_pads_, x, z); sp > g && feet_now > sp - 0.7f) g = sp;
+                    // (a road's pavement: the kerb and the footway as drawn - engine/road_walk.h Floor, 2026-12-11)
+                    if (float wh = 0.0f; road_walk_floor().at(x, z, wh) && wh > g && feet_now > wh - 0.7f) g = wh;
                     return g;
                 };
                 float h0  = ground_at(gx, gz);

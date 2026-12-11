@@ -18,6 +18,7 @@
 #include "engine/vk_engine/road_tone.h"
 #include "engine/terrain.h"
 #include "engine/resource.h"
+#include "engine/ground_cover.h"
 #include "game/level.h"
 
 #include <algorithm>
@@ -46,6 +47,10 @@ size_t g_hw_bridge_col_begin = 0, g_hw_bridge_col_end = 0;
 // box. They go to the static world with the stone bridge's deck (world.cpp static_set_triangles). Sheets (a ramp's
 // slab on the ground) keep none: the car's patch has them (jeep.cpp deck_of).
 std::vector<glm::vec3> g_hw_deck_tris;
+// THE PAVEMENTS' FLOOR (engine/road_walk.h Floor; filled by place_road_walks): what people_ground, the player's floor and
+// his feet ask - and its triangles are in g_hw_deck_tris too, for the physics.
+road_walk::Floor g_road_walk_floor;
+const road_walk::Floor& road_walk_floor() { return g_road_walk_floor; }
 
 namespace {
 // THE GORES (2026-12-11, agent "junctions"; engine/ramp_gore.h - the rule): asphalt in the wedge where a ramp parts from
@@ -160,6 +165,8 @@ void place_road_walks(game::LevelMesh& kerb_m, game::LevelMesh& walk_m, float wl
         for (const glm::vec3& p : { a, b, c, d }) { const glm::vec2 t = uv(p); m.verts.push_back({ p, n, t.x, t.y }); }
         m.idx.insert(m.idx.end(), { i0, i0 + 1, i0 + 2, i0, i0 + 2, i0 + 3 });
     };
+    g_road_walk_floor.clear();
+    std::vector<cover::Strip> strips;      // (no grass through the paving: engine/ground_cover.h)
     int n_roads = 0; float len = 0.0f;
     for (const road_signs::RoadRule& rr : R.roads) {
         if (rr.walk <= 0.0f) continue;
@@ -197,10 +204,28 @@ void place_road_walks(game::LevelMesh& kerb_m, game::LevelMesh& walk_m, float wl
                 quad(kerb_m, A.foot, B.foot, B.top_in, A.top_in, inward, 1.0f);                       // the kerb's face, to the road
                 quad(walk_m, A.top_in, B.top_in, B.top_out, A.top_out, up, 1.8f);                     // the footway
                 quad(kerb_m, A.top_out, B.top_out, B.base_out, A.base_out, -inward, 1.0f);            // its back, down to the land
+                // SOLID (2026-12-11): the footway's top is a floor (road_walk::Floor) and, with the kerb's face, triangles of the
+                // static world (g_hw_deck_tris: a wheel climbs the kerb or is held by it, a bolt strikes it, an NPC's foot ray
+                // finds the paving); and no grass grows through it - a strip of the ground-cover registry, its middle line.
+                g_road_walk_floor.add_quad(A.top_in, B.top_in, B.top_out, A.top_out);
+                const auto solid = [](glm::vec3 a, glm::vec3 b, glm::vec3 c, glm::vec3 out) {      // (wound to face `out`)
+                    if (glm::dot(glm::cross(b - a, c - a), out) < 0.0f) std::swap(b, c);
+                    g_hw_deck_tris.push_back(a); g_hw_deck_tris.push_back(b); g_hw_deck_tris.push_back(c);
+                };
+                solid(A.top_in, B.top_in, B.top_out, up); solid(A.top_in, B.top_out, A.top_out, up);
+                solid(A.foot, B.foot, B.top_in, inward); solid(A.foot, B.top_in, A.top_in, inward);
+                {
+                    cover::Strip st;
+                    st.a = 0.5f * glm::vec2(A.top_in.x + A.top_out.x, A.top_in.z + A.top_out.z);
+                    st.b = 0.5f * glm::vec2(B.top_in.x + B.top_out.x, B.top_in.z + B.top_out.z);
+                    st.half = 0.5f * rr.walk + 0.1f;          // (and the back's skirt)
+                    strips.push_back(st);
+                }
                 len += glm::distance(A.top_in, B.top_in);
             }
         }
     }
+    cover::home().set("road_walks", strips);
     if (n_roads) log::infof("[walks] pavements along %d road(s), %.0f m of kerb", n_roads, double(len));
 }
 
@@ -386,7 +411,12 @@ void VulkanEngine::place_bridges() {
         for (float s = s0 - kOn; s <= s1 + kOn + 0.01f; s += 2.0f) {
             glm::vec3 p; glm::vec2 d;
             if (!point_along(s, p, d)) continue;
-            p.y += slab ? 0.05f : 0.03f * glm::clamp(std::min(s - (s0 - kOn), (s1 + kOn) - s) / 2.0f, 0.35f, 1.0f);
+            // (a sheet lies 5 cm over the ground's road - and where it ENDS on a road that was a lip across the lanes, a dark
+            //  line with a shadow under it (the south highway's first metres, 2026-12-11): over its last 8 m it comes down to
+            //  1 cm, as a deck's overrun does. VIBE_SHEET_LIP=1: the lip as before)
+            static const bool sheet_lip = std::getenv("VIBE_SHEET_LIP") != nullptr;      // VIBE_SHEET_LIP=1: a ramp's asphalt sheet ends 5 cm over the road it joins, as before 2026-12-11 (a before / after picture)
+            const float to_end = std::min(s - (s0 - kOn), (s1 + kOn) - s);
+            p.y += slab ? 0.05f * (sheet_lip ? 1.0f : glm::clamp(to_end / 8.0f, 0.2f, 1.0f)) : 0.03f * glm::clamp(to_end / 2.0f, 0.35f, 1.0f);
             st.push_back({ p, glm::vec3(d.x, 0.0f, d.y), glm::vec3(-d.y, 0.0f, d.x), s });
         }
         if (st.size() < 3) continue;

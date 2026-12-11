@@ -374,7 +374,7 @@ def roads_outside():
     collide((X - 0.7, Y - 0.2, Z - 0.3), (X + 0.7, Y + 0.2, Z + 3.4))
     keep_right_post(ring[1][4])                          # keep right of it: a post with a blue band at its nose
     for (s, o) in MAIN_TREES: plant_at(main, s, o)
-    junction_poles(hw, main, 'main', 8.4, 1.4, 9.0, near=True)
+    junction_poles(hw, main, 'main', 8.4, 1.4, POLE_VERGE, near=True)
     totem(main, TOTEM_MAIN[0], TOTEM_MAIN[1], hw)
     crossroads(main, hw, depot, rc)
     # direction boards on the highway's verges, 70 m before the crossroads either way, for who comes along it
@@ -392,7 +392,7 @@ def roads_outside():
     junction_set(west, 'west', 3.5, (0.6, 17.0), (0.6, L), (10.5, 13.5), 14.9, lamps_l=(30.0, 70.0, 110.0, 150.0, 190.0), d0_r=wc, d0_l=wc)
     for (s, o) in WEST_TREES: plant_at(west, s, o)
     C = Road('course', (960.0, 1480.0, 1420.0, 1640.0))
-    junction_poles(C, west, 'west', 6.0, 1.0, 5.95)
+    junction_poles(C, west, 'west', 6.0, 1.0, 5.95, near=True, near_verge=POLE_VERGE)
     # (5.95 m: the coast road's far verge is 45 cm of ground - the deck of the ramp from the south highway, interchange/r4, runs
     #  8.8 m north of the centre line and 5.6 m over the road; a pole further out would stand in it)
     totem(west, TOTEM_WEST[0], TOTEM_WEST[1], C)
@@ -513,7 +513,13 @@ def gate_portal(road, s):
             brand_quad('brand', (X + nn[0] * 0.185, Y + nn[1] * 0.185, Z + 5.1), nn, 5.6, 1.4, MB.WORD['kestrel_court'])
 
 
-def junction_poles(pub, road, name, c_off, s_corner, far_verge, depot=False, far=True, near=False):
+POLE_VERGE = 5.6                             # a way's own signal pole: this far from the public road's centre line. The lane's middle is
+                                             # at 1.9 m and the mast arm reaches 3.75 m (tools/signal/make_signal.py): from 5.6 m its
+                                             # heads hang over the lane (2026-12-11, agent "roadfix": at 9.0 m they hung 7 m right of it,
+                                             # over the verge). 10 cm clear of the asphalt's edge (5.5 m).
+
+
+def junction_poles(pub, road, name, c_off, s_corner, far_verge, depot=False, far=True, near=False, near_verge=None):
     """The poles of a junction's two ways along the public road `pub` (2026-12-10, agent "mall3"; the traffic's wish).
     A signal's yaw is THE WAY THE TRAFFIC IT CONTROLS DRIVES: the corner pole upstream of the mouth on the side road's
     side is the NEAR way's (the lane the side road leaves from, the side road on its right) - `<name>:corner_near` - the
@@ -536,7 +542,10 @@ def junction_poles(pub, road, name, c_off, s_corner, far_verge, depot=False, far
     if near:
         # `<name>:near` (2026-12-11, agent "mall5"; the traffic's wish): the NEAR way's own pole as `:far` is the far way's - on
         # its right verge (the side road's side), a metre past its stop line, its yaw the way that traffic drives there
-        (fx, fz), (vx, vz) = pub.at(sj - side * 19.0, side * far_verge)
+        # (near_verge: its own distance from the centre line where the far verge's is another - the coast road's far verge is
+        #  held to 5.95 m by a ramp's deck. `west:near` since 2026-12-11: without it the near way's head stood on the corner
+        #  pole, 14 m past its stop line)
+        (fx, fz), (vx, vz) = pub.at(sj - side * 19.0, side * (far_verge if near_verge is None else near_verge))
         mark('signal', fx, fz, yaw_of(side * vx, side * vz), name + ':near', depot=depot)
 
 

@@ -13742,3 +13742,77 @@ in the tower's car park a car that "finds no way on from where its manoeuvre lef
 turning into bay 501 (slot 17), held by commuter 139's box - not traced; at Shoreside's mouth `shore-left-in` and
 `shore-left-out` each give way to the other (one car stood there); `west:near` has no mark (the near way's head at the
 west junction stands 14 m past its stop line); heath.h keeps the heath off the access road's OLD line.
+
+## Roads after the traffic re-check: asphalt after a fast travel, pavements one stands on (2026-12-11, agent "roadfix")
+
+Follow-ups of the junctions round and the shopping centre's, found by the traffic re-check above. Pictures
+`build/trshot/roadfix_*.png`.
+
+- **Roads drawn as grass after a jump** (`engine/road_field_window.h`, `places/highway_field.cpp hw_poll` /
+  `hw_window_changed`; tests `[roadfield]`). *Seen* (the traffic re-check, warm shaders): a run whose held camera stood
+  2.8 km from the settings' player position showed the tower's, the hospital's and Shoreside's roads AND the south
+  highway as green ground for the whole run - the kerbs, the zebra and the lights standing in a meadow, while the grass
+  itself kept off the road. *Cause*: two streamed windows that did not know of each other. The road field (4096 m round
+  the eye) is baked again on a worker when the eye is 600 m from its middle and THE OLD WINDOW SERVES MEANWHILE - right
+  for a drive (1448 m of it left), wrong for a jump: the old window does not hold the new place. Whatever the baked
+  ground texture fills in those frames reads "no road"; and its hash, by the rule of 2026-12-05 ("what goes into that
+  hash must not depend on where a streamed window happens to stand"), rightly does not change when the new field comes.
+  So the pictures stay. How many levels are lost depends on how long the worker takes: three frames in a quiet moment
+  (the far levels' strips and whatever level was being filled), every level when it is starved - a start-up, a place
+  streaming in on every core. The same hole, smaller: the far levels (8 and 9: 3.9 and 7.9 km wide) reach beyond the
+  field, so their far strips never had a road in them; and an eye that came down from above 3 km (no field up there)
+  got a field without the ground being drawn again. *Two rules now*:
+  (1) **a jump makes the field at once** - `road_field_window::step`: the eye 600 m from the window's middle: a worker,
+  as before; 1000 m or more in one go (the travel menu, a test camera, a start elsewhere), or no window: on the frame's
+  own thread, in the frame of the jump (tens of ms, in a frame that is a hitch anyway) - so the ground is never filled
+  from a window that does not hold it;
+  (2) **when a new road field is taken, the ground it holds road in (its `hw_bbox`) and the window before it did not
+  hold is drawn again in the baked ground** - `road_field_window::redo_boxes` (at most four boxes: all of it when there
+  was no window or none of it was held, the strips that came in after a drive) handed to `terrain_bake_redraw`, the
+  path a region's height tile uses. A level still being filled starts again; boxes worth more than 3 M texels have
+  the levels filled again at the usual rate. Cost on a drive: the two far levels' new strips once per 600 m.
+  **Rule for whoever keeps what it read from a streamed window: hook the window's change, do not put the window in a
+  hash.** `VIBE_ROAD_FIELD_NO_REDO=1`: both rules off (as before).
+  *What was looked at*: with the rules on, a fast travel chapel -> tower (4.4 km) and four more moves of the held
+  camera (2.4, 0.3, 0.5, 2.7 km) - asphalt everywhere (`roadfix_after_1.png` the tower's T from above, `_2`, `_3`, `_4`,
+  `_5`); the log (`VIBE_LOG_TERRAIN_BAKE=1`) shows rule 2 at work: 418 000 and 428 000 texels of level 9 drawn again
+  three frames after two of the jumps (those would have stayed roadless), level 8 started again. *NOT shown*: a
+  before picture. The run made with the rules off (`roadfix_before_*.png`) was the first run after a terrain shader
+  edit of this round: the landscape's full shader was still compiling (372 s) and the simple landscape, which draws
+  no road at all, was what the pictures show - they prove nothing either way. A before / after with warm shaders
+  (the hook above, the camera 2.8 km from the settings' position) is still to be made.
+- **The pavements are solid** (`engine/road_walk.h Floor`, `bridges.cpp place_road_walks`, `road_walk_floor()`; test
+  `[walk]` "a pavement is a floor"). The footway and kerb were a drawn mesh only: people stood on the road's ground 12 cm
+  under the paving. Now the footway's top, as drawn (its fall along the road, the dropped kerb at the crossing), is a
+  FLOOR: `people_ground` takes it (the NPCs' feet, the navigation's ground grid, poles stood "on the ground"), the
+  player's floor (`game_loop.cpp ground_at`) and his feet (`player_body.cpp anim_ground_height`) take it, and its
+  triangles with the kerb's face are in the static world (`g_hw_deck_tris`: a driven car's wheels climb or are held by
+  the 12 cm kerb, a bolt strikes it, an NPC's foot ray finds it). Not boxes: a metre of sloping, slightly turned kerb as
+  an axis-aligned box is a lip per metre, and small boxes fill the driven car's obstacle list (900). The placed cars
+  (`car_ground`: NPC traffic) do not feel the kerb - they keep to their lanes. **Grass through the paving's outer 0.2 m**:
+  the verge's no-grass band ends 4.4 m from a 6 m road's axis, the footway at 4.8 m; each footway segment is now a
+  strip of the ground-cover registry (`cover::home().set("road_walks", ..)`, `engine/ground_cover.h`: no grass, turf,
+  flower or litter on it or within 0.3 m).
+- **The shopping centre's signal poles** (`tools/mall/mall_roads.py junction_poles`, `POLE_VERGE` 5.6 m; only
+  `mall.col` changed - the model has no pole): `main:near` and `main:far` stood 9.0 m from the south highway's centre
+  line, their heads 7 m right of the lane's middle, over the verge; at 5.6 m (10 cm off the asphalt) the 3.75 m mast arm
+  reaches the lane's middle. `west:near` is new (the near way's head stood on the corner pole, 14 m past its stop
+  line): the coast road's south verge, 19 m before the mouth, 5.6 m out. `west:far` stays at 5.95 m (a ramp's deck).
+- **The heath and the race track's access road** (`engine/heath.h kAccess`, `heath_region.glsl kHeathAccess`): the
+  heath was kept off the road's line of before the junctions round. The shader cannot read a file, so the line is
+  still numbers in the two twins - home.track's five `access` points - but the test `[heath][track]` now holds them
+  against the file, as it holds the lap's 33 points: the road moves, the test says so.
+- **The runway's long lines to 2.5 km** (`tools/paint/paint_lib.py`: every `p_*` takes `range=<m>`;
+  `make_airfield.py mark(.., far=RWY_FAR)`): the two edge lines and the centre line's 22 dashes carry `range 2500` in
+  `airfield.paint` (by their 0.9 m they ended at 1.35 km, before the threshold bars and the numbers).
+- **A ramp's sheet comes down onto the road it joins** (`bridges.cpp place_bridges`): a sheet lies 5 cm over the ground's road, and
+  where it ended on the south highway's first metres that was a step with a shadow across the lanes. Over its last 8 m
+  it comes down to 1 cm, as a deck's overrun does. `VIBE_SHEET_LIP=1`: as before. Seen (`roadfix_after_3.png`): no step
+  across the lanes; the sheet's outer corner still stands out over the verge where the sheet is wider than the road
+  under it (a dark edge 2 m long) - open.
+- **Not checked in the game**: somebody standing on the footway (the floor is unit-tested, the picture shows the paving
+  and no grass through it: `roadfix_after_2.png`); a car's wheel at the kerb; the runway's lines from 1.4 - 2.5 km (the
+  picture taken, `roadfix_after_6.png`, is from too far: the airfield is its far stand-in there).
+- **Not done**: the wavy lane lines on the coast road by the shopping centre's west mouth (the field's 4 m cells under
+  two junction records and a ramp's merge - not cheap); no NPC route uses the footway yet (the traffic session's);
+  the placed cars and the kerb (above).

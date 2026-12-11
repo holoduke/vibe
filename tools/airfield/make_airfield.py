@@ -239,10 +239,12 @@ def paving(g, x0, y0, x1, y1, step=20.0, uvscale=None):
         else: quad(g, (xe, y0, lv(xe) - 0.3), (xe, y1, lv(xe) - 0.3), (xe, y1, lv(xe) + PAVE), (xe, y0, lv(xe) + PAVE))
 
 
-def mark(g, x0, y0, x1, y1, lift=0.012):
-    """Paint: a rectangle on the paving (in a paint colour: a stripe of airfield.paint; else triangles)."""
+def mark(g, x0, y0, x1, y1, lift=0.012, far=None):
+    """Paint: a rectangle on the paving (in a paint colour: a stripe of airfield.paint; else triangles). far: the
+    metres it is drawn to (paint's `range`; None: by its width - 0.9 m is 1.35 km)."""
     if g in PAINT_COLOUR:
-        p_rect(x0, -y1, x1, -y0, 0.0, PAINT_COLOUR[g], yfun=lambda x, z: lv(x) + PAVE, knees=(-200.0,))
+        if far is None: p_rect(x0, -y1, x1, -y0, 0.0, PAINT_COLOUR[g], yfun=lambda x, z: lv(x) + PAVE, knees=(-200.0,))
+        else: p_rect(x0, -y1, x1, -y0, 0.0, PAINT_COLOUR[g], yfun=lambda x, z: lv(x) + PAVE, knees=(-200.0,), range=far)
         return
     nx = max(1, int(math.ceil((x1 - x0) / 40.0)))
     for i in range(nx):
@@ -269,6 +271,9 @@ def pad(x0, y0, x1, y1):
         PADS.append((x0, y0, x1, y1, lv(x0) + PAVE, lv(x1) + PAVE))
 
 
+RWY_FAR = 2500.0        # m: the draw range of the runway's edge and centre lines (engine/paint.h `range`)
+
+
 def runway():
     y0, y1 = RWY_Y - RWY_HW, RWY_Y + RWY_HW
     paving(CONC, RWY_X0 - BLAST, y0, RWY_X1 + BLAST, y1, step=15.0)
@@ -286,11 +291,13 @@ def runway():
             a = RNG.uniform(xa, xb); L = RNG.uniform(12.0, 60.0); y = RWY_Y + RNG.uniform(-5.0, 5.0); w = RNG.uniform(0.25, 0.7)
             mark('a_rubber', a, y - w * 0.5, min(a + L, xb + 30.0), y + w * 0.5, lift=0.007)
     # edge lines (0.9 m), centre line (30 m of paint, 20 m gap, 0.9 m)
+    # (RWY_FAR: the runway's long lines are what an approach reads it by - drawn to 2.5 km, the near range's end; by their
+    #  width alone they ended at 1.35 km while the threshold bars and the numbers went on. 2026-12-11)
     for ye in (y0 + 0.6, y1 - 1.5):
-        mark(PAINT_W, RWY_X0, ye, RWY_X1, ye + 0.9)
+        mark(PAINT_W, RWY_X0, ye, RWY_X1, ye + 0.9, far=RWY_FAR)
     X = RWY_X0 + 60.0
     while X + 30.0 < RWY_X1 - 50.0:
-        mark(PAINT_W, X, RWY_Y - 0.45, X + 30.0, RWY_Y + 0.45); X += 50.0
+        mark(PAINT_W, X, RWY_Y - 0.45, X + 30.0, RWY_Y + 0.45, far=RWY_FAR); X += 50.0
     for (thr, d) in ((RWY_X0, 1.0), (RWY_X1, -1.0)):
         # threshold: a bar across and 12 stripes (1.8 m wide, 30 m long)
         a, b = sorted((thr, thr + d * 1.8))

@@ -10,6 +10,7 @@
 
 #include "engine/vk_engine.h"
 #include "engine/vk_engine/internal.h"
+#include "engine/road_walk.h"
 #include "anim/character_animator.h"
 #include "engine/vk_engine/state/multiplayer.h"
 #include "engine/vk_engine/state/people.h"
@@ -346,6 +347,7 @@ void VulkanEngine::destroy_player_body() {
 float VulkanEngine::anim_ground_height(float x, float z, float feet_y) const {
     float g = sample_terrain_height(x, z);
     if (const float sp = sloped_pad_top(drive_pads_, x, z); sp > g && sp < feet_y + 0.6f) g = sp;      // (a paved ramp: internal.h)
+    if (float wh = 0.0f; road_walk_floor().at(x, z, wh) && wh > g && wh < feet_y + 0.6f) g = wh;       // (a road's pavement: road_walk.h Floor)
     for (const collision::AABB& a : near_static_) {
         if (x < a.min.x || x > a.max.x || z < a.min.z || z > a.max.z) continue;
         if (a.max.y > feet_y + 0.6f) continue;               // above the knees: a wall, not a floor

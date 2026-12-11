@@ -68,11 +68,19 @@ constexpr float kRace[kRaceN][2] = {
     { 1040.0f, 2340.0f }, { 1052.0f, 2375.0f }, { 1044.0f, 2412.0f }, { 1022.0f, 2445.0f }, { 1028.0f, 2486.0f }, { 1062.0f, 2516.0f },
     { 1108.0f, 2520.0f }, { 1150.0f, 2498.0f }, { 1180.0f, 2465.0f }, { 1215.0f, 2440.0f }, { 1252.0f, 2420.0f }, { 1284.0f, 2406.0f },
     { 1316.0f, 2398.0f }, { 1338.0f, 2392.0f }, { 1350.0f, 2370.0f } };
+// The access road's line: the `access` points of assets/world/home.track, in the file's order (from the south highway to
+// the pit lane). NOT typed twice by hand and left: the test `[heath]` holds these against the file - the road moved in the
+// junctions round of 2026-12-11 and the heath was still kept off its old line (1346, 2258) - (1556, 2262).
+// heath_region.glsl kHeathAccess: the same numbers.
+constexpr int kAccessN = 5;
+constexpr float kAccess[kAccessN][2] = { { 1556.0f, 2262.0f }, { 1500.0f, 2281.0f }, { 1450.0f, 2268.0f }, { 1400.0f, 2258.0f }, { 1352.0f, 2258.0f } };
 inline float race_clear(float x, float z) {
     float d = 1e9f;
     for (int i = 0; i < kRaceN; ++i) { const int j = (i + 1) % kRaceN; d = std::fmin(d, seg(x, z, kRace[i][0], kRace[i][1], kRace[j][0], kRace[j][1])); }
     float k = smoothstep(21.0f, 32.0f, d);
-    k *= smoothstep(14.0f, 24.0f, seg(x, z, 1346.0f, 2258.0f, 1556.0f, 2262.0f));
+    float da = 1e9f;
+    for (int i = 0; i + 1 < kAccessN; ++i) da = std::fmin(da, seg(x, z, kAccess[i][0], kAccess[i][1], kAccess[i + 1][0], kAccess[i + 1][1]));
+    k *= smoothstep(14.0f, 24.0f, da);
     k *= smoothstep(13.0f, 24.0f, std::hypot(x - 1013.0f, z - 2286.0f));
     const float qx = std::fmax(std::fmax(1356.0f - x, x - 1440.0f), 0.0f), qz = std::fmax(std::fmax(2215.0f - z, z - 2300.0f), 0.0f);
     return k * smoothstep(12.0f, 24.0f, std::hypot(qx, qz));

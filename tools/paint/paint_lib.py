@@ -22,12 +22,14 @@ def _pt(p):
     return '%.3f %.3f %.3f' % (p[0], p[1], p[2])
 
 
-def _opts(dash=None, wear=None, order=None, any_surface=False):
+def _opts(dash=None, wear=None, order=None, any_surface=False, range=None):
+    """range: metres the item is drawn to (engine/paint.h `range R`; None: by its size - 1500 x its finest feature)."""
     s = ''
     if dash: s += ' dash %.2f %.2f' % dash
     if wear is not None: s += ' wear %.2f' % wear
     if order is not None: s += ' order %d' % order
     if any_surface: s += ' surface any'
+    if range is not None: s += ' range %.0f' % range
     return s
 
 

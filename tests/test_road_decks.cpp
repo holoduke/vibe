@@ -374,3 +374,51 @@ TEST_CASE("a side road's pavements go round its mouth's corners and drop at the 
         CHECK(dropped_to <= 9.5f + road_walk::kCrossU + 0.5f * road_walk::kDropLen + 0.01f);
     }
 }
+
+// THE PAVEMENTS' FLOOR (road_walk::Floor): what is drawn is what is stood on - the footway's top over every point of
+// it, its fall along a climbing road and its dropped kerb followed, nothing on the asphalt or behind the paving.
+TEST_CASE("a pavement is a floor: its top where it lies, nothing beside it", "[roads][walk]") {
+    road_walk::Mouth M;
+    M.on = true; M.j = glm::vec2(0.0f); M.w = glm::vec2(0.0f, 1.0f); M.half = 3.0f; M.main_half = 5.5f; M.r = 4.0f;
+    std::vector<glm::vec2> road;
+    for (float z = 7.0f; z <= 70.0f; z += 4.0f) road.push_back(glm::vec2(0.0f, z));
+    const float walk = 2.0f;
+    auto ground = [](glm::vec2 p) { return 50.0f + 0.05f * p.y; };      // (the road climbs 5 %)
+    road_walk::Floor F;
+    float h = 0.0f;
+    CHECK_FALSE(F.at(4.0f, 40.0f, h));                                  // (an empty floor)
+    for (const road_walk::Kerb& k : road_walk::kerbs(road, 3.0f, M)) {
+        // (as bridges.cpp lays it: the footway from the kerb `walk` outward, at the kerb's height)
+        std::vector<glm::vec3> in, out;
+        for (size_t i = 0; i < k.p.size(); ++i) {
+            const glm::vec2 t = glm::normalize(k.p[std::min(i + 1, k.p.size() - 1)] - k.p[i > 0 ? i - 1 : 0]);
+            glm::vec2 o(-t.y, t.x);
+            // (away from the asphalt: toward the middle of the corner's circle, which lies in the paving)
+            const glm::vec2 c(k.p[i].x > 0.0f ? 7.0f : -7.0f, 9.5f);
+            if (glm::distance(k.p[i] + o, c) > glm::distance(k.p[i] - o, c)) o = -o;
+            const float y = ground(k.p[i]) + road_walk::kKerbH + (road_walk::kDropH - road_walk::kKerbH) * k.drop[i];
+            const glm::vec2 q = k.p[i] + o * walk;
+            in.push_back(glm::vec3(k.p[i].x, y, k.p[i].y)); out.push_back(glm::vec3(q.x, y, q.y));
+        }
+        for (size_t i = 0; i + 1 < in.size(); ++i) F.add_quad(in[i], in[i + 1], out[i + 1], out[i]);
+    }
+    // on the footway either side, well up the road: the kerb's height over the road there
+    for (float z = 20.0f; z <= 60.0f; z += 0.7f)
+        for (float sx : { -1.0f, 1.0f })
+            for (float o : { 2.85f, 3.6f, 4.75f }) {
+                INFO("at " << sx * o << ", " << z);
+                REQUIRE(F.at(sx * o, z, h));
+                CHECK(h == Catch::Approx(50.0f + 0.05f * z + road_walk::kKerbH).margin(0.01f));
+            }
+    // at the crossing (9.5 + kCrossU up the road): dropped to 2 cm
+    REQUIRE(F.at(3.5f, 9.5f + road_walk::kCrossU, h));
+    CHECK(h == Catch::Approx(50.0f + 0.05f * (9.5f + road_walk::kCrossU) + road_walk::kDropH).margin(0.01f));
+    // not on the asphalt, not behind the paving, not past the road's end, not far away
+    CHECK_FALSE(F.at(0.0f, 40.0f, h));
+    CHECK_FALSE(F.at(2.5f, 40.0f, h));
+    CHECK_FALSE(F.at(5.1f, 40.0f, h));
+    CHECK_FALSE(F.at(3.5f, 71.0f, h));
+    CHECK_FALSE(F.at(500.0f, 40.0f, h));
+    // round the mouth's corner and along the main road's edge
+    CHECK(F.at(3.0f + 4.0f + 3.0f, 5.5f + 1.0f, h));
+}

@@ -2877,8 +2877,8 @@ plant tree 104.264 -4.787 179.476 5.015 out
 plant tree 83.838 -3.412 158.112 5.075 out
 mark signal 104.94 -14.06 280.32 3.1067 main:corner_near
 mark signal 105.53 -14.06 297.11 -0.0349 main:corner_far
-mark signal 123.71 -14.70 306.65 -0.0349 main:far
-mark signal 104.38 -12.60 269.36 -3.1341 main:near
+mark signal 120.32 -14.56 306.93 -0.0349 main:far
+mark signal 107.78 -12.47 269.38 -3.1341 main:near
 mark crossing 113.37 -12.53 271.93 -1.5686 10.40 3.00 main:north refuge
 mark signal 119.48 -12.53 269.96 -1.5686 main:north:walk
 mark signal 107.28 -12.52 269.89 1.5729 main:north:walk
@@ -2898,6 +2898,7 @@ plant tree -88.961 -0.804 -51.380 6.507 out
 mark signal -99.13 -2.49 -189.92 1.2965 west:corner_near
 mark signal -87.57 -1.65 -193.14 -1.8451 west:corner_far
 mark signal -79.02 -0.70 -210.29 -1.8451 west:far
+mark signal -112.44 -3.31 -188.88 1.3180 west:near
 mark crossing -322.51 -15.36 -152.33 -0.1992 16.60 3.00 coast:busstop refuge
 mark stopline -319.71 -15.35 -155.70 -1.7685 5.10 coast:busstop
 mark stopline -325.29 -15.50 -148.96 1.3701 5.10 coast:busstop

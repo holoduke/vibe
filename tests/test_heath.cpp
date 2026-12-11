@@ -178,6 +178,15 @@ TEST_CASE("heath: none on the race track, its run-off, the paddock or among what
     // The points heath.h carries are the file's.
     REQUIRE(int(T.pts.size()) == hh::kRaceN);
     for (int i = 0; i < hh::kRaceN; ++i) { REQUIRE(T.pts[size_t(i)].x == hh::kRace[i][0]); REQUIRE(T.pts[size_t(i)].z == hh::kRace[i][1]); }
+    // ... and the access road's (it moved on 2026-12-11 and the heath kept off its old line): the file's `access` points,
+    // and no heath on the road between them inside the heath's box
+    REQUIRE(int(T.access.size()) == hh::kAccessN);
+    for (int i = 0; i < hh::kAccessN; ++i) { REQUIRE(T.access[size_t(i)].x == hh::kAccess[i][0]); REQUIRE(T.access[size_t(i)].z == hh::kAccess[i][1]); }
+    for (int i = 0; i + 1 < hh::kAccessN; ++i)
+        for (float f = 0.0f; f <= 1.0f; f += 0.05f) {
+            const float ax = hh::mix(hh::kAccess[i][0], hh::kAccess[i + 1][0], f), az = hh::mix(hh::kAccess[i][1], hh::kAccess[i + 1][1], f);
+            for (float o : { -10.0f, 0.0f, 10.0f }) REQUIRE(hh::race_clear(ax, az + o) == 0.0f);
+        }
     auto cover = [](float x, float z) { return hh::cover(x, z, 60.0f, std::cos(0.2f), 0.2f, 20.0f); };      // (a sunny slope: the most heath there can be)
     // The lap: nothing within 16 m of the driven line (the firm dirt is 5 m either side, the shelf 7.4 m, the banks,
     // berms and run-off beyond it), anywhere along it.

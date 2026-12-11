@@ -154,6 +154,7 @@ add_executable(vibe_tests
     test_npc_obstacles.cpp
     test_npc_brain.cpp
     test_highway_jn_key.cpp
+    test_road_field_window.cpp
     test_road_bake.cpp
     test_road_clear.cpp
     test_ramp_wall.cpp
