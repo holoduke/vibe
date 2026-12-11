@@ -326,6 +326,45 @@ void VulkanEngine::pilot_fly(SpacejetFlight& f, float dt) {
     air_airframe(f, a);         // (its damage, the flaps, the gear's travel: air_combat.cpp)
     const int n = std::max(1, int(std::ceil(dt * 120.0f)));
     for (int i = 0; i < n && !f.fm.crashed; ++i) flight::step(f.fm, f.fc, a, g, dt / float(n));
+    // VIBE_TEST_PILOT_PATH=<m/s>;<h1>,<h2>,..;x,z;x,z;..: the flown aircraft is carried round the points (a closed
+    // circuit) once at each height over the sea's level, turning at most 1 rad/s; a `[path]` line says the frame each
+    // lap starts, and the run ends after the last (timing flights over the same places at several heights, 2026-12-11)
+    if (static const char* tpp = std::getenv("VIBE_TEST_PILOT_PATH"); tpp && f.pilot != 0) {      // VIBE_TEST_PILOT_PATH=<m/s>;<h1>,<h2>,..;x,z;x,z;..: the flown aircraft does the circuit once at each height; [path] lines; the run ends after the last lap
+        static float v = 120.0f, yaw = 0.0f; static std::vector<float> hs; static std::vector<glm::vec2> pts;
+        static int lap = -1, wp = 0;
+        if (lap < 0) {
+            v = float(std::atof(tpp));
+            const char* c = std::strchr(tpp, ';');
+            if (c) for (const char* s = c + 1; *s && *s != ';';) { hs.push_back(float(std::atof(s))); while (*s && *s != ',' && *s != ';') ++s; if (*s == ',') ++s; }
+            for (c = c ? std::strchr(c + 1, ';') : nullptr; c; c = std::strchr(c + 1, ';')) { glm::vec2 p(0.0f); if (std::sscanf(c + 1, "%f,%f", &p.x, &p.y) == 2) pts.push_back(p); }
+            if (!hs.empty() && pts.size() >= 2) {
+                lap = 0; f.fm.pos = glm::vec3(pts[0].x, rt_.water_level + hs[0], pts[0].y); wp = 1;
+                yaw = std::atan2(pts[1].x - pts[0].x, -(pts[1].y - pts[0].y));
+                log::infof("[path] lap 0 at %.0f m starts at frame %llu", double(hs[0]), static_cast<unsigned long long>(frame_number_));
+            }
+        }
+        if (lap >= 0 && lap < int(hs.size())) {
+            glm::vec3 p = f.fm.pos;
+            const glm::vec2 d = pts[size_t(wp)] - glm::vec2(p.x, p.z);
+            if (glm::length(d) < 260.0f) {
+                if (wp == 0) {
+                    if (++lap >= int(hs.size())) { log::infof("[path] done at frame %llu", static_cast<unsigned long long>(frame_number_)); opts_.max_frames = int(frame_number_) + 3; }
+                    else log::infof("[path] lap %d at %.0f m starts at frame %llu", lap, double(hs[size_t(lap)]), static_cast<unsigned long long>(frame_number_));
+                }
+                wp = (wp + 1) % int(pts.size());
+            }
+            float turn = std::atan2(d.x, -d.y) - yaw;
+            while (turn > 3.14159265f) turn -= 6.2831853f;
+            while (turn < -3.14159265f) turn += 6.2831853f;
+            yaw += glm::clamp(turn, -1.0f * dt, 1.0f * dt);
+            const float hy = rt_.water_level + hs[size_t(std::min(lap, int(hs.size()) - 1))];
+            const float vy = glm::clamp((hy - p.y) * 0.5f, -80.0f, 80.0f);
+            const glm::vec3 vel(std::sin(yaw) * v, vy, -std::cos(yaw) * v);
+            f.fm.pos = p + vel * dt; f.fm.vel = vel; f.fm.fwd = glm::normalize(vel);
+            f.fm.up = glm::normalize(glm::cross(glm::cross(f.fm.fwd, glm::vec3(0.0f, 1.0f, 0.0f)), f.fm.fwd));
+            f.fm.on_ground = false; f.fm.crashed = false;
+        }
+    }
     // what stands in the way: the world's boxes (buildings, the castle, the airfield's structures)
     if (!f.fm.crashed && glm::length(f.fm.vel) > 12.0f) {
         auto inside = [&](const collision::AABB& b) {
