@@ -136,6 +136,7 @@ add_executable(vibe_tests
     test_ground_cover.cpp
     test_bake_octaves.cpp
     test_place_package.cpp
+    test_paint.cpp
     test_place_index.cpp
     test_place_index_stale.cpp
     test_place_frame.cpp

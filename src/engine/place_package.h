@@ -36,6 +36,10 @@
 //                                [ssdm <m>] screen-space displacement given outright, in metres (Material::relief)
 //   roads <file>                 its roads into the road network (engine/place_roads.h: an access road as a centre
 //                                line and a width class), built with the other roads at start-up
+//   navmesh <file>               the navmesh people walk on (src/nav/nav_file.h), baked in the place's frame
+//   paint <file>                 its painted markings (engine/paint.h, `vibe-paint 1`): lines, zebras, arrows, numbers,
+//                                hatched areas, projected onto its surfaces by vk_engine/render/paint.cpp. While a package
+//                                has none, markings it models as meshes are drawn as they are.
 //   nav <file> | tex <file>      further content, named for the systems that will read it (kept; not read yet)
 //
 // FORMAT 2 (2026-12-09): A PLACE IN SEVERAL DETAIL LEVELS, STREAMED (vk_engine/places/package_stream.cpp). A package
@@ -174,7 +178,7 @@ struct Package {
     std::string places;                     // its level-file block(s): a file of the package
     std::vector<std::string> models, cols;
     std::vector<Material> materials;
-    std::vector<std::pair<std::string, std::string>> other;     // (kind, file): nav, roads, tex
+    std::vector<std::pair<std::string, std::string>> other;     // (kind, file): nav, navmesh, paint, roads, tex
     // format 2: the streamed form (boxes[0] is `plot`: the game takes it from the place's outline)
     std::vector<Box> boxes{ Box{ "plot" } };
     std::vector<Stream> streams;

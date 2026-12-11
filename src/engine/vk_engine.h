@@ -54,6 +54,7 @@ namespace vibe::npc { class World; struct View; struct Obstacle; class VehicleSp
 namespace vibe::game::story { struct Place; }    // (game/story_seq.h)
 namespace vibe::anim { struct AnimationSet; class CharacterAnimator; struct CharacterAnimationInput; struct AnimTuning; struct WeaponDef; struct SeatExtras; }
 namespace vibe::anim::limb { struct World; }
+namespace vibe::paint { struct Item; }          // (engine/paint.h)
 
 #include "engine/object_field.h"
 #include <functional>
@@ -3997,6 +3998,16 @@ private:
     void gpu_decals_shift(glm::dvec2 s);               // the chart moved by s (globe_shift_history)
     void gpu_decals_render(VkCommandBuffer cmd);       // after the world pass, before the deferred lighting (frame.cpp)
     void destroy_gpu_decals();
+    // PAINTED MARKINGS (render/paint.cpp; state/paint.h; the file and the bake: engine/paint.h; shaders/paint.*): the
+    // places' `paint` files, assets/world/home.paint and the markings code lays (stop lines), as boxes projected onto
+    // the G-buffer after the decals. VIBE_NO_PAINT=1: none; VIBE_LOG_PAINT=1: sources, boxes drawn.
+    struct PaintState;
+    PaintState* marks_paint_ = nullptr;
+    struct PkgPaint { std::string id, root, file; glm::mat4 X{1.0f}; };
+    void pkg_paint_list(std::vector<PkgPaint>& out) const;      // (package_stream.cpp) the packages whose sidecar is in, with a paint file
+    void paint_code_set(const std::string& name, const std::vector<paint::Item>& items);      // markings laid by code, home coordinates (replaces that name's)
+    void paint_render(VkCommandBuffer cmd);            // after gpu_decals_render, before the deferred lighting (frame.cpp)
+    void destroy_paint();
     void init_post_fx();
     void destroy_post_fx();
     void post_fx_settings_env();                       // VIBE_PFX_<KEY> overrides + clamps (load_settings)

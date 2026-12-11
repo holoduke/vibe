@@ -365,6 +365,7 @@ add_library(vibe_core STATIC
     src/engine/world_places.cpp
     src/engine/resource.cpp
     src/engine/place_package.cpp
+    src/engine/paint.cpp
     src/engine/place_fetch.cpp
     src/engine/race_track.cpp
     src/engine/track_dress.cpp
@@ -717,6 +718,7 @@ add_library(vibe_engine STATIC
     src/engine/vk_engine/render/cluster_draw.cpp
     src/engine/vk_engine/render/mesh_part_cull.cpp
     src/engine/vk_engine/render/gpu_decals.cpp
+    src/engine/vk_engine/render/paint.cpp
     src/engine/vk_engine/core/prim_stats.cpp
     src/engine/vk_engine/render/part_impostor.cpp
     src/engine/vk_engine/places/objects.cpp

@@ -1144,6 +1144,9 @@ void VulkanEngine::record_lighting_and_upscale(FrameData& frame) {
     // before anything lights or reads the G-buffer.
     { CPU_SCOPE("+rec-decals"); gpu_decals_render(frame.command_buffer); }
     prof_mark(frame.command_buffer, "gpu_decals");
+    // ---------- Pass 1c2: painted markings into the G-buffer (render/paint.cpp): after the decals, before the lighting ----------
+    { CPU_SCOPE("+rec-paint"); paint_render(frame.command_buffer); }
+    prof_mark(frame.command_buffer, "paint");
 
     // ---------- Pass 1d: Deferred lighting (Phase 3 of migration) ----------
     // Reads gbuffer0/1 + depth + sun_shadow and writes lit colour to

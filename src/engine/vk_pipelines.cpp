@@ -256,6 +256,7 @@ VkPipeline build_graphics_pipeline(VkDevice device, const GraphicsPipelineConfig
         blend.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
                                VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
     }
+    if (!cfg.blend_states.empty() && cfg.blend_states.size() == blends.size()) blends = cfg.blend_states;      // (a pass that says each attachment's blend itself)
 
     VkPipelineColorBlendStateCreateInfo cb{
         .sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,

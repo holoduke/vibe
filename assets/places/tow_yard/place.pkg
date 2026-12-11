@@ -14,7 +14,6 @@ level near draw main:* cars
 parked take 1.0 1.0 with main
 col tow_yard.col
 material gravel 33 1.10 1.04 0.94 tile 2.2
-material white -1 0.88 0.88 0.85
 material steel -2 0.55 0.57 0.58
 material post -2 0.42 0.43 0.45
 material plinth 24 0.80 0.80 0.78 tile 2.0
@@ -23,3 +22,5 @@ material sign_b -1 0.04 0.12 0.36
 material letters -1 0.92 0.92 0.90
 # The navmesh people walk on (vibe_navbake, src/nav/nav_file.h): baked from the colliders above, in the place's frame.
 navmesh tow_yard.navtiles
+# Its painted markings (engine/paint.h; written by make_towyard.pl): bay lines and numbers, the truck's box, the gate's hatching.
+paint tow_yard.paint

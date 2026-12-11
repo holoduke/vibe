@@ -30,6 +30,7 @@
 #include "npc/crossing.h"
 #include "engine/place_marks.h"
 #include "engine/place_package.h"
+#include "engine/paint.h"
 #include "engine/world_places.h"
 #include "npc/vehicle_space.h"
 
@@ -281,6 +282,19 @@ void VulkanEngine::signals_setup() {
     struct In { glm::vec2 stop, f; float lane, verge; int group; };
     std::vector<CastleMeshGpu> proto, lamp[3], line;
     load("assets/signal/stopline.mesh", line);
+    // THE STOP LINES ARE PAINT (2026-12-11, engine/paint.h): a stripe 0.45 m deep across the lane, laid with the lights and
+    // projected onto the road by render/paint.cpp; the old 1 m model stretched over the road only with VIBE_NO_PAINT=1.
+    const bool paint_lines = !(std::getenv("VIBE_NO_PAINT") && std::atoi(std::getenv("VIBE_NO_PAINT")) != 0);
+    std::vector<paint::Item> stop_paint;
+    auto stop_line = [&](glm::vec2 c, glm::vec3 fw, glm::vec3 rt, float w) {
+        paint::Item it;
+        it.kind = paint::Kind::kLine;
+        paint::colour_named("white", it.colour);
+        const glm::vec3 m(c.x, people_ground(c.x, c.y), c.y);
+        it.pts = { m + fw * 0.225f - rt * (0.5f * w), m + fw * 0.225f + rt * (0.5f * w) };
+        it.width = 0.45f;
+        stop_paint.push_back(it);
+    };
     load("assets/signal/signal.mesh", proto);
     load("assets/signal/lamp_r.mesh", lamp[0]);
     load("assets/signal/lamp_y.mesh", lamp[1]);
@@ -326,9 +340,11 @@ void VulkanEngine::signals_setup() {
         // the stop line: painted across the lane (the model is 1 m wide)
         {
             const float w = in.lane * 2.0f - 0.3f;
+            if (paint_lines) stop_line(lane_c, fw, rt, w); else {
             const glm::vec3 lp(lane_c.x, people_ground(lane_c.x, lane_c.y) + 0.03f, lane_c.y);
             const glm::mat4 L(glm::vec4(rt * w, 0.0f), glm::vec4(0.0f, 1.0f, 0.0f, 0.0f), glm::vec4(-fw, 0.0f), glm::vec4(lp, 1.0f));
             for (CastleMeshGpu g : line) { g.xf = g.xf_prev = L; g.bmin = lp - glm::vec3(3.0f, 0.5f, 3.0f); g.bmax = lp + glm::vec3(3.0f, 0.5f, 3.0f); sig_dress_.push_back(g); }
+            }
         }
         for (int k = 0; k < 3; ++k) sig_lamp_.push_back(place(lamp[k]));      // (per light: red, amber, green)
         world_.aabbs.push_back({ s.foot - glm::vec3(0.16f, 0.0f, 0.16f), s.foot + glm::vec3(0.16f, 6.2f, 0.16f) });      // (the pole is solid)
@@ -518,9 +534,11 @@ void VulkanEngine::signals_setup() {
                 sig_pole_.push_back(place(proto));
                 if (!p.side) {      // (the stop line on the public road: painted across its lane)
                     const glm::vec2 lc = geo[a].lane_c;
+                    if (paint_lines) stop_line(lc, fw, rt, 3.5f); else {
                     const glm::vec3 lp(lc.x, people_ground(lc.x, lc.y) + 0.03f, lc.y);
                     const glm::mat4 L(glm::vec4(rt * 3.5f, 0.0f), glm::vec4(0.0f, 1.0f, 0.0f, 0.0f), glm::vec4(-fw, 0.0f), glm::vec4(lp, 1.0f));
                     for (CastleMeshGpu g : line) { g.xf = g.xf_prev = L; g.bmin = lp - glm::vec3(3.0f, 0.5f, 3.0f); g.bmax = lp + glm::vec3(3.0f, 0.5f, 3.0f); sig_dress_.push_back(g); }
+                    }
                 }
                 for (int k = 0; k < 3; ++k) sig_lamp_.push_back(place(lamp[k]));
                 world_.aabbs.push_back({ s.foot - glm::vec3(0.16f, 0.0f, 0.16f), s.foot + glm::vec3(0.16f, 6.2f, 0.16f) });
@@ -582,6 +600,7 @@ void VulkanEngine::signals_setup() {
             pd.lamp = sig_lamp_.size(); sig_lamp_.push_back(place(ped_lamp[0])); sig_lamp_.push_back(place(ped_lamp[1]));
         }
     }
+    if (!stop_paint.empty()) { paint_code_set("signals", stop_paint); log::infof("[signals] %zu stop lines painted", stop_paint.size()); }
 }
 
 // (npc_tick, before the space is filled) the step the centre runs by. VIBE_NPC_FAST (tests): the world runs

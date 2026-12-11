@@ -1635,6 +1635,21 @@ void VulkanEngine::pkg_nav_list(std::vector<PkgNav>& out, bool probes) const {
     }
 }
 
+// THE PACKAGES AS THE PAINT SEES THEM (2026-12-11; render/paint.cpp, engine/paint.h): every package whose sidecar is in
+// and whose manifest names its painted markings (`paint <file>`) - its folder, the file, its frame in the chart.
+void VulkanEngine::pkg_paint_list(std::vector<PkgPaint>& out) const {
+    out.clear();
+    if (!pkgs_) return;
+    for (const auto& P : pkgs_->pkgs) {
+        if (P.side != PackageStreamState::kSideIn || !P.p) continue;
+        const std::string f = P.p->file_of("paint");
+        if (f.empty()) continue;
+        PkgPaint n;
+        n.id = P.id; n.root = P.root; n.file = f; n.X = P.X;
+        out.push_back(std::move(n));
+    }
+}
+
 // THE PACKAGES' TRIANGLES IN A BOX (2026-12-10; people/talk.cpp "A CLEAR VIEW OF THE FACE"): a streamed place keeps no
 // triangles in memory once they are on the GPU, and its colliders are boxes for walking (the blender on the bar's
 // counter has none). Whoever needs the real surfaces near a point - the talk camera's sight rays - gets them from the

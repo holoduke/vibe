@@ -100,6 +100,10 @@ struct GraphicsPipelineConfig {
     // alpha left untouched.
     bool dst_alpha_add_blend = false;
 
+    // Each colour attachment's blend state as given (one per attachment; overrides the flags above when
+    // its size matches the attachments'). The painted markings (render/paint.cpp) blend three ways at once.
+    std::vector<VkPipelineColorBlendAttachmentState> blend_states;
+
     // Enables VK_DYNAMIC_STATE_DEPTH_BIAS so the caller can drive depth
     // bias per-frame via vkCmdSetDepthBias. Required for the shadow-map
     // depth-only pipeline (slope-scale + constant bias to combat acne).

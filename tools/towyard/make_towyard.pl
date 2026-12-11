@@ -13,6 +13,8 @@
 # 53.3 m, and its gate is at the east end, where the road is at that height; a drive of 14 m joins them, laid on the
 # road's own heights (@ROADH: `TOURA_PROBE`-style numbers of highway::nearest along z = 2025 - measure them again when
 # the road moves).
+# PAINT (2026-12-11): the yard's markings - bay lines, bay numbers, the truck's box, the gate's hatching, an arrow in - are
+# no longer white strips of the model but tow_yard.paint (engine/paint.h), drawn as paint on whatever lies there.
 use strict;
 use warnings;
 
@@ -102,12 +104,14 @@ quad("main.gravel", [0, 1, 0], [[-$HX, $FY, -$HZ], [-$HX, -$HZ]], [[$HX, $FY, -$
 # north fence (`towtruck`: a players' car - jeep.cpp init_jeep, places/tow_yard.cpp tow_yard_truck_spot)
 my @old_bays;
 for my $i (0 .. 2) { push @old_bays, [-10.8, $FY, -8.0 + 3.2 * $i, -1.5708, 1.0]; }      # (nose west, to the fence)
+# (its bay lines: painted - tow_yard.paint below)
+my @paint;
 for my $i (0 .. 3) {
     my $z = -9.6 + 3.2 * $i;
-    quad("main.white", [0, 1, 0], [[-13.5, $FY + 0.01, $z - 0.06], [0, 0]], [[-8.2, $FY + 0.01, $z - 0.06], [1, 0]], [[-8.2, $FY + 0.01, $z + 0.06], [1, 1]], [[-13.5, $FY + 0.01, $z + 0.06], [0, 1]]);
+    push @paint, sprintf("line %.2f %.3f %.2f  %.2f %.3f %.2f  0.12 white", -13.5, $FY, $z, -8.2, $FY, $z);
 }
 my @truck = (-2.5, $FY, -9.4, 1.5708);      # (facing east, toward the gate)
-# painted bay lines along the south fence (white strips on the gravel)
+# painted bay lines along the south fence, each bay its number at its open end (read by who drives in, facing south)
 my @bays;
 for my $i (0 .. 7) {
     my $x = -11.2 + 3.2 * $i;
@@ -115,8 +119,15 @@ for my $i (0 .. 7) {
 }
 for my $i (0 .. 8) {
     my $x = -12.8 + 3.2 * $i;
-    quad("main.white", [0, 1, 0], [[$x - 0.06, $FY + 0.01, 4.4], [0, 0]], [[$x + 0.06, $FY + 0.01, 4.4], [1, 0]], [[$x + 0.06, $FY + 0.01, 10.2], [1, 1]], [[$x - 0.06, $FY + 0.01, 10.2], [0, 1]]);
+    push @paint, sprintf("line %.2f %.3f %.2f  %.2f %.3f %.2f  0.12 white", $x, $FY, 4.4, $x, $FY, 10.2);
 }
+for my $i (0 .. 7) { push @paint, sprintf("text %.2f %.3f %.2f  3.14159 1.1 white \"%d\"", -11.2 + 3.2 * $i, $FY, 5.4, $i + 1); }
+# the recovery truck's place: a yellow box with TOW in it; the gate's way in kept clear (yellow hatching) and an arrow in
+my ($TX, $TZ) = (-2.5, -9.4);
+push @paint, sprintf("polyline 0.12 yellow n 5  %.2f %.3f %.2f  %.2f %.3f %.2f  %.2f %.3f %.2f  %.2f %.3f %.2f  %.2f %.3f %.2f", $TX - 3.6, $FY, $TZ - 1.6, $TX + 3.6, $FY, $TZ - 1.6, $TX + 3.6, $FY, $TZ + 1.6, $TX - 3.6, $FY, $TZ + 1.6, $TX - 3.6, $FY, $TZ - 1.6);
+push @paint, sprintf("text %.2f %.3f %.2f  1.5708 1.2 yellow \"TOW\"", $TX - 2.6, $FY, $TZ);
+push @paint, sprintf("hatch 0.25 0.9 45 yellow wear 0.3 n 4  %.2f %.3f %.2f  %.2f %.3f %.2f  %.2f %.3f %.2f  %.2f %.3f %.2f", $GATE0 + 0.5, $FY, -$HZ + 0.4, $GATE1 - 0.5, $FY, -$HZ + 0.4, $GATE1 - 0.5, $FY, -$HZ + 2.6, $GATE0 + 0.5, $FY, -$HZ + 2.6);
+push @paint, sprintf("arrow %.2f %.3f %.2f  3.14159 ahead 3.0 white", 0.5 * ($GATE0 + $GATE1), $FY, -$HZ + 5.0);
 
 # ---- the fence: posts every 3 m, a top and a bottom rail, bars every 0.3 m; an opening for the gate
 sub fence_run {
@@ -233,5 +244,11 @@ print $s "# `towtruck x y z yaw` - where the yard's recovery truck is parked (a 
 printf $s "bay %.3f %.3f %.3f %.4f %.2f\n", @$_ for @old_bays;
 printf $s "towtruck %.3f %.3f %.3f %.5f\n", @truck;
 close $s;
+# ---- the painted markings (2026-12-11; engine/paint.h, `vibe-paint 1`): the package's `paint` line names them
+open my $pf, '>', "$dir/tow_yard.paint" or die "cannot write $dir/tow_yard.paint: $!";
+print $pf "vibe-paint 1\nwear_seed 1524\n";
+print $pf "# the tow yard's markings, in the place's frame (from its `at`, as tow_yard.col). Written by tools/towyard/make_towyard.pl.\n";
+print $pf "$_\n" for @paint;
+close $pf;
 my $t = 0; $t += scalar(@$_) / 3 for values %groups;
-print "wrote $dir/tow_yard.mesh ($t triangles in ", scalar(keys %groups), " groups) and $dir/tow_yard.col (", scalar(@col), " colliders, ", scalar(@bays), " bays)\n";
+print "wrote $dir/tow_yard.mesh ($t triangles in ", scalar(keys %groups), " groups), $dir/tow_yard.col (", scalar(@col), " colliders, ", scalar(@bays), " bays) and $dir/tow_yard.paint (", scalar(@paint), " items)\n";
