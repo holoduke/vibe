@@ -12233,6 +12233,62 @@ stay (a detail mesh would cost every TileCache rebuild). The fight's movement (`
 the ground's height every step already and keeps level on a floor; the drawn feet put him on the floor's top. The
 site graph's walks (no mesh, no answer) go from node to node at the file's heights, a few metres apart, as before.
 
+## Turning corners: a walker's way as a curve, and WalkAhead (2026-12-11, agent "turns")
+
+The owner: "people ... when they make a turn it looks very robotic". **Why it was**: a walker went straight at the next
+corner of his way (a navmesh path's string-pulled corner, a site graph's node), "arrived" within 0.4 - 0.5 m, and then
+swung toward the next at up to 3 rad/s from the first step, his speed dropping to a tenth while the heading was off: a
+stop-turn-go at every node, a pivot at every corner, a dead stop while a new path was asked for.
+
+**Now** (`npc/walk_path.h` - numbers only; `npc_people.cpp` `plan_walk` / `follow_plan` / `pass_mark` / `publish_ahead`):
+- *The plan.* When a Go* task starts, its corners - and those of every GoPoint after it - are made ONE curve from where he
+  stands: each corner an arc with a tangent length of 0.9 s of his pace (0.5 - 2.5 m, at most half of either leg), so a
+  gentle bend is wide and a right angle has ~1.2 m of radius. A navmesh corner is the inside of its bend: the arc is moved
+  out along the bisector until it passes through the corner; a graph node lies in the open: out by half. Every arc is
+  checked with `NavQuery::raycast_walkable` (a site without a mesh: the mesh's "yes"); refused, it is moved out less, made
+  smaller, and at last the corner is taken sharp (at 0.35 m/s).
+- *Speed along it*: on an arc no more than sqrt(1.0 m/s2 x r) and 1.8 rad/s x r; then braked into it at 0.6 m/s2 and
+  back up at 0.8 - he slows BEFORE the bend, not in it. A way that ends at a seat, a spot or a car door runs down to 0.
+- *Following*: his place projected on the curve (never backward), the steering point `lookahead(v)` (0.4 + 0.5 v m) ahead
+  on it, the planned speed as a cap; avoidance (`steer_clear`, `crowd_avoid`) and `keep_apart` act on top as before. The
+  marks (graph nodes, navmesh corners, GoPoint ends) are passed as he goes by them (0.25 m before the arc's middle) - the
+  tasks and `at_node` / `nav_i` move on as before; only the last one is "arrived" (0.1 m for a stop). Held up - not half a
+  metre on along it in 4 s: a new navmesh path, or (graph) the next mark - as before. WITH A CAR WITHIN 2.5 M he steers at
+  the next corner instead of the point ahead (`car_on`): a point a metre ahead beside a car that waits for him pulled him
+  back into `steer_clear`'s push, and he edged round it at a crawl while it waited - the site's cars stood for half an hour
+  (tests "every car that pulls in drives out again", "commuters go round a hole" caught it).
+- *Heading*: `walkpath::steer_yaw` for EVERY walker (`walk_toward`, the crowd's too): at most `kTurnWalk` 2.0 rad/s
+  (running 3.0), its rate changed by at most 7 rad/s2 (10 running), slowed in time not to swing past.
+- *No snapping*: no stop at nodes (one curve through them); a new navmesh path (`t.step` 0 -> 1) lets a walker run out
+  his step instead of standing at once; seat approaches end on the curve, and the stop's facing is published (below).
+- A plan not followed in a step (sitting, the crowd took him, a fight ...) is dropped (`step_person_at`).
+- Also: `turn_to` (turning where he stands) leaves its rate in `yaw_rate`, and the brain keeps such a person at least at
+  medium detail until he is round (`person_need`) - before, one could be left half way round for seconds. STEPPING ASIDE
+  for a vehicle turns at the walkers' rate instead of snapping. `VIBE_OLD_TURNS=1`: corners, heading and stepping aside
+  as before (to compare).
+
+**The head leads the turn** (`npc_world.cpp`, the life layer's look target): somebody on his plan whose sample 1 s ahead
+lies more than 0.3 rad off his facing looks at that point (eye height 1.45 m, look_weight 4, look_id 40) - over a glance
+at the player or a car (< 2), not over a guard's watch or a talk. The gaze's own spring turns the head in ~0.5 s, so it
+leads the body's turn by about half a second.
+
+**WalkAhead for the animation** (`npc/walk_ahead.h` - read its header comment):
+`struct WalkAhead { uint8_t n; float t[6]; glm::vec2 pos[6]; glm::vec2 dir[6]; float speed[6]; };` - samples at
+0.2, 0.4, 0.6, 0.8, 1.0, 1.4 s after the walker's last step (world x/z; dir the path's tangent = intended facing; speed the
+planned speed), and `WalkStop { stop, pos, dir, in, step }` - where the way ends and the facing he turns to there (a
+seat's or a spot's yaw), in how many seconds. Read with
+`bool npc::World::walk_ahead(uint16_t view_id, WalkAhead&, WalkStop* = nullptr, float* lag = nullptr) const`
+(`lag`: how far `views()` of this frame is behind the samples' t = 0). Per walker a seqlock slot (atomic words): any
+thread, no lock, never torn (test). Written once per step of each walker (near ones every 0.1 s); n == 0: no plan now.
+**Host only**: the NPC world steps on the authority; a client's replica returns false, nothing goes over the wire
+(no protocol change).
+
+**Cost** (`[nav]` log line with `VIBE_LOG_NAV=1`: "ways as curves N planned, X us a step"): see the measured line below.
+**Tests**: `tests/test_walk_path.cpp` `[walkpath]` (arc on the walkable area incl. a corridor too narrow for the wide arc;
+slower before a right angle, back to pace, stop at the end; heading rate and its change bounded, follower on the curve;
+samples monotonic and on the way, stop pose; the slot under a racing writer) and `test_npc.cpp` "walkers on their
+planned way turn at a bounded rate" (a whole site for 6 minutes).
+
 ## Leftovers: the bartender's brows and smile, long sleeves, out of a high cab, a talker's elbow, the keeper's wrists (2026-12-10, agent "left")
 Five open items of the MetaHuman / animation rounds. Cook-side changes work on a COPY of the cooked people
 (`mh_raw/_cooked/people_mh_left`, tiles `_tiles_left`); `assets/people_mh` of the repo is not changed by this round.

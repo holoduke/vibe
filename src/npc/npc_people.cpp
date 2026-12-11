@@ -646,36 +646,44 @@ void World::Impl::keep_apart(Agent& a) {
         }
 }
 
-void World::Impl::walk_toward(Agent& a, glm::vec3 target, float dt, bool& arrived, float near_, float run) {
+void World::Impl::walk_toward(Agent& a, glm::vec3 target, float dt, bool& arrived, float near_, float run, float v_plan) {
     dt = std::min(dt, 0.2f);               // (how it turns is written for short steps: somebody who rested and sets off within a second's step - THE BRAIN)
     const glm::vec2 d(target.x - a.pos.x, target.z - a.pos.z);
-    const float dist = glm::length(d);
-    const bool stop_there = near_ < 0.2f;
-    if (dist <= near_) { arrived = true; a.stall_t = 0.0f; a.stall_d = 1e9f; if (stop_there) { a.walk_v = 0.0f; a.speed = 0.0f; } return; }
+    const float dist = std::max(glm::length(d), 1e-4f);
+    const bool along = near_ < 0.0f;       // (following his planned way: the target is a point ahead on it, never reached)
+    const bool stop_there = !along && near_ < 0.2f;
+    if (!along && dist <= near_) { arrived = true; a.stall_t = 0.0f; a.stall_d = 1e9f; if (stop_there) { a.walk_v = 0.0f; a.speed = 0.0f; a.yaw_rate = 0.0f; } return; }
     arrived = false;
     // (A place it cannot get to - somebody stands on it, a car is parked over it: after four
-    //  seconds without coming nearer, this is as near as it gets.)
-    if (dist < a.stall_d - 0.03f) { a.stall_d = dist; a.stall_t = 0.0f; }
+    //  seconds without coming nearer, this is as near as it gets. Along a plan follow_plan watches the progress.)
+    if (along) { a.stall_t = 0.0f; a.stall_d = 1e9f; }
+    else if (dist < a.stall_d - 0.03f) { a.stall_d = dist; a.stall_t = 0.0f; }
     else if ((a.stall_t += dt) > 4.0f) { arrived = true; a.stall_t = 0.0f; a.stall_d = 1e9f; a.walk_v = 0.0f; a.speed = 0.0f; return; }
     glm::vec2 want = steer_clear(a, d / dist, !a.crowd);
     float v_cap = 1e9f;
+    const float pace = std::min(run > 0.0f ? run : kWalk * kPace[a.look % 8], v_plan);
     if (a.crowd && dist > 0.45f) {                         // (one of the crowd: his velocity among the people round him - npc/avoid.h)
-        const float vp = run > 0.0f ? run : kWalk * kPace[a.look % 8];
+        const float vp = std::max(pace, 0.2f);
         const glm::vec2 v = crowd_avoid(a, want * vp, vp * 1.15f);
         const float lv = glm::length(v);
         if (lv > 0.05f) want = v / lv;
         v_cap = lv;
     }
+    // THE HEADING (2026-12-11): turned at a bounded rate with a bounded change of rate (walkpath::steer_yaw). Before, it swung
+    // at up to 3 rad/s from the first step of a turn and stopped turning dead at its end.
     const float err = wrap_pi(yaw_of(want) - a.yaw);
-    a.yaw = wrap_pi(a.yaw + std::clamp(err * 5.0f, -3.0f, 3.0f) * dt);
-    // (everybody has a pace of his own: npc.h kPace - the renderer plays the walk that goes with it)
-    float v = (run > 0.0f ? run : kWalk * kPace[a.look % 8]) * std::clamp(1.0f - (std::abs(err) - 0.25f) / 1.1f, 0.10f, 1.0f);
+    static const bool kOldTurns = std::getenv("VIBE_OLD_TURNS") != nullptr;      // VIBE_OLD_TURNS=1: as before 2026-12-11 (to compare)
+    if (kOldTurns) a.yaw = wrap_pi(a.yaw + std::clamp(err * 5.0f, -3.0f, 3.0f) * dt); else
+    a.yaw = walkpath::steer_yaw(a.yaw, a.yaw_rate, yaw_of(want), dt, run > 0.0f ? kTurnRun : kTurnWalk, run > 0.0f ? 10.0f : 7.0f);
+    // (everybody has a pace of his own: npc.h kPace - the renderer plays the walk that goes with it. On a plan no faster than
+    //  it says: slower into a bend, down to a stop)
+    float v = pace * std::clamp(1.0f - (std::abs(err) - 0.25f) / 1.1f, 0.10f, 1.0f);
     if (stop_there) v = std::min(v, 0.22f + dist * 1.7f);
     v = std::min(v, v_cap + 0.05f);
     a.walk_v += std::clamp(v - a.walk_v, -3.0f * dt, (run > 0.0f ? 5.0f : 2.2f) * dt);
     // (the last steps: straight to the place - it need not circle it)
-    const glm::vec2 dir = dist < 0.45f ? d / dist : glm::vec2(std::sin(a.yaw), -std::cos(a.yaw));
-    float stepd = std::min(a.walk_v * dt, dist);
+    const glm::vec2 dir = (!along && dist < 0.45f) ? d / dist : glm::vec2(std::sin(a.yaw), -std::cos(a.yaw));
+    float stepd = along ? a.walk_v * dt : std::min(a.walk_v * dt, dist);
     // (A ZEBRA - npc/crossing.h: asked before the step off the kerb; not his now: he stands there, and that is no stall. On it: briskly.)
     if (crossings && run <= 0.0f) {
         const float look = std::min(std::max(stepd, 0.35f), dist);
@@ -690,7 +698,9 @@ void World::Impl::walk_toward(Agent& a, glm::vec3 target, float dt, bool& arrive
 
 bool World::Impl::turn_to(Agent& a, float yaw, float dt) {
     const float err = wrap_pi(yaw - a.yaw);
-    a.yaw = wrap_pi(a.yaw + std::clamp(err * 3.5f, -2.4f, 2.4f) * dt);
+    a.yaw_rate = std::clamp(err * 3.5f, -2.4f, 2.4f);      // (turning: the brain keeps him stepped until he is round - npc_step.cpp person_need)
+    a.yaw = wrap_pi(a.yaw + a.yaw_rate * dt);
+    if (std::abs(err) < 0.12f) a.yaw_rate = 0.0f;
     return std::abs(err) < 0.12f;
 }
 
@@ -1178,7 +1188,10 @@ void World::Impl::step_person(Agent& a, float dt) {
         if (a.aside_go > 0.0f && a.act == 0 && a.pose != Pose::Sit) {
             const float d = std::min(1.3f * dt, a.aside_go);
             a.pos.x += a.aside_dir.x * d; a.pos.z += a.aside_dir.y * d; a.aside_go -= d;
-            a.yaw = yaw_of(a.aside_dir); a.pose = Pose::Walk; a.speed = 1.3f; a.walk_v = 1.3f;
+            // (turned toward it at the walkers' rate - walkpath::steer_yaw - not swung round in one step; 2026-12-11)
+            static const bool kOldAside = std::getenv("VIBE_OLD_TURNS") != nullptr;      // VIBE_OLD_TURNS=1: as before 2026-12-11 (to compare)
+            if (kOldAside) a.yaw = yaw_of(a.aside_dir); else
+            a.yaw = walkpath::steer_yaw(a.yaw, a.yaw_rate, yaw_of(a.aside_dir), std::min(dt, 0.2f), kTurnRun, 10.0f); a.pose = Pose::Walk; a.speed = 1.3f; a.walk_v = 1.3f;
             return;
         }
         if (a.pose == Pose::Walk) { a.pose = Pose::Stand; a.speed = 0.0f; a.walk_v = 0.0f; }
@@ -1222,15 +1235,27 @@ void World::Impl::step_person(Agent& a, float dt) {
             if (a.route.empty()) { a.tasks.pop_back(); break; }      // (no way there: give it up)
             // (not standing on the graph: first to the node it is nearest)
             if (glm::distance(a.pos, nodes[size_t(a.at_node)].p) > 0.5f) a.route.push_back(a.at_node);
+            drop_plan(a);
         }
-        bool arrived = false;
-        walk_toward(a, nodes[size_t(a.route.back())].p, dt, arrived, 0.4f);
-        if (arrived) { a.at_node = a.route.back(); a.route.pop_back(); if (a.route.empty()) a.tasks.pop_back(); }
+        // (the graph's way as a curve through its nodes - npc/walk_path.h: no stop and turn at every node)
+        if (!a.wp_on) {
+            std::vector<glm::vec3> c;
+            for (size_t i = a.route.size(); i-- > 0;) c.push_back(nodes[size_t(a.route[i])].p);
+            plan_walk(a, c, 0);
+        }
+        if (!follow_plan(a, dt)) {      // (no curve to be made of it - he stands on the node: as before, straight at it)
+            bool arrived = false;
+            walk_toward(a, nodes[size_t(a.route.back())].p, dt, arrived, 0.4f);
+            if (arrived) { a.at_node = a.route.back(); a.route.pop_back(); if (a.route.empty()) a.tasks.pop_back(); }
+        }
         break; }
     case GoPoint: {
-        bool arrived = false;
-        walk_toward(a, t.p, dt, arrived, 0.1f);
-        if (arrived) a.tasks.pop_back();
+        if (!a.wp_on) plan_walk(a, {}, 0);
+        if (!follow_plan(a, dt)) {      // (no curve to be made of it: straight at it, as before)
+            bool arrived = false;
+            walk_toward(a, t.p, dt, arrived, 0.1f);
+            if (arrived) a.tasks.pop_back();
+        }
         break; }
     case Sit: {
         // Sitting down: round to the way the seat faces, then the act of sitting down (the
@@ -1373,10 +1398,19 @@ bool World::Impl::nav_walk(Agent& a, Task& t, float dt) {
         if (glm::distance(a.pos, to) < 0.5f) { a.at_node = t.a; a.tasks.pop_back(); return true; }
         a.nav_req = nav->request_path(a.pos, to, kBody);
         a.nav_pts.clear(); a.nav_i = 0; a.nav_wait = 0.0f;
+        drop_plan(a);
         t.step = 1;
     }
     if (t.step == 1) {
-        a.pose = Pose::Stand; a.speed = a.walk_v = 0.0f;
+        // (the answer takes a step or two: somebody who was walking - from one node on to the next - runs out his step
+        //  instead of stopping dead; 2026-12-11)
+        if (a.walk_v > 0.05f && a.pose == Pose::Walk) {
+            const float d = std::min(dt, 0.2f);
+            a.walk_v = std::max(0.0f, a.walk_v - 2.5f * d);
+            a.pos += glm::vec3(std::sin(a.yaw), 0.0f, -std::cos(a.yaw)) * (a.walk_v * d);
+            a.speed = a.walk_v; a.yaw_rate *= 0.5f;
+            keep_apart(a);
+        } else { a.pose = Pose::Stand; a.speed = a.walk_v = 0.0f; a.yaw_rate = 0.0f; }
         std::vector<glm::vec3> pts;
         if (!nav->path_ready(a.nav_req, pts)) {
             a.nav_wait += std::min(dt, 0.2f);                                   // (a far walker steps seldom: at least five looks)
@@ -1394,25 +1428,168 @@ bool World::Impl::nav_walk(Agent& a, Task& t, float dt) {
         a.nav_pts = std::move(pts); a.nav_i = 1; a.nav_stuck = 0.0f; a.nav_best = 1e9f;
         t.step = 2;
     }
-    // walking: corner by corner, with the walker's own steering (walk_toward: round people and cars)
-    if (a.nav_i >= a.nav_pts.size()) { a.nav_pts.clear(); a.at_node = -1; a.tasks.pop_back(); return true; }
+    // walking: along the corners as a curve (npc/walk_path.h), with the walker's own steering (walk_toward: round people and cars)
+    if (a.nav_i >= a.nav_pts.size()) { a.nav_pts.clear(); a.at_node = -1; a.tasks.pop_back(); drop_plan(a); return true; }
     const bool last = a.nav_i + 1u >= a.nav_pts.size();
-    bool arrived = false;
-    glm::vec3 c = a.nav_pts[a.nav_i];
-    c.y = a.pos.y + glm::clamp(c.y - a.pos.y, -0.5f, 0.5f);             // (the mesh's height is the floor's; the walker's is the site's)
+    if (!a.wp_on) {
+        std::vector<glm::vec3> c(a.nav_pts.begin() + a.nav_i, a.nav_pts.end());
+        // (the mesh's height is the floor's; the walker's is the site's - path_height below puts his feet on the floor)
+        for (glm::vec3& q : c) q.y = a.pos.y + glm::clamp(q.y - a.pos.y, -0.5f, 0.5f);
+        plan_walk(a, c, 1);
+    }
     const float y_was = a.pos.y;
-    walk_toward(a, c, dt, arrived, last ? 0.3f : 0.5f);
+    if (!follow_plan(a, dt)) {     // (passes the corners - nav_i -, pops the task at the end, asks a new way when held up: t.step 0)
+        ++a.nav_i;                 // (no curve to be made of it - he stands on that corner: the next)
+        if (a.nav_i >= a.nav_pts.size()) { a.nav_pts.clear(); a.at_node = -1; a.tasks.pop_back(); }
+    }
     // THE FEET ON THE FLOOR AS IT IS (npc/foot_height.h path_height): the path's height says which level; his own is what
     // lies under him where he is now - after his steering and the crowd's moved him. Not on the last bit off the mesh.
     static const bool no_floor = std::getenv("VIBE_NO_PATH_FLOOR") != nullptr;      // (as before 2026-12-10, to compare)
     if (ground_h && !no_floor && !(last && a.nav_tail))
         a.pos.y = path_height(a.pos.y, stop_floor(glm::vec2(a.pos.x, a.pos.z), ground_h(a.pos.x, a.pos.z)), floor_top ? floor_top(a.pos) : kNoSolid, y_was);
-    const float d = glm::length(glm::vec2(c.x - a.pos.x, c.z - a.pos.z));
-    if (d < a.nav_best - 0.05f) { a.nav_best = d; a.nav_stuck = 0.0f; } else a.nav_stuck += dt;
-    if (arrived) { ++a.nav_i; a.nav_best = 1e9f; a.nav_stuck = 0.0f; }
-    else if (a.nav_stuck > 4.0f) { t.step = 0; a.nav_pts.clear(); }        // (held up four seconds: a new way from here)
-    if (a.nav_i >= a.nav_pts.size() && t.step == 2) { a.nav_pts.clear(); a.at_node = -1; a.tasks.pop_back(); }
     return true;
+}
+}  // namespace vibe::npc
+
+namespace vibe::npc {
+// HIS WAY AS A CURVE (2026-12-11; npc/walk_path.h - what and why; docs/ARCHITECTURE.md "Navigation", "Turning corners").
+// THE PLAN covers the Go* tasks at the back of his list: the current one's corners (`first`; a GoPoint: its point), then
+// each GoPoint that follows. What comes after them says how it ends: a seat, a spot, an act (a car door) - a stop, facing
+// the way the task faces; another GoNode or nothing - a GoPoint's end a stop, a node's not (he walks on to his next way).
+void World::Impl::plan_walk(Agent& a, const std::vector<glm::vec3>& first, uint8_t first_kind) {
+    const auto t0 = std::chrono::steady_clock::now();
+    drop_plan(a);
+    if (a.tasks.empty()) return;
+    std::vector<glm::vec3> c; c.reserve(first.size() + 4);
+    c.push_back(a.pos);
+    a.wp_marks.clear();
+    size_t j = a.tasks.size() - 1;
+    const Task& cur = a.tasks[j];
+    if (cur.type == GoNode) {
+        for (size_t i = 0; i < first.size(); ++i) { c.push_back(first[i]); a.wp_marks.push_back({ 0.0f, first_kind }); }
+        if (first.empty()) return;
+    } else if (cur.type == GoPoint) { c.push_back(cur.p); a.wp_marks.push_back({ 0.0f, 2 }); }
+    else return;
+    TaskType last = cur.type;
+    while (j-- > 0 && a.tasks[j].type == GoPoint) { c.push_back(a.tasks[j].p); a.wp_marks.push_back({ 0.0f, 2 }); last = GoPoint; }
+    const Task* after = (j < a.tasks.size()) ? &a.tasks[j] : nullptr;          // (j wrapped round: nothing after)
+    walkpath::Params P;
+    P.v_cruise = kWalk * kPace[a.look % 8];
+    P.v_start = a.walk_v;
+    P.stop_end = after ? (after->type != GoNode) : (last == GoPoint);
+    P.shift = first_kind == 1 ? 1.0f : 0.5f;       // (a navmesh's corner is the inside of the bend; a graph's node lies in the open)
+    a.wp_face = (after && (after->type == Sit || after->type == Stand || after->type == DoAct)) ? walkpath::dir_of_yaw(after->yaw) : glm::vec2(0.0f);
+    a.wp_near = last == GoPoint ? (P.stop_end ? 0.1f : 0.3f) : (first_kind == 1 ? 0.3f : 0.4f);
+    walkpath::Walkable ok;
+    if (nav) ok = [this](glm::vec3 p, glm::vec3 q) { return nav->raycast_walkable(p, q); };
+    walkpath::build(a.wp, c, P, ok);
+    if (!a.wp.valid()) { drop_plan(a); return; }
+    for (size_t i = 0; i < a.wp_marks.size(); ++i) a.wp_marks[i].s = a.wp.corner_s[i + 1];
+    a.wp_on = true; a.wp_s = 0.0f; a.wp_best = 0.0f; a.wp_still = 0.0f; a.wp_mi = 0;
+    ++walk_plans;
+    walk_ns += double(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
+}
+
+void World::Impl::drop_plan(Agent& a) {
+    a.wp_on = false; a.wp.pts.clear(); a.wp.len = 0.0f; a.wp_marks.clear(); a.wp_mi = 0; a.wp_s = 0.0f; a.wp_still = 0.0f; a.wp_best = 0.0f;
+}
+
+// One mark of the plan passed: a graph node (kind 0), a navmesh corner (1), a GoPoint's end (2). False: his list is not what
+// the plan was made for (it is dropped and made again).
+bool World::Impl::pass_mark(Agent& a, uint8_t kind) {
+    if (a.tasks.empty()) return false;
+    Task& t = a.tasks.back();
+    switch (kind) {
+    case 0:
+        if (t.type != GoNode || a.route.empty()) return false;
+        a.at_node = a.route.back(); a.route.pop_back();
+        if (a.route.empty()) a.tasks.pop_back();
+        return true;
+    case 1:
+        if (t.type != GoNode || a.nav_pts.empty()) return false;
+        ++a.nav_i; a.nav_best = 1e9f; a.nav_stuck = 0.0f;
+        if (a.nav_i >= a.nav_pts.size()) { a.nav_pts.clear(); a.at_node = -1; a.tasks.pop_back(); }
+        return true;
+    default:
+        if (t.type != GoPoint) return false;
+        a.tasks.pop_back();
+        return true;
+    }
+}
+
+bool World::Impl::car_on(const Agent& a, glm::vec2 p) const {      // (within 2.5 m of a car's outline)
+    for (size_t i = 0; i < agents.size(); ++i) {
+        const Agent& o = agents[i];
+        if (o.kind != Kind::Car || int(i) == a.car || o.hidden || o.gone > 0.0f) continue;
+        if (std::abs(o.pos.x - p.x) > 5.5f || std::abs(o.pos.z - p.y) > 5.5f) continue;
+        glm::vec2 n;
+        if (car_gap(o, p, n) < 2.5f) return true;
+    }
+    return false;
+}
+
+bool World::Impl::follow_plan(Agent& a, float dt) {
+    static const bool kOld = std::getenv("VIBE_OLD_TURNS") != nullptr;      // VIBE_OLD_TURNS=1: walkers go corner to corner and turn as before 2026-12-11 (to compare)
+    if (kOld) { drop_plan(a); return false; }
+    if (!a.wp_on) return false;
+    const auto t0 = std::chrono::steady_clock::now();
+    a.wp_used = true;
+    a.wp_s = walkpath::project(a.wp, glm::vec2(a.pos.x, a.pos.z), a.wp_s);
+    // (the marks passed on the way - not the last: that one is arriving)
+    while (a.wp_mi + 1 < a.wp_marks.size() && a.wp_s >= a.wp_marks[a.wp_mi].s - 0.25f) {
+        if (!pass_mark(a, a.wp_marks[a.wp_mi].kind)) { drop_plan(a); return true; }
+        ++a.wp_mi;
+    }
+    float v_here = 0.0f, v_on = 0.0f;
+    walkpath::at(a.wp, a.wp_s, nullptr, &v_here);
+    walkpath::at(a.wp, std::min(a.wp_s + 0.4f, a.wp.len), nullptr, &v_on);
+    const float v_plan = std::max({ v_here, v_on, 0.25f });
+    const float L = walkpath::lookahead(std::max(v_here, 0.3f));
+    // (the point he steers at: L ahead. With a car close by - standing on his way, waiting for him - the next corner of his
+    //  way, as before 2026-12-11: steer_clear then takes him round the car's side toward where his way goes on; a point a
+    //  metre ahead beside the car pulled him back into its push and he edged round it at a crawl while it waited for him)
+    float s_aim = a.wp_s + L;
+    if (car_on(a, glm::vec2(a.pos.x, a.pos.z)) && a.wp_mi < a.wp_marks.size()) s_aim = std::max(s_aim, a.wp_marks[a.wp_mi].s);
+    const bool end = a.wp.len - a.wp_s <= L || s_aim >= a.wp.len;
+    const glm::vec3 target = end ? a.wp.pts.back().p : walkpath::at(a.wp, s_aim);
+    bool arrived = false;
+    walk_toward(a, target, dt, arrived, end ? a.wp_near : -1.0f, 0.0f, end ? 1e9f : v_plan);
+    // (held up - somebody stands on his way, a car parked over it: four seconds without getting on along it)
+    // (half a metre on along it within four seconds - a crawl round a car that stands on his way and waits for him is no
+    //  progress: the car waits, he edges round it, for ever)
+    if (a.wp_s > a.wp_best + 0.5f) { a.wp_best = a.wp_s; a.wp_still = 0.0f; } else if (!end) a.wp_still += std::min(dt, 0.2f);
+    if (arrived) {
+        while (a.wp_mi < a.wp_marks.size()) { if (!pass_mark(a, a.wp_marks[a.wp_mi].kind)) break; ++a.wp_mi; }
+        drop_plan(a);
+    } else if (a.wp_still > 4.0f && !a.tasks.empty()) {
+        Task& t = a.tasks.back();
+        if (t.type == GoNode && !a.nav_pts.empty()) { t.step = 0; a.nav_pts.clear(); }      // (a new way from here)
+        else if (a.wp_mi < a.wp_marks.size()) pass_mark(a, a.wp_marks[a.wp_mi].kind);      // (as near as it gets: on to the next)
+        drop_plan(a);
+    }
+    walk_ns += double(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
+    ++walk_calls;
+    return true;
+}
+
+// What lies ahead of walker i (npc/walk_ahead.h), after his step: the six samples and the stop; a slot cleared once when he
+// has no plan.
+void World::Impl::publish_ahead(size_t i) {
+    if (i >= size_t(kMaxAgents)) return;
+    if (ahead_set.size() < agents.size()) ahead_set.resize(agents.size(), 0);
+    const Agent& a = agents[i];
+    if (!a.wp_on || a.hidden || a.gone > 0.0f) {
+        if (ahead_set[i]) { ahead_slots[i].clear(); ahead_set[i] = 0; }
+        return;
+    }
+    const auto t0 = std::chrono::steady_clock::now();
+    WalkAhead wa; WalkStop st;
+    const glm::vec2 here(a.pos.x, a.pos.z);
+    walkpath::ahead(a.wp, walkpath::project(a.wp, here, a.wp_s), a.walk_v, a.wp_face, wa, st, &here);
+    st.step = uint32_t(steps);
+    ahead_slots[i].write(wa, st);
+    ahead_set[i] = 1;
+    walk_ns += double(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
 }
 }  // namespace vibe::npc
 

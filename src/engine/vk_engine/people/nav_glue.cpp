@@ -395,10 +395,10 @@ void VulkanEngine::nav_tick(float dt) {
             npc::World::NavCount nc;
             if (npc_) nc = npc_->nav_count();
             log::infof("[nav] game thread %.3f ms a frame (worst %.3f); nav thread busy %.1f %%; world tiles %d (built %d, %.1f ms mean, %.1f worst), packages %d (%d tiles), "
-                       "obstacles %d, paths %d (%.0f us mean, %d without a mesh, %d partial), %.1f MB; colliders looked at %zu; NPC walks by the mesh %d (no way %d, late %d, walking now %d); crowd %d walkers, %.1f us a step of the NPC world (%d velocities picked); cover asked %d times of the mesh, %d of the fallback; package edges crossed %d (%d on one world path)",
+                       "obstacles %d, paths %d (%.0f us mean, %d without a mesh, %d partial), %.1f MB; colliders looked at %zu; NPC walks by the mesh %d (no way %d, late %d, walking now %d); crowd %d walkers, %.1f us a step of the NPC world (%d velocities picked); ways as curves %d planned, %.1f us a step of the NPC world (plan, follow, walk ahead); cover asked %d times of the mesh, %d of the fallback; package edges crossed %d (%d on one world path)",
                        G.us_sum / 1000.0 / G.frames, G.us_max / 1000.0, double(s.busy) * 100.0, s.world_tiles, s.tiles_built, double(s.tile_ms_mean), double(s.tile_ms_max),
                        s.package_meshes, s.package_tiles, s.obstacles, s.paths, double(s.path_us_mean), s.paths_unmeshed, s.paths_partial, double(s.bytes) / 1048576.0,
-                       G.aabbs_seen, nc.paths, nc.no_way, nc.late, nc.walking, nc.crowd, double(nc.crowd_us), nc.crowd_calls, s.cover_mesh, s.cover_fallback, s.crossings, s.crossings_whole);
+                       G.aabbs_seen, nc.paths, nc.no_way, nc.late, nc.walking, nc.crowd, double(nc.crowd_us), nc.crowd_calls, nc.walk_plans, double(nc.walk_us), s.cover_mesh, s.cover_fallback, s.crossings, s.crossings_whole);
         }
         G.us_sum = 0.0; G.us_max = 0.0; G.frames = 0;
     }

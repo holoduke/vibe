@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <fstream>
 #include <string>
 #include <vector>
@@ -1471,17 +1472,22 @@ TEST_CASE("npc crowd: a shot scatters the site's people, they calm down; a body 
     std::vector<npc::View> v0; w.views(v0);
     run(w, 2.0f);                                                 // (who stood still over those two seconds has stopped and turned)
     w.views(v);
-    int standing = 0;
+    int standing = 0, facing = 0;
     for (const npc::View& p : v) {
         if (p.kind != npc::Kind::Person || p.hidden || npc::mood_of(p.mood) != npc::Mood::Gather || p.speed > 0.05f) continue;
         if (glm::distance(p.pos, v0[p.id].pos) > 0.05f || npc::mood_of(v0[p.id].mood) != npc::Mood::Gather || v0[p.id].act != npc::Act::None) continue;      // (one still arriving, or getting up from his seat: npc.cpp crowd_step, UP FROM THE SEAT FIRST)
         const float r = glm::distance(glm::vec2(p.pos.x, p.pos.z), glm::vec2(body.x, body.z));
         if (r < 1.9f || r > 6.0f) continue;                       // (one still on his way, held up)
+        // (one who has stepped aside for a vehicle waits out his seconds as he stepped - npc_people.cpp STEPPING ASIDE; a car
+        //  leaving the bay beside the body asks it of the ring again and again. 2026-12-11: the walkers' new turning put
+        //  others where it does)
+        { const std::string ws = w.walk_state(int(p.id)); const size_t k = ws.find("aside "); if (k != std::string::npos && std::atof(ws.c_str() + k + 6) > 0.0) continue; }
         ++standing;
         const glm::vec2 f(std::sin(p.yaw), -std::cos(p.yaw)), to = glm::normalize(glm::vec2(body.x - p.pos.x, body.z - p.pos.z));
-        REQUIRE(glm::dot(f, to) > 0.7f);                           // (facing it)
+        facing += glm::dot(f, to) > 0.7f;                         // (facing it)
     }
     REQUIRE(standing >= 1);
+    REQUIRE(facing == standing);
     REQUIRE(w.sane());
     // a shot near scatters them
     w.threat(t);
@@ -1989,4 +1995,49 @@ TEST_CASE("npc: a kept stool - who sits on it gets up, nobody sits there until i
     w.keep_stools(feet, 0.0f);
     for (t = 0.0f; t < 3600.0f && !on_stool(); t += 0.05f) w.update(0.05f);
     CHECK(on_stool());
+}
+
+TEST_CASE("npc: walkers on their planned way turn at a bounded rate, and what lies ahead goes on along it", "[npc][walkpath]") {
+    // (2026-12-11, the owner: "when they make a turn it looks very robotic" - npc/walk_path.h, npc/walk_ahead.h)
+    npc::World w;
+    REQUIRE(w.load_site_text(kSite, glm::vec3(0.0f)));
+    w.set_road(ring_road());
+    w.populate(7);
+    struct Last { uint32_t step = 0; float yaw = 0.0f; bool on = false; };
+    std::vector<Last> last(static_cast<size_t>(npc::kMaxAgents));
+    int checked = 0, samples = 0;
+    float worst = 0.0f;
+    for (int i = 0; i < 10 * 60 * 6; ++i) {
+        w.update(npc::kStep);
+        for (const npc::View& v : w.state()) {
+            if (v.kind != npc::Kind::Person || v.id >= npc::kMaxAgents) continue;
+            npc::WalkAhead wa; npc::WalkStop st;
+            if (!w.walk_ahead(v.id, wa, &st)) continue;
+            Last& L = last[v.id];
+            if (wa.n == 0) { L.on = false; continue; }
+            if (st.step == L.step && L.on) continue;          // (not stepped since)
+            const bool now = int(st.step) + 1 == w.step_count();      // (stepped in this step: the view shows where he is, not a blend)
+            REQUIRE(wa.n == 6);
+            for (int k = 0; k < 6; ++k) {
+                if (k) REQUIRE(wa.t[k] > wa.t[k - 1]);
+                REQUIRE(std::isfinite(wa.pos[k].x));
+                REQUIRE(std::abs(glm::length(wa.dir[k]) - 1.0f) < 1e-3f);
+                // (the first from where he is, each next no further on than he walks in the time between - plus his way back
+                //  to his path when the people round him or a car pushed him off it: npc/walk_path.h ahead)
+                if (k) REQUIRE(glm::distance(wa.pos[k], wa.pos[k - 1]) <= 3.0f * (wa.t[k] - wa.t[k - 1]) + 0.02f);
+                else if (now) REQUIRE(glm::distance(wa.pos[0], glm::vec2(v.pos.x, v.pos.z)) < 1.6f * wa.t[0] + 0.3f);
+                ++samples;
+            }
+            if (L.on && st.step > L.step && v.pose == npc::Pose::Walk) {
+                const float d = std::abs(std::remainder(v.yaw - L.yaw, 6.2831853f)) / (float(st.step - L.step) * npc::kStep);
+                worst = std::max(worst, d);
+                ++checked;
+            }
+            L.step = st.step; L.yaw = v.yaw; L.on = v.pose == npc::Pose::Walk;
+        }
+    }
+    CHECK(checked > 500);
+    CHECK(samples > 3000);
+    CHECK(worst <= 2.0f + 0.05f);                          // (kTurnWalk)
+    REQUIRE(w.sane());
 }

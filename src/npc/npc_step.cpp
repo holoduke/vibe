@@ -35,7 +35,7 @@ void World::Impl::person_need(const Agent& a, Lod& floor, Lod& ceil, glm::vec3& 
         return;
     }
     if (a.role == Commuter || a.role == Runner || (a.role == Hiker && a.hk_on) || a.leave > 0.0f) { floor = Lod::Medium; return; }
-    if (a.act != 0 || a.pose == Pose::Walk || a.pose == Pose::Run || !a.route.empty() || a.walk_v > 0.01f) floor = Lod::Medium;
+    if (a.act != 0 || a.pose == Pose::Walk || a.pose == Pose::Run || !a.route.empty() || a.walk_v > 0.01f || std::abs(a.yaw_rate) > 0.2f) floor = Lod::Medium;      // (yaw_rate: turning round where he stands - not left half way round)
 }
 
 void World::Impl::brain_place() {
@@ -53,14 +53,16 @@ void World::Impl::brain_place() {
     if (commute) commute->brain_place();
 }
 
+// (a plan - npc/walk_path.h - that was not followed in a step is dropped: whatever he does now, it is not that walk)
 void World::Impl::step_person_at(Agent& a, float dt) {
     a.ped = false;
-    if (dt <= 0.25f) { step_person(a, dt); return; }
+    auto one = [&](float h) { a.wp_used = false; step_person(a, h); if (a.wp_on && !a.wp_used) drop_plan(a); };
+    if (dt <= 0.25f) { one(dt); return; }
     const bool moving = a.act != 0 || a.pose == Pose::Walk || a.pose == Pose::Run || !a.route.empty() || a.walk_v > 0.01f || a.role == Commuter || a.role == Runner
         || a.role == Hiker || a.role == Officer || a.taken || a.aside > 0.0f || a.leave > 0.0f;
-    if (!moving) { step_person(a, dt); return; }
+    if (!moving) { one(dt); return; }
     const int n = int(std::ceil(dt / 0.2f - 1e-3f));
-    for (int k = 0; k < n; ++k) step_person(a, dt / float(n));
+    for (int k = 0; k < n; ++k) one(dt / float(n));
 }
 
 bool World::Impl::cruise_far(Agent& c, float dt) {
@@ -573,6 +575,7 @@ void World::Impl::step() {
             if (a.kind == Kind::Person && !a.hidden && a.gone <= 0.0f && !a.asleep && a.pose != Pose::Sit && (a.act == 0 || a.act == uint8_t(Act::PutDown) || a.act == uint8_t(Act::PickUp)) && !(a.role == Commuter && (a.cm_state == 6 || a.cm_state == 7))) keep_out_of_vehicles(a);
         for (const Agent& a : agents) vs_publish_person(a);
     }
+    for (size_t i = 0; i < agents.size(); ++i) if (agents[i].kind == Kind::Person && brain.due(aslot[i])) publish_ahead(i);      // (WALK AHEAD: npc/walk_ahead.h - where everybody stands now)
     ++steps;
 }
 

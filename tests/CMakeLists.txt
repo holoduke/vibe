@@ -23,6 +23,7 @@ add_executable(vibe_tests
     test_door.cpp
     test_terrain_keep.cpp
     test_npc.cpp
+    test_walk_path.cpp
     test_medic.cpp
     test_vehicle_space.cpp
     test_hit_physics.cpp

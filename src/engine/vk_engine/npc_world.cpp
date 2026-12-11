@@ -2963,6 +2963,20 @@ void VulkanEngine::npc_pose(float dt) {
                 at = v.pos + fwd * 0.42f + glm::vec3(0.0f, 0.30f, 0.0f); wt = v.style == 2 ? 1.6f : 0.8f; what = 2;
             }
             if (wt == 0.0f && dp < 9.0f) { at = cam; wt = 1.0f; what = 1; }
+            // THE HEAD LEADS THE TURN (2026-12-11; npc/walk_ahead.h): somebody on his planned way whose way bends within the
+            // next second looks where he will be a second on - before the body turns (the gaze's own spring brings the head
+            // round over about half a second). Over a glance at the player or a passing car; not over a guard's watch or a talk.
+            if (v.pose == npc::Pose::Walk && wt < 2.0f && !in_car) {
+                npc::WalkAhead wa; npc::WalkStop ws;
+                if (npc_->walk_ahead(v.id, wa, &ws) && wa.n >= 5) {
+                    const glm::vec2 to = wa.pos[4] - glm::vec2(v.pos.x, v.pos.z);
+                    const float tl = glm::length(to);
+                    const glm::vec2 f(std::sin(v.yaw), -std::cos(v.yaw));
+                    if (tl > 0.5f && glm::dot(to / tl, f) < std::cos(0.30f)) {
+                        at = glm::vec3(wa.pos[4].x, v.pos.y + 1.45f, wa.pos[4].y); wt = 4.0f; what = 40;
+                    }
+                }
+            }
             if (wt > 0.0f) {
                 in.has_look_at = true;
                 in.look_at = glm::vec3(glm::inverse(rf.model) * glm::vec4(at, 1.0f));

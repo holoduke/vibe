@@ -22,12 +22,15 @@
 #include "npc/manoeuvre.h"
 #include "npc/road_graph.h"
 #include "npc/turn_round.h"
+#include "npc/walk_ahead.h"
+#include "npc/walk_path.h"
 
 #include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <fstream>
 #include <map>
+#include <memory>
 #include <queue>
 #include <sstream>
 
@@ -36,6 +39,7 @@ inline namespace world_impl {      // (was the unnamed namespace of npc.cpp: one
 
 constexpr float kPi = 3.14159265f;
 constexpr float kWalk = 1.35f;              // m/s
+constexpr float kTurnWalk = 2.0f, kTurnRun = 3.0f;      // rad/s: the most a walker's / a runner's heading turns (walk_toward, walkpath::steer_yaw)
 constexpr float kLane = 1.9f;               // a lane's middle, from the centre line
 constexpr float kIslandPush = 0.3f;        // (2026-12-10) ... 0.3 m further out beside an island in the middle (World::set_islands): a bus 2.5 m wide in a lane 1.9 m out passed a 1.2 m refuge with 5 cm to spare
 constexpr float kIslandEase = 30.0f;       // m before (and after) the island over which the lanes move out
@@ -222,6 +226,14 @@ struct Agent {
     // it has waited for the answer, and how long it has not come nearer to that corner.
     uint32_t nav_req = 0; std::vector<glm::vec3> nav_pts; uint16_t nav_i = 0; float nav_wait = 0.0f, nav_stuck = 0.0f, nav_best = 1e9f;
     bool nav_tail = false;               // ... and its last corner is the place itself, off the mesh (a seat in a booth, the sea): the site's height there
+    // HIS WAY AS A CURVE (npc/walk_path.h; npc_people.cpp follow_plan, 2026-12-11): the corners of the Go* tasks at the back of his
+    // list, planned into arcs with a speed along them; where along it he is; which of its marks (corners, task ends) he has
+    // passed; the heading's rate of turn (bounded: walkpath::steer_yaw); whether a plan was followed in this step (not: it is
+    // dropped); how long he has not got on along it. The marks: kind 0 a graph node (a.route), 1 a navmesh corner (nav_i),
+    // 2 the end of a task (popped).
+    walkpath::Plan wp; float wp_s = 0.0f, yaw_rate = 0.0f, wp_still = 0.0f, wp_best = 0.0f; bool wp_used = false, wp_on = false;
+    struct WpMark { float s; uint8_t kind; };
+    std::vector<WpMark> wp_marks; size_t wp_mi = 0; float wp_near = 0.3f; glm::vec2 wp_face{0.0f};
     // CROWD AVOIDANCE (World::Impl::crowd_pick; npc/avoid.h): one of the nearest kCrowdAgents walkers to a player - he picks
     // his velocity among the people round him (sampled velocities) instead of only being pushed off them.
     bool crowd = false;
@@ -517,7 +529,21 @@ struct World::Impl {
     // After a step: outside every car, clear of everybody.
     void keep_apart(Agent& a);
     // (run > 0: it runs, at that many m/s - THE CROWD's flight)
-    void walk_toward(Agent& a, glm::vec3 target, float dt, bool& arrived, float near_, float run = 0.0f);
+    // near_ < 0: following a plan (follow_plan) - the target is a point ahead on it, never "arrived"; v_plan: the plan's speed here.
+    void walk_toward(Agent& a, glm::vec3 target, float dt, bool& arrived, float near_, float run = 0.0f, float v_plan = 1e9f);
+    // HIS WAY AS A CURVE (npc/walk_path.h, 2026-12-11; npc_people.cpp): plan the Go* tasks at the back of his list from where he
+    // is (`first`: the current GoNode's corners after his place - graph nodes, mark kind 0, or navmesh corners, kind 1; none for
+    // a GoPoint), follow it, pass its marks, drop it; publish what lies ahead (WalkAhead, npc/walk_ahead.h).
+    void plan_walk(Agent& a, const std::vector<glm::vec3>& first, uint8_t first_kind);
+    bool follow_plan(Agent& a, float dt);                 // (false: no plan - the caller walks as before)
+    bool pass_mark(Agent& a, uint8_t kind);
+    bool car_on(const Agent& a, glm::vec2 p) const;      // (a car - not his own - is within 2.5 m of that point)
+    static void drop_plan(Agent& a);
+    void publish_ahead(size_t i);
+    std::unique_ptr<WalkAheadSlot[]> ahead_slots{ new WalkAheadSlot[kMaxAgents] };
+    std::vector<uint8_t> ahead_set;                        // (a slot holds a plan now: cleared once when he has none)
+    double walk_ns = 0.0; int walk_plans = 0, walk_calls = 0;      // (what planning and following cost: World::nav_count)
+
     // Standing: round to `yaw`, eased. True once it faces that way.
     bool turn_to(Agent& a, float yaw, float dt);
     // A soldier on the run: along the path at a steady pace, in two files, there and back.

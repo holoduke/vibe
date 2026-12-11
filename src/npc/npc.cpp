@@ -752,15 +752,18 @@ std::string World::walk_state(int id) const {
         if (t.type == GoNode) way = !a.nav_pts.empty() ? (a.nav_i + 1u >= a.nav_pts.size() && a.nav_tail ? "navmesh last bit off the mesh" : "navmesh") : t.step == 1 ? "navmesh waiting" : "site graph";
         else if (t.type == GoPoint) way = "GoPoint (to a seat or spot)";
     }
-    std::snprintf(b, sizeof(b), "role %d zone %d task %s step %d way '%s' corner %d of %d crowd %d node %d own height %.3f", int(a.role), int(a.zone),
-                  a.tasks.empty() ? "none" : tn[std::min<int>(int(a.tasks.back().type), 5)], step, way, int(a.nav_i), int(a.nav_pts.size()), int(a.crowd), int(a.at_node), double(a.pos.y));
+    std::snprintf(b, sizeof(b), "role %d zone %d task %s step %d way '%s' corner %d of %d crowd %d node %d own height %.3f aside %.1f", int(a.role), int(a.zone),
+                  a.tasks.empty() ? "none" : tn[std::min<int>(int(a.tasks.back().type), 5)], step, way, int(a.nav_i), int(a.nav_pts.size()), int(a.crowd), int(a.at_node), double(a.pos.y), double(a.aside));
     return b;
 }
 World::NavCount World::nav_count() {
     NavCount n = d_->nav_n; n.walking = 0;
     n.crowd = d_->crowd_n; n.crowd_calls = d_->crowd_calls;
     n.crowd_us = d_->crowd_steps ? float(d_->crowd_ns / 1000.0 / d_->crowd_steps) : 0.0f;
+    n.walk_plans = d_->walk_plans;
+    n.walk_us = d_->crowd_steps ? float(d_->walk_ns / 1000.0 / d_->crowd_steps) : 0.0f;      // (crowd_steps: the world's steps since)
     d_->crowd_ns = 0.0; d_->crowd_steps = 0; d_->crowd_calls = 0;
+    d_->walk_ns = 0.0; d_->walk_plans = 0; d_->walk_calls = 0;
     for (const Agent& a : d_->agents) n.walking += a.kind == Kind::Person && !a.nav_pts.empty();
     return n;
 }
@@ -1176,6 +1179,16 @@ void World::show(const std::vector<View>& now) {
 }
 
 const std::vector<View>& World::state() const { return d_->cur; }
+
+bool World::walk_ahead(uint16_t id, WalkAhead& out, WalkStop* stop, float* lag) const {
+    const Impl& w = *d_;
+    if (w.is_replica || id >= uint16_t(kMaxAgents)) return false;
+    WalkStop st;
+    if (!w.ahead_slots[id].read(out, st)) return false;
+    if (stop) *stop = st;
+    if (lag) *lag = std::clamp(kStep - w.acc, 0.0f, kStep);      // (views() blends prev -> cur by acc / kStep)
+    return true;
+}
 bool World::replica() const { return d_->is_replica; }
 int World::agent_count() const { return int(d_->cur.size()); }
 int World::step_count() const { return d_->steps; }

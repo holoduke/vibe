@@ -31,6 +31,7 @@
 #include "npc/crowd.h"
 #include "npc/limits.h"
 #include "npc/road_graph.h"
+#include "npc/walk_ahead.h"
 
 namespace vibe::npc {
 
@@ -402,8 +403,14 @@ public:
     // How many walks went by the navmesh, by the graph after the navmesh gave no way, by the graph after no answer (logs).
     // crowd: how many walk in the crowd now (crowd avoidance: the nearest 64 to a player), crowd_us: what their avoidance cost
     // a step of the world since the last call (the game thread's microseconds), crowd_calls: velocities picked since then.
-    struct NavCount { int paths = 0, no_way = 0, late = 0, walking = 0, crowd = 0, crowd_calls = 0; float crowd_us = 0.0f; };
+    // walk_plans / walk_us: ways planned as curves since the last call, and what planning, following and WalkAhead cost a step
+    // of the world (microseconds; npc/walk_path.h)
+    struct NavCount { int paths = 0, no_way = 0, late = 0, walking = 0, crowd = 0, crowd_calls = 0; float crowd_us = 0.0f; int walk_plans = 0; float walk_us = 0.0f; };
     NavCount nav_count();
+    // WALK AHEAD (npc/walk_ahead.h - how to read it): where walker `id` (View::id) will be over the next 1.4 s along his planned
+    // way, and where it stops. Any thread, no lock. False: a replica (a client), no such walker, or none written yet; n == 0:
+    // no plan now. `lag`: seconds the views() of this frame are behind the samples' t = 0.
+    bool walk_ahead(uint16_t id, WalkAhead& out, WalkStop* stop = nullptr, float* lag = nullptr) const;
     // STRUCK (the authority's): something hit that car - its velocity changes by `dv` (world,
     // m/s) and it turns by `spin` (rad/s). What goes along the car changes its speed, the rest
     // slides it sideways and dies away; after a hard knock its driver stands a few seconds
