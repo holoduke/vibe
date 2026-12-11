@@ -5,7 +5,10 @@
 # WHERE, AND WHY THERE: the owner stood at (1206, 1601), 60 m south of the coast road just west of the interchange -
 # in a hollow under the power line (x = 1250). Right east of it lies the one level piece of land by the interchange:
 # a plateau at 68 - 74 m between the power line, the ramp to the south highway and the south highway. The plot is
-# that plateau, 156 m x 162 m; the building stands along the south edge and looks north over its car park.
+# that plateau, 156 m x 162 m. SINCE 2026-12-11 (agent "mall4"; the owner: "move the entire shopping centre 50 m more
+# towards the skyscraper. Make the entrance at the same place as the roadworks company, other side") it stands 50 m
+# further south and is turned half round: the building along the NORTH edge, looking SOUTH over its car park to its
+# main entrance, a road from the crossroads with the road works depot's road on the south highway.
 vibe-place 2
 id mall
 version 1
@@ -15,7 +18,7 @@ roads mall.roads
 nav mall.nav
 
 # The building in the plot's frame (make_mall.py writes the same as `building` into mall.col), its sign wall's top.
-box building -60 8 60 72 top 14
+box building -60 -72 60 -8 top 14
 
 # THE FILES: the far model (a few hundred triangles) is read from 7 km, the near and mid models from 900 m, the
 # shops' dressing within 180 m of the building and only while the near model is in.

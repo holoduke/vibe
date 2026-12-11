@@ -134,7 +134,7 @@ void  resi_read_car_parts(int kind, std::vector<std::pair<std::string, game::Lev
 // them (npc/beach_cars.h, residential.h THE CAR PARK). `base`: the package's origin; `bay`: in the world.
 bool place_bay_reserved(const std::string& id, glm::vec3 base, glm::vec3 bay) {
     // (the shopping centre: of every five bays three are the visitors' who drive there - engine/mall_park.h, npc_world.cpp commute_setup)
-    if (id == "mall") { static const bool off = std::getenv("VIBE_NO_MALL_TRAFFIC") != nullptr; return !off && mall_park::bay_reserved(bay.x - base.x, bay.z - base.z); }
+    if (id == "mall") { static const bool off = std::getenv("VIBE_NO_MALL_TRAFFIC") != nullptr; return !off && mall_park::bay_reserved(mall_park::from_plot(bay.x - base.x), mall_park::from_plot(bay.z - base.z)); }
     if (id != "shoreside") return false;
     const npc::beachcars::Park park{ base + glm::vec3(resi::kParkMouthX, resi::kStreetTop, resi::kParkMouthZ), glm::vec2(0.0f, -1.0f), resi::kParkLength };
     if (bay.z > park.mouth.z + 0.5f) return false;      // (a drive, not the car park)

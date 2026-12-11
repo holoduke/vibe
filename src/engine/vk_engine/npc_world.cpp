@@ -483,8 +483,9 @@ npc::CommuteSetup commute_setup(float wl, bool with_station, bool with_shore) {
         }
     }
     // THE SHOPPING CENTRE (2026-12-10, the owner: "the entrance to the shopping mall must be much more serious, also
-    // from the other side"; the roads: assets/places/mall/mall.roads - mall/main off the coast road, mall/east off the
-    // south highway; the car park: engine/mall_park.h). A lane each way on both roads, the four turns at each mouth
+    // from the other side"; the roads: assets/places/mall/mall.roads - since 2026-12-11 (agent "mall4": the centre moved
+    // 50 m south and turned to face south) mall/main off the SOUTH HIGHWAY at the road works depot's crossroads, mall/west
+    // off the coast road; the car park: engine/mall_park.h, whose layout lies turned half round in the plot: to_plot). A lane each way on both roads, the four turns at each mouth
     // (the left turn in gives way to the oncoming lane - the lights give it a phase of its own when it holds its lane:
     // places/signals.cpp; the ways out give way to nobody with lights), the ring road one way round, and each half
     // aisle's lane in and lane out. Which entrance a car takes is the planner's: the quicker way from where it is.
@@ -492,15 +493,16 @@ npc::CommuteSetup commute_setup(float wl, bool with_station, bool with_shore) {
     if (!std::getenv("VIBE_NO_MALL_TRAFFIC") && !std::getenv("VIBE_NO_PLACE_PACKAGES") && !place_package::hook_names(std::getenv("VIBE_NO_PLACE"), "mall")) {
         const glm::vec3 O = places::home().origin("mall", glm::vec3(0.0f));
         const std::vector<glm::vec3>* Mp = highway::road_points("mall/main");
-        const std::vector<glm::vec3>* Ep = highway::road_points("mall/east");
+        const std::vector<glm::vec3>* Ep = highway::road_points("mall/west");
         const std::vector<place_marks::Mark> marks = place_marks_read("pkg:mall/mall.col", O);
         if (O != glm::vec3(0.0f) && Mp && Ep && Mp->size() >= 6 && Ep->size() >= 6) {
             namespace mp = mall_park;
             const float yv = O.y + mp::kTop + 0.02f;
-            auto G = [&](float x, float z) { return glm::vec3(O.x + x, yv, O.z + z); };
-            auto G2 = [&](float x, float z) { return glm::vec2(O.x + x, O.z + z); };
+            // (G, G2, P: a point of the layout - mall_park.h's numbers - in the world; kE .. kS: the layout's ways in the world)
+            auto G = [&](float x, float z) { return glm::vec3(O.x + mp::to_plot(x), yv, O.z + mp::to_plot(z)); };
+            auto G2 = [&](float x, float z) { return glm::vec2(O.x + mp::to_plot(x), O.z + mp::to_plot(z)); };
             auto xz2 = [](glm::vec3 p) { return glm::vec2(p.x, p.z); };
-            const glm::vec2 kE(1.0f, 0.0f), kW(-1.0f, 0.0f), kN(0.0f, -1.0f), kS(0.0f, 1.0f);
+            const glm::vec2 kE(mp::kTurn, 0.0f), kW(-mp::kTurn, 0.0f), kN(0.0f, -mp::kTurn), kS(0.0f, mp::kTurn);
             auto plen = [](const std::vector<glm::vec3>& p) { float l = 0.0f; for (size_t i = 1; i < p.size(); ++i) l += glm::distance(p[i], p[i - 1]); return l; };
             // a road from the public road to the plot: its points in that order, cut `cut` m outside the plot's edge
             auto road_in = [&](const std::vector<glm::vec3>& R, float cut) {
@@ -528,30 +530,30 @@ npc::CommuteSetup commute_setup(float wl, bool with_station, bool with_shore) {
                 add((n + "-right-out").c_str(), cm_join(out, std::max(ol - 9.0f, 0.0f), near_l, un + 14.0f), 6.5f, !lights, true);
                 add((n + "-left-out").c_str(), cm_join(out, std::max(ol - 15.0f, 0.0f), far_l, uf + 15.0f), 6.0f, !lights, true);
             };
-            // THE MAIN ROAD off the coast road
+            // THE MAIN ROAD off the south highway (the layout's main gate), the WEST ROAD off the coast road (the layout's east gate)
             const std::vector<glm::vec3> M = road_in(*Mp, 2.0f), E = road_in(*Ep, 2.0f);
-            const float om = lane_off(M, "main", 2.7f), oe = lane_off(E, "east", 1.75f);
+            const float om = lane_off(M, "main", 2.7f), oe = lane_off(E, "west", 1.75f);
             const std::vector<glm::vec3> m_in = cm_lane(M, om, false, 0.03f), m_out = cm_lane(M, om, true, 0.03f);
             const std::vector<glm::vec3> e_in = cm_lane(E, oe, false, 0.03f), e_out = cm_lane(E, oe, true, 0.03f);
             add("mall-main-in", m_in, 9.0f, false, false); add("mall-main-out", m_out, 9.0f, false, false);
-            add("mall-east-in", e_in, 8.0f, false, false); add("mall-east-out", e_out, 8.0f, false, false);
+            add("mall-west-in", e_in, 8.0f, false, false); add("mall-west-out", e_out, 8.0f, false, false);
             {
                 const std::vector<glm::vec3>& C = highway::line_points(0);
                 int ci = 0; float cd = 1e30f;
-                for (size_t i = 0; i < C.size(); ++i) { const float d = glm::distance(xz2(C[i]), xz2(M.front())); if (d < cd) { cd = d; ci = int(i); } }
+                for (size_t i = 0; i < C.size(); ++i) { const float d = glm::distance(xz2(C[i]), xz2(E.front())); if (d < cd) { cd = d; ci = int(i); } }
                 if (cd < 40.0f && C.size() > 80) {
                     std::vector<glm::vec3> piece;
                     for (int k = -30; k <= 30; ++k) piece.push_back(C[size_t((ci + k + int(C.size())) % int(C.size()))]);
                     const std::vector<glm::vec3> a = cm_lane(piece, 1.9f, false, highway::cross_fall(1.9f)), b = cm_lane(piece, 1.9f, true, highway::cross_fall(1.9f));
-                    const glm::vec2 q = xz2(M[std::min<size_t>(3, M.size() - 1)]);
+                    const glm::vec2 q = xz2(E[std::min<size_t>(3, E.size() - 1)]);
                     auto dmin = [&](const std::vector<glm::vec3>& L) { float d = 1e9f; for (const glm::vec3& p : L) d = std::min(d, glm::distance(xz2(p), q)); return d; };
                     const bool a_near = dmin(a) < dmin(b);
-                    mouth("mall-main", a_near ? a : b, a_near ? b : a, m_in, m_out, xz2(M.front()), lights);
+                    mouth("mall-west", a_near ? a : b, a_near ? b : a, e_in, e_out, xz2(E.front()), lights);
                 }
-                const glm::vec2 q = xz2(E[std::min<size_t>(3, E.size() - 1)]);
+                const glm::vec2 q = xz2(M[std::min<size_t>(3, M.size() - 1)]);
                 auto dmin = [&](const std::vector<glm::vec3>& L) { float d = 1e9f; for (const glm::vec3& p : L) d = std::min(d, glm::distance(xz2(p), q)); return d; };
                 const bool sb_near = dmin(sb) < dmin(nb);
-                mouth("mall-east", sb_near ? sb : nb, sb_near ? nb : sb, e_in, e_out, xz2(E.front()), lights);
+                mouth("mall-main", sb_near ? sb : nb, sb_near ? nb : sb, m_in, m_out, xz2(M.front()), lights);
                 // SHORESIDE, A THIRD HOME (the owner: "also from the other side (direction residential town)"): some of the
                 // commuters live in the quarter 900 m down the south highway. They leave by its road (a lane each way, the turns
                 // at its mouth give way - no lights there) for the tower, or north for the shopping centre, which they enter by
@@ -599,10 +601,10 @@ npc::CommuteSetup commute_setup(float wl, bool with_station, bool with_shore) {
                 add("mall-gate-main-out", go, 4.0f, false, true);
                 std::vector<glm::vec3> ei{ e_in[e_in.size() - 2], e_in.back() };
                 cm_curve(ei, G2(RX, -19.5f), kN, yv);
-                add("mall-gate-east-in", ei, 4.0f, true, true);
+                add("mall-gate-west-in", ei, 4.0f, true, true);
                 std::vector<glm::vec3> eo{ G(57.0f, FZ), G(60.0f, FZ) };
                 cm_curve(eo, xz2(e_out.front()), glm::normalize(xz2(e_out[1]) - xz2(e_out[0])), yv);
-                add("mall-gate-east-out", eo, 4.5f, false, true);
+                add("mall-gate-west-out", eo, 4.5f, false, true);
             }
             // the half aisles: a lane in and a lane out each, through the outer end's opening between two blocks' kerbed caps (the third
             // round; until then over an island across the aisle). The curves keep 1.85 m between a car's middle and the caps' kerbs.
@@ -629,7 +631,7 @@ npc::CommuteSetup commute_setup(float wl, bool with_station, bool with_shore) {
             // before the front), the east half's down the middle lane to the crossing before the doors
             const int w_west = int(S.walks.size());
             {
-                auto P = [&](float x, float z) { return glm::vec3(O.x + x, O.y + (z > -7.0f ? mp::kPlaza : mp::kTop) + 0.02f, O.z + z); };
+                auto P = [&](float x, float z) { return glm::vec3(O.x + mp::to_plot(x), O.y + (z > -7.0f ? mp::kPlaza : mp::kTop) + 0.02f, O.z + mp::to_plot(z)); };
                 std::vector<glm::vec3> ww, we;
                 for (float z = -72.0f; z < -4.5f; z += 2.0f) ww.push_back(P(mp::kWalkX, z));
                 for (float x = mp::kWalkX + 2.0f; x < -4.0f; x += 4.0f) ww.push_back(P(x, -3.5f));
@@ -645,6 +647,7 @@ npc::CommuteSetup commute_setup(float wl, bool with_station, bool with_shore) {
                     while (std::fgets(line, sizeof(line), f)) {
                         glm::vec3 p; float yaw = 0.0f;
                         if (std::sscanf(line, "bay %f %f %f %f", &p.x, &p.y, &p.z, &yaw) != 4) continue;
+                        p.x = mp::from_plot(p.x); p.z = mp::from_plot(p.z);      // (the file's plot frame -> the layout's)
                         const int k = mp::bay_aisle(p.z);
                         if (k < 0 || !mp::bay_commuter(p.x, p.z)) continue;
                         const int h = p.x < 0.0f ? 0 : 1;
@@ -660,7 +663,7 @@ npc::CommuteSetup commute_setup(float wl, bool with_station, bool with_shore) {
                     std::fclose(f);
                 }
             S.work_share = { 0.74f, 0.26f };
-            log::infof("[commute] the shopping centre: main road %zu points (lanes %.2f m off its middle), east road %zu points (%.2f m), %d bays for visitors", M.size(), double(om), E.size(), double(oe), nbay);
+            log::infof("[commute] the shopping centre: main road %zu points (lanes %.2f m off its middle), west road %zu points (%.2f m), %d bays for visitors", M.size(), double(om), E.size(), double(oe), nbay);
         }
     }
     // THE SERVICE STATION: in by its way into the parking aisle (the site's paths "inpark" and "aisle"), out by
@@ -1145,7 +1148,7 @@ void VulkanEngine::npc_set_ground() {
                 const glm::vec3 mo = places::home().origin("mall", glm::vec3(0.0f));
                 if (mall && mo != glm::vec3(0.0f)) mall_place = int(stops.size());
                 stops.push_back(glm::vec3(b.at.x, car_ground(b.at.x, b.at.y), b.at.y));
-                dests.push_back(mall && mo != glm::vec3(0.0f) ? mo + glm::vec3(0.0f, 0.2f, 9.0f) : b.dest.y != 0.0f ? b.dest : glm::vec3(b.dest.x, car_ground(b.dest.x, b.dest.z), b.dest.z));
+                dests.push_back(mall && mo != glm::vec3(0.0f) ? mo + glm::vec3(0.0f, 0.2f, 9.0f * mall_park::kTurn) : b.dest.y != 0.0f ? b.dest : glm::vec3(b.dest.x, car_ground(b.dest.x, b.dest.z), b.dest.z));
                 bays.push_back(b.bay ? highway::kBayDepth + 0.2f : 0.0f);
                 log::infof("[npc] the bus stops at %s too: (%.0f, %.0f)%s", b.id.c_str(), double(b.at.x), double(b.at.y), b.bay ? ", a lay-by either side" : "");
             }

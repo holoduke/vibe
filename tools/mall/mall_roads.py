@@ -1,8 +1,8 @@
 # KESTREL COURT, OUTSIDE ITS PLOT (2026-12-10, agent "mallroad") - read by make_mall.py into its own namespace (exec), so
-# it uses that script's frame (X, Y, Z up from the terrace; game x = -X, z = Y), its levels, sets and writers.
+# it uses that script's frame (X, Y, Z up from the terrace; game x = X, z = -Y since 2026-12-11), its levels, sets and writers.
 #
-# What stands and is painted ALONG THE CENTRE'S TWO ROADS (assets/places/mall/mall.roads: `mall/main` off the coast
-# road, `mall/east` off the south highway - asphalt, lines and give-way dashes are the ground's, drawn by the road
+# What stands and is painted ALONG THE CENTRE'S TWO ROADS (assets/places/mall/mall.roads: `mall/main` off the south
+# highway at the road works depot's crossroads, `mall/west` off the coast road - since 2026-12-11 - asphalt, lines and give-way dashes are the ground's, drawn by the road
 # system): kerbed pavements raised 12 cm with dropped kerbs, zebra crossings, stop lines and arrows, the splitter
 # island with the entrance sign before the main gate, street lamps, direction signs, trees on the verges - and the
 # places for signal heads, stop lines and crossings as `mark` lines of the sidecar for whoever stands lights there.
@@ -13,10 +13,10 @@
 # vibe_roadbake's build first, then this script. The exe: $VIBE_ROADBAKE, else the newest build*/vibe_roadbake.exe.
 import glob as _glob, subprocess as _sp, tempfile as _tf
 
-ORG = (1350.0, 70.5, 1685.0)                 # the plot's origin in the world (mall.places `at`)
+ORG = (1358.5, 70.5, 1734.5)                 # the plot's origin in the world (mall.places `at`; 2026-12-11: was (1350, 70.5, 1685))
 BUS_AT = (1036.0, 1582.2)                    # the bus's place on the coast road (mall.roads `busstop coast`)
-GATE_X = 60.0                                # the main gate on the north edge (this frame's X; the world's x 1290)
-GATE_E_Y = -9.9                              # the east gate on the east edge (the world's z 1675.1)
+GATE_X = 60.0                                # the main gate on the SOUTH edge (this frame's X = the game's x; the world's x 1418.5)
+GATE_E_Y = -9.9                              # the west gate on the WEST edge (this frame's Y; the game's z +9.9, the world's z 1744.4)
 WALK = (51.58, 54.14)                        # the marked walkway from the main gate's pavement to the plaza: one column of bays (HALF[1], bay 18)
 PAVE_H, PAVE_W = 0.12, 2.4                   # a pavement: that high over the road's edge, that wide
 LIFT = 0.025                                 # paint on the ground's asphalt lies this far over it
@@ -45,7 +45,7 @@ def roads_read():
         if t[0] == 'road': cur = _NET.setdefault(t[1], [])
         elif t[0] == 'junction': cur = None
         elif cur is not None and len(t) == 4: cur.append((float(t[0]), float(t[2])))
-    for r in ('mall/main', 'mall/east'):
+    for r in ('mall/main', 'mall/west', 'works_depot/access', 'south', 'course'):
         if len(_NET.get(r, ())) < 4: raise SystemExit('mall_roads.py: the road builder made no ' + r)
 
 
@@ -71,8 +71,9 @@ def gh(wx, wz):
     return v - ORG[1]
 
 
-def S(wx, wz, z=None): return (ORG[0] - wx, wz - ORG[2], gh(wx, wz) if z is None else z)      # the world -> this frame
-def Wd(X, Y): return (ORG[0] - X, ORG[2] + Y)
+def S(wx, wz, z=None): return (wx - ORG[0], ORG[2] - wz, gh(wx, wz) if z is None else z)      # the world -> this frame (game x = X, z = -Y: make_mall.py gp)
+def Wd(X, Y): return (ORG[0] + X, ORG[2] - Y)
+def Sdir(tx, tz): return (tx, -tz)                     # a direction of the world -> this frame
 
 
 class Road:
@@ -201,7 +202,7 @@ def arrow(road, s, off, way):
 def street_lamp(wx, wz, to_road, h=7.0):
     """A street lamp at a point of the world, its arm toward the road (a unit vector, the world's x and z)."""
     X, Y, Z = S(wx, wz)
-    ax, ay = -to_road[0], to_road[1]
+    ax, ay = Sdir(*to_road)
     with part('p'):
         cyl('metal_d@260', (X, Y, Z), (X, Y, Z + h), 0.08, 8, True, 0.055)
         cyl('metal_d@260', (X, Y, Z + h - 0.05), (X + ax * 1.6, Y + ay * 1.6, Z + h + 0.12), 0.04, 6)
@@ -230,57 +231,100 @@ def direction_sign(wx, wz, face, lines):
     for i, (body, size) in enumerate(lines):
         text('sign_w', body, size, (X + d[0], Y + d[1], Z + 3.35 - i * 0.62), face, 0.0, 0.8)
 
+DEPOT_ORG = (1581.0, 53.0, 2025.0)           # the road works depot's origin (works_depot/depot.places `at`): its arm's marks go in its sidecar
+DEPOT_MARKS = []                             # (lines for assets/places/works_depot/depot.col: make_mall.py writes them there)
 
-def mark(kind, wx, wz, yaw, *more):
+
+def mark(kind, wx, wz, yaw, *more, depot=False):
     """A place for somebody else's furniture (signal heads; where a stop line or a crossing is): the plot's frame, the
-    game's axes and yaw (forward = (sin, ., -cos))."""
-    rec(TXT, 'mark %s %.2f %.2f %.2f %.4f%s' % (kind, wx - ORG[0], gh(wx, wz), wz - ORG[2], yaw, ''.join(' ' + str(m) for m in more)))
+    game's axes and yaw (forward = (sin, ., -cos)). depot: a mark of the depot's arm of the crossroads - in ITS sidecar and
+    frame (depot.col)."""
+    tail = ''.join(' ' + str(m) for m in more)
+    if depot:
+        if LOD == 0 and not skip(): DEPOT_MARKS.append('mark %s %.2f %.2f %.2f %.4f%s' % (kind, wx - DEPOT_ORG[0], gh(wx, wz) + ORG[1] - DEPOT_ORG[1], wz - DEPOT_ORG[2], yaw, tail))
+        else: gh(wx, wz)
+        return
+    rec(TXT, 'mark %s %.2f %.2f %.2f %.4f%s' % (kind, wx - ORG[0], gh(wx, wz), wz - ORG[2], yaw, tail))
+
+
+def walk_mark(wx, wz):
+    """A point of the way from the bus stop to the doors (`mark walk .. bus`, in order: crossings.cpp mall_bus_routes)."""
+    rec(TXT, 'mark walk %.2f %.2f %.2f 0.0000 bus' % (wx - ORG[0], gh(wx, wz) + PAVE_H, wz - ORG[2]))
 
 
 def yaw_of(tx, tz): return math.atan2(tx, -tz)
 
 
-def junction_set(road, name, k_half, pave_r, pave_l, drops_at, stop_s, lamps_r=(), lamps_l=(), d0_r=None, refuge=False):
+def corner(k_half, r):
+    """The kerb's distance from a side road's centre line round its mouth's corner of radius r (s: metres from the public
+    road's edge, where the side road's metres begin)."""
+    return lambda s: k_half - KERB_IN + (r - math.sqrt(max(0.0, r * r - (r - s) ** 2)) if s < r else 0.0)
+
+
+def junction_set(road, name, k_half, pave_r, pave_l, drops_at, stop_s, lamps_r=(), lamps_l=(), d0_r=None, d0_l=None, refuge=False, depot=False, arrows=True):
     """What every entrance has: pavements, a zebra by the public road, the stop line of the way out with its arrow, an
     arrow on the way in - and the marks. k_half: the asphalt's half width. pave_r / pave_l: (s0, s1) of the pavement on the
     right / left, or None. drops_at: (sa, sb) of the zebra by the public road. refuge: an island in the road's middle
     either side of that zebra (2026-12-10, agent "mall4": a road of 11 m is two crossings, not one) - its first nose 3 m
-    before the zebra (a turn in from the public road is over by then), its second 4 m beyond, past the stop line."""
+    before the zebra (a turn in from the public road is over by then), its second 4 m beyond, past the stop line.
+    d0_r / d0_l: the kerb's distance (a function of s: round a mouth's corner). depot: the depot's arm of the crossroads -
+    its marks in the depot's sidecar. Everything here is in the MID model too: a junction 200 m from the plot is never
+    within the near model's distance (place.pkg `level near`)."""
     sa, sb = drops_at
     kerb = k_half - KERB_IN
-    if pave_r: pavement(road, pave_r[0], pave_r[1], 1, d0_r or kerb, drops=(drops_at,) + pave_r[2:], ramp_end=pave_r[1] > road.len - 1.0, lamps=lamps_r)
-    if pave_l: pavement(road, pave_l[0], pave_l[1], -1, kerb, drops=(drops_at,) + pave_l[2:], ramp_end=pave_l[1] > road.len - 1.0, lamps=lamps_l)
-    zebra(road, sa, sb, -kerb + 0.1, kerb - 0.1)
-    with part('p'): paint('line@150', road, stop_s, stop_s + 0.4, -kerb + 0.15, -(REFUGE_HALF + 0.2) if refuge else -0.15)      # the way OUT is the left half
-    if refuge:
-        rg = refuge_island(road, sa - 3.0, sa - 0.1, REFUGE_HALF, taper0=True)
-        keep_right_post(rg[1][4])
-        refuge_island(road, sb + 0.1, sb + 4.0, REFUGE_HALF)
-        with part('p'): paint('line_y@60', road, sa + 0.1, sb - 0.1, -0.2, 0.2)      # the tactile strip in the gap
-    arrow(road, stop_s + 9.0, -0.5 * k_half, -1); arrow(road, stop_s + 9.0, 0.5 * k_half, 1)
+    with upto(1):
+        if pave_r: pavement(road, pave_r[0], pave_r[1], 1, d0_r or kerb, drops=(drops_at,) + pave_r[2:], ramp_end=pave_r[1] > road.len - 1.0, lamps=lamps_r)
+        if pave_l: pavement(road, pave_l[0], pave_l[1], -1, d0_l or kerb, drops=(drops_at,) + pave_l[2:], ramp_end=pave_l[1] > road.len - 1.0, lamps=lamps_l)
+        zebra(road, sa, sb, -kerb + 0.1, kerb - 0.1)
+        with part('p'): paint('line@150', road, stop_s, stop_s + 0.4, -kerb + 0.15, -(REFUGE_HALF + 0.2) if refuge else -0.15)      # the way OUT is the left half
+        if refuge:
+            rg = refuge_island(road, sa - 3.0, sa - 0.1, REFUGE_HALF, taper0=True)
+            keep_right_post(rg[1][4])
+            refuge_island(road, sb + 0.1, sb + 4.0, REFUGE_HALF)
+            with part('p'): paint('line_y@60', road, sa + 0.1, sb - 0.1, -0.2, 0.2)      # the tactile strip in the gap
+        if arrows: arrow(road, stop_s + 9.0, -0.5 * k_half, -1); arrow(road, stop_s + 9.0, 0.5 * k_half, 1)
     # the marks: the stop line of the way out and a pole at its kerb; the zebra; a pole each side of the zebra
     # (a signal's yaw: THE WAY THE TRAFFIC IT CONTROLS DRIVES - 2026-12-10, agent "mall3": the way out's was the way in)
     (px, pz), (tx, tz) = road.at(stop_s, -0.5 * k_half)
-    mark('stopline', px, pz, yaw_of(-tx, -tz), '%.2f' % (k_half - 0.4), name)
+    mark('stopline', px, pz, yaw_of(-tx, -tz), '%.2f' % (k_half - 0.4), name, depot=depot)
     (qx, qz), _ = road.at(stop_s + 0.3, -(k_half + 0.9))
-    mark('signal', qx, qz, yaw_of(-tx, -tz), name + ':out')
+    mark('signal', qx, qz, yaw_of(-tx, -tz), name + ':out', depot=depot)
     (cx, cz), _ = road.at(0.5 * (sa + sb), 0.0)
-    mark('crossing', cx, cz, yaw_of(-tz, tx), '%.2f' % (2.0 * k_half), '%.2f' % (sb - sa), name, *(('refuge',) if refuge else ()))
+    mark('crossing', cx, cz, yaw_of(-tz, tx), '%.2f' % (2.0 * k_half), '%.2f' % (sb - sa), name, *(('refuge',) if refuge else ()), depot=depot)
     for sd in (-1, 1):
         (wx, wz), _ = road.at(sa - 0.5, sd * (k_half + 0.9))
-        mark('signal', wx, wz, yaw_of(sd * tz, -sd * tx), name + ':walk')
+        mark('signal', wx, wz, yaw_of(sd * tz, -sd * tx), name + ':walk', depot=depot)
+
+
+def plant_at(road, s, o):
+    (x, z), _ = road.at(s, o)
+    X, Y, Z = S(x, z)
+    plant('tree', X, Y, Z, 5.0 + 1.6 * RNG.random())
+
+
+# THE CROSSROADS ON THE SOUTH HIGHWAY (2026-12-11, agent "mall4"; the owner: "make the entrance at the same place as the
+# roadworks company, other side"): mall/main leaves the highway's west side at the very point where works_depot/access
+# leaves its east side (both `leave 1491 2025`: the builder squares each off the same centre point), so the two side
+# roads are one line across it. The centre's model lays out the whole crossroads' furniture - its own arm's pavements,
+# zebra, refuge, stop line, arrows, the splitter island and sign at its gate; a zebra with a refuge over the highway's
+# north arm; the depot arm's zebra, stop line and a pavement on its north side to the depot's gate - and the marks for
+# the lights: the centre's arm and the highway's in mall.col (`main*`), the depot's arm in depot.col (`access*`).
+HW_BOX = (1400.0, 1900.0, 1600.0, 2150.0)    # the stretch of the south highway round the crossroads (roadbake --print)
+NORTH_ZEBRA = (15.0, 18.0)                   # the zebra over the highway's north arm: metres north of the crossroads' middle
+HW_KERB = 5.2                                # the pavement's kerb along the highway's verge, from its centre line
 
 
 def roads_outside():
-    main, east = Road('mall/main'), Road('mall/east')
-    # ---- THE MAIN ENTRANCE (off the coast road; in on the west half, out on the east half)
+    main, west = Road('mall/main'), Road('mall/west')
+    hw = Road('south', HW_BOX)
+    depot = Road('works_depot/access')
+    # ---- THE MAIN ENTRANCE (off the south highway at the crossroads; in on the right half, out on the left)
     L = main.len
     zg = (L - 5.6, L - 2.4)                              # the zebra before the gate, on the level stretch
-    # (the west pavement begins at the coast road's own edge and goes round the mouth's corner: 8 m, mall.roads `mouth`)
-    def west(s): return 5.5 - KERB_IN + (8.0 - math.sqrt(max(0.0, 64.0 - (6.5 - s) ** 2)) if s < 6.5 else 0.0)
-    junction_set(main, 'main', 5.5, (1.8, L, zg), (7.5, L, zg), (11.0, 14.0), 15.4, lamps_r=(20.0, 48.0), lamps_l=(34.0, L - 7.5), d0_r=west, refuge=True)
-    coast_walk(main, west)
-    zebra(main, zg[0], zg[1], -5.05, 5.05)
+    rc = corner(5.5, 8.0)                                # (round the mouth's corners: 8 m, mall.roads `mouth`)
+    junction_set(main, 'main', 5.5, (0.6, L, zg), (0.6, L, zg), (11.0, 14.0), 15.4, lamps_r=(24.0, 62.0, 100.0, 138.0, 176.0), lamps_l=(43.0, 81.0, 119.0, 157.0, L - 7.5),
+                 d0_r=rc, d0_l=rc, refuge=True)
+    with upto(1): zebra(main, zg[0], zg[1], -5.05, 5.05)
     (cx, cz), (tx, tz) = main.at(0.5 * (zg[0] + zg[1]))
     # (`refuge`: the splitter island runs up to this zebra and a nose of it stands beyond - one walks through the island
     #  at the road's level, each half of the road a crossing of its own: npc/crossing.h)
@@ -303,37 +347,93 @@ def roads_outside():
             text('sign_w', 'P', 0.5, (X, Y + (0.175 if f == 'N' else -0.175), Z + 0.27), f, 0.0)
     collide((X - 0.7, Y - 0.2, Z - 0.3), (X + 0.7, Y + 0.2, Z + 3.4))
     keep_right_post(ring[1][4])                          # keep right of it: a post with a blue band at its nose
-    # the direction sign for the coast road's eastbound traffic, and trees on the verges
-    (sx, sz), _ = main.at(7.0, 13.0)
-    direction_sign(sx, sz, 'E', (('KESTREL COURT', 0.36), ('SHOPPING  P 300', 0.30)))
-    for (s, o) in ((18.0, -11.5), (30.0, -11.5), (42.0, -11.8), (54.0, -11.5), (24.0, 11.5), (40.0, 11.8), (56.0, 11.5)):
-        (x, z), _ = main.at(s, o)
-        plant('tree', ORG[0] - x, z - ORG[2], gh(x, z), 5.0 + 1.6 * RNG.random())
-    junction_poles(Road('course', (960.0, 1480.0, 1420.0, 1640.0)), main, 'main', ((8.4, 'main:corner_west'), (-8.4, 'main:corner_east')), 1.4, 5.95)
-    # the centre's TOTEM at the junction with the coast road, its faces along the coast road (2026-12-10, agent "brand")
-    totem(main, TOTEM_MAIN[0], TOTEM_MAIN[1], Road('course', (960.0, 1480.0, 1420.0, 1640.0)))
+    for (s, o) in MAIN_TREES: plant_at(main, s, o)
+    junction_poles(hw, main, 'main', 8.4, 1.4, 9.0)
+    totem(main, TOTEM_MAIN[0], TOTEM_MAIN[1], hw)
+    crossroads(main, hw, depot, rc)
+    # direction boards on the highway's verges, 70 m before the crossroads either way, for who comes along it
+    sj, _ = hw.project(*main.at(0.0)[0])
+    sw = 1 if hw_right_is_west(hw, sj) else -1          # (the offset sign of the highway's west verge)
+    for (north, face) in ((True, 'N'), (False, 'S')):
+        s_far = sj + (70.0 if (hw.at(sj + 70.0)[0][1] < hw.at(sj)[0][1]) == north else -70.0)
+        (sx, sz), _ = hw.at(s_far, (11.5 if north else -11.5) * sw)      # (on the right of the traffic it faces: the west verge for who comes from the north)
+        direction_sign(sx, sz, face, (('KESTREL COURT', 0.36), ('SHOPPING  P 300', 0.30)))
+    # ---- THE WEST ENTRANCE, the second (off the coast road; the bus stop's riders and the coast's traffic come in here):
+    # in on the right half, out on the left; the pavement to the plot is the left one (on the plot's side), the right
+    # one goes round the mouth's west corner to the coast road's pavement to the bus stop
+    L = west.len
+    wc = corner(3.5, 6.0)
+    junction_set(west, 'west', 3.5, (0.6, 17.0), (0.6, L), (10.5, 13.5), 14.9, lamps_l=(30.0, 70.0, 110.0, 150.0, 190.0), d0_r=wc, d0_l=wc)
+    for (s, o) in WEST_TREES: plant_at(west, s, o)
+    C = Road('course', (960.0, 1480.0, 1420.0, 1640.0))
+    junction_poles(C, west, 'west', 6.0, 1.0, 5.95)
     # (5.95 m: the coast road's far verge is 45 cm of ground - the deck of the ramp from the south highway, interchange/r4, runs
     #  8.8 m north of the centre line and 5.6 m over the road; a pole further out would stand in it)
-    # ---- THE EAST ENTRANCE (off the south highway; in on the north half, out on the south half)
-    L = east.len
-    junction_set(east, 'east', 3.5, (7.0, 17.0), (7.0, L), (10.5, 13.5), 14.9, lamps_l=(22.0, 46.0))
-    (sx, sz), _ = east.at(3.0, 9.5)
-    direction_sign(sx, sz, 'S', (('KESTREL COURT', 0.36), ('SHOPPING  P 300', 0.30)))
-    for (s, o) in ((26.0, -8.6), (40.0, -8.6), (54.0, -8.6), (30.0, 6.5), (48.0, 6.5)):
-        (x, z), _ = east.at(s, o)
-        plant('tree', ORG[0] - x, z - ORG[2], gh(x, z), 5.0 + 1.6 * RNG.random())
-    junction_poles(Road('south', (1440.0, 1560.0, 1560.0, 1780.0)), east, 'east', ((5.8, 'east:corner_north'), (-5.8, 'east:corner_south')), 0.8, 9.2)      # (9.2 m: beyond the slip lane interchange/r2, whose sheet reaches 8.1 m)
-    totem(east, TOTEM_EAST[0], TOTEM_EAST[1], Road('south', (1440.0, 1560.0, 1560.0, 1780.0)))
-    gate_portal(east, L - GATE_PORTAL_BACK)
+    totem(west, TOTEM_WEST[0], TOTEM_WEST[1], C)
+    (sx, sz), _ = west.at(7.0, -11.5)
+    direction_sign(sx, sz, 'W', (('KESTREL COURT', 0.36), ('SHOPPING  P 300', 0.30)))
+    gate_portal(west, L - GATE_PORTAL_BACK)
+    coast_walk(west, wc)
 
 
-# THE CENTRE'S SIGNS AT ITS JUNCTIONS (2026-12-10, agent "brand"; the owner: "nice logos and branding for the shopping
-# centre, also shown outside"). Where: (metres along the side road, metres to its right) - on the verge beyond the
-# pavement, clear of the poles' marks, the zebra, the direction board and the trees; and under no deck (the east road
-# passes under the flyover of the ramp from the coast road at s 8 - 15 - roadbake --print; the totem and the portal stand clear of it).
-TOTEM_MAIN = (13.0, 11.6)
-TOTEM_EAST = (4.5, -11.5)                    # (in the mouth's south corner, between the south highway and the flyover of interchange/r3 - which crosses the east road at s 8 - 15, its deck 6.7 m over it: west of it the deck would hide the totem from the highway)
+def hw_right_is_west(hw, sj):
+    """Does the highway's right (of its metres' way) lie west at s?"""
+    (ax, az), (tx, tz) = hw.at(sj, 0.0)
+    (bx, bz), _ = hw.at(sj, 1.0)
+    return bx < ax
+
+
+def crossroads(main, hw, depot, rc):
+    """The rest of the crossroads: the zebra with a refuge over the highway's north arm and the pavements to it on both
+    verges, the depot arm's zebra, stop line, arrows, the pavement along its north side to the yard's gate, and the
+    marks: the highway's two stop lines (`main:sb`, `main:nb`, 20 m before the middle - signals.cpp kBack), the north
+    zebra (`main:north`, two walkers' heads), the depot arm (`access*`, in the depot's sidecar)."""
+    (jx, jz), _ = main.at(0.0)
+    sj, _ = hw.project(jx, jz)
+    # the highway's metres run which way? n: +1 if its metres run NORTH (toward smaller z)
+    (ax, az), _ = hw.at(sj - 5.0); (bx, bz), _ = hw.at(sj + 5.0)
+    n = 1 if bz < az else -1
+    west_r = hw_right_is_west(hw, sj)
+    sw = 1 if west_r else -1                              # (offset sign of the WEST verge)
+    s_n0, s_n1 = sj + n * NORTH_ZEBRA[0], sj + n * NORTH_ZEBRA[1]
+    za, zb = min(s_n0, s_n1), max(s_n0, s_n1)
+    # the highway's half width there (the mouths' corners end ~13.5 m from the middle; the zebra lies beyond them)
+    with upto(1):
+        zebra(hw, za, zb, -HW_KERB + 0.4, HW_KERB - 0.4)
+        rg = refuge_island(hw, za - 4.0, za - 0.1, REFUGE_HALF); keep_right_post(rg[0][4])
+        rg = refuge_island(hw, zb + 0.1, zb + 4.0, REFUGE_HALF); keep_right_post(rg[-1][4])
+        with part('p'): paint('line_y@60', hw, za + 0.1, zb - 0.1, -0.2, 0.2)
+        # the verges' pavements from the corners' ends to past the zebra (kerb dropped at it)
+        s_c = sj + n * 13.0; s_e = sj + n * (NORTH_ZEBRA[1] + 3.0)
+        for side in (1, -1):
+            pavement(hw, min(s_c, s_e), max(s_c, s_e), side, HW_KERB, drops=((za, zb),))
+    (cx, cz), (tx, tz) = hw.at(0.5 * (za + zb))
+    mark('crossing', cx, cz, yaw_of(-tz, tx), '%.2f' % (2.0 * HW_KERB), '%.2f' % (zb - za), 'main:north', 'refuge')
+    for sd in (-1, 1):
+        (wx, wz), _ = hw.at(za - 0.5 if n < 0 else zb + 0.5, sd * (HW_KERB + 0.9))
+        mark('signal', wx, wz, yaw_of(sd * tz, -sd * tx), 'main:north:walk')
+    # the highway's stop lines (the lights' code lays and paints them: here only where)
+    for way in (1, -1):                                   # 1: the way its metres run
+        s = sj - way * 20.0
+        (px, pz), (ux, uz) = hw.at(s, 1.9 * way)
+        mark('stopline', px, pz, yaw_of(way * ux, way * uz), '3.80', 'main:' + ('nb' if way == n else 'sb'))
+    # THE DEPOT'S ARM: 6 m, its mouth's corners 4 m (depot.roads) - a zebra 8 m in, the stop line behind it, a pavement on
+    # its north side from the north corner to the yard's gate (the zebra over the highway lands there)
+    dc = corner(3.0, 4.0)
+    # (which side of the depot's road is north: its metres run east, from the highway)
+    (p0x, p0z), _ = depot.at(10.0, 0.0); (p1x, p1z), _ = depot.at(10.0, 1.0)
+    dn = 1 if p1z < p0z else -1                           # (the offset sign of its north side)
+    pr, pl = ((0.6, depot.len - 0.5), (0.6, 12.0)) if dn > 0 else ((0.6, 12.0), (0.6, depot.len - 0.5))
+    junction_set(depot, 'access', 3.0, pr, pl, (8.0, 11.0), 12.4, d0_r=dc, d0_l=dc, depot=True, arrows=False)
+    junction_poles(hw, depot, 'access', 6.0, 1.0, 9.0, depot=True, far=False)
+    # the way from the bus... (none here: the bus runs on the coast road)
+
+
+TOTEM_MAIN = (17.0, 12.0)                    # (the crossroads' north-west corner, beyond the pavement: faces along the highway)
+TOTEM_WEST = (4.5, 11.5)                     # (the west entrance's mouth, its east corner)
 GATE_PORTAL_BACK = 5.0
+MAIN_TREES = ((30.0, -11.5), (50.0, -11.5), (70.0, -11.8), (90.0, -11.5), (110.0, 11.5), (130.0, 11.8), (150.0, 11.5), (170.0, -11.5))
+WEST_TREES = ((40.0, -8.6), (60.0, -8.6), (80.0, -8.6), (100.0, -8.6), (120.0, -8.6), (140.0, -8.6))
 
 
 def obox(g, c, u, hu, hv, z0, z1, top=True):
@@ -353,7 +453,7 @@ def totem(road, s, off, pub):
     X, Y, Z = S(wx, wz)
     sj, _ = pub.project(wx, wz)
     _, (tx, tz) = pub.at(sj)
-    n = (-tx, tz)                                        # (the world's direction -> this frame: x turned round)
+    n = Sdir(tx, tz)
     ln = math.hypot(*n); n = (n[0] / ln, n[1] / ln)
     v = (-n[1], n[0])                                    # (across: along the panel)
     with upto(1):
@@ -378,7 +478,7 @@ def gate_portal(road, s):
     (wx, wz), (tx, tz) = road.at(s)
     X, Y, _ = S(wx, wz)
     Z = max(gh(*road.at(s, 6.4)[0]), gh(*road.at(s, -6.4)[0]), gh(wx, wz))
-    u = (-tx, tz)
+    u = Sdir(tx, tz)
     v = (-u[1], u[0])
     with upto(1):
         obox('panel_k', (X, Y), v, 6.6, 0.18, Z + 5.0, Z + 6.6)
@@ -387,24 +487,26 @@ def gate_portal(road, s):
             brand_quad('brand', (X + nn[0] * 0.185, Y + nn[1] * 0.185, Z + 5.1), nn, 5.6, 1.4, MB.WORD['kestrel_court'])
 
 
-def junction_poles(pub, road, name, corners, s_corner, far_verge):
+def junction_poles(pub, road, name, c_off, s_corner, far_verge, depot=False, far=True):
     """The poles of a junction's two ways along the public road `pub` (2026-12-10, agent "mall3"; the traffic's wish).
     A signal's yaw is THE WAY THE TRAFFIC IT CONTROLS DRIVES: the corner pole upstream of the mouth on the side road's
-    side is the NEAR way's (the lane the side road leaves from, the side road on its right), the other corner's the FAR
-    way's (they were the side road's own way, which no light there controls). And `<name>:far`: a pole on the public
-    road's FAR verge, a metre past the far way's stop line (20 m before the mouth's middle: signals.cpp kBack) - on
-    that way's own right, its mast arm over its lane."""
+    side is the NEAR way's (the lane the side road leaves from, the side road on its right) - `<name>:corner_near` - the
+    other corner's the FAR way's, `<name>:corner_far` (2026-12-11: named by role; were by compass). And `<name>:far`: a
+    pole on the public road's FAR verge, a metre past the far way's stop line (20 m before the mouth's middle:
+    signals.cpp kBack) - on that way's own right, its mast arm over its lane. c_off: the corners' poles that far either
+    side of the side road's centre line, s_corner metres along it."""
     (mx, mz), _ = road.at(0.0)
     sj, _ = pub.project(mx, mz)
     side = 1 if pub.project(*road.at(min(14.0, road.len))[0])[1] > 0 else -1      # (the side road lies right of the public road's metres: the near way drives with them)
     _, (ux, uz) = pub.at(sj)
     nx, nz = side * ux, side * uz                            # the near way's drive
     # which corner is upstream for the near way: the one it meets first
-    cs = sorted(corners, key=lambda c: (road.at(s_corner, c[0])[0][0] - mx) * nx + (road.at(s_corner, c[0])[0][1] - mz) * nz)
-    for i, (o, nm) in enumerate(cs):
-        mark('signal', *road.at(s_corner, o)[0], yaw_of(nx, nz) if i == 0 else yaw_of(-nx, -nz), nm)
-    (fx, fz), _ = pub.at(sj + side * 19.0, -side * far_verge)
-    mark('signal', fx, fz, yaw_of(-nx, -nz), name + ':far')
+    cs = sorted((c_off, -c_off), key=lambda o: (road.at(s_corner, o)[0][0] - mx) * nx + (road.at(s_corner, o)[0][1] - mz) * nz)
+    for i, o in enumerate(cs):
+        mark('signal', *road.at(s_corner, o)[0], yaw_of(nx, nz) if i == 0 else yaw_of(-nx, -nz), name + (':corner_near' if i == 0 else ':corner_far'), depot=depot)
+    if far:
+        (fx, fz), _ = pub.at(sj + side * 19.0, -side * far_verge)
+        mark('signal', fx, fz, yaw_of(-nx, -nz), name + ':far', depot=depot)
 
 
 def refuge_island(road, s0, s1, half, taper0=False, set_='s', levels=1):
@@ -434,16 +536,18 @@ def keep_right_post(p):
         cyl('sign_w@120', (nx, ny, nz + 0.15), (nx, ny, nz + 1.05), 0.07, 8); cyl('panel_b@120', (nx, ny, nz + 0.7), (nx, ny, nz + 0.95), 0.075, 8, False)
 
 
-def coast_walk(main, west):
-    """The pavement along the coast road's south side from the main entrance to the bus stop (mall.roads `busstop coast`:
-    230 m west, where the interchange's slip lanes have ended), behind the slip lane and then behind the lay-by's own
-    footway; the zebra over the coast road between the two stops, with its stop lines; the marks."""
+def coast_walk(road, d0r):
+    """The pavement along the coast road's south side from the west entrance to the bus stop (mall.roads `busstop coast`:
+    where the interchange's slip lanes have ended), behind the slip lane and then behind the lay-by's own footway; the
+    zebra over the coast road between the two stops, with its stop lines; the marks - and THE WAY FROM THE STOP TO THE
+    DOORS (`mark walk .. bus`): along this pavement, over the west road's zebra at its mouth, down its east pavement, over
+    the ring road at the west gate and along the plaza to the doors."""
     C = Road('course', (960.0, 1480.0, 1320.0, 1640.0))
     bx, bz = BUS_AT
     sj, _ = C.project(bx, bz)                             # the bus's place: the stops stand 12 m before it each way
-    (qx, qz), _ = main.at(1.8, west(1.8) + PAVE_W)
+    (qx, qz), _ = road.at(0.6, d0r(0.6) + PAVE_W)
     s0, o0 = C.project(qx, qz)
-    side = 1 if o0 > 0 else -1                            # (the mall's side of the coast road)
+    side = 1 if o0 > 0 else -1                            # (the centre's side of the coast road)
     way = 1 if sj > s0 else -1                            # (the way along the road's metres that goes to the stop)
     stop_s = sj + way * 12.0                              # this side's stop
     def bay(s):
@@ -456,8 +560,8 @@ def coast_walk(main, west):
         if along >= 0.0: return 5.5 + bay(s) + 1.72
         return 7.22 + 1.58 * min(-along / 15.0, 1.0)      # (8.8 beside the slip lane, whose sheet reaches 8.3 m)
     a, b = (s0, stop_s - way * 4.6) if way > 0 else (stop_s - way * 4.6, s0)
-    n = int(abs(b - a) / 46.0)
-    # (all of it also in the MID model: the stop lies 235 m from the plot, where the near model is never drawn - place.pkg `level near`)
+    n = max(1, int(abs(b - a) / 46.0))
+    # (all of it also in the MID model: the stop lies far from the plot, where the near model is never drawn - place.pkg `level near`)
     with upto(1):
         pavement(C, a, b, side, d0, lamps=[a + (b - a) * (i + 0.5) / n for i in range(n)], cells=(2, (0.5,), 1.25), nograss=True)
         # the zebra between the stops, kerb to kerb (the lay-bys' tapers make the road 16.6 m there), kerb ramps, stop lines
@@ -483,11 +587,27 @@ def coast_walk(main, west):
     for w in (1, -1):                                     # the two stops: the kerb's middle, the way the bus drives (vk_engine/places/rocket.cpp, npc.cpp)
         (px, pz), (ux, uz) = C.at(sj - 12.0 * w, w * 8.5)
         mark('busstop', px, pz, yaw_of(w * ux, w * uz), 'coast:' + ('with' if w > 0 else 'against'))
+    # THE WAY TO THE DOORS (in order): from the zebra's end on the centre's side along the pavement's middle ...
+    s = sj - way * 1.5
+    pts = []
+    while (s - s0) * way > 0.0:
+        pts.append(C.at(s, side * (d0(s) + 0.5 * PAVE_W))[0]); s -= way * 6.0
+    pts.append(C.at(s0, side * (d0(s0) + 0.5 * PAVE_W))[0])
+    # ... round the west road's west corner to its zebra, over it, and down its east pavement to the gate ...
+    for sr in (4.0, 9.0, 12.0): pts.append(road.at(sr, d0r(sr) + 0.5 * PAVE_W)[0])
+    pts.append(road.at(12.0, -(d0r(12.0) + 0.5 * PAVE_W))[0])
+    sr = 18.0
+    while sr < road.len - 1.5: pts.append(road.at(sr, -(d0r(sr) + 0.5 * PAVE_W))[0]); sr += 6.0
+    pts.append(road.at(road.len - 0.8, -(d0r(road.len) + 0.5 * PAVE_W))[0])
+    # ... over the ring road's west leg at the gate's zebra (park:west), along the plaza to the doors (plot frame: x, z)
+    for (x, z) in ((-77.0, 5.1), (-69.0, 5.1), (-63.0, 3.6), (-57.0, -1.4), (-40.0, -1.4), (-22.0, -1.4), (-5.0, -1.4), (0.0, -3.0), (0.0, -9.0)):
+        pts.append((ORG[0] + x, ORG[2] + z))
+    for (x, z) in pts: walk_mark(x, z)
 
 
 def park_walks():
-    """Inside the plot (flat, the asphalt's top): the marked walkway from the main gate's east pavement to the plaza, its
-    zebras over every aisle, and the east gate's crossing to the plaza's end."""
+    """Inside the plot (flat, the asphalt's top): the marked walkway from the main gate's west pavement to the plaza, its
+    zebras over every aisle, and the west gate's crossing to the plaza's end. (Plot frame, written straight: x = X, z = -Y.)"""
     z = TOP + 0.012
     x0, x1 = WALK
     with part('p'):
@@ -498,12 +618,12 @@ def park_walks():
             fU('line_y@150', x0 + 0.02, ya, x0 + 0.14, yb, z); fU('line_y@150', x1 - 0.14, ya, x1 - 0.02, yb, z)
             y = ya + 0.4
             while y + 1.1 <= yb: quad('line@110', (x0 + 0.3, y, z), (x0 + 0.5, y, z), (x1 - 0.3, y + 0.9, z), (x1 - 0.5, y + 0.9, z)); y += 1.5
-        # the east gate: a zebra over the ring road to the plaza's end, give-way bars at both gates for who drives out
+        # the west gate: a zebra over the ring road to the plaza's end, give-way bars at both gates for who drives out
         x = -PX + 0.5
         while x + 0.5 <= -69.6: fU('line@150', x, -6.6, x + 0.5, -3.6, z); x += 1.0
         fU('line@150', -PX + 0.5, GATE_E_Y + 0.2, -PX + 0.9, GATE_E_Y + 3.3, z)
         fU('line@150', GATE_X - 5.3, -PY + 0.5, GATE_X - 0.2, -PY + 0.9, z)
     for (ya, yb, name) in ((-PY + 0.3, -74.0, 'park:ring'), (-67.0, -60.5, 'park:aisle1'), (-47.75, -41.25, 'park:aisle2'), (-28.5, -22.0, 'park:aisle3'), (-14.0, -7.0, 'park:front')):
-        rec(TXT, 'mark crossing %.2f %.2f %.2f %.4f %.2f %.2f %s' % (-0.5 * (x0 + x1), TOP, 0.5 * (ya + yb), 0.0, yb - ya, x1 - x0, name))
-    rec(TXT, 'mark crossing %.2f %.2f %.2f %.4f %.2f %.2f %s' % (PX - 4.2, TOP, -5.1, 1.5708, 8.4, 3.0, 'park:east'))
-    rec(TXT, 'mark crossing %.2f %.2f %.2f %.4f %.2f %.2f %s' % (-0.05, TOP, -10.5, 0.0, 6.2, 8.5, 'park:doors'))      # (the crossing before the doors: make_mall.py car_park)
+        rec(TXT, 'mark crossing %.2f %.2f %.2f %.4f %.2f %.2f %s' % (0.5 * (x0 + x1), TOP, -0.5 * (ya + yb), 0.0, yb - ya, x1 - x0, name))
+    rec(TXT, 'mark crossing %.2f %.2f %.2f %.4f %.2f %.2f %s' % (-(PX - 4.2), TOP, 5.1, 1.5708, 8.4, 3.0, 'park:west'))
+    rec(TXT, 'mark crossing %.2f %.2f %.2f %.4f %.2f %.2f %s' % (0.05, TOP, 10.5, 0.0, 6.2, 8.5, 'park:doors'))      # (the crossing before the doors: make_mall.py car_park)

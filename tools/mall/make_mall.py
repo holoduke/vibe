@@ -16,8 +16,10 @@
 # coarse models are the same walls with less on them.
 #
 # THE PLOT: 156 m (x) by 162 m (y), the origin at its CENTRE, the terrace at z = 0. The script's frame (Blender:
-# X, Y, Z up) has the building's FRONT toward -Y; the game's frame is that turned half round (the front looks
-# north): game x = -X, y = Z, z = Y (assets/places/mall/place.pkg, mall.places, mall.roads - keep the numbers there in step).
+# X, Y, Z up) has the building's FRONT toward -Y, and so has the game's since 2026-12-11 (agent "mall4": the centre moved
+# 50 m south and faces SOUTH, toward its main entrance off the south highway): game x = X, y = Z, z = -Y. (Until then the
+# game's frame was this one turned half round and the front looked north.) Keep place.pkg, mall.places, mall.roads and
+# src/engine/mall_park.h (whose layout numbers are the old turned frame: to_plot) in step.
 # All shop names are invented.
 import bpy, math, os, random
 from contextlib import contextmanager
@@ -182,13 +184,13 @@ def rec(lst, *v):
 
 def gyaw(dx, dy):
     """The game's yaw (forward = (sin, ., -cos)) of the script's direction (dx, dy)."""
-    return math.atan2(-dx, -dy)
+    return math.atan2(dx, dy)
 
 
-def seat(kind, x, y, z, dx, dy): rec(NAV, 'seat %s %.3f %.3f %.3f %.4f' % (kind, -x, z, y, gyaw(dx, dy)))
-def plant(kind, x, y, z, h, where='out'): rec(TXT, 'plant %s %.3f %.3f %.3f %.3f %s' % (kind, -x, z, y, h, where))
-def pot(kind, x, y, z, r, where='in'): rec(TXT, 'pot %s %.3f %.3f %.3f %.3f %s' % (kind, -x, z, y, r, where))
-def planter(x0, y0, x1, y1, z, where='out', style='mixed'): rec(TXT, 'planter %.3f %.3f %.3f %.3f %.3f %s %s' % (-max(x0, x1), min(y0, y1), -min(x0, x1), max(y0, y1), z, where, style))
+def seat(kind, x, y, z, dx, dy): rec(NAV, 'seat %s %.3f %.3f %.3f %.4f' % (kind, x, z, -y, gyaw(dx, dy)))
+def plant(kind, x, y, z, h, where='out'): rec(TXT, 'plant %s %.3f %.3f %.3f %.3f %s' % (kind, x, z, -y, h, where))
+def pot(kind, x, y, z, r, where='in'): rec(TXT, 'pot %s %.3f %.3f %.3f %.3f %s' % (kind, x, z, -y, r, where))
+def planter(x0, y0, x1, y1, z, where='out', style='mixed'): rec(TXT, 'planter %.3f %.3f %.3f %.3f %.3f %s %s' % (min(x0, x1), -max(y0, y1), max(x0, x1), -min(y0, y1), z, where, style))
 
 
 # ------------------------------------------------------------------ the car park
@@ -369,9 +371,10 @@ def car_park():
                     if ri == 5 and abs(x0 + (k + 0.5) * BAY_W) < 14:
                         fU('line_b@150', x0 + k * BAY_W + 0.3, y0 + 0.4, x0 + (k + 1) * BAY_W - 0.3, y0 + BAY_L - 0.4, TOP + 0.010)
                     toward = ri / 5.0
-                    # (a car stands 15 cm back from the bay's middle, toward the aisle: the longest of the game's cars is
-                    #  5.3 m in a bay of 5 - centred, its nose stood in the island's kerb and planting; 2026-12-10, "mall4")
-                    if LOD == 0: BAYS.append((x0 + (k + 0.5) * BAY_W, y0 + BAY_L / 2 - nose * 0.15, nose, toward))
+                    # (a car stands 15 cm from the bay's middle toward the AISLE - `nose` points from the bay to its aisle: the
+                    #  longest of the game's cars is 5.3 m in a bay of 5 - centred, its nose stood in the island's kerb. 2026-12-11, agent
+                    #  "mall4": the point moved toward the island until then, against this comment; the traffic's "cross2" found it.)
+                    if LOD == 0: BAYS.append((x0 + (k + 0.5) * BAY_W, y0 + BAY_L / 2 + nose * 0.15, nose, toward))
                     k += 1
         # arrows in the aisles, a crossing to the doors, stop lines
         for ya in (-66.25, -47.0, -27.75):
@@ -662,7 +665,7 @@ for _f in ('mall_inside.py', 'mall_shops.py', 'mall_roads.py'):
 
 # ------------------------------------------------------------------ build all levels
 def build():
-    car_park(); park_walks(); plaza(); pylon(-67.5, -73.0); roads_outside(); outside()
+    car_park(); park_walks(); plaza(); pylon(67.5, -73.0); roads_outside(); outside()
     if LOD == 0: inside()
 
 
@@ -671,7 +674,7 @@ roads_read()
 LOD = 0
 roads_outside()
 heights_read()
-for _l in (G, COL, L, LIN, SH, PAD, TXT, BAYS, NAV, NOG): _l.clear()
+for _l in (G, COL, L, LIN, SH, PAD, TXT, BAYS, NAV, NOG, DEPOT_MARKS): _l.clear()
 for LOD in (0, 1, 2):
     RNG.seed(5)
     build()
@@ -679,8 +682,8 @@ if _WANT: raise SystemExit('mall_roads.py: %d heights were not asked in the firs
 LOD = 0
 
 
-def gp(p): return (-p[0], p[2], p[1])                    # the script's frame -> the game's (the half turn)
-def gn(n): return (-n[0], n[2], n[1])
+def gp(p): return (p[0], p[2], -p[1])                   # the script's frame -> the game's (since 2026-12-11 unturned: the front looks SOUTH)
+def gn(n): return (n[0], n[2], -n[1])
 
 
 import sys as _sys
@@ -725,20 +728,29 @@ write_mesh('mall_far.mesh', lambda g: g.startswith('l2.'))
 with open(os.path.join(OUT, 'mall.col'), 'w') as f:
     f.write('# Kestrel Court (tools/mall/make_mall.py): the plot in the game\'s frame from its origin (x east, y up, z south) -\n')
     f.write('# colliders, lamps, roofs, pads, planting, bays (x y z yaw toward: 0 the far rows, 1 the row by the doors)\n')
-    f.write('building %.3f %.3f %.3f %.3f\n' % (-BX1, BY0, -BX0, BY1))
-    f.write('gate %.3f %.3f %.3f\n' % (-GATE_X, TOP, -PY))
-    f.write('gate %.3f %.3f %.3f\n' % (PX, TOP, GATE_E_Y))
-    for lo, hi in COL: f.write('box %.3f %.3f %.3f %.3f %.3f %.3f\n' % (-hi[0], lo[2], lo[1], -lo[0], hi[2], hi[1]))
+    f.write('building %.3f %.3f %.3f %.3f\n' % (BX0, -BY1, BX1, -BY0))
+    f.write('gate %.3f %.3f %.3f\n' % (GATE_X, TOP, PY))
+    f.write('gate %.3f %.3f %.3f\n' % (-PX, TOP, -GATE_E_Y))
+    for lo, hi in COL: f.write('box %.3f %.3f %.3f %.3f %.3f %.3f\n' % (lo[0], lo[2], -hi[1], hi[0], hi[2], -lo[1]))
     for p in L: f.write('light %.3f %.3f %.3f\n' % gp(p))
     for p in LIN:
         s = '' if p[4] is None else ' spot %.4f %.4f %.4f %g %g' % (gn(p[4][:3]) + tuple(p[4][3:]))
         f.write('lightin %.3f %.3f %.3f %.2f%s\n' % (gp(p) + (p[3], s)))
-    for (x0, y0, x1, y1, top) in SH: f.write('shelter %.3f %.3f %.3f %.3f %.3f 1.5\n' % (-x1, y0, -x0, y1, top))       # (1.5 m of paving round a roof kept clear of snow)
-    for (x0, y0, x1, y1, h) in PAD: f.write('pad %.3f %.3f %.3f %.3f %.3f %.3f\n' % (-x1, y0, -x0, y1, h, h))
+    for (x0, y0, x1, y1, top) in SH: f.write('shelter %.3f %.3f %.3f %.3f %.3f 1.5\n' % (x0, -y1, x1, -y0, top))       # (1.5 m of paving round a roof kept clear of snow)
+    for (x0, y0, x1, y1, h) in PAD: f.write('pad %.3f %.3f %.3f %.3f %.3f %.3f\n' % (x0, -y1, x1, -y0, h, h))
     for (t,) in TXT: f.write(t + '\n')
-    for (x, y, nose, toward) in BAYS: f.write('bay %.3f %.3f %.3f %.4f %.2f\n' % (-x, TOP, y, gyaw(0, nose), toward))
+    for (x, y, nose, toward) in BAYS: f.write('bay %.3f %.3f %.3f %.4f %.2f\n' % (x, TOP, -y, gyaw(0, nose), toward))
     f.write('nograss %.3f %.3f %.3f %.3f\n' % (-PX - 0.4, -PY - 0.4, PX + 0.4, PY + 0.4))       # (no grass through the paving)
-    for (x0, y0, x1, y1) in NOG: f.write('nograss %.3f %.3f %.3f %.3f\n' % (-x1, y0, -x0, y1))       # (... nor through a pavement out in the land: mall_roads.py)
+    for (x0, y0, x1, y1) in NOG: f.write('nograss %.3f %.3f %.3f %.3f\n' % (x0, -y1, x1, -y0))       # (... nor through a pavement out in the land: mall_roads.py)
+# THE DEPOT'S ARM OF THE CROSSROADS (2026-12-11, agent "mall4"): its marks go in the depot's own sidecar, in its frame -
+# any `mark` line there is replaced (tools/works/make_depot.py keeps them when it writes the file again).
+_dc = os.path.join(ROOT, 'assets', 'places', 'works_depot', 'depot.col')
+if DEPOT_MARKS and os.path.exists(_dc):
+    _keep = [l for l in open(_dc, encoding='utf-8').read().splitlines() if not l.startswith('mark ') and not l.startswith('# the crossroads')]
+    with open(_dc, 'w', newline='\n') as f:
+        for l in _keep: f.write(l + '\n')
+        f.write("# the crossroads with the shopping centre's road on the south highway: the marks of the depot's arm (tools/mall/mall_roads.py)\n")
+        for l in DEPOT_MARKS: f.write(l + '\n')
 with open(os.path.join(OUT, 'mall.shelf'), 'w') as f:
     f.write('# Kestrel Court (tools/mall/make_mall.py): its shelves for the goods (vk_engine/places/shop_goods.cpp) - game space from the plot\'s origin:\n')
     f.write('# shelf <kind> <front edge a xyz> <front edge b xyz> <facing x z> <depth> <clear height>\n')

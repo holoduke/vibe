@@ -45,8 +45,8 @@ def put_at(g, m, x, y, z=0.0, yaw=0.0, s=1.0):
     put(g, placed(m, (x, y, z), yaw, s))
 
 
-def gpt(x, y, z): return (-x, z, y)                       # the script's frame -> the game's
-def gdir(dx, dy): return (-dx, dy)
+def gpt(x, y, z): return (x, z, -y)                       # the script's frame -> the game's (make_mall.py gp: unturned since 2026-12-11)
+def gdir(dx, dy): return (dx, -dy)
 
 
 def shelf(kind, a, b, face, depth, height):
@@ -57,11 +57,11 @@ def shelf(kind, a, b, face, depth, height):
     SHELF.append('shelf %s %.3f %.3f %.3f %.3f %.3f %.3f %.4f %.4f %.3f %.3f' % (kind, A[0], A[1], A[2], B[0], B[1], B[2], o[0], o[1], depth, height))
 
 
-def node(nm, x, y): rec(NAV, 'node %s %.3f %.3f %.3f' % (nm, -x, FL, y))
+def node(nm, x, y): rec(NAV, 'node %s %.3f %.3f %.3f' % (nm, x, FL, -y))
 def link(a, b): rec(NAV, 'link %s %s' % (a, b))
 def spot(kind, x, y, ax, ay, az=1.2):
     """A place to stand at (x, y), looking at (ax, ay, az)."""
-    rec(NAV, 'spot %s %.3f %.3f %.3f %.4f %.3f %.3f %.3f' % (kind, -x, FL, y, gyaw(ax - x, ay - y), -ax, az, ay))
+    rec(NAV, 'spot %s %.3f %.3f %.3f %.4f %.3f %.3f %.3f' % (kind, x, FL, -y, gyaw(ax - x, ay - y), ax, az, -ay))
 
 
 def atlas_quad(g, a, b, c, d, rect):
@@ -580,7 +580,7 @@ def chair_at(z, x, y, face_dx, face_dy, seat=True):
     put_at('steel_b@60', t_chair_frame(), x, y, FL, yaw)
     put_at('oak@60', t_chair_wood(), x, y, FL, yaw)
     collide((x - 0.24, y - 0.24, 0), (x + 0.24, y + 0.24, FL + 0.48))
-    if seat: rec(NAV, 'seat chair %.3f %.3f %.3f %.4f' % (-x, FL + 0.475, y, gyaw(face_dx, face_dy)))
+    if seat: rec(NAV, 'seat chair %.3f %.3f %.3f %.4f' % (x, FL + 0.475, -y, gyaw(face_dx, face_dy)))
 
 
 def table_round_at(x, y, top='marble@70', r=0.42):
@@ -972,7 +972,7 @@ def atrium():
         b = q * math.pi / 2 + math.pi / 4
         for r in (2.87,):
             sx, sy = fx + r * math.cos(b), fy + r * math.sin(b)
-            rec(NAV, 'seat bench %.3f %.3f %.3f %.4f' % (-sx, FL + 0.45, sy, gyaw(math.cos(b), math.sin(b))))
+            rec(NAV, 'seat bench %.3f %.3f %.3f %.4f' % (sx, FL + 0.45, -sy, gyaw(math.cos(b), math.sin(b))))
     # THE ATRIUM'S LAMPS (2026-12-10, agent "mallfix"; the owner: the floor's pools were faint and the hall cost more
     # than the galleria). It had 18 lamps: two fills (one of them 35 cm over 'Updraft''s sphere, which shadowed the
     # sculpture and the pool from its own fill), four spots on the sculpture and twelve floor spots 1 m from the slat
@@ -1012,7 +1012,7 @@ def concourse_furniture():
             for (sy, dy) in ((33.4, -1), (36.6, 1)):
                 put_at('oak@80', top, cx, sy, FL); put_at('bronze@60', legs, cx, sy, FL)
                 collide((cx - 1.2, sy - 0.25, 0), (cx + 1.2, sy + 0.25, FL + 0.45))
-                for sx in (-0.7, 0.7): rec(NAV, 'seat bench %.3f %.3f %.3f %.4f' % (-(cx + sx), FL + 0.445, sy, gyaw(0, dy)))
+                for sx in (-0.7, 0.7): rec(NAV, 'seat bench %.3f %.3f %.3f %.4f' % (cx + sx, FL + 0.445, -sy, gyaw(0, dy)))
         for cx in (-17.0, 17.0):                    # tall planted urns
             u = Mesh(); lathe(u, [(0.0, 0.0), (0.3, 0.0), (0.42, 0.5), (0.45, 0.9), (0.4, 0.92), (0.0, 0.92)], 24)
             for yy in (32.2, 37.8):

@@ -12,7 +12,6 @@
 #include "engine/resource.h"
 #include "engine/world_places.h"
 #include "engine/airfield.h"
-#include "engine/mall_park.h"
 #include "engine/log.h"
 #include "npc/crossing.h"
 #include "npc/npc.h"
@@ -52,7 +51,7 @@ void crossings_setup() {
     npc::Crossings& X = srv_world().crossings;
     const npc::TrafficCentre& centre = srv_world().centre;
     auto junction_of = [&](const std::string& name) {
-        const std::string want = name == "main" ? "mall-main" : name == "east" ? "mall-east" : "";
+        const std::string want = name == "main" ? "mall-main" : name == "west" ? "mall-west" : "";
         if (want.empty()) return -1;
         for (size_t j = 0; j < centre.junctions().size(); ++j) if (centre.junctions()[j].name == want) return int(j);
         return -1;
@@ -128,67 +127,25 @@ bool crossing_at(float x, float z) {
 }
 
 // THE WAY FROM THE SHOPPING CENTRE'S BUS STOP TO ITS DOORS (npc::World::set_bus_routes): from beside each of the two
-// stops - the one on the road's far side first over the stop's zebra - east along the coast road's pavement to the main
-// entrance, down the entrance road's west pavement, over the zebra before the gate, along the car park's marked
-// walkway (a zebra over the ring road, every aisle and the road before the front) and over the plaza to the doors.
-// The pavements are read from the place's sidecar, where the script laid them: its rows of square boxes.
+// stops - the one on the road's far side first over the stop's zebra - along the way the place's script laid down as
+// `mark walk .. bus` lines (in order, from the stop's zebra on the centre's side: the coast road's pavement, the west
+// road's pavement, the zebra over the ring road at the west gate, the plaza to the doors). Until 2026-12-11 (agent
+// "mall4": the centre moved and turned) the way was read off the pavements' boxes and the car park's numbers here.
 std::vector<std::vector<glm::vec3>> mall_bus_routes() {
     std::vector<std::vector<glm::vec3>> out;
     const glm::vec3 O = places::home().origin("mall", glm::vec3(0.0f));
-    const std::string path = res::resolve("pkg:mall/mall.col");
-    if (O == glm::vec3(0.0f) || path.empty()) return out;
+    if (O == glm::vec3(0.0f) || res::resolve("pkg:mall/mall.col").empty()) return out;
     const std::vector<place_marks::Mark> marks = place_marks_read("pkg:mall/mall.col", O);
     const place_marks::Mark* zb = place_marks::find(marks, "crossing", "coast:busstop");
-    const place_marks::Mark* zg = place_marks::find(marks, "crossing", "main:gate");
-    if (!zb || !zg) return out;
-    std::vector<glm::vec3> coast, west;      // (the coast road's pavement: boxes 2.5 m square; the entrance road's: two rows of 1.24 m)
-    if (FILE* f = std::fopen(path.c_str(), "r")) {
-        char line[256];
-        while (std::fgets(line, sizeof(line), f)) {
-            glm::vec3 a, b;
-            if (std::sscanf(line, "box %f %f %f %f %f %f", &a.x, &a.y, &a.z, &b.x, &b.y, &b.z) != 6) continue;
-            const glm::vec3 s = glm::abs(b - a), c = 0.5f * (a + b);
-            if (s.y < 0.7f || s.y > 0.9f || std::abs(s.x - s.z) > 0.05f) continue;
-            const glm::vec3 top(O.x + c.x, O.y + std::max(a.y, b.y), O.z + c.z);
-            if (s.x > 2.3f && s.x < 2.7f && c.x < -93.0f) coast.push_back(top);
-            else if (s.x > 1.0f && s.x < 1.5f && c.z < -81.0f && c.x < zg->p.x - O.x - (zg->p.z - O.z - c.z) * 0.39f) west.push_back(top);      // (west of the entrance road's middle, which runs north-west from the gate)
-        }
-        std::fclose(f);
-    }
-    if (coast.size() < 8 || west.size() < 8) { log::warnf("[crossing] the shopping centre's pavements were not found in its sidecar (%zu, %zu boxes) - the bus's riders walk straight", coast.size(), west.size()); return out; }
-    std::sort(coast.begin(), coast.end(), [](const glm::vec3& a, const glm::vec3& b) { return a.x < b.x; });      // west to east
-    std::sort(west.begin(), west.end(), [](const glm::vec3& a, const glm::vec3& b) { return a.z < b.z; });        // from the coast road down to the gate
-    auto thin = [](const std::vector<glm::vec3>& in, size_t group, float step) {      // (the mean of each `group` boxes, then a point every `step` m)
-        std::vector<glm::vec3> m, o;
-        for (size_t i = 0; i + group <= in.size(); i += group) { glm::vec3 s(0.0f); for (size_t k = 0; k < group; ++k) s += in[i + k]; m.push_back(s / float(group)); }
-        for (const glm::vec3& p : m) if (o.empty() || glm::distance(o.back(), p) >= step) o.push_back(p);
-        if (!m.empty() && glm::distance(o.back(), m.back()) > 0.5f) o.push_back(m.back());
-        return o;
-    };
-    const glm::vec2 zw = zb->fwd(), zc(zb->p.x, zb->p.z);
-    // the zebra's end on the pavement's side, and the pavement from there east
-    const glm::vec2 e0 = zc + zw * (zb->a * 0.5f + 1.2f), e1 = zc - zw * (zb->a * 0.5f + 1.2f);
-    auto dmin = [&](glm::vec2 q) { float d = 1e9f; for (const glm::vec3& p : coast) d = std::min(d, glm::distance(q, glm::vec2(p.x, p.z))); return d; };
-    const bool e0_near = dmin(e0) < dmin(e1);
-    const glm::vec2 ze_near = e0_near ? e0 : e1, ze_far = e0_near ? e1 : e0;
     std::vector<glm::vec3> trunk;
-    for (const glm::vec3& p : thin(coast, 1, 5.0f)) if (p.x > ze_near.x - 1.0f) trunk.push_back(p);
-    for (const glm::vec3& p : thin(west, 2, 4.0f)) trunk.push_back(p);
-    while (trunk.size() > 2 && trunk.back().z > zg->p.z - 0.5f) trunk.pop_back();      // (down to the zebra before the gate, not past it)
-    {
-        namespace mp = mall_park;
-        const glm::vec2 gw = zg->fwd(), gc(zg->p.x, zg->p.z);
-        glm::vec2 ga = gc + gw * (zg->a * 0.5f + 1.3f), gb = gc - gw * (zg->a * 0.5f + 1.3f);
-        if (ga.x > gb.x) std::swap(ga, gb);                                               // (ga: its west end)
-        auto P = [&](float x, float z) { return glm::vec3(O.x + x, O.y + (z > -7.0f ? mp::kPlaza : mp::kTop), O.z + z); };
-        trunk.push_back(glm::vec3(ga.x, zg->p.y, ga.y)); trunk.push_back(glm::vec3(gb.x, zg->p.y, gb.y));
-        trunk.push_back(P(mp::kWalkX, -82.0f));
-        for (float z = -78.0f; z < -4.5f; z += 6.0f) trunk.push_back(P(mp::kWalkX, z));
-        trunk.push_back(P(mp::kWalkX + 1.5f, -3.5f));
-        for (float x = mp::kWalkX + 8.0f; x < -4.0f; x += 8.0f) trunk.push_back(P(x, -3.5f));
-        trunk.push_back(P(0.0f, -1.0f)); trunk.push_back(P(0.0f, 4.0f)); trunk.push_back(P(0.0f, 9.0f));
-    }
-    // from the stop on the pavement's side: straight on to it; from the other: over the zebra first
+    for (const place_marks::Mark& m : marks) if (m.kind == "walk" && m.name == "bus") trunk.push_back(m.p);
+    if (!zb || trunk.size() < 4) { log::warnf("[crossing] the shopping centre's way from its bus stop is not in its sidecar (%zu points) - the bus's riders walk straight", trunk.size()); return out; }
+    const glm::vec2 zw = zb->fwd(), zc(zb->p.x, zb->p.z);
+    const glm::vec2 e0 = zc + zw * (zb->a * 0.5f + 1.2f), e1 = zc - zw * (zb->a * 0.5f + 1.2f);
+    const glm::vec2 t0(trunk.front().x, trunk.front().z);
+    const bool e0_near = glm::distance(e0, t0) < glm::distance(e1, t0);
+    const glm::vec2 ze_near = e0_near ? e0 : e1, ze_far = e0_near ? e1 : e0;
+    // from the stop on the trunk's side: straight on to it; from the other: over the zebra first
     std::vector<glm::vec3> a, b;
     for (const place_marks::Mark& m : marks) {
         if (m.kind != "busstop") continue;
@@ -196,7 +153,7 @@ std::vector<std::vector<glm::vec3>> mall_bus_routes() {
         const bool far_side = glm::distance(k, ze_far) < glm::distance(k, ze_near);
         std::vector<glm::vec3>& r = far_side ? b : a;
         if (!r.empty()) continue;
-        // (beside the stop: behind its kerb, toward the zebra)
+        // (beside the stop: behind its kerb)
         const glm::vec2 back = glm::vec2(-m.fwd().y, m.fwd().x);
         const glm::vec2 s0 = k + back * 2.6f;
         r.push_back(glm::vec3(s0.x, m.p.y, s0.y));
@@ -206,7 +163,7 @@ std::vector<std::vector<glm::vec3>> mall_bus_routes() {
     if (!a.empty()) out.push_back(a);
     if (!b.empty()) out.push_back(b);
     float len = 0.0f; for (size_t i = 1; i < trunk.size(); ++i) len += glm::distance(trunk[i], trunk[i - 1]);
-    log::infof("[crossing] the shopping centre's bus stop: %zu ways to the doors, %.0f m of pavement, zebras and walkway (%zu + %zu pavement boxes read)", out.size(), double(len), coast.size(), west.size());
+    log::infof("[crossing] the shopping centre's bus stop: %zu ways to the doors, %.0f m (%zu points)", out.size(), double(len), trunk.size());
     return out;
 }
 

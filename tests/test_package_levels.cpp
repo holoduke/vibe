@@ -244,25 +244,26 @@ TEST_CASE("package levels: the shopping centre's package - manifest, place, road
     REQUIRE(at.x == 0.5f * (x0 + x1)); REQUIRE(at.z == 0.5f * (z0 + z1));      // (the model's origin is the plot's middle)
     const float hx = 0.5f * (x1 - x0), hz = 0.5f * (z1 - z0);
 
-    // the road arrives on the plot's edge at the car park's level; its last `via` lies outside the plot
+    // the roads arrive on the plot's edge at the car park's level; their last `via` lies outside the plot
     std::vector<place_roads::AccessRoad> roads;
     REQUIRE(place_roads::parse(slurp(dir + p.file_of("roads")), roads, &err));
-    // (2026-12-10, agent "mallroad": TWO entrances - `main` off the coast road to the north edge, `east` off the south
-    //  highway to the east edge; each with its own chainage, so that what stands along them keeps its place)
+    // (2026-12-10, agent "mallroad": TWO entrances, each with its own chainage, so that what stands along them keeps its
+    //  place. 2026-12-11, agent "mall4": the centre moved south and turned to face south - `main` off the south highway at
+    //  the road works depot's crossroads to the SOUTH edge, `west` off the coast road to the WEST edge)
     REQUIRE(roads.size() == 2);
     const place_roads::AccessRoad& road = roads[0];
-    const place_roads::AccessRoad& east = roads[1];
-    REQUIRE(road.name == "main"); REQUIRE(road.from == "course"); REQUIRE(road.mouth > 4.0f);
-    REQUIRE(road.arrive.z == z0); REQUIRE(road.arrive.x > x0); REQUIRE(road.arrive.x < x1);
+    const place_roads::AccessRoad& east = roads[1];      // (the second entrance: `west`)
+    REQUIRE(road.name == "main"); REQUIRE(road.from == "south"); REQUIRE(road.mouth > 4.0f);
+    REQUIRE(road.arrive.z == z1); REQUIRE(road.arrive.x > x0); REQUIRE(road.arrive.x < x1);
     REQUIRE(road.arrive.y > at.y); REQUIRE(road.arrive.y < at.y + 0.2f);
-    REQUIRE_FALSE(road.via.empty()); REQUIRE(road.via.back().y < z0); REQUIRE(road.via.back().x == road.arrive.x);      // (it arrives square)
-    REQUIRE(east.name == "east"); REQUIRE(east.from == "south");
-    REQUIRE(east.arrive.x == x1); REQUIRE(east.arrive.z > z0); REQUIRE(east.arrive.z < z1); REQUIRE(east.arrive.y == road.arrive.y);
-    REQUIRE_FALSE(east.via.empty()); REQUIRE(east.via.back().x > x1);
+    REQUIRE_FALSE(road.via.empty()); REQUIRE(road.via.back().y > z1); REQUIRE(road.via.back().x == road.arrive.x);      // (it arrives square)
+    REQUIRE(east.name == "west"); REQUIRE(east.from == "course");
+    REQUIRE(east.arrive.x == x0); REQUIRE(east.arrive.z > z0); REQUIRE(east.arrive.z < z1); REQUIRE(east.arrive.y == road.arrive.y);
+    REQUIRE_FALSE(east.via.empty()); REQUIRE(east.via.back().x < x0); REQUIRE(east.via.back().y == east.arrive.z);
     REQUIRE(road.chainage >= 0.0f); REQUIRE(east.chainage > road.chainage);
 
     // the sidecar: the building where the manifest's box has it, the gate where the road arrives, every collider
-    // on the plot, the bays on the asphalt north of the building and apart
+    // on the plot, the bays on the asphalt south of the building and apart
     const int bi = p.box_at("building");
     REQUIRE(bi > 0);
     const place_package::Box& B = p.boxes[size_t(bi)];
@@ -284,7 +285,7 @@ TEST_CASE("package levels: the shopping centre's package - manifest, place, road
             ++boxes;
             REQUIRE(f[0] <= f[3]); REQUIRE(f[1] <= f[4]); REQUIRE(f[2] <= f[5]);
             REQUIRE(f[0] >= -hx - 340.0f); REQUIRE(f[3] <= hx + 140.0f);                  // (on the plot, or along its roads: pavements, lamps, signs - and the pavement to the bus stop, 320 m west)
-            REQUIRE(f[2] >= -hz - 140.0f); REQUIRE(f[5] <= hz + 0.01f);
+            REQUIRE(f[2] >= -hz - 140.0f); REQUIRE(f[5] <= hz + 300.0f);                  // (... and down the main road to the crossroads on the south highway, 210 m south, and the board 70 m beyond it)
         }
         else if (std::sscanf(line.c_str(), "light %f %f %f", &f[0], &f[1], &f[2]) == 3) ++lamps;
         else if (std::sscanf(line.c_str(), "nograss %f %f %f %f", &f[0], &f[1], &f[2], &f[3]) == 4) { if (f[0] <= -hx && f[2] >= hx && f[1] <= -hz && f[3] >= hz) ++cuts; }      // (one covers the plot; small ones lie under the pavement to the bus stop)
@@ -299,7 +300,7 @@ TEST_CASE("package levels: the shopping centre's package - manifest, place, road
     for (size_t i = 0; i < bays.size(); ++i) {
         const Bay& v = bays[i];
         REQUIRE(std::abs(v.x) < hx - 6.0f);                            // (clear of the ring road)
-        REQUIRE(v.z > -hz + 7.0f); REQUIRE(v.z < B.z0 - 20.0f);        // (north of the plaza)
+        REQUIRE(v.z < hz - 7.0f); REQUIRE(v.z > B.z1 + 20.0f);         // (south of the plaza)
         REQUIRE(v.toward >= 0.0f); REQUIRE(v.toward <= 1.0f);
         REQUIRE(std::abs(std::sin(v.yaw)) < 1e-3f);                    // (a bay lies along z)
         for (size_t j = i + 1; j < bays.size(); ++j)

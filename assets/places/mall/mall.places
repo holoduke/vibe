@@ -1,23 +1,26 @@
 # KESTREL COURT, THE SHOPPING CENTRE (2026-12-09; the package's manifest: place.pkg; its model:
 # tools/mall/make_mall.py): on the plateau south of the coast road just west of the interchange, between the power
-# line (x 1250) and the ramp to the south highway. One terrace at 70.5 m; toward the ramp (north and east) the
-# natural ground is back sooner. Its road comes in at the north-west corner (mall.roads).
+# line (x 1250) and the ramps to the south highway. SINCE 2026-12-11 (agent "mall4") 50 m further south than it was
+# (toward the tower: (+8.5, +49.5) from (1350, 1685)), turned to face south; the land there averages 70.7 m (61 - 80:
+# the hollow under the power line to the west, a knoll in the south-east corner), so the terrace stays at 70.5 m.
+# Toward the ramp interchange/r3 (east) and the coast road (north) the natural ground is back sooner. Its roads come in
+# at the south edge (the main road, from the crossroads on the south highway) and the west edge (mall.roads).
 place mall
   order 210
-  shape rect 1272 1604 1428 1766
+  shape rect 1280.5 1653.5 1436.5 1815.5
   clear rocks 10
   clear props 4
   clear trees 8
-  at 1350 70.5 1685
+  at 1358.5 70.5 1734.5
   tag roadside
-  ground flat 70.5 blend 30 north 18 east 20 west 18
+  ground flat 70.5 blend 30 north 18 east 20
   woods 8 30
 
 # ... and under its paving the ground lies 40 cm lower (the plot is paved from edge to edge: nothing of the ground's
 # relief or its plants comes up through it).
 place mall_paving
   order 220
-  shape rect 1272.4 1604.4 1427.6 1765.6
+  shape rect 1280.9 1653.9 1436.1 1815.1
   tag roadside
   tag paving
   ground sink 0.40 feather -0.8 -0.3

@@ -168,7 +168,7 @@ def shop_shoes(zone, x0, y0, x1, y1, open_side):
             bx = xm + 2.2
             bn = Mesh(); rbox(bn, (-0.9, -0.28, 0.0), (0.9, 0.28, 0.44), 0.08, 3); put_at('leather@60', bn, bx, yy, FL)
             collide((bx - 0.9, yy - 0.28, 0), (bx + 0.9, yy + 0.28, FL + 0.44))
-            for sx in (-0.45, 0.45): rec(NAV, 'seat bench %.3f %.3f %.3f %.4f' % (-(bx + sx), FL + 0.44, yy, gyaw(0, sg)))
+            for sx in (-0.45, 0.45): rec(NAV, 'seat bench %.3f %.3f %.3f %.4f' % (bx + sx, FL + 0.44, -yy, gyaw(0, sg)))
             mf = Mesh(); rbox(mf, (-0.25, -0.02, 0.0), (0.25, 0.02, 0.45), 0.01, 1)
             put_at('mirror@40', mf, bx, yy + sg * 1.0, FL + 0.02)
         for xx in (xm - 2.5, xm + 2.5):
@@ -207,7 +207,7 @@ def shop_books(zone, x0, y0, x1, y1, open_side, stationery=False):
         ax, ay = x1 - 1.4, back + sg * 2.0
         put_at('fab_g@60', fab, ax, ay, FL, -math.pi / 2 if sg > 0 else math.pi / 2); put_at('walnut@60', legs, ax, ay, FL)
         collide((ax - 0.45, ay - 0.45, 0), (ax + 0.45, ay + 0.45, FL + 0.95))
-        rec(NAV, 'seat chair %.3f %.3f %.3f %.4f' % (-ax, FL + 0.45, ay, gyaw(0, sg)))
+        rec(NAV, 'seat chair %.3f %.3f %.3f %.4f' % (ax, FL + 0.45, -ay, gyaw(0, sg)))
         pole, shade, ins = t_floor_lamp()
         put_at('bronze@60', pole, ax - 0.7, ay, FL); put_at('fab_c@60', shade, ax - 0.7, ay, FL); put_at('lamp_in@60', ins, ax - 0.7, ay, FL)
     counter_at(zone, x0 + 2.2, back + sg * 2.4, open_side, 2.2, 0.7)
@@ -230,7 +230,7 @@ def shop_optic(zone, x0, y0, x1, y1, open_side):
             st = Mesh(); lathe(st, [(0.0, 0.0), (0.2, 0.0), (0.03, 0.03), (0.025, 0.45), (0.18, 0.46), (0.18, 0.5), (0.0, 0.5)], 18)
             for sy in (-1, 1):
                 put_at('fab_c@50', st, dx, yy + sy * 0.75, FL)
-                rec(NAV, 'seat chair %.3f %.3f %.3f %.4f' % (-dx, FL + 0.5, yy + sy * 0.75, gyaw(0, -sy)))
+                rec(NAV, 'seat chair %.3f %.3f %.3f %.4f' % (dx, FL + 0.5, -(yy + sy * 0.75), gyaw(0, -sy)))
         px = xm - 1.2
         tr_y = back + sg * 4.0
         box('wall_w@80', (x0, min(tr_y, tr_y + sg * 0.1), FL), (px, max(tr_y, tr_y + sg * 0.1), SH_C))
@@ -286,7 +286,7 @@ def shop_home(zone, x0, y0, x1, y1, open_side):
         fab, legs = t_sofa(2.2)
         put_at('fab_g@60', fab, rx, ry - sg * 1.0, FL, 0.0 if sg < 0 else math.pi); put_at('walnut@60', legs, rx, ry - sg * 1.0, FL, 0.0 if sg < 0 else math.pi)
         collide((rx - 1.1, ry - sg * 1.0 - 0.45, 0), (rx + 1.1, ry - sg * 1.0 + 0.45, FL + 0.9))
-        for sx in (-0.5, 0.5): rec(NAV, 'seat chair %.3f %.3f %.3f %.4f' % (-(rx + sx), FL + 0.53, ry - sg * 1.0, gyaw(0, sg)))
+        for sx in (-0.5, 0.5): rec(NAV, 'seat chair %.3f %.3f %.3f %.4f' % (rx + sx, FL + 0.53, -(ry - sg * 1.0), gyaw(0, sg)))
         af, al = t_armchair()
         for sx in (-1, 1):
             put_at('fab_o@60', af, rx + sx * 1.9, ry + sg * 0.3, FL, math.pi if sx > 0 else 0.0); put_at('walnut@60', al, rx + sx * 1.9, ry + sg * 0.3, FL)
@@ -706,5 +706,5 @@ def inside():
     for (a, b) in (('h0', 'h1'), ('h1', 'h2'), ('h2', 'h5'), ('h5', 'h4'), ('h4', 'c0'), ('h2', 'h7'), ('h7', 'h6'), ('h6', 'h3'), ('h3', 'c0'),
                    ('c0', 'c1'), ('c1', 'c2'), ('c2', 'c3'), ('c0', 'c4'), ('c4', 'c5'), ('c5', 'c6')): link(a, b)
     for (x, y, yaw) in ((-24.0, 32.0, 0.4), (-23.2, 31.2, -2.3), (-24.6, 31.0, 2.6), (25.0, 38.0, 1.2), (25.8, 38.8, -1.9), (3.0, BY0 - 9.0, 0.5), (3.8, BY0 - 9.8, -2.4), (5.0, 25.0, 0.0), (5.8, 25.6, -2.0)):
-        rec(NAV, 'spot group %.3f %.3f %.3f %.4f' % (-x, FL, y, yaw))
+        rec(NAV, 'spot group %.3f %.3f %.3f %.4f' % (x, FL, -y, yaw + math.pi))
     rec(NAV, 'shoppers 28')

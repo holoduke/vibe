@@ -1883,9 +1883,10 @@ TEST_CASE("npc: the shopping centre's clerks stay at their tills, its shoppers g
     for (int i = 0; i < n0; ++i) REQUIRE(plain.state()[size_t(i)].kind == w.state()[size_t(i)].kind);
     for (int i = 0; i < n0; ++i) REQUIRE(glm::distance(plain.state()[size_t(i)].pos, w.state()[size_t(i)].pos) < 1e-3f);
     REQUIRE(n1 <= npc::kMaxAgents);
-    w.set_eyes({ at + glm::vec3(0.0f, 1.7f, 30.0f) });
-    // (the building in the game's frame from the plot's origin: x -60 .. 60, z 8 .. 72 - make_mall.py BX0 .. BY1 - and the plaza before its doors)
-    auto inside = [&](glm::vec3 p) { return p.x > at.x - 60.5f && p.x < at.x + 60.5f && p.z > at.z - 12.0f && p.z < at.z + 72.5f; };
+    w.set_eyes({ at + glm::vec3(0.0f, 1.7f, -30.0f) });      // (in the building: north of the origin since 2026-12-11)
+    // (the building in the game's frame from the plot's origin: x -60 .. 60, z -72 .. -8 - make_mall.py BX0 .. BY1, the front looking
+    //  south since 2026-12-11 - and the plaza before its doors)
+    auto inside = [&](glm::vec3 p) { return p.x > at.x - 60.5f && p.x < at.x + 60.5f && p.z > at.z - 72.5f && p.z < at.z + 12.0f; };
     int at_till = 0, walked = 0, sat = 0, queued = 0;
     for (int s = 0; s < 600; ++s) {
         run(w, 1.0f);

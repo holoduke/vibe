@@ -1364,6 +1364,8 @@ with open(os.path.join(OUT, 'depot.mesh'), 'w') as f:
                 f.write('%.4f %.4f %.4f %.3f %.3f %.3f %.4f %.4f\n' % (mx(p.x), p.z, -p.y, mx(n.x), n.z, -n.y, uv[0], uv[1]))
 def yaw(fx, fy): return math.atan2(mx(fx), fy)        # the game's yaw of a way of facing (0 = north, toward -z)
 write_doors(os.path.join(OUT, 'depot.doors'), "the road works depot's doors (tools/works/make_depot.py)")
+# (the crossroads' marks of the depot's arm are written into depot.col by tools/mall/make_mall.py - kept here: 2026-12-11)
+_marks = [l for l in open(os.path.join(OUT, 'depot.col')).read().splitlines() if l.startswith(('mark ', '# the crossroads'))] if os.path.exists(os.path.join(OUT, 'depot.col')) else []
 with open(os.path.join(OUT, 'depot.col'), 'w') as f:
     f.write('# depot.mesh: colliders, lights, roofs; the parking bays, the gate, the office door - game space (x east, y up, z south), from the plot\'s centre on the ground; gate side: %s\n' % GATE_SIDE)
     for lo, hi in COL:
@@ -1380,6 +1382,7 @@ with open(os.path.join(OUT, 'depot.col'), 'w') as f:
     for (x, y) in sorted(BAYS, key=lambda b: mx(b[0])): f.write('bay %.3f %.3f %.3f %.4f\n' % (mx(x), TOP, -y, 0.0))
     f.write('gate %.3f %.3f %.3f\n' % (mx(-FX), TOP, 0.0))
     f.write('officedoor %.3f %.3f %.3f %.4f\n' % (mx(OFFICE_DOOR[0]), OFFICE_DOOR[2], -OFFICE_DOOR[1], yaw(0.0, -1.0)))
+    for l in _marks: f.write(l + '\n')
 with open(os.path.join(OUT, 'depot.nav'), 'w') as f:
     f.write('# the road works depot: where its people sit, stand and walk - game space (x east, y up, z south), from the plot\'s centre on the ground\n')
     f.write('dress worker\n')

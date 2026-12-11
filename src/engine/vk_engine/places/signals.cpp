@@ -578,8 +578,11 @@ void VulkanEngine::signals_setup() {
                 G.peds.push_back(std::move(pd));
             }
         };
-        mall_junction("mall-main", "main", highway::line_points(0), highway::road_points("mall/main"), "main:corner_west", "main:corner_east");
-        mall_junction("mall-east", "east", B, highway::road_points("mall/east"), "east:corner_north", "east:corner_south");
+        // (2026-12-11, agent "mall4": the centre moved and turned - mall/main leaves the SOUTH HIGHWAY at the road works depot's
+        //  crossroads, mall/west the coast road; the corner poles are named by role, `<j>:corner_near` / `<j>:corner_far`. The
+        //  crossroads is still run here as a T: the depot's arm has its marks in depot.col, `access*` - not used yet.)
+        mall_junction("mall-main", "main", B, highway::road_points("mall/main"), "main:corner_near", "main:corner_far");
+        mall_junction("mall-west", "west", highway::line_points(0), highway::road_points("mall/west"), "west:corner_near", "west:corner_far");
         // (the second heads: a light's pole, mast arm and three lamps - after every light's parts, as the walkers' heads)
         for (Rep& rp : G.reps) {
             auto place = [&](std::vector<CastleMeshGpu> parts) {

@@ -1,45 +1,56 @@
-# Kestrel Court's roads (engine/place_roads.h; 2026-12-10: two entrances - before, one 6 m road at 6.8 % to the plot's
-# north-west corner). What stands and is painted along them - pavements, kerbs, crossings, signs, lamps, the places for
-# signal heads - is the package's model (tools/mall/mall_roads.py reads these roads as the builder made them).
+# Kestrel Court's roads (engine/place_roads.h). What stands and is painted along them - pavements, kerbs, crossings,
+# signs, lamps, the places for signal heads - is the package's model (tools/mall/mall_roads.py reads these roads as the
+# builder made them). History: 2026-12-09 one 6 m road to the plot's north-west corner; 2026-12-10 two entrances (`main`
+# off the coast road, `east` off the south highway); SINCE 2026-12-11 (agent "mall4"; the owner: "move the entire shopping
+# centre 50 m more towards the skyscraper. Make the entrance at the same place as the roadworks company, other side")
+# the centre stands 50 m further south, turned to face south, and its two roads are these.
 #
-# THE MAIN ENTRANCE: a full two-lane road (11 m, the coast road's own section) from the coast road's south side at
-# x = 1262 - where the road is 4 m higher than at the old mouth, and still before the ramp to the south highway parts
-# from it - in a long S to the car park's north edge, 60 m west of its middle, arriving straight and level. 75 m at
-# under 3 %. Its mouth on the coast road has corners of 8 m.
+# THE MAIN ENTRANCE: a full two-lane road (11 m) off the SOUTH HIGHWAY's west side at the very point where the road works
+# depot's road (works_depot/access, `leave 1491 2025`) leaves its east side - the builder squares both off the same point
+# of the highway's centre line, so the two side roads are one line across it: A CROSSROADS. From there 20 m west, then
+# north-west round a bend of ~25 m, north beside the highway (in the cutting the highway makes through the ridge at z 1900 - 1940: the land west of it
+# rises to 77 - 87 m, the lowest way over the ridge is beside the highway), and north-west to the car park's SOUTH edge
+# 60 m east of its middle, arriving straight and level. Its mouth's corners 8 m.
 road main
+  from south
   width 11
   chainage 170000
   mouth 8
-  leave 1262 1535.5
-  via 1273.5 1570
-  via 1281.5 1582
-  via 1288.3 1592
-  via 1290 1598
-  arrive 1290 70.56 1604
-  ease 2 12
+  leave 1491 2025
+  square 7 20 30
+  via 1437 2013
+  via 1445 1990
+  via 1454 1962
+  via 1458 1940
+  via 1459 1920
+  via 1453 1885
+  via 1437 1855
+  via 1418.5 1836
+  arrive 1418.5 70.56 1815.5
+  ease 3 12
   end 160
-# THE EAST ENTRANCE, toward Shoreside: 7 m of asphalt square off the south highway's west side just south of the
-# interchange (under the flyover of the ramp from the coast road), level and nearly straight to the car park's east
-# edge, in line with the road before the centre's front.
-# (2026-12-10, agent "mall3": one via at 1468 1674.6 took the road 7 m south within 16 m of its square-off - a wiggle
-# right after the mouth. Two vias further on: one even diagonal of 40 m, eased into the gate.)
-road east
-  from south
+# THE WEST ENTRANCE, the second: 7 m off the coast road's south side at x = 1262 (where the main road left it until
+# 2026-12-11 - the last place before the ramp to the south highway parts from the coast road), south along the plot's
+# west side, between it and the power line (x 1250), and in at the plot's WEST edge, in line with the road before the
+# centre's front. The coast's traffic and the bus stop's riders come in here.
+road west
   width 7
   chainage 174000
   mouth 6
-  leave 1503 1669
-  square 7 20
-  via 1462 1671.6
-  via 1444 1674.3
-  arrive 1428 70.56 1675.1
+  leave 1262 1535.5
+  via 1270 1600
+  via 1268 1680
+  via 1264 1722
+  via 1267 1744.4
+  arrive 1280.5 70.56 1744.4
   ease 3 9
   end 160
-# THE BUS STOP for the centre, on the coast road. Opposite the main entrance both shoulders are the interchange's slip
+# THE BUS STOP for the centre, on the coast road. Opposite the west entrance both shoulders are the interchange's slip
 # lanes and the ramp's bank (from x = 1080 east), so the stop stands where those end: 230 m west along the road, a
 # lay-by either side, a zebra between them, and a pavement back to the entrance (the model: tools/mall/mall_roads.py).
+# (The buses run on the coast road only: none passes the main entrance.)
 busstop coast
   on course
   at 1036 1582.2
   bay
-  dest 1297 70.56 1606
+  dest 1358.5 70.76 1725.5

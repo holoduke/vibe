@@ -4,6 +4,8 @@
 //   mark stopline <x> <y> <z> <yaw> <width> <name>               its middle, the way the traffic drives
 //   mark crossing <x> <y> <z> <yaw> <across> <width> <name> [refuge]   its middle, the way one walks, metres over the road, the zebra's width
 //   mark busstop  <x> <y> <z> <yaw> <name>                       the kerb's middle, the way the bus drives
+//   mark walk     <x> <y> <z> <yaw> <name>                       a point of a way to walk, in the file's order (2026-12-11: `bus`,
+//                                                                the way from the shopping centre's bus stop to its doors)
 // In the place's frame (x east, y up, z south; forward = (sin yaw, ., -cos yaw)); parse() carries them to `base`.
 // No engine types: tests/test_crossing.cpp.
 #pragma once
@@ -40,7 +42,7 @@ inline std::vector<Mark> parse(std::string_view text, glm::vec3 base) {
         if (std::sscanf(line.c_str(), "mark %23s %f %f %f %f", kind, &x, &y, &z, &m.yaw) != 5) continue;
         m.kind = kind; m.p = base + glm::vec3(x, y, z);
         bool ok = false;
-        if (m.kind == "signal" || m.kind == "busstop") ok = std::sscanf(line.c_str(), "mark %*s %*f %*f %*f %*f %63s", name) == 1;
+        if (m.kind == "signal" || m.kind == "busstop" || m.kind == "walk") ok = std::sscanf(line.c_str(), "mark %*s %*f %*f %*f %*f %63s", name) == 1;
         else if (m.kind == "stopline") ok = std::sscanf(line.c_str(), "mark %*s %*f %*f %*f %*f %f %63s", &m.a, name) == 2;
         else if (m.kind == "crossing") { const int n = std::sscanf(line.c_str(), "mark %*s %*f %*f %*f %*f %f %f %63s %15s", &m.a, &m.b, name, extra); ok = n >= 3; m.refuge = n == 4 && !std::strcmp(extra, "refuge"); }
         if (!ok) continue;

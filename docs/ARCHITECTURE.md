@@ -201,7 +201,7 @@ its local variables and are not self-contained.
 | The streams and small rivers running into the big river (where they run, how wide and deep) | data: `assets/world/home.streams` (one `stream` block each: guide line, widths, depth, bends); laid out by `engine/water_course.cpp build_streams`, GPU twin `shaders/water_course.glsl` ("Streams as data", 2026-12-10) |
 | The AI air traffic: how often what flies, patrol routes (from the sea, along the coast, round the area), groups, the airfield's arrivals and departures | rules: `game/air_traffic.h` (tests `[air]`, `tests/test_air_traffic.cpp`); engine: `vehicles/spacejets.cpp` (the schedule, routes followed in `choose_next`), `places/airfield.cpp airfield_jets_tick` (the movements on the runway); setting "Air traffic" ("Air traffic: a plane once in a while", 2026-12-08) |
 | Aircraft that taxi (parked aircraft that start up, taxi to the hangar / fuel / another stand / the runway, fly a circuit) | sim: `npc/taxi.h/.cpp` (network, ways, steering, reservations, runway token, circuit; `tests/test_taxi.cpp` "[taxi]"); data + paint: `tools/airfield/make_taxi.py` -> `assets/airfield/taxi.net`, `taxi_marks.mesh`; game: `vk_engine/people/taxi_world.cpp` (flights of `JetMode::Taxi`, the shared space, runway busy, lights, hooks `VIBE_*TAXI*`); wheels / exhaust / sound of them: `airfield.cpp airfield_jet_state`, `pilot.cpp pilot_audio_tick` |
-| The shopping centre by the interchange, Kestrel Court (the mall, its shops and signs, the car park, parked cars, the pylon sign; its place, road, levels of detail; since 2026-12-10 its designed galleria and atrium, real shops, products, people) | a place package, `assets/places/mall/` (`place.pkg`: files, levels, materials, parked cars; `mall.places` its ground; `mall.roads` its two roads and its bus stop - what stands along them: `tools/mall/mall_roads.py`, section "Kestrel Court's entrances"; `mall.col`; `mall.shelf` + `mall.kit` its products - `shop_goods.cpp`; `mall.nav` its people - an NPC site; `tex/` its granite, atlas and brand atlas, slots 57 / 58 / 59); model: `tools/mall/make_mall.py` (+ `mall_inside.py`, `mall_shops.py`, `mall_geo.py`, `mall_atlas.py`, `make_mall_tex.py`, `make_mall_kit.py`, `mall_brand.py` + `make_brand_tex.py` - its logos, sources `tools/mall/brand_src/`); no code of its own - the loader of every streamed package is `vk_engine/places/package_stream.cpp`; tests `[pkglevels]` - sections "Kestrel Court" (with "Kestrel Court's brand") and "Places as data: the place package format" |
+| The shopping centre by the interchange, Kestrel Court (the mall, its shops and signs, the car park, parked cars, the pylon sign; its place, road, levels of detail; since 2026-12-10 its designed galleria and atrium, real shops, products, people) | a place package, `assets/places/mall/` (`place.pkg`: files, levels, materials, parked cars; `mall.places` its ground; `mall.roads` its two roads and its bus stop - since 2026-12-11 `mall/main` off the south highway at the depot's crossroads and `mall/west` off the coast road, the plot 50 m further south and turned to face south (section "Kestrel Court moved 50 m south ...") - what stands along them: `tools/mall/mall_roads.py`, section "Kestrel Court's entrances"; `mall.col`; `mall.shelf` + `mall.kit` its products - `shop_goods.cpp`; `mall.nav` its people - an NPC site; `tex/` its granite, atlas and brand atlas, slots 57 / 58 / 59); model: `tools/mall/make_mall.py` (+ `mall_inside.py`, `mall_shops.py`, `mall_geo.py`, `mall_atlas.py`, `make_mall_tex.py`, `make_mall_kit.py`, `mall_brand.py` + `make_brand_tex.py` - its logos, sources `tools/mall/brand_src/`); no code of its own - the loader of every streamed package is `vk_engine/places/package_stream.cpp`; tests `[pkglevels]` - sections "Kestrel Court" (with "Kestrel Court's brand") and "Places as data: the place package format" |
 | A place as data: the package format, the streamed loader, package roads, the per-package hooks | `engine/place_package.h` (the manifest), `engine/package_levels.h` (levels by distance, bays), `engine/place_roads.h`, `vk_engine/places/package_stream.cpp`, `engine/place_frame.h` (a package in any chart: its frame, its rectangles, the ground shapes' windows), `engine/place_fetch.h` (fetched on demand: two steps, retries, the bounded cache), `highway.cpp build_package_roads` - section "Places as data: the place package format" |
 | The nuclear power station (cooling towers, reactors, hall, switchyard, fences, the gate's lock; its place, road, steam, guards) | model: `tools/power/make_station.py` (+ `power_lib.py`); place: `engine/power_station.h` + `power_station` in `assets/world/home.places`; engine: `vk_engine/places/power_station.cpp` (materials `kPMats`, streaming, `power_fx`); its road: `highway.cpp build_power_road`; its booms: `gates.cpp`; its people: `assets/power/station.nav` - section "The power station and the power lines" |
 | A power line (where it runs, a new line, a substation); the towers' rule, spans, clearances; how wires are drawn | data: `assets/world/home.powerlines`; rules: `engine/power_line.h` (`parse`, `place`, `Catenary`, `rule_of`; tests `[power]`); towers, yards: `tools/power/make_pylons.py`; engine: `vk_engine/places/power_lines.cpp` (`power_lines_fx`: the ribbons; `kWirePx`, `kWireReach`), `shaders/fx_ribbon.frag` kind 16 |
@@ -9457,6 +9457,11 @@ round; and this round with the maps against without).
 
 ## Kestrel Court: the shopping centre by the interchange (2026-12-09)
 
+**SINCE 2026-12-11 the plot is 50 m further south (origin (1358.5, 70.5, 1734.5)), the layout is turned half round (the
+building along the north edge, looking south), and its roads are `mall/main` from the crossroads with the road works
+depot's road on the south highway and `mall/west` off the coast road: "Kestrel Court moved 50 m south ..." below. The
+positions, edges and roads named in the sections from here to there are those before.**
+
 **Since the same day the centre is a place package, `assets/places/mall/` - see "Places as data: the place package
 format" below. `engine/mall.h`, `vk_engine/places/mall.cpp`, `highway.cpp build_mall_road`, the tests `[mall]` and the
 hooks `VIBE_*MALL*` named in this section are gone; what they held is the package's files (the table there). The rest
@@ -10148,6 +10153,111 @@ The traffic's side of the third round's data (above). No protocol change, no roa
   point 15 cm toward the ISLAND (`y0 + BAY_L / 2 - nose * 0.15`; e.g. the north row's -69.65 against its middle -69.5,
   the aisle at -63.75), not toward the aisle as its comment says - with the file's yaw (looking at the aisle) that is 15 cm
   BACK for a car parked facing the aisle, i.e. its tail toward the island's kerb. The commuters no longer use the point.
+
+### Kestrel Court moved 50 m south and turned to face its new main entrance, a crossroads with the depot's road (2026-12-11, agent "mall4")
+
+The owner: "Move the entire shopping centre 50 m more towards the skyscraper. Make the entrance at the same place as the
+roadworks company, other side. Then reorganise it a bit better." **Data and the model, plus the code that held the old
+places by name or by number** (listed below); `kBuilderVersion` unchanged (no builder code changed: the roads are data,
+part of the bake's inputs), no network protocol change.
+
+**Where.** The tower is at (1768, 4096): 50 m that way from (1350, 1685) is (+8.5, +49.3); taken as (+8.5, +49.5) so
+that the plot's middle is exact in floats (the test asks `at` = the rectangle's middle). Origin **(1358.5, 70.5,
+1734.5)**, shape `rect 1280.5 1653.5 1436.5 1815.5`. The land there averages 70.7 m (61 - 80: the hollow under the power
+line to the west, a knoll in the south-east corner), so the terrace stays at 70.5 (blend 30, north 18, east 20). Checked
+against: the power line (x 1250 to its angle tower at (1250, 1780), then diagonally to (1420, 1960)) - the west edge is
+30 m from it, the diagonal passes 2 m off the plot's south-west corner (wires overhead, the corner is car park and the
+pylon sign moved to the other corner); the ramp interchange/r3 (x 1465 at z 1790 - 1835) 28 m east of the east edge; the
+south highway 50 m east; nothing else within 30 m. No adjustment of the 50 m was needed.
+
+**Turned half round.** The building stands along the NORTH edge and looks SOUTH over the car park to the main gate. The
+script's frame is unchanged; only the mapping to the game's frame changed (`make_mall.py gp`: game x = X, z = -Y, was x =
+-X, z = Y), so every wall, shop, lamp, shelf, seat and the three levels of detail are the same model. Every writer that
+spelled the old mapping out (`seat`, `plant`, `pot`, `planter`, `gyaw`, the sidecar's boxes, lamps, roofs, pads, bays,
+`mall_inside.py gpt/gdir/node/spot`, the seats in `mall_shops.py`, `mall_roads.py S/Wd/Sdir`) uses the new one.
+`place.pkg` `box building -60 -72 60 -8`. `engine/mall_park.h` keeps the car park's numbers as drawn (the old frame) and
+says where they lie: `to_plot` / `from_plot` (both axes times `kTurn` = -1) - the commuters' lanes (`npc_world.cpp`), the
+bays kept free (`residential.cpp place_bay_reserved`) go through it.
+
+**The roads** (`mall.roads`; chainages kept):
+
+| id | from | leaves at | arrives | width | length, grade |
+|---|---|---|---|---|---|
+| `mall/main` | `south`, west side | (1472.1, 56.7, 2022.9) - THE SAME POINT as `works_depot/access` (`leave 1491 2025` both): a crossroads | south edge (1418.5, 70.56, 1815.5), heading north | 11 m, mouth 8 | 249 m, 5.6 % on average, steepest 7.3 % |
+| `mall/west` | `course`, south side | (1263.0, 68.5, 1535.3) (the old main road's mouth) | west edge (1280.5, 70.56, 1744.4), heading east | 7 m, mouth 6 | 218 m, 0.9 % |
+
+- *The main road's way*: 30 m square off the highway, round a bend of ~25 m to the north, then north 15 - 20 m west of
+  the highway's centre line, over the ridge between the depot and the plot (z 1900 - 1940) in the cutting the highway
+  makes there, and north-west to the gate. The land west of the highway rises to 77 - 87 m; the lowest way over the
+  ridge is beside the highway: there the road lies up to **12 m below the land** (z 1913 - 1928; the highway beside it
+  is in an 8 m cut). Elsewhere cuts of 2 - 6 m. Clear of r3 (25 m) and of the power line's angle tower at (1420, 1960)
+  (38 m).
+- *The second entrance* is the old main road's mouth on the coast road, now 7 m wide, running south between the plot and
+  the power line (15 - 19 m from the line; fills of up to 4 m where the land falls toward the hollow) and in at the west
+  gate - the old east gate's place in the turned layout, by the road before the front. The old east road off the south
+  highway is gone. Junction records: 22 of 32 (as before).
+- `vibe_roadbake` run (`home.roadnet` written; `--check`: today's inputs), `[roadbake]` passes, `far_is_plain()` holds.
+
+**The crossroads' furniture and marks** (`mall_roads.py crossroads`, `junction_set`, `junction_poles`; everything at
+the junction is in the MID model too - it is 210 m from the plot, beyond the near model's distance):
+- the centre's arm (`main`): pavements both sides round the 8 m corners, a zebra with a REFUGE 18 - 21 m from the
+  highway's middle, the stop line of the way out behind it, arrows; the splitter island, the entrance sign and the
+  gate's zebra before the gate as before; the totem on the north-west corner; direction boards 70 m before the crossroads
+  on the highway's verges for both ways; trees.
+- the highway's north arm: a zebra with a refuge 15 - 18 m north of the middle, pavements on both verges from the
+  corners to it, `mark crossing .. main:north refuge` and two `main:north:walk` heads.
+- the depot's arm: a zebra 15 - 18 m from the middle, the stop line, a pavement on its north side to the depot's gate (a
+  stub on its south side). Its marks are in **`works_depot/depot.col`, in the depot's frame**: `stopline access`,
+  `signal access:out`, `crossing access`, two `access:walk`, `access:corner_near` / `access:corner_far` (no `:far`: the
+  centre's arm's corners stand there). `make_mall.py` replaces the `mark` lines there; `tools/works/make_depot.py` keeps
+  them when it writes the file again.
+- the centre's side in `mall.col`: `stopline main`, `signal main:out`, `crossing main .. refuge`, two `main:walk`,
+  **`main:corner_near` / `main:corner_far`** (the corner poles are named by role now - were `corner_west/east`,
+  `corner_north/south`), `main:far` (the east verge, 19 m south), and the highway's two stop lines `stopline main:sb` /
+  `main:nb` 20 m out (where signals.cpp lays them; for a four-arm controller).
+- the west entrance (`west`): the same set as the old east road had (`west`, `west:out`, `west:walk`, `west:corner_near/far`,
+  `west:far` on the coast road's far verge), the totem in its mouth's east corner, the portal over it before the gate, a
+  board for the coast road's eastbound traffic.
+- **The bus stop** stays on the coast road (the buses run there only) with its zebra, refuge, stop lines and lay-bys; its
+  pavement now ends at the west entrance. **The way from the stop to the doors is data**: `mark walk <x> <y> <z> 0 bus`
+  lines in order (`engine/place_marks.h` kind `walk`): along the pavement, over the west road's zebra at its mouth, down
+  its east pavement, over the ring road at the west gate (`park:west`), along the plaza to the doors. `crossings.cpp
+  mall_bus_routes` reads them (it read the pavements' boxes and the car park's numbers before). The riders' destination
+  is 9 m inside the doors on the north side (`npc_world.cpp`, `kTurn`).
+
+**Reorganised** (the turned layout is the logical one for an entrance from the south: arriving cars meet the car park
+first, the doors face them, the loading dock is at the back toward the coast road): the main gate is at the car park's
+south-east corner on the ring road, the MARKED WALKWAY (zebras over every aisle) runs from the main road's west pavement
+straight to the plaza; the west gate lands by the plaza's west end, where its zebra crosses the ring road; the PYLON
+SIGN stands by the main gate in the south-east corner, facing along the south highway (it would have stood under the
+power line in the turned south-west corner). The car park's islands, caps, bays (278), lamps, trees and trolley
+shelters, the plaza, the building and its inside are the same model. **Bays**: each bay's point now lies 15 cm from the
+bay's middle toward the AISLE as the comment always said (it lay toward the island: "cross2"'s finding).
+
+**Code that followed** (the other session's areas - to re-check, below): `npc_world.cpp commute_setup` (roads by the new
+ids, each mouth on its own public road, the layout through `to_plot`, lane names `mall-west-*`, `mall-gate-west-*`),
+`signals.cpp` (`mall-main` on the south highway with `main:corner_near/far`, `mall-west` on the coast road),
+`crossings.cpp` (`west` -> `mall-west`, the bus route from the marks), `residential.cpp` (`from_plot`), `place_marks.h`
+(`walk`). Tests: `[pkglevels]` (south and west gates, bays south of the plaza, boxes down to the crossroads), `[npc][mall]`
+(the building north of the origin).
+
+**For the other session to re-check** (nothing of this was run in the game here):
+- the crossroads runs as a T (`mall_junction("mall-main", "main", B, ...)`): the depot's arm has no head and no phase -
+  its marks (`access*` in depot.col) wait for a four-arm controller; the north-arm zebra (`main:north`) is a plain zebra
+  inside the signalled box; the highway's stop lines are still laid by code at 20 m (the marks `main:sb/nb` say the same);
+  `crossings.cpp` does not read depot.col yet (the depot's zebra is painted but not controlled).
+- the commuters: lane joins at both mouths (the main mouth now on the south highway's `sb`/`nb`, the west one on the coast
+  road's piece), the gates' connectors after the turn, keep-clear at both junctions, the share of who uses which entrance
+  (Shoreside's people now come in by the main road, the coast's by the west one).
+- the bus riders' way (new marks), the bus stop's refuge on the course (unchanged).
+- `VIBE_LOG_TRAFFIC`/`JAM` at the crossroads: the main road's first 30 m bend and 7 % climb with the depot's lorries
+  crossing.
+
+**Files**: `assets/places/mall/` (mall.places, mall.roads, place.pkg, mall.col, mall.mesh, mall_in.mesh,
+mall_in.2.mesh, mall_far.mesh, mall.nav, mall.shelf, mall.navtiles), `assets/places/works_depot/depot.col` (marks
+added), `assets/world/home.roadnet`. The far model is the script's own `l2` (no `vibe_placepack --far`). Plans (top-down,
+made from the road builder and the sidecars, not the game): `build/trshot/mall4_plan_before.png`, `mall4_plan_after.png`,
+`mall4_plan_cross.png`, `mall4_plan_gate.png`, `mall4_plan_west.png`.
 
 ## Places as data: the place package format (2026-12-09, agent "pkg")
 
