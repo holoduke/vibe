@@ -1020,7 +1020,11 @@ float rm_rt_sun_shadow(vec3 pos, vec3 nor, vec3 sunDir, float self_shadow) {
         // Bias along sun direction (NOT surface normal) — the FBM
         // normal varies high-frequency per pixel; using it offsets
         // each pixel's shadow cone slightly and produces dither.
-        vec3 origin = pos + sunDir * 0.1;
+        // (2026-12-11, intro3: "the lizard doesn't cast shadows": 10 cm toward the sun began the ray PAST a small caster -
+        //  the ground within 10 cm of a 3 cm lizard, on the sun's side of its shadow, saw none of it, and at a low sun the
+        //  shadow stood off its feet. Near the eye 2.5 cm and 2 mm up; the terrain is not in these rays' mask, so the ground
+        //  itself cannot be met - only what stands on it, as it should.)
+        vec3 origin = pos + sunDir * mix(0.025, 0.1, smoothstep(8.0, 30.0, cam_dist_pos)) + vec3(0.0, 0.002, 0.0);
         // Per-pixel + per-frame seed — TAA averages noisy samples.
 #ifndef VIBE_WATER
         // World-anchored seed. The per-pixel + per-frame seed relied on

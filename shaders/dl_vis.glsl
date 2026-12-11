@@ -129,6 +129,16 @@ void dl_sun_trace(DlSurf S, float ndl_raw, out float shadow, out vec3 sun_tint) 
         // toward the sun, so it can't hit its own (static) RT copy.
         vec3 origin = foliage ? wp_safe + L * (0.75 + cam_dist * 0.006) + N * 0.15
                               : wp_safe + Ng * (bias + 0.01);
+        // A GRAZING SUN (2026-12-11, intro3; the owner: "the lizard doesn't cast shadows"). The clearance along the normal is
+        // a height the ray then keeps over the surface all along its way when the sun is low: 3.5 cm at N.L 0.05 - more than
+        // the 3 cm lizard on its stone, whose shadow (60 cm long at a 3 degree sun) the stone's pixels then never saw. As the
+        // sun grazes, most of it goes along the sun instead: 8 mm stay along the normal, the rest - a little more - toward
+        // the sun (a solid receiver met from behind within 30 cm is carried through anyway: g_rq_from_solid).
+        if (!foliage && !pfx && material_id != 3 && !(bark && cam_dist < 60.0)) {
+            float clear = bias + 0.01;
+            float along = clamp((0.35 - ndl_raw) / 0.30, 0.0, 1.0) * max(clear - 0.008, 0.0);
+            origin = wp_safe + Ng * (clear - along) + L * (along * 1.6);
+        }
         // Trunks and rocks are solid and barely sway: start at the surface,
         // so twigs, neighbours and the crown right above shade them. (Only
         // near the camera: further out the drawn LOD and the traced shape

@@ -1649,7 +1649,17 @@ void VulkanEngine::render_fx(VkCommandBuffer cmd) {
             // (a car's glass seen from in or right by the car - 1 m round its glass's box: nearly
             //  clear, no room mirrored - glass.frag "IN A CAR"; 2026-11-27. A car's roof is no shelter.)
             const bool car = !jeep_draw_.empty() && gp >= jeep_draw_.data() && gp < jeep_draw_.data() + jeep_draw_.size();
-            const bool in_car = car && glm::all(glm::greaterThan(ge, gp->bmin - glm::vec3(1.0f))) && glm::all(glm::lessThan(ge, gp->bmax + glm::vec3(1.0f)));
+            bool in_car = car && glm::all(glm::greaterThan(ge, gp->bmin - glm::vec3(1.0f))) && glm::all(glm::lessThan(ge, gp->bmax + glm::vec3(1.0f)));
+            // (2026-12-11, intro3: the shuttle bus's windows from INSIDE it - a rider, the story's bus - are a vehicle's glass
+            //  too: nearly clear. Its privacy tint, a sixth of the light, made the sea outside a dim grey; from outside the
+            //  tint stays. The eye inside: within its model's box, which is its frame's 9 x 2.5 x 3 m.)
+            if (!car)
+                for (const auto& inst : bus_inst_) {
+                    if (inst.empty() || gp < inst.data() || gp >= inst.data() + inst.size()) continue;
+                    const glm::vec3 lp = glm::vec3(glm::inverse(gp->xf) * glm::vec4(ge, 1.0f));
+                    in_car = std::abs(lp.x) < 1.3f && std::abs(lp.z) < 4.5f && lp.y > 0.3f && lp.y < 3.1f;
+                    break;
+                }
             pc.grass_params = glm::vec4(glass_ && !car ? glass_->indoor : 0.0f, in_car ? 1.0f : 0.0f, 0.0f, glass_shade(gp->tint));     // (glass.frag: the eye indoors / in this car / tinted)
             // (a car's cracked pane: where it was struck and the web's size, its kind and seed - glass.frag car_crack; car_crashfx.cpp)
             if (glm::vec4 cat; car && car_glass_crack(gp, cat, pc.grass_params.z)) pc.tex_params = cat;

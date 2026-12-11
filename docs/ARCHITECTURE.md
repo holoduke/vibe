@@ -12912,7 +12912,7 @@ rushing past, a drone shot after it. Start it with `VIBE_STORY=intro` or the mai
   `shafts`, `bloom`, `exposure`, `fog`, `dust`); `letterbox t aspect|off [fade]`; `fade t s black|white|r,g,b in|out|flash`;
   `card t0 t1 fade text..`; `shot t [smooth] [handheld k]` followed by `key t pos <place> look <place> [mm] [focus m|@actor]
   [fstop]`; `music t file [vol] [fade]`, `music_stop t [fade]`, `sound t file [at <place> | follow @actor] [vol] [loop] [until t]`;
-  `actor name kind [at] [yaw] [path <place>..] [road id lane from to] [speed] [start]` with `act t what [numbers]` lines.
+  `actor name kind [at] [yaw] [path <place>..] [road id lane from to] [speed] [start]` (kinds `bus`, `lizard`, `stone`, the seated `player` and `passenger` with `look <n>`) with `act t what [numbers]` lines.
 - **Rules.**
   - *The camera*: a shot is a cut (the history of TAA / the upscaler is dropped: `prev_view_proj_valid_`); its keys are a
     Catmull-Rom through the keys' places *resolved at the current time* (a key on `@bus` moves with the bus, so a camera eases
@@ -12984,6 +12984,43 @@ rushing past, a drone shot after it. Start it with `VIBE_STORY=intro` or the mai
   - *The dust* is a thin pale cloud that thins out (13 % puffs, 3.6 s, greyer); *the road* reads dry: `road_sheen.glsl`'s
     sky term goes with the surface's smoothness (the masking of a rough surface's grazing reflection), for all roads.
   - Not done: the lizard is rigid parts (no skinning); its feet do not plant during a walk (the stride is short and fast).
+- **Third pass (2026-12-11, agent "intro3")** - the owner: "the drone shot make it fixed. maybe 2 different ones. also more in
+  the morning. and add the shot inside as well"; and "the lizard doesn't cast or receive shadows, it floats a bit".
+  - *The shots* (33.5 s): the low road shot and the lizard as before (0 - 15.8); INSIDE THE BUS along the bay's west shore,
+    from the aisle a row ahead looking back across at Ritler by the right-hand window, the water passing behind him, three
+    passengers in the rows behind (15.8 - 20.8); close on Ritler's face at the window (20.8 - 23.3); DRONE, locked, high
+    behind the bus looking up the road - the bus going away toward the bend, the cooling towers, the sun's disc (23.3 -
+    28.3, a 5 m glide); DRONE, locked, high over the bay's head looking down at the road round the bend - the bus crossing
+    left to right (28.3 - 33.3, an 8 m glide along). ONE bus all through: at 24 m/s from chainage 151000 it is along the
+    bay (s 151570 - 151750) for the inside shots and at the bend for the drones (the times are in intro.seq's head).
+  - *Morning*: `env hour 6.2 sun 2.4` (was 6.6 / 2.8), haze 2.3, `look mist 2.6` (the mist on the water), `exposure -0.35`,
+    `sun_glare 0.6`. Not lower than 2.4: under 2.3 degrees a level surface is past the lit pixels' N.L 0.04 (`dl_sun_trace`
+    is not asked) - the stone's top went unlit. New look keys: `mist` (`rt_.lake_mist`), `fog_falloff`.
+  - *Seated people*: actor kinds `player` (the player's OWN body - his model and outfit, posed by `update_player_body` with
+    the seat's clips, `story_player_seat` / `seat_body.cpp`; drawn as a body seen from outside, `story_draw_body`, tps.cpp's
+    way) and `passenger` (a person of the NPC world's kind, `Pose::Sit`, one more view after the world's own from
+    `npc::kMaxViews` on - `story_people_views`, as the ambulances'; `look <n>` its clothes). A seat `at @bus r u f` and a
+    camera key on `@bus` ride with the bus's frame AS DRAWN - `bus_body_frame` (rocket.cpp, tilted on its four wheels' ground),
+    shared by `bus_place` and the story - so nothing inside moves against the bus. The bus's interior is the model's own
+    (make_bus.py: six rows of 2 + 2 seats, poles, rails, light strips): seats at `kBusSeat`'s places, cushion 1.06 over the road.
+  - *The bus's windows from inside* (fx.cpp): a rider's eye within a shuttle bus's box sees its glass as a car's from inside
+    (glass.frag "IN A CAR": nearly clear) - the privacy tint (a sixth of the light) made the sea a dim grey; outside it stays.
+  - *The lizard's shadow*: (1) solid receivers at a grazing sun (`dl_vis.glsl dl_sun_trace`): the ray's clearance along the
+    normal (3.5 cm at N.L 0.05) is a height it keeps over the surface all the way - over the 3 cm lizard; now 8 mm stay on
+    the normal and the rest goes toward the sun (as the sun grazes, N.L under 0.35). (2) The ground (`terrain_raymarch.frag
+    rm_rt_sun_shadow`): the ray began 10 cm toward the sun - past a small caster; near the eye 2.5 cm and 2 mm up (the
+    terrain is not in those rays' mask). (3) `look fill` is a SHADOWED light now (`kVlShadow`): at a 2 - 3 degree sun the
+    stone's lit side is the far one, the lizard's sun shadow falls where the lens cannot see it; the card's soft one lays it
+    on the stone under and behind the lizard.
+  - *The lizard on the surface* (`story_lizard.h liz_on_surface`, `story.cpp story_lizard_surface`): its model's origin is
+    the foot plane (soles 0.2 - 0.3 mm over it, the belly 4.6 mm) - not the offset. It stood LEVEL at the height under its
+    middle on an ellipsoid's guess of the stone: on the dome the feet, tail and head hung in the air. Now the stone's own
+    triangles are a 1 cm height grid, the trunk lies on the plane through the four feet's heights (pitch, roll; never the
+    belly in the surface) and every tail segment bends down onto the surface under its end. Tests `[story]`.
+  - Not done: the feet still do not plant during a walk burst (IK on rigid legs); Ritler wears the MetaHuman's own outfit
+    (no uniform, no name tag - the people session's); his head looks ahead, not out of the window (the seat's idle clip);
+    the inside at 24 m/s shows the upscaler's grain on cloth and smear on the nearest seat backs; the bus's ceiling light
+    strips are lit (emissive, no switch); an NPC shuttle bus on the same road shows far off in the lizard's close shot.
 
 ## Visual tour fixes, third look: retaining walls at the interchange, the snow's flecks (2026-12-11, agent "terr3")
 

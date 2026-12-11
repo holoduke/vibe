@@ -180,3 +180,40 @@ TEST_CASE("story: the lizard's push-up lifts its chest; its tail swings after a 
     for (; t < 3.5f; t += 1.0f / 120.0f) lizard_step(L, acts, 1.0f / 120.0f, flat);
     CHECK(std::abs(L.tail_yaw[liz::kTails - 1] - L.yaw) < glm::radians(2.0f));           // and has come round
 }
+
+TEST_CASE("story: the lizard lies on the surface - pitched up a slope, its tail down a dome's side", "[story]") {
+    // a slope rising forward (yaw 0 looks along -z): 0.3 m a metre
+    Lizard L; L.yaw = 0.0f;
+    auto slope = [](float, float z) { return -0.3f * z; };
+    std::vector<LizardAct> none;
+    lizard_step(L, none, 1.0f / 60.0f, slope);
+    const LizardPose P = lizard_pose(L, slope);
+    const glm::vec3 head = glm::vec3(P.part[liz::kHead][3]), body = glm::vec3(P.part[liz::kBody][3]);
+    CHECK(head.y > body.y + 0.012f);                                    // the trunk follows the slope (flat: +0.019 m at most)
+    CHECK(head.y - slope(head.x, head.z) < 0.03f);                      // ... and the head is not in the air over it
+    // a dome (the stone's top) - the body on its crown, the tail's tip on its falling side, not in the air past it
+    auto dome = [](float x, float z) { return 0.10f - 3.0f * (x * x + z * z); };
+    Lizard D; D.yaw = 0.0f;
+    lizard_step(D, none, 1.0f / 60.0f, dome);
+    const LizardPose Q = lizard_pose(D, dome);
+    const glm::vec3 tip = glm::vec3(Q.part[liz::kTail1 + liz::kTails - 1] * glm::vec4(0.0f, 0.0f, 0.03f, 1.0f));
+    CHECK(tip.y - dome(tip.x, tip.z) < 0.012f);                         // (level, it hung 4 cm over the dome)
+    CHECK(tip.y - dome(tip.x, tip.z) > -0.006f);
+    // flat ground: as before
+    auto flat = [](float, float) { return 0.0f; };
+    Lizard F; lizard_step(F, none, 1.0f / 60.0f, flat);
+    CHECK_THAT(glm::vec3(lizard_pose(F, flat).part[liz::kBody][3]).y, WithinAbs(glm::vec3(lizard_pose(F).part[liz::kBody][3]).y, 1e-4));
+}
+
+TEST_CASE("story: seated people - a passenger's look, the player's seat", "[story]") {
+    const Seq S = parse("scene t\nlength 5\nactor bus bus path 0 0 0  0 0 100 speed 10\nactor r player at @bus 0.85 1.06 0.6 yaw 12\n"
+                        "actor p passenger at @bus -0.4 1.06 2.2 look 37\nshot 0\n  key 0 pos @bus 0 1.7 0 look @bus 0.8 1.5 1.5 focus @r\n");
+    for (const auto& e : S.errors) WARN(e);
+    CHECK(S.errors.empty());
+    REQUIRE(S.actors.size() == 3);
+    CHECK(S.actors[1].kind == "player");
+    CHECK(S.actors[1].at.actor == 0);
+    CHECK(S.actors[2].look == 37);
+    CHECK(S.actors[1].look == -1);
+    CHECK_FALSE(parse("scene t\nlength 5\nactor p passenger at 0 0 0 look 300\nshot 0\n key 0 pos 0 1 0 look 0 1 1\n").errors.empty());
+}

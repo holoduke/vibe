@@ -2,6 +2,7 @@
 // Story scenes (vk_engine/story/story.cpp): their state. vk_engine.h knows only the name (story_); made on first
 // use. The rules and the file's grammar: game/story_seq.h, game/story_lizard.h; docs/ARCHITECTURE.md "Story and cutscenes".
 #include "engine/vk_engine.h"
+#include "anim/character_animator.h"   // (MpAvatar holds one: the seated player's drawn body)
 #include "game/story_lizard.h"
 #include "game/story_seq.h"
 
@@ -24,8 +25,11 @@ struct VulkanEngine::StoryState {
     bool saved_fly = false, saved_holster = false;
     // the actors as they are now
     struct Live {
-        int kind = 0;                   // 0 other, 1 bus, 2 lizard, 3 stone
+        int kind = 0;                   // 0 other, 1 bus, 2 lizard, 3 stone, 4 the player seated, 5 a seated passenger
         glm::vec3 pos{0.0f}; float yaw = 0.0f; float speed = 0.0f;
+        glm::mat4 frame{1.0f};          // a bus: its frame as drawn (rocket.cpp bus_body_frame: tilted on its wheels) - what rides in it
+        int look = 0;                   // a passenger: npc::View::look
+        bool gone = false;              // a bus past the end of its rails: out of the scene (not drawn, not in the traffic's way)
         std::vector<glm::vec3> path;    // world points (a bus on rails)
         game::story::Lizard liz;
         std::vector<game::story::LizardAct> acts;
@@ -50,6 +54,11 @@ struct VulkanEngine::StoryState {
     struct PropInst { int actor = -1; std::vector<CastleMeshGpu> parts[game::story::liz::kParts]; std::vector<CastleMeshGpu> stone; bool drawn = false, tongue = false; };
     std::vector<PropInst> props;
     glm::vec3 stone_c{0.0f}; float stone_top = 0.0f; glm::vec2 stone_r{0.18f, 0.14f}; float stone_yaw = 0.0f; bool has_stone = false;
+    // the stone's top as a height grid of its own triangles (its frame: x right, z back; 1 cm cells) - what the lizard stands on
+    std::vector<float> stone_h; glm::vec2 stone_g0{0.0f}; int stone_nx = 0, stone_nz = 0;
+    static constexpr float kStoneCell = 0.01f;
+    // the player's body seated in the scene (kind 4), drawn as a body seen from outside (as tps.cpp draws his own)
+    MpAvatar body_av; glm::mat4 body_prev{1.0f}; bool body_have_prev = false;
 };
 
 }  // namespace vibe

@@ -15,6 +15,12 @@
 //   bob <n> <s>        n push-ups in s seconds
 //   at <place> [yaw]   is put there (out of the picture between shots)
 // The feet follow the surface under the body (surface(x, z): the ground, or the stone's top - the engine's).
+// ON THE SURFACE (2026-12-11, intro3; the owner: "it floats a bit in the air"): the model's origin is its foot plane (the
+// feet's soles 0.2 - 0.3 mm over it, the belly 4.6 mm), and the body used to stand level at the height under its middle -
+// on the stone's dome the feet, the tail and the head hung in the air past the curve. lizard_pose now lays the trunk on
+// the plane through the four feet's surface heights (pitch and roll), never with the belly in the surface, and bends each
+// tail segment down (or up) onto the surface under its end. The engine's surface is the stone's own mesh (a height grid of
+// its triangles) over the ground as drawn.
 #include <algorithm>
 #include <cmath>
 #include <functional>
@@ -152,9 +158,33 @@ inline void lizard_step(Lizard& L, const std::vector<LizardAct>& acts, float dt,
     }
 }
 
+// The trunk's frame on the surface: the plane through the surface under its four feet (pitch, roll), its belly clear of
+// the surface under its middle. fwd / right: its heading (level); lift: over the foot plane.
+inline glm::mat4 liz_on_surface(glm::vec3 pos, glm::vec3 fwd, glm::vec3 right, float lift, const std::function<float(float, float)>& surface) {
+    float h[4];
+    for (int k = 0; k < 4; ++k) {
+        const glm::vec3 j = liz::leg(k);
+        const float out = (k % 2 == 0) ? -0.010f : 0.010f;                       // (the toes spread out past the shoulder)
+        const glm::vec3 p = pos + right * (j.x + out) - fwd * j.z;
+        h[k] = surface(p.x, p.z);
+    }
+    const float fz = -liz::leg(0).z, bz = -liz::leg(2).z;                        // (the shoulders 4 cm ahead, the hips 1.6 cm behind)
+    const float wid = 2.0f * (liz::leg(1).x + 0.010f);
+    const float front = 0.5f * (h[0] + h[1]), back = 0.5f * (h[2] + h[3]), left = 0.5f * (h[0] + h[2]), rgt = 0.5f * (h[1] + h[3]);
+    const float pitch = std::clamp(std::atan2(front - back, fz - bz), -0.45f, 0.45f);
+    const float roll = std::clamp(std::atan2(rgt - left, wid), -0.45f, 0.45f);
+    float y = back + (front - back) * (-bz) / (fz - bz);                           // (the plane at the origin)
+    // (the belly - 4.6 mm over the foot plane - never in the surface: under the middle and under the chest)
+    y = std::max(y, surface(pos.x, pos.z) - 0.0035f);
+    const glm::vec3 c = pos + fwd * 0.02f;
+    y = std::max(y, surface(c.x, c.z) - 0.0035f - std::sin(pitch) * 0.02f);
+    glm::mat4 B(glm::vec4(right, 0.0f), glm::vec4(0.0f, 1.0f, 0.0f, 0.0f), glm::vec4(-fwd, 0.0f), glm::vec4(pos.x, y + lift, pos.z, 1.0f));
+    return B * glm::rotate(glm::mat4(1.0f), pitch, glm::vec3(1, 0, 0)) * glm::rotate(glm::mat4(1.0f), roll, glm::vec3(0, 0, 1));
+}
+
 // The parts' matrices (world) for the lizard as it is, and how far the tongue is out (0 .. 1).
 struct LizardPose { glm::mat4 part[liz::kParts]; float tongue = 0.0f; };
-inline LizardPose lizard_pose(const Lizard& L) {
+inline LizardPose lizard_pose(const Lizard& L, const std::function<float(float, float)>& surface = {}) {
     using glm::mat4; using glm::vec3; using glm::rotate; using glm::translate;
     LizardPose P;
     const float t = L.time;
@@ -174,6 +204,7 @@ inline LizardPose lizard_pose(const Lizard& L) {
     const float lift = (L.fast ? 0.0035f : 0.0010f) * sk + 0.00035f * std::sin(t * 2.4f) * (1.0f - sk);
     const float chest = glm::radians(13.0f) * bob;                 // the trunk pitched up about the hips
     mat4 B(glm::vec4(right, 0.0f), glm::vec4(0.0f, 1.0f, 0.0f, 0.0f), glm::vec4(-fwd, 0.0f), glm::vec4(L.pos + vec3(0.0f, lift - 0.0004f, 0.0f), 1.0f));
+    if (surface) B = liz_on_surface(L.pos, fwd, right, lift - 0.0004f, surface);
     B = B * translate(mat4(1.0f), liz::leg(2) * vec3(0, 1, 1)) * rotate(mat4(1.0f), chest, vec3(1, 0, 0)) * translate(mat4(1.0f), -liz::leg(2) * vec3(0, 1, 1));
     P.part[liz::kBody] = B;
     // the head: up off the ground at rest (it looks about), its turn held against the trunk's sway, raised when peeking
@@ -204,6 +235,14 @@ inline LizardPose lizard_pose(const Lizard& L) {
         const float drift = glm::radians(1.2f) * std::sin(t * 0.45f + float(k)) * (1.0f - sk);
         const float a = rest[k] * (1.0f - 0.7f * sk) + wave + drift - follow + (k == 0 ? -sway * 0.8f : 0.0f);
         T = T * translate(mat4(1.0f), liz::tail(k) - prev) * rotate(mat4(1.0f), a, vec3(0, 1, 0));
+        if (surface) {      // (down - or up - onto the surface under the segment's end, its own thickness over it)
+            const vec3 end = k + 1 < liz::kTails ? liz::tail(k + 1) - liz::tail(k) : vec3(0.0f, -0.0016f, 0.034f);
+            const float len = glm::length(end);
+            const vec3 e = vec3(T * glm::vec4(end, 1.0f));
+            const float want = surface(e.x, e.z) + (k + 1 < liz::kTails ? liz::tail(k + 1).y : 0.0022f) * 0.85f;
+            const float d = std::asin(std::clamp((e.y - want) / std::max(len, 1e-4f), -0.6f, 0.6f));
+            T = T * rotate(mat4(1.0f), d, vec3(1, 0, 0));
+        }
         if (k == 0) T = T * rotate(mat4(1.0f), -chest, vec3(1, 0, 0));      // (the tail stays on the ground through a push-up)
         acc -= a;
         prev = liz::tail(k);

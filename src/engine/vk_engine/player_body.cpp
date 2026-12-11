@@ -477,7 +477,11 @@ void VulkanEngine::update_player_body(float dt) {
         g_mh_mode = kMh >= 0 ? kMh : game_.people_mh;
         player_build_ = player_mh_build(kPmh >= 0 ? kPmh : game_.player_mh);
     }
-    if (body_bones_.empty() || !body_animator_ || (!game_.player_body && !tps_active())) return;
+    // A STORY SCENE'S SEAT (story/story.cpp, actor kind `player`: Ritler in the bus): his own body seated where the scene
+    // puts it - not where the camera is (the player is carried with the scene's camera) - and drawn from outside.
+    PlayerSeat story_seat;
+    const bool story_sit = story_player_seat(story_seat);
+    if (body_bones_.empty() || !body_animator_ || (!game_.player_body && !tps_active() && !story_sit)) return;
     CPU_SCOPE("player body");
     dt = glm::clamp(dt, 0.0f, 0.05f);
 
@@ -485,6 +489,7 @@ void VulkanEngine::update_player_body(float dt) {
     float yaw = player_.yaw, pitch = player_.pitch;
     float tps_aim_yaw = 0.0f;                          // (third person: the aim's yaw from the hips - the chest twists to it)
     const bool tps = tps_body_frame(yaw, pitch, tps_aim_yaw);       // third person: the body faces and aims its own way (tps.cpp)
+    if (story_sit) { yaw = story_seat.seat_yaw; pitch = 0.0f; tps_aim_yaw = 0.0f; }
     // IN A TALK THE BODY LOOKS AT WHO IT TALKS TO (2026-12-09, the owner: "our player's posture when talking to an NPC ...
     // He looks a bit down now"). The cause: seen from outside the body aims where the CAMERA's crosshair lies
     // (tps_body_frame: aim_smooth - the third-person camera's ray), and in a talk the camera is the film's: over a
@@ -522,7 +527,9 @@ void VulkanEngine::update_player_body(float dt) {
     static const float kBackFp = env_float("VIBE_BODY_BACK_FP", 0.04f);      // VIBE_BODY_BACK_FP=<m>: in first person, looking level, the eye this far in front of the body (0.04; 0.11 as before 2026-12-10)
     const float back = (tps ? kBack0 : glm::mix(kBackFp, kBack0, look_down)) + kBackDown * look_down + 0.25f * crouch;
     const glm::vec3 eye = player_eye_drawn_;              // (the camera's eye in first person; in third person the camera is behind)
-    const glm::vec3 feet = eye - glm::vec3(0.0f, eye_h, 0.0f) - fwd * back;
+    // (seated in a story scene: the root where game/seat_choice.h seated_root has it - 0.30 m before the seat, on the floor under it)
+    const glm::vec3 feet = story_sit ? glm::vec3(story_seat.seat_pos.x, story_seat.seat_pos.y - 0.44f, story_seat.seat_pos.z) + fwd * 0.30f
+                                     : eye - glm::vec3(0.0f, eye_h, 0.0f) - fwd * back;
     // Model space: +X right, +Y up, -Z forward, in the model's units: the player's soldier is drawn
     // kBodyScale of the model's size (its eyes at the camera's height - net_anim.h player_body_frame),
     // so the eye is at (0, eye_h, -back) / S there.
@@ -572,7 +579,8 @@ void VulkanEngine::update_player_body(float dt) {
     in.wants_jump = last_pin_.jump;
     in.crouch = crouch;
     in.eye_local = glm::vec3(0.0f, eye_h, -back) / S;
-    in.first_person = std::getenv("VIBE_BODY_FRONT") == nullptr && !tps;      // (looked at from outside by the test hook or in third person: as others see it)
+    in.first_person = std::getenv("VIBE_BODY_FRONT") == nullptr && !tps && !story_sit;      // (looked at from outside by the test hook or in third person: as others see it)
+    if (story_sit) { in.velocity = glm::vec3(0.0f); in.grounded = true; in.swimming = false; in.has_aim_point = false; }
     {
         glm::vec3 wish(0.0f);
         if (last_pin_.fwd) wish += view_fwd;
@@ -700,7 +708,7 @@ void VulkanEngine::update_player_body(float dt) {
     if (lying) { in.velocity = in.desired_velocity = glm::vec3(0.0f); in.held = anim::HeldItem::None; in.aiming = false; in.grounded = true; in.first_person = false; }
     // ON A SEAT (state/player_seat.h, player/seat_body.h): sitting down, seated, lying, getting up - the NPC world's seated
     // paths, with or without MotionBricks (which then has the approach and the sitting down: mbricks_player::drives_seat)
-    const PlayerSeat& pseat = player_seat();
+    const PlayerSeat& pseat = story_sit ? story_seat : player_seat();
     static seat_body::Loop seat_loop;
     seat_body::Result seat_r;
     if (pseat.active && !entering && !body_seated_ && !lying) {
@@ -908,7 +916,10 @@ void VulkanEngine::update_player_body(float dt) {
     // arms and weapon are not drawn, nor their shadow (tools/splash/capture.sh). At a car's wheel
     // the driver stays: there the hands belong to the picture.
     if (static const bool kNoBody = std::getenv("VIBE_SHOT_NO_BODY") != nullptr; kNoBody && !body_seated_) body_drawn_ = false;
-    if (story_active()) body_drawn_ = false;        // (a story scene: the player is carried with its camera, unseen - story/story.cpp)
+    if (story_active()) {           // (a story scene: the player is carried with its camera, unseen - story/story.cpp; seated in it, he is drawn there)
+        body_drawn_ = false;
+        if (story_sit && body_palette_ >= 0) story_body_after_pose(yaw);
+    }
 }
 
 // What the animation is doing, drawn over the game: the chosen clip and frame, the match's cost

@@ -2854,6 +2854,7 @@ private:
     uint32_t  bus_voice_ = 0; int bus_snd_set_ = -2;
     void      bus_lights(std::vector<glm::vec4>& out) const;
     void      bus_place(const std::vector<npc::View>& views, float dt);
+    glm::mat4 bus_body_frame(glm::vec3 pos, float yaw, bool on_wheels) const;   // its frame as drawn (on its four wheels' ground)
     void      bus_parts(std::vector<const CastleMeshGpu*>& out) const;
     // traffic lights (signals.cpp): the model, the junction's clock, the red lights' bars for every vehicle system
     void      signals_setup();
@@ -2913,6 +2914,11 @@ private:
     void      story_props_place();
     float     story_ground(float x, float z) const;
     glm::vec3 story_place(const game::story::Place& p) const;
+    void      story_people_views(std::vector<npc::View>& views) const;   // (npc_world.cpp) the seated passengers, after the NPC world's views
+    bool      story_player_seat(PlayerSeat& out) const;       // (player_body.cpp) the player's own body seated in the scene (Ritler)
+    void      story_body_after_pose(float yaw);              // (player_body.cpp) ... posed: drawn as a body seen from outside
+    bool      story_draw_body(VkCommandBuffer cmd, const glm::mat4& vp);   // (world_render.cpp) ... and drawn
+    float     story_lizard_surface(float x, float z) const;  // the ground as drawn, or the stone's own top (its mesh)
     uint64_t  wdoor_signature() const;
     void      gates_space(npc::VehicleSpace& V, float dt);
     void      gates_obstacles(std::vector<npc::Obstacle>& obs) const;

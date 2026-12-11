@@ -16,7 +16,8 @@
 //   scene <name>                       length <seconds>                anchor <x> <z> <heading deg>
 //   env hour <h> sun <elev deg> <azimuth deg from the anchor's forward, + to the right> clouds <0..1> haze <k> dry
 //   look <key> <value> ...             the camera profile: motion_blur, flare, glare, grain, vignette, shafts, bloom,
-//                                      exposure (EV), dust (the bus's dust x)
+//                                      exposure (EV), dust (the bus's dust x), fill, sun_disc, fog (x), mist (the low
+//                                      mist on water and land, 0..3), fog_falloff (1/m)
 //   letterbox <t> <aspect | off> [<fade s>]
 //   fade <t> <seconds> <black|white|r,g,b> <in|out|flash>    in: from the colour; out: to it; flash: up and back
 //   card <t0> <t1> <fade s> <text ...>                   a title card, bottom left above the lower bar
@@ -24,9 +25,13 @@
 //     key <t> pos <place> look <place> [mm <focal length>] [focus <metres | @actor>] [fstop <N>]
 //   music <t> <file> [vol <v>] [fade <s>]                music_stop <t> [fade <s>]
 //   sound <t> <file> [at <place> | follow @actor] [vol <v>] [loop] [until <t>]   (follow: a moving source, Doppler)
-//   actor <name> <kind> [at <place>] [yaw <deg>] [path <place> <place> ... ] [speed <m/s>] [start <t>]
+//   actor <name> <kind> [at <place>] [yaw <deg>] [path <place> <place> ... ] [speed <m/s>] [start <t>] [look <n>]
 //         [road <id> <lane m> <from m> <to m>]   (on rails along a road of the network: its centre line from chainage
 //                                               `from` to `to`, `lane` metres right of it in the way it goes)
+//     kinds: bus (on rails: path or road), lizard, stone, and two SEATED PEOPLE (2026-12-11, the bus interior): `player`
+//     (the player's own body, his model and outfit - Ritler) and `passenger` (a person of the NPC world's, `look` its
+//     appearance byte: npc::View::look). A seated one's `at` is its SEAT POINT (where the pelvis rests; ` r u f` rides
+//     with the bus, its tilt included) and `yaw` is relative to that frame (the bus's heading, or the scene's).
 //     act <t> <what> [<numbers>]       the lizard: head <deg> <s> | tongue | walk <m> <s> | dart <turn deg> <m> |
 //                                      at <place> [yaw <deg>] | peek <m> <s> | bob <n> <s> (push-ups)
 //   end <t>                            the scene hands over at t (default: length)
@@ -79,6 +84,7 @@ struct Actor {
     Place at; float yaw = 0;          // degrees in the scene's frame
     std::vector<Place> path; float speed = 0, start = 0;
     std::string road; float road_lane = 0, road_s0 = 0, road_s1 = 0;     // on rails along a road (instead of path)
+    int look = -1;                                                      // a passenger: its appearance (npc::View::look); -1 the scene's choice
     std::vector<Act> acts;
 };
 struct Env { float hour = -1, sun_elev = -100, sun_az = 0, clouds = -1, haze = -1; bool dry = false; };
@@ -238,16 +244,17 @@ inline Seq parse(const std::string& text) {
                 else if (x == "yaw" && i < w.size()) ok = num(w[i++], A.yaw);
                 else if (x == "speed" && i < w.size()) ok = num(w[i++], A.speed);
                 else if (x == "start" && i < w.size()) ok = num(w[i++], A.start);
+                else if (x == "look" && i < w.size()) { float v = 0; ok = num(w[i++], v) && v >= 0.0f && v < 256.0f; A.look = int(v); }
                 else if (x == "road" && i + 4 <= w.size()) { A.road = w[i]; ok = num(w[i + 1], A.road_lane) && num(w[i + 2], A.road_s0) && num(w[i + 3], A.road_s1); i += 4; }
                 else if (x == "path") {
                     Place p;
-                    while (i < w.size() && w[i] != "speed" && w[i] != "start" && w[i] != "yaw" && w[i] != "at" && w[i] != "road") {
+                    while (i < w.size() && w[i] != "speed" && w[i] != "start" && w[i] != "yaw" && w[i] != "at" && w[i] != "road" && w[i] != "look") {
                         if (!place(w, i, p)) { ok = false; break; }
                         A.path.push_back(p);
                     }
                 } else ok = false;
             }
-            if (!ok) { err("actor: <name> <kind> [at <place>] [yaw deg] [path <place>...] [road id lane from to] [speed m/s] [start t]"); continue; }
+            if (!ok) { err("actor: <name> <kind> [at <place>] [yaw deg] [path <place>...] [road id lane from to] [speed m/s] [start t] [look n]"); continue; }
             S.actors.push_back(A);
         } else if (k == "act" && w.size() >= 3 && num(w[1], a)) {
             if (S.actors.empty()) { err("act before any actor"); continue; }

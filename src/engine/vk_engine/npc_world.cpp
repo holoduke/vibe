@@ -1533,6 +1533,7 @@ void VulkanEngine::npc_tick(float dt) {
     { CPU_SCOPE("+npc-works"); works_tick(dt, kFast); }
     works_views(npc_views_);
     minigame_views(npc_views_);            // (the race's drivers and pit crew: places/race_game.cpp)
+    story_people_views(npc_views_);       // (a story scene's seated passengers: story/story.cpp)
     quarry_place_loads();
     works_place();
     road_fit_log(npc_views_);      // (VIBE_LOG_ROADFIT: medic_world.cpp)
