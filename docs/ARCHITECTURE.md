@@ -13482,6 +13482,34 @@ Pictures: `build/trshot/liz5_s0.png` (2 s), `liz5_s1.png` (6 s), `liz5_s2.png` (
   the key (with the fill and the key off the shadow was sharp and dark). The bus still shows no more than its wheels
   in this lens; the dart's blur is striped.
 
+### The lizard as a cold open is cut (2026-12-12, agent "liz6")
+
+The owner: "do something that you would expect in a movie or series." Pictures: `build/trshot/liz6_*.png`, clip `liz6.mp4`.
+- **The shots** (`intro.seq`; the bus is at the stone at 10.5 s as before, everything from 15.8 s on is untouched):
+  1. 0 - 3.0 s, the insert: earth and grit at the stone's foot from close above, a slow drift, f/4.
+  2. 3.0 - 9.6 s, the hero shot: the long lens a few degrees over the stone's top, the lizard in profile, road and far
+     bank a blur; a slow push-in; the title types. A morning backlight: the shot's own light behind it (`back 3.0 -110
+     20`), the key at half, the fill from the lens's side. Tongue, push-ups - and at 8.4 s its head snaps toward the
+     sound (the bus's own engine and tyres rise before anything is seen).
+  3. 9.6 - 15.8 s, the pass and after, ONE take from the stone's south end looking north up the road: the bus comes in
+     past the lens on the left, soft, and drives away into its dust; the lizard darts off the stone; the dust drifts
+     over the empty stone while the lens closes in (85 to 120 mm); the lizard comes back up over the north end; the
+     focus is pulled from it to the bus; the cut goes into the bus.
+- **`shot <t> fill <k>`** (as `key <k>`): the fill's strength for one shot.
+- **A focus pull** (`story_seq.h camera_at`): a `focus @a` key followed by a `focus @b` key pulls the focus from the
+  one to the other between them, eased and even in 1 / distance (test: 1 m to 100 m is at 2 m half-way). A key on an
+  actor followed by a key on the same actor, or by a number, holds it as before. The depth of field blurs only what
+  lies BEHIND the focus: pulled to the bus, the lizard stays about as sharp as it was.
+- What was tried and left: (1) the pass as a low, wide shot from the side (20 mm, 1.6 m off): at 2 m the bus's blur
+  tears, its windows are black holes, and the western sky is a dark slab with a white line along the hill; (2) more
+  fill and the full back light in the last take: the bus's dust in front of the stone is lit by them and the stone
+  and the lizard glow - the take has the back light at 1.5 and the scene's own fill; (3) 70 mm for the last take: the
+  dawn sky shows over the hill's crest at the top right with a hard white fringe - 85 mm and a lower aim keep it out.
+- Not done: no rim of light on the lizard to speak of (the back light has no highlight - with one the stone's top is
+  a white sheet from this low); at the instant of the pass the bus is its lower half (the full bus is there from about
+  a second later); the dart is a smear with a faint moire on the legs; the high-angle set-up of the round before is
+  gone, and with it the crisp shadow.
+
 ### The lizard's head from the front and from below: throat, jaw, tongue, neck (2026-12-11, agent "liz4")
 
 The three flaws the peek's three-quarter camera was set to hide, cured in the model (`tools/story/make_lizard.py`) and

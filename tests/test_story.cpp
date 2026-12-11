@@ -31,7 +31,7 @@ card 1 5 1 A title card
 shot 0
   key 0 pos 0 1 0  look 0 1 10  mm 50 focus 4 fstop 2
   key 4 pos 0 2 0  look 0 1 10  mm 100
-shot 5 smooth handheld 0.5 back 0.8 -80 9 key 0.3
+shot 5 smooth handheld 0.5 back 0.8 -80 9 key 0.3 fill 2.5
   key 5 pos @car 0 3 -10  look @car 0 1 0  mm 35 focus @car
   key 9 pos @car 0 6 -20  look @car 0 1 0
 actor car bus path 0 0 0  0 0 100 speed 10 start 2
@@ -62,6 +62,8 @@ TEST_CASE("story: a scene file is read; its words and errors", "[story]") {
     CHECK(S.shots[0].back == 0.0f);
     CHECK_THAT(S.shots[1].key, WithinAbs(0.3, 1e-6));               // (the key's strength in this shot)
     CHECK(S.shots[0].key < 0.0f);
+    CHECK_THAT(S.shots[1].fill, WithinAbs(2.5, 1e-6));              // (and the fill's)
+    CHECK(S.shots[0].fill < 0.0f);
     REQUIRE(S.actors.size() == 2);
     CHECK(S.shots[1].keys[0].pos.actor == 0);           // @car resolved to its index
     CHECK(S.shots[1].keys[0].focus_actor == 0);
@@ -329,4 +331,19 @@ TEST_CASE("story: the player's outfit and his held look (gaze) - the keys, the a
     CHECK(rg.w > 0.99f);
     CHECK((rg.yaw >= 50.0f && rg.yaw <= 70.0f));
     CHECK(rg.pitch < 0.0f);
+}
+
+TEST_CASE("story: a focus pull from one actor to another between two keys", "[story]") {
+    using namespace vibe::game::story;
+    const Seq S = parse("scene t\nlength 6\nactor a stone at 0 0 1\nactor b bus at 0 0 100\n"
+                        "shot 0\n key 0 pos 0 1 0 look 0 1 10 focus @a\n key 2 pos 0 1 0 look 0 1 10 focus @a\n"
+                        " key 4 pos 0 1 0 look 0 1 10 focus @b\n key 6 pos 0 1 0 look 0 1 10 focus @b\n");
+    REQUIRE(S.errors.empty());
+    auto resolve = [&](const Place& p) { return scene_point(S, p.p, {}); };
+    auto dist = [](int a) { return a == 0 ? 1.0f : 100.0f; };
+    CHECK_THAT(camera_at(S, 1.0f, resolve, dist).focus, Catch::Matchers::WithinAbs(1.0, 1e-4));      // (held on the first)
+    const float mid = camera_at(S, 3.0f, resolve, dist).focus;                                         // (half way through the pull)
+    CHECK_THAT(mid, Catch::Matchers::WithinAbs(1.0 / (0.5 * (1.0 + 0.01)), 1e-3));                     // (even in 1 / distance: 1.98 m, not 50)
+    CHECK(camera_at(S, 2.5f, resolve, dist).focus < mid);
+    CHECK_THAT(camera_at(S, 5.0f, resolve, dist).focus, Catch::Matchers::WithinAbs(100.0, 1e-2));    // (held on the second)
 }

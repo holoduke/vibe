@@ -509,7 +509,9 @@ void VulkanEngine::story_tick(float dt) {
     g_sun_disc = std::clamp(S.seq.look_v("sun_disc", 0.0f), 0.0f, 1.0f);
     // the fill on the stone and the lizard while the camera is near them (look fill)
     g_fill.on = false; g_key.on = false; g_back.on = false;
-    if (const float fk = S.seq.look_v("fill", 0.0f); fk > 0.0f && S.has_stone && glm::distance(S.eye, S.stone_c) < 6.0f) {
+    // (a shot may set the fill's and the key's strength for itself: `shot <t> fill <k> key <k>`)
+    const st::Shot* sh = S.cam.shot >= 0 && size_t(S.cam.shot) < S.seq.shots.size() ? &S.seq.shots[size_t(S.cam.shot)] : nullptr;
+    if (const float fk = sh && sh->fill >= 0.0f ? sh->fill : S.seq.look_v("fill", 0.0f); fk > 0.0f && S.has_stone && glm::distance(S.eye, S.stone_c) < 6.0f) {
         glm::vec3 to_cam = S.eye - S.stone_c; to_cam.y = 0.0f;
         to_cam = glm::length(to_cam) > 1e-3f ? glm::normalize(to_cam) : glm::vec3(0.0f, 0.0f, 1.0f);
         g_fill.on = true; g_fill.k = fk;
@@ -517,7 +519,6 @@ void VulkanEngine::story_tick(float dt) {
         g_fill.pos = g_fill.aim + to_cam * 1.1f + glm::vec3(0.0f, 0.55f, 0.0f);
         // (liz5: a shot may set the key's strength for itself - `shot <t> key <k>`: two low lights from two sides fill each
         //  other's shadows, so the shot that shows the lizard's shadow turns the key down and leaves one light to cast it)
-        const st::Shot* sh = S.cam.shot >= 0 && size_t(S.cam.shot) < S.seq.shots.size() ? &S.seq.shots[size_t(S.cam.shot)] : nullptr;
         if (const float kk = sh && sh->key >= 0.0f ? sh->key : S.seq.look_v("key", 0.0f); kk > 0.0f) {      // (the key: from the sun's side, 11 degrees over the stone's top)
             glm::vec3 sun = env_->sun_dir; sun.y = 0.0f;
             sun = glm::length(sun) > 1e-3f ? glm::normalize(sun) : glm::vec3(1.0f, 0.0f, 0.0f);

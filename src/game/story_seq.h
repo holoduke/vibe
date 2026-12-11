@@ -23,10 +23,11 @@
 //   card <t0> <t1> <fade s> [typed <chars/s>] <text ...>  a title card, bottom left above the lower bar; `typed`: it
 //                                      appears as if typed - letter by letter behind a cursor, an uneven hand
 //                                      (typed_times), a key's click each (the engine: assets/story/keys/)
-//   shot <t> [handheld <amount>] [smooth] [back <k> <az> <elev>] [key <k>]     a cut; the keys that follow belong to it. back: this
+//   shot <t> [handheld <amount>] [smooth] [back <k> <az> <elev>] [key <k>] [fill <k>]     a cut; the keys that follow belong to it. back: this
 //                                      shot's own second low light on the stone (strength, where it stands: degrees from the
 //                                      anchor's forward + to the right, degrees over the horizon): the subject's long shadow
-//                                      key: the key's strength in this shot (instead of `look key`)
+//                                      key / fill: the key's / the fill's strength in this shot (instead of `look key` / `look fill`)
+//                                      (a `focus ` key followed by a `focus ` key: the focus is pulled from a to b between them)
 //     key <t> pos <place> look <place> [mm <focal length>] [focus <metres | @actor>] [fstop <N>]
 //   music <t> <file> [vol <v>] [fade <s>]                music_stop <t> [fade <s>]
 //   sound <t> <file> [at <place> | follow @actor] [vol <v>] [loop] [until <t>]   (follow: a moving source, Doppler)
@@ -81,6 +82,7 @@ struct Shot {
     bool smooth = false;              // the move eases in at its first key and out at its last
     float back = 0.0f, back_az = 0.0f, back_el = 10.0f;      // this shot's back light on the stone: strength, where it stands (degrees from the anchor's forward, + to the right; over the horizon)
     float key = -1.0f;                // >= 0: the key's strength (`look key`) in this shot
+    float fill = -1.0f;               // >= 0: the fill's strength (`look fill`) in this shot
     std::vector<CamKey> keys;
 };
 
@@ -215,6 +217,7 @@ inline Seq parse(const std::string& text) {
                 else if (w[i] == "smooth") H.smooth = true;
                 else if (w[i] == "back" && i + 3 < w.size() && num(w[i + 1], b) && num(w[i + 2], H.back_az) && num(w[i + 3], H.back_el)) { H.back = b; i += 3; }
                 else if (w[i] == "key" && i + 1 < w.size() && num(w[i + 1], b) && b >= 0.0f) { H.key = b; ++i; }
+                else if (w[i] == "fill" && i + 1 < w.size() && num(w[i + 1], b) && b >= 0.0f) { H.fill = b; ++i; }
                 else err("shot: unknown '" + w[i] + "'");
             }
             S.shots.push_back(H);
@@ -523,7 +526,16 @@ inline CamOut camera_at(const Seq& S, float t, const std::function<glm::vec3(con
         return k.focus > 0.0f ? k.focus : glm::length(look - eye);
     };
     o.focus = std::max(0.05f, fdist(K[i1], P1, L1) + (fdist(K[i2], P2, L2) - fdist(K[i1], P1, L1)) * u);
-    if (K[i1].focus_actor >= 0 && actor_focus_dist) o.focus = std::max(0.05f, actor_focus_dist(K[i1].focus_actor));
+    // (a key that follows an actor holds it to the next key - unless the next key follows ANOTHER actor: then the focus
+    //  is PULLED from the one to the other between the two keys, eased, and even in 1 / distance as a lens's ring is -
+    //  from a lizard at 1 m to a bus at 100 m the half-way point is 2 m, not 50)
+    if (K[i1].focus_actor >= 0 && actor_focus_dist) {
+        const float d1 = std::max(0.05f, actor_focus_dist(K[i1].focus_actor));
+        if (K[i2].focus_actor >= 0 && K[i2].focus_actor != K[i1].focus_actor) {
+            const float d2 = std::max(0.05f, actor_focus_dist(K[i2].focus_actor)), e = u * u * (3.0f - 2.0f * u);
+            o.focus = 1.0f / (1.0f / d1 + (1.0f / d2 - 1.0f / d1) * e);
+        } else o.focus = d1;
+    }
     o.handheld = H.handheld;
     o.shot = si;
     o.valid = true;
