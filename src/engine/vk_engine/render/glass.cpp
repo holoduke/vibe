@@ -793,10 +793,11 @@ void VulkanEngine::glass_draw_part(VkCommandBuffer cmd, const CastleMeshGpu* gp,
     vkCmdBindIndexBuffer(cmd, P.mesh.index_buffer, 0, VK_INDEX_TYPE_UINT32);
     PushConstants pc{};
     // (a package's panes are kept from its base: placed by the part's transform, as the part is - the package's frame in this chart)
-    const glm::mat4 model = P.pkg ? gp->xf : glm::mat4(1.0f);
-    pc.mvp = vp * model;
-    pc.model = model;
-    pc.prev_mvp = vp * model;
+    // (prev_mvp: world -> clip, NOT vp * model - glass.frag projects world points with it: game::glass::draw_matrices)
+    const auto dm = game::glass::draw_matrices(vp, P.pkg ? gp->xf : glm::mat4(1.0f));
+    pc.mvp = dm.mvp;
+    pc.model = dm.model;
+    pc.prev_mvp = dm.to_clip;
     pc.color = glm::vec4(P.tint, 1.0f);
     pc.emissive = glm::vec4(0.0f);
     pc.grass_params = glm::vec4(G.indoor, 0.0f, 0.0f, glass_shade(P.tint));       // (glass.frag: the eye indoors; tinted)

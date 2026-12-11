@@ -36,6 +36,7 @@
 #include "engine/log.h"
 #include "engine/vk_initializers.h"
 #include "engine/vk_pipelines.h"
+#include "game/glass_panes.h"     // (the matrices of a glass draw: draw_matrices)
 
 #include <glm/gtc/matrix_transform.hpp>
 #include "engine/fn_part.h"      // (render_fx is compiled in parts)
@@ -1640,9 +1641,10 @@ void VulkanEngine::render_fx(VkCommandBuffer cmd) {
             // (a part whose panes have been found is drawn pane by pane: a broken one its own way)
             if (glass_draws(gp)) { glass_draw_part(cmd, gp, fv.vp); continue; }
             PushConstants pc{};
-            pc.mvp = fv.vp * gp->xf;
-            pc.model = gp->xf;
-            pc.prev_mvp = fv.vp;
+            const auto dm = game::glass::draw_matrices(fv.vp, gp->xf);      // (prev_mvp: world -> clip - glass_panes.h)
+            pc.mvp = dm.mvp;
+            pc.model = dm.model;
+            pc.prev_mvp = dm.to_clip;
             pc.color = glm::vec4(gp->tint, 1.0f);
             // (a car's glass seen from in or right by the car - 1 m round its glass's box: nearly
             //  clear, no room mirrored - glass.frag "IN A CAR"; 2026-11-27. A car's roof is no shelter.)

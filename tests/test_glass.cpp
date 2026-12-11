@@ -5,6 +5,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/catch_approx.hpp>
 
+#include <cmath>
 #include <vector>
 
 namespace gl = vibe::game::glass;
@@ -86,4 +87,20 @@ TEST_CASE("mullions and a transom cut a sheet into panes", "[glass]") {
     for (const auto& r : panes) area += (r.second.x - r.first.x) * (r.second.y - r.first.y);
     REQUIRE(area == Approx(36.0f).margin(0.01f));                    // the panes cover the sheet
     REQUIRE(gl::split(sh[0], gl::Bars{}).size() == 1);               // no bars: one pane
+}
+
+// glass.frag reads the frame copy where `to_clip` puts a WORLD point (glass.vert has already placed the part by
+// `model`): the matrices must take the same world point to the same place on the screen as the vertex went.
+// (2026-12-11: glass_draw_part handed vp * model - a package's glass looked 3.4 km off and showed flat sky.)
+TEST_CASE("a glass draw projects world points with the view-projection alone", "[glass]") {
+    const glm::mat4 vp = glm::mat4(1.3f, 0.0f, 0.0f, 0.0f,  0.0f, 1.7f, 0.0f, 0.0f,  0.0f, 0.0f, 0.0f, -1.0f,  0.0f, 0.0f, 0.1f, 0.0f);
+    glm::mat4 model(1.0f);
+    model[3] = glm::vec4(2018.0f, 23.0f, 2667.0f, 1.0f);           // the beach's frame in home's chart: a translation
+    const auto m = gl::draw_matrices(vp, model);
+    const glm::vec4 local(4.4f, 1.3f, 22.0f, 1.0f);                // a bottle on the back bar, in the package's frame
+    const glm::vec4 world = m.model * local;                         // what glass.vert hands glass.frag
+    const glm::vec4 a = m.mvp * local, b = m.to_clip * world;
+    for (int i = 0; i < 4; ++i) REQUIRE(b[i] == Approx(a[i]).margin(1e-2));
+    const glm::vec4 twice = vp * model * world;                     // the old way: placed a second time
+    REQUIRE(std::abs(twice.x / twice.w - a.x / a.w) + std::abs(twice.w - a.w) > 1.0f);
 }

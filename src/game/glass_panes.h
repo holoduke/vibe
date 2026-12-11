@@ -175,4 +175,14 @@ inline std::vector<std::pair<glm::vec2, glm::vec2>> split(const Sheet& s, Bars b
     return out;
 }
 
+// THE MATRICES OF A GLASS DRAW (glass.vert / glass.frag; fx.cpp's glass pass and glass.cpp glass_draw_part). The
+// vertex shader places the part by `model` and hands the fragment shader the WORLD position; the fragment shader
+// projects world points (the refracted line of sight, the mirrored one) with `to_clip` to read the frame copy. So
+// `to_clip` is the view-projection alone - never vp * model, which places the point a second time: a package's glass
+// (model = its frame, a translation by where it stands, ~3.4 km for the beach) then read the copy 3.4 km off - off
+// the screen, clamped to its edge (the sky: flat blue), or behind the eye (the right picture) - so all of a bar's
+// glass went blue from one way of looking and clear from another (2026-12-11).
+struct DrawMatrices { glm::mat4 mvp, model, to_clip; };
+inline DrawMatrices draw_matrices(const glm::mat4& vp, const glm::mat4& model) { return { vp * model, model, vp }; }
+
 }  // namespace vibe::game::glass
