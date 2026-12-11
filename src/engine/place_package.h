@@ -50,9 +50,12 @@
 //                                that the distance counts height over it). `plot` is always there: the outline's box
 //                                (`box plot ..` in a manifest replaces it: a place whose outline is a rule in code - a
 //                                pit, an airfield - says the box its distances count from)
-//   stream <name> <file> read <m> free <m> [from <box>] [after <stream>]
+//   stream <name> <file> read <m> free <m> [from <box>] [after <stream>] [below <m>]
 //                                a model file: read on a worker when the eye is within `read` of the box (default
-//                                plot), given back beyond `free`; `after`: only while that stream is in
+//                                plot), given back beyond `free`; `after`: only while that stream is in;
+//                                `below <m>` (its box needs a `top`): NOT READ FROM THE AIR - only while the eye is no
+//                                more than <m> over the box's top (pkg_levels::read_distance); give it at least the
+//                                `out` of what is drawn from the stream, so that nothing shown waits for it
 //   level <name> [in <m> out <m>] draw <stream>:<set>[,<set>..] .. [cars] [carboxes]
 //                                the levels, NEAREST FIRST; a level is drawn within `in` of the plot and left
 //                                beyond `out` (slack: no flicker); the last has no distances. `*` = every set.
@@ -148,6 +151,7 @@ struct Material {
 struct Box { std::string name; float x0 = 0, z0 = 0, x1 = 0, z1 = 0; bool has_top = false; float top = 0; };
 struct Stream {
     std::string name, file; float read = 0, free_m = 0; int box = 0, after = -1;
+    float below = 0;                        // `below <m>`: read only while the eye is no more than this over the box's top (0: from any height)
     enum Kind : int { kFile = 0, kDesigns = 1, kDesignRooms = 2 };
     int  kind = kFile;                      // kDesigns / kDesignRooms: every design's model / rooms file (made by `plots`: no file of its own)
     bool joins = false;                     // `joins`: its paving is fitted at the road joins it reaches (engine/road_joins.h)

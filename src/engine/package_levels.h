@@ -25,6 +25,15 @@ inline int pick_level(int now, float d, const float* in, const float* out, int l
     if (now < 0) return hi;
     return std::clamp(now, lo, hi);
 }
+// A STREAM NOT READ FROM THE AIR (`stream .. below <m>`, 2026-12-11: the shopping centre's inside - 276 parts, 405 000
+// triangles - was read whenever the eye came within 180 m of the building, also flying straight over its roof, and the
+// frame it landed in took 20 - 25 ms). The distance a stream's read / free is judged by: `dist` (to its box, height over
+// the top counted) while the eye is no more than `below` over the box's top; higher than that it is at least `read`
+// plus the metres over the limit - never read from up there, and one that is in is given back once the eye is
+// (free - read) over the limit, as it is (free - read) beyond `read` on the ground: no flicker at the limit.
+inline float read_distance(float dist, float over_top, float below, float read) {
+    return below > 0.0f && over_top > below ? std::max(dist, read + (over_top - below)) : dist;
+}
 // Shown within `in`, gone beyond `out` (out > in), as it was between.
 inline bool shown(bool now, float d, float in, float out) { return d < in ? true : d > out ? false : now; }
 

@@ -1170,6 +1170,7 @@ void VulkanEngine::pkg_stream_poll() {
         for (size_t si = 0; si < pk.streams.size(); ++si) {
             const place_package::Stream& M = pk.streams[si];
             float dist = M.box == 0 ? d : (home ? PackageStreamState::box_distance(P, M.box, pe) : 1e9f);
+            if (M.below > 0.0f && home) dist = pkg_levels::read_distance(dist, pe.y - (P.base.y + pk.boxes[size_t(M.box)].top), M.below, M.read);      // (not read from the air: `below`)
             if (M.after >= 0 && (P.streams[size_t(M.after)].stage != Stage::In || P.no_detail || P.force > 0)) dist = 1e9f;
             const bool ch = step(si, dist);
             changed |= ch;

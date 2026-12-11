@@ -601,9 +601,24 @@ npc::CommuteSetup commute_setup(float wl, bool with_station, bool with_shore) {
                 cm_curve(go, xz2(m_out.front()), glm::normalize(xz2(m_out[1]) - xz2(m_out[0])), yv);
                 add("mall-gate-main-out", go, 4.0f, false, true);
                 std::vector<glm::vec3> ei{ e_in[e_in.size() - 2], e_in.back() };
-                cm_curve(ei, G2(RX, -19.5f), kN, yv);
+                // (2026-12-11, agent "mall5": the gate lies beyond the front road - mall_park.h kWestGateZ. The way in turns onto
+                //  the leg BEFORE aisle e3's way in, runs down it beside the ring's own line and merges with the ring past e3's
+                //  mouth; `mall-gate-west-e3` is its own turn into aisle e3 - the ring's turn into it begins where the ring's
+                //  corner ends, so the two cannot share it. With it all three aisles of this half lie ahead of the gate.)
+                cm_curve(ei, G2(mp::kWestInX, mp::kWestInJoinZ), kN, yv);
+                for (float z = mp::kWestInJoinZ - 2.0f; z > -19.9f; z -= 2.0f) ei.push_back(G(mp::kWestInX, z));
+                ei.push_back(G(mp::kWestInX, -20.0f));
+                cm_curve(ei, G2(RX, -27.0f), kN, yv);      // (it ends ON the ring's line: a lane's end off another lane is blended onto it from its middle on)
                 add("mall-gate-west-in", ei, 4.0f, true, true);
-                std::vector<glm::vec3> eo{ G(57.0f, FZ), G(60.0f, FZ) };
+                const float z3 = mp::kAisleZ[2] + mp::kLaneOff;
+                std::vector<glm::vec3> e3{ G(mp::kWestInX, mp::kWestInJoinZ - 2.5f), G(mp::kWestInX, mp::kWestInJoinZ - 4.5f) };
+                cm_curve(e3, G2(70.3f, z3), kW, yv);
+                e3.push_back(G(67.5f, z3)); e3.push_back(G(64.5f, z3));
+                add("mall-gate-west-e3", e3, 3.5f, true, true);
+                // (off the front road round the plaza's end, up the leg's inner side and out: the gate lies beyond the front road)
+                std::vector<glm::vec3> eo{ G(57.0f, FZ), G(60.0f, FZ), G(66.0f, FZ) };
+                cm_curve(eo, G2(mp::kWestOutX, FZ + 5.6f), kS, yv);
+                eo.push_back(G(mp::kWestOutX, mp::kWestGateZ + 1.75f - 6.4f));
                 cm_curve(eo, xz2(e_out.front()), glm::normalize(xz2(e_out[1]) - xz2(e_out[0])), yv);
                 add("mall-gate-west-out", eo, 4.5f, false, true);
             }

@@ -12,6 +12,9 @@
 #   mall.col       colliders ("box"), lamps ("light", "lightin"), roofs ("shelter"), pads, planting ("planter",
 #                  "pot", "plant": engine/garden.h), the parking bays ("bay x y z yaw toward"), "building", "gate"
 #   mall.nav       where shoppers sit, stand and walk (src/npc add_site)
+#   mall.paint     THE MARKINGS (2026-12-11, agent "mall5"; engine/paint.h, tools/paint/paint_lib.py): bay lines, the blue
+#                  bays with their wheelchair, the aisles' arrows, every zebra, stop and give-way line, the hatched walkway
+#                  and dock - paint on the asphalt, in no model (mp_rect / mp_on below; mall_roads.py zebra, stop_bar, arrow)
 # ONE CODE PATH makes all three levels (LOD; `upto(n)` = also in the coarser models up to n, `only(n...)`): the
 # coarse models are the same walls with less on them.
 #
@@ -34,6 +37,8 @@ RNG = random.Random(5)
 UP = Vector((0, 0, 1))
 
 G = {}; COL = []; L = []; LIN = []; SH = []; PAD = []; TXT = []; BAYS = []; NAV = []
+exec(open(os.path.join(ROOT, 'tools', 'paint', 'paint_lib.py')).read())      # (PAINT, p_line, p_zebra ..: the markings are paint)
+BLUE = 'rgb 0.10 0.25 0.62'
 LOD = 0; SET = 's'; MAXLOD = 0; ONLY = None
 
 TOP, FL = 0.06, 0.20                    # the asphalt's top; the plaza's pavers and the floor inside
@@ -180,6 +185,16 @@ def light_in(x, y, z, k=0.8, spot=None):
 def rec(lst, *v):
     if LOD or skip(): return
     lst.append(v)
+
+
+def mp_on():
+    """Paint is written once: with the near model."""
+    return LOD == 0 and not skip()
+
+
+def mp_rect(x0, y0, x1, y1, colour, z=None, **o):
+    """A rectangle of PAINT on the plot's paving (this script's plan; a stripe along its longer side)."""
+    if mp_on(): p_rect(x0, -max(y0, y1), x1, -min(y0, y1), TOP if z is None else z, colour, **o)
 
 
 def gyaw(dx, dy):
@@ -345,11 +360,12 @@ def car_park():
     for (ya, yb) in ((-74.0, -67.0), (-60.5, -47.75), (-41.25, -28.5), (-22.0, -14.0)):
         for (xin, xout) in ((-69.5, -71.5), (-5.5, -3.5), (5.5, 3.5), (69.5, 71.5)): cap_island(xin, xout, ya, yb, tree=abs(xin) < 10)
     # the beds along the building's sides
-    for (xa, xb) in ((BX0 - 9.5, BX0 - 2.5), (BX1 + 2.5, BX1 + 9.5)): island(xa, BY0 - (10.5 if xa < 0 else 13.0), xb, BY1 - 6.0, trees=4)
+    # (the west one begins where the plaza's west end stops: EXT_Y1 - mall_roads.py, the west gate's crossing lands there)
+    for (xa, xb) in ((BX0 - 9.5, BX0 - 2.5), (BX1 + 2.5, BX1 + 9.5)): island(xa, EXT_Y1 if xa < 0 else BY0 - 13.0, xb, BY1 - 6.0, trees=4)
     # ... and the plaza runs on east to the ring road, where the east gate's crossing lands (2026-12-10: mall_roads.py park_walks)
-    with upto(1): fU('paver', BX0 - 9.5, BY0 - 15.0, BX0 - 2.5, BY0 - 10.5, FL)
-    fS('kerb@220', BX0 - 9.5, BX0 - 2.5, TOP - 0.02, FL, BY0 - 15.0); fW('kerb@220', BY0 - 15.0, BY0 - 10.5, TOP - 0.02, FL, BX0 - 9.5)
-    rec(PAD, BX0 - 9.5, BY0 - 15.0, BX0 - 2.5, BY0 - 10.5, FL)
+    with upto(1): fU('paver', BX0 - 9.5, BY0 - 15.0, BX0 - 2.5, EXT_Y1, FL)
+    fS('kerb@220', BX0 - 9.5, BX0 - 2.5, TOP - 0.02, FL, BY0 - 15.0); fW('kerb@220', BY0 - 15.0, EXT_Y1, TOP - 0.02, FL, BX0 - 9.5)
+    rec(PAD, BX0 - 9.5, BY0 - 15.0, BX0 - 2.5, EXT_Y1, FL)
     # masts at the plot's corners of the front road and along the back
     for (x, y) in ((-66, -10.5), (-33, -10.5), (33, -10.5), (66, -10.5)): lamp_mast(x, y - 4.9)
     for x in (-52, -8, 62): lamp_mast(x, PY - 1.2)
@@ -361,7 +377,7 @@ def car_park():
                 n = int((x1 - x0) / BAY_W + 1e-3)
                 for k in range(n + 1):
                     xx = x0 + k * BAY_W
-                    fU('line@150', xx - 0.07, y0, xx + 0.07, y0 + BAY_L, TOP + 0.012)
+                    mp_rect(xx - 0.07, y0, xx + 0.07, y0 + BAY_L, 'white')
                 k = 0
                 while k < n:
                     if WALK[0] - 0.1 < x0 + (k + 0.5) * BAY_W < WALK[1] + 0.1: k += 1; continue      # (the marked walkway: mall_roads.py park_walks)
@@ -369,30 +385,33 @@ def car_park():
                         trolley_shelter(x0 + k * BAY_W, y0); k += 2; continue
                     # (the row nearest the doors, by the middle: wide bays with a blue field)
                     if ri == 5 and abs(x0 + (k + 0.5) * BAY_W) < 14:
-                        fU('line_b@150', x0 + k * BAY_W + 0.3, y0 + 0.4, x0 + (k + 1) * BAY_W - 0.3, y0 + BAY_L - 0.4, TOP + 0.010)
+                        mp_rect(x0 + k * BAY_W + 0.3, y0 + 0.4, x0 + (k + 1) * BAY_W - 0.3, y0 + BAY_L - 0.4, BLUE, order=-1)
+                        if mp_on(): p_symbol((x0 + (k + 0.5) * BAY_W, TOP, -(y0 + BAY_L / 2)), gyaw(0, -nose), 1.5, 'wheelchair', 'white')      # (read by who drives in)
                     toward = ri / 5.0
                     # (a car stands 15 cm from the bay's middle toward the AISLE - `nose` points from the bay to its aisle: the
                     #  longest of the game's cars is 5.3 m in a bay of 5 - centred, its nose stood in the island's kerb. 2026-12-11, agent
                     #  "mall4": the point moved toward the island until then, against this comment; the traffic's "cross2" found it.)
                     if LOD == 0: BAYS.append((x0 + (k + 0.5) * BAY_W, y0 + BAY_L / 2 + nose * 0.15, nose, toward))
                     k += 1
-        # arrows in the aisles, a crossing to the doors, stop lines
-        for ya in (-66.25, -47.0, -27.75):
-            for xa in (-55, -25, 25, 44):      # (44: clear of the walkway at 51.6 .. 54.1)
-                z = TOP + 0.012
-                if int(ya) % 2:
-                    tri('line@110', (xa + 1.2, ya, z), (xa + 0.2, ya + 0.5, z), (xa + 0.2, ya - 0.5, z)); fU('line@110', xa - 1.4, ya - 0.12, xa + 0.2, ya + 0.12, z)
-                else:
-                    tri('line@110', (xa - 1.2, ya, z), (xa - 0.2, ya - 0.5, z), (xa - 0.2, ya + 0.5, z)); fU('line@110', xa - 0.2, ya - 0.12, xa + 1.4, ya + 0.12, z)
-        for k in range(9): fU('line@150', -4.2 + k * 1.0, -13.6, -3.7 + k * 1.0, -7.4, TOP + 0.012)          # the crossing
-        # the yellow hatch before the dock
-        for k in range(12): quad('line_y@150', (16.0 + k * 3.0, BY1 + 3.4, TOP + 0.012), (16.4 + k * 3.0, BY1 + 3.4, TOP + 0.012), (18.4 + k * 3.0, BY1 + 8.6, TOP + 0.012), (18.0 + k * 3.0, BY1 + 8.6, TOP + 0.012))
+        # ARROWS IN THE AISLES, one on each lane (engine/mall_park.h kAisleZ, kLaneOff: of an aisle's two lanes the one nearer
+        # the building runs east, the other west - the west half's way in and the east half's way out, and the reverse),
+        # the crossing before the doors (its bars across the walk), the yellow hatch before the dock - all PAINT.
+        if mp_on():
+            for ya in (-63.75, -44.5, -25.25):
+                for xa in (-55, -25, 25, 44):      # (44: clear of the walkway at 51.6 .. 54.1)
+                    p_arrow((xa - 2.0, TOP, -(ya + 1.4)), gyaw(1, 0), 'ahead', 2.6, 'white')
+                    p_arrow((xa + 2.0, TOP, -(ya - 1.4)), gyaw(-1, 0), 'ahead', 2.6, 'white')
+            p_zebra((0.05, TOP, 10.5), 0.0, 6.2, 8.5, 0.5, 0.5, 'white')          # the crossing (park:doors)
+            # (12 yellow stripes 3 m apart, leaning 2 m in 5.2: one hatched polygon)
+            p_hatch([(16.0, TOP, -(BY1 + 8.6)), (54.0, TOP, -(BY1 + 8.6)), (54.0, TOP, -(BY1 + 3.4)), (16.0, TOP, -(BY1 + 3.4))], 0.37, 2.80, 111.04, 'yellow')
     # trees along the plot's edges, on its rim. (2026-12-09, measured from the car park's middle: 102 trees cost
     # 1.5 ms of the frame - the shadow and occlusion rays through their leaves - against 0.8 for the whole mall
     # with its 96 parked cars. 57 now: every other one here, four to an island.)
     for k in range(0, 13, 2):
         for sx in (-1, 1):
-            plant('tree', sx * (PX - 0.9), -PY + 6 + k * 12.3, TOP, 5.2 + 1.8 * RNG.random())
+            th = 5.2 + 1.8 * RNG.random()
+            if sx < 0 and abs(-PY + 6 + k * 12.3 - GATE_E_Y) < 8.0: continue      # (none in the west gate's mouth)
+            plant('tree', sx * (PX - 0.9), -PY + 6 + k * 12.3, TOP, th)
     for k in range(0, 12, 2): plant('tree', -PX + 8 + k * 12.6, PY - 0.9, TOP, 5.5 + 1.5 * RNG.random())
 
 
@@ -674,7 +693,7 @@ roads_read()
 LOD = 0
 roads_outside()
 heights_read()
-for _l in (G, COL, L, LIN, SH, PAD, TXT, BAYS, NAV, NOG, DEPOT_MARKS): _l.clear()
+for _l in (G, COL, L, LIN, SH, PAD, TXT, BAYS, NAV, NOG, DEPOT_MARKS, PAINT): _l.clear()
 for LOD in (0, 1, 2):
     RNG.seed(5)
     build()
@@ -751,6 +770,11 @@ if DEPOT_MARKS and os.path.exists(_dc):
         for l in _keep: f.write(l + '\n')
         f.write("# the crossroads with the shopping centre's road on the south highway: the marks of the depot's arm (tools/mall/mall_roads.py)\n")
         for l in DEPOT_MARKS: f.write(l + '\n')
+# THE MARKINGS (place.pkg `paint mall.paint`): the plot's and the roads', in the plot's frame as the marks above
+paint_write(os.path.join(OUT, 'mall.paint'), 5211,
+            "Kestrel Court's markings, in the place's frame (as mall.col): the car park's bays, blue bays, arrows, zebras, the\n"
+            "hatched walkway and dock; the zebras, stop lines and arrows of its two roads, the crossroads and the bus stop.\n"
+            'Written by tools/mall/make_mall.py (mall_roads.py) - do not edit.')
 with open(os.path.join(OUT, 'mall.shelf'), 'w') as f:
     f.write('# Kestrel Court (tools/mall/make_mall.py): its shelves for the goods (vk_engine/places/shop_goods.cpp) - game space from the plot\'s origin:\n')
     f.write('# shelf <kind> <front edge a xyz> <front edge b xyz> <facing x z> <depth> <clear height>\n')

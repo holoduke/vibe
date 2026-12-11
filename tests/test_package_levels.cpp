@@ -164,6 +164,36 @@ TEST_CASE("package levels: the manifest's streamed statements, and what is refus
     REQUIRE(parses("stream a a.mesh read 100 free 200\nlevel l draw a:*\n"));                                        // the least: one file, one level
 }
 
+// NOT READ FROM THE AIR (2026-12-11, agent "mall5": `stream .. below <m>` - the shopping centre's inside was read by an
+// aircraft passing over its roof, a 20 - 25 ms frame when it landed).
+TEST_CASE("package levels: a stream with `below` is not read from the air", "[package][pkglevels]") {
+    const std::string head = "vibe-place 2\nid t\nversion 1\nplaces p.places\nbox building -60 -72 60 -8 top 14\nbox yard 0 0 10 10\nstream main m.mesh read 900 free 1150\n";
+    const std::string tail = "level near draw main:*\n";
+    place_package::Package p; std::string err;
+    REQUIRE(place_package::parse(head + "stream inside i.mesh read 180 free 260 below 90 from building after main\n" + tail, p, &err));
+    REQUIRE(p.streams.size() == 2); REQUIRE(p.streams[1].below == 90.0f); REQUIRE(p.streams[0].below == 0.0f);
+    REQUIRE_FALSE(place_package::parse(head + "stream inside i.mesh read 180 free 260 below 0 from building\n" + tail, p, &err));
+    REQUIRE_FALSE(place_package::parse(head + "stream inside i.mesh read 180 free 260 below 90 from yard\n" + tail, p, &err));      // (a box without a top)
+    REQUIRE(err.find("top") != std::string::npos);
+    // the rule: on the ground and up to the limit the box's distance as it is ..
+    REQUIRE(pkg_levels::read_distance(50.0f, -12.0f, 90.0f, 180.0f) == 50.0f);
+    REQUIRE(pkg_levels::read_distance(120.0f, 90.0f, 90.0f, 180.0f) == 120.0f);
+    REQUIRE(pkg_levels::read_distance(120.0f, 100.0f, 0.0f, 180.0f) == 120.0f);     // (no `below`: from any height)
+    // .. over it never within `read` (an aircraft 120 m over the roof was 120 m from the box: read), ..
+    REQUIRE(pkg_levels::read_distance(120.0f, 120.0f, 90.0f, 180.0f) >= 180.0f);
+    REQUIRE(pkg_levels::read_distance(90.5f, 90.5f, 90.0f, 180.0f) >= 180.0f);
+    // .. and a stream that is in is given back once the eye is (free - read) over the limit, not at the limit itself
+    REQUIRE(pkg_levels::read_distance(100.0f, 100.0f, 90.0f, 180.0f) <= 260.0f);
+    REQUIRE(pkg_levels::read_distance(171.0f, 171.0f, 90.0f, 180.0f) > 260.0f);
+    REQUIRE(pkg_levels::read_distance(400.0f, 100.0f, 90.0f, 180.0f) == 400.0f);    // (far away it is the distance)
+    // the shopping centre uses it, with room for what its `shops` detail shows through the roof's glass
+    place_package::Package m;
+    REQUIRE(place_package::parse(slurp(std::string(VIBE_SOURCE_DIR) + "/assets/places/mall/place.pkg"), m, &err));
+    const int in = m.stream_at("inside");
+    REQUIRE(in >= 0); REQUIRE(m.streams[size_t(in)].below > 0.0f);
+    for (const place_package::Detail& d : m.details) for (const place_package::DrawRef& r : d.draw) if (r.stream == in) REQUIRE(m.streams[size_t(in)].below >= d.out);
+}
+
 TEST_CASE("package levels: a hook's list of package ids", "[package][pkglevels]") {
     REQUIRE_FALSE(place_package::hook_names(nullptr, "mall"));
     REQUIRE_FALSE(place_package::hook_names("", "mall"));

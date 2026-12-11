@@ -209,8 +209,10 @@ bool parse(std::string_view text, Package& out, std::string* error) {
                     else if (w == "from") { if (!(ls >> v) || (s.box = p.box_at(v)) < 0) return fail("from <box>: no such box (give it above)"); }
                     else if (w == "after") { if (!(ls >> v) || (s.after = p.stream_at(v)) < 0) return fail("after <stream>: no such stream (give it above)"); }
                     else if (w == "joins") s.joins = true;
+                    else if (w == "below") { if (!(ls >> s.below) || !(s.below > 0.0f)) return fail("below <m> (m > 0)"); }
                     else return fail("stream: `" + w + "` is not known");
                 }
+                if (s.below > 0.0f && !p.boxes[size_t(s.box)].has_top) return fail("stream " + s.name + ": `below` counts from its box's top - give the box `top <y>`");
                 if (!(s.read > 0.0f) || !(s.free_m > s.read)) return fail("stream " + s.name + ": read <m> free <m>, free beyond read");
                 if (p.streams.size() >= 16) return fail("at most 16 streams");
                 p.streams.push_back(s);

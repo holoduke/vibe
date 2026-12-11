@@ -119,16 +119,9 @@ const Limits& limits(Kind k) {
 }
 
 const std::vector<Known>& known() {
-    static const std::vector<Known> k = {
-        { "mall/main", true, "the shopping centre's main road turns north 25 m from the depot's crossroads in a 6 m radius and runs 15 m "
-                             "beside the south highway: its pavements, crossings and island are the centre's model (tools/mall/mall_roads.py) - "
-                             "move the road's first `via` points west (a 25 m bend after 14 m of straight) and build the model again" },
-        { "mall/west", true, "the shopping centre's west road bends from the coast road's edge on (no `square` in mall.roads: the old "
-                             "curve, straight 5.5 m): `square 7 22` makes it straight to 22 m and moves its first 45 m by up to 0.8 m - its "
-                             "pavements and crossing at the mouth are the centre's model: add it with the model built again" },
-        { "mall/west", false, "the shopping centre's west road turns into its gate in a 5 m radius 10 m before it (its last `via` 13 m "
-                              "from `arrive`): the model's pavements and gate follow it - move the gate's approach with the model" },
-    };
+    // (2026-12-11: the shopping centre's three arms - mall/main at the crossroads, mall/west at the coast road and at its
+    //  gate - were listed here; their roads and the centre's model were changed together, the strict check covers them.)
+    static const std::vector<Known> k = {};
     return k;
 }
 

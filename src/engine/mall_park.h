@@ -28,6 +28,17 @@ constexpr float kBayMid = 5.75f;                                        // a bay
 // Where a commuter's car stands, nose in: 15 cm nearer the aisle than the bay's middle - its nose clear of the island's
 // kerb (the longest car is 5.3 m in a 5 m bay), its tail on the bay's line, never over it.
 constexpr float kCarFromAisle = kBayMid - 0.15f;
+// THE WEST GATE (the layout's EAST edge, x = +78): the middle of the place's road `mall/west` where it meets the plot.
+// 2026-12-11, agent "mall5": it lies NORTH of the front road in the plot (the layout: 11.6 m beyond it toward the building;
+// it was at -9.9, in line with the front road), so that a car coming in joins the leg (kRingX) before aisle 3's way in -
+// kWestInJoinZ - with all three aisles of that half ahead: it runs down the leg's outer side (kWestInX, 1.5 m beside the
+// ring's own line, so that aisle 3's way in still begins on the RING - the lanes' joins go by the nearest lane) with a branch of its own into aisle 3, and merges with the ring
+// past that aisle's mouth. Who leaves comes off the front road and up the leg's inner side (kWestOutX, against the
+// leg's way but beside it: the leg is 8.5 m of asphalt there) to the gate.
+constexpr float kWestGateZ = 1.1f;
+constexpr float kWestInJoinZ = kWestGateZ - 9.6f;                        // where the way in has turned onto the leg (z of the layout)
+constexpr float kWestInX = 74.75f + 1.5f;                                // its line down the leg (kRingX + 1.5; the asphalt's edge is at 78)
+constexpr float kWestOutX = 71.6f;                                       // the way out's line up the leg (1.9 m from the plaza's kerb at 69.5)
 constexpr float kWalkX = -52.86f;                                        // the marked walkway from the main gate to the plaza (the plot's x +52.86)
 constexpr float kTop = 0.06f, kPlaza = 0.20f;
 

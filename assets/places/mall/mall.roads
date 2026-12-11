@@ -7,8 +7,11 @@
 #
 # THE MAIN ENTRANCE: a full two-lane road (11 m) off the SOUTH HIGHWAY's west side at the very point where the road works
 # depot's road (works_depot/access, `leave 1491 2025`) leaves its east side - the builder squares both off the same point
-# of the highway's centre line, so the two side roads are one line across it: A CROSSROADS. From there 20 m west, then
-# north-west round a bend of ~25 m, north beside the highway (in the cutting the highway makes through the ridge at z 1900 - 1940: the land west of it
+# of the highway's centre line, so the two side roads are one line across it: A CROSSROADS. From there STRAIGHT west to
+# 20 m from the highway's middle (14 m of straight beyond its asphalt: `square 7 20`), then round a right-hand bend of
+# 30 m to the north and on to the north-east (through a 12 m cut in the slope west of the old line), a left-hand bend of
+# 30 m back to the north by z 1945 (2026-12-11, agent "mall5", for the junction check - vibe_roadbake --junctions: the
+# road turned north in a 6 m bend 25 m from the crossroads and ran 15 m beside the highway), north beside the highway (in the cutting the highway makes through the ridge at z 1900 - 1940: the land west of it
 # rises to 77 - 87 m, the lowest way over the ridge is beside the highway), and north-west to the car park's SOUTH edge
 # 60 m east of its middle, arriving straight and level. Its mouth's corners 8 m.
 road main
@@ -17,12 +20,16 @@ road main
   chainage 170000
   mouth 8
   leave 1491 2025
-  square 7 20 30
-  via 1437 2013
-  via 1445 1990
-  via 1454 1962
-  via 1458 1940
-  via 1459 1920
+  square 7 20
+  via 1437.0 2019.9
+  via 1425.7 2009.3
+  via 1421.2 1994.4
+  via 1424.8 1979.3
+  via 1429.4 1972.9
+  via 1437.7 1964.1
+  via 1443.6 1954.5
+  via 1445.8 1943.4
+  via 1451 1915
   via 1453 1885
   via 1437 1855
   via 1418.5 1836
@@ -31,18 +38,28 @@ road main
   end 160
 # THE WEST ENTRANCE, the second: 7 m off the coast road's south side at x = 1262 (where the main road left it until
 # 2026-12-11 - the last place before the ramp to the south highway parts from the coast road), south along the plot's
-# west side, between it and the power line (x 1250), and in at the plot's WEST edge, in line with the road before the
-# centre's front. The coast's traffic and the bus stop's riders come in here.
+# west side, between it and the power line (x 1250), and in at the plot's WEST edge. The coast's traffic and the bus
+# stop's riders come in here. (2026-12-11, agent "mall5": it arrives 11 m further north than it did, at z 1733.4 - north of
+# the road before the centre's front, so that who comes in turns south down the ring road's west leg with all three
+# aisles of the west half ahead; it arrived in line with the front road, past the first aisle's way in. Keep
+# tools/mall/mall_roads.py GATE_E_Y and engine/mall_park.h kWestGateZ in step. For the junction check: `square 7 22` - straight
+# from the coast road's edge; and into the gate 12 m of straight after a bend of 14 m - it turned in 5 m, 10 m before the
+# gate. For that bend the road swings west to x 1254.5 before the gate, 4.5 m from the power line's wires overhead.)
 road west
   width 7
   chainage 174000
   mouth 6
   leave 1262 1535.5
+  square 7 22
   via 1270 1600
-  via 1268 1680
-  via 1264 1722
-  via 1267 1744.4
-  arrive 1280.5 70.56 1744.4
+  via 1266 1660
+  via 1257 1695
+  via 1254.5 1710
+  via 1254.5 1719.4
+  via 1256.4 1726.4
+  via 1261.5 1731.5
+  via 1268.5 1733.4
+  arrive 1280.5 70.56 1733.4
   ease 3 9
   end 160
 # THE BUS STOP for the centre, on the coast road. Opposite the west entrance both shoulders are the interchange's slip

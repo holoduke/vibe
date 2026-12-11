@@ -24,3 +24,21 @@ place mall_paving
   tag roadside
   tag paving
   ground sink 0.40 feather -0.8 -0.3
+
+# NO ROCK FORMATIONS ALONG THE CENTRE'S TWO ROADS (2026-12-11, agent "mall5"; the owner saw two tall rock pillars on the
+# verges just below the main gate). They were no strays: the lanes' rule (rock_formations.cpp place_lanes) stands ONE
+# ARCH and ONE GATE OF PILLARS, 9 - 11 m high, beside every road of the network that is long enough, on the most level
+# ground near 36 % and 72 % of its length - made for the castle lane and the tracks. On `mall/main` that was an arch at
+# (1416, 1861) and pillars at (1438, 1834), either side of the road 20 - 45 m below the gate; on `mall/west` an arch and
+# pillars at (1253 - 1257, 1621 - 1630). "No rocks on roads" (road_clear.h) does not take them: they stand beyond the
+# verge on purpose. A kerbed road with pavements, lamps and trees to a shopping centre has none: the corridor of both
+# roads is claimed here (the rule asks the `rocks` layer with each piece's footprint; with the whole usable stretch
+# claimed it finds no other place for them either). The smaller roadside piles within the corridors go with them.
+# (The power line's towers keep out of what claims the `rocks` layer - power_lines.cpp: the west road's rectangles reach
+# the line at x 1250 only where the road itself, swung west before the gate, keeps the towers off already.)
+place mall_approach
+  order 211
+  shape rect 1402 1815.5 1466 2006
+  shape rect 1262 1560 1282 1690
+  shape rect 1236 1688 1282 1745
+  clear rocks 6
