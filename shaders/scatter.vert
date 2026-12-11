@@ -39,11 +39,13 @@ layout(location = 9) flat out vec4 vInst;      // rock: base xyz, scale
 layout(location = 10) flat out vec2 vRotSeed;  // rock: rotY, shape seed
 layout(location = 11) out vec3 vStoneN;        // stone: object-space surface normal
 layout(location = 12) flat out float vDry;     // GPU-placed grass: how dry it is by its altitude (scene_ubo.glsl grass_alt_dry), 0..1
+layout(location = 13) flat out vec4 vGround;  // GPU-placed and hand-placed grass blades: the ground's albedo under the clump (rgb, grass_ground.glsl) and how dead its grass is (a)
 
 layout(set = 0, binding = 6) uniform sampler2D u_terrain_shadow;
 layout(set = 0, binding = 7) uniform sampler2DShadow u_sun_shadow_map;
 layout(set = 0, binding = 17) uniform sampler2D u_heightmap_full;      // the home tile's heights (m), 2048 m square
 layout(set = 0, binding = 13) uniform sampler2D u_grass_mask;          // the lawn: r = grass, g = slope
+#include "grass_ground.glsl"      // the ground's colour under a clump (getMaterial's twin): the blades take its hue, dead on brown ground
 layout(set = 0, binding = 41) uniform sampler2D u_trail;               // where people and cars have just been (grass_trail.cpp)
 layout(set = 0, binding = 43) uniform sampler2D u_trail_h;             // ... and between which heights they stood
 layout(set = 0, binding = 45) uniform sampler3D u_wind;                // the wind field round the camera (wind_fluid.cpp)
@@ -68,6 +70,7 @@ vec3 sl_raft(vec3 lp, vec3 base, float scale, float rot) {
 
 void main() {
     vDry = 0.0;
+    vGround = vec4(0.0);
     // Leaf blades (part 3) pack sway base + along-leaf coordinate in uv.y.
     float plant_sway = inUv.y;
     // (11 .. 13: the heath - a plume stalk, a heather sprig (woody: it moves half as much), a plume grass's leaf)
@@ -105,6 +108,13 @@ void main() {
             float lq = floor(tint.g);
             tint.g = fract(tint.g) / 0.99;
             if (lq > 0.5) vDry = grass_alt_dry(base.xz, base.y, lq + 40.0);
+        }
+        // THE GROUND'S COLOUR UNDER THE CLUMP (2026-12-11; grass_ground.glsl): a blade (8, 10, 13) whose colour is not
+        // its own takes this hue and turns straw where the ground is brown (scatter.frag) - so the grass near by has
+        // the patches the ground shows from afar. Once per clump (flat): the same at every vertex.
+        if (dissolve < 1.5) {
+            vec3 g = grass_ground_colour(base, distance(base, scene.camera_pos.xyz), vDry);
+            vGround = vec4(g, grass_ground_dead(g));
         }
     }
 

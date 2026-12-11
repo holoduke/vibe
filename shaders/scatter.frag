@@ -20,6 +20,7 @@ layout(location = 9) flat in vec4 vInst;
 layout(location = 10) flat in vec2 vRotSeed;
 layout(location = 11) in vec3 vStoneN;
 layout(location = 12) flat in float vDry;      // GPU-placed grass: its dryness by altitude (scatter.vert; scene_ubo.glsl grass_alt_dry)
+layout(location = 13) flat in vec4 vGround;    // grass blades: the ground's albedo under the clump (rgb) and how dead its grass is (a) - scatter.vert, grass_ground.glsl
 
 layout(push_constant) uniform PC {
     mat4 mvp;
@@ -378,10 +379,23 @@ void main() {
             // albedo's luminance. Wholly at the root (where blade and turf meet), partly above.
             {
                 const vec3 kLum = vec3(0.212671, 0.71516, 0.072169);
-                vec3  gcol = grass_alt_tint(meadow_tint(scene.grass_color_ground.rgb, vWorldPos.xz, vWorldPos.y, 1.0), vDry);      // (the patch it stands in: dry straw, deep green; drier with height)
+                // (2026-12-11: the ground's own albedo under the clump - its dry earth / green mix, red sand, the meadow's
+                //  patches, drier with height: grass_ground.glsl, once per clump in scatter.vert. It was the grass tint
+                //  alone, so the brown patches the ground shows from 40 m ended where the grass began.)
+                vec3  gcol = vGround.rgb;
                 vec3  g    = sqrt(max(gcol * albedo, vec3(0.0)));
                 vec3  hued = g * (dot(albedo, kLum) / max(dot(g, kLum), 0.001));
                 albedo = mix(albedo, hued, mix(0.9, 0.4, smoothstep(0.0, 0.3, t)));
+                // DEAD GRASS ON BROWN GROUND (2026-12-11, the owner: "a more brownish / dead colour of the grass on those
+                // spots"): where the ground's hue is brown (vGround.a, grass_ground_dead) the blades turn straw - pale
+                // yellow to dull brown, less saturated, a little lighter (dry leaves) - each blade its own shade and
+                // amount, so a dead patch is a mix of dead and half-dead blades, not one flat colour.
+                if (vGround.a > 0.001) {
+                    float bh = fract(sin(floor(vUv.y * 32.0) * 12.9898 + vInst.x * 0.37 + vInst.z * 0.61) * 43758.5453);
+                    vec3  sc = mix(vec3(1.50, 1.28, 0.60), vec3(1.32, 1.00, 0.66), bh);
+                    vec3  straw = sc * (dot(albedo, kLum) / dot(sc, kLum)) * mix(0.95, 1.18, fract(bh * 7.13));
+                    albedo = mix(albedo, straw, vGround.a * mix(0.55, 1.0, fract(bh * 3.71)));
+                }
             }
             }
             // THE HEATH (second pass, 2026-12-06). A plume's head and a heather spray are CARDS (scatter_plant_meshes.inl
