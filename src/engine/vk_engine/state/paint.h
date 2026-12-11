@@ -31,7 +31,8 @@ struct PaintConst {
     static constexpr uint32_t kLayerSide = 512;      // 8 x 8 tiles of 64
     static constexpr uint32_t kPerLayer  = 64;
     static constexpr uint32_t kUploadLayers = 4;     // layers sent a frame at most (the staging buffer's room)
-    static constexpr float    kReach = 320.0f;       // drawn within this distance
+    // (how far a box is drawn: its own range - paint::draw_range, `range R` or by its size)
+    static constexpr float    kMinFeaturePx = 0.2f;  // a box whose finest feature is under this many pixels is not drawn
 };
 struct PaintImg { VkImage image = VK_NULL_HANDLE; VmaAllocation alloc = nullptr; VkImageView view = VK_NULL_HANDLE; };
 
@@ -51,11 +52,12 @@ struct VulkanEngine::PaintState : PaintConst {
         bool placed = false;
         std::vector<GpuPaintRec> recs;               // in the chart
         std::vector<glm::vec4> spheres;              // their bounds (centre, radius)
+        std::vector<glm::vec2> reach;                // x the range it is drawn to, y its finest feature (metres)
     };
     std::map<std::string, Source> src;               // "pkg:<id>", "world", "code:<name>"
     int next_rank = 0;
     bool merged_dirty = true;
-    struct Entry { GpuPaintRec r; glm::vec4 sphere; };
+    struct Entry { GpuPaintRec r; glm::vec4 sphere; glm::vec2 reach; };
     std::vector<Entry> all;                          // every source's boxes, in drawing order
     uint32_t chart_serial = ~0u;
     uint64_t poll_frame = 0;

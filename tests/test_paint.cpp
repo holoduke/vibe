@@ -51,6 +51,48 @@ TEST_CASE("paint: every item of the file, with its options", "[paint]") {
     CHECK(I[8].kind == paint::Kind::kSymbol); CHECK(I[8].sub == int(paint::Symbol::kWheelchair)); CHECK(I[8].size == Approx(1.5f)); CHECK(I[8].any); CHECK(I[8].wear == Approx(0.5f));
 }
 
+TEST_CASE("paint: the draw range - `range R`, and by the item's size without it", "[paint]") {
+    paint::File f;
+    std::string err;
+    REQUIRE(paint::parse("vibe-paint 1\n"
+                         "line 0 0 0 900 0 0 0.9 white\n"                                  // a runway's centre line
+                         "line 0 0 0 5 0 0 0.1 white\n"                                    // a bay line
+                         "line 0 0 0 5 0 0 0.1 white range 1800 order 2\n"                 // tagged, among the other options
+                         "polyline 0.2 yellow range 60 n 2 0 0 0 4 0 0\n"                  // (before n)
+                         "text 0 0 0 0 9 white range 3000 \"27\"\n"                        // (before the string)
+                         "zebra 0 0 0 0 6 10 3 1 white\n"                                  // wide bars: past the near range
+                         "line 0 0 0 5 0 0 0.1 white range 25000\n",                       // over kRangeMax: refused
+                         f, &err) == false);
+    CHECK(err.find("line 8") != std::string::npos);
+    CHECK(err.find("range") != std::string::npos);
+    auto bad = [&](const std::string& body) { err.clear(); return !paint::parse("vibe-paint 1\n" + body + "\n", f, &err); };
+    CHECK(bad("line 0 0 0 1 0 0 0.1 white range"));
+    CHECK(bad("line 0 0 0 1 0 0 0.1 white range 0"));
+    CHECK(bad("line 0 0 0 1 0 0 0.1 white range -5"));
+    REQUIRE(paint::parse("vibe-paint 1\n"
+                         "line 0 0 0 900 0 0 0.9 white\n"
+                         "line 0 0 0 5 0 0 0.1 white\n"
+                         "line 0 0 0 5 0 0 0.1 white range 1800 order 2\n"
+                         "polyline 0.2 yellow range 60 n 2 0 0 0 4 0 0\n"
+                         "text 0 0 0 0 9 white range 3000 \"27\"\n"
+                         "zebra 0 0 0 0 6 10 3 1 white\n", f, &err));
+    REQUIRE(f.items.size() == 6);
+    const auto& I = f.items;
+    CHECK(paint::draw_range(I[0]) == Approx(1350.0f));                      // 1500 x 0.9 m
+    CHECK(paint::draw_range(I[1]) == Approx(paint::kRangeMin));             // (thin: never under the old 320 m)
+    CHECK(I[2].range == Approx(1800.0f)); CHECK(I[2].order == 2); CHECK(paint::draw_range(I[2]) == Approx(1800.0f));
+    CHECK(paint::draw_range(I[3]) == Approx(60.0f));                        // (a tag may also draw it less far)
+    CHECK(paint::draw_range(I[4]) == Approx(3000.0f));
+    CHECK(paint::draw_range(I[5]) == Approx(paint::kRangeAutoMax));         // (by size: at most the near range)
+    // the bake carries it to every box of the item
+    std::vector<paint::Decal> D; std::vector<paint::Tile> T;
+    paint::bake(f, D, T);
+    for (const paint::Decal& d : D) {
+        if (d.seq == 4) CHECK(d.range == Approx(3000.0f));
+        if (d.seq == 0) { CHECK(d.range == Approx(1350.0f)); CHECK(d.feature == Approx(0.9f)); }
+    }
+}
+
 TEST_CASE("paint: what the file refuses, by its line", "[paint]") {
     paint::File f;
     std::string err;

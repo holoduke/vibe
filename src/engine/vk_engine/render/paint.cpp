@@ -12,11 +12,11 @@
 // most 4 a frame) and it is drawn once they are in; when it goes, its layers are free again.
 //
 // EVERY FRAME, after the GPU decals and before the deferred lighting (frame.cpp): the boxes in drawing order (a source's
-// own: order, then file order; between sources the one that came first), culled on the CPU (the side planes, 320 m,
-// at least half a pixel), copied into this frame's buffer; the G-buffer's two images copied (the shader reads the
+// own: order, then file order; between sources the one that came first), culled on the CPU (the side planes, each
+// box's own range - paint::draw_range -, its finest feature at least kMinFeaturePx), copied into this frame's buffer; the G-buffer's two images copied (the shader reads the
 // material and the normal while it writes the G-buffer); one instanced draw of the boxes' back faces
 // (shaders/paint.vert / .frag) into the scene colour (x: the pre-lit ground's tint), the G-buffer's colour (blended)
-// and its roughness (x). GPU mark `paint`.
+// and its roughness (blended to paint's own, 0.55 .. 0.8). GPU mark `paint`.
 // Switches: VIBE_NO_PAINT=1 (none), VIBE_LOG_PAINT=1 (sources as they come and go; boxes drawn every 2 s).
 
 #include "engine/vk_engine.h"
@@ -70,7 +70,7 @@ PS* ps_state(PS*& p) {
 // A source's boxes into the chart (nothing while a home-coordinate source is out of home's chart, or its tiles are not in)
 template <class Src>
 void ps_place(Src& s) {
-    s.recs.clear(); s.spheres.clear();
+    s.recs.clear(); s.spheres.clear(); s.reach.clear();
     s.placed = true;
     if (s.home && !globe::current().home) return;
     const glm::mat3 R(s.X);
@@ -95,6 +95,7 @@ void ps_place(Src& s) {
         const float hy = d.hy + std::abs(d.slope) * d.hu;
         s.recs.push_back(r);
         s.spheres.push_back(glm::vec4(glm::vec3(r.c), std::sqrt(d.hu * d.hu + d.hv * d.hv + hy * hy)));
+        s.reach.push_back(glm::vec2(d.range, d.feature));
     }
 }
 
@@ -244,7 +245,7 @@ bool ps_init(VkDevice dev, VmaAllocator al, PS& S, VkFormat scene_fmt, VkFormat 
     over.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA; over.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA; over.colorBlendOp = VK_BLEND_OP_ADD;
     over.srcAlphaBlendFactor = VK_BLEND_FACTOR_ZERO; over.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE; over.alphaBlendOp = VK_BLEND_OP_ADD;
     const VkColorComponentFlags rgb = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT;
-    VkPipelineColorBlendAttachmentState scene = mul, g0 = over, g1 = mul;
+    VkPipelineColorBlendAttachmentState scene = mul, g0 = over, g1 = over;      // (g1: paint's roughness over the surface's, by the paint's amount)
     scene.colorWriteMask = rgb;
     g0.colorWriteMask = rgb;                  // (alpha: the material id - kept)
     g1.colorWriteMask = VK_COLOR_COMPONENT_B_BIT;      // (the roughness only: the normal and the flags kept)
@@ -369,7 +370,7 @@ void VulkanEngine::paint_render(VkCommandBuffer cmd) {
             if (!s.uploaded) continue;
             for (size_t i = 0; i < s.recs.size(); ++i) {
                 keys.push_back({ int(s.recs[i].p.w) - 32768, s.rank, uint32_t(S.all.size()) });
-                S.all.push_back({ s.recs[i], s.spheres[i] });
+                S.all.push_back({ s.recs[i], s.spheres[i], s.reach[i] });
             }
         }
         std::stable_sort(keys.begin(), keys.end(), [](const K& a, const K& b) { return a.order != b.order ? a.order < b.order : a.rank < b.rank; });
@@ -389,7 +390,7 @@ void VulkanEngine::paint_render(VkCommandBuffer cmd) {
     }
     if (S.all.empty()) return;
 
-    // ---- cull: the side planes, the reach, at least half a pixel ----
+    // ---- cull: the side planes, each box's range, its finest feature at least kMinFeaturePx ----
     const FrameView& fv = current_frame_view_;
     const uint32_t W = render_extent_.width, H = render_extent_.height;
     const float px_per_m = 0.5f * float(H) * std::abs(fv.proj[1][1]);
@@ -398,8 +399,9 @@ void VulkanEngine::paint_render(VkCommandBuffer cmd) {
     for (const auto& e : S.all) {
         const glm::vec3 c(e.sphere);
         const float dist = glm::length(c - fv.eye_pos);
-        if (dist - e.sphere.w > PaintConst::kReach) continue;
-        if (dist > e.sphere.w && e.sphere.w / dist * px_per_m < 0.5f) continue;
+        if (dist - e.sphere.w > e.reach.x) continue;
+        const float near_d = std::max(dist - e.sphere.w, 1.0f);      // (the box's nearest point: a long line's near end)
+        if (e.reach.y / near_d * px_per_m < PaintConst::kMinFeaturePx) continue;
         bool out = false;
         for (int k = 0; k < 4 && !out; ++k) out = glm::dot(glm::vec3(fv.frustum.planes[k]), c) + fv.frustum.planes[k].w < -e.sphere.w;
         if (out) continue;
@@ -464,7 +466,7 @@ void VulkanEngine::paint_render(VkCommandBuffer cmd) {
     pc.vp = fv.vp;
     pc.inv_vp = fv.inv_vp;
     pc.screen = glm::vec4(float(W), float(H), 1.0f / float(W), 1.0f / float(H));
-    pc.params = glm::vec4(0.15f, 0.8f, 0.0f, 0.0f);      // (the pre-lit ground's albedo under paint: asphalt; paint's roughness x 0.8)
+    pc.params = glm::vec4(0.15f, 0.55f, 0.80f, 0.0f);    // (the pre-lit ground's albedo under paint: asphalt; paint's roughness: the surface's, held to 0.55 .. 0.8)
     VkRenderingAttachmentInfo at[3] = {
         vkinit::color_attachment_info(scene_color_view_, nullptr, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL),
         vkinit::color_attachment_info(gbuffer0_view_, nullptr, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL),

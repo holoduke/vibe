@@ -18,7 +18,7 @@ layout(push_constant) uniform PaintPC {
     mat4 vp;
     mat4 inv_vp;
     vec4 screen;        // x width, y height, z 1 / width, w 1 / height
-    vec4 params;        // x the pre-lit ground's albedo the paint is measured against, y the roughness factor at full paint
+    vec4 params;        // x the pre-lit ground's albedo the paint is measured against, y z paint's roughness range
 } pc;
 
 const float kPaintSdfRange = 6.0;      // = paint.h kSdfRange

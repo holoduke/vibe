@@ -19,7 +19,7 @@ layout(set = 0, binding = 4) uniform sampler2DArray u_atlas;
 layout(location = 0) flat in uint v_i;
 layout(location = 0) out vec4 o_scene;      // multiplied in (the pre-lit ground's tint; 1 elsewhere)
 layout(location = 1) out vec4 o_g0;         // blended over the colour (alpha: how much paint)
-layout(location = 2) out vec4 o_g1;         // its blue multiplied in (the roughness)
+layout(location = 2) out vec4 o_g1;         // its blue: paint's roughness over the surface's (alpha: how much paint)
 
 vec3 octa_decode(vec2 e) {
     e = e * 2.0 - 1.0;
@@ -37,6 +37,19 @@ float vnoise(vec2 p) {
 }
 // how much of a pixel a signed distance (> 0 outside) covers, w its change over one pixel
 float cover(float d, float w) { return clamp(0.5 - d / max(w, 1e-5), 0.0, 1.0); }
+// FAR PAINT (2026-12-11, per-box draw range up to kilometres): how much of a pixel `w` wide (box filter) a band |x| < h
+// covers. Unlike `cover` on the distance it keeps the paint's AMOUNT when the band is thinner than a pixel: a 0.9 m
+// line 1.5 km off is a faint line one pixel wide, steady under the jitter of TAA / RR, not bright dots that crawl.
+float band(float x, float h, float w) {
+    w = max(w, 1e-5);
+    return clamp((min(x + 0.5 * w, h) - max(x - 0.5 * w, -h)) / w, 0.0, 1.0);
+}
+// a repeat (period `per`, `on` of it painted, x from the middle of a painted part) seen through a pixel `w` wide: the
+// band near, its average (on / per) once a pixel spans the period - no beating between the bars and the pixels
+float repeat_band(float x, float on, float per, float w) {
+    float q = x - per * round(x / per);
+    return mix(band(q, 0.5 * on, w), on / per, smoothstep(0.35, 0.9, w / per));
+}
 
 void main() {
     PaintRec d = paint_recs.r[v_i];
@@ -54,11 +67,10 @@ void main() {
     uint shape = d.p.x & 255u;
     float a;
     if (shape == 0u) {
-        a = min(cover(abs(lu) - d.u.w, wu), cover(abs(lv) - d.v.w, wv));
-        if (d.s.x > 0.0) {      // dashes / a zebra's bars along u: the repeat wraps in the middle of a gap, where nothing changes
+        a = band(lu, d.u.w, wu) * band(lv, d.v.w, wv);
+        if (d.s.x > 0.0) {      // dashes / a zebra's bars along u (x measured from the first dash's middle)
             float per = d.s.x + d.s.y;
-            float q = mod(lu + d.u.w + d.s.z + 0.5 * d.s.y, per) - 0.5 * d.s.y - 0.5 * d.s.x;
-            a = min(a, cover(abs(q) - 0.5 * d.s.x, wu));
+            a *= repeat_band(lu + d.u.w + d.s.z - 0.5 * d.s.x, d.s.x, per, wu);
         }
     } else {
         vec2 t = clamp(vec2(lu / d.u.w, lv / d.v.w) * 0.5 + 0.5, vec2(0.5 / kPaintTile), vec2(1.0 - 0.5 / kPaintTile));
@@ -66,12 +78,14 @@ void main() {
         vec2 cell = vec2(float(slot % 8u), float(slot / 8u));
         float sd = textureLod(u_atlas, vec3((cell + t) / kPaintTilesAcross, float(d.p.z & 0xFFFFu)), 0.0).r;
         float dt = (0.5 - sd) * 2.0 * kPaintSdfRange;
-        a = cover(dt, fwidth(dt));
+        float tw = fwidth(dt);
+        a = cover(dt, tw);
+        // (a glyph's strokes are ~6 texels across: once a pixel spans more, the stroke's share of it, not the edge's 0.5)
+        if ((d.p.z & 0xFFFFu) == 0u) a = min(a, 6.0 / max(tw, 1e-3));
         if (abs(lu) > d.u.w || abs(lv) > d.v.w) a = 0.0;
-        if (d.s.z > 0.0) {      // a hatch: stripes across its normal, the repeat wrapping in the middle of a gap
+        if (d.s.z > 0.0) {      // a hatch: stripes across its normal
             float q = dot(vec2(lu, lv), d.s.xy);
-            float h = q - d.s.z * round(q / d.s.z);
-            a = min(a, cover(abs(h) - 0.5 * d.s.w, fwidth(q)));
+            a *= repeat_band(q, d.s.w, d.s.z, fwidth(q));
         }
     }
     if (abs(ly) > d.c.w) a = 0.0;
@@ -99,12 +113,15 @@ void main() {
         // the raymarched ground is lit already: its lit colour tinted by paint against the ground's own (pc.params.x)
         o_scene = vec4(mix(vec3(1.0), min(col / pc.params.x, vec3(8.0)), a), 1.0);
         o_g0 = vec4(col, 0.0);
-        o_g1 = vec4(1.0);
+        o_g1 = vec4(0.0);      // (alpha 0: the roughness kept)
     } else {
         o_scene = vec4(1.0);
         o_g0 = vec4(col, a);
-        // (paint is a little glossier than what it is on; not the mesh terrain's blue - the relief's light - nor a
-        //  mesh asphalt's - the road's gloss)
-        o_g1 = vec4(1.0, 1.0, (mat == 1 || mat == 6) ? mix(1.0, pc.params.y, a) : 1.0, 1.0);
+        // PAINT'S ROUGHNESS (2026-12-11): an absolute range, road paint is fairly rough - the surface's own, held to
+        // pc.params.y .. z (0.55 .. 0.8). Was "x 0.8 of the surface": on a smooth surface that made a mirror. A mesh's
+        // asphalt (16) keeps its gloss in this channel as a roughness (road_mesh.glsl 0.70 - 0.45 gloss): the same
+        // range there is a dull road sheen (gloss <= 0.33). Not the mesh terrain's blue (3: the relief's light).
+        float r0 = g1.b;
+        o_g1 = vec4(1.0, 1.0, clamp(r0, pc.params.y, pc.params.z), (mat == 1 || mat == 6 || mat == 16) ? a : 0.0);
     }
 }

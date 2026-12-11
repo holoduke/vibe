@@ -152,5 +152,5 @@ material a_poster       36 0.62 0.62 0.62 glow 0 0 0 day near 260
 navmesh airfield.navtiles
 # Its painted markings (engine/paint.h; since 2026-12-11 no longer triangles of the model): the runway's, the taxiways' and
 # the apron's, the road in, the staff lane and car park (section `field`, make_airfield.py) and the taxi lanes' (section
-# `taxi`, make_taxi.py - before, the stream taxi_marks.mesh). The engine draws paint within 320 m of the eye.
+# `taxi`, make_taxi.py - before, the stream taxi_marks.mesh). Each item is drawn to its own range (engine/paint.h draw_range).
 paint airfield.paint

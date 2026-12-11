@@ -309,6 +309,7 @@ bool parse(std::string_view text, File& out, std::string* error) {
                 if (w.s == "wear") { if (i >= t.size() || !num(t[i], it.wear) || it.wear < 0.0f || it.wear > 1.0f) return "wear <0..1>"; ++i; }
                 else if (w.s == "order") { long o = 0; if (i >= t.size() || !whole(t[i], o) || o < -1000 || o > 1000) return "order <whole number>"; it.order = int(o); ++i; }
                 else if (w.s == "surface") { if (i >= t.size() || t[i].s != "any") return "surface any"; it.any = true; ++i; }
+                else if (w.s == "range") { if (i >= t.size() || !num(t[i], it.range) || !(it.range > 0.0f) || it.range > kRangeMax) return "range <metres, 0 .. " + std::to_string(int(kRangeMax)) + ">"; ++i; }
                 else if (w.s == "dash" && dash_ok) { if (!nums({ &it.dash_on, &it.dash_off }) || !(it.dash_on > 0.0f) || it.dash_off < 0.0f) return "dash <on m> <off m>"; }
                 else return "`" + w.s + "` is not known here";
             }
@@ -395,6 +396,26 @@ bool parse(std::string_view text, File& out, std::string* error) {
     return true;
 }
 
+// ------------------------------------------------------------------------------------------------ draw range
+float feature_size(const Item& it) {
+    switch (it.kind) {
+    case Kind::kLine: case Kind::kPolyline: case Kind::kHatch: return it.width;
+    case Kind::kZebra: return it.stripe;
+    case Kind::kArrow: return it.length * 0.08f;               // (a shaft: 0.4 of the 5 units)
+    case Kind::kText: return it.height * (2.0f * kLetterHW / 7.0f);
+    case Kind::kSymbol: return it.size * 0.07f;                // (its strokes: about 0.45 of the 6 units)
+    case Kind::kFill: {
+        glm::vec2 lo(1e30f), hi(-1e30f);
+        for (const glm::vec3& p : it.pts) { lo = glm::min(lo, glm::vec2(p.x, p.z)); hi = glm::max(hi, glm::vec2(p.x, p.z)); }
+        return it.pts.empty() ? 0.0f : std::min(hi.x - lo.x, hi.y - lo.y); }
+    }
+    return 0.0f;
+}
+float draw_range(const Item& it) {
+    if (it.range > 0.0f) return std::min(it.range, kRangeMax);
+    return std::clamp(kRangePerMetre * feature_size(it), kRangeMin, kRangeAutoMax);
+}
+
 // ------------------------------------------------------------------------------------------------ glyph tiles
 int glyph_of(char c) {
     if (c >= 'a' && c <= 'z') c = char(c - 'a' + 'A');
@@ -436,6 +457,7 @@ void bake(const File& f, std::vector<Decal>& out, std::vector<Tile>& tiles) {
         Decal base;
         base.colour = to_linear(it.colour);
         base.wear = it.wear; base.any = it.any; base.order = it.order; base.seq = uint32_t(idx);
+        base.range = draw_range(it); base.feature = std::max(feature_size(it), 0.01f);
         base.seed = float(hash32(f.wear_seed * 7919u + uint32_t(idx) * 104729u + 1u) % 10007u) * 0.137f;
         const glm::vec3 fw(std::sin(it.yaw), 0.0f, -std::cos(it.yaw)), rt(std::cos(it.yaw), 0.0f, std::sin(it.yaw));
         // a stripe from a to b; ext_a / ext_b: how far it runs on past them (a polyline's joints); acc: the dashes' metres at a

@@ -18,15 +18,17 @@
 //   symbol   x y z  yaw  size kind colour ...             kind: wheelchair | bus | taxi | ev | parent
 // colour: white | yellow | blue | red | green | black | rgb R G B (sRGB 0..1). After the required fields, in any order:
 // [wear W] (0..1, default 0.15) [order N] (default 0: higher over lower; equal: the later line over the earlier)
-// [surface any] (default: faces turned up only, normal.y > 0.7). For polyline/fill/hatch they come before `n`, for text
-// before the string. y is the surface's height near there: the projection looks 0.5 m above and below it.
+// [surface any] (default: faces turned up only, normal.y > 0.7) [range R] (metres it is drawn to; default: by its size,
+// auto_range). For polyline/fill/hatch they come before `n`, for text before the string. y is the surface's height near there: the projection looks 0.5 m above and below it.
 // What the numbers mean (metres; yaw as everywhere: forward = (sin yaw, ., -cos yaw)):
 //   line / polyline  a stripe `width` wide along the points; dash: ON m painted, OFF m bare, from the first point on
 //   fill             the polygon (x, z; the points in order, either way round)
 //   hatch            stripes `width` wide, `spacing` apart (middle to middle) inside the polygon, running at angle_deg
 //                    from the frame's +x toward +z (0: east-west; 90: north-south)
-//   zebra            its middle; `yaw` the way one walks over it; `length` along that way (over the road), `width`
-//                    across it (along the road); bars `stripe` deep with `gap` between, laid out from the middle
+//   zebra            its middle; the bars REPEAT ALONG yaw: each bar lies across yaw, `width` long, `stripe` deep
+//                    (along yaw) with `gap` between, laid out from the middle; `length` the whole along yaw. For a
+//                    crossing whose bars run with the walk, yaw is ALONG THE ROAD (length: the crossing's width
+//                    along the road, width: the road's width)
 //   arrow            its middle; points along yaw; `length` along it, 0.6 x length wide
 //   text             its middle; read by somebody looking along yaw (the letters' tops toward yaw); `height` the
 //                    letters' (along yaw), each 4/7 of it wide, 5/7 of it from one letter to the next
@@ -51,6 +53,10 @@ namespace vibe::paint {
 constexpr int   kFormat = 1;
 constexpr float kDefaultWear = 0.15f;
 constexpr float kReach = 0.5f;            // the projection looks this far above and below an item's y
+// DRAW RANGE (2026-12-11): `range R` sets it; without it it grows with the item's finest feature (a stripe's width,
+// a letter's stroke): kRangePerMetre x that, at least kRangeMin, at most kRangeAutoMax (the near range: past it the
+// far stand-ins have no paint). A long runway centre line 0.9 m wide draws to 1.35 km, a bay line 0.1 m wide to 320 m.
+constexpr float kRangeMin = 320.0f, kRangeAutoMax = 2500.0f, kRangeMax = 20000.0f, kRangePerMetre = 1500.0f;
 
 enum class Kind : uint8_t { kLine, kPolyline, kFill, kHatch, kZebra, kArrow, kText, kSymbol };
 enum class Arrow : uint8_t { kAhead, kLeft, kRight, kAheadLeft, kAheadRight, kUturn };
@@ -73,6 +79,7 @@ struct Item {
     float     size = 0.0f;                // symbol
     int       sub = 0;                    // Arrow / Symbol
     std::string text;                     // upper case
+    float     range = 0.0f;               // `range R`; 0: auto_range
     int       line = 0;                   // in the file
 };
 
@@ -85,6 +92,10 @@ struct File {
 // The whole file or nothing: false with "line N: why" on the first mistake.
 bool parse(std::string_view text, File& out, std::string* error = nullptr);
 bool colour_named(std::string_view name, glm::vec3& srgb);
+// The item's finest feature in metres (a stripe's width, a bar's depth, a letter's stroke, a fill's smaller side) and
+// the distance it is drawn to: its `range`, else kRangePerMetre x the feature in [kRangeMin, kRangeAutoMax].
+float feature_size(const Item& it);
+float draw_range(const Item& it);
 
 // ---------------------------------------------------------------------------------------------------- the bake
 constexpr int kTile = 64;                 // a tile's side in texels
@@ -110,6 +121,8 @@ struct Decal {
     int   order = 0;
     uint32_t seq = 0;                     // the item it came from (the file's order)
     float seed = 0.0f;
+    float range = kRangeMin;              // drawn within this many metres (draw_range)
+    float feature = 0.1f;                 // its finest feature, metres (feature_size): culled below a fraction of a pixel
 };
 
 // The shared tiles: letters A-Z 0-9 - . /, then the six arrows, then the five symbols.

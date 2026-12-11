@@ -2572,7 +2572,13 @@ void dl_main() {
         if (abs(rm_con - 1.0) > 0.005) {
             const vec3 kLumR = vec3(0.2126, 0.7152, 0.0722);
             float piv = 0.12 * dot(scene.sun_color.rgb * scene.sun_color.a * 0.45 + scene.sky_color.rgb * 0.35, kLumR);
-            float rel = max(dot(lit, kLumR), 1e-5) / max(piv, 1e-4);
+            // (2026-12-11, PAINT ON A MESH'S ASPHALT: the curve is about the LIGHT, measured on asphalt's own brightness.
+            //  Taken on the lit colour itself, white paint (albedo ~0.8, 6 x asphalt's) sat far above the pivot and was
+            //  raised up to 2 x more - zebras on the airfield's road glared in the sun. Above asphalt's albedo (0.15)
+            //  the brightness is counted as asphalt's under the same light: the paint gets the factor the road beside
+            //  it gets - as on the raymarched ground, where paint tints the road's finished colour.)
+            float alb_l = dot(diff_albedo, kLumR);
+            float rel = max(dot(lit, kLumR), 1e-5) * min(1.0, 0.15 / max(alb_l, 1e-4)) / max(piv, 1e-4);
             lit *= clamp(pow(rel, (rm_con - 1.0) * (rel < 1.0 ? 0.3 : 1.0)), 0.15, 4.0);
         }
     }
