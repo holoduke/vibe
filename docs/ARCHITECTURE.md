@@ -12887,7 +12887,7 @@ rushing past, a drone shot after it. Start it with `VIBE_STORY=intro` or the mai
 - **Files.** Grammar, parse and every rule without the engine: `game/story_seq.h` (the camera between keys, letterbox,
   fades, cards, rails, the lens). The lizard's acts and pose: `game/story_lizard.h`. The engine side: `vk_engine/story/story.cpp`,
   state `state/story.h`. Tests: `tests/test_story.cpp` `[story]` (it also reads `intro.seq`: a scene with a mistake fails it).
-  The lizard and its stone: `tools/story/make_lizard.py` -> `assets/story/lizard/*.mesh` (ten rigid parts, each about its
+  The lizard and its stone: `tools/story/make_lizard.py` -> `assets/story/lizard/*.mesh` (twelve rigid parts, each about its
   joint; materials `l_*` in `rocket.cpp` kMats). The score: `assets/story/intro_score.ogg` (generated, instrumental, 90 s).
 - **The format** (`story_seq.h` has it in full): one statement a line, `#` comments, times in seconds.
   `scene`, `length`, `end`; `anchor x z heading` (the scene's frame: every place is *right up forward* metres in it, and
@@ -12904,7 +12904,7 @@ rushing past, a drone shot after it. Start it with `VIBE_STORY=intro` or the mai
     from a fixed place onto a moving one); `smooth` eases the whole move in and out. `mm` is a full-frame focal length on a
     36 mm wide picture (the HORIZONTAL view is fixed, the letterbox only crops). `fstop` > 0 gives a thin lens's depth of
     field (`coc_inf_share`): the blur grows with the lens and the aperture as a real one's; the gather's reach is capped at
-    12 half-size pixels at 1080 lines - beyond that the far land is equally soft, as a long lens wide open looks anyway.
+    16 half-size pixels at 1080 lines - beyond that the far land is equally soft, as a long lens wide open looks anyway.
   - *The player* is carried with the camera in free flight, unseen (body off, `HudMode::Cutscene`): the world streams, the
     ear hears and the LODs choose from where the camera is. His keys are off; Esc / pad Start / pad B skip (an edge: a key
     held at the start does not). At the end he is put back where he was, with his settings: the light, weather, season
@@ -12925,7 +12925,50 @@ rushing past, a drone shot after it. Start it with `VIBE_STORY=intro` or the mai
   when it needs one, a new actor kind in `story.cpp` (`kind_of`, `story_actors`, `story_props_*`). A flashback's cut is a
   `fade t 0.4 white flash` and a `sound`; a scene at night is `env hour 23 ...`.
 - **Hooks**: `VIBE_STORY=<scene>[:<frame>]`, `VIBE_STORY_AT=<s>`, `VIBE_LOG_STORY=1`; `VIBE_AUDIO_RECORD=<file.wav>` writes the game's whole mix to a file as it plays (a video's soundtrack: the log's "[story] the clock starts: ... audio frame N" says where in it the scene begins - frames from a `--screenshot-burst` run are not in real time, so the sound is taken from a second, real-time run).
-- **Menu**: STORY MODE on the pause menu's Main page (under RESUME) starts the story (`story_start("intro")`); the game's own start is free play as before. At a scene's end the player plays on where he was.
+- **Menu**: STORY MODE on the pause menu's Main page (under RESUME) starts the story (`story_start("intro")`); the game's own start is free play as before. At a scene's end the player plays on where he was. (2026-12-11: the game has no start screen of its own - the loading screen goes straight into free play, and this Main page is its one main menu; STORY MODE is there.)
+- **Second pass (2026-12-11, agent "intro2")** - what a viewer noticed first, each with its cause:
+  - *The lizard* is a sand lizard of 28 cm with volume: a thick neck, a broad low belly half a centimetre off the stone, the
+    tail tapering over 17 cm in FIVE segments (`tail1..tail5`), short splayed legs with the elbow and knee bent, five toes
+    with claws, an eye in a scaly lid under a brow, a lip line, nostrils, ears (`make_lizard.py`: lofts through Catmull-Rom
+    sections with their own normals and a uv for the skin). No texture slot: `shaders/skin_finish.glsl` (texture index
+    -34 skin, -35 eye, -36 the stone) works the scales out from the uv - u the way round the body, v metres along it -
+    granular on the back, plates on the belly, rings on the tail, shields on the head; a dome per scale bent into the
+    normal from the surface's own derivatives; a sandy back with ragged dark blotches, olive-grey mottled flanks, a paler
+    belly; a glossy eye with a golden iris. The motion (`story_lizard.h`): head turns that SNAP (`liz_snap`: most of the turn
+    at once, a hair over) and hold dead still, walks in bursts (0.28 s going, 0.22 s still), `bob <n> <s>` push-ups (the
+    chest up on straightened front legs), the dart's tail swinging wide and coming round (each segment's heading follows
+    the one before with its own lag, `tail_yaw`); tests `[story]`.
+  - *The stone* is a worn field stone (a lumped superellipsoid with soft break planes, its top flatter where the lizard
+    lies) with a granite face, grains, pits and lichen from its place in the world (-36). Backlit by the low sun it was
+    a dark lump: `look fill <k>` lights it as a film set's bounce card would - a soft light sprite from the camera's
+    side, 3 m of reach, no shadow ray, on while the camera is within 6 m of the stone (`story_lights_add`, called from
+    `lights.cpp light_list_gather` before its night test). In passing: a talk's key and fill and the beach bar's lamps
+    had slid inside the reversing lamps' block of the cars there (added only while some car backed) - moved out.
+  - *Depth of field* (`dof_gather.comp`, `dof_comb.comp`, `post_fx.cpp`): the stripes and the "grass that stays sharp"
+    were two things. (1) 43 taps on three rings at the story's 12 half pixels sampled grass in the same sparse pattern
+    at every pixel: now 64 taps on a golden-angle spiral turned per pixel, and a tent over the half picture where the blur
+    is wide. (2) compose lays its fog, haze and sky on the picture AFTER the post colour, by the scene's depth and the
+    colour's alpha (the sky's coverage): with the sharp ones every blade the lens had blurred came back as a crisp
+    silhouette of fog. The coverage and the depth now go with the colour - `dof_pre` writes them at half size
+    (`dof_haux`), the gather blurs them with the far and near fields (`dof_blur.a`, `dof_dz`), `dof_comb` writes the alpha
+    and a full-size `post_dz`, and compose reads `post_dz` through its own copy of its set (`compose_sets_dof`) on a frame
+    the lens ran - only where the sky is already in the colour (DLSS, FSR; the plain path puts the sky in by the depth
+    itself and keeps the sharp one). The circle's reach is 16 half pixels at 1080 lines. `VIBE_DOF_DEBUG=1`: the circles
+    as colours (red far, green near, blue the near field's cover).
+  - *The low sun* (2.6 degrees made the road vanish): the small casters' shadow map (`clutter_shadow.cpp`, turf in its 16 m
+    near map) laid the whole road in turf shadow - dark and green-brown with bounce - and `VIBE_NO_GRASS_SHADOW=1` brought
+    it back. A turf blade's shadow at a grazing sun runs twenty times its height, far past what a map of centimetre
+    blades resolves: the map's occlusion fades out between 4.3 and 2.6 degrees, the rule the ground's own blade shadows
+    already kept (`grass_blade_shadow`: none under L.y 0.05) - `deferred_lighting.frag` (both of its blocks) and
+    `terrain_rm_main_light.glsl`. The sun's disc: the froxel haze, one medium to its far end, took the low disc whole;
+    `look sun_disc <k>` gives that share of the disc's light back after the haze in compose (`lfx.moon_misc.z`,
+    `story_sun_disc`), reddened by the air's own transmittance, its limb darkened.
+  - *The season of `env ... dry`* is summer without its rain (it was autumn: an orange bush was the "blob" beside the
+    drone's road), set ONCE at the start: held against the clock's season every frame it jittered by a step a frame,
+    and the drone's road went missing from the ground drawn from the air.
+  - *The dust* is a thin pale cloud that thins out (13 % puffs, 3.6 s, greyer); *the road* reads dry: `road_sheen.glsl`'s
+    sky term goes with the surface's smoothness (the masking of a rough surface's grazing reflection), for all roads.
+  - Not done: the lizard is rigid parts (no skinning); its feet do not plant during a walk (the stride is short and fast).
 
 ## Visual tour fixes, third look: retaining walls at the interchange, the snow's flecks (2026-12-11, agent "terr3")
 

@@ -114,8 +114,11 @@ bool VulkanEngine::story_start(const std::string& name) {
     if (E.hour >= 0.0f) { rt_.day_night_enabled = true; rt_.day_length_minutes = 0.0f; rt_.time_of_day = E.hour; }
     rt_.weather_enabled = false;
     if (E.dry) {
-        rt_.season = 2;                  // (autumn's dry, brown land: no snow, no frost - whatever month the game is in)
-        for (int i = 0; i < 4; ++i) season_w_[i] = i == 2 ? 1.0f : 0.0f;
+        // (summer's land without its rain: no snow, no frost, whatever month the game is in. Autumn until 2026-12-11 - its
+        //  orange bushes were a bright blob beside the drone's road. Set once: weights held against the clock's season every
+        //  frame jittered by a step a frame, and the drone's road went missing from the ground drawn from the air: set once, it is there)
+        rt_.season = 1;
+        for (int i = 0; i < 4; ++i) season_w_[i] = i == 1 ? 1.0f : 0.0f;
     }
     // ---- the camera profile (look <key> <value>)
     for (const auto& L : S.seq.look) {
@@ -359,8 +362,11 @@ void VulkanEngine::story_tick(float dt) {
                     b.pos = L.pos - f * 5.2f + r * (1.25f * float(side)) + glm::vec3(0.0f, 0.25f, 0.0f);
                     b.pos_jit = glm::vec3(0.6f, 0.2f, 1.4f);
                     b.vel = f * (L.speed * 0.30f) + r * (1.4f * float(side)) + glm::vec3(0.0f, 1.1f, 0.0f);
-                    b.vel_jit = 1.6f; b.size = 0.5f; b.size_jit = 0.45f; b.life = 5.5f; b.life_jit = 0.35f;
-                    b.color = glm::vec3(0.72f, 0.62f, 0.48f); b.opacity = 0.30f;
+                    // (2026-12-11: a thin, pale cloud that thins out. 0.30 dense sandy puffs living 5.5 s piled up into
+                    //  an orange blob in the drone's view - the low sun's forward glow on a near-opaque mass. Each puff
+                    //  is lighter now and greyer, and lives shorter: the cloud is thick at the wheels only)
+                    b.vel_jit = 1.6f; b.size = 0.55f; b.size_jit = 0.45f; b.life = 3.6f; b.life_jit = 0.4f;
+                    b.color = glm::vec3(0.60f, 0.56f, 0.50f); b.opacity = 0.13f;
                     b.floor_y = story_ground(b.pos.x, b.pos.z) - 0.05f;
                     gpup::emit(b);
                 }

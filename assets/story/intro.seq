@@ -5,10 +5,12 @@ scene intro
 length 26
 # the access road to the power station, its last straight in the open land before the station; looking north along it
 anchor 1385 -2996 0
-# a dry, mild December morning just after sunrise: the sun low and a little left of the road, haze, no clouds
-env hour 6.6 sun 4.2 -2 clouds 0.04 haze 1.8 dry
-# the camera profile: a film camera's motion blur, gentle flares, grain; the bus's dust stronger
-look motion_blur 1.7 blur_reach 2.2 flare 0.75 sun_glare 0.9 glare 1.1 grain 0.24 vignette 0.42 shafts 1.3 bloom 0.30 dust 3.0
+# a dry, mild December morning just after sunrise: the sun 2.8 degrees up, 30 degrees right of the road, over the sea
+# beside the power station (the drone sees its disc; the low shot has it at its right edge, past the frame), haze, no clouds
+env hour 6.6 sun 2.8 30 clouds 0.04 haze 1.8 dry
+# the camera profile: a film camera's motion blur, gentle flares, grain; the bus's dust; a bounce card on the stone (fill);
+# the sun's disc through the haze (sun_disc)
+look motion_blur 1.7 blur_reach 2.2 flare 0.55 sun_glare 0.9 glare 1.1 grain 0.24 vignette 0.42 shafts 1.3 bloom 0.30 dust 2.2 fill 1.0 sun_disc 0.4
 
 letterbox 0 2.39
 fade 0 1.6 black in
