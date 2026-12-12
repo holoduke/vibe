@@ -12837,6 +12837,20 @@ the cast's new brows in the game on anybody but Nadia (texture sheet only); fair
   again, nobody takes one (`Place::user = kSeatKept`); they are let go when the talk ends or he walks on. The one he
   talks to stays on his own stool. The host's only (a client's guests are the host's); the step aside of the talk's
   start stays for whoever stands there.
+- **The yard's truck in its floor; the recovery trucks silent** (2026-12-12, the owner: "tow car parked inside road",
+  "tow car no sound"). (1) The yard's own truck is put at start-up (`init_jeep`, `g_spot_cars`), before the yard's
+  package streams in; its gravel floor is the sidecar's `pad` (53.35 m) over land sunk 0.4 m under the paving, and
+  `car_ground` knew no pad yet: the truck stood 0.45 m IN the floor (his log: `[jeep] parked at (1521.5, 52.9, 2044.6)`).
+  RULE (`jeep.cpp`, "A PARKED CAR STANDS ON THE FLOOR THAT CAME AFTER IT"): whenever the paved pads change
+  (`pkg_lists_gen`, `drive_pads_`), every players' car that stands still on this machine is laid on its ground again -
+  only lifted (0.05 - 2 m), never let down; not the driven / simulated one, not one another machine owns. Covers a
+  towed car stood in a yard bay while nobody was near. Logged: `[jeep] parked car <i> ... lifted`. (2) The kind
+  `towtruck` had no engine set: `engine_set_load` warned "assets/sounds/engines/towtruck.txt missing - that car is
+  silent", and every recovery truck (the yard's, the depot's two) had no engine and no tyres. Now `towtruck.txt` plays
+  the lorry's loops and `assets/engine_sim/towtruck.mr` is the lorry's live engine (same chassis). A new car kind
+  needs both files (the `.mr` only for a live engine when driven; without it the loops play). At a wreck the
+  recovery truck stands in the lane on purpose (in line with the wreck for the winch), beacons on, in the one space:
+  unchanged, not looked at again in this round.
 
 ## The dress rules: who is seen where in what; the cast's self-check (2026-12-10, agent "castfix")
 A review tour (pictures `build/trshot/tour_*`) found people who did not fit their place: a woman on a sunbed in long sleeves and

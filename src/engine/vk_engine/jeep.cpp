@@ -1933,6 +1933,28 @@ void VulkanEngine::jeep_tick(InputFrame& in, float dt) {
             if (static const bool lo = std::getenv("VIBE_LOG_OVERLAP") != nullptr; lo) log::infof("[overlap] player car %zu put in its bay at (%.1f, %.1f) at frame %d%s", i, p.x, p.z, int(frame_number_), vspace_free(p, -yaw, 2.6f, 1.1f) ? "" : " - NOT FREE");
         }
     }
+    // A PARKED CAR STANDS ON THE FLOOR THAT CAME AFTER IT (2026-12-12, the owner: "tow car parked inside road"). The
+    // tow yard's own recovery truck was put at start-up, before the yard's package had streamed in: its gravel floor
+    // (the sidecar's `pad`, 0.45 m over the land sunk under it) was in no ground list yet, so car_ground gave the
+    // land and the truck stood 0.45 m in the yard's floor (his log: "[jeep] parked at (1521.5, 52.9, 2044.6)", the pad
+    // at 53.35). The same for any players' car stood while nobody was near its place (a towed car put in a yard bay
+    // unseen). Whenever the paved pads change, every players' car that stands still here is laid on its ground again
+    // - only ever LIFTED (a car is never let down through a floor that went out of reach). Not one another machine
+    // owns (its state comes from there), not the driven or simulated one, not one sliding.
+    if (static uint64_t pads_seen = ~0ull; pkg_lists_gen() * 65536u + drive_pads_.size() != pads_seen) {
+        pads_seen = pkg_lists_gen() * 65536u + drive_pads_.size();
+        for (size_t i = 0; i < jeep_all_.size(); ++i) {
+            JeepState& C = *jeep_all_[i];
+            if (!C.loaded || !C.posed || C.driving || C.net_driven || (net_ && !C.net_mine) || (&C == jeep_ && C.spawned)) continue;
+            if (glm::length(C.st.velocity) > 0.05f || (cars_x_ && cars_x_->shove.count(&C) && glm::length(C.st.velocity) > 0.0f)) continue;
+            const glm::vec3 at(C.st.body[3]);
+            const float yaw = std::atan2(C.st.body[2].x, C.st.body[2].z);      // (glm::rotate(yaw, y) turns +z to (sin yaw, 0, cos yaw))
+            const float y = car_on_ground(C, at, yaw)[3].y;
+            if (y < at.y + 0.05f || y > at.y + 2.0f) continue;      // (not under its floor; more than 2 m: a deck overhead, not its floor)
+            car_settle(C, glm::vec3(at.x, y, at.z), yaw);
+            log::infof("[jeep] parked car %zu (%s) at (%.1f, %.1f) lifted %.2f m onto the floor that streamed in after it was put there", i, C.dir.c_str(), double(at.x), double(at.z), double(y - at.y));
+        }
+    }
     { CPU_SCOPE("+jeep-cars"); cars_collide(dt); }                       // (the other cars are solid to this one, and what is struck moves: CARS STRIKE CARS, below)
     if (!J.spawned) { if (J.net_owner) return; { CPU_SCOPE("+jeep-spawn"); jeep_spawn(); } if (!J.spawned) return; }      // (another player's machine simulates it: jeep_net_receive)
     if (!globe::current().home) return;                    // (another part of the planet: it waits where it was left)
