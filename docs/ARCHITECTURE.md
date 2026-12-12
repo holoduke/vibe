@@ -131,7 +131,7 @@ A new file goes into the folder of its subject and into `CMakeLists.txt` with th
 | Shader | What it draws | Its includes |
 |---|---|---|
 | `cube.frag` (+ `cube.vert`) | every mesh: castle walls, towers, props, trees, mesh terrain. Built 3x: forward, `cube_gbuf` (G-buffer only, the normal case), `cube_gbuf_terrain` | `cube_surface_helpers.glsl`, `cube_noise_rays.glsl`, `cube_wall_relief.glsl`, `cube_main_terrain.glsl`, `cube_main_surfaces.glsl`, `cube_main_forward_lighting.glsl` |
-| `terrain_raymarch.frag` | the raymarched ground AND the water (built twice, `VIBE_WATER`) | `terrain_rm_noise_road.glsl`, `terrain_rm_pebbles.glsl`, `terrain_rm_heightfield.glsl`, `terrain_rm_shading_helpers.glsl`, `terrain_rm_water.glsl` |
+| `terrain_raymarch.frag` | the raymarched ground AND the water (built twice, `VIBE_WATER`) | `terrain_rm_noise_road.glsl`, `terrain_rm_pebbles.glsl`, `terrain_rm_heightfield.glsl`, `terrain_rm_shading_helpers.glsl`, `terrain_rm_ground_relief.glsl` (+ `ground_relief_cells.glsl`, shared with `tuft_place.comp`), `terrain_rm_water.glsl` |
 | `deferred_lighting.frag` | sun, shadows, AO, GI for everything in the G-buffer (the flat ambient only where light gets in: "A closed room is dark") | |
 | `grass_raymarch.frag` | the lawn (raymarched blades) | `grass_blades.glsl` |
 | `scatter.vert/.frag` | small plants, flowers, loose stones, water lilies | `rock_sdf.glsl` |
@@ -9557,6 +9557,101 @@ round; and this round with the maps against without).
    22.6 -> 26.6, 16.3 -> 20.3). To ship what the owner sees: `git add -f` the 31 files (the list was handed over with the
    patch). No asset was added by this round.
 
+
+## The open ground close up: hummocks, cracks, holes, outcrops (2026-12-12, agent "ground")
+The owner: "The ground terrain can we make it more detailed. Specially the green where there is no grass. More variation in
+height on a small level. Cracks, holes, rocks etc." - "something the same" as the reference game.
+
+**What the reference game does** (its compiled terrain shaders, notes outside the repo in `dev/cd-shaders/ground/REPORT.md`;
+round 1 of "The ground close up" above has the long version): a region's ground is four scanned material layers (colour,
+normal, material, HEIGHT map, all tiled at ~2 m) blended by weight x height (the higher wins over a narrow band), baked into a
+clipmap round the camera; the winning layer's height goes into the G-buffer and the screen-space displacement pass moves the
+pixels outward (no dense near mesh); placed stones and debris on top; decals for marks; a top-down capture of placed objects
+for the far colour. Its fields are not one sheet: bare patches, ruts, stones and clods come from the layers and the placement
+masks an artist paints.
+
+**What ours lacked, found by looking first.** The owner plays beyond the home tile (1502, 1988). There the grass is the GPU
+turf (`tuft_place.comp`: everywhere from 1.2 - 2.6 m over the water to 52 - 70 m) and the ground between its clumps had (1)
+the wider world's turf colour (`terrain_rm_main_light.glsl` "Turf where the home tile's grass thins out and beyond"): an even,
+saturated green at 85 % over everything - the bright smooth patches between the clumps in his pictures; (2) no relief of its
+own - the displacement's height is the scans' stones (7 - 9 cm, forest floor) and nothing for the green; on the home tile the
+height under a lawn is 0. Inside the home tile the lawn mask's presence (a 50 m noise gated at 0.40 - 0.55) leaves the same
+green where no lawn grows. Nothing in the world was ever bare: no patch of earth, no hole, no rock in a field.
+
+**Done** (`shaders/terrain_rm_ground_relief.glsl`, `shaders/ground_relief_cells.glsl`; called from
+`terrain_rm_main_ground.glsl` "THE OPEN GROUND CLOSE UP" and `terrain_rm_main_light.glsl` after the wider world's turf colour
+and at the end of the colour part; `tuft_place.comp` "THE OPEN GROUND'S BARE FEATURES"):
+- **One height function by formula** (`gr_height`, no texture added, nothing new to ship): **hummocks** everywhere (three
+  sizes, 2.2 m / 0.77 m / 0.27 m, up to ~5 cm - held low because the grass stands on the marched surface and is depth-tested
+  against the raised one; their slope counts 2.6 times in the light, `kGrHumLight`, so a sward's rises and dips read under the
+  sun), and **bare features**: worn earth (lying low, the silt scan's height and clods, the sod's edge 2 cm proud round it),
+  dried mud (plates of a warped Voronoi 15 - 35 cm, cracks between, curled edges), mole hills (45 - 75 cm, 8 - 14 cm high, fresh
+  dark earth), burrows (12 - 24 cm holes with the spoil banked round), outcrops (rock breaking the surface, 0.9 - 2.7 m, 4 - 13 cm
+  proud, faceted with the loose stones' `peb_shape` at a larger size, more on slopes). Every feature fades out once it is
+  under a few pixels / baked texels (`S.fpx`).
+- **Where it goes**: into the displacement's height (`gnd_h`, so `ssdm_ground.frag` raises the pixels and the baked relief
+  shadow `rm_bake_relief_shadow` shades them) - ONLY UPWARD, the RT shadow's rule (the base BLAS under the drawn surface: a
+  burrow is the marched surface and the ground round it stands higher); into the lighting normal (three taps of the
+  function, applied at the end of the colour part so `getMaterial`'s slope rules see the landscape, not the bumps); into the
+  colour after the wider world's turf colour. All of it is worked out where the material is: in the baked ground texture
+  (once per texel as the camera moves) and for the pixels worked out per frame. Height and normal to 40 m (`kGrReach`), the
+  colour to 80 m (`kGrColReach`). Not on roads, highways and their verges, paving, sand, beaches, the heath, the quarry,
+  cleared ground, steep faces (normal y < 0.5 - 0.65), the shore (1.2 - 2.6 m over the water, as the turf), not in the water
+  build (`VIBE_WATER`: its SPIR-V is at the id limit).
+- **The grass gives way on the bare features** (`grc_bare`, the same cells for terrain and placement): the placement drops
+  that share of its tufts / turf / meadow candidates (a hashed share, so the edges fray) on mud, mole hills, round burrows and
+  outcrops, two thirds of them on worn earth; out to 80 m, the cut fading from 55 m. So they are real bare spots, and the hue
+  changes only where no clump stands: `grass_ground.glsl` (the blades' colour at their foot) needs nothing new.
+- **Colour**: earth = the silt scan (slot 44, Ground083 - loaded already for the water's bed, all its maps tracked) as grain
+  round its own mean in a brown loam tone a third of the way to the palette's dry earth (the reference's "scan under the
+  land's colour"); mud pale grey-brown with the same grain, cracks dark; mole hills darker; outcrops the rock scan's light and
+  dark (slot 45; not its moss's green) in the palette's rock tone, lichen in patches. On the green between the clumps:
+  the hummocks' light and dark and the matted-grass scan's (slot 8, the lawn floor's) light and dark - brightness only.
+- **Stones round the outcrops**: the debris' open-ground rule (`tuft_place.comp`) adds stones and pebbles in a ring round each
+  outcrop's foot (to 2.4 radii) and none on the rock; streamed and culled with the grass's machinery as before.
+- **Switches**: `VIBE_NO_GROUND_RELIEF=1` (scene `rm_perf.x` bit 4096, and placement `pc.misc.y` bit 2: the ground and the
+  grass as before - "before" pictures were made with it); `VIBE_TEST_GROUND_RELIEF=1` (bit 8192) paints the features in false
+  colours (worn earth yellow, mud blue, cracks dark blue, mole hills / burrows magenta, outcrops red). Both in the bake's key.
+- **Test hooks added on the way**: `VIBE_TEST_VIEWS` takes a y under -9000 as "on the ground the CPU knows there, the eye 1.7 m
+  up"; with `VIBE_SHOT_WAIT_FULL=1` the views' clock stands still while the full terrain shader compiles (the first run after
+  a terrain shader change drew every view with the simple shader before).
+
+**Cost** (RTX 4080, the owner's settings in a 1280 x 720 test window: DLSS at render scale 0.5, so 640 x 360 inside; 14:30,
+clear; `gpu-passes` at the end of each held view, one reading each; "before" = the same build with `VIBE_NO_GROUND_RELIEF=1`,
+no other game copy running): eight held views (standing, looking down, a slope, four close-ups, a rocky slope at home) -
+frame sum 10.21 / 6.82 / 8.57 / 7.98 / 8.44 / 6.91 / 7.43 / 7.37 ms before, 10.10 / 6.75 / 8.32 / 7.77 / 8.21 / 6.88 / 7.26 /
+7.08 after: no dearer anywhere, because the grass draws fewer blades on the bare spots (`w_scatter` -0.1 .. -0.3 ms). The
+ground pass `w_terrain_ground`: the same within 0.04 ms in six views, -0.09 in one, **+0.17 looking straight down at the feet**
+(0.75 -> 0.92: the ground there is worked out per pixel - footprints keep the bake away - and pays the three taps of the
+height function). Placement `cull_plants`: within the runs' spread (0.22 - 0.37 both). **Walking** at 4 m/s (`VIBE_TEST_DOLLY`,
+two readings each): `terrain_bake` 0.43 / 0.43 -> 0.45 / 0.42 (the bake's strips pay the features, unmeasurably),
+`w_terrain_ground` 7.80 / 7.90 -> 8.00 / 8.00, sum 15.05 / 15.21 -> 15.24 / 15.30 (that walk ends on the highway, whose ground is
+per pixel - the 8 ms is the highway's, before and after). **So: +0.0 .. +0.2 ms in the frame, nothing beyond 80 m.** NOT
+measured at the owner's own window (four times these pixels inside): if the per-pixel part grew with the pixels it would be up
+to +0.7 ms looking down at the feet, within the 1 ms asked for.
+
+**Pictures** (`build/trshot/ground_*`; `_pair` = left before, right after, the same build with and without the switch; the
+`_before` / `_after` stills beside them): `ground_stand_*` (the owner's spot 1502 1988 as he looks), `ground_down_*` (looking
+down there), `ground_slope_*` (the slope with the pylon), `ground_molehill_*`, `ground_outcrop_*`, `ground_burrow_*`,
+`ground_mud_*` (each from 2 - 3 m, placed with a perl copy of the cells), `ground_rockyslope_*` (home 36 -544: heath - the relief
+keeps off it, the change there is the runs' noise), `ground_road_*` (the walk's end on the highway: the verges).
+
+**Not good yet** (honest):
+1. Mole hills read as flat brown patches from standing height: the displacement is turned down round the eye
+   (`gnd_near_share`) and only the normal shades them there; a parallax march of the heap would give it its shape.
+2. Dried mud is clean and regular - plates like paving stones, no fine second-order cracks, no curling shadows.
+3. Outcrops are flat slabs with the rock scan's speckle; a little moss and soil round their foot would seat them better.
+   Their number by eye only (6 % of 5 m cells on flat ground, more on slopes and in stony patches).
+4. Hummocks under the turf stay low (~5 cm: the blades are depth-tested against the raised ground and would lose their
+   roots); their relief is mostly light and dark (`kGrHumLight`), little real displacement.
+5. Not seen: inside the home tile's lawn (the same code; one home view was heath), rain, snow, autumn, night, the sandstone
+   country (excluded by rule), from the air beyond 80 m (no change by design), on the AMD PC.
+6. Tests: no unit test of the cells (`ground_relief_cells.glsl` is GLSL only; a perl copy found the features for the pictures).
+
+
+**Rules for who comes next**: anything that paints the ground's colour AFTER `terrain_rm_main_light.glsl`'s turf block must
+also come after `gr_colour` or keep off its features; a new ground feature that clears grass goes into `grc_bare` (both sides
+read it); the relief only raises the ground.
 
 ## Kestrel Court: the shopping centre by the interchange (2026-12-09)
 

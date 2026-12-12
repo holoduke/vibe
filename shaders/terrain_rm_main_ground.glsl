@@ -780,6 +780,29 @@
             beach_rip = mix(0.5, r0, rip_f);
         }
     }
+    // ---- THE OPEN GROUND CLOSE UP (2026-12-12, agent "ground"; terrain_rm_ground_relief.glsl) ----
+    // Hummocks, worn earth, dried mud with its cracks, mole hills, burrows and outcrops by formula: the height joins
+    // the displacement's below, the slope turns the normal at the end of the colour part (terrain_rm_main_light.glsl,
+    // so getMaterial's slope rules see the landscape, not the bumps), the colour follows getMaterial there.
+#if !defined(VIBE_WATER) && !defined(VIBE_LITE)
+    float gr_w = 0.0, gr_wc = 0.0;       // (the height's and the normal's share; the colour's - the bare spots read further off)
+    vec2  gr_g = vec2(0.0);
+    GrSite gr_S; GrPt gr_P;
+    if (GND_RELIEF && t < kGrColReach && !water_only && nor.y > 0.5) {
+        gr_wc = (1.0 - smoothstep(0.75 * kGrColReach, kGrColReach, t)) * smoothstep(0.5, 0.65, nor.y)
+             * (1.0 - clamp(rm_road.x + rm_road.y, 0.0, 1.0)) * (1.0 - clamp(max(max(hw_pave, hw_verge), hw_dbody), 0.0, 1.0))
+             * (1.0 - clamp(max(beach_w, max(rm_sandw, sand_cov)), 0.0, 1.0));
+        if (gr_wc > 0.01) gr_wc *= (1.0 - smoothstep(0.05, 0.35, sand_ground(pos.xz))) * (1.0 - smoothstep(0.05, 0.4, heath_open(pos.xz)))
+                              * (1.0 - clamp(qr_haul(pos.xz), 0.0, 1.0)) * (1.0 - scene_cleared(pos))
+                              * (scene.water_params.x > 0.5 ? smoothstep(0.25, 0.6, pos.y - scene.water_params.y) : 1.0);
+        gr_w = gr_wc * (1.0 - smoothstep(26.0, kGrReach, t));
+        if (gr_wc > 0.01) {
+            gr_S = gr_site(pos, g_nb_ok ? normalize(vec3(g_nb.x, 1.0, g_nb.y)) : nor, t);     // (the landscape's slope, as the placement reads it - not the scans' relief)
+            if (gr_w > 0.01) gr_g = gr_slope(pos, gr_S, gr_P);
+            else             gr_height(pos.xz, gr_S, gr_P);
+        }
+    }
+#endif
     // ---- How far this pixel's material stands out of the surface the patches / the march give ----
     // Written to the G-buffer by main(); shaders/ssdm_ground.frag and the screen-space
     // displacement passes move the pixel by it. Metres, never negative: the ground only rises.
@@ -816,6 +839,10 @@
         // Where turf meets bare ground the sod's edge stands a few centimetres proud (a rim: deep
         // in the lawn the height is 0 again, the blades stand on the surface as it is).
         h += 0.03 * smoothstep(0.28, 0.42, gnd_lawn) * (1.0 - smoothstep(0.55, 0.9, gnd_lawn)) * (1.0 - gnd_rockw) * (1.0 - clamp(rm_road.x + rm_road.y, 0.0, 1.0));
+#if !defined(VIBE_WATER) && !defined(VIBE_LITE)
+        // (the open ground's relief, above: the scan's stones ride on the hummocks; down a burrow nothing stands)
+        if (gr_w > 0.01) h = h * (1.0 - gr_P.hole * gr_w) + gr_P.h * gr_w;
+#endif
         // The loose stones (terrain_rm_pebbles.glsl; the normal looked them up): with the march
         // they were part of the marched surface, with the patches they are raised here.
         if (peb0_h > 0.0) h = max(h, min(peb0_h, 0.17) * (1.0 - smoothstep(10.0, 20.0, t)) * (1.0 - plateauWeight(pos.xz)));

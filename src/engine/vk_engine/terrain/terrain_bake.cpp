@@ -332,7 +332,7 @@ void VulkanEngine::terrain_bake_signature(const SceneUBO& d) {
     group();
     const float q[] = { d.water_params.x, d.water_params.y, std::floor(d.ripple_info.z), d.globe_info.x, d.globe_info.w,
                         std::round(d.season.x * 64.0f), std::round(d.season.y * 64.0f), std::round(d.season.z * 64.0f), std::round(d.season.w * 64.0f),
-                        d.viewport.w, float(int(d.rm_perf.x) & (2 | 64 | 128 | 3840)), d.rm_perf.w,
+                        d.viewport.w, float(int(d.rm_perf.x) & (2 | 64 | 128 | 3840 | 4096 | 8192)), d.rm_perf.w,
                         float(rt_.terrain_raymarch_octaves), float(rt_.terrain_raymarch_normal_octaves),
                         // (the formula's distances grow with the camera's height over the water - in steps
                         //  here: read to the last digit they changed every frame of a drive over a hill, and

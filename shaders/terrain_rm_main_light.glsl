@@ -548,6 +548,15 @@
             mate = mix(mate, turfc, turf * 0.85);
         }
     }
+#if !defined(VIBE_WATER) && !defined(VIBE_LITE)
+    // (the open ground close up - terrain_rm_ground_relief.glsl: the floor's light and dark and the bare features'
+    //  colour. After the wider world's turf colour above, which stood over all of it beyond the home tile. The hue
+    //  changes only on the bare features, where no clump stands (grc_bare), so the blades' colour at their foot -
+    //  grass_ground.glsl - stays the ground's under them.)
+    //  Not on the shore, the banks and the beach above: from where the turf grows, 1.2 - 2.6 m over the water here.)
+    if (gr_wc > 0.01) { float gr_shore = smoothstep(rm_wl_here + 1.2, rm_wl_here + 2.6, pos.y); gr_wc *= gr_shore; gr_w *= gr_shore; }
+    if (gr_wc > 0.01) mate = mix(mate, gr_colour(mate, pos, gr_S, gr_P), gr_wc);
+#endif
     // A flower field from far off: the ground carries the colour of what stands on it (the
     // reference game paints a top-down picture of its placed plants onto the far terrain, as
     // colour only). Close by the ground stays what it is - earth and turf between the stalks;
@@ -963,6 +972,11 @@
             }
         }
     }
+#if !defined(VIBE_WATER) && !defined(VIBE_LITE)
+    // (the open ground's relief turns the normal last: getMaterial's slope rules above saw the landscape; under snow
+    //  the snow's own surface shows, not the bumps under it)
+    if (gr_w > 0.01) nor = normalize(nor - vec3(gr_g.x, 0.0, gr_g.y) * (nor.y * gr_w * (1.0 - snow_cov)));
+#endif
 
     }   // (!rm_baked: opened in terrain_rm_main_ground.glsl)
 #if !defined(VIBE_BAKE)

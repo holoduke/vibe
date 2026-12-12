@@ -771,7 +771,11 @@ void VulkanEngine::cull_plants(VkCommandBuffer cmd) {
         if (mark_kinds) prof_mark(cmd, "c_plants_cull");
         for (int k = 0; k < kGrassKinds; ++k) {
             if (grass_pts[k] == 0) continue;
-            tp.misc = glm::vec4(float(ScatterSet::kPlantSpecies + k * kGrassParams), rt_.terrain_raymarch_enabled ? 1.0f : 0.0f, rt_.water_level, 1.0f);
+            // (.y: 1 = the raymarched ground, + 2 = with the open ground's relief - its bare features, where the grass gives
+            //  way: tuft_place.comp, terrain_rm_ground_relief.glsl; the same switch as descriptors.cpp's rm_perf bit 4096)
+            static const bool relief_off = std::getenv("VIBE_NO_GROUND_RELIEF") != nullptr;
+            const bool relief = rt_.terrain_raymarch_enabled && rt_.textures_enabled && !relief_off;
+            tp.misc = glm::vec4(float(ScatterSet::kPlantSpecies + k * kGrassParams), (rt_.terrain_raymarch_enabled ? 1.0f : 0.0f) + (relief ? 2.0f : 0.0f), rt_.water_level, 1.0f);
             vkCmdPushConstants(cmd, pg_->layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(tp), &tp);
             vkCmdDispatch(cmd, (grass_pts[k] * 80u + 127u) / 128u, 1, 1);
             if (mark_kinds) prof_mark(cmd, k == 0 ? "c_place_tufts" : k == 1 ? "c_place_turf" : k == 2 ? "c_place_meadow" : k == 9 ? "c_place_turf_far" : k >= 10 ? "c_place_heath" : "c_place_other");

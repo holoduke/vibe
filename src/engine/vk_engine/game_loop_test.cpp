@@ -465,20 +465,27 @@ void VulkanEngine::loop_test_input(InputFrame& in, float frame_dt, bool autodemo
                     }
                     return v;
                 }();
+                // (with VIBE_SHOT_WAIT_FULL the views' clock stands still while the full terrain shader is compiling - the
+                //  simple one is drawn meanwhile, for as long as the machine's load says; 2026-12-12)
+                static const bool views_wait = std::getenv("VIBE_SHOT_WAIT_FULL") != nullptr;
+                static uint64_t vclock = 0;
+                if (!views_wait || !terrain_shaders_compiling()) ++vclock;
                 // VIBE_TEST_VIEWS_SHOT=<path.png>: a picture of each view, 20 frames before it ends (<path>_<n>.png)
                 if (static const char* vs = std::getenv("VIBE_TEST_VIEWS_SHOT"); vs && at >= 0 && at < int(list.size()) &&
-                    int(frame_number_ % uint64_t(stay)) == stay - 20 && pending_screenshot_path_.empty()) {
+                    int(vclock % uint64_t(stay)) == stay - 20 && pending_screenshot_path_.empty()) {
                     const std::string p = vs;
                     const size_t dot = p.rfind('.');
                     pending_screenshot_path_ = p.substr(0, dot) + "_" + std::to_string(at) + (dot == std::string::npos ? std::string(".png") : p.substr(dot));
                 }
-                const int want = int(frame_number_ / uint64_t(stay));
+                const int want = int(vclock / uint64_t(stay));
                 if (want != at && !list.empty()) {
                     if (at >= 0 && at < int(list.size())) { log::infof("[test] view %d ends at frame %llu:", at, static_cast<unsigned long long>(frame_number_)); prof_log(); }
                     at = want;
                     if (at < int(list.size())) {
                         const auto& q = list[size_t(at)];
                         hold_pos = glm::vec3(q[0], q[1], q[2]); player_.yaw = q[3]; player_.pitch = q[4];
+                        // (a view's y under -9000: on the ground the CPU knows there, the eye 1.7 m up - as VIBE_TEST_GROUND; 2026-12-12)
+                        if (q[1] < -9000.0f) hold_pos.y = std::max(sample_terrain_height(q[0], q[2]), rt_.water_level) + 1.7f - 0.75f;
                         if (size_t(at) < home_view.size() && home_view[size_t(at)]) {
                             if (!globe::current().home) globe_go_home();
                             player_.position = hold_pos; player_.yaw = q[3]; player_.pitch = q[4];

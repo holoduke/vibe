@@ -45,6 +45,7 @@ layout(set = 0, binding = 4) uniform sampler2DArray u_hiz;                      
 #include "sandstone_region.glsl"   // sand_ground: the sandstone country's debris is sandstone
 #include "snow_line.glsl"          // THE SUMMER SNOW LINE (snow_line_start)
 #include "heath_region.glsl"       // THE HEATH: where the plume grass, the heather and the rusty tussocks grow (heath_cover), their colours
+#include "ground_relief_cells.glsl" // the open ground's outcrops (terrain_rm_ground_relief.glsl): stones lie round their foot
 layout(set = 0, binding = 5) uniform sampler2D u_rules;                            // long grass: density (0 = none), dryness, -, -
 layout(set = 0, binding = 6) uniform sampler2D u_height;                           // the home tile's heights (m), 2048 m square
 layout(set = 0, binding = 7) uniform sampler2D u_lawn;                             // the lawn's mask: r = grass, g = slope
@@ -579,6 +580,19 @@ void main() {
             float patchy = smoothstep(0.35, 0.7, crowd_noise(xz * 0.15 + 7.0));
             float p_sto = 0.05 * shore + 0.16 * rocky * patchy + 0.012 * patchy;
             float p_peb = 0.035 + 0.40 * shore + 0.22 * rocky * (0.4 + 0.6 * patchy) + 0.06 * patchy;
+            // (2026-12-12, agent "ground": THE OUTCROPS of the open ground - rock breaking the surface, ground_relief_cells.glsl,
+            //  drawn by the raymarched ground with its relief on (pc.misc.y bit 2) - shed stones and grit round their foot;
+            //  none on the rock itself)
+            if (pc.misc.y > 2.5) {
+                vec2 oc; vec3 orr; float oa, oH;
+                float oR = grc_outcrop(xz, grc_stony(xz, inversesqrt(1.0 + slope * slope)), oc, orr, oa, oH);
+                if (oR > 0.0) {
+                    float od = length(xz - oc) / oR;
+                    if (od < 0.85) return;
+                    float ring = 1.0 - smoothstep(1.2, 2.4, od);
+                    p_sto += 0.22 * ring; p_peb += 0.35 * ring;
+                }
+            }
             dkind = r < p_sto ? 7 : (r < p_sto + p_peb ? 2 : (r < p_sto + p_peb + 0.05 * autumn ? 1 : -1));
         }
         if (dkind < 0) return;
@@ -683,6 +697,14 @@ void main() {
     // ---- 4. Rejections ----
     if (90.0 - Nn.y * 90.0 > P_OBJ.w) return;                                  // too steep
     if (turf_cut > 0.0 && 90.0 - Nn.y * 90.0 <= 30.0 && cl_hash01(cell_id, 0x50000000u + uint(f), kind_k) < turf_cut) return;      // (the turf under a flower field, above)
+    // THE OPEN GROUND'S BARE FEATURES (2026-12-12, agent "ground"; ground_relief_cells.glsl grc_bare): the grass gives
+    // way on dried mud, mole hills, burrows, outcrops and two thirds of it on worn earth, which the terrain draws there
+    // (terrain_rm_ground_relief.glsl) - out to the terrain's colour reach (80 m), the cut fading from 55 m. Not on the
+    // heath (its own ground); only with the raymarched ground and its relief on (pc.misc.y bit 2: VIBE_NO_GROUND_RELIEF).
+    if (P_CAP.w < 2.5 && hkind == 0 && pc.misc.y > 2.5 && d3 < 80.0) {
+        float gb = grc_bare(xz, Nn.y) * (1.0 - smoothstep(55.0, 80.0, d3));
+        if (gb > 0.01 && cl_hash01(cell_id, 0x5C000000u + idx % (N * 5u), kind_k) < gb) return;
+    }
     // under water (the debris: the water's own level there - the sea stands under the datum, THE SEA)
     if (h < (P_CAP.w > 2.5 ? pc.misc.z + sea_at(PB, xz).y : pc.misc.z) + 0.15) return;
     // No grass in the snow. The ground's own rule (terrain_rm_shading_helpers.glsl getMaterial:
