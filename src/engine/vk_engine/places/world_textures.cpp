@@ -931,9 +931,12 @@ void VulkanEngine::early_texture_prep() {
     g_early_img.clear();
     for (const char* p : { "assets/foliage/timber.png", "assets/church/grave_stone.png", "assets/church/stained_glass.png",
                            "assets/foliage/plant_atlas.png", "assets/character/soldier_atlas.jpg", "assets/rocks/rocks_bake.png",
-                           "assets/rocket/hull.png", "assets/rocket/concrete.png", "assets/shop/goods.png" })
+                           "assets/rocket/hull.png", "assets/rocket/concrete.png", "assets/shop/goods.png",
+                           // (2026-12-12, agent "perf4": the shopping centre's three pictures too - 0.55 s of serial decoding in the textures step)
+                           "assets/places/mall/tex/granite.png", "assets/places/mall/tex/atlas.png", "assets/places/mall/tex/brand.png" })
         early_img_start(p, 4);
-    for (const char* p : { "assets/rocket/hull_h.png", "assets/rocket/concrete_h.png", "assets/shop/goods_h.png", "assets/character/soldier_atlas_alpha.png" })
+    for (const char* p : { "assets/rocket/hull_h.png", "assets/rocket/concrete_h.png", "assets/shop/goods_h.png", "assets/character/soldier_atlas_alpha.png",
+                           "assets/places/mall/tex/granite_h.png", "assets/places/mall/tex/atlas_h.png" })
         early_img_start(p, 1);
 }
 
@@ -1250,12 +1253,14 @@ void VulkanEngine::load_foliage_textures() {
                     continue;
                 }
             }
-            int w = 0, h = 0, c = 0;
-            if (unsigned char* px = stbi_load(p.c_str(), &w, &h, &c, 4)) {
-                const std::string label = std::string("people_mh/") + what + (n ? "_normal" : "_colour");
-                put(n ? normal_textures_[kTexMetaHuman + k] : albedo_textures_[kTexMetaHuman + k], px, w, h,
-                    n ? VK_FORMAT_R8G8B8A8_UNORM : VK_FORMAT_R8G8B8A8_SRGB, label.c_str());
-                stbi_image_free(px);
+            // (2026-12-12, agent "perf4": by the FILE - its packed copy next to it, mh_<what>_<c|n>.png.vtex, is read without
+            //  decoding the 8192-wide PNG; the four decodes were 4.3 s of every start. texture.cpp upload_texture_from_file_as)
+            const std::string label = std::string("people_mh/") + what + (n ? "_normal" : "_colour");
+            TextureSlot& slot = n ? normal_textures_[kTexMetaHuman + k] : albedo_textures_[kTexMetaHuman + k];
+            if (Texture2D t = upload_texture_from_file_as(device_, allocator_, graphics_queue_, graphics_queue_family_, p,
+                                                          n ? VK_FORMAT_R8G8B8A8_UNORM : VK_FORMAT_R8G8B8A8_SRGB, label.c_str()); t.ok) {
+                retired.push_back(slot);
+                slot = { t.image, t.alloc, t.view };
                 ++loaded;
             } else {
                 log::errorf("[people] %s did not decode (%s) - every MetaHuman is drawn with the grey placeholder (no eye whites, grey skin)", p.c_str(), stbi_failure_reason() ? stbi_failure_reason() : "?");

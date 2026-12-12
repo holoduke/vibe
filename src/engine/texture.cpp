@@ -440,8 +440,10 @@ static Texture2D upload_rgba8_core(VkDevice device, VmaAllocator alloc,
                                    VkQueue queue, uint32_t qf,
                                    const unsigned char* pixels,
                                    int w, int h, VkFormat format,
-                                   const char* label, bool compress = true, bool from_file = false) {
+                                   const char* label, bool compress = true, bool from_file = false, const char* source = nullptr) {
     Texture2D r{};
+    // (`source`: the file these pixels are, when the label is not its path - upload_texture_from_file_as; its packed copy goes next to it)
+    const char* src_file = source ? source : (from_file ? label : nullptr);
     // BC7 from the run-time cache (engine/tex_cache.h) when these pixels were seen before;
     // else uploaded as they are and their BC7 copy made in the background for the next start.
     const bool bc_able = compress && (format == VK_FORMAT_R8G8B8A8_SRGB || format == VK_FORMAT_R8G8B8A8_UNORM);
@@ -456,12 +458,12 @@ static Texture2D upload_rgba8_core(VkDevice device, VmaAllocator alloc,
         const uint32_t lim = cap && tail ? (std::min)(cap, tail) : (cap ? cap : tail);
         bool stale = false;
         if (texcache::find(label, pixels, cw, ch, srgb, data, mips, pf, lim, &found, &stale)) {
-            if (stale) texcache::schedule(label, pixels, w, h, srgb, from_file ? label : nullptr);      // (an older cook's copy: shown this run, made again for the next)
-            else if (from_file && cap == 0) { if (tail) texcache::keep_file_next_to(label, found); else texcache::keep_next_to(label, data, cw, ch, mips, srgb, pf); }
+            if (stale) texcache::schedule(label, pixels, w, h, srgb, src_file);      // (an older cook's copy: shown this run, made again for the next)
+            else if (src_file && cap == 0) { if (tail) texcache::keep_file_next_to(src_file, found); else texcache::keep_next_to(src_file, data, cw, ch, mips, srgb, pf); }
             r = upload_packed_core(device, alloc, queue, qf, data, cw, ch, mips, pf, format, label, &found);
             if (r.ok) return r;
         } else {
-            texcache::schedule(label, pixels, w, h, srgb, from_file ? label : nullptr);   // (a file: its copy goes next to it, <file>.vtex)
+            texcache::schedule(label, pixels, w, h, srgb, src_file);   // (a file: its copy goes next to it, <file>.vtex)
         }
     }
     unsigned char* capped = nullptr;
@@ -866,6 +868,29 @@ Texture2D upload_texture_from_file(VkDevice device, VmaAllocator alloc,
     r.height = h;
     stbi_image_free(pixels);
     (void)from_cache;
+    return r;
+}
+
+// A picture file uploaded under a LABEL of its own (the name the cache, the format rule and the memory report know it
+// by). Its packed copy next to the file (<path>.vtex, written from the cache's copy the first time the cache has one)
+// is read WITHOUT decoding the file; only without one is the file decoded, as before (2026-12-12, agent "perf4": the
+// MetaHuman atlases - 8192 x 12288 PNGs - were decoded at every start to find their copy by the pixels' hash: 4.3 s).
+Texture2D upload_texture_from_file_as(VkDevice device, VmaAllocator alloc, VkQueue queue, uint32_t qf,
+                                      const std::string& path, VkFormat format, const char* label) {
+    {
+        TextureCpuPixels pk;
+        if (load_packed(path, 0, pk)) {
+            Texture2D r = upload_packed_core(device, alloc, queue, qf, pk.packed, pk.width, pk.height,
+                                             pk.packed_mips, pk.packed_format, format, label, &pk.packed_path);
+            if (r.ok) { r.width = pk.width; r.height = pk.height; return r; }
+        }
+    }
+    int w = 0, h = 0, comps = 0;
+    unsigned char* pixels = stbi_load(path.c_str(), &w, &h, &comps, 4);
+    if (!pixels) return {};
+    Texture2D r = upload_rgba8_core(device, alloc, queue, qf, pixels, w, h, format, label, /*compress=*/true, /*from_file=*/false, path.c_str());
+    r.width = w; r.height = h;
+    stbi_image_free(pixels);
     return r;
 }
 

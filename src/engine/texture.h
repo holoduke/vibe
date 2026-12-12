@@ -46,6 +46,10 @@ Texture2D upload_texture_from_pixels(VkDevice device, VmaAllocator alloc,
                                      const unsigned char* pixels,
                                      int w, int h, VkFormat format,
                                      const char* label, bool compress = true);
+// A picture file under a label of its own: its packed copy next to it (<path>.vtex) is read without decoding
+// the file; without one the file is decoded and found in / given to the run-time cache by `label` (texture.cpp).
+Texture2D upload_texture_from_file_as(VkDevice device, VmaAllocator alloc, VkQueue queue, uint32_t queue_family,
+                                      const std::string& path, VkFormat format, const char* label);
 // The same (plain RGBA8, mips made on the GPU), NOT waited for: *done turns true once the GPU has written it
 // (mesh.h gpu_async_reap, once a frame) - only then may it be sampled. Main thread. For pictures made while
 // playing (the map's layers: their upload drained the GPU twice, 8 - 10 ms of the frame - 2026-12-08).
