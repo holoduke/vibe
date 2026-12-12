@@ -553,6 +553,18 @@ hooks, tests, known gaps), `architecture.md` the design and status, `performance
   `retarget` capture vs retarget per take and pace, `player` the controller's posture, clips played and stick figures of the
   capture's frame beside ours, `clips` every clip's lean); numbers in docs/animation/lafan.md "Posture". (overlay), `VIBE_BODY_FRONT` / `_TURN` / `_WALK` / `_STRAFE` / `_AIR` /
   `_FIRE` / `_RELOAD`, `VIBE_ANIM_TUNE="name=value,..."`. R reloads (cosmetic; firing ends it).
+- **The clean locomotion backbone (2026-12-12, agent "locodata"; `docs/animation/locomotion_data.md`)**. Plain walks, 90-degree
+  walking turns, runs and back-walks from the Bandai-Namco-Research-Motiondataset 1 / 2 (CC BY-NC 4.0: cooked clips may be
+  shipped, attributed in THIRD_PARTY.md / docs/credits.md / CREDITS.txt / each clip) are in `soldier.qanim` as the clips `loco_*`
+  (116 clips, 10.6 min; `anim/offline/bandai.{h,cpp}`: `backbone_takes` picks the files, `backbone_normalise` takes off the still
+  root and renames the joints, `backbone_calibrate` = lafan_calibrate on a standing take's first 0.4 s + a walk, the posture check
+  `take_posture` against `lafan_upright`, `start_split`; `build_backbone_asset`; by hand `vibe_animcook --backbone <dataset dir>
+  <base.qanim> <out.qanim>`). Appending clips to a cooked asset is one function now, `append_to_asset` (anim/offline/motion_build.h;
+  build_lafan_asset uses it). With LaFAN1 on, the backbone (`loco_*`, 100STYLE `Neutral_*` / `StartStop_*`, the generated sprints)
+  stays searchable (`lafan_keeps_base_range`) and LaFAN1's locomotion is FILLER: new tag `kTagFiller` (types.h, `lafan_range_tags`),
+  every frame of it costs `MotionQuery::filler_cost` (1.0) more in `MotionDatabase::search` / `cost` / `search_reference`
+  (motion_db.cpp `range_bias`); LaFAN cook version 3. Survey of a take set: `tools/anim/mocap_survey.pl`; per-kind posture and the
+  capture's own stance slide: `vibe_animgait clips <asset> <prefix>`; new gait case `aimed_back`. Tests `[backbone]`.
 - (2026-12-07) Comparing text-to-motion generators on our body: `VIBE_ANIM_ASSET=<qanim>` loads a test cook beside the game's set;
   `VIBE_BODY_CLIP=<clips>` (with `VIBE_BODY_FRONT`) shows clips as cooked at even moments for picture strips (`tools/anim/strips.sh`);
   `tools/anim/soma_to_smplh.pl` (SOMA body -> the cook's SMPL-H input), `tools/anim/motion_metrics.pl` (slide, sinking, joint ranges, shake). docs/animation/actions.md "Comparing generators".

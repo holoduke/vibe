@@ -7,6 +7,7 @@
 // motion-matching database. The raw capture files are not part of the repository: download
 // 100STYLE (CC BY 4.0) from https://www.ianxmason.com/100style/.
 #include "anim/clip_audit.h"
+#include "anim/offline/bandai.h"
 #include "anim/offline/beat_loop.h"
 #include "anim/offline/bvh.h"
 #include "anim/offline/cook.h"
@@ -61,8 +62,27 @@ static int lafan_main(int argc, char** argv) {
     return 0;
 }
 
+// The clean locomotion backbone on top of a cooked asset (2026-12-12; anim/offline/bandai.h, docs/animation/locomotion_data.md):
+//   vibe_animcook --backbone <dataset root> <base.qanim> <out.qanim>
+// <dataset root> = the "dataset" folder of the Bandai Namco Research motion dataset download (it holds the two sets' folders).
+// The result may be committed and shipped (CC BY-NC 4.0, non-commercial, attributed in THIRD_PARTY.md and each clip): it is
+// how assets/character/soldier.qanim got its loco_ clips. <base.qanim> must not have them yet.
+static int backbone_main(int argc, char** argv) {
+    if (argc < 5) { std::fprintf(stderr, "usage: vibe_animcook --backbone <dataset root> <base.qanim> <out.qanim>\n"); return 2; }
+    std::string why;
+    anim::AnimAsset base, out;
+    if (!base.load(argv[3], &why)) { std::fprintf(stderr, "%s: %s\n", argv[3], why.c_str()); return 1; }
+    anim::offline::BackboneStats st;
+    const auto log = [](const std::string& s) { std::printf("%s\n", s.c_str()); std::fflush(stdout); };
+    if (!anim::offline::build_backbone_asset(base, argv[2], out, st, log, &why)) { std::fprintf(stderr, "backbone cook failed: %s\n", why.c_str()); return 1; }
+    if (!out.save(argv[4], &why)) { std::fprintf(stderr, "%s: %s\n", argv[4], why.c_str()); return 1; }
+    std::printf("wrote %s (%.2f MB)\n", argv[4], double(out.serialize().size()) / 1048576.0);
+    return 0;
+}
+
 int main(int argc, char** argv) {
     if (argc > 1 && !std::strcmp(argv[1], "--lafan")) return lafan_main(argc, argv);
+    if (argc > 1 && !std::strcmp(argv[1], "--backbone")) return backbone_main(argc, argv);
     if (argc < 4) {
         std::fprintf(stderr, "usage: vibe_animcook <100STYLE dir> <soldier_fp.qchar> <out.qanim> [--cmu <dir of CMU .bvh>] [--actions <dir of action .bvh>] [--cmu-actions <dir>] [--loco <dir of locomotion .bvh>] [--dance <dir>] [--loops <dir>] [--no-reversed] [--rate HZ] [--no-optimize]\n");
         return 2;

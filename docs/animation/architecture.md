@@ -103,6 +103,7 @@ version is checked at load).
 |---|---|---|---|
 | Soldier mesh + skeleton | MakeHuman / MPFB community assets, built by `tools/character/` | CC0 and CC BY (credited in README) | yes (`soldier_fp.qchar`) |
 | Locomotion, crouch, two-foot jumps | 100STYLE (Mason, Starke, Komura), BVH 60 fps | CC BY 4.0 (dataset). The research code released with the paper is a separate work and is not used | cooked data only; raw BVH stays outside the repo |
+| Clean locomotion backbone: plain walks, walking turns, runs, back-walks (`loco_*`, 2026-12-12) | Bandai-Namco-Research-Motiondataset 1 / 2 (Bandai Namco Research Inc.), BVH 30 fps | CC BY-NC 4.0 (non-commercial; adapted material may be shared with attribution) | cooked data only (`locomotion_data.md`); raw BVH outside the repo |
 | Aim, recoil, reload, air and landing layers | Procedural, written for this project | MIT (project) | code |
 
 LaFAN1 (CC BY-NC-ND 4.0; 2026-12-11): the base of the locomotion and the aim, but only as the player's machine cooks it -

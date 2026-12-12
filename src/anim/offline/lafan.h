@@ -95,9 +95,18 @@ FramePosture frame_posture(const SkeletonDef& s, const std::vector<glm::vec3>& m
 float lafan_max_trunk_lean(float speed);
 bool lafan_upright(const FramePosture& p, float speed);
 
+// LAFAN1 AS FILLER (2026-12-12, agent "locodata"; docs/animation/locomotion_data.md). Which of the base asset's database ranges
+// stay searchable beside LaFAN's: everything but standing locomotion and jumps, and of the standing locomotion the clean
+// backbone - the loco_ takes (anim/offline/bandai.h), 100STYLE's Neutral_ and StartStop_ takes - and the generated sprints.
+bool lafan_keeps_base_range(uint32_t tags, const std::string& clip);
+// The tags or-ed into a LaFAN range: kTagFiller (searched at a cost, motion_db.h) on everything but the jumps (LaFAN's are the
+// only standing jumps left in the database).
+uint32_t lafan_range_tags(uint32_t tags);
+
 // A quick 64-bit fingerprint of a file's bytes (the cache key: the zip and the base asset). 0 = unreadable.
 uint64_t file_fingerprint(const std::string& path);
 // Bumped whenever the cook's result would change: part of the cache file's name.
-constexpr int kLafanCookVersion = 2;      // (2: walk3 / walk4 out, walk2 s1 in, bent-over and hunched frames out - lafan_upright, 2026-12-12)
+constexpr int kLafanCookVersion = 3;      // (2: walk3 / walk4 out, walk2 s1 in, bent-over and hunched frames out - lafan_upright, 2026-12-12;
+                                          //  3: LaFAN as filler - the clean backbone kept, LaFAN's locomotion tagged kTagFiller, 2026-12-12)
 
 }  // namespace vibe::anim::offline

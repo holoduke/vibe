@@ -68,6 +68,10 @@ struct MotionQuery {
     float    group_weight[kFeatureGroups] = { 1, 1, 1, 1, 1 };
     uint32_t require_tags = kTagLocomotion;             // a range must have all of these ...
     uint32_t exclude_tags = 0;                          // ... and none of these
+    // (2026-12-12) Added to the cost of every frame of a range tagged kTagFiller: the clean backbone is preferred, the filler
+    // plays where nothing of the backbone comes within this much (docs/animation/locomotion_data.md "The filler's cost").
+    float    filler_cost = kDefaultFillerCost;
+    static constexpr float kDefaultFillerCost = 1.0f;
 };
 
 struct MotionMatch {

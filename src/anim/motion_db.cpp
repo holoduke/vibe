@@ -270,6 +270,8 @@ inline float box_cost(const float* lo, const float* hi, const float* q, const fl
 bool range_allowed(const MotionRange& r, const MotionQuery& q) {
     return (r.tags & q.require_tags) == q.require_tags && (r.tags & q.exclude_tags) == 0 && r.count > r.head + r.tail;
 }
+// What every frame of the range costs on top of its features (kTagFiller).
+float range_bias(const MotionRange& r, const MotionQuery& q) { return (r.tags & kTagFiller) ? std::max(q.filler_cost, 0.0f) : 0.0f; }
 }  // namespace
 
 MotionMatch MotionDatabase::cost(const MotionQuery& q, uint32_t frame, bool mirrored) const {
@@ -287,6 +289,7 @@ MotionMatch MotionDatabase::cost(const MotionQuery& q, uint32_t frame, bool mirr
         m.group_cost[g] = c;
         m.cost += c;
     }
+    m.cost += range_bias(range_of(frame), q);
     return m;
 }
 
@@ -298,16 +301,18 @@ MotionMatch MotionDatabase::search(const MotionQuery& q) const {
     for (const MotionRange& r : ranges_) {
         if (!range_allowed(r, q)) continue;
         const uint32_t a = r.first + r.head, b = r.first + r.count - r.tail;
+        const float bias = range_bias(r, q);
+        if (bias >= best) { skipped += 2 * (b - a); continue; }
         for (int m = 0; m < 2; ++m) {
             // block by block: a block whose box cannot beat the best so far is skipped whole
             // (with a hair of margin for rounding, so nothing that could win is ever skipped)
             for (uint32_t i0 = a; i0 < b;) {
                 const uint32_t blk = i0 / kBlock, i1 = std::min(b, (blk + 1) * kBlock);
                 const size_t at = size_t(blk) * size_t(MotionSchema::kStride);
-                if (box_cost(&block_lo_[at], &block_hi_[at], p.q[m], p.w) * 0.9999f >= best) { skipped += i1 - i0; i0 = i1; continue; }
+                if (box_cost(&block_lo_[at], &block_hi_[at], p.q[m], p.w) * 0.9999f + bias >= best) { skipped += i1 - i0; i0 = i1; continue; }
                 const float* f = row(i0);
                 for (uint32_t i = i0; i < i1; ++i, f += MotionSchema::kStride) {
-                    const float c = row_cost(f, p.q[m], p.w);
+                    const float c = row_cost(f, p.q[m], p.w) + bias;
                     if (c < best) { best = c; best_frame = int(i); best_mirror = m; }
                 }
                 looked += i1 - i0;
@@ -332,7 +337,7 @@ MotionMatch MotionDatabase::search_reference(const MotionQuery& q) const {
                 // The candidate's own features, mirrored for real, against the query as given.
                 raw_features(i, m != 0, raw);
                 normalise(raw, fn);
-                double c = 0.0;
+                double c = double(range_bias(r, q));
                 for (int k = 0; k < MotionSchema::kFeat; ++k) {
                     const double d = double(fn[k]) - double(qn[k]), gw = double(q.group_weight[group_of(k)]);
                     c += d * d * gw * gw;

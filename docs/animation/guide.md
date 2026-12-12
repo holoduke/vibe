@@ -83,6 +83,8 @@ or asset version constants change.
 - Every clip must carry `provenance` and `licence`. Nothing without a stated licence.
 - LaFAN1 (CC BY-NC-ND 4.0, since 2026-12-11 the base of the locomotion) is NEVER cooked into `soldier.qanim` or
   anything committed or shipped: the game cooks it on the player's machine (`docs/animation/lafan.md`).
+- The clean locomotion backbone (2026-12-12, CC BY-NC 4.0, the clips `loco_*`) is appended to an existing
+  `soldier.qanim` by `vibe_animcook --backbone <dataset dir> <base.qanim> <out.qanim>` (`docs/animation/locomotion_data.md`).
 
 ## Tuning
 

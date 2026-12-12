@@ -540,6 +540,7 @@ add_library(vibe_anim_offline STATIC
     src/anim/offline/motion_build.cpp
     src/anim/offline/beat_loop.cpp
     src/anim/offline/lafan.cpp
+    src/anim/offline/bandai.cpp          # (2026-12-12: the clean locomotion backbone, cooked into soldier.qanim by vibe_animcook --backbone)
 )
 target_link_libraries(vibe_anim_offline PUBLIC vibe_anim PRIVATE ozz_animation_offline ozz_animation ozz_base miniz)
 

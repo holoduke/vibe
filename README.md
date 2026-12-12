@@ -228,6 +228,8 @@ Visual Studio 2022 and the Vulkan SDK 1.3. Other dependencies are fetched by CMa
   tactical vest by MindFront (CC-BY).
 - Character movement: motion capture from the 100STYLE dataset by Ian Mason, Sebastian Starke and Taku Komura
   (CC BY 4.0, https://www.ianxmason.com/100style/), retargeted to the soldier (`tools/anim/cook_main.cpp`, see `docs/animation/`).
+- Walking, turning and running motion (the clips loco_*): adapted from the Bandai-Namco-Research-Motiondataset by
+  Bandai Namco Research Inc. (CC BY-NC 4.0, https://github.com/BandaiNamcoResearchInc/Bandai-Namco-Research-Motiondataset).
 - Running motion: the CMU Graphics Lab Motion Capture Database (mocap.cs.cmu.edu; created with funding from NSF EIA-0196217).
 - Skeletal animation runtime: ozz-animation by Guillaume Blanc (MIT, https://github.com/guillaumeblanc/ozz-animation).
 - Libraries: GLFW, glm, Dear ImGui, VMA, vk-bootstrap, Jolt Physics, meshoptimizer, miniaudio,

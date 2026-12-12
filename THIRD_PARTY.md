@@ -11,6 +11,12 @@ particular:
   CMU Graphics Lab Motion Capture Database, http://mocap.cs.cmu.edu. "The data used in this
   project was obtained from mocap.cs.cmu.edu. The database was created with funding from NSF
   EIA-0196217." Free to use and to include in products; not to be resold as data.
+- Motion capture data, also in assets/character/soldier.qanim (the clips named loco_*): adapted from the
+  Bandai-Namco-Research-Motiondataset (datasets 1 and 2) by Bandai Namco Research Inc.,
+  https://github.com/BandaiNamcoResearchInc/Bandai-Namco-Research-Motiondataset, licensed under CC BY-NC 4.0
+  (https://creativecommons.org/licenses/by-nc/4.0/). Changes: retargeted to the Vibe soldier's skeleton, resampled,
+  joint ranges eased, foot contacts labelled, a standing start cut into a clip of its own, compressed. Non-commercial
+  use only (Vibe is non-commercial). Every such clip carries its source file, frame range and licence.
 - LaFAN1 dataset (Ubisoft La Forge), CC BY-NC-ND 4.0, used unmodified; adapted locally at run time.
   https://github.com/ubisoft/ubisoft-laforge-animation-dataset. NOT in the repository and not in soldier.qanim: a release
   ships assets/lafan/lafan1.zip exactly as published (with license.txt and NOTICE.txt), or the game downloads it; the

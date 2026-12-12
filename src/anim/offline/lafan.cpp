@@ -472,79 +472,44 @@ bool cook_lafan_clips(const std::string& zip_path, const SkeletonDef& skel, cons
 bool build_lafan_asset(const AnimAsset& base, const std::string& zip_path, AnimAsset& out, LafanStats& st,
                        const LafanProgress& progress, const CookLog& log, std::string* why, bool keep_base_locomotion,
                        int threads, const std::atomic<bool>* cancel) {
-    auto fail = [&](const std::string& m) { if (why) *why = m; return false; };
-    MotionDatabase db;
-    if (!db.load(base.motion_blob.data(), base.motion_blob.size(), base.skeleton.rig_id(), why)) return false;
     std::vector<RawClip> raw;
     std::vector<ClipInfo> infos;
     std::vector<std::vector<uint8_t>> blobs;
     if (!cook_lafan_clips(zip_path, base.skeleton, CompressParams{}, raw, infos, blobs, st, progress, log, why, threads, cancel)) return false;
     if (progress) progress(0.92f, "motion database");
     const auto t0 = std::chrono::steady_clock::now();
-    MotionBuildParams mp;
-    MotionDatabaseBuilder add;
-    if (!build_motion_features(base.skeleton, raw, mp, add, why)) return false;
-    MotionDatabaseBuilder b;
-    b.rig_id = base.skeleton.rig_id();
-    b.rate = db.sample_rate();
-    if (std::abs(add.rate - b.rate) > 1e-3f) return fail("the base database has another frame rate");
-    for (int i = 0; i < MotionSchema::kHorizons; ++i) b.horizons[i] = mp.horizons[i];
-    for (int g = 0; g < kFeatureGroups; ++g) b.group_weight[g] = mp.group_weight[g];
-    // The base's ranges: its standing locomotion and its jumps out (LaFAN has both), the rest kept as it was.
-    std::vector<int64_t> remap(db.frames(), -1);
-    float rf[MotionSchema::kFeat];
-    st.db_frames_before = db.frames();
-    for (const MotionRange& r : db.ranges()) {
-        // (kept: the generated sprints and their starts / stops - 6.4 - 7.5 m/s; LaFAN's sprints sustain 5.5, the game sprints at 6.8)
-        const std::string& cn = r.clip >= 0 && size_t(r.clip) < base.clips.size() ? base.clips[size_t(r.clip)].name : std::string();
-        const bool fast = cn.rfind("hy_sprint", 0) == 0;
-        const bool replaced = !keep_base_locomotion && !fast && (r.tags & kTagCrouch) == 0 && (r.tags & (kTagLocomotion | kTagJump)) != 0;
-        if (replaced) continue;
-        MotionRange nr = r;
-        nr.first = uint32_t(b.info.size());
-        for (uint32_t f = r.first; f < r.first + r.count; ++f) {
-            remap[f] = int64_t(b.info.size());
-            db.raw_features(f, false, rf);
-            b.raw.insert(b.raw.end(), rf, rf + MotionSchema::kFeat);
-            b.info.push_back(db.info(f));
-        }
-        b.ranges.push_back(nr);
-    }
-    for (const MotionJump& j : db.jumps())
-        if (remap[j.takeoff] >= 0 && remap[j.apex] >= 0 && remap[j.land] >= 0) {
-            MotionJump nj = j;
-            nj.takeoff = uint32_t(remap[j.takeoff]); nj.apex = uint32_t(remap[j.apex]); nj.land = uint32_t(remap[j.land]);
-            b.jumps.push_back(nj);
-        }
-    // LaFAN's frames after them; its clips after the base's (every base clip keeps its index).
-    const uint32_t f0 = uint32_t(b.info.size());
-    const int32_t c0 = int32_t(base.clips.size());
-    b.raw.insert(b.raw.end(), add.raw.begin(), add.raw.end());
-    b.info.insert(b.info.end(), add.info.begin(), add.info.end());
-    for (MotionRange r : add.ranges) { r.first += f0; r.clip += c0; b.ranges.push_back(r); }
-    for (MotionJump j : add.jumps) { j.takeoff += f0; j.apex += f0; j.land += f0; b.jumps.push_back(j); }
-    out = base;
-    for (size_t i = 0; i < infos.size(); ++i) {
-        out.clips.push_back(infos[i]);
-        out.clip_blobs.push_back(std::move(blobs[i]));
-    }
-    out.motion_blob = b.serialize();
-    MotionDatabase check;
-    if (!check.load(out.motion_blob.data(), out.motion_blob.size(), base.skeleton.rig_id(), why)) return false;
-    st.db_frames_after = check.frames();
-    st.jumps = int(check.jumps().size());
+    // The base's ranges: its standing locomotion and its jumps out (LaFAN has both), the rest kept as it was - except the clean
+    // backbone (lafan_keeps_base_range): beside it LaFAN's locomotion is filler, searched at a cost (kTagFiller, lafan_range_tags).
+    AppendStats as;
+    const auto keep = [&](const MotionRange& r, const ClipInfo& ci) { return keep_base_locomotion || lafan_keeps_base_range(r.tags, ci.name); };
+    const auto filler = [](const MotionRange& r) { return lafan_range_tags(r.tags); };
+    if (!append_to_asset(base, raw, blobs, keep, filler, out, &as, why)) return false;
+    st.db_frames_before = as.frames_before;
+    st.db_frames_after = as.frames_after;
+    st.jumps = as.jumps;
     st.seconds_db = secs_since(t0);
     if (log) {
         char line[260];
         std::snprintf(line, sizeof(line), "lafan: %d takes -> %d clips, %d frames, %.1f MB compressed; database %zu -> %zu frames, %d jumps; "
                       "cruise forward %.2f sideways %.2f backward %.2f m/s; read %.1f s (all threads), cook %.1f s, database %.2f s",
                       st.takes, st.clips, st.frames, double(st.clip_bytes) / 1048576.0, st.db_frames_before, st.db_frames_after, st.jumps,
-                      double(check.cruise_speed(false, 0)), double(check.cruise_speed(false, 1)), double(check.cruise_speed(false, 2)),
-                      st.seconds_read, st.seconds_cook, st.seconds_db);
+                      double(as.cruise[0]), double(as.cruise[1]), double(as.cruise[2]), st.seconds_read, st.seconds_cook, st.seconds_db);
         log(line);
     }
     if (progress) progress(1.0f, "done");
     return true;
 }
+
+bool lafan_keeps_base_range(uint32_t tags, const std::string& clip) {
+    if ((tags & kTagCrouch) != 0 || (tags & (kTagLocomotion | kTagJump)) == 0) return true;      // crouch, actions, seats, talk
+    if (tags & kTagJump) return false;                                                          // (LaFAN's jumps replace them)
+    // (the generated sprints and their starts / stops - 6.4 - 7.5 m/s; LaFAN's sprints sustain 5.5, the game sprints at 6.8;
+    //  2026-12-12 also the clean backbone: the loco_ takes and 100STYLE's plain style and its starts and stops)
+    for (const char* p : { "hy_sprint", "loco_", "Neutral_", "StartStop_" })
+        if (clip.rfind(p, 0) == 0) return true;
+    return false;
+}
+
+uint32_t lafan_range_tags(uint32_t tags) { return (tags & kTagJump) ? 0u : uint32_t(kTagFiller); }
 
 }  // namespace vibe::anim::offline

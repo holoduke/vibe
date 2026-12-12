@@ -149,3 +149,74 @@ bool build_motion_database(const SkeletonDef& skel, const std::vector<RawClip>& 
 }
 
 }  // namespace vibe::anim::offline
+
+namespace vibe::anim::offline {
+
+bool append_to_asset(const AnimAsset& base, const std::vector<RawClip>& raw, std::vector<std::vector<uint8_t>>& blobs,
+                     const std::function<bool(const MotionRange&, const ClipInfo&)>& keep_base,
+                     const std::function<uint32_t(const MotionRange&)>& extra_tags, AnimAsset& out, AppendStats* st, std::string* why) {
+    auto fail = [&](const std::string& m) { if (why) *why = m; return false; };
+    if (raw.size() != blobs.size()) return fail("clips and blobs differ in number");
+    MotionDatabase db;
+    if (!db.load(base.motion_blob.data(), base.motion_blob.size(), base.skeleton.rig_id(), why)) return false;
+    MotionBuildParams mp;
+    MotionDatabaseBuilder add;
+    if (!build_motion_features(base.skeleton, raw, mp, add, why)) return false;
+    MotionDatabaseBuilder b;
+    b.rig_id = base.skeleton.rig_id();
+    b.rate = db.sample_rate();
+    if (std::abs(add.rate - b.rate) > 1e-3f) return fail("the base database has another frame rate");
+    for (int i = 0; i < MotionSchema::kHorizons; ++i) b.horizons[i] = mp.horizons[i];
+    for (int g = 0; g < kFeatureGroups; ++g) b.group_weight[g] = mp.group_weight[g];
+    std::vector<int64_t> remap(db.frames(), -1);
+    float rf[MotionSchema::kFeat];
+    static const ClipInfo kNone{};
+    for (const MotionRange& r : db.ranges()) {
+        const ClipInfo& ci = r.clip >= 0 && size_t(r.clip) < base.clips.size() ? base.clips[size_t(r.clip)] : kNone;
+        if (keep_base && !keep_base(r, ci)) continue;
+        MotionRange nr = r;
+        nr.first = uint32_t(b.info.size());
+        for (uint32_t f = r.first; f < r.first + r.count; ++f) {
+            remap[f] = int64_t(b.info.size());
+            db.raw_features(f, false, rf);
+            b.raw.insert(b.raw.end(), rf, rf + MotionSchema::kFeat);
+            b.info.push_back(db.info(f));
+        }
+        b.ranges.push_back(nr);
+    }
+    for (const MotionJump& j : db.jumps())
+        if (remap[j.takeoff] >= 0 && remap[j.apex] >= 0 && remap[j.land] >= 0) {
+            MotionJump nj = j;
+            nj.takeoff = uint32_t(remap[j.takeoff]); nj.apex = uint32_t(remap[j.apex]); nj.land = uint32_t(remap[j.land]);
+            b.jumps.push_back(nj);
+        }
+    // the new frames after them; the new clips after the base's (every base clip keeps its index)
+    const uint32_t f0 = uint32_t(b.info.size());
+    const int32_t c0 = int32_t(base.clips.size());
+    b.raw.insert(b.raw.end(), add.raw.begin(), add.raw.end());
+    b.info.insert(b.info.end(), add.info.begin(), add.info.end());
+    for (MotionRange r : add.ranges) {
+        r.first += f0;
+        if (extra_tags) r.tags |= extra_tags(r);
+        r.clip += c0;
+        b.ranges.push_back(r);
+    }
+    for (MotionJump j : add.jumps) { j.takeoff += f0; j.apex += f0; j.land += f0; b.jumps.push_back(j); }
+    out = base;
+    for (size_t i = 0; i < raw.size(); ++i) {
+        out.clips.push_back(raw[i].info);
+        out.clip_blobs.push_back(std::move(blobs[i]));
+    }
+    out.motion_blob = b.serialize();
+    MotionDatabase check;
+    if (!check.load(out.motion_blob.data(), out.motion_blob.size(), base.skeleton.rig_id(), why)) return false;
+    if (st) {
+        st->frames_before = db.frames();
+        st->frames_after = check.frames();
+        st->jumps = int(check.jumps().size());
+        for (int a = 0; a < 3; ++a) st->cruise[a] = check.cruise_speed(false, a);
+    }
+    return true;
+}
+
+}  // namespace vibe::anim::offline

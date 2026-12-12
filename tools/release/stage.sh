@@ -172,6 +172,9 @@ Vibe uses, among others (the full list: docs/credits.md and THIRD_PARTY.md in th
   https://github.com/ubisoft/ubisoft-laforge-animation-dataset - assets/lafan holds the zip as published, its licence
   text and notice. The game fits it to its own skeleton on your machine (cache/anim) and never distributes the result.
 - 100STYLE motion capture (Ian Mason, Sebastian Starke, Taku Komura), CC BY 4.0.
+- Bandai-Namco-Research-Motiondataset (Bandai Namco Research Inc.), CC BY-NC 4.0 (non-commercial use),
+  https://github.com/BandaiNamcoResearchInc/Bandai-Namco-Research-Motiondataset - adapted (retargeted to the
+  soldier) in assets/character/soldier.qanim, the clips named loco_*.
 - CMU Graphics Lab Motion Capture Database, mocap.cs.cmu.edu (created with funding from NSF EIA-0196217).
 CREDITS
 if [ -d "$DEST/assets/people_mh" ]; then

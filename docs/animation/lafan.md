@@ -1,5 +1,9 @@
 # LaFAN1 as the base of everybody's locomotion (2026-12-11, agent "lafan")
 
+> (2026-12-12, agent "locodata") No longer the base of the unarmed locomotion: a clean backbone (plain walks, turns, runs and
+> back-walks in soldier.qanim as `loco_*`, with 100STYLE's Neutral / StartStop) is, and LaFAN1's locomotion is searched as
+> filler at a cost (`kTagFiller`, cook version 3). See docs/animation/locomotion_data.md. The rest of this page still holds.
+
 The owner's decision: the LaFAN1 dataset (Ubisoft La Forge; 77 BVH takes, 30 fps, 5 performers: walking, running,
 sprinting, jumping, aiming, obstacles, dancing, fighting, falling) is the BASE of the motion-matching database for the
 player and the NPCs - walking, strafing, starts, stops, turns, jumps, aimed walking - and of the aim's upper body.

@@ -12,6 +12,7 @@
 //
 // LaFAN1 is CC BY-NC-ND 4.0: nothing here writes retargeted data, only numbers and pictures of this machine's run.
 #include "anim/character_animator.h"
+#include "anim/gait_metrics.h"
 #include "anim/offline/bvh.h"
 #include "anim/offline/lafan.h"
 #include "anim/offline/raw_clip.h"
@@ -245,7 +246,7 @@ int player_main(int argc, char** argv) {
     struct Case { const char* name; float ax, ay; bool sprint, aiming; };
     const Case cases[] = {
         { "idle", 0, 0, false, false }, { "walk", 0, 0.4f, false, false }, { "run", 0, 1, false, false }, { "sprint", 0, 1, true, false },
-        { "strafe", 1, 0, false, false }, { "backpedal", 0, -1, false, false }, { "aimed_walk", 0, 1, false, true }, { "aimed_strafe", 1, 0, false, true },
+        { "strafe", 1, 0, false, false }, { "backpedal", 0, -1, false, false }, { "aimed_walk", 0, 1, false, true }, { "aimed_strafe", 1, 0, false, true }, { "aimed_back", 0, -1, false, true },
     };
     std::printf("%s", kHead);
     const float dt = 1.0f / 60.0f;
@@ -266,6 +267,7 @@ int player_main(int argc, char** argv) {
         Acc acc;
         std::map<std::string, int> clips;
         uint32_t sw0 = 0; int flips = 0; bool was_m = false; std::vector<float> sway;
+        anim::gait::Report gr;          // (2026-12-12, agent "locodata": the animation lab's definitions, anim/gait_metrics.h)
         std::vector<std::vector<glm::vec3>> shots;
         std::vector<std::string> shot_src;
         std::vector<std::vector<glm::vec3>> shot_raw;
@@ -306,6 +308,10 @@ int player_main(int argc, char** argv) {
             if (acc.n > 1 && g.mirrored != was_m) ++flips;
             was_m = g.mirrored;
             sway.push_back(P[size_t(jo.hips)].x * 100.0f);
+            for (int k = 0; k < 2; ++k) gr.slide.add(k, in.position + P[size_t(k ? jo.rf : jo.lf)] * game::Player::kBodyScale, 0.0f, g.contact[k], dt);
+            gr.hips.add(P[size_t(jo.hips)].x);
+            gr.switches.add_count(g.switches, dt);
+            gr.flips.add_flag(g.mirrored, dt);
             // three moments a case for the picture
             const int fi = int(std::lround((t - 3.0f) / dt));
             if (prefix && (fi == 30 || fi == 120 || fi == 250)) {
@@ -351,6 +357,9 @@ int player_main(int argc, char** argv) {
         std::string tl;
         for (size_t i = 0; i < top.size() && i < 3; ++i) tl += (i ? ", " : "") + top[i].second + " " + std::to_string(100 * top[i].first / std::max(acc.n, 1)) + "%";
         print_row(c.name, pace, tl.c_str(), mp, acc.n);
+        std::printf("    %s (gait_metrics): slide %.1f cm/s (worst %.1f, planted %.0f %%), hips rms %.2f cm p2p %.2f cm, switches %.2f /s, flips %.2f /s\n", c.name,
+                    double(gr.slide.mean_cm_s()), double(gr.slide.worst), double(gr.slide.planted_pct()), double(gr.hips.rms_cm()), double(gr.hips.p2p_cm()),
+                    double(gr.switches.per_s()), double(gr.flips.per_s()));
         std::sort(sway.begin(), sway.end());
         std::printf("    %s: clip switches %.2f /s, mirror flips %.2f /s, hips side to side %.1f cm (5 - 95 %%)\n", c.name, double(an.debug().switches - (sw0 - 1)) / (acc.n * dt), double(flips) / (acc.n * dt), double(sway[sway.size() * 95 / 100] - sway[sway.size() * 5 / 100]));
         if (prefix && !shots.empty()) {
@@ -391,15 +400,21 @@ int clips_main(int argc, char** argv) {
     auto ctx = rt.create_context(1);
     std::vector<anim::Transform> local(size_t(sk.size()));
     std::vector<glm::mat4> model(size_t(sk.size()));
-    struct Row { float trunk, trunk95, knee, speed, dur; std::string name; uint32_t tags; };
+    // (2026-12-12, agent "locodata") + the STANCE SLIDE: per frame the slower ankle's ground speed (the foot that stands, if
+    // any does), its mean over the clip's moving frames (root over 0.5 m/s), cm/s - the slide the capture itself has, before
+    // the game's foot locking hides it; and the summary per kind of clip at the end (the prefix up to its second '_').
+    struct Row { float trunk, trunk95, knee, speed, dur, slide; std::string name; uint32_t tags; };
     std::vector<Row> rows;
+    const int lfo = sk.find("LeftFoot"), rfo = sk.find("RightFoot");
     for (int id = 0; id < rt.num_clips(); ++id) {
         const anim::ClipInfo& ci = rt.clip(id);
         if (ci.name.rfind(prefix, 0) != 0) continue;
         std::vector<float> tr;
         Acc acc;
-        glm::vec3 first{}, last{};
-        for (float t = 0.0f; t <= ci.duration; t += 1.0f / 30.0f) {
+        glm::vec3 first{}, last{}, pl{}, pr{}, proot{};
+        double slide = 0.0; int sn = 0; bool have = false;
+        const float dtc = 1.0f / 30.0f;
+        for (float t = 0.0f; t <= ci.duration; t += dtc) {
             rt.sample(*ctx, 0, id, t, local);
             rt.local_to_model(*ctx, local, model);
             const Posture p = posture(jo, [&](int j) { return glm::vec3(model[size_t(j)][3]); });
@@ -407,15 +422,33 @@ int clips_main(int argc, char** argv) {
             tr.push_back(p.trunk);
             if (t == 0.0f) first = local[0].t;
             last = local[0].t;
+            const glm::vec3 l = glm::vec3(model[size_t(lfo)][3]), r = glm::vec3(model[size_t(rfo)][3]), ro = local[0].t;
+            if (have) {
+                auto gs = [&](glm::vec3 a, glm::vec3 b) { const glm::vec3 d = b - a; return std::sqrt(d.x * d.x + d.z * d.z) / dtc; };
+                if (gs(proot, ro) > 0.5f) { slide += std::min(gs(pl, l), gs(pr, r)); ++sn; }
+            }
+            pl = l; pr = r; proot = ro; have = true;
         }
         std::sort(tr.begin(), tr.end());
         const Posture m = acc.mean();
         const glm::vec3 d = last - first;
-        rows.push_back({ m.trunk, tr[tr.size() * 95 / 100], m.knee, std::sqrt(d.x * d.x + d.z * d.z) / std::max(ci.duration, 0.01f), ci.duration, ci.name, ci.tags });
+        rows.push_back({ m.trunk, tr[tr.size() * 95 / 100], m.knee, std::sqrt(d.x * d.x + d.z * d.z) / std::max(ci.duration, 0.01f), ci.duration,
+                         sn ? float(slide / sn * 100.0) : 0.0f, ci.name, ci.tags });
     }
     std::sort(rows.begin(), rows.end(), [](const Row& a, const Row& b) { return a.trunk95 > b.trunk95; });
-    std::printf("| clip | tags | seconds | m/s (net) | trunk mean | trunk p95 | knee mean |\n|---|---:|---:|---:|---:|---:|---:|\n");
-    for (const Row& r : rows) std::printf("| %s | %x | %.1f | %.2f | %.1f | %.1f | %.1f |\n", r.name.c_str(), r.tags, double(r.dur), double(r.speed), double(r.trunk), double(r.trunk95), double(r.knee));
+    std::printf("| clip | tags | seconds | m/s (net) | trunk mean | trunk p95 | knee mean | stance slide cm/s |\n|---|---:|---:|---:|---:|---:|---:|---:|\n");
+    for (const Row& r : rows) std::printf("| %s | %x | %.1f | %.2f | %.1f | %.1f | %.1f | %.1f |\n", r.name.c_str(), r.tags, double(r.dur), double(r.speed), double(r.trunk), double(r.trunk95), double(r.knee), double(r.slide));
+    struct Sum { double s = 0, trunk = 0, t95 = 0, knee = 0, speed = 0, slide = 0; int n = 0; };
+    std::map<std::string, Sum> kinds;
+    for (const Row& r : rows) {
+        const size_t a = r.name.find('_'), b = a == std::string::npos ? a : r.name.find('_', a + 1);
+        Sum& k = kinds[r.name.substr(0, b)];
+        const double w = r.dur;
+        k.s += w; k.trunk += w * r.trunk; k.t95 = std::max(k.t95, double(r.trunk95)); k.knee += w * r.knee; k.speed += w * r.speed; k.slide += w * r.slide; ++k.n;
+    }
+    std::printf("\n| kind | clips | minutes | m/s | trunk mean | trunk p95 (worst clip) | knee mean | stance slide cm/s |\n|---|---:|---:|---:|---:|---:|---:|---:|\n");
+    for (const auto& [k, v] : kinds)
+        std::printf("| %s | %d | %.1f | %.2f | %.1f | %.1f | %.1f | %.1f |\n", k.c_str(), v.n, v.s / 60.0, v.speed / v.s, v.trunk / v.s, v.t95, v.knee / v.s, v.slide / v.s);
     return 0;
 }
 

@@ -41,6 +41,9 @@ enum ClipTag : uint32_t {
                                 // matched to one (MatcherParams::steady_time) - a steady walk is played by a walk
     kTagArmed      = 1u << 7,   // (2026-12-11) a rifle held up in both hands (LaFAN1's aimed takes): only a character that holds a long
                                 // gun is matched to it (character_animator.cpp) - an unarmed walker would carry an invisible one
+    kTagFiller     = 1u << 8,   // (2026-12-12) variety filler (LaFAN1's locomotion beside the clean backbone): searched, but every
+                                // frame of it costs MotionQuery::filler_cost more (motion_db.h) - it wins only where the backbone has
+                                // nothing close (docs/animation/locomotion_data.md)
 };
 
 struct ClipInfo {
