@@ -559,7 +559,23 @@ hooks, tests, known gaps), `architecture.md` the design and status, `performance
   bias is taken out (`RetargetParams::knee_unbend` 8 degrees, in `retarget_bvh`); cook version 2. MotionBricks' stairs probe
   is `mbricks_policy.h kStairsRise` 0.25 m (was 0.12: every hill). Measured with the new `vibe_animgait` (tools/anim/gait_main.cpp:
   `retarget` capture vs retarget per take and pace, `player` the controller's posture, clips played and stick figures of the
-  capture's frame beside ours, `clips` every clip's lean); numbers in docs/animation/lafan.md "Posture". (overlay), `VIBE_BODY_FRONT` / `_TURN` / `_WALK` / `_STRAFE` / `_AIR` /
+  capture's frame beside ours, `clips` every clip's lean); numbers in docs/animation/lafan.md "Posture".
+  (2026-12-12, agent "gait2"; "still wonkey" - in MOTION) THE MOTION HARNESS `src/anim/gait_harness.{h,cpp}` drives the real
+  path offline (the capsule at 120 Hz, tps.cpp's body frame, the human pace, CharacterAnimator at 60 Hz) through scripted
+  scenarios - its own and the animation lab's flat ones (`lab_*`, game/animlab_script.h) - and measures them with
+  `src/anim/gait_meter.h` (the lab's `gait_metrics.h` fed as animlab.cpp feeds it, plus a joint-TURN pop and the carrying
+  knee): `vibe_animgait motion <asset> [--out=<prefix>] [--strafe] [--pace] [--nopush] [--tune.<x>=<v>] [scenario ...]`,
+  `VIBE_GAIT_TRACE=<scenario>` per frame; tests `[gait]` (tests/anim/test_gait.cpp). Found and changed: the legs' IK was a
+  dead stop at 0.998 of the leg (`fit_limb`): a held foot in the push-off drove the leg straight and the knee caught up in
+  one frame at every step - now soft (`AnimTuning::leg_soft` 0.02); the prediction lacked the controller's slow-pace push
+  (`TrajectoryInput::slow_push`); THE HUMAN PACE AND SOFT SYNC `src/anim/pace_sync.h` (third person on foot: the drawn
+  body's request follows the keys by a spring, its root follows the capsule within 15 cm; `CharacterAnimationInput::pace*`,
+  `TrajectoryInput::pace*`; player_body.cpp; settings `tps_pace` - OFF by default, measured worse on LaFAN1 -,
+  `tps_pace_start` / `_stop` / `_turn`); THE BODY TURNS
+  TO ITS TRAVEL unless aiming (`third_person_strafe` default off, settings version 4; `TpsState::faces_view`,
+  `VulkanEngine::tps_faces_view`; the prediction: `CharacterAnimationInput::face_travel`, `view_yaw_rate`). MotionBricks'
+  target windows also come from the `loco_` backbone (mbricks_planner.cpp `plain`). Numbers:
+  docs/animation/lafan.md "Motion". (overlay), `VIBE_BODY_FRONT` / `_TURN` / `_WALK` / `_STRAFE` / `_AIR` /
   `_FIRE` / `_RELOAD`, `VIBE_ANIM_TUNE="name=value,..."`. R reloads (cosmetic; firing ends it).
 - **The clean locomotion backbone (2026-12-12, agent "locodata"; `docs/animation/locomotion_data.md`)**. Plain walks, 90-degree
   walking turns, runs and back-walks from the Bandai-Namco-Research-Motiondataset 1 / 2 (CC BY-NC 4.0: cooked clips may be

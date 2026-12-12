@@ -9,9 +9,14 @@
 //       the real controller (CharacterAnimator) held on one input (idle, walk, run, strafe, aimed walk ...): the same numbers,
 //       which clips it plays; with a zip and a prefix also <prefix>_<case>.png - stick figures, side and front, the capture's
 //       frame of the clip playing (grey, scaled to our legs) beside ours (blue / red)
+//   vibe_animgait motion <asset.qanim> [--out=<prefix>] [--strafe] [--pace [--nosync]] [--nopush] [--tune.<x>=<v>] [--mp.<param>=<v>] [scenario ...]
+//       the motion harness (anim/gait_harness.h, 2026-12-12 "gait2"): walk, run, sprint, starts and stops, turns, strafes, the
+//       aimed walk, a slope - the real controller fed as the game feeds it; foot slide, hips sway, matcher switches and mirror
+//       flips, pops, MotionBricks' share; with a prefix a 12-frame strip of each scenario's worst second
 //
 // LaFAN1 is CC BY-NC-ND 4.0: nothing here writes retargeted data, only numbers and pictures of this machine's run.
 #include "anim/character_animator.h"
+#include "anim/gait_harness.h"
 #include "anim/gait_metrics.h"
 #include "anim/offline/bvh.h"
 #include "anim/offline/lafan.h"
@@ -452,12 +457,116 @@ int clips_main(int argc, char** argv) {
     return 0;
 }
 
+// ---------------------------------------------------------------------------------------------------------------------
+// THE MOTION HARNESS (anim/gait_harness.h): every scenario through the real controller, the table of what reads as wonky,
+// and with a prefix <prefix>_<scenario>.png - 12 frames over the scenario's worst second (the most matcher switches, then
+// the largest pop), side view on top (forward to the left), seen from above below (forward up); a frame with a switch has
+// a red bar over it, a mirrored one a black dot.
+void strip(const std::string& out, const std::vector<anim::gait::Frame>& fr, const anim::SkeletonDef& sk) {
+    if (fr.size() < 60) return;
+    int best = 0;
+    float score = -1.0f;
+    for (size_t a = 0; a + 60 <= fr.size(); a += 6) {
+        float s = 0.0f;
+        for (size_t i = a; i < a + 60; ++i) s += fr[i].switched ? 1.0f : 0.0f;
+        if (s > score) { score = s; best = int(a); }
+    }
+    const int cw = 150, ch = 300, th = 170, n = 12;
+    Canvas cv(cw * n, ch + th);
+    std::vector<char> skip(size_t(sk.size()), 0);
+    for (int j = 0; j < sk.size(); ++j)
+        for (const char* s : { "Index", "Middle", "Ring", "Pinky", "Thumb", "Lid", "Eye", "Brow", "Jaw", "Tongue", "Teeth" })
+            if (sk.names[size_t(j)].find(s) != std::string::npos) skip[size_t(j)] = 1;
+    const std::vector<int> sd = sides(sk.names);
+    const uint8_t kRed[3] = { 220, 30, 30 };
+    for (int c = 0; c < n; ++c) {
+        const anim::gait::Frame& f = fr[size_t(best + c * 5)];
+        bool sw = false;
+        for (int i = best + c * 5 - 4; i <= best + c * 5; ++i) if (i >= 0 && fr[size_t(i)].switched) sw = true;
+        const float ox = float(c * cw + cw / 2), oy = float(ch - 12), sc = 140.0f;
+        cv.line(ox - 60, oy, ox + 60, oy, kFloor, 0);
+        cv.line(ox, oy, ox, oy - 1.9f * sc, kVert, 0);
+        const float tx = ox, ty = float(ch + th / 2), ts = 220.0f;
+        cv.line(tx - 50, ty, tx + 50, ty, kVert, 0);
+        cv.line(tx, ty - 60, tx, ty + 60, kVert, 0);
+        for (int j = 1; j < sk.size(); ++j) {
+            const int pa = sk.parents[size_t(j)];
+            if (pa <= 0 || skip[size_t(j)]) continue;
+            const glm::vec3 a = f.model[size_t(pa)], b = f.model[size_t(j)];
+            const uint8_t* col = sd[size_t(j)] == 0 ? kL : sd[size_t(j)] == 1 ? kR : kC;
+            cv.line(ox + a.z * sc, oy - a.y * sc, ox + b.z * sc, oy - b.y * sc, col, 1);
+            cv.line(tx + a.x * ts, ty + a.z * ts, tx + b.x * ts, ty + b.z * ts, col, 0);
+        }
+        if (sw) cv.line(float(c * cw + 10), 6.0f, float(c * cw + cw - 10), 6.0f, kRed, 2);
+        if (f.mirrored) cv.line(float(c * cw + 12), 18.0f, float(c * cw + 14), 18.0f, kC, 3);
+        if (c) cv.line(float(c * cw), 0.0f, float(c * cw), float(ch + th - 1), kVert, 0);
+    }
+    if (!stbi_write_png(out.c_str(), cv.W, cv.H, 3, cv.px.data(), cv.W * 3)) std::fprintf(stderr, "could not write %s\n", out.c_str());
+    else std::printf("    %s: frames %.2f - %.2f s\n", out.c_str(), double(best) / 60.0, double(best + 55) / 60.0);
+}
+
+int motion_main(int argc, char** argv) {
+    anim::AnimationSet set;
+    std::string why;
+    if (!set.load(argv[2], &why)) { std::fprintf(stderr, "%s: %s\n", argv[2], why.c_str()); return 1; }
+    // options: --out=<prefix> (strips), --strafe (the body on the view: third_person_strafe), --pace (the human pace / soft
+    // sync), --nopush (the prediction without the slow-pace push), --halflife=<s>, then scenario names (none: all)
+    const char* prefix = nullptr;
+    anim::gait::Options opt;
+    anim::MatcherParams mp;
+    bool own_mp = false;
+    std::vector<std::string> only;
+    for (int i = 3; i < argc; ++i) {
+        const std::string a = argv[i];
+        if (a.rfind("--out=", 0) == 0) prefix = argv[i] + 6;
+        else if (a == "--strafe") opt.face_travel = false;
+        else if (a == "--pace") opt.pace = true;
+        else if (a == "--nosync") opt.pace_sync = false;
+        else if (a.rfind("--pace_start=", 0) == 0) opt.pace_params.start_time = float(std::atof(argv[i] + 13));
+        else if (a.rfind("--pace_stop=", 0) == 0) opt.pace_params.stop_time = float(std::atof(argv[i] + 12));
+        else if (a.rfind("--max_offset=", 0) == 0) opt.pace_params.max_offset = float(std::atof(argv[i] + 13));
+        else if (a == "--nopush") opt.slow_push = false;
+        else if (a.rfind("--halflife=", 0) == 0) opt.inertial_halflife = float(std::atof(argv[i] + 11));
+        else if (a.rfind("--tune.", 0) == 0) {
+            const size_t eq = a.find('=');
+            opt.tune.push_back({ a.substr(7, eq - 7), float(std::atof(a.c_str() + eq + 1)) });
+        } else if (a.rfind("--mp.", 0) == 0) {      // --mp.<field>=<value>: a matcher parameter
+            own_mp = true;
+            const size_t eq = a.find('=');
+            const std::string k = a.substr(5, eq - 5);
+            const float v = float(std::atof(a.c_str() + eq + 1));
+            if (k == "min_switch_interval") mp.min_switch_interval = v;
+            else if (k == "keep_ratio") mp.keep_ratio = v;
+            else if (k == "steady_keep_ratio") mp.steady_keep_ratio = v;
+            else if (k == "search_interval") mp.search_interval = v;
+            else if (k == "steady_max_speed") mp.steady_max_speed = v;
+            else std::fprintf(stderr, "unknown matcher parameter %s\n", k.c_str());
+        } else only.push_back(a);
+    }
+    if (own_mp) opt.matcher = &mp;
+    std::printf("| scenario | m/s | slide cm/s (worst) | hips rms / p2p cm | switches /s | flips /s | pop cm | turn pop deg (p99) | knee deg | MotionBricks %% | top clip |\n"
+                "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|\n");
+    for (const anim::gait::Scenario& sc : anim::gait::scenarios()) {
+        if (!only.empty() && std::find(only.begin(), only.end(), sc.name) == only.end()) continue;
+        std::vector<anim::gait::Frame> fr;
+        const anim::gait::Metrics m = anim::gait::run(set, sc, prefix ? &fr : nullptr, opt);
+        std::printf("| %s | %.2f | %.1f (%.0f) | %.1f / %.1f | %.2f | %.2f | %.1f | %.1f (%.1f) | %.1f | %.0f | %s |\n", sc.name.c_str(), double(m.speed), double(m.slide),
+                    double(m.slide_worst), double(m.hip_rms), double(m.hip_p2p), double(m.switches_ps), double(m.flips_ps), double(m.pop_cm), double(m.turn_pop),
+                    double(m.turn_pop_p99), double(m.knee_deg), double(m.mbricks), m.top_clip.c_str());
+        std::printf("    (pop: %s; largest turn pop: %s at %.2f s)\n", m.pop_joint.c_str(), m.turn_pop_joint.c_str(), double(m.turn_pop_time));
+        std::fflush(stdout);
+        if (prefix) strip(std::string(prefix) + "_" + sc.name + ".png", fr, set.runtime->skeleton());
+    }
+    return 0;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
+    if (argc > 2 && !std::strcmp(argv[1], "motion")) return motion_main(argc, argv);
     if (argc > 2 && !std::strcmp(argv[1], "clips")) return clips_main(argc, argv);
     if (argc > 3 && !std::strcmp(argv[1], "retarget")) return retarget_main(argc, argv);
     if (argc > 2 && !std::strcmp(argv[1], "player")) return player_main(argc, argv);
-    std::fprintf(stderr, "usage: vibe_animgait retarget <lafan1.zip> <base.qanim> [take ...]\n       vibe_animgait player <asset.qanim> [<lafan1.zip> <out_prefix>]\n");
+    std::fprintf(stderr, "usage: vibe_animgait retarget <lafan1.zip> <base.qanim> [take ...]\n       vibe_animgait player <asset.qanim> [<lafan1.zip> <out_prefix>]\n       vibe_animgait motion <asset.qanim> [--out=<prefix>] [--strafe] [--pace [--nosync]] [--nopush] [--tune.<x>=<v>] [--mp.<param>=<v>] [scenario ...]\n");
     return 2;
 }

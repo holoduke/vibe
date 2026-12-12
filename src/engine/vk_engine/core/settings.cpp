@@ -753,6 +753,10 @@ void VulkanEngine::visit_settings(Self& s, F&& f) {
     f("third_person", s.game_.third_person);
     f("third_person_left", s.game_.third_person_left);
     f("third_person_strafe", s.game_.third_person_strafe);
+    f("tps_pace", s.game_.tps_pace);                  // (anim/pace_sync.h: the drawn body's human pace and soft sync)
+    f("tps_pace_start", s.game_.tps_pace_start);
+    f("tps_pace_stop", s.game_.tps_pace_stop);
+    f("tps_pace_turn", s.game_.tps_pace_turn);
     f("player_mh", s.game_.player_mh);
     f("player_mbricks", s.game_.player_mbricks);      // (0 off, 1 selective, 2 all: anim/mbricks_policy.h)
     f("people_mh", s.game_.people_mh);

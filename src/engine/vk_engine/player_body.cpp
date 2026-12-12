@@ -38,6 +38,7 @@
 #include "engine/vk_engine/player/mbricks_player.h"
 #include "engine/vk_engine/player/lafan_prep.h"
 #include "engine/vk_engine/player/seat_body.h"
+#include "anim/pace_sync.h"
 #include "engine/vk_engine/state/player_seat.h"
 
 #include <GLFW/glfw3.h>
@@ -539,8 +540,36 @@ void VulkanEngine::update_player_body(float dt) {
     const float back = (tps ? kBack0 : glm::mix(kBackFp, kBack0, look_down)) + kBackDown * look_down + 0.25f * crouch;
     const glm::vec3 eye = player_eye_drawn_;              // (the camera's eye in first person; in third person the camera is behind)
     // (seated in a story scene: the root where game/seat_choice.h seated_root has it - 0.30 m before the seat, on the floor under it)
-    const glm::vec3 feet = story_sit ? glm::vec3(story_seat.seat_pos.x, story_seat.seat_pos.y - 0.44f, story_seat.seat_pos.z) + fwd * 0.30f
-                                     : eye - glm::vec3(0.0f, eye_h, 0.0f) - fwd * back;
+    glm::vec3 feet = story_sit ? glm::vec3(story_seat.seat_pos.x, story_seat.seat_pos.y - 0.44f, story_seat.seat_pos.z) + fwd * 0.30f
+                               : eye - glm::vec3(0.0f, eye_h, 0.0f) - fwd * back;
+    // THE HUMAN PACE AND SOFT SYNC (2026-12-12, agent "gait2"; anim/pace_sync.h, docs/animation/lafan.md "Motion"): third
+    // person on foot the drawn body starts, stops and turns at a person's pace and its root follows the capsule within
+    // 15 cm, instead of being pinned to a capsule that reaches 4 m/s in a tenth of a second. Settings tps_pace* - OFF by
+    // default: measured worse on the LaFAN1 database (more slide and pops in strafes, aimed walks, turns about).
+    static anim::PaceSync pace;
+    static float view_rate = 0.0f, last_view = 0.0f;
+    view_rate += (glm::clamp(float(std::remainder(player_.yaw - last_view, 6.2831853f)) / std::max(dt, 1e-4f), -12.0f, 12.0f) - view_rate) * (1.0f - std::exp(-dt * 10.0f));
+    last_view = player_.yaw;
+    glm::vec3 pace_wish(0.0f);
+    {
+        glm::vec3 w(0.0f);
+        if (last_pin_.fwd) w += view_fwd;
+        if (last_pin_.back) w -= view_fwd;
+        if (last_pin_.right) w += view_right;
+        if (last_pin_.left) w -= view_right;
+        if (last_pin_.ax != 0.0f || last_pin_.ay != 0.0f) w = view_fwd * last_pin_.ay + view_right * last_pin_.ax;
+        if (glm::dot(w, w) > 1e-6f && state_ == State::Playing && !fly_mode_)
+            pace_wish = glm::normalize(w) * game::kPlayerMove.max_walk_speed * game::pace_mult(last_pin_.sprint, last_pin_.crawl, last_pin_.aiming)
+                      * std::min(glm::length(w), 1.0f) * (1.0f - 0.55f * glm::clamp(last_pin_.wade, 0.0f, 1.0f));
+    }
+    const bool pace_on = tps && game_.tps_pace && !story_sit && player_.on_ground && !player_swimming_ && !fly_mode_ && !player_.vault.active &&
+                         !player_seat().active && jeep_ride_ < 0 && !jeep_driving() && !sleep_busy() && std::getenv("VIBE_BODY_WALK") == nullptr;
+    {
+        anim::PaceParams pp;
+        pp.start_time = game_.tps_pace_start; pp.stop_time = game_.tps_pace_stop; pp.turn_rate = game_.tps_pace_turn;
+        const glm::vec2 drawn = pace.update(glm::vec2(feet.x, feet.z), glm::vec2(player_.velocity.x, player_.velocity.z), glm::vec2(pace_wish.x, pace_wish.z), pp, dt, pace_on);
+        if (!story_sit) { feet.x = drawn.x; feet.z = drawn.y; }
+    }
     // Model space: +X right, +Y up, -Z forward, in the model's units: the player's soldier is drawn
     // kBodyScale of the model's size (its eyes at the camera's height - net_anim.h player_body_frame),
     // so the eye is at (0, eye_h, -back) / S there.
@@ -607,6 +636,16 @@ void VulkanEngine::update_player_body(float dt) {
             in.desired_velocity = glm::normalize(wish) * game::kPlayerMove.max_walk_speed * mult;
         }
     }
+    if (pace_on) {      // (the drawn root's own velocity and the human pace: anim/pace_sync.h, above)
+        in.velocity = glm::vec3(pace.drawn_vel.x, player_.velocity.y, pace.drawn_vel.y);
+        in.pace = true;
+        in.pace_vel = glm::vec3(pace.vel.x, 0.0f, pace.vel.y);
+        in.pace_acc = glm::vec3(pace.acc.x, 0.0f, pace.acc.y);
+        in.pace_start_time = game_.tps_pace_start; in.pace_stop_time = game_.tps_pace_stop; in.pace_turn_rate = game_.tps_pace_turn;
+    }
+    // (third person, not aiming: the body turns to its travel - tps.cpp; the prediction turns it so, and the wish with the view)
+    in.face_travel = tps && !tps_faces_view();
+    in.view_yaw_rate = view_rate;
     if (hooked) {
         in.velocity = (kWalk >= 0.0f ? fwd * (kWalk - kWalkBack) + right * kStrafe : glm::vec3(0.0f)) + glm::vec3(0.0f, kAir < 1e8f ? kAir : 0.0f, 0.0f);
         in.desired_velocity = glm::vec3(in.velocity.x, 0.0f, in.velocity.z);

@@ -12,7 +12,7 @@
 
 namespace vibe::settings_migrate {
 
-constexpr int kVersion = 3;                       // (1: every file before this rule - no settings_version line)
+constexpr int kVersion = 4;                       // (1: every file before this rule - no settings_version line)
 struct Change { int version; const char* key; };
 inline constexpr Change kChanges[] = {
     { 2, "aa_enabled" },                          // off -> on (81b34e60, 2026-12-04)
@@ -20,6 +20,7 @@ inline constexpr Change kChanges[] = {
     { 3, "bind_pad_fly" },                        //   D-pad up -> D-pad left
     { 3, "bind_pad_brush_prev" },                 //   D-pad left -> none
     { 3, "bind_pad_third_person" },               //   none -> R3
+    { 4, "third_person_strafe" },                 // on -> off (2026-12-12, "gait2"): the body turns to its travel unless aiming
 };
 
 // The file's version (taken out of `kv`, it is no setting), then every changed key of a later version dropped.

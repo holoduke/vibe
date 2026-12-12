@@ -6,7 +6,7 @@ reads (tests, measurements, opt-outs): `VIBE_X=1 build/vibe.exe`, or `VAR=val` a
 file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of them (search the name there).
 `tests/test_hooks.cpp` fails while this table and the code name different hooks.
 
-1221 hooks.
+1222 hooks.
 
 | Hook | Read in (`src/`) | What the code says | Told in `ARCHITECTURE.md` under |
 |---|---|---|---|
@@ -139,6 +139,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_FSR3_NO_PREPARE` | `engine/vk_engine/render/frame.cpp` | dispatch_fsr3_fg_prepare; VIBE_FSR3_NO_PREPARE=1 leaves it out, as it was) |  |
 | `VIBE_FSR_OLD_MOTION` | `engine/vk_engine/render/fsr3.cpp` | VIBE_FSR_OLD_MOTION=1: the scale as it was before 2026-12-06 (positive: the history looked up on the wrong side), to compare. | Frame time: how to measure it, and the speed settings (state: 2026-11-21) |
 | `VIBE_FULL_SHUTDOWN` | `engine/vk_engine.cpp` | leave now. (VIBE_FULL_SHUTDOWN=1 runs the complete teardown, for leak checks.) |  |
+| `VIBE_GAIT_TRACE` | `anim/gait_harness.cpp` | VIBE_GAIT_TRACE=<scenario/*>: every frame of the harness's run on stdout | Character animation (`src/anim`, `docs/animation/`) |
 | `VIBE_GI_BLOCK` | `engine/vk_engine/render/light_port.cpp` | bits 6-7: the block's side, 8 << n pixels; VIBE_GI_BLOCK=<0..3> | The bounce-light cache: who traces, and why (2026-12-03, third look) |
 | `VIBE_GI_DEBUG` | `engine/vk_engine/render/light_port.cpp` |  | The bounce-light cache: who traces, and why (2026-12-03, third look) |
 | `VIBE_GI_FEED` | `engine/vk_engine/render/light_port.cpp` | bits 24..30: the feeding period; VIBE_GI_FEED=<n>. Odd: no common factor with the 32 frames of the ray directions | The bounce-light cache: who traces, and why (2026-12-03, third look) |

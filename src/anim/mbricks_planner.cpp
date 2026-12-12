@@ -125,7 +125,7 @@ bool Planner::prepare(std::string* why) {
     // (the plain styles only: the database also holds 100STYLE's character styles - arms up, hands on the hips - and a
     //  target pose from one of those puts that arm into a plain walk)
     auto plain = [&](const std::string& n) {
-        for (const char* p : { "Neutral_", "Crouched_", "cmu_", "hy_", "lafan_" })      // (lafan_: LaFAN1, the base locomotion since 2026-12-11 when it is cooked)
+        for (const char* p : { "Neutral_", "Crouched_", "cmu_", "hy_", "lafan_", "loco_" })      // (lafan_: LaFAN1, the base locomotion since 2026-12-11 when it is cooked; loco_: the clean backbone, 9e489dd8)
             if (n.rfind(p, 0) == 0) return true;
         return false;
     };

@@ -414,7 +414,10 @@ bool VulkanEngine::tps_body_frame(float& yaw, float& pitch, float& aim_yaw) {
     if (body_shot_seq_ != S.shot_seq) { S.shot_seq = body_shot_seq_; S.shot_t = now; }
     // (third_person_strafe, the default: always on the aim - the hips follow the view, the body walks
     //  sideways and backwards, the weapon at the hip points at the crosshair; right mouse raises it)
+    // (2026-12-12, "gait2": third_person_strafe is off by default - not aiming, the body turns to its travel; facing the view
+    //  plain walking was a strafe or a back-pedal on legs warped up to 83 degrees, and the mouse's jitter was in the hips)
     const bool aim = game_.third_person_strafe || body_aim_ || now - S.shot_t < double(kShotHold) || std::getenv("VIBE_TEST_FIRE") != nullptr;
+    S.faces_view = aim;
     const glm::vec3 d = S.aim_smooth - S.eye;
     const float dl = glm::length(d);
     const float want_yaw = dl > 0.3f ? std::atan2(d.x, -d.z) : player_.yaw;
@@ -452,6 +455,8 @@ bool VulkanEngine::tps_body_frame(float& yaw, float& pitch, float& aim_yaw) {
 glm::vec3 VulkanEngine::view_aim_point(glm::vec3 eye, glm::vec3 fwd) const {
     return tps_aim_point(this, physics_.get(), eye, fwd, eye, &VulkanEngine::sample_terrain_height);
 }
+
+bool VulkanEngine::tps_faces_view() const { return tps_ && tps_->on && tps_->faces_view; }
 
 bool VulkanEngine::tps_aim_target(glm::vec3& p) const {
     if (!tps_ || !tps_->on || tps_->aim_w < 0.02f) return false;

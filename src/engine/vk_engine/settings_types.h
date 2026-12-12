@@ -998,7 +998,15 @@ struct GameSettings {
         bool  player_body      = true;    // you see your own body, arms and legs
         bool  third_person     = false;   // T: the camera over the shoulder, behind the body (tps.cpp)
         bool  third_person_left = false;  // ... over the left shoulder (middle mouse swaps)
-        bool  third_person_strafe = true; // ... the body always faces the view and points the weapon at the crosshair (off: it faces the way it walks)
+        bool  third_person_strafe = false; // ... the body always faces the view and points the weapon at the crosshair (off, the default since 2026-12-12 "gait2": it turns to the way it walks unless aiming or just after a shot - facing the view, plain walking was a strafe or a back-pedal on legs warped up to 83 degrees, the mouse's jitter in the hips)
+        // THE DRAWN BODY'S HUMAN PACE (2026-12-12, "gait2"; anim/pace_sync.h): third person on foot, the body's request to the
+        // animation follows the keys by a spring (the capsule itself is unchanged) and its root follows the capsule softly.
+        // OFF by default: measured (vibe_animgait motion, docs/animation/lafan.md "Motion") it made strafes, aimed walks and
+        // turns about slide and pop more on the LaFAN1 database, not less - kept to try again on a database with real starts
+        bool  tps_pace         = false;
+        float tps_pace_start   = 0.40f;   // s: standing -> the full pace
+        float tps_pace_stop    = 0.35f;   // s: the pace -> standing
+        float tps_pace_turn    = 7.0f;    // rad/s: a moving body's travel turns toward a new direction at most this fast
         // METAHUMANS (2026-12-08, stage 1; engine/mh_people.h - only when assets/people_mh is there, the cook's git-ignored folder)
         int   player_mh        = 1;       // the player's own body: 0 the soldier in kit and helmet, 1 the soldier out of uniform (the cast's "places player" identity; the default since 2026-12-09 - without the MetaHuman files: the soldier), 2 the MetaHuman woman (others see it: net PlayerState::body)
         int   player_mbricks   = 1;       // the player's MetaHuman body on the MotionBricks model (2026-12-11, anim/mbricks_policy.h): 0 never, 1 selective - the vault, the landing, stairs and steep slopes, walking up to a seat and sitting (plain walking, running, strafing and turning stay motion matching: measured steadier), 2 every move on foot (as 2026-12-10). VIBE_NO_MBRICKS=1: 0

@@ -158,7 +158,13 @@ bool VulkanEngine::settings_window_ui(const float rect[4], float font_scale) {
         ImGui::Checkbox("Third person (T)", &game_.third_person);
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("The camera over the shoulder, behind your soldier. Middle mouse swaps the shoulder. In a vehicle its own cameras stay.");
         ImGui::Checkbox("Third person: face the view", &game_.third_person_strafe);
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("On: your soldier always faces where you look and points the weapon at the crosshair, walking sideways and backwards; right mouse raises it to the shoulder. Off: he turns to the way he walks.");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("On: your soldier always faces where you look and points the weapon at the crosshair, walking sideways and backwards; right mouse raises it to the shoulder. Off (the default): he turns to the way he walks, and faces the view while you aim (right mouse) or just after a shot.");
+        ImGui::Checkbox("Third person: human pace", &game_.tps_pace);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Your body starts, stops and turns at a person's pace and follows where you really are within 15 cm (how fast you move is unchanged).");
+        if (game_.tps_pace) {
+            ImGui::SliderFloat("Pace: start (s)", &game_.tps_pace_start, 0.1f, 1.0f, "%.2f");
+            ImGui::SliderFloat("Pace: stop (s)", &game_.tps_pace_stop, 0.1f, 1.0f, "%.2f");
+        }
         if (metahumans_available()) {      // (the MetaHuman files are there: assets/people_mh - player_body.cpp)
             static const char* kBodies[] = { "The soldier (kit and helmet)", "The soldier out of uniform", "MetaHuman woman" };
             ImGui::Combo("Your body", &game_.player_mh, kBodies, 3);

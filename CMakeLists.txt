@@ -486,6 +486,7 @@ add_library(vibe_anim STATIC
     src/anim/limb_guard.cpp
     src/anim/clip_audit.cpp
     src/anim/joint_limits.cpp
+    src/anim/gait_harness.cpp
 )
 target_link_libraries(vibe_anim PUBLIC vibe_core PRIVATE ozz_animation ozz_base)
 

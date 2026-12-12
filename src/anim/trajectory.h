@@ -14,6 +14,18 @@ struct TrajectoryInput {
     float     facing_yaw = 0.0f;        // the player's yaw convention: 0 looks down -Z, positive turns right
     float     yaw_rate = 0.0f;          // rad/s
     bool      grounded = true;
+    // (2026-12-12, "gait2") the controller's slow-pace push (game/player.cpp: a wish under stop_speed accelerates as hard as
+    // stop_speed would) - the prediction does the same, or every aimed walk's start was predicted 3x slower than it ran
+    bool      slow_push = true;
+    // THE HUMAN PACE (anim/pace_sync.h): the velocity follows the wish by that spring instead of the movement model
+    bool      pace = false;
+    glm::vec2 pace_acc{0.0f};                   // world: the spring's rate of change now
+    float     pace_y_start = 11.9f, pace_y_stop = 13.6f, pace_turn_rate = 7.0f;
+    // THE FACING TURNS TO THE TRAVEL (third person, not aiming): springs toward the predicted velocity's direction
+    // (face_halflife) once it moves; the wish turns with view_yaw_rate (the mouse), not with the body's yaw_rate
+    bool      face_travel = false;
+    float     face_halflife = 0.12f;
+    float     view_yaw_rate = 0.0f;
 };
 
 struct Trajectory {

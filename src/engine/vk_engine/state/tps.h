@@ -31,6 +31,7 @@ struct VulkanEngine::TpsState {
     float     body_yaw = 0.0f, body_yaw_v = 0.0f;
     bool      body_yaw_set = false;
     bool      turning = false;            // a turn in place is under way
+    bool      faces_view = true;          // this frame the body faces the aim (third_person_strafe, aiming, a fresh shot) - else its travel
     float     aim_w = 0.0f, aim_w_v = 0.0f;   // 0..1: how far the body is on the aim (a spring)
     float     out_yaw = 0.0f, out_pitch = 0.0f;   // the aim the body was given this frame (world yaw = hips + twist): sent to the others
     // VIBE_TEST_TPS_AIM=<pitch>,<yaw> (degrees): the view held there, the hips on the starting yaw, aiming

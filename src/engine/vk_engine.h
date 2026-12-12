@@ -1790,6 +1790,7 @@ private:
     void tps_keys(InputFrame& in);                     // (loop_handle_keys) T, the shoulder; VIBE_TEST_TPS, VIBE_TEST_TPS_WALK (presses keys)
     bool tps_camera(glm::mat4& view);                  // (compute_frame_view) the camera behind the body; false: first person
     glm::vec3 tps_camera_pos() const;
+    bool tps_faces_view() const;                                     // (third person) the body faces the aim this frame, not its travel
     bool tps_body_frame(float& yaw, float& pitch, float& aim_yaw);   // (update_player_body) which way the hips face, the aim's pitch, the aim's yaw from the hips; false: first person
     bool tps_aim_target(glm::vec3& p) const;           // (update_player_body) the crosshair's point the rifle's line goes through, smoothed (world)
     bool tps_net_aim(float& yaw, float& pitch) const;  // (mp_update) third person: the body's aim as sent to the others

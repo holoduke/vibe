@@ -193,6 +193,7 @@ struct AnimTuning {
     AirborneParams air;
     physics::MoveParams move;            // the controller's movement model (set from game::kPlayerMove)
     float inertial_halflife = 0.085f;    // seconds; shorter = snappier, more visible changes
+    bool  predict_slow_push = true;      // the prediction has the controller's slow-pace push (trajectory.h TrajectoryInput::slow_push)
     float min_rate = 0.75f, max_rate = 1.5f;           // playback rate fitted to the real speed
     float min_stride = 0.7f, max_stride = 4.5f;        // then stride length
     float stride_reach = 0.72f;                        // a striding foot goes this share of the leg's length from the hip at most
@@ -264,6 +265,15 @@ struct AnimTuning {
     float touchdown_share = 0.15f;        // ... by at most this share of what a held foot may lag at that pace (foot_lock_break .. _fast)
     bool  reach_keep = true;             // a foot not held is kept within lock_reach of its hip (below 5 m/s; and in a recovery step)
     float foot_release_halflife = 0.09f; // seconds: a foot let go eases back to where the pose has it
+    // SOFT LEGS (2026-12-12, "gait2"; vibe_animgait motion): the legs' IK eases off over the last leg_soft share of the leg's
+    // length instead of stopping dead at 0.998 of it. A held foot falls behind the pose's in the push-off (the capture's ankle
+    // rolls forward over the toes while its contact still says "down"); the leg was driven to the stop, straight, for the
+    // whole of it, and when the hold let go the knee caught up with the capture's bend at once - 17 - 19 degrees in one frame
+    // at every step of a walk since the cook straightened the knees (c23fe74c), 30 at a sprint. 0.02 (LaFAN cook v2, the
+    // largest change of a joint's turn between frames): walk 18.8 -> 11.6, run 18 -> 10.1, a start and stop 22 -> 10.9, the
+    // slope 16.6 -> 10.3 degrees; the feet slide no more; the carrying knee 2 degrees more bent on average (16.3 -> 18.4 at
+    // the walk - 0.03 halves the pops further but gives 4). 0: the old dead stop.
+    float leg_soft = 0.02f;
     float recover_step_min = 0.20f;      // metres: a held foot let go further than this from its place steps there (lifted), not slides
     float recover_step_time = 0.16f;     // seconds such a step takes (at least; and no faster than recover_step_speed)
     float recover_step_speed = 3.0f;     // m/s a recovery step covers its way at most on average (a 0.5 m step in 0.16 s bent the knee at 44 rad/s)
@@ -323,6 +333,18 @@ struct CharacterAnimationInput {
     // predict_trajectory gives it) instead of the path predicted from the controller's movement model, and the trunk leans
     // into the turn that is coming (AnimTuning::turn_lean_ahead). turn_start >= 0: radians of twist after which the hips
     // follow the facing in a turn in place (AnimTuning::turn_start otherwise) - an NPC's start or arrival turns on its feet.
+    // THE DRAWN BODY'S OWN PACE (2026-12-12, agent "gait2"; anim/pace_sync.h - the player in third person on foot): `velocity`
+    // is the drawn root's, `pace_vel` / `pace_acc` the human-pace spring's (world), and the matcher's prediction runs that
+    // spring (start / stop times, turn rate) instead of the capsule's 40 m/s^2.
+    bool       pace = false;
+    glm::vec3  pace_vel{0.0f}, pace_acc{0.0f};
+    float      pace_start_time = 0.40f, pace_stop_time = 0.35f, pace_turn_rate = 7.0f;
+    // THE BODY TURNS TO ITS TRAVEL (2026-12-12, "gait2"; tps.cpp, third person not aiming): the prediction turns the facing
+    // toward the predicted travel (face_halflife, as tps.cpp springs it) and the wish with the VIEW's turn (view_yaw_rate,
+    // smoothed by the caller) - not with the body's.
+    bool       face_travel = false;
+    float      face_halflife = 0.12f;
+    float      view_yaw_rate = 0.0f;
     bool       has_future = false;
     Trajectory future{};
     float      turn_start = -1.0f;
@@ -563,6 +585,7 @@ struct AnimDebug {
     float rate = 1.0f, stride = 1.0f, warp = 0.0f, lean_roll = 0.0f, lean_pitch = 0.0f;
     float anim_speed = 0.0f, speed = 0.0f, inertial_energy = 0.0f, pelvis_offset = 0.0f;
     bool  contact[2]{}, locked[2]{};
+    float lock_lag[2]{};      // metres a foot is drawn from where the pose has it (the foot lock's offset; tests, vibe_animgait)
     glm::vec3 foot_target[2]{}, hand_target[2]{};      // model space
     glm::vec3 grip_point[2]{};      // model space: where each held hand's palm centre belongs on what it holds (the support hand's as slid along the fore-end); a free hand: its wrist
     float clav_e0[2]{};       // each collarbone's elevation (radians, model space) as the pose had it before the arms' reach (anim/shoulder_girdle.h)
@@ -702,7 +725,8 @@ private:
     float     wrap_w_ = 0.0f;
     void rotate_in_model(int joint, const glm::quat& q);              // turns a joint about model axes (local pose)
     glm::quat model_rotation(int joint) const;                        // from pose_, by walking the parents
-    void fit_limb(int a, int b, int c, glm::vec3 target, const glm::vec3* pole, bool from_rest = false);
+    // soft > 0: the reach eases off over the last `soft` share of the limb's length (soft IK) instead of stopping dead at it
+    void fit_limb(int a, int b, int c, glm::vec3 target, const glm::vec3* pole, bool from_rest = false, float soft = 0.0f);
     float ground_at(const CharacterAnimationInput& in, glm::vec3 model_point) const;   // metres above the model's origin plane
 
     const AnimationSet& set_;

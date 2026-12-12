@@ -1,6 +1,7 @@
 #include "anim/character_animator.h"
 #include "anim/aim_grid.h"
 #include "anim/arm_swivel.h"
+#include "anim/pace_sync.h"
 #include "anim/shoulder_girdle.h"
 
 #include "game/player.h"
@@ -209,7 +210,7 @@ float CharacterAnimator::ground_at(const CharacterAnimationInput& in, glm::vec3 
 // shortest way from where it pointed to where the solution puts it, so the twist the pose had
 // along the bones is kept (no rolled thighs or forearms); c keeps its orientation. The middle
 // joint bends toward `pole` (model space), or the way it already bends if none is given.
-void CharacterAnimator::fit_limb(int a, int b, int c, glm::vec3 target, const glm::vec3* pole, bool from_rest) {
+void CharacterAnimator::fit_limb(int a, int b, int c, glm::vec3 target, const glm::vec3* pole, bool from_rest, float soft) {
     const glm::vec3 pa(model_[size_t(a)][3]), pb0(model_[size_t(b)][3]), pc0(model_[size_t(c)][3]);
     const float l1 = glm::length(pb0 - pa), l2 = glm::length(pc0 - pb0);
     if (l1 < 1e-5f || l2 < 1e-5f) return;
@@ -217,6 +218,10 @@ void CharacterAnimator::fit_limb(int a, int b, int c, glm::vec3 target, const gl
     float dist = glm::length(d);
     if (dist < 1e-4f) return;
     const glm::vec3 dir = d / dist;
+    if (soft > 0.0f) {      // (soft IK: within `soft` of full length the reach eases off - no dead stop, no snap out of it)
+        const float L = l1 + l2, s = soft * L, ds = L - s;
+        if (dist > ds) dist = ds + s * (1.0f - std::exp(-(dist - ds) / s));
+    }
     dist = std::clamp(dist, std::abs(l1 - l2) + 0.01f, (l1 + l2) * 0.998f);
     const float ca = std::clamp((l1 * l1 + dist * dist - l2 * l2) / (2.0f * l1 * dist), -1.0f, 1.0f);
     glm::vec3 pp = pole ? *pole : (pb0 - pa);
@@ -878,6 +883,18 @@ const CharacterAnimationInput& in, glm::vec2 v_local, float speed, float yaw_rat
         ti.facing_yaw = in.facing_yaw;
         ti.yaw_rate = yaw_rate;
         ti.grounded = !airborne;
+        if (in.pace) {      // (anim/pace_sync.h: the drawn body's human pace, not the capsule's)
+            ti.pace = true;
+            ti.velocity = glm::vec2(in.pace_vel.x, in.pace_vel.z);
+            ti.pace_acc = glm::vec2(in.pace_acc.x, in.pace_acc.z);
+            ti.pace_y_start = pace_y(in.pace_start_time);
+            ti.pace_y_stop = pace_y(in.pace_stop_time);
+            ti.pace_turn_rate = in.pace_turn_rate;
+        }
+        ti.slow_push = tuning.predict_slow_push;
+        ti.face_travel = in.face_travel;
+        ti.face_halflife = in.face_halflife;
+        ti.view_yaw_rate = in.view_yaw_rate;
         const float hz[MotionSchema::kHorizons] = { db.horizon(0), db.horizon(1), db.horizon(2) };
         MatcherInput mi;
         mi.traj = in.has_future ? in.future : predict_trajectory(ti, tuning.move, hz);      // (the caller's way ahead: anim/future_path.h)
@@ -1684,6 +1701,7 @@ void CharacterAnimator::feet(const CharacterAnimationInput& in, glm::vec2 v_loca
             }
         }
         lk.drawn = tw + lk.off;            // (TOUCHDOWN above: where it was drawn)
+        dbg_.lock_lag[side] = glm::length(lk.off);
         lk.have_drawn = true;
         t += world_to_model_vec(lk.off, in.facing_yaw) * w;
         t.y += lift * w;
@@ -1742,7 +1760,7 @@ void CharacterAnimator::feet(const CharacterAnimationInput& in, glm::vec2 v_loca
         const float own_len = glm::length(own);
         own = own_len > 1e-4f ? own / own_len : fwd;
         const glm::vec3 knee = glm::mix(own, fwd, straight);
-        fit_limb(up, lo, ft, target[side], &knee);
+        fit_limb(up, lo, ft, target[side], &knee, false, tuning.leg_soft);
         if (std::abs(slope[side]) + std::abs(roll[side]) > 1e-3f) {      // the sole follows the slope
             rotate_in_model(ft, rot_x(slope[side] * w) * glm::angleAxis(roll[side] * w, glm::vec3(0.0f, 0.0f, 1.0f)));
             rt.local_to_model(*ctx_, pose_, model_, ft);

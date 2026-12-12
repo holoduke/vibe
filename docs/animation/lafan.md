@@ -167,7 +167,145 @@ per case three moments, side and front, the capture's frame of the clip playing 
 
 Open: on a straight walk or run the matcher jumps every step to the mirrored copy of the same step (1.8 - 2.8 switches a
 second, each a mirror flip; the shipped set 1.2 at a walk, no flips) - LaFAN's walks curve, few straight strides match a
-long straight path. Each switch is inertialised; not changed here.
+long straight path. Each switch is inertialised; not changed here. (Followed up in "Motion" below.)
+
+## Motion (2026-12-12, agent "gait2")
+
+The owner, playing d17a7e77 (with c23fe74c): "still wonkey" - the stills stand upright, the trouble is in the motion. Not
+looked at in the game: measured offline with THE MOTION HARNESS (`src/anim/gait_harness.{h,cpp}`, `vibe_animgait motion
+<asset> [--out=<prefix>] [--strafe] [--pace] [--nopush] [--tune.<x>=<v>] [scenario ...]`): the player's capsule at the
+game's 120 Hz (`game::update_player`), tps.cpp's body frame (the body springs after the aim, or after its travel), the
+real CharacterAnimator at 60 Hz, scripted keys - its own scenarios and the animation lab's flat ones (`lab_*`,
+game/animlab_script.h; not the ramps and stairs, which need the lab's floor). Measured with `src/anim/gait_meter.h`: the
+lab's numbers (`gait_metrics.h`, fed as animlab.cpp feeds them: planted slide cm/s, hips rms / peak to peak, switches and
+mirror flips a second, position pop cm) plus a TURN pop (the largest change of a joint's per-frame rotation, degrees: it
+sees a knee snapping about a still foot) and the carrying knee's mean bend (the upright posture must not be given away).
+`VIBE_GAIT_TRACE=<scenario>` prints every frame (clip, switch, locks, the held foot's lag, each leg's extension).
+`--out=<prefix>` draws 12 frames of the scenario's worst second (the most switches), side view over top view; a red bar is
+a frame with a switch, a black dot a mirrored one. Asset: this machine's LaFAN1 cook v2 (the game's), unless said.
+
+| scenario (LaFAN cook v2) | before d17a7e77: slide cm/s (worst) | hips p2p cm | switches / flips a s | pop cm | turn pop deg | knee deg | after | | | | | |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| walk 1.8 | 1.2 (25) | 2.0 | 0.67 / 0.33 | 7.7 | 18.8 | 16.3 | 1.3 (17) | 2.0 | 0.50 / 0.33 | 6.5 | 11.5 | 18.6 |
+| run 4.0 | 0.0 | 2.0 | 2.50 / 2.50 | 7.1 | 18.0 | 32.9 | 0.0 | 2.0 | 2.50 / 2.50 | 5.6 | 10.1 | 33.8 |
+| sprint 6.8 | 0.0 | 3.3 | 3.75 / 1.25 | 13.3 | 29.9 | 45.6 | 0.0 | 3.3 | 3.75 / 1.25 | 12.1 | 22.9 | 46.2 |
+| start + stop (walk) | 1.4 (132) | 2.2 | 1.50 / 0.33 | 11.0 | 25.9 | 14.3 | 0.8 (78) | 4.0 | 1.33 / 0.50 | 8.7 | 11.7 | 18.6 |
+| start + stop (run) | 0.7 (47) | 2.1 | 2.20 / 1.60 | 13.9 | 21.6 | 22.1 | 0.7 (47) | 2.1 | 2.20 / 1.60 | 13.9 | 16.7 | 24.9 |
+| 90 deg turn walking | 1.6 (30) | 6.9 | 2.75 / 1.00 | 8.3 | 20.6 | 18.8 | 1.1 (16) | 5.7 | 2.00 / 0.75 | 7.0 | 12.8 | 21.8 |
+| 180 deg turn walking | 0.7 (25) | 5.0 | 3.25 / 2.25 | 13.1 | 27.3 | 21.0 | 4.9 (239) | 6.7 | 2.00 / 0.25 | 9.1 | 25.4 | 20.8 |
+| strafe walk L/R | 1.1 (206) | 2.6 | 2.83 / 0.17 | 8.6 | 20.6 | 38.6 | 2.6 (437) | 6.5 | 1.33 / 0.67 | 9.4 | 17.5 | 20.1 |
+| strafe run L/R (keys) | 19.4 (529) | 15.8 | 3.17 / 2.67 | 18.2 | 32.5 | 39.7 | 8.8 (432) | 4.4 | 3.17 / 2.50 | 15.3 | 23.4 | 31.7 |
+| aimed walk fwd / back | 3.5 (602) | 6.5 | 0.83 / 0.17 | 12.8 | 22.9 | 21.9 | 2.2 (340) | 3.9 | 0.50 / 0.33 | 9.1 | 18.8 | 24.1 |
+| 8 deg slope | 2.3 (14) | 2.0 | 0.67 / 0.33 | 6.9 | 16.6 | 19.4 | 2.2 (12) | 2.0 | 0.50 / 0.33 | 4.3 | 10.3 | 20.7 |
+| lab_start_stop | 1.3 (100) | 4.4 | 2.47 / 1.07 | 13.9 | 29.8 | 21.8 | 1.8 (136) | 3.8 | 2.47 / 1.13 | 13.9 | 22.5 | 23.3 |
+| lab_turn90 (run) | 16.2 (452) | 9.4 | 3.59 / 2.56 | 19.0 | 39.4 | 33.5 | 2.2 (209) | 7.4 | 4.00 / 2.77 | 18.0 | 28.5 | 32.9 |
+| lab_turn180 (run) | 0.2 (11) | 7.5 | 3.29 / 1.84 | 20.2 | 30.3 | 33.8 | 3.2 (318) | 4.8 | 3.95 / 2.11 | 21.1 | 24.0 | 34.5 |
+| lab_strafe (run) | 22.7 (892) | 25.3 | 3.10 / 2.40 | 25.5 | 43.8 | 36.2 | 3.2 (344) | 6.5 | 3.20 / 2.30 | 15.1 | 23.4 | 30.7 |
+| lab_backpedal | 1.8 (83) | 6.0 | 2.43 / 1.43 | 9.3 | 26.0 | 31.6 | 0.9 (17) | 2.0 | 1.86 / 1.43 | 9.5 | 17.5 | 24.7 |
+| lab_aim_walk | 5.0 (422) | 6.4 | 2.00 / 0.82 | 11.9 | 23.9 | 30.5 | 2.9 (499) | 4.2 | 1.82 / 0.45 | 17.3 | 28.3 | 31.2 |
+
+On main's new backbone (9e489dd8: the clean `loco_*` walks / runs / back-walks, LaFAN1 as costed filler; this machine's
+cook v3), the same harness, before (d17a7e77's behaviour: `--strafe --nopush --tune.leg_soft=0`) -> after:
+
+| scenario | slide cm/s | hips p2p cm | switches / flips a s | pop cm | turn pop deg |
+|---|---:|---:|---:|---:|---:|
+| walk 1.8 | 1.1 -> 1.6 | 3.4 -> 2.8 | 0.67 / 0.17 -> 0.67 / 0.17 | 9.6 -> 7.1 | 23.8 -> 13.4 |
+| run 4.0 | 0.2 -> 0.2 | 3.5 -> 3.5 | 1.25 / 0.75 -> same | 9.1 -> 7.8 | 17.9 -> 15.5 |
+| walk start + stop | 0.6 -> 0.4 | 4.4 -> 2.0 | 1.83 / 1.50 -> 2.00 / 1.50 | 5.8 -> 6.3 | 14.0 -> 12.0 |
+| 90 deg turn walking | 0.3 -> 0.6 | 5.6 -> 9.0 | 2.75 / 1.50 -> 2.75 / 1.00 | 8.4 -> 7.1 | 21.0 -> 13.4 |
+| strafe run (keys) | 17.1 -> 9.4 | 16.6 -> 5.9 | 1.83 / 1.00 -> 1.83 / 0.83 | 16.0 -> 15.1 | 22.9 -> 23.2 |
+| aimed walk fwd / back | 0.5 -> 1.3 | 3.8 -> 3.5 | 0.83 / 0.00 -> 1.50 / 1.00 | 11.8 -> 11.3 | 23.8 -> 32.5 |
+| slope | 1.9 -> 2.3 | 3.4 -> 2.8 | same | 9.0 -> 4.8 | 22.2 -> 11.7 |
+| lab_strafe | 7.1 -> 2.0 | 6.3 -> 5.8 | 1.80 / 0.90 -> 2.10 / 0.90 | 21.4 -> 18.4 | 53.9 -> 25.3 |
+| lab_aim_walk | 6.9 -> 1.6 | 4.8 -> 3.1 | 1.91 / 0.36 -> 2.09 / 0.82 | 10.0 -> 17.3 | 21.7 -> 28.3 |
+| lab_turn90 (run) | 0.1 -> 1.8 | 6.7 -> 6.0 | 2.77 / 1.23 -> 2.87 / 1.13 | 19.4 -> 24.9 | 31.6 -> 29.4 |
+| lab_turn180 (run) | 4.2 -> 4.4 | 11.1 -> 3.7 | 2.63 / 1.18 -> 2.63 / 1.97 | 12.4 -> 20.2 | 22.9 -> 34.6 |
+| lab_backpedal | 1.4 -> 2.9 | 4.2 -> 5.2 | 2.29 / 1.43 -> 1.57 / 1.00 | 8.7 -> 7.8 | 25.6 -> 18.7 |
+
+The aimed back-walk's flips (`loco_back_masculinity_001`, `VIBE_GAIT_TRACE=aim_walk`): the clip ends 0.5 s after where the
+search enters it, so every 0.4 s the end forces a jump - to the same step mirrored (4.77 s, then 5.30 -> 4.77 again): a
+one-step loop, as LaFAN1's short run piece above. Forced by the end of the clip, not chosen: a longer or loop-closed
+back-walk in the backbone is the cure.
+
+IN THE GAME (the animation lab, `tools/anim/animlab.sh <shot> all BUILD=<name>`, two runs; build/trshot/gait2_lab_round1/
+on 109e5641's data, gait2_lab_round2/ on 9e489dd8's): slide cm/s, hips p2p cm, switches / flips a s, pop cm -
+
+| scenario | main d17a7e77 (animlab.md) | gait2 on 109e5641 | gait2 on 9e489dd8 |
+|---|---|---|---|
+| walk | 0.6, 3.1, 2.34 / 2.01, 7.6 | 0.7, 3.0, 2.34 / 2.17, 6.2 | 0.6, 3.9, 1.50 / 1.00, 7.5 |
+| run | 0.8, 2.1, 3.01 / 2.67, 13.1 | 0.5, 2.3, 3.01 / 2.84, 13.9 | 1.8, 3.3, 1.67 / 1.00, 18.5 |
+| strafe | **39.4, 30.8**, 3.31 / 2.20, 21.3 | **1.4, 7.2**, 3.51 / 2.90, 12.9 | **7.6, 8.0**, 2.90 / 1.90, 14.9 (main 9e489dd8: 46) |
+| turn90 | 1.0, 6.5, 3.70 / 2.16, 15.5 | 7.7, 5.7, 4.11 / 1.95, 18.5 | 1.1, 4.4, 2.98 / 1.54, 18.4 |
+| turn180 | 2.3, 8.1, 3.69 / 2.24, 18.0 | 6.4, 5.0, 4.09 / 2.51, 19.6 | **20.7 (one frame 11.5 m/s)**, 5.2, 3.16 / 1.71, 18.5 |
+| backpedal | 1.2, 5.2, 1.58 / 0.86, 15.7 | 1.9, 4.8, 2.43 / 1.86, 9.7 | **14.4**, 5.3, 2.58 / 2.00, 7.9 |
+| aim_walk | 5.1, 6.5, 2.55 / 0.73, 9.9 | 6.6, 5.8, 2.36 / 0.82, 17.6 | 3.5, 4.1, 2.82 / 1.55, 16.9 (main 9e489dd8: 2.82 / 1.36) |
+| ramp10 | 2.0, 6.2, 2.93 / 2.74, 15.8 | 9.0, 5.1, 2.93 / 2.56, 14.8 | 7.7, 5.9, 1.95 / 0.98, 14.6 (main 9e489dd8: 11.3) |
+| ramp20 | 12.2, 11.1, 3.02 / 2.55, 19.9 | 6.2, 6.3, 3.02 / 2.62, 14.1 | 22.3, 6.8, 2.62 / 1.74, 27.2 |
+| stairs | 2.7, 8.8, 3.09 / 2.42, 18.4 | 16.2, 7.1, 3.03 / 2.36, 14.1 | 10.7, 8.8, 2.25 / 1.24, 18.4 |
+
+Running sideways is fixed in the game too (the body runs where it goes). Worse in the game and not in the offline harness:
+the run's turn about (one frame at 11.5 m/s - a foot let go far from its place) and the back-pedal (not aiming, S now
+turns the body about and runs toward the camera: the turn's first steps slide), the ramps and stairs (not in the harness).
+Not dug into: two runs were all this round had.
+
+MotionBricks: 0 % of the frames in every scenario before and after (the selective policy gives plain locomotion, flat or
+on an 8-degree slope, to the matcher - `mbricks_policy.h`; only the lab's 20-degree ramp and stairs reach it).
+
+What was found, in plain words, and what was done:
+
+1. **The legs' IK stopped dead at full length, and the held foot drove it there at every step** (the knee snap). The foot
+   lock holds the ankle where it was set down until the capture says the foot is up - but the capture's ankle rolls
+   forward over the toes for the last 0.1 s of that (the push-off), so the held foot fell up to 15 cm behind the pose's,
+   the leg was pulled to the IK's stop (0.998 of its length, straight) for the whole stance, and when the hold let go the
+   knee caught up with the capture's bend in a frame or two: 17 - 19 degrees in one frame at every step of a walk, 30 at a
+   sprint. Since c23fe74c straightened the knees by 8 degrees there was no slack left for it. Now the IK is SOFT over the
+   last 2 % of the leg (`AnimTuning::leg_soft` 0.02, `fit_limb(..., soft)`): turn pops about halved (walk 18.8 -> 11.6,
+   run 18 -> 10, slope 16.6 -> 10.3), slide unchanged, the carrying knee 2 degrees more bent (16.3 -> 18.4 at the walk; 0.03
+   halves the pops further but costs 4). Tried and dropped: letting the hold go as the heel rises (no gain - the
+   capture's ankle hardly rises before the flag goes), capping the held foot's lag at 4 - 7 cm (slide 1.2 -> 6 cm/s).
+2. **The prediction did not match the controller at slow paces.** game/player.cpp pushes a wish under stop_speed (2.5 m/s:
+   the 1.8 m/s walk, every aimed walk) as hard as stop_speed would; trajectory.cpp did not, so an aimed walk's start was
+   predicted three times slower than it ran and the search chased it. Now the same push (`TrajectoryInput::slow_push`):
+   aimed walk switches 0.83 -> 0.50 a second, hips 6.5 -> 3.9 cm, slide 3.8 -> 2.2.
+3. **Facing the view, plain walking was a strafe** (`third_person_strafe` on by default since it came): the body always
+   faced the crosshair, so walking anywhere but ahead played sideways and backward captures warped up to 83 degrees, and
+   the mouse's jitter went into the hips and the predicted turn. Now the body TURNS TO ITS TRAVEL unless the right mouse
+   is held or a shot was fired in the last 1.5 s (tps.cpp; `third_person_strafe` off by default - settings version 4
+   drops the old saved value once; on in the menu: as before). The prediction turns the facing toward the predicted travel
+   by tps.cpp's own spring and the wish with the view's (smoothed) turn, not the body's (`CharacterAnimationInput::
+   face_travel`, `view_yaw_rate`). Running sideways (the lab's strafe): slide 22.7 -> 3.2 cm/s, hips 25 -> 6.5 cm peak to
+   peak, pop 25.5 -> 15.1 cm; a quarter turn at a run 16.2 -> 2.2 cm/s.
+4. **The human pace and soft sync** (`src/anim/pace_sync.h`; the request follows the keys by a spring - 0.40 s to the full
+   pace, 0.35 s to a stop, turned at most 7 rad/s - and the drawn root follows the capsule at 30 % of its speed, never more
+   than 15 cm away): built, wired into player_body.cpp behind the setting `tps_pace` (+ `tps_pace_start / _stop / _turn`),
+   and measured WORSE on this database: the walking strafe slid 2.6 -> 18 cm/s and popped 9 -> 26 cm, the aimed walk 2.2 ->
+   11 cm/s, the walking turn about 4.9 -> 9.7, the lab's turn about popped 21 -> 28 cm (`--pace`; the request alone,
+   `--pace --nosync`, and faster springs were no better). LaFAN1 has no start, stop or turn takes tagged as such, so a
+   slower request finds no better clip, and the root's offset makes the warps work harder. OFF by default; worth a new
+   try on a database with real starts and stops.
+5. **Mirror flips at the run are the data**: `lafan_run2_s1_p11` is one stride long; at its end the matcher must jump, and
+   the best continuation is the same stride mirrored - a one-stride mirrored loop, 2.5 jumps a second, each inertialised.
+   A mirror penalty in the search (`keep` lowered for a mirrored best, tried at 0.6 and 0.4) changed nothing, because the
+   jumps are forced by the end of the piece, not chosen; removed again. The sprint's 3.75 jumps a second are the same
+   (two generated `hy_sprint` pieces). Longer straight pieces in the cook are the cure (not done here).
+6. **Foot-lock heuristics** (step 5 of the request): without the pivot hold (`pivot_break` 0) the lab's run turn-about
+   slides 3.2 -> 5.0 cm/s; without recovery steps the lab's strafe slides 3.2 -> 14.4; without the warp-rate release
+   (`lock_max_warp_rate` 100) strafes slide less (3.2 -> 0.8) but the run turn-about more (3.2 -> 6.1); without touchdown
+   little changes. None is clearly dead weight: all kept.
+
+On the SHIPPED set (soldier.qanim, the fallback without LaFAN - what CI's tests load) the same changes: running sideways
+45 -> 0 cm/s, the lab's strafe 10 -> 3.4, the turn about at a run 6.2 -> 1.9, the slope's and the sprint's turn pops
+33 -> 25 and 32 -> 25; the walk picks another clip once the prediction has the slow-pace push (turn pop 13 -> 25 degrees,
+the knee 29 -> 15 - that clip stands straighter), and the walking turn about pivots on a planted foot (17 cm/s, open).
+
+Pictures (12 frames over the worst second, side over top): `build/trshot/gait2_before_<scenario>.png` (d17a7e77's
+behaviour: `--strafe --nopush --tune.leg_soft=0`) and `gait2_after_<scenario>.png`. Tests `[gait]` (tests/anim/test_gait.cpp):
+the pace spring and soft sync's own bounds, the prediction's pace / facing / push, and on the shipped set: no MotionBricks
+on plain ground, guards on pops and slide in every scenario, running sideways not sidestepping, soft legs taking the snap
+out without bending the knees.
+
+Open: the walking turn about (the travel reverses under a planted foot: no turn takes to match); the run's and sprint's
+one-stride pieces (above); the lab's 20-degree ramp and stairs are not in the offline harness (they need the lab's floor).
 
 ## For the other animation work
 
