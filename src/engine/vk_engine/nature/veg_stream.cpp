@@ -52,7 +52,7 @@ constexpr float kCell      = 128.0f;
 // THE NEAR GROUND's window (wv_nf_poll): kNfSide x kNfSide m at 1 m round the camera beyond the home tile. 1024 since
 // 2026-12-11 (512 before: the grass out there ended 200 - 245 m from the window's middle - the owner, "grass must be
 // rendered further away"). Every reader has the same number: tuft_place.comp, grass_raymarch.frag,
-// terrain_rm_heightfield.glsl, water_solver.comp (kNfSide there) - KEEP IN STEP.
+// terrain_rm_heightfield.glsl, water_solver.comp (kNfSide there), ground_paste.glsl (kGpNfSide) - KEEP IN STEP.
 constexpr int   kNfSide    = 1024;
 constexpr float kNfHalf    = 0.5f * float(kNfSide);
 constexpr float kHomeHalf  = 1000.0f;    // the home tile's own planting reaches this far

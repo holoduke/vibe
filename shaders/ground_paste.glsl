@@ -10,7 +10,7 @@
 //
 // The ground's height: the home tile's height map (the surface the terrain is drawn from, less
 // its close relief - which is why the near zone is 22 cm and not the reference's 10), beyond it
-// the ground baked round the camera for the world's grass (veg_stream.cpp wv_nf_poll; 512 m at
+// the ground baked round the camera for the world's grass (veg_stream.cpp wv_nf_poll; 1024 m at
 // 1 m - grass_raymarch.frag nf_*: keep in step), else the caller's own ground line. The
 // ground's MATERIAL there: the baked ground texture (terrain_bake.cpp; its colour, its
 // material height, its normal - the same pictures the terrain is lit from, so the soil on the
@@ -65,8 +65,10 @@ GpGround gp_ground(vec3 wp, float fallback_above) {
         vec3 na = texelFetch(u_normal[22], ivec2(0, 0), 0).rgb * 255.0, nb = texelFetch(u_normal[22], ivec2(1, 0), 0).rgb * 255.0;
         vec2 org = (vec2(na.r * 65536.0 + na.g * 256.0 + na.b, nb.r * 65536.0 + nb.g * 256.0 + nb.b) - 8388608.0) * 64.0;
         vec2 l = wp.xz - org;
-        if (all(greaterThan(l, vec2(4.0))) && all(lessThan(l, vec2(507.0)))) {
-            #define GP_NF(q) (dot(textureLod(u_normal[22], ((q) + 0.5) / 512.0, 0.0).rgb, vec3(255.0, 255.0 / 256.0, 255.0 / 65536.0)) - 64.0)
+        const float kGpNfSide = 1024.0;      // the window's side (m): veg_stream.cpp kNfSide - keep in step (2026-12-12: was still 512 here after the window
+        // grew to 1024 m on 2026-12-11 - every mesh's paste beyond the home tile read the ground of a point twice as far from the window's corner)
+        if (all(greaterThan(l, vec2(4.0))) && all(lessThan(l, vec2(kGpNfSide - 5.0)))) {
+            #define GP_NF(q) (dot(textureLod(u_normal[22], ((q) + 0.5) / kGpNfSide, 0.0).rgb, vec3(255.0, 255.0 / 256.0, 255.0 / 65536.0)) - 64.0)
             g.above = wp.y - GP_NF(l);
             if (g.above < 2.5) {
                 float hx = GP_NF(l + vec2(1.5, 0.0)) - GP_NF(l - vec2(1.5, 0.0)), hz = GP_NF(l + vec2(0.0, 1.5)) - GP_NF(l - vec2(0.0, 1.5));
