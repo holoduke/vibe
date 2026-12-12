@@ -671,6 +671,7 @@ add_library(vibe_engine STATIC
     src/engine/vk_engine/player/mbricks_player.cpp
     src/engine/vk_engine/player/lafan_prep.cpp
     src/engine/vk_engine/player/seat_body.cpp
+    src/engine/vk_engine/player/animlab.cpp
     src/engine/vk_engine/nature/vegetation.cpp
     src/engine/vk_engine/nature/veg_impostor.cpp
     src/engine/vk_engine/render/clutter_shadow.cpp

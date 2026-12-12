@@ -827,6 +827,7 @@ void VulkanEngine::update_player_body(float dt) {
 
     body_fire_offset_ = net::held_offset_scaled(body_animator_->weapon_fire_offset());
     tps_after_pose(eye, yaw + tps_aim_yaw, pitch);        // (third person: the body is drawn whole, as another player's; its view frame turned with the aim - tps.cpp)
+    animlab_after_pose();                                // (the animation lab's gait numbers: player/animlab.cpp)
     if (static const bool kLogGrip = std::getenv("VIBE_LOG_GRIP") != nullptr; kLogGrip && frame_number_ % 250 == 0) grip_log();      // VIBE_LOG_GRIP=1: the held hands' fingers (as the animator made them and as drawn) and the held weapon's bore against the crosshair's point, every 250 frames
 
     // Test hooks: VIBE_BODY_FRONT=<m> stands the body that far in front of the camera (turned

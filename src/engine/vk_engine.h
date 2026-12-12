@@ -1475,6 +1475,13 @@ private:
     float anim_ground_height(float x, float z, float feet_y) const;   // what a foot at (x, z) stands on
     void apply_anim_tuning(anim::AnimTuning& t) const; // VIBE_ANIM_TUNE
     void anim_debug_overlay();                         // VIBE_ANIM_DEBUG=1 / the menu: chosen clip, costs, contacts, IK targets
+    // The animation lab (--animlab / VIBE_ANIMLAB; player/animlab.cpp, docs/animation/animlab.md): its floor, the script's
+    // input and keys, the gait numbers after the pose, its cameras, its overlay. All do nothing outside the lab.
+    void animlab_build_world();
+    void animlab_input(InputFrame& in);
+    void animlab_after_pose();
+    bool animlab_view(glm::vec3 body, glm::vec3& eye, glm::mat4& view);
+    void animlab_overlay();
     bool anim_debug_ = false;
     game::PlayerInput last_pin_{};                     // the movement keys of the last tick (what the player wants)
     uint32_t  body_hit_seq_ = 0;                       // hits the local player took (his own body flinches)

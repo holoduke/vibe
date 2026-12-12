@@ -804,7 +804,7 @@ void VulkanEngine::save_settings() const {
     static const bool test_run = [this] {
         for (const char* e : { "VIBE_TEST_HOLD", "VIBE_TEST_MOVE", "VIBE_TEST_WALK", "VIBE_TEST_FLIGHT", "VIBE_TEST_GROUND", "VIBE_TEST_PAN", "VIBE_TEST_SHOOTDOWN",
                                "VIBE_TEST_BOOM", "VIBE_TEST_BLAST", "VIBE_TEST_FIRE", "VIBE_TEST_CHUTE", "VIBE_TEST_SAM",
-                               "VIBE_TEST_CRAWL", "VIBE_TEST_FLARE", "VIBE_TEST_STRIKE", "VIBE_TEST_ROCKS", "VIBE_TEST_AAFIRE", "VIBE_TEST_ZONE", "VIBE_TEST_EDIT", "VIBE_TEST_MENU", "VIBE_TEST_FLASHLIGHT" })
+                               "VIBE_TEST_CRAWL", "VIBE_TEST_FLARE", "VIBE_TEST_STRIKE", "VIBE_TEST_ROCKS", "VIBE_TEST_AAFIRE", "VIBE_TEST_ZONE", "VIBE_TEST_EDIT", "VIBE_TEST_MENU", "VIBE_TEST_FLASHLIGHT", "VIBE_ANIMLAB" })
             if (std::getenv(e)) return true;
         return opts_.max_frames > 0 || !opts_.screenshot_path.empty() ||
                opts_.autodemo_seconds > 0.0f || opts_.scene != 0;

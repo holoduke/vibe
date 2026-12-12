@@ -839,6 +839,7 @@ void VulkanEngine::init_world() {
             m.bmin.y += hp.plateau_height;
             m.bmax.y += hp.plateau_height;
         } WTM();
+        animlab_build_world();                  // (the animation lab's floor, with --animlab only: player/animlab.cpp)
         // The castle's own lamp posts (gate and keep door).
         for (size_t i = 0; i < world_.lamp_spots.size(); ++i) {
             const auto& ls = world_.lamp_spots[i];

@@ -86,6 +86,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include "engine/vk_engine/player/animlab.h"
 #include <future>
 #include <sstream>
 #include <string>
@@ -997,6 +998,7 @@ void VulkanEngine::init_jeep() {
 }
 
 VulkanEngine::JeepState* VulkanEngine::jeep_load(const std::string& dir, const std::string& json, const glm::vec3* paint) {
+    if (animlab_active() && !(dir == "assets/jeep" && json == "jeep.json" && !paint)) return nullptr;      // (the animation lab: only the player's own jeep - 4 s of the start - player/animlab.h)
     auto jtm_ = [t_prev = std::chrono::steady_clock::now()](int line) mutable {
         static const bool li = std::getenv("VIBE_LOG_INIT") != nullptr;
         const auto now = std::chrono::steady_clock::now();

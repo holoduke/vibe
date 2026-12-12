@@ -1,6 +1,7 @@
 #include "engine/crash_handler.h"
 #include "engine/log.h"
 #include "engine/vk_engine.h"
+#include "engine/vk_engine/player/animlab.h"
 #include "game/mesh_pack.h"
 
 #include <cstdio>
@@ -51,6 +52,10 @@ bool parse_args(int argc, char** argv, Args& out) {
         } else if (a == "--deferred") {
             const char* v = next("--deferred"); if (!v) return false;
             out.opts.deferred = std::atoi(v);
+        } else if (a == "--animlab") {
+            // --animlab [<scenario>,...|all]: the animation lab (docs/animation/animlab.md); with names, those scenarios run
+            const char* v = (i + 1 < argc && argv[i + 1][0] != '-') ? argv[++i] : "1";
+            _putenv_s("VIBE_ANIMLAB", v);
         } else if (a == "--help" || a == "-h") {
             std::printf("usage: vibe [options]\n"
                         "  --frames N            Run N frames then exit (-1 = forever)\n"
@@ -58,7 +63,8 @@ bool parse_args(int argc, char** argv, Args& out) {
                         "  --screenshot-after N  Wait N frames before capturing (default 5)\n"
                         "  --log PATH            Log file path (default vibe.log)\n"
                         "  --autodemo SECS       Synthesise walk+fire input for SECS, then exit\n"
-                        "  --scene N             Teleport to deferred-renderer reference scene 1..7\n");
+                        "  --scene N             Teleport to deferred-renderer reference scene 1..7\n"
+                        "  --animlab [NAMES]     The animation lab; NAMES: scenarios to run (all, walk,run,...)\n");
             std::exit(0);
         } else {
             std::fprintf(stderr, "unknown arg: %s\n", a.c_str());
@@ -73,6 +79,7 @@ bool parse_args(int argc, char** argv, Args& out) {
 int main(int argc, char** argv) {
     Args args{};
     if (!parse_args(argc, argv, args)) return 2;
+    if (std::getenv("VIBE_ANIMLAB")) vibe::animlab_preset_env();      // VIBE_ANIMLAB=1 | all | <scenario>,...: start in the animation lab (as --animlab; docs/animation/animlab.md), with names running those scenarios
 
     vibe::log::open(args.log_path);
     vibe::game::meshcook::set_report([](const char* line) { vibe::log::errorf("[mesh] %s", line); });      // (a model with a part missing: game/mesh_pack.h)

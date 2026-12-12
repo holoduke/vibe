@@ -1,7 +1,8 @@
 # Character animation — working with it
 
 How the system is used, fed, tuned and debugged. Design and findings are in `architecture.md`,
-measurements in `performance.md`.
+measurements in `performance.md`. To look at and measure the player's gait in the real game, quickly: the
+animation lab, `vibe.exe --animlab` (`animlab.md`).
 
 ## The shape of it
 

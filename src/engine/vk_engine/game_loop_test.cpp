@@ -3,6 +3,7 @@
 // for captures, and the --scene teleport. run() calls loop_test_input first in a loop turn
 // (game_loop.cpp has the rest: keys, weapons, simulation, upkeep).
 #include "engine/vk_engine/internal.h"
+#include "engine/vk_engine/player/animlab.h"   // (animlab_active: the lab moves the player itself)
 #include "engine/globe.h"
 #include "engine/terrain.h"
 #include "engine/highway.h"
@@ -108,6 +109,7 @@ void VulkanEngine::loop_test_input(InputFrame& in, float frame_dt, bool autodemo
         }
         resi_test_walk(in);                // (residential.cpp: VIBE_TEST_RESI_WALK walks the player through Shoreside's houses)
         npc_test_input(in);                // (npc_world.cpp: VIBE_TEST_NPC_SHOOT aims at somebody of the NPC world and fires)
+        animlab_input(in);                 // (player/animlab.cpp: the animation lab's keys and its scripted scenarios)
         // VIBE_TEST_MOVE=1: real movement keys on a 9 s loop (forward with a jump, sprint,
         // strafe, back, a turning arc) - an unattended player for watching animation and
         // netcode from a second instance.
@@ -309,7 +311,7 @@ void VulkanEngine::loop_test_input(InputFrame& in, float frame_dt, bool autodemo
         // VIBE_TEST_HOLD=1: pin the camera at the restored settings
         // pose (no gravity) for aerial / overview captures.
         // (not with VIBE_TEST_STEP_OUT: that hook puts the player on the road, and the hold put him back the same frame)
-        static const bool test_hold = std::getenv("VIBE_TEST_HOLD") != nullptr && std::getenv("VIBE_TEST_STEP_OUT") == nullptr && std::getenv("VIBE_TEST_MBRICKS2") == nullptr && std::getenv("VIBE_NAV_TOUR") == nullptr && std::getenv("VIBE_TEST_CARRY") == nullptr && std::getenv("VIBE_TEST_FLY") == nullptr && std::getenv("VIBE_TEST_RACE") == nullptr && std::getenv("VIBE_AIR_CHASE") == nullptr;      // VIBE_TEST_RACE=run|quick|results|wreck|armed: a race at the dirt track run by hooks (places/race_game.cpp); the camera's hold is off with it (and off with VIBE_AIR_CHASE: spacejets.cpp moves the eye)
+        static const bool test_hold = std::getenv("VIBE_TEST_HOLD") != nullptr && std::getenv("VIBE_TEST_STEP_OUT") == nullptr && std::getenv("VIBE_TEST_MBRICKS2") == nullptr && std::getenv("VIBE_NAV_TOUR") == nullptr && std::getenv("VIBE_TEST_CARRY") == nullptr && std::getenv("VIBE_TEST_FLY") == nullptr && std::getenv("VIBE_TEST_RACE") == nullptr && std::getenv("VIBE_AIR_CHASE") == nullptr && !animlab_active();      // VIBE_TEST_RACE=run|quick|results|wreck|armed: a race at the dirt track run by hooks (places/race_game.cpp); the camera's hold is off with it (and off with VIBE_AIR_CHASE: spacejets.cpp moves the eye)
         static bool hold_init = false;
         static glm::vec3 hold_pos{0.0f};
         // VIBE_TEST_BOOM=<metres>: ground explosion that far ahead of
