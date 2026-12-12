@@ -2,7 +2,13 @@
 #include "engine/junction_check.h"
 
 #include "engine/highway.h"
+#include "engine/paint.h"
+#include "engine/road_paint.h"
+#include "engine/ramp_taper.h"
+#include "engine/resource.h"
+#include "engine/road_signs.h"
 #include "engine/terrain.h"
+#include "engine/world_places.h"
 
 #include <algorithm>
 #include <cmath>
@@ -100,13 +106,23 @@ const char* kind_name(Kind k) {
 //   parent   the road met bends no tighter than 150 m (dirt 100) within 16 m of the meeting - the mouth's corners are laid
 //            square to a straight road; 0.4 of that for a lane; none on the race track's lines
 //   a merge (a ramp, or under 30 deg) is measured for its bends only: where it runs onto a road its surface is a sheet
+//   THE EXIT STANDARD (2026-12-12): a ramp's end that is a lane on a road's shoulder opens / closes over a TAPER
+//            (engine/ramp_taper.h: 50 m) and runs kMinLane m beside the road, taper included (a driver sees the lane
+//            begin and has its length to slow down or to find a gap); an arm that leaves a through road - a side
+//            road, a dirt road, a lane, a model's mouth - is the way to a DESTINATION of home.signs (so the sign rules
+//            stand a direction board before it and a fingerpost at it)
+//            a ramp of the interchange is measured for its bends kRampArm m from its end (the lane and the bend that leads
+//            into it: 40 m as every merge), and the road its lane lies on bends no tighter than kLaneRoadR along the lane
+constexpr float kMinLane = 100.0f;
+constexpr float kRampArm = 120.0f;       // a ramp of the interchange is measured this far from its end (its lane, and the bend that leads into it)
+constexpr float kLaneRoadR = 150.0f;     // the road a slip lane lies on bends no tighter along the lane (the lane turns with it; a through road's own limit by a mouth)
 const Limits& limits(Kind k) {
-    static const Limits side { 40.0f, 60.0f, 25.0f, 12.0f, 0.12f, 0.6f, 0.015f, 0.015f, 0.045f, 150.0f };
-    static const Limits dirt { 30.0f, 60.0f, 15.0f,  8.0f, 0.15f, 0.8f, 0.015f, 0.02f,  0.05f, 100.0f };
-    static const Limits lane { 30.0f, 60.0f, 12.0f,  8.0f, 0.15f, 0.6f, 0.02f,  0.02f,  0.04f, 100.0f };
-    static const Limits ramp { 40.0f,  0.0f, 40.0f,  0.0f, 1e9f,  1e9f, 1e9f,   1e9f,   1e9f,  0.0f };
-    static const Limits end  { 15.0f,  0.0f, 12.0f,  4.0f, 0.12f, 0.6f, 0.012f, 0.015f, 0.03f, 0.0f };
-    static const Limits mouth{  0.0f, 60.0f,  0.0f,  0.0f, 1e9f, 1e9f, 1e9f,   1e9f,   1e9f,  150.0f };
+    static const Limits side { 40.0f, 60.0f, 25.0f, 12.0f, 0.12f, 0.6f, 0.015f, 0.015f, 0.045f, 0.0f, 150.0f };
+    static const Limits dirt { 30.0f, 60.0f, 15.0f,  8.0f, 0.15f, 0.8f, 0.015f, 0.02f,  0.05f, 0.0f, 100.0f };
+    static const Limits lane { 30.0f, 60.0f, 12.0f,  8.0f, 0.15f, 0.6f, 0.02f,  0.02f,  0.04f, 0.0f, 100.0f };
+    static const Limits ramp { 40.0f,  0.0f, 40.0f,  0.0f, 1e9f,  1e9f, 1e9f,   1e9f,   1e9f,  kMinLane, 0.0f };
+    static const Limits end  { 15.0f,  0.0f, 12.0f,  4.0f, 0.12f, 0.6f, 0.012f, 0.015f, 0.03f, 0.0f, 0.0f };
+    static const Limits mouth{  0.0f, 60.0f,  0.0f,  0.0f, 1e9f, 1e9f, 1e9f,   1e9f,   1e9f,  0.0f, 150.0f };
     switch (k) {
         case Kind::kSide: return side;
         case Kind::kDirt: return dirt;
@@ -121,8 +137,39 @@ const Limits& limits(Kind k) {
 const std::vector<Known>& known() {
     // (2026-12-11: the shopping centre's three arms - mall/main at the crossroads, mall/west at the coast road and at its
     //  gate - were listed here; their roads and the centre's model were changed together, the strict check covers them.)
-    static const std::vector<Known> k = {};
+    // (2026-12-12, agent "exits": the lane by which R3 - the flyover from the course's westbound side - joins the south
+    //  highway is 63 m, taper included. It ends 100 m before the crossroads of the shopping centre and the road works
+    //  depot (traffic lights, a stop line 20 m before the mouth): 40 m longer and it would end in that junction's
+    //  approach. Longer needs the flyover to come down further north - its deck and the ground under it.)
+    //  Where it comes down onto that lane its line has a kink: a 6.5 m bend 60 m from its end - highway.cpp
+    //  build_interchange `bend()`, a cubic whose two ends are pulled by the whole chord: its last metres swing in sharply.
+    //  The same flyover's last bend; a rounder one moves the deck's end.
+    //  R2 (the south highway northbound -> the course) lies beside the south highway where that road has a CORNER: 42
+    //  degrees in 16 m, 76 - 92 m from its start (highway.cpp build_south_highway: the square start meets the searched
+    //  way; the running mean begins after it). The fix is written and off: VIBE_SOUTH_BEND=1 (a 105 m bend; see there
+    //  for what it moves and how to turn it on).)
+    static const std::vector<Known> k = {
+        { "interchange/r3", true, "its merge lane ends 100 m before the crossroads' lights, and its last bend onto it is a kink (highway.cpp bend()); both need the flyover to land further north / rounder: the deck's and the ground's matter" },
+        { "interchange/r2", true, "the south highway has a corner 76 - 92 m from its start (42 deg in 16 m) and R2's lane lies beside it: VIBE_SOUTH_BEND=1 rounds it (highway.cpp build_south_highway) - off until the ground at the flyover is settled" },
+    };
     return k;
+}
+
+std::vector<glm::vec2> destinations() {
+    std::vector<glm::vec2> out;
+    const res::Blob f = res::read("asset:world/home.signs");
+    road_signs::Rules R;
+    if (!f.ok || !road_signs::parse(f.text(), R, nullptr)) return out;
+    for (const road_signs::DestRule& d : R.dests) {
+        if (d.has_turn) { out.push_back(d.turn); continue; }
+        if (d.has_at) { out.push_back(d.at); continue; }
+        const places::Place* p = places::home().find(d.place);
+        if (!p) continue;
+        if (p->has_at) out.push_back(glm::vec2(p->at.x, p->at.z));
+        else if (p->shape == places::Shape::Disc) out.push_back(glm::vec2(p->a.x, p->a.y));
+        else if (p->shape == places::Shape::Rect) out.push_back(glm::vec2(0.5f * (p->a.x + p->a.z), 0.5f * (p->a.y + p->a.w)));
+    }
+    return out;
 }
 
 std::vector<Arm> measure(float wl) {
@@ -130,6 +177,47 @@ std::vector<Arm> measure(float wl) {
     if (!highway::ready()) return out;
     const std::vector<std::string> ids = highway::road_ids();
     const std::vector<Junction>& jns = highway::junctions();
+    // the road each destination of the sign rules is reached by: the nearest to its point (as road_signs.h snaps it)
+    const std::vector<glm::vec2> dests = destinations();
+    std::vector<std::string> dest_road(dests.size());
+    for (size_t d = 0; d < dests.size(); ++d) {
+        float best = 1500.0f;
+        for (const std::string& id : ids) {
+            const std::vector<glm::vec3>* p = highway::road_points(id);
+            if (!p || p->size() < 2) continue;
+            const float dd = foot_on(*p, dests[d]).d;
+            if (dd < best) { best = dd; dest_road[d] = id; }
+        }
+    }
+
+    // the world's paint as today's network gives it (engine/road_paint.h -> home.paint): its SOLID lines - none may run
+    // across a side road's mouth (a ramp's edge line did, where the shopping centre's west road leaves the course
+    // through a slip lane)
+    std::vector<std::vector<glm::vec2>> solid;
+    {
+        paint::File pf;
+        const std::string text = roadnet::paint_text();
+        if (!text.empty() && paint::parse(text, pf, nullptr))
+            for (const paint::Item& it : pf.items) {
+                if ((it.kind != paint::Kind::kPolyline && it.kind != paint::Kind::kLine) || it.dash_on > 0.0f) continue;
+                solid.emplace_back();
+                for (const glm::vec3& p : it.pts) solid.back().push_back(glm::vec2(p.x, p.z));
+            }
+    }
+    auto solid_across = [&](const Junction& J) {
+        const glm::vec2 sd(-J.w.y, J.w.x);
+        for (const std::vector<glm::vec2>& L : solid)
+            for (size_t i = 0; i + 1 < L.size(); ++i) {
+                if (glm::distance(L[i], J.j) > 60.0f) continue;
+                const int m = (std::max)(1, int(glm::distance(L[i], L[i + 1]) / 0.5f));
+                for (int k = 0; k <= m; ++k) {
+                    const glm::vec2 d = glm::mix(L[i], L[i + 1], float(k) / float(m)) - J.j;
+                    const float u = glm::dot(d, J.w), v = glm::dot(d, sd);
+                    if (u > 0.5f && u < 13.0f && std::abs(v) < kPaved * J.k - 0.3f) return true;
+                }
+            }
+        return false;
+    };
 
     // the parent's tightest bend within 16 m of a point of it
     auto parent_radius = [&](const std::vector<glm::vec3>& L, float s) {
@@ -180,6 +268,7 @@ std::vector<Arm> measure(float wl) {
                 if (std::abs(glm::dot(A.dir(1.0f), f0.t)) > std::cos(30.0f / kDeg)) a.kind = Kind::kRamp;
             }
             Limits L = limits(a.kind);
+            if (ramp) L.arm_len = kRampArm;      // (a ramp of the interchange: its bends are looked at through the whole lane and the bend beyond it)
             const float len = (std::min)(L.arm_len, A.len() - 2.0f);
             if (len < 4.0f) continue;
             a.way = A.dir(1.0f);
@@ -262,6 +351,32 @@ std::vector<Arm> measure(float wl) {
                     }
                 }
             }
+            // ---- THE EXIT STANDARD: a slip lane's taper and length; a destination for an arm that leaves a through road
+            if (ramp && !parent.empty() && !highway::line_is_ramp(highway::road_line(parent))) {
+                std::vector<glm::vec2> rp, pp;
+                for (const glm::vec3& p : *pts) rp.push_back(glm::vec2(p.x, p.z));
+                for (const glm::vec3& p : *highway::road_points(parent)) pp.push_back(glm::vec2(p.x, p.z));
+                const ramp_taper::Road PR{ &pp, kPaved * pk, pk };
+                a.slip = pf.d + hw >= kPaved * pk + 1.0f;          // (else a lane OF that road: the two that become the south highway)
+                if (a.slip) {
+                    a.taper = ramp_taper::find_end(rp, e == 1, hw, { PR }).on;
+                    for (float t = 0.0f; t <= A.len(); t += 1.0f) { if (foot_on(*highway::road_points(parent), A.xz(t)).d - hw - kPaved * pk >= ramp_taper::kBeside) break; a.lane = t; }
+                    // (the road its lane lies on, along the lane: a lane turns with its road)
+                    {
+                        const std::vector<glm::vec3>& PP = *highway::road_points(parent);
+                        const Poly Q = make_poly(PP, false);
+                        const float s0 = foot_on(PP, A.xz(0.0f)).s, s1 = foot_on(PP, A.xz(a.lane)).s;
+                        for (float u = (std::min)(s0, s1); u <= (std::max)(s0, s1); u += 2.0f) {
+                            if (u - 8.0f < 0.0f || u + 8.0f > Q.len()) continue;
+                            a.lane_parent_r = (std::min)(a.lane_parent_r, radius3(Q.xz(u - 8.0f), Q.xz(u), Q.xz(u + 8.0f)));
+                        }
+                    }
+                }
+            }
+            if (!parent.empty() && a.at_start && a.kind != Kind::kRamp && !dests.empty() && parent.rfind("track/", 0) != 0) {
+                a.signed_for = 0;
+                for (const std::string& dr : dest_road) if (dr == id) a.signed_for = 1;
+            }
             // ---- the limits for this arm (by what it meets and what it is)
             if (!parent.empty() && pk < 0.9f) L.min_parent_r *= 0.4f;            // (a lane bends tighter: its mouths are laid to it)
             if (id.rfind("track/", 0) == 0 || parent.rfind("track/", 0) == 0) {  // (the race track's own lines: its pit lane and paddock road)
@@ -280,6 +395,7 @@ std::vector<Arm> measure(float wl) {
                 bool rec = false;
                 for (const Junction& J : jns) if (J.on && J.line == li && (J.kind == Junction::kSideMouth || J.kind == Junction::kDirtMouth || J.kind == Junction::kLane)) rec = true;
                 if (!rec) a.breaches.push_back("no junction record (the paving is the field's raw union of two roads)");
+                for (const Junction& J : jns) if (J.on && J.line == li && (J.kind == Junction::kSideMouth || J.kind == Junction::kDirtMouth || J.kind == Junction::kLane) && solid_across(J)) { a.solid_across = true; a.breaches.push_back("a solid line of home.paint runs across its mouth (a ramp's edge line: engine/road_paint.cpp breaks it there)"); }
             }
             breach(L.min_angle > 0.0f && a.angle < L.min_angle, "meets at %.0f deg (>= %.0f)", a.angle, L.min_angle);
             breach(a.r_min < L.min_radius, "bends at %.1f m radius (>= %.0f)", a.r_min, L.min_radius);
@@ -290,6 +406,10 @@ std::vector<Arm> measure(float wl) {
             breach(a.flip > L.max_flip, "cross fall flips by %.3f (<= %.3f)", a.flip, L.max_flip);
             breach(a.step > L.max_step, "edge step %.3f m (<= %.3f)", a.step, L.max_step);
             breach(a.parent_r < L.min_parent_r, "the road it meets bends at %.0f m (>= %.0f)", a.parent_r, L.min_parent_r);
+            if (a.slip && !a.taper) a.breaches.push_back("a slip lane that begins or ends square (no taper: engine/ramp_taper.h)");
+            breach(a.slip && a.lane < L.min_lane, "a slip lane %.0f m long, taper included (>= %.0f)", a.lane, L.min_lane);
+            breach(a.slip && a.lane_parent_r < kLaneRoadR, "the road its lane lies on bends at %.0f m along the lane (>= %.0f)", a.lane_parent_r, kLaneRoadR);
+            if (a.signed_for == 0) a.breaches.push_back("no destination of home.signs is reached by it (no direction board before it, no fingerpost at it)");
             for (const Known& kn : known()) if (kn.road == a.road && kn.at_start == a.at_start && !a.breaches.empty()) { a.known = kn.why; a.known_breaches.swap(a.breaches); }
             out.push_back(std::move(a));
         }
@@ -311,6 +431,11 @@ std::vector<Arm> measure(float wl) {
         char b[200];
         if (a.angle < L.min_angle) { std::snprintf(b, sizeof b, "meets at %.0f deg (>= %.0f)", double(a.angle), double(L.min_angle)); a.breaches.push_back(b); }
         if (a.parent_r < L.min_parent_r) { std::snprintf(b, sizeof b, "the road it meets bends at %.0f m (>= %.0f)", double(a.parent_r), double(L.min_parent_r)); a.breaches.push_back(b); }
+        if (!dests.empty()) {
+            a.signed_for = 0;
+            for (const glm::vec2& d : dests) if (glm::distance(d, J.j) < 80.0f) a.signed_for = 1;
+            if (a.signed_for == 0) a.breaches.push_back("no destination of home.signs within 80 m of it (no direction board before it, no fingerpost at it)");
+        }
         out.push_back(std::move(a));
     }
     return out;
@@ -322,6 +447,8 @@ std::string describe(const Arm& a) {
                   kind_name(a.kind), a.road.c_str(), a.at_start ? "start" : "end", a.parent.empty() ? "(plot)" : a.parent.c_str(), double(a.at.x), double(a.at.y), double(a.way.x), double(a.way.y),
                   double(a.angle), double((std::min)(a.r_min, 99999.0f)), double(a.straight), double(a.dwidth), double(a.dwidth_abs), double(a.twist), double(a.flip), double(a.step), double((std::min)(a.parent_r, 99999.0f)), double(a.worst_at));
     std::string s = buf;
+    if (a.slip) { std::snprintf(buf, sizeof buf, "  slip lane %.0f m%s", double(a.lane), a.taper ? ", taper" : ", NO taper"); s += buf; }
+    if (a.signed_for >= 0) s += a.signed_for ? "  signed" : "  NOT signed";
     if (!a.breaches.empty()) {
         s += "\n      BAD:";
         for (const std::string& b : a.breaches) s += " " + b + ";";

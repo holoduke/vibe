@@ -6,7 +6,7 @@ reads (tests, measurements, opt-outs): `VIBE_X=1 build/vibe.exe`, or `VAR=val` a
 file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of them (search the name there).
 `tests/test_hooks.cpp` fails while this table and the code name different hooks.
 
-1210 hooks.
+1212 hooks.
 
 | Hook | Read in (`src/`) | What the code says | Told in `ARCHITECTURE.md` under |
 |---|---|---|---|
@@ -601,6 +601,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_NO_QUARRY` | `engine/vk_engine/npc_world.cpp`, `engine/vk_engine/places/quarry.cpp` |  | The sandstone quarry and its lorries (2026-12-01) |
 | `VIBE_NO_QUARRY_ROAD` | `engine/highway.cpp` |  | The sandstone quarry and its lorries (2026-12-01) |
 | `VIBE_NO_RAG_RAISE` | `engine/vk_engine/people/ragdoll.cpp` | up while it falls: nothing jumps. VIBE_NO_RAG_RAISE=1: as before. | Doors, asphalt on a mesh, feet on the drawn land (2026-12-04) |
+| `VIBE_NO_RAMP_TAPER` | `engine/vk_engine/places/bridges.cpp` | VIBE_NO_RAMP_TAPER=1: a slip lane's sheet begins and ends square at full width, as before 2026-12-12 (a before / after picture) | Exits and junctions: the standard, an inventory, what the bake now refuses (2026-12-12, agent "exits") |
 | `VIBE_NO_RAMP_WALLS` | `engine/vk_engine/places/bridges.cpp` | VIBE_NO_RAMP_WALLS=1: no retaining walls along the interchange's ramps (the bank the ground draws, to compare) | Visual tour fixes, third look: retaining walls at the interchange, the snow's flecks (2026-12-11, agent "terr3") |
 | `VIBE_NO_RAPID_LEDGES` | `engine/vk_engine/nature/rock_formations.cpp` |  | Water round of 2026-11-27: the stream's edge, a longer stream, relief, the sea's waves, a falling river, waterfalls |
 | `VIBE_NO_REASSESS` | `npc/commute.cpp` | VIBE_NO_REASSESS=1: a plan is driven as it was made, and asked standing - for a count without | Roads, second look: turning round, police on every road, people hit, aircraft are solid (2026-12-03) |
@@ -886,6 +887,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_SMOKE_TUNE` | `engine/vk_engine/smoke_tracers.cpp`, `engine/vk_engine/smoke_volume.cpp` |  | Crash spectacle: wheels off, glass, sparks, engine fires (2026-12-05) |
 | `VIBE_SMOKE_VOLUME` | `engine/vk_engine/smoke_volume.cpp` |  | The station's life, round two (2026-11-25, v0.4.0) |
 | `VIBE_SOUND_HUD` | `engine/vk_engine/vehicles/pilot.cpp` |  |  |
+| `VIBE_SOUTH_BEND` | `engine/highway.cpp` | VIBE_SOUTH_BEND=1: the south highway's corner 85 m after its start is laid as a round bend of ~100 m (off by default: it moves R3's landing; a bake hook) | Exits and junctions: the standard, an inventory, what the bake now refuses (2026-12-12, agent "exits") |
 | `VIBE_SSDM_DEBUG` | `engine/vk_engine/render/ssdm.cpp` |  | Levels of detail and shader builds |
 | `VIBE_SSDM_NO_BRUSHES` | `engine/vk_engine/render/ssdm.cpp` |  | Levels of detail and shader builds |
 | `VIBE_SSDM_WHOLE` | `engine/vk_engine/part_lod.h` | VIBE_SSDM_WHOLE=1: displaced parts never take a coarser level (as before 2026-12-04) | World sound and live engines (2026-11-30) |

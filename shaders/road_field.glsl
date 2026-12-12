@@ -329,7 +329,11 @@ void rm_hw_jn_surface(vec2 wp, float t, inout float d, inout float s, inout floa
     if (rm_jn_sq(kind)) {
         float wf = smoothstep(9.0, 15.0, av);                  // (the field's own highway again toward the box's edge)
         float kmq = rm_jn_km(r);
-        d = mix(scene.hw_jn[4 * r + 1].w * u / kmq, d, wf); s = mix(scene.hw_jn[4 * r + 2].x + scene.hw_jn[4 * r + 2].y * uv.y, s, wf); wk = kmq;
+        // ([2].w, 2026-12-12: the bend of the road it leaves - its centre line in the mouth is u = [2].w v^2 / 2, not the
+        //  straight line through J: a chord that met the field's curved distance at the box's edge with a step, and the
+        //  centre and edge lines waved there. highway.cpp bake.)
+        float uc = u - 0.5 * scene.hw_jn[4 * r + 2].w * uv.y * uv.y;
+        d = mix(scene.hw_jn[4 * r + 1].w * uc / kmq, d, wf); s = mix(scene.hw_jn[4 * r + 2].x + scene.hw_jn[4 * r + 2].y * uv.y, s, wf); wk = kmq;
         if (u > 0.0) g_hw_dust = smoothstep(5.5 * k + 1.0, 5.5 * k + 4.0, av);      // (no edge dust in the mouth)
         if (u > 0.0 && u < 5.5 * kmq) {                        // (the highway's edge line: broken across the mouth; no stop line)
             float in_m = clamp((5.5 * k + rm_jn_rr(r) - av) / pw + 0.5, 0.0, 1.0);

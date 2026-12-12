@@ -6,6 +6,7 @@
 #include "engine/bridge_deck.h"
 #include "engine/soil_tracks.h"
 #include "engine/ramp_gore.h"
+#include "engine/ramp_taper.h"
 #include "engine/road_walk.h"
 
 #include <glm/glm.hpp>
@@ -346,6 +347,38 @@ TEST_CASE("a ramp's gore is paved while it is narrow, and ends in a nose", "[roa
         CHECK(std::abs(s.b.y - 5.5f) < 0.01f);              // (on the road's edge)
         CHECK(std::abs(s.a.y - s.b.y - s.gap) < 0.05f);     // (the ramp's edge across from it)
     }
+}
+
+// THE TAPER (engine/ramp_taper.h): a ramp that begins as a lane on a straight road's shoulder (its centre 5.8 m out)
+// and turns away after 180 m - its outer line starts on the road's own edge line and reaches the lane's full width in
+// kLen metres; its inner side and its far end (out in the land) are as they were.
+TEST_CASE("a slip lane opens over a taper from the road's edge line", "[roads][taper]") {
+    std::vector<glm::vec2> road, ramp, lane;
+    for (float x = -100.0f; x <= 400.0f; x += 4.0f) road.push_back(glm::vec2(x, 0.0f));
+    for (float x = 0.0f; x <= 300.0f; x += 4.0f) ramp.push_back(glm::vec2(x, 5.8f + (x > 180.0f ? (x - 180.0f) / 6.0f : 0.0f)));
+    const std::vector<ramp_taper::Road> roads{ { &road, 5.5f, 1.0f } };
+    const float hw = 2.31f;
+    const ramp_taper::Ramp R = ramp_taper::make(ramp, hw, roads);
+    REQUIRE(R.end[0].on);
+    CHECK_FALSE(R.end[1].on);                               // (its far end lies in the land)
+    // the road lies toward -z: with the points running +x the left normal is (0, 1), so the road is on the right hand
+    CHECK(R.end[0].side == -1.0f);
+    bool tapered = false;
+    // at the tip: the line on the road's edge line (5.1 m from its centre), the asphalt 26 cm beyond - never under kMinHalf
+    CHECK(5.8f + R.line_at(glm::vec2(0.0f, 5.8f), 1.0f, &tapered) == Catch::Approx(5.1f).margin(0.01f));
+    CHECK(tapered);
+    CHECK(R.half_at(glm::vec2(0.0f, 5.8f), 1.0f) == Catch::Approx(ramp_taper::kMinHalf).margin(0.001f));
+    // it only widens, and is at full width from kLen on
+    float last = 0.0f;
+    for (float x = 0.0f; x <= 80.0f; x += 2.0f) { const float h = R.half_at(glm::vec2(x, 5.8f), 1.0f); CHECK(h >= last - 1e-4f); CHECK(h <= hw + 1e-4f); last = h; }
+    CHECK(R.half_at(glm::vec2(ramp_taper::kLen + 1.0f, 5.8f), 1.0f) == Catch::Approx(hw));
+    CHECK(R.line_at(glm::vec2(ramp_taper::kLen + 1.0f, 5.8f), 1.0f, &tapered) == Catch::Approx(hw - ramp_taper::kEdgeIn));
+    CHECK_FALSE(tapered);
+    // the inner side (toward the road) keeps its width from the first metre
+    CHECK(R.half_at(glm::vec2(2.0f, 5.8f), -1.0f) == Catch::Approx(hw));
+    // a lane OF the road (its centre 3.15 m out: where two ramps become a highway's lanes) is no slip lane
+    for (float x = 0.0f; x <= 100.0f; x += 4.0f) lane.push_back(glm::vec2(x, 3.15f));
+    CHECK_FALSE(ramp_taper::find_end(lane, false, hw, roads).on);
 }
 
 // THE PAVEMENTS (engine/road_walk.h): both kerbs of a straight side road off a straight main road - round the mouth's

@@ -13,6 +13,7 @@
 #include "engine/cut_track.h"
 #include "engine/ramp_wall.h"
 #include "engine/ramp_gore.h"
+#include "engine/ramp_taper.h"
 #include "engine/road_walk.h"
 #include "engine/road_signs.h"
 #include "engine/vk_engine/road_tone.h"
@@ -375,7 +376,22 @@ void VulkanEngine::place_bridges() {
         quad(m, c + ay - ax - az, c + ay - ax + az, c + ay + ax + az, c + ay + ax - az, ay, u0, glm::vec2(u2.x, u1.x));
         quad(m, c - ay - ax - az, c - ay - ax + az, c - ay + ax + az, c - ay + ax - az, -ay, u0, glm::vec2(u2.x, u1.x));
     };
-    struct St { glm::vec3 p; glm::vec3 t, r; float s; };
+    struct St { glm::vec3 p; glm::vec3 t, r; float s; float f[2] = { 1.0f, 1.0f }; };      // f: a slip lane's taper - the share of its half width paved on the -r / +r side (engine/ramp_taper.h)
+    // THE TAPERS (2026-12-12; engine/ramp_taper.h): where a ramp begins or ends as a lane on the course's or the south
+    // highway's shoulder its sheet's outer edge runs out from the road's edge line over 50 m (it began square).
+    // VIBE_NO_RAMP_TAPER=1: square ends, as before.
+    static const bool no_taper = std::getenv("VIBE_NO_RAMP_TAPER") != nullptr;      // VIBE_NO_RAMP_TAPER=1: a slip lane's sheet begins and ends square at full width, as before 2026-12-12 (a before / after picture)
+    std::vector<glm::vec2> taper_road_pts[2];
+    std::vector<ramp_taper::Road> taper_roads;
+    {
+        const char* ids[2] = { "course", "south" };
+        for (int q = 0; q < 2; ++q) {
+            const int rl = highway::road_line(ids[q]);
+            if (rl < 0) continue;
+            for (const glm::vec3& p : highway::line_points(rl)) taper_road_pts[q].push_back(glm::vec2(p.x, p.z));
+            taper_roads.push_back({ &taper_road_pts[q], highway::kPaved * highway::line_width(rl), highway::line_width(rl) });
+        }
+    }
     const float cf_road = highway::cross_fall(highway::kPaved);       // the asphalt's edge lies this far under the crown
     // THE RAMPS' MARKINGS ARE PAINT (2026-12-11; engine/road_paint.h): their edge lines are in assets/world/home.paint, which
     // vibe_roadbake writes with the gores where they leave and join the course and the south highway; here only the
@@ -420,6 +436,13 @@ void VulkanEngine::place_bridges() {
             st.push_back({ p, glm::vec3(d.x, 0.0f, d.y), glm::vec3(-d.y, 0.0f, d.x), s });
         }
         if (st.size() < 3) continue;
+        if (slab && !no_taper && highway::line_is_ramp(line)) {
+            std::vector<glm::vec2> rp;
+            for (const glm::vec3& p : highway::line_points(line)) rp.push_back(glm::vec2(p.x, p.z));
+            const ramp_taper::Ramp tp = ramp_taper::make(rp, kPave, taper_roads);
+            if (tp.end[0].on || tp.end[1].on)
+                for (St& S : st) for (int q = 0; q < 2; ++q) S.f[q] = tp.half_at(glm::vec2(S.p.x, S.p.z), q ? 1.0f : -1.0f) / kPave;
+        }
         // (a slip lane: the side the road it runs beside is on - the line between the two is a broken one)
         // (per station: +1 / -1 the side a road runs close beside it on, 0 none)
         auto inner_at = [&](const St& M) {
@@ -449,8 +472,12 @@ void VulkanEngine::place_bridges() {
             const St& A = st[i]; const St& B = st[i + 1];
             for (const Seg& g : prof) {
                 game::LevelMesh& m = g.mat == 0 ? (slab ? sheet_asphalt : asphalt) : concrete;
-                const glm::vec3 a0 = A.p + A.r * g.o0 + up * g.y0, a1 = A.p + A.r * g.o1 + up * g.y1;
-                const glm::vec3 b0 = B.p + B.r * g.o0 + up * g.y0, b1 = B.p + B.r * g.o1 + up * g.y1;
+                // (a slip lane's taper: that side's half narrower - its edge and skirt move in, on the same cross fall)
+                const int   hs = (g.o1 != 0.0f ? g.o1 : g.o0) > 0.0f ? 1 : 0;
+                const float fa = A.f[hs], fb = B.f[hs];
+                auto ty = [&](float y, float f) { return y == 0.0f ? 0.0f : y + cf * (1.0f - f); };
+                const glm::vec3 a0 = A.p + A.r * (g.o0 * fa) + up * ty(g.y0, fa), a1 = A.p + A.r * (g.o1 * fa) + up * ty(g.y1, fa);
+                const glm::vec3 b0 = B.p + B.r * (g.o0 * fb) + up * ty(g.y0, fb), b1 = B.p + B.r * (g.o1 * fb) + up * ty(g.y1, fb);
                 const float w0 = (std::abs(g.o0) + std::abs(g.y0)) / g.tile, w1 = w0 + glm::distance(a0, a1) / g.tile;
                 quad(m, a0, b0, b1, a1, A.r * g.out.x + up * g.out.y, glm::vec2(w0, A.s / g.tile), glm::vec2(w1, B.s / g.tile));
             }

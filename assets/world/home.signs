@@ -50,6 +50,14 @@ dest mine       place quarry            "Mine"             name
 dest tower      place tower             "Tower"
 dest hospital   place hospital          "Hospital"
 dest shoreside  place shoreside         "Shoreside"        name       # (the houses between the road and the coast; left out while there is no such place)
+# (2026-12-12, agent "exits": EVERY road that leaves a through road leads to a destination - vibe_roadbake --junctions
+#  fails on one that does not: no board before it, no fingerpost at it. The shopping centre has two ways in, one name.)
+dest mall       place mall              "Kestrel Court"    turn 1280.5 1733.4  # (its west road, off the coast road)
+dest mall_main  at 1418.5 1815.5        "Kestrel Court"                        # (its main road, off the south highway at the crossroads)
+dest depot      place works_depot       "Works Depot"
+dest track      place track_paddock     "Race Track"
+dest power      place power_station     "Power Station"    name
+dest hilltrack  at 1069 -163            "Hill Track"
 
 ahead aircraft  at 1534.8 -430   700
 ahead bus       points bus_stop  170

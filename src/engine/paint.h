@@ -19,7 +19,9 @@
 // colour: white | yellow | blue | red | green | black | rgb R G B (sRGB 0..1). After the required fields, in any order:
 // [wear W] (0..1, default 0.15) [order N] (default 0: higher over lower; equal: the later line over the earlier)
 // [surface any] (default: faces turned up only, normal.y > 0.7) [range R] (metres it is drawn to; default: by its size,
-// auto_range). For polyline/fill/hatch they come before `n`, for text before the string. y is the surface's height near there: the projection looks 0.5 m above and below it.
+// auto_range) [anchor X Z] (a hatch: the middle of one of its stripes passes through that point - two hatches side by
+// side with one anchor and mirrored angles meet stripe on stripe: chevrons; 2026-12-12).
+// For polyline/fill/hatch they come before `n`, for text before the string. y is the surface's height near there: the projection looks 0.5 m above and below it.
 // What the numbers mean (metres; yaw as everywhere: forward = (sin yaw, ., -cos yaw)):
 //   line / polyline  a stripe `width` wide along the points; dash: ON m painted, OFF m bare, from the first point on
 //   fill             the polygon (x, z; the points in order, either way round)
@@ -80,6 +82,8 @@ struct Item {
     int       sub = 0;                    // Arrow / Symbol
     std::string text;                     // upper case
     float     range = 0.0f;               // `range R`; 0: auto_range
+    bool      has_anchor = false;         // `anchor X Z`: a hatch's stripes pass through it
+    glm::vec2 anchor{0.0f};
     int       line = 0;                   // in the file
 };
 

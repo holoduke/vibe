@@ -2,6 +2,7 @@
 #include "engine/road_paint.h"
 
 #include "engine/highway.h"
+#include "engine/ramp_taper.h"
 
 #include <glm/glm.hpp>
 
@@ -14,7 +15,7 @@
 namespace vibe::highway::roadnet {
 namespace {
 
-constexpr float kEdgeIn = 0.26f;        // an edge line's middle this far inside the asphalt's edge (bridges.cpp: kPave - 0.31 .. - 0.21)
+constexpr float kEdgeIn = ramp_taper::kEdgeIn;      // an edge line's middle this far inside the asphalt's edge (bridges.cpp: kPave - 0.31 .. - 0.21)
 constexpr float kEdgeW = 0.10f;
 constexpr float kBeside = 0.3f;         // a ramp lies on its road's paving while the ground between them is under this
 constexpr float kGoreOpen = 3.0f;       // a gore ends where this much ground lies between the two asphalts ...
@@ -65,10 +66,19 @@ void put_pts(std::string& o, const std::vector<glm::vec3>& p) {
 
 std::string paint_text(PaintStats* stats) {
     PaintStats st;
+    std::vector<glm::vec2> gore_points;      // (where the gores written so far begin)
     const int roads[2] = { road_line("course"), road_line("south") };
     std::string o = "vibe-paint 1\nwear_seed 4471\n"
                      "# the interchange's ramps: edge lines and the hatched gores where they leave and join the course and the south\n"
                      "# highway, in home coordinates. Written by vibe_roadbake from the road records (engine/road_paint.h) - do not edit.\n";
+    // (the tapers at the slip lanes' ends - engine/ramp_taper.h: there the outer edge line runs out from the road's own)
+    std::vector<glm::vec2> taper_pts[2];
+    std::vector<ramp_taper::Road> taper_roads;
+    for (int q = 0; q < 2; ++q) {
+        if (roads[q] < 0) continue;
+        for (const glm::vec3& p : line_points(roads[q])) taper_pts[q].push_back(glm::vec2(p.x, p.z));
+        taper_roads.push_back({ &taper_pts[q], kPaved * line_width(roads[q]), line_width(roads[q]) });
+    }
     for (int r = 0; r < 4; ++r) {
         const int li = ramp_line(r);
         if (li < 0) continue;
@@ -77,6 +87,13 @@ std::string paint_text(PaintStats* stats) {
         if (n < 3) continue;
         ++st.ramps;
         const float hw = kPaved * line_width(li);
+        std::vector<glm::vec2> P2;
+        for (const glm::vec3& p : P) P2.push_back(glm::vec2(p.x, p.z));
+        const ramp_taper::Ramp taper = ramp_taper::make(P2, hw, taper_roads);
+        for (int e = 0; e < 2; ++e) {
+            if (taper.end[e].on) ++st.tapers;
+            o += "# " + road_id(li) + (e == 0 ? ", its start: " : ", its end: ") + (taper.end[e].on ? "a slip lane - its outer line tapers out from the road's edge line\n" : "no taper (not a lane beside a road)\n");
+        }
         // per point: its way, its left hand, and the road it runs beside - the nearest of the course, the south highway and
         // the other ramps (where the south highway begins, a ramp that leaves it runs on beside the ramps that are its lanes)
         std::vector<int> others(roads, roads + 2);
@@ -98,23 +115,49 @@ std::string paint_text(PaintStats* stats) {
             }
         }
         // ---- the edge lines: each side in runs, broken where the ramp lies on its road's paving on the road's side
+        // ACROSS A SIDE ROAD'S MOUTH (2026-12-12): a road that leaves the course THROUGH a slip lane (the shopping centre's west
+        // road leaves it where R1 runs on its shoulder) is driven into over the lane's outer line - which ran on solid
+        // across the mouth. There - the side road's width and its two corners, as the ground's shader breaks the highway's
+        // own edge line (road_field.glsl) - it is 1 m of every 2. Stations a metre apart near a mouth, so the break is where the mouth is.
+        const std::vector<Junction>& jns = junctions();
+        auto in_mouth = [&](glm::vec2 q) {
+            for (const Junction& J : jns) {
+                if (!J.on || J.line == li || !(J.kind == Junction::kSideMouth || J.kind == Junction::kDirtMouth || J.kind == Junction::kLane)) continue;
+                const glm::vec2 d = q - J.j;
+                const float u = glm::dot(d, J.w), v = glm::dot(d, glm::vec2(-J.w.y, J.w.x));
+                if (u > 0.0f && u < 14.0f && std::abs(v) < kPaved * J.k + (J.flare > 0.0f ? J.flare : kJnFlare)) return true;
+            }
+            return false;
+        };
+        auto near_mouth = [&](glm::vec2 q) {
+            for (const Junction& J : jns) if (J.on && J.line != li && (J.kind == Junction::kSideMouth || J.kind == Junction::kDirtMouth || J.kind == Junction::kLane) && glm::distance(q, J.j) < 40.0f) return true;
+            return false;
+        };
         for (float sd : { -1.0f, 1.0f }) {
             std::vector<glm::vec3> run;
-            bool broken = false;
+            int style = 0;                   // 0 solid, 1 a lane's line (4 m on, 2 off), 2 across a mouth (1 m of every 2)
             auto flush = [&]() {
                 if (run.size() >= 2) {
-                    o += broken ? "polyline 0.100 white dash 4.0 2.0" : "polyline 0.100 white";
+                    o += style == 1 ? "polyline 0.100 white dash 4.0 2.0" : style == 2 ? "polyline 0.100 white dash 1.0 1.0" : "polyline 0.100 white";
                     put_pts(o, run);
                     ++st.edge_lines;
+                    if (style == 2) ++st.mouths;
                 }
                 run.clear();
             };
             for (size_t i = 0; i < n; ++i) {
-                const bool b = A[i].road >= 0 && A[i].gap < kBeside && A[i].side == sd;
-                if (!run.empty() && b != broken) { const glm::vec3 last = run.back(); flush(); run.push_back(last); }
-                broken = b;
-                const glm::vec2 q = glm::vec2(P[i].x, P[i].z) + A[i].nrm * (sd * (hw - kEdgeIn));
-                run.push_back(glm::vec3(q.x, P[i].y, q.y));
+                const int sub = i + 1 < n && (near_mouth(P2[i]) || near_mouth(P2[i + 1])) ? std::max(1, int(std::ceil(glm::distance(P2[i], P2[i + 1])))) : 1;
+                for (int k = 0; k < sub; ++k) {
+                    const float f = float(k) / float(sub);
+                    const glm::vec3 p = k == 0 ? P[i] : glm::mix(P[i], P[i + 1], f);
+                    const glm::vec2 c(p.x, p.z);
+                    const glm::vec2 q = c + A[i].nrm * (sd * taper.line_at(c, sd));
+                    const bool lane = A[i].road >= 0 && A[i].gap < kBeside && A[i].side == sd;
+                    const int s = lane ? 1 : in_mouth(q) ? 2 : 0;
+                    if (!run.empty() && s != style) { const glm::vec3 last = run.back(); flush(); run.push_back(last); }
+                    style = s;
+                    run.push_back(glm::vec3(q.x, p.y, q.y));
+                }
             }
             flush();
         }
@@ -155,15 +198,41 @@ std::string paint_text(PaintStats* stats) {
                 o += c;
             }
             if (ramp_edge.size() < 3) continue;
+            // (ONE gore a wedge: where the south highway begins, the wedge between R2 leaving and the lane that goes on as R4 is
+            //  found from both ramps - two hatches lay on each other, and as chevrons they made crosses)
+            {
+                const glm::vec2 g0(ramp_edge[0].x, ramp_edge[0].z);
+                bool twice = false;
+                for (const glm::vec2& g : gore_points) twice = twice || glm::distance(g, g0) < 12.0f;
+                if (twice) { o += "#   (the same wedge as a gore above: not laid twice)\n"; continue; }
+                gore_points.push_back(g0);
+            }
             // the wedge: along the ramp's inner edge, back along the road's edge (its first point where the two meet)
-            std::vector<glm::vec3> poly(ramp_edge.begin(), ramp_edge.end());
-            for (size_t k = road_edge.size(); k-- > 1;) poly.push_back(road_edge[k]);
-            const glm::vec2 t = A[size_t(i0)].t * float(step);
-            const float ang = std::atan2(t.y, t.x) * 57.29578f + 45.0f;
-            char b[96];
-            std::snprintf(b, sizeof b, "hatch %.2f %.2f %.1f white wear 0.25", double(kHatchW), double(kHatchGap), double(ang));
-            o += b;
-            put_pts(o, poly);
+            // THE CHEVRONS (2026-12-12): the wedge in two halves either side of its middle line - the ramp's half and the
+            // road's -, each hatched 45 degrees off the way, mirrored: stripes that meet in a V on the middle line, its
+            // point toward the traffic that comes at the gore (where a ramp LEAVES: toward where the edges part; where
+            // it JOINS: toward the nose). It was one hatch at 45 degrees - stripes, not chevrons.
+            std::vector<glm::vec3> mid(ramp_edge.size());
+            for (size_t k = 0; k < ramp_edge.size(); ++k) mid[k] = k == 0 ? ramp_edge[0] : 0.5f * (ramp_edge[k] + road_edge[k]);
+            const glm::vec2 t = A[size_t(i0)].t * float(step);                  // (from where the edges part toward the nose)
+            const glm::vec2 x0(P[size_t(i0)].x, P[size_t(i0)].z);
+            const glm::vec2 to_ramp = glm::normalize(x0 - glm::vec2(A[size_t(i0)].nr.q.x, A[size_t(i0)].nr.q.z));
+            const bool leaves = (end == 0) == (r < 2);                          // (ramp_line: 0 and 1 are driven along their points, 2 and 3 against)
+            const glm::vec2 flow = leaves ? t : -t;
+            for (int half = 0; half < 2; ++half) {
+                const std::vector<glm::vec3>& edge = half == 0 ? ramp_edge : road_edge;
+                std::vector<glm::vec3> poly;
+                poly.push_back(ramp_edge[0]);
+                for (size_t k = 1; k < edge.size(); ++k) poly.push_back(edge[k]);
+                for (size_t k = mid.size(); k-- > 1;) poly.push_back(mid[k]);
+                const glm::vec2 d = flow + to_ramp * (half == 0 ? 1.0f : -1.0f);
+                // (both halves' stripes counted from the wedge's point: they meet on the middle line - paint.h `anchor`)
+                char b[160];
+                std::snprintf(b, sizeof b, "hatch %.2f %.2f %.1f white wear 0.25 anchor %.3f %.3f", double(kHatchW), double(kHatchGap), double(std::atan2(d.y, d.x) * 57.29578f),
+                              double(ramp_edge[0].x), double(ramp_edge[0].z));
+                o += b;
+                put_pts(o, poly);
+            }
             ++st.gores;
         }
     }

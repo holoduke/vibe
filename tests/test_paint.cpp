@@ -161,6 +161,30 @@ TEST_CASE("paint: the bake - stripes, dashes, zebras, tiles where the shapes are
     for (const paint::Decal& d : D) if (d.seq == 4) { CHECK(d.s.z == Approx(1.2f)); CHECK(d.s.w == Approx(0.3f)); CHECK(glm::length(glm::vec2(d.s.x, d.s.y)) == Approx(1.0f)); }
 }
 
+// `anchor` (2026-12-12): a hatch's stripes are counted from that point, whatever the polygon's own box - the box's
+// middle lies a whole number of spacings from the anchor across the stripes (the shader counts from the middle).
+TEST_CASE("paint: a hatch's anchor - a stripe's middle passes through it", "[paint]") {
+    paint::File f;
+    REQUIRE(paint::parse("vibe-paint 1\nhatch 0.3 2.0 37.0 white anchor 3.7 -1.2 n 4  0 0 0  9 0 0.5  9.5 0 7  1 0 6\n"
+                         "hatch 0.3 2.0 37.0 white n 4  0 0 0  9 0 0.5  9.5 0 7  1 0 6\n", f));
+    REQUIRE(f.items.size() == 2);
+    CHECK(f.items[0].has_anchor);
+    CHECK_FALSE(f.items[1].has_anchor);
+    std::vector<paint::Decal> D;
+    std::vector<paint::Tile> T;
+    paint::bake(f, D, T);
+    REQUIRE(D.size() == 2);
+    const float q = glm::dot(glm::vec2(D[0].c.x, D[0].c.z) - glm::vec2(3.7f, -1.2f), glm::vec2(D[0].s.x, D[0].s.y));
+    CHECK(std::abs(q - 2.0f * std::round(q / 2.0f)) < 1e-3f);
+    // the box only grew: it still holds the polygon
+    CHECK(D[0].hu >= D[1].hu - 1e-4f);
+    CHECK(D[0].hv >= D[1].hv - 1e-4f);
+    CHECK(D[0].c.x - D[0].hu <= 0.0f);
+    CHECK(D[0].c.x + D[0].hu >= 9.5f);
+    CHECK(D[0].c.z - D[0].hv <= 0.0f);
+    CHECK(D[0].c.z + D[0].hv >= 7.0f);
+}
+
 TEST_CASE("paint: the shared tiles - letters, arrows and symbols are where their boxes say", "[paint]") {
     const std::vector<paint::Tile>& G = paint::glyph_tiles();
     REQUIRE(G.size() <= size_t(paint::kGlyphTiles));

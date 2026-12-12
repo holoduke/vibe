@@ -148,8 +148,12 @@ TEST_CASE("roadbake: a searched network written and read back is the same, bit f
         CHECK(ps.gores >= 4);
         int polys = 0;
         for (const paint::Item& it : pf.items) polys += (it.kind == paint::Kind::kFill || it.kind == paint::Kind::kHatch) ? 1 : 0;
-        CHECK(polys == ps.gores);
+        CHECK(polys == 2 * ps.gores);          // (a gore: two mirrored hatched halves - chevrons)
+        CHECK(ps.tapers >= 5);                 // (the slip lanes' ends: their outer line runs out from the road's - engine/ramp_taper.h)
+        for (const paint::Item& it : pf.items) if (it.kind == paint::Kind::kHatch) CHECK(it.has_anchor);
         CHECK(polys <= 64);
+        // (every slip lane the junction check finds has its taper in the paint)
+        { int slips = 0; for (const highway::junction_check::Arm& a : highway::junction_check::measure(kWl)) slips += a.slip ? 1 : 0; CHECK(slips == ps.tapers); }
         std::vector<paint::Decal> boxes; std::vector<paint::Tile> tiles;
         paint::bake(pf, boxes, tiles);
         CHECK(!boxes.empty());

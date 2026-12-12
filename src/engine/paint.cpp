@@ -310,6 +310,7 @@ bool parse(std::string_view text, File& out, std::string* error) {
                 else if (w.s == "order") { long o = 0; if (i >= t.size() || !whole(t[i], o) || o < -1000 || o > 1000) return "order <whole number>"; it.order = int(o); ++i; }
                 else if (w.s == "surface") { if (i >= t.size() || t[i].s != "any") return "surface any"; it.any = true; ++i; }
                 else if (w.s == "range") { if (i >= t.size() || !num(t[i], it.range) || !(it.range > 0.0f) || it.range > kRangeMax) return "range <metres, 0 .. " + std::to_string(int(kRangeMax)) + ">"; ++i; }
+                else if (w.s == "anchor") { if (!nums({ &it.anchor.x, &it.anchor.y })) return "anchor <x> <z>"; it.has_anchor = true; }
                 else if (w.s == "dash" && dash_ok) { if (!nums({ &it.dash_on, &it.dash_off }) || !(it.dash_on > 0.0f) || it.dash_off < 0.0f) return "dash <on m> <off m>"; }
                 else return "`" + w.s + "` is not known here";
             }
@@ -496,6 +497,17 @@ void bake(const File& f, std::vector<Decal>& out, std::vector<Tile>& tiles) {
             const glm::vec2 ext = glm::max(hi - lo, glm::vec2(0.01f));
             const glm::vec2 m = glm::max(ext * (4.0f / float(kTile - 8)), glm::vec2(0.05f));      // (4 texels of room round it)
             lo -= m; hi += m;
+            // (`anchor`: a stripe's middle through that point. The shader counts the stripes from the box's middle, so the box
+            //  is made longer on one side until its middle lies a whole number of spacings from the anchor, across the stripes)
+            if (it.kind == Kind::kHatch && it.has_anchor) {
+                const float a = glm::radians(it.angle_deg);
+                const glm::vec2 nrm(-std::sin(a), std::cos(a));
+                float r = glm::dot(0.5f * (lo + hi) - it.anchor, nrm);
+                r -= it.spacing * std::round(r / it.spacing);
+                const int ax = std::abs(nrm.x) > std::abs(nrm.y) ? 0 : 1;
+                const float d = -r / nrm[ax];                     // (the middle moves this far along that axis)
+                if (d > 0.0f) hi[ax] += 2.0f * d; else lo[ax] += 2.0f * d;
+            }
             // its tile: the distance in texels of the tile, each axis its own (a long thin gore keeps its 64 texels across)
             Tile T;
             const glm::vec2 E = hi - lo;

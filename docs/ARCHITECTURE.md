@@ -13990,3 +13990,104 @@ Follow-ups of the junctions round and the shopping centre's, found by the traffi
 - **Not done**: the wavy lane lines on the coast road by the shopping centre's west mouth (the field's 4 m cells under
   two junction records and a ramp's merge - not cheap); no NPC route uses the footway yet (the traffic session's);
   the placed cars and the kerb (above).
+
+## Exits and junctions: the standard, an inventory, what the bake now refuses (2026-12-12, agent "exits")
+
+The owner: "every highway exit and junction must be clear and correct: a driver must be able to see where an exit
+starts, where it goes, and drive it without surprises". Built on "Junctions, measured" above (the ruler, the gores,
+the pavements) and the paint files. Pictures `build/trshot/exits_<name>_before.png` / `_after.png`: from straight above,
+made by the road builder (`vibe_roadbake --picture`, which since this round also draws the ramps' sheets as their mesh
+is laid and the paint of `home.paint`; `--baked --out <an older bake>` draws that bake with the paint file beside it).
+
+**THE STANDARD** (what an exit, a merge or a junction of the level keeps; *checked*: `vibe_roadbake --junctions
+--strict` and the `[roadbake]` test fail on it; *by rule*: one generator lays it for every such place; *by eye*: no
+data to check it from yet):
+
+| # | rule | how it is held |
+|---|---|---|
+| 1 | A lane that leaves or joins a through road (a slip lane) opens / closes over a TAPER of 50 m from the road's own edge line, and is 100 m long or more, taper included | *checked* (`Arm::slip / taper / lane`); the taper is `engine/ramp_taper.h`, used by the sheet's mesh, its paint and the check |
+| 2 | A ramp has no bend under 40 m radius within 120 m of its end, and the road its lane lies on none under 150 m along the lane | *checked* (`kRampArm`, `kLaneRoadR`) |
+| 3 | The wedge where a ramp parts from or joins its road is paved (`ramp_gore.h`) and painted with CHEVRONS, their point toward the traffic that comes at it; one gore a wedge | *by rule* (`road_paint.cpp`); the test holds two anchored halves a gore |
+| 4 | Edge lines follow the real edges: a ramp's outer line runs out of the road's edge line along the taper; the line between a lane and its road is broken (4 m / 2 m); NO SOLID LINE ACROSS A MOUTH - a road's or a ramp's edge line is 1 m of every 2 across a side road's mouth and its corners | *checked* (`Arm::solid_across`: no solid line of `home.paint` in a mouth) + *by rule* (the ground's shader for the roads' own lines) |
+| 5 | Lane lines run on through a mouth without a step: the road's lines in a mouth are laid along its BEND (`hw_jn[4r+2].w`), not along a chord | *by rule* (`road_field.glsl`, `highway.cpp bake`) |
+| 6 | Every road that leaves a through road is the way to a DESTINATION of `home.signs` - the sign rules then stand a direction board before it and a fingerpost at it, and a confirming board after | *checked* (`Arm::signed_for`; `junction_check::destinations()`) |
+| 7 | A side road gives way or stops where it meets its road (give-way dashes / a stop line by its junction record, the sign by `home.signs` `mouth`); a junction with lights has their stop lines | *checked* as "has a junction record" (the ruler of 2026-12-11) |
+| 8 | Nothing stands in the driving line: no sign within 1.5 m of any road's or ramp's paving (`road_signs.h foot_clear` - also along a slip lane), kerbs, poles and lamps beyond the verge | signs *by rule*; the rest *by eye* |
+| 9 | The ground is level across a joint: no step over 4.5 cm (side road), a ramp's sheet comes down to 1 cm over the road it ends on | *checked* for side roads, dirt roads, lanes and plot ends; a merge's sheet *by eye* |
+| 10 | The NPC traffic's lanes are where the paint says: a lane leaving for a ramp has reached the ramp's middle 35 m in, inside the taper's paving | *by rule* (`commute.cpp kBlend` 35 m against `ramp_taper::kLen` 50 m: worked out, not run); the turns at mouths: `[roadfit]` |
+
+**THE INVENTORY** (34 places: the 32 arms of the ruler, the service station's two ways as one, the tower's car park).
+"ok" = keeps the standard by the check and by the pictures there are; *game* = not looked at in the game this round.
+
+| exit / junction | what failed | what changed | picture |
+|---|---|---|---|
+| R1 off the course (eastbound -> south), 208 m lane | began SQUARE at full width; plain hatch | taper; chevrons | `exits_r1r4_west`, `exits_mall_west` |
+| R4 onto the course (south -> westbound), 152 m | ended square | taper (no gore: it comes down from its deck beside the road) | `exits_r1r4_west` |
+| R2 off the south highway (northbound -> course east), 146 m | began square; **the south highway itself has a CORNER beside the lane** - 42 degrees in 16 m, 76 - 92 m from its start (a 22 m bend on a 100 km/h road; R2's lane turns with it at 24 m) | taper. The corner: KNOWN, the fix written and OFF (`VIBE_SOUTH_BEND=1`, below) | `exits_r2_south`, `exits_south_corner_before/_after/_proposed` |
+| R2 onto the course (eastbound), 208 m | ended square | taper; chevrons | `exits_r2r3_east`, `exits_gore_r2_course` |
+| R3 off the course (westbound -> south, the flyover) | its lane was 56 m, taper included; began square | begins 70 m earlier (`kR3Lane` 400): 126 m; taper; chevrons | `exits_r2r3_east`, `exits_gore_r3_course` |
+| R3 onto the south highway (southbound) | lane 63 m; a KINK where it comes down onto it (a 6.5 m bend 60 m from its end); ended square | taper. Lane length and kink: KNOWN (the flyover would have to land further north and rounder - its deck and the ground under it) | `exits_r3_south` |
+| R1 + R4 become the south highway's two lanes | two gores laid on each other at its start (R2's and R4's are one wedge) - as chevrons: crosses | one gore a wedge | `exits_south_start` |
+| the shopping centre's west road on the course (lights) | THE SLIP LANE'S SOLID EDGE LINE RAN ACROSS ITS MOUTH (it leaves the course through R1's lane); the course's lines stepped 6 - 16 cm sideways at the mouth's box (a 706 m bend laid as a chord); no destination | the line is broken across the mouth; the lines follow the bend; `dest mall` | `exits_mall_west` |
+| the crossroads: shopping centre's main road / works depot's road on the south highway (lights) | the highway's lines stepped 10 - 29 cm at the box (a 393 m bend); neither road a destination | the bend; `dest mall_main`, `dest depot` | *game* |
+| Shoreside's road on the south highway | `shore-left-in` and `shore-left-out` (commuters' turns) each give way to the other: a car stands until the 40 s rule | not changed - the traffic logic's (below) | *game* |
+| the tower's T (lights, pavements) | - | ok (stop lines, zebra, record: the rounds of 2026-12-11) | `jx_tower_top` (2026-12-11) |
+| the tower's car park gate / exit | not judged: no data on it in the road network (the gate and the park's lanes are the tower's model and `commute_setup`) | - | *game* |
+| the hospital's T | - | ok | - |
+| the power station's road on the course | no destination | `dest power` (and its name board) | - |
+| the race track's access road on the south highway (dirt) | no destination | `dest track` | - |
+| the hill track on the castle lane (dirt) | no destination | `dest hilltrack` | - |
+| the castle lane on the course; the quarry's haul road; the airfield's, launch site's and service station's mouths | - | ok (signed since 2026-12-03) | - |
+| the roads' ends at their plots (castle car park, hospital, Shoreside, depot, shopping centre x 2), the track's pit lane | - | ok | - |
+
+**What was built.**
+- **The taper** (`engine/ramp_taper.h`; tests `[taper]`): where a ramp's end lies on a road's paving beside it (and still
+  does 25 m on; not a lane OF the road - the two that become the south highway), the lane's outer edge line runs from
+  the road's own edge line (5.1 m from its centre) to its place (26 cm inside the lane's full width) over 50 m, the
+  asphalt 26 cm beyond it. Three users: the sheet's mesh (`bridges.cpp place_bridges`: a station's half widths
+  `St::f`; `VIBE_NO_RAMP_TAPER=1`: square, as before), the paint (`road_paint.cpp`), the check. The ramp's LINE did not
+  move: the cars' lanes, the shelf and the car's ground on the sheet are as they were; beyond the taper the shelf is
+  the gravel the field draws under every ramp.
+- **Chevrons** (`road_paint.cpp`; `engine/paint.h` `anchor X Z` - a hatch's stripes are counted from that point, so two
+  hatches with mirrored angles meet stripe on stripe; the bake makes the hatch's box longer on one side until its middle
+  lies whole spacings from the anchor - no change to the shader or the decal; test `[paint]` "a hatch's anchor"): a gore
+  is two halves either side of its middle line, 45 degrees off the traffic's way.
+- **A line across a mouth** (`road_paint.cpp in_mouth`): stations a metre apart within 40 m of a side road's junction
+  record; a ramp's outer line inside the mouth (the side road's width and its corners) is `dash 1.0 1.0`.
+- **The road's lines through a mouth follow its bend** (`highway.cpp bake` -> `hw_jn[4r+2].w`, `road_field.glsl
+  rm_hw_jn_surface` `uc`): for a square mouth (kinds 3 and 5) the shader lays the road it leaves from the record - as a
+  straight line through J, blended back to the field's curved distance between 9 and 15 m either side. On a bend that
+  is a chord 30 m long with a step at both ends: 16 cm at the shopping centre's west mouth, 29 cm at the crossroads -
+  one cause of "wavy lane lines" there (the other named on 2026-12-11, the field's cells under a ramp's merge, is not
+  touched). The bend is measured as the field has that road (its signed distance 10 m either side of J on the tangent).
+  The paving's edge and the ground are NOT changed (they stay with the chord: `rm_jn_xh`, `junction_ad`).
+- **R3's lane off the course** is 70 m longer (`build_interchange kR3Lane`): points added at the ramp's far end only -
+  its chainage, spans and deck are where they were.
+- **Destinations** (`home.signs`): the shopping centre (two ways in, one name: a board shows a name once), the works
+  depot, the race track, the power station, the hill track.
+- **The check** (`junction_check.cpp`; `kBuilderVersion` 5; `home.roadnet` and `home.paint` baked again): rules 1, 2, 4,
+  6 above. KNOWN (reported, not failed): `interchange/r3` at the south highway (63 m, the kink), `interchange/r2` at the
+  south highway (the highway's corner).
+- **`VIBE_SOUTH_BEND=1`** (`highway.cpp build_south_highway`; a bake hook: the game searches when it is set): the corner
+  where the south highway's square start meets its searched way becomes an arc from 45 m after its start (the ramps'
+  lips and R3's crossing lie before it), 102 m of radius (`exits_south_corner_proposed.png`). OFF: it shortens the
+  highway by ~3 m, so (a) R3's landing and the last metres of its deck move by decimetres - the ground there was being
+  worked on by another agent that day -, and (b) every point further on moves along the line, and the crossroads'
+  `leave 1491 2025` then snaps to another point: the check shows `mall/main` with a 10.7 m bend at its mouth (move its
+  first `via`, or snap `leave` to the line's foot instead of its nearest point - `place_roads`). To turn it on: make it
+  the default, settle (b), bump `kBuilderVersion`, bake, take `interchange/r2` out of `known()`.
+
+**For the traffic session** (`src/npc`, not changed here): at Shoreside's mouth `shore-left-in` and `shore-left-out` are
+both `minor` (`npc_world.cpp mouth(.., lights = false)`), the two cross, and `commute.cpp` gives every minor lane a
+conflict with EVERY lane it crosses ("the conflicts of the lanes that give way") - each waits for the other. A turn off
+the main road has the right of way over a car leaving the side road: skip a conflict between two minor lanes of one
+mouth when the other lane BEGINS on the side road (or give lanes a rank), and let the rule "of two cars each on the
+other's path the nearer goes first" settle the rest. The same holds for any mouth without lights that gets both turns.
+
+**Not looked at in the game** (the owner was playing on this PC for the whole round and the test PC was off; every
+picture of this round is the builder's): the tapers, chevrons and the broken line as drawn; the lines' bend term (a
+terrain shader edit - the first run compiles); the new boards; a drive through R3 and R2; the tower's car park exit;
+the mall's main road in its 14 m cutting by the power line's tower. **Open**: the two KNOWN arms; the wedge of gravel
+between a taper and the old square end is the field's shelf (level, 5 cm under the sheet) - if it reads as a patch,
+narrow the ramp's shelf in the field by the same rule; the paving's edge in a mouth on a bend still follows the chord
+(6 - 29 cm against the lines); arrows on the lanes and a board AT the gore (signs keep off ramps: `road_signs.h`).

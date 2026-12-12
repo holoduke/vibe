@@ -24,7 +24,8 @@
 //                 the paving as highway::distance has it (asphalt, dirt, verge), the surface lit from the north-west
 //                 with a contour every 10 cm (a twisting edge, a seam in the shelf show as bent or crowded lines),
 //                 the centre lines (yellow), the junction records (red: J and its way) and the arms that break a
-//                 limit (magenta). Centre (x, z), half its side in metres, its side in pixels.
+//                 limit (magenta). Since 2026-12-12 also the ramps' sheets as their mesh is laid (a slip lane's
+//                 taper: engine/ramp_taper.h) and the paint of home.paint (edge lines, dashes, the gores' chevrons). Centre (x, z), half its side in metres, its side in pixels.
 //   --baked       with --junctions / --picture / --print / --at: the shipped bake as it is (not today's search) - before and after
 //   --check       write nothing: say whether the file is a bake of today's inputs and, if so, whether it is today's
 //                 search bit for bit (exit 0 when it is)
@@ -38,6 +39,8 @@
 #include "engine/log.h"
 #include "engine/terrain.h"
 #include "engine/junction_check.h"
+#include "engine/paint.h"
+#include "engine/ramp_taper.h"
 
 #define STB_IMAGE_WRITE_STATIC
 #define STB_IMAGE_WRITE_IMPLEMENTATION
@@ -62,12 +65,25 @@ std::string paint_out(const std::string& bake) {
     return (sl == std::string::npos ? std::string() : bake.substr(0, sl + 1)) + "home.paint";
 }
 // --picture: the roads from above (see the top). One picture: centre, half side (m), side (px).
-void picture(float wl, float cx, float cz, float half, int N, const std::string& file, const std::vector<highway::junction_check::Arm>& arms) {
+void picture(float wl, float cx, float cz, float half, int N, const std::string& file, const std::vector<highway::junction_check::Arm>& arms, const std::string& paint_txt) {
     const float m = 2.0f * half / float(N);
     auto X = [&](int i) { return cx - half + (float(i) + 0.5f) * m; };
     auto Z = [&](int j) { return cz - half + (float(j) + 0.5f) * m; };
     std::vector<float> H(size_t(N) * N), D(size_t(N) * N);
     std::vector<uint8_t> dirt(size_t(N) * N, 0);
+    // (the ramps' lines on the plan: under a ramp the ground is a shelf of gravel - its asphalt is the mesh sheet drawn below)
+    std::vector<std::vector<glm::vec2>> ramp_xz;
+    for (int r = 0; r < 4; ++r) { const int li = highway::ramp_line(r); if (li < 0) continue; ramp_xz.emplace_back(); for (const glm::vec3& p : highway::line_points(li)) ramp_xz.back().push_back(glm::vec2(p.x, p.z)); }
+    auto under_ramp = [&](glm::vec2 q) {
+        for (const std::vector<glm::vec2>& L : ramp_xz)
+            for (size_t i = 0; i + 1 < L.size(); ++i) {
+                if (std::abs(L[i].x - q.x) > 12.0f || std::abs(L[i].y - q.y) > 12.0f) continue;
+                const glm::vec2 ab = L[i + 1] - L[i];
+                const float t = std::clamp(glm::dot(q - L[i], ab) / (std::max)(glm::dot(ab, ab), 1e-6f), 0.0f, 1.0f);
+                if (glm::distance(q, L[i] + ab * t) < 2.6f) return true;
+            }
+        return false;
+    };
     for (int j = 0; j < N; ++j)
         for (int i = 0; i < N; ++i) {
             const float x = X(i), z = Z(j);
@@ -76,7 +92,9 @@ void picture(float wl, float cx, float cz, float half, int N, const std::string&
             H[size_t(j) * N + i] = h;
             D[size_t(j) * N + i] = highway::distance(x, z);
             float d = 0, hh = 0, s = 0; int li = -1;
-            if (highway::nearest(x, z, 12.0f, d, hh, s, li)) { const float k = highway::line_width(li); dirt[size_t(j) * N + i] = (std::abs(k - highway::kDirtK) < 0.01f || std::abs(k - highway::kCutK) < 0.01f || std::abs(k - highway::kTrackK) < 0.01f) ? 1 : 0; }
+            if (highway::nearest(x, z, 12.0f, d, hh, s, li)) { const float k = highway::line_width(li); dirt[size_t(j) * N + i] = (std::abs(k - highway::kDirtK) < 0.01f || std::abs(k - highway::kCutK) < 0.01f || std::abs(k - highway::kTrackK) < 0.01f) ? 1 : 0;
+                // (a ramp is a shelf of gravel in the ground - its asphalt is the mesh sheet drawn below: where only a ramp's line makes this "paved", verge)
+                if ((highway::line_is_ramp(li) || std::abs(d) > highway::kPaved) && under_ramp(glm::vec2(x, z))) dirt[size_t(j) * N + i] = 2; }
         }
     std::vector<uint8_t> px(size_t(N) * N * 3);
     auto put = [&](int i, int j, glm::vec3 c, float a) {
@@ -93,7 +111,7 @@ void picture(float wl, float cx, float cz, float half, int N, const std::string&
             const glm::vec3 nrm = glm::normalize(glm::vec3(-hx, 2.0f * m, -hz));
             const float lit = std::clamp(0.35f + 0.75f * glm::dot(nrm, glm::normalize(glm::vec3(-1.0f, 1.6f, -1.0f))), 0.0f, 1.2f);
             const float d = D[q];
-            glm::vec3 c = d <= highway::kPaved ? (dirt[q] ? glm::vec3(0.55f, 0.43f, 0.30f) : glm::vec3(0.30f, 0.31f, 0.33f))
+            glm::vec3 c = d <= highway::kPaved ? (dirt[q] == 2 ? glm::vec3(0.62f, 0.58f, 0.50f) : dirt[q] ? glm::vec3(0.55f, 0.43f, 0.30f) : glm::vec3(0.30f, 0.31f, 0.33f))
                         : d <= highway::kVerge ? glm::vec3(0.62f, 0.58f, 0.50f) : glm::vec3(0.36f, 0.50f, 0.27f);
             c *= lit;
             // (a contour every 10 cm, darker every metre; on the paving and its verge brighter)
@@ -110,9 +128,89 @@ void picture(float wl, float cx, float cz, float half, int N, const std::string&
         const int n = (std::max)(1, int(glm::distance(pa, pb) * 2.0f));
         for (int k = 0; k <= n; ++k) { const glm::vec2 p = glm::mix(pa, pb, float(k) / float(n)); put(int(p.x), int(p.y), c, al); }
     };
+    // THE RAMPS' SHEETS (2026-12-12): the field holds a ramp as a shelf of verge - its asphalt is a mesh sheet
+    // (bridges.cpp), drawn here as that mesh is laid: its full width, at a slip lane's end the taper (engine/ramp_taper.h).
+    {
+        std::vector<glm::vec2> rd[2];
+        std::vector<ramp_taper::Road> roads;
+        const char* ids[2] = { "course", "south" };
+        for (int q = 0; q < 2; ++q) {
+            const int rl = highway::road_line(ids[q]);
+            if (rl < 0) continue;
+            for (const glm::vec3& p : highway::line_points(rl)) rd[q].push_back(glm::vec2(p.x, p.z));
+            roads.push_back({ &rd[q], highway::kPaved * highway::line_width(rl), highway::line_width(rl) });
+        }
+        const bool no_taper = paint_txt.find("its outer line tapers") == std::string::npos;      // (the paint of before 2026-12-12 - a --baked picture of an older bake: square ends)
+        for (int r = 0; r < 4; ++r) {
+            const int li = highway::ramp_line(r);
+            if (li < 0) continue;
+            std::vector<glm::vec2> P;
+            for (const glm::vec3& p : highway::line_points(li)) P.push_back(glm::vec2(p.x, p.z));
+            const float hw = highway::kPaved * highway::line_width(li);
+            const ramp_taper::Ramp tp = ramp_taper::make(P, hw, roads);
+            float run = 0.0f;
+            for (size_t i = 0; i + 1 < P.size(); ++i) {
+                const glm::vec2 a = P[i], b = P[i + 1], d = b - a;
+                const float l = glm::length(d);
+                if (l < 1e-4f) continue;
+                const glm::vec2 t = d / l, nrm(-t.y, t.x);
+                const bool near_end = run < ramp_taper::kLen + 4.0f || tp.len - run - l < ramp_taper::kLen + 4.0f;
+                for (float u = 0.0f; u < l; u += 0.5f * m) {
+                    const glm::vec2 c = a + t * u;
+                    if (std::abs(c.x - cx) > half + 10.0f || std::abs(c.y - cz) > half + 10.0f) continue;
+                    const float hl = near_end && !no_taper ? tp.half_at(c, 1.0f) : hw, hr = near_end && !no_taper ? tp.half_at(c, -1.0f) : hw;
+                    for (float o = -hr; o <= hl; o += 0.5f * m) { const glm::vec2 p = pix(c + nrm * o); put(int(p.x), int(p.y), glm::vec3(0.36f, 0.37f, 0.40f), 1.0f); }
+                }
+                run += l;
+            }
+        }
+    }
+    // THE PAINT of home.paint as today's network gives it (engine/road_paint.h): lines (dashes as written), hatches.
+    {
+        paint::File pf; std::string err;
+        const std::string& text = paint_txt;
+        if (!text.empty() && paint::parse(text, pf, &err)) {
+            const glm::vec3 white(0.96f, 0.96f, 0.93f);
+            for (const paint::Item& it : pf.items) {
+                if (it.kind == paint::Kind::kPolyline || it.kind == paint::Kind::kLine) {
+                    float run = 0.0f;
+                    for (size_t i = 0; i + 1 < it.pts.size(); ++i) {
+                        const glm::vec2 a(it.pts[i].x, it.pts[i].z), b(it.pts[i + 1].x, it.pts[i + 1].z);
+                        const float l = glm::distance(a, b);
+                        for (float u = 0.0f; u < l; u += 0.5f * m) {
+                            const float per = it.dash_on + it.dash_off;
+                            if (it.dash_on > 0.0f && per > 0.0f && std::fmod(run + u, per) > it.dash_on) continue;
+                            const glm::vec2 p = pix(glm::mix(a, b, u / (std::max)(l, 1e-4f)));
+                            put(int(p.x), int(p.y), white, 1.0f);
+                        }
+                        run += l;
+                    }
+                } else if (it.kind == paint::Kind::kHatch || it.kind == paint::Kind::kFill) {
+                    glm::vec2 lo(1e30f), hi(-1e30f);
+                    for (const glm::vec3& q : it.pts) { lo = (glm::min)(lo, glm::vec2(q.x, q.z)); hi = (glm::max)(hi, glm::vec2(q.x, q.z)); }
+                    const float an = glm::radians(it.angle_deg);
+                    const glm::vec2 nrm(-std::sin(an), std::cos(an)), org = it.has_anchor ? it.anchor : 0.5f * (lo + hi);
+                    const glm::vec2 p0 = pix(lo), p1 = pix(hi);
+                    for (int j = (std::max)(0, int(p0.y)); j <= (std::min)(N - 1, int(p1.y) + 1); ++j)
+                        for (int i = (std::max)(0, int(p0.x)); i <= (std::min)(N - 1, int(p1.x) + 1); ++i) {
+                            const glm::vec2 q(X(i), Z(j));
+                            bool in = false;
+                            for (size_t a = 0, b = it.pts.size() - 1; a < it.pts.size(); b = a++) {
+                                const glm::vec2 A(it.pts[a].x, it.pts[a].z), B(it.pts[b].x, it.pts[b].z);
+                                if ((A.y > q.y) != (B.y > q.y) && q.x < (B.x - A.x) * (q.y - A.y) / (B.y - A.y) + A.x) in = !in;
+                            }
+                            if (!in) continue;
+                            if (it.kind == paint::Kind::kHatch) { const float s = glm::dot(q - org, nrm); if (std::abs(s - it.spacing * std::round(s / it.spacing)) > (std::max)(0.5f * it.width, 0.6f * m)) continue; }
+                            put(i, j, white, 1.0f);
+                        }
+                }
+            }
+        } else if (!text.empty()) std::fprintf(stderr, "home.paint does not parse: %s\n", err.c_str());
+    }
     for (const std::string& id : highway::road_ids()) {
         const std::vector<glm::vec3>* p = highway::road_points(id);
         if (!p) continue;
+        if (highway::line_is_ramp(highway::road_line(id))) continue;      // (a ramp: its sheet and its paint say where it is)
         for (size_t i = 0; i + 1 < p->size(); ++i) seg(glm::vec2((*p)[i].x, (*p)[i].z), glm::vec2((*p)[i + 1].x, (*p)[i + 1].z), glm::vec3(1.0f, 0.85f, 0.1f), 0.8f);
     }
     for (const highway::Junction& J : highway::junctions()) {
@@ -173,7 +271,10 @@ int main(int argc, char** argv) {
             for (const highway::junction_check::Arm& a : arms) { std::printf("%s\n", highway::junction_check::describe(a).c_str()); bad += a.breaches.empty() ? 0 : 1; }
             std::printf("%zu arms measured, %d break a limit\n", arms.size(), bad);
         }
-        for (const Pic& p : pics) picture(water, p.x, p.z, p.half, p.px, p.file, arms);
+        // (the paint drawn into a picture: today's rule on the network looked at - with --baked the file beside the bake, as it is)
+        std::string paint_txt = highway::roadnet::paint_text();
+        if (baked) { std::ifstream pf(paint_out(out), std::ios::binary); paint_txt.assign((std::istreambuf_iterator<char>(pf)), std::istreambuf_iterator<char>()); }
+        for (const Pic& p : pics) picture(water, p.x, p.z, p.half, p.px, p.file, arms, paint_txt);
         return strict && bad ? 1 : 0;
     }
 
@@ -264,6 +365,6 @@ int main(int argc, char** argv) {
         o << paint;
         if (!o) { std::printf("%s could not be written\n", paint_out(out).c_str()); return 1; }
     }
-    std::printf("%s: %zu bytes - %d ramps, %d edge lines, %d hatched gores\n", paint_out(out).c_str(), paint.size(), ps.ramps, ps.edge_lines, ps.gores);
+    std::printf("%s: %zu bytes - %d ramps, %d edge lines, %d hatched gores (chevrons), %d slip lane tapers\n", paint_out(out).c_str(), paint.size(), ps.ramps, ps.edge_lines, ps.gores, ps.tapers);
     return 0;
 }

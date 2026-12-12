@@ -39,6 +39,7 @@ struct Limits {
     float max_twist;        // how fast its cross fall changes (edge to edge), at most (per m) - "edges that twist"
     float max_flip;         // its cross fall's swing from one side to the other, at most (fraction: 0.04 = 4 %)
     float max_step;         // a step or kink in an edge's height (second difference over 0.5 m), at most (m)
+    float min_lane;         // a slip lane (a ramp's end on a road's shoulder): metres beside the road, taper included, at least
     float min_parent_r;     // the road it meets: its tightest bend within 16 m of the meeting, at least (m) - a mouth's
                             // corners are laid square to a straight road
 };
@@ -63,6 +64,14 @@ struct Arm {
     float step = 0.0f;       // m
     float parent_r = 1e9f;   // m
     float worst_at = 0.0f;   // metres along the arm of the worst breach (for the pictures)
+    // THE EXIT STANDARD (2026-12-12, agent "exits"; docs/ARCHITECTURE.md "Exits and junctions: the standard")
+    bool  slip = false;      // a ramp's end that is a lane on a road's shoulder (engine/ramp_taper.h)
+    bool  taper = false;     // ... and it opens / closes over a taper
+    float lane = 0.0f;       // ... metres it runs beside the road, taper included
+    float lane_parent_r = 1e9f;      // ... the tightest bend of the road it lies on, along the lane (m)
+    bool  solid_across = false;      // a solid line of the world's paint (home.paint) runs across its mouth
+    int   signed_for = -1;   // 1: a destination of home.signs is reached by it (direction boards before it, a fingerpost at
+                             // it - engine/road_signs.h); 0: none; -1: not asked (a merge, a road's end at a plot, no sign rules)
     std::vector<std::string> breaches;      // the limits it breaks, as text with the numbers (empty: none)
     std::string known;                      // a KNOWN breach (known() below): why it is left, and its breaches here instead
     std::vector<std::string> known_breaches;
@@ -74,6 +83,12 @@ struct Arm {
 // never goes in here, it is laid out right.
 struct Known { std::string road; bool at_start; std::string why; };
 const std::vector<Known>& known();
+
+// WHERE THE LEVEL'S SIGN RULES LEAD (assets/world/home.signs `dest`): each destination's point - where its road is left
+// for it (`turn`), else where it is (`at`, or its place in the registry). An arm that leaves a through road must be
+// the way to one of them: the sign rules then put a direction board before it and a fingerpost at it. Empty without
+// the file (the check is then not made).
+std::vector<glm::vec2> destinations();
 
 // Every arm of the network that is built now (highway::ready()). `wl` the water level (the natural ground under the
 // roads). Takes about a second (the paving is measured by marching across it).
