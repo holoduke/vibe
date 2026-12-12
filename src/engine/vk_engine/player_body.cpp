@@ -10,6 +10,7 @@
 
 #include "engine/vk_engine.h"
 #include "engine/vk_engine/internal.h"
+#include "engine/vk_engine/state/rel_view.h"
 #include "engine/road_walk.h"
 #include "anim/character_animator.h"
 #include "engine/vk_engine/state/multiplayer.h"
@@ -1492,7 +1493,18 @@ VkCommandBuffer cmd, const glm::mat4& vp, const glm::vec3& cam) {
     pc.prev_mvp = pc.mvp;                  // rides on the camera: no motion vectors
     if (mp_->draw) {
         // Another player: a real object in the world, with real motion.
-        if (prev_view_proj_valid_) pc.prev_mvp = prev_view_proj_ * mp_->draw->prev_model * build;
+        if (prev_view_proj_valid_) {
+            pc.prev_mvp = prev_view_proj_ * mp_->draw->prev_model * build;
+            // (2026-12-12: where it WAS on the screen, made as it was drawn then - relative to last frame's eye, state/rel_view.h.
+            //  The line above lets the eye's and the body's kilometres cancel in floats: up to a pixel off, another way every
+            //  frame - seen from a metre in the moving bus the upscaler never settled, the skin and the cloth stayed grainy)
+            const RelView& rv = rel_view(uint64_t(frame_number_), current_frame_view_.proj, current_frame_view_.view, current_frame_view_.inv_view, current_frame_view_.eye_pos, story_active());
+            if (rv.prev_ok && vp == rv.vp && cam == rv.cam) {
+                glm::mat4 pm = mp_->draw->prev_model * build;
+                pm[3] = glm::vec4(glm::vec3(pm[3]) - rv.prev_cam, 1.0f);
+                pc.prev_mvp = rv.prev_vp * pm;
+            }
+        }
     } else if (rt_.fsr2_enabled) {
         glm::mat4 J(1.0f);
         const glm::vec2 dj = current_frame_view_.jitter - prev_jitter_;

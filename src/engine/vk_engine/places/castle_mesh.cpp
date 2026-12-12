@@ -11,6 +11,7 @@
 
 #include "engine/vk_engine.h"
 #include "engine/vk_engine/internal.h"
+#include "engine/vk_engine/state/rel_view.h"
 #include "engine/vk_engine/state/environment.h"
 #include "engine/vk_engine/state/static_clusters.h"
 #include "engine/vk_engine/state/place_stream.h"
@@ -597,6 +598,9 @@ void VulkanEngine::draw_castle_meshes(VkCommandBuffer cmd, const glm::mat4& vp,
     size_t lod_parts[kMeshLods + 2] = {}, lod_tris[2] = {};       // [whole, level 1..kMeshLods, culled], [drawn, as if all were whole]
     // (the camera's passes: the parts in this frame's batch are drawn together at the end - part_batch_draw)
     const bool batch_skip = !shadow_layout;
+    // (2026-12-12: a part with a place of its own - a bus, a car - is drawn relative to the eye in the camera's passes, and
+    //  its last frame's side likewise: state/rel_view.h. The batched parts: part_batch_draw, shaders/part_batch.glsl)
+    const RelView* rv = !shadow_layout && vp == current_frame_view_.vp ? &rel_view(uint64_t(frame_number_), current_frame_view_.proj, current_frame_view_.view, current_frame_view_.inv_view, current_frame_view_.eye_pos, story_active()) : nullptr;
     const auto& parts_list = mesh_parts_now();
     // (group by group: a group whose box is out of this pass's view, or all too small to draw, is not walked)
     for (const MeshPartGroup& G : mesh_part_groups()) {
@@ -645,6 +649,16 @@ void VulkanEngine::draw_castle_meshes(VkCommandBuffer cmd, const glm::mat4& vp,
             pc.mvp = vp * g.xf;
             pc.model = g.xf;
             pc.prev_mvp = prev_vp * g.xf_prev;
+            if (rv && glm::vec3(g.xf[3]) != glm::vec3(0.0f)) {
+                glm::mat4 m = g.xf;
+                m[3] = glm::vec4(glm::vec3(m[3]) - rv->cam, 1.0f);
+                pc.mvp = rv->vp * m;
+                if (rv->prev_ok && prev_view_proj_valid_) {
+                    glm::mat4 pm = g.xf_prev;
+                    pm[3] = glm::vec4(glm::vec3(pm[3]) - rv->prev_cam, 1.0f);
+                    pc.prev_mvp = rv->prev_vp * pm;
+                }
+            }
             glm::vec4 k[4];
             mesh_part_consts(gp, k);
             pc.grass_params = k[3];

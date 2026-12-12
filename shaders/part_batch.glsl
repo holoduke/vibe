@@ -36,6 +36,9 @@ layout(push_constant) uniform PartBatchPC {
     mat4  vp;                     // this pass's view-projection
     mat4  prev_vp;                // last frame's (motion vectors)
     uvec4 inst_addr;              // .xy the records' device address
+    vec4  cam;                    // .xyz the eye, .w 1: a part with a place of its own is drawn relative to it (state/rel_view.h)
+    vec4  prev_cam;               // last frame's (.w 0: none - the absolute way)
+    vec4  proj3;                  // the projection's last column: with vp's first three, projection x the view's rotation
 } pcb;
 
 struct PartPC {                   // the same fields as the per-part push constants
@@ -56,6 +59,19 @@ void part_batch_load(uint slot) {
     // (vp x identity is exact: the "model = identity" path of cube.vert keeps its precision)
     pc.mvp = pcb.vp * I.model;
     pc.prev_mvp = pcb.prev_vp * I.prev_model;
+    // (2026-12-12: a part with a place of its own - a bus, a car - relative to the eye. "vp x model" lets the eye's and the
+    //  part's kilometres cancel in floats: up to a millimetre off, another way every frame while it moves - from inside the
+    //  moving bus its seats trembled a pixel against the screen. The static world's parts, model = identity, stay exact.)
+    if (pcb.cam.w > 0.5 && I.model[3].xyz != vec3(0.0)) {
+        mat4 m = I.model;
+        m[3].xyz -= pcb.cam.xyz;
+        pc.mvp = mat4(pcb.vp[0], pcb.vp[1], pcb.vp[2], pcb.proj3) * m;
+        if (pcb.prev_cam.w > 0.5) {
+            mat4 pm = I.prev_model;
+            pm[3].xyz -= pcb.prev_cam.xyz;
+            pc.prev_mvp = mat4(pcb.prev_vp[0], pcb.prev_vp[1], pcb.prev_vp[2], pcb.proj3) * pm;
+        }
+    }
     pc.color = I.color;
     pc.emissive = I.emissive;
     pc.tex_params = I.tex_params;

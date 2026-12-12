@@ -51,6 +51,7 @@
 
 #include "engine/vk_engine.h"
 #include "engine/vk_engine/internal.h"
+#include "engine/vk_engine/state/rel_view.h"
 #include "engine/vk_engine/state/mesh_part_cull.h"
 #include "engine/vk_engine/part_lod.h"
 #include "engine/vk_engine/state/static_clusters.h"
@@ -790,8 +791,17 @@ void VulkanEngine::part_batch_draw(VkCommandBuffer cmd, bool depth_only, const g
     VkDeviceSize off = 0;
     vkCmdBindVertexBuffers(cmd, 0, 1, &S.arena_vb, &off);
     vkCmdBindIndexBuffer(cmd, S.arena_ib, 0, VK_INDEX_TYPE_UINT32);
-    struct { glm::mat4 vp, prev_vp; glm::uvec4 addr; } pc{ vp, prev_vp,
-        glm::uvec4(uint32_t(F.inst_addr & 0xFFFFFFFFull), uint32_t(F.inst_addr >> 32), 0u, 0u) };
+    // (cam, prev_cam: the eye a part with a place of its own is drawn relative to - .w 1 when there is one; proj3: the
+    //  projection's last column, which with vp's first three is projection x the view's rotation: state/rel_view.h)
+    struct { glm::mat4 vp, prev_vp; glm::uvec4 addr; glm::vec4 cam, prev_cam, proj3; } pc{ vp, prev_vp,
+        glm::uvec4(uint32_t(F.inst_addr & 0xFFFFFFFFull), uint32_t(F.inst_addr >> 32), 0u, 0u), glm::vec4(0.0f), glm::vec4(0.0f), glm::vec4(0.0f) };
+    if (vp == current_frame_view_.vp) {
+        const RelView& rv = rel_view(uint64_t(frame_number_), current_frame_view_.proj, current_frame_view_.view, current_frame_view_.inv_view, current_frame_view_.eye_pos, story_active());
+        pc.cam = glm::vec4(rv.cam, 1.0f);
+        pc.proj3 = current_frame_view_.proj[3];
+        // (last frame's rotation: prev_vp's own first three columns - the same projection's last column)
+        if (rv.prev_ok && prev_view_proj_valid_) pc.prev_cam = glm::vec4(rv.prev_cam, 1.0f);
+    }
     vkCmdPushConstants(cmd, pipeline_layout_, kPushConstantStages, 0, sizeof(pc), &pc);
     vkCmdDrawIndexedIndirectCount(cmd, S.cur_cmd, depth_only ? PartCullState::kListD : PartCullState::kListC,
                                   S.cur_cmd, depth_only ? 48 : 44, S.batched_max, sizeof(VkDrawIndexedIndirectCommand));

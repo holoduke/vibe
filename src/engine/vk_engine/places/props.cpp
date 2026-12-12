@@ -4,6 +4,7 @@
 // Split out of the old monolithic world.cpp (maintainability pass).
 
 #include "engine/vk_engine/internal.h"
+#include "engine/vk_engine/state/rel_view.h"
 #include "anim/character_animator.h"
 #include "engine/vk_engine/hud_mode.h"
 #include "engine/vk_engine/state/voxel.h"
@@ -340,11 +341,12 @@ void VulkanEngine::draw_viewmodel(VkCommandBuffer cmd, const glm::mat4& vp_world
     // and the matrix is projection x rotation. Only the lighting gets a world
     // position (pc.model), where a centimetre does not matter.
     const bool rel = (vp_world == current_frame_view_.vp);
-    const glm::vec3 cam = rel ? glm::vec3(current_frame_view_.inv_view[3]) : glm::vec3(0.0f);
+    // (the frame's one relative view - state/rel_view.h: the bus's and the cars' parts are drawn from the same eye)
+    const RelView* rv = rel ? &rel_view(uint64_t(frame_number_), current_frame_view_.proj, current_frame_view_.view, current_frame_view_.inv_view, current_frame_view_.eye_pos, story_active()) : nullptr;
+    const glm::vec3 cam = rel ? rv->cam : glm::vec3(0.0f);
     glm::mat4 view_inv = view_inv_lean;
     view_inv[3] = glm::vec4(glm::vec3(view_inv_lean[3]) - cam, 1.0f);
-    const glm::mat4 vp = rel ? glm::mat4(glm::dmat4(current_frame_view_.proj) * glm::dmat4(glm::dmat3(current_frame_view_.view)))
-                             : vp_world;
+    const glm::mat4 vp = rel ? rv->vp : vp_world;
     const glm::mat4 to_world = glm::translate(glm::mat4(1.0f), cam);
     // Another player's weapon stands in the world: its motion on screen is the camera's and its
     // own, like any other thing (held_motion: this frame's world place -> last frame's). Only
