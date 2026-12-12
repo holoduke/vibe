@@ -544,7 +544,13 @@ hooks, tests, known gaps), `architecture.md` the design and status, `performance
   everything exactly as before. `vibe_animbench <a> video <b> <dir>` (two assets side by side through one script of keys:
   stick-figure frames + foot slide per part), `vibe_animbench <asset> aimfit` (shoulders, collarbones, butt to the pocket).
   Credits: `docs/credits.md`, THIRD_PARTY.md, a release's CREDITS.txt.
-- Hooks: `VIBE_ANIM_DEBUG=1` (overlay), `VIBE_BODY_FRONT` / `_TURN` / `_WALK` / `_STRAFE` / `_AIR` /
+  (2026-12-12, agent "gait"; "our player is drunk, the pose too crumbled") The cook keeps only an UPRIGHT gait:
+  `lafan_takes` has no walk3 / walk4 / walk2 s4 (stylised walks); `cut_take` drops frames bent over or walking hunched
+  (`lafan_upright`: `frame_posture` trunk lean against `lafan_max_trunk_lean(speed)`, a standing knee); the capture's knee
+  bias is taken out (`RetargetParams::knee_unbend` 8 degrees, in `retarget_bvh`); cook version 2. MotionBricks' stairs probe
+  is `mbricks_policy.h kStairsRise` 0.25 m (was 0.12: every hill). Measured with the new `vibe_animgait` (tools/anim/gait_main.cpp:
+  `retarget` capture vs retarget per take and pace, `player` the controller's posture, clips played and stick figures of the
+  capture's frame beside ours, `clips` every clip's lean); numbers in docs/animation/lafan.md "Posture". (overlay), `VIBE_BODY_FRONT` / `_TURN` / `_WALK` / `_STRAFE` / `_AIR` /
   `_FIRE` / `_RELOAD`, `VIBE_ANIM_TUNE="name=value,..."`. R reloads (cosmetic; firing ends it).
 - (2026-12-07) Comparing text-to-motion generators on our body: `VIBE_ANIM_ASSET=<qanim>` loads a test cook beside the game's set;
   `VIBE_BODY_CLIP=<clips>` (with `VIBE_BODY_FRONT`) shows clips as cooked at even moments for picture strips (`tools/anim/strips.sh`);

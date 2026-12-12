@@ -298,3 +298,14 @@ TEST_CASE("mbricks planner: a call that lands late is crossfaded in, never a jum
     REQUIRE(late);
     CHECK(glm::degrees(worst) < 20.0f);                 // (spliced as it is: 70 degrees in one frame)
 }
+
+// (2026-12-12, agent "gait": "our player is drunk" again - the stairs probe took every hillside for stairs)
+TEST_CASE("mbricks policy: a hill is not stairs, a flight and a really steep slope are", "[anim][mbricks]") {
+    const float d = mbricks::kStairsProbe;
+    auto rise = [&](float deg) { return d * std::tan(deg * 3.14159265f / 180.0f); };
+    CHECK_FALSE(mbricks::stairs_ahead(0.0f, rise(11.0f)));       // (the old 0.12 m: an 11-degree hillside was "stairs")
+    CHECK_FALSE(mbricks::stairs_ahead(5.0f, 5.0f - rise(18.0f)));    // (down a steep hill: still the matcher's walk)
+    CHECK(mbricks::stairs_ahead(0.0f, 2.0f * 0.18f));                // (two treads of a flight within the probe)
+    CHECK(mbricks::stairs_ahead(1.0f, 1.0f - 2.0f * 0.17f));         // (down a flight)
+    CHECK(mbricks::stairs_ahead(0.0f, rise(28.0f)));
+}

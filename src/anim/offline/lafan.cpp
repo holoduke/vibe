@@ -70,6 +70,16 @@ std::vector<Span> cut_take(const SkeletonDef& skel, const RawClip& c) {
     }
     std::vector<int> k(static_cast<size_t>(n));
     for (int f = 0; f < n; ++f) k[size_t(f)] = hy[size_t(f)] < 0.80f * stand_h ? 0 : (speed[size_t(f)] < 0.18f && yawr[size_t(f)] < 0.6f) ? 1 : 2;
+    // bent over (getting the breath back, looking at the floor) or walking hunched: out as the low frames (lafan_upright)
+    {
+        std::vector<glm::quat> rot;
+        std::vector<glm::vec3> pos;
+        for (int f = 0; f < n; ++f) {
+            if (k[size_t(f)] == 0) continue;
+            clip_fk(skel, c, f, rot, pos);
+            if (!lafan_upright(frame_posture(skel, pos), speed[size_t(f)])) k[size_t(f)] = 0;
+        }
+    }
     // low frames: dropped with 0.3 s round them
     {
         std::vector<int> k2 = k;
@@ -156,8 +166,11 @@ std::vector<LafanTake> lafan_takes() {
     // (one or two performers of each script: the five did the same script, and every take is four minutes)
     return {
         { "walk1_subject1.bvh", loco }, { "walk1_subject5.bvh", loco },     // walking every way, starts, stops, turns
-        { "walk2_subject3.bvh", loco }, { "walk3_subject2.bvh", loco },
-        { "walk3_subject4.bvh", loco }, { "walk4_subject1.bvh", loco },
+        { "walk2_subject1.bvh", loco }, { "walk2_subject3.bvh", loco },
+        // (2026-12-12, agent "gait": NOT walk3 nor walk4 - the performers walk in a style of their own there, measured on the
+        //  retarget at a walk: walk4 s1 the trunk 52 degrees forward, walk3 s5 51, walk3 s2 / s4 the head bowed 36 - 39
+        //  against 21 - 27 in walk1; the piece walk3_s4_p09 was 100 % of the player's plain walk - rounded back, head down,
+        //  feet crossing in line. Nor walk2 s4: trunk 17, head 49.)
         { "run1_subject2.bvh", loco },  { "run2_subject1.bvh", loco },      // jogging and running, back-pedals, cuts
         { "sprint1_subject2.bvh", loco }, { "sprint1_subject4.bvh", loco },
         { "jumps1_subject1.bvh", jump }, { "jumps1_subject2.bvh", jump },   // take-off, flight, landing
@@ -167,6 +180,35 @@ std::vector<LafanTake> lafan_takes() {
 
 const char* lafan_calibration_take() { return "walk1_subject1.bvh"; }
 
+FramePosture frame_posture(const SkeletonDef& s, const std::vector<glm::vec3>& p) {
+    FramePosture o;
+    const int hips = s.find("Hips"), neck = s.find("Neck"), lu = s.find("LeftUpLeg"), ru = s.find("RightUpLeg"), ll = s.find("LeftLeg"),
+              rl = s.find("RightLeg"), lf = s.find("LeftFoot"), rf = s.find("RightFoot");
+    if (hips < 0 || neck < 0 || lu < 0 || ru < 0 || ll < 0 || rl < 0 || lf < 0 || rf < 0 || p.size() < size_t(s.size())) return o;
+    glm::vec3 left = p[size_t(lu)] - p[size_t(ru)];
+    left.y = 0.0f;
+    if (glm::length(left) < 1e-6f) return o;
+    left = glm::normalize(left);
+    const glm::vec3 fwd = glm::cross(left, glm::vec3(0.0f, 1.0f, 0.0f));
+    const glm::vec3 t = p[size_t(neck)] - p[size_t(hips)];
+    o.trunk = glm::degrees(std::atan2(glm::dot(t, fwd), t.y));
+    auto bend = [&](int a, int b, int c) {
+        const glm::vec3 u = p[size_t(b)] - p[size_t(a)], w = p[size_t(c)] - p[size_t(b)];
+        if (glm::length(u) < 1e-6f || glm::length(w) < 1e-6f) return 0.0f;
+        return glm::degrees(std::acos(std::clamp(glm::dot(glm::normalize(u), glm::normalize(w)), -1.0f, 1.0f)));
+    };
+    o.knee = std::min(bend(lu, ll, lf), bend(ru, rl, rf));
+    return o;
+}
+
+float lafan_max_trunk_lean(float speed) { return std::min(14.0f + 4.0f * std::max(speed, 0.0f), 34.0f); }
+
+bool lafan_upright(const FramePosture& p, float speed) {
+    if (p.trunk > lafan_max_trunk_lean(speed) || p.trunk < -12.0f) return false;
+    if (speed < 0.5f && p.knee > 28.0f) return false;
+    return true;
+}
+
 RetargetParams lafan_params() {
     RetargetParams p;
     p.axes = glm::dmat3(-1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, -1.0);   // (the facing is put right by the calibration)
@@ -174,6 +216,11 @@ RetargetParams lafan_params() {
     p.leg_lower = "LeftFoot";
     p.ground_percentile = 0.25f;        // (walks, runs and jumps in one take: a low share of the lower ankle's heights)
     p.contact = cmu_params().contact;
+    // (2026-12-12, agent "gait") The capture's carrying knee never straightens: over four minutes of walk1 its straightest 1 % of
+    // frames are still bent 9.6 - 10.2 degrees (aiming1 6.6, run1 13.6), standing 13 - 21 on average - a knee goes to 0 - 5 at
+    // every step and standing. Played as captured the soldier walked and stood on bent knees, the hips 3 - 4 % of the leg low
+    // (vibe_animgait). 8 degrees off every bend (half of a bend under 16).
+    p.knee_unbend = 8.0f;
     // Every joint by its turn from the calibration pose ("" = no direction fix): the calibration already puts each
     // limb bone where ours is (lafan_calibrate).
     p.map = { { "Hips", "Hips", "", "" }, { "Spine", "Spine", "", "" }, { "Spine1", "Spine1", "", "" },

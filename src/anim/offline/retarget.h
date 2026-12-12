@@ -37,6 +37,11 @@ struct RetargetParams {
     // looks like the character's rest. Empty: the file's zero pose (a T pose in 100STYLE and CMU). LaFAN1's zero pose has
     // every bone along its parent's x - no pose at all - so lafan.cpp makes one (lafan_calibrate).
     std::vector<glm::dmat3> calib;
+    // (2026-12-12, agent "gait") Degrees the capture's knees are bent too far everywhere (its solved knee centre off the line
+    // hip - ankle): every frame's knee bend b becomes b - knee_unbend (b / 2 under twice it: a straight knee stays
+    // straight, never bends backwards). The shin is turned about the knee's own hinge; the foot keeps its turn in the world.
+    // 0 = none (every set but LaFAN1).
+    float      knee_unbend = 0.0f;
 };
 
 // The mapping for the 100STYLE capture skeleton (+Z forward, +X left, centimetres).

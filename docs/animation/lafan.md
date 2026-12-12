@@ -55,12 +55,12 @@ assets/lafan/lafan1.zip assets/character/soldier.qanim <out.qanim> [--keep-base]
   - the hands keep the standing pose's wrist against the forearm.
 - Legs scaled to ours (thigh + shin), the ground at a low share of the lower ankle's heights, root = the hips' path
   on the ground smoothed, facing = the calibrated hips' (retarget_bvh as for every source).
-- Takes (`lafan_takes`): walk1 (s1, s5), walk2 s3, walk3 (s2, s4), walk4 s1, run1 s2, run2 s1, sprint1 (s2, s4),
+- Takes (`lafan_takes`): walk1 (s1, s5), walk2 (s1, s3), run1 s2, run2 s1, sprint1 (s2, s4),
   jumps1 (s1, s2), aiming1 s1, aiming2 s2 - one or two performers of each script (the five did the same script, and
   each take is about four minutes).
 - Each take is cut into pieces (`cut_take`): standing still (root under 0.18 m/s and hardly turning for 0.8 s or
   more: tagged idle) and moving; frames with the hips under 80 % of standing (crouching, kneeling, lying, getting up)
-  are left out with 0.3 s round them. Jumps are cooked whole (kTagJump: the database finds the flights). The aimed
+  are left out with 0.3 s round them, and so are frames bent over or walking hunched (`lafan_upright`, below: "Posture"). Jumps are cooked whole (kTagJump: the database finds the flights). The aimed
   takes carry `kTagArmed` (new): the animator excludes them unless the character aims a long gun. Then as every clip:
   pops eased, human joint ranges, strict contacts, validation, ozz compression.
 - Names: `lafan_<take>_s<subject>_p<NN>` (moving), `_id<NN>` (standing), `lafan_jumps1_s1`, `lafan_aim_stand`.
@@ -121,6 +121,49 @@ captured. Not the spine in first person. `VIBE_ANIM_TUNE=aim_data=0` switches it
   2.3 - 2.6 cm palm off the grip and 15.3 - 17.3 degrees wrist (bounds 2 cm, 15), a look 40 degrees aside 9.6 degrees
   off (bound 8; the LaFAN idle's head) and the first-person forearm 32 degrees off the line of sight (bound 38). With
   the shipped asset every test passes.
+
+## Posture (2026-12-12, agent "gait")
+
+The owner, playing 2c93d7a7: "the animations of our player are drunk ... our pose is too crumbled". Measured without the game
+(`vibe_animgait`, tools/anim/gait_main.cpp; trunk = hips -> neck forward of vertical, knee = the carrying knee's bend,
+hips = their height over the lower ankle in legs; the controller held 6 s on one input, third person, rifle at the ready):
+
+| case | shipped clips (no LaFAN) | LaFAN cook v1 | LaFAN cook v2 |
+|---|---|---|---|
+| standing | Neutral_ID: trunk 1.5, knee 7.2, hips 1.008 | **sprint1_s2_id48 81 % + walk4_s1_id00**: trunk 22.5, chest 33.6, knee 32.4, hips 0.944 | sprint1_s4_id15: trunk 2.2, knee 10.1, hips 1.002 |
+| walk 1.6 m/s | trunk 4.2, knee 13.8, head 41, hips 0.970 | **walk3_s4_p09 100 %**: trunk 4.6 (the lean of the pace puts the line right), head 51, knee 19.7, hips 0.932 | walk1_s5_p02: trunk 4.2, head 17, knee 16.1, hips 0.941 |
+| run 4 m/s | knee 33.8, hips 0.889 | knee 35.8, hips 0.868 | knee 32.8, hips 0.851 |
+
+Three causes, all in the data, none in the retarget's rotations (capture against retarget per take: trunk within 0.5 -
+2 degrees, chest within 0.5, the knee's bend identical; the head line 8 - 9 degrees further forward on our joints, the
+same in every take - joint placement, not a hunch):
+
+1. **Bent-over pieces in the database.** The takes are four minutes of a script: between the runs the performer bends
+   over with his hands on his knees, looks at the floor, picks things up. The cook cut out only frames with the hips
+   low; bending at the waist keeps them high, so these pieces went in as idles and walks: 64 clips with a trunk p95 over
+   50 degrees (walk2_s3_p27 101, sprint1_s4_id57 64 ...). Standing still the matcher played sprint1_s2_id48 (trunk 45
+   mean) - the crumpled pose. Now `lafan_upright` drops a frame whose trunk leans more than `lafan_max_trunk_lean` (14
+   degrees standing + 4 a m/s, 34 at most; 12 back) or that stands on a knee bent over 28 degrees.
+2. **Stylised walk takes.** walk3 and walk4 are each performer's own style: walk4 s1 walks with the trunk 52 degrees
+   forward, walk3 s5 51, walk3 s2 / s4 with the head bowed 36 - 39 (walk1: 21 - 27), walk2 s4 trunk 17 / head 49. The
+   plain walk was 100 % walk3_s4_p09 - rounded back, head down, feet crossing in line. Out of `lafan_takes`; walk2 s1
+   (clean: trunk 9, head 21) in.
+3. **The capture's knees never straighten.** Over four minutes of walk1 the carrying knee's straightest 1 % of frames
+   is still 9.6 - 10.2 degrees (run1 13.6, aiming1 6.6), standing 13 - 21 on average; a knee reaches 0 - 5 at each step.
+   The soldier stood and walked on bent knees, the hips 3 - 4 % of the leg low. `RetargetParams::knee_unbend` (8 for
+   LaFAN): each frame's bend b -> b - 8 (b / 2 under 16), the shin turned about the knee's own hinge, the foot's turn
+   in the world kept.
+
+Cook v2: 12 takes -> 371 clips, 60 455 frames (v1 409 / 94 756), database 116 758 frames (v1 151 059). Also: MotionBricks'
+stairs probe (mbricks_policy.h `kStairsRise`) 0.12 -> 0.25 m in 0.6 m - 0.12 is an 11-degree slope, so on any hillside the
+model walked (its trunk sways 1.5 - 3x the matcher's, the earlier "drunk"); 0.25 still takes a flight of stairs.
+
+Pictures (`vibe_animgait player <asset> <zip> <prefix>`): build/trshot/gait_before_<case>.png and gait_after_<case>.png -
+per case three moments, side and front, the capture's frame of the clip playing in grey (scaled to our legs) behind ours.
+
+Open: on a straight walk or run the matcher jumps every step to the mirrored copy of the same step (1.8 - 2.8 switches a
+second, each a mirror flip; the shipped set 1.2 at a walk, no flips) - LaFAN's walks curve, few straight strides match a
+long straight path. Each switch is inertialised; not changed here.
 
 ## For the other animation work
 

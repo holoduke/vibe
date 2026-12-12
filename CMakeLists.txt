@@ -550,6 +550,11 @@ target_link_libraries(vibe_animcook PRIVATE vibe_anim_offline)
 add_executable(vibe_animbench tools/anim/bench_main.cpp)
 target_link_libraries(vibe_animbench PRIVATE vibe_anim)
 target_include_directories(vibe_animbench PRIVATE ${tinygltf_SOURCE_DIR})   # (stb_image_write: the contact sheet)
+# Is the gait upright? The capture against its retarget and the controller's posture, in numbers and stick figures
+# (tools/anim/gait_main.cpp; docs/animation/lafan.md "Posture").
+add_executable(vibe_animgait tools/anim/gait_main.cpp)
+target_link_libraries(vibe_animgait PRIVATE vibe_anim_offline)
+target_include_directories(vibe_animgait PRIVATE ${tinygltf_SOURCE_DIR})
 # Are the bones where the body is? Every body against its own skeleton (tools/anim/skel_audit_main.cpp).
 add_executable(vibe_skelaudit tools/anim/skel_audit_main.cpp)
 target_link_libraries(vibe_skelaudit PRIVATE vibe_anim)

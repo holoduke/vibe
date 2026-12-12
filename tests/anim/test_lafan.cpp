@@ -11,6 +11,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <fstream>
 #include <functional>
 #include <map>
 
@@ -149,4 +150,122 @@ TEST_CASE("lafan: the calibration makes knees bend back and elbows forward, and 
         ++bent;
     }
     CHECK(bent > 10);
+}
+
+// ---- 2026-12-12, agent "gait" (the owner: "the animations of our player are drunk ... our pose is too crumbled") ----
+
+TEST_CASE("lafan: only clean locomotion takes are cooked - no stylised walks, no other kinds of take", "[anim][import][lafan]") {
+    // walk3 / walk4 / walk2 s4: each performer walks in a style of his own (hunched, head bowed: lafan.cpp lafan_takes);
+    // obstacles, dance, fight, falls, pushes, ground work, multipleActions: not locomotion at all
+    const char* allowed[] = { "walk1_", "walk2_", "run1_", "run2_", "sprint1_", "jumps1_", "aiming1_", "aiming2_" };
+    const auto takes = lafan_takes();
+    REQUIRE(!takes.empty());
+    for (const LafanTake& t : takes) {
+        const std::string f = t.file;
+        bool ok = false;
+        for (const char* a : allowed) ok = ok || f.rfind(a, 0) == 0;
+        INFO(f);
+        CHECK(ok);
+        CHECK(f != "walk2_subject4.bvh");
+        CHECK(((t.tags & kTagLocomotion) != 0 || (t.tags & kTagJump) != 0));
+        if (f.rfind("aiming", 0) == 0) CHECK((t.tags & kTagArmed) != 0);
+    }
+}
+
+TEST_CASE("lafan: the upright rule keeps a gait and drops a body bent over or walking hunched", "[anim][import][lafan]") {
+    // clean captures (vibe_animgait retarget): standing 2 - 8 degrees, walking 6 - 11, running 13 - 18, sprinting 25 - 30
+    CHECK(lafan_upright({ 6.0f, 12.0f }, 0.0f));
+    CHECK(lafan_upright({ 10.0f, 20.0f }, 1.5f));
+    CHECK(lafan_upright({ 18.0f, 40.0f }, 4.0f));
+    CHECK(lafan_upright({ 28.0f, 45.0f }, 6.0f));
+    // the breath got back after a sprint, hands on the knees (sprint1 s2 id48: 45 degrees, knee 30), a hunched old man's walk
+    // (walk4 s1: 50 at a walk), leaning far back, standing on bent knees
+    CHECK_FALSE(lafan_upright({ 45.0f, 30.0f }, 0.0f));
+    CHECK_FALSE(lafan_upright({ 20.0f, 12.0f }, 0.1f));
+    CHECK_FALSE(lafan_upright({ 50.0f, 35.0f }, 1.2f));
+    CHECK_FALSE(lafan_upright({ -15.0f, 10.0f }, 1.0f));
+    CHECK_FALSE(lafan_upright({ 5.0f, 32.0f }, 0.0f));
+    // the bound rises with the pace and stops at 34
+    CHECK(lafan_max_trunk_lean(0.0f) < lafan_max_trunk_lean(1.5f));
+    CHECK(lafan_max_trunk_lean(1.5f) < lafan_max_trunk_lean(4.0f));
+    CHECK(lafan_max_trunk_lean(20.0f) <= 34.0f);
+}
+
+TEST_CASE("lafan: the retarget stands upright on straight legs and takes the capture's knee bias out", "[anim][import][lafan]") {
+    const SkeletonDef s = fx::make_skeleton();
+    Bvh b;
+    std::string why;
+    REQUIRE(parse_bvh(lafan_like_bvh(150), b, &why));
+    RetargetParams p = lafan_params();
+    REQUIRE(p.knee_unbend > 0.0f);
+    REQUIRE(lafan_calibrate(b, s, p, nullptr, &why));
+    RawClip c;
+    REQUIRE(retarget_bvh(b, 0, b.frames, s, p, c, &why));
+    std::vector<glm::quat> rot;
+    std::vector<glm::vec3> pos;
+    // standing (frame 10): the trunk within a normal human's standing lean, the knees straight (no hunch, no crouch)
+    clip_fk(s, c, 10, rot, pos);
+    const FramePosture st = frame_posture(s, pos);
+    INFO("standing: trunk " << st.trunk << " knee " << st.knee);
+    CHECK(st.trunk > -5.0f);
+    CHECK(st.trunk < 10.0f);
+    CHECK(st.knee < 5.0f);
+    CHECK(lafan_upright(st, 0.0f));
+    // bending (the capture's knee 0 .. 35 degrees): ours knee_unbend less above twice it, half of it below - never more
+    // bent than the capture, never bent backwards
+    RetargetParams q = p;
+    q.knee_unbend = 0.0f;
+    RawClip raw;
+    REQUIRE(retarget_bvh(b, 0, b.frames, s, q, raw, &why));
+    int checked = 0;
+    for (int f = 30; f < c.frames; f += 3) {
+        clip_fk(s, raw, f, rot, pos);
+        const float k0 = frame_posture(s, pos).knee;
+        clip_fk(s, c, f, rot, pos);
+        const float k1 = frame_posture(s, pos).knee;
+        const float want = k0 >= 2.0f * p.knee_unbend ? k0 - p.knee_unbend : 0.5f * k0;
+        INFO("frame " << f << " capture knee " << k0 << " ours " << k1);
+        CHECK(std::abs(k1 - want) < 1.0f);
+        CHECK(k1 <= k0 + 0.01f);
+        ++checked;
+    }
+    CHECK(checked > 20);
+}
+
+TEST_CASE("lafan: with the dataset at hand, every cooked locomotion clip stands and walks upright", "[anim][import][lafan]") {
+    // (CI has no LaFAN1 - CC BY-NC-ND, never in the repository; a machine with assets/lafan/lafan1.zip runs this)
+    const std::string zip = std::string(VIBE_SOURCE_DIR) + "/assets/lafan/lafan1.zip";
+    AnimAsset base;
+    std::string why;
+    if (!std::ifstream(zip).good() || !base.load((std::string(VIBE_SOURCE_DIR) + "/assets/character/soldier.qanim").c_str(), &why)) {
+        WARN("no assets/lafan/lafan1.zip (or soldier.qanim): skipped");
+        return;
+    }
+    std::vector<RawClip> raw;
+    std::vector<ClipInfo> infos;
+    std::vector<std::vector<uint8_t>> blobs;
+    LafanStats st;
+    REQUIRE(cook_lafan_clips(zip, base.skeleton, CompressParams{}, raw, infos, blobs, st, {}, {}, &why));
+    std::vector<glm::quat> rot;
+    std::vector<glm::vec3> pos;
+    double idle_trunk = 0.0, idle_knee = 0.0, walk_knee = 0.0;
+    int n_idle = 0, n_walk = 0, bad = 0;
+    for (const RawClip& c : raw) {
+        if (!(c.info.tags & kTagLocomotion)) continue;
+        for (int f = 0; f < c.frames; ++f) {
+            clip_fk(base.skeleton, c, f, rot, pos);
+            const FramePosture p = frame_posture(base.skeleton, pos);
+            // (the rule is applied to the retarget; the joint ranges eased after it move a frame by a degree or two)
+            if (p.trunk > 36.0f || p.trunk < -14.0f) { if (bad++ < 5) WARN(c.info.name << " frame " << f << ": trunk " << p.trunk); }
+            if (c.info.tags & kTagIdle) { idle_trunk += p.trunk; idle_knee += p.knee; ++n_idle; }
+            else if (!(c.info.tags & kTagArmed)) { walk_knee += p.knee; ++n_walk; }
+        }
+    }
+    REQUIRE(n_idle > 0);
+    REQUIRE(n_walk > 0);
+    INFO("idle trunk " << idle_trunk / n_idle << " knee " << idle_knee / n_idle << ", moving knee " << walk_knee / n_walk);
+    CHECK(bad == 0);
+    CHECK(idle_trunk / n_idle < 10.0);           // (before: the bent-over pieces put the player's standing at 22 degrees)
+    CHECK(idle_knee / n_idle < 18.0);            // (before: 32)
+    CHECK(walk_knee / n_walk < 34.0);
 }

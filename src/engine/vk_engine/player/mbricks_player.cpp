@@ -265,12 +265,12 @@ const anim::BaseOverride* tick(const anim::AnimationSet& set, const anim::Charac
         const glm::vec3 f(std::sin(in.facing_yaw), 0.0f, -std::cos(in.facing_yaw)), r(std::cos(in.facing_yaw), 0.0f, std::sin(in.facing_yaw));
         li.wish_fwd = v.x * f.x + v.z * f.z;
         li.wish_right = v.x * r.x + v.z * r.z;
-        // (stairs: only looked for when the table gives them to the model - one ground probe 0.6 m ahead on the wish)
+        // (stairs: only looked for when the table gives them to the model - one ground probe kStairsProbe ahead on the wish, mbricks_policy.h)
         if (want.ground && glm::length(glm::vec2(v.x, v.z)) > 0.3f && anim::mbricks::uses_model(anim::mbricks::Loco::Stairs, want.mode)) {
-            const glm::vec2 d = glm::normalize(glm::vec2(v.x, v.z)) * 0.6f;
+            const glm::vec2 d = glm::normalize(glm::vec2(v.x, v.z)) * anim::mbricks::kStairsProbe;
             const float g = want.ground(want.ground_user, in.position.x + d.x, in.position.z + d.y, 0.45f);
             const float g0 = want.ground(want.ground_user, in.position.x, in.position.z, 0.45f);      // (against the ground under the feet, not the drawn feet: the controller smooths its steps)
-            li.stairs = std::abs(g - g0) > 0.12f;
+            li.stairs = anim::mbricks::stairs_ahead(g0, g);
         }
     }
     const anim::mbricks::Loco state = anim::mbricks::classify(li);

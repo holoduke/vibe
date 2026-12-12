@@ -34,6 +34,8 @@ struct LafanTake {
     uint32_t    tags;       // kTagLocomotion (cut into idle / moving pieces) or kTagJump (whole)
 };
 // The takes cooked: walking, running, sprinting (every direction, starts, stops, turns), jumping, aimed walking.
+// Only clean locomotion: walk3 and walk4 (each performer walks in a style of his own there - hunched, head bowed: lafan.cpp)
+// and every take of another kind (obstacles, dance, fight, falls, pushes, ground work, multipleActions) are not cooked.
 std::vector<LafanTake> lafan_takes();
 // The take the calibration pose and the hinge axes are measured on (it starts with the performer standing still).
 const char* lafan_calibration_take();
@@ -76,9 +78,26 @@ bool build_lafan_asset(const AnimAsset& base, const std::string& zip_path, AnimA
                        const LafanProgress& progress = {}, const CookLog& log = {}, std::string* why = nullptr,
                        bool keep_base_locomotion = false, int threads = 0, const std::atomic<bool>* cancel = nullptr);
 
+// UPRIGHT ENOUGH TO BE PART OF A GAIT (2026-12-12, agent "gait"; the owner: "the animations of our player are drunk ... our pose
+// is too crumbled"). The takes are four minutes of a performer acting a script: between the walks he bends over to get his
+// breath (hands on the knees after a sprint: the trunk 45 - 65 degrees forward), looks at the floor, walks bent as an
+// old man. The cook cut out only frames with the hips low; these kept the hips high and went into the database as
+// idles and walks - the player stood bent over (lafan_sprint1_s2_id48 was 81 % of a standing still, trunk 22 degrees,
+// the knee 32, against 1.5 and 7 with the shipped clips). Measured on the retargeted frame (our joints).
+struct FramePosture {
+    float trunk = 0.0f;     // hips -> neck, degrees forward of vertical (in the hips' own facing; + forward)
+    float knee = 0.0f;      // the straighter knee's bend, degrees (the leg that carries)
+};
+FramePosture frame_posture(const SkeletonDef& s, const std::vector<glm::vec3>& model_pos);
+// The bound of the trunk's lean at a pace (m/s): 14 degrees standing, + 4 a metre a second, 34 at most (clean captures:
+// 2 - 8 standing, 6 - 11 walking, 13 - 18 running, 25 - 30 sprinting); 12 degrees back. Standing (under 0.5 m/s) the
+// carrying knee bent at most 28 degrees (hands on the knees, a crouch before a jump: out).
+float lafan_max_trunk_lean(float speed);
+bool lafan_upright(const FramePosture& p, float speed);
+
 // A quick 64-bit fingerprint of a file's bytes (the cache key: the zip and the base asset). 0 = unreadable.
 uint64_t file_fingerprint(const std::string& path);
 // Bumped whenever the cook's result would change: part of the cache file's name.
-constexpr int kLafanCookVersion = 1;
+constexpr int kLafanCookVersion = 2;      // (2: walk3 / walk4 out, walk2 s1 in, bent-over and hunched frames out - lafan_upright, 2026-12-12)
 
 }  // namespace vibe::anim::offline

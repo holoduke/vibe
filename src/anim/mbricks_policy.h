@@ -23,12 +23,20 @@ enum class Loco : uint8_t {
     Strafe,        // sideways or diagonal (the wish more than 30 degrees off the facing)
     Backpedal,     // backwards (more than 120 degrees off the facing)
     Crouch,        // crouched, still or moving
-    Stairs,        // the ground 0.6 m ahead on the wish more than 0.12 m over or under the feet (a flight, a steep slope)
+    Stairs,        // the ground 0.6 m ahead on the wish more than kStairsRise over or under the feet (a flight, a steep slope)
     Vault,         // over a box (game/vault.h)
     Landing,       // the landing after a jump or a fall: from the touchdown's ask (0.5 s before) to kLandHold after it
     Seat,          // walking up to a chair or a stool and sitting down on it (the seated loop and getting up are clips)
     Count
 };
+
+// STAIRS AND STEEP SLOPES (2026-12-12, agent "gait"; the owner, playing: "the animations of our player are drunk"). The probe:
+// the ground kStairsProbe metres ahead on the wish against the ground under the feet. It was 0.12 m - a slope of 11 degrees,
+// which the hills of the home island pass all the time, so on ordinary hillsides the model walked (its trunk leans and sways
+// 1.5 - 3x as much as the matcher's: the drunk look the selective mode was made against). 0.25 m is 23 degrees: two treads
+// of a flight (0.17 - 0.20 m each) and a really steep slope pass it, a hill does not.
+inline constexpr float kStairsProbe = 0.6f, kStairsRise = 0.25f;
+inline bool stairs_ahead(float ground_here, float ground_ahead) { return std::abs(ground_ahead - ground_here) > kStairsRise; }
 
 struct PolicyRow { Loco state; bool model; const char* why; };
 

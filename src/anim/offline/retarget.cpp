@@ -1,5 +1,7 @@
 #include "anim/offline/retarget.h"
 
+#include <glm/gtc/matrix_transform.hpp>
+
 #include <algorithm>
 #include <cmath>
 
@@ -196,6 +198,19 @@ bool retarget_bvh(const Bvh& bvh, int first, int end,
     const size_t N = static_cast<size_t>(n);
     std::vector<std::vector<glm::dmat3>> D(N, std::vector<glm::dmat3>(mapped.size()));
     std::vector<glm::dvec3> hips_w(N);
+    // (knee_unbend: per leg the thigh's and the shin's mapped index and their rest vectors)
+    struct Knee { int thigh = -1, shin = -1; glm::dvec3 t{0.0}, s{0.0}; };
+    Knee knees[2];
+    if (params.knee_unbend > 0.0f) {
+        const char* names[2][3] = { { "LeftUpLeg", "LeftLeg", "LeftFoot" }, { "RightUpLeg", "RightLeg", "RightFoot" } };
+        for (int side = 0; side < 2; ++side) {
+            const int a = skel.find(names[side][0]), b = skel.find(names[side][1]), c = skel.find(names[side][2]);
+            if (a < 0 || b < 0 || c < 0 || map_of[size_t(a)] < 0 || map_of[size_t(b)] < 0) continue;
+            knees[side] = { map_of[size_t(a)], map_of[size_t(b)], glm::dvec3(skel.rest_pos[size_t(b)] - skel.rest_pos[size_t(a)]),
+                            glm::dvec3(skel.rest_pos[size_t(c)] - skel.rest_pos[size_t(b)]) };
+        }
+    }
+    const double unbend = glm::radians(double(params.knee_unbend));
     {
         std::vector<glm::dmat3> G;
         std::vector<glm::dvec3> P;
@@ -203,6 +218,17 @@ bool retarget_bvh(const Bvh& bvh, int first, int end,
             bvh_fk(bvh, first + f * step, G, P);
             for (size_t k = 0; k < mapped.size(); ++k) D[size_t(f)][k] = C * G[size_t(mapped[k].source)] * mapped[k].cal_t * Ct * mapped[k].ref_t;
             hips_w[size_t(f)] = C * P[size_t(src_hips)] * scale;
+            for (const Knee& kn : knees) {
+                if (kn.thigh < 0 || unbend <= 0.0) continue;
+                const glm::dvec3 t = glm::normalize(D[size_t(f)][size_t(kn.thigh)] * kn.t), s = glm::normalize(D[size_t(f)][size_t(kn.shin)] * kn.s);
+                const glm::dvec3 ax = glm::cross(t, s);
+                const double sa = glm::length(ax);
+                if (sa < 1e-6) continue;
+                const double b = std::atan2(sa, glm::dot(t, s));
+                const double nb = b >= 2.0 * unbend ? b - unbend : 0.5 * b;
+                const glm::dmat3 R = glm::dmat3(glm::rotate(glm::dmat4(1.0), nb - b, ax / sa));      // (about t x s: toward the thigh)
+                D[size_t(f)][size_t(kn.shin)] = R * D[size_t(f)][size_t(kn.shin)];
+            }
         }
     }
     // The character's FK with those rotations (joints that are not mapped follow their parent).
