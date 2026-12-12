@@ -13,7 +13,8 @@
 //   3  clip sampling, mirroring, inertialisation of any change of source
 //   4  pelvis: crouch depth, landing dip, lean
 //   5  orientation warp: legs toward the travel direction, chest stays on the aim
-//   6  upper body: aim pitch spread over spine / neck / head, recoil
+//   6  upper body: the aim pose grid (aim_grid.h; a shouldered rifle, +-60 degrees), the rest of the aim spread over
+//      spine / neck / head, recoil
 //   7  feet: stride warp, ground height, world locks, pelvis compensation, two-bone fit
 //   8  weapon frame (from gameplay aim), reload / equip offsets, both arms fitted to the grips, fingers
 // On top of whatever made the pose - locomotion, an action clip, the seat - come the LIFE LAYERS
@@ -227,6 +228,11 @@ struct AnimTuning {
     float head_to_sights = 1.0f;         // seen from outside: the head leans to the stock (0 = stays upright)
     float aim_data = 1.0f;               // (2026-12-11) how much of the captured aim's upper body is taken when aiming a long gun (0 = the built pose only; needs lafan_aim_stand)
     float aim_blade = 0.3f;              // (2026-12-11) share of the captured aim's blade (the chest turned against the gun) that is kept
+    // (2026-12-12, agent "aimgrid") THE AIM POSE GRID (anim/aim_grid.h; docs/animation/aim_grid.md): how much of the authored
+    // nine-way upper-body poses a shouldered rifle aim takes, seen from outside (in.sight_aim) - within +-60 degrees of pitch
+    // and yaw it takes the place of the procedural spread below (spine_pitch_share, spine_aim_weights, the neck's and head's
+    // shares); beyond, the procedural spread does the rest. 0 = the procedural spread alone (as before).
+    float aim_grid = 1.0f;
     float chest_keep = 0.35f;            // share of the torso's lean away from its rest place that is kept (1 = all of it)
     // POSTURE SEEN FROM OUTSIDE (2026-12-02, posture.h; everybody but the player's own first-person body):
     //   the trunk's lean follows the pace (trunk_lean), not the take - the clip's slow lean is moved onto it,
@@ -617,6 +623,7 @@ public:
     float eye_off_sight_line() const { return eye_line_; }
     float eye_off_side() const { return eye_side_; }       // (+ right of the line of sight)
     float eye_off_up() const { return eye_up_; }           // (+ above it)
+    float aim_grid_weight() const { return grid_w_; }         // how much of the aim pose grid is on this frame (0 .. 1; anim/aim_grid.h)
     float head_pitch() const { return head_pitch_; }          // radians, + up: where the head looks, shouldered
     float sight_line_pitch() const { return line_pitch_; }    // radians: the line of sight's pitch, shouldered
     float butt_to_shoulder_joint() const { return butt_joint_; }
@@ -731,6 +738,7 @@ private:
     float  chest_yaw_lp_ = 0.0f, swing_hh_ = 0.0f, swing_ch_ = 0.0f;   // (counter_rotation: chest slow yaw, running hips-hips / chest-hips swing moments)
     float  warp_rate_ = 0.0f;           // radians a second the legs are being turned by the orientation warp (a held foot lets go while they swing)
     float  aim_w_ = 1.0f;                // 1 = aiming, 0 = at the ready
+    float  grid_w_ = 0.0f;               // the aim pose grid's weight this frame (upper_body)
     float  sight_w_ = 0.0f, sight_w_v_ = 0.0f;   // third person, aimed at a known point: 1 = the eye behind the sight (spring)
     float  eye_sight_ = 0.0f, butt_shoulder_ = 0.0f;   // ... the eye to the rear sight, the butt to the shoulder pocket (metres, this frame)
     float  eye_line_ = 0.0f, butt_joint_ = 0.0f;       // ... the eye off the line of sight, the butt to the shoulder joint itself

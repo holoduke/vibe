@@ -556,6 +556,11 @@ target_include_directories(vibe_animbench PRIVATE ${tinygltf_SOURCE_DIR})   # (s
 add_executable(vibe_animgait tools/anim/gait_main.cpp)
 target_link_libraries(vibe_animgait PRIVATE vibe_anim_offline)
 target_include_directories(vibe_animgait PRIVATE ${tinygltf_SOURCE_DIR})
+# The aim pose grid without the game: the skeleton for the Blender script, numbers and stick figures of the nine aims
+# (tools/anim/aimgrid_main.cpp; docs/animation/aim_grid.md).
+add_executable(vibe_animaimgrid tools/anim/aimgrid_main.cpp)
+target_link_libraries(vibe_animaimgrid PRIVATE vibe_anim)
+target_include_directories(vibe_animaimgrid PRIVATE ${tinygltf_SOURCE_DIR})
 # Are the bones where the body is? Every body against its own skeleton (tools/anim/skel_audit_main.cpp).
 add_executable(vibe_skelaudit tools/anim/skel_audit_main.cpp)
 target_link_libraries(vibe_skelaudit PRIVATE vibe_anim)

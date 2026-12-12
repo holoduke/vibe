@@ -223,6 +223,7 @@ add_executable(vibe_anim_tests
     anim/test_lafan.cpp
     anim/test_animlab.cpp
     anim/test_backbone.cpp
+    anim/test_aim_grid.cpp
     ${CMAKE_SOURCE_DIR}/src/engine/vk_engine/player/seat_body.cpp
 )
 target_link_libraries(vibe_anim_tests PRIVATE

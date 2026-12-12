@@ -323,6 +323,7 @@ void VulkanEngine::apply_anim_tuning(anim::AnimTuning& t) const {
         else if (k == "strafe_run") t.strafe_run_speed = v;             // (m/s sideways from which the legs run turned to the side)
         else if (k == "aim_data") t.aim_data = v;                         // (2026-12-11: the captured aim's upper body, 0 = the built pose only)
         else if (k == "aim_blade") t.aim_blade = v;                       // (2026-12-11: the share of the captured aim's blade kept)
+        else if (k == "aim_grid") t.aim_grid = v;                         // (2026-12-12: the aim pose grid, anim/aim_grid.h; 0 = the procedural spread alone)
         else log::warnf("[body] VIBE_ANIM_TUNE: unknown name '%s'", k.c_str());
     }
 }

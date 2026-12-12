@@ -1,4 +1,5 @@
 #include "anim/character_animator.h"
+#include "anim/aim_grid.h"
 #include "anim/arm_swivel.h"
 #include "anim/shoulder_girdle.h"
 
@@ -1295,14 +1296,30 @@ void CharacterAnimator::upper_body(const CharacterAnimationInput& in) {
     const Rig& rig = set_.runtime->rig();
     posture_steady(in);
     const bool crouch_clip = match_.frame >= 0 && (set_.db.range_of(uint32_t(match_.frame)).tags & kTagCrouch) != 0;
-    const float pitch = std::clamp(in.aim_pitch, -tuning.aim_pitch_down, tuning.aim_pitch_up);
+    const float pitch_all = std::clamp(in.aim_pitch, -tuning.aim_pitch_down, tuning.aim_pitch_up);
     const float share = in.first_person ? tuning.spine_pitch_share_fp : tuning.spine_pitch_share;
     // The aim's pitch over the spine (and neck and head for those who see the character from
     // outside); folded forward when crouched; a shot rocks the chest back a little.
     // AIM OFFSET: the aim's yaw from the hips (in.aim_yaw) twists the spine by the same weights;
     // the pitch is then about the TURNED chest's right axis (with yaw 0 this is rot_x, as before).
-    const float yaw = std::clamp(in.aim_yaw, -tuning.aim_yaw_max, tuning.aim_yaw_max);
-    const glm::vec3 ax = quat_yaw(-yaw) * glm::vec3(1.0f, 0.0f, 0.0f), az = quat_yaw(-yaw) * glm::vec3(0.0f, 0.0f, 1.0f);
+    const float yaw_all = std::clamp(in.aim_yaw, -tuning.aim_yaw_max, tuning.aim_yaw_max);
+    // THE AIM POSE GRID (anim/aim_grid.h, 2026-12-12): a rifle shouldered and aimed, seen from outside, takes the authored
+    // upper body for the part of the aim the grid covers (+-60 degrees), by the aim's own weight (eased: no pop in or out);
+    // the procedural spread below is left what the grid does not take - all of it at the ready, in the own view, beyond
+    // the grid. arms() then fits the rifle to the eye and the butt to the shoulder, and puts the barrel on the aim point.
+    grid_w_ = 0.0f;
+    if (!in.first_person && in.sight_aim && held_ == HeldItem::Rifle && tuning.aim_grid > 0.0f)
+        grid_w_ = std::clamp(tuning.aim_grid, 0.0f, 1.0f) * smooth01(aim_w_) * smooth01(equip_t_) * (1.0f - reload_w_) *
+                  (1.0f - smooth01(stow_w_)) * (1.0f - smooth01(carry_w_)) * (1.0f - smooth01(std::clamp(in.dying, 0.0f, 1.0f))) *
+                  std::clamp(weapon.stock, 0.0f, 1.0f);
+    const float grid_pitch = aimgrid::covered_pitch(pitch_all), grid_yaw = aimgrid::covered_yaw(yaw_all);
+    const float pitch = pitch_all - grid_w_ * grid_pitch, yaw = yaw_all - grid_w_ * grid_yaw;      // (the procedural spread's part)
+    if (grid_w_ > 1e-4f) {
+        const aimgrid::Pose gp = aimgrid::sample(grid_pitch, grid_yaw, grid_w_);
+        for (int j = 0; j < aimgrid::kJoints; ++j)
+            if (const int jj = rig[aimgrid::kRole[j]]; jj >= 0) rotate_in_model(jj, aimgrid::increment(gp, j));
+    }
+    const glm::vec3 ax = quat_yaw(-yaw_all) * glm::vec3(1.0f, 0.0f, 0.0f), az = quat_yaw(-yaw_all) * glm::vec3(0.0f, 0.0f, 1.0f);
     auto pitch_q = [&](float a) { return glm::angleAxis(a, ax); };
     const float kick = recoil_curve(recoil_t_, weapon.recoil_duration);
     const float crouch_bend = (crouch_clip ? 0.25f : 0.55f) * std::clamp(in.crouch, 0.0f, 1.0f);

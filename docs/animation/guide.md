@@ -15,6 +15,7 @@ src/anim/                    library vibe_anim: glm + ozz, no Vulkan, no engine 
   airborne.*                   which captured frame shows a jump / fall / landing
   inertializer.*               hides every change of source
   character_animator.*         one character: input -> pose (the order of layers is at the top of the header)
+  aim_grid.h, aim_grid_data.inc  the nine-way aim pose grid of a shouldered rifle (aim_grid.md; data from tools/anim/aim_grid.py)
   anim_lod.h                   levels of detail
   offline/                     BVH import, retargeting, validation, cooking (never linked into the game)
 src/engine/vk_engine/player_body.cpp   gathers the input, writes the bone palette, draws; debug overlay

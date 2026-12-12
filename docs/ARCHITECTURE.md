@@ -545,6 +545,14 @@ hooks, tests, known gaps), `architecture.md` the design and status, `performance
   everything exactly as before. `vibe_animbench <a> video <b> <dir>` (two assets side by side through one script of keys:
   stick-figure frames + foot slide per part), `vibe_animbench <asset> aimfit` (shoulders, collarbones, butt to the pocket).
   Credits: `docs/credits.md`, THIRD_PARTY.md, a release's CREDITS.txt.
+  (2026-12-12, agent "aimgrid") **THE AIM POSE GRID** (`anim/aim_grid.h` + generated `anim/aim_grid_data.inc`;
+  docs/animation/aim_grid.md): nine authored upper-body poses of a shouldered rifle (pitch -60/0/+60 x yaw -60/0/+60), per
+  joint (Spine .. Head, both collarbones) a model-space turn from the centre - additive, blended bilinearly, put on in
+  `CharacterAnimator::upper_body` by the aim's own weight (`sight_aim`, third person, a rifle with a stock); the procedural
+  spread keeps what the grid does not cover (the ready, the own view, beyond +-60). arms() still fits the rifle to the eye
+  and the barrel to the aim point. Authored by script in Blender on the player's skeleton (`tools/anim/aim_grid.py`, no
+  capture); `vibe_animaimgrid` (tools/anim/aimgrid_main.cpp) exports the skeleton for it and checks the result in numbers
+  and stick figures; `AnimTuning::aim_grid` (`VIBE_ANIM_TUNE=aim_grid=0`); tests `[aimgrid]` (tests/anim/test_aim_grid.cpp).
   (2026-12-12, agent "gait"; "our player is drunk, the pose too crumbled") The cook keeps only an UPRIGHT gait:
   `lafan_takes` has no walk3 / walk4 / walk2 s4 (stylised walks); `cut_take` drops frames bent over or walking hunched
   (`lafan_upright`: `frame_posture` trunk lean against `lafan_max_trunk_lean(speed)`, a standing knee); the capture's knee
