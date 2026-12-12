@@ -14099,3 +14099,44 @@ the mall's main road in its 14 m cutting by the power line's tower. **Open**: th
 between a taper and the old square end is the field's shelf (level, 5 cm under the sheet) - if it reads as a patch,
 narrow the ramp's shelf in the field by the same rule; the paving's edge in a mouth on a bend still follows the chord
 (6 - 29 cm against the lines); arrows on the lanes and a board AT the gore (signs keep off ramps: `road_signs.h`).
+
+## Traffic faults after the exits round: who waits at a mouth, bays in an aisle's bend (2026-12-12, agent "jx2")
+
+- **Two turns of one mouth never both wait** (`npc.h CommuteLane::rank`, `commute_gives_way`; `commute.cpp` "the
+  conflicts of the lanes that give way"; `npc_world.cpp mouth()`). Every `minor` lane had a place to give way wherever it
+  met ANY lane - another minor lane too: at Shoreside's mouth (no lights) `shore-left-in` listed `shore-left-out` and
+  `shore-left-out` listed `shore-left-in`. Now a minor lane gives way to every main lane as before, and to another minor
+  lane only when that one's rank is NOT higher than its own: of two minor lanes that cross, the higher rank waits, the
+  lower does not (one rank: both, as before - never give two turns of one mouth the same rank). A mouth's turns: left in
+  0 (it leaves the public road: waits for the oncoming lane only), right out 1, left out 2 (waits for everybody). Nothing
+  passes through anything for it: the one without the place still follows what is on its own path, and the guard holds.
+  With lights (the shopping centre's mouths) the ways out are not minor and nothing changes. Tests `[mouth]`
+  (`tests/test_npc.cpp`): the rule; the game's own mouth (`cm_mouth_turns`, cornered) on a straight road - each pair's
+  lists; and (slow list) fifty minutes of 80 commuters through it, both left turns in use: nobody stands 90 s, no two
+  cars' middles within 1.5 m. That test world did NOT lock with one rank either - the wait "for ever" was the game's.
+- **What a car that gives way is waiting for** is in its `stuck` line (`VIBE_LOG_COMMUTE`): "giving way on <lane> to a
+  commuter / the course's traffic / another vehicle / a siren, N m before the place at V m/s" (`Car::give_*`, set
+  where `clear()` says no). "held by giving way -1 at (0, 0)" said nothing.
+- **A bay right after an aisle's bend is nobody's** (`commute.cpp` bay geometry, `kBayBend`). A car leaves its aisle 6 m
+  before its bay (`u_in`). For the first bay of each of the tower's rows (Y 54.75; the aisle's curve off the way in ends
+  at Y 60) that point is still in the curve: the car came at the bay across the corner - commuter 53 stood at the top of
+  aisle-2, 2 m beside the aisle's line and 3 m short of the bay, "wedged", asked the planner for a way back again and
+  again ("finds no way on from where its manoeuvre left it"), and aisle-2 and `park-in` filled up behind it to the gate.
+  Where the aisle at `u_in`, or 3 m before it (the car is to be straight in its aisle when it begins), does not run as
+  it does beside the bay (more than 14 degrees off) the bay is given up; the log lists them ("[commute] N bays given up:
+  the aisle still bends where a car would turn in - ..."). Any car park's. Worked out from the earlier run's log and
+  the lanes' numbers, NOT traced: what exactly the car touched there (the row's end, or the neighbour) is not known.
+- **The slip lanes' tapers and the commuters' lanes, from the numbers** (not driven: see below): a lane that leaves for a
+  ramp is a curve from 8 m before the ramp's first point to `kBlend` 35 m along it (`commute.cpp` pass 1), from 1.9 m
+  to the ramp's middle 5.8 m off the road's centre line. The asphalt's outer edge over the taper runs from 5.36 m to
+  8.1 m in 50 m. A car 2 m wide has its outer side at 3.3 m of 5.4 where the ramp begins, 5.7 of 6.5 at 20 m and 6.8 of
+  7.3 at 35 m: inside the paving all the way, and on the road's own shoulder until the taper is wide enough. The same
+  mirrored where a ramp joins. R3's lane begins 70 m earlier with its line; nothing in the traffic holds a position.
+- **NOT RUN IN THE GAME.** The owner's game ran on this PC for the whole round (one copy at a time), so nothing above
+  was seen driving: the mouth's ranks, the given-up bays' list for the real car parks (the tower's, the airfield's
+  staff car park, the shopping centre's visitors' bays - read "[commute] N bays given up" in the first run's log and
+  check no place lost more than its rows' first bays), cars over the tapers. **Open, not reached**: the shopping
+  centre's bay 501 on `mall-aisle-e3-in` (three cars in turn held by commuter 139's box - 139's own state is not in
+  the earlier log; trace it: `VIBE_TRACE_CAR=139 VIBE_LOG_COMMUTE=1`); the airfield's zebra where a car stood ~33 s
+  (`VIBE_LOG_CROSSINGS=1` gives each crossing's longest waits and who held whom). Ready-made eyes for the runs:
+  Shoreside's mouth from (1716, 88, 2550) yaw 2.356 pitch -0.55; R1's and R4's tapers from (1050, 76, 1585) yaw 1.571.

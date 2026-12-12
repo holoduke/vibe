@@ -203,8 +203,8 @@ constexpr float kNpcCarBodyReach = 90.0f; // ... for those who sit in a car
 // and its mouth, the service station's ways (the site's own paths). The course is the NPC world's road.
 npc::CommuteSetup commute_setup(float wl, bool with_station, bool with_shore) {
     npc::CommuteSetup S;
-    auto add = [&](const char* name, std::vector<glm::vec3> pts, float v, bool minor, bool attach) {
-        npc::CommuteLane L; L.name = name; L.pts = std::move(pts); L.v_max = v; L.minor = minor; L.attach = attach;
+    auto add = [&](const char* name, std::vector<glm::vec3> pts, float v, bool minor, bool attach, int rank = 0) {
+        npc::CommuteLane L; L.name = name; L.pts = std::move(pts); L.v_max = v; L.minor = minor; L.attach = attach; L.rank = rank;
         S.lanes.push_back(std::move(L)); return int(S.lanes.size()) - 1;
     };
     float len = 0.0f, lo = 0.0f, hi = 0.0f, steep = 0.0f; int bl = -1;
@@ -433,8 +433,11 @@ npc::CommuteSetup commute_setup(float wl, bool with_station, bool with_shore) {
                 CmMouth mt = cm_mouth_turns(near_l, far_l, in, out, j, corner);      // (engine/commute_lanes.h)
                 add((n + "-right-in").c_str(), std::move(mt.right_in), 6.5f, false, true);
                 add((n + "-left-in").c_str(), std::move(mt.left_in), 6.0f, true, true);       // (across the oncoming lane: it gives way)
-                add((n + "-right-out").c_str(), std::move(mt.right_out), 6.5f, !lights, true);
-                add((n + "-left-out").c_str(), std::move(mt.left_out), 6.0f, !lights, true);
+                // (2026-12-12: the ways out rank 1, 2 - where two turns of the mouth cross, who leaves the public road goes first, then
+                //  the right turn out, the left turn out last. All three of rank 0, the left turns in and out each waited for the
+                //  other for good at Shoreside's mouth: npc.h CommuteLane::rank, tests/test_npc.cpp "[mouth]")
+                add((n + "-right-out").c_str(), std::move(mt.right_out), 6.5f, !lights, true, 1);
+                add((n + "-left-out").c_str(), std::move(mt.left_out), 6.0f, !lights, true, 2);
             };
             // THE MAIN ROAD off the south highway (the layout's main gate), the WEST ROAD off the coast road (the layout's east gate)
             const std::vector<glm::vec3> M = road_in(*Mp, 2.0f), E = road_in(*Ep, 2.0f);

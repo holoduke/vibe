@@ -201,7 +201,14 @@ struct CommuteLane {
     float                  v_max = 14.0f;  // m/s
     bool                   minor = false;
     bool                   attach = true;
+    // WHO GOES FIRST AMONG LANES THAT GIVE WAY (2026-12-12): where two `minor` lanes cross, the one with the higher
+    // rank gives way and the other does not (a turn out of a side road waits for a turn off the main road into it);
+    // equal ranks: each gives way to the other, as before - never give two turns of one mouth the same rank.
+    int                    rank = 0;
 };
+// Does a lane (minor, rank) give way where it meets or crosses another (o_minor, o_rank)? Of two lanes never both
+// unless they are minor and of one rank.
+inline bool commute_gives_way(bool minor, int rank, bool o_minor, int o_rank) { return minor && !(o_minor && o_rank > rank); }
 struct CommuteSetup {
     std::vector<CommuteLane> lanes;
     // A HOME: where its commuters' cars come from and go back to. They leave by the start of `out_lane`

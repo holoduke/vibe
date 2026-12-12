@@ -17,6 +17,7 @@
 #include "server/server.h"
 #include "npc/car_kinds.h"
 #include "engine/mall_park.h"
+#include "engine/commute_lanes.h"
 
 using namespace vibe;
 
@@ -2185,4 +2186,125 @@ TEST_CASE("npc: the shopping centre gives no visitor a bay beside its marked wal
             }
         }
     REQUIRE(n >= 10);
+}
+
+// A SIDE ROAD'S MOUTH WITHOUT LIGHTS (2026-12-12, Shoreside's: "shore-left-in and shore-left-out wait on each other for
+// ever"). The left turn in and the left turn out cross in the middle of the mouth, both lanes give way, and each waited
+// where the other's look along its lane found it "on the place": neither went. The same mouth as the game lays it
+// (engine/commute_lanes.h cm_mouth_turns, cornered) on a straight road, a car park 300 m either way so that people come
+// home from the east (left in) while others leave for the west (left out). With the ranks of npc_world.cpp's mouth()
+// each pair of turns has ONE that waits (the graph's lists), nobody stands there for long and nobody is ever in another's
+// car. (Run with every turn of one rank - `ranked` false - this world did not lock either in fifty minutes: the game's
+// wait was not reproduced here, the lists are what the test holds.)
+static float mouth_worst_stand(bool ranked, int steps, int* overlaps, int* trips, std::string* log) {
+    npc::VehicleSpace space;                                // (the guard, as in the game: nobody is moved into anybody)
+    npc::World w;
+    w.set_space(&space);
+    REQUIRE(w.load_site_text(kSite, glm::vec3(0.0f)));
+    w.set_road(ring_road());                                  // (the course: far off, nothing here joins it)
+    const float X = -1500.0f;
+    auto P = [&](float x, float z) { return glm::vec2(X + x, z); };
+    const glm::vec2 S(0, 1), N(0, -1), E(1, 0), W(-1, 0);
+    npc::CommuteSetup St;
+    auto add = [&](const char* nm, std::vector<glm::vec3> p, float v, bool minor, bool attach, int rank = 0) {
+        npc::CommuteLane L; L.name = nm; L.pts = std::move(p); L.v_max = v; L.minor = minor; L.attach = attach; L.rank = ranked ? rank : 0; St.lanes.push_back(L); return int(St.lanes.size()) - 1;
+    };
+    std::vector<glm::vec3> pe, pw, sr;
+    for (float x = -900.0f; x <= 900.0f; x += 2.0f) pe.push_back(glm::vec3(X + x, 0.0f, 1.9f));       // (east, the side road's side)
+    for (float x = 900.0f; x >= -900.0f; x -= 2.0f) pw.push_back(glm::vec3(X + x, 0.0f, -1.9f));
+    for (float z = 0.0f; z <= 200.0f; z += 4.0f) sr.push_back(glm::vec3(X, 0.0f, z));
+    add("pub-e", pe, 20.0f, false, false);
+    add("pub-w", pw, 20.0f, false, false);
+    const std::vector<glm::vec3> s_in = cm_lane(sr, 1.5f, false, 0.0f), s_out = cm_lane(sr, 1.5f, true, 0.0f);
+    const int l_in = add("side-in", s_in, 9.0f, false, false), l_out = add("side-out", s_out, 9.0f, false, false);
+    CmMouth mt = cm_mouth_turns(pe, pw, s_in, s_out, glm::vec2(X, 0.0f), true);
+    REQUIRE(mt.left_in.size() >= 2); REQUIRE(mt.left_out.size() >= 2);
+    add("m-right-in", mt.right_in, 6.5f, false, true);
+    add("m-left-in", mt.left_in, 6.0f, true, true);
+    add("m-right-out", mt.right_out, 6.5f, true, true, 1);
+    add("m-left-out", mt.left_out, 6.0f, true, true, 2);
+    St.homes.push_back({ "side", l_out, l_in, 1.0f });
+    // (through traffic past the mouth, both ways: a second home at the road's west end)
+    const int f_out = add("far-out", keyed({ { P(-800, 14), E }, { P(-760, 1.9f), E } }), 12.0f, false, true);
+    const int f_in = add("far-in", keyed({ { P(-760, -1.9f), W }, { P(-800, -14), W } }), 12.0f, false, true);
+    St.homes.push_back({ "far", f_out, f_in, 1.0f });
+    // the east car park (off the lane east, out across it onto the lane west), the west one its mirror image
+    const int a_e = add("park-e", keyed({ { P(300, 1.9f), E }, { P(314, 16), S }, { P(314, 40), S }, { P(300, 54), W }, { P(230, 54), W }, { P(216, 40), N }, { P(216, 10), N }, { P(204, -1.9f), W } }), 4.0f, true, true);
+    const int a_w = add("park-w", keyed({ { P(-300, -1.9f), W }, { P(-314, -16), N }, { P(-314, -40), N }, { P(-300, -54), E }, { P(-230, -54), E }, { P(-216, -40), S }, { P(-216, -10), S }, { P(-204, 1.9f), E } }), 4.0f, true, true);
+    St.walks.push_back({});
+    for (int side = 0; side < 2; ++side) {
+        const float sg = side == 0 ? 1.0f : -1.0f;
+        const glm::vec2 d = side == 0 ? W : E, left(d.y, -d.x);
+        for (float x = 236.0f; x <= 301.0f; x += 3.6f) {      // (the last one, at 300.8: a car would leave the aisle for it at 307 - still in the aisle's bend)
+            const glm::vec2 b = P(sg * x, sg * 54.0f) + left * 5.25f;
+            npc::CommuteSetup::Bay B; B.p = glm::vec3(b.x, 0.0f, b.y); B.yaw = std::atan2(left.x, -left.y); B.aisle = side == 0 ? a_e : a_w; B.work = side; B.walk = side == 0 ? -1 : 0;
+            St.bays.push_back(B);
+        }
+        for (int k = 0; k < 4; ++k) { const glm::vec2 q = P(sg * 265.0f, sg * 54.0f) + left * (8.0f + 3.0f * float(k)); (side == 0 ? St.walk : St.walks[0]).push_back(glm::vec3(q.x, 0.0f, q.y)); }
+    }
+    St.work_share = { 50.0f, 50.0f };
+    REQUIRE(w.set_commute(St, 80));
+    { std::vector<glm::vec4> rt; REQUIRE(w.commute_route("m-left-in", rt)); REQUIRE(w.commute_route("m-left-out", rt)); }
+    w.populate(5);
+    // who stands within 30 m of the mouth, and for how long at a stretch
+    std::vector<npc::View> last = w.state();
+    std::vector<float> stood(last.size(), 0.0f);
+    float worst = 0.0f;
+    *overlaps = 0;
+    std::string all_log;
+    for (int i = 0; i < steps; ++i) {
+        w.update(npc::kStep);
+        if (i % 100 == 0) { std::istringstream is(w.commute_log()); for (std::string ln; std::getline(is, ln);) if (ln.find("stuck") != std::string::npos || ln.find("gives way") != std::string::npos || ln.find("given up") != std::string::npos) all_log += ln + "\n"; }
+        const std::vector<npc::View>& now = w.state();
+        if (now.size() != last.size()) { last = now; stood.assign(now.size(), 0.0f); continue; }
+        std::vector<glm::vec2> at;
+        for (size_t k = 0; k < now.size(); ++k) {
+            if (now[k].kind != npc::Kind::Car || now[k].id < npc::kMaxAgents || now[k].hidden) { stood[k] = 0.0f; continue; }
+            const glm::vec2 p(now[k].pos.x, now[k].pos.z);
+            if (glm::distance(p, glm::vec2(X, 0.0f)) > 30.0f) { stood[k] = 0.0f; continue; }
+            at.push_back(p);
+            if (glm::distance(p, glm::vec2(last[k].pos.x, last[k].pos.z)) < 0.002f) stood[k] += npc::kStep; else stood[k] = 0.0f;
+            worst = std::max(worst, stood[k]);
+        }
+        for (size_t a = 0; a < at.size(); ++a) for (size_t b = a + 1; b < at.size(); ++b) if (glm::distance(at[a], at[b]) < 1.5f) ++*overlaps;      // (two cars' middles: one in the other)
+        last = now;
+    }
+    *trips = w.commute_count().trips;
+    *log = w.commute_census() + "\n" + all_log;
+    return worst;
+}
+TEST_CASE("npc: at a side road's mouth without lights the turn out gives way to the turn in - nobody waits on each other for good", "[npc][commute][mouth]") {
+    // the rule itself: of two lanes that give way, the higher rank waits; a main lane never does
+    CHECK(npc::commute_gives_way(true, 2, true, 0));
+    CHECK_FALSE(npc::commute_gives_way(true, 0, true, 2));
+    CHECK(npc::commute_gives_way(true, 0, false, 0));
+    CHECK_FALSE(npc::commute_gives_way(false, 0, true, 0));
+    CHECK(npc::commute_gives_way(true, 1, true, 1));            // (one rank: both, as before)
+    // (the graph only - the quick run; the fifty minutes of driving are the next case, one of tools/dev/slow_tests.txt)
+    int overlaps = 0, trips = 0; std::string lg;
+    mouth_worst_stand(true, 1, &overlaps, &trips, &lg);
+    INFO(lg);
+    // (the fault itself: each of the two left turns had the other in its list of lanes to give way to)
+    auto gives = [&](const char* lane, const char* to) {
+        const size_t a = lg.find(std::string("lane ") + lane + ":"); if (a == std::string::npos) return false;
+        const std::string ln = lg.substr(a, lg.find('\n', a) - a);
+        const size_t g = ln.find("gives way to");
+        return g != std::string::npos && (ln + " ").find(std::string(" ") + to + "@", g) != std::string::npos;
+    };
+    CHECK(gives("m-left-out", "m-left-in"));
+    CHECK_FALSE(gives("m-left-in", "m-left-out"));
+    CHECK(gives("m-left-out", "m-right-out"));
+    CHECK_FALSE(gives("m-left-in", "m-right-out"));
+    CHECK(gives("m-left-in", "pub-e"));                      // (the oncoming lane: as ever)
+    // (the tower's car park, the same day: the first bay after an aisle's bend - one in each car park here - is nobody's)
+    { const size_t g = lg.find("bays given up: the aisle still bends"); REQUIRE(g != std::string::npos); const std::string ln = lg.substr(g, lg.find(char(10), g) - g); CHECK(ln.find("(park-e)") != std::string::npos); CHECK(ln.find("(park-w)") != std::string::npos); }
+}
+TEST_CASE("npc: fifty minutes at a side road's mouth without lights - nobody stands there for long, nobody is in another's car", "[npc][commute][mouth]") {
+    int overlaps = 0, trips = 0; std::string lg;
+    const float worst = mouth_worst_stand(true, 10 * 3000, &overlaps, &trips, &lg);
+    INFO(lg);
+    INFO("the longest anybody stood at the mouth: " << worst << " s; trips " << trips);
+    CHECK(worst < 90.0f);
+    CHECK(overlaps == 0);
+    CHECK(trips >= 20);
 }

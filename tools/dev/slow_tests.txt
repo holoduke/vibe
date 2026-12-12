@@ -20,3 +20,4 @@ the bench: a car round the lap
 landings: a crash into a wall
 npc: the station's and the pavilion's people change
 race: four AI drivers race three laps
+npc: fifty minutes at a side road's mouth

@@ -60,6 +60,7 @@ struct Lane {
     float len = 0.0f;
     float v_max = 14.0f;
     bool minor = false, attach = true, ring = false;
+    int rank = 0;                       // (among minor lanes that cross: the higher gives way, the lower does not - npc.h CommuteLane::rank)
     int cdir = 0;                       // the course: +1 / -1 (increasing / decreasing road s), else 0
     std::vector<float> cs;              // ... and the road's s at each point
     int start_parent = -1, end_target = -1;
@@ -196,6 +197,7 @@ struct Car {
     float s = 0.0f, v = 0.0f;
     glm::vec3 pos{0.0f}; float yaw = 0.0f; glm::vec3 rear{0.0f}; float steer = 0.0f; bool near_ = false;
     size_t ev = 0; bool committed = false; bool waiting = false;
+    int give_lane = -1; float give_d = 0.0f, give_v = 0.0f; uint8_t give_who = 0;      // (the stuck log: the lane it last gave way on, and what it saw there - how far before the place, how fast; 1 a commuter, 2 the course's traffic, 3 another vehicle, 4 a siren)
     float stand = 0.0f, ghost = 0.0f, gone_t = 0.0f, yield_t = 0.0f;
     float yl = 0.0f;                     // metres right of its path: making way for a siren (step_drive); left (< 0): passing a wreck
     // PASSING WHAT STANDS FOR GOOD (step_drive): whether it is going round a wreck, how far over, where on its
@@ -396,7 +398,7 @@ struct Commute::Impl {
             lanes.push_back(std::move(L));
         }
         for (const CommuteLane& in : s.lanes) {
-            Lane L; L.name = in.name; L.v_max = in.v_max; L.minor = in.minor; L.attach = in.attach;
+            Lane L; L.name = in.name; L.v_max = in.v_max; L.minor = in.minor; L.attach = in.attach; L.rank = in.rank;
             if (in.pts.size() >= 2) L.p = resample(chaikin(resample(in.pts, kStepPts)), kStepPts);
             finish(L);
             lanes.push_back(std::move(L));
@@ -491,6 +493,7 @@ struct Commute::Impl {
                         for (const auto& [j, m] : it->second) {
                             if (j == int(i)) continue;
                             const Lane& O = lanes[size_t(j)];
+                            if (!commute_gives_way(L.minor, L.rank, O.minor, O.rank)) continue;      // (that one gives way to this one: one of two waits, never both)
                             if ((j == L.start_parent && L.u[k] < 40.0f) || O.start_parent == int(i) || O.end_target == int(i)) continue;
                             auto lt = last.find(j);
                             if (lt != last.end() && L.u[k] - lt->second < 1.0f) continue;      // (this point seen already, by another cell)
@@ -541,7 +544,8 @@ struct Commute::Impl {
         // ---- the car park's bays: where on its aisle a car turns in and backs out to, where its driver walks
         bay_geo.assign(setup.bays.size(), {});
         bay_user.assign(setup.bays.size(), -1);
-        int good_bays = 0;
+        int good_bays = 0, bend_bays = 0; std::string bend_list;
+        constexpr float kBayBend = 0.97f;      // (cos 14 deg)
         for (size_t b = 0; b < setup.bays.size(); ++b) {
             const CommuteSetup::Bay& B = setup.bays[b];
             const int al = B.aisle >= 0 ? B.aisle + 2 : -1;
@@ -551,6 +555,13 @@ struct Commute::Impl {
             const Near nb = lane_near(A, xz(B.p));
             g.u_in = nb.u - 6.0f; g.u_out = nb.u - 3.2f; g.out = al;
             if (g.u_in < 4.0f || nb.u > A.len - 4.0f) { bay_user[b] = -2; continue; }
+            // A BAY RIGHT AFTER THE AISLE'S BEND IS NOBODY'S (2026-12-12, the tower's car park: commuter 53 stood wedged at the
+            // top of aisle-2 for good and the way in filled up behind it to the gate). A car leaves the aisle 6 m before its bay;
+            // for the first bay of a row that is still IN the bend the aisle begins with, so the car came at its bay across the
+            // corner, not square to it, met what stands beside the bay, and no way led on from there. Where the aisle at that
+            // point does not yet run as it does beside the bay (kBayBend), the bay is given up.
+            { glm::vec2 t_in, t_b4, t_at; lane_at(A, g.u_in, &t_in); lane_at(A, std::max(g.u_in - 3.0f, 0.0f), &t_b4); lane_at(A, nb.u, &t_at); if (glm::dot(t_in, t_at) < kBayBend || glm::dot(t_b4, t_at) < kBayBend) {      // (3 m before it too: the car is to be straight in its aisle when it begins)
+                 bay_user[b] = -2; ++bend_bays; if (bend_bays <= 40) bend_list += " " + std::to_string(b) + "(" + A.name + ")"; continue; } }
             if (B.aisle_out >= 0 && size_t(B.aisle_out + 2) < lanes.size() && B.aisle_out != B.aisle) {      // (a dead-end aisle: in by one lane, out by the one that runs the other way)
                 g.out = B.aisle_out + 2;
                 g.u_out = lane_near(lanes[size_t(g.out)], xz(B.p)).u - 3.2f;
@@ -587,6 +598,7 @@ struct Commute::Impl {
             ++good_bays;
         }
         ok = good_bays > 0 && !setup.homes.empty();
+        if (bend_bays > 0) log << "[commute] " << bend_bays << " bays given up: the aisle still bends where a car would turn in -" << bend_list << '\n';
         // every home must reach a bay and be reached back
         if (ok) {
             int b0 = -1; for (size_t b = 0; b < bay_user.size(); ++b) if (bay_user[b] == -1 && setup.bays[b].home < 0) { b0 = int(b); break; }
@@ -2079,9 +2091,10 @@ struct Commute::Impl {
     // May c go past the place to give way e? (nothing on the lane it meets near, or coming within the gap)
     static inline const bool kOldGive = std::getenv("VIBE_OLD_GIVEWAY") != nullptr;
     static constexpr float kOneGo = 14.0f;
-    bool clear(const Car& c, const Event& e, float* why_v = nullptr) const {
+    struct GiveWhy { float d = 0.0f, v = 0.0f; uint8_t who = 0; };
+    bool clear(const Car& c, const Event& e, GiveWhy* why = nullptr) const {
         // (a siren near the place: it holds at the line until the emergency vehicle is through - npc/vehicle_space.h)
-        if (space && c.path && !space->in_way(key_of(c)) && space->siren_near(xz(path_at(*c.path, e.s_conf)), 90.0f, key_of(c))) return false;
+        if (space && c.path && !space->in_way(key_of(c)) && space->siren_near(xz(path_at(*c.path, e.s_conf)), 90.0f, key_of(c))) { if (why) why->who = 4; return false; }
         const Lane& O = lanes[size_t(e.lane)];
         const float d_me = std::max(e.s_conf - c.s, 0.0f);
         // (until its TAIL is across, 2026-12-02: its own length on top - at "until its nose is there" a car crawling
@@ -2089,15 +2102,16 @@ struct Commute::Impl {
         const float t_me = (d_me + (kOldGive ? 0.0f : 4.5f)) / std::max(c.v, 3.0f) + 0.5f;
         auto test = [&](float d, float v) {
             if (d < -8.0f || d > 300.0f) return true;
+            if (why) { why->d = d; why->v = v; }
             if (d < 4.0f) return false;                     // (on the place itself, or just past it)
             const float t = d / std::max(v, 0.1f);
-            if (t < t_me + kGapT) { if (why_v) *why_v = v; return false; }
+            if (t < t_me + kGapT) return false;
             return true;
         };
         for (const auto& [u, v] : occ[size_t(e.lane)]) {
             float d = e.u_other - u;
             if (O.ring) { d = std::fmod(d, O.len); if (d > 0.5f * O.len) d -= O.len; if (d < -0.5f * O.len) d += O.len; }
-            if (!test(d, v)) return false;
+            if (!test(d, v)) { if (why) why->who = 1; return false; }
         }
         if (O.cdir != 0 && others) {
             float cs = 0.0f; lane_at(O, e.u_other, nullptr, &cs);
@@ -2106,7 +2120,7 @@ struct Commute::Impl {
                 if (!o.course || std::abs(o.goff * float(O.cdir) - lane_off) > 1.6f) continue;
                 float d = (cs - o.s) * float(O.cdir);
                 d = std::fmod(d, road_len); if (d > 0.5f * road_len) d -= road_len; if (d < -0.5f * road_len) d += road_len;
-                if (!test(d, o.v_s * float(O.cdir))) return false;
+                if (!test(d, o.v_s * float(O.cdir))) { if (why) why->who = 2; return false; }
             }
         }
         // WHATEVER ELSE DRIVES THAT LANE (2026-12-02, the owner: "huge traffic jam at the entrance of the
@@ -2131,7 +2145,7 @@ struct Commute::Impl {
                     const glm::vec2 q = xz(lane_at(O, u, &dl));
                     if (glm::distance(q, b->c) > 2.4f) continue;
                     if (glm::dot(b->fwd(), dl) < 0.3f) break;                // (crossing it or coming the other way: not this lane's)
-                    if (!test(d, glm::dot(b->vel, dl))) return false;
+                    if (!test(d, glm::dot(b->vel, dl))) { if (why) why->who = 3; return false; }
                     break;
                 }
             }
@@ -2503,8 +2517,11 @@ struct Commute::Impl {
             if (c.ev < P.ev.size()) {
                 const Event& e = P.ev[c.ev];
                 if (!c.committed && e.s_conf - c.s < 140.0f) {
-                    bool all_clear = clear(c, e);
-                    if (!kOldGive) for (size_t j = c.ev + 1; all_clear && j < P.ev.size() && P.ev[j].s_conf - P.ev[j - 1].s_conf < kOneGo; ++j) all_clear = clear(c, P.ev[j]);
+                    GiveWhy gw;
+                    bool all_clear = clear(c, e, &gw);
+                    if (!all_clear) c.give_lane = e.lane;
+                    if (!kOldGive) for (size_t j = c.ev + 1; all_clear && j < P.ev.size() && P.ev[j].s_conf - P.ev[j - 1].s_conf < kOneGo; ++j) { all_clear = clear(c, P.ev[j], &gw); if (!all_clear) c.give_lane = P.ev[j].lane; }
+                    if (!all_clear) { c.give_d = gw.d; c.give_v = gw.v; c.give_who = gw.who; }
                     if (!all_clear) {
                         const float to_stop = e.s_stop - c.s;
                         if (to_stop > -1.0f) {
@@ -2797,6 +2814,11 @@ struct Commute::Impl {
             // (what holds it - VIBE_LOG_COMMUTE: the guard and whom it would have touched, what it follows, a place where it gives way, or nothing)
             static const char* kHeld[] = { "nothing it follows", "a commuter", "another vehicle", "somebody on foot" };
             std::string what = c.waiting ? std::string("giving way") : std::string(kHeld[held_kind]);
+            if (c.waiting && c.give_lane >= 0) {      // (to whom: the lane, and what its last look found there)
+                static const char* kWho[] = { "?", "a commuter", "the course's traffic", "another vehicle", "a siren" };
+                char w4[160]; std::snprintf(w4, sizeof(w4), " on %s to %s %.1f m before the place at %.1f m/s", lanes[size_t(c.give_lane)].name.c_str(), kWho[std::min<int>(c.give_who, 4)], double(c.give_d), double(c.give_v));
+                what += w4;
+            }
             if (space && space->blocked_for(key_of(c)) > 1.0f) what = "the guard (" + VehicleSpace::name(c.gblock) + ")";
             // (WHAT the other vehicle is: the one space's name for what stands there - a lorry, an ambulance, a bar, a player's car)
             if (space && held_kind == 2) {
@@ -2808,7 +2830,7 @@ struct Commute::Impl {
                 char w2[160]; std::snprintf(w2, sizeof(w2), " [at a hole: %s; before it (%.0f, %.0f); way round failed %d times]", kWhy[std::min<int>(c.hole_why, 6)], double(c.hole_first.x), double(c.hole_first.z), c.pass_fail);
                 what += w2;
             }
-            char b[260]; std::snprintf(b, sizeof(b), "[commute] car %d stuck %s at (%.0f, %.0f) on %s, held by %s %d at (%.0f, %.0f) (gap %.1f): waits, off the road once nobody sees it", k, kPhaseName[c.phase], double(c.pos.x), double(c.pos.z),
+            char b[420]; std::snprintf(b, sizeof(b), "[commute] car %d stuck %s at (%.0f, %.0f) on %s, held by %s %d at (%.0f, %.0f) (gap %.1f): waits, off the road once nobody sees it", k, kPhaseName[c.phase], double(c.pos.x), double(c.pos.z),
                                        P.pts[path_idx(P, c.s)].lane >= 0 ? lanes[size_t(P.pts[path_idx(P, c.s)].lane)].name.c_str() : "a bay", what.c_str(), held_by, double(held_at.x), double(held_at.z), double(held_gap));
             log << b << '\n';
         }
