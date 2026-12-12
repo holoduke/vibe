@@ -1538,8 +1538,9 @@ void VulkanEngine::npc_tick(float dt) {
             }
         }
     }
-    road_fit_log(npc_views_);      // (VIBE_LOG_ROADFIT: medic_world.cpp)
-    { CPU_SCOPE("+npc-cars"); npc_cars_place(npc_views_, dt); }
+    // (2026-12-12: npc_cars_place and road_fit_log stood here a SECOND time - two changes each added the call. Placed twice a
+    //  frame every bus's and car's "last frame's place" was this frame's: no motion of its own in its motion vectors, so a
+    //  bus seen from inside while it drives was blurred and smeared as the land that rushes by, and wheels spun twice as fast)
     // VIBE_LOG_NPC_SMOOTH=1: how evenly the NPC cars' drawn bodies move (2026-12-01, "the ambulances and the
     // lorries move in steps"): per shown car that drives, the drawn speed (the body's ground-plan move over the
     // frame's dt) over 120 frames - its mean, spread (std / mean) and least and most; a car in steps has a

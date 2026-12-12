@@ -346,6 +346,10 @@ bool lp_screen_march(vec3 ro, vec3 rd, float len, float jit, out vec3 rad) {
             vec4 pp = pc.prev_vp * vec4(w4.xyz / w4.w, 1.0);
             if (pp.w < 1e-3) return false;
             vec2 puv = (pp.xy / pp.w) * 0.5 + 0.5;
+            // (2026-12-12: what was hit may move on its own - a bus's seat seen from inside the bus: where its motion vector
+            //  says it was, not where that point of the world was)
+            vec2 hmv = texelFetch(u_motion, ivec2(uv * sz), 0).rg;
+            if (hmv != vec2(0.0)) puv = uv - hmv - scene.restir_params.zw;
             if (puv.x <= 0.0 || puv.y <= 0.0 || puv.x >= 1.0 || puv.y >= 1.0) return false;
             rad = min(textureLod(u_lp_prev_lit, puv, 0.0).rgb, vec3(64.0));
             return true;
@@ -1122,11 +1126,31 @@ void dl_main() {
         // (2026-12-07: not on people - a cell is a place, a person passes through it: what a body read there was the light
         //  the counter, the floor and earlier passers-by had fed it, in jittered patches on the skin that changed as he
         //  moved, and what he fed it showed on the floor after he had gone. A person's pixels trace their own.)
+        // WHAT MOVES ON ITS OWN (2026-12-12, the story's shots inside the moving bus): a pixel whose motion vector says it
+        // was somewhere else last frame than the same WORLD point - a seat of a bus under way, a man in it, a car, a door.
+        // Two things here took the world's point for the surface's: the cells of the bounce-light cache (a place's, as for
+        // people: PEOPLE, 2026-12-07) and the history below ("where was this pixel": through prev_vp). In the bus at 24 m/s
+        // the eye rides along - the world point of a seat was 0.4 m away last frame, mostly off the screen - so the
+        // history was never found: one or two bounce rays a pixel, new every frame, straight into the picture - the
+        // dotted grain on skin, hair and cloth - and the seats read and fed the cells of the road they passed through.
+        // Such a pixel traces its own ray (as a person's) and finds its history where the motion vector says it was.
+        bool obj_moves = false;
+        vec2 obj_puv = vec2(0.0);
+        {
+            vec2 mvec0 = texelFetch(u_motion, ivec2(gl_FragCoord.xy), 0).rg;
+            if (mvec0 != vec2(0.0)) {
+                vec2 muv = gl_FragCoord.xy / scene.viewport.xy - mvec0 - scene.restir_params.zw;
+                vec4 wclip = pc.prev_vp * vec4(world_pos, 1.0);
+                vec2 wuv = wclip.w > 1e-3 ? (wclip.xy / wclip.w) * 0.5 + 0.5 : vec2(-9.0);
+                if (length((muv - wuv) * scene.viewport.xy) > 1.5) { obj_moves = true; obj_puv = muv; }
+            }
+        }
         bool ic_on = (scene.rt_flags.x & 32) != 0 && cam_dist < ((scene.lp_flags.x & kGiFar) != 0 ? 1600.0 : 400.0) &&
-                     !(person && scene.people_info.w > 0.5);
+                     !(person && scene.people_info.w > 0.5) && !obj_moves;
         // (... with one ray a frame, the history and denoiser averaging it: the whole set on every person pixel cost 0.5 ms
         //  more at the dance seen from 3.5 m (lighting pass 0.80 -> 1.33 ms), one ray 0.3 ms; no grain seen with it)
         if (person && scene.people_info.w > 0.5) taken_gi = 1;
+        if (obj_moves) taken_gi = 1;
         bool ic_hit = false, ic_trace = true, ic_coarse = false;
         int  ic_why = 1;
         int  gopt = scene.lp_flags.x;
@@ -1390,8 +1414,9 @@ void dl_main() {
             // history). 0.75 px dead-zone absorbs the TAA jitter.
             float mv = 1.0;
             vec4 pclip = pc.prev_vp * vec4(world_pos, 1.0);
-            if (pclip.w > 1e-3) {
-                vec2 puv = (pclip.xy / pclip.w) * 0.5 + 0.5;
+            if (pclip.w > 1e-3 || obj_moves) {
+                // (what moves on its own: where its motion vector says it was - obj_moves, above)
+                vec2 puv = obj_moves ? obj_puv : (pclip.xy / pclip.w) * 0.5 + 0.5;
                 if (all(greaterThan(puv, vec2(0.0))) &&
                     all(lessThan(puv, vec2(1.0)))) {
                     vec2 cuv = (vec2(pix) + 0.5) / scene.viewport.xy;
@@ -1408,7 +1433,9 @@ void dl_main() {
                     const vec2 kMD[5] = vec2[5](
                         vec2(0.0), vec2(8.0, 0.0), vec2(-8.0, 0.0),
                         vec2(0.0, 8.0), vec2(0.0, -8.0));
-                    for (int mi = 0; mi < 5; ++mi) {
+                    // (a pixel that moves on its own: its own motion only - beside a bus's window the land outside races by,
+                    //  and the seat's edge is not "the trail it just vacated")
+                    for (int mi = 0; mi < (obj_moves ? 1 : 5); ++mi) {
                         vec2 mvec = texture(u_motion,
                                             cuv + kMD[mi] * inv_vp2).rg;
                         obj_px = max(obj_px,

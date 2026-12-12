@@ -973,6 +973,9 @@ void VulkanEngine::bus_place(const std::vector<npc::View>& views, float dt) {
             for (auto& g : game::load_mesh_groups(file)) {
                 dress(g.mesh, g.name, glm::vec3(0.0f));
                 game::LevelMesh& m = g.mesh;
+                // (2026-12-12, the story's shots inside the bus: its aisle lines, pole rings and screens are guide lights, not the
+                //  station's signs whose materials they share - at a sign's strength they stood out neon blue in the cabin by day)
+                if (g.name == "g_neon_b" || g.name == "g_lcd") m.emissive *= 0.3f;
                 m.bmin = glm::vec3(1e9f); m.bmax = glm::vec3(-1e9f);
                 for (const auto& v : m.verts) { m.bmin = glm::min(m.bmin, v.p); m.bmax = glm::max(m.bmax, v.p); }
                 std::vector<CastleMeshGpu> one{ make_mesh_part(m) };
