@@ -15,6 +15,7 @@
 // its own state in the animator, and never snaps: every weight is eased. What fits the body to
 // the world comes after it (the callers: feet, the seat's hips, hands on a weapon or a wheel).
 #include "anim/character_animator.h"
+#include "anim/look_split.h"
 #include "anim/shoulder_girdle.h"
 
 #include <algorithm>
@@ -527,23 +528,26 @@ void CharacterAnimator::look_layer(const CharacterAnimationInput& in, float dt, 
     hold_look(in, dt);
 }
 
-// THE HELD LOOK (2026-12-11, agent "uniform"; CharacterAnimationInput::head_look_*): a story scene turns a seated person's
-// head to a set way and holds it there - Ritler looking out of the bus's window, 50 - 70 degrees to his side and a little
-// down. Not the idle look above (that one is off on a seat's clip, and wanders): the way is the CALLER's, measured from the
-// BODY's forward, and what the layers below left of the head's own turn is taken into account (so a clip that turns the
-// head a little does not add to it). How it is shared out, as a person turns to look over a shoulder:
-//   - the eyes take kHoldEyeShare of the way and lead while the head is on its way (face_layer: hlook_eye_*);
-//   - the chest a little, more past 35 degrees (0.12 of the turn + 0.30 of what is past kHoldChestFrom), over two joints;
-//   - the rest the neck 0.40 and the head 0.60 (a head turns more on the upper neck); down / up likewise, a tenth in the chest.
-// Limits: kHoldYawMax (75 degrees: a seated person's chest, neck and head together, the eyes beyond), kHoldPitchUp / Down.
+// THE HELD LOOK (2026-12-11, agent "uniform"; shared out anew 2026-12-12, agent "gaze"; CharacterAnimationInput::head_look_*):
+// a story scene turns a seated person's head to a set way and holds it there - Ritler looking out of the bus's window, 50 -
+// 70 degrees to his side and a little down. Not the idle look above (that one is off on a seat's clip, and wanders): the way
+// is the CALLER's, measured from the BODY's forward, and what the layers below left of the head's own turn is taken into
+// account (so a clip that turns the head a little does not add to it).
+// How it is shared out is anim/look_split.h's rule (look_split; tests/anim/test_look_split.cpp): a small look as the first
+// version had it; a wide one is the eyes first (to 17 degrees), then neck and head (never past 40 together), and the trunk
+// for the rest, wound up over the three spine joints so that the shoulders come round with it. (Measured on
+// the seat at 60 degrees, the first version: eyes 7, trunk 13, neck + head 43 - the owner's "the shoulders and neck"; now
+// eyes 17, trunk 13, neck + head 33.)
+// Up and down is about the head's side-to-side axis AS TURNED SO FAR - each joint's part about the axis where the joints
+// under it have put it - so a look down to a side stays a nod and is not a tilt of the head (the first version nodded every
+// joint about the axis the head had before the turn: at 60 / -10 degrees the head rolled 2.5 degrees, more for a deeper nod).
+// Limits: look::kYawMax (75 degrees), kPitchUp / kPitchDown.
 // Easing: the weight comes and goes over about half a second (a spring), the way follows at a head's pace (look_speed_max,
-// look_accel_max) - a new way set in one frame still turns as a head turns, and does not whip.
+// look_accel_max) - a new way set in one frame still turns as a head turns, and does not whip; the eyes are there first.
 void CharacterAnimator::hold_look(const CharacterAnimationInput& in, float dt) {
-    constexpr float kHoldYawMax = 1.31f, kHoldPitchUp = 0.45f, kHoldPitchDown = 0.60f;
-    constexpr float kHoldEyeShare = 0.12f, kHoldChestFrom = 0.60f;
     const float want_w = std::clamp(in.head_look_w, 0.0f, 1.0f);
-    const float ty = std::clamp(in.head_look_yaw, -kHoldYawMax, kHoldYawMax);
-    const float tp = std::clamp(in.head_look_pitch, -kHoldPitchDown, kHoldPitchUp);
+    const float ty = std::clamp(in.head_look_yaw, -look::kYawMax, look::kYawMax);
+    const float tp = std::clamp(in.head_look_pitch, -look::kPitchDown, look::kPitchUp);
     if ((hlook_w_ < 1e-3f && want_w > 0.0f) || !hlook_set_ || in.teleported) {      // (from nothing: only the weight comes in, the way is the new one)
         hlook_yaw_ = ty; hlook_pitch_ = tp; hlook_yaw_v_ = hlook_pitch_v_ = 0.0f; hlook_set_ = true;
         if (in.teleported) { hlook_w_ = want_w; hlook_wv_ = 0.0f; }
@@ -556,24 +560,45 @@ void CharacterAnimator::hold_look(const CharacterAnimationInput& in, float dt) {
     if (w < 1e-3f) return;
     const Rig& rig = set_.runtime->rig();
     const int head = rig[Role::Head];
+    // THE NECK UPRIGHT UNDER A WIDE LOOK: a seat's clip may carry the neck leaning to a side under a level head (sit_idle:
+    // 11 degrees to the left, the head set straight again on top of it). Facing ahead that reads as a relaxed neck; with the
+    // head turned 45 degrees the other way it is a neck that leans away from where he looks. Past look::kSmall the lean to
+    // the side is taken out of the neck (and given back to the head, which stays as level as the clip had it).
+    if (const float wide = w * smooth01((std::abs(hlook_yaw_) - look::kSmall) / look::kSmall); wide > 1e-3f) {
+        const int nk = rig[Role::Neck];
+        const glm::vec3 u = model_rotation(nk) * kY;
+        const glm::vec3 flat(0.0f, u.y, u.z);
+        if (const float fl = glm::length(flat); fl > 0.5f) {
+            const glm::vec3 ax = glm::cross(u, flat / fl);
+            if (const float sl = glm::length(ax); sl > 1e-5f) {
+                const glm::quat q = glm::angleAxis(std::asin(std::min(sl, 1.0f)) * wide, ax / sl);
+                rotate_in_model(nk, q);
+                rotate_in_model(head, glm::inverse(q));
+            }
+        }
+    }
+    const LookSplit now = look_split(hlook_yaw_, hlook_pitch_);       // where the head is on its way to the look
     // the head as the layers below left it, from the body's forward (model -Z)
     const glm::vec3 hf = model_rotation(head) * glm::vec3(0.0f, 0.0f, -1.0f);
     const float cur_yaw = std::atan2(hf.x, -hf.z), cur_pitch = std::asin(std::clamp(hf.y, -1.0f, 1.0f));
-    const float head_yaw = hlook_yaw_ * (1.0f - kHoldEyeShare), head_pitch = hlook_pitch_ * (1.0f - kHoldEyeShare);
-    const float add_yaw = wrap_angle(head_yaw - cur_yaw) * w, add_pitch = (head_pitch - cur_pitch) * w;
-    const float past = std::max(0.0f, std::abs(add_yaw) - kHoldChestFrom) * (add_yaw < 0.0f ? -1.0f : 1.0f);
-    const float chest = 0.12f * add_yaw + 0.30f * past, rest = add_yaw - chest;
-    const float chest_p = 0.10f * add_pitch, rest_p = add_pitch - chest_p;
-    // (+yaw to the right: about -Y; up and down about the head's own side-to-side axis as the layers below left it)
-    const glm::quat side_ax = glm::angleAxis(-cur_yaw, kY);
-    auto turn = [&](float yaw, float pitch) { return glm::angleAxis(-yaw, kY) * side_ax * rot_x(pitch) * glm::inverse(side_ax); };
-    rotate_in_model(rig[Role::Spine1], glm::angleAxis(-0.35f * chest, kY));
-    rotate_in_model(rig[Role::Spine2], turn(0.65f * chest, chest_p));
-    rotate_in_model(rig[Role::Neck], turn(0.40f * rest, 0.35f * rest_p));
-    rotate_in_model(head, turn(0.60f * rest, 0.65f * rest_p));
-    // the eyes: the rest of the way, and ahead of the head while it turns (face_layer adds these to its own)
-    hlook_eye_yaw_ = w * (ty - hlook_yaw_ * (1.0f - kHoldEyeShare));
-    hlook_eye_pitch_ = w * (tp - hlook_pitch_ * (1.0f - kHoldEyeShare));
+    // the trunk's part as the rule gives it; neck and head whatever is then left of the way from where the head is
+    const float add_yaw = wrap_angle(now.body() - cur_yaw) * w, add_pitch = (now.body_p() - cur_pitch) * w;
+    const float sp0 = now.spine * w, sp1 = now.spine1 * w, sp2 = now.spine2 * w;
+    const float rest = add_yaw - (sp0 + sp1 + sp2), neck_y = look::kNeckShare * rest, head_y = rest - neck_y;
+    const float chest_p = 0.10f * add_pitch, neck_p = 0.35f * (add_pitch - chest_p), head_p = add_pitch - chest_p - neck_p;
+    // (+yaw to the right: about -Y; a joint's nod about the head's side-to-side axis where the turn so far has put it)
+    auto turn = [&](float yaw, float pitch, float before) {
+        const glm::quat side_ax = glm::angleAxis(-(cur_yaw + before + yaw), kY);
+        return side_ax * rot_x(pitch) * glm::inverse(side_ax) * glm::angleAxis(-yaw, kY);
+    };
+    rotate_in_model(rig[Role::Spine], glm::angleAxis(-sp0, kY));
+    rotate_in_model(rig[Role::Spine1], glm::angleAxis(-sp1, kY));
+    rotate_in_model(rig[Role::Spine2], turn(sp2, chest_p, sp0 + sp1));
+    rotate_in_model(rig[Role::Neck], turn(neck_y, neck_p, sp0 + sp1 + sp2));
+    rotate_in_model(head, turn(head_y, head_p, sp0 + sp1 + sp2 + neck_y));
+    // the eyes: their own part of the look, and ahead of the head while it turns (face_layer adds these to its own)
+    hlook_eye_yaw_ = w * std::clamp(ty - now.body(), -0.50f, 0.50f);
+    hlook_eye_pitch_ = w * (tp - now.body_p());
 }
 
 }  // namespace vibe::anim

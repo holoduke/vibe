@@ -211,6 +211,7 @@ add_executable(vibe_anim_tests
     anim/test_animator.cpp
     anim/test_net.cpp
     anim/test_posture.cpp
+    anim/test_look_split.cpp
     anim/test_loops.cpp
     anim/test_limb_guard.cpp
     anim/test_audit.cpp

@@ -13749,9 +13749,17 @@ window.
 - **THE HELD LOOK** (`CharacterAnimationInput::head_look_w / _yaw / _pitch`, `CharacterAnimator::hold_look`, life_layers.cpp,
   after the idle look; runs on a seat's clip too, where the idle look is off): the head turned to a way set by the caller,
   radians from the BODY's forward, the head's own turn from the layers below taken into account. Shared out as a person
-  looks over a shoulder: the eyes 12 % (and ahead while the head turns: `face_layer` adds `hlook_eye_*`; the face layer
-  now also runs on an action clip while a held look is on), the chest 0.12 of the turn + 0.30 of what is past 34 degrees
-  (over Spine1 / Spine2), the rest neck 0.40 / head 0.60; up / down a tenth in the chest, then neck 0.35 / head 0.65.
+  looks out of a side window - `anim/look_split.h` `look_split` (2026-12-12, agent "gaze"; tests `[look]`,
+  `tests/anim/test_look_split.cpp`): up to 20 degrees as the first version had it (eyes 0.12, chest 0.12 of the rest on
+  Spine1 / Spine2, the rest neck 0.40 / head 0.60); past that the EYES go first (0.45 of every further radian, to 17
+  degrees), the trunk takes 0.35 of what is past 20 degrees (to 20 degrees, over Spine / Spine1 / Spine2, so the
+  shoulders come round), and neck + head get the rest, never more than 40 degrees together. The parts always add up
+  to the turn asked. At 60 degrees on the seat: eyes 17, trunk 13, neck + head 33 (the first version, measured: eyes 7, trunk 13,
+  neck + head 43 - the owner: "the position is a bit weird. The shoulders and neck"). Up / down a tenth in the chest, then
+  neck 0.35 / head 0.65, each joint's nod about the head's side-to-side axis AS TURNED SO FAR (the first version used
+  the axis from before the turn for every joint: turned to a side, part of a nod came out as a tilt of the head). Past 20 degrees the neck's own lean to a side from the
+  seat's clip (`sit_idle`: 11 degrees to the left under a level head) is taken out - it read as a neck leaning away from the look.
+  RULE: a new way of turning a head by a set angle goes through `look_split` - never most of a wide turn on the neck.
   Limits 75 degrees to a side, 26 up, 34 down. The weight eases over ~0.5 s (a spring), the way at a head's pace
   (`look_speed_max`, `look_accel_max`), so a new way given in one frame still turns as a head does.
   In a scene: `actor .. gaze <yaw deg> <pitch deg>` (held from the start; + yaw his right, + pitch up) and

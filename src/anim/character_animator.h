@@ -475,7 +475,7 @@ struct CharacterAnimationInput {
     // turned to a set way and held there, whatever the clip or the seat does - head_look_yaw / _pitch radians from the
     // body's forward (model -Z; + yaw to the right, + pitch up), head_look_w 0 .. 1 how much (eased by the animator, so a
     // switch in one frame still turns as a head does). Shared by the chest, the neck, the head and the eyes, within a
-    // neck's reach (look_layer: kHoldYawMax, kHoldPitchUp / Down). Runs when the idle look does not (seated, a clip).
+    // neck's reach (anim/look_split.h: how it is shared, look::kYawMax, kPitchUp / kPitchDown). Runs when the idle look does not (seated, a clip).
     float     head_look_w = 0.0f, head_look_yaw = 0.0f, head_look_pitch = 0.0f;
     float     fidgets = 0.0f;
     uint8_t   fidget_arms = 3;
