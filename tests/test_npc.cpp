@@ -2196,7 +2196,7 @@ TEST_CASE("npc: the shopping centre gives no visitor a bay beside its marked wal
 // each pair of turns has ONE that waits (the graph's lists), nobody stands there for long and nobody is ever in another's
 // car. (Run with every turn of one rank - `ranked` false - this world did not lock either in fifty minutes: the game's
 // wait was not reproduced here, the lists are what the test holds.)
-static float mouth_worst_stand(bool ranked, int steps, int* overlaps, int* trips, std::string* log) {
+static float mouth_worst_stand(bool ranked, int steps, int* overlaps, int* trips, std::string* log, float* park_e_off = nullptr) {
     npc::VehicleSpace space;                                // (the guard, as in the game: nobody is moved into anybody)
     npc::World w;
     w.set_space(&space);
@@ -2229,7 +2229,8 @@ static float mouth_worst_stand(bool ranked, int steps, int* overlaps, int* trips
     const int f_in = add("far-in", keyed({ { P(-760, -1.9f), W }, { P(-800, -14), W } }), 12.0f, false, true);
     St.homes.push_back({ "far", f_out, f_in, 1.0f });
     // the east car park (off the lane east, out across it onto the lane west), the west one its mirror image
-    const int a_e = add("park-e", keyed({ { P(300, 1.9f), E }, { P(314, 16), S }, { P(314, 40), S }, { P(300, 54), W }, { P(230, 54), W }, { P(216, 40), N }, { P(216, 10), N }, { P(204, -1.9f), W } }), 4.0f, true, true);
+    // (the east one's aisle begins 0.9 m off the lane's middle - ON the lane, as the shopping centre's aisles on its ring road)
+    const int a_e = add("park-e", keyed({ { P(300, 2.8f), E }, { P(314, 16), S }, { P(314, 40), S }, { P(300, 54), W }, { P(230, 54), W }, { P(216, 40), N }, { P(216, 10), N }, { P(204, -1.9f), W } }), 4.0f, true, true);
     const int a_w = add("park-w", keyed({ { P(-300, -1.9f), W }, { P(-314, -16), N }, { P(-314, -40), N }, { P(-300, -54), E }, { P(-230, -54), E }, { P(-216, -40), S }, { P(-216, -10), S }, { P(-204, 1.9f), E } }), 4.0f, true, true);
     St.walks.push_back({});
     for (int side = 0; side < 2; ++side) {
@@ -2245,6 +2246,7 @@ static float mouth_worst_stand(bool ranked, int steps, int* overlaps, int* trips
     St.work_share = { 50.0f, 50.0f };
     REQUIRE(w.set_commute(St, 80));
     { std::vector<glm::vec4> rt; REQUIRE(w.commute_route("m-left-in", rt)); REQUIRE(w.commute_route("m-left-out", rt)); }
+    if (park_e_off) { std::vector<glm::vec4> rt; REQUIRE(w.commute_route("park-e", rt)); *park_e_off = 1e9f; for (const glm::vec4& q : rt) *park_e_off = std::min(*park_e_off, glm::distance(glm::vec2(q.x, q.z), P(314, 16))); }
     w.populate(5);
     // who stands within 30 m of the mouth, and for how long at a stretch
     std::vector<npc::View> last = w.state();
@@ -2254,7 +2256,7 @@ static float mouth_worst_stand(bool ranked, int steps, int* overlaps, int* trips
     std::string all_log;
     for (int i = 0; i < steps; ++i) {
         w.update(npc::kStep);
-        if (i % 100 == 0) { std::istringstream is(w.commute_log()); for (std::string ln; std::getline(is, ln);) if (ln.find("stuck") != std::string::npos || ln.find("gives way") != std::string::npos || ln.find("given up") != std::string::npos) all_log += ln + "\n"; }
+        if (i % 100 == 0) { std::istringstream is(w.commute_log()); for (std::string ln; std::getline(is, ln);) if (ln.find("stuck") != std::string::npos || ln.find("gives way") != std::string::npos || ln.find("given up") != std::string::npos || ln.find(" begins ") != std::string::npos) all_log += ln + "\n"; }
         const std::vector<npc::View>& now = w.state();
         if (now.size() != last.size()) { last = now; stood.assign(now.size(), 0.0f); continue; }
         std::vector<glm::vec2> at;
@@ -2282,8 +2284,14 @@ TEST_CASE("npc: at a side road's mouth without lights the turn out gives way to 
     CHECK(npc::commute_gives_way(true, 1, true, 1));            // (one rank: both, as before)
     // (the graph only - the quick run; the fifty minutes of driving are the next case, one of tools/dev/slow_tests.txt)
     int overlaps = 0, trips = 0; std::string lg;
-    mouth_worst_stand(true, 1, &overlaps, &trips, &lg);
+    float park_e_off = 0.0f;
+    mouth_worst_stand(true, 1, &overlaps, &trips, &lg, &park_e_off);
     INFO(lg);
+    // (the shopping centre's aisle e3, the same day: a lane that begins ON another lane - under 1.5 m from its middle - keeps
+    //  its own turn; taken for a lane beside it, its first 35 m became one long curve, 6 m inside this turn's corner)
+    INFO("the way through park-e passes " << park_e_off << " m from its turn's point");
+    CHECK(park_e_off < 1.0f);
+    CHECK(lg.find("lane park-e begins") != std::string::npos);
     // (the fault itself: each of the two left turns had the other in its list of lanes to give way to)
     auto gives = [&](const char* lane, const char* to) {
         const size_t a = lg.find(std::string("lane ") + lane + ":"); if (a == std::string::npos) return false;

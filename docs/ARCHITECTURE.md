@@ -14209,17 +14209,39 @@ narrow the ramp's shelf in the field by the same rule; the paving's edge in a mo
   it does beside the bay (more than 14 degrees off) the bay is given up; the log lists them ("[commute] N bays given up:
   the aisle still bends where a car would turn in - ..."). Any car park's. Worked out from the earlier run's log and
   the lanes' numbers, NOT traced: what exactly the car touched there (the row's end, or the neighbour) is not known.
-- **The slip lanes' tapers and the commuters' lanes, from the numbers** (not driven: see below): a lane that leaves for a
+- **The slip lanes' tapers and the commuters' lanes, from the numbers**: a lane that leaves for a
   ramp is a curve from 8 m before the ramp's first point to `kBlend` 35 m along it (`commute.cpp` pass 1), from 1.9 m
   to the ramp's middle 5.8 m off the road's centre line. The asphalt's outer edge over the taper runs from 5.36 m to
   8.1 m in 50 m. A car 2 m wide has its outer side at 3.3 m of 5.4 where the ramp begins, 5.7 of 6.5 at 20 m and 6.8 of
   7.3 at 35 m: inside the paving all the way, and on the road's own shoulder until the taper is wide enough. The same
   mirrored where a ramp joins. R3's lane begins 70 m earlier with its line; nothing in the traffic holds a position.
-- **NOT RUN IN THE GAME.** The owner's game ran on this PC for the whole round (one copy at a time), so nothing above
-  was seen driving: the mouth's ranks, the given-up bays' list for the real car parks (the tower's, the airfield's
-  staff car park, the shopping centre's visitors' bays - read "[commute] N bays given up" in the first run's log and
-  check no place lost more than its rows' first bays), cars over the tapers. **Open, not reached**: the shopping
-  centre's bay 501 on `mall-aisle-e3-in` (three cars in turn held by commuter 139's box - 139's own state is not in
-  the earlier log; trace it: `VIBE_TRACE_CAR=139 VIBE_LOG_COMMUTE=1`); the airfield's zebra where a car stood ~33 s
-  (`VIBE_LOG_CROSSINGS=1` gives each crossing's longest waits and who held whom). Ready-made eyes for the runs:
-  Shoreside's mouth from (1716, 88, 2550) yaw 2.356 pitch -0.55; R1's and R4's tapers from (1050, 76, 1585) yaw 1.571.
+- **Two runs after it (2026-12-12, `build/trshot/jx2_shore.*`, `jx2_exit.*`; `VIBE_NPC_FAST=4 VIBE_LOG_COMMUTE=1
+  VIBE_LOG_CROSSINGS=1`, 12 000 frames each), what the logs said:**
+  - *Shoreside's mouth*: nobody stood on `shore-left-in`. Who stood 40 s was the head of the way OUT, by the rules:
+    "giving way on south-nb to a commuter 58.3 m before the place at 14.5 m/s" / "on south-sb ... 36.0 m ... 13.8 m/s" -
+    a gap in both lanes of a busy road (a left turn out wants ~11 s of it), with four or five queued behind. The mouth was
+    empty at the run's end. No car held by another turn of the mouth. Open: the gap asked for counts the car at 3 m/s
+    all the way over; counting its acceleration would ask ~8 s - not changed (the tower's jam of 2026-12-02 came from
+    gaps taken too eagerly).
+  - *Bays given up*: 20 - the tower's 18 (the first two each side of four aisles, the first of aisle-2) and 2 of the
+    staff car park's 46; none of the shopping centre's 38. No "wedged" / "finds no way on" line at the tower in either run.
+  - *The ramps*: no car stood on R1 - R4 or where they leave and join in either run (the log; the one picture caught
+    no car on a taper).
+- **A lane that begins ON another lane keeps its own shape** (`commute.cpp` pass 1, `kOnLane` 1.5 m; the shopping
+  centre's "bay 501"). Traced: cars bound for three different bays stood at the same spot of `mall-aisle-e3-in`, 2 m off
+  the lane's line, against commuter 139 parked in the row's first visitors' bay. The aisle's lane begins on the ring
+  road where the ring's corner ends; smoothed, the ring's line lay over 0.5 m from that point, so the lane was taken
+  for a lane BESIDE the ring and its first 35 m (its turn through the opening, the straight past the first bays) became
+  one long lane-change curve - a diagonal over the row. Now a lane change is laid only for a lane that begins more than
+  1.5 m off the other's middle (a slip lane: 3.9 m); nearer, its first point is laid on that lane and the rest is as
+  given ("[commute] lane X begins d m off the middle of Y: its own turn"). Test `[mouth]` (park-e begins 0.9 m off).
+- **A home's own car park gives only a bay with nobody beside it** (`pick_bay`). The staff car park (46 bays, some 150
+  people) is always full: each car got a bay beside a parked one, swept its tail turning in and stood 40 s and more,
+  held by the guard ("my bay 428 ... it: bay 430", three in a run), the aisle's queue behind it back over the zebra -
+  the car that "stalls at the airfield's crossing" (`airfield:car_park_aisle`: a car waited 22 - 25 s, one stood ON it).
+  None roomy: no bay - the garage, as when the car park is full. The stuck line names the holder's state and both bays.
+- **NOT SEEN AFTER THE LAST TWO FIXES** (the owner's game took the PC): the aisle e3 lane and the staff car park's
+  bays are unit-tested / reasoned from the traces, not run again. Check in the next run's log: "lane mall-aisle-e3-in
+  begins" (and which OTHER lanes say it - each was a 35 m curve before), no car stuck at (1305, 1756), no "on a bay,
+  held by the guard" at the airfield, `airfield:car_park_aisle`'s longest car wait. Eyes: Shoreside's mouth from
+  (1716, 88, 2550) yaw 2.356 pitch -0.55; the west ramps were NOT in view from (1050, 76, 1585) yaw 1.571.

@@ -44,6 +44,7 @@ struct Rng {
 constexpr float kStepPts = 3.0f;       // the lanes' points
 constexpr float kAttach = 9.0f;        // a lane that begins / ends within this of another lane (running its way) leaves / joins it
 constexpr float kBlend = 35.0f;        // ... and a lane change there is blended over this
+constexpr float kOnLane = 1.5f;        // a lane that BEGINS within this of another's middle begins ON it: no lane change is laid (build, pass 1)
 constexpr float kConflict = 2.2f;      // two lanes closer than this (and within 2.5 m in height) meet there
 constexpr float kGapT = 3.0f;          // seconds a gap in the traffic must have to be taken
 constexpr float kWatch = 160.0f;       // nothing appears at a garage or goes into it while a player is this near
@@ -442,8 +443,23 @@ struct Commute::Impl {
             if (!B.ring && nb.u <= 3.0f) continue;                      // (a beginning beside a beginning: nothing)
             bool from_end = !B.ring && nb.u >= B.len - 3.0f;
             if (from_end && B.end_target == int(i)) { L.start_parent = j; continue; }      // (that lane runs into this one already)
-            float uc = from_end ? B.len : (nb.d > 0.5f ? lwrap(B, nb.u - 8.0f) : nb.u);
-            if (nb.d > 0.5f) {
+            // A LANE THAT BEGINS ON ANOTHER KEEPS ITS OWN SHAPE (2026-12-12, the shopping centre's `mall-aisle-e3-in`, traced:
+            // it begins on the ring road where the ring's corner ends; smoothed, the ring's line lay a little over half a
+            // metre from that point, so the aisle's lane was taken for a lane BESIDE the ring and its first 35 m - its own
+            // turn through the opening and the straight past the first bays - were replaced by one long curve from the ring:
+            // a diagonal over the row's bays, and every car that came met the first car parked in that row and stood, held
+            // by the guard. A lane change is laid only for a lane that begins BESIDE another (more than kOnLane off its
+            // middle: a slip lane is 3.9 m off). One that begins within it is that lane's own turn: its first point is laid
+            // on the lane, the next half way, the rest is as it was given.
+            const bool beside = nb.d > kOnLane;
+            if (!from_end && !beside && nb.d > 0.5f && L.p.size() >= 3) {
+                const glm::vec3 on = lane_at(B, nb.u);
+                const glm::vec3 off(on.x - L.p[0].x, 0.0f, on.z - L.p[0].z);
+                L.p[0] += off; L.p[1] += 0.5f * off; finish(L);
+                log << "[commute] lane " << L.name << " begins " << nb.d << " m off the middle of " << B.name << ": its own turn, laid on it (no lane change)" << '\n';
+            }
+            float uc = from_end ? B.len : (beside ? lwrap(B, nb.u - 8.0f) : nb.u);
+            if (beside) {
                 glm::vec2 tb; const glm::vec3 src = lane_at(B, uc, &tb);
                 const float skip = std::min(kBlend, 0.5f * L.len);
                 glm::vec2 tl; const glm::vec3 to = lane_at(L, skip, &tl);
@@ -997,6 +1013,11 @@ struct Commute::Impl {
                     if (int(o) != b && bay_user[o] >= 0 && glm::distance(xz(setup.bays[o].p), xz(setup.bays[size_t(b)].p)) < 3.2f) alone = false;
                 if (alone) roomy.push_back(b);
             }
+            // (2026-12-12: ONLY such a bay in a HOME'S OWN car park. The airfield's staff car park has 46 bays for some 150 people:
+            //  always full, so every car was given a bay beside a parked one, swept that one's tail turning in and stood, held by
+            //  the guard, 40 s and more - three in one run, the aisle's queue behind them back over its zebra. None roomy: no bay,
+            //  and he drives on to the garage as when the car park is full. The tower's and the shopping centre's as before.)
+            if (home >= 0 && roomy.empty()) return -1;
             if (!roomy.empty()) free_b.swap(roomy);
         }
         for (int k = 0; k < 3; ++k) {
@@ -2819,7 +2840,15 @@ struct Commute::Impl {
                 char w4[160]; std::snprintf(w4, sizeof(w4), " on %s to %s %.1f m before the place at %.1f m/s", lanes[size_t(c.give_lane)].name.c_str(), kWho[std::min<int>(c.give_who, 4)], double(c.give_d), double(c.give_v));
                 what += w4;
             }
-            if (space && space->blocked_for(key_of(c)) > 1.0f) what = "the guard (" + VehicleSpace::name(c.gblock) + ")";
+            if (space && space->blocked_for(key_of(c)) > 1.0f) {
+                what = "the guard (" + VehicleSpace::name(c.gblock) + ")";
+                // (a commuter: what that one is doing and where, and both cars' bays - a car turning into a bay that is not free shows here)
+                if (vs_sys(c.gblock) == VSys::Commute && vs_index(c.gblock) < cars.size()) {
+                    const Car& o = cars[vs_index(c.gblock)];
+                    char w5[160]; std::snprintf(w5, sizeof(w5), " [it: %s at (%.1f, %.1f), bay %d; my bay %d, I am at (%.1f, %.1f)]", kPhaseName[o.phase], double(o.pos.x), double(o.pos.z), o.bay, c.bay, double(c.pos.x), double(c.pos.z));
+                    what += w5;
+                }
+            }
             // (WHAT the other vehicle is: the one space's name for what stands there - a lorry, an ambulance, a bar, a player's car)
             if (space && held_kind == 2) {
                 std::vector<const VBox*> at; space->around(xz(held_at), 2.5f, at);
@@ -2830,7 +2859,7 @@ struct Commute::Impl {
                 char w2[160]; std::snprintf(w2, sizeof(w2), " [at a hole: %s; before it (%.0f, %.0f); way round failed %d times]", kWhy[std::min<int>(c.hole_why, 6)], double(c.hole_first.x), double(c.hole_first.z), c.pass_fail);
                 what += w2;
             }
-            char b[420]; std::snprintf(b, sizeof(b), "[commute] car %d stuck %s at (%.0f, %.0f) on %s, held by %s %d at (%.0f, %.0f) (gap %.1f): waits, off the road once nobody sees it", k, kPhaseName[c.phase], double(c.pos.x), double(c.pos.z),
+            char b[560]; std::snprintf(b, sizeof(b), "[commute] car %d stuck %s at (%.0f, %.0f) on %s, held by %s %d at (%.0f, %.0f) (gap %.1f): waits, off the road once nobody sees it", k, kPhaseName[c.phase], double(c.pos.x), double(c.pos.z),
                                        P.pts[path_idx(P, c.s)].lane >= 0 ? lanes[size_t(P.pts[path_idx(P, c.s)].lane)].name.c_str() : "a bay", what.c_str(), held_by, double(held_at.x), double(held_at.z), double(held_gap));
             log << b << '\n';
         }
