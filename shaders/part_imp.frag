@@ -54,12 +54,16 @@ void main() {
         outMotion = pcl.w > 0.0 ? (cur - (pcl.xy / pcl.w * 0.5 + 0.5)) - scene.restir_params.zw : vec2(0.0);
     }
     float night = pc.cam.w;
-    // The kind: 0 plain, 1/3 window pane, 2/3 self-lit at night, 1 self-lit always (blended at the edges).
+    // The kind: 0 plain, 1/4 window pane, 2/4 a light lit at night, 3/4 a PICTURE lit at night, 1 self-lit always (blended
+    // at the edges). By day a part lit at night shows as the mesh shows it (castle_mesh.cpp): its light at 0.12, its own
+    // colour - a sign's picture - at 0.45. Until 2026-12-12 the card had one kind for both and showed a picture at 0.12:
+    // a self-lit sign (the shopping centre's 17 m pylon) went dark by day where its card took over.
     vec3 e = vec3(0.0);
     float rough = 0.8;
-    if (kind > 0.83) e = col * 8.0;
-    else if (kind > 0.5) e = col * 8.0 * mix(0.12, 1.0, night);
-    else if (kind > 0.17) {
+    if (kind > 0.875) e = col * 8.0;
+    else if (kind > 0.625) e = col * 8.0 * mix(0.45, 1.0, night);
+    else if (kind > 0.375) e = col * 8.0 * mix(0.12, 1.0, night);
+    else if (kind > 0.125) {
         // A window with a room behind it (the tower's panes, material -7: interior_window.glsl draws
         // the room and the glass over it, self-lit): what it gives from afar - the rooms' average
         // (interior_window_room_mean, the same the mesh fades to), the sky mirrored by the angle.

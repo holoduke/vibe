@@ -2003,8 +2003,14 @@ void dl_main() {
     // and near the camera (further out the blades are sub-pixel).
     float lawn_gy = 0.0;
     bool  lawn_rx = false;
-    if (cam_dist > 1.0 && cam_dist < 18.0 && material_id != 3 && scene.grass_rm_params2.y > 0.5) {
-        lawn_gy = textureLod(u_lawn_height, clamp(world_pos.xz / 2048.0 + 0.5, 0.0, 1.0), 0.0).r;
+    // (THE HOME TILE ONLY, 2026-12-12: u_lawn_height is the home tile's ground, 2048 m. Beyond it the read was clamped to
+    //  the tile's edge - the height of a place a kilometre off - and wherever a surface happened to lie within a blade's
+    //  height of THAT, it was shaded by blades that are not there: a circle of dark streaks 18 m round the eye on the
+    //  airfield's apron (x 1300) and a stipple on the launch apron, the office's wall and the gun in the hand (x 1500).)
+    vec2 lawn_uv = world_pos.xz / 2048.0 + 0.5;
+    bool lawn_in = all(greaterThan(lawn_uv, vec2(0.001))) && all(lessThan(lawn_uv, vec2(0.999)));
+    if (lawn_in && cam_dist > 1.0 && cam_dist < 18.0 && material_id != 3 && scene.grass_rm_params2.y > 0.5) {
+        lawn_gy = textureLod(u_lawn_height, clamp(lawn_uv, 0.0, 1.0), 0.0).r;
         float lawn_bh = clamp(scene.grass_rm_params.x, 0.05, 3.0) * 0.36;
         lawn_rx = world_pos.y < lawn_gy + lawn_bh * 1.05 && world_pos.y > lawn_gy - 0.3;
     }

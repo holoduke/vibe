@@ -7,8 +7,8 @@
 // middle - the tree impostors' layout, veg_leaf.glsl veg_imp_*) into one block of the atlas:
 //   colour : rgb colour x coverage (premultiplied: the mips average it right), a coverage
 //   aux    : xy the normal in the view's own right / up axes, z depth along the view (/ radius),
-//            w the kind (0 a plain surface, 1/3 a window pane with a room behind it, 2/3 self-lit
-//            at night, 1 self-lit always) - all x coverage
+//            w the kind (0 a plain surface, 1/4 a window pane with a room behind it, 2/4 a light lit
+//            at night, 3/4 a picture lit at night, 1 self-lit always) - all x coverage
 // Looking a pixel up is the trees' rule: the view ray is cut with the plane through the middle
 // facing the camera, that point is projected into the three baked views round the direction to the
 // camera, they are blended (only in the middle fifth between two views), cut at coverage 0.5, and

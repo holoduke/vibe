@@ -355,6 +355,9 @@ void VulkanEngine::beach_party_tick(float dt) {
             auto part = [&](game::LevelMesh m, const std::string& group, glm::vec3 at, int what, int n) {
                 b_dress(m, group, at);
                 if (what != 0 && what != 2 && what != 9) { m.full_emissive = true; m.lit_by_day = true; }      // (.a 2: this file sets how bright it is, by the hour)
+                // (2026-12-12: a twinkle bulb that is OUT is frosted glass, not the rig's near-black `glow`
+                //  paint - by day the strings over the deck hung full of black lumps)
+                if (what == 6) m.tint = m.fallback = glm::vec3(0.78f, 0.74f, 0.66f);
                 parts->push_back(make_mesh_part(m)); R.use.push_back({ what, n });
             };
             for (const auto& g : groups) {

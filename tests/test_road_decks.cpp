@@ -107,6 +107,38 @@ TEST_CASE("a bridge's ends: the shelf runs under the deck, the deck answers for 
     REQUIRE(!bridge_deck::on_deck(100.0f, 196.0f, 0, 99.0f, true));
 }
 
+TEST_CASE("a flyover's foot is square, a deck's section runs out over its overrun", "[roads][deck]") {
+    // the road in the ground ends square where its flyover begins and ends - not at a bridge over water or a slip lane
+    REQUIRE(bridge_deck::square_end(100.0f, 300.0f, 1, 100.0f));
+    REQUIRE(bridge_deck::square_end(100.0f, 300.0f, 1, 300.2f));
+    REQUIRE(!bridge_deck::square_end(100.0f, 300.0f, 1, 150.0f));
+    REQUIRE(!bridge_deck::square_end(100.0f, 300.0f, 0, 100.0f));
+    REQUIRE(!bridge_deck::square_end(100.0f, 300.0f, 2, 100.0f));
+    // the abutment holds the texel of the field in which the shelf ends
+    REQUIRE(bridge_deck::kAbutIn >= 4.0f);
+
+    // THE DECK'S SECTION over its overrun: whole from the span's end inward, nothing left of walkway, kerb and parapet at its end
+    REQUIRE(bridge_deck::end_taper(94.0f, 306.0f, 6.0f, 94.0f) == 0.0f);
+    REQUIRE(bridge_deck::end_taper(94.0f, 306.0f, 6.0f, 100.0f) == 1.0f);
+    REQUIRE(bridge_deck::end_taper(94.0f, 306.0f, 6.0f, 200.0f) == 1.0f);
+    REQUIRE(bridge_deck::end_taper(94.0f, 306.0f, 6.0f, 306.0f) == 0.0f);
+    bridge_deck::Section S;
+    const bridge_deck::Section E = bridge_deck::section_at(S, 0.0f);
+    REQUIRE(E.half == S.pave); REQUIRE(E.kerb == 0.0f); REQUIRE(E.rail_h == 0.0f);
+    // the colliders follow: at the tapered end nothing stands over the asphalt's edge level, mid-deck the parapet stands
+    std::vector<bridge_deck::Station> st = deck_line(0.0f, 0.0f, 20.0f);
+    for (bridge_deck::Station& P : st) P.w = bridge_deck::end_taper(0.0f, 1e6f, 6.0f, P.p.x - 100.0f);
+    std::vector<glm::vec3> tris;
+    bridge_deck::collider_tris(st, S, tris);
+    float h = 0.0f;
+    const float z_edge = -50.0f + (S.half - S.rail_in);      // (deck_line at yaw 0: across is +z)
+    REQUIRE(bridge_deck::highest_under(tris, 110.0f, z_edge, 40.0f, h));
+    REQUIRE(h == Catch::Approx(30.0f - S.cf + S.kerb + S.rail_h).margin(1e-3));
+    if (bridge_deck::highest_under(tris, 100.3f, z_edge, 40.0f, h)) REQUIRE(h < 30.0f - S.cf + 0.2f);
+    REQUIRE(bridge_deck::highest_under(tris, 100.3f, -50.0f, 40.0f, h));          // (the asphalt is there to the last metre)
+    REQUIRE(h == Catch::Approx(30.0f).margin(1e-3));
+}
+
 TEST_CASE("tyre tracks in soil: a pass adds the same wear at any speed, a standing wheel none", "[roads][tracks]") {
     // A place on the ground at x = 0; a wheel of 15 cm half width rolls along x through it at v m/s, 60 frames a second;
     // each frame its capsule runs from where it is back along this frame's move (track_stamp.comp).

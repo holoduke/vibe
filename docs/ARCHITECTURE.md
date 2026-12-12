@@ -13642,6 +13642,80 @@ bounce a sunlit pit gives; not changed. (5) Beach: the string bulbs are `ball(..
 (full glow, not `day`): a flat unlit beige 6-sided disc by day; the black ones are the party mesh's twinkle bulbs
 (off by day). (6) The airfield's far stand-in: not made (waits for the terminal model).
 
+## Terrain leftovers: the flyover's foot, the deck's ends, a sign's far card (2026-12-12, agent "terr3", second round)
+
+What the two tour rounds above left open, taken in order.
+
+**1. The rock step under the flyover's deck** (R3's foot beside the south highway, z 1689 - 1696; `terr3_1_step_before` /
+`_after`). Cause, measured with `vibe_roadbake --at` (the ground on a 2 m grid): NOT the ramp's fill. A flyover's own
+segments are not in the ground (`Line::fly`), so the ramp's LAST segment before it answered for everything round its end
+point - a round end 64 m wide - and all of it was "no road" (the end point is the span's first metre:
+`bridge_deck::field_far`). A ramp holds a texel of the field where no road is within `kMainFirst`, so round the foot of
+the flyover the ramp held a half circle of land with nothing in it: inside it the natural hill (74.5 - 76.5 m), outside
+it the south highway's cut (72 - 73 m, 71.7 m at its verge) - a step of 2.3 m across and 4.2 m along the highway's side,
+one texel wide, drawn as rock.
+- **Rule** (`highway.cpp past_flyover_end`, used by `test_segment` and by the field's bake; `bridge_deck.h square_end`):
+  where a road goes up onto its FLYOVER (span kind 1) its last segment does not answer beyond its end. The land there is
+  the next road's (here the highway's cut bank, which now runs smooth under the deck) or nobody's; the ramp's shelf ends
+  square ACROSS the road at the span's end. The CPU's ground and the field are the same rule (`test_segment` is both),
+  so the ground as drawn and as walked agree. `VIBE_OLD_BRIDGE_ENDS=1`: the round end as before. The baked network is
+  not touched (`vibe_roadbake --check`: the same network bit for bit) - the rule is a query's, not the builder's.
+- **The abutment** (`bridges.cpp`, "A FLYOVER'S ABUTMENT"; `bridge_deck.h kAbutBack / kAbutIn / kAbutSide`): the shelf's
+  square end is a face one texel (4 m) long under the deck's first metres. A block of concrete stands in it: from 1 m
+  before the span's end to 5 m under the deck, 0.6 m wider than the ramp's level shelf on either side (10.2 m), its top
+  under the deck's slab, its foot a metre in the lowest ground round it. Only where the ground falls 0.8 m or more
+  under the deck's first metres (a flyover that leaves a hillside at grade gets none). Solid as the deck is (triangles
+  of `g_hw_deck_tris`). The log says where: `[bridge] <n>: a flyover's abutment at ..`. `VIBE_NO_FLYOVER_ABUTMENTS=1`: none.
+- Left: the trench one sample wide along R3's WEST side (x 1472, z 1698 - 1704: 2.3 m deep between two texels' owners).
+
+**2. A deck's end was cut off square** (R4's flyover at (1447, 1560); every bridge's and flyover's end;
+`terr3_2_deckend_before` / `_after`). The deck is drawn `kOn` (6 m) onto the land at each end with its whole section:
+walkways, kerbs, fascias and railings ended in mid-air across the road in the ground, a box on the road.
+- **Rule** (`bridge_deck.h end_taper`, `section_at`, `Station::w`; `bridges.cpp` `prof_at`): over the overrun the
+  section runs out - from the span's end (whole) to the deck's last station the walkway narrows to nothing, the kerb
+  sinks into the asphalt, the fascia comes in to the asphalt's edge and the railing comes down to the deck (its posts
+  and three rails by the same weight: a sloped terminal). The asphalt is whole to the last metre. The colliders are the
+  drawn deck (`collider_tris` takes each station's own section). Sheets (slip lanes, covers) have no section to taper.
+  `VIBE_SQUARE_DECK_ENDS=1`: as before. Tests `[roads][deck]` "a flyover's foot is square, a deck's section runs out ..".
+
+**6. A self-lit sign goes dark on its far card** (the shopping centre's 17 m pylon; `part_imp.frag`,
+`part_imp_bake.frag`, `part_impostor.cpp`). By day the mesh shows a part that is lit at night with its LIGHT at 0.12 and
+its own COLOUR at 0.45 (`castle_mesh.cpp`); a sign whose picture is its light (material `brand`: `glow 0 0 0`, tint
+2.4) is all colour. The far card had one kind for both and showed everything at 0.12: where the card took the sign over
+it fell to about a quarter of its brightness. The card's kind is now one of five (0 plain, 1 window pane, 2 a light
+lit at night, 3 a PICTURE lit at night - no light of its own beside its colour -, 4 lit always; stored / 4): kind 3
+keeps 0.45 by day. A part with both a colour and a light (a bulb: tint 1, glow 2.2) stays kind 2, a little under the
+mesh by day as before.
+
+**4. The circle of noisy texture on the airfield's apron** (`tour_a_112`; `deferred_lighting.frag`, "Lawn blades shade
+whatever stands in them"). Cause: within 18 m of the eye every surface that lies within a blade's height of the LAWN's
+ground is shaded by the lawn's blades. The lawn's ground is `u_lawn_height` - the home tile, 2048 m - and beyond the tile
+the read was clamped to its edge: on the airfield (x 1070 - 1300) it read the tile's edge at x 1024, which is the same
+terrace (66.02 m at z -480; the apron's slab is at 66.0). So the whole apron counted as "standing in the lawn" and got
+blade shadows - dark streaks in a circle 18 m round the eye, on paving, with no grass anywhere. Not the slab's material,
+not the ground under it (the first round's two tries), not a temporal pass. Fix: the blades shade only inside the home
+tile (the guard `refl_caustic` has for the same texture). The stipple by the launch office is NOT this (the tile's edge
+is at 89 m there, the apron at 36 m): see below.
+
+**3, and the office's stipple: looked at, not changed.** The quarry's "seam" up the benches is the sun's terminator: the
+benches' corners are concentric arcs (`quarry::rect_out`), and the line where a bench's face turns away from the sun
+is at the same bearing on every bench - one straight line up the pit, dark sandstone on one side, lit on the other. It
+moves with the hour. The ground's two rules (`quarry.h`, `quarry_region.glsl`) are the same text. The stipple on the
+launch apron, the office's east block and the gun in the hand lies in one band across all three: a cast shadow of
+fine members (the launch tower's lattice stands 55 m south), one shadow ray a pixel - a matter of the shadow's filter,
+not of the ground.
+
+**5. The beach's "bulbs".** No lumps were found in the sand itself. What hangs over the deck by day: the party rig's
+twinkle bulbs (`party_dyn.mesh` `tw0..3`) are drawn in the rig's near-black `glow` paint while they are out - rows of
+black lumps on the strings. An unlit twinkle bulb is frosted glass now (`beach.cpp`, the part's tint; lit, its glow is
+what is seen).
+
+**Checked how.** Items 1 and 4 by numbers (`vibe_roadbake --at` / `--picture`: the ground on a grid before and after; the
+tile's edge height against the apron's), the rules by unit tests, the bake by `--check` and `--junctions --strict`.
+NOT SEEN IN THE GAME when this was written (the owner was playing on the only machine): the abutment and the tapered
+deck ends as drawn, the pylon's card, the apron, the bulbs; and that the quarry's line and the office's stipple move with
+the hour (read from the earlier pictures and the code). The pictures' list: `terr3_batch1.sh` of that round.
+
 ## Thirteen new faces, other hair, more people in the medic's uniform (2026-12-10, agent "cast3")
 The owner: "make more variations of people. Different hairs. Different faces." The cast was 41 identities; the beach, the bar,
 the service station, the shopping centre and Shoreside showed the same faces over and over, and the hospital's six paramedics

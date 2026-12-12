@@ -14,7 +14,7 @@ layout(set = 0, binding = 3) uniform sampler2D u_albedo[60];      // (cube.frag 
 layout(push_constant) uniform PC {
     mat4 model;
     vec4 cr;
-    vec4 tex;          // x albedo slot (-1: none), y uv scale, z 1 = world triplanar, w kind (0 plain, 1 window, 2 lit at night, 3 lit always)
+    vec4 tex;          // x albedo slot (-1: none), y uv scale, z 1 = world triplanar, w kind (0 plain, 1 window, 2 a light lit at night, 3 a picture lit at night, 4 lit always)
     vec4 color;
     vec4 emi;          // rgb its light at full night, w the tile's size in the rendered block (px)
 } pc;
@@ -46,5 +46,5 @@ void main() {
     if (kind == 1) c = vec3(0.045, 0.055, 0.065);                              // (a pane with a room behind it: dark glass)
     else if (kind >= 2) c = clamp((c + pc.emi.rgb) / 8.0, vec3(0.0), vec3(1.0)); // (its light, / 8)
     outCol = vec4(c, 1.0);
-    outAux = vec4(dot(n, rt), dot(n, up), dot(vQ, f) / pc.cr.w, float(kind) / 3.0);
+    outAux = vec4(dot(n, rt), dot(n, up), dot(vQ, f) / pc.cr.w, float(kind) / 4.0);
 }

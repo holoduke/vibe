@@ -39,6 +39,16 @@ inline bool field_far(float a, float b, int kind, float s, bool old = false) {
     const float m = (kind == 0 && !old) ? std::min(kShelfIn, 0.25f * (b - a)) : 0.0f;
     return s >= a + m && s <= b - m;
 }
+// A FLYOVER'S FOOT (2026-12-12, terr3; highway.cpp past_flyover_end). Does a span a .. b of kind `kind` begin or end at s
+// (metres along its line) as a flyover? There the road in the ground ends SQUARE across its line - its last segment
+// does not answer for the land beyond its end - and the deck's abutment stands across it (bridges.cpp, kAbutIn).
+inline bool square_end(float a, float b, int kind, float s) {
+    return kind == 1 && (std::abs(s - a) < 0.5f || std::abs(s - b) < 0.5f);
+}
+// The abutment at a flyover's foot: a block across the road from kAbutBack metres before the span's end to kAbutIn
+// metres under the deck - the field's shelf ends within one texel (4 m) of the span's end, and that face is inside it -
+// and kAbutSide wider than the road's level shelf on either side.
+constexpr float kAbutBack = 1.0f, kAbutIn = 5.0f, kAbutSide = 0.6f;
 // Is there a deck at s (its overrun onto the land included)?
 inline bool on_deck(float a, float b, int kind, float s, bool old = false) {
     if (kind == 3) return false;
@@ -66,32 +76,53 @@ inline float top_at(const Section& S, float o) {
     return -1e9f;
 }
 // A station of the drawn deck: the crown's point and the level unit vector to the right.
-struct Station { glm::vec3 p; glm::vec3 r; };
+// `w`: THE DECK'S END (2026-12-12): 1 the whole section; toward 0 over the deck's overrun onto the land its walkway narrows
+// to nothing, its kerb sinks into the asphalt and its parapet comes down to the deck (end_taper) - a deck no longer
+// ends as a box cut square across the road.
+struct Station { glm::vec3 p; glm::vec3 r; float w = 1.0f; };
+// The taper at s on a deck drawn from s0 to s1 (its overruns included) that runs `on` metres onto the land at each end.
+inline float end_taper(float s0, float s1, float on, float s) {
+    if (on <= 0.0f) return 1.0f;
+    const float t = std::clamp(std::min(s - s0, s1 - s) / on, 0.0f, 1.0f);
+    return t * t * (3.0f - 2.0f * t);
+}
+// A station's own section.
+inline Section section_at(const Section& S, float w) {
+    Section T = S;
+    T.half = S.pave + (S.half - S.pave) * w; T.kerb = S.kerb * w; T.rail_h = S.rail_h * w;
+    T.rail_in = std::min(S.rail_in, 0.5f * (T.half - S.pave) + S.rail_t);      // (the parapet stays on the walkway)
+    return T;
+}
 
 // The deck from station to station as triangles (three corners each, each face wound to look outward:
 // cross(b - a, c - a) points out). Appended to `out`.
 inline void collider_tris(const std::vector<Station>& st, const Section& S, std::vector<glm::vec3>& out) {
     const glm::vec3 up(0.0f, 1.0f, 0.0f);
     auto quad = [&](glm::vec3 a, glm::vec3 b, glm::vec3 c, glm::vec3 d, glm::vec3 face) {
-        if (glm::dot(glm::cross(b - a, c - a), face) < 0.0f) std::swap(b, d);
+        glm::vec3 n = glm::cross(b - a, c - a);
+        if (glm::dot(n, n) < 1e-12f) n = glm::cross(c - a, d - a);      // (a corner pair in one point: a taper's end)
+        if (glm::dot(n, face) < 0.0f) std::swap(b, d);
         out.insert(out.end(), { a, b, c, a, c, d });
     };
     for (size_t i = 0; i + 1 < st.size(); ++i) {
         const Station& A = st[i]; const Station& B = st[i + 1];
         auto at = [&](const Station& P, float o, float y) { return P.p + P.r * o + up * y; };
+        const Section SA = section_at(S, A.w), SB = section_at(S, B.w);      // (each station its own section: the ends' taper)
         for (float sd : { -1.0f, 1.0f }) {
             const glm::vec3 side = (A.r + B.r) * (0.5f * sd);
-            const float yk = -S.cf + S.kerb;
+            const float ka = -S.cf + SA.kerb, kb = -S.cf + SB.kerb;
             quad(at(A, 0.0f, 0.0f), at(B, 0.0f, 0.0f), at(B, sd * S.pave, -S.cf), at(A, sd * S.pave, -S.cf), up);          // the asphalt
-            quad(at(A, sd * S.pave, -S.cf), at(B, sd * S.pave, -S.cf), at(B, sd * S.pave, yk), at(A, sd * S.pave, yk), -side);   // the kerb's face
-            quad(at(A, sd * S.pave, yk), at(B, sd * S.pave, yk), at(B, sd * S.half, yk), at(A, sd * S.half, yk), up);         // the walkway
-            quad(at(A, sd * S.half, yk), at(B, sd * S.half, yk), at(B, sd * S.half, -S.under), at(A, sd * S.half, -S.under), side);   // the side
-            const float o0 = sd * (S.half - S.rail_in - S.rail_t), o1 = sd * (S.half - S.rail_in + S.rail_t), y1 = yk + S.rail_h;
-            quad(at(A, o0, yk), at(B, o0, yk), at(B, o0, y1), at(A, o0, y1), -side);       // the parapet: its inner face,
-            quad(at(A, o0, y1), at(B, o0, y1), at(B, o1, y1), at(A, o1, y1), up);           // its top,
-            quad(at(A, o1, yk), at(B, o1, yk), at(B, o1, y1), at(A, o1, y1), side);         // its outer face
+            quad(at(A, sd * S.pave, -S.cf), at(B, sd * S.pave, -S.cf), at(B, sd * S.pave, kb), at(A, sd * S.pave, ka), -side);   // the kerb's face
+            quad(at(A, sd * S.pave, ka), at(B, sd * S.pave, kb), at(B, sd * SB.half, kb), at(A, sd * SA.half, ka), up);         // the walkway
+            quad(at(A, sd * SA.half, ka), at(B, sd * SB.half, kb), at(B, sd * SB.half, -S.under), at(A, sd * SA.half, -S.under), side);   // the side
+            const float a0 = sd * (SA.half - SA.rail_in - S.rail_t), a1 = sd * (SA.half - SA.rail_in + S.rail_t), ya = ka + SA.rail_h;
+            const float b0 = sd * (SB.half - SB.rail_in - S.rail_t), b1 = sd * (SB.half - SB.rail_in + S.rail_t), yb = kb + SB.rail_h;
+            if (ya - ka < 0.02f && yb - kb < 0.02f) continue;      // (no parapet left)
+            quad(at(A, a0, ka), at(B, b0, kb), at(B, b0, yb), at(A, a0, ya), -side);       // the parapet: its inner face,
+            quad(at(A, a0, ya), at(B, b0, yb), at(B, b1, yb), at(A, a1, ya), up);           // its top,
+            quad(at(A, a1, ka), at(B, b1, kb), at(B, b1, yb), at(A, a1, ya), side);         // its outer face
         }
-        quad(at(A, -S.half, -S.under), at(B, -S.half, -S.under), at(B, S.half, -S.under), at(A, S.half, -S.under), -up);   // the underside
+        quad(at(A, -SA.half, -S.under), at(B, -SB.half, -S.under), at(B, SB.half, -S.under), at(A, SA.half, -S.under), -up);   // the underside
     }
 }
 

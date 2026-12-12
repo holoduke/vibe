@@ -96,6 +96,24 @@ bool in_span(uint32_t li, float s) { for (const Span& b : g_spans) if (b.kind !=
 bool old_bridge_ends() { static const bool o = std::getenv("VIBE_OLD_BRIDGE_ENDS") != nullptr; return o; }
 bool in_span_far(uint32_t li, float s) { for (const Span& b : g_spans) if (b.li == li && bridge_deck::field_far(b.a, b.b, b.kind, s, old_bridge_ends())) return true; return false; }
 bool in_deck(uint32_t li, float s) { for (const Span& b : g_spans) if (b.li == li && bridge_deck::on_deck(b.a, b.b, b.kind, s, old_bridge_ends())) return true; return false; }
+// WHERE A ROAD GOES UP ONTO ITS FLYOVER IT ENDS SQUARE (2026-12-12, terr3; bridge_deck::square_end). The flyover's own
+// segments are not in the ground (Line::fly), so the last segment before it answered for everything round its end
+// point: a round end, 64 m of it - and all of it "far" (the end point is the span's first metre). A ramp has a texel
+// where no road is within kMainFirst: so round the foot of a flyover the ramp held the land with "no road" - inside
+// that round patch the ground was the natural land, outside it the cut or fill of the road beside it. Under R3's deck
+// beside the south highway (z 1689 - 1696) that was a rock step of 2.3 m across and 4.2 m along the highway's cut,
+// in a half circle ("the rock step under the flyover"). Now a segment does not answer beyond its end where its
+// flyover begins: the land there is the next road's, or nobody's - and the shelf ends ACROSS the road at the span's
+// end, where the deck's abutment stands (bridges.cpp). `u`: the place along segment i of line li, 0 .. 1 on it.
+// VIBE_OLD_BRIDGE_ENDS=1: as before.
+bool past_flyover_end(const Line& L, uint32_t li, uint32_t i, float u) {
+    if (L.fly.empty() || (u >= 0.0f && u <= 1.0f) || old_bridge_ends()) return false;
+    const bool up = u > 1.0f;
+    if (up ? !(size_t(i) + 2 < L.p.size() && L.fly[i + 1]) : !(i > 0 && L.fly[i - 1])) return false;
+    const float s = L.s[up ? i + 1 : i];
+    for (const Span& b : g_spans) if (b.li == li && bridge_deck::square_end(b.a, b.b, b.kind, s)) return true;
+    return false;
+}
 int   g_junction = -1;             // index into g_lines[0] where the spur leaves
 glm::vec4 g_tightest(0.0f);        // the tightest bend of the coast road: where (xyz), its radius (w)
 
@@ -124,7 +142,9 @@ void test_segment(const glm::vec2 q, uint32_t li, uint32_t i, Hit& best) {
     if (!L.fly.empty() && L.fly[i]) return;                     // (a flyover is not a road in the ground: Line::fly)
     const glm::vec2 a(L.p[i].x, L.p[i].z), ab = glm::vec2(L.p[i + 1].x, L.p[i + 1].z) - a;
     if (L.square0) { const glm::vec2 p0(L.p[0].x, L.p[0].z), p1(L.p[1].x, L.p[1].z); if (glm::dot(q - p0, p1 - p0) < 0.0f) return; }      // (behind its first point: no segment of it - the second's end would be a round end again)
-    const float t = std::clamp(glm::dot(q - a, ab) / std::max(glm::dot(ab, ab), 1e-6f), 0.0f, 1.0f);
+    const float u = glm::dot(q - a, ab) / std::max(glm::dot(ab, ab), 1e-6f);
+    if (past_flyover_end(L, li, i, u)) return;                  // (beyond its end at a flyover's foot: no round end)
+    const float t = std::clamp(u, 0.0f, 1.0f);
     const glm::vec2 dv = q - (a + ab * t);
     const float d2 = glm::dot(dv, dv) / (L.k * L.k);            // (in the road's own measure: highway.h nearest)
     if (d2 < best.d2) { best.d2 = d2; best.t = t; best.li = li; best.i = i; }
@@ -2630,7 +2650,9 @@ bool bake(glm::vec2 center, std::vector<uint8_t>& A, std::vector<uint8_t>& B, gl
                         if (u > kJnU0 && u < kJnFieldU && std::abs(v) < kJnV) continue;
                     }
                     if (L.square0) { const glm::vec2 p0(L.p[0].x, L.p[0].z), p1(L.p[1].x, L.p[1].z); if (glm::dot(q - p0, p1 - p0) < 0.0f) continue; }
-                    const float t = std::clamp(glm::dot(q - a, ab) * inv, 0.0f, 1.0f);
+                    const float u = glm::dot(q - a, ab) * inv;
+                    if (past_flyover_end(L, li, uint32_t(i), u)) continue;      // (as test_segment: no round end at a flyover's foot)
+                    const float t = std::clamp(u, 0.0f, 1.0f);
                     const glm::vec2 dv = q - (a + ab * t);
                     const float d2 = glm::dot(dv, dv) / (L.k * L.k);       // (the road's own measure)
                     const size_t k = size_t(j) * N + size_t(ii);

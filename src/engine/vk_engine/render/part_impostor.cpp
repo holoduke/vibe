@@ -558,9 +558,12 @@ void VulkanEngine::part_imp_frame(VkCommandBuffer cmd) {
                 const CastleMeshGpu& g = *gp;
                 uint32_t first = 0, count = g.mesh.index_count;
                 for (int k = 0, nl = part_lod_levels(g); k < nl; ++k) if (g.lod_error[k] < 0.5f * texel) { first = g.lod_first[k]; count = g.lod_count[k]; }
+                static const bool old_sign_cards = std::getenv("VIBE_OLD_SIGN_CARDS") != nullptr;      // VIBE_OLD_SIGN_CARDS=1: a self-lit picture on a far card at a light's day strength (0.12, not 0.45), as before 2026-12-12 (a before / after picture)
                 int kind = 0;
                 if (g.tex_albedo == -7) kind = 1;
-                else if (g.emissive.a > 0.5f) kind = (g.emissive.a < 1.5f && (g.emissive.r < 3.5f || g.emissive.a > 1.2f)) ? 2 : 3;
+                // (lit at night - castle_mesh.cpp's test: by day the mesh shows its light at 0.12 and its own colour at 0.45; a part with
+                //  no light of its own beside its colour - a sign whose PICTURE is its light - is kind 3, so its card keeps 0.45)
+                else if (g.emissive.a > 0.5f) kind = (g.emissive.a < 1.5f && (g.emissive.r < 3.5f || g.emissive.a > 1.2f)) ? (glm::dot(glm::vec3(g.emissive), glm::vec3(1.0f)) > 1e-4f || old_sign_cards ? 2 : 3) : 4;
                 BakePC pc{};
                 pc.model = g.xf;
                 pc.cr = glm::vec4(c, R);

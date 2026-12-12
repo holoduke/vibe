@@ -357,6 +357,7 @@ void VulkanEngine::place_bridges() {
     // A quad a-b-c-d whose face looks the way `out` points. uv: (ua, va) .. (ub, vb) over it.
     auto quad = [](game::LevelMesh& m, glm::vec3 a, glm::vec3 b, glm::vec3 c, glm::vec3 d, glm::vec3 out, glm::vec2 uv0, glm::vec2 uv1) {
         glm::vec3 n = glm::cross(b - a, d - a);
+        if (glm::dot(n, n) < 1e-10f) n = glm::cross(b - a, c - a);      // (a and d in one point: a deck's tapered end)
         if (glm::dot(n, n) < 1e-10f) return;
         n = glm::normalize(n);
         glm::vec2 ta(uv0.x, uv0.y), tb(uv0.x, uv1.y), tc(uv1.x, uv1.y), td(uv1.x, uv0.y);
@@ -376,7 +377,7 @@ void VulkanEngine::place_bridges() {
         quad(m, c + ay - ax - az, c + ay - ax + az, c + ay + ax + az, c + ay + ax - az, ay, u0, glm::vec2(u2.x, u1.x));
         quad(m, c - ay - ax - az, c - ay - ax + az, c - ay + ax + az, c - ay + ax - az, -ay, u0, glm::vec2(u2.x, u1.x));
     };
-    struct St { glm::vec3 p; glm::vec3 t, r; float s; float f[2] = { 1.0f, 1.0f }; };      // f: a slip lane's taper - the share of its half width paved on the -r / +r side (engine/ramp_taper.h)
+    struct St { glm::vec3 p; glm::vec3 t, r; float s; float w = 1.0f; float f[2] = { 1.0f, 1.0f }; };      // w: a deck's end taper (bridge_deck::end_taper);      // f: a slip lane's taper - the share of its half width paved on the -r / +r side (engine/ramp_taper.h)
     // THE TAPERS (2026-12-12; engine/ramp_taper.h): where a ramp begins or ends as a lane on the course's or the south
     // highway's shoulder its sheet's outer edge runs out from the road's edge line over 50 m (it began square).
     // VIBE_NO_RAMP_TAPER=1: square ends, as before.
@@ -433,7 +434,13 @@ void VulkanEngine::place_bridges() {
             static const bool sheet_lip = std::getenv("VIBE_SHEET_LIP") != nullptr;      // VIBE_SHEET_LIP=1: a ramp's asphalt sheet ends 5 cm over the road it joins, as before 2026-12-11 (a before / after picture)
             const float to_end = std::min(s - (s0 - kOn), (s1 + kOn) - s);
             p.y += slab ? 0.05f * (sheet_lip ? 1.0f : glm::clamp(to_end / 8.0f, 0.2f, 1.0f)) : 0.03f * glm::clamp(to_end / 2.0f, 0.35f, 1.0f);
-            st.push_back({ p, glm::vec3(d.x, 0.0f, d.y), glm::vec3(-d.y, 0.0f, d.x), s });
+            // THE DECK'S ENDS (2026-12-12, terr3; bridge_deck.h end_taper): over its overrun onto the land the walkway narrows to
+            // nothing, the kerb sinks into the asphalt and the railing comes down to the deck - the deck was a box cut off
+            // square across the road, its walkways, fascias and rails ending in mid-air beside the road in the ground.
+            // VIBE_SQUARE_DECK_ENDS=1: as before.
+            static const bool square_ends = std::getenv("VIBE_SQUARE_DECK_ENDS") != nullptr;      // VIBE_SQUARE_DECK_ENDS=1: a bridge's or flyover's deck ends square, walkway and railing at full size to its last metre, as before 2026-12-12 (a before / after picture)
+            const float w = slab || square_ends ? 1.0f : bridge_deck::end_taper(s0 - kOn, s1 + kOn, kOn, s);
+            st.push_back({ p, glm::vec3(d.x, 0.0f, d.y), glm::vec3(-d.y, 0.0f, d.x), s, w });
         }
         if (st.size() < 3) continue;
         if (slab && !no_taper && highway::line_is_ramp(line)) {
@@ -457,27 +464,35 @@ void VulkanEngine::place_bridges() {
         const glm::vec3 up(0.0f, 1.0f, 0.0f);
         // -- the deck, station to station: each profile segment a strip --
         struct Seg { float o0, y0, o1, y1; int mat; glm::vec2 out; float tile; };       // (offset across, height from the crown)
+        // (per station: `w` 1 the whole section, toward 0 the walkway's width and the kerb's height go to nothing)
+        auto prof_at = [&](float w) {
         std::vector<Seg> prof;
+        const float kHalf_w = kPave + (kHalf - kPave) * w, kerb_w = 0.15f * w;
         for (float sd : { -1.0f, 1.0f }) {
             prof.push_back({ 0.0f, 0.0f, sd * kPave, -cf, cut ? 1 : 0, { 0.0f, 1.0f }, 3.0f });              // asphalt (a cut track: concrete)
             if (slab) { prof.push_back({ sd * kPave, -cf, sd * kPave, -cf - 0.5f, 0, { sd, 0.0f }, 3.0f }); continue; }
-            prof.push_back({ sd * kPave, -cf, sd * kPave, -cf + 0.15f, 1, { -sd, 0.0f }, 4.0f }); // kerb
-            prof.push_back({ sd * kPave, -cf + 0.15f, sd * kHalf, -cf + 0.15f, 1, { 0.0f, 1.0f }, 4.0f });  // walkway
-            prof.push_back({ sd * kHalf, -cf + 0.15f, sd * kHalf, -0.62f, 1, { sd, 0.0f }, 4.0f });                   // fascia
-            prof.push_back({ sd * kHalf, -0.62f, sd * kWeb0, -0.86f, 1, { 0.0f, -1.0f }, 4.0f });                     // cantilever soffit
+            prof.push_back({ sd * kPave, -cf, sd * kPave, -cf + kerb_w, 1, { -sd, 0.0f }, 4.0f }); // kerb
+            prof.push_back({ sd * kPave, -cf + kerb_w, sd * kHalf_w, -cf + kerb_w, 1, { 0.0f, 1.0f }, 4.0f });  // walkway
+            prof.push_back({ sd * kHalf_w, -cf + kerb_w, sd * kHalf_w, -0.62f, 1, { sd, 0.0f }, 4.0f });                   // fascia
+            prof.push_back({ sd * kHalf_w, -0.62f, sd * kWeb0, -0.86f, 1, { 0.0f, -1.0f }, 4.0f });                     // cantilever soffit
             prof.push_back({ sd * kWeb0, -0.86f, sd * kWeb1, -kDeep, 1, { sd, -0.2f }, 4.0f });                       // the girder's web
             prof.push_back({ sd * kWeb1, -kDeep, 0.0f, -kDeep, 1, { 0.0f, -1.0f }, 4.0f });                           // its bottom
         }
+        return prof;
+        };
         for (size_t i = 0; i + 1 < st.size(); ++i) {
             const St& A = st[i]; const St& B = st[i + 1];
-            for (const Seg& g : prof) {
+            const std::vector<Seg> prof = prof_at(std::max(A.w, B.w)), prof_a = prof_at(A.w), prof_b = prof_at(B.w);
+            for (size_t gi = 0; gi < prof.size(); ++gi) {
+                const Seg& g = prof[gi]; const Seg& ga = prof_a[gi]; const Seg& gb = prof_b[gi];
                 game::LevelMesh& m = g.mat == 0 ? (slab ? sheet_asphalt : asphalt) : concrete;
                 // (a slip lane's taper: that side's half narrower - its edge and skirt move in, on the same cross fall)
                 const int   hs = (g.o1 != 0.0f ? g.o1 : g.o0) > 0.0f ? 1 : 0;
                 const float fa = A.f[hs], fb = B.f[hs];
                 auto ty = [&](float y, float f) { return y == 0.0f ? 0.0f : y + cf * (1.0f - f); };
-                const glm::vec3 a0 = A.p + A.r * (g.o0 * fa) + up * ty(g.y0, fa), a1 = A.p + A.r * (g.o1 * fa) + up * ty(g.y1, fa);
-                const glm::vec3 b0 = B.p + B.r * (g.o0 * fb) + up * ty(g.y0, fb), b1 = B.p + B.r * (g.o1 * fb) + up * ty(g.y1, fb);
+                // (... and a deck's end: each station its own section - ga, gb)
+                const glm::vec3 a0 = A.p + A.r * (ga.o0 * fa) + up * ty(ga.y0, fa), a1 = A.p + A.r * (ga.o1 * fa) + up * ty(ga.y1, fa);
+                const glm::vec3 b0 = B.p + B.r * (gb.o0 * fb) + up * ty(gb.y0, fb), b1 = B.p + B.r * (gb.o1 * fb) + up * ty(gb.y1, fb);
                 const float w0 = (std::abs(g.o0) + std::abs(g.y0)) / g.tile, w1 = w0 + glm::distance(a0, a1) / g.tile;
                 quad(m, a0, b0, b1, a1, A.r * g.out.x + up * g.out.y, glm::vec2(w0, A.s / g.tile), glm::vec2(w1, B.s / g.tile));
             }
@@ -493,13 +508,20 @@ void VulkanEngine::place_bridges() {
             // the railing: a post every 2 m, a hand rail and two below it
             for (float sd : { -1.0f, 1.0f }) {
                 if (slab) break;
-                const glm::vec3 a = A.p + A.r * (sd * (kHalf - 0.16f)) + up * (-cf + 0.15f), bb = B.p + B.r * (sd * (kHalf - 0.16f)) + up * (-cf + 0.15f);
-                obox(steel, a + up * 0.55f, A.r * 0.035f, up * 0.55f, A.t * 0.035f, 1.0f);
-                const glm::vec3 mid = 0.5f * (a + bb), half = 0.5f * (bb - a);
-                const glm::vec3 across = glm::normalize(glm::cross(up, half));
-                obox(steel, mid + up * 1.10f, across * 0.04f, up * 0.04f, half, 1.0f);
-                obox(steel, mid + up * 0.72f, across * 0.02f, up * 0.02f, half, 1.0f);
-                obox(steel, mid + up * 0.36f, across * 0.02f, up * 0.02f, half, 1.0f);
+                // (at a deck's end the railing comes down with the taper: it stands on what is left of the walkway, its height by w)
+                auto rail_foot = [&](const St& P) {
+                    const float hw = kPave + (kHalf - kPave) * P.w;
+                    return P.p + P.r * (sd * (hw - std::min(0.16f, 0.5f * (hw - kPave) + 0.08f))) + up * (-cf + 0.15f * P.w);
+                };
+                const glm::vec3 a = rail_foot(A), bb = rail_foot(B);
+                if (A.w > 0.05f) obox(steel, a + up * (0.55f * A.w), A.r * 0.035f, up * (0.55f * A.w), A.t * 0.035f, 1.0f);
+                if (std::max(A.w, B.w) < 0.05f) continue;
+                for (const glm::vec2 rl : { glm::vec2(1.10f, 0.04f), glm::vec2(0.72f, 0.02f), glm::vec2(0.36f, 0.02f) }) {
+                    const glm::vec3 ra = a + up * (rl.x * A.w), rb = bb + up * (rl.x * B.w);
+                    const glm::vec3 mid = 0.5f * (ra + rb), half = 0.5f * (rb - ra);
+                    const glm::vec3 across = glm::normalize(glm::cross(up, half));
+                    obox(steel, mid, across * rl.y, glm::normalize(glm::cross(half, across)) * rl.y, half, 1.0f);
+                }
             }
         }
         // -- the ends of the girder, the abutments, the piers --
@@ -508,6 +530,54 @@ void VulkanEngine::place_bridges() {
             const float gn = world_ground_height(e->p.x, e->p.z, rt_.water_level, 9);
             const float top = e->p.y - 0.62f, bot = std::min(gn, rt_.water_level) - 2.5f;
             obox(concrete, e->p + up * (0.5f * (top + bot) - e->p.y), e->r * (kHalf + 0.5f), up * (0.5f * (top - bot)), e->t * 0.9f, 4.0f);
+        }
+        // A FLYOVER'S ABUTMENT (2026-12-12, terr3; bridge_deck.h square_end, kAbutIn; highway.cpp past_flyover_end). Where a
+        // ramp goes up onto its flyover its shelf ends square across the road, and the ground under the deck is the land's or
+        // the next road's - metres lower where that road lies in a cut: the shelf's end is a face under the deck's first
+        // metres (the field has 4 m texels: a slope of one texel). A block of concrete stands in it, as under any flyover: from
+        // a metre before the span's end to kAbutIn under the deck, a little wider than the road's level shelf, its top under
+        // the deck's slab, its foot a metre in the lowest ground round it. Only where the ground does fall away (a flyover
+        // that leaves a hillside at grade has none). Solid as the deck is: triangles of the static world.
+        static const bool no_abut = std::getenv("VIBE_NO_FLYOVER_ABUTMENTS") != nullptr;      // VIBE_NO_FLYOVER_ABUTMENTS=1: no concrete block under a flyover's foot (the bare end of the ramp's shelf, to compare)
+        for (int e = 0; kind == 1 && !no_abut && e < 2; ++e) {
+            const float s_end = e == 0 ? s0 : s1, into = e == 0 ? 1.0f : -1.0f;
+            const float hw = std::max(kHalf + 0.5f, 4.5f + bridge_deck::kAbutSide);      // (a ramp's shelf is level 4.5 m from its line: highway.cpp bake)
+            struct Ab { glm::vec3 p, r; float top; };
+            std::vector<Ab> ab;
+            float g_lo = 1e9f, g_back = -1e9f, g_in = 1e9f;
+            for (float a = -bridge_deck::kAbutBack; a <= bridge_deck::kAbutIn + 0.01f; a += 1.0f) {
+                glm::vec3 p; glm::vec2 d;
+                if (!point_along(s_end + into * a, p, d)) continue;
+                const glm::vec3 r(-d.y, 0.0f, d.x);
+                for (float o : { -hw, -0.5f * hw, 0.0f, 0.5f * hw, hw }) {
+                    const float g = world_drawn_ground_height(p.x + r.x * o, p.z + r.z * o, rt_.water_level, 9);
+                    g_lo = std::min(g_lo, g);
+                    if (a < 0.0f && std::abs(o) < 0.1f) g_back = std::max(g_back, g);
+                    if (a > bridge_deck::kAbutIn - 1.5f) g_in = std::min(g_in, g);
+                }
+                ab.push_back({ p, r, p.y - 0.64f });
+            }
+            if (ab.size() < 3 || g_back - g_in < 0.8f) continue;
+            const float bot = g_lo - 1.0f;
+            auto face = [&](glm::vec3 q0, glm::vec3 q1, glm::vec3 q2, glm::vec3 q3, glm::vec3 out) {
+                quad(concrete, q0, q1, q2, q3, out, glm::vec2(0.0f), glm::vec2(glm::distance(q0, q1) / 4.0f, glm::distance(q1, q2) / 4.0f));
+                glm::vec3 b1 = q1, d1 = q3;
+                if (glm::dot(glm::cross(b1 - q0, q2 - q0), out) < 0.0f) std::swap(b1, d1);
+                for (const glm::vec3& v : { q0, b1, q2, q0, q2, d1 }) g_hw_deck_tris.push_back(v);
+            };
+            auto at = [](const Ab& A, float o, float y) { return glm::vec3(A.p.x + A.r.x * o, y, A.p.z + A.r.z * o); };
+            for (size_t k = 0; k + 1 < ab.size(); ++k) {
+                const Ab& A = ab[k]; const Ab& B = ab[k + 1];
+                face(at(A, -hw, A.top), at(B, -hw, B.top), at(B, hw, B.top), at(A, hw, A.top), up);                  // the top, under the deck
+                for (float sd : { -1.0f, 1.0f })
+                    face(at(A, sd * hw, bot), at(B, sd * hw, bot), at(B, sd * hw, B.top), at(A, sd * hw, A.top), A.r * sd);      // the sides
+            }
+            for (const Ab* E : { &ab.front(), &ab.back() }) {
+                const glm::vec3 t = glm::normalize(ab.back().p - ab.front().p) * (E == &ab.front() ? -1.0f : 1.0f);
+                face(at(*E, -hw, bot), at(*E, hw, bot), at(*E, hw, E->top), at(*E, -hw, E->top), glm::vec3(t.x, 0.0f, t.z));      // the two faces across
+            }
+            log::infof("[bridge] %d: a flyover's abutment at (%.0f, %.1f, %.0f): %.1f m wide, the ground falls %.1f m under the deck's first %.0f m",
+                       b, double(ab.front().p.x), double(ab.front().top), double(ab.front().p.z), double(2.0f * hw), double(g_back - g_in), double(bridge_deck::kAbutIn));
         }
         const float len = st.back().s - st.front().s;
         const int   n_piers = slab ? 0 : std::max(0, int(std::round(len / (lane ? 22.0f : 30.0f))) - 1);
@@ -556,7 +626,7 @@ void VulkanEngine::place_bridges() {
             S.pave = kPave; S.half = kHalf; S.cf = cf;
             std::vector<bridge_deck::Station> ds;
             ds.reserve(st.size());
-            for (const St& P : st) ds.push_back({ P.p, P.r });
+            for (const St& P : st) ds.push_back({ P.p, P.r, P.w });
             bridge_deck::collider_tris(ds, S, g_hw_deck_tris);
         }
         log::infof("[bridge] %d: %.0f m long, from (%.0f, %.1f, %.0f) to (%.0f, %.1f, %.0f), %d piers", b, double(len),
