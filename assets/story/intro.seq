@@ -46,10 +46,7 @@ card 3.2 9.5 1.3 typed 15 December 2026 - North West Island
 #      bus's blur tears and the western sky is a dark slab - this lens keeps the bus soft until it is far.) ----
 shot 9.6 key 1.0 fill 1.9
   key 9.6   pos @stone -0.87 0.172 -0.02   look @stone 0.02 0.125 0.03   mm 85  focus @lizard fstop 8
-  key 10.15 pos @stone -0.87 0.172 -0.02   look @stone 0.02 0.125 0.03   mm 85  focus @lizard fstop 8
-  key 10.45 pos @stone -0.87 0.172 -0.02   look @stone 0.02 0.160 0.10   mm 75  focus @lizard fstop 8
-  key 10.7  pos @stone -0.87 0.172 -0.02   look @stone 0.02 0.160 0.10   mm 75  focus 0.95 fstop 8
-  key 10.85 pos @stone -0.87 0.172 -0.02   look @stone 0.02 0.160 0.10   mm 75  focus 0.95 fstop 8
+  key 10.85 pos @stone -0.87 0.172 -0.02   look @stone 0.02 0.125 0.03   mm 85  focus 0.95 fstop 8
   key 11.6  pos @stone -0.87 0.172 -0.02   look @stone 0.02 0.137 0.03   mm 95  focus 1.00 fstop 8
   key 12.4  pos @stone -0.87 0.172 -0.02   look @stone 0.02 0.137 0.03   mm 104 focus 1.10 fstop 8
   key 12.9  pos @stone -0.87 0.172 -0.02   look @stone 0.02 0.137 0.03   mm 109 focus @lizard fstop 8
@@ -63,16 +60,16 @@ shot 9.6 key 1.0 fill 1.9
 #      window and the bay passing in it fill the right of the picture, the passengers behind him are soft (28 mm, f/2.8).
 #      The camera rides in the bus's frame, held by hand (a slow sway), and closes in 8 cm. It stands between the grab
 #      poles (0.21 / 1.83 and 0.62 / 1.98 are behind the lens) ----
-shot 15.8 handheld 1.4
-  key 15.8 pos @bus 0.42 1.95 1.80   look @bus 1.10 1.72 0.50   mm 28 focus @ritler fstop 2.8
-  key 20.8 pos @bus 0.44 1.94 1.72   look @bus 1.10 1.72 0.50   mm 28 focus @ritler fstop 2.8
+shot 15.8 handheld 0.6
+  key 15.8 pos @bus 0.42 1.95 1.80   look @bus 1.10 1.72 0.50   mm 28 focus 1.22 fstop 5.6
+  key 20.8 pos @bus 0.44 1.94 1.72   look @bus 1.10 1.72 0.50   mm 28 focus 1.17 fstop 5.6
 
 # ---- shot 5: close on Ritler, three-quarters from the WINDOW's side - from over the seat ahead of him, by the wall,
 #      looking back: both eyes, the low sun through his window on his face (the key), the cabin and the land in the
 #      far windows soft behind him (50 mm, f/2); held by hand ----
-shot 20.8 handheld 1.0
-  key 20.8 pos @bus 1.10 1.87 1.72    look @bus 0.81 1.81 0.66   mm 50 focus @ritler fstop 2.0
-  key 23.3 pos @bus 1.09 1.87 1.68    look @bus 0.81 1.81 0.66   mm 50 focus @ritler fstop 2.0
+shot 20.8 handheld 0.5
+  key 20.8 pos @bus 1.10 1.87 1.72    look @bus 0.81 1.81 0.66   mm 50 focus 1.10 fstop 4
+  key 23.3 pos @bus 1.09 1.87 1.68    look @bus 0.81 1.81 0.66   mm 50 focus 1.06 fstop 4
 
 # ---- shot 6: DRONE, locked - high behind the bus over the bay's west shore, looking up the road: the bus drives away
 #      toward the bend, the cooling towers and the sun's disc ahead, the bay on the right (a slow glide of 5 m) ----
