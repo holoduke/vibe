@@ -13323,6 +13323,18 @@ rushing past, a drone shot after it. Start it with `VIBE_STORY=intro` or the mai
   - *The cabin's guide lights* (`rocket.cpp bus_place`): the bus's `g_neon_b` and `g_lcd` parts at 0.3 of the station signs' strength.
   - *A test build needs the upscaler*: a worktree has no `external/streamline` (not committed) - the build then has NO upscaler and its pictures are not what the owner sees. A junction to the main tree's folder and a touched `CMakeLists.txt` give it.
   - Not done: a pale fringe round the crowns of the trees in the windows is still there (not the haze by depth in `compose.frag` and not the lens blur's depth - both tried, no change; in the lit colour before them); the seats' white shells are bright in the sun; the hanging screen is a pale blue block behind his head in the close shot; his pose after the move was seen in the two shots only, not again from the side.
+- **The drone shots (2026-12-12, agent "drone")** - the owner: "drone shots are not very beautiful". Before: shot 6 from
+  110 m back and 30 m up with the bus 25 px tall in the middle, a dull hillside and a black rock filling the left; shot 7
+  straight down from 110 m at a 2.4 degree sun - murky, no sky, the bus at the frame's top edge. Now (`intro.seq`): shot 6
+  a chase at 45 mm, low behind and right of the bus, the bus held in the lower left third, the road a diagonal into the
+  bend, the station and towers against the glow, the drone climbing 9 m; shot 7 at 50 mm from south of the north-shore
+  road, the bus crossing left to right toward the station and into the sun's disc and its glitter on the sea as it fades.
+  Rules learnt: (1) a drone's place goes in the STONE's frame (`@stone r u f`, a fixed actor: an absolute point) - a
+  scene-frame place's up is over the ground below, and over water that is the sea bed; (2) a lens on `@bus <ahead>` swings
+  with the bus's own turn in a bend (the motion blur smeared the whole picture) - pan over fixed points instead, or look at
+  the bus itself on a straight. Pictures `build/trshot/drone_base/` (before), `build/trshot/drone_final/` (24, 26, 27.5,
+  29.5, 32.1 s). Not done: the far grass reads as a furry carpet from the air; a dotted band of pale specks along the round
+  water's shore (seen in the old shots, out of the new frames) is not found.
 - **Third pass (2026-12-11, agent "intro3")** - the owner: "the drone shot make it fixed. maybe 2 different ones. also more in
   the morning. and add the shot inside as well"; and "the lizard doesn't cast or receive shadows, it floats a bit".
   - *The shots* (33.5 s): the low road shot and the lizard as before (0 - 15.8); INSIDE THE BUS along the bay's west shore,

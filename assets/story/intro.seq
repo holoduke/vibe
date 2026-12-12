@@ -1,5 +1,5 @@
 # THE INTRO, PART 1: the road between the power station and the airbase, the lizard, the bus; inside the bus along the
-# bay (Ritler by the window); two locked drone shots.
+# bay (Ritler by the window); two drone shots.
 # (grammar: src/game/story_seq.h; rules: docs/ARCHITECTURE.md "Story and cutscenes")
 # Where the bus is when (it runs 24 m/s on power_station/access from chainage 151000, 7.8 s before the clock):
 #   t 10.5 at the stone (s 151440) - t 15.8 .. 23.3 along the bay's west shore, the water on its right (s 151570 .. 151750)
@@ -71,17 +71,27 @@ shot 20.8 handheld 0.5
   key 20.8 pos @bus 1.10 1.87 1.72    look @bus 0.81 1.81 0.66   mm 50 focus 1.10 fstop 4
   key 23.3 pos @bus 1.09 1.87 1.68    look @bus 0.81 1.81 0.66   mm 50 focus 1.06 fstop 4
 
-# ---- shot 6: DRONE, locked - high behind the bus over the bay's west shore, looking up the road: the bus drives away
-#      toward the bend, the cooling towers and the sun's disc ahead, the bay on the right (a slow glide of 5 m) ----
+# ---- THE TWO DRONE SHOTS (2026-12-12, agent "drone"). The drone's places are given in the STONE's frame: the stone is a
+#      fixed actor, so `@stone r u f` is an absolute point - right = north (-z), forward = west (-x), up = metres over the
+#      stone's foot (y 38.1). A scene-frame place's "up" is over the ground under it, and over the bay that is the sea
+#      BED (12 m under the water), so a drone's height there was a guess. The bus: t 23.3 (1457, -3296), 25.8 (1492,
+#      -3346), 28.3 (1537, -3383) heading 30 -> 60 degrees; 33.3 (1654, -3409) heading east; the road at y 31 .. 34.
+# ---- shot 6: DRONE, the chase - low over the bay's west shore behind and right of the bus (45 mm): the bus in the lower
+#      left third, the road a diagonal up into the bend, the station and its cooling towers ahead against the low sun's
+#      glow. The drone follows at 12 m/s and climbs 9 m (the bus pulls away from 75 to 125 m) and pans right with the
+#      bend at a steady pace - its lens on fixed points, not on the bus: a lens on `@bus .. 30` (ahead of it) swung with
+#      the bus's own turn in the bend and the motion blur smeared the whole picture at 27.5 s ----
 shot 23.3
-  key 23.3 pos -2 30 152     look 143 9 414   mm 45
-  key 28.3 pos 0.2 30 156.5  look 145 9 418   mm 45
+  key 23.3 pos @stone 228 10 -65.7     look @stone 324.6 2.9 -81.9   mm 45
+  key 25.8 pos @stone 252.5 14.5 -82.85 look @stone 363.6 4.4 -123.7  mm 45
+  key 28.3 pos @stone 277 19 -100      look @stone 402.6 5.9 -167.5  mm 45
 
-# ---- shot 7: DRONE, locked - high over the water at the bay's head, looking down onto the road round the bend: the bus
-#      crosses the frame left to right, the water below it, its shadow long on the land (a glide of 8 m along) ----
+# ---- shot 7: DRONE, across the land at the bay's head (50 mm) - from south of the north-shore road, the bus crossing
+#      left to right toward the station, the low sun ahead of it over the sea and its glitter on the water: it drives
+#      into the light as the picture fades. The drone trucks 32 m east and climbs 3 m; the lens pans with the bus ----
 shot 28.3
-  key 28.3 pos 196 110 315   look 185 1.5 372   mm 24
-  key 33.3 pos 204 110 315   look 193 1.5 372   mm 24
+  key 28.3 pos @stone 295 6 -176.7     look @bus 0 9 15     mm 50
+  key 33.3 pos @stone 301 9 -208.7     look @bus 0 9 15     mm 50
 
 fade 32.2 1.2 black out
 
