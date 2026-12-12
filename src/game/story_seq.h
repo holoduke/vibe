@@ -30,7 +30,8 @@
 //                                      (a `focus ` key followed by a `focus ` key: the focus is pulled from a to b between them)
 //     key <t> pos <place> look <place> [mm <focal length>] [focus <metres | @actor>] [fstop <N>]
 //   music <t> <file> [vol <v>] [fade <s>]                music_stop <t> [fade <s>]
-//   sound <t> <file> [at <place> | follow @actor] [vol <v>] [loop] [until <t>]   (follow: a moving source, Doppler)
+//   sound <t> <file> [at <place> | follow @actor] [vol <v>] [ref <m>] [loop] [until <t>]   (follow: a moving source, Doppler;
+//                                      ref: a placed sound's reference distance - larger carries further)| follow @actor] [vol <v>] [loop] [until <t>]   (follow: a moving source, Doppler)
 //   actor <name> <kind> [at <place>] [yaw <deg>] [path <place> <place> ... ] [speed <m/s>] [start <t>] [look <n>]
 //         [road <id> <lane m> <from m> <to m>] [outfit <name>] [gaze <yaw deg> <pitch deg>]   (on rails along a road of the network: its centre line from chainage
 //                                               `from` to `to`, `lane` metres right of it in the way it goes)
@@ -91,7 +92,7 @@ struct Fade { float t = 0, dur = 1; glm::vec3 col{0.0f}; int mode = 0; };       
 struct Letterbox { float t = 0; float aspect = 0; float fade = 0; };            // aspect 0: off
 struct Cue {
     float t = 0; int kind = 0;        // 0 music, 1 music_stop, 2 sound
-    std::string file; float vol = 1, fade = 0, until = -1; bool loop = false;
+    std::string file; float vol = 1, fade = 0, until = -1, ref = 0; bool loop = false;      // (ref > 0: a placed sound's own reference distance, metres)
     bool positional = false; Place at; int follow = -1; std::string follow_name;
 };
 struct Act { float t = 0; std::string what; float a = 0, b = 0; Place at; bool has_at = false; float yaw = 0; bool has_yaw = false;
@@ -257,10 +258,11 @@ inline Seq parse(const std::string& text) {
                 else if (x == "follow" && i < w.size() && w[i][0] == '@') { Q.follow_name = w[i++].substr(1); Q.positional = true; }
                 else if (x == "vol" && i < w.size()) ok = num(w[i++], Q.vol);
                 else if (x == "until" && i < w.size()) ok = num(w[i++], Q.until);
+                else if (x == "ref" && i < w.size()) ok = num(w[i++], Q.ref) && Q.ref > 0.0f;
                 else if (x == "loop") Q.loop = true;
                 else ok = false;
             }
-            if (!ok) { err("sound: <t> <file> [at <place> | follow @actor] [vol v] [loop] [until t]"); continue; }
+            if (!ok) { err("sound: <t> <file> [at <place> | follow @actor] [vol v] [ref m] [loop] [until t]"); continue; }
             S.cues.push_back(Q);
         } else if (k == "actor" && w.size() >= 3) {
             Actor A; A.name = w[1]; A.kind = w[2];

@@ -400,7 +400,10 @@ void VulkanEngine::story_tick(float dt) {
             const std::string stem = std::filesystem::path(Q.file).stem().string();
             for (int c = 0; c < int(ClipID::Count); ++c) if (audio_->clip_name(ClipID(c)) == stem) { clip = ClipID(c); break; }
             if (Q.positional && clip != ClipID::Count && world_sound_) {
-                q.id = world_sound_->source_start(clip, sound_space::Shape{}, Q.loop);
+                // (`ref <m>`: heard from further off - the distance within which it is at full loudness; the scene's bus is
+                //  heard coming before it is seen)
+                sound_space::Shape shape; if (Q.ref > 0.0f) shape.ref_m = Q.ref;
+                q.id = world_sound_->source_start(clip, shape, Q.loop);
             } else {
                 q.id = audio_->music_start(Q.file, Q.vol, 0.05f); q.music_like = true;
             }

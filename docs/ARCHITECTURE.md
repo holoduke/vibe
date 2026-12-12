@@ -13510,6 +13510,27 @@ The owner: "do something that you would expect in a movie or series." Pictures: 
   a second later); the dart is a smear with a faint moire on the legs; the high-angle set-up of the round before is
   gone, and with it the crisp shadow.
 
+### The lizard's return sharp again; the bus heard before it is seen (2026-12-12, agent "liz7")
+
+Pictures: `build/trshot/liz7_peek.png` (14.7 s), `liz7_rack.png` (15.25 s, mid-pull), `liz7_pass.png` (10.9 s).
+- **The washed-out return** (`liz6_8_peek.png`): the picture was taken INSIDE the focus pull. The pull began at 14.6 s,
+  0.2 s after the lizard had stopped, so there was no sharp beat at all - and the depth of field does blur what lies
+  in front of the focus (the note above said it did not: wrong - at 15.25 s, half-way through the pull, the lizard is
+  a soft shape). The halo and the pale flank were that blur, with the shot's back light on the flank. Now the lizard
+  is on the stone and still from 13.9 s, the focus holds on it to 14.9 s and is pulled 14.9 - 15.55 s; the take is
+  lit as the round before last (no back light, the key at 1.0), the fill a little up (1.9).
+- **The pass**: at 10.15 - 10.45 s the lens opens to 75 mm and swings up and left with the bus, back by 11.6 s - the
+  bus's rear, its lights and its lower windows are in the picture from 10.6 s.
+- **The bus's sound** (`VIBE_LOG_WORLD_SOUND=0.5`: every source's distance, gain and level out, twice a second). The
+  listener is the camera. The bus has two sources: its engine (the cars' own, the shuttle's set) and the scene's
+  `tyre_roll` that follows it. As it was: engine -48 dBFS at 6.3 s (97 m), -42 at 8.1 s, -37 at 9.2 s, -28 at 10.2 s,
+  -20 at 10.7 s (2 m), -17 at 11.7 s, -32 at 13.4 s, -44 at 15.4 s; tyres 4 - 8 dB under it; the wind's bed -31 to
+  -40 dBFS - so the bus came out of the wind only from about 9.5 s, a second before it passes. Now the tyres carry
+  further on the road - **`sound ... ref <m>`**, a placed sound's reference distance (`sound_space::Shape::ref_m`,
+  6 m by default; 24 here) - and are louder (1.6): -39 dBFS at 5.8 s, -35 at 6.8 s, -32 at 7.8 s, -27 at 9.1 s,
+  -21 at 10.1 s, -17 at 10.6 s, -16 at 11.4 s, -19 at 12.2 s, -24 at 13.2 s, -29 at 14.2 s, -33 at 15.2 s; the engine
+  as before. From the cut into the bus the tyres are as they were (a second line from 15.8 s). Nobody has listened.
+
 ### The lizard's head from the front and from below: throat, jaw, tongue, neck (2026-12-11, agent "liz4")
 
 The three flaws the peek's three-quarter camera was set to hide, cured in the model (`tools/story/make_lizard.py`) and

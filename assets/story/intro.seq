@@ -44,16 +44,19 @@ card 3.2 9.5 1.3 typed 15 December 2026 - North West Island
 #      stone while the lens closes in (85 to 120 mm); the lizard comes back up over the north end; the focus is pulled
 #      from it to the bus - and the cut goes into the bus. (A low wide shot from the side was tried: at 2 m the
 #      bus's blur tears and the western sky is a dark slab - this lens keeps the bus soft until it is far.) ----
-shot 9.6 back 1.5 -110 20 key 0.6
-  key 9.6  pos @stone -0.87 0.172 -0.02   look @stone 0.02 0.125 0.03   mm 85  focus @lizard fstop 8
-  key 10.5 pos @stone -0.87 0.172 -0.02   look @stone 0.02 0.125 0.03   mm 85  focus @lizard fstop 8
-  key 10.7 pos @stone -0.87 0.172 -0.02   look @stone 0.02 0.125 0.03   mm 85  focus 0.95 fstop 8
-  key 11.4 pos @stone -0.87 0.172 -0.02   look @stone 0.02 0.137 0.03   mm 95  focus 1.00 fstop 8
-  key 12.6 pos @stone -0.87 0.172 -0.02   look @stone 0.02 0.137 0.03   mm 102 focus 1.10 fstop 8
-  key 13.2 pos @stone -0.87 0.172 -0.02   look @stone 0.02 0.137 0.03   mm 107 focus @lizard fstop 8
-  key 14.6 pos @stone -0.87 0.172 -0.02   look @stone 0.02 0.137 0.03   mm 120 focus @lizard fstop 8
-  key 15.4 pos @stone -0.87 0.172 -0.02   look @stone 0.02 0.137 0.03   mm 120 focus @bus fstop 8
-  key 15.8 pos @stone -0.87 0.172 -0.02   look @stone 0.02 0.137 0.03   mm 120 focus @bus fstop 8
+shot 9.6 key 1.0 fill 1.9
+  key 9.6   pos @stone -0.87 0.172 -0.02   look @stone 0.02 0.125 0.03   mm 85  focus @lizard fstop 8
+  key 10.15 pos @stone -0.87 0.172 -0.02   look @stone 0.02 0.125 0.03   mm 85  focus @lizard fstop 8
+  key 10.45 pos @stone -0.87 0.172 -0.02   look @stone 0.02 0.160 0.10   mm 75  focus @lizard fstop 8
+  key 10.7  pos @stone -0.87 0.172 -0.02   look @stone 0.02 0.160 0.10   mm 75  focus 0.95 fstop 8
+  key 10.85 pos @stone -0.87 0.172 -0.02   look @stone 0.02 0.160 0.10   mm 75  focus 0.95 fstop 8
+  key 11.6  pos @stone -0.87 0.172 -0.02   look @stone 0.02 0.137 0.03   mm 95  focus 1.00 fstop 8
+  key 12.4  pos @stone -0.87 0.172 -0.02   look @stone 0.02 0.137 0.03   mm 104 focus 1.10 fstop 8
+  key 12.9  pos @stone -0.87 0.172 -0.02   look @stone 0.02 0.137 0.03   mm 109 focus @lizard fstop 8
+  key 13.9  pos @stone -0.87 0.172 -0.02   look @stone 0.02 0.137 0.03   mm 120 focus @lizard fstop 8
+  key 14.9  pos @stone -0.87 0.172 -0.02   look @stone 0.02 0.137 0.03   mm 120 focus @lizard fstop 8
+  key 15.55 pos @stone -0.87 0.172 -0.02   look @stone 0.02 0.137 0.03   mm 120 focus @bus fstop 8
+  key 15.8  pos @stone -0.87 0.172 -0.02   look @stone 0.02 0.137 0.03   mm 120 focus @bus fstop 8
 
 # ---- shot 4: INSIDE THE BUS along the bay - from the aisle a row ahead, looking back across at Ritler by the window on
 #      the right, the water passing below in the windows behind him, the low sun coming in from ahead on the right;
@@ -108,14 +111,17 @@ actor lizard lizard at @stone 0.05 0 -0.05 yaw 150
   act 8.4  head 30 0.10
   act 9.3  head 34 0.08
   act 10.55 dart -100 0.9
-  act 12.4 at @stone 0.297 0 -0.08 yaw 200
-  act 12.4 head 0 0.1
-  act 12.4 peek 0.30 2.0
-  act 14.5 head 16 0.12
-  act 14.9 tongue
+  act 12.2 at @stone 0.297 0 -0.08 yaw 200
+  act 12.2 head 0 0.1
+  act 12.2 peek 0.30 1.7
+  act 14.1 head 16 0.12
+  act 14.5 tongue
 
 # ---- sound: the bus's engine is its own (the shuttle's, with its Doppler); its tyres on the road; birds far off ----
-sound 0    tyre_roll follow @bus vol 0.8 loop until 33.5
+# (liz7: heard before it is seen - on the road the tyres carry further (`ref 24`) and are louder; from the cut into the
+#  bus on, as they were)
+sound 0    tyre_roll follow @bus vol 1.6 ref 24 loop until 15.8
+sound 15.8 tyre_roll follow @bus vol 0.8 loop until 33.5
 sound 4.6  bird_4 at -70 8 160 vol 0.45
 sound 13.9 bird_2 at 50 6 110 vol 0.40
 music 15.8 assets/story/intro_score.ogg vol 0.75 fade 5

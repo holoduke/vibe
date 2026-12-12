@@ -39,7 +39,7 @@ actor liz lizard at 1 0 1 yaw 0
   act 1 head 30 0.5
   act 2 walk 0.1 1
 music 3 assets/story/x.ogg vol 0.5 fade 2
-sound 4 tyre_roll follow @car vol 0.8 loop until 9
+sound 4 tyre_roll follow @car vol 0.8 ref 24 loop until 9
 )";
 }  // namespace
 
@@ -73,6 +73,7 @@ TEST_CASE("story: a scene file is read; its words and errors", "[story]") {
     REQUIRE(S.cues.size() == 2);
     CHECK(S.cues[1].follow == 0);
     CHECK(S.cues[1].loop);
+    CHECK_THAT(S.cues[1].ref, WithinAbs(24.0, 1e-6));               // (a placed sound's own reference distance)
     // mistakes are named with their line
     const Seq bad = parse("scene x\nlength 3\nshot 0\n  key 0 pos 1 2\nfrobnicate 3\nactor a bus\n  act 1 walk 1 1\nkey 2 pos @nobody 0 0 0 look 0 0 1\n");
     CHECK(bad.errors.size() >= 3);
