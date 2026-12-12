@@ -65,6 +65,9 @@ constexpr float kOwnRoadSeat   = 0.60f;     // the driven car's road and wind st
 constexpr float kOwnRoadChase  = 0.45f;     // ... and in the chase views
 constexpr float kRainRoofDrum  = 1.25f;     // rain in a cabin: what the cabin lets through of the lows x this (the roof drums), at most 1
 constexpr float kRainRoofHz    = 2400.0f;   // ... and never duller than this (the drumming on the roof and the glass)
+// (2026-12-12) the car the listener rides: its share of the echo is 0.5 (audio.cpp kRiddenSend) + this x Space::close -
+// between walls, under a bridge or in an underpass the own engine comes back off them.
+constexpr float kRiddenClose   = 1.3f;
 
 // What kind of source: how far it carries and how bright it is from beside it.
 // The last three are for a source that is made to carry (a siren, a horn): it is heard further
@@ -145,6 +148,10 @@ struct Space {
     float slap_pan   = 0.0f;      // ... from this side (-1 left .. +1 right)
     float outside_gain = 1.0f;    // the listener sits in a cabin or stands in a building: what is outside is this much quieter ...
     float outside_hz   = 20000.0f;// ... and through this low-pass at the most
+    // (2026-12-12) how close hard surfaces are round the listener: walls within ~25 m, a deck or a roof
+    // overhead (a bridge, an underpass, a canopy) - 0 open .. 1 boxed in. The car the listener rides sends
+    // more of itself to the echo by it (kRiddenClose): its own engine off the walls of an underpass.
+    float close        = 0.0f;
 };
 
 }  // namespace vibe::sound_space

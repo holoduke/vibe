@@ -100,6 +100,7 @@ void hud_notice(const char* text, float seconds);      // (ui/ui_gamehud.cpp: a 
 namespace {
 // The tyres of the cars that are heard (car_audio_tick): each one's source, by the car; the clip (0 not asked for, 1 there, -1 none).
 std::unordered_map<const void*, uint32_t> g_roll;
+bool g_test_left = false;       // ([carsnd] VIBE_TEST_KEYS X got the driver out: VIBE_TEST_JEEP does not put him back)
 // HOW A PLACED CAR RIDES (npc/car_ride.h): each lent NPC car's two axles as masses on springs over the ground
 // (the same index as npc_cars_), and whose they are - another agent's car starts at rest.
 struct NpcRide { npc::AxleRide f, r; uint64_t frame = 0; int agent = -1; float cool = 0.0f; };
@@ -1967,7 +1968,7 @@ void VulkanEngine::jeep_tick(InputFrame& in, float dt) {
         static const char* test = std::getenv("VIBE_TEST_JEEP");
         if (test) {
             float th = 0.0f, stv = 0.0f; std::sscanf(test, "%f,%f", &th, &stv);
-            if (frame_number_ > 90) { J.driving = true; J.net_mine = true; J.cam_init = false; }
+            if (frame_number_ > 90 && !g_test_left) { J.driving = true; J.net_mine = true; J.cam_init = false; }      // (not again after VIBE_TEST_KEYS X)
             (void)th; (void)stv;
         }
         J.burnout = false; physics_->vehicle_burnout(false);
@@ -1988,7 +1989,14 @@ void VulkanEngine::jeep_tick(InputFrame& in, float dt) {
         else { if (J.dusk_lit) J.lights_on = false; J.dusk_lit = false; }      // (and off again by itself at dawn: 2026-11-27, lights put on in the dusk burned all day)
         const bool mm = glfwGetMouseButton(w, GLFW_MOUSE_BUTTON_MIDDLE) == GLFW_PRESS || in.car.camera;
         if (mm && !J.prev_mm) J.cam_mode = (J.cam_mode + 1) % 4;      // (near, medium, far, from the driver's seat)
-        if (static const char* tv = std::getenv("VIBE_TEST_JEEP_VIEW"); tv) J.cam_mode = std::clamp(std::atoi(tv), 0, 3);       // (tests: which view)
+        if (static const char* tv = std::getenv("VIBE_TEST_JEEP_VIEW"); tv) {       // (tests: which view; "<s>:<view>,<s>:<view>,...": by the seconds at the wheel - carsnd 2026-12-12)
+            if (!std::strchr(tv, ':')) J.cam_mode = std::clamp(std::atoi(tv), 0, 3);
+            else {
+                static float tvt = 0.0f; tvt += dt;
+                float s = 0.0f; int v = 0, n = 0;
+                for (const char* q = tv; std::sscanf(q, "%f:%d%n", &s, &v, &n) == 2; q += n, q += (*q == ',') ? 1 : 0) if (tvt >= s) J.cam_mode = std::clamp(v, 0, 3);
+            }
+        }
         J.prev_mm = mm;
     }
     float throttle = (in.fwd ? 1.0f : 0.0f) - (in.back ? 1.0f : 0.0f);
@@ -2144,7 +2152,12 @@ void VulkanEngine::jeep_tick(InputFrame& in, float dt) {
             if (q) ++q;
         }
         bool kw = false, ks = false, ka = false, kd = false, kh = false, kb = false;
-        for (const char* q = now; *q && *q != ';'; ++q) { kw |= *q == 'W'; ks |= *q == 'S'; ka |= *q == 'A'; kd |= *q == 'D'; kh |= *q == 'H'; kb |= *q == 'B'; }
+        bool kx = false;
+        for (const char* q = now; *q && *q != ';'; ++q) {
+            kw |= *q == 'W'; ks |= *q == 'S'; ka |= *q == 'A'; kd |= *q == 'D'; kh |= *q == 'H'; kb |= *q == 'B'; kx |= *q == 'X';
+            if (*q >= '0' && *q <= '3') J.cam_mode = *q - '0';      // ([carsnd 2026-12-12] a digit: that view - 3 the driver's seat, 0..2 the chase views)
+        }
+        if (kx) { g_test_left = true; jeep_use(true); return; }      // ([carsnd] X: out of the car at once - its engine runs down)
         throttle = (kw ? 1.0f : 0.0f) - (ks ? 1.0f : 0.0f);
         steer_in = (kd ? 1.0f : 0.0f) - (ka ? 1.0f : 0.0f);
         hand = kh ? 1.0f : 0.0f;
@@ -3409,10 +3422,50 @@ void VulkanEngine::car_audio_tick(float dt) {
     const bool home = globe::current().home;
     const bool cabin = jeep_ && jeep_->driving && jeep_->cam_mode == 3;      // (the view from the driver's seat)
     { CPU_SCOPE("+ca-env"); sound_env_tick(dt, cabin); }
+    // THE DRIVEN CAR'S VOICE (2026-12-12, engine/car_voice.h): the rules step once a frame for the car the
+    // player drives - and go on for it after he gets out, until its engine has run down. What they say is
+    // given to its live engine (WorldSound::engine_update's `own`).
+    JeepState* own_car = nullptr;
+    if (cars_x_) {
+        CarTrafficState& X = *cars_x_;
+        if (jeep_ && jeep_->driving && X.own_car != jeep_) { X.own_car = jeep_; X.own_eng = car_voice::OwnEngine(); }
+        if (X.own_car && std::find(jeep_all_.begin(), jeep_all_.end(), X.own_car) == jeep_all_.end()) X.own_car = nullptr;
+        X.own_ctl_on = false;
+        if (X.own_car && home && !off) {
+            JeepState& O = *X.own_car;
+            const bool at_wheel = O.driving && &O == jeep_;
+            const std::string kind = O.dir.substr(O.dir.find_last_of("/\\") + 1);
+            const car_voice::Kind k = car_voice::kind_of(kind.c_str(), O.tune.engine_idle_rpm, O.tune.engine_max_rpm, O.tune.shift_time);
+            car_voice::In vin;
+            if (at_wheel && O.snd_set == -2) O.snd_set = world_sound_->engine_set_load("assets/sounds/engines/" + kind + ".txt");
+            // (the start waits until its live engine runs - else the starter and the catch are missed: a car the player
+            //  was not near enough to warm takes about a second; at most 3 s, then it starts on whatever plays)
+            if (at_wheel && X.own_eng.phase() == car_voice::OwnEngine::Off && O.snd_set >= 0 && !world_sound_->live_ready(O.snd_set) && X.own_wait < 3.0f) {
+                world_sound_->engine_prewarm(O.snd_set); X.own_wait += dt;
+            } else if (X.own_eng.phase() != car_voice::OwnEngine::Off) X.own_wait = 0.0f;
+            const bool may_start = !(at_wheel && X.own_eng.phase() == car_voice::OwnEngine::Off && O.snd_set >= 0 && !world_sound_->live_ready(O.snd_set) && X.own_wait < 3.0f);
+            vin.dt = dt; vin.on = at_wheel && (may_start || X.own_eng.phase() != car_voice::OwnEngine::Off); vin.rpm = O.st.rpm; vin.pedal = std::clamp(O.throttle_in, 0.0f, 1.0f); vin.gear = O.st.gear;
+            const car_voice::Out vo = X.own_eng.step(k, vin);
+            if (vo.audible) {
+                LiveEngine::Control& C = X.own_ctl;
+                C.rpm = vo.rpm; C.throttle = vo.throttle; C.spark = vo.spark; C.limiter = vo.limiter; C.starter = vo.starter;
+                C.pops = vo.pops; C.boost = vo.boost; C.blowoff = vo.blowoff; C.cabin = at_wheel && cabin ? 1.0f : 0.0f;
+                X.own_ctl_on = true;
+                own_car = &O;
+            }
+            // VIBE_LOG_OWN_ENGINE=1: ten lines a second of what the rules say (and where in VIBE_AUDIO_RECORD's file that is)
+            if (static const bool lg = std::getenv("VIBE_LOG_OWN_ENGINE") != nullptr; lg && vo.audible && (X.own_log -= dt) <= 0.0f) {      // VIBE_LOG_OWN_ENGINE=1: the driven car's engine rules ten times a second (phase, gear, rpm, spark, limiter, pops, boost, cabin) with the recording's sample
+                X.own_log = 0.1f;
+                log::infof("[own-engine] %s phase %d (%.2f s), gear %d, physics %.0f rpm -> %.0f rpm, pedal %.2f -> throttle %.2f, spark %d, limiter %d, starter %.2f, pops %.2f, boost %.2f, cabin %.0f, %.1f km/h, played %llu",
+                           kind.c_str(), int(X.own_eng.phase()), double(X.own_eng.phase_time()), O.st.gear, double(O.st.rpm), double(vo.rpm), double(vin.pedal), double(vo.throttle), int(vo.spark), int(vo.limiter),
+                           double(vo.starter), double(vo.pops), double(vo.boost), double(X.own_ctl.cabin), double(glm::length(O.st.velocity) * 3.6f), static_cast<unsigned long long>(AudioEngine::played_frames()));
+            }
+        }
+    }
     if (home && !off) {
         for (JeepState* c : jeep_all_) {
-            c->snd_running = c->posed && (c->driving || (c->net_owner && c->net_driven));
-            if (c->snd_running) cand.push_back({ c, c->driving ? 0.0f : glm::distance(glm::vec3(c->st.body[3]), eye) });
+            c->snd_running = c->posed && (c->driving || (c->net_owner && c->net_driven) || c == own_car);
+            if (c->snd_running) cand.push_back({ c, c->driving || c == own_car ? 0.0f : glm::distance(glm::vec3(c->st.body[3]), eye) });
         }
         for (NpcCar& nc : npc_cars_)
             if (nc.agent >= 0 && nc.car->posed && nc.car->snd_running) cand.push_back({ nc.car, glm::distance(glm::vec3(nc.car->st.body[3]), eye), true, 0.0f, &nc });
@@ -3478,7 +3531,11 @@ void VulkanEngine::car_audio_tick(float dt) {
         J.snd_last = pos; J.snd_has_last = true;
         const float sp = glm::length(J.snd_vel), limit = std::max(J.tune.engine_max_rpm, 3000.0f);
         float rpm_t, load_t;
-        if (J.driving && &J == jeep_) {
+        const bool voiced = &J == own_car && cars_x_ && cars_x_->own_ctl_on;       // (the driven car's voice: car_voice.h says its rpm and throttle)
+        if (voiced) {
+            rpm_t = cars_x_->own_ctl.rpm;
+            load_t = cars_x_->own_ctl.throttle;
+        } else if (J.driving && &J == jeep_) {
             rpm_t = std::max(std::abs(J.st.rpm), J.tune.engine_idle_rpm);
             load_t = std::clamp(J.throttle_in, 0.0f, 1.0f);
         } else {
@@ -3497,8 +3554,11 @@ void VulkanEngine::car_audio_tick(float dt) {
             const float accel = (sp - sp_prev) / dt;
             load_t = std::clamp(0.24f + accel * 0.30f, 0.0f, 1.0f);
         }
-        J.snd_rpm += (rpm_t - J.snd_rpm) * std::min(1.0f, dt * 7.0f);
-        J.snd_load += (load_t - J.snd_load) * std::min(1.0f, dt * 9.0f);
+        if (voiced) { J.snd_rpm = rpm_t; J.snd_load = load_t; }      // (its live engine eases the crank from frame to frame itself: a change of gear is not smeared over 0.15 s)
+        else {
+            J.snd_rpm += (rpm_t - J.snd_rpm) * std::min(1.0f, dt * 7.0f);
+            J.snd_load += (load_t - J.snd_load) * std::min(1.0f, dt * 9.0f);
+        }
         const bool own = J.driving && &J == jeep_;
         const float d = own ? glm::distance(pos, eye) : c.d;
         // How loud the engine is beside it: its load and its speed, the kind of car. What is heard
@@ -3527,7 +3587,7 @@ void VulkanEngine::car_audio_tick(float dt) {
         CPU_SCOPE("+ca-voice");
         // (2026-12-08: a one-time 160 ms "+ca-voice" in a release smoke test - its parts are named, so the next one says where)
         AudioEngine::Heard heard;
-        { CPU_SCOPE("+ca-engine"); heard = world_sound_->engine_update(it->second, pos, J.snd_vel, J.snd_rpm, J.snd_load, level, ridden_hz, J.snd_far, live); }       // (simulated as it sounds: live_engine.h)
+        { CPU_SCOPE("+ca-engine"); heard = world_sound_->engine_update(it->second, pos, J.snd_vel, J.snd_rpm, J.snd_load, level, ridden_hz, J.snd_far, live, voiced ? &cars_x_->own_ctl : nullptr); }       // (simulated as it sounds: live_engine.h)
         J.snd_vol = heard.gain;       // (the loudness its voice has now: followed by the spatialiser, never jumps)
         // ITS TYRES (2026-11-30): a passing car was engine only - at speed it is mostly tyres. A second
         // source at the car (tyre_synth.h make_roll, a loop): silent under 5 m/s, then with the speed
@@ -4115,30 +4175,49 @@ void VulkanEngine::car_tyre_audio(float dt) {
     {
         static const bool no_road = std::getenv("VIBE_NO_ROAD_SOUND") != nullptr;
         const bool ride = jeep_ && jeep_->driving && jeep_->spawned && globe::current().home && !no_road;
-        float roll = 0.0f, rough = 0.0f, wind = 0.0f;
+        float roll = 0.0f, wind = 0.0f;
+        float ground[RoadSynth::kGrounds] = { 1.0f, 0.0f, 0.0f, 0.0f, 0.0f };
         if (ride) {
             const JeepState& J = *jeep_;
             const float sp = glm::length(J.st.velocity);
             int down = 0;
-            for (int w = 0; w < 4; ++w) if (J.st.wheel_contact[w]) { ++down; rough += J.surf_kind[w] == 0 ? 0.0f : J.surf_kind[w] == 3 ? 0.45f : 1.0f; }
-            if (down) rough /= float(down);
+            float g[RoadSynth::kGrounds] = {};
+            // (car_surface's kinds: 0 road, 1 grass, 2 sand, 3 snow, 4 rock - a dirt road and the quarry's haul road are rock)
+            for (int w = 0; w < 4; ++w) if (J.st.wheel_contact[w]) { ++down; g[std::clamp(J.surf_kind[w], 0, int(RoadSynth::kGrounds) - 1)] += 1.0f; }
+            if (down) for (int q = 0; q < RoadSynth::kGrounds; ++q) ground[q] = g[q] / float(down);
             roll = std::min(1.0f, sp / 45.0f) * float(down) * 0.25f;
             wind = std::min(1.0f, sp / 60.0f);
-        }
+            // BUMPS (2026-12-12): a wheel whose spring is compressed faster than 0.5 m/s (a kerb, a joint, a pothole)
+            // is a thump in the road stream, by how fast - each wheel at most every 0.08 s
+            for (int w = 0; w < 4; ++w) {
+                X.own_bump_cool[w] = std::max(0.0f, X.own_bump_cool[w] - dt);
+                const float len = J.st.suspension[w];
+                if (X.own_susp_has && X.road && sp > 2.0f && J.st.wheel_contact[w]) {
+                    const float squeeze = (X.own_susp[w] - len) / std::max(dt, 1.0e-3f);
+                    if (squeeze > 0.5f && X.own_bump_cool[w] <= 0.0f) { X.road->bump(std::clamp((squeeze - 0.5f) / 2.5f, 0.05f, 1.0f)); X.own_bump_cool[w] = 0.08f; }
+                }
+                X.own_susp[w] = len;
+            }
+            X.own_susp_has = true;
+        } else X.own_susp_has = false;
         if (!X.road_snd && roll > 0.02f) {
             if (!X.road) X.road = std::make_unique<RoadSynth>();
             X.road_snd = world_sound_->stream_start("road", [](void* u, float* out, size_t n) { return static_cast<RoadSynth*>(u)->read(out, n); }, X.road.get(), RoadSynth::kRate, sound_space::Shape{ 6.0f, 9000.0f });
         }
         if (X.road_snd) {
-            X.road->roll.store(roll); X.road->rough.store(rough); X.road->wind.store(wind);
             const bool cabin = ride && jeep_->cam_mode == 3;
+            X.road->roll.store(roll); X.road->wind.store(wind);
+            for (int q = 0; q < RoadSynth::kGrounds; ++q) X.road->surf[q].store(ground[q]);
+            X.road->wet.store(env_ ? std::clamp(env_->wet, 0.0f, 1.0f) : 0.0f);
+            X.road->cabin.store(cabin ? 1.0f : 0.0f);      // (2026-12-12: the cabin's sound is the synth's own - road_synth.h CABIN - no longer a 1.5 kHz low-pass here)
             const glm::vec3 pos = ride ? glm::vec3(jeep_->st.body[3]) : player_.eye_position();
             const float level = ride ? (cabin ? sound_space::kOwnRoadSeat : sound_space::kOwnRoadChase) : 0.0f;       // (set by the meter with the engine: sound_space.h "the driver's own car")
-            const AudioEngine::Heard h = world_sound_->stream_update(X.road_snd, pos, ride ? jeep_->st.velocity : glm::vec3(0.0f), level, cabin ? 1500.0f : 9000.0f);
+            const AudioEngine::Heard h = world_sound_->stream_update(X.road_snd, pos, ride ? jeep_->st.velocity : glm::vec3(0.0f), level, cabin ? 6000.0f : 9000.0f);
             if (!ride && h.gain < sound_space::kFloor) { world_sound_->stream_stop(X.road_snd); X.road_snd = 0; }
             if (static const bool lg = std::getenv("VIBE_LOG_CAR_SOUND") != nullptr; lg && (X.road_log -= dt) <= 0.0f) {
                 X.road_log = 1.5f;
-                log::infof("[car-sound] road: roll %.2f, rough %.2f, wind %.2f, level %.2f, out rms %.4f (heard %.4f)", double(roll), double(rough), double(wind), double(level), double(X.road->rms.load()), double(h.gain));
+                log::infof("[car-sound] road: roll %.2f, ground road %.2f grass %.2f sand %.2f snow %.2f dirt %.2f, wet %.2f, wind %.2f, cabin %d, level %.2f, out rms %.4f (heard %.4f)", double(roll),
+                           double(ground[0]), double(ground[1]), double(ground[2]), double(ground[3]), double(ground[4]), double(X.road->wet.load()), double(wind), int(cabin), double(level), double(X.road->rms.load()), double(h.gain));
             }
         }
     }

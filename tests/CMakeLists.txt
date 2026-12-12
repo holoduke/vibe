@@ -66,6 +66,7 @@ add_executable(vibe_tests
     test_road_decks.cpp
     test_soil_ruts.cpp
     test_sound_space.cpp
+    test_car_voice.cpp
     test_gun_sound.cpp
     test_siren.cpp
     test_sound_occlusion.cpp

@@ -18,7 +18,8 @@ namespace {
 constexpr float kLiveFadeS   = 0.25f;       // loops <-> live: cross-faded over this long
 constexpr float kLiveGain    = 1.0f;        // the live engine against its loops (both are levelled alike)
 constexpr float kIdleThrottle = 0.05f;      // a closed pedal is not a shut throttle: the engine idles
-constexpr float kBlockEveryS = 0.5f;        // a voice's line to the listener is looked at this often
+constexpr float kBlockEveryS = 0.5f;
+constexpr float kOwnLiveHz   = 9000.0f;     // the own car's live engine, ridden: at least this open (its cabin is its own - car_voice.h)        // a voice's line to the listener is looked at this often
 constexpr float kDeg = 57.29578f;
 
 size_t live_read(void* user, float* out, size_t frames) { return static_cast<LiveEngine*>(user)->read(out, frames); }
@@ -255,6 +256,14 @@ void WorldSound::live_budget() {
 
 void WorldSound::engine_prewarm(int set) { live_for(set, 0, true, false); }
 
+bool WorldSound::live_ready(int set) const {
+    if (set < 0 || no_live_ || !LiveEngine::available()) return true;
+    bool any = false;
+    for (const auto& l : live_) if (l->set == set) { any = true; if (l->eng->ready() || l->eng->failed()) return true; }
+    (void)any;
+    return false;       // (none made yet, or still compiling: the caller warms one, and waits at most a few seconds)
+}
+
 uint32_t WorldSound::engine_start(int set, sound_space::Shape shape, std::string name) {
     CPU_SCOPE("+snd-eng-start");
     const uint32_t h = audio_.engine_start(set, shape);
@@ -265,7 +274,7 @@ uint32_t WorldSound::engine_start(int set, sound_space::Shape shape, std::string
     return e.s.id;
 }
 
-AudioEngine::Heard WorldSound::engine_update(uint32_t id, glm::vec3 pos, glm::vec3 vel, float rpm, float load, float level, float ridden_hz, bool simple, bool live) {
+AudioEngine::Heard WorldSound::engine_update(uint32_t id, glm::vec3 pos, glm::vec3 vel, float rpm, float load, float level, float ridden_hz, bool simple, bool live, const LiveEngine::Control* ctl) {
     Entry* ep = entry(id);
     if (!ep) return {};
     Entry& e = *ep;
@@ -273,7 +282,8 @@ AudioEngine::Heard WorldSound::engine_update(uint32_t id, glm::vec3 pos, glm::ve
     e.s.rpm = rpm; e.s.load = load; e.s.ridden = ridden_hz > 0.0f;
 
     // Its live engine, if it asks for one and one is to be had.
-    const bool own = live && ridden_hz > 0.0f;
+    if (ctl) live = true;
+    const bool own = live && (ridden_hz > 0.0f || ctl);
     // (an other car the budget sent back: its loops, the live engine fading out - live_budget)
     if (!own && live) for (const auto& l : live_) if (l->user == id && l->demoted) { live = false; break; }
     if (!live && !e.stream) live_release(id);
@@ -288,8 +298,12 @@ AudioEngine::Heard WorldSound::engine_update(uint32_t id, glm::vec3 pos, glm::ve
         } else if (L->eng->ready()) {
             if (!L->told) { L->told = true; log::infof("[world-sound] live engine %s: %s, on its own thread", e.s.name.c_str(), L->eng->info().c_str()); }
             if (live) {
-                L->eng->drive(rpm, kIdleThrottle + (1.0f - kIdleThrottle) * std::clamp(load, 0.0f, 1.0f));
-                if (!e.stream) { CPU_SCOPE("+snd-stream-start"); e.stream = audio_.stream_start(live_read, L->eng.get(), LiveEngine::kRate, e.shape); }
+                if (ctl) {
+                    LiveEngine::Control c = *ctl;
+                    c.throttle = kIdleThrottle + (1.0f - kIdleThrottle) * std::clamp(c.throttle, 0.0f, 1.0f);
+                    L->eng->control(c);
+                } else L->eng->drive(rpm, kIdleThrottle + (1.0f - kIdleThrottle) * std::clamp(load, 0.0f, 1.0f));
+                if (!e.stream) { CPU_SCOPE("+snd-stream-start"); L->eng->fresh(); e.stream = audio_.stream_start(live_read, L->eng.get(), LiveEngine::kRate, e.shape); }
                 on = e.stream != 0;
             }
         }
@@ -305,7 +319,9 @@ AudioEngine::Heard WorldSound::engine_update(uint32_t id, glm::vec3 pos, glm::ve
     { CPU_SCOPE("+snd-eng-loops"); h = audio_.engine_update(e.h, pos, vel, rpm, load, own_wait ? 0.0f : level * g_loops, ridden_hz, simple); }
     if (e.stream) {
         AudioEngine::Heard hl;
-        { CPU_SCOPE("+snd-stream-upd"); hl = audio_.stream_update(e.stream, pos, vel, level * g_live * kLiveGain, ridden_hz); }
+        // (the own car's live engine shapes its cabin itself - car_voice.h CabinShaper: its stream is not dulled as the loops are)
+        const float live_hz = ctl && ridden_hz > 0.0f ? (std::max)(ridden_hz, kOwnLiveHz) : ridden_hz;
+        { CPU_SCOPE("+snd-stream-upd"); hl = audio_.stream_update(e.stream, pos, vel, level * g_live * kLiveGain, live_hz); }
         const float out = std::sqrt(h.out_rms * h.out_rms + hl.out_rms * hl.out_rms);      // (the loops' voice and the live one's, as energy)
         if (e.live_mix <= 0.0f && hl.gain < sound_space::kFloor) {       // back on its loops, and silent: the engine rests
             { CPU_SCOPE("+snd-stream-stop"); audio_.stream_stop(e.stream); } e.stream = 0;

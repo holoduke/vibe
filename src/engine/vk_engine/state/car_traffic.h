@@ -5,6 +5,8 @@
 #include "engine/vk_engine.h"
 
 #include "engine/road_synth.h"
+#include "engine/car_voice.h"
+#include "engine/live_engine.h"
 
 #include <memory>
 #include <unordered_map>
@@ -56,6 +58,17 @@ struct VulkanEngine::CarTrafficState {
     float    road_log = 0.0f;
     glm::vec3 own_v{0.0f};                               // the driven car's speed a frame ago (a blow: its speed lost at once)
     bool     own_v_has = false;
+    // THE DRIVEN CAR'S VOICE (2026-12-12, engine/car_voice.h): the rules that tell its live engine what to do
+    // (start, stop, shifts, limiter, pops, turbo), the car they are for (kept through the run-down after
+    // getting out), what they said this frame; each wheel's spring a frame ago (a bump: road_synth.h).
+    car_voice::OwnEngine own_eng;
+    JeepState* own_car = nullptr;
+    LiveEngine::Control own_ctl;
+    bool     own_ctl_on = false;
+    float    own_susp[4] = {}, own_bump_cool[4] = {};
+    bool     own_susp_has = false;
+    float    own_log = 0.0f;
+    float    own_wait = 0.0f;                            // (seconds the start has waited for its live engine)
     uint8_t style_was[100] = {};                         // each NPC car's View::style last frame (VIBE_LOG_TRAFFIC: what changed)
 };
 

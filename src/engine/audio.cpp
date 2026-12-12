@@ -398,7 +398,7 @@ AudioEngine::Heard AudioEngine::Impl::spatial_update(Spatial& s, glm::vec3 pos, 
     ss::Ears e;
     if (ridden_hz > 0.0f) {
         g = level; hz = ridden_hz;
-        send = level * kRiddenSend * space_now.amount;
+        send = level * (kRiddenSend + ss::kRiddenClose * space_now.close) * space_now.amount;       // (2026-12-12: more of it close to walls, under a deck - sound_space.h kRiddenClose)
         s.occ = s.occ_target = 0.0f;
         s.occ_gain = s.occ_gain_t = 1.0f; s.occ_lhz = s.occ_lhz_t = 9.903f; s.between = 0;
     } else {
@@ -807,6 +807,7 @@ void AudioEngine::set_listener(glm::vec3 pos, glm::vec3 forward) {
         c.amount += (w.amount - c.amount) * k;   c.decay_s += (w.decay_s - c.decay_s) * k;
         c.damp_hz += (w.damp_hz - c.damp_hz) * k; c.early += (w.early - c.early) * k;
         c.slap += (w.slap - c.slap) * k;
+        c.close += (w.close - c.close) * k;
         if (w.slap > 0.0f) { c.slap_s = w.slap_s; c.slap_pan = w.slap_pan; }       // (the reverb cross-fades to a new echo itself)
         c.outside_gain += (w.outside_gain - c.outside_gain) * k * 2.0f;
         c.outside_hz += (w.outside_hz - c.outside_hz) * k * 2.0f;

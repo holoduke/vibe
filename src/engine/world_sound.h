@@ -22,6 +22,7 @@
 // Calls keep AudioEngine's names and arguments, so a call site reads the same. Game thread only.
 // Sounds without a place (the player's own click, jump, landing) stay AudioEngine::play_local.
 #include "engine/audio.h"
+#include "engine/live_engine.h"
 
 #include <glm/vec3.hpp>
 #include <cstdint>
@@ -32,7 +33,6 @@
 
 namespace vibe {
 
-class LiveEngine;
 
 class WorldSound {
 public:
@@ -86,12 +86,18 @@ public:
     // takes the wheel, the game warms the engines of the cars near the player: the script is
     // compiled and the engine turned over on its thread, which then rests until it is heard.
     void     engine_prewarm(int set);
+    // (2026-12-12) whether an engine of this kind can sound live now: one is made and has run in (or none ever will be -
+    // not built in, switched off, its script failed). The driven car's start waits for it, or the starter is missed.
+    bool     live_ready(int set) const;
     uint32_t engine_start(int set, sound_space::Shape shape = {}, std::string name = {});
     // live: this engine asks to be simulated. The one the listener rides (ridden_hz > 0) always
     // is; of the others as many as max_live_ leaves (each costs about half a core) - who asks is
     // the game's choice (the nearest). An engine that is not given one plays its loops.
+    // own: the player's own car (2026-12-12) - always live, and told all of LiveEngine::Control (car_voice.h:
+    // the start, the stop, the shifts, the limiter, the pops, the cabin); also when the listener does not
+    // ride it (the run-down after getting out). Its rpm and load are then own->rpm / own->throttle.
     AudioEngine::Heard engine_update(uint32_t id, glm::vec3 pos, glm::vec3 vel, float rpm, float load, float level,
-                                     float ridden_hz = 0.0f, bool simple = false, bool live = false);
+                                     float ridden_hz = 0.0f, bool simple = false, bool live = false, const LiveEngine::Control* own = nullptr);
     void     engine_stop(uint32_t id);
 
     // A SYNTHESISED engine (audio.h "A STREAM"): its samples are made as it sounds, by `read`

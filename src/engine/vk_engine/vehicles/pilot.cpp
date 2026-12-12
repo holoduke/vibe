@@ -600,7 +600,7 @@ void VulkanEngine::pilot_audio_tick(float dt) {
             }
             if (g_air_snd) {
                 g_air->wind.store(std::clamp(0.25f + 0.75f * (air - 40.0f) / 210.0f, 0.0f, 1.0f) * std::min(1.0f, air / 40.0f));
-                g_air->roll.store(0.0f); g_air->rough.store(0.0f);
+                g_air->roll.store(0.0f);
                 const AudioEngine::Heard ah = world_sound_->stream_update(g_air_snd, f.pos, f.fm.vel, pilot_cam_ == 0 ? 0.55f : 0.35f, pilot_cam_ == 0 ? 2200.0f : 7000.0f);
                 if (p_log() && frame_number_ % 120 == 0) log::infof("[pilot] the air past it: %.0f m/s, out rms %.4f, heard %.4f", double(air), double(g_air->rms.load()), double(ah.gain));
             }

@@ -803,6 +803,28 @@ void VulkanEngine::sound_env_tick(float dt, bool cabin) {
         if (deck > ear.y + 0.8f) bridge = 1.0f;
     }
 
+    // WHAT STANDS CLOSE, BY THE PHYSICS (2026-12-12, agent "carsnd"): the level's boxes above know only the home
+    // level's walls; a road bridge's deck, an underpass, a mesh building's wall, a cliff of rock are colliders
+    // of the physics' static world. One ray up (a deck or a roof within 25 m: `over`, also an echo straight
+    // down again) and eight round the ear at its height (a face within 25 m that is not the ground: `beside`).
+    // Nine rays four times a second. They give Space::close - the own car's share of the echo (sound_space.h
+    // kRiddenClose) - and an overhead deck counts as the stone bridge does.
+    float over = 0.0f, beside = 0.0f;
+    if (physics_) {
+        const PhysicsWorld::RayHit up = physics_->raycast_static(ear + glm::vec3(0.0f, 0.3f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f), 25.0f);
+        if (up.hit && up.distance > 0.5f) over = 1.0f - std::clamp((up.distance - 6.0f) / 19.0f, 0.0f, 1.0f);
+        for (int k = 0; k < 8; ++k) {
+            const float a = (float(k) + 0.5f) * 0.78539816f;
+            const glm::vec3 dir(std::cos(a), 0.0f, std::sin(a));
+            const PhysicsWorld::RayHit h = physics_->raycast_static(ear, dir, 25.0f);
+            if (!h.hit || h.distance < 0.3f || std::abs(h.normal.y) > 0.7f || h.position.y < sample_terrain_height(h.position.x, h.position.z) + 0.8f) continue;
+            beside += (1.0f - h.distance / 25.0f) / 8.0f;
+            if (h.distance > 8.0f) echo(0.6f, h.distance, glm::vec2(dir.x, dir.z));
+        }
+    }
+    bridge = (std::max)(bridge, over);
+    E.close = std::clamp(0.8f * over + 1.6f * beside + 0.6f * walls, 0.0f, 1.0f);
+
     // The woods round the ear.
     float wood = 0.0f;
     for (int k = 0; k < 5; ++k) {
@@ -830,6 +852,8 @@ void VulkanEngine::sound_env_tick(float dt, bool cabin) {
         s.slap = 0.0f;
         s.amount = (std::min)(s.amount, 0.25f); s.decay_s = (std::min)(s.decay_s, 0.5f);
     }
+    // (in the seat the cabin's glass and body stand between the driver and what comes back: a little less)
+    s.close = E.close * (cabin ? 0.7f : 1.0f);
     E.space = s;
     E.echo_land = land; E.echo_walls = walls;
     // THE HILLS (2026-12-11, for a far shot's rolling echoes - engine/gun_sound.h): the land out to a kilometre in
@@ -846,9 +870,9 @@ void VulkanEngine::sound_env_tick(float dt, bool cabin) {
     audio_->set_space(s);
 
     if (static const bool lg = std::getenv("VIBE_LOG_SOUND_SPACE") != nullptr; lg && E.looks++ % 8 == 0)
-        log::infof("[sound-space] surroundings: land %.2f, walls %.2f (%d sides near, %zu boxes), woods %.2f, bridge %.0f, roof %d, room %d, cabin %d -> amount %.2f, tail %.2f s, early %.2f, damping %.0f Hz, echo %.2f after %.0f ms from %+.2f, outside x %.2f through %.0f Hz",
-                   double(land), double(walls), sides, E.walls.size(), double(wood), double(bridge), int(roof), int(room), int(cabin), double(s.amount), double(s.decay_s), double(s.early), double(s.damp_hz),
-                   double(s.slap), double(s.slap_s * 1000.0f), double(s.slap_pan), double(s.outside_gain), double(s.outside_hz));
+        log::infof("[sound-space] surroundings: land %.2f, walls %.2f (%d sides near, %zu boxes), woods %.2f, bridge %.2f (overhead %.2f), near %.2f, roof %d, room %d, cabin %d -> amount %.2f, tail %.2f s, early %.2f, damping %.0f Hz, echo %.2f after %.0f ms from %+.2f, close %.2f, outside x %.2f through %.0f Hz",
+                   double(land), double(walls), sides, E.walls.size(), double(wood), double(bridge), double(over), double(beside), int(roof), int(room), int(cabin), double(s.amount), double(s.decay_s), double(s.early), double(s.damp_hz),
+                   double(s.slap), double(s.slap_s * 1000.0f), double(s.slap_pan), double(s.close), double(s.outside_gain), double(s.outside_hz));
 }
 
 }  // namespace vibe
